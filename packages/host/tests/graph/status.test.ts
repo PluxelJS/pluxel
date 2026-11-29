@@ -29,6 +29,7 @@ const candidate = {
 		displayName: 'Provider Label',
 		requires: [],
 		optional: [],
+		attachments: [],
 		parts: [],
 		forkable: true,
 	},

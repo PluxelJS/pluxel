@@ -5,7 +5,11 @@ import type { ResolvedCoreExecutionConfig } from '../../context/plugin-execution
 import type { GraphBuildError } from '../../internal/di'
 import { createErr, createOk } from 'option-t/plain_result'
 import { requireConfigService } from '../../internal/config-service'
-import { type BasePlugin, getPluginGenerationContext } from '../composition/BasePlugin'
+import {
+	type BasePlugin,
+	getPluginGenerationContext,
+	type PluginCleanup,
+} from '../composition/BasePlugin'
 import { createCallerGenerationView } from '../composition/caller-view'
 import type { PluginToken } from '../types'
 import { computeInitPlan, type InitPlan, startPluginsTopo, stopPluginsTopo } from './commit'
@@ -46,6 +50,8 @@ import {
 import { assignValidatedPluginConfig } from './plugin-service/ConfigInjection'
 import { DependentClosureCollector } from './plugin-service/DependentClosureCollector'
 import { InstanceWatcherRegistry } from './plugin-service/InstanceWatcherRegistry'
+import { PluginAttachments, type AttachmentFailure } from './plugin-service/PluginAttachments'
+import type { PluginAttachmentContext } from '../composition/OptionalPluginBindings'
 import { LifecycleManager } from './plugin-service/LifecycleManager'
 import {
 	EMPTY_CORE_PLUGIN_LIFECYCLE_HOOKS,
@@ -161,6 +167,8 @@ export class PluginService {
 	>()
 	private commitRevision = 0
 	private order = 0
+	private attachments?: PluginAttachments
+	private attachmentReport?: MutableLifecycleReport
 	private readonly lifecycleManager: LifecycleManager
 	private readonly watcherRegistry: InstanceWatcherRegistry
 	private readonly dependentClosure: DependentClosureCollector
@@ -336,15 +344,61 @@ export class PluginService {
 	}
 
 	resolvePluginRef<T>(ref: PluginRef<T>, consumer: PluxelContext): T | undefined {
+		const target = this.definitions.lookupDefinition(ref.definition)
+		const info = consumer.pluginInfo
+		const requests =
+			info && this.definitions.committedNodeRecord(info.nodeSlot)?.definition.dependencyRequests
+		if (
+			!target ||
+			!requests?.some((request) => request.mode === 'optional' && request.definition === target)
+		)
+			throw new TypeError('[pluxel/core] optional() requires a lowered declaration in init()')
+		const provider = this.optionalProvider(target)
+		return provider ? (createCallerGenerationView(provider, consumer) as T) : undefined
+	}
+
+	registerAttachment<T>(
+		owner: PluxelContext,
+		partPath: readonly string[],
+		ref: PluginRef<T>,
+		site: number,
+		setup: (provider: T, ctx: PluginAttachmentContext) => PluginCleanup,
+	): void {
+		this.attachments ??= new PluginAttachments(this.execution.drainTimeoutMs, () => {
+			const report = this.attachmentReport
+			return (failure) => this.reportAttachmentFailure(report, failure)
+		})
+		this.attachments.add(owner, partPath, ref.definition, site, (provider, ctx) =>
+			setup(provider as T, ctx),
+		)
+	}
+
+	private reportAttachmentFailure(
+		report: MutableLifecycleReport | undefined,
+		failure: AttachmentFailure,
+	): void {
+		const plugin = this.definitions.slots.lookupNode(failure.consumer)
+		const { partPath, site, target, phase, error } = failure
+		const message = `attachTo(${formatPluginNodeReference({ definition: target, variant: 'default' })}) at ${partPath.join('.') || 'Plugin'}@${site} ${phase}: ${errorMessage(error)}`
+		if (plugin && report) {
+			recordLifecycleIssue(report, {
+				plugin,
+				phase: 'attachment',
+				kind: phase === 'setup' ? 'attachment-setup-failed' : 'attachment-cleanup-failed',
+				message,
+				error: { ...serializeLifecycleError(error), partPath, attachment: { target, site } },
+			})
+		} else this.ctx.logger.error(message, { error })
+	}
+
+	private optionalProvider(definition: PluginDefinitionSlot | undefined): BasePlugin | undefined {
 		const graph = this._activeGraph ?? this.graph
-		const definition = this.definitions.lookupDefinition(ref.definition)
 		if (!definition) return undefined
 		const resolved = graph.resolve(definition)
 		if (!isPluginNodeSlot(resolved) || resolved.variant !== 'default') return undefined
-		const node = this.definitions.committedNodeRecord(resolved)
-		if (node?.definition.slot !== definition) return undefined
-		const provider = this.getRunningRuntimeInstance(resolved)
-		return provider ? (createCallerGenerationView(provider, consumer) as T) : undefined
+		if (this.definitions.committedNodeRecord(resolved)?.definition.slot !== definition)
+			return undefined
+		return this.getRunningRuntimeInstance(resolved)
 	}
 
 	/** @internal Resolve an author constructor token without making it a graph key. */
@@ -1323,6 +1377,7 @@ export class PluginService {
 
 			this.capturePostStartAvailabilityState(plan, graph, oldRuntime, oldRunning)
 			const report = createLifecycleReport()
+			this.attachmentReport = report
 			const stopped = new Set<PluginContext>()
 			this.captureRunningGenerationContexts(oldRuntime, plan.toStop, stopped)
 			onPointOfNoReturn()
@@ -1359,20 +1414,31 @@ export class PluginService {
 				stopped,
 			})
 
-			const lifecycleReport = finalizeLifecycleReport(report)
 			const pluginChanges = createPluginCommitChanges(plan, failed)
 			this.replacePendingStarts(failed)
+			let publication: CoreCommitPublication | undefined
 			if (this.lifecycleHooks.prepareCommit || this.lifecycleHooks.publishCommit) {
 				const ordered = this.stableStartOrder(graph, plan.toStart)
-				const publication: CoreCommitPublication = Object.freeze({
+				publication = Object.freeze({
 					operation,
 					started: this.collectStartedGenerationContexts(runtime, ordered, failed),
 					stopped: this.stableContextOrder(stopped),
 					failed: Object.freeze(ordered.filter((node) => failed.has(node))),
 				})
 				await this.prepareHostCommit(publication)
-				this.publishHostCommit(publication)
 			}
+			if (this.attachments) {
+				await this.attachments.settle(
+					Array.from(plan.toStart, (slot) => this.nodeAddressOf(slot)),
+					(address) => this.optionalProvider(this.definitions.lookupDefinition(address)),
+					(owner) => {
+						const instance = owner.pluginInfo && this.getInstance(owner.pluginInfo.nodeAddress)
+						return !!instance && getPluginGenerationContext(instance) === owner
+					},
+				)
+			}
+			if (publication) this.publishHostCommit(publication)
+			const lifecycleReport = finalizeLifecycleReport(report)
 			const summary = this.publishCommitSummary(this.graph, {
 				runtimeUpdate: createRuntimeUpdateSummary(meta),
 				pluginChanges,
@@ -1381,6 +1447,7 @@ export class PluginService {
 			this.observeLateLifecycleIssues(report, summary)
 			return createOk({ graph: this.graph, delta })
 		} finally {
+			this.attachmentReport = undefined
 			this._activeGraph = undefined
 			this._activeRuntime = undefined
 		}

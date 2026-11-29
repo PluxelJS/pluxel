@@ -14,7 +14,7 @@ describe('offline semantic package inspection', () => {
 			'package.json': manifest,
 			'src/index.ts': `throw new Error('must never evaluate'); export { Mail as MailPlugin } from './mail.ts'`,
 			'src/mail.ts': `import { BasePlugin, Plugin } from '@pluxel/core'; import { Delivery } from './part.ts'; @Plugin() export class Mail extends BasePlugin { first = this.parts.use(Delivery); second = this.parts.use(Delivery) }`,
-			'src/part.ts': `import { PluginPart, definePluginRef } from '@pluxel/core'; import { Database } from '@example/database'; import type { Logger } from '@example/logger'; const LoggerRef = definePluginRef<Logger>(); export class Delivery extends PluginPart { constructor(database: Database) { super() } init() { this.plugins.use(LoggerRef, logger => {}) } }`,
+			'src/part.ts': `import { PluginPart, definePluginRef } from '@pluxel/core'; import { Database } from '@example/database'; import type { Logger } from '@example/logger'; const LoggerRef = definePluginRef<Logger>(); export class Delivery extends PluginPart { constructor(database: Database) { super() } init() { this.plugins.optional(LoggerRef) } }`,
 		})
 		const result = await inspectPluginPackage({ packageJsonPath: `${fixture.path}/package.json` })
 		expect(result.definitions).toHaveLength(1)

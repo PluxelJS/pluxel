@@ -29,7 +29,7 @@ class Checkout extends BasePlugin {
 	}
 
 	init() {
-		this.plugins.use(Audit, () => undefined)
+		this.plugins.optional(Audit)
 	}
 }
 

@@ -60,19 +60,19 @@ class CallerViewBenchConsumer extends BasePlugin {
 Plugin()(CallerViewBenchProvider)
 Plugin()(CallerViewBenchConsumer)
 __setPluginDefinition(CallerViewBenchProvider, {
-	abiVersion: 2,
+	abiVersion: 3,
 	kind: 'plugin',
 	definition: providerDefinition,
 })
 __setPluginDefinition(CallerViewBenchConsumer, {
-	abiVersion: 2,
+	abiVersion: 3,
 	kind: 'plugin',
 	definition: consumerDefinition,
 	constructorRequires: [providerDefinition],
 	optional: [providerDefinition],
 })
 const providerRef = __definePluginRef<CallerViewBenchProvider>({
-	abiVersion: 2,
+	abiVersion: 3,
 	definition: providerDefinition,
 })
 

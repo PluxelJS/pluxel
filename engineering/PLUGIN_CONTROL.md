@@ -36,6 +36,8 @@ JSON 只有被公开类型引用才进入声明；配置引用原文进入源码
 
 原生 @ts-ignore/@ts-expect-error 允许的可选引用按真实注释和作用行保留，其他缺失引用仍失败。ambient module 取自 native symbol 和原 roots；skipLibCheck 不补齐未解析引用。例如 Elysia 的公开 bun 引用仍需作者安装可选 `@types/bun`。生成器不合成 any/unknown 或空声明掩盖缺失。
 
+编译器在 `control/dependencies.json` 中为每个已知完整 Part 树的 Plugin 写入依赖事实。`requires` 和 `optional` 参与图计算，`attachments` 列出 `attachTo` 的目标，仅在存在接入时写入。一个目标可以同时出现在 `optional` 和 `attachments` 中。声明的具体源码位置由 inspect 提供。[源码查询](../docs/development/inspection.md)
+
 ## Service 声明与材料
 
 Service 与 Plugin definition 共用 canonical entry + exportName 身份规则，服务没有node/fork地址。服务直接以普通/abstract class声明；安装点与 `ctx.service` 的具名导入由semantic pass定位原导出并绑定身份，`defineServiceRef<T>()` 生成指向同一身份的optional引用。包显式提供 `@pluxel/source` 声明入口时，声明证明从该入口读取，不以 Vite 运行时 bundle 的解析结果替代。服务安装集合由固定Context plan拥有，不伪装成Plugin catalog节点。Core 的 logger、effects、events、FS、TinyBase 和日志运行时直接由 Context 提供，不生成 Service 声明或控制材料。

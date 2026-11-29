@@ -23,7 +23,7 @@ const AdjacencyProviderRef = definePluginRef<AdjacencyProvider>()
 @Plugin()
 class AdjacencyOptionalConsumer extends BasePlugin {
 	override init(): void {
-		this.plugins.use(AdjacencyProviderRef, () => undefined)
+		this.plugins.optional(AdjacencyProviderRef)
 	}
 }
 

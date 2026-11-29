@@ -66,7 +66,7 @@ class Dynamic extends BasePlugin {
  }
 }
 Plugin()(Dynamic)
-__setPluginDefinition(Dynamic, { abiVersion: 2, kind: 'plugin', definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' } })
+__setPluginDefinition(Dynamic, { abiVersion: 3, kind: 'plugin', definition: { entry: { kind: 'package-root', packageName: 'installed-target' }, exportName: 'Dynamic' } })
 export { Dynamic }
 `,
 		)

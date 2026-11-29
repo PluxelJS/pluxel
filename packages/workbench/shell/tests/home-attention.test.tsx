@@ -96,6 +96,15 @@ async function render() {
 describe('pluginAttention', () => {
 	it('ranks lifecycle failures, unavailability, binding issues and pending starts', () => {
 		const issue = (code: string) => ({ id: code, code, message: `${code} message` }) as never
+		expect(
+			pluginAttention(
+				plugin('a', { lifecycleState: 'running', issues: [issue('attachment-setup-failed')] }),
+			),
+		).toMatchObject({
+			tone: 'error',
+			label: '接入异常',
+			message: 'attachment-setup-failed message',
+		})
 		expect(pluginAttention(plugin('a', { issues: [issue('dependency-blocked')] }))).toMatchObject({
 			tone: 'error',
 			label: '依赖阻塞',

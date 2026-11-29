@@ -42,10 +42,10 @@ describe('configSourcePlugin', () => {
 
 		expect(result?.code).toContain('__setPluginPartConfig as __pluxelSetPluginPartConfig')
 		expect(result?.code).toContain(
-			'__pluxelSetPluginPartConfig(CachePart, { abiVersion: 2, fieldName: "config"',
+			'__pluxelSetPluginPartConfig(CachePart, { abiVersion: 3, fieldName: "config"',
 		)
 		expect(result?.code).toContain(
-			'__pluxelSetPluginConfig(OwnerPlugin, { abiVersion: 2, fieldName: "config"',
+			'__pluxelSetPluginConfig(OwnerPlugin, { abiVersion: 3, fieldName: "config"',
 		)
 	})
 
@@ -64,7 +64,7 @@ describe('configSourcePlugin', () => {
 			'import { __setPluginConfig as __pluxelSetPluginConfig } from "@pluxel/core/toolchain"',
 		)
 		expect(result?.code).toContain(
-			'__pluxelSetPluginConfig(OrdersPlugin, { abiVersion: 2, fieldName: "config", schema: OrdersConfig, source: "v.object({batchSize:v.optional(v.number(),10)})" })',
+			'__pluxelSetPluginConfig(OrdersPlugin, { abiVersion: 3, fieldName: "config", schema: OrdersConfig, source: "v.object({batchSize:v.optional(v.number(),10)})" })',
 		)
 	})
 

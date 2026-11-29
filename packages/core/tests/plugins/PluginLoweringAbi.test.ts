@@ -44,7 +44,7 @@ function captureLoweringError(action: () => unknown): PluginLoweringError {
 	throw new Error('Expected PluginLoweringError')
 }
 
-describe('Plugin lowering ABI v2', () => {
+describe('Plugin lowering ABI v3', () => {
 	it('ingests one immutable candidate with forkability and a definition-local Part tree', () => {
 		abstract class CacheToken extends BasePlugin {}
 		class CachePart {}
@@ -62,6 +62,7 @@ describe('Plugin lowering ABI v2', () => {
 			definition: address('CachePlugin'),
 			constructorRequires: [address('SharedRequired')],
 			optional: [address('SharedRequired'), address('DirectOptional')],
+			attachments: [address('SharedRequired')],
 			provides: address('CacheToken'),
 		})
 		__setPluginParts(CachePlugin, {
@@ -79,6 +80,7 @@ describe('Plugin lowering ABI v2', () => {
 		__setPluginPartOptional(CachePart, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 			optional: [address('PartRequired'), address('PartOptional')],
+			attachments: [address('PartOptional'), address('DirectOptional')],
 		})
 		__setPluginPartRequires(CachePart, {
 			abiVersion: PLUGIN_LOWERING_ABI_VERSION,
@@ -99,6 +101,11 @@ describe('Plugin lowering ABI v2', () => {
 			forkable: true,
 			provides: address('CacheToken'),
 		})
+		expect(candidate.declaration.attachments.map((item) => item.exportName)).toEqual([
+			'SharedRequired',
+			'PartOptional',
+			'DirectOptional',
+		])
 		expect(candidate.declaration.optional.map((item) => item.exportName)).toEqual([
 			'DirectOptional',
 			'PartOptional',
@@ -164,7 +171,7 @@ describe('Plugin lowering ABI v2', () => {
 		expect(
 			captureLoweringError(() =>
 				__setPluginDefinition(Unsupported, {
-					abiVersion: 1,
+					abiVersion: 2,
 					kind: 'plugin',
 					definition: address('Unsupported'),
 				} as unknown as PluginDefinitionLoweringPayload),

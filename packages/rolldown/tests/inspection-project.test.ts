@@ -45,9 +45,12 @@ throw new Error('SCHEMA_MUST_NOT_EXECUTE')
 	await writeFile(
 		join(packageRoot, 'src/shared.ts'),
 		`
-import { PluginPart } from '@pluxel/core'
+import { definePluginRef, PluginPart } from '@pluxel/core'
+import type { Chat } from '@fixture/chat'
 import { SharedSchema } from './schema'
+const ChatRef = definePluginRef<Chat>()
 export class SharedPart extends PluginPart {
+  init() { this.plugins.attachTo(ChatRef, () => {}) }
   readonly config = this.configs.use(SharedSchema)
 }
 `,
@@ -113,8 +116,22 @@ describe('project inspection public API', () => {
 		const result = await inspectPlugin(mailReference, {
 			...context,
 			partPath: ['backup'],
-			include: ['parts', 'config'],
+			include: ['parts', 'config', 'dependencies'],
 		})
+		const dependencies = available(result.data.sections.dependencies)
+		expect(dependencies.optional).toEqual([])
+		expect(dependencies.attachments.map((target) => target.exportName)).toEqual(['Chat'])
+		expect(dependencies.origins).toMatchObject([
+			{
+				partPath: ['backup'],
+				attachments: [
+					{
+						definition: { exportName: 'Chat' },
+						declaration: { file: join(root, 'plugins/mail/src/shared.ts') },
+					},
+				],
+			},
+		])
 		expect(result.data.summary.reference).toBe(mailReference)
 		expect(available(result.data.sections.parts).occurrences.map((part) => part.partPath)).toEqual([
 			['backup'],

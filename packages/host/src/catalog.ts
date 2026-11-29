@@ -227,7 +227,10 @@ export function createPluginCatalogSnapshot(
 	// A concrete role can appear after an earlier provider introduced the same abstract role.
 	for (const entry of entries) {
 		if (abstractRoles.has(entry.indexKey)) throw roleConflict(entry.address)
-		for (const optional of entry.candidate.declaration.optional) {
+		for (const optional of [
+			...entry.candidate.declaration.optional,
+			...entry.candidate.declaration.attachments,
+		]) {
 			if (!abstractRoles.has(pluginDefinitionIndexKey(optional))) continue
 			throw optionalAbstractForbidden(optional)
 		}
@@ -292,7 +295,9 @@ export function pluginCatalogEntry(
 export function extendPluginDefinitionRoleHistory(
 	committed: PluginDefinitionRoleHistory,
 	declarations: Iterable<
-		Pick<ConcretePluginDefinitionCandidate['declaration'], 'address' | 'provides' | 'optional'>
+		Pick<ConcretePluginDefinitionCandidate['declaration'], 'address' | 'provides' | 'optional'> & {
+			readonly attachments?: readonly PluginDefinitionAddress[]
+		}
 	>,
 ): PluginDefinitionRoleHistory {
 	const next = new Map(committed)
@@ -300,7 +305,7 @@ export function extendPluginDefinitionRoleHistory(
 	for (const declaration of declarations) {
 		assertRole(next, declaration.address, 'concrete')
 		if (declaration.provides) assertRole(next, declaration.provides, 'abstract')
-		for (const optional of declaration.optional) optionals.push(optional)
+		optionals.push(...declaration.optional, ...(declaration.attachments ?? []))
 	}
 	for (const optional of optionals) {
 		if (next.get(pluginDefinitionIndexKey(optional))?.role === 'abstract')

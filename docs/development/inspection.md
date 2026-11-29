@@ -80,7 +80,7 @@ for (const item of found.data.value.items) {
 
 - `parts`：occurrence 路径、Part 声明与挂载位置。
 - `config`：Plugin/Part 配置字段、Schema 使用与定义位置。
-- `dependencies`：required/optional definition、provider 关系和声明来源。
+- `dependencies` 包含 `requires`、`optional`、独立接入目标 `attachments` 和 provider 关系。`origins` 保留声明的 Part 路径，每项接入还带有源码位置。
 - `workbench`：插件发布的 Workbench 定义、可证实的导入路径、条目与源码位置。见[查询 Workbench 入口](#workbench-entries)。
 - `inputs`：目标插件默认节点的 `config` 表达式、各节点的 env/file 绑定和 `forkId` 源码位置。查询仅定位声明，部署值由 Host 读取。
 - `checks`：所属 package 声明的 scripts；查询不会执行命令。

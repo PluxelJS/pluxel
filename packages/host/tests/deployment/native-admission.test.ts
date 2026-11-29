@@ -22,7 +22,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		await writeFile(resolve(owner, 'package.json'), manifest)
 		await writeFile(resolve(root, 'conflict/package.json'), manifest)
 		const lowered = (name: string) =>
-			`import {BasePlugin,Plugin} from '@pluxel/core';import {__setPluginDefinition} from '@pluxel/core/toolchain';class ${name} extends BasePlugin{};Plugin()(${name});__setPluginDefinition(${name},{abiVersion:2,kind:'plugin',definition:${JSON.stringify({ entry: { kind: 'package-root', packageName: 'native-cost-owner' }, exportName: name })}});export {${name}};`
+			`import {BasePlugin,Plugin} from '@pluxel/core';import {__setPluginDefinition} from '@pluxel/core/toolchain';class ${name} extends BasePlugin{};Plugin()(${name});__setPluginDefinition(${name},{abiVersion:3,kind:'plugin',definition:${JSON.stringify({ entry: { kind: 'package-root', packageName: 'native-cost-owner' }, exportName: name })}});export {${name}};`
 		await Promise.all(
 			Array.from({ length: count }, (_, index) =>
 				writeFile(
@@ -89,7 +89,7 @@ it('admits only lowered native ESM and checks shared installation facts without 
 			entry: { kind: 'package-root', packageName: 'native-admission' },
 			exportName: 'Native',
 		}
-		const lowered = `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain'; class Native extends BasePlugin {}; Plugin()(Native); __setPluginDefinition(Native,{abiVersion:2,kind:'plugin',definition:${JSON.stringify(definition)}}); export {Native};`
+		const lowered = `import {BasePlugin,Plugin} from '@pluxel/core'; import {__setPluginDefinition} from '@pluxel/core/toolchain'; class Native extends BasePlugin {}; Plugin()(Native); __setPluginDefinition(Native,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(definition)}}); export {Native};`
 		await put('never.mjs', "throw new Error('SOURCE_PRELOAD')")
 		await put('entry.mjs', lowered + "\nexport const location=import.meta.resolve('./never.mjs')")
 		const run = async (entry = 'entry.mjs') => {
@@ -117,7 +117,7 @@ await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringif
 		await put('cjs/package.json', JSON.stringify({ type: 'commonjs' }))
 		await put('cjs/entry.js', "throw new Error('CJS_EXECUTED')")
 		await expect(run('cjs/entry.js')).rejects.toThrow('must be precompiled ESM')
-		await put('entry.mjs', lowered.replace('abiVersion:2', 'abiVersion:999'))
+		await put('entry.mjs', lowered.replace('abiVersion:3', 'abiVersion:999'))
 		await expect(run()).rejects.toThrow(/ABI|abi/)
 		await put('raw.ts', 'export const value: number = 1')
 		await put('entry.mjs', "import './raw.ts';\n" + lowered)

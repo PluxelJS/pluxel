@@ -4,6 +4,7 @@ import {
 	type CommitSummary,
 	type Context,
 	type PluginNodeAddress,
+	type PluginDefinitionAddress,
 	type PluginLifecycleIssueKind,
 	type PluginLifecycleIssuePhase,
 } from '@pluxel/core'
@@ -20,6 +21,7 @@ export type PluginApplyLifecycleErrorInfo = Readonly<{
 	stack?: string
 	cause?: string
 	partPath?: readonly string[]
+	attachment?: Readonly<{ target: PluginDefinitionAddress; site: number }>
 }>
 
 export type PluginApplyLifecycleIssue = Readonly<{
@@ -166,6 +168,12 @@ function projectLifecycleError(
 		message: error.message,
 		...(error.stack === undefined ? {} : { stack: error.stack }),
 		...(error.cause === undefined ? {} : { cause: error.cause }),
+		...(error.attachment && {
+			attachment: Object.freeze({
+				target: parsePluginDefinitionAddress(error.attachment.target),
+				site: error.attachment.site,
+			}),
+		}),
 		...(error.partPath === undefined ? {} : { partPath: Object.freeze([...error.partPath]) }),
 	})
 }

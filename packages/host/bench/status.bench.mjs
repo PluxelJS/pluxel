@@ -20,6 +20,7 @@ const candidate = {
 		displayName: 'Provider',
 		requires: [],
 		optional: [],
+		attachments: [],
 		parts: [],
 		forkable: true,
 	},

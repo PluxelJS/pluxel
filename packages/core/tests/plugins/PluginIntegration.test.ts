@@ -58,13 +58,11 @@ class LedgerIntegration extends PluginPart<Ledger> {
 
 	protected override init() {
 		integrationStarts++
-		this.plugins.use(Audit, (audit) => {
-			this.audit = audit
-			return audit.openSession('ledger')
-		})
-		this.plugins.use(Timeline, (timeline) => {
-			this.timeline = timeline
-		})
+		const audit = this.plugins.optional(Audit)
+		const timeline = this.plugins.optional(Timeline)
+		this.audit = audit
+		this.timeline = timeline
+		if (audit) this.ctx.effects.defer(audit.openSession('ledger'))
 	}
 
 	record(invoice: string) {

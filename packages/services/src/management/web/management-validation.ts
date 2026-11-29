@@ -1317,6 +1317,8 @@ function pluginStatusIssue(input: unknown, label: string): PluginStatusIssue {
 				'start-failed',
 				'dependency-blocked',
 				'drain-failed',
+				'attachment-setup-failed',
+				'attachment-cleanup-failed',
 				'control_analysis_failed',
 				'control_source_changed',
 			],

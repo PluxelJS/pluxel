@@ -161,7 +161,8 @@ export class PluginRecentUpdateTracker implements PluginRecentUpdateRead {
 				observe(issue.plugin).push({
 					phase: issue.phase,
 					kind: issue.kind,
-					message: issue.error?.message ?? issue.message,
+					message:
+						issue.phase === 'attachment' ? issue.message : (issue.error?.message ?? issue.message),
 					blockedBy: issue.blockedBy ? formatPluginNodeReference(addressOf(issue.blockedBy)) : null,
 				})
 			}

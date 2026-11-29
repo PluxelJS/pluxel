@@ -96,21 +96,24 @@ describe('Host Plugin reconciliation', () => {
 		expect(plan.applied.nodes.has(pluginNodeIndexKey(fork))).toBe(false)
 	})
 
-	it('rejects optional edges that would bind through an abstract provider role', () => {
-		const Token = definition('Token')
-		const Provider = definition('Provider')
-		const Consumer = definition('Consumer')
+	it.each(['optional', 'attachments'] as const)(
+		'rejects %s targeting an abstract provider role',
+		(mode) => {
+			const Token = definition('Token')
+			const Provider = definition('Provider')
+			const Consumer = definition('Consumer')
 
-		expect(() =>
-			createPluginCatalogSnapshot(1, [
-				{ candidate: candidate(Consumer, { optional: [Token] }) },
-				{ candidate: candidate(Provider, { provides: Token }) },
-			]),
-		).toThrow(/optional Plugin dependency.+cannot bind through an abstract provider role/)
-		expect(() =>
-			createPluginCatalogSnapshot(1, [{ candidate: candidate(Consumer, { optional: [Token] }) }]),
-		).not.toThrow()
-	})
+			expect(() =>
+				createPluginCatalogSnapshot(1, [
+					{ candidate: candidate(Consumer, { [mode]: [Token] }) },
+					{ candidate: candidate(Provider, { provides: Token }) },
+				]),
+			).toThrow(/optional Plugin dependency.+cannot bind through an abstract provider role/)
+			expect(() =>
+				createPluginCatalogSnapshot(1, [{ candidate: candidate(Consumer, { [mode]: [Token] }) }]),
+			).not.toThrow()
+		},
+	)
 
 	it('rejects abstract-provider contraction even when the explicit provider is stopped', () => {
 		const Token = definition('Token')

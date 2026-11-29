@@ -178,8 +178,15 @@ export function cloneRuntimeUpdateSnapshot(input: unknown): RuntimeUpdateSnapsho
 
 /** Node-local historical facts, never inferred from the transaction's overall outcome. */
 export type PluginUpdateLifecycleIssue = Readonly<{
-	phase: 'resolve' | 'config' | 'start' | 'dependency' | 'drain'
-	kind: 'resolve-failed' | 'config-failed' | 'start-failed' | 'dependency-blocked' | 'drain-failed'
+	phase: 'resolve' | 'config' | 'start' | 'dependency' | 'drain' | 'attachment'
+	kind:
+		| 'resolve-failed'
+		| 'config-failed'
+		| 'start-failed'
+		| 'dependency-blocked'
+		| 'drain-failed'
+		| 'attachment-setup-failed'
+		| 'attachment-cleanup-failed'
 	message: string
 	blockedBy: string | null
 }>
@@ -303,15 +310,27 @@ export function clonePluginRecentUpdateSnapshot(
 		)
 		const phase = oneOf(
 			issue.phase,
-			['resolve', 'config', 'start', 'dependency', 'drain'],
+			['resolve', 'config', 'start', 'dependency', 'drain', 'attachment'],
 			`${label}.issue.phase`,
 		)
 		const kind = oneOf(
 			issue.kind,
-			['resolve-failed', 'config-failed', 'start-failed', 'dependency-blocked', 'drain-failed'],
+			[
+				'resolve-failed',
+				'config-failed',
+				'start-failed',
+				'dependency-blocked',
+				'drain-failed',
+				'attachment-setup-failed',
+				'attachment-cleanup-failed',
+			],
 			`${label}.issue.kind`,
 		)
-		if (kind !== (phase === 'dependency' ? 'dependency-blocked' : `${phase}-failed`))
+		if (
+			phase === 'attachment'
+				? kind !== 'attachment-setup-failed' && kind !== 'attachment-cleanup-failed'
+				: kind !== (phase === 'dependency' ? 'dependency-blocked' : `${phase}-failed`)
+		)
 			invalid(`${label}.issue contains invalid phase/kind`)
 		if (typeof issue.message !== 'string') invalid(`${label}.issue.message must be a string`)
 		if (issue.blockedBy !== null && (typeof issue.blockedBy !== 'string' || !issue.blockedBy))

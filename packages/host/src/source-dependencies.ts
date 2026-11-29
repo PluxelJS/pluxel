@@ -51,7 +51,7 @@ export type PluginSourceDependencyReview =
 			unprovided: readonly Readonly<{
 				definition: PluginDefinitionAddress
 				requirement: PluginDefinitionAddress
-				kind: 'required' | 'optional'
+				kind: 'required' | 'optional' | 'attachment'
 			}>[]
 			/** A live replacement with these issues keeps the committed catalog. */
 			liveRejections: readonly PluginReconciliationIssue[]
@@ -171,7 +171,7 @@ export function reviewSourceDependencies(
 	for (const declaration of next.values())
 		if (declaration.provides) available.add(pluginDefinitionIndexKey(declaration.provides))
 	const unprovided: PolicyProjection['unprovided'][number][] = []
-	for (const { address: definition, requires, optional } of proposed.values()) {
+	for (const { address: definition, requires, optional, attachments } of proposed.values()) {
 		for (const requirement of requires) {
 			if (!available.has(pluginDefinitionIndexKey(requirement)))
 				unprovided.push({ definition, requirement, kind: 'required' })
@@ -179,6 +179,10 @@ export function reviewSourceDependencies(
 		for (const requirement of optional) {
 			if (!next.has(pluginDefinitionIndexKey(requirement)))
 				unprovided.push({ definition, requirement, kind: 'optional' })
+		}
+		for (const requirement of attachments ?? []) {
+			if (!next.has(pluginDefinitionIndexKey(requirement)))
+				unprovided.push({ definition, requirement, kind: 'attachment' })
 		}
 	}
 	const previousIssues = new Set(view.reconciliation.map(pluginReconciliationIssueKey))

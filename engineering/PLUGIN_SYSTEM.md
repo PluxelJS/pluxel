@@ -28,7 +28,7 @@ Services 组合入口可选择 Workbench，Workbench 消费 Services 叶子入�
 
 ## Plugin 作者模型
 
-required dependency 只写 constructor，工具链从 root import provenance 生成 edge。optional integration 使用 non-exported module-level `definePluginRef<T>()`，并在 `init()` 中直接调用 `plugins.use(Ref, callback)`；它只观察 host catalog，不加载或安装 provider。
+required dependency 只写 constructor，工具链从 root import provenance 生成 edge。`init()` 中的 `plugins.optional(Ref)` 同步读取可选提供方并建立重启边。`plugins.attachTo(Ref, setup)` 在双方就绪时建立独立接入，任一方退出时撤回。两者都使用未导出的模块级 `definePluginRef<T>()` 观察已装配的默认节点。
 
 内部组成按所需所有权选择：
 
@@ -55,7 +55,7 @@ Workbench 通过可选 `ctx.service(WorkbenchRef)?.publish()` 接入。业务 Pl
 
 Address 用于持久化与 RPC，Slot 是进程内 interned key。class name、displayName、物理目录和 constructor object 都不是身份。具体 Plugin 可以由显式公开的包根或子路径承载；一个 constructor 必须只有一个权威入口和具名导出，重复导出与跨包 re-export 均拒绝。完整 codec/source-space 规则见 [PLUGIN_IDENTITY](PLUGIN_IDENTITY.md)。
 
-Toolchain 是 Plugin 源码入口。语义事实包含 root exports、required/optional edges、forkability 与 config/Part 声明；未 lowering 的 Plugin 必须 fail-fast。ABI 和源码规则由 [TOOLCHAIN](TOOLCHAIN.md) 拥有。
+Toolchain 是 Plugin 源码入口。语义事实包含 root exports、required/optional edges、接入目标与声明位置、forkability 与 config/Part 声明；未 lowering 的 Plugin 必须 fail-fast。ABI 和源码规则由 [TOOLCHAIN](TOOLCHAIN.md) 拥有。
 
 ## 更新与失败如何结算
 

@@ -85,11 +85,12 @@ Part 类与常规插件一样，可以直接在构造函数中声明所需上游
 
 - **按需声明**：哪个 Part 真正使用上游服务，就在该 Part 的构造函数中注入它，主插件不需要重复列出该参数。
 - **拓扑统一**：若 Part 所需的上游服务不可用或启动失败，主插件也会整体处于阻塞状态，确保不会产生半就绪的异常状态。
-- **可选依赖**：Part 也支持在 `init()` 中通过 `this.plugins.use(Ref, callback)` 接入可选依赖。
+- Part 的 `const dep = this.plugins.optional(Ref)` 同样决定所属 Plugin 和必需下游何时重建。
+- Part 的 `this.plugins.attachTo(Ref, (provider, ctx) => …)` 随每次挂载分别登记。仅目标换代时，Part 保持原实例，旧接入撤回后，新回调的 `ctx.parent` 仍是这个 Part 的 `this.ctx`。两种声明的用法见[可选依赖与可选接入](./model.md#可选依赖与可选接入)。
 
 ## 嵌套 Part 与层级关系
 
-Part 内部还可以继续嵌套挂载子 Part。在嵌套结构中，Part 内的 `this.host` 属性始终指向直接挂载它的父级组件：
+Part 内部还可以继续嵌套挂载子 Part。`PluginPart<Parent>` 描述直接挂载者，TypeScript 会检查 `this.parts.use` 的宿主能否赋给 `Parent`。同一类可以挂在多个字段，各自拥有实例、配置路径和资源。下面的 `ShardPart` 可以调用直接父级的 `currentIndexName()`。
 
 ```ts no-twoslash
 class ShardPart extends PluginPart<IndexPart> {

@@ -55,12 +55,12 @@ class Optional extends BasePlugin {
 
 	override init() {
 		optionalStarts++
-		this.plugins.use(ProviderRef, () => {
-			this.connected = true
-			return () => {
+		const provider = this.plugins.optional(ProviderRef)
+		this.connected = provider !== undefined
+		if (provider)
+			this.ctx.effects.defer(() => {
 				optionalCleanups++
-			}
-		})
+			})
 	}
 }
 

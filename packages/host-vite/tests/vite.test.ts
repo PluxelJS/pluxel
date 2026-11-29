@@ -552,7 +552,7 @@ const AuditRef = definePluginRef<Audit>()
 @Plugin() export class Provider extends BasePlugin {}
 class Leaf extends PluginPart<Branch> {
 	constructor(readonly provider: Provider) { super() }
-	init() { this.plugins.use(AuditRef, () => {}) }
+	init() { this.plugins.optional(AuditRef) }
 }
 class Branch extends PluginPart<Consumer> { readonly leaf = this.parts.use(Leaf) }
 @Plugin() export class Consumer extends BasePlugin {

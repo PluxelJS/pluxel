@@ -1,4 +1,4 @@
-import { BasePlugin, Plugin, type PluginNodeAddress } from '@pluxel/core'
+import { BasePlugin, definePluginRef, Plugin, type PluginNodeAddress } from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
 import { createHost } from '../../src/index'
 import { projectPluginApplyReport, type PluginApplyReportSnapshot } from '../../src/apply-report'
@@ -32,6 +32,21 @@ class FailingDrain extends BasePlugin {
 	}
 }
 
+@Plugin()
+class ChatCenter extends BasePlugin {}
+
+const Chat = definePluginRef<ChatCenter>()
+let accepted = false
+
+@Plugin()
+class WeatherRoutes extends BasePlugin {
+	override init() {
+		this.plugins.attachTo(Chat, () => {
+			if (!accepted) throw new Error('route occupied')
+		})
+	}
+}
+
 const address: PluginNodeAddress = {
 	definition: {
 		entry: { kind: 'package-root', packageName: '@fixture/report' },
@@ -50,6 +65,48 @@ const unchanged: PluginApplyReportSnapshot = {
 }
 
 describe('Host report protocol and completion', () => {
+	it('retains a failed attachment on a running consumer until its pair changes', async () => {
+		accepted = false
+		await using host = await createHost({
+			plugins: [{ plugin: ChatCenter }, { plugin: WeatherRoutes }, { plugin: FailingProvider }],
+			policy: { document: false },
+			config: { document: false },
+		})
+		await host.startNode(WeatherRoutes.nodeAddress())
+		const failed = projectPluginApplyReport(
+			host.ctx,
+			await host.startNode(ChatCenter.nodeAddress()),
+		)
+		const wire = parsePluginApplyReportSnapshot(JSON.parse(JSON.stringify(failed)))
+		expect(wire).toEqual(failed)
+		expect(wire.core).toMatchObject({
+			status: 'committed',
+			summary: {
+				lifecycleReport: {
+					issues: [
+						{
+							kind: 'attachment-setup-failed',
+							phase: 'attachment',
+							plugin: WeatherRoutes.nodeAddress(),
+							error: { attachment: { target: ChatCenter.address(), site: expect.any(Number) } },
+						},
+					],
+				},
+			},
+		})
+		await host.startNode(FailingProvider.nodeAddress())
+		expect(await readHostPluginStatus(host.ctx, WeatherRoutes.nodeAddress())).toMatchObject({
+			lifecycleState: 'running',
+			issues: [{ code: 'attachment-setup-failed' }],
+		})
+		accepted = true
+		await host.restartNode(ChatCenter.nodeAddress())
+		expect(await readHostPluginStatus(host.ctx, WeatherRoutes.nodeAddress())).toMatchObject({
+			lifecycleState: 'running',
+			issues: [],
+		})
+	})
+
 	it('roundtrips actual provider failure, blocked consumer and drain reports', async () => {
 		await using host = await createHost({
 			plugins: [

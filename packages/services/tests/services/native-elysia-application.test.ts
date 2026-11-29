@@ -5,6 +5,7 @@ import { ElysiaRuntime, type ElysiaApplicationCarrier } from '@pluxel/services/i
 import {
 	assertPluginLifecycleIssue,
 	BasePlugin,
+	definePluginRef,
 	Plugin,
 	PluginPart,
 } from '@pluxel/core/internal/test'
@@ -159,7 +160,36 @@ class NativeStreamingApplicationPlugin extends BasePlugin {
 	}
 }
 
+const NativeApp = definePluginRef<NativeApplicationPlugin>()
+@Plugin()
+class IntegrationRoutes extends BasePlugin {
+	protected override init() {
+		const app = this.ctx.service(ElysiaApp)
+		app.get('/integration/weather', () => 'forecast')
+		this.plugins.attachTo(NativeApp, (_provider, ctx) => {
+			expect(ctx.service(ElysiaApp)).toBe(app)
+			ctx.service(ElysiaApp).get('/integration/late', () => 'late')
+		})
+	}
+}
+
 describe('native generation Elysia application', () => {
+	it('retains the consumer HTTP route when an attachment attempts late route registration', async () => {
+		await using host = await createServiceInternalTestHarness()
+		host.add(IntegrationRoutes).start(IntegrationRoutes)
+		await host.commit()
+		host.add(NativeApplicationPlugin).start(NativeApplicationPlugin)
+		const summary = await host.commitAllowFail()
+		assertPluginLifecycleIssue(summary, IntegrationRoutes, {
+			kind: 'attachment-setup-failed',
+			message: 'called after the app was sealed',
+		})
+		const response = await host.fetch(new Request('http://local.test/integration/weather'))
+		expect(await response.text()).toBe('forecast')
+		const late = await host.fetch(new Request('http://local.test/integration/late'))
+		expect(late.status).toBe(404)
+	})
+
 	it('publishes final Elysia paths and shares one real sealed app with PluginParts', async () => {
 		ownerApplication = undefined
 		partApplication = undefined

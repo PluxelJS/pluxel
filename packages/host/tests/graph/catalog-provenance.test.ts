@@ -307,7 +307,14 @@ it('projects a batch using current policy, including transitive blocks, without 
 			file: '/app/alternate.mjs',
 			action: 'publish',
 			definitions: [
-				{ address: alt, dependencies: { requires: [token], optional: [definition('Metrics')] } },
+				{
+					address: alt,
+					dependencies: {
+						requires: [token],
+						optional: [definition('Metrics')],
+						attachments: [definition('Chat')],
+					},
+				},
 			],
 		},
 	]).dependencyReview
@@ -320,6 +327,7 @@ it('projects a batch using current policy, including transitive blocks, without 
 		unprovided: [
 			{ definition: alt, requirement: token, kind: 'required' },
 			{ definition: alt, requirement: definition('Metrics'), kind: 'optional' },
+			{ definition: alt, requirement: definition('Chat'), kind: 'attachment' },
 		],
 	})
 	expect(readPluginSourceImpact(host.ctx, packages)).toEqual(impact)

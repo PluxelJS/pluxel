@@ -187,7 +187,7 @@ import {BasePlugin,Plugin} from '@pluxel/core';
 import {__setPluginDefinition} from '@pluxel/core/toolchain';
 import {Commands} from '@pluxel/services/commands';
 class Dynamic extends BasePlugin { init(){ if (!Array.isArray(this.ctx.service(Commands).list())) throw new Error('MISSING_COMMANDS'); if (Commands !== globalThis.__frameworkCommands) throw new Error('COMMANDS_IDENTITY_MISMATCH'); process.stdout.write('DYNAMIC_STARTED\\n') } }
-Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:2,kind:'plugin',definition:${JSON.stringify(address.definition)}}); export {Dynamic};
+Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(address.definition)}}); export {Dynamic};
 `,
 		)
 		await writeFile(join(sources, 'installed.mjs'), "export * from 'installed'")

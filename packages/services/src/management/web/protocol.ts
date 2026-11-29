@@ -91,6 +91,8 @@ export type PluginStatusIssue = Readonly<{
 		| 'start-failed'
 		| 'dependency-blocked'
 		| 'drain-failed'
+		| 'attachment-setup-failed'
+		| 'attachment-cleanup-failed'
 		| 'control_analysis_failed'
 		| 'control_source_changed'
 	message: string

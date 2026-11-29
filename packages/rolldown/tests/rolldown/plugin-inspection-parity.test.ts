@@ -13,7 +13,10 @@ import type { AuditPlugin } from '@acme/audit'
 const Audit = definePluginRef<AuditPlugin>()
 class Leaf extends PluginPart<Branch> {
  constructor(readonly search: SearchPlugin) { super() }
- override init() { this.plugins.use(Audit, audit => void audit) }
+ override init() {
+  this.plugins.optional(Audit)
+  this.plugins.attachTo(Audit, (() => {}),)
+ }
 }
 class Branch extends PluginPart<Owner> { readonly leaf = this.parts.use(Leaf) }
 @Plugin() export class Owner extends BasePlugin {
@@ -93,6 +96,10 @@ describe('inspection and transform semantic parity', () => {
 					},
 				],
 			})
+			const [site] = inspected.owners.find((item) => item.className === 'Leaf')!.attachments
+			expect(site?.definition.exportName).toBe('AuditPlugin')
+			expect(code.slice(site!.start, site!.end)).toBe('this.plugins.attachTo(Audit, (() => {}),)')
+			expect(lowered?.code).toContain(`this.plugins.attachTo(Audit, (() => {}), ${site!.start},)`)
 			expect(collector.snapshot()).toEqual(
 				new Map([
 					['@acme/search', 'required'],

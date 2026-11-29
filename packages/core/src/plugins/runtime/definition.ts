@@ -31,6 +31,7 @@ export type PluginDefinitionLoweringPayload = PluginLoweringHeader &
 		readonly definition: PluginDefinitionAddress
 		readonly constructorRequires?: readonly PluginDefinitionAddress[]
 		readonly optional?: readonly PluginDefinitionAddress[]
+		readonly attachments?: readonly PluginDefinitionAddress[]
 		readonly provides?: PluginDefinitionAddress
 	}>
 
@@ -49,8 +50,9 @@ type PluginDefinitionFacts = Readonly<{
 	readonly definition: PluginDefinitionAddress
 	/** Ordered by constructor parameter index. */
 	readonly constructorRequires: readonly PluginDefinitionAddress[]
-	/** Static optional restart edges declared by direct init-time plugins.use() calls. */
+	/** Static optional restart edges declared by direct init-time plugins.optional() calls. */
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments: readonly PluginDefinitionAddress[]
 	/** Explicit abstract provider relation from @Plugin(AbstractToken). */
 	readonly provides?: PluginDefinitionAddress
 }>
@@ -93,6 +95,7 @@ export type ConcretePluginDefinitionDeclaration = Readonly<{
 	/** Root plus reachable Part requirements, deduplicated for graph planning. */
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments: readonly PluginDefinitionAddress[]
 	/** All root/Part request sources, including optional requests shadowed by required ones. */
 	readonly dependencyRequests: readonly PluginDependencyRequest[]
 	readonly provides?: PluginDefinitionAddress
@@ -178,6 +181,7 @@ export function __setPluginDefinition(
 		'definition',
 		'constructorRequires',
 		'optional',
+		'attachments',
 		'provides',
 	])
 	if (payload.kind !== 'plugin' && payload.kind !== 'abstract') {
@@ -188,18 +192,23 @@ export function __setPluginDefinition(
 		'Plugin constructor required definition facts',
 	)
 	const optional = normalizeAddresses(payload.optional, 'Plugin optional definition facts')
+	const attachments = normalizeAddresses(payload.attachments, 'Plugin attachment target facts')
 	const facts: PluginDefinitionFacts = Object.freeze({
 		kind: payload.kind,
 		definition: parseAddress(payload.definition, 'Plugin definition address'),
 		constructorRequires,
 		optional,
+		attachments,
 		...(payload.provides === undefined
 			? {}
 			: { provides: parseAddress(payload.provides, 'Plugin provider definition address') }),
 	})
 	if (
 		facts.kind === 'abstract' &&
-		(facts.constructorRequires.length > 0 || facts.optional.length > 0 || facts.provides)
+		(facts.constructorRequires.length > 0 ||
+			facts.optional.length > 0 ||
+			facts.attachments.length > 0 ||
+			facts.provides)
 	) {
 		invalidPluginDeclaration('[pluxel/core] Abstract Plugin declaration cannot contain edges')
 	}
@@ -292,8 +301,19 @@ export function consumePluginDefinitionCandidate(
 	}
 	validateProviderMarker(marker.providerClass, facts.provides)
 	const parts = consumePluginPartDefinitionTree(implementation)
-	const requires = mergeRequiredDefinitions(facts.constructorRequires, collectPartRequired(parts))
-	const optional = mergeOptionalDefinitions(facts.optional, collectPartOptional(parts), requires)
+	const requires = mergeRequiredDefinitions(
+		facts.constructorRequires,
+		collectPartTargets(parts, 'requires'),
+	)
+	const optional = mergeOptionalDefinitions(
+		facts.optional,
+		collectPartTargets(parts, 'optional'),
+		requires,
+	)
+	const attachments = mergeRequiredDefinitions(
+		facts.attachments,
+		collectPartTargets(parts, 'attachments'),
+	)
 	const dependencyRequests = collectDependencyRequests(facts, parts)
 	const config = createPluginConfigDefinition(configByConstructor.get(implementation), parts)
 	const declaration: ConcretePluginDefinitionDeclaration = Object.freeze({
@@ -305,6 +325,7 @@ export function consumePluginDefinitionCandidate(
 		constructorRequires: facts.constructorRequires,
 		requires,
 		optional,
+		attachments,
 		dependencyRequests,
 		...(facts.provides === undefined ? {} : { provides: facts.provides }),
 		...(config === undefined ? {} : { config }),
@@ -402,23 +423,14 @@ function mergeRequiredDefinitions(
 	return Object.freeze(out)
 }
 
-function collectPartRequired(tree: PluginPartDefinitionTree): PluginDefinitionAddress[] {
+function collectPartTargets(
+	tree: PluginPartDefinitionTree,
+	kind: 'requires' | 'optional' | 'attachments',
+): PluginDefinitionAddress[] {
 	const out: PluginDefinitionAddress[] = []
 	const visit = (nodes: PluginPartDefinitionTree) => {
 		for (const node of nodes) {
-			out.push(...node.requires)
-			visit(node.parts)
-		}
-	}
-	visit(tree)
-	return out
-}
-
-function collectPartOptional(tree: PluginPartDefinitionTree): PluginDefinitionAddress[] {
-	const out: PluginDefinitionAddress[] = []
-	const visit = (nodes: PluginPartDefinitionTree) => {
-		for (const node of nodes) {
-			out.push(...node.optional)
+			out.push(...node[kind])
 			visit(node.parts)
 		}
 	}

@@ -43,7 +43,7 @@ function preloweredDefinitionSource(
 ): string {
 	return `import{__setPluginDefinition as s}from${JSON.stringify(options.toolchain ?? '@pluxel/core/toolchain')};class BuiltPlugin{}s(BuiltPlugin,${JSON.stringify(
 		{
-			abiVersion: options.abiVersion ?? 2,
+			abiVersion: options.abiVersion ?? 3,
 			kind: 'plugin',
 			definition,
 			constructorRequires: [],
@@ -62,7 +62,7 @@ describe('plugin semantic lowering', () => {
 			export class OrdersPlugin extends BasePlugin {
 				constructor(readonly main: Main, readonly secondary: Secondary) { super() }
 				override init() {
-					this.plugins.use(OptionalAnother, another => another.registerSource(this))
+					const another = this.plugins.optional(OptionalAnother); another?.registerSource(this)
 				}
 			}
 		`)
@@ -209,7 +209,7 @@ describe('plugin semantic lowering', () => {
 			exportName: 'VaultAdminPlugin',
 		} as const
 		const { collector } = await transformWithCollector(
-			'import{__setPluginDefinition as a}from"@pluxel/core/toolchain";let s=class{};s=decorate(s),a(s,{abiVersion:2,kind:`plugin`,definition:{entry:{kind:`package-subpath`,packageName:`@pluxel/services`,subpath:`./plugins`},exportName:`VaultAdminPlugin`},' +
+			'import{__setPluginDefinition as a}from"@pluxel/core/toolchain";let s=class{};s=decorate(s),a(s,{abiVersion:3,kind:`plugin`,definition:{entry:{kind:`package-subpath`,packageName:`@pluxel/services`,subpath:`./plugins`},exportName:`VaultAdminPlugin`},' +
 				tail +
 				'});export{s as VaultAdminPlugin};',
 		)
@@ -596,13 +596,19 @@ ${declaration}`
 				message: 'module-level const',
 			},
 			{
-				name: 'conditional use',
+				name: 'aliased optional facade',
+				code: `import { BasePlugin, Plugin } from '@pluxel/core'
+					@Plugin() export class Owner extends BasePlugin { init() { const plugins = this.plugins } }`,
+				message: 'use this.plugins directly in init()',
+			},
+			{
+				name: 'conditional attachment',
 				code: `
 					import type { AuditPlugin } from '@acme/audit'
 					import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 					@Plugin() export class ConsumerPlugin extends BasePlugin {
-						init() { if (true) this.plugins.use(Audit, audit => void audit) }
+						init() { if (true) this.plugins.attachTo(Audit, audit => void audit) }
 					}
 				`,
 				message: 'direct statement in init',
@@ -614,7 +620,7 @@ ${declaration}`
 					import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 					const Audit = definePluginRef<AuditPlugin>()
 					@Plugin() export class ConsumerPlugin extends BasePlugin {
-						init() { this.plugins.use(Audit, async audit => void audit) }
+						init() { this.plugins.attachTo(Audit, async audit => void audit) }
 					}
 				`,
 				message: 'callback must be synchronous',
@@ -642,7 +648,7 @@ ${declaration}`
 				import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 				const OptionalProvider = definePluginRef<Provider>()
 				@Plugin() export class OptionalConsumer extends BasePlugin {
-					init() { this.plugins.use(OptionalProvider, provider => void provider) }
+					init() { this.plugins.optional(OptionalProvider) }
 				}
 			`,
 		})
@@ -856,7 +862,7 @@ ${declaration}`
 			export class CachePlugin extends BasePlugin {}
 		`)
 
-		expect(result?.code).toContain('"abiVersion":2')
+		expect(result?.code).toContain('"abiVersion":3')
 		expect(result?.code).toContain('from "@pluxel/core/toolchain"')
 		expect(result?.code.split('// [pluxel-plugin-semantics] Injected facts')[1]).not.toMatch(
 			/from ["']@pluxel\/runtime["']/,
@@ -982,9 +988,12 @@ ${declaration}`
 			`,
 			'src/used.ts': `
 				import { UsedProvider } from '@acme/used'
-				import { PluginPart } from '@pluxel/core'
+				import type { Chat } from '@acme/chat'
+				import { PluginPart, definePluginRef } from '@pluxel/core'
+				const ChatRef = definePluginRef<Chat>()
 				export class UsedPart extends PluginPart {
 					constructor(readonly provider: UsedProvider) { super() }
+					init() { this.plugins.attachTo(ChatRef, () => {}) }
 				}
 			`,
 			'src/unused.ts': `
@@ -1006,7 +1015,12 @@ ${declaration}`
 		})
 		await build.generate({ format: 'esm' })
 
-		expect(collector.snapshot()).toEqual(new Map([['@acme/used', 'required']]))
+		expect(collector.snapshot()).toEqual(
+			new Map([
+				['@acme/used', 'required'],
+				['@acme/chat', 'optional'],
+			]),
+		)
 		const sources = collector.sourceDefinitions()
 		expect(sources.find((item) => item.className === 'OrdersPlugin')?.dependencies).toEqual({
 			requires: [
@@ -1014,6 +1028,9 @@ ${declaration}`
 				{ entry: { kind: 'package-root', packageName: '@acme/used' }, exportName: 'UsedProvider' },
 			],
 			optional: [],
+			attachments: [
+				{ entry: { kind: 'package-root', packageName: '@acme/chat' }, exportName: 'Chat' },
+			],
 			forkable: false,
 		})
 		expect(sources.find((item) => item.className === 'ExternalPartsPlugin')).toMatchObject({
@@ -1159,7 +1176,7 @@ ${declaration}`
 			class DatabasePart extends PluginPart { constructor(readonly database: DatabasePlugin) { super() } }
 			@Plugin() export class ConsumerPlugin extends BasePlugin {
 				constructor(readonly database: DatabasePlugin) { super() }
-				override init() { this.plugins.use(Audit, audit => audit.register(this)) }
+				override init() { const audit = this.plugins.optional(Audit); audit?.register(this) }
 			}
 		`)
 		expect(result?.code).toContain(
@@ -1176,7 +1193,7 @@ ${declaration}`
 			},
 		])
 		expect(result?.code).toContain(
-			'__pluxelSetPluginPartRequires(DatabasePart, {"abiVersion":2,"requires":[{"entry":{"kind":"package-subpath","packageName":"@acme/services","subpath":"./plugins"},"exportName":"DatabasePlugin"}]}',
+			'__pluxelSetPluginPartRequires(DatabasePart, {"abiVersion":3,"requires":[{"entry":{"kind":"package-subpath","packageName":"@acme/services","subpath":"./plugins"},"exportName":"DatabasePlugin"}]}',
 		)
 		expect(collector.snapshot()).toEqual(new Map([['@acme/services', 'required']]))
 	})

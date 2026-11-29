@@ -78,6 +78,11 @@ export type PluginGenerationInfo = Readonly<{
 
 const generationInfoByContext = new WeakMap<Context, PluginGenerationInfo>()
 
+/** Whether this is the root owner of a Plugin generation, including during init. */
+export function isPluginGenerationContext(ctx: Context): ctx is PluginContext {
+	return generationInfoByContext.has(ctx)
+}
+
 /** @internal Read Core-only facts for one generation Context. */
 export function requirePluginGenerationInfo(ctx: Context): PluginGenerationInfo {
 	const info = generationInfoByContext.get(ctx)
@@ -617,7 +622,7 @@ export class PluginDefinitions {
 				)
 				if (requests.length === 0) continue
 				const sources = requests.map((request) => {
-					const location = request.mode === 'required' ? 'constructor' : 'init plugins.use()'
+					const location = request.mode === 'required' ? 'constructor' : 'init plugins.optional()'
 					const source =
 						request.partPath.length === 0
 							? `owner ${location}`

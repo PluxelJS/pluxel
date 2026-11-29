@@ -193,7 +193,7 @@ export type PolicyDeclaration = Pick<
 	ConcretePluginDefinitionCandidate['declaration'],
 	'address' | 'requires' | 'optional' | 'provides'
 > &
-	Readonly<{ forkable?: boolean }>
+	Readonly<{ forkable?: boolean; attachments?: readonly PluginDefinitionAddress[] }>
 type Declarations = ReadonlyMap<string, PolicyDeclaration>
 /** Evaluate desired policy on declarations before attaching any executable implementation. */
 export function selectPluginGraph(input: {

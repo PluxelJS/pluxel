@@ -10,38 +10,63 @@ export type HostPluginLifecycleDiagnostic = Readonly<{
 	plugin: PluginNodeAddress
 	kind: PluginLifecycleIssue['kind']
 	message: string
+	attachment?: NonNullable<PluginLifecycleIssue['error']>['attachment']
+	partPath?: readonly string[]
 }>
 
-const lifecycleIssues = new WeakMap<
-	Context['root'],
-	Map<string, readonly HostPluginLifecycleDiagnostic[]>
->()
+const lifecycleIssues = new WeakMap<Context['root'], Map<string, HostPluginLifecycleDiagnostic>>()
 
 export function readHostPluginLifecycleIssues(
 	ctx: Context,
 ): readonly HostPluginLifecycleDiagnostic[] {
-	return [...(lifecycleIssues.get(ctx.root)?.values() ?? [])].flat()
+	return Array.from(lifecycleIssues.get(ctx.root)?.values() ?? [])
 }
 
 export function installHostPluginDiagnostics(ctx: Context): void {
 	const root = ctx.root
 	const registry = requirePluginService(root)
-	const retained = new Map<string, readonly HostPluginLifecycleDiagnostic[]>()
+	const retained = new Map<string, HostPluginLifecycleDiagnostic>()
 	lifecycleIssues.set(root, retained)
 	const unsubscribe = registry.subscribeCommitted((summary) => {
 		const newIssues = summary.lifecycleReport.issues
 		if (retained.size === 0 && newIssues.length === 0) return
-		for (const [key, diagnostics] of retained) {
-			const node = diagnostics[0]!.plugin
-			if (!registry.isMaterialized(node) || registry.isRunning(node)) retained.delete(key)
+		const current = registry.lastCommit === summary
+		if (current && retained.size > 0) {
+			const changed = new Set(
+				summary.pluginChanges.availabilityChanged.map((node) =>
+					pluginNodeIndexKey(registry.nodeAddressOf(node)),
+				),
+			)
+			for (const [id, issue] of retained) {
+				if (!registry.isMaterialized(issue.plugin)) retained.delete(id)
+				else if (registry.isRunning(issue.plugin)) {
+					const target = issue.attachment?.target
+					const samePair =
+						issue.kind === 'attachment-setup-failed' &&
+						target &&
+						!changed.has(pluginNodeIndexKey(issue.plugin)) &&
+						!changed.has(pluginNodeIndexKey({ definition: target, variant: 'default' }))
+					if (!samePair) retained.delete(id)
+				}
+			}
 		}
-		const failed = new Map<string, HostPluginLifecycleDiagnostic[]>()
 		for (const issue of newIssues) {
 			const address = registry.nodeAddressOf(issue.plugin)
-			const key = pluginNodeIndexKey(address)
-			const issues = failed.get(key) ?? []
-			issues.push(Object.freeze({ plugin: address, kind: issue.kind, message: issue.message }))
-			failed.set(key, issues)
+			if (current && registry.isMaterialized(address)) {
+				const id = JSON.stringify([pluginNodeIndexKey(address), issue.kind, issue.message])
+				retained.set(
+					id,
+					Object.freeze({
+						plugin: address,
+						kind: issue.kind,
+						message: issue.message,
+						...(issue.error?.attachment && {
+							attachment: issue.error.attachment,
+							partPath: issue.error.partPath,
+						}),
+					}),
+				)
+			}
 			root.logger.error('Plugin lifecycle operation failed', {
 				pluginReference: formatPluginNodeReference(address),
 				phase: issue.phase,
@@ -49,10 +74,6 @@ export function installHostPluginDiagnostics(ctx: Context): void {
 				message: issue.message,
 				error: issue.error,
 			})
-		}
-		for (const [key, diagnostics] of failed) {
-			if (registry.isMaterialized(diagnostics[0]!.plugin))
-				retained.set(key, Object.freeze(diagnostics))
 		}
 	})
 	root.effects.defer(

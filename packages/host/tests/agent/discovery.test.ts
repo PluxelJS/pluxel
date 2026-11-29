@@ -52,6 +52,7 @@ function fixture(forkCount = 3) {
 						displayName: 'Shared display label',
 						requires: [],
 						optional: [],
+						attachments: [],
 						parts: [],
 						forkable: true,
 					},

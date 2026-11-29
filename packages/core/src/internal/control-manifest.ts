@@ -30,6 +30,7 @@ export type PluginControlManifest = Readonly<{
 export type PluginControlDependencies = Readonly<{
 	requires: readonly PluginDefinitionAddress[]
 	optional: readonly PluginDefinitionAddress[]
+	attachments?: readonly PluginDefinitionAddress[]
 	provides?: PluginDefinitionAddress
 	forkable?: boolean
 }>
@@ -39,17 +40,18 @@ export function parsePluginControlDependencyFacts(value: unknown): PluginControl
 	if (!value || typeof value !== 'object')
 		throw new TypeError('Invalid Plugin dependency declaration')
 	const fields = ['requires', 'optional']
-	for (const field of ['provides', 'forkable']) if (Object.hasOwn(value, field)) fields.push(field)
+	for (const field of ['provides', 'forkable', 'attachments'])
+		if (Object.hasOwn(value, field)) fields.push(field)
 	const row = record(value, fields, 'Plugin dependency declaration')
 	const seen = new Set<string>()
-	const addresses = (items: unknown) => {
+	const addresses = (items: unknown, unique = seen) => {
 		if (!Array.isArray(items)) throw new TypeError('Plugin dependency addresses must be an array')
 		return Object.freeze(
 			Array.from(items, (item) => {
 				const address = parsePluginDefinitionAddress(item)
 				const target = pluginDefinitionIndexKey(address)
-				if (seen.has(target)) throw new TypeError('Duplicate Plugin dependency address')
-				seen.add(target)
+				if (unique.has(target)) throw new TypeError('Duplicate Plugin dependency address')
+				unique.add(target)
 				return address
 			}),
 		)
@@ -59,6 +61,9 @@ export function parsePluginControlDependencyFacts(value: unknown): PluginControl
 	return Object.freeze({
 		requires: addresses(row.requires),
 		optional: addresses(row.optional),
+		...(Object.hasOwn(row, 'attachments') && {
+			attachments: addresses(row.attachments, new Set<string>()),
+		}),
 		...(Object.hasOwn(row, 'provides') && { provides: parsePluginDefinitionAddress(row.provides) }),
 		...(typeof row.forkable === 'boolean' && { forkable: row.forkable }),
 	})

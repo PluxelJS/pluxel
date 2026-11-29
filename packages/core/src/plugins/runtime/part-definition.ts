@@ -29,6 +29,7 @@ export type PluginPartDefinitionNode = Readonly<{
 	/** Ordered by this Part constructor's parameter index. */
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments: readonly PluginDefinitionAddress[]
 	readonly parts: PluginPartDefinitionTree
 }>
 
@@ -45,7 +46,10 @@ export type PluginPartsLoweringPayload = PluginLoweringHeader &
 export type PluginPartConfigLoweringPayload = PluginLoweringHeader & PartConfigDeclaration
 
 export type PluginPartOptionalLoweringPayload = PluginLoweringHeader &
-	Readonly<{ readonly optional: readonly PluginDefinitionAddress[] }>
+	Readonly<{
+		readonly optional: readonly PluginDefinitionAddress[]
+		readonly attachments?: readonly PluginDefinitionAddress[]
+	}>
 
 export type PluginPartRequiresLoweringPayload = PluginLoweringHeader &
 	Readonly<{ readonly requires: readonly PluginDefinitionAddress[] }>
@@ -58,6 +62,7 @@ type PluginPartOccurrence = Readonly<{
 const occurrencesByOwner = new WeakMap<Function, readonly PluginPartOccurrence[]>()
 const configByPart = new WeakMap<Function, PartConfigDeclaration>()
 const requiresByPart = new WeakMap<Function, readonly PluginDefinitionAddress[]>()
+const attachmentsByPart = new WeakMap<Function, readonly PluginDefinitionAddress[]>()
 const optionalByPart = new WeakMap<Function, readonly PluginDefinitionAddress[]>()
 const sealedOwners = new WeakSet<Function>()
 const sealedParts = new WeakSet<Function>()
@@ -175,12 +180,23 @@ export function __setPluginPartOptional(
 ): void {
 	assertLoweringConstructor(Part, 'PluginPart optional target')
 	rejectSealed(Part, 'PluginPart optional', sealedParts)
-	const payload = parsePluginLoweringPayload(input, 'PluginPart optional facts', ['optional'])
+	const payload = parsePluginLoweringPayload(input, 'PluginPart optional facts', [
+		'optional',
+		'attachments',
+	])
 	if (!Array.isArray(payload.optional)) {
 		invalidPluginDeclaration('[pluxel/core] PluginPart optional facts.optional must be an array')
 	}
 	if (optionalByPart.has(Part)) {
 		invalidPluginDeclaration('[pluxel/core] PluginPart already has lowered optional facts')
+	}
+	if (payload.attachments !== undefined) {
+		if (!Array.isArray(payload.attachments))
+			invalidPluginDeclaration('[pluxel/core] PluginPart attachments must be an array')
+		attachmentsByPart.set(
+			Part,
+			normalizePartAddresses(payload.attachments, 'PluginPart attachment target facts'),
+		)
 	}
 	optionalByPart.set(
 		Part,
@@ -244,6 +260,7 @@ function buildTree(
 			...(config === undefined ? {} : { config }),
 			requires,
 			optional,
+			attachments: attachmentsByPart.get(Part) ?? EMPTY_OPTIONAL,
 			parts,
 		})
 	})

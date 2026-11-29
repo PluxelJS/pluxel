@@ -49,11 +49,11 @@ Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFi
 
 ## Versioned Plugin lowering ABI
 
-生成模块只从 `@pluxel/core/toolchain` 导入 ABI v2：`__setPluginDefinition`、`__setPluginConfig`、`__setPluginParts`、`__setPluginPartConfig`、`__setPluginPartRequires`、`__setPluginPartOptional`，payload 均携带相同 numeric `abiVersion`。Core/Host/Rolldown 需成套升级并重构 Plugin；v1 缺 Part constructor facts，按不支持版本拒绝。
+生成模块只从 `@pluxel/core/toolchain` 导入 ABI v3：`__setPluginDefinition`、`__setPluginConfig`、`__setPluginParts`、`__setPluginPartConfig`、`__setPluginPartRequires`、`__setPluginPartOptional`，payload 均携带相同 numeric `abiVersion`。Core/Host/Rolldown 需成套升级并重构 Plugin；v1 缺 Part constructor facts，按不支持版本拒绝。
 
 helper 将 sealed immutable facts 放入求值期 WeakMap staging。canonical namespace 求值后，route 调 `consumePluginDefinitionCandidate`，一次合并 marker/definition/config/reachable Part，验证、删除 staging 并缓存唯一 frozen candidate。后续读取返回同对象，HMR 由新 constructor 创建新 candidate。Part facts 可跨 definition 复用，候选接纳后不可再修改。
 
-ABI v2 分开 constructor 顺序与 graph：root `constructorRequires` 只含 direct ordered 参数，`candidate.requires` 是 root 后接 Part depth-first first-seen 的 definition 去重全集，每个 `PartNode.requires` 保留该 Part direct order。Part 参与 occurrence 构造与诊断，共用 owning Plugin 的图和 override。
+ABI v3 分开 constructor 顺序与 graph：root `constructorRequires` 只含 direct ordered 参数，`candidate.requires` 是 root 后接 Part depth-first first-seen 的 definition 去重全集，每个 `PartNode.requires` 保留该 Part direct order。Part 参与 occurrence 构造与诊断，共用 owning Plugin 的图和 override。
 
 | 诊断                                          | 拒绝条件                                                                   |
 | --------------------------------------------- | -------------------------------------------------------------------------- |
@@ -75,14 +75,14 @@ semantic pass 在 TS 擦除前建立 root named export table并提取：
 
 - concrete Plugin 地址、displayName/startTimeoutMs marker、literal forkable（与 runtime marker 交叉验证）；
 - root/Part constructor direct value-import 的 ordered required，以及 module-level non-exported definePluginRef 的 direct type-import；
-- init 内 direct plugins.use 的 optional edges；field 内 direct parts.use 的 ordered containment；
+- `init()` 顶层 `plugins.optional(Ref)` 的重启边，`plugins.attachTo(Ref, setup)` 的目标与声明区间，以及字段中 `parts.use` 的有序挂载关系；
 - 唯一 object config/source、Part config path、abstract token/provider 关系。
 
-同一 pass 服务插件包、静态应用和 Vite。Part 参数采用与 Plugin 相同的 simple type/direct import/order/duplicate 规则，多个 occurrence 请求同 definition 合法。无法证明 provenance、多根名称、非法 subpath/re-export、间接或异步 optional setup、动态/abstract/inherited Part、@Plugin Part 和 containment cycle 在构建时拒绝。普通 dynamic import 不建立 Plugin 语义；Part 变化沿静态图失效全部 owner，不独立 replacement。
+同一 pass 服务插件包、静态应用和 Vite。Part 参数采用与 Plugin 相同的 simple type/direct import/order/duplicate 规则，多个 occurrence 请求同 definition 合法。无法证明 provenance、多根名称、非法 subpath/re-export、条件分支中的可选声明或异步 attachTo setup、动态/abstract/inherited Part、@Plugin Part 和 containment cycle 在构建时拒绝。普通 dynamic import 不建立 Plugin 语义；Part 变化沿静态图失效全部 owner，不独立 replacement。
 
 package plan 将可信根映为 package entry，其余源码用 native realpath、最具体 containing source root 和 POSIX 相对路径。越界、symlink escape、重复 physical root、缺 mapping 失败；Core codec 仅解析身份，见 [Entry canonicalization](PLUGIN_IDENTITY.md#entry-canonicalization)。
 
-provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。runtime optional facts 仍保留 callback/context/cleanup 所需信息。
+provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v3 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
 
 作者维护 peer 范围和 optional 标记；build 验证 required/optional facts 与 peerDependencies 角色一致，不搬移依赖或猜版本。源码移除关系只清理旧生成 mapping，作者 peer 留待审查。多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 

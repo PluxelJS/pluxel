@@ -77,6 +77,10 @@ export interface InspectionPart {
 	readonly mount: InspectionSourceLocation
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments: readonly Readonly<{
+		definition: PluginDefinitionAddress
+		declaration: InspectionSourceLocation
+	}>[]
 }
 
 export interface InspectionConfigDeclaration {
@@ -98,6 +102,10 @@ export interface InspectionDependencyOrigin {
 	readonly declaration: InspectionSourceLocation
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments: readonly Readonly<{
+		definition: PluginDefinitionAddress
+		declaration: InspectionSourceLocation
+	}>[]
 }
 
 export interface InspectionApplicationSelection {
@@ -162,6 +170,7 @@ export interface InspectionSectionData {
 		/** Entire owning Plugin; required wins when a provider is also requested optionally. */
 		requires: readonly PluginDefinitionAddress[]
 		optional: readonly PluginDefinitionAddress[]
+		attachments: readonly PluginDefinitionAddress[]
 		provides: PluginDefinitionAddress | null
 		/** Only origins within the selected Part subtree, or all origins when no subtree was selected. */
 		origins: readonly InspectionDependencyOrigin[]

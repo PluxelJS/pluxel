@@ -1164,9 +1164,12 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			import { Tools } from './tools.ts'
 			import type { Tracking } from './tracking.ts'
 			const OptionalTracking = definePluginRef<Tracking>()
-			class Nested extends PluginPart {
+			class Nested extends PluginPart<Part> {
 				constructor(readonly tools: Tools) { super() }
-				override init() { this.plugins.use(OptionalTracking, () => {}) }
+				override init() {
+					this.plugins.optional(OptionalTracking)
+					this.plugins.attachTo(OptionalTracking, () => {})
+				}
 			}
 			export class Part extends PluginPart { readonly child = this.parts.use(Nested) }
 		`,
@@ -1182,7 +1185,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			@Plugin(OrdersBackend, { forkable: true }) export class Orders extends OrdersBackend {
 				readonly first = this.parts.use(Part)
 				readonly second = this.parts.use(Part)
-				override init() { this.plugins.use(OptionalTools, () => {}) }
+				override init() { this.plugins.optional(OptionalTools) }
 			}
 		`,
 		)
@@ -1217,6 +1220,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		expect(dependencies.get(pluginDefinitionIndexKey(orders!))).toEqual({
 			requires: [tools],
 			optional: [tracking],
+			attachments: [tracking],
 			provides: { entry: rootEntry, exportName: 'OrdersBackend' },
 			forkable: true,
 		})

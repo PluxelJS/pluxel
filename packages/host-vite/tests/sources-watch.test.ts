@@ -706,7 +706,7 @@ it('rejects a new alias in initially missing source ancestry and restores its fi
 import { __setPluginDefinition } from '@pluxel/core/toolchain';
 export class Foreign extends BasePlugin {}
 Plugin()(Foreign);
-__setPluginDefinition(Foreign, { abiVersion: 2, kind: 'plugin', definition: { entry: { kind: 'source-entry', sourceSpace: 'fixture', path: 'foreign.mjs' }, exportName: 'Foreign' } });`,
+__setPluginDefinition(Foreign, { abiVersion: 3, kind: 'plugin', definition: { entry: { kind: 'source-entry', sourceSpace: 'fixture', path: 'foreign.mjs' }, exportName: 'Foreign' } });`,
 	)
 	const source = { directory: path, include: ['*.mjs'] } as const
 	const errors: unknown[] = []

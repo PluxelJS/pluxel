@@ -12,7 +12,7 @@
 - route/storage boundary 使用结构化 entry/definition/node address；Core intern 后只按 slot object 查图。
 - `@Plugin` 是薄 marker，只携带 `displayName`、`startTimeoutMs`、literal `forkable: true` 和显式 abstract provider relation。
 - constructor required dependency 和 `definePluginRef<T>()` optional dependency 都来自 toolchain lowering facts。
-- `plugins.use(Ref, callback)` 只允许在 `init()` 中直接调用；callback 同步返回的资源进入 consumer effects。
+- `plugins.optional(Ref)` 读取本代输入，`plugins.attachTo(Ref, setup)` 登记每对运行实例独立回收的资源。两种声明均位于 `init()` 顶层。
 - `configs.onUpdate(this.config, listener)` 绑定声明者 Context 与 generation；配置保存只通知，不隐式 restart。
 - `init()` cleanup 与显式 effects 是唯一 generation teardown；没有并行 lifecycle cleanup hook。
 - Plugin/PluginPart class 各自最多声明一个 `this.configs.use(ObjectSchema)` class field；runtime 仍只有一个 owner record。
@@ -42,7 +42,7 @@ reflection 或 name fallback。
 ### composition/
 
 - `BasePlugin.ts`：Context、init cleanup adoption 与 generation drain；
-- `OptionalPluginBindings.ts`：init-only optional callback facade；
+- `OptionalPluginBindings.ts`：Plugin 与 Part 在 init 中声明 optional 和 attachTo 的入口；
 - `PluginConfigs.ts`：Plugin/PluginPart object config sentinel、owner-bound update facade 与公开 listener 类型；
 - `ConfigUpdate.ts`：generation field binding、listener registration、children-before-owner notification 与确认；
 - `PluginPart.ts`：owner-bound Part authoring、containment construction 与 lifecycle；

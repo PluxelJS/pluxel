@@ -60,6 +60,13 @@ class TypeOwner extends BasePlugin<FixtureContext> {
 	}
 }
 
+@Plugin()
+class WrongOwner extends BasePlugin {
+	// @ts-expect-error TypeLeaf needs the immediate TypeBranch host with status().
+	readonly leaf = this.parts.use(TypeLeaf)
+}
+void WrongOwner
+
 // @ts-expect-error Arbitrary structural owners are not valid PluginPart hosts.
 class InvalidStructuralHostPart extends PluginPart<{ readonly ctx: Context }> {}
 

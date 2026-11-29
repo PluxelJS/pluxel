@@ -1,49 +1,52 @@
-import { type Cleanup, type DisposableLike } from '../../services/effects/EffectsService'
-import type { Context } from '../../context/Context'
+import type { Context, PluginContext } from '../../context/Context'
 import { requirePluginService } from '../../internal/plugin-service'
 import { isPluginRef, type PluginRef } from '../runtime/definition'
+import type { PluginCleanup } from './BasePlugin'
 
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-	return (
-		!!value &&
-		(typeof value === 'object' || typeof value === 'function') &&
-		typeof (value as { then?: unknown }).then === 'function'
-	)
+/** Consumer-owned child Context for one attachment to a running provider. */
+export interface PluginAttachmentContext extends PluginContext {
+	readonly signal: AbortSignal
 }
 
-function isDisposable(value: unknown): value is DisposableLike {
-	return (
-		!!value &&
-		typeof value === 'object' &&
-		typeof (value as { dispose?: unknown }).dispose === 'function'
-	)
-}
-
-/** Init-only optional integration facade. Optional edges are static lowered facts. */
+/** Init-time declarations shared by a Plugin and each of its Part occurrences. */
 export class OptionalPluginBindings {
 	constructor(
 		private readonly ctx: Context,
 		private readonly isInitActive: () => boolean,
+		private readonly partPath: readonly string[] = [],
 	) {}
 
-	use<T>(ref: PluginRef<T>, setup: (plugin: T) => void | Cleanup | DisposableLike): void {
-		if (!this.isInitActive()) {
-			throw new Error('[pluxel/core] plugins.use() is only available during Plugin init()')
-		}
-		if (!isPluginRef(ref)) {
-			throw new TypeError('[pluxel/core] plugins.use() expects a lowered module-level PluginRef')
-		}
-		const registry = requirePluginService(this.ctx)
-		const plugin = registry.resolvePluginRef(ref, this.ctx) as T | undefined
-		if (plugin === undefined) return
-		const resource = setup(plugin)
-		if (isPromiseLike(resource)) {
-			throw new TypeError('[pluxel/core] plugins.use() setup must be synchronous')
-		}
-		if (typeof resource === 'function') this.ctx.effects.defer(resource)
-		else if (isDisposable(resource)) this.ctx.effects.own(resource)
-		else if (resource !== undefined) {
-			throw new TypeError('[pluxel/core] plugins.use() setup returned an invalid resource')
-		}
+	/** Provider availability or replacement restarts this Plugin and its required dependents. */
+	optional<T>(ref: PluginRef<T>): T | undefined {
+		this.assertDeclaration(ref)
+		return requirePluginService(this.ctx).resolvePluginRef(ref, this.ctx)
+	}
+
+	/** Run setup once per ready pair. Either endpoint withdrawing releases this attachment. */
+	attachTo<T>(
+		ref: PluginRef<T>,
+		setup: (provider: T, ctx: PluginAttachmentContext) => PluginCleanup,
+	): void
+	attachTo<T>(
+		ref: PluginRef<T>,
+		setup: (provider: T, ctx: PluginAttachmentContext) => PluginCleanup,
+		site?: number,
+	): void {
+		this.assertDeclaration(ref)
+		if (
+			typeof setup !== 'function' ||
+			site === undefined ||
+			!Number.isSafeInteger(site) ||
+			site < 0
+		)
+			throw new TypeError('[pluxel/core] attachTo requires a lowered declaration in init()')
+		requirePluginService(this.ctx).registerAttachment(this.ctx, this.partPath, ref, site, setup)
+	}
+
+	private assertDeclaration<T>(ref: PluginRef<T>): void {
+		if (!this.isInitActive())
+			throw new Error('[pluxel/core] Optional Plugin declarations are only available during init()')
+		if (!isPluginRef(ref))
+			throw new TypeError('[pluxel/core] Expected a lowered module-level PluginRef')
 	}
 }

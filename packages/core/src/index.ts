@@ -28,7 +28,13 @@ export {
 	type ServiceRef,
 } from '@pluxel/context'
 
-export { BasePlugin, OptionalPluginBindings, PluginConfigs, PluginPart } from './plugins'
+export {
+	BasePlugin,
+	OptionalPluginBindings,
+	type PluginAttachmentContext,
+	PluginConfigs,
+	PluginPart,
+} from './plugins'
 export type {
 	ConfigUpdate,
 	ConfigUpdateListener,

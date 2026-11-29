@@ -118,7 +118,7 @@ function builtPluginSource(): string {
 		'class BuiltStatic extends BasePlugin {}',
 		"Plugin({ displayName: 'Built static' })(BuiltStatic)",
 		'__setPluginDefinition(BuiltStatic, {',
-		'  abiVersion: 2,',
+		'  abiVersion: 3,',
 		"  kind: 'plugin',",
 		"  definition: { entry: { kind: 'package-root', packageName: '@fixture/vite-built' }, exportName: 'BuiltStatic' },",
 		'})',

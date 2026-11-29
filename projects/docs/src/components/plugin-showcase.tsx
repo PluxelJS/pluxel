@@ -11,7 +11,7 @@ class StatusPlugin extends BasePlugin {
   constructor(readonly health: HealthPlugin) { super() } // 构造器参数：注入必需依赖
   protected override init() {
     // init 中的直接语句：消费可选依赖
-    this.plugins.use(Audit, (audit) => audit.attach(this))
+    this.plugins.attachTo(Audit, (audit) => audit.attach(this))
   }
   status() { return this.health.status() } // 直接调用必需依赖
 }`,

@@ -22,6 +22,7 @@ Core commit 的当前顺序是：
 ```text
 draft records/graph -> verify -> prepare stop/start plan -> stop old generations
                     -> confirm records/graph -> start new generations
+                    -> host settlement -> prepare publication -> attach ready pairs
                     -> host publication -> publish CommitSummary
 ```
 
@@ -33,6 +34,8 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - stop 使用 required + optional ordering 的 consumer-first 顺序；
 - start 使用 provider-first 顺序，required provider failure 只阻塞 dependent closure；
 - optional absent -> absent retry 不重启 consumer；absent -> running、running -> absent 和 running generation replacement 会重启 consumer 及其 required dependent closure；
+- `attachTo` 以具体默认提供方和声明方的 generation 为单位。已通过 host settlement 和 prepare 的实例在同步 publication 之前连接。任一端进入 drain，先取消接入、等待已接纳工作、释放接入资源，最后撤销该接入的出站视图。并发停止的两端共享同一次清理；
+- 接入失败按 `attachment-setup-failed` 或 `attachment-cleanup-failed` 记录在消费方，附目标、Part 路径与源码偏移。部分成功的 setup 会回滚，同一对实例只尝试一次。此类问题保留两端的 running 状态；
 - generation stop 先关闭 owner admission，再 abort generation，再 drain effects；
 - construction/finalize/config injection/init 失败会淘汰该 generation 的 runtime cache；rollback cleanup 失败不会覆盖 primary cause，
   而是作为独立 `drain-failed` fact 进入同一 report；
@@ -65,11 +68,12 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 | L6  | 每个 effects cleanup entry 至多执行一次。                                                                                   | `EffectsService.test.ts`, `EffectsService.scope.test.ts`                                                     | cleanup 是否真是原操作的逆由领域代码负责。                                                           |
 | L7  | drain 中 reentrant 登记的 cleanup 也在该 drain 边界内到达 terminal。                                                        | `EffectsService.test.ts`, `EffectsService.scope.test.ts`                                                     | 仅限通过同一 effects scope 注册的 entry。                                                            |
 | L8  | required provider failure 只阻塞 dependent closure，不破坏无关 running branch。                                             | `plugins/PluginRecovery.test.ts`                                                                             | 宿主进程级故障和外部系统故障不在 Core graph failure propagation 内。                                 |
-| L9  | optional absent -> absent 不产生 consumer restart；真实 availability transition 对同一 consumer 每个 plan 最多重启一次。    | `plugins/PluginIntegration.test.ts`                                                                          | optional callback 必须是 lowered direct `plugins.use()`。                                            |
+| L9  | optional absent -> absent 不产生 consumer restart；真实 availability transition 对同一 consumer 每个 plan 最多重启一次。    | `plugins/PluginIntegration.test.ts`                                                                          | `optional` 在 `init()` 顶层同步取值。                                                                |
 | L10 | 系统静止后，running projection 与最新成功验证的 desired graph 及 lifecycle failure facts 一致。                             | `plugins/PluginRecovery.test.ts`                                                                             | 这是 bounded convergence 断言；timeout、外部 emission 和显式宿主 retry policy 仍可能让历史影响结果。 |
 | L11 | generation admission 的 primary failure 与 rollback drain failure 是独立事实；失败 instance 不留在 runtime cache。          | `plugins/PluginRecovery.test.ts`, `plugins/PluginService.late-init.test.ts`                                  | late settlement 在初次 summary 发布后通过 immutable successor 增补，不回写历史对象。                 |
 | L12 | PluginPart dependency、construction、init 与 cleanup 共享 owning Plugin 的 graph/generation 边界。                          | `plugins/PluginAssembly.test.ts`, `plugins/PluginPartLifecycle.test.ts`, `plugins/PluginLoweringAbi.test.ts` | `partPath` 只用于 config/diagnostic attribution，不是可治理 identity。                               |
 | L13 | host finalizer 位于 author init 与 running 之间；commit publication 位于全部 start outcome 与任何稳定 summary reader 之间。 | `plugins/PluginService.host-lifecycle.test.ts`                                                               | 两者只通过 pre-root package-private authority安装；publication callback 不允许异步工作或用户代码。   |
+| L14 | 仅有 `attachTo` 时，目标变化不重建声明方及其必需下游。每次挂载分别接入和清理。                                              | `plugins/PluginAttachments.test.ts`                                                                          | 同时声明 `optional` 会保留其重启范围。                                                               |
 
 ## 回归场景
 

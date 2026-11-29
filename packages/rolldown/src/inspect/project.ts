@@ -220,6 +220,10 @@ export async function inspectPlugin<
 							mount: item.mount!,
 							requires: item.owner.requires,
 							optional: item.owner.optional,
+							attachments: item.owner.attachments.map((site) => ({
+								definition: site.definition,
+								declaration: snapshot.location(item.owner.moduleId, site.start, site.end),
+							})),
 						})),
 				},
 				expanded.gaps,
@@ -235,12 +239,19 @@ export async function inspectPlugin<
 				{
 					requires: required,
 					optional,
+					attachments: uniqueDefinitions(
+						expanded.value.flatMap((item) => item.owner.attachments.map((site) => site.definition)),
+					),
 					provides: definition.provides ?? null,
 					origins: selected.map((item) => ({
 						partPath: item.path,
 						declaration: snapshot.location(item.owner.moduleId, item.owner.start, item.owner.end),
 						requires: item.owner.requires,
 						optional: item.owner.optional,
+						attachments: item.owner.attachments.map((site) => ({
+							definition: site.definition,
+							declaration: snapshot.location(item.owner.moduleId, site.start, site.end),
+						})),
 					})),
 				},
 				expanded.gaps,

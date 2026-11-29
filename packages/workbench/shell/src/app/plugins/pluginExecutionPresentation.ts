@@ -203,6 +203,7 @@ export function describePluginRecentUpdate(
 			start: '启动失败',
 			dependency: '被依赖阻塞',
 			drain: '资源清理异常',
+			attachment: '可选接入异常',
 		} as const
 		return {
 			label: `上次更新 · ${stages[first.phase]}`,

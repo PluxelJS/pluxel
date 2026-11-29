@@ -40,7 +40,10 @@ class OwnerInvocationGate {
 			throw new Error('[pluxel/core] Owner invocation admission released without a match')
 		}
 		this.active -= 1
-		if (this.active === 0) this.idle?.resolve()
+		if (this.active === 0 && this.idle) {
+			this.idle.resolve()
+			this.idle = undefined
+		}
 	}
 
 	enter(callSignal?: AbortSignal): OwnerInvocationLease {
@@ -59,6 +62,10 @@ class OwnerInvocationGate {
 		if (!this.lifetime.signal.aborted) {
 			this.lifetime.abort(reason === undefined ? new Error('Plugin owner stopped') : reason)
 		}
+		return this.waitForIdle()
+	}
+
+	waitForIdle(): void | Promise<void> {
 		if (this.active === 0) return
 		this.idle ??= createDeferred<void>()
 		return this.idle.promise
@@ -123,6 +130,11 @@ function requireOwnerInvocationGate(owner: Context): OwnerInvocationGate {
 	gate = new OwnerInvocationGate()
 	ownerInvocations.set(owner, gate)
 	return gate
+}
+
+/** The signal used for work admitted through this owner, even before the first call. */
+export function ownerInvocationSignal(owner: Context): AbortSignal {
+	return requireOwnerInvocationGate(owner).signal
 }
 
 /** @internal Reject stale access without retaining a drain lease. */
@@ -191,6 +203,11 @@ export function admitConsumerInvocation(consumer: Context): ConsumerInvocationAd
 /** @internal Release one consumer admission. */
 export function releaseConsumerInvocation(admission: ConsumerInvocationAdmission): void {
 	admission.release()
+}
+
+/** Drain work started before cancellation while leaving the provider usable by cleanup. */
+export function waitConsumerInvocations(consumer: Context): void | Promise<void> {
+	return consumerInvocations.get(consumer)?.waitForIdle()
 }
 
 /** @internal Invalidate outgoing dependency facades after generation cleanup and drain calls. */

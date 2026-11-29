@@ -38,12 +38,12 @@ export class TodoPlugin extends BasePlugin {
 		const store = await this.ctx.tinybase.open(initial)
 		validateTodos(store)
 		this.store = store
-		this.plugins.use(Audit, (audit) => {
-			this.audit = audit
-			return () => {
+		const audit = this.plugins.optional(Audit)
+		this.audit = audit
+		if (audit)
+			this.ctx.effects.defer(() => {
 				this.audit = undefined
-			}
-		})
+			})
 	}
 
 	snapshot(): TodoSnapshot {

@@ -45,6 +45,8 @@ export type HostPluginReconciliationCode =
 	| 'start-failed'
 	| 'dependency-blocked'
 	| 'drain-failed'
+	| 'attachment-setup-failed'
+	| 'attachment-cleanup-failed'
 	| 'control_analysis_failed'
 	| 'control_source_changed'
 export type HostPluginStatusIssue = Readonly<{
@@ -142,7 +144,9 @@ function createHostPluginStatusProjectionFromView(
 		const issues = issuesByNode.get(key) ?? []
 		issues.push(
 			Object.freeze({
-				id: `lifecycle:${key}:${issue.kind}`,
+				id: issue.attachment
+					? JSON.stringify([key, issue.kind, issue.partPath ?? [], issue.attachment.site])
+					: `lifecycle:${key}:${issue.kind}`,
 				code: issue.kind,
 				message: issue.message,
 			}),

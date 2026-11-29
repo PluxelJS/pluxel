@@ -1,7 +1,13 @@
-import type { PluginNodeSlot } from '../identity'
+import type { PluginDefinitionAddress, PluginNodeSlot } from '../identity'
 import { findErrorPartPath } from '../../../internal/effects-part-path'
 
-export type PluginLifecycleIssuePhase = 'resolve' | 'config' | 'start' | 'dependency' | 'drain'
+export type PluginLifecycleIssuePhase =
+	| 'resolve'
+	| 'config'
+	| 'start'
+	| 'dependency'
+	| 'drain'
+	| 'attachment'
 
 export const PLUGIN_LIFECYCLE_ISSUE_KIND = {
 	ResolveFailed: 'resolve-failed',
@@ -9,6 +15,8 @@ export const PLUGIN_LIFECYCLE_ISSUE_KIND = {
 	StartFailed: 'start-failed',
 	DependencyBlocked: 'dependency-blocked',
 	DrainFailed: 'drain-failed',
+	AttachmentSetupFailed: 'attachment-setup-failed',
+	AttachmentCleanupFailed: 'attachment-cleanup-failed',
 } as const
 
 export type PluginLifecycleIssueKind =
@@ -21,6 +29,7 @@ export type PluginLifecycleErrorInfo = Readonly<{
 	cause?: string
 	/** Present when construction, startup, or cleanup failed inside a PluginPart occurrence. */
 	partPath?: readonly string[]
+	attachment?: Readonly<{ target: PluginDefinitionAddress; site: number }>
 }>
 
 export type PluginLifecycleIssue = Readonly<{
@@ -123,6 +132,9 @@ export function finalizeLifecycleReport(report: MutableLifecycleReport): PluginL
 		const error = issue.error
 			? Object.freeze({
 					name: issue.error.name,
+					...(issue.error.attachment && {
+						attachment: Object.freeze({ ...issue.error.attachment }),
+					}),
 					message: issue.error.message,
 					...(issue.error.stack === undefined ? {} : { stack: issue.error.stack }),
 					...(issue.error.cause === undefined ? {} : { cause: issue.error.cause }),
@@ -144,7 +156,7 @@ export function finalizeLifecycleReport(report: MutableLifecycleReport): PluginL
 }
 
 export function isPluginLifecycleNotStartedIssue(issue: PluginLifecycleIssue): boolean {
-	return issue.kind !== PLUGIN_LIFECYCLE_ISSUE_KIND.DrainFailed
+	return issue.phase !== 'attachment' && issue.kind !== PLUGIN_LIFECYCLE_ISSUE_KIND.DrainFailed
 }
 
 export function isPluginLifecycleBlockedIssue(issue: PluginLifecycleIssue): boolean {

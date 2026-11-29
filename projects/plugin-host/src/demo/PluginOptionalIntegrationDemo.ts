@@ -1,7 +1,7 @@
 // Read this when:
 // - 你需要把 required Plugin 依赖写成 constructor 参数
 // - 你需要用 module-level `definePluginRef<T>()` 表达可选集成
-// - 你需要让可选集成的订阅随 consumer effects 自动清理
+// - 你需要让可选集成的订阅随任一方退出自动清理，同时保留运行中的 consumer
 
 import {
 	BasePlugin,
@@ -63,7 +63,7 @@ export class PluginOptionalIntegrationConsumer extends BasePlugin {
 
 	override init(): void {
 		this.log.info('consumer init')
-		this.plugins.use(OptionalProvider, (provider) => {
+		this.plugins.attachTo(OptionalProvider, (provider) => {
 			this.log.info('optional provider attached', {
 				provider: formatPluginNodeReference(provider.ctx.pluginInfo.nodeAddress),
 			})

@@ -50,7 +50,7 @@ function definePlugin(name: string, deps?: readonly PluginFixture[]): PluginFixt
 	class P extends BasePlugin {}
 	Plugin({ displayName: name })(P)
 	__setPluginDefinition(P, {
-		abiVersion: 2,
+		abiVersion: 3,
 		kind: 'plugin',
 		definition: {
 			entry: {
@@ -127,7 +127,7 @@ function createConfiguredPlugin() {
 
 	Plugin({ displayName: 'BenchConfigured' })(P)
 	__setPluginDefinition(P, {
-		abiVersion: 2,
+		abiVersion: 3,
 		kind: 'plugin',
 		definition: {
 			entry: {
@@ -138,7 +138,7 @@ function createConfiguredPlugin() {
 			exportName: 'BenchConfigured',
 		},
 	})
-	__setPluginConfig(P, { abiVersion: 2, fieldName: 'config', schema: passthroughSchema })
+	__setPluginConfig(P, { abiVersion: 3, fieldName: 'config', schema: passthroughSchema })
 
 	return {
 		plugin: pluginFixture(P),

@@ -34,6 +34,7 @@ export function candidate(
 	options: {
 		requires?: readonly PluginDefinitionAddress[]
 		optional?: readonly PluginDefinitionAddress[]
+		attachments?: readonly PluginDefinitionAddress[]
 		provides?: PluginDefinitionAddress
 		forkable?: boolean
 	} = {},
@@ -46,6 +47,7 @@ export function candidate(
 			displayName: address.exportName,
 			requires: Object.freeze([...(options.requires ?? [])]),
 			optional: Object.freeze([...(options.optional ?? [])]),
+			attachments: Object.freeze([...(options.attachments ?? [])]),
 			...(options.provides ? { provides: options.provides } : {}),
 			parts: Object.freeze([]),
 			forkable: options.forkable ?? false,

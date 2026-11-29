@@ -38,7 +38,6 @@ type PartConstructionFrame = {
 }
 
 const partConstructionStack: PartConstructionFrame[] = []
-const pluginPartContexts = new WeakSet<Context>()
 
 type ChildScopeFactory = {
 	[EFFECTS_CHILD_SCOPE](ctx: Context, meta?: EffectsMeta): EffectsScope
@@ -74,7 +73,6 @@ function createPartContext(parent: Context, path: PartPath): Context {
 	}))
 	inheritPinnedPluginInfo(ctx, parent)
 	Object.preventExtensions(ctx)
-	pluginPartContexts.add(ctx)
 	return ctx
 }
 
@@ -130,13 +128,19 @@ class PluginPartConstructionError extends Error {
 	}
 }
 
+declare const PART_HOST: unique symbol
+
 /** @internal Author DSL type; intentionally absent from package root exports. */
-export interface PluginParts<_Host extends PluginPartHost> {
-	/** The returned Part's own Host generic remains the source of host typing. */
-	use<P extends PluginPart<any, any>>(Part: PluginPartClass<P>): P
+export interface PluginParts<Host extends PluginPartHost> {
+	readonly [PART_HOST]: Host
+	use<P extends PluginPart<any, any>>(
+		this: { readonly [PART_HOST]: NoInfer<P>[typeof PART_HOST] },
+		Part: PluginPartClass<P>,
+	): P
 }
 
 class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Host> {
+	declare readonly [PART_HOST]: Host
 	readonly #entries: PartEntry[] = []
 	#cursor = 0
 
@@ -274,6 +278,9 @@ export abstract class PluginPart<
 	Host extends PluginPartHost = BasePlugin,
 	C extends Context = PluginContext,
 > {
+	/** Type-only witness for checking the immediate parent at the mount. */
+	declare readonly [PART_HOST]: Host
+
 	protected constructor() {
 		const frame = partConstructionStack.at(-1)
 		if (!frame || frame.consumed || new.target !== frame.expectedPart) {
@@ -312,7 +319,11 @@ export abstract class PluginPart<
 
 	protected get plugins(): OptionalPluginBindings {
 		const state = pluginPartStateOf(this)
-		return (state.optional ??= new OptionalPluginBindings(state.ctx, () => state.initActive))
+		return (state.optional ??= new OptionalPluginBindings(
+			state.ctx,
+			() => state.initActive,
+			state.path,
+		))
 	}
 
 	protected get configs(): PluginConfigs {
@@ -360,11 +371,6 @@ export function createRootPluginParts(
 		resolveRequirement,
 		partContexts,
 	)
-}
-
-/** @internal Runtime capability guard; does not expose occurrence attribution. */
-export function isPluginPartContext(ctx: Context): boolean {
-	return pluginPartContexts.has(ctx)
 }
 
 /** @internal Core test helper; deliberately not exported from a package entry point. */

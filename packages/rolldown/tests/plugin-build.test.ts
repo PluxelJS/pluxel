@@ -56,7 +56,7 @@ const buildFixtures = {
 		...fixturePackage('pluxel-plugin-beta', '0.5.0', ['.']),
 		'node_modules/@pluxel/core/index.d.ts': `
 export declare class BasePlugin {
- protected readonly plugins: { use<T>(ref:{readonly type?:T}, callback:(plugin:T)=>unknown):void }
+ protected readonly plugins: { optional<T>(ref:{readonly type?:T}):T|undefined }
  protected readonly parts: { use<T extends object>(part:Function & {readonly prototype:T}):T }
 }
 export declare class PluginPart<Owner extends BasePlugin> extends BasePlugin {}
@@ -139,13 +139,13 @@ export declare function Plugin(options?:unknown):ClassDecorator
 			'const Beta = definePluginRef<BetaPlugin>()',
 			'class AlphaPart extends PluginPart<FixturePlugin> {',
 			'  constructor(readonly alpha: AlphaPlugin) { super() }',
-			'  init() { this.plugins.use(Alpha, () => undefined) }',
+			'  init() { this.plugins.optional(Alpha) }',
 			'}',
 			"@Plugin({ displayName: 'FixturePlugin' })",
 			'export class FixturePlugin extends BasePlugin {',
 			'  readonly first = this.parts.use(AlphaPart)',
 			'  readonly second = this.parts.use(AlphaPart)',
-			'  init() { this.plugins.use(Beta, () => undefined) }',
+			'  init() { this.plugins.optional(Beta) }',
 			'}',
 			'',
 		].join('\n'),

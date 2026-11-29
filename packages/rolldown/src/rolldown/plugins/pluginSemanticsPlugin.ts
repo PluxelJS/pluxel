@@ -120,12 +120,20 @@ export type PluginDependencyMode = 'required' | 'optional'
 
 export type { PluginDefinitionAddress, PluginEntryAddress } from '@pluxel/core'
 
+type AttachmentSite = Readonly<{
+	definition: PluginDefinitionAddress
+	start: number
+	end: number
+	callbackEnd: number
+}>
+
 export type PluginSemanticDefinition = {
 	readonly className: string
 	readonly kind: 'plugin' | 'abstract'
 	readonly definition: PluginDefinitionAddress
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments?: readonly PluginDefinitionAddress[]
 	readonly provides?: PluginDefinitionAddress
 }
 
@@ -281,6 +289,7 @@ type PartOwnerFacts = Readonly<{
 type PartOptionalFacts = Readonly<{
 	readonly className: string
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments?: readonly PluginDefinitionAddress[]
 }>
 type PartRequiredFacts = Readonly<{
 	readonly className: string
@@ -291,6 +300,7 @@ type DependencyInventoryNode = Readonly<{
 	readonly kind: 'plugin' | 'part'
 	readonly requires: readonly PluginDefinitionAddress[]
 	readonly optional: readonly PluginDefinitionAddress[]
+	readonly attachments?: readonly PluginDefinitionAddress[]
 	readonly parts: readonly (string | undefined)[]
 	readonly forkable?: boolean
 }>
@@ -417,6 +427,9 @@ export function createPluginSemanticsPlugin(
 	const plugin: ViteCompatPlugin = {
 		name: 'pluxel:plugin-semantics',
 		enforce: 'pre',
+		configureVitest({ defineCacheKeyGenerator }) {
+			defineCacheKeyGenerator(() => `pluxel:plugin-lowering:${PLUGIN_LOWERING_ABI_VERSION}`)
+		},
 		async buildStart() {
 			if (activeArtifactGeneration) {
 				this.error(
@@ -1012,6 +1025,7 @@ export type InspectedSemanticOwner = Readonly<{
 	end: number
 	requires: readonly PluginDefinitionAddress[]
 	optional: readonly PluginDefinitionAddress[]
+	attachments: readonly AttachmentSite[]
 	parts: readonly Readonly<{
 		fieldName: string
 		partName: string
@@ -1289,6 +1303,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			end: numberPosition(raw.node.end, options.error, 'class end'),
 			requires: [] as readonly PluginDefinitionAddress[],
 			optional: [] as readonly PluginDefinitionAddress[],
+			attachments: [] as readonly AttachmentSite[],
 			parts: occurrences.map((occurrence, index) => {
 				const [moduleId, className] = targets[index]?.split('\0') ?? []
 				const member = arrayOf((raw.node.body as AstNode).body).find((value) => {
@@ -1306,6 +1321,18 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 				}
 			}),
 		}
+		const declarations =
+			raw.marked || raw.pluginPartSubclass
+				? optionalDeclarations(raw, refAddresses, id, options.error)
+				: { optional: [], attachments: [] }
+		const { optional, attachments } = declarations
+		owner.optional = optional
+		owner.attachments = attachments
+		const targetsByKey = new Map(
+			attachments.map(({ definition }) => [definitionKey(definition), definition]),
+		)
+		const attachmentFacts =
+			attachments.length > 0 ? { attachments: [...targetsByKey.values()] } : {}
 		if (raw.marked || raw.abstract || raw.pluginPartSubclass) owners.push(owner)
 		if (occurrences.length > 0) {
 			partOwners.push({ className: raw.name, occurrences })
@@ -1314,15 +1341,15 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			validatePluginPartConstructor(raw, id, options.error)
 			const requires = await constructorRequirements(raw, analysis, id, options, requiredSources)
 			if (requires.length > 0) partRequired.push({ className: raw.name, requires })
-			const optional = optionalRequirements(raw, analysis, refAddresses, id, options.error)
-			if (optional.length > 0) partOptional.push({ className: raw.name, optional })
+			if (optional.length > 0 || attachments.length > 0)
+				partOptional.push({ className: raw.name, optional, ...attachmentFacts })
 			owner.requires = requires
-			owner.optional = optional
 			dependencyInventory.push({
 				key: originKey(id, raw.name),
 				kind: 'part',
 				requires,
 				optional,
+				...attachmentFacts,
 				parts: targets,
 			})
 		}
@@ -1340,11 +1367,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 		const requires = raw.marked
 			? await constructorRequirements(raw, analysis, id, options, requiredSources)
 			: []
-		const optional = raw.marked
-			? optionalRequirements(raw, analysis, refAddresses, id, options.error)
-			: []
 		owner.requires = requires
-		owner.optional = optional
 		const provides = raw.marked ? await markerProvider(raw, analysis, id, options) : undefined
 		definitions.push({
 			className: raw.name,
@@ -1352,6 +1375,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 			definition: address,
 			requires,
 			optional,
+			...attachmentFacts,
 			...(provides ? { provides } : {}),
 		})
 		if (raw.marked) {
@@ -1360,6 +1384,7 @@ async function analyzeSemanticModule(options: SemanticModuleOptions) {
 				kind: 'plugin',
 				requires,
 				optional,
+				...attachmentFacts,
 				parts: targets,
 				forkable,
 			})
@@ -1388,6 +1413,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 		partOwners,
 		partRequired,
 		partOptional,
+		owners,
 	} = await analyzeSemanticModule(options)
 	const serviceLowering = await lowerServiceModule({
 		code: options.code,
@@ -1405,6 +1431,9 @@ async function lowerModule(options: SemanticModuleOptions) {
 		text: `__pluxelDefinePluginRef(${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_VERSION, definition })})`,
 	}))
 	const transformed = new MagicString(options.code)
+	for (const owner of owners)
+		for (const site of owner.attachments)
+			transformed.appendLeft(site.callbackEnd, `, ${site.start}`)
 	for (const replacement of serviceLowering.replacements)
 		transformed.overwrite(replacement.start, replacement.end, replacement.text)
 	for (const replacement of replacements)
@@ -1450,6 +1479,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 					definition: definition.definition,
 					constructorRequires: definition.requires,
 					optional: definition.optional,
+					...(definition.attachments && { attachments: definition.attachments }),
 					...(definition.provides ? { provides: definition.provides } : {}),
 				})});\n`,
 			)
@@ -1469,7 +1499,7 @@ async function lowerModule(options: SemanticModuleOptions) {
 		}
 		for (const part of partOptional) {
 			lines.push(
-				`__pluxelSetPluginPartOptional(${part.className}, ${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_VERSION, optional: part.optional })});`,
+				`__pluxelSetPluginPartOptional(${part.className}, ${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_VERSION, optional: part.optional, ...(part.attachments && { attachments: part.attachments }) })});`,
 			)
 		}
 		transformed.append(`\n${lines.join('\n')}\n`)
@@ -1493,6 +1523,7 @@ function packageDefinitionDependencies(
 	if (!root) return undefined
 	const requires = new Map<string, PluginDefinitionAddress>()
 	const optional = new Map<string, PluginDefinitionAddress>()
+	const attachments = new Map<string, PluginDefinitionAddress>()
 	const visited = new Set<string>()
 	const active = new Set<string>()
 	function visit(owner: string | undefined): boolean {
@@ -1502,6 +1533,8 @@ function packageDefinitionDependencies(
 		if (!node) return false
 		active.add(owner)
 		for (const address of node.requires) requires.set(pluginDefinitionIndexKey(address), address)
+		for (const address of node.attachments ?? [])
+			attachments.set(pluginDefinitionIndexKey(address), address)
 		for (const address of node.optional) optional.set(pluginDefinitionIndexKey(address), address)
 		if (!node.parts.every(visit)) return false
 		active.delete(owner)
@@ -1514,6 +1547,7 @@ function packageDefinitionDependencies(
 		// Core visits the owner's constructor first, then Part occurrences depth-first.
 		requires: [...requires.values()],
 		optional: [...optional.values()],
+		...(attachments.size > 0 && { attachments: [...attachments.values()] }),
 		...(provides && { provides }),
 		...(root.forkable !== undefined && { forkable: root.forkable }),
 	}
@@ -1539,6 +1573,7 @@ function collectReachablePackageDependencies(
 		const node = inventory.get(key)
 		if (!node) return
 		for (const address of node.optional) record(address, 'optional')
+		for (const address of node.attachments ?? []) record(address, 'optional')
 		for (const address of node.requires) record(address, 'required')
 		for (const part of node.parts) if (part !== undefined) visit(part)
 	}
@@ -1872,63 +1907,89 @@ async function constructorRequirements(
 	return out
 }
 
-function optionalRequirements(
+function optionalDeclarations(
 	raw: RawClass,
-	analysis: ModuleAnalysis,
 	refs: ReadonlyMap<string, PluginDefinitionAddress>,
 	id: string,
 	error: (message: string) => never,
-): PluginDefinitionAddress[] {
-	const members = arrayOf((raw.node.body as AstNode | undefined)?.body)
-	const init = members.find(
-		(value) =>
-			(value as AstNode).type === 'MethodDefinition' &&
-			propertyName((value as AstNode).key) === 'init',
-	) as AstNode | undefined
-	const addresses: PluginDefinitionAddress[] = []
-	const seen = new Set<string>()
-	const directCalls = new Set<unknown>()
-	for (const member of members) {
-		if ((member as AstNode).type !== 'MethodDefinition') continue
-		const body = ((member as AstNode).value as AstNode | undefined)?.body as AstNode | undefined
-		for (const statement of arrayOf(body?.body)) {
-			const call = directPluginsUse(statement as AstNode)
-			if (!call) continue
-			directCalls.add(call.start)
-			if (member !== init) {
-				error(`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() is only allowed in init()`)
-			}
+): { optional: PluginDefinitionAddress[]; attachments: AttachmentSite[] } {
+	const optional = new Map<string, PluginDefinitionAddress>()
+	const attachments: AttachmentSite[] = []
+	const accepted = new Set<AstNode>()
+	const directFacades = new Set<AstNode>()
+	const member = arrayOf((raw.node.body as AstNode).body).find((item) => {
+		const method = item as AstNode
+		return (
+			method.type === 'MethodDefinition' && !method.static && propertyName(method.key) === 'init'
+		)
+	}) as AstNode | undefined
+	const body = (member?.value as AstNode | undefined)?.body as AstNode | undefined
+	for (const item of arrayOf(body?.body)) {
+		const statement = item as AstNode
+		const variable = statement.type === 'VariableDeclaration' && statement.kind === 'const'
+		const values = variable
+			? arrayOf(statement.declarations).map((declarator) => (declarator as AstNode).init)
+			: statement.type === 'ExpressionStatement'
+				? [statement.expression]
+				: []
+		for (const value of values) {
+			const call = value as AstNode | undefined
+			if (!call || call.type !== 'CallExpression') continue
+			const method = optionalPluginMethod(call)
+			if (method !== 'optional' && method !== 'attachTo') continue
+			if (method === 'attachTo' && variable) continue
 			const args = arrayOf(call.arguments)
-			const refName = readIdentifier(args[0])
-			const callback = args[1] as AstNode | undefined
-			if (args.length !== 2 || !refName || !refs.has(refName)) {
+			const ref = readIdentifier(args[0])
+			const definition = ref && refs.get(ref)
+			if (!definition || args.length !== (method === 'optional' ? 1 : 2))
 				error(
-					`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() requires a module-level PluginRef and one callback`,
+					`[pluxel:plugin-ref] ${id} ${raw.name} plugins.${method}() requires a module-level PluginRef${method === 'attachTo' ? ' and one callback' : ''}`,
 				)
+			accepted.add(call)
+			directFacades.add((call.callee as AstNode).object as AstNode)
+			if (method === 'optional') {
+				optional.set(definitionKey(definition), definition)
+				continue
 			}
+			const argument = args[1] as AstNode
+			let setup = argument
+			while (setup.type === 'ParenthesizedExpression') setup = setup.expression as AstNode
 			if (
-				(callback?.type !== 'ArrowFunctionExpression' && callback?.type !== 'FunctionExpression') ||
-				callback.async === true
-			) {
-				error(`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() callback must be synchronous`)
-			}
-			const address = refs.get(refName)!
-			const key = definitionKey(address)
-			if (!seen.has(key)) {
-				seen.add(key)
-				addresses.push(address)
-			}
+				(setup.type !== 'ArrowFunctionExpression' && setup.type !== 'FunctionExpression') ||
+				setup.async ||
+				setup.generator
+			)
+				error(
+					`[pluxel:plugin-ref] ${id} ${raw.name} plugins.attachTo() callback must be synchronous`,
+				)
+			attachments.push({
+				definition,
+				start: numberPosition(call.start, error, 'attachTo start'),
+				end: numberPosition(call.end, error, 'attachTo end'),
+				callbackEnd: numberPosition(argument.end, error, 'attachTo callback end'),
+			})
 		}
 	}
 	walkAst(raw.node, (node) => {
-		if (node.type !== 'CallExpression' || !isPluginsUseCall(node)) return
-		if (!directCalls.has(node.start)) {
+		if (
+			node.type === 'MemberExpression' &&
+			propertyName(node.property) === 'plugins' &&
+			(node.object as AstNode)?.type === 'ThisExpression' &&
+			!directFacades.has(node)
+		)
+			error(`[pluxel:plugin-ref] ${id} ${raw.name} use this.plugins directly in init()`)
+		if (node.type !== 'CallExpression') return
+		const method = optionalPluginMethod(node)
+		if (method === 'use')
 			error(
-				`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() must be a direct statement in init()`,
+				`[pluxel:plugin-ref] ${id} ${raw.name} plugins.use() was removed; choose optional() or attachTo()`,
 			)
-		}
+		if (method && !accepted.has(node))
+			error(
+				`[pluxel:plugin-ref] ${id} ${raw.name} plugins.${method}() must be a direct statement in init()${method === 'optional' ? ' or a direct const initializer' : ''}`,
+			)
 	})
-	return addresses
+	return { optional: [...optional.values()], attachments }
 }
 
 async function markerProvider(
@@ -2661,25 +2722,19 @@ function isPartsUseCall(expression: AstNode): boolean {
 	return (host.object as AstNode | undefined)?.type === 'ThisExpression'
 }
 
-function directPluginsUse(statement: AstNode): AstNode | undefined {
-	if (statement.type !== 'ExpressionStatement') return undefined
-	const expression = statement.expression as AstNode | undefined
-	if (expression?.type !== 'CallExpression') return undefined
-	const callee = expression.callee as AstNode | undefined
-	if (callee?.type !== 'MemberExpression' || propertyName(callee.property) !== 'use')
-		return undefined
+function optionalPluginMethod(call: AstNode): 'optional' | 'attachTo' | 'use' | undefined {
+	const callee = call.callee as AstNode | undefined
+	if (callee?.type !== 'MemberExpression') return undefined
 	const host = callee.object as AstNode | undefined
-	if (host?.type !== 'MemberExpression' || propertyName(host.property) !== 'plugins')
+	if (
+		host?.type !== 'MemberExpression' ||
+		propertyName(host.property) !== 'plugins' ||
+		(host.object as AstNode | undefined)?.type !== 'ThisExpression'
+	)
 		return undefined
-	return (host.object as AstNode | undefined)?.type === 'ThisExpression' ? expression : undefined
-}
-
-function isPluginsUseCall(expression: AstNode): boolean {
-	const callee = expression.callee as AstNode | undefined
-	if (callee?.type !== 'MemberExpression' || propertyName(callee.property) !== 'use') return false
-	const host = callee.object as AstNode | undefined
-	if (host?.type !== 'MemberExpression' || propertyName(host.property) !== 'plugins') return false
-	return (host.object as AstNode | undefined)?.type === 'ThisExpression'
+	const name = propertyName(callee.property)
+	if (name === 'optional' || name === 'attachTo' || name === 'use') return name
+	return undefined
 }
 
 function parameterTypeName(value: unknown): string | undefined {

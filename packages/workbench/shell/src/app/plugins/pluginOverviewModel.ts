@@ -107,7 +107,7 @@ const LIFECYCLE_FAILURES = new Set<string>([
 
 export type PluginAttention = Readonly<{
 	tone: 'error' | 'pending'
-	label: '运行异常' | '依赖阻塞' | '装配问题' | '不可用' | '等待启动'
+	label: '接入异常' | '运行异常' | '依赖阻塞' | '装配问题' | '不可用' | '等待启动'
 	message: string | null
 }>
 
@@ -122,6 +122,11 @@ export function pluginAttention(
 			label: failure.code === 'dependency-blocked' ? '依赖阻塞' : '运行异常',
 			message: failure.message,
 		}
+	const attachment = plugin.issues.find(
+		(issue) =>
+			issue.code === 'attachment-setup-failed' || issue.code === 'attachment-cleanup-failed',
+	)
+	if (attachment) return { tone: 'error', label: '接入异常', message: attachment.message }
 	if (plugin.availability === 'unavailable')
 		return { tone: 'error', label: '不可用', message: plugin.issues[0]?.message ?? null }
 	if (plugin.issues[0])

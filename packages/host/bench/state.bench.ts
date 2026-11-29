@@ -24,6 +24,7 @@ const forkProjectionCandidate = Object.freeze({
 		displayName: 'ForkProjectionProvider',
 		requires: Object.freeze([]),
 		optional: Object.freeze([]),
+		attachments: Object.freeze([]),
 		parts: Object.freeze([]),
 		forkable: true,
 	}),

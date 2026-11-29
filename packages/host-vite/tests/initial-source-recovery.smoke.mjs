@@ -47,7 +47,7 @@ export default defineHostApplication(() => ({plugins:[],sources:[{directory:'./e
 	)
 	await mkdir(join(root, 'entries'))
 	const source = join(root, 'entries/broken.entry.mjs')
-	const valid = `import { BasePlugin, Plugin } from '@pluxel/core'; import { __setPluginDefinition } from '@pluxel/core/toolchain'; export class Recovered extends BasePlugin {}; Plugin()(Recovered); __setPluginDefinition(Recovered, {abiVersion:2,kind:'plugin',definition:{entry:{kind:'source-entry',sourceSpace:'fixture',path:'recovered.mjs'},exportName:'Recovered'}});`
+	const valid = `import { BasePlugin, Plugin } from '@pluxel/core'; import { __setPluginDefinition } from '@pluxel/core/toolchain'; export class Recovered extends BasePlugin {}; Plugin()(Recovered); __setPluginDefinition(Recovered, {abiVersion:3,kind:'plugin',definition:{entry:{kind:'source-entry',sourceSpace:'fixture',path:'recovered.mjs'},exportName:'Recovered'}});`
 	await writeFile(source, `import './missing.mjs'; ${valid}`)
 	server = await createServer({
 		root,

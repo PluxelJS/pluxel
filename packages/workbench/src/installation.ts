@@ -3,7 +3,7 @@ import { defineHostService, type HostService } from '@pluxel/host'
 import { assertWorkbenchApplicationRuntime } from '@pluxel/host/internal/shared-runtime'
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
 import type { Context } from '@pluxel/core'
-import { isPluginPartContext, resolveContextService } from '@pluxel/core/internal'
+import { isPluginGenerationContext, resolveContextService } from '@pluxel/core/internal'
 import type { WorkbenchInstallOptions, WorkbenchBackend } from './services/workbench'
 import type {
 	AnyWorkbenchDefinition,
@@ -37,9 +37,9 @@ export function createWorkbenchService(
 							definition: Definition,
 							...bindings: WorkbenchPublishBindings<Definition>
 						) {
-							if (isPluginPartContext(owner)) {
+							if (!isPluginGenerationContext(owner)) {
 								throw new Error(
-									'[workbench] PluginPart cannot publish Workbench entries; aggregate them in the owning Plugin definition.',
+									'[workbench] Publish Workbench entries from the owning Plugin generation.',
 								)
 							}
 							return backend.publish(owner, definition, ...bindings)

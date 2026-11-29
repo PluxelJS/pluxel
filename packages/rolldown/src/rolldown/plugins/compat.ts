@@ -3,6 +3,7 @@ export type ViteCompatPlugin<A = any> = import('rolldown').Plugin<A> & {
 	 * Vite-only hook ordering; ignored by plain rolldown typing.
 	 */
 	enforce?: unknown
+	configureVitest?(context: { defineCacheKeyGenerator(generate: () => string): void }): void
 	/**
 	 * Vite-only hook; ignored by rolldown.
 	 */

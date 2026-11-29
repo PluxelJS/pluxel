@@ -28,6 +28,7 @@ export type {
 	CorePluginLifecycleOperation,
 } from './plugins/runtime/plugin-service/HostLifecycle'
 export {
+	isPluginGenerationContext,
 	requirePluginGenerationInfo,
 	type PluginGenerationInfo,
 } from './plugins/runtime/PluginDefinitions'
@@ -70,7 +71,6 @@ export {
 } from './services/definition'
 export { createGenerationContext, createOwnerContext } from './context/context-factory'
 export { getPluginGenerationContext } from './plugins/composition/BasePlugin'
-export { isPluginPartContext } from './plugins/composition/PluginPart'
 export { createCoreContextHostWithFacilities } from './context/core-plan'
 export { prepareCoreContext } from './context/core-logging'
 export { clearOutboundHttpNode } from './http/host'

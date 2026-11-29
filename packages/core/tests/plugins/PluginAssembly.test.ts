@@ -173,9 +173,8 @@ export class OptionalCounterClient extends BasePlugin {
 	connected = false
 
 	protected override init() {
-		this.plugins.use(DefaultCounter, () => {
-			this.connected = true
-		})
+		const counter = this.plugins.optional(DefaultCounter)
+		this.connected = counter !== undefined
 	}
 }
 

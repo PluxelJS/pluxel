@@ -319,10 +319,21 @@ function closeGenerationInvocations(
 	return Promise.all(drains)
 }
 
+// Both endpoint actors must finish the same attachment before either releases its own resources.
+const attachmentDrains = new WeakMap<Context, Set<() => Promise<void>>>()
+
+export function generationAttachmentDrains(ctx: Context): Set<() => Promise<void>> {
+	let drains = attachmentDrains.get(ctx)
+	if (!drains) attachmentDrains.set(ctx, (drains = new Set()))
+	return drains
+}
+
 export async function drainPluginGeneration(
 	ctx: Context,
 	parts: ReadonlySet<Context>,
 ): Promise<void> {
+	const drains = attachmentDrains.get(ctx)
+	if (drains?.size) await Promise.all(Array.from(drains, (close) => close()))
 	await closeGenerationInvocations(ctx, parts, closeOwnerInvocations)
 	try {
 		await ctx.effects.dispose()

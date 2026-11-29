@@ -1,5 +1,5 @@
 import type { Context as PluxelContext } from '@pluxel/core'
-import { isPluginPartContext } from '@pluxel/core/internal'
+import { isPluginGenerationContext } from '@pluxel/core/internal'
 import { pinOwnerContext } from '../../../internal'
 import type { AdminAccessService } from './AdminAccessService'
 import type { ManagementAccessProvider, ManagementAccessRegistration } from './types'
@@ -14,7 +14,7 @@ export class ManagementAccessService {
 	}
 
 	provide(provider: ManagementAccessProvider): ManagementAccessRegistration {
-		if (!this.ctx.pluginInfo || isPluginPartContext(this.ctx)) {
+		if (!isPluginGenerationContext(this.ctx)) {
 			throw new TypeError(
 				'[pluxel/runtime] Management access providers must be registered by a Plugin generation.',
 			)

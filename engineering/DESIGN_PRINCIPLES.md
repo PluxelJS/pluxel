@@ -46,7 +46,7 @@ provider 先启动、后停止；required failure 只阻塞 dependent closure。
 
 ## 可选能力关闭即无运行成本
 
-关闭的可选服务不加入 Context 安装集合，也不创建 backend、compiler、watcher、route、transport 或持久状态。optional callback 未执行时，Plugin 仍能完成核心生命周期；业务 API 和状态独立于可选 Workbench。
+关闭的可选服务不加入 Context 安装集合，也不创建 backend、compiler、watcher、route、transport 或持久状态。可选提供方缺席时，Plugin 仍能完成核心生命周期；业务 API 和状态独立于可选 Workbench。
 
 启用 Workbench 时遵守固定 Cap’n Web/WebSocket、MF2 Manifest/Snapshot 与 React Bridge 规则。Content-only definition 走无 renderer、零 MF 路径，详见 [Workbench](WORKBENCH.md)。
 

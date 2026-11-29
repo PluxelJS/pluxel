@@ -6,7 +6,7 @@
 
 Core 将工具链生成的 frozen candidate 接纳为 immutable definition/node record，维护 monotonic definition revision、default/fork、provider default、dependency override 和原子 graph commit。启动按 provider-first，停止按 consumer-first，结果进入 `CommitSummary`。
 
-每个 generation 拥有 instance、Context、caller facade、admission gate 和 effects。Core 还拥有 Part containment、constructor requirement lifting、composite config、init-time optional resolution 及内部 commit subscription。FS、TinyBase 和所选日志的资源规则分别见 [FS](FS.md)、[TinyBase](TINYBASE.md)、[Logging](LOGGING.md)。
+每个 generation 拥有 instance、Context、caller facade、admission gate 和 effects。Core 还拥有 Part containment、constructor requirement lifting、composite config、初始化时的可选依赖解析、运行期可选接入 及内部 commit subscription。FS、TinyBase 和所选日志的资源规则分别见 [FS](FS.md)、[TinyBase](TINYBASE.md)、[Logging](LOGGING.md)。
 
 ## 不负责
 
@@ -42,7 +42,7 @@ Core effects/commit hooks 管理固定 FS、TinyBase 与 Vault：首次操作按
 
 身份与 codec 由 [Plugin Identity](PLUGIN_IDENTITY.md) 维护。Core intern address 后以 slot object 查图；展示名称和 constructor object 不作 graph key。
 
-required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。optional edges 只来自 lowered module-level、non-exported `definePluginRef<T>()`，同样聚合到 owner。
+required edges 只来自 semantic lowering 的 constructor value-import provenance。root direct requirements 保持参数顺序，reachable Part requirements 按 definition 聚合到 owner graph；Part 不创建 node。`plugins.optional(Ref)` 的重启边同样聚合到 owner。`plugins.attachTo(Ref, setup)` 按目标索引声明，独立追踪每个声明和每次 Part 挂载，只在实际建立接入时创建子 Context。[生命周期](CORE_LIFECYCLE_SEMANTICS.md)
 
 `isRunning/getInstance/resolvedDependencies/resolvePluginNode/isMaterialized/watch` 使用 non-creating lookup；未知地址、constructor 或拒绝的 restart/remove/binding 不留下 slot。只有 materialize 和显式 internal intern 创建 slot。未 lowering 的 Plugin 明确失败。
 

@@ -14,13 +14,22 @@ import type { PluginReconciliationIssue } from './reconcile'
 import type { HostPersistenceResult } from './persistence'
 import { HOST_POLICY_FIELDS, type HostPolicyField } from './policy'
 
-const LIFECYCLE_PHASES = ['resolve', 'config', 'start', 'dependency', 'drain'] as const
+const LIFECYCLE_PHASES = [
+	'resolve',
+	'config',
+	'start',
+	'dependency',
+	'drain',
+	'attachment',
+] as const
 const LIFECYCLE_KINDS = [
 	'resolve-failed',
 	'config-failed',
 	'start-failed',
 	'dependency-blocked',
 	'drain-failed',
+	'attachment-setup-failed',
+	'attachment-cleanup-failed',
 ] as const
 
 /** Complete application facts shared by SDK, management RPC and UI consumers. */
@@ -287,10 +296,20 @@ function lifecycleIssue(input: unknown, label: string): PluginApplyLifecycleIssu
 
 function lifecycleError(input: unknown, label: string): PluginApplyLifecycleErrorInfo {
 	const value = object(input, label)
-	shape(value, ['name', 'message'], ['stack', 'cause', 'partPath'], label)
+	shape(value, ['name', 'message'], ['stack', 'cause', 'partPath', 'attachment'], label)
+	let attachment: PluginApplyLifecycleErrorInfo['attachment']
+	if (value.attachment !== undefined) {
+		const item = object(value.attachment, `${label}.attachment`)
+		shape(item, ['target', 'site'], [], `${label}.attachment`)
+		attachment = Object.freeze({
+			target: definitionAddress(item.target, `${label}.attachment.target`),
+			site: nonNegativeInteger(item.site, `${label}.attachment.site`),
+		})
+	}
 	return Object.freeze({
 		name: text(value.name, `${label}.name`),
 		message: text(value.message, `${label}.message`),
+		...(attachment && { attachment }),
 		...(value.stack === undefined ? {} : { stack: text(value.stack, `${label}.stack`) }),
 		...(value.cause === undefined ? {} : { cause: text(value.cause, `${label}.cause`) }),
 		...(value.partPath === undefined

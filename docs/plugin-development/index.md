@@ -9,7 +9,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 
 插件通过 Context 使用框架内建能力。移植插件时，先核对目标宿主提供的网络、存储和日志后端。 [跨平台宿主契约](../host/runtime-portability.md)
 
-- **[依赖与拓扑](./model.md)**：通过构造函数参数直接注入必需依赖；通过 `definePluginRef` 接入可选依赖，构建清晰的拓扑图。
+- **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、用 `optional` 读取初始化所需的可选依赖，用 `attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
 - **[生命周期与清理](./lifecycle.md)**：通过 `init()` 钩子启动后台任务，使用 `ctx.effects.defer()` 登记资源释放回调，确保热重载与退出时无泄漏。
 - **[配置模型](./configuration.md)**：使用 Valibot Schema 统一定义配置类型、默认值、运行时校验与 Workbench 管理表单。
 - **[事件通知](./events.md)**：利用 `ctx.events` 广播或订阅跨插件事件，松耦合串联业务流程。
