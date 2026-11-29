@@ -203,11 +203,6 @@
 	height: 18px;
 	justify-content: center;
 	padding: 0;
-	transition:
-		background-color 120ms ease,
-		border-color 120ms ease,
-		color 120ms ease,
-		transform 120ms ease;
 	width: 18px;
 }
 
@@ -216,7 +211,6 @@
 	border-color: var(--plx-selected-border);
 	color: var(--mantine-color-text);
 	outline: none;
-	transform: scale(1.03);
 }
 
 .plx-pluginCatalog__rowSelector[data-selected='true'] {

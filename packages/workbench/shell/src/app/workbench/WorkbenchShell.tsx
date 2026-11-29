@@ -1,4 +1,4 @@
-import { isLocale, locales, m } from '#i18n'
+import { m } from '#i18n'
 import { Workbench, useWorkbenchState, type WorkbenchProps } from '@worksplit/react'
 import {
 	ActionIcon,
@@ -6,7 +6,6 @@ import {
 	Badge,
 	Button,
 	Group,
-	Indicator,
 	Menu,
 	Modal,
 	Popover,
@@ -54,7 +53,7 @@ export function WorkbenchShell() {
 	const session = useWorkspaceSession()
 	const navigation = useWorkbenchNavigation()
 	const product = useProduct()
-	const { locale, setLocale } = useAppLocale()
+	const { locale } = useAppLocale()
 	const messageOptions = { locale }
 	const duplicateTabLabel = m['workspace.duplicateTab']({}, messageOptions)
 	const previewLabel = m['workspace.preview']({}, messageOptions)
@@ -418,20 +417,6 @@ export function WorkbenchShell() {
 							<Menu.Item onClick={resetLayout}>
 								{m['layout.resetMenu']({}, messageOptions)}
 							</Menu.Item>
-							<Menu.Divider />
-							<Menu.Label>{m['language.label']({}, messageOptions)}</Menu.Label>
-							<Menu.RadioGroup
-								value={locale}
-								onChange={(value) => {
-									if (isLocale(value)) setLocale(value)
-								}}
-							>
-								{locales.map((choice) => (
-									<Menu.RadioItem key={choice} value={choice}>
-										<span lang={choice}>{m['language.name']({}, { locale: choice })}</span>
-									</Menu.RadioItem>
-								))}
-							</Menu.RadioGroup>
 						</Menu.Dropdown>
 					</Menu>
 				</Group>
@@ -526,6 +511,7 @@ export function WorkbenchShell() {
 				title={m['palette.title']({}, messageOptions)}
 				size="lg"
 				centered
+				transitionProps={{ duration: 0 }}
 			>
 				<div className="plx-workspace__search">
 					<WorkspaceNavigation
@@ -565,24 +551,35 @@ function NotificationHistory() {
 	const center = useNotificationCenter()
 	const { locale } = useAppLocale()
 	const options = { locale }
+	const unreadLabel = m['notifications.unread']({ count: center.unread }, options)
 	const [opened, setOpened] = useState(false)
 	return (
 		<Popover opened={opened} onChange={setOpened} position="bottom-end" width={360} shadow="md">
-			<Popover.Target>
-				<Indicator disabled={!center.unread} label={center.unread} size={13} offset={2}>
-					<ActionIcon
+			<Tooltip label={unreadLabel} openDelay={300} disabled={opened}>
+				<Popover.Target>
+					<Button
+						className="plx-workspace__notifications-button"
 						variant="subtle"
-						size="sm"
-						aria-label={m['notifications.unread']({ count: center.unread }, options)}
+						color="gray"
+						size="compact-sm"
+						leftSection={<IconBell size={17} aria-hidden="true" />}
+						rightSection={
+							center.unread > 0 && (
+								<Badge variant="light" size="xs" px={4} aria-hidden="true">
+									{center.unread}
+								</Badge>
+							)
+						}
+						aria-label={unreadLabel}
 						onClick={() => {
 							setOpened((value) => !value)
 							center.markAllRead()
 						}}
 					>
-						<IconBell size={17} />
-					</ActionIcon>
-				</Indicator>
-			</Popover.Target>
+						{m['notifications.label']({}, options)}
+					</Button>
+				</Popover.Target>
+			</Tooltip>
 			<Popover.Dropdown style={{ maxWidth: 'calc(100vw - 16px)' }}>
 				<Stack gap="sm">
 					<Group justify="space-between">

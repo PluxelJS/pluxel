@@ -140,19 +140,12 @@
 	min-height: 104px;
 	min-width: 0;
 	text-decoration: none;
-	transition:
-		background-color 140ms ease,
-		border-color 140ms ease,
-		box-shadow 140ms ease,
-		transform 140ms ease;
 }
 
 .plx-home__workspaceCard:hover,
 .plx-home__workspaceCard:focus-visible {
 	background: color-mix(in srgb, var(--plx-raised) 82%, var(--mantine-primary-color-light) 18%);
 	border-color: var(--plx-selected-border);
-	outline: none;
-	transform: translateY(-2px);
 }
 
 .plx-home__workspaceIcon {
@@ -428,11 +421,5 @@
 
 	.plx-home__attentionMessage {
 		display: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.plx-home__workspaceCard {
-		transition: none;
 	}
 }

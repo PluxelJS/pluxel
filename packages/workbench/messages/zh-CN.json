@@ -46,7 +46,29 @@
 	"appearance": {
 		"label": "外观",
 		"light": "切换到浅色模式",
-		"dark": "切换到深色模式"
+		"dark": "切换到深色模式",
+		"colorScheme": "明暗模式",
+		"lightMode": "浅色",
+		"darkMode": "深色",
+		"systemMode": "系统",
+		"accentColor": "主题色",
+		"accentChoice": "主题色：{name}",
+		"accent": {
+			"graphite": "石墨蓝",
+			"sage": "鼠尾草",
+			"indigo": "靛蓝",
+			"blue": "天蓝",
+			"cyan": "青色",
+			"teal": "青绿",
+			"emerald": "翠绿",
+			"violet": "紫罗兰",
+			"fuchsia": "洋红",
+			"rose": "玫瑰",
+			"orange": "橙色",
+			"amber": "琥珀",
+			"slate": "石墨",
+			"zinc": "锌灰"
+		}
 	},
 	"palette": {
 		"title": "命令面板",
@@ -73,8 +95,9 @@
 		"focusGroup": "聚焦下一个或上一个标签容器"
 	},
 	"notifications": {
+		"label": "通知",
 		"history": "通知历史",
-		"unread": "通知历史，{count} 条未读",
+		"unread": "通知，{count} 条未读",
 		"clear": "清空历史",
 		"fallbackTitle": "工作台",
 		"empty": "暂无通知"

@@ -78,7 +78,7 @@
 .plx-workspace__toolbar {
 	background: var(--plx-canvas);
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
 	align-items: center;
 	gap: 6px;
 	padding-inline: 12px;
@@ -430,9 +430,25 @@
 	.plx-workspace__utilities .plx-workspace__update-status .mantine-Button-label {
 		display: none;
 	}
+	.plx-workspace__notifications-button {
+		min-width: var(--button-height);
+		padding-inline: 4px;
+	}
+	.plx-workspace__notifications-button .mantine-Button-label {
+		display: none;
+	}
+	.plx-workspace__notifications-button .mantine-Button-section[data-position='left'] {
+		margin-inline-end: 0;
+	}
+	.plx-workspace__notifications-button .mantine-Button-section[data-position='right'] {
+		margin-inline-start: 4px;
+	}
 }
 
 @media (max-width: 450px) {
+	.plx-workspace__toolbar {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
 	.plx-workspace__brand {
 		max-width: 70px;
 	}
@@ -441,6 +457,26 @@
 	}
 	.plx-workspace__search-button {
 		padding-inline: 4px;
+	}
+}
+
+@media (max-width: 400px) {
+	.plx-workspace__toolbar {
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas:
+			'primary utilities'
+			'layout layout';
+		padding-block: 4px;
+		row-gap: 2px;
+	}
+	.plx-workspace__primary {
+		grid-area: primary;
+	}
+	.plx-workspace__utilities {
+		grid-area: utilities;
+	}
+	.plx-workspace__layout-controls {
+		grid-area: layout;
 	}
 }
 

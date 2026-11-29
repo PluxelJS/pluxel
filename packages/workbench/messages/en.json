@@ -55,7 +55,29 @@
 	"appearance": {
 		"label": "Appearance",
 		"light": "Switch to light mode",
-		"dark": "Switch to dark mode"
+		"dark": "Switch to dark mode",
+		"colorScheme": "Color scheme",
+		"lightMode": "Light",
+		"darkMode": "Dark",
+		"systemMode": "System",
+		"accentColor": "Accent color",
+		"accentChoice": "Accent color: {name}",
+		"accent": {
+			"graphite": "Graphite blue",
+			"sage": "Sage",
+			"indigo": "Indigo",
+			"blue": "Sky blue",
+			"cyan": "Cyan",
+			"teal": "Teal",
+			"emerald": "Emerald",
+			"violet": "Violet",
+			"fuchsia": "Fuchsia",
+			"rose": "Rose",
+			"orange": "Orange",
+			"amber": "Amber",
+			"slate": "Slate",
+			"zinc": "Zinc gray"
+		}
 	},
 	"palette": {
 		"title": "Command palette",
@@ -82,8 +104,9 @@
 		"focusGroup": "Focus the next or previous tab container"
 	},
 	"notifications": {
+		"label": "Notifications",
 		"history": "Notification history",
-		"unread": "Notification history, {count} unread",
+		"unread": "Notifications, {count} unread",
 		"clear": "Clear history",
 		"fallbackTitle": "Workbench",
 		"empty": "No notifications"

@@ -106,6 +106,8 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置
 
 `/apps` 展示 tab 与显式 navigation 的业务 route。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类。固定列读取自己的侧栏顺序。全局查找额外包含其他 route。`/plugins` 使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化。中央索引只提示选择。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。
 
+命令面板直接出现并聚焦输入框，完整结果按当前查询随后渲染。[打开命令面板](../packages/workbench/shell/src/app/workbench/WorkbenchShell.tsx) · [渲染结果](../packages/workbench/shell/src/app/workbench/WorkspaceNavigation.tsx)
+
 ### 区域与可见性
 
 | 区域            | 官方工具                                      | 插件扩展                        |
@@ -148,7 +150,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置
 
 ### 文档内编辑和滚动
 
-`DocumentTabs` 通过当前文档的 Router 接纳分区切换。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
+`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题和标签栏留在文档顶部，内容在分区面板内滚动。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
 
 配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录在编辑器内按需展开。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
 

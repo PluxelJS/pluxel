@@ -145,6 +145,7 @@ async function renderNavigation(
 	activePluginRoute?: string,
 	activeEntryKey?: string,
 	commands?: readonly WorkspaceCommand[],
+	autofocus?: boolean,
 ) {
 	const chosen = vi.fn()
 	const navigate = vi.fn()
@@ -163,6 +164,7 @@ async function renderNavigation(
 						activeEntryKey={activeEntryKey}
 						onShowNavigation={showNavigation}
 						commands={commands}
+						autofocus={autofocus}
 						onChosen={chosen}
 					/>
 				</WorkbenchNavigationProvider>
@@ -189,6 +191,33 @@ async function input(element: HTMLInputElement, value: string) {
 }
 
 describe('workspace entry discovery', () => {
+	it('focuses the command palette input before mounting results', async () => {
+		const countRowsAtFocus = vi.fn(
+			() => document.querySelectorAll('.plx-workspace-navigation__link').length,
+		)
+		document.addEventListener('focusin', countRowsAtFocus, { once: true })
+		try {
+			const { container, navigate } = await renderNavigation(
+				'all',
+				undefined,
+				undefined,
+				undefined,
+				true,
+			)
+			const query = container.querySelector<HTMLInputElement>('[aria-label="查找工作区入口"]')!
+			expect(document.activeElement).toBe(query)
+			expect(countRowsAtFocus).toHaveReturnedWith(0)
+			expect(button('Accounts East config').title).toContain('Accounts East config')
+			await input(query, 'Accounts West config')
+			await act(async () =>
+				query.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+			)
+			expect(navigate).toHaveBeenCalledWith(buildPluginDetailHref({ ...owner, forkId: 'west' }))
+		} finally {
+			document.removeEventListener('focusin', countRowsAtFocus)
+		}
+	})
+
 	it('navigates official and published entries in the current document without copy controls', async () => {
 		const { container, navigate, openTab } = await renderNavigation()
 		for (const name of ['首页', '应用', '插件管理', '日志', '认证与安全', '安全审计', '依赖图'])

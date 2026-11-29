@@ -4,6 +4,7 @@ import {
 	Button,
 	Card,
 	Chip,
+	Collapse,
 	createTheme,
 	HoverCard,
 	Input,
@@ -242,6 +243,12 @@ const CJK_SAFE_LABEL = {
 	textBoxTrim: 'none',
 } as const
 
+const FLOATING_TRANSITION = {
+	transition: 'fade',
+	duration: 100,
+	timingFunction: 'ease-out',
+} as const
+
 /**
  * Theme every Workbench Mantine root uses. Shell and Plugin renderers share the same scale,
  * fonts, colour names and component defaults; the active accent and surfaces come from the
@@ -254,6 +261,7 @@ export const workbenchTheme: MantineThemeOverride = createTheme({
 	// Shade 7 keeps white labels on filled controls above WCAG AA (4.5:1) for every accent preset.
 	primaryShade: { light: 7, dark: 7 },
 	autoContrast: true,
+	respectReducedMotion: true,
 	// System UI fonts first so Latin text keeps its own glyphs; CJK families cover the rest.
 	fontFamily:
 		'-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
@@ -329,16 +337,20 @@ export const workbenchTheme: MantineThemeOverride = createTheme({
 		Paper: Paper.extend({ defaultProps: { radius: 'md' } }),
 		Card: Card.extend({ defaultProps: { radius: 'md', padding: 'md' } }),
 		SegmentedControl: SegmentedControl.extend({ defaultProps: { radius: 'sm' } }),
+		Collapse: Collapse.extend({ defaultProps: { transitionDuration: 0 } }),
 		// Floating layers are the only surfaces with depth.
 		Menu: Menu.extend({ defaultProps: { radius: 'md', shadow: 'md' } }),
-		Popover: Popover.extend({ defaultProps: { radius: 'md', shadow: 'md' } }),
+		Popover: Popover.extend({
+			defaultProps: { radius: 'md', shadow: 'md', transitionProps: FLOATING_TRANSITION },
+		}),
 		HoverCard: HoverCard.extend({ defaultProps: { radius: 'md', shadow: 'md' } }),
 		Tooltip: Tooltip.extend({ defaultProps: { radius: 'sm' } }),
 		Modal: Modal.extend({
 			defaultProps: {
 				radius: 'lg',
 				shadow: 'xl',
-				overlayProps: { backgroundOpacity: 0.48, blur: 2 },
+				overlayProps: { backgroundOpacity: 0.48 },
+				transitionProps: FLOATING_TRANSITION,
 			},
 		}),
 		Notification: Notification.extend({ defaultProps: { radius: 'md' } }),

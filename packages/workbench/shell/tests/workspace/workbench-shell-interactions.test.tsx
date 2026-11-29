@@ -271,7 +271,7 @@ describe('native Shell interaction contracts', () => {
 		const logs = await openDocument(session, '/logs')
 		const input = container.querySelector<HTMLInputElement>('[aria-label="日志输入"]')!
 		input.value = 'theme should retain me'
-		await click(container.querySelector('[aria-label="主题设置"]')!)
+		await click(container.querySelector('[aria-label="外观"]')!)
 		await appear('.mantine-Popover-dropdown')
 		const scheme = document.querySelector<HTMLInputElement>('input[value="dark"]')!
 		await click(scheme)
@@ -291,10 +291,13 @@ describe('native Shell interaction contracts', () => {
 		await act(async () =>
 			notifyAndRecord({ title: '保存结果', message: '配置已保存', color: 'green' }),
 		)
-		await click(container.querySelector('[aria-label="通知历史，1 条未读"]')!)
+		const trigger = container.querySelector<HTMLButtonElement>('[aria-label="通知，1 条未读"]')!
+		expect(trigger.textContent).toBe('通知1')
+		await click(trigger)
 		await appear('.mantine-Popover-dropdown')
 		expect(document.querySelector('.mantine-Popover-dropdown')?.textContent).toContain('配置已保存')
-		expect(container.querySelector('[aria-label="通知历史，0 条未读"]')).not.toBeNull()
+		expect(trigger.getAttribute('aria-label')).toBe('通知，0 条未读')
+		expect(trigger.textContent).toBe('通知')
 		const clear = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
 			(element) => element.textContent === '清空历史',
 		)!

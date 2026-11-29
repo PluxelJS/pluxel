@@ -77,7 +77,7 @@ function WorkbenchProviders({ children }: { children: ReactNode }) {
 		<WorkbenchRuntimeProvider host={workbenchHost}>
 			<NotificationCenterProvider>
 				<ModalsProvider>
-					<Notifications position="top-center" />
+					<Notifications position="top-center" transitionDuration={120} />
 					{children}
 				</ModalsProvider>
 			</NotificationCenterProvider>

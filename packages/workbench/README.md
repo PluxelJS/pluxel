@@ -28,4 +28,4 @@ Vite 应用使用 `plugins: [host({ entry: './app.ts' }), workbenchArtifacts()]`
 
 完整示例见 [独立 Host 的 Workbench](../../docs/workbench/standalone-host.md)。
 
-维护 Shell 交互先读 [设计决策](../../engineering/WORKBENCH_DESIGN.md)，再按 [Frontend](../../engineering/FRONTEND.md) 定位状态所有者；使用说明见 [工作台操作](../../docs/workbench/operations.md)。
+维护 Shell 交互先读 [交互设计原则](../../engineering/WORKBENCH_DESIGN.md)，再按 [Frontend](../../engineering/FRONTEND.md) 定位状态所有者。使用说明见 [工作台操作](../../docs/workbench/operations.md)。

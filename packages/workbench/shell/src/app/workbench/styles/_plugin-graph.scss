@@ -425,10 +425,7 @@
 	padding: 10px 12px 10px 15px;
 	position: absolute;
 	text-align: left;
-	transition:
-		border-color 120ms ease,
-		box-shadow 120ms ease,
-		opacity 140ms ease;
+	transition: opacity 140ms ease;
 	width: 220px;
 }
 
@@ -746,6 +743,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.plx-pluginGraphComponent,
+	.plx-pluginGraphEdge__labelBackground,
+	.plx-pluginGraphEdge__label,
 	.plx-pluginGraphNode {
 		transition: none;
 	}

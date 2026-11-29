@@ -1,12 +1,15 @@
+import { isLocale, locales, m } from '#i18n'
 import {
 	ActionIcon,
 	type ActionIconProps,
 	Box,
 	ColorSwatch,
 	Collapse,
+	Divider,
 	Group,
 	Paper,
 	Popover,
+	Radio,
 	rgba,
 	ScrollArea,
 	SegmentedControl,
@@ -18,6 +21,7 @@ import {
 } from '@mantine/core'
 import { IconCheck, IconMoonStars, IconPalette, IconSun } from '@tabler/icons-react'
 import { useCallback, useState, type CSSProperties } from 'react'
+import { useAppLocale } from '../../app/frames/AppLocaleProvider'
 import { useAccentTheme } from './useAppTheme'
 
 export interface ColorSchemeToggleProps extends Omit<ActionIconProps, 'children' | 'onClick'> {
@@ -59,6 +63,10 @@ export interface ThemeCustomizerProps {
 }
 
 export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
+	const { locale, setLocale } = useAppLocale()
+	const options = { locale }
+	const appearanceLabel = m['appearance.label']({}, options)
+	const schemeLabel = m['appearance.colorScheme']({}, options)
 	const { colorScheme, setColorScheme } = useMantineColorScheme()
 	const [expanded, setExpanded] = useState(false)
 	const [opened, setOpened] = useState(false)
@@ -75,17 +83,18 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 	const schemeControl = (
 		<Box>
 			<Text size="xs" c="dimmed" mb={6}>
-				明暗模式
+				{schemeLabel}
 			</Text>
 			<SegmentedControl
 				fullWidth
 				size="xs"
+				aria-label={schemeLabel}
 				value={colorScheme}
 				onChange={(value) => setColorScheme(value as 'light' | 'dark' | 'auto')}
 				data={[
-					{ value: 'light', label: '浅色' },
-					{ value: 'dark', label: '深色' },
-					{ value: 'auto', label: '系统' },
+					{ value: 'light', label: m['appearance.lightMode']({}, options) },
+					{ value: 'dark', label: m['appearance.darkMode']({}, options) },
+					{ value: 'auto', label: m['appearance.systemMode']({}, options) },
 				]}
 			/>
 		</Box>
@@ -94,37 +103,41 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 		<Box>
 			{compact ? null : (
 				<Text size="xs" c="dimmed" mb={6}>
-					主题色
+					{m['appearance.accentColor']({}, options)}
 				</Text>
 			)}
 			<ScrollArea.Autosize maw={compact ? 260 : '100%'} type="never">
 				<Group gap={6} wrap="wrap">
-					{presets.map((preset) => (
-						<Tooltip key={preset.key} label={preset.name}>
-							<ActionIcon
-								aria-label={`主题色：${preset.name}`}
-								variant="light"
-								size="md"
-								radius="md"
-								onClick={() => handleColorChange(preset.key)}
-								style={
-									{
-										background: accentKey === preset.key ? rgba(preset.color, 0.2) : 'transparent',
-										border: `2px solid ${accentKey === preset.key ? preset.color : 'transparent'}`,
-										boxShadow:
-											accentKey === preset.key ? `0 0 0 1px ${rgba(preset.color, 0.18)}` : 'none',
-										color: preset.color,
-									} as CSSProperties
-								}
-							>
-								{accentKey === preset.key ? (
-									<IconCheck size={14} color={preset.color} />
-								) : (
-									<ColorSwatch color={preset.color} size={14} withShadow={false} />
-								)}
-							</ActionIcon>
-						</Tooltip>
-					))}
+					{presets.map((preset) => {
+						const name = m[`appearance.accent.${preset.key}`]({}, options)
+						const selected = accentKey === preset.key
+						return (
+							<Tooltip key={preset.key} label={name}>
+								<ActionIcon
+									aria-label={m['appearance.accentChoice']({ name }, options)}
+									aria-pressed={selected}
+									variant="light"
+									size="md"
+									radius="md"
+									onClick={() => handleColorChange(preset.key)}
+									style={
+										{
+											background: selected ? rgba(preset.color, 0.2) : 'transparent',
+											border: `2px solid ${selected ? preset.color : 'transparent'}`,
+											boxShadow: selected ? `0 0 0 1px ${rgba(preset.color, 0.18)}` : 'none',
+											color: preset.color,
+										} as CSSProperties
+									}
+								>
+									{selected ? (
+										<IconCheck size={14} color={preset.color} />
+									) : (
+										<ColorSwatch color={preset.color} size={14} withShadow={false} />
+									)}
+								</ActionIcon>
+							</Tooltip>
+						)
+					})}
 				</Group>
 			</ScrollArea.Autosize>
 		</Box>
@@ -133,25 +146,24 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 	if (compact) {
 		return (
 			<Popover position="bottom-end" offset={6} trapFocus opened={opened} onChange={setOpened}>
-				<Popover.Target>
-					<Tooltip label="主题设置" openDelay={300} disabled={opened}>
+				<Tooltip label={appearanceLabel} openDelay={300} disabled={opened}>
+					<Popover.Target>
 						<ActionIcon
 							size="sm"
-							aria-label="主题设置"
-							aria-expanded={opened}
+							aria-label={appearanceLabel}
 							onClick={() => setOpened((value) => !value)}
 						>
 							<IconPalette size={16} stroke={1.8} />
 						</ActionIcon>
-					</Tooltip>
-				</Popover.Target>
+					</Popover.Target>
+				</Tooltip>
 				<Popover.Dropdown p="sm" w={292}>
 					<Stack gap="sm">
 						<Group justify="space-between" align="center">
 							<Group gap="xs">
 								<IconPalette size={16} stroke={1.8} style={{ opacity: 0.72 }} />
 								<Text size="xs" fw={600}>
-									主题设置
+									{appearanceLabel}
 								</Text>
 							</Group>
 							<ColorSwatch color={currentPreset.color} size={16} />
@@ -159,6 +171,26 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 
 						{schemeControl}
 						{accentPicker}
+						<Divider />
+						<Radio.Group
+							size="xs"
+							label={m['language.label']({}, options)}
+							styles={{ label: { color: 'var(--mantine-color-dimmed)', fontWeight: 400 } }}
+							value={locale}
+							onChange={(value) => {
+								if (isLocale(value)) setLocale(value)
+							}}
+						>
+							<Group gap="md" mt={6}>
+								{locales.map((choice) => (
+									<Radio
+										key={choice}
+										value={choice}
+										label={<span lang={choice}>{m['language.name']({}, { locale: choice })}</span>}
+									/>
+								))}
+							</Group>
+						</Radio.Group>
 					</Stack>
 				</Popover.Dropdown>
 			</Popover>
@@ -177,7 +209,7 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 					<Group gap="xs">
 						<IconPalette size={16} stroke={1.8} style={{ opacity: 0.72 }} />
 						<Text size="xs" fw={600}>
-							主题设置
+							{appearanceLabel}
 						</Text>
 					</Group>
 					<ColorSwatch color={currentPreset.color} size={16} />

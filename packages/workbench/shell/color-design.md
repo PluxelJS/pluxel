@@ -1,10 +1,10 @@
 # Workbench 视觉规则
 
-本页拥有视觉状态与样式实现规则；用户任务和交互取舍见 [Workbench 设计](../../../engineering/WORKBENCH_DESIGN.md)。Mantine 使用及扩展边界见 [UI Library](../../../engineering/UI_LIBRARY.md)，主题源码入口见 [theme README](./src/theme/README.md)。
+本页维护视觉层次、交互状态和主题实现规则。交互取舍见 [Workbench 设计原则](../../../engineering/WORKBENCH_DESIGN.md)。Mantine 使用及扩展边界见 [UI Library](../../../engineering/UI_LIBRARY.md)，主题源码入口见 [theme README](./src/theme/README.md)。
 
 ## 阅读层次
 
-采用 Linear 式分层：工具栏、入口栏、标签栏和侧边 Border 面板放在 canvas 上；中央文档是 surface（`--mantine-color-body`）上的圆角浮起面板；文档内需要独立区分的摘要、代码和表头使用 raised。区域之间靠明暗与细线（`--plx-border`）分隔，控件和卡片外框用 `--mantine-color-default-border`。阴影只留给菜单、弹层和对话框。先删除重复标题、包装和空区域，再调整密度，不靠缩小所有按钮或输入框掩盖布局问题。
+表面层次帮助用户区分工作区工具、当前文档和文档内的独立信息。工具栏、入口栏、标签栏和侧边 Border 面板共用 canvas，中央文档使用 surface（`--mantine-color-body`），摘要、代码和表头需要区分时使用 raised。用明暗和细线（`--plx-border`）分隔区域，控件和卡片外框使用 `--mantine-color-default-border`。用阴影提示覆盖内容的浮层。通过减少重复标题、包装和空区域提高密度，让正文和控件保持易读、易操作。
 
 正文 13px（`sm`），控件高度与字号由公开主题 `@pluxel/workbench/mantine` 的组件 `vars` 统一；页面直接使用 Mantine size props，不在全局 SCSS 重写控件尺寸。共享 SCSS 只承担 Shell 布局与跨领域中性表面，业务页面不定义另一套控件皮肤。
 
@@ -21,6 +21,10 @@
 | 键盘焦点           | 独立 `focus-visible` 轮廓，与 hover 和 selected 可同时存在    |
 
 hover 不覆盖选中背景；失焦也不清除选中事实。强调色表达操作与选择，错误、警告、成功使用对应语义色。运行状态圆点不代替选择反馈，文本与图标不能只靠颜色传递必要信息。
+
+## 动效
+
+悬停、焦点和折叠即时呈现新状态。需要引导注意力的浮层用短淡入，遮罩用半透明底色区分前后层次。关系变化可用透明度过渡标识。浮层、通知和依赖图遵循系统的减少动态效果偏好。取舍依据见 [动效帮助辨认变化](../../../engineering/WORKBENCH_DESIGN.md#动效帮助辨认变化)。
 
 ## 所有者与验收
 

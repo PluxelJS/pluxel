@@ -11,7 +11,15 @@ import {
 } from '@mantine/core'
 import { IconArrowUpRight, IconChevronRight, IconSearch } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+	Fragment,
+	useDeferredValue,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from 'react'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { readWorkbenchEntryLink, type WorkbenchEntryLink } from '@pluxel/workbench/client'
 import { buildPluginDetailHref } from '../../workbench/paths'
@@ -87,42 +95,13 @@ type WorkspaceNavigationProps = {
 }
 
 /** Publication categories organize discovery; native TabGroups remain user-owned layout. */
-export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
+export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNavigationProps) {
 	const session = useOptionalWorkspaceSession()
-	return session ? (
-		<SessionNavigation {...props} session={session} />
-	) : (
-		<NavigationContent {...props} />
-	)
-}
-function SessionNavigation(props: WorkspaceNavigationProps & { session: WorkspaceSession }) {
-	useWorkbenchState(props.session.workbench, (state) => state.revision)
-	return props.mode === 'publications' ? (
-		<NavigationContent {...props} />
-	) : (
-		<ConnectedNavigation {...props} />
-	)
-}
-function ConnectedNavigation({
-	session,
-	...props
-}: WorkspaceNavigationProps & { session: WorkspaceSession }) {
-	const panels = usePluginPanelDirectory(session)
-	return <NavigationContent {...props} session={session} panels={panels} />
-}
-function NavigationContent({
-	commands = NO_COMMANDS,
-	onChosen,
-	autofocus = false,
-	onShowNavigation,
-	mode = 'all',
-	activePluginRoute,
-	activeEntryKey,
-	panels,
-	session,
-}: WorkspaceNavigationProps & { session?: WorkspaceSession; panels?: PluginPanelDirectoryState }) {
-	const navigation = useWorkbenchNavigation()
 	const container = useRef<HTMLDivElement>(null)
+	const [query, setQuery] = useState('')
+	const compact = props.mode === 'publications'
+	// Focus the command palette input in the first commit, before mounting its result rows.
+	const resultsReady = useDeferredValue(true, !autofocus)
 	useEffect(() => {
 		const element = container.current
 		if (!element) return
@@ -131,9 +110,87 @@ function NavigationContent({
 		element.addEventListener('keydown', listener)
 		return () => element.removeEventListener('keydown', listener)
 	}, [])
+	const results = session ? (
+		<SessionNavigation {...props} session={session} query={query} />
+	) : (
+		<NavigationResults {...props} query={query} />
+	)
+	return (
+		<div ref={container} className="plx-workspace-navigation" data-compact={compact || undefined}>
+			<div className="plx-workspace-navigation__search">
+				<TextInput
+					aria-label={compact ? '查找应用' : '查找工作区入口'}
+					type={compact ? 'search' : undefined}
+					placeholder={
+						compact
+							? '查找应用'
+							: props.commands?.length
+								? '查找页面、插件入口或命令'
+								: '查找页面或插件入口'
+					}
+					leftSection={<IconSearch size={15} />}
+					value={query}
+					onChange={(event) => setQuery(event.currentTarget.value)}
+					autoFocus={autofocus}
+					data-autofocus={autofocus || undefined}
+					size="xs"
+					onKeyDown={(event) => {
+						if (event.key === 'Enter') {
+							event.preventDefault()
+							container.current?.querySelector<HTMLElement>(LINK_SELECTOR)?.click()
+						} else if (event.key === 'Escape' && query) {
+							event.preventDefault()
+							event.stopPropagation()
+							setQuery('')
+						}
+					}}
+				/>
+			</div>
+			{resultsReady ? (
+				results
+			) : (
+				<div className="plx-workspace-navigation__scroll" aria-busy="true" />
+			)}
+			{!compact && (
+				<Text size="xs" c="dimmed">
+					↑↓ 选择，Enter 打开入口或执行命令。
+				</Text>
+			)}
+		</div>
+	)
+}
+
+type NavigationResultsProps = Omit<WorkspaceNavigationProps, 'autofocus'> & { query: string }
+
+function SessionNavigation(props: NavigationResultsProps & { session: WorkspaceSession }) {
+	useWorkbenchState(props.session.workbench, (state) => state.revision)
+	return props.mode === 'publications' ? (
+		<NavigationResults {...props} />
+	) : (
+		<ConnectedNavigation {...props} />
+	)
+}
+function ConnectedNavigation({
+	session,
+	...props
+}: NavigationResultsProps & { session: WorkspaceSession }) {
+	const panels = usePluginPanelDirectory(session)
+	return <NavigationResults {...props} session={session} panels={panels} />
+}
+function NavigationResults({
+	query,
+	commands = NO_COMMANDS,
+	onChosen,
+	onShowNavigation,
+	mode = 'all',
+	activePluginRoute,
+	activeEntryKey,
+	panels,
+	session,
+}: NavigationResultsProps & { session?: WorkspaceSession; panels?: PluginPanelDirectoryState }) {
+	const navigation = useWorkbenchNavigation()
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const plugins = usePluginOverview()
-	const [query, setQuery] = useState('')
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
 	const compact = mode === 'publications'
 	const toggleGroup = (key: string) =>
@@ -340,39 +397,7 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 			</NavigationGroup>
 		))
 	return (
-		<div ref={container} className="plx-workspace-navigation" data-compact={compact || undefined}>
-			<div className="plx-workspace-navigation__search">
-				<TextInput
-					aria-label={compact ? '查找应用' : '查找工作区入口'}
-					type={compact ? 'search' : undefined}
-					placeholder={
-						mode === 'publications'
-							? '查找应用'
-							: commands.length > 0
-								? '查找页面、插件入口或命令'
-								: '查找页面或插件入口'
-					}
-					leftSection={<IconSearch size={15} />}
-					value={query}
-					onChange={(event) => setQuery(event.currentTarget.value)}
-					autoFocus={autofocus}
-					data-autofocus={autofocus || undefined}
-					size="xs"
-					onKeyDown={(event) => {
-						if (event.key === 'Enter') {
-							event.preventDefault()
-							event.currentTarget
-								.closest('.plx-workspace-navigation')
-								?.querySelector<HTMLElement>(LINK_SELECTOR)
-								?.click()
-						} else if (event.key === 'Escape' && query) {
-							event.preventDefault()
-							event.stopPropagation()
-							setQuery('')
-						}
-					}}
-				/>
-			</div>
+		<>
 			<ScrollArea className="plx-workspace-navigation__scroll" type="auto" offsetScrollbars>
 				<Stack gap={compact ? 4 : 'md'} pr={0}>
 					{showTool && (
@@ -533,11 +558,6 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 						)}
 				</Stack>
 			</ScrollArea>
-			{!compact && (
-				<Text size="xs" c="dimmed">
-					↑↓ 选择，Enter 打开入口或执行命令。
-				</Text>
-			)}
 			<Modal
 				opened={Boolean(routeEntry)}
 				onClose={() => setRouteEntry(undefined)}
@@ -575,7 +595,7 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 					</Button>
 				</Stack>
 			</Modal>
-		</div>
+		</>
 	)
 }
 
@@ -612,8 +632,48 @@ function NavigationItem({
 	shortcut?: string
 	disabled?: boolean
 }) {
+	const title = detail ?? `${label} · ${description}`
 	const pin = onTogglePin && (
 		<SidebarPinButton label={label} pinned={pinned} onToggle={onTogglePin} />
+	)
+	const link = (
+		<Button
+			title={title}
+			aria-label={
+				compact
+					? [label, statusLabel, standalone ? '独立页面' : undefined].filter(Boolean).join(' · ')
+					: undefined
+			}
+			leftSection={
+				compact && statusTone ? (
+					<span className="plx-workspace-navigation__status" data-tone={statusTone} aria-hidden />
+				) : undefined
+			}
+			variant={active ? 'light' : 'subtle'}
+			aria-current={active ? 'page' : undefined}
+			justify="start"
+			className="plx-workspace-navigation__link"
+			onClick={onOpen}
+			disabled={disabled}
+			rightSection={
+				standalone ? (
+					<IconArrowUpRight size={14} aria-hidden />
+				) : shortcut ? (
+					<kbd className="plx-workspace-navigation__shortcut">{shortcut}</kbd>
+				) : undefined
+			}
+		>
+			<span>
+				<Text component="span" size="sm" truncate="end" display="block">
+					{label}
+				</Text>
+				{!compact && (
+					<Text component="span" size="xs" c="dimmed" truncate="end" display="block">
+						{description}
+					</Text>
+				)}
+			</span>
+		</Button>
 	)
 	return (
 		<Group gap={2} wrap="nowrap" className="plx-workspace-navigation__item">
@@ -621,58 +681,19 @@ function NavigationItem({
 			{configTarget && (
 				<PluginConfigurationButton owner={configTarget.node} label={configTarget.displayName} />
 			)}
-			<Tooltip
-				label={detail ?? `${label} · ${description}`}
-				multiline
-				maw={420}
-				openDelay={400}
-				disabled={!compact}
-				events={{ hover: true, focus: true, touch: false }}
-			>
-				<Button
-					title={detail ?? `${label} · ${description}`}
-					aria-label={
-						compact
-							? [label, statusLabel, standalone ? '独立页面' : undefined]
-									.filter(Boolean)
-									.join(' · ')
-							: undefined
-					}
-					leftSection={
-						compact && statusTone ? (
-							<span
-								className="plx-workspace-navigation__status"
-								data-tone={statusTone}
-								aria-hidden
-							/>
-						) : undefined
-					}
-					variant={active ? 'light' : 'subtle'}
-					aria-current={active ? 'page' : undefined}
-					justify="start"
-					className="plx-workspace-navigation__link"
-					onClick={onOpen}
-					disabled={disabled}
-					rightSection={
-						standalone ? (
-							<IconArrowUpRight size={14} aria-hidden />
-						) : shortcut ? (
-							<kbd className="plx-workspace-navigation__shortcut">{shortcut}</kbd>
-						) : undefined
-					}
+			{compact ? (
+				<Tooltip
+					label={title}
+					multiline
+					maw={420}
+					openDelay={400}
+					events={{ hover: true, focus: true, touch: false }}
 				>
-					<span>
-						<Text component="span" size="sm" truncate="end" display="block">
-							{label}
-						</Text>
-						{!compact && (
-							<Text component="span" size="xs" c="dimmed" truncate="end" display="block">
-								{description}
-							</Text>
-						)}
-					</span>
-				</Button>
-			</Tooltip>
+					{link}
+				</Tooltip>
+			) : (
+				link
+			)}
 			{!compact && pin}
 			{compact && attention && (
 				<span className="plx-workspace-navigation__attention" data-tone={statusTone}>
