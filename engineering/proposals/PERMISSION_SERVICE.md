@@ -1,10 +1,12 @@
-# 权限声明、调用身份与策略提供者
+# 权限声明、调用身份与官方实现
 
-先用一项自动化作业交付 Permission。调度器验证作业账号，报表插件决定读取明细前检查哪个动作，Host 选中的策略插件查询授权。三方可以独立替换。CLI 和聊天在第二阶段使用相同的调用凭据。[命令提案](COMMAND_PUBLICATION.md)
+应用拟安装 `PermissionPolicy` Host Service。业务插件从 `ctx.service(PermissionPolicy)` 取得动作和范围注册能力，官方 `Permissions` 插件管理 SQLite 授权数据和 Workbench。两者共用同一策略域的目录和引擎。
 
-以下签名均为提案。现有官方插件已经实现动作句柄、作用域、布尔检查、角色和授权管理，今天的调用方通过 DI 取得 `Permissions` 并自行构造请求。[当前用法](../../docs/plugins/permissions.md) · [公开类型](../../plugins/permissions/src/contracts.ts)
+下文以「Discord 用户在指定频道导出报表」为例。服务入口和 Chimel 接入均为提案；已实现的官方插件通过构造函数 DI 使用。[当前权限指南](../../docs/plugins/permissions.md)
 
 ## 业务插件怎样声明和检查
+
+`Reports` 导出一个报表项目的明细。它拥有动作 `report.export-details` 和范围 `report.project`。动作 ID 标识操作，范围键标识请求中的维度。两者在模块顶层分别定义，报表在初始化时分别注册。
 
 ```ts
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -12,9 +14,10 @@ import { Result } from '@pluxel/core/better-result'
 import {
 	PermissionPolicy,
 	codecs,
+	definePermissions,
 	defineScopeKey,
-	type PermissionHandle,
-	type PermissionInvocation,
+	type PermissionRequest,
+	type RegisteredPermissions,
 	type ScopeKey,
 } from '@pluxel/services/permission-policy'
 import { m } from '#i18n'
@@ -22,29 +25,38 @@ import { ReportStore } from './report-store'
 
 export const reportProject = defineScopeKey('report.project', codecs.stringId)
 
+export const reportPermissions = definePermissions({
+	exportDetails: {
+		action: 'report.export-details',
+		description: m['permissions.exportDetails'],
+		defaultEffect: 'deny',
+	},
+	read: {
+		action: 'report.read',
+		description: m['permissions.read'],
+		defaultEffect: 'allow',
+	},
+})
+
 @Plugin()
 export class Reports extends BasePlugin {
 	private readonly permissions = this.ctx.service(PermissionPolicy)
 	private project!: ScopeKey<string>
-	private exportDetailsAction!: PermissionHandle
+	private actions!: RegisteredPermissions<typeof reportPermissions>
 
 	constructor(private readonly store: ReportStore) {
 		super()
 	}
 
 	protected override init() {
-		this.project = this.permissions.registerScope(reportProject)
-		this.exportDetailsAction = this.permissions.declare({
-			action: 'report.export-details',
-			description: m['permissions.exportDetails'],
-			defaultEffect: 'deny',
-		})
+		this.project = this.permissions.registerScopes(reportProject)[0]
+		this.actions = this.permissions.register(reportPermissions)
 	}
 
-	async exportDetails(access: PermissionInvocation) {
-		const projectId = this.project.read(access)
+	async exportDetails(request: PermissionRequest) {
+		const projectId = this.project.read(request.context)
 		if (projectId === undefined) return Result.err({ code: 'PROJECT_REQUIRED' } as const)
-		if (!(await this.permissions.can(this.exportDetailsAction, access))) {
+		if (!(await this.permissions.can(this.actions.exportDetails, request))) {
 			return Result.err({ code: 'DETAILS_FORBIDDEN' } as const)
 		}
 		return Result.ok(await this.store.readDetails(projectId))
@@ -52,100 +64,107 @@ export class Reports extends BasePlugin {
 }
 ```
 
-`declare` 的三个字段都必填。动作名用于持久授权，说明告诉管理员授予它能做什么，`defaultEffect` 明确写出规则均未表态时采用的 `'allow'` 或 `'deny'`。插件定义地址和代际来自声明方的 Context。TypeScript 在调用点检查声明，运行时在发布前拒绝缺失字段、非法效果或无效词条引用。初始化失败的声明随整代撤回。
+`definePermissions` 在模块加载时校验动作 ID、说明和必填的 `defaultEffect`。`exportDetails` 是 TypeScript 成员名，持久授权使用插件定义地址与 `'report.export-details'`；重命名成员不会改变已有授权。迁移官方插件原先省略默认效果的声明时显式填 `'deny'`。[动作地址](../../plugins/permissions/src/contracts.ts) · [当前默认效果](../../plugins/permissions/src/index.ts)
 
-`can(handle, access)` 有两个需要分别核对的事实。服务视图绑定执行检查的插件，handle 必须属于这个 owner 的当前代。access 绑定入口已经验证的主体、范围和本次调用的寿命，沿调用链显式传递。兄弟 fork 可以各自检查相同动作，互换 handle 则报错。这也是保留 owner 上的 `can` 的原因。若只接收一个可转交的 `handle.can(access)`，调用点就失去了独立核对 owner 的依据。[现有 fork 隔离用例](../../plugins/permissions/tests/permissions.test.ts)
+`register(reportPermissions)` 一次解析整批 ID，返回同名的只读句柄集合。Host 的服务视图已绑定消费方 Context，每个 fork 和运行代分别取得自己的原生 `PermissionHandle`。再次注册相同定义会复用句柄；同定义下同时活动的 fork 须对同一动作给出一致的说明和默认效果。[动作目录](../../plugins/permissions/src/catalog.ts)
 
-`false` 由业务方法处理。报表返回领域拒绝，聊天可以据此回复，调度器可以记录作业结果。策略未就绪、存储失败或协议返回值非法时，`can` 抛出拟议的 `PermissionUnavailableError`，保留 cause；取消透传 signal 的 reason。每次检查都读当时有效的策略。官方插件用于批量判断的同步快照有自己的修订号和有效期，继续服务已有的管理和查询用例。[当前事件视图](../../docs/plugins/permissions.md#多维范围和事件视图)
+单次 `can(actions.exportDetails, request)` 直接从句柄取得登记记录，校验归属和有效状态，再用预编译动作的 `word`、`bit` 裁决。一个事件内要检查多个动作时，用 `const view = await permissions.access(request)` 取得原生同步快照，再调用 `view.checkMany([actions.read, actions.exportDetails])`。两条路径都在注册阶段完成动作名查找。两者沿用官方裁决顺序：超级主体、主体规则、显式角色、基础组、动作默认效果。快照保留 `decide` 的原因与临时拒绝截止时间，也支持角色等级、筛选和批量检查。修订变化或授权到期后重新取得快照。[单次检查](../../plugins/permissions/src/runtime.ts) · [快照与批量判定](../../plugins/permissions/src/evaluator.ts)
 
-## Host 装配与签发权
+`registerScopes(...definitions)` 按参数顺序返回各自 codec 对应的 `ScopeKey<T>`，同一域中的插件可共享注册键。报表用拟议的 `project.read(request.context)` 取得实际要读的项目；缺少该维度时返回 `undefined`，属于其他策略域或已失效注册表的上下文报错。[原生范围键与归属检查](../../plugins/permissions/src/scope.ts)
+
+## Chimel 怎样带入用户和频道
+
+Chimel 从已验证的 Discord 事件取得发送者 `userId` 和频道 `channelId`。报表集成把频道映射到项目，将两项范围和已认证的主体一起传给 `Reports`。每个请求维度只有一个值，频道 bigint 在内存中保留原有精度。
+
+```ts
+// 模块顶层定义平台维度；reportProject 由报表包导出。
+const discordChannel = defineScopeKey('discord.channel', codecs.bigintId)
+
+// 建立连接时绑定两个范围键，分别得到 ScopeKey<bigint>、ScopeKey<string>。
+const [channel, project] = permissions.registerScopes(discordChannel, reportProject)
+
+// 在可信的 Chimel 消息处理器内。消息正文和命令选项仅作为业务输入。
+async function onExport(message: VerifiedDiscordMessage) {
+	const channelId = BigInt(message.channelId)
+	const projectId = await projects.forDiscordChannel(channelId)
+	if (projectId === undefined) return message.reply('本频道没有绑定报表项目')
+
+	const request = {
+		subjectKey: `discord:${message.userId}`,
+		context: permissions.context(channel.value(channelId), project.value(projectId)),
+		signal: message.signal,
+	} satisfies PermissionRequest
+	const result = await reports.exportDetails(request)
+	if (result.isErr()) return message.reply(result.error.code)
+	return message.replyFile(result.value)
+}
+```
+
+`VerifiedDiscordMessage`、`projects` 和回复函数是应用的事件、频道绑定和回复接口。经过聊天命令路由时，入口调用 `bot.dispatch(message, request)`，handler 调用 `reports.exportDetails(chat.permissionRequest)`。报表插件只导入自己的项目键。每条消息单独构造普通 `PermissionRequest`，并发处理时各自传参。[聊天命令提案](COMMAND_PUBLICATION.md)
+
+应用信任同进程插件提供的主体和范围。聊天与 RPC 入口负责从已验证事件或已认证会话提取身份，外部命令参数只表达业务输入。`PermissionRequest` 的 `subjectKey` 必填，`context` 和 `signal` 可选。引擎返回 `false` 时，报表方法返回领域拒绝并跳过明细读取。
+
+管理员要允许用户 `42` 在频道 `7` 导出时，使用同一策略域的官方 `Permissions` 管理实例和频道键写入授权。
+
+```ts
+const { policyRevision } = await permissions.listRoles()
+const saved = await permissions.setGrant({
+	expectedRevision: policyRevision,
+	owner: { kind: 'subject', subjectKey: 'discord:42' },
+	definition: Reports.address(),
+	pattern: reportPermissions.exportDetails.action,
+	selector: channel.eq(7n),
+	effect: 'allow',
+})
+if (saved.isErr()) return saved.error
+```
+
+假设频道 `7`、`8` 都已绑定项目，库中只有这条授权。用户 `42` 在频道 `7` 导出时命中规则，报表读取该频道绑定的项目。同一用户换到频道 `8`，或用户 `43` 在频道 `7` 调用，动作都落到默认拒绝，明细读取次数为零。若授权还要求项目 A，可写 `allOf(channel.eq(7n), project.eq('A'))`。[现有 selector 和授权 API](../../docs/plugins/permissions.md#多维范围和事件视图)
+
+作业调度器传已认证作业账号的 `subjectKey` 和 `permissions.context(project.value(projectId))`。只有项目维度的请求可以命中项目授权，无法命中上述频道规则。全局调用可直接传 `{ subjectKey }`。入口有取消信号时通过 `request.signal` 传递；取消传播原始 reason，存储和引擎故障按原协议报告。[官方请求与失败语义](../../docs/plugins/permissions.md#装配和声明)
+
+## Host 装配与官方实现
+
+应用把安装器 `permissionPolicy()` 放在 `services`，把管理插件 `Permissions` 放在 `plugins`。前者提供业务服务，后者负责打开数据库和发布管理界面。
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
-import { Permissions } from '@pluxel/plugin-permissions'
-import { permissionPolicy } from '@pluxel/services/permission-policy'
+import { Permissions, permissionPolicy } from '@pluxel/plugin-permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Reports } from './reports'
 import { ReportStore } from './report-store'
-import { startReportJobs } from './report-jobs'
 
-export default defineHostApplication(() => {
-	const policy = permissionPolicy(Permissions)
-	return {
-		plugins: [
-			{ plugin: ReportStore, autoStart: true },
-			{ plugin: Reports, autoStart: true },
-			{ plugin: Permissions, autoStart: true },
-		],
-		services: [sqlite(libsql({ directory: './data/sqlite' })), policy],
-		async launch({ host }) {
-			const stop = await startReportJobs(host, policy)
-			host.ctx.effects.defer(stop)
-		},
-	}
-})
+export default defineHostApplication(() => ({
+	plugins: [
+		{ plugin: Permissions, autoStart: true },
+		{ plugin: ReportStore, autoStart: true },
+		{ plugin: Reports, autoStart: true },
+	],
+	services: [sqlite(libsql({ directory: './data/sqlite' })), permissionPolicy()],
+}))
 ```
 
-`policy` 是这次装配创建的 HostService。启动验收通过后，应用在 `launch` 中把它交给可信作业入口并登记停止函数。装配对象提供 `policy.withRequest(root, request, run)`，等待回调结算，返回其结果或传播其失败。业务插件经 `ctx.service(PermissionPolicy)` 取得的是动作声明、范围和检查视图。[Host 启动入口](../../packages/host/src/host.ts)
+`PermissionPolicy` 从 `@pluxel/services/permission-policy` 导出，为普通服务声明类。官方安装器用 `defineHostService` 和 `installOwnerViewService` 创建原生 owner 视图，将动作登记、句柄检查与调用插件的 Context 绑定。业务检查和管理查询直接使用本域的官方引擎。[服务安装](../../docs/host/services.md#自定义服务扩展) · [Commands 的 owner 视图](../../packages/services/src/commands.ts)
 
-**签发权来自已安装的装配对象**。签发时要用该 root 实际安装的服务私有状态核对安装身份和存活状态。新建另一个安装器、只持有 `ctx.root`、把安装对象用于未安装它的 Host，都不能签发该域的凭据。仓库的 `Context` 公开了 `root`，因此单凭 root 参数无法区分入口和业务插件。这是进程内能力分配，同进程运行的插件仍属于应用信任边界。[Context 契约](../../packages/context/src/kernel.ts) · [Host 装配与代际提交](../../packages/host/src/services.ts)
+`Permissions` 在自身节点内用 Host 选定的 SQLite 驱动加载授权，提供角色管理、版本化写入、`explain`、`effectivePermissions` 和 Workbench。单次检查、批量快照与管理查询共享同一份动作目录和默认效果。每个策略域持有一份范围注册表，沿用原文字符串、安全整数和 bigint 三种 codec，以及 `defaultScope`、`value`、`eq`、`oneOf` 和 `allOf`。规则的多候选 selector 和持久化文本继续使用官方格式。[官方插件入口](../../plugins/permissions/src/index.ts) · [权限管理](../../docs/plugins/permissions.md#修改解释和清理)
 
-`permissionPolicy(Permissions)` 选择默认节点。部署需要已有 fork 时传类型化节点地址，如 `permissionPolicy(Permissions.nodeAddress('ops'))`。节点加载、配置、启停仍由插件图管理。官方插件在 `init` 通过 `this.ctx.service(Sqlite).use(PermissionsDatabase)` 使用 Host 选定的驱动。部署有意关闭策略时显式装配 `permissionPolicy(false)`，合法调用的检查返回 true，诊断显示已关闭。需要权限的组件漏装服务时初始化失败。[节点地址](../../packages/core/src/plugins/composition/BasePlugin.ts) · [SQLite 与官方插件](../../plugins/permissions/src/index.ts)
+默认使用 `Permissions.nodeAddress()` 对应的策略域。现有应用用插件 DI override 做同 Host 多域隔离时，迁移为在官方安装器上按消费节点选择 `Permissions` 节点地址。选择在创建 owner 视图时完成一次，同一组 Chimel 和业务插件使用同一域。各域的目录、范围身份、缓存与持久授权独立。[现有多域隔离用例](../../plugins/permissions/tests/permissions.test.ts)
 
-## 一次作业怎样带入身份和范围
+业务 owner 可以在策略数据加载前准备注册。动作批次完整核对 ID、默认效果与说明，范围批次核对键名与 codec。启动成功后一次发布该代的目录变化；重复的相同登记不递增修订，冲突或启动失败不会发布部分结果。owner 退出时撤回其动作句柄。已提交的共享范围键随策略域持有。
 
-下面是作业入口的处理片段。`project` 是入口在同一策略域用 `permissions.registerScope(reportProject)` 取得的键，`account` 来自已认证的作业来源。项目只在入口确定一次。
+漏装服务时，`ctx.service(PermissionPolicy)` 抛出 `ContextServiceMissingError`。已装服务但管理节点尚未就绪时，检查报告 `NOT_READY`。管理节点停机或换代会使旧引擎的在途检查与快照失效，存活的业务 owner 保留动作登记，新引擎接入同一目录。[Host 提交阶段](../../packages/host/src/services.ts) · [引擎就绪与撤回](../../plugins/permissions/src/runtime.ts)
 
-```ts
-const projectId = await projects.resolveJobTarget(account, job)
-return policy.withRequest(
-	root,
-	{
-		subjectKey: account.subjectKey,
-		context: permissions.context(project.value(projectId)),
-		signal: job.signal,
-	},
-	(access) => reports.exportDetails(access),
-)
-```
-
-主体和 context 都必填。真正的全局调用明确传 `permissions.context()`。新增 `ScopeKey<T>.read(access): T | undefined` 解决报表的一个具体需要：用于读库的项目必须就是本次检查针对的项目。它验证策略域和调用寿命，按键返回原 codec 类型，只有该维度缺席时才返回 `undefined`。这样即使从 CLI 换到聊天，报表方法也没有第二个可被替换的项目参数。[现有 ScopeKey 与 codec](../../plugins/permissions/src/scope.ts)
-
-上游有取消信号时传入 signal。服务还须响应自身和本次调用的结束，凭据只在回调及其等待的工作期间有效。排队成另一项作业时，接单方重新绑定。
-
-Chimel 也通过这一处签发。应用将装配能力交给验证平台事件的适配器。它从可信平台账号和会话构造请求，在回调内调用 `bot.dispatch(event, access)`。若接收连接由机器人插件持有，装配层可以把已绑定本 root 的回调交给选中的机器人实例，随该连接和实例一起撤回。功能插件只在 ChatContext 收到本次 access。远程入口用经过认证的账号（例如 `agent-01`）走同一路径，RPC 参数只表达业务输入。
-
-## 策略插件真正需要实现什么
-
-```ts
-interface PermissionProvider {
-	evaluate(
-		action: PermissionAddress,
-		request: {
-			readonly subjectKey: string
-			readonly scope: readonly { readonly key: string; readonly value: string }[]
-			readonly signal: AbortSignal
-		},
-	): Promise<PermissionEffect | 'unset'>
-}
-```
-
-`PermissionAddress` 沿用插件定义地址和动作名。`request.scope` 是服务校验后用各键 codec 编码的只读值，按键排序，空数组表示全局。第三方实现可以直接匹配项目或频道，无须导入官方插件去解开私有 scope token。请求事实在绑定时生成一次，signal 随本次检查和提供方代际取消。
-
-提供方报告规则的结果。显式允许或拒绝直接生效，`'unset'` 才由服务采用声明的 `defaultEffect`。服务对业务侧始终返回布尔值。官方引擎已经区分规则命中与默认裁决，迁移在它应用默认效果之前取结果，批量查询与解释继续使用同一声明中的默认值。非法返回值、存储故障、已撤回实例晚到的 allow 都属于检查失败；即使声明了默认允许也不得放行。[官方裁决顺序](../../plugins/permissions/DESIGN.md#裁决与有效期) · [单动作裁决](../../plugins/permissions/src/evaluator.ts)
-
-服务维护唯一的已接纳动作和范围目录，按「插件定义地址 + 动作名」合并展示。同一 owner 重复相同声明取得同一 handle，同时活动的 fork 必须就默认效果与说明引用达成一致。一个 fork 停止只撤销它的 handle。官方插件用 `permissions.subscribe(listener)` 接收当前完整目录及后续按修订排序的快照，订阅随 owner 撤回。动作列表、策略位图和 Workbench 从同一修订生成；位图和缓存可重建，持久角色与授权仍在官方插件自己的数据库中。替换提供方时先接入当前目录，再开始裁决。新实例尚未就绪时，受保护的操作报告不可用。[已有目录](../../plugins/permissions/src/catalog.ts) · [策略编译](../../plugins/permissions/src/compiler.ts)
-
-一次 Host 装配选择一个活动策略域。今天通过 DI override 将不同业务 fork 指向独立 Permissions 数据库的应用，迁移前须明确选择哪个域，仍需同时隔离两个权威域时应分别装配 Host。迁移不合并角色或授权。已有单域应用的动作地址、范围键与授权记录保持原义。[当前多域隔离用例](../../plugins/permissions/tests/permissions.test.ts)
+若部署显式关闭策略，拟在选中的 `Permissions` 节点配置 `enforce: false`，默认启用。该节点仍校验请求字段、动作句柄的归属和有效状态、上下文和取消状态；有效动作的单次与批量检查均放行，解释显示已停用，角色查询与策略管理仍读取实际记录。业务方法仍自行验证必需资源。只有显式配置关闭策略的就绪节点才能按此模式放行。[节点配置](../../docs/host/configuration.md#插件装配与地址选择)
 
 ## 授权界面怎样显示说明
 
-报表作者在包内消息目录维护译文，在声明里直接引用生成的无参纯文本词条 `m['permissions.exportDetails']`。Workbench 按当前管理员的 `host.locale` 显示。拟由 Pluxel 的 i18n 生成器给词条附上来源包和原始词条 ID，并交付可独立于业务 renderer 加载的语言资源。动作目录只携带可序列化的引用；资源缺失时，页面显示动作名及可定位的诊断。改译文只更新展示，持久授权按动作地址继续生效。这部分仍需工具链实现。[现有包内 i18n](../../docs/plugin-development/i18n.md#按请求语言调用) · [现有 Workbench 动作表](../../plugins/permissions/src/ui/actions.tsx)
+报表作者在包内消息目录维护译文，在声明里引用无参纯文本词条 `m['permissions.exportDetails']`。拟由 i18n 生成器提供来源包和原始词条 ID。官方动作目录直接持有可序列化引用，Workbench 按管理员的 `host.locale` 加载文本。资源缺失时页面显示动作名和可定位的诊断，译文更新不影响持久授权地址。[包内 i18n](../../docs/plugin-development/i18n.md#按请求语言调用) · [Workbench 动作表](../../plugins/permissions/src/ui/actions.tsx)
 
 ## 第一阶段验收
 
-1. 从新服务入口迁移官方权限用例、存储用例、Workbench 和公开示例，逐一补上说明与原有默认效果。用同一组已有授权核对普通检查、批量判断、解释和管理列表。覆盖 `allow`、`deny`、`unset` × 两种默认效果，另测异常、取消与关闭策略。[权限用例](../../plugins/permissions/tests/permissions.test.ts) · [存储用例](../../plugins/permissions/tests/storage.test.ts) · [管理用例](../../plugins/permissions/tests/workbench.test.ts)
-2. 并发运行不同项目和主体的作业，断言拒绝时敏感读取次数为零。项目 A 调用中即使外部参数另写 B，报表也只能读取绑定的 A；缺少项目范围时必须拒绝，显式关闭策略时也一样。两次检查之间撤销授权，后一次读到新裁决。验证外部参数、伪造或过期调用凭据、兄弟 fork 的 handle 均不能代替有效能力。
-3. 只拿业务视图和 `ctx.root`、自行创建安装对象、跨 Host 或在回调结束后调用，分别验证拒绝。切换官方与一个仅读取标准范围事实的第三方提供者，核对启动、在途撤回、重新接入目录、失败和缺少服务的行为。
-4. 缺少三个声明字段中的任意一个均在 TS 与运行时失败，目录保持原状；同时活动的 fork 的冲突使候选声明失败。验证无 renderer 的插件、同名跨包词条、并行中英文界面、语言回退和资源故障。通过真实 Host 验收后再进入 Command 阶段。
+1. **定义、注册与类型。** 模块加载时目录不变。缺少 `defaultEffect` 或传入非法效果时，TypeScript 和运行时校验均失败。用负向类型用例覆盖误拼成员名、给 `can` 传字符串或静态定义、动作与 scope 交叉注册。核对 scope 类型推导、批末冲突、fork 冲突、重复登记复用句柄和启动失败回滚。[引擎用例](../../plugins/permissions/tests/engine.test.ts)
+2. **业务调用。** 在同一 Host 运行聊天与作业示例。覆盖同用户换频道、同频道换用户、缺少项目、并发消息及外部参数自报其他身份；记录实际读取的项目和次数。两次检查之间撤销授权，下一次 `can` 应读到新裁决，旧快照应失效。[权限用例](../../plugins/permissions/tests/permissions.test.ts)
+3. **策略域与生命周期。** 核对跨域上下文、伪造与跨 fork、跨代的句柄，同名动作的插件定义隔离，以及管理节点换代和业务 owner 撤回。覆盖已取消请求、漏装服务、策略未就绪、存储故障和显式停用。超级主体和停用策略的节点也应核对句柄归属。
+4. **官方能力与数据。** 用已有授权对照单次、批量、解释与管理列表。覆盖字符串 `'007'`、安全整数、大整数、复合范围、多候选、两种默认效果、临时拒绝截止、角色等级及版本化写入。确认不同语言、无 renderer 的插件和词条故障下的说明展示。[存储用例](../../plugins/permissions/tests/storage.test.ts) · [Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
+5. **热路径。** 在已预热的内存场景，对比官方原生句柄与服务入口的 `can`、`view.can`、`view.checkMany`。分别记录吞吐，并验证检查期间按动作名查目录、scope 文本编解码、重建目录与存储读取的次数均为零。另测冷加载的读取与取消。通过真实 Host 验收后进入 [Command 阶段](COMMAND_PUBLICATION.md)。[现有基准](../../plugins/permissions/bench/hot-path.mjs)

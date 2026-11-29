@@ -37,11 +37,11 @@ if (this.config.forecastEnabled) {
 
 `commands()` 保留为 Host Service。根目录在 prepare 阶段即可接纳 Host 管理命令，业务发布归各自的插件节点。插件在 init 中准备的成员随整代提交，初始化失败则零发布。停止或替换关闭旧代接纳、取消在途调用并等待结算，缓存的本地句柄永久失效。Workbench 页面、线上路由配置和网络监听由业务网关持有。[Host 管理命令回归](../../packages/services/tests/services/commands-service.test.ts) · [Core 提交时序](../CORE_LIFECYCLE_SEMANTICS.md)
 
-Host 的节点业务命令使用带 `access` 和 `signal` 的调用上下文。外部网关、嵌入式业务 CLI 和 Chimel 都须从可信入口取得本次 access；自动化直接调用受管业务句柄时也要传入。独立命令内核继续使用泛型 Context，既有 root 管理命令由原管理入口接纳。安装业务入口时校验 Permission 装配，选了显式关闭策略的 Host 也会签发有寿命的调用凭据。
+Host 的节点业务命令在调用上下文中携带 `permissionRequest: PermissionRequest`。Chimel、网关和调度器分别从已验证事件、认证会话和作业账号构造请求，handler 显式传给业务方法。执行边界将入口取消、截止时间和 owner 撤回合并为同一个 signal，供 `ctx.signal` 与 `ctx.permissionRequest.signal` 使用。独立命令内核继续使用泛型 Context，既有 root 管理命令由原管理入口接纳。[从频道授权到报表调用](PERMISSION_SERVICE.md#chimel-怎样带入用户和频道)
 
-例如一个 `export` 命令提供摘要与明细两种输出。handler 在明细分支调用 `reports.exportDetails(ctx.access)`，将 `DETAILS_FORBIDDEN` 映射为 `FORBIDDEN`，缺少项目的 `PROJECT_REQUIRED` 映射为带原因的 `REJECTED`。摘要分支直接读可公开的摘要。受管执行边界将 `PermissionUnavailableError` 映射为 `DEPENDENCY`，取消映射为 `ABORTED`，截止时间按命令协议返回 `TIMEOUT`。两位都能使用导出入口的成员都能在帮助里看到它，只有请求明细的那次执行会检查明细权限。部署决定哪些成员可发现与调用；目录查询直接读取描述，执行 handler 的次数为零。[权限阻断点](PERMISSION_SERVICE.md#业务插件怎样声明和检查) · [命令失败协议](../../packages/commands/src/types.ts)
+例如一个 `export` 命令提供摘要与明细两种输出。handler 在明细分支调用 `reports.exportDetails(ctx.permissionRequest)`，将 `DETAILS_FORBIDDEN` 映射为 `FORBIDDEN`，缺少项目的 `PROJECT_REQUIRED` 映射为带原因的 `REJECTED`。摘要分支直接读可公开的摘要。受管执行边界把权限引擎的 `NOT_READY` 等依赖不可用错误映射为 `DEPENDENCY`，取消映射为 `ABORTED`，截止时间按命令协议返回 `TIMEOUT`。两位都能使用导出入口的成员都能在帮助里看到它，只有请求明细的那次执行会检查明细权限。部署决定哪些成员可发现与调用；目录查询直接读取描述，执行 handler 的次数为零。[权限阻断点](PERMISSION_SERVICE.md#业务插件怎样声明和检查) · [命令失败协议](../../packages/commands/src/types.ts)
 
-直接复用已注册的本地句柄时调用 `handle.execute(input, ctx)`。需要按名称定位的老脚本改为向现有 `Commands.execute` 传完整地址，例如 `commands.execute({ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' }, { specs }, { access, signal })`。字符串形式只选择 root 管理命令，不跨节点猜测唯一匹配。迁移时同时更新包管理脚本、文档和相关调用测试。[现有字符串调用](../../docs/plugins/package-manager.md) · [包管理调用测试](../../plugins/package-manager/tests/plugin.test.ts)
+直接复用已注册的本地句柄时调用 `handle.execute(input, ctx)`。需要按名称定位的老脚本改为向现有 `Commands.execute` 传完整地址，例如 `commands.execute({ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' }, { specs }, { permissionRequest })`。字符串形式只选择 root 管理命令，不跨节点猜测唯一匹配。迁移时同时更新包管理脚本、文档和相关调用测试。[现有字符串调用](../../docs/plugins/package-manager.md) · [包管理调用测试](../../plugins/package-manager/tests/plugin.test.ts)
 
 ## 业务 RPC 只需发现与调用
 
@@ -145,7 +145,7 @@ this.plugins.attachTo(Chat, (bot) => bot.register(weather))
 
 `bot.register(definition)` 返回这次注册的清理函数，归本次接入。派发和异步回复都受机器人与贡献方的代际约束。文本命令默认复用 argv router，输入已经结构化的平台按钮或原生 slash options 直接走输入校验。Chimel 的 `/help` 读取本机器人的开放路由。聊天成功要能交付实际回复回执；这类指令只在聊天目录出现。[可选接入与清理](../../docs/plugin-development/model.md#可选依赖与可选接入) · [双 owner 接纳已验证的边界](../../packages/services/tests/services/command-handler.test.ts)
 
-共享查询时直接调用普通方法。需要已发布 cmd 的完整校验和结果协议时，聊天 handler 也可 `await forecastHandle.execute({ city }, { signal: chat.signal, access: chat.access })`，处理 Result 后再调用 `chat.reply`。`forecastHandle` 是 `Commands.register` 返回的本代句柄。两种组合都用普通函数调用，项目里无需 `from` 或基础 cmd 继承规则。
+共享查询时直接调用普通方法。需要已发布 cmd 的完整校验和结果协议时，聊天 handler 也可 `await forecastHandle.execute({ city }, { permissionRequest: chat.permissionRequest })`，处理 Result 后再调用 `chat.reply`。`forecastHandle` 是 `Commands.register` 返回的本代句柄。两种组合都用普通函数调用，项目里无需 `from` 或基础 cmd 继承规则。
 
 ## 外部 agent 连续调用三条命令
 
