@@ -2,6 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types'
 import { formatPluginNodeReference } from '@pluxel/core'
 import { defineHostApplication } from '@pluxel/host/application'
 import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { Notes } from './notes'
 
@@ -11,7 +12,7 @@ function start(binding: D1Database) {
 	return createWorkerHost(
 		defineHostApplication(() => ({
 			plugins: [{ plugin: Notes, autoStart: true, forks: { other: { autoStart: true } } }],
-			services: [d1({ [owner]: binding, [formatPluginNodeReference(fork)]: binding })],
+			services: [sqlite(d1({ [owner]: binding, [formatPluginNodeReference(fork)]: binding }))],
 		})),
 	)
 }

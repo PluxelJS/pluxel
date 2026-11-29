@@ -461,7 +461,7 @@ export const coreConfig = {
 
 ## 数据库服务后端选择
 
-应用在 `services` 中为每个用到的方言选择一个驱动。PostgreSQL 的 `postgres()` 和 `pglite()` 都提供 `Pg`，SQLite 的 `libsql()` 和 `d1()` 都提供 `Sqlite`。
+应用在 `services` 中为每个用到的方言选择一个驱动。PostgreSQL 的 `postgres()` 和 `pglite()` 都提供 `Pg`。SQLite 使用 `sqlite(driver)` 安装 `Sqlite`，重复安装会在 Host 准备服务前报告 `DUPLICATE_SERVICE`。
 
 使用嵌入式 PGlite 时，安装 `@electric-sql/pglite` 并传入原生选项。省略选项会创建内存数据库。
 
@@ -491,31 +491,33 @@ export default defineHostApplication(({ env }) => ({
 
 ### 本地 SQLite
 
-安装 `@libsql/client`，将 `libsql()` 加入 Node Host 的 `services`。插件首次 `use()` 时，Host 在指定目录打开属于插件或 fork 的文件并应用迁移。插件停止并排空调用后，Host 关闭连接。
+安装 `@libsql/client`，在 Node Host 的 `sqlite(...)` 中选择本地文件驱动。插件从同一服务入口导入 `Sqlite`。首次调用 `ctx.service(Sqlite).use(...)` 时，Host 在指定目录打开属于插件或 fork 的文件并应用迁移。插件停止并排空调用后，Host 关闭连接。
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
+import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 
 export default defineHostApplication(() => ({
-	services: [libsql({ directory: './data/sqlite' })],
+	services: [sqlite(libsql({ directory: './data/sqlite' }))],
 }))
 ```
 
 ### Cloudflare D1
 
-为每个托管插件或 fork 配置独立的 D1 数据库。用插件完整地址把 Worker 的原生绑定传给安装器。这里的 `NOTES_DB` 是 Wrangler 的 D1 binding 名称。
+为每个托管插件或 fork 配置独立的 D1 数据库。用插件完整地址把 Worker 的原生绑定传给 `d1(...)`。这里的 `NOTES_DB` 是 Wrangler 的 D1 binding 名称。
 
 ```ts
 import { env } from 'cloudflare:workers'
 import { formatPluginNodeReference } from '@pluxel/core'
 import { defineHostApplication } from '@pluxel/host/application'
+import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { NotesPlugin } from './notes-plugin'
 
 export default defineHostApplication(() => ({
 	plugins: [{ plugin: NotesPlugin, autoStart: true }],
-	services: [d1({ [formatPluginNodeReference(NotesPlugin.nodeAddress())]: env.NOTES_DB })],
+	services: [sqlite(d1({ [formatPluginNodeReference(NotesPlugin.nodeAddress())]: env.NOTES_DB }))],
 }))
 ```
 

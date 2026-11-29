@@ -1,9 +1,8 @@
-import type { HostService } from '@pluxel/host/application'
 import { resolve } from 'node:path'
-import { installSqlite } from './install'
+import type { SqliteDriver } from '../../sqlite'
 
 /** Open a local SQLite file for each plugin owner and migration lineage on first use. */
-export function libsql(options: { directory: string }): HostService {
+export function libsql(options: { directory: string }): SqliteDriver {
 	if (
 		typeof options?.directory !== 'string' ||
 		!options.directory.trim() ||
@@ -12,8 +11,8 @@ export function libsql(options: { directory: string }): HostService {
 		throw new TypeError('[pluxel/sqlite] libsql requires a local directory path')
 	}
 	const directory = resolve(options.directory)
-	return installSqlite(async (ownerId, definition, artifact) => {
+	return async (ownerId, definition, artifact) => {
 		const { openLocalDatabase } = await import('./libsql-client')
 		return openLocalDatabase(directory, ownerId, definition.schema, artifact)
-	})
+	}
 }

@@ -10,7 +10,7 @@ import {
 } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 import { postgres } from '@pluxel/services/pg/postgres'
-import { Sqlite, defineDatabase as defineSqliteDatabase } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite, defineDatabase as defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { createTestHost } from '@pluxel/test'
 import { relations } from 'drizzle-orm'
@@ -130,17 +130,17 @@ it('rejects installing both providers for Pg', async () => {
 })
 
 it('requires a Drizzle release before either service opens a database', async () => {
-	await using host = await createTestHost({ services: [pglite(), d1({})] })
-	const { sqlite } = await host.start(DeferredOwner.nodeAddress())
+	await using host = await createTestHost({ services: [pglite(), sqlite(d1({}))] })
+	const owner = await host.start(DeferredOwner.nodeAddress())
 	// Plain evaluation is how Drizzle Kit discovers tables before generating the release.
 	await expect(pg.use(Reflect.apply(defineDatabase, undefined, [{ schema: {} }]))).rejects.toThrow(
 		'compiled postgresql',
 	)
 	await expect(
-		sqlite.use(Reflect.apply(defineSqliteDatabase, undefined, [{ schema: {} }])),
+		owner.sqlite.use(Reflect.apply(defineSqliteDatabase, undefined, [{ schema: {} }])),
 	).rejects.toThrow('compiled sqlite')
 	// @ts-expect-error PostgreSQL and SQLite definitions belong to different services.
-	await expect(sqlite.use(definition)).rejects.toThrow('compiled sqlite')
+	await expect(owner.sqlite.use(definition)).rejects.toThrow('compiled sqlite')
 })
 
 it('queries declared tables and relations in each owner read and transaction callback', async () => {

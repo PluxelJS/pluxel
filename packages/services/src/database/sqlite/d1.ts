@@ -1,12 +1,11 @@
 import type { D1Database } from '@cloudflare/workers-types'
-import type { HostService } from '@pluxel/host/application'
 import { verifyD1History } from './d1-state'
-import { installSqlite } from './install'
+import type { SqliteDriver } from '../../sqlite'
 
 /** Borrow one deployed D1 database per canonical plugin or fork reference. */
-export function d1(bindings: Readonly<Record<string, D1Database>>): HostService {
+export function d1(bindings: Readonly<Record<string, D1Database>>): SqliteDriver {
 	const databases = new Map(Object.entries(bindings))
-	return installSqlite(async (owner, definition, artifact) => {
+	return async (owner, definition, artifact) => {
 		const binding = databases.get(owner)
 		if (!binding)
 			throw new Error(`[pluxel/sqlite/d1] no D1 binding configured for owner "${owner}"`)
@@ -29,5 +28,5 @@ export function d1(bindings: Readonly<Record<string, D1Database>>): HostService 
 			db: drizzle(binding, { schema: definition.schema }),
 			supportsInteractiveTransactions: false,
 		}
-	})
+	}
 }

@@ -89,7 +89,7 @@ export const notes = sqliteTable('notes', {
 export const NotesDatabase = defineDatabase({ schema: { notes } })
 ```
 
-本地 SQLite 和 D1 都通过 `ctx.service(Sqlite)` 访问。下面的插件函数在两种 Host 上都使用原生 `db.batch()`。批次中任一写入失败时，两条写入会一起回滚。
+Host 从 `@pluxel/services/sqlite` 导入 `sqlite` 选择驱动，插件从同一入口导入 `Sqlite`。下面的插件函数在本地 SQLite 和 D1 上都使用原生 `db.batch()`。批次中任一写入失败时，两条写入会一起回滚。
 
 ```ts
 import type { Context } from '@pluxel/core'

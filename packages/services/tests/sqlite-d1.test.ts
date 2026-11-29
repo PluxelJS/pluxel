@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { createHost } from '@pluxel/host'
+import { createHost, type HostService } from '@pluxel/host'
 import { createPluginSemanticsPlugin, pluginArtifactBuildPlugin } from '@pluxel/rolldown/plugins'
+import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { migrateD1 } from '@pluxel/services/sqlite/d1/migrate'
 import { libsql } from '@pluxel/services/sqlite/libsql'
@@ -32,8 +33,10 @@ function journal(count: number) {
 }
 
 it('rejects configuring both libSQL and D1 for the Sqlite service', async () => {
+	expectTypeOf<ReturnType<typeof libsql>>().not.toMatchTypeOf<HostService>()
+	expectTypeOf<ReturnType<typeof d1>>().not.toMatchTypeOf<HostService>()
 	await expect(
-		createHost({ services: [libsql({ directory: '.' }), d1({})] }),
+		createHost({ services: [sqlite(libsql({ directory: '.' })), sqlite(d1({}))] }),
 	).rejects.toMatchObject({
 		code: 'DUPLICATE_SERVICE',
 	})
@@ -63,7 +66,7 @@ it('uses the same SQLite plugin with a local file and a deployed D1 binding acro
 		join(root, 'notes.ts')
 	)) as typeof import('./fixtures/sqlite-d1/notes')
 	await using localHost = await createTestHost({
-		services: [libsql({ directory: join(root, 'data') })],
+		services: [sqlite(libsql({ directory: join(root, 'data') }))],
 	})
 	const instance = await localHost.start(Notes.nodeAddress())
 	expect(await instance.supportsInteractiveTransactions()).toBe(true)

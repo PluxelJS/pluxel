@@ -119,10 +119,11 @@ export class Notes extends BasePlugin {
   }
 }`,
 		'app.ts': `import { defineHostApplication } from '@pluxel/host'
+import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Notes } from './notes'
 export default defineHostApplication(() => ({
-  services: [libsql({ directory: './data' })],
+  services: [sqlite(libsql({ directory: './data' }))],
   plugins: [{ plugin: Notes, autoStart: true }],
 }))`,
 		'drizzle/0000_notes.sql': 'CREATE TABLE notes (id INTEGER PRIMARY KEY)',

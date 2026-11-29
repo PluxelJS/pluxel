@@ -54,7 +54,7 @@ acquire 与缓存 handle 的 read/transaction 都进入 Core root/owner invocati
 
 ## SQLite 与 D1
 
-`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务。Host 的 `libsql()` 和 `d1()` 安装器注册同一个 token，两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
+`@pluxel/services/sqlite` 拥有 SQLite schema 定义和 `Sqlite` 服务。Host 从同一入口导入 `sqlite(driver)`，通过 `sqlite(libsql(...))` 或 `sqlite(d1(...))` 安装一个 `Sqlite`。混装或重复安装由 Host 的 `DUPLICATE_SERVICE` 检查拒绝。两个驱动共用 owner 调用寿命、定义校验和 Drizzle journal 前缀检查。每代插件复用首次成功打开的 handle。回调直接借用实际驱动的 Drizzle 客户端，两端支持原生查询和原子 batch。驱动在打开时声明是否支持交互式事务，`handle.supportsInteractiveTransactions` 将该能力同步给调用方与类型系统。
 
 本地 libSQL 按 canonical owner 与 lineage 选择持久文件。历史匹配时只读打开。需要追加迁移时获取 SQLite 写锁，在锁内复核历史并调用 `SQLiteAsyncDialect.migrate()`。重建表时由迁移连接在事务外切换外键设置，提交前执行 `foreign_key_check`，业务连接开启外键。新 lineage 首次使用时从空文件开始，切回已有 lineage 时校验并复用文件。
 

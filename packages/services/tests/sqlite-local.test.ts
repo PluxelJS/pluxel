@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { Sqlite, defineDatabase, type DatabaseDefinition } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite, defineDatabase, type DatabaseDefinition } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { createTestHost } from '@pluxel/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
@@ -56,7 +56,9 @@ class Store extends BasePlugin {
 
 it('binds the native client to each fork and preserves the owner file on reopen', async () => {
 	await using directory = await createDiskFixture({})
-	await using host = await createTestHost({ services: [libsql({ directory: directory.path })] })
+	await using host = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path }))],
+	})
 	const address = Store.nodeAddress()
 	const [owner, fork] = await host.start([address, Store.nodeAddress('tenant')])
 	const initial = definition([baseline])
@@ -70,7 +72,9 @@ it('binds the native client to each fork and preserves the owner file on reopen'
 			await tx.insert(children).values({ id: 7, parentId: 1 })
 		}),
 	)
-	await using peer = await createTestHost({ services: [libsql({ directory: directory.path })] })
+	await using peer = await createTestHost({
+		services: [sqlite(libsql({ directory: directory.path }))],
+	})
 	const reader = await peer.start(address)
 	const writing = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
@@ -122,7 +126,7 @@ it('binds the native client to each fork and preserves the owner file on reopen'
 
 it('retries opening an existing journal while the SQLite file is exclusively locked', async () => {
 	await using directory = await createDiskFixture({})
-	const provider = libsql({ directory: directory.path })
+	const provider = sqlite(libsql({ directory: directory.path }))
 	await using first = await createTestHost({ services: [provider] })
 	await using second = await createTestHost({ services: [provider] })
 	const address = Store.nodeAddress()
@@ -146,7 +150,7 @@ it('retries opening an existing journal while the SQLite file is exclusively loc
 
 it('rolls back invalid history or foreign keys and applies a concurrent table rebuild once', async () => {
 	await using directory = await createDiskFixture({})
-	const provider = libsql({ directory: directory.path })
+	const provider = sqlite(libsql({ directory: directory.path }))
 	await using first = await createTestHost({ services: [provider] })
 	const address = Store.nodeAddress()
 	const owner = await first.start(address)
