@@ -1,9 +1,9 @@
 import { PermissionEngineError, type Perm, type PermissionEngine } from './token'
 
-export class PermissionAccess implements Perm.Access {
+export class PermissionAccess<A> implements Perm.Access<A> {
 	readonly #signal: AbortSignal | undefined
 	readonly #fresh: () => boolean
-	readonly #actionFor: (handle: Perm.Handle) => PermissionEngine.Action
+	readonly #actionFor: (target: A) => PermissionEngine.Action | undefined
 	readonly #allowed: (action: PermissionEngine.Action) => boolean
 
 	constructor(
@@ -13,7 +13,7 @@ export class PermissionAccess implements Perm.Access {
 		readonly expiresAt: number | null,
 		signal: AbortSignal | undefined,
 		fresh: () => boolean,
-		actionFor: (handle: Perm.Handle) => PermissionEngine.Action,
+		actionFor: (target: A) => PermissionEngine.Action | undefined,
 		allowed: (action: PermissionEngine.Action) => boolean,
 	) {
 		this.#signal = signal
@@ -27,30 +27,30 @@ export class PermissionAccess implements Perm.Access {
 		return !this.#signal?.aborted && this.#fresh()
 	}
 
-	can(handle: Perm.Handle): boolean {
-		const action = this.#actionFor(handle)
+	can(target: A): boolean {
+		const action = this.#actionFor(target)
 		this.#assertFresh()
-		return this.#allowed(action)
+		return this.#decide(action)
 	}
 
-	canAll(handles: readonly Perm.Handle[]): boolean {
-		return !this.#hasDecision(handles, false)
+	canAll(targets: readonly A[]): boolean {
+		return !this.#hasDecision(targets, false)
 	}
 
-	canAny(handles: readonly Perm.Handle[]): boolean {
-		return this.#hasDecision(handles, true)
+	canAny(targets: readonly A[]): boolean {
+		return this.#hasDecision(targets, true)
 	}
 
-	checkMany(handles: readonly Perm.Handle[]): readonly boolean[] {
+	checkMany(targets: readonly A[]): readonly boolean[] {
 		this.#assertFresh()
-		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
-		const result = Array<boolean>(handles.length)
-		for (let i = 0; i < result.length; i++) result[i] = this.#allowed(this.#batchAction(handles, i))
+		if (!Array.isArray(targets)) throw new TypeError('Permission batch requires an array')
+		const result = Array<boolean>(targets.length)
+		for (let i = 0; i < result.length; i++) result[i] = this.#decide(this.#batchAction(targets, i))
 		this.#assertFresh()
 		return result
 	}
 
-	filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => Perm.Handle): T[] {
+	filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => A): T[] {
 		this.#assertFresh()
 		if (!Array.isArray(items)) throw new TypeError('Permission batch requires an array')
 		if (typeof permissionOf !== 'function') throw new TypeError('permissionOf must be a function')
@@ -61,29 +61,33 @@ export class PermissionAccess implements Perm.Access {
 			const item = items[i]!
 			const action = this.#actionFor(permissionOf(item))
 			this.#assertFresh()
-			if (this.#allowed(action)) result.push(item)
+			if (this.#decide(action)) result.push(item)
 		}
 		this.#assertFresh()
 		return result
 	}
 
-	#hasDecision(handles: readonly Perm.Handle[], decision: boolean): boolean {
+	#hasDecision(targets: readonly A[], decision: boolean): boolean {
 		this.#assertFresh()
-		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
-		const count = handles.length
+		if (!Array.isArray(targets)) throw new TypeError('Permission batch requires an array')
+		const count = targets.length
 		let found = false
 		for (let i = 0; i < count; i++) {
-			const action = this.#batchAction(handles, i)
-			if (!found && this.#allowed(action) === decision) found = true
+			const action = this.#batchAction(targets, i)
+			if (!found && this.#decide(action) === decision) found = true
 		}
 		this.#assertFresh()
 		return found
 	}
 
-	#batchAction(handles: readonly Perm.Handle[], index: number): PermissionEngine.Action {
-		if (!Object.hasOwn(handles, index))
-			throw new TypeError(`Missing permission handle at index ${index}`)
-		return this.#actionFor(handles[index]!)
+	#batchAction(targets: readonly A[], index: number): PermissionEngine.Action | undefined {
+		if (!Object.hasOwn(targets, index))
+			throw new TypeError(`Missing permission action at index ${index}`)
+		return this.#actionFor(targets[index]!)
+	}
+
+	#decide(action: PermissionEngine.Action | undefined): boolean {
+		return action !== undefined && this.#allowed(action)
 	}
 
 	#assertFresh(): void {

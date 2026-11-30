@@ -1,7 +1,22 @@
+import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
+import { isActionName } from './definition'
 import type { ScopeCatalog } from './scope'
 import type { PermissionEngine } from './token'
 
 export type ActionIndex = Map<string, Map<string, PermissionEngine.Action>>
+
+export function addressKey({ definition, action }: PermissionEngine.Address) {
+	if (!isActionName(action)) throw new TypeError('Invalid permission action')
+	return {
+		definitionKey: formatPluginDefinitionReference(parsePluginDefinitionAddress(definition)),
+		action,
+	}
+}
+
+export function actionAt(catalog: PermissionCatalog, address: PermissionEngine.Address) {
+	const key = addressKey(address)
+	return catalog.action(key.definitionKey, key.action)
+}
 
 export function sameAction(left: PermissionEngine.Action, right: PermissionEngine.Action): boolean {
 	return left.defaultEffect === right.defaultEffect && left.description === right.description

@@ -9,7 +9,14 @@ import {
 	type CorePluginLifecycleHooks,
 } from '@pluxel/core/internal'
 import { PermissionAccess } from './access'
-import { PermissionCatalog, sameAction, sameActions, type ActionIndex } from './catalog'
+import {
+	actionAt,
+	addressKey,
+	PermissionCatalog,
+	sameAction,
+	sameActions,
+	type ActionIndex,
+} from './catalog'
 import { isWellFormedText, type ScopeValue } from './codec'
 import {
 	assertActionDeclaration,
@@ -42,6 +49,11 @@ type Owner = {
 }
 
 type Provider = Readonly<{ owner: Owner; runtime: PermissionEngine.Runtime }>
+type AddressKey = ReturnType<typeof addressKey>
+type ResolveAction<A> = (
+	catalog: PermissionCatalog,
+	target: A,
+) => PermissionEngine.Action | undefined
 type ScopeIndex = Map<string, ScopeRegistration>
 type Prepared = {
 	readonly publication: CoreCommitPublication
@@ -63,10 +75,36 @@ function notReady(): PermissionEngineError {
 	return new PermissionEngineError('NOT_READY', 'Permission policy is unavailable')
 }
 
+function resolveSingle(catalog: PermissionCatalog, target: Registration | AddressKey) {
+	if ('handle' in target) return target.action
+	return catalog.action(target.definitionKey, target.action)
+}
+
 function requireDecision(value: unknown): boolean {
 	if (typeof value !== 'boolean')
 		throw new TypeError('Permission engine returned an invalid decision')
 	return value
+}
+
+function requireView(value: boolean | PermissionEngine.View): PermissionEngine.View {
+	if (
+		!value ||
+		typeof value !== 'object' ||
+		typeof value.can !== 'function' ||
+		!Number.isSafeInteger(value.policyRevision) ||
+		value.policyRevision < 0 ||
+		(value.expiresAt !== null && !Number.isFinite(value.expiresAt))
+	) {
+		throw new TypeError('Permission engine returned an invalid access view')
+	}
+	return value
+}
+
+function viewIsFresh(view: PermissionEngine.View, expiresAt: number | null): boolean {
+	const fresh = view.isFresh
+	if (typeof fresh !== 'boolean')
+		throw new TypeError('Permission engine returned invalid view freshness')
+	return fresh && (expiresAt === null || Date.now() < expiresAt)
 }
 
 function scopeConflict(key: string): TypeError {
@@ -148,7 +186,9 @@ export class PermissionDirectory {
 				if (this.#reservation) throw new TypeError('A permission engine is already reserved')
 				if (!runtime || typeof runtime.can !== 'function' || typeof runtime.access !== 'function')
 					throw new TypeError('Permission engine must implement can and access')
-				this.#reservation = { owner, runtime }
+				const provider = { owner, runtime }
+				this.#reservation = provider
+				return this.#decisions(provider)
 			},
 		}
 		return Object.freeze(
@@ -157,6 +197,27 @@ export class PermissionDirectory {
 				get: () => this.#catalog,
 			}),
 		) as PermissionEngine
+	}
+
+	#decisions(provider: Provider): PermissionEngine.Decisions {
+		const { owner } = provider
+		const assertActive = (context: Perm.Context) => {
+			const scopeStatus = this.#registry.contextStatus(context)
+			context.signal?.throwIfAborted()
+			if (provider !== this.#activeProvider || owner.signal.aborted) throw notReady()
+			this.#assertCommitted(owner, scopeStatus)
+		}
+		return Object.freeze<PermissionEngine.Decisions>({
+			can: async (address, context) => {
+				const key = addressKey(address)
+				assertActive(context)
+				return this.#providerRead(owner, context, key)
+			},
+			access: async (context) => {
+				assertActive(context)
+				return this.#providerRead(owner, context, actionAt)
+			},
+		})
 	}
 
 	#generation(ctx: PluginContext): Generation {
@@ -450,17 +511,29 @@ export class PermissionDirectory {
 		context.signal?.throwIfAborted()
 		if (owner.signal.aborted) throw notReady()
 		this.#assertCommitted(owner, scopeStatus)
-		if (this.inMemory) return this.#view(owner, context, this.#catalog)
-		return this.#providerRead(owner, context)
+		const resolve: ResolveAction<Perm.Handle> = (_, handle) =>
+			this.#registration(owner, handle).action
+		if (this.inMemory) return this.#view(owner, context, this.#catalog, resolve)
+		return this.#providerRead(owner, context, resolve)
 	}
 
-	#providerRead(owner: Owner, context: Perm.Context, registration: Registration): Promise<boolean>
-	#providerRead(owner: Owner, context: Perm.Context): Promise<Perm.Access>
-	async #providerRead(
+	#providerRead(
 		owner: Owner,
 		context: Perm.Context,
-		registration?: Registration,
-	): Promise<boolean | Perm.Access> {
+		target: Registration | AddressKey,
+	): Promise<boolean>
+	#providerRead<A>(
+		owner: Owner,
+		context: Perm.Context,
+		resolve: ResolveAction<A>,
+	): Promise<Perm.Access<A>>
+	async #providerRead<A>(
+		owner: Owner,
+		context: Perm.Context,
+		query: Registration | AddressKey | ResolveAction<A>,
+	): Promise<boolean | Perm.Access<A>> {
+		const single = typeof query === 'function' ? undefined : query
+		const handleRead = single !== undefined && 'handle' in single
 		const provider = this.#activeProvider
 		if (!provider || provider.owner.signal.aborted) throw notReady()
 		const admission = admitOwnerInvocation(provider.owner.generation.ctx)
@@ -476,24 +549,31 @@ export class PermissionDirectory {
 			const request = context.withSignal(forwarding.signal)
 			for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
 				const catalog = this.#catalog
-				const result = registration
-					? await provider.runtime.can(registration.action, request)
+				const action = single && resolveSingle(catalog, single)
+				const result = action
+					? await provider.runtime.can(action, request)
 					: await provider.runtime.access(request)
 				context.signal?.throwIfAborted()
-				if (owner.signal.aborted && registration) return false
+				if (owner.signal.aborted && handleRead) return false
 				if (owner.signal.aborted || admission.signal.aborted || provider !== this.#activeProvider)
 					throw notReady()
 				if (catalog !== this.#catalog) continue
-				if (registration) return requireDecision(result)
-				if (!result || typeof result !== 'object' || typeof result.can !== 'function')
-					throw new TypeError('Permission engine returned an invalid access view')
-				if (result.isFresh) return this.#view(owner, context, catalog, { provider, view: result })
+				if (action) return requireDecision(result)
+				const view = requireView(result)
+				if (!viewIsFresh(view, view.expiresAt)) continue
+				if (typeof query === 'function')
+					return this.#view(owner, context, catalog, query, { provider, view })
+				// A valid address is offline. The snapshot confirmed that the engine is ready.
+				return false
 			}
-			throw new PermissionEngineError('POLICY_BUSY', 'Permission catalog changed during the read')
+			throw new PermissionEngineError(
+				'POLICY_BUSY',
+				'Permission policy or catalog changed during the read',
+			)
 		} catch (error) {
 			if (context.signal?.aborted && error === context.signal.reason) throw error
 			if (owner.signal.aborted && error === owner.signal.reason) {
-				if (registration) return false
+				if (handleRead) return false
 				throw notReady()
 			}
 			if (admission.signal.aborted && error === admission.signal.reason) throw notReady()
@@ -503,17 +583,19 @@ export class PermissionDirectory {
 		}
 	}
 
-	#view(
+	#view<A>(
 		owner: Owner,
 		context: Perm.Context,
 		catalog: PermissionCatalog,
+		resolve: ResolveAction<A>,
 		policy?: { provider: Provider; view: PermissionEngine.View },
-	): Perm.Access {
+	): Perm.Access<A> {
+		const expiresAt = policy ? policy.view.expiresAt : null
 		return new PermissionAccess(
 			context.subjectKey,
-			policy?.view.policyRevision ?? 0,
+			policy ? policy.view.policyRevision : 0,
 			catalog.catalogRevision,
-			policy?.view.expiresAt ?? null,
+			expiresAt,
 			context.signal,
 			() =>
 				!owner.signal.aborted &&
@@ -521,8 +603,8 @@ export class PermissionDirectory {
 				(!policy ||
 					(policy.provider === this.#activeProvider &&
 						!policy.provider.owner.signal.aborted &&
-						policy.view.isFresh)),
-			(handle) => this.#registration(owner, handle).action,
+						viewIsFresh(policy.view, expiresAt))),
+			(target: A) => resolve(catalog, target),
 			policy
 				? (action) => requireDecision(policy.view.can(action))
 				: (action) => this.inMemory!(context.subjectKey, action),

@@ -6,7 +6,7 @@
 
 业务插件用 `definePerm` 声明自己拥有的动作。聊天适配器、业务网关和调度器从已认证的用户或配置的作业账号构造不可变的 `Perm.Context`，命令 handler 将收到的身份传给业务方法。业务插件追加自己掌握的资源维度，在读取或修改受保护资源前调用 `perm.can(handle, context)`。给定同一主体、动作、维度和有效策略，各入口应得到相同的裁决。例如频道 7 和 8 都绑定同一项目，用户 42 仅获准在频道 7 导出报表。频道 7 的调用取得明细，频道 8 的调用返回 `FORBIDDEN`，被拒绝的调用不会读取明细。
 
-模块级 `definePerm` 声明独立于 Host，可供多个插件或运行代复用。每个 Host root 拥有自己的登记目录，宿主通过 `permissions()` 显式选择裁决方式。在默认的 `provider` 模式下，官方 `Permissions` 插件持有 SQLite 策略，管理脚本和 Workbench 可以针对同一动作解释实际裁决。对有效句柄和未取消的上下文，如果没有已接纳且就绪的引擎，检查报告 `NOT_READY`，受保护操作不会执行。
+模块级 `definePerm` 声明独立于 Host，可供多个插件或运行代复用。每个 Host root 拥有自己的登记目录，宿主通过 `permissions()` 显式选择裁决方式。在默认的 `provider` 模式下，官方 `Permissions` 插件持有 SQLite 策略，管理方用动作地址查询实际裁决，需要追踪规则时再调用插件的 `explain`。对有效句柄和未取消的上下文，如果没有已接纳且就绪的引擎，检查报告 `NOT_READY`，受保护操作不会执行。
 
 ## 公开入口
 
@@ -103,7 +103,7 @@ export class ChannelAudit extends BasePlugin {
 
 | 业务调用或输入                                                    | 可观察的结果                                                                                                                                                                              |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `await perm.can(handle, context)`                                 | 当前策略允许为 `true`、拒绝为 `false`。同 owner 的已撤回真句柄为 `false`，包括显式放行与预演模式。                                                                                        |
+| `await perm.can(handle, context)`                                 | 实际放行为 `true`、拒绝为 `false`。同 owner 的已撤回真句柄为 `false`，包括显式放行与预演模式。                                                                                            |
 | `await perm.access(context)`                                      | 同一事件的同步快照。`view.can`、`canAll`、`canAny`、`checkMany`、`filterAllowed` 共享一次策略读取。快照公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。 |
 | 外来或伪造的句柄、错误 Host 的范围、缺失或非法上下文              | `TypeError`。新代使用上一代的句柄属于归属错误。                                                                                                                                           |
 | 本代尚未提交就调用 `can` 或 `access`、provider 尚未就绪或正在恢复 | 立即抛 `code` 为 `NOT_READY` 的 `PermissionEngineError`。初始化可以准备声明，裁决在代际提交后开始。                                                                                       |
@@ -222,11 +222,12 @@ export default defineHostApplication(() => ({
 
 `Permissions.init()` 先取 `slot = this.ctx.service(PermissionEngine)`，取得 owner 的 SQLite 句柄并构造实现下列裁决接口的 `runtime`，立即登记停止与释放。随后调用 `slot.provide(runtime)` 为本代预留唯一插槽，预留成功才 `await runtime.start()` 打开策略快照。`PolicyStore.activate()` 会递增数据库的 `writerEpoch`，重复提供必须在争用已有写者前失败。启动失败释放预留。替换时，旧代引擎关闭接纳并释放插槽，新代引擎在 `publishCommit` 后才对业务可见。旧代延后完成的清理须按自己的 generation 核对归属。[SQLite 写者激活](../../plugins/permissions/src/policy-store.ts)
 
-| 跨包边界                      | 由谁提供什么                                                                                                                                                                                                            |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `slot.catalog`                | 每次读取得到当前已提交的只读目录快照。它提供 `catalogRevision`、按定义和动作查找及枚举描述、列出维度与 codec，以及通过该 root 注册表转换原生 selector 和规范 DTO 的能力。动作查询、模式匹配校验和策略编译共用这份目录。 |
-| `engine.can(action, context)` | 服务先核对 owner、句柄和上下文，把已登记的只读动作描述及 `Perm.Context` 传给引擎。引擎返回 `Promise<boolean>`。官方实现可以缓存从目录派生的位图，数组位置与 bit 只属于它的实现。                                        |
-| `engine.access(context)`      | 异步返回同一策略版本的视图，提供同步 `can(action): boolean` 以及只读 `policyRevision`、`expiresAt`、`isFresh`。服务将 owner、目录版本和引擎这一代绑定到公开的 `Perm.Access`。批量方法复用这份视图。                     |
+| 跨包边界                      | 由谁提供什么                                                                                                                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slot.catalog`                | 每次读取得到当前已提交的只读目录快照。它提供 `catalogRevision`、按定义和动作查找及枚举描述、列出维度与 codec，以及通过该 root 注册表转换原生 selector 和规范 DTO 的能力。动作查询、模式匹配校验和策略编译共用这份目录。               |
+| `slot.provide(runtime)`       | 返回绑定本次安装的 `PermissionEngine.Decisions`。提供方可在引擎活动时用 `can(address, context)`、`access(context)` 按 `PermissionEngine.Address` 的 `definition`、`action` 查询。两者与业务服务共用 Host 的在途读取、版本和取消管理。 |
+| `engine.can(action, context)` | Host 校验上下文，按本代句柄或提供方的动作地址解析动作，将已登记的只读动作描述及 `Perm.Context` 传给引擎。引擎返回 `Promise<boolean>`。官方实现可以缓存从目录派生的位图，数组位置与 bit 只属于它的实现。                               |
+| `engine.access(context)`      | 异步返回同一策略版本的视图，提供同步 `can(action): boolean` 以及只读 `policyRevision`、`expiresAt`、`isFresh`。服务将 owner、目录版本和引擎这一代绑定到公开的 `Perm.Access`。批量方法复用这份视图。                                   |
 
 官方插件拥有存储、策略编译、缓存、角色等级和管理接口。单次和批量裁决使用同一策略顺序，即超级主体、主体直接规则、显式角色等级、基础角色 `@everyone`、动作 `defaultEffect`。同等级冲突时拒绝优先，匹配优先级及临时授权沿用现有规则。[现行策略顺序](../../docs/plugins/permissions.md#策略顺序) · [策略运行时](../../plugins/permissions/src/runtime.ts)
 
@@ -234,7 +235,9 @@ export default defineHostApplication(() => ({
 
 ## 官方管理面、脚本与排障
 
-官方 `Permissions` 继续用 `Result` 表达可恢复的策略编辑失败。进程内管理方可以使用本 Host 的原生范围键、selector 和上下文。Workbench 与仅持有 `/control` 的脚本使用规范 DTO，公开返回值可序列化，毫秒时间用有限数值，永久期限用 `null`。
+官方 `Permissions` 用 `can(address, context)` 按插件定义和动作名作单次判定，用 `access(context)` 固定主体、资源范围和版本。两者接受本 Host 原生上下文或 `{ subjectKey, scopes?, signal? }`，均依据当前执行模式判定，格式合法的未登记动作返回 `false`。两边共享 `Perm.Access<A = Perm.Handle>` 的同步判断方法与失效语义。业务服务以本代句柄为参数，官方插件以 `PermissionAddress` 为参数。
+
+官方插件用 `Result` 表达可恢复的策略编辑失败。进程内管理方可使用本 Host 的原生范围键和 selector。上传脚本可以借用官方实例并在执行期间读取视图。脚本返回结果和 Workbench RPC 使用可序列化数据。毫秒时间用有限数值，永久期限用 `null`。
 
 | 管理输入                                | 含义与验证                                                                                                                                                                                                                                                                                                                            |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -242,46 +245,15 @@ export default defineHostApplication(() => ({
 | `scopes: [{ key, value: string }]`      | 某次实际检查的维度，每键一个规范值。`explain` 接受 `{ definition, action, context }` 或 `{ definition, action, subjectKey, scopes?, signal? }`。两种输入互斥，wire 上传输数据，请求取消由传输层传入。                                                                                                                                 |
 | `expectedRevision`、`allowInactive`     | `status()` 从已就绪的官方实例返回 `{ enforce, policyRevision, catalogRevision }`。策略写入要求 `expectedRevision`。`setGrant` 及批次中的对应 `set-grant` 项默认要求 pattern 匹配已登记动作。明确传 `allowInactive: true` 可预置未上线动作，仍校验地址、模式、范围、角色、期限及修订。区分“该定义没有活跃动作”和“有动作但模式未命中”。 |
 
-下面是上传脚本示例。`Reports` 从目标应用同步的控制材料取得，脚本在目标 Host 的 SDK 中运行。一次提交失败的回执直接返回给操作者，成功后用真实策略解释同一频道的结果。
-
-```ts
-import type { Script } from '@pluxel/agent-sdk/host'
-import { Permissions } from '@pluxel/plugin-permissions/control'
-import { Reports } from './generated/control'
-
-export default (async (sdk) => {
-	const { instance: permissions } = await sdk.plugin(Permissions.nodeAddress()).instance()
-	const { policyRevision } = await permissions.status()
-	const saved = await permissions.setGrant({
-		expectedRevision: policyRevision,
-		owner: { kind: 'subject', subjectKey: 'discord:42' },
-		definition: Reports.address(),
-		pattern: 'report.export-details',
-		selector: [{ key: 'discord.channel', values: ['7'] }],
-		effect: 'allow',
-	})
-	if (saved.isErr()) return { saved: false as const, error: saved.error }
-
-	const trace = await permissions.explain({
-		definition: Reports.address(),
-		action: 'report.export-details',
-		subjectKey: 'discord:42',
-		scopes: [
-			{ key: 'discord.channel', value: '7' },
-			{ key: 'report.project', value: 'A' },
-		],
-	})
-	return { saved: true as const, revision: saved.value.policyRevision, allowed: trace.allowed }
-}) satisfies Script
-```
+管理脚本写入频道授权后，从同一视图返回 `access.can(address)` 和 `access.policyRevision`。这使返回的修订号对应实际判定，即便授权写入之后又有其他编辑。[完整上传脚本](../../docs/plugins/permissions.md#管理规则和解释结果) · [可执行用例](../../plugins/permissions/tests/fixtures/permission-host/manage.ts.txt)
 
 `REVISION_CONFLICT` 携带 `currentRevision`，应重读后决定是否重新提交。`INVALID_POLICY` 指出 `field`。`COMMIT_UNKNOWN` 可能已经写入，待恢复后先读取事实。批量修改、SQLite 写者身份和版本条件共同保证原子提交。`pruneExpired({ expectedRevision? })` 仅清理已经过期的记录，省略版本时在串行写队列中取得当前版本并经过同一数据库写入校验。[写入与恢复](../../plugins/permissions/src/runtime.ts) · [存储用例](../../plugins/permissions/tests/storage.test.ts)
 
-`listGrants`、`listSubjectRoles` 返回规范 selector。仍注册的维度可将读取的 selector 传回按键修改或撤销接口。暂未登记维度的历史规则可列举、在诊断中标记 `unregistered-scope`，可按 `grantId` 或 `membershipId` 撤销。Workbench 继续按已认证会话、`readers`、`writers` 和会话取消执行读写，由管理入口统一解码 DTO。角色、`maxRank` 与 `outranks` 由官方插件的主体访问查询提供。[Workbench target](../../plugins/permissions/src/workbench-target.ts) · [控制材料](../../docs/development/plugin-control.md)
+`listGrants`、`listSubjectRoles` 返回规范 selector。仍注册的维度可将读取的 selector 传回按键修改或撤销接口。暂未登记维度的历史规则可列举、在诊断中标记 `unregistered-scope`，可按 `grantId` 或 `membershipId` 撤销。Workbench 继续按已认证会话、`readers`、`writers` 和会话取消执行读写，由管理入口统一解码 DTO。官方插件的 `subjectRoleSummary` 返回有效角色、`maxRank` 和按需计算的 `outranks`。[Workbench target](../../plugins/permissions/src/workbench-target.ts) · [控制材料](../../docs/development/plugin-control.md)
 
 ### 预演与解释
 
-`PermissionsConfig.enforce` 默认为 `true`。已有 SQLite 和就绪官方引擎的部署可显式设为 `false` 预演。对存活的合法动作，业务检查返回 `true`。管理写入仍修改真实策略，`effectivePermissions` 列出真实策略允许的动作，角色与等级也按真实策略计算。官方引擎缺席或未就绪仍报告 `NOT_READY`。`allow-all` 由无需持久策略的宿主直接选择。
+`PermissionsConfig.enforce` 默认为 `true`。已有 SQLite 和就绪官方引擎的部署可显式设为 `false` 预演。对存活的合法动作，业务句柄与管理地址的判定都返回 `true`。管理写入仍修改真实策略，`effectivePermissions` 列出真实策略允许的动作，角色与等级也按真实策略计算。官方引擎缺席或未就绪仍报告 `NOT_READY`。`allow-all` 由无需持久策略的宿主直接选择。
 
 `explain()` 返回实际执行的 `allowed`、是否强制的 `enforced`、真实策略的 `decision`（含 `allowed`、`reason` 及适用时的 `until`），以及 `source`、`steps`、`truncated`、`policyRevision`、`catalogRevision`、`maxRank`、`expiresAt`。例如预演中的临时拒绝会得到 `allowed: true`、`enforced: false`、`decision.allowed: false`。`decision.until` 是胜出拒绝的截止时间，`expiresAt` 是当前视图下次可能变化的时间。未登记动作返回 `undeclared` 且实际 `allowed: false`。说明步骤保留裁决顺序和胜出依据，详细证据优先保留 `matched`、`shadowed`、`unregistered-scope`，再补 `expired`、`scope-mismatch`，总数上限 32。Workbench 分别显示实际结果、策略原因和两个期限。[解释实现](../../plugins/permissions/src/inspection.ts) · [当前界面消费字段](../../plugins/permissions/src/ui/test-permission.tsx)
 
@@ -296,5 +268,5 @@ export default (async (sdk) => {
 - **受保护的业务读取。** 在真实 Host 中由已认证事件、携带 `ctx.permissionContext` 的命令和配置了主体的作业调用同一业务方法。对等输入得到一致裁决，取消保留原始原因，命令按契约映射拒绝、依赖不可用与超时。将频道 7 和 8 绑定到同一个有明细的项目，用管理脚本只授予用户 42 在频道 7 的导出权限。确认频道 7 取得明细，频道 8 与未授权主体得到 `FORBIDDEN`。分别核对拒绝、已取消请求和引擎不可用时明细读取次数均为零。必需服务缺失、可选审计降级与两种无库模式分别符合装配矩阵。
 - **类型与发布产物。** 无仓库源码的消费项目可从真实 tarball 通过 Node ESM 导入，支持 `verbatimModuleSyntax`、`isolatedModules` 和可选 ref 的生成。声明工具与上下文工厂可在创建 Host 前使用，服务入口独立于官方引擎、SQLite 和 UI。纯类型引用在编译后擦除。类型检查拒绝错配键值、漏传上下文与声明表冒充句柄。运行时覆盖整数边界、`BigInt` 往返、键值幂等与冲突、跨 Host 和伪造值。[权限包消费用例](../../packages/rolldown/tests/published-permissions.test.ts)
 - **代际提交与撤回。** 两个业务 fork、Part、caller-view 分别按自身归属使用句柄。初始化失败、同批冲突、其他 Host 钩子拒绝、根与候选同时登记时，目录仅包含成功贡献。首次引擎 `provide` 后至提交前业务得到 `NOT_READY`。重复提供失败后现任引擎仍能按原版本写入并裁决。覆盖 owner 停止、引擎替换（含相同数字修订）、策略写入、到期和取消。在途读取只在原引擎结算，仍存活的业务句柄与上下文可在新引擎继续检查。
-- **管理与持久存储。** `/control` 脚本能读状态、带版本写入、`explain` 并按查询结果撤销。通过真实 Workbench RPC 验证只读会话拒写、预演结果和策略原因分列、locale 故障可定位。覆盖离线动作预置、离线维度规则按 ID 撤销、原库跨重启读回、`COMMIT_UNKNOWN` 恢复查实、大批无关范围仍保留胜出证据。[Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
+- **管理与持久存储。** `/control` 脚本能读状态、带版本写入、按地址判定并按查询结果撤销。官方插件的单次与同版本视图判定，在相同情境和有效策略下与业务句柄结果一致。通过真实 Workbench RPC 验证只读会话拒写、预演结果和策略原因分列、locale 故障可定位。覆盖离线动作预置、离线维度规则按 ID 撤销、原库跨重启读回、`COMMIT_UNKNOWN` 恢复查实、大批无关范围仍保留胜出证据。[Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
 - **部署与运行开销。** 原生模块部署和 standalone 均能执行入口构造上下文、业务插件追加维度、官方引擎裁决的完整调用，且能识别跨 Host 的误用。既有基准分别测冷加载、预热单动作、同事件多动作、两维构造与追加，计数验证预热检查期间无 SQL、翻译求值或 DTO 编解码。[应用制品用例](../../packages/rolldown/tests/application-plugin.test.ts) · [现有基准](../../plugins/permissions/bench/hot-path.mjs)

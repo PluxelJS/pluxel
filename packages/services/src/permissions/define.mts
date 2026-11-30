@@ -9,6 +9,7 @@ import {
 } from './codec.ts'
 import {
 	actionDeclarations,
+	isActionName,
 	scopeDefinitions,
 	type ActionDeclaration,
 	type ActionDefinition,
@@ -19,7 +20,6 @@ import {
 
 export type { ActionDeclaration, ScopeDefinition, SubjectDefinition } from './definition.ts'
 
-const actionPattern = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 const actionFields = ['action', 'description', 'defaultEffect'] as const
 
 /** Define a plugin's actions. Registration is separate and belongs to a running Host. */
@@ -32,7 +32,7 @@ export function actions<const Table extends ActionTable>(table: Table): ActionDe
 		const entry = table[member]!
 		requireFields(entry, actionFields, `permission action ${member}`)
 		const { action, description, defaultEffect } = entry
-		if (typeof action !== 'string' || !actionPattern.test(action)) {
+		if (!isActionName(action)) {
 			throw new TypeError(`Invalid permission action in ${member}`)
 		}
 		if (names.has(action)) throw new TypeError(`Duplicate permission action: ${action}`)

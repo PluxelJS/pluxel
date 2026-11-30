@@ -19,7 +19,7 @@ import {
 	PermissionEngine,
 	permissions,
 } from '@pluxel/services/permissions'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 const PermRef = defineServiceRef<Perm>()
 const reportsProject = definePerm.scope('reports.project', String)
@@ -68,8 +68,9 @@ class AuditFixture extends BasePlugin {
 
 interface EnginePlan {
 	readonly allowed: boolean
-	provide?(): void | Promise<void>
+	provide?(decisions: PermissionEngine.Decisions): void | Promise<void>
 	read?(context: Perm.Context): Promise<boolean>
+	view?(): PermissionEngine.View
 	viewCan?(action: PermissionEngine.Action): boolean
 	stop?(): void
 }
@@ -85,16 +86,19 @@ class EngineFixture extends BasePlugin {
 	protected override async init() {
 		const plan = this.plan
 		this.ctx.effects.defer(() => plan.stop?.(), { phase: 'shutdown' })
-		this.slot.provide({
+		const decisions = this.slot.provide({
 			can: async (_action, context) => (plan.read ? plan.read(context) : plan.allowed),
-			access: async () => ({
-				policyRevision: 1,
-				expiresAt: null,
-				isFresh: true,
-				can: plan.viewCan ?? (() => plan.allowed),
-			}),
+			access: async () =>
+				plan.view
+					? plan.view()
+					: {
+							policyRevision: 1,
+							expiresAt: null,
+							isFresh: true,
+							can: plan.viewCan ?? (() => plan.allowed),
+						},
 		})
-		await plan.provide?.()
+		await plan.provide?.(decisions)
 	}
 }
 
@@ -224,6 +228,39 @@ it('distinguishes denial, invalid decisions and provider errors in single and sn
 	}
 	await expect(report.perm.can(handle, event)).rejects.toBe(failure)
 	expect(() => view.can(handle)).toThrow(failure)
+})
+
+it('rejects malformed provider metadata and enforces the published expiry', async () => {
+	const valid: PermissionEngine.View = {
+		policyRevision: 1,
+		expiresAt: null,
+		isFresh: true,
+		can: () => true,
+	}
+	let supplied: unknown = valid
+	enginePlan = { allowed: true, view: () => supplied as PermissionEngine.View }
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+	for (const invalid of [
+		{ policyRevision: undefined },
+		{ policyRevision: -1 },
+		{ expiresAt: Infinity },
+		{ expiresAt: undefined },
+		{ isFresh: undefined },
+		{ isFresh: 'yes' },
+	]) {
+		supplied = { ...valid, ...invalid }
+		await expect(perm.access(event)).rejects.toThrow(TypeError)
+	}
+	let now = Date.now()
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	supplied = { ...valid, expiresAt: now + 1 }
+	const view = await perm.access(event)
+	now++
+	expect(view.isFresh).toBe(false)
+	expect(() => view.can(handles.read)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 })
 
 it('shares a generation view with its Part and in a caller view, while forks retain distinct handles', async () => {
@@ -520,13 +557,13 @@ it('admits the engine after commit, releases failed reservations, and drains the
 
 	const ready = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
-	let provided = false
+	const provided = Promise.withResolvers<PermissionEngine.Decisions>()
 	let readSignal: AbortSignal | undefined
 	const lifecycle: string[] = []
 	enginePlan = {
 		allowed: true,
-		async provide() {
-			provided = true
+		async provide(decisions) {
+			provided.resolve(decisions)
 			await ready.promise
 		},
 		async read(call) {
@@ -544,8 +581,11 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	}
 	host.start(EngineFixture)
 	const start = host.commit()
+	const decisions = await provided.promise
+	const address = { definition: handle.definition, action: handle.action }
 	try {
-		await expect.poll(() => provided).toBe(true)
+		await expect(decisions.access(context)).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(decisions.can(address, context)).rejects.toMatchObject({ code: 'NOT_READY' })
 		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ code: 'NOT_READY' })
 	} finally {
 		ready.resolve()
@@ -559,6 +599,8 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	})
 	expect(duplicateActivated).toBe(false)
 	await expect(reports.perm.can(handle, context)).resolves.toBe(true)
+	const byAddress = await decisions.access(context)
+	expect(byAddress.can(address)).toBe(true)
 	const view = await reports.perm.access(context)
 	expect(view.can(handle)).toBe(true)
 	const pending = reports.perm.can(handle, createContext('job:hold')).then(
@@ -588,6 +630,9 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	expect(newView.policyRevision).toBe(view.policyRevision)
 	expect(newView.catalogRevision).toBe(view.catalogRevision)
 	expect(newView.can(handle)).toBe(false)
+	await expect(decisions.can(address, context)).rejects.toMatchObject({ code: 'NOT_READY' })
+	await expect(decisions.access(context)).rejects.toMatchObject({ code: 'NOT_READY' })
+	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	expect(() => view.can(handle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	await expect(reports.perm.can(handle, context)).resolves.toBe(false)
 })

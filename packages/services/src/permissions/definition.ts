@@ -3,6 +3,12 @@ import type { ScopeCodec, ScopeType, ScopeValue } from './codec.ts'
 export type ActionEffect = 'allow' | 'deny'
 export type ActionDescription = string | ((locale?: string) => string)
 
+const actionPattern = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
+
+export function isActionName(value: unknown): value is string {
+	return typeof value === 'string' && actionPattern.test(value)
+}
+
 export interface ActionDefinition<Action extends string = string> {
 	readonly action: Action
 	readonly description: ActionDescription

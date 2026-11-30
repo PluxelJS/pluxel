@@ -70,18 +70,18 @@ export declare namespace Perm {
 		readonly defaultEffect: ActionDefinition['defaultEffect']
 	}
 
-	export interface Access {
+	export interface Access<in A = Handle> {
 		readonly subjectKey: string
 		readonly policyRevision: number
 		readonly catalogRevision: number
 		/** Milliseconds since Unix epoch, or null if time alone cannot change the view. */
 		readonly expiresAt: number | null
 		readonly isFresh: boolean
-		can(handle: Handle): boolean
-		canAll(handles: readonly Handle[]): boolean
-		canAny(handles: readonly Handle[]): boolean
-		checkMany(handles: readonly Handle[]): readonly boolean[]
-		filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => Handle): T[]
+		can(action: A): boolean
+		canAll(actions: readonly A[]): boolean
+		canAny(actions: readonly A[]): boolean
+		checkMany(actions: readonly A[]): readonly boolean[]
+		filterAllowed<T>(items: readonly T[], permissionOf: (item: T) => A): T[]
 	}
 }
 
@@ -92,13 +92,20 @@ export abstract class PermissionEngine {
 	/** Read the currently committed catalog snapshot. */
 	abstract get catalog(): PermissionEngine.Catalog
 
-	/** Reserve the slot during init, before activating any policy store. */
-	abstract provide(runtime: PermissionEngine.Runtime): void
+	/** Reserve the slot during init. Address checks are available while this installation is active. */
+	abstract provide(runtime: PermissionEngine.Runtime): PermissionEngine.Decisions
 }
 
 export declare namespace PermissionEngine {
 	export interface Action extends ActionDefinition {
 		readonly definition: PluginDefinitionAddress
+	}
+
+	export type Address = Pick<Action, 'definition' | 'action'>
+
+	export interface Decisions {
+		can(address: Address, context: Perm.Context): Promise<boolean>
+		access(context: Perm.Context): Promise<Perm.Access<Address>>
 	}
 
 	export type Scopes = ScopeCatalog
@@ -121,7 +128,9 @@ export declare namespace PermissionEngine {
 	}
 
 	export interface View {
+		/** Non-negative safe integer identifying this policy revision. */
 		readonly policyRevision: number
+		/** A finite Unix timestamp in milliseconds, or null for no time-based expiry. */
 		readonly expiresAt: number | null
 		readonly isFresh: boolean
 		can(action: Action): boolean

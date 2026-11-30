@@ -1,4 +1,9 @@
-import { createContext, definePerm, type Perm } from '@pluxel/services/permissions'
+import {
+	createContext,
+	definePerm,
+	type Perm,
+	type PermissionEngine,
+} from '@pluxel/services/permissions'
 
 const reportProject = definePerm.scope('report.project', String)
 const discordChannel = definePerm.scope('discord.channel', BigInt)
@@ -40,5 +45,10 @@ export async function permissionTypes(perm: Perm) {
 	await perm.can(handles.exportDetails)
 	// @ts-expect-error A static declaration is not an owner-bound handle.
 	await perm.can(actions.exportDetails, context)
-	return { action, value, mixed }
+	const view = await perm.access(context)
+	// @ts-expect-error A business view only checks its own registered handles.
+	view.can({ definition: handles.exportDetails.definition, action })
+	// @ts-expect-error A handle-bound view cannot be widened into an address reader.
+	const byAddress: Perm.Access<PermissionEngine.Address> = view
+	return { action, value, mixed, byAddress }
 }
