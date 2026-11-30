@@ -1,6 +1,7 @@
 import {
 	Pg,
 	defineDatabase,
+	postgres,
 	type DatabaseDefinition,
 	type PluginDatabaseHandle,
 } from '@pluxel/services/pg'
@@ -121,7 +122,7 @@ describe('DatabaseService', () => {
 	beforeAll(async () => {
 		databaseHost = await createServiceInternalTestHarness({
 			workbench: false,
-			services: [pglite({ dataDir: 'memory://' })],
+			services: [postgres(pglite({ dataDir: 'memory://' }))],
 		})
 	})
 
@@ -391,7 +392,7 @@ describe('DatabaseService', () => {
 			{
 				await using firstHost = await createServiceInternalTestHarness({
 					workbench: false,
-					services: [pglite({ dataDir })],
+					services: [postgres(pglite({ dataDir }))],
 				})
 
 				@Plugin({ displayName: 'PersistentDatabasePlugin' })
@@ -414,7 +415,7 @@ describe('DatabaseService', () => {
 
 			await using secondHost = await createServiceInternalTestHarness({
 				workbench: false,
-				services: [pglite({ dataDir })],
+				services: [postgres(pglite({ dataDir }))],
 			})
 
 			@Plugin({ displayName: 'PersistentDatabasePlugin' })
@@ -445,7 +446,7 @@ describe('DatabaseService', () => {
 		const persistence = join(root, 'nested', 'persistence')
 		const host = await createServiceInternalTestHarness({
 			workbench: false,
-			services: [pglite({ dataDir: join(persistence, 'database') })],
+			services: [postgres(pglite({ dataDir: join(persistence, 'database') }))],
 		})
 		try {
 			@Plugin({ displayName: 'DefaultPersistenceDatabasePlugin' })
@@ -533,7 +534,7 @@ describe('DatabaseService', () => {
 		const second = databaseFixture('release-b')
 		const client = await PGlite.create()
 		try {
-			const options = { workbench: false as const, services: [pglite(client)] }
+			const options = { workbench: false as const, services: [postgres(pglite(client))] }
 			await using firstHost = await createServiceInternalTestHarness(options)
 			await using secondHost = await createServiceInternalTestHarness(options)
 			@Plugin()
@@ -595,7 +596,7 @@ describe('DatabaseService', () => {
 				}
 			}
 			lowerTestPlugin(ExtensionOwner)
-			await using host = await createTestHost({ services: [pglite(client)] })
+			await using host = await createTestHost({ services: [postgres(pglite(client))] })
 			const [owner, fork, another] = await host.start([
 				ExtensionOwner.nodeAddress(),
 				ExtensionOwner.nodeAddress('tenant'),

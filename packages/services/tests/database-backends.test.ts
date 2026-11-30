@@ -1,9 +1,8 @@
 import { PGlite, type Extension, types } from '@electric-sql/pglite'
+import { postgres } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
-import { postgres } from '@pluxel/services/pg/postgres'
+import { nodePostgres } from '@pluxel/services/pg/node-postgres'
 import { defineDatabase } from '../src/pg'
-import { createPgliteDatabaseAdapter } from '../src/database/pg/adapters/pglite'
-import { createPostgresDatabaseAdapter } from '../src/database/pg/adapters/postgres'
 import { sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { Pool, type PoolConfig } from 'pg'
@@ -31,7 +30,11 @@ describe('native database backends', () => {
 			maxLifetimeSeconds: 90,
 			allowExitOnIdle: true,
 		}
-		const adapter = await createPostgresDatabaseAdapter(config, vi.fn())
+		const options = { ...config }
+		Object.defineProperty(options, 'password', { enumerable: false })
+		const open = nodePostgres(options)
+		options.max = 1
+		const adapter = await open(vi.fn())
 		const pool = Reflect.get(adapter.db, '$client') as Pool
 		try {
 			expect(pool).toBeInstanceOf(Pool)
@@ -53,7 +56,7 @@ describe('native database backends', () => {
 	})
 
 	it('retains native pg defaults when the application uses PG environment configuration', async () => {
-		const adapter = await createPostgresDatabaseAdapter({}, vi.fn())
+		const adapter = await nodePostgres()(vi.fn())
 		try {
 			const pool = Reflect.get(adapter.db, '$client') as Pool
 			expect(adapter.concurrency).toBe(pool.options.max)
@@ -70,8 +73,9 @@ describe('native database backends', () => {
 		pool.on('error', applicationError)
 		const firstError = vi.fn()
 		const secondError = vi.fn()
-		const first = await createPostgresDatabaseAdapter(pool, firstError)
-		const second = await createPostgresDatabaseAdapter(pool, secondError)
+		const open = nodePostgres(pool)
+		const first = await open(firstError)
+		const second = await open(secondError)
 		try {
 			expect(Reflect.get(first.db, '$client')).toBe(pool)
 			expect(first.concurrency).toBe(2)
@@ -98,7 +102,7 @@ describe('native database backends', () => {
 		const pool = new NativePool({ max: 2 })
 		try {
 			expect(pool).not.toBeInstanceOf(Pool)
-			const adapter = await createPostgresDatabaseAdapter(pool, vi.fn())
+			const adapter = await nodePostgres(pool)(vi.fn())
 			expect(Reflect.get(adapter.db, '$client')).toBe(pool)
 			expect(adapter.concurrency).toBe(2)
 			await adapter.close()
@@ -118,8 +122,10 @@ describe('native database backends', () => {
 			extensions: { schema: { name: 'native-options', setup } },
 			parsers: { [types.INT4]: (value: string) => Number(value) + 1 },
 		}
+		const open = pglite(config)
+		config.parsers = { [types.INT4]: Number }
 		expect(setup).not.toHaveBeenCalled()
-		const adapter = await createPgliteDatabaseAdapter(config)
+		const adapter = await open(vi.fn())
 		const client = Reflect.get(adapter.db, '$client') as PGlite
 		try {
 			expect(adapter.concurrency).toBe(1)
@@ -138,7 +144,7 @@ describe('native database backends', () => {
 	it('borrows a native PGlite instance without closing it', async () => {
 		const client = await PGlite.create()
 		try {
-			const adapter = await createPgliteDatabaseAdapter(client)
+			const adapter = await pglite(client)(vi.fn())
 			expect(Reflect.get(adapter.db, '$client')).toBe(client)
 			await adapter.close()
 			expect(client.closed).toBe(false)
@@ -148,15 +154,22 @@ describe('native database backends', () => {
 		}
 	}, 30_000)
 
+	it('requires an explicit Pg driver at installation', () => {
+		// @ts-expect-error Select a PostgreSQL driver.
+		expect(() => postgres()).toThrow(/driver/)
+		// @ts-expect-error Native connection options belong to nodePostgres().
+		expect(() => postgres({ connectionString: 'postgresql://localhost/example' })).toThrow(/driver/)
+	})
+
 	it.each([null, false, 12, 'memory://', []])('rejects invalid explicit input %j', (input) => {
-		expect(() => Reflect.apply(postgres, undefined, [input])).toThrow(TypeError)
+		expect(() => Reflect.apply(nodePostgres, undefined, [input])).toThrow(TypeError)
 		expect(() => Reflect.apply(pglite, undefined, [input])).toThrow(TypeError)
 	})
 
 	it.each([0, -1, 1.5, Number.NaN])(
 		'rejects pg max %s before it can stall fair scheduling',
 		(max) => {
-			expect(() => postgres({ max })).toThrow('pg max must be a positive integer')
+			expect(() => nodePostgres({ max })).toThrow('pg max must be a positive integer')
 		},
 	)
 })

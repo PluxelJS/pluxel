@@ -1,6 +1,6 @@
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool, type PoolConfig } from 'pg'
-import type { DatabaseAdapter } from '../coordinator'
+import type { DatabaseAdapter } from '../driver'
 
 export async function createPostgresDatabaseAdapter(
 	config: PoolConfig | Pool,
@@ -15,7 +15,7 @@ export async function createPostgresDatabaseAdapter(
 			throw new TypeError('[pluxel/pg] pg max must be a positive integer')
 		detachErrorHandler = attachPostgresPoolErrorHandler(pool, onPoolError)
 		return {
-			driver: 'postgres',
+			driver: 'node-postgres',
 			db: drizzle({ client: pool }),
 			withSchema: (schema) => drizzle({ client: pool, schema }),
 			concurrency,

@@ -65,16 +65,17 @@ describe('tsdown application plugin', () => {
 })
 
 it.each([
-	['pglite', '@electric-sql/pglite', 'pg'],
-	['postgres', 'pg', '@electric-sql/pglite'],
+	['pglite', 'pglite', '@electric-sql/pglite', 'pg'],
+	['nodePostgres', 'node-postgres', 'pg', '@electric-sql/pglite'],
 ])(
-	'standalone traces only the native driver imported by %s()',
-	async (installer, selected, other) => {
+	'standalone traces only the native driver used by postgres(%s())',
+	async (driver, entry, selected, other) => {
 		await using fixture = await createDiskFixture({
 			'package.json': JSON.stringify({ name: 'pg-service-delivery', type: 'module' }),
 			'app.ts': `import { defineHostApplication } from '@pluxel/host'
-import { ${installer} } from '@pluxel/services/pg/${installer}'
-export default defineHostApplication(() => ({ services: [${installer}()] }))`,
+import { postgres } from '@pluxel/services/pg'
+import { ${driver} } from '@pluxel/services/pg/${entry}'
+export default defineHostApplication(() => ({ services: [postgres(${driver}())] }))`,
 			'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
 import { pluxel } from '@pluxel/rolldown'
 await build({ entry: 'app.ts', plugins: [pluxel({ variant: 'headless', lint: false })], config: false })`,
@@ -158,6 +159,7 @@ await build({entry:'app.ts', plugins:[pluxel({variant:'headless',lint:false})], 
 	const deployment = JSON.parse(await readFile(join(release, 'pluxel-deployment.json'), 'utf8'))
 	expect(deployment.residualDependencies.packages).toContain('libsql')
 	expect(deployment.residualDependencies.packages).not.toContain('pg')
+	expect(deployment.residualDependencies.packages).not.toContain('@electric-sql/pglite')
 	for (const expected of [1, 2]) {
 		const { stdout } = await run(
 			process.execPath,
