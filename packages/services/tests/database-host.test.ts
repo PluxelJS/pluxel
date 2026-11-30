@@ -5,11 +5,13 @@ import { createHost } from '@pluxel/host'
 import {
 	Pg,
 	defineDatabase,
+	postgres,
+	type PgDriver,
 	type DatabaseDefinition,
 	type PluginDatabaseHandle,
 } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
-import { postgres } from '@pluxel/services/pg/postgres'
+import { nodePostgres } from '@pluxel/services/pg/node-postgres'
 import { sqlite, Sqlite, defineDatabase as defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { createTestHost } from '@pluxel/test'
@@ -84,7 +86,7 @@ it.each(['owned', 'borrowed'] as const)(
 		const borrowedClient = ownership === 'borrowed' ? await PGlite.create(options) : undefined
 		const host = await createHost({
 			plugins: [{ plugin: Owner }],
-			services: [pglite(borrowedClient ?? options)],
+			services: [postgres(pglite(borrowedClient ?? options))],
 		})
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
@@ -123,14 +125,20 @@ it.each(['owned', 'borrowed'] as const)(
 	30_000,
 )
 
-it('rejects installing both providers for Pg', async () => {
-	await expect(createHost({ services: [pglite(), postgres()] })).rejects.toMatchObject({
+it('rejects installing both drivers for Pg', async () => {
+	expectTypeOf(pglite).returns.toEqualTypeOf<PgDriver>()
+	expectTypeOf(nodePostgres).returns.toEqualTypeOf<PgDriver>()
+	expectTypeOf(d1).returns.not.toMatchTypeOf<PgDriver>()
+	expectTypeOf(pglite).returns.not.toMatchTypeOf<Parameters<typeof sqlite>[0]>()
+	await expect(
+		createHost({ services: [postgres(pglite()), postgres(nodePostgres())] }),
+	).rejects.toMatchObject({
 		code: 'DUPLICATE_SERVICE',
 	})
 })
 
 it('requires a Drizzle release before either service opens a database', async () => {
-	await using host = await createTestHost({ services: [pglite(), sqlite(d1({}))] })
+	await using host = await createTestHost({ services: [postgres(pglite()), sqlite(d1({}))] })
 	const owner = await host.start(DeferredOwner.nodeAddress())
 	// Plain evaluation is how Drizzle Kit discovers tables before generating the release.
 	await expect(pg.use(Reflect.apply(defineDatabase, undefined, [{ schema: {} }]))).rejects.toThrow(
@@ -146,7 +154,7 @@ it('requires a Drizzle release before either service opens a database', async ()
 it('queries declared tables and relations in each owner read and transaction callback', async () => {
 	const host = await createHost({
 		plugins: [{ plugin: Owner }, { plugin: DeferredOwner }],
-		services: [pglite()],
+		services: [postgres(pglite())],
 	})
 	try {
 		await host.startNode(Owner.nodeAddress())
@@ -183,7 +191,7 @@ it.each(['driver', 'metadata'] as const)(
 		if (client) vi.spyOn(client, 'query').mockRejectedValueOnce(failure)
 		const host = await createHost({
 			plugins: [{ plugin: DeferredOwner }],
-			services: [pglite(client ?? { extensions: { probe: { name: 'probe', setup } } })],
+			services: [postgres(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
 		})
 		try {
 			await host.startNode(DeferredOwner.nodeAddress())

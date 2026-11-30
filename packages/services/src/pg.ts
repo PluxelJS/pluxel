@@ -1,3 +1,4 @@
+import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
 import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core/session'
 import type { ExtractTablesWithRelations } from 'drizzle-orm/relations'
@@ -7,8 +8,11 @@ import {
 	type DatabaseEvolution,
 	type DatabaseSchema,
 } from './database/artifact'
+import { bindDatabaseOwner } from './database/owner'
+import type { PgDriver } from './database/pg/driver'
 
 export type { DatabaseEvolution } from './database/artifact'
+export type { PgDriver } from './database/pg/driver'
 
 export type DatabaseRequirement = Readonly<{
 	extensions?: readonly string[]
@@ -79,4 +83,23 @@ export abstract class Pg {
 	abstract use<Definition extends DatabaseDefinition>(
 		definition: Definition,
 	): Promise<PluginDatabaseHandle<Definition>>
+}
+
+/** Install the owner-scoped Pg service with a driver opened once per Host on first use. */
+export function postgres(open: PgDriver): HostService {
+	if (typeof open !== 'function') throw new TypeError('[pluxel/pg] postgres() requires a driver')
+	const scope = installScopeService(Pg, {
+		create(owner) {
+			const acquire = bindDatabaseOwner(owner, 'postgresql')
+			return Object.freeze({
+				use<Definition extends DatabaseDefinition>(definition: Definition) {
+					return acquire(definition, async (ownerId, artifact) => {
+						const { acquirePgDatabase } = await import('./database/pg/coordinator')
+						return acquirePgDatabase(owner, ownerId, definition, artifact, open)
+					})
+				},
+			})
+		},
+	})
+	return defineHostService({ name: 'Pg', provides: [scope] })
 }

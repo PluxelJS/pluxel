@@ -52,7 +52,9 @@ projector 复用 config source resolver，将显式 schema 还原成封闭 Valib
 
 Node freezer 用 nf3 追踪 native/non-bundleable 或无法安全内联的 CJS/ESM package，复制到发行目录 node_modules。pg 保留真实 Node package boundary，以保持 pg-pool 构造器语义。当前只交付 Node application。
 
-托管 Pg 的两个安装器各自引用对应驱动。standalone 随可达 import 追踪原生 pg 包或 PGlite 包及其 WASM 文件。`sourcemapExcludeSources` 可省重复 `sourcesContent`，保留 stack mapping 的 path/name/mapping；完整源码归档由发行政策决定。
+托管数据库的驱动子入口各自引用所需依赖。standalone 随可达 import 追踪 `pg`、PGlite 及其 WASM 文件，或本地 libSQL 的原生模块。[数据库驱动交付](../docs/development/distribution.md#自管数据库与原生依赖打包)
+
+`sourcemapExcludeSources` 可省重复 `sourcesContent`，保留 stack mapping 的 path/name/mapping；完整源码归档由发行政策决定。
 
 createRequire/native loader/运行期资源可在 `residualDependencies.packages` 显式声明；不能静态发现的动态资源用 fullTrace（隐含 packages）。从 application root 预解析，找不到即构建失败。显式追踪的独立 @pluxel 原生库可保留包布局；Core/Host 必须内联，直接 residual 或 trace 闭包带入副本均拒绝。实际闭包写入 deployment。
 

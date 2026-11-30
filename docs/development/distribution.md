@@ -43,7 +43,7 @@ export default defineConfig({
 })
 ```
 
-托管数据库的 standalone 构建按应用可达的安装器追踪驱动。`pglite()` 带入 PGlite 及其 WASM，`postgres()` 带入 `pg`，`sqlite(libsql(...))` 带入构建平台的原生 `libsql` 模块。导入多个驱动并在运行时选择时，交付目录会包含这些驱动。[Host 的驱动选择](../host/configuration.md#数据库服务后端选择)
+托管数据库的 standalone 构建按应用导入的驱动子入口追踪依赖。`postgres(pglite())` 带入 PGlite 及其 WASM，`postgres(nodePostgres())` 带入 `pg`，`sqlite(libsql(...))` 带入构建平台的原生 `libsql` 模块。导入多个驱动并在运行时选择时，交付目录会包含这些驱动。[Host 的驱动选择](../host/configuration.md#数据库服务后端选择)
 
 ## CLI 工具核心命令
 

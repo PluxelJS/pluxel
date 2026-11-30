@@ -53,7 +53,7 @@ Pluxel 坚持尊重底层优秀生态的原生 API。在宿主配置中，你可
 - **无界面应用**：使用同一个预设，设置 `workbench: false`，保留管理能力。
 - **定制宿主与隔离测试**：直接组合 `elysia()`、`commands()` 等单项安装器，见 [Host 服务组合](./services.md)。
 
-Vault 是 Core 内建能力，通过 `coreConfig.vault` 配置。应用需要托管 PostgreSQL 时单独安装 `Pg`。
+Vault 是 Core 内建能力，通过 `coreConfig.vault` 配置。应用按所用的数据库方言单独安装 `Pg` 或 `Sqlite`。
 
 ---
 
@@ -461,31 +461,33 @@ export const coreConfig = {
 
 ## 数据库服务后端选择
 
-应用在 `services` 中为每个用到的方言选择一个驱动。PostgreSQL 的 `postgres()` 和 `pglite()` 都提供 `Pg`。SQLite 使用 `sqlite(driver)` 安装 `Sqlite`，重复安装会在 Host 准备服务前报告 `DUPLICATE_SERVICE`。
+应用在 `services` 中为每个用到的方言选择一个驱动。`postgres(driver)` 安装 `Pg`，`sqlite(driver)` 安装 `Sqlite`。重复安装同一方言会在 Host 准备服务前报告 `DUPLICATE_SERVICE`。
 
 使用嵌入式 PGlite 时，安装 `@electric-sql/pglite` 并传入原生选项。省略选项会创建内存数据库。
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
+import { postgres } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 
 export default defineHostApplication(() => ({
-	services: [pglite({ dataDir: './data/pglite' })],
+	services: [postgres(pglite({ dataDir: './data/pglite' }))],
 }))
 ```
 
-连接 PostgreSQL 时，安装 `pg` 并选择它的入口。`postgres()` 使用 node-postgres 的环境变量和连接池默认值，也可以传入 `PoolConfig`。
+连接 PostgreSQL 时，安装 `pg`。`nodePostgres()` 使用 node-postgres 的环境变量和连接池默认值，也可以传入原生 `PoolConfig`。
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
-import { postgres } from '@pluxel/services/pg/postgres'
+import { postgres } from '@pluxel/services/pg'
+import { nodePostgres } from '@pluxel/services/pg/node-postgres'
 
 export default defineHostApplication(({ env }) => ({
-	services: [postgres({ connectionString: env.DATABASE_URL })],
+	services: [postgres(nodePostgres({ connectionString: env.DATABASE_URL }))],
 }))
 ```
 
-两个入口都在插件首次 `use()` 时打开连接。传入配置时由 Host 在排空操作后关闭资源。传入已有 `PGlite` 或 `pg.Pool` 实例时，由调用方在 Host 关闭后释放它。插件使用同一份 [Drizzle 表定义和查询](../plugin-development/database.md)。
+`pglite` 和 `nodePostgres` 在创建驱动时复制配置的顶层字段，嵌套对象和回调按引用传入。Host 在插件首次 `use()` 时打开资源，在排空操作后关闭资源。传入已有的 `PGlite` 或 `pg.Pool` 实例时，Host 借用该实例，由调用方在所有借用它的 Host 关闭后释放。[插件的 Drizzle 表定义和查询](../plugin-development/database.md)
 
 已有数据库使用 v2 迁移清单时，在升级 Host 前按原发布制品转换各实例的迁移记录。转换保留业务行和物理实例，随后由 Drizzle 追加迁移。[已有数据库的一次性切换](https://github.com/PluxelJS/pluxel/blob/main/engineering/DATABASE.md#现有-v2-数据库的一次性切换)
 

@@ -32,7 +32,7 @@ export default defineHostApplication(async (startup) => ({
 - **管理能力**：认证、运行状态、管理命令与管理 HTTP 入口；
 - **Workbench 管理后台**：提供位于 `/__pluxel/workbench` 的可视化插件管理与调试页面。
 
-应用按需装配 `Pg` 和 `Sqlite`。SQLite 从 `@pluxel/services/sqlite` 导入安装器 `sqlite`，在 `services` 中使用 `sqlite(libsql(...))` 或 `sqlite(d1(...))`。[数据库服务装配](./configuration.md#数据库服务后端选择)
+应用在 `services` 中按需安装托管数据库。`postgres(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
 
 ### 服务选项
 

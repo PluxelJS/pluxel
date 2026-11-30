@@ -46,9 +46,9 @@ export default defineConfig({
 		'node/vite': './src/development/node.ts',
 
 		internal: './src/internal.ts',
-		'pg/pglite': './src/database/pg/pglite.ts',
-		'pg/postgres': './src/database/pg/postgres.ts',
 		pg: './src/pg.ts',
+		'pg/node-postgres': './src/database/pg/node-postgres.ts',
+		'pg/pglite': './src/database/pg/pglite.ts',
 		sqlite: './src/sqlite.ts',
 		'sqlite/libsql': './src/database/sqlite/libsql.ts',
 		'sqlite/d1': './src/database/sqlite/d1.ts',

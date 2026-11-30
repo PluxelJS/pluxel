@@ -102,13 +102,13 @@
 			"@pluxel/source": "./src/pg.ts",
 			"default": "./dist/pg.mjs"
 		},
+		"./pg/node-postgres": {
+			"@pluxel/source": "./src/database/pg/node-postgres.ts",
+			"default": "./dist/pg/node-postgres.mjs"
+		},
 		"./pg/pglite": {
 			"@pluxel/source": "./src/database/pg/pglite.ts",
 			"default": "./dist/pg/pglite.mjs"
-		},
-		"./pg/postgres": {
-			"@pluxel/source": "./src/database/pg/postgres.ts",
-			"default": "./dist/pg/postgres.mjs"
 		},
 		"./plugins": {
 			"@pluxel/hmr": "./src/plugins.ts",
@@ -177,8 +177,8 @@
 			"./node": "./dist/node.mjs",
 			"./node/vite": "./dist/node/vite.mjs",
 			"./pg": "./dist/pg.mjs",
+			"./pg/node-postgres": "./dist/pg/node-postgres.mjs",
 			"./pg/pglite": "./dist/pg/pglite.mjs",
-			"./pg/postgres": "./dist/pg/postgres.mjs",
 			"./plugins": "./dist/plugins.mjs",
 			"./preset": "./dist/preset.mjs",
 			"./sources": "./dist/sources.mjs",

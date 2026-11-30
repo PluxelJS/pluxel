@@ -14,9 +14,9 @@
 
 ## Backend ownership
 
-应用从 `@pluxel/services/pg/pglite` 或 `@pluxel/services/pg/postgres` 导入安装器，直接放进 Host 的 `services`。两者都提供同一个 owner 服务 `Pg`，同时安装会触发 Host 的 `DUPLICATE_SERVICE`。插件入口 `@pluxel/services/pg` 只声明服务和 schema API。两个安装器各自按需加载自己的驱动，Services 将两个原生驱动声明为 optional peer。
+应用从 `@pluxel/services/pg` 导入 `postgres(driver)` 安装一个 owner 服务 `Pg`。子入口 `/pg/pglite` 和 `/pg/node-postgres` 各自返回 `PgDriver`，按需加载对应的原生 optional peer。重复安装 `Pg` 会触发 Host 的 `DUPLICATE_SERVICE`。
 
-`postgres()` 接受原生 `pg.PoolConfig | Pool`，`pglite()` 接受 `PGliteOptions | PGlite`。配置创建的资源归 Host，传入实例仅借用。adapter 关闭时移除自己安装的 PostgreSQL error listener。借用资源须存活到所有 Host 排空，期间保持 pool 并发上限不变。
+`nodePostgres()` 接受原生 `PoolConfig | Pool`，`pglite()` 接受 `PGliteOptions | PGlite`。两个工厂捕获顶层配置，Host 拥有据此创建的资源。传入的实例由 Host 借用。adapter 关闭时移除自己安装的 PostgreSQL error listener。借用资源须存活到所有 Host 排空，期间保持 pool 并发上限不变。
 
 没有 Plugin 调用 `use()` 时，不初始化 driver、migration 或 outbox。PGlite 为 root-scoped 单实例，可使用 `memory://`；持久目录支持正常关闭后的开发重启。PostgreSQL 使用有界共享 pool，scheduler 并发读取实际 `pool.options.max`，PGlite 固定为 1。原生参数示例见 [Host 配置](../docs/host/configuration.md#选择-native-postgresql-或-pglite)。
 
@@ -50,7 +50,7 @@ acquire 与缓存 handle 的 read/transaction 都进入 Core root/owner invocati
 
 ## Host composition 与实现归属
 
-`@pluxel/services/pg` 拥有 definition、`Pg` 服务声明和 owner handle。Services 内部协调调度、迁移和 outbox。应用通过所选驱动的入口安装服务。schema artifact 编译归 Rolldown，见 [Toolchain](TOOLCHAIN.md#database-migrations)。
+`@pluxel/services/pg` 拥有 definition、`Pg` 服务声明、方言安装器和 owner handle。Services 内部协调调度、迁移和 outbox。schema artifact 编译归 Rolldown，见 [Toolchain](TOOLCHAIN.md#database-migrations)。
 
 ## SQLite 与 D1
 

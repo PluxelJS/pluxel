@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { PGlite, type PGliteOptions } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
-import type { DatabaseAdapter } from '../coordinator'
+import type { DatabaseAdapter } from '../driver'
 
 export async function createPgliteDatabaseAdapter(
 	config: PGliteOptions | PGlite,
