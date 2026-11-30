@@ -7,7 +7,6 @@
 | [插件分发与市场](plugin-distribution/README.md)               | 自建 registry 能否恢复同一发行的制品，带 provenance 的发行如何收录，安装预检还缺哪些事实，私有目录需要哪些读取权限 |
 | [跨平台 Host](PLATFORM_NEUTRAL_RUNTIME.md)                    | 跨 isolate 的状态写入与恢复、平台服务及远程 Workbench 会话由谁持有                                                 |
 | [Agent 执行与控制](AGENT_WORKFLOW.md)                         | 远端 Vite 如何定位脚本，Cloudflare 如何持有一次执行，离线校验能覆盖哪些输入                                        |
-| [权限声明、调用身份与官方实现](PERMISSION_SERVICE.md)         | 业务插件怎样通过 Host Service 检查动作，Chimel 和作业如何为同一官方策略引擎提供主体与范围                          |
 | [一条标准命令怎样交付给 CLI 和 agent](COMMAND_PUBLICATION.md) | 用同一目录验证 CLI、Cap’n Web 与生成 SDK 的契约，再验证独立的聊天派发与回复                                        |
 | [表单适配器与远程校验](schema-form/README.md)                 | 哪些真实调用方需要自有控件、独立源码投影或失焦时的服务端校验                                                       |
 | [Plugin fork 的取舍](REMOVE_PLUGIN_FORKS.md)                  | 哪些实际部署依赖独立节点，收缩身份后现有持久数据和控制调用如何处理                                                 |

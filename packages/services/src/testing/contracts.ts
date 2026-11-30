@@ -1,6 +1,7 @@
 import type { CommandContext, CommandDescriptor } from '@pluxel/commands'
 import type { PluginTestTarget } from '@pluxel/core/internal/test'
 import type { HostConfigMutation, HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
+import type { Perm } from '../permissions/token'
 
 export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = PluginTestTarget> {
 	/**
@@ -23,7 +24,11 @@ export interface ServiceHttpTestDriver {
 
 export interface ServiceCommandsTestDriver {
 	/** Executes the currently published command through the production command registry. */
-	execute(name: string, input: unknown, context?: CommandContext): Promise<unknown>
+	execute(
+		name: string,
+		input: unknown,
+		context?: CommandContext & { readonly permissionContext?: Perm.Context },
+	): Promise<unknown>
 	/** Returns the production registry's current immutable descriptor list. */
 	list(): readonly CommandDescriptor[]
 }

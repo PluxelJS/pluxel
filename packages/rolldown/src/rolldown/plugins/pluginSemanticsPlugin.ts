@@ -1671,7 +1671,8 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 		}
 		if (node.type === 'ExportAllDeclaration') {
 			const source = readLiteralString(node.source)
-			if (source && node.exportKind !== 'type') exportAll.push(source)
+			// A namespace re-export exposes a namespace value, not its classes as named exports.
+			if (source && node.exported == null && node.exportKind !== 'type') exportAll.push(source)
 			continue
 		}
 		if (node.type !== 'ExportNamedDeclaration' && node.type !== 'ExportDefaultDeclaration') {

@@ -6,6 +6,14 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 嵌入式应用拥有 JS 引擎和插件文件，Host 拥有一次启动的 catalog、服务与根。宿主先排空并关闭根，再释放引擎；下一次冷启动从已安装制品重建 catalog。示例同时验收内建能力和通过服务借用的原生能力。 [示例索引](../projects/README.md#cross-platform-host-examples)
 
+## 权限目录与引擎
+
+`permissions()` 为每个 Host root 安装一个 `Perm` 目录。scope service 分发 root 或 Plugin generation 的视图，Part 和 caller-view 共用所属 generation 的登记与句柄。业务插件在生命周期准备阶段登记声明，可信入口构造带主体与原生维度键的 `Perm.Context`。所有入口调用同一业务权限方法。[权限用法](../docs/plugins/permissions.md)
+
+Core 按稳定次序结算候选。权限目录按最终 `started`、`stopped` 准备发布，合并期间成功的 root 维度登记，撤回未接纳候选的键。一次提交只有公开目录变化时推进一次 `catalogRevision`。已提交维度在 root 寿命内稳定。业务动作在 owner 开始停止时关闭接纳，最后一个贡献停止后从目录下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+
+`provider` 模式在同一 root 安装 owner-only 的 `PermissionEngine`。提供方先预留槽，再激活策略，随 generation 提交成为活动引擎。停止取消并排空本代引擎的在途读取。业务快照同时绑定 owner、目录、引擎和策略，任何绑定失效即阻止判定。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
+
 ## 应用工厂与运行寿命
 
 `@pluxel/host/application` 提供三端共享的 `defineHostApplication(({ env }) => …)` 和服务安装函数。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口导出同一个函数对象，工厂参数推断为 `HostStartupContext`，可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 与嵌入式入口的 `startHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)

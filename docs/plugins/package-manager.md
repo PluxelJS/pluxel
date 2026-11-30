@@ -182,21 +182,32 @@ if (await confirmInUI(prepared.plan)) {
 
 ## 命令系统调用
 
-包管理器注册了标准 Commands 命令：
+包管理器注册了标准 Commands 命令。宿主从已认证的会话或配置的作业账号构造权限上下文，作为独立调用参数传入。
 
 ```ts no-twoslash
 import { Commands } from '@pluxel/services/commands'
+import { createContext } from '@pluxel/services/permissions'
+
+const context = { permissionContext: createContext('job:package-maintenance') }
 
 // 直接安装
-const installed = await ctx.service(Commands).execute('package.install', {
-	specs: ['@acme/example-plugin@^2.0.0'],
-})
+const installed = await ctx.service(Commands).execute(
+	'package.install',
+	{
+		specs: ['@acme/example-plugin@^2.0.0'],
+	},
+	context,
+)
 if (installed.isErr()) throw new Error(installed.error.message)
 
 // 卸载插件
-const removed = await ctx.service(Commands).execute('package.remove', {
-	specs: ['@acme/example-plugin'],
-})
+const removed = await ctx.service(Commands).execute(
+	'package.remove',
+	{
+		specs: ['@acme/example-plugin'],
+	},
+	context,
+)
 if (removed.isErr()) throw new Error(removed.error.message)
 ```
 

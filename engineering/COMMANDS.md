@@ -6,6 +6,8 @@
 
 `@pluxel/services/commands` 的 `commands()` 安装空 root registry。Plugin 经 `ctx.service(Commands)` 取得 owner view；list、snapshot、subscription 和 execute 委托同一 registry。
 
+业务插件把命令定义交给 `register()`。Service 使用命令内核编译定义，在接纳边界校验原生权限上下文，合成入口信号、owner 信号与命令截止时间，再把同一信号交给 handler 的 `signal` 和 `permissionContext.signal`。handler 以它调用受保护方法，由 Service 将权限引擎故障投影为 `DEPENDENCY`。独立内核保留任意 `CommandContext`。[业务调用用法](../docs/plugin-development/commands.md#在-host-发布业务命令)
+
 `register()` 返回 typed command handle 和 disposer，并把撤销登记到 owner effects。handle 固定本次 publication，撤销后永久失效；动态名称调用跟随当前目录。执行返回 `Result<T, CommandFailure>` 并持有 owner invocation gate。generation stop 关闭 admission、abort 合成 signal、等待调用退出，再 drain effects。手动 dispose 只撤销 publication，已接纳调用与 sibling admission 继续结算。
 
 `managementCommands()` 由 `/management/commands` 显式安装，官方 preset 选择它。handler 委托 Host 用例，通用 Commands 不加载管理面。
@@ -18,7 +20,7 @@ mount 返回 disposer，保留单一 registry。installer 得到带 `mounted: tr
 
 `toCli()` 在定义侧编译 argv 投影；`createArgvRouter()` 在 bind 时处理发布、冲突和不可信 candidate。carrier 的 `handle(command, candidate, context)` 拥有授权、业务 Context、执行和呈现，整个 callback 在双方 admission 内结算。candidate 为 unknown，由所选 Command 校验；省略 handle 时直接执行原 Command。需要 owner 资源的结果投影也应放在 handle 内，endpoint 返回后的处理已离开该保护范围。
 
-Services 与 kernel 共用内部 Result 校验：合法 Result 保留，未知异常或非法返回监督为 INTERNAL。扩展 Context 的命令只进入对应 carrier，root catalog 要求 common `CommandContext`。
+Services 与 kernel 共用内部 Result 校验。合法 Result 保留，未知异常或非法返回监督为 `INTERNAL`。carrier 选择与其 Context 兼容的命令。
 
 exposure、principal、permission、confirmation、audit 和 registration lifetime 由宿主拥有。carrier 投影本身不创建 server、model client 或 watcher。CLI 是开发构建工具；在线 command 检查使用 [devconsole](DEV_CONSOLE.md)。
 

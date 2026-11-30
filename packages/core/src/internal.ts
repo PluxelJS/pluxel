@@ -3,6 +3,7 @@ export {
 	assertOwnerInvocationOpen,
 	closeOwnerInvocations,
 	enterOwnerInvocation,
+	ownerInvocationSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLease,
 } from './internal/owner-invocations'

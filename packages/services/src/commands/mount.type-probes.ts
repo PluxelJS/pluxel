@@ -6,6 +6,7 @@ import {
 	type DirectCommand,
 	type Registration,
 } from '@pluxel/commands'
+import { obj } from '@pluxel/commands/typebox'
 import type { CommandsService } from './service'
 import type { CommandMount } from './mount'
 
@@ -28,6 +29,18 @@ mount.bind(carrierNative, {
 	},
 })
 commands.register(portable)
+
+const businessRegistration = commands.register({
+	name: 'probe',
+	description: 'Read the authenticated subject.',
+	input: obj({}),
+	execute(_input, { permissionContext, signal }) {
+		signal.throwIfAborted()
+		return Result.ok(permissionContext.subjectKey)
+	},
+})
+// @ts-expect-error Business command handles require a trusted permission context.
+void businessRegistration.execute({})
 
 // @ts-expect-error A registration is not a direct command definition.
 mount.bind(installed, { install: () => registration })

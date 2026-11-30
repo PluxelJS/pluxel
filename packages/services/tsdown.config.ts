@@ -14,13 +14,15 @@ export default defineConfig({
 	exports: {
 		devExports: '@pluxel/source',
 		customExports(exports, { isPublish }) {
+			delete exports['./permissions/define']
 			if (!isPublish)
 				exports['./plugins'] = { '@pluxel/hmr': './src/plugins.ts', default: './dist/plugins.mjs' }
 			return exports
 		},
 	},
 	deps: {
-		neverBundle: [/^@pluxel\//],
+		// Keep the namespace target as an ESM module for consumer-side member tree shaking.
+		neverBundle: [/^@pluxel\//, './permissions/define.mjs'],
 	},
 	entry: {
 		plugins: './src/plugins.ts',
@@ -58,6 +60,8 @@ export default defineConfig({
 		node: './src/node.ts',
 		workers: './src/workers.ts',
 		commands: './src/commands.ts',
+		permissions: './src/permissions.ts',
+		'permissions/define': './src/permissions/define.mts',
 	},
 	format: ['esm'],
 	dts: { eager: true },

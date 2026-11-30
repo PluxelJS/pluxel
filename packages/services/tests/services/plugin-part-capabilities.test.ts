@@ -1,6 +1,7 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands } from '@pluxel/services/commands'
-import { defineCommand, Result } from '@pluxel/commands'
+import { createContext } from '@pluxel/services/permissions'
+import { Result } from '@pluxel/commands'
 import { obj } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
@@ -24,14 +25,12 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 		repeatedPartCommands = this.ctx.service(Commands)
 		partElysia = this.ctx.service(ElysiaApp)
 		repeatedPartElysia = this.ctx.service(ElysiaApp)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'part.capability.read',
-				description: 'Read a value registered by a PluginPart.',
-				input: obj({}),
-				execute: () => Result.ok({ value: 'part' }),
-			}),
-		)
+		this.ctx.service(Commands).register({
+			name: 'part.capability.read',
+			description: 'Read a value registered by a PluginPart.',
+			input: obj({}),
+			execute: () => Result.ok({ value: 'part' }),
+		})
 		this.ctx.service(ElysiaApp).get('/part-capability', () => 'part-route')
 	}
 }
@@ -80,9 +79,15 @@ describe('PluginPart runtime capabilities', () => {
 			expect(() => {
 				;(partCommands as { ctx: unknown }).ctx = host.ctx
 			}).toThrow(TypeError)
-			await expect(host.commands.execute('part.capability.read', {})).resolves.toEqual(
-				Result.ok({ value: 'part' }),
-			)
+			await expect(
+				host.commands.execute(
+					'part.capability.read',
+					{},
+					{
+						permissionContext: createContext('job:part-capabilities-test'),
+					},
+				),
+			).resolves.toEqual(Result.ok({ value: 'part' }))
 
 			const mounted = await host.http.fetch(new Request('http://local/part-capability'))
 			expect(await mounted.text()).toBe('part-route')

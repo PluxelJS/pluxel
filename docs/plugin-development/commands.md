@@ -111,6 +111,32 @@ export const readNote = defineCommand({
 })
 ```
 
+## 在 Host 发布业务命令
+
+业务插件通过 `this.ctx.service(Commands).register({ name, description, input, execute })` 发布命令。`execute` 的上下文提供 `permissionContext`，受保护的方法接收它并自行裁决权限。认证会话、聊天事件和作业入口根据可信主体构造上下文，调用时在业务参数之外传入。保留的登记句柄要求提供 `permissionContext`。
+
+```ts no-twoslash
+import { Commands } from '@pluxel/services/commands'
+import { createContext } from '@pluxel/services/permissions'
+import { obj, Type } from '@pluxel/commands/typebox'
+
+// 在插件 init 中登记，getNote 是插件的受保护方法并返回 Command Result。
+const readNote = this.ctx.service(Commands).register({
+	name: 'notes.read',
+	description: '读取当前调用者可查看的笔记。',
+	input: obj({ id: Type.String() }),
+	execute: ({ id }, ctx) => this.getNote(id, ctx.permissionContext),
+})
+
+// 在可信入口调用，账号由本作业的部署配置选定。
+const permissionContext = createContext('job:notes-audit')
+const result = await readNote.execute({ id: 'weekly' }, { permissionContext })
+if (result.isErr()) return result.error
+return result.value
+```
+
+调用时的 `permissionContext.signal`、`signal`、`deadlineMs` 和插件停止共同决定 handler 的取消信号。`ctx.signal` 和 `ctx.permissionContext.signal` 指向同一信号。命令用 `ABORTED` 或 `TIMEOUT` 报告取消，本地回执保留原始原因。业务拒绝可返回 `FORBIDDEN`，权限引擎不可用映射为 `DEPENDENCY`。根管理命令通过宿主管理入口接纳，继续接受原有上下文。[权限裁决指南](../plugins/permissions.md)
+
 ## 载体集成：CLI、MCP 与 RPC
 
 定义好的 Command 可以无缝映射到多种外部载体，无需重写业务逻辑：

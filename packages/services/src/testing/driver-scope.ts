@@ -68,8 +68,8 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	}
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
-	const commands: ServiceCommandsTestDriver = Object.freeze({
-		execute(name: string, input: unknown, context?: import('@pluxel/commands').CommandContext) {
+	const commands = Object.freeze<ServiceCommandsTestDriver>({
+		execute(name, input, context) {
 			gate.assertAccepting('commands.execute')
 			return ctx.service(Commands).execute(name, input, context)
 		},

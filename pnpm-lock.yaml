@@ -2492,9 +2492,15 @@ importers:
       '@mantine/core':
         specifier: catalog:frontend
         version: 9.7.4(@mantine/hooks@9.7.4(react@19.3.1))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@pluxel/agent-sdk':
+        specifier: workspace:*
+        version: link:../../packages/agent-sdk
       '@pluxel/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      '@pluxel/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
       '@pluxel/core':
         specifier: workspace:*
         version: link:../../packages/core
