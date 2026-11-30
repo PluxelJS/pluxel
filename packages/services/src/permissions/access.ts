@@ -34,26 +34,18 @@ export class PermissionAccess implements Perm.Access {
 	}
 
 	canAll(handles: readonly Perm.Handle[]): boolean {
-		this.#assertFresh()
-		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
-		const allowed = handles.every((handle) => this.#allowed(this.#actionFor(handle)))
-		this.#assertFresh()
-		return allowed
+		return !this.#hasDecision(handles, false)
 	}
 
 	canAny(handles: readonly Perm.Handle[]): boolean {
-		this.#assertFresh()
-		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
-		const allowed = handles.some((handle) => this.#allowed(this.#actionFor(handle)))
-		this.#assertFresh()
-		return allowed
+		return this.#hasDecision(handles, true)
 	}
 
 	checkMany(handles: readonly Perm.Handle[]): readonly boolean[] {
 		this.#assertFresh()
 		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
 		const result = Array<boolean>(handles.length)
-		for (let i = 0; i < result.length; i++) result[i] = this.#allowed(this.#actionFor(handles[i]!))
+		for (let i = 0; i < result.length; i++) result[i] = this.#allowed(this.#batchAction(handles, i))
 		this.#assertFresh()
 		return result
 	}
@@ -73,6 +65,25 @@ export class PermissionAccess implements Perm.Access {
 		}
 		this.#assertFresh()
 		return result
+	}
+
+	#hasDecision(handles: readonly Perm.Handle[], decision: boolean): boolean {
+		this.#assertFresh()
+		if (!Array.isArray(handles)) throw new TypeError('Permission batch requires an array')
+		const count = handles.length
+		let found = false
+		for (let i = 0; i < count; i++) {
+			const action = this.#batchAction(handles, i)
+			if (!found && this.#allowed(action) === decision) found = true
+		}
+		this.#assertFresh()
+		return found
+	}
+
+	#batchAction(handles: readonly Perm.Handle[], index: number): PermissionEngine.Action {
+		if (!Object.hasOwn(handles, index))
+			throw new TypeError(`Missing permission handle at index ${index}`)
+		return this.#actionFor(handles[index]!)
 	}
 
 	#assertFresh(): void {

@@ -3,7 +3,7 @@ title: 权限管理
 description: 声明业务动作，从可信入口传递身份，在读取或修改受保护资源前裁决。
 ---
 
-业务插件用 `@pluxel/services/permissions` 声明动作。在聊天、网关或调度入口认证主体后构造不可变的 `Perm.Context`，调用业务方法时显式传入。业务插件追加自己掌握的资源维度，再检查权限。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略和管理面。
+`@pluxel/services/permissions` 的 `definePerm` 可在创建 Host 前声明动作、维度和主体键格式。插件启动时用 `ctx.service(Perm)` 登记自己的动作和维度。聊天、网关或调度入口根据已认证的主体或配置的作业账号构造不可变的 `Perm.Context`，业务方法追加资源维度后检查权限。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略和管理面。
 
 ## 在业务方法中裁决
 
@@ -45,7 +45,7 @@ export class Reports extends BasePlugin {
 }
 ```
 
-在字段初始化或 `init()` 登记动作和维度。动作名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。持久规则以插件定义地址和 `action` 字符串为准，代码表的成员名可以改动。`description` 也可以是 `(locale?: string) => string`，默认文本在登记时校验，管理查询按所选语言求值。并存的同定义 fork 须使用一致的动作声明，句柄归各自运行代。
+在字段初始化或 `init()` 登记动作和维度。动作名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。持久规则以插件定义地址和 `action` 字符串为准，代码表的成员名可以改动。`description` 接受非空、良构的 Unicode 字符串，也接受返回这种文本的同步函数。函数的默认文本在登记时校验，管理查询按所选 `locale` 求值。并存的同定义 fork 须使用一致的动作声明，句柄归各自运行代。
 
 `ctx.service(Perm)` 缺少安装时抛 `ContextServiceMissingError`。可选集成在模块顶层声明未导出的 `const PermRef = defineServiceRef<Perm>()`，从 `@pluxel/core` 导入 `defineServiceRef`，用 `import type { Perm }` 取得实例类型。`ctx.service(PermRef)` 在服务未安装时返回 `undefined`。适用于例如可省略频道字段的审计记录。[必需服务与可选集成](../host/services.md#必需服务与可选集成)
 
@@ -104,7 +104,7 @@ export default defineHostApplication(() => ({
 
 `can` 在当前策略允许时返回 `true`，拒绝时返回 `false`。本代已撤回的真句柄返回 `false`，其他 owner 的句柄、伪造值或错误 Host 的上下文抛 `TypeError`。插件代际提交前或引擎暂不可用时抛 `PermissionEngineError`，其 `code` 为 `NOT_READY`。过载和多次跨越版本分别报告 `OVERLOADED`、`POLICY_BUSY`。
 
-一次事件检查多个动作可用 `await perm.access(context)`，接着同步调用 `can`、`canAll`、`canAny`、`checkMany` 或 `filterAllowed`。视图公开 `policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或 owner 发生变化，或到达有限的截止时间，视图判定抛 `STALE_VIEW`。`expiresAt: null` 表示没有时间截止。取消继续传播事件原始原因。
+一次事件检查多个动作可用 `await perm.access(context)`，接着同步调用 `can`、`canAll`、`canAny`、`checkMany` 或 `filterAllowed`。`canAll` 和 `canAny` 要求数组每个位置都有本代句柄，缺项或归属错误抛 `TypeError`。空数组分别返回 `true` 和 `false`。视图公开 `policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或 owner 发生变化，或到达有限的截止时间，视图判定抛 `STALE_VIEW`。`expiresAt: null` 表示没有时间截止。取消继续传播事件原始原因。
 
 ## 策略顺序
 

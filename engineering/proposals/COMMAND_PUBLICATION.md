@@ -31,7 +31,7 @@ if (this.config.forecastEnabled) {
 
 **每个发布的标准 cmd 都要写出成功输出。** 无返回数据的发布声明 `output: Type.Null()`，handler 成功时返回 `Result.ok(null)`。输出描述的是 wire 值，handler 须交付该形状；输入 codec 的解码值可以只存在于服务器。服务在返回公共成功结果前校验实际输出，非 JSON 或违反契约返回 `OUTPUT_ENCODING`，保留本地诊断。发布时即拒绝无法导出、含有悬空引用或首版生成器无法表示的 schema，指出节点、命令和字段。失败使用已有 `CommandFailure`，线上投影去掉私有 cause。[输入与 wire 类型](../../packages/commands/src/types.ts) · [现有编码边界](../../packages/commands/src/adapters/capnweb.ts)
 
-现有 Package Manager 的四条命令共享同一代的 `ManagedPackageStore`。迁移时将 `register(defineCommand({...}))` 改成上述一次调用，为预检、确认、安装和卸载补上真实回执 schema。预检和确认仍闭包引用同一个 store。已有 Host 管理命令同样复用各自的结果结构；它们的 `plugin.start` 等本地名称和 prepare 阶段的可用性要保留。[Package Manager](../../plugins/package-manager/src/index.ts) · [Host 管理命令](../../packages/services/src/management/commands.ts)
+现有 Package Manager 已用 `register({...})` 发布预检、确认、安装和卸载四条命令，handler 共享本代的 `ManagedPackageStore`。本提案要求为四条命令补上各自的成功回执 schema。已有 Host 管理命令同样复用各自的结果结构，保留 `plugin.start` 等本地名称和 prepare 阶段的可用性。[Package Manager](../../plugins/package-manager/src/index.ts) · [Host 管理命令](../../packages/services/src/management/commands.ts)
 
 ## 谁拥有目录和调用身份
 

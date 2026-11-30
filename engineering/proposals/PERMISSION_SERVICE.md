@@ -6,7 +6,7 @@
 
 业务插件用 `definePerm` 声明自己拥有的动作。聊天适配器、业务网关和调度器从已认证的用户或配置的作业账号构造不可变的 `Perm.Context`，命令 handler 将收到的身份传给业务方法。业务插件追加自己掌握的资源维度，在读取或修改受保护资源前调用 `perm.can(handle, context)`。给定同一主体、动作、维度和有效策略，各入口应得到相同的裁决。例如频道 7 和 8 都绑定同一项目，用户 42 仅获准在频道 7 导出报表。频道 7 的调用取得明细，频道 8 的调用返回 `FORBIDDEN`，被拒绝的调用不会读取明细。
 
-每个 Host root 拥有一个权限目录，宿主通过 `permissions()` 显式选择裁决方式。在默认的 `provider` 模式下，官方 `Permissions` 插件持有 SQLite 策略，管理脚本和 Workbench 可以针对同一动作解释实际裁决。对有效句柄和未取消的上下文，如果没有已接纳且就绪的引擎，检查报告 `NOT_READY`，受保护操作不会执行。发布的 ESM 入口支持消费方按成员裁剪，纯类型引用在编译后擦除。
+模块级 `definePerm` 声明独立于 Host，可供多个插件或运行代复用。每个 Host root 拥有自己的登记目录，宿主通过 `permissions()` 显式选择裁决方式。在默认的 `provider` 模式下，官方 `Permissions` 插件持有 SQLite 策略，管理脚本和 Workbench 可以针对同一动作解释实际裁决。对有效句柄和未取消的上下文，如果没有已接纳且就绪的引擎，检查报告 `NOT_READY`，受保护操作不会执行。
 
 ## 公开入口
 
@@ -24,9 +24,9 @@
 
 ### 发布和按需导入
 
-包入口用原生 ESM 的 `export * as definePerm from './permissions/define.mjs'` 聚合定义函数。让这个相对模块随包发布，在生产者打包时为它保留真实的 ESM 边界。例如将其列为 Vite Pack 的内部构建入口，并仅对这个相对导入设 `deps.neverBundle`。安装包的 `.mjs` 和 `.d.mts` 都能解析该文件，`package.json` 对外只列规范的 `/permissions` 入口。装配和服务令牌的模块不得在顶层启动引擎或导入官方插件、数据库驱动及 UI。[Services 构建入口](../../packages/services/tsdown.config.ts) · [导出与构建规则](../TOOLCHAIN.md)
+包入口用原生 ESM 的 `export * as definePerm from './permissions/define.mjs'` 聚合声明函数。消费方从同一 `/permissions` 入口导入声明工具、服务令牌或上下文工厂。相对的 `define.mjs` 和类型声明随包发布。宿主通过 `permissions()` 装配服务，官方插件在获准提供引擎后激活策略存储。[Services 构建入口](../../packages/services/tsdown.config.ts)
 
-这个边界需要在**发布后再消费**时验证。用 Vite Pack 构建最小包、安装 tarball，再用 Rolldown 1.2.16 打包消费方，默认构建会把命名空间转成普通对象，只调用 `definePerm.scope()` 仍留下三个函数。保留相对 ESM 导入后，相同消费只留下 `scope`，Node 原生导入和 NodeNext 类型检查均通过。实际权限包按文末的制品用例验收。
+标准插件构建将 `@pluxel/*` 保留为 external，`modules` 应用也保留包导入。`standalone` 在应用层打包并统一框架运行时。对选择内联依赖的消费方，制品测试另行验证只用 `definePerm.scope` 时能裁掉 `actions` 和 `subject`，纯类型导入能完全擦除。[插件构建](../../packages/rolldown/src/cli/plugin-build.ts) · [应用交付](../APPLICATION_BUILD.md) · [制品测试](../../packages/rolldown/tests/published-permissions.test.ts)
 
 服务类、原生句柄和上下文使用应用选定的同一份 `@pluxel/services` 运行时，遵循已有的 `serviceSharedPackages` 共享规则。服务的规范地址负责查找，原生值另外校验品牌及所属 Host。发布的 `/control` 提供服务描述符与实例类型。上传脚本借用可选服务时从已验证的控制材料直接类型导入 `PermInstance` 来创建 ref，管理脚本可只使用官方插件的 `/control` 和下文的 DTO。[服务共享入口](../../packages/services/src/sources.ts) · [上传脚本的引用编译](../../packages/rolldown/src/script-service-refs.ts)
 
@@ -294,7 +294,7 @@ export default (async (sdk) => {
 ## 完成条件
 
 - **受保护的业务读取。** 在真实 Host 中由已认证事件、携带 `ctx.permissionContext` 的命令和配置了主体的作业调用同一业务方法。对等输入得到一致裁决，取消保留原始原因，命令按契约映射拒绝、依赖不可用与超时。将频道 7 和 8 绑定到同一个有明细的项目，用管理脚本只授予用户 42 在频道 7 的导出权限。确认频道 7 取得明细，频道 8 与未授权主体得到 `FORBIDDEN`。分别核对拒绝、已取消请求和引擎不可用时明细读取次数均为零。必需服务缺失、可选审计降级与两种无库模式分别符合装配矩阵。
-- **类型与发布产物。** 无仓库源码的消费项目可从真实 tarball 通过 Node ESM 导入，支持 `verbatimModuleSyntax`、`isolatedModules` 和可选 ref 的生成。分别打包只取 `Perm`、`definePerm.scope`、`createContext`、`type Perm` 的入口，核对最终 chunks 和外部依赖。只用 `definePerm.scope` 时移除 `actions`、`subject`，只用令牌时移除声明工具，只导入类型时没有权限运行时代码。上下文工厂可独立使用，四者均不带入官方引擎、SQLite 或 UI。类型检查拒绝错配键值、漏传上下文与声明表冒充句柄。运行时覆盖整数边界、`BigInt` 往返、键值幂等与冲突、跨 Host 和伪造值。[发行服务材料用例](../../packages/rolldown/tests/published-service-material.test.ts)
+- **类型与发布产物。** 无仓库源码的消费项目可从真实 tarball 通过 Node ESM 导入，支持 `verbatimModuleSyntax`、`isolatedModules` 和可选 ref 的生成。声明工具与上下文工厂可在创建 Host 前使用，服务入口独立于官方引擎、SQLite 和 UI。纯类型引用在编译后擦除。类型检查拒绝错配键值、漏传上下文与声明表冒充句柄。运行时覆盖整数边界、`BigInt` 往返、键值幂等与冲突、跨 Host 和伪造值。[权限包消费用例](../../packages/rolldown/tests/published-permissions.test.ts)
 - **代际提交与撤回。** 两个业务 fork、Part、caller-view 分别按自身归属使用句柄。初始化失败、同批冲突、其他 Host 钩子拒绝、根与候选同时登记时，目录仅包含成功贡献。首次引擎 `provide` 后至提交前业务得到 `NOT_READY`。重复提供失败后现任引擎仍能按原版本写入并裁决。覆盖 owner 停止、引擎替换（含相同数字修订）、策略写入、到期和取消。在途读取只在原引擎结算，仍存活的业务句柄与上下文可在新引擎继续检查。
 - **管理与持久存储。** `/control` 脚本能读状态、带版本写入、`explain` 并按查询结果撤销。通过真实 Workbench RPC 验证只读会话拒写、预演结果和策略原因分列、locale 故障可定位。覆盖离线动作预置、离线维度规则按 ID 撤销、原库跨重启读回、`COMMIT_UNKNOWN` 恢复查实、大批无关范围仍保留胜出证据。[Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
 - **部署与运行开销。** 原生模块部署和 standalone 均能执行入口构造上下文、业务插件追加维度、官方引擎裁决的完整调用，且能识别跨 Host 的误用。既有基准分别测冷加载、预热单动作、同事件多动作、两维构造与追加，计数验证预热检查期间无 SQL、翻译求值或 DTO 编解码。[应用制品用例](../../packages/rolldown/tests/application-plugin.test.ts) · [现有基准](../../plugins/permissions/bench/hot-path.mjs)

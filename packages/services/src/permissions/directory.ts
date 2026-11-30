@@ -63,6 +63,12 @@ function notReady(): PermissionEngineError {
 	return new PermissionEngineError('NOT_READY', 'Permission policy is unavailable')
 }
 
+function requireDecision(value: unknown): boolean {
+	if (typeof value !== 'boolean')
+		throw new TypeError('Permission engine returned an invalid decision')
+	return value
+}
+
 function scopeConflict(key: string): TypeError {
 	return new TypeError(`Conflicting types for permission scope ${key}`)
 }
@@ -478,11 +484,7 @@ export class PermissionDirectory {
 				if (owner.signal.aborted || admission.signal.aborted || provider !== this.#activeProvider)
 					throw notReady()
 				if (catalog !== this.#catalog) continue
-				if (registration) {
-					if (typeof result !== 'boolean')
-						throw new TypeError('Permission engine returned an invalid decision')
-					return result
-				}
+				if (registration) return requireDecision(result)
 				if (!result || typeof result !== 'object' || typeof result.can !== 'function')
 					throw new TypeError('Permission engine returned an invalid access view')
 				if (result.isFresh) return this.#view(owner, context, catalog, { provider, view: result })
@@ -522,7 +524,7 @@ export class PermissionDirectory {
 						policy.view.isFresh)),
 			(handle) => this.#registration(owner, handle).action,
 			policy
-				? (action) => policy.view.can(action) === true
+				? (action) => requireDecision(policy.view.can(action))
 				: (action) => this.inMemory!(context.subjectKey, action),
 		)
 	}

@@ -12,7 +12,7 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 Core 按稳定次序结算候选。权限目录按最终 `started`、`stopped` 准备发布，合并期间成功的 root 维度登记，撤回未接纳候选的键。一次提交只有公开目录变化时推进一次 `catalogRevision`。已提交维度在 root 寿命内稳定。业务动作在 owner 开始停止时关闭接纳，最后一个贡献停止后从目录下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
-`provider` 模式在同一 root 安装 owner-only 的 `PermissionEngine`。提供方先预留槽，再激活策略，随 generation 提交成为活动引擎。停止取消并排空本代引擎的在途读取。业务快照同时绑定 owner、目录、引擎和策略，任何绑定失效即阻止判定。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
+`provider` 模式在同一 root 安装 owner-only 的 `PermissionEngine`。提供方先预留槽，再激活策略，随 generation 提交成为活动引擎。停止取消并排空本代引擎的在途读取。业务快照同时绑定 owner、目录、引擎和策略，任何绑定失效即阻止判定。引擎的单动作裁决与快照裁决都须返回布尔值，服务收到其他值时抛 `TypeError`。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
 
 ## 应用工厂与运行寿命
 

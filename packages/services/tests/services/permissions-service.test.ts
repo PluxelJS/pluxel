@@ -70,6 +70,7 @@ interface EnginePlan {
 	readonly allowed: boolean
 	provide?(): void | Promise<void>
 	read?(context: Perm.Context): Promise<boolean>
+	viewCan?(action: PermissionEngine.Action): boolean
 	stop?(): void
 }
 
@@ -90,7 +91,7 @@ class EngineFixture extends BasePlugin {
 				policyRevision: 1,
 				expiresAt: null,
 				isFresh: true,
-				can: () => plan.allowed,
+				can: plan.viewCan ?? (() => plan.allowed),
 			}),
 		})
 		await plan.provide?.()
@@ -154,6 +155,75 @@ it.each([
 	expect(
 		view.filterAllowed(['read', 'export'] as const, (action) => report.handles[action]),
 	).toEqual(allowed ? ['read', 'export'] : ['read'])
+})
+
+it('validates every batch handle while short-circuiting policy decisions', async () => {
+	const evaluated: string[] = []
+	enginePlan = {
+		allowed: true,
+		viewCan(action) {
+			evaluated.push(action.action)
+			return action.defaultEffect === 'allow'
+		},
+	}
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	const east = host.fork(ReportFixture, 'east')
+	const west = host.fork(ReportFixture, 'west')
+	host.add(EngineFixture).start(EngineFixture).start(east).start(west)
+	await host.commit()
+	const report = host.require(east)
+	const { read, export: exportReport } = report.handles
+	const foreign = host.require(west).handles.read
+	const view = await report.perm.access(event)
+
+	expect(view.canAll([])).toBe(true)
+	expect(view.canAny([])).toBe(false)
+	expect(view.canAll([exportReport, read])).toBe(false)
+	expect(view.canAny([read, exportReport])).toBe(true)
+	expect(evaluated).toEqual([exportReport.action, read.action])
+
+	expect(() => view.canAll([exportReport, foreign])).toThrow(TypeError)
+	expect(() => view.canAny([read, foreign])).toThrow(TypeError)
+	const missing = Array<Perm.Handle>(1)
+	expect(() => view.canAll(missing)).toThrow(TypeError)
+	expect(() => view.canAny(missing)).toThrow(TypeError)
+	expect(() => view.checkMany(missing)).toThrow(TypeError)
+
+	const controller = new AbortController()
+	const cancellable = await report.perm.access(event.withSignal(controller.signal))
+	const reason = new Error('cancelled batch')
+	controller.abort(reason)
+	expect(() => cancellable.canAll([])).toThrow(reason)
+	expect(() => cancellable.canAny([])).toThrow(reason)
+})
+
+it('distinguishes denial, invalid decisions and provider errors in single and snapshot checks', async () => {
+	let decide = () => false
+	enginePlan = {
+		get allowed() {
+			return decide()
+		},
+	}
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
+	await host.commit()
+	const report = host.require(ReportFixture)
+	const handle = report.handles.read
+	const view = await report.perm.access(event)
+	await expect(report.perm.can(handle, event)).resolves.toBe(false)
+	expect(view.can(handle)).toBe(false)
+
+	// @ts-expect-error An engine implemented in JavaScript can return an invalid decision.
+	decide = () => 'deny'
+	await expect(report.perm.can(handle, event)).rejects.toThrow(TypeError)
+	expect(() => view.can(handle)).toThrow(TypeError)
+
+	const failure = new Error('provider failed')
+	decide = () => {
+		throw failure
+	}
+	await expect(report.perm.can(handle, event)).rejects.toBe(failure)
+	expect(() => view.can(handle)).toThrow(failure)
 })
 
 it('shares a generation view with its Part and in a caller view, while forks retain distinct handles', async () => {
