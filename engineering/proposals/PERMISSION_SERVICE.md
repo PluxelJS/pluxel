@@ -1,135 +1,229 @@
 # 权限声明、调用身份与官方实现
 
-应用拟安装 `PermissionPolicy` Host Service。业务插件从 `ctx.service(PermissionPolicy)` 取得动作和范围注册能力，官方 `Permissions` 插件管理 SQLite 授权数据和 Workbench。两者共用同一策略域的目录和引擎。
+业务插件与入口层通过标准 Host Service `this.ctx.service(Perm)`（从 `@pluxel/services/permissions` 具名导入唯一的整体入口 `Perm`）登记动作与范围维度，用单一的不可变 `Perm.Context` 承载主体身份、范围维度与取消信号，并通过纯布尔 `can()`（及同事件多动作快照 `access()`）完成权限判定。宿主通过 `permissions(options?)` 显式声明安全姿态（生产默认 `mode: 'provider'` 严格 fail-closed，单机或非权限测试显式选择 `mode: 'allow-all'`，无库权限测试选择 `mode: 'default-effect'`），杜绝因漏装服务而静默放行；官方 `@pluxel/plugin-permissions` 经 `ctx.service(PermissionEngine)` 接入同一目录，提供 SQLite 策略存储、角色管理、`explain` 诊断和 Workbench 界面。
 
-下文以「Discord 用户在指定频道导出报表」为例。服务入口和 Chimel 接入均为提案；已实现的官方插件通过构造函数 DI 使用。[当前权限指南](../../docs/plugins/permissions.md)
+下文以「Discord 用户在指定频道导出项目报表明细」贯穿标准服务获取、纯布尔检查、`Perm.Context` 一次性构造与下游追加、Agent 脚本运维与宿主装配。服务拆分与 Chimel 接入均为提案；当前基于构造函数 DI 的官方插件用法见[现行权限指南](../../docs/plugins/permissions.md)。
 
 ## 业务插件怎样声明和检查
 
-`Reports` 导出一个报表项目的明细。它拥有动作 `report.export-details` 和范围 `report.project`。动作 ID 标识操作，范围键标识请求中的维度。两者在模块顶层分别定义，报表在初始化时分别注册。
+`Reports` 拥有动作 `report.export-details`、`report.read` 以及资源维度 `report.project`。只需从 `@pluxel/services/permissions` 具名导入一个 `Perm`，它既是标准的 `this.ctx.service(Perm)` 服务令牌与实例类型，也是静态定义与上下文构造入口，并合并 `Perm.*` 类型命名空间；维度值类型直接传入原生构造器 `String` / `Number` / `BigInt`，无需再导入 `codecs` 或散装 `define*` 函数。业务插件收到 `Perm.Context` 后用 `context.with(this.project, projectId)` 追加本插件资源维度，再通过 `can()` 取得纯布尔结果，按自身领域契约决定拒绝分支（返回 `Result.err`、HTTP 403、回复提示或走降级路径）。
 
 ```ts
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
-import {
-	PermissionPolicy,
-	codecs,
-	definePermissions,
-	defineScopeKey,
-	type PermissionRequest,
-	type RegisteredPermissions,
-	type ScopeKey,
-} from '@pluxel/services/permission-policy'
-import { m } from '#i18n'
+import { Perm } from '@pluxel/services/permissions'
+import { m, resolveLocale } from '#i18n'
 import { ReportStore } from './report-store'
 
-export const reportProject = defineScopeKey('report.project', codecs.stringId)
+export const reportProject = Perm.defineScope('report.project', String)
 
-export const reportPermissions = definePermissions({
+export const reportActions = Perm.defineActions({
 	exportDetails: {
 		action: 'report.export-details',
-		description: m['permissions.exportDetails'],
+		description: (locale) => m['permissions.exportDetails']({}, { locale: resolveLocale(locale) }),
 		defaultEffect: 'deny',
 	},
 	read: {
 		action: 'report.read',
-		description: m['permissions.read'],
+		description: '读取项目报表摘要',
 		defaultEffect: 'allow',
 	},
 })
 
 @Plugin()
 export class Reports extends BasePlugin {
-	private readonly permissions = this.ctx.service(PermissionPolicy)
-	private project!: ScopeKey<string>
-	private actions!: RegisteredPermissions<typeof reportPermissions>
+	private readonly perm = this.ctx.service(Perm)
+	private readonly project = this.perm.registerScope(reportProject)
+	private readonly actions = this.perm.registerActions(reportActions)
 
 	constructor(private readonly store: ReportStore) {
 		super()
 	}
 
-	protected override init() {
-		this.project = this.permissions.registerScopes(reportProject)[0]
-		this.actions = this.permissions.register(reportPermissions)
-	}
-
-	async exportDetails(request: PermissionRequest) {
-		const projectId = this.project.read(request.context)
-		if (projectId === undefined) return Result.err({ code: 'PROJECT_REQUIRED' } as const)
-		if (!(await this.permissions.can(this.actions.exportDetails, request))) {
-			return Result.err({ code: 'DETAILS_FORBIDDEN' } as const)
+	async exportDetails(projectId: string, context: Perm.Context) {
+		const allowed = await this.perm.can(
+			this.actions.exportDetails,
+			context.with(this.project, projectId),
+		)
+		if (!allowed) {
+			return Result.err({ code: 'FORBIDDEN', message: '无权导出报表明细' } as const)
 		}
-		return Result.ok(await this.store.readDetails(projectId))
+		const details = await this.store.readDetails(projectId)
+		if (details === undefined) return Result.err({ code: 'PROJECT_NOT_FOUND' } as const)
+		return Result.ok(details)
 	}
 }
 ```
 
-`definePermissions` 在模块加载时校验动作 ID、说明和必填的 `defaultEffect`。`exportDetails` 是 TypeScript 成员名，持久授权使用插件定义地址与 `'report.export-details'`；重命名成员不会改变已有授权。迁移官方插件原先省略默认效果的声明时显式填 `'deny'`。[动作地址](../../plugins/permissions/src/contracts.ts) · [当前默认效果](../../plugins/permissions/src/index.ts)
+### 整体服务入口、声明句柄与裁决契约
 
-`register(reportPermissions)` 一次解析整批 ID，返回同名的只读句柄集合。Host 的服务视图已绑定消费方 Context，每个 fork 和运行代分别取得自己的原生 `PermissionHandle`。再次注册相同定义会复用句柄；同定义下同时活动的 fork 须对同一动作给出一致的说明和默认效果。[动作目录](../../plugins/permissions/src/catalog.ts)
+- **单一具名服务类 `Perm`**：`export abstract class Perm` 合并纯类型 `export namespace Perm`（兼容 `verbatimModuleSyntax` 与 `isolatedModules`），完全遵守 Pluxel「服务身份由规范入口与具名导出生成，唯一解析入口为 `ctx.service(...)`」的契约，不另开 `Perm.use(this.ctx)` 旁路。必需消费方直接 `this.ctx.service(Perm)`，可选消费方沿用标准 `const PermRef = defineServiceRef<Perm>()` 与 `this.ctx.service(PermRef)`。静态方法收口所有作者工具：`Perm.defineActions`、`Perm.defineScope`、`Perm.defineSubject`、`Perm.createContext`、`Perm.allOf`；类型收口在 `Perm.Context`、`Perm.Access`、`Perm.Handle`、`Perm.ScopeKey`、`Perm.ScopeEntry`、`Perm.ScopeSelector`、`Perm.ScopeResource`（同时提供 `export type PermissionContext = Perm.Context` 供跨包类型引用）。宿主安装器 `permissions` 与引擎插槽 `PermissionEngine` 保持独立具名导出。[Host 服务与可选引用](../../docs/host/services.md#必需服务与可选集成)
+- **边界归一化，热路径无条件调用，昂贵参数按需短路**：
+  - **常规/安全敏感插件默认用必需 `this.ctx.service(Perm)`**：绝大多数业务方法手头已有廉价参数（如 `projectId`、`channelId`），由宿主通过 `permissions({ mode })` 显式决定治理姿态，插件构造期拿到非空 `Perm` 后热路径无 `?.`、无 `!`、`context: Perm.Context` 编译期必填，也杜绝 `!(await this.perm?.can(...))` 把 `undefined` 误判为拒绝的反逻辑缺陷。服务内部同样在装配与 `provide(engine)` / 撤回边界将活动裁决器归一化为单一非空求值器（活跃引擎、`allowAllEvaluator`、`defaultEffectEvaluator` 或抛 `NOT_READY` 的 `notReadyEvaluator`），消除热路径 `mode`/空值分支。
+  - **需要跳过昂贵参数准备或面向裸宿主的插件用标准可选 `defineServiceRef<Perm>()`**：当权限检查前需额外查库/调 RPC 才能拿到 scope，或通用插件希望在不装 `permissions()` 的宿主上零成本运行时，通过 `defineServiceRef<Perm>()` 把服务与已登记句柄收拢为一个可空对象，未安装时 `if (this.auth)` 整体短路，连登记、查库和上下文缩窄都跳过；已安装时若调用方漏传 `context` 则立即抛 `TypeError`，绝不静默放行。文案求值 `description(locale)`、诊断序列化 `context.toScopes()` 与超大 owner 告警同样保持按需惰性计算，热路径 `can()` 零开销。
+- **`Perm.defineActions<const T>`**：保留成员名、字面量 `action` 与 `defaultEffect` 类型；模块加载时即校验动作语法（`^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$`）、同表重复 `action`、必填 `defaultEffect`（`'allow' | 'deny'`）与 `description`。`exportDetails` 仅为代码成员名，持久授权绑定插件定义地址与 `'report.export-details'`，重命名属性不影响已存规则。[动作语法](../../plugins/permissions/src/catalog.ts)
+- **`registerActions` / `registerScope` 对称分工与代际归属**：
+  - **`registerActions(definitions)`**（仅限 Plugin `Context`）：按定义表返回同名只读 `Perm.Handle<Action>` 映射，无需手写类型标注或 `!` 断言。每个句柄携带私有品牌与只读元数据 `{ definition, action, defaultEffect }`。归属键固定在运行代 `ctx.pluginInfo`（而非裸 `Context` 对象），因此同一运行代的插件根、内部 `PluginPart` 以及跨插件调用时的 `caller-view` 共享句柄与快照；跨插件、跨宿主或伪造句柄属于编程错误，立即抛 `TypeError`。[代际 Context](../../packages/core/src/context/Context.ts) · [调用方视图](../../packages/core/src/plugins/composition/caller-view.ts)
+  - **`registerScope(definition)`**（根与 Plugin `Context` 皆可）：登记到 Host root 的 `ScopeRegistry`，跨插件重启持续有效。同一 Host 下多处登记同一 `ScopeDefinition`（如上游入口与下游审计插件各自登记 `discordChannel`）幂等返回同一个 `Perm.ScopeKey<T>`，类型冲突则抛 `TypeError`。
+  - **按代际原子提交**：字段初始化期或 `init()` 内的 `registerActions` / `registerScope` 先暂存到本代，经 `HostService.lifecycle` 在 `settleGenerations` 统一核对同定义多节点的一致性，在 `publishCommit` 一次性更新目录修订。初始化抛错或中止不会发布部分目录，句柄随 generation effects 自动撤回。[Host 生命周期钩子](../../packages/core/src/plugins/runtime/plugin-service/HostLifecycle.ts)
+- **纯布尔裁决，不混入 `better-result`，不泄漏策略内部原因**：
+  - **`can(handle, context): Promise<boolean>`（唯一默认入口）**：放行返回 `true`，拒绝返回 `false`。业务检查只需要二元判定，不向业务方暴露 `'default-deny'`、`'explicit-deny'`、`'super-subject'` 等引擎内部来源，也不在底层包装与 `boolean` 信息量等价的 `Result<void, { code: 'FORBIDDEN', message }>`——既避免底层 Host 服务反向耦合上层错误格式与文案语言、省去热路径 `Result` 分配，也消除类似 `await authorize(...)` 因 TypeScript 无强制消费返回值而静默跳过权限校验的安全隐患。无论阻断执行还是条件降级，都只通过 `can()` 判断，由业务插件自行表达领域失败。[Better Result 选型规范](../../docs/plugin-development/better-result.md)
+  - **`access(context): Promise<Perm.Access>`（单事件多动作同步快照）**：面向同一事件内批量检查或过滤多个动作的场景（例如 `/help` 或命令目录裁剪，避免 N 次 `await`、重复排序角色与跨版本撕裂），同样只提供纯布尔同步方法：`view.can(handle)`、`view.canAll`、`view.canAny`、`view.checkMany` 与 `view.filterAllowed`（以及只读属性 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt: number | null`、`isFresh`）。角色与等级属于官方 RBAC 插件能力，不混入通用 `Perm`。策略或目录变化、或到达 `expiresAt`（`null` 表示永久）后调用视图同步抛 `PermissionEngineError('STALE_VIEW')`。
+  - **系统级故障与编程错误继续走异常**：引擎未就绪、过载或竞争通过 Promise 拒绝报告 `PermissionEngineError`（`NOT_READY` / `OVERLOADED` / `POLICY_BUSY`）；`context.signal` 已取消则透传 `AbortSignal.reason`；非法或跨宿主句柄/上下文抛 `TypeError`。[单次检查](../../plugins/permissions/src/runtime.ts) · [同步快照](../../plugins/permissions/src/evaluator.ts)
 
-单次 `can(actions.exportDetails, request)` 直接从句柄取得登记记录，校验归属和有效状态，再用预编译动作的 `word`、`bit` 裁决。一个事件内要检查多个动作时，用 `const view = await permissions.access(request)` 取得原生同步快照，再调用 `view.checkMany([actions.read, actions.exportDetails])`。两条路径都在注册阶段完成动作名查找。两者沿用官方裁决顺序：超级主体、主体规则、显式角色、基础组、动作默认效果。快照保留 `decide` 的原因与临时拒绝截止时间，也支持角色等级、筛选和批量检查。修订变化或授权到期后重新取得快照。[单次检查](../../plugins/permissions/src/runtime.ts) · [快照与批量判定](../../plugins/permissions/src/evaluator.ts)
+当插件需要支持无 `permissions()` 的裸宿主或跳过昂贵 scope 查询时，按标准可选引用收拢绑定，避免散落 `?.` 与 `!` 断言：
 
-`registerScopes(...definitions)` 按参数顺序返回各自 codec 对应的 `ScopeKey<T>`，同一域中的插件可共享注册键。报表用拟议的 `project.read(request.context)` 取得实际要读的项目；缺少该维度时返回 `undefined`，属于其他策略域或已失效注册表的上下文报错。[原生范围键与归属检查](../../plugins/permissions/src/scope.ts)
+```ts
+import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
+import { Result } from '@pluxel/core/better-result'
+import { Perm } from '@pluxel/services/permissions'
+import { ReportStore } from './report-store'
+
+const PermRef = defineServiceRef<Perm>()
+export const reportOrg = Perm.defineScope('report.org', String)
+
+@Plugin()
+export class OptionalReports extends BasePlugin {
+	private readonly auth = this.initAuth()
+
+	constructor(private readonly store: ReportStore) {
+		super()
+	}
+
+	private initAuth() {
+		const perm = this.ctx.service(PermRef)
+		if (!perm) return undefined
+		return {
+			perm,
+			project: perm.registerScope(reportProject),
+			org: perm.registerScope(reportOrg),
+			actions: perm.registerActions(reportActions),
+		}
+	}
+
+	async exportDetails(projectId: string, context?: Perm.Context) {
+		if (this.auth) {
+			if (!context) throw new TypeError('Perm.Context is required when permissions is installed')
+			const { perm, project, org, actions } = this.auth
+			const orgId = await this.store.readOrgId(projectId) // 未装 permissions() 时彻底跳过
+			const allowed = await perm.can(
+				actions.exportDetails,
+				context.with([project, projectId], [org, orgId]),
+			)
+			if (!allowed) return Result.err({ code: 'FORBIDDEN', message: '无权导出报表明细' } as const)
+		}
+		const details = await this.store.readDetails(projectId)
+		if (details === undefined) return Result.err({ code: 'PROJECT_NOT_FOUND' } as const)
+		return Result.ok(details)
+	}
+}
+```
 
 ## Chimel 怎样带入用户和频道
 
-Chimel 从已验证的 Discord 事件取得发送者 `userId` 和频道 `channelId`。报表集成把频道映射到项目，将两项范围和已认证的主体一起传给 `Reports`。每个请求维度只有一个值，频道 bigint 在内存中保留原有精度。
+主体身份（`subjectKey`）、范围维度与取消信号统一归属同一个不可变 `Perm.Context`。入口层在 `Perm.createContext(...)` 时即可一次性备齐所有已知的环境维度（如 `guild`、`channel`）并单次构造完成，不必逐个链式 `.with()`；下游业务插件只在需要追加本层资源维度时调用 `context.with(...)`（支持单个或一次追加多个），两侧无需互相导入对方的维度定义。
 
 ```ts
-// 模块顶层定义平台维度；reportProject 由报表包导出。
-const discordChannel = defineScopeKey('discord.channel', codecs.bigintId)
+import { Perm } from '@pluxel/services/permissions'
 
-// 建立连接时绑定两个范围键，分别得到 ScopeKey<bigint>、ScopeKey<string>。
-const [channel, project] = permissions.registerScopes(discordChannel, reportProject)
+export const discordSubject = Perm.defineSubject('discord', BigInt)
+export const discordGuild = Perm.defineScope('discord.guild', BigInt)
+export const discordChannel = Perm.defineScope('discord.channel', BigInt)
 
-// 在可信的 Chimel 消息处理器内。消息正文和命令选项仅作为业务输入。
+// Chimel 节点初始化时通过标准 ctx.service(Perm) 登记平台维度。
+const perm = this.ctx.service(Perm)
+const guild = perm.registerScope(discordGuild)
+const channel = perm.registerScope(discordChannel)
+
+// 在已验证的 Chimel 消息处理器内；消息正文和命令选项只作业务输入。
 async function onExport(message: VerifiedDiscordMessage) {
+	const guildId = BigInt(message.guildId)
 	const channelId = BigInt(message.channelId)
 	const projectId = await projects.forDiscordChannel(channelId)
 	if (projectId === undefined) return message.reply('本频道没有绑定报表项目')
 
-	const request = {
-		subjectKey: `discord:${message.userId}`,
-		context: permissions.context(channel.value(channelId), project.value(projectId)),
+	const context = Perm.createContext(discordSubject.key(BigInt(message.userId)), {
+		scopes: [
+			[guild, guildId],
+			[channel, channelId],
+		],
 		signal: message.signal,
-	} satisfies PermissionRequest
-	const result = await reports.exportDetails(request)
+	})
+	const result = await reports.exportDetails(projectId, context)
 	if (result.isErr()) return message.reply(result.error.code)
 	return message.replyFile(result.value)
 }
 ```
 
-`VerifiedDiscordMessage`、`projects` 和回复函数是应用的事件、频道绑定和回复接口。经过聊天命令路由时，入口调用 `bot.dispatch(message, request)`，handler 调用 `reports.exportDetails(chat.permissionRequest)`。报表插件只导入自己的项目键。每条消息单独构造普通 `PermissionRequest`，并发处理时各自传参。[聊天命令提案](COMMAND_PUBLICATION.md)
+- **原生类型构造器驱动编解码（`String | Number | BigInt`）**：
+  - `Perm.defineScope(key, type)` 与 `Perm.defineSubject(prefix, type)` 的第二个参数直接接受原生构造器 `String`、`Number`、`BigInt`（其他值在编译期与运行期均拒绝），消除独立的 `codecs` 导入。
+  - `String` 要求非空、良构、无 NUL 字符；`BigInt` 要求 `bigint` 并按规范十进制文本编码；**`Number` 约束为安全整数 ID**（`Number.isSafeInteger`，`-0` 归一为 `0`，按规范十进制文本编码；浮点数、`NaN`、`Infinity` 立即抛 `TypeError`，管理目录与 Workbench 仍以 `stringId` / `integerId` / `bigintId` 展示编码约束）。
+  - `Perm.defineSubject(prefix, type)` 同时提供对称的 **`key(value: T): string`** 与 **`parse(subjectKey: string): T | undefined`**（如 `discordSubject.key(42n) === 'discord:42'`、`discordSubject.parse('discord:42') === 42n`，前缀不匹配或编码非法返回 `undefined`），供入口构造与审计/管理脚本反解共用，消除前导零或分隔符错配。
+- **一次性构造与单/批量追加的 `Perm.Context`**：
+  - **强类型元组条目 `Perm.ScopeEntry`**：利用封闭的值域集合定义为分布联合 `readonly [ScopeKey<string>, string] | readonly [ScopeKey<number>, number] | readonly [ScopeKey<bigint>, bigint]`（配合 `ScopeKey<T>` 对 `T` 不变），在 `[guild, guildId]`、`[channel, channelId]` 等异构数组里逐项精确校验键值类型匹配，无需 `as const` 或 `ScopeValueToken`。
+  - **`Perm.createContext(subjectKey, options?)`**：接收可选 `{ scopes?: readonly Perm.ScopeEntry[], signal?: AbortSignal }`。构造时一次性校验 `subjectKey`、`signal` 与全部初始维度并**单次分配**定形对象（直接平铺前两维 `ordinal0/value0`、`ordinal1/value1`，空槽用 `-1` 哨兵归一化）；定时任务（`Perm.createContext('job:nightly', { signal })`）或单测无 scope 时无需先获取 `ctx.service(Perm)`。热路径 `can()` / `access()` 只验私有品牌、宿主归属与 `signal?.throwIfAborted()`，不再对裸对象跑 `Reflect.ownKeys` 或重复校验字符串。[旧请求校验](../../plugins/permissions/src/input.ts)
+  - **`context.with(...)` 追加单个或多个维度**：
+    - 单维追加：`context.with(this.project, projectId)`（热路径零数组分配）；
+    - 多维一次追加：`context.with([this.project, projectId], [this.env, 'prod'])`（或 `context.with(...entries)`，单次分配新 `Perm.Context`）。
+    - 归属与冲突规则在 `createContext` 与 `with` 上完全一致：首次出现 `ScopeKey` 时锁定所属 Host `ScopeRegistry`，跨 Host 混用抛 `TypeError`；同键同值（`Object.is`）幂等去重（若无新增维度直接返回 `this`）；**同键异值立即抛 `TypeError` 拒绝**，防止上游范围约束被覆盖或产生 confused deputy。两维以内零溢出数组分配。[范围索引结构](../../plugins/permissions/src/scope.ts)
+  - **`context.get(key): T | undefined`**：校验 `ScopeKey` 归属后以 O(1) 读取已绑定维度；下游插件登记同一 `ScopeDefinition` 后即可跨插件类型安全地读取上游写入的维度。
+  - **`context.toScopes(): readonly Perm.ScopeResource[]`**：按需惰性编码为 `{ key, value }[]`（热路径 `can()` 不调用），供通用日志、审计中间件及跨边界诊断在不导入各平台 `ScopeKey` 的情况下观测上下文维度。
+  - **`context.withSignal(signal): Perm.Context`**：只允许收紧取消信号——若已有上游 `signal` 且与新信号不同，自动以 `AbortSignal.any([existing, signal])` 合并，防止下游无意丢弃入口取消；`subjectKey` 始终只读不可变更。
+- **`Perm.ScopeKey<T>` 收敛为纯维度句柄**：公开成员只保留 `readonly key: string`、`eq(value)` 与 `oneOf(values)`，彻底移除 `ScopeValueToken`、`key.value()` 与 `key.read()`。
+- **与标准命令和调度器组合**：标准命令边界通过 `context.withSignal(...)` 合并入口取消、截止时间与 owner 撤回，在执行上下文中传递 `ctx.permissionContext`；命令 handler 直接调用 `reports.exportDetails(project, ctx.permissionContext)` 或在降级路径调用 `await perm.can(...)`，由命令与业务层按各自领域协议处理 `FORBIDDEN` 或降级分支，底层服务保持与 `@pluxel/commands` 解耦。[命令发布提案](COMMAND_PUBLICATION.md) · [命令失败协议](../../packages/commands/src/types.ts)
 
-应用信任同进程插件提供的主体和范围。聊天与 RPC 入口负责从已验证事件或已认证会话提取身份，外部命令参数只表达业务输入。`PermissionRequest` 的 `subjectKey` 必填，`context` 和 `signal` 可选。引擎返回 `false` 时，报表方法返回领域拒绝并跳过明细读取。
+## 官方管理面、脚本与排障
 
-管理员要允许用户 `42` 在频道 `7` 导出时，使用同一策略域的官方 `Permissions` 管理实例和频道键写入授权。
+热路径 `Perm` 保持纯布尔与强类型 `Perm.ScopeKey<T>`；官方 `Permissions` 插件的管理写接口因存在 `REVISION_CONFLICT`（含 `currentRevision`）、`INVALID_POLICY`（含 `field`）与 `COMMIT_UNKNOWN` 等多种需要程序分支恢复的领域错误，继续使用 `PermissionEditResult`（`Result`），并在写接口与诊断查询上同时接受强类型句柄与规范 DTO（`Perm.ScopeSelector | SerializedScopeSelector`；诊断查询互斥接受进程内 `{ context: Perm.Context }` 或跨边界 `{ subjectKey, scopes?, signal? }`）。无论是同进程插件、Workbench RPC，还是仅持有 `/control` 控制材料的远程 `pluxel script run` Agent，都无需导入业务包的运行时模块即可完成授权读写与 `explain` 验证。
 
 ```ts
-const { policyRevision } = await permissions.listRoles()
-const saved = await permissions.setGrant({
-	expectedRevision: policyRevision,
-	owner: { kind: 'subject', subjectKey: 'discord:42' },
-	definition: Reports.address(),
-	pattern: reportPermissions.exportDetails.action,
-	selector: channel.eq(7n),
-	effect: 'allow',
-})
-if (saved.isErr()) return saved.error
+import type { Script } from '@pluxel/agent-sdk/host'
+import { Permissions } from '@pluxel/plugin-permissions/control'
+import { Reports } from './generated/control'
+
+export default (async (sdk) => {
+	const { instance: permissions } = await sdk.plugin(Permissions.nodeAddress()).instance()
+	const { policyRevision } = await permissions.status()
+
+	const saved = await permissions.setGrant({
+		expectedRevision: policyRevision,
+		owner: { kind: 'subject', subjectKey: 'discord:42' },
+		definition: Reports.address(),
+		pattern: 'report.export-details',
+		selector: [{ key: 'discord.channel', values: ['7'] }],
+		effect: 'allow',
+	})
+	if (saved.isErr()) return { saved: false as const, error: saved.error }
+
+	const trace = await permissions.explain({
+		definition: Reports.address(),
+		action: 'report.export-details',
+		subjectKey: 'discord:42',
+		scopes: [
+			{ key: 'discord.channel', value: '7' },
+			{ key: 'report.project', value: 'A' },
+		],
+	})
+	return { saved: true as const, revision: saved.value.policyRevision, allowed: trace.allowed }
+}) satisfies Script
 ```
 
-假设频道 `7`、`8` 都已绑定项目，库中只有这条授权。用户 `42` 在频道 `7` 导出时命中规则，报表读取该频道绑定的项目。同一用户换到频道 `8`，或用户 `43` 在频道 `7` 调用，动作都落到默认拒绝，明细读取次数为零。若授权还要求项目 A，可写 `allOf(channel.eq(7n), project.eq('A'))`。[现有 selector 和授权 API](../../docs/plugins/permissions.md#多维范围和事件视图)
+同进程代码若持有 `Perm.ScopeKey` 或 `Perm.Context`，同样可写 `selector: Perm.allOf(channel.eq(7n), project.eq('A'))` 以及 `permissions.explain({ definition: Reports.address(), action: 'report.export-details', context })`；跨边界脚本也可直接转发 `{ subjectKey: context.subjectKey, scopes: context.toScopes() }`。`listGrants()`、`listSubjectRoles()` 返回的 `SerializedScopeSelector` 可原样传回 `setGrant`、`revokeGrant`、`assignRole`、`revokeMembership` 与 `replaceSubjectRoles`。角色等级查询（如 `subjectAccess` 的生效角色、`maxRank` 与 `outranks`）保留在官方 `Permissions` 插件自身接口上，不向通用 `Perm` 渗透。[自动化脚本约束](../../docs/development/scripts.md) · [控制材料](../../docs/development/plugin-control.md)
 
-作业调度器传已认证作业账号的 `subjectKey` 和 `permissions.context(project.value(projectId))`。只有项目维度的请求可以命中项目授权，无法命中上述频道规则。全局调用可直接传 `{ subjectKey }`。入口有取消信号时通过 `request.signal` 传递；取消传播原始 reason，存储和引擎故障按原协议报告。[官方请求与失败语义](../../docs/plugins/permissions.md#装配和声明)
+### 管理与诊断细则
 
-## Host 装配与官方实现
+- **`status()` 与版本条件**：`permissions.status()` 以 O(1) 返回 `{ enforce: boolean, policyRevision: number, catalogRevision: number }`，替代原先借 `listRoles()` 读取版本号的写法。修改有效策略的操作保留必填 `expectedRevision`；`pruneExpired({ expectedRevision? })` 的版本条件改为可选，避免后台清理已过期记录时与人工编辑无意义冲突。
+- **区分插件未启动与模式拼写错误**：`setGrant` / `applyChanges` 默认要求 `pattern` 至少命中一个当前已注册动作；未命中时明确区分 `definition` 当前无任何活跃动作（目标插件未启动）与 `pattern` 不匹配活跃动作列表。显式传入 `allowInactive: true` 时允许为尚未启动的插件预置规则（例如在启动含 `defaultEffect: 'allow'` 动作的插件前先行写入拒绝规则）。[策略输入校验](../../plugins/permissions/src/policy-input.ts)
+- **规则来源仅在管理诊断 `explain()` 暴露**：`explain()` 面向管理员与运维脚本返回 `{ allowed, policyRevision, catalogRevision, source, steps, truncated, maxRank, expiresAt }`，并将明细步骤按 `matched → shadowed → unregistered-scope → expired → scope-mismatch` 排序后截取有界长度（32 步），避免主体在其他频道的大量 `scope-mismatch` 成员关系挤掉当前上下文真正命中、被遮蔽或未登记 scope 的关键证据。[解释实现](../../plugins/permissions/src/inspection.ts)
 
-应用把安装器 `permissionPolicy()` 放在 `services`，把管理插件 `Permissions` 放在 `plugins`。前者提供业务服务，后者负责打开数据库和发布管理界面。
+## Host 装配、显式模式与官方引擎
+
+一个 Host root 对应唯一策略域。业务插件统一走标准 `this.ctx.service(Perm)`（或可选 `defineServiceRef<Perm>()`），宿主在 `services` 中显式安装 `permissions(options?)` 决定安全姿态，避免靠“漏装服务”触发静默放行，也避免单机应用被迫接数据库。[可选能力零运行成本](../DESIGN_PRINCIPLES.md#可选能力关闭即无运行成本) · [移除非必要 fork 提案](REMOVE_PLUGIN_FORKS.md)
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
-import { Permissions, permissionPolicy } from '@pluxel/plugin-permissions'
+import { Permissions } from '@pluxel/plugin-permissions'
+import { permissions } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Reports } from './reports'
@@ -141,30 +235,46 @@ export default defineHostApplication(() => ({
 		{ plugin: ReportStore, autoStart: true },
 		{ plugin: Reports, autoStart: true },
 	],
-	services: [sqlite(libsql({ directory: './data/sqlite' })), permissionPolicy()],
+	services: [sqlite(libsql({ directory: './data/sqlite' })), permissions()],
 }))
 ```
 
-`PermissionPolicy` 从 `@pluxel/services/permission-policy` 导出，为普通服务声明类。官方安装器用 `defineHostService` 和 `installOwnerViewService` 创建原生 owner 视图，将动作登记、句柄检查与调用插件的 Context 绑定。业务检查和管理查询直接使用本域的官方引擎。[服务安装](../../docs/host/services.md#自定义服务扩展) · [Commands 的 owner 视图](../../packages/services/src/commands.ts)
+### 宿主装配矩阵与运行模式
 
-`Permissions` 在自身节点内用 Host 选定的 SQLite 驱动加载授权，提供角色管理、版本化写入、`explain`、`effectivePermissions` 和 Workbench。单次检查、批量快照与管理查询共享同一份动作目录和默认效果。每个策略域持有一份范围注册表，沿用原文字符串、安全整数和 bigint 三种 codec，以及 `defaultScope`、`value`、`eq`、`oneOf` 和 `allOf`。规则的多候选 selector 和持久化文本继续使用官方格式。[官方插件入口](../../plugins/permissions/src/index.ts) · [权限管理](../../docs/plugins/permissions.md#修改解释和清理)
+`permissions(options?)` 从 `@pluxel/services/permissions` 具名导出（也可由 `servicesPreset({ permissions: ... })` 显式配置），同时安装消费方服务 `Perm`（`access: 'all'`，根 `Context` 可登记范围，动作登记仅限 Plugin `Context`）和引擎插槽 `PermissionEngine`（`access: 'owner'`，供 `Permissions` 在 `init()` 中调用 `provide(engine)` 接入并在停机时自动撤回，同一 root 重复接入活跃引擎立即报错）。[ManagementAccess 插槽先例](../../packages/services/src/management/access.ts)
 
-默认使用 `Permissions.nodeAddress()` 对应的策略域。现有应用用插件 DI override 做同 Host 多域隔离时，迁移为在官方安装器上按消费节点选择 `Permissions` 节点地址。选择在创建 owner 视图时完成一次，同一组 Chimel 和业务插件使用同一域。各域的目录、范围身份、缓存与持久授权独立。[现有多域隔离用例](../../plugins/permissions/tests/permissions.test.ts)
+| 宿主状态                                                           | 语义                        | 行为                                                                                                                                                                                                        |
+| ------------------------------------------------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **未安装 `permissions()`**                                         | 未提供权限服务              | 必需消费 `this.ctx.service(Perm)` 与 `Permissions.init()` 在启动期立即报 `ContextServiceMissingError`，杜绝生产漏装静默裸奔；可选消费 `this.ctx.service(PermRef)` 返回 `undefined` 并跳过登记与昂贵参数计算 |
+| **安装 `permissions({ mode: 'allow-all' })`**                      | 显式直通（单机/非权限测试） | 边界归一化为共享轻量求值器（零目录/存储开销，不接受外部引擎接入），仍校验 `Perm.Context`、`AbortSignal`、类型冲突、同键异值与存活代际句柄，**有效句柄直接返回 `true`**                                      |
+| **安装 `permissions()`（默认 `mode: 'provider'`），引擎未就绪**    | 已启用治理但引擎不可用      | 归一化为 `notReadyEvaluator`，**严格 fail-closed**：未装、未启动或恢复中的 `Permissions` 均抛 `PermissionEngineError('NOT_READY')`，绝不退回放行                                                            |
+| **安装 `permissions()` + `Permissions` 就绪**                      | 完整生产策略裁决            | `provide(engine)` 切换为活跃引擎，按超级主体 → 主体规则 → 显式角色等级 → 基础组 `@everyone` → 动作 `defaultEffect` 裁决                                                                                     |
+| **安装 `permissions({ mode: 'default-effect', superSubjects? })`** | 无 SQLite 隔离权限测试      | 归一化为纯内存默认效果求值器，按动作声明的 `defaultEffect` 与可选 `superSubjects` 裁决，不接受外部引擎接入；供 `@pluxel/test` 在无数据库条件下测试拒绝与放行分支                                            |
 
-业务 owner 可以在策略数据加载前准备注册。动作批次完整核对 ID、默认效果与说明，范围批次核对键名与 codec。启动成功后一次发布该代的目录变化；重复的相同登记不递增修订，冲突或启动失败不会发布部分结果。owner 退出时撤回其动作句柄。已提交的共享范围键随策略域持有。
+安装 `permissions()` 后，目录与 `ScopeRegistry` 随 Host root 存活：`Permissions` 插件（取消 `forkable: true`，多租户统一用 `Perm.ScopeKey` 表达）重启或 HMR 换代时，旧引擎撤回并切回 `notReadyEvaluator`、在途读取取消、已发出的 `Perm.Access` 标记失效（`STALE_VIEW`），但存活业务插件与入口层已持有的 `Perm.Handle`、`Perm.ScopeKey` 和 `Perm.Context` 持续有效，新引擎接入后直接接回同一目录。
 
-漏装服务时，`ctx.service(PermissionPolicy)` 抛出 `ContextServiceMissingError`。已装服务但管理节点尚未就绪时，检查报告 `NOT_READY`。管理节点停机或换代会使旧引擎的在途检查与快照失效，存活的业务 owner 保留动作登记，新引擎接入同一目录。[Host 提交阶段](../../packages/host/src/services.ts) · [引擎就绪与撤回](../../plugins/permissions/src/runtime.ts)
+### `Permissions` 节点的 `enforce: false` 预演模式
 
-若部署显式关闭策略，拟在选中的 `Permissions` 节点配置 `enforce: false`，默认启用。该节点仍校验请求字段、动作句柄的归属和有效状态、上下文和取消状态；有效动作的单次与批量检查均放行，解释显示已停用，角色查询与策略管理仍读取实际记录。业务方法仍自行验证必需资源。只有显式配置关闭策略的就绪节点才能按此模式放行。[节点配置](../../docs/host/configuration.md#插件装配与地址选择)
+在已部署 SQLite `Permissions` 的多用户环境中，`PermissionsConfig` 提供 `enforce?: boolean`（默认 `true`，生产环境建议与 `superSubjects` 一并通过只读宿主输入绑定）。设为 `false` 时：
+
+- `Perm.Context` 校验、取消信号、范围冲突与句柄有效性检查保持不变（已撤回代际句柄仍返回 `false`）；
+- 有效动作的 `can()` 与 `view.can()` 返回 `true`；
+- 角色与授权管理读写仍操作真实存储数据；
+- `explain()` 返回 `enforced: false`、`allowed: true`，同时保留真实规则算出的 `policyAllowed`、`source` 与完整 `steps`，供管理员与 Agent 在开启强制拦截前在线验收策略。
 
 ## 授权界面怎样显示说明
 
-报表作者在包内消息目录维护译文，在声明里引用无参纯文本词条 `m['permissions.exportDetails']`。拟由 i18n 生成器提供来源包和原始词条 ID。官方动作目录直接持有可序列化引用，Workbench 按管理员的 `host.locale` 加载文本。资源缺失时页面显示动作名和可定位的诊断，译文更新不影响持久授权地址。[包内 i18n](../../docs/plugin-development/i18n.md#按请求语言调用) · [Workbench 动作表](../../plugins/permissions/src/ui/actions.tsx)
+`Perm.defineActions` 的 `description` 接受普通字符串或同步无副作用函数 `(locale?: string) => string`：
+
+- 未接入 i18n 的插件直接填写纯文本字符串；
+- 接入包级 Paraglide 的插件写成 `(locale) => m['permissions.exportDetails']({}, { locale: resolveLocale(locale) })`，保留字面量 `m[...](...)` 调用以兼容 Sherlock 行内预览、未使用词条检查与 Rolldown 函数级 tree-shaking，且无需在发布 tarball 中附带 `messages/*.json`。[包级 Paraglide 规范](../../docs/plugin-development/i18n.md)
+
+由于动作目录仅列出当前在线的注册动作，且 `Permissions` 与业务插件位于同一 Host 进程：`Perm.defineActions` / `registerActions` 以 `undefined` 预调用一次校验非空良构文本；`Permissions.listActions({ locale, ... })` 与 `effectivePermissions({ locale, ... })` 在服务端按需同步求值并返回 `{ definition, action, description, defaultEffect }`（热路径 `can()` 永不调用），Workbench 传入管理员的 `host.locale` 直接展示。求值抛错在注册边界即失败，不在查询期制造半残目录。[Workbench 动作面板](../../plugins/permissions/src/ui/actions.tsx)
 
 ## 第一阶段验收
 
-1. **定义、注册与类型。** 模块加载时目录不变。缺少 `defaultEffect` 或传入非法效果时，TypeScript 和运行时校验均失败。用负向类型用例覆盖误拼成员名、给 `can` 传字符串或静态定义、动作与 scope 交叉注册。核对 scope 类型推导、批末冲突、fork 冲突、重复登记复用句柄和启动失败回滚。[引擎用例](../../plugins/permissions/tests/engine.test.ts)
-2. **业务调用。** 在同一 Host 运行聊天与作业示例。覆盖同用户换频道、同频道换用户、缺少项目、并发消息及外部参数自报其他身份；记录实际读取的项目和次数。两次检查之间撤销授权，下一次 `can` 应读到新裁决，旧快照应失效。[权限用例](../../plugins/permissions/tests/permissions.test.ts)
-3. **策略域与生命周期。** 核对跨域上下文、伪造与跨 fork、跨代的句柄，同名动作的插件定义隔离，以及管理节点换代和业务 owner 撤回。覆盖已取消请求、漏装服务、策略未就绪、存储故障和显式停用。超级主体和停用策略的节点也应核对句柄归属。
-4. **官方能力与数据。** 用已有授权对照单次、批量、解释与管理列表。覆盖字符串 `'007'`、安全整数、大整数、复合范围、多候选、两种默认效果、临时拒绝截止、角色等级及版本化写入。确认不同语言、无 renderer 的插件和词条故障下的说明展示。[存储用例](../../plugins/permissions/tests/storage.test.ts) · [Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
-5. **热路径。** 在已预热的内存场景，对比官方原生句柄与服务入口的 `can`、`view.can`、`view.checkMany`。分别记录吞吐，并验证检查期间按动作名查目录、scope 文本编解码、重建目录与存储读取的次数均为零。另测冷加载的读取与取消。通过真实 Host 验收后进入 [Command 阶段](COMMAND_PUBLICATION.md)。[现有基准](../../plugins/permissions/bench/hot-path.mjs)
+1. **标准服务身份、原生类型构造器与代际归属。** 验证单一具名导出 `Perm` 同时兼容 `this.ctx.service(Perm)`、`defineServiceRef<Perm>()`、`verbatimModuleSyntax` 与 `Perm.*` 类型；模块加载时不修改目录；校验缺失/非法 `defaultEffect`、同表重复 `action`、空或抛错 `description`、非法类型构造器（如 `Boolean`/`Date`）及 `Number` 拒绝非安全整数（浮点/`NaN`/`Infinity`）。用负向类型测试覆盖错拼成员名、向 `can` 传字符串/静态定义对象/裸对象、`createContext` 与 `with` 中 `[key, value]` 键值类型不匹配。验证未安装 `permissions()` 时必需消费报 `ContextServiceMissingError`、可选 `PermRef` 返回 `undefined` 且不触发昂贵参数准备；验证 `permissions({ mode: 'allow-all' })` 显式直通与 `permissions({ mode: 'default-effect' })` 下无 SQLite 返回 `false`/`true`、主插件与 `PluginPart` 共用句柄、跨插件 `caller-view` 调用、同定义冲突回滚与停止后的句柄撤回。[引擎用例](../../plugins/permissions/tests/engine.test.ts)
+2. **纯布尔 `can`、`Perm.Context` 一次性构造、跨插件读取与多入口调用。** 在同一 Host 运行 Chimel 聊天、标准命令与定时任务：验证无权限时 `can()` 返回 `false` 且底层 `ReportStore` 读取次数为零；验证 `Perm.defineSubject` 的 `key()` / `parse()` 往返、`Perm.createContext` 一次性带入多维 `scopes`、`context.with(key, value)` 单维追加、`context.with([k1, v1], [k2, v2])` 批量追加、同键同值幂等返回、同键异值抛 `TypeError`、跨 Host 混用抛 `TypeError`、不同插件幂等 `registerScope` 后用 `context.get(key)` 跨插件读取、`context.toScopes()` 按需序列化与 `context.withSignal()` 组合上游取消不丢失；验证授权变更后下一次 `can()` 立即生效，旧 `Perm.Access` 同步抛 `STALE_VIEW`。[权限用例](../../plugins/permissions/tests/permissions.test.ts)
+3. **引擎生命周期与预演模式。** 覆盖只装 `Permissions` 漏装 `permissions()` 的启动期报错、已装 `permissions()` 未启动 `Permissions` 时的 `NOT_READY`、`Permissions` 重启/HMR 换代期间回落 `notReadyEvaluator` 且恢复后既有 `Perm.ScopeKey`/`Perm.Handle`/`Perm.Context` 免重登继续可用、已取消信号透传原始 reason。核对 `enforce: false` 仍拒绝失效句柄，且 `explain()` 同时返回 `enforced: false` 与真实 `policyAllowed` 步骤。
+4. **管理 DTO、Agent 脚本与 i18n。** 仅通过 `/control` 控制入口运行脚本：用 `status()` 取版本，用 `SerializedScopeSelector` 与 `scopes: Perm.ScopeResource[]` 完成授权写入、按原查询结果撤回、离线 `allowInactive: true` 预封禁与 `explain()` 核对，同时验证进程内 `{ context }` 与 `{ subjectKey, scopes: context.toScopes() }` 路径及互斥字段校验。验证含数十条异频道 `scope-mismatch` 绑定时，`explain()` 仍保留 `matched`、`shadowed` 与 `unregistered-scope` 步骤；核对所有公开返回不含 `Infinity` 或裸 `BigInt`；验证多语言与纯文本 `description` 在不同 `locale` 下的输出。[存储用例](../../plugins/permissions/tests/storage.test.ts) · [Workbench 用例](../../plugins/permissions/tests/workbench.test.ts)
+5. **热路径基准。** 在预热内存场景对比 `mode: 'allow-all'`、`Perm.createContext`（带 2 维 `scopes`）、`context.with(key, value)`、`context.with([k1, v1], [k2, v2])`、`can`、快照的 `view.can` 与 `view.checkMany`，确认检查期间 `Reflect.ownKeys`、按动作名查表、scope 文本编解码、`description` 求值、`Result` 包装、2 维以内溢出数组与存储读取次数均为零；另测冷加载合并读取与取消。通过真实 Host 验收后进入 [Command 阶段](COMMAND_PUBLICATION.md)。[现有基准](../../plugins/permissions/bench/hot-path.mjs)
