@@ -8,15 +8,15 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 ## 权限目录与引擎
 
-`permissions()` 为每个 Host root 安装一个 `Perm` 目录。scope service 分发 root 或 Plugin generation 的视图，Part 和 caller-view 共用所属 generation 的登记与句柄。业务插件在生命周期准备阶段登记声明，可信入口构造带主体与原生维度键的 `Perm.Context`。所有入口调用同一业务权限方法。[权限用法](../docs/plugins/permissions.md)
+`permissions()` 为每个 Host root 安装一个权限目录。业务插件在准备阶段通过 `Perm` 登记动作和维度，Part 和 caller-view 共用所属运行代的登记与句柄。可信入口构造 `Perm.Context`，业务方法用它裁决。[权限用法](../docs/plugins/permissions.md)
 
-Core 按稳定次序结算候选。权限目录按最终 `started`、`stopped` 准备发布，合并期间成功的 root 维度登记，撤回未接纳候选的键。冲突检查按候选声明涉及的定义进行。发布只重建贡献方发生变化的动作分组，复用其余分组。一次提交只有公开目录变化时推进一次 `catalogRevision`。已提交维度在 root 寿命内稳定。业务动作在 owner 开始停止时关闭接纳，最后一个贡献停止后从目录下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+目录按 Core 最终提交的 `started`、`stopped` 发布，合并同期成功的 root 维度登记，撤回未接纳候选的键。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。已提交维度在 root 寿命内稳定。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
-`provider` 模式在同一 root 安装 owner-only 的 `PermissionEngine`。提供方用 `slot.provide(runtime)` 预留插槽，再激活策略，随 generation 提交成为活动引擎。`provide` 返回的 `PermissionEngine.Decisions` 仅能在本次安装的引擎活动时按地址判定。停止取消并排空本代引擎的在途读取。
+`provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。官方插件持有 SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
 
-业务服务按本代句柄解析动作，提供方按 `PermissionEngine.Address` 解析动作。Host 让两种读取经过同一引擎接纳与版本检查，并在 `Perm.Access<A>` 上统一处理批量、取消与失效。业务快照还绑定句柄所属的运行代。引擎只需实现单次 `can` 和情境快照 `access`。Host 校验裁决为布尔值，绑定时一次读取并校验提供方的修订号和截止时间。公开视图在判定开始和交付结果时校验事件、运行代、目录、策略和已捕获的截止时间。读取引擎的新鲜度 getter 也可能触发取消或目录发布，Host 在它返回后复核绑定。Core 在派发取消事件前关闭运行代接纳，权限目录直接读取该状态，冷读继续用同一运行代的信号取消在途工作。同步接口误返 Promise 时，Host 报告 `TypeError` 并接住该 Promise 的拒绝。其他无效返回值同样报告 `TypeError`。到达声明的截止时间后视图失效。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
+业务句柄和管理地址使用同一条读取路径。引擎实现 `can` 和 `access`，也可通过 `cached.can` 或 `cached.access` 在原始上下文中同步裁决。`false` 表示拒绝，`undefined` 才回到常规读取并合并调用方、消费插件和提供方的取消信号。Host 在交付结果前复核取消、运行代和目录，交付视图时还要校验策略新鲜度与截止时间。同步接口返回非法值会抛 `TypeError`，误返 Promise 的拒绝由 Host 接收。[引擎契约](../packages/services/src/permissions/token.ts)
 
-提供方可实现 `runtime.cached.can` 或 `runtime.cached.access`，用调用方的原始上下文同步读取当前内存策略。命中返回布尔值或视图，`false` 是最终拒绝。缺少所需数据时返回 `undefined`，Host 才为常规读取合并调用方、消费插件和提供方的取消信号。缓存方法须在返回前完成读取，不能持有事件等待异步工作。两条路径都会在向调用方交付结果前复核取消、运行代及目录，交付视图时还会复核策略新鲜度和截止时间。
+`Perm.Access<A>` 在绑定时捕获策略修订号和截止时间。复用引擎视图时，Host 在判定前和返回时确认绑定仍有效。提供方的 `can` 或 `isFresh` getter 都可能同步取消事件或改变目录，因此读取 getter 后也要复核事件和绑定。`checkMany` 在整批首尾检查有效性，并逐项校验动作。[视图实现](../packages/services/src/permissions/access.ts) · [服务回归](../packages/services/tests/services/permissions-service.test.ts)
 
 ## 应用工厂与运行寿命
 

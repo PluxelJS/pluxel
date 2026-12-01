@@ -102,13 +102,13 @@ export default defineHostApplication(() => ({
 
 两种内存模式可独立安装，官方 `Permissions` 插件需要 `provider` 模式的引擎插槽。应用可以把 `permissions()` 加在 `servicesPreset()` 的服务列表中。[Host 服务组合](../host/services.md)
 
-自定义策略提供方实现 `PermissionEngine.Runtime.can` 与 `access` 即可接入。已有内存策略的提供方还可实现同步的 `cached.can` 或 `cached.access`，由 Host 在需要异步读取时合并取消信号。[引擎接纳与缓存读取](../../engineering/HOST.md#权限目录与引擎)
+自定义策略提供方实现 `PermissionEngine.Runtime` 的 `can` 和 `access`，还可提供同步的 `cached.can` 或 `cached.access`。[引擎接纳与缓存读取](https://github.com/PluxelJS/pluxel/blob/main/engineering/HOST.md#权限目录与引擎)
 
 `await perm.can(handle, context)` 返回当前是否放行。本代已撤回的真句柄返回 `false`，其他 owner 的句柄、伪造值或错误 Host 的上下文抛 `TypeError`。插件代际提交前或引擎暂不可用时抛 `PermissionEngineError`，其 `code` 为 `NOT_READY`。过载和多次跨越版本分别报告 `OVERLOADED`、`POLICY_BUSY`。
 
 在同一主体和资源范围内检查多个动作，先取 `const access = await perm.access(context)`。后续判断同步复用同一策略和目录版本。`access.can(handle)` 检查一个动作，`access.canAll(handles)` 要求全部允许，`access.canAny(handles)` 要求至少一个允许。后二者对空数组分别返回 `true` 和 `false`。`access.checkMany(handles)` 按输入顺序返回各动作的布尔值，`access.filterAllowed(items, item => item.handle)` 保留获准的原始项。动作数组有缺项或含其他运行代的句柄时抛 `TypeError`。
 
-视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或所属插件运行代发生变化，或到达有限的截止时间，继续判定会抛 `STALE_VIEW`。若引擎在本次判定中撤回策略，或截止时间在返回前到达，本次判定也会抛出该错误。需要接着判断时用当前上下文重新获取视图。`expiresAt: null` 表示没有时间截止。事件取消时传播原始原因。
+视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。从绑定到判定返回，策略、目录、引擎或所属插件运行代变更，或到达截止时间，都会使判定抛出 `STALE_VIEW`。需要继续时，用当前上下文重新获取视图。`expiresAt: null` 表示没有截止时间。事件取消时传播原始原因。
 
 ## 策略顺序
 
@@ -167,6 +167,6 @@ export default (async (sdk, { signal }) => {
 
 ## 迁移已有数据库
 
-默认 `Permissions` 节点继续使用原节点地址、迁移 lineage 和 SQLite 目录。保留业务插件定义地址、动作字符串及范围名，库内规则、ID 和策略修订即可直接读回。原先使用旧默认范围的业务登记 `definePerm.scope('scope', String)`。原先省略的动作效果在新声明中填入 `'deny'`。
+默认 `Permissions` 节点沿用原地址、迁移 lineage 和 SQLite 目录。保留业务插件定义地址、动作字符串及范围名，即可读回规则、ID 和策略修订。使用旧默认范围的业务须登记 `definePerm.scope('scope', String)`，原先省略的动作效果填入 `'deny'`。
 
-每个旧 `Permissions` fork 对应独立策略域。逐域建立独立 Host、SQLite 目录及官方默认节点，保留各域 `superSubjects`、全局授权与业务定义地址。停写旧域后逐一备份并核对旧 owner、目标 owner 和库的映射。libSQL 文件名由节点地址与迁移 lineage 共同决定，旧 fork 库须复制到独立目标目录中默认节点对应的文件名。启动各目标后，读取状态、授权及绑定 ID，并按域核对允许和拒绝样本。[SQLite 文件命名](../../packages/services/src/database/sqlite/libsql-client.ts)
+使用多个 `Permissions` fork 的部署须为每个策略域建立独立 Host、SQLite 目录和默认节点，保留各域的 `superSubjects`、全局授权及业务定义地址。停写并备份后，核对每个源节点与目标节点的映射，将源库复制到目标目录。libSQL 文件名由目标节点地址和迁移 lineage 决定。启动后逐域核对策略修订、授权与绑定 ID，并各验证一个允许和拒绝场景。[数据库迁移](../plugin-development/database.md#数据库迁移migration-evolution)

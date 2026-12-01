@@ -2,7 +2,7 @@
 
 天气插件只声明一次 `forecast`。它在自己的 `init` 中取得本代的数据源，描述输入和成功输出，并提供执行函数。Host 接纳这代插件后，外部 CLI 和 agent 从同一目录发现命令。群内的 `/weather` 则交给 Chimel，它有频道、发送者和回复回执。
 
-本提案定义节点级命令目录、必填输出、业务网关、运行时 SDK 和 ChatCommand。Host 业务命令接收权限提案定义的 `Perm.Context` 并传给 handler，业务插件在受保护操作前检查自己的动作。当前已可独立使用 `defineCommand`、owner 注册句柄、argv router 和 Cap’n Web 投影。[权限设计目标](PERMISSION_SERVICE.md#最终设计目标) · [当前命令边界](../COMMANDS.md)
+本提案定义节点级命令目录、必填输出、业务网关、运行时 SDK 和 ChatCommand。现有 `defineCommand`、owner 注册句柄、argv router 和 Cap’n Web 投影均可独立使用。[当前命令边界](../COMMANDS.md)
 
 ## 插件发布一条命令
 
@@ -37,9 +37,9 @@ if (this.config.forecastEnabled) {
 
 `commands()` 保留为 Host Service。根目录在 prepare 阶段即可接纳 Host 管理命令，业务发布归各自的插件节点。插件在 init 中准备的成员随整代提交，初始化失败则零发布。停止或替换关闭旧代接纳、取消在途调用并等待结算，缓存的本地句柄永久失效。Workbench 页面、线上路由配置和网络监听由业务网关持有。[Host 管理命令回归](../../packages/services/tests/services/commands-service.test.ts) · [Core 提交时序](../CORE_LIFECYCLE_SEMANTICS.md)
 
-Host 的节点业务命令在调用上下文中携带 `permissionContext: Perm.Context`，签名从 `@pluxel/services/permissions` 类型导入 `Perm`。Chimel、网关和调度器从同一入口具名导入 `createContext`，用已验证事件、认证会话或作业账号构造调用身份。执行边界调用 `permissionContext.withSignal(...)` 合并入口取消、截止时间与 owner 撤回，`ctx.signal` 取合并后的 `ctx.permissionContext.signal`。handler 把上下文显式传给业务方法。独立命令内核保留泛型 Context，既有 root 管理命令由原管理入口接纳。[从频道授权到报表调用](PERMISSION_SERVICE.md#chimel-怎样带入用户和频道)
+Host 节点业务命令携带 `permissionContext: Perm.Context`。Chimel、网关和调度器用 `createContext` 从已验证事件、认证会话或作业账号构造身份。执行边界用 `permissionContext.withSignal(...)` 合并入口取消、截止时间和 owner 撤回，`ctx.signal` 取合并后的 `ctx.permissionContext.signal`。handler 将上下文显式传给业务方法。独立命令内核保留泛型 Context，root 管理命令沿用原管理入口。[从可信入口传入身份](../../docs/plugins/permissions.md#从可信入口传入身份)
 
-例如一个 `export` 命令接收 `{ project, detail }`，提供摘要与明细两种输出。handler 在明细分支调用 `reports.exportDetails(project, ctx.permissionContext)`：`Reports` 内部通过 `this.ctx.service(Perm).can(...)` 判定权限，无权限时返回符合命令失败契约的 `FORBIDDEN`，不存在的项目映射为带原因的 `REJECTED`。若命令希望无明细权限时自动降级为只返回摘要，也直接用 `await perm.can(...)` 分支判断。受管执行边界把权限引擎的 `NOT_READY` 等依赖不可用异常映射为 `DEPENDENCY`，取消映射为 `ABORTED`，截止时间按命令协议返回 `TIMEOUT`。两位都能使用导出入口的成员都能在帮助里看到它，只有请求明细的那次执行会检查明细权限。部署决定哪些成员可发现与调用；目录查询直接读取描述，执行 handler 的次数为零。[权限阻断点](PERMISSION_SERVICE.md#业务插件怎样声明和检查) · [命令失败协议](../../packages/commands/src/types.ts)
+例如 `export` 接收 `{ project, detail }`。只有请求明细时，handler 才调用 `reports.exportDetails(project, ctx.permissionContext)`，由 `Reports` 检查明细权限。权限拒绝映射为 `FORBIDDEN`，项目缺失映射为带原因的 `REJECTED`。允许降级时，业务方法也可按裁决返回摘要。执行边界将引擎的 `NOT_READY` 映射为 `DEPENDENCY`，取消映射为 `ABORTED`，超时返回 `TIMEOUT`。部署决定成员可发现和调用哪些命令。帮助直接读取目录描述，两位可使用导出入口的成员都能看到它。[业务权限判定](../../docs/plugins/permissions.md#在业务方法中裁决) · [命令失败协议](../../packages/commands/src/types.ts)
 
 直接复用已注册的本地句柄时调用 `handle.execute(input, ctx)`。需要按名称定位的老脚本改为向现有 `Commands.execute` 传完整地址，例如 `commands.execute({ node: PackageManagerPlugin.nodeAddress(), name: 'package.install' }, { specs }, { permissionContext })`。字符串形式只选择 root 管理命令，不跨节点猜测唯一匹配。迁移时同时更新包管理脚本、文档和相关调用测试。[现有字符串调用](../../docs/plugins/package-manager.md) · [包管理调用测试](../../plugins/package-manager/tests/plugin.test.ts)
 
