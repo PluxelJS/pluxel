@@ -18,10 +18,14 @@ const getSignalAborted =
 	typeof AbortSignal === 'function'
 		? /* @__PURE__ */ Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
 		: undefined
+const getSignalReason =
+	typeof AbortSignal === 'function'
+		? /* @__PURE__ */ Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason')?.get
+		: undefined
 const emptyScopes: readonly Perm.ScopeResource[] = /* @__PURE__ */ Object.freeze([])
 let scopeOf: (cell: ScopeCell) => ScopeRecord
 
-class ScopeCell {
+export class ScopeCell {
 	readonly #scope: ScopeRecord
 	readonly ordinal: number
 
@@ -31,12 +35,15 @@ class ScopeCell {
 	) {
 		this.#scope = scope
 		this.ordinal = scope.ordinal
-		Object.freeze(this)
 	}
 
 	static {
 		scopeOf = (cell) => cell.#scope
 	}
+}
+
+export function createScopeCell(scope: ScopeRecord, value: ScopeValue): ScopeCell {
+	return new ScopeCell(scope, value)
 }
 
 /** Most incoming events carry at most two dimensions. */
@@ -62,7 +69,6 @@ class ScopeValues implements ContextValues {
 		this.#rest = rest
 		this.#pending = pending
 		this.size = rest ? rest.length + 2 : second ? 2 : first ? 1 : 0
-		Object.freeze(this)
 	}
 
 	static {
@@ -271,6 +277,18 @@ export function isSignalAborted(signal: AbortSignal): boolean {
 		: Reflect.get(AbortSignal.prototype, 'aborted', signal)
 }
 
+/** Read the native cancellation reason, including when a signal has its own properties. */
+export function signalReason(signal: AbortSignal): unknown {
+	return getSignalReason
+		? getSignalReason.call(signal)
+		: Reflect.get(AbortSignal.prototype, 'reason', signal)
+}
+
+/** Throw the native cancellation reason when the signal is aborted. */
+export function throwIfSignalAborted(signal: AbortSignal | undefined): void {
+	if (signal && isSignalAborted(signal)) throw signalReason(signal)
+}
+
 function requireAbortSignal(signal: AbortSignal): void {
 	if (!(signal instanceof AbortSignal)) throw new TypeError('signal must be an AbortSignal')
 	isSignalAborted(signal)
@@ -282,20 +300,41 @@ export function createContext(subjectKey: string, options?: ContextOptions): Per
 	if (options === undefined)
 		return new NativeContext(contextIssuer, subjectKey, emptyValues, undefined)
 	requireRecord(options, 'Permission context options')
-	const names = Object.getOwnPropertyNames(options)
-	for (let index = 0; index < names.length; index++) {
-		const key = names[index]!
+	const keys = Reflect.ownKeys(options)
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index]!
 		if (key !== 'scopes' && key !== 'signal')
-			throw new TypeError(`Unexpected permission context option: ${key}`)
+			throw new TypeError(`Unexpected permission context option: ${String(key)}`)
 	}
-	const symbol = Object.getOwnPropertySymbols(options)[0]
-	if (symbol !== undefined)
-		throw new TypeError(`Unexpected permission context option: ${String(symbol)}`)
 	const { scopes, signal } = options
 	if (signal !== undefined) requireAbortSignal(signal)
 	if (scopes !== undefined && !Array.isArray(scopes)) throw new TypeError('scopes must be an array')
 	const values = scopes === undefined ? emptyValues : emptyValues.append(scopes)
 	return new NativeContext(contextIssuer, subjectKey, values, signal)
+}
+
+/** Build a native context directly from already validated committed scope cells. */
+export function createCommittedContext(
+	subjectKey: string,
+	owner: object,
+	first: ScopeCell | undefined,
+	second: ScopeCell | undefined,
+	rest: readonly ScopeCell[] | undefined,
+	signal: AbortSignal | undefined,
+): Perm.Context {
+	requireText(subjectKey, 'subjectKey')
+	if (signal !== undefined) requireAbortSignal(signal)
+	const values =
+		first === undefined ? emptyValues : new ScopeValues(owner, first, second, rest, false)
+	return new NativeContext(contextIssuer, subjectKey, values, signal)
+}
+
+/** Replace the signal on a native context when the caller already composed its original signal. */
+export function replaceContextSignal(context: Perm.Context, signal: AbortSignal): Perm.Context {
+	const values = readContext(context)
+	values.status()
+	if (signal === context.signal) return context
+	return new NativeContext(contextIssuer, context.subjectKey, values, signal)
 }
 
 /** Validate native identity at a command boundary without deciding its eventual Host. */

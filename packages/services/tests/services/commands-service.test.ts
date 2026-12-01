@@ -176,10 +176,23 @@ describe('CommandsService', () => {
 		expect(handlerSignal?.reason).toBe(reason)
 		expect(identity.signal.aborted).toBe(false)
 
+		const nanCaller = new AbortController()
+		const nanPending = wait.execute(
+			{},
+			{
+				permissionContext: createContext('discord:42', { signal: nanCaller.signal }),
+			},
+		)
+		await Promise.resolve()
+		nanCaller.abort(Number.NaN)
+		const nanResult = await nanPending
+		expect(nanResult.isErr() && nanResult.error.code).toBe('ABORTED')
+		expect(nanResult.isErr() && Object.is(nanResult.error.cause, Number.NaN)).toBe(true)
+
 		vi.useFakeTimers()
 		try {
 			const expired = wait.execute({}, { ...call, deadlineMs: Date.now() + 30 })
-			expect(entered).toBe(2)
+			expect(entered).toBe(3)
 			expect(handlerSignal).toBe(identitySignal)
 			await vi.advanceTimersByTimeAsync(30)
 			await expect(expired).resolves.toMatchObject({
@@ -195,7 +208,7 @@ describe('CommandsService', () => {
 			)
 			expect(inherited).toMatchObject({ status: 'error', error: { code: 'TIMEOUT' } })
 			expect(inherited.isErr() && inherited.error.cause).toBe(expiredSignal.reason)
-			expect(entered).toBe(2)
+			expect(entered).toBe(3)
 		} finally {
 			vi.useRealTimers()
 		}

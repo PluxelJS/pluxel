@@ -153,7 +153,7 @@ export function defineCommand<
 			try {
 				output = await implementation(decoded, call.context)
 			} catch (error) {
-				if (call.context.signal?.aborted && error === call.context.signal.reason) {
+				if (call.context.signal?.aborted && Object.is(error, call.context.signal.reason)) {
 					return Result.err(cancellation(call.context)!)
 				}
 				return Result.err(failure('INTERNAL', 'Command failed', error))

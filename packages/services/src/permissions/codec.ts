@@ -67,8 +67,10 @@ function bigInteger(value: unknown): bigint {
 	return value
 }
 
+const canonicalDecimal = /^(?:0|-?[1-9][0-9]*)$/
+
 function decimal(value: unknown): string {
-	if (typeof value !== 'string' || !/^-?(0|[1-9][0-9]*)$/.test(value)) {
+	if (typeof value !== 'string' || !canonicalDecimal.test(value)) {
 		throw new TypeError('Scope value must use canonical decimal text')
 	}
 	return value
@@ -88,9 +90,7 @@ const numberCodec = /* @__PURE__ */ Object.freeze<ScopeCodec>({
 		return String(integer(value))
 	},
 	decodeText(text) {
-		const value = integer(Number(decimal(text)))
-		if (String(value) !== text) throw new TypeError('Scope value must use canonical decimal text')
-		return value
+		return integer(Number(decimal(text)))
 	},
 })
 
@@ -101,9 +101,7 @@ const bigintCodec = /* @__PURE__ */ Object.freeze<ScopeCodec>({
 		return String(bigInteger(value))
 	},
 	decodeText(text) {
-		const value = BigInt(decimal(text))
-		if (String(value) !== text) throw new TypeError('Scope value must use canonical decimal text')
-		return value
+		return BigInt(decimal(text))
 	},
 })
 

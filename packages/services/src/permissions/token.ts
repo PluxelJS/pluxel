@@ -99,6 +99,8 @@ export abstract class PermissionEngine {
 export declare namespace PermissionEngine {
 	export interface Action extends ActionDefinition {
 		readonly definition: PluginDefinitionAddress
+		/** Dense Host-root action ordinal, stable across restarts of the same definition and action. */
+		readonly ordinal: number
 	}
 
 	export type Address = Pick<Action, 'definition' | 'action'>
@@ -140,8 +142,9 @@ export declare namespace PermissionEngine {
 		readonly policyRevision: number
 		/** A finite Unix timestamp in milliseconds, or null for no time-based expiry. */
 		readonly expiresAt: number | null
-		/** Whether the provider still accepts this policy snapshot. The Host also checks its catalog and expiresAt. */
+		/** Pure synchronous freshness check for this policy snapshot. The Host also checks its catalog and expiresAt. */
 		readonly isFresh: boolean
+		/** Pure synchronous decision lookup against this policy snapshot. */
 		can(action: Action): boolean
 	}
 }

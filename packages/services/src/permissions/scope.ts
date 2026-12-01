@@ -6,7 +6,13 @@ import {
 	type ScopeType,
 	type ScopeValue,
 } from './codec.ts'
-import { contextValuesForHost, createContext, type ContextValues } from './context.ts'
+import {
+	contextValuesForHost,
+	createCommittedContext,
+	createScopeCell,
+	type ContextValues,
+	type ScopeCell,
+} from './context.ts'
 import { definitionCodec, type ScopeDefinition } from './definition.ts'
 import {
 	createScopeRecord,
@@ -132,18 +138,53 @@ class CommittedScopeCatalog implements ScopeCatalog {
 		scopes?: readonly Perm.ScopeResource[],
 		signal?: AbortSignal,
 	): Perm.Context {
-		if (scopes === undefined) return createContext(subjectKey, { signal })
+		if (scopes === undefined) {
+			return createCommittedContext(
+				subjectKey,
+				this.#owner,
+				undefined,
+				undefined,
+				undefined,
+				signal,
+			)
+		}
 		if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
-		const entries: Perm.ScopeEntry[] = []
-		const names = new Set<string>()
-		for (let index = 0; index < scopes.length; index++) {
+		const count = scopes.length
+		if (count === 0) {
+			return createCommittedContext(
+				subjectKey,
+				this.#owner,
+				undefined,
+				undefined,
+				undefined,
+				signal,
+			)
+		}
+		let first: ScopeCell | undefined
+		let second: ScopeCell | undefined
+		let rest: ScopeCell[] | undefined
+		let firstName: string | undefined
+		const names = count > 2 ? new Set<string>() : undefined
+		for (let index = 0; index < count; index++) {
 			const input: Perm.ScopeResource = scopes[index]!
 			requireFields(input, scopeResourceFields, 'permission scope resource')
-			const scope = this.#requireScope(input.key, names)
-			// The registered key and this decoder came from the same typed declaration.
-			entries.push([scope.key, scope.codec.decodeText(input.value)] as unknown as Perm.ScopeEntry)
+			let scope: ScopeRecord
+			if (names) {
+				scope = this.#requireScope(input.key, names)
+			} else {
+				const key = requireText(input.key, 'Scope key')
+				if (key === firstName) throw new TypeError(`Duplicate scope key: ${key}`)
+				const found = this.#scopes.get(key)
+				if (!found) throw new TypeError(`Unknown permission scope key: ${key}`)
+				firstName = key
+				scope = found
+			}
+			const cell = createScopeCell(scope, scope.codec.decodeText(input.value))
+			if (index === 0) first = cell
+			else if (index === 1) second = cell
+			else (rest ??= []).push(cell)
 		}
-		return createContext(subjectKey, { scopes: entries, signal })
+		return createCommittedContext(subjectKey, this.#owner, first, second, rest, signal)
 	}
 
 	contextValues(context: Perm.Context): ContextValues {

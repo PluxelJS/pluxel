@@ -17,7 +17,13 @@ import {
 import { enterOwnerInvocation } from '@pluxel/core/internal'
 import { createCommandMount, type CommandMount } from './mount'
 import { pinOwnerContext } from '../internal/owner-view'
-import { assertPermissionContext } from '../permissions/context'
+import {
+	assertPermissionContext,
+	isSignalAborted,
+	replaceContextSignal,
+	signalReason,
+	throwIfSignalAborted,
+} from '../permissions/context'
 import { PermissionEngineError, type Perm } from '../permissions/token'
 
 export type { CommandCatalogSnapshot } from '@pluxel/commands'
@@ -145,13 +151,13 @@ function defineHostCommand<S extends ObjectSchema, O>(
 	return defineCommand<S, O, CatalogCall>({
 		...definition,
 		async execute(input, context) {
-			// The owner boundary verified the identity. The kernel has installed its deadline signal.
-			const permissionContext = context.permissionContext!.withSignal(context.signal!)
-			const signal = permissionContext.signal!
+			// The owner boundary already composed the identity signal into context.signal before deadline setup.
+			const signal = context.signal!
+			const permissionContext = replaceContextSignal(context.permissionContext!, signal)
 			try {
 				return await execute(input, { ...context, permissionContext, signal })
 			} catch (error) {
-				if (signal.aborted && error === signal.reason) throw error
+				if (isSignalAborted(signal) && Object.is(error, signalReason(signal))) throw error
 				if (error instanceof PermissionEngineError) {
 					return Result.err({
 						code: 'DEPENDENCY',
@@ -182,7 +188,7 @@ function bindCommandOwner<I, O>(
 					if (!(signal instanceof AbortSignal)) {
 						throw new TypeError('Command context signal must be an AbortSignal')
 					}
-					Reflect.get(AbortSignal.prototype, 'aborted', signal)
+					isSignalAborted(signal)
 				}
 				if (business) {
 					permissionContext = context?.permissionContext
@@ -194,7 +200,7 @@ function bindCommandOwner<I, O>(
 								? AbortSignal.any([identitySignal, signal])
 								: identitySignal
 					}
-					if (signal?.aborted) {
+					if (signal && isSignalAborted(signal)) {
 						// The compiled business command classifies inherited timeouts before running its handler.
 						return command.execute(candidate, { signal, permissionContext })
 					}
@@ -204,7 +210,7 @@ function bindCommandOwner<I, O>(
 			}
 			let lease
 			try {
-				signal?.throwIfAborted()
+				throwIfSignalAborted(signal)
 				lease = enterOwnerInvocation(owner, signal)
 			} catch (error) {
 				return Result.err(cancellationFailure(error))

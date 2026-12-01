@@ -53,6 +53,13 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		return this.#index.get(definitionKey)?.get(action)
 	}
 
+	static knownActions(
+		catalog: PermissionCatalog,
+		definition: PluginDefinitionAddress,
+	): ReadonlyMap<string, PermissionEngine.Action> | undefined {
+		return catalog.#byDefinition.get(definition)
+	}
+
 	static resolve(
 		catalog: PermissionCatalog,
 		{ definition, action }: PermissionEngine.Address,
