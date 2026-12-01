@@ -1,6 +1,6 @@
 # Commands 集成边界
 
-`@pluxel/commands` 拥有 transport-neutral command kernel 和协议投影；Services 拥有 Host 集成、publication 和生命周期。公开用法见 [Commands](../docs/plugin-development/commands.md)，定义、parser 和性能设计见 [package design](../packages/commands/docs/DESIGN.md)，API 清单见 [package README](../packages/commands/README.md)。
+`@pluxel/commands` 负责命令定义、校验、argv 路由和 Cap’n Web 导出。`@pluxel/services/commands` 管理每台 Host 上由插件节点登记的业务命令。Chimel 的机器人独立持有聊天命令的挂载和回复。[各场景的 API](../docs/plugin-development/commands.md) · [命令内核实现](../packages/commands/docs/DESIGN.md)
 
 ## Host 命令目录
 
@@ -14,9 +14,17 @@
 
 ## 业务端点与生成包
 
-应用将已提交的描述映射为具名的 group 和 method。调用方的 `writeCommandPackage()` 和服务端的 `createCommandTarget()` 接受相同的映射。包只含公开成员的声明及描述。生成器先完成 schema、引用和 Cap’n Web 保留字段检查，再写入按内容寻址的文件，最后原子更新包入口。具体部署的选择、命名和跨版本兼容规则由应用决定。[导出用法](../docs/plugin-development/commands.md#从登记快照导出契约包)
+应用将已提交的描述映射为具名的 group 和 method。调用方的 `writeCommandPackage()` 和服务端的 `createCommandTarget()` 接受相同的映射。包只含公开成员的声明及描述。生成器先完成 schema、引用和 Cap’n Web 保留字段检查，再写入按内容寻址的文件，最后原子更新包入口。成员选择和公共命名由部署方提供。统一授权、命名和跨版本兼容策略见[导出标准的待定问题](proposals/COMMAND_PUBLICATION.md)。[导出用法](../docs/plugin-development/commands.md#从登记快照导出契约包)
 
-每个服务端会话在原生 `RpcTarget` 的 prototype 上安装具名方法。每次调用在接纳前读取当前导出范围，检查原目标及输入输出 schema，然后进入 Host 目录的执行边界。会话身份和权限由业务端点绑定。成功交付可投影的 JSON，失败通过 RPC 拒绝传播，公开的 `commandFailure` 移除本地 cause。MCP 和外部 CLI 使用同一份公开成员描述及业务端点。
+每个服务端会话在原生 `RpcTarget` 的 prototype 上安装具名方法。每次调用在接纳前读取当前导出范围，检查原目标及输入输出 schema，然后进入 Host 目录的执行边界。会话身份和权限由业务端点绑定。成功交付可投影的 JSON，失败通过 RPC 拒绝传播，公开的 `commandFailure` 移除本地 cause。外部 `pluxel cmd` 从包内清单取得方法和参数。接入 MCP 时由应用的 MCP server 选择 tools，并转调用已公开的业务方法。
+
+## 挂载与覆盖
+
+独立 CLI 按 binding 持有路由。挂载时可改路径和帮助说明，省略 `cli` 继承参数布局，`cli: {}` 恢复自动长选项。Chimel 由机器人按贡献节点和成员名决定覆盖，挂载的存续同时受机器人和贡献节点的生命周期约束。[CLI 示例](../docs/plugin-development/commands.md#挂载独立-cli) · [聊天示例](../docs/plugin-development/commands.md#向-chimel-机器人提供聊天命令)
+
+外部 CLI 的规范路径是公开 group 和 method。替换快捷路由配置时，配置冲突保留上次有效配置。成员清单变化时，失效的快捷路由同时退出帮助和派发，原因保存在 `diagnostics`。离线 group 保留首词，已解析的调用固定所选成员。
+
+## 实现与回归
 
 | 契约                            | 实现与回归                                                                                                                                                                                                             |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -24,3 +32,4 @@
 | 路由覆盖、帮助与派发            | [argv](../packages/commands/src/argv/router.ts)、[外部 CLI 回归](../packages/commands/tests/remote-cli.test.ts)                                                                                                        |
 | 节点与代际提交、权限与撤回      | [目录](../packages/services/src/commands/directory.ts)、[Host 回归](../packages/services/tests/services/commands-service.test.ts)、[双 Vite 与 Node 脚本快照](../packages/services/tests/installed/commands.smoke.mjs) |
 | 生成包与 Cap’n Web 调用         | [生成器](../packages/commands/src/sdk.ts)、[类型消费方](../packages/commands/tests/sdk.test.ts)、[真实 Host HTTP batch](../packages/services/tests/services/command-export.test.ts)                                    |
+| 外部 CLI 与写入回执             | [CLI 二进制的离线帮助与认证调用](../packages/cli/tests/command-cli.test.ts)、[包管理插件确认回复丢失后的状态核对](../plugins/package-manager/tests/native-materialization.test.ts)                                     |

@@ -27,7 +27,7 @@ export default defineHostApplication(async (startup) => ({
 ### 包含的服务模块
 
 - **HTTP 路由**：挂载 Elysia 2 Web 框架，分发插件请求；
-- **Commands 指令系统**：提供命令目录与调度能力；
+- **业务命令目录**　每个 Host 保存已启动插件节点登记的成员，提供目录快照与按节点调用。[使用 Commands](../plugin-development/commands.md#在-host-发布业务命令)
 - **Worker 线程池与 Node 模块加载器**：支持后台计算任务；
 - **管理能力**：认证、运行状态、插件治理与管理 HTTP 入口；
 - **Workbench 管理后台**：提供位于 `/__pluxel/workbench` 的可视化插件管理与调试页面。

@@ -1,15 +1,15 @@
 # 插件的 Paraglide JS 国际化规范与编译工具提案
 
-> 当前实现沿用工作区的 Paraglide 3。Inlang Message Format 支持单个路径或路径数组，开发与生产共用经 Rolldown 验证的 `locale-modules`。以下保留设计提案，现行契约见[插件国际化](../../docs/plugin-development/i18n.md)和[工具链](../TOOLCHAIN.md#paraglide)。
+> 当前实现沿用工作区的 Paraglide 3。Inlang Message Format 支持单个路径或路径数组，开发与生产共用经 Rolldown 验证的 `locale-modules`。以下保留接入前的原型问题和验收计划。待实测的是 VS Code 中 Sherlock 对普通键与嵌套键的行内预览和编辑。现行契约见[插件国际化](../../docs/plugin-development/i18n.md)和[工具链](../TOOLCHAIN.md#paraglide)。
 
 本提案收敛 Pluxel 接入 `@inlang/paraglide-js` v2 的用户面 API、目录规范与 Rolldown/Vite 编译和 HMR 机制。整体定位是**面向插件包的统一编译期工具能力**，**不新增运行时 `I18n` / `Locale` Host Service，也不把 i18n 渗透进 Core、Host、Config 或 Commands 的公共 API**。架构分层总原则见 [Plugin 系统：能力归属边界](../PLUGIN_SYSTEM.md#能力归属边界)。
 
-## 1. 现状盘点：仓库里已有半成品原型
+## 1. 接入前的原型
 
 `@pluxel/rolldown` 当前已经内置了 `@inlang/paraglide-js` 依赖和一份早期原型 [paraglide.ts](../../packages/rolldown/src/vite/paraglide.ts)，但目前只接进了 Workbench producer 构建，且存在几处明确缺口：
 
 1. **只接了 Workbench 构建，未接服务端与开发期**：[plugin-build.ts](../../packages/rolldown/src/cli/plugin-build.ts#L73-L115)（`pluxel build`）与 `vitePreset()` 服务端环境尚未接入，插件服务端源码无法使用 Paraglide。
-2. **输出污染 `src/`**：[paraglide.ts](../../packages/rolldown/src/vite/paraglide.ts#L8) 默认输出到 `src/paraglide`，会把生成文件与声明写进源码树，与[仓库治理](../GOVERNANCE.md#L96)「生成声明只进入 dist 或可清理缓存」冲突。
+2. **输出污染 `src/`**：[paraglide.ts](../../packages/rolldown/src/vite/paraglide.ts#L8) 默认输出到 `src/paraglide`，会把生成文件与声明写进源码树，与[仓库治理](../GOVERNANCE.md#治理与验证)「生成声明只进入 dist 或可清理缓存」冲突。
 3. **跨包相对路径缺陷**：[workbench-ui.ts](../../packages/rolldown/src/vite/workbench-ui.ts#L111-L128) 把相对路径 `./project.inlang` 与 `./src/paraglide` 传给 [workbench-vite-build.ts](../../packages/rolldown/src/vite/workbench-vite-build.ts#L50)，而后者 Vite 的 `root` 是 `applicationRoot`，构建 workspace 子包插件时会解析错目录。
 4. **HMR 与缓存未联动**：[semantic-lowering.ts](../../packages/rolldown/src/workbench/semantic-lowering.ts#L2027-L2159) 的 `buildRevisionFor` 未将 `project.inlang` 与 `messages/*.json` 计入 `buildRevision` 和 `sources`，导致开发期编辑翻译文件不会触发 [workbenchArtifacts](../../packages/workbench/src/vite.ts#L116) 重建，也不会使 MF2 缓存失效。
 5. **未固化跨平台安全参数**：直接调用 `paraglideVitePlugin({ project, outdir })` 会沿用上游默认 `strategy` 和 `disableAsyncLocalStorage: false`，可能向跨平台插件产物泄漏 `node:async_hooks` 与模块级全局语言状态。
@@ -162,7 +162,7 @@ export function formatSummary(action: string, count: number, requestedLocale?: s
 ## 5. 运行期衔接与克制边界
 
 - **Workbench 前端**：复用既有的 [WorkbenchHostFacade.locale](../../packages/workbench/src/workbench/react-context.tsx#L76) 与 [runtime.tsx](../../packages/workbench/shell/src/workbench/runtime.tsx#L544-L565) 的 `host.updateAppearance({ locale, colorScheme })`。Workbench Shell 自身在其独立构建中静态接入 Paraglide，并将 [AppProviders.tsx](../../packages/workbench/shell/src/app/frames/AppProviders.tsx#L26) 升级为真实的语言切换状态即可联动所有远端 View。
-- **服务端入口**：HTTP（`Accept-Language`）、Chatbot（用户/群偏好插件）与 Commands carrier 将 `locale` 当普通请求参数显式传入插件方法。
+- **服务端入口**：HTTP handler 从 `Accept-Language` 取得语言，聊天 handler 可读取用户或群的偏好。通过业务命令接收 `locale` 时，在输入 schema 声明该字段，再显式传给插件方法。
 - **可选的窄补充（按需，非前置）**：仅当服务端 Workbench `RpcTarget` 或交互式 Content 确需返回本地化文案时，给 [WorkbenchOpenEntryInput](../../packages/workbench/src/workbench/client-protocol.ts#L95-L100) 与 [WorkbenchViewOpenContext](../../packages/workbench/src/workbench/definition.ts#L177-L181) 增加只读 `locale?: string`（固定为本次 open 快照，不因切语言销毁 RPC root）。
 - **明确不做**：
   - 不新增 `I18n` / `Locale` Host Service，不扩展 Core Context；
@@ -171,7 +171,7 @@ export function formatSummary(action: string, count: number, requestedLocale?: s
 
 ---
 
-## 6. 落地前需验证的具体事项
+## 6. 原提案的验收计划
 
 1. **多包并发与生成物治理**：在 monorepo 中用两个含各自 `project.inlang` 的插件包同时跑 `pluxel build`、`tsc --noEmit`、`vp run governance:check` 与 `check-source-declarations`，核对 `.pluxel/i18n/` 不触发声明污染，且两个包的 `#i18n` 互不冲突、产物不含 `node:async_hooks`。
 2. **HMR 与 MF2 缓存回归**：修改 `messages/zh-CN.json` 后核对：服务端插件经单次 HMR 更新无死循环；Workbench producer `buildRevision` 变化并触发重建；未改翻译时命中既有磁盘缓存。

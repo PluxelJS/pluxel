@@ -118,7 +118,7 @@ await host.start(S3Plugin.nodeAddress(), {
 
 ## 远端 S3：Vault 凭据存储
 
-在生产环境中，Access Key 等敏感凭据应当与插件代码及常规配置解耦。可先将凭据写入 Vault：
+启动 S3 插件前，在它引用的 Vault 记录中提供以下形状的凭据。凭据可以来自只读部署绑定、sealed 制品或已配置的可写 Vault。[Vault 后端与部署输入](../plugin-development/vault.md#host-后端与部署输入)
 
 ```ts no-twoslash
 import type { S3AccessKeyCredentials } from '@pluxel/plugin-storage'
@@ -155,7 +155,7 @@ await host.start(S3Plugin.nodeAddress(), {
 
 省略 `namespace` 时默认使用当前 `S3Plugin` 的命名空间；默认 bucket 的 `key` 默认为 `s3.credentials`，其他 bucket 默认为 `s3.<bucket-id>.credentials`。
 
-启用 Workbench 时，管理控制台会提供配置面板。管理员可在界面中轮换指定 bucket 的凭据，写入新凭据后客户端会自动更新并生效。
+Workbench 的凭据面板可轮换指定 bucket 的可写记录，后续请求使用新的客户端。通过环境或文件绑定提供的凭据随更新后的部署输入重启生效，sealed 记录随更新后的密文重新部署。
 
 ## 本地与远端能力对比
 

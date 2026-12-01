@@ -3,7 +3,7 @@ title: Auth 身份认证插件
 description: 为 Workbench 工作台与 Management 管理接口提供 OIDC 单点登录、本地密码与 TOTP 双因素认证。
 ---
 
-`@pluxel/plugin-auth` 是官方提供的身份认证插件。它为管理通道（Workbench 前端和 Management API）提供强大的认证保护，支持 OIDC（单点登录）、本地管理员密码以及 TOTP 两步验证（2FA）。
+`@pluxel/plugin-auth` 是官方提供的身份认证插件。它为 Workbench 和 Management 会话提供 OIDC、本地密码和密码加 TOTP 三种登录方式。
 
 ## 安装与快速配置
 
@@ -20,6 +20,9 @@ import { AuthPlugin } from '@pluxel/plugin-auth'
 
 export default defineHostApplication(async (startup) => ({
 	name: 'my-app',
+	coreConfig: {
+		vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
+	},
 	plugins: [
 		{
 			plugin: AuthPlugin,
@@ -31,7 +34,7 @@ export default defineHostApplication(async (startup) => ({
 }))
 ```
 
-首次启动服务后，访问 Workbench 地址，系统会引导管理员设置初始登录账号与密码。
+使用上例首次设置密码时，先为加密 Vault 配置部署密钥和持久挂载，再从应用所在机器通过物理回环地址打开 Workbench 的 `/auth/setup` 页面。已有部署凭据时，也可用插件导出的 `AuthVaultSchema` 绑定完整密码账号或 OIDC 客户端密钥。TOTP 每次验证成功都要写入防重放计数，因此其账号记录须可写。[Vault 配置](../host/configuration.md#部署凭据与-vault-绑定)
 
 ## 接入 OIDC 单点登录
 

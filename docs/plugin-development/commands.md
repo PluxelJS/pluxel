@@ -1,9 +1,17 @@
 ---
 title: Commands 指令系统
-description: 定义具备类型校验、错误契约与自省元数据的操作，并发布到命令行、MCP 或 RPC 载体。
+description: 在插件节点登记命令，读取运行实例的快照，生成具名 Cap’n Web 契约包，或向独立 CLI 和 Chimel 机器人挂载命令。
 ---
 
-`defineCommand()` 用 `name`、`description`、对象 `input` 和返回 `Result` 的 `execute` 定义独立操作。发布到 Host 时直接调用 `ctx.service(Commands).register()`，并声明输出 schema。成员名在所属插件节点内唯一。
+| 你要做什么               | 入口                                                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 在插件节点发布业务命令   | Plugin 或 Part 的 `init()` 调用 `ctx.service(Commands).register({ name, description, input, output, execute })`。[登记与撤回](#在-host-发布业务命令)                          |
+| 在进程内调用             | 发布者用 `handle.execute(input, context)` 调用本次登记，其他调用方用 `commands.execute({ node, name }, input, context)` 查找当前成员。                                        |
+| 编写独立 CLI             | `defineCommand({ … })` 可选填 `cli`，`router.bind(command, overrides?)` 挂载并生成帮助。[参数与覆盖](#挂载独立-cli)                                                           |
+| 为聊天机器人提供命令     | `defineChatCommand(…)` 定义，`bot.register(command)` 接入选中的机器人。[Chimel 示例](#向-chimel-机器人提供聊天命令)                                                           |
+| 获取运行实例已登记的命令 | `pluxel script run ./dev/commands.ts` 选择目标，脚本返回 `sdk.ctx.service(Commands).snapshot()`。[实例选择与回执](../development/scripts.md)                                  |
+| 导出类型包与业务端点     | 用同一份显式选择调用 `writeCommandPackage(members, { name, out })` 生成包，服务端用 `createCommandTarget(current, execute)` 提供方法。[从快照到契约包](#从登记快照导出契约包) |
+| 从外部调用               | 消费方导入包里的 `AppCommands`，使用 `api.notes().read({ id })`。终端可用 `pluxel cmd` 加载包内清单。[RPC 与 CLI 示例](#调用已导出的方法)                                     |
 
 ## 定义与执行指令
 

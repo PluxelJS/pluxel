@@ -23,7 +23,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 | `@pluxel/rolldown`               | 插件构建编译器、语义降阶转换器与源码静态分析接口       | [开发和发布插件包](../development/plugin-package.md)         |
 | `@pluxel/test`                   | 隔离测试宿主、Vitest 预设与测试夹具                    | [插件测试](../plugin-development/testing.md)                 |
 | `@pluxel/async`                  | 异步任务编排、并发池限制与重试工具库                   | [Async 异步工具](../plugin-development/async.md)             |
-| `@pluxel/commands`               | 命令系统声明、参数校验与 Cap'n Web / MCP 协议投影      | [Commands 命令](../plugin-development/commands.md)           |
+| `@pluxel/commands`               | 命令定义与校验、CLI 参数布局、具名 Cap’n Web 契约包    | [Commands 命令](../plugin-development/commands.md)           |
 | `valibot-form`                   | 基于 Valibot 的表单元数据抽象与 Web 渲染适配器         | [Valibot 配置表单](../workbench/valibot-form.mdx)            |
 | `@pluxel/plugin-auth`            | Workbench 与管理 API 鉴权服务插件                      | [Management 认证](../plugins/auth.md)                        |
 | `@pluxel/plugin-playwright`      | 外部 CDP / Playwright 浏览器自动化连接插件             | [浏览器连接](../plugins/browser.md)                          |
@@ -39,6 +39,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 为了保持打包体积最小化，部分复杂能力包采用了按需子路径导出：
 
 - **`@pluxel/services`**：
+  - `@pluxel/services/commands` 提供 Host 命令目录，按插件节点与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
   - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `postgres(driver)` 安装器。
   - `@pluxel/services/sqlite` 提供 SQLite schema 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。[数据库装配](../host/configuration.md#数据库服务后端选择)

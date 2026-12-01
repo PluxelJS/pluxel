@@ -16,7 +16,7 @@ Pluxel 核心在 `@pluxel/core/better-result` 子路径下直接导出了 [Bette
 - **常规成功与单一空值**：如果只是查询可能找不到（如缓存未命中），直接返回 `null` 或 `undefined` 最为简洁直观。
 - **不可恢复的系统级故障**：例如配置文件格式损坏、依赖服务未安装、底层网络断连，直接抛出常规 `Error`，交由框架生命周期或全局错误处理器接管。
 - **预期的业务分支失败**：当调用方需要根据明确的错误类型做出差异化动作（例如提示用户重试、走备用分支），建议使用 `Result<T, E>` 返回类型。
-- **Command 指令执行**：Pluxel 的指令系统（Commands）统一规范要求 `execute()` 返回 `Result` 类型，区分业务拒绝与参数异常。
+- **Command 指令执行**：独立命令和 Host 登记的业务命令在进程内返回 `Result`，区分业务拒绝与参数校验失败。
 
 ## 基础用法：返回与处理错误
 
@@ -111,3 +111,5 @@ export const readNoteCommand = defineCommand({
 ## 跨进程与 RPC 边界
 
 `Result` 实例主要用于同一进程内的强类型插件调用。当需要将结果传输给前端界面（Workbench）或外部 HTTP 请求时，应当在边界处将其转化为标准的数据结构（DTO）或标准的 HTTP 错误码响应，无需直接传输 Result 类原型。
+
+通过导出的 Cap’n Web 业务方法调用命令时，成功直接取得输出值，命令失败表现为 RPC 拒绝。需要按领域原因恢复时，用 `readCommandFailure(error)` 读取公开错误。[生成包的调用示例](./commands.md#调用已导出的方法)
