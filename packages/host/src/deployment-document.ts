@@ -7,27 +7,42 @@ import {
 	type HostDocumentStorage,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { MAX_DOCUMENT_BYTES, configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
+import {
+	MAX_DOCUMENT_BYTES,
+	configValueEqual,
+	prepareConfigValue,
+	validateVaultKey,
+} from '@pluxel/core/internal'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { hash } from 'ohash'
+import { YAMLException } from 'js-yaml'
+import { YAMLParseError } from 'yaml'
 import { assertDataObject, snapshotConfigInput } from './config-records'
 import {
 	deploymentNodeRange,
+	deploymentPathAt,
 	deploymentSyntax,
 	editDeploymentText,
 	locateDeploymentField,
 } from './deployment-edit'
-import { isDeploymentMapping, loadDeploymentYaml } from './deployment-yaml'
+import { isDeploymentMapping, loadDeploymentYaml, YamlValueError } from './deployment-yaml'
 import { HOST_GLOBAL_POLICY_FIELDS, type HostPolicyInput } from './policy'
 import { canonicalHostPolicyInput } from './policy-input'
 
 type Fields = Record<string, unknown>
 type NodeFields = Record<string, Fields>
+export type VaultInventoryRecord = Readonly<{
+	owner: string
+	namespace?: string
+	observedAt: string
+	kv?: readonly string[]
+	blobs?: readonly string[]
+}>
 type DocumentTree = {
 	version: 1
 	pluginNodes?: NodeFields
 	policy?: Fields
-	vaultInventory?: readonly unknown[]
+	vaultInventory?: readonly VaultInventoryRecord[]
 }
 export type DeploymentObservation = Readonly<{
 	state: 'session' | 'confirmed' | 'pending-policy' | 'rejected' | 'unknown'
@@ -39,7 +54,7 @@ export type DeploymentDocument = {
 	tree: DocumentTree
 	records: readonly PluginConfigRecordSnapshot[]
 	policy: HostPolicyInput
-	vaultInventory?: readonly unknown[]
+	vaultInventory?: readonly VaultInventoryRecord[]
 	locate(path: readonly (string | number)[]): SourceLocation | undefined
 }
 
@@ -56,27 +71,123 @@ function definition(ref: string) {
 	return owner
 }
 
+export class DeploymentDocumentError extends Error {
+	constructor(
+		readonly stage: 'yaml' | 'deployment',
+		readonly path: readonly (string | number)[],
+		readonly location: SourceLocation | undefined,
+		readonly reason: string,
+		cause?: unknown,
+	) {
+		super(
+			`Cannot load pluxel.yaml${location ? `:${location.line}:${location.column}` : ''}${path.length > 0 ? ` (${path.join('.')})` : ''}: ${reason}`,
+			{ cause },
+		)
+	}
+}
+
 export function parseDeploymentDocument(text: string): DeploymentDocument {
-	// UTF-8 occupies at most three bytes per UTF-16 code unit.
-	if (
-		text.length > MAX_DOCUMENT_BYTES ||
-		(text.length > MAX_DOCUMENT_BYTES / 3 &&
-			new TextEncoder().encode(text).byteLength > MAX_DOCUMENT_BYTES)
-	)
-		throw new RangeError(`pluxel.yaml exceeds the ${MAX_DOCUMENT_BYTES}-byte document limit`)
+	// ASCII length is a byte lower bound; UTF-8 uses at most three bytes per UTF-16 code unit.
+	if (text.length > MAX_DOCUMENT_BYTES)
+		throw new RangeError(
+			`pluxel.yaml is at least ${text.length} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`,
+		)
+	if (text.length > MAX_DOCUMENT_BYTES / 3) {
+		const bytes = new TextEncoder().encode(text).byteLength
+		if (bytes > MAX_DOCUMENT_BYTES)
+			throw new RangeError(`pluxel.yaml is ${bytes} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`)
+	}
 	let syntax: ReturnType<typeof deploymentSyntax> | undefined
 	const locate = (path: readonly (string | number)[]) =>
 		locateDeploymentField((syntax ??= deploymentSyntax(text)), path)
-	let path: string[] = []
+	let path: (string | number)[] = []
+	let keyLocation = false
+	let stage: 'yaml' | 'deployment' = 'yaml'
+	function assertFields(
+		value: unknown,
+		label: string,
+		fields: readonly string[],
+	): asserts value is Fields {
+		try {
+			assertDataObject(value, label, fields)
+		} catch (error) {
+			if (isDeploymentMapping(value)) {
+				const field = Object.keys(value).find((key) => !fields.includes(key))
+				if (field !== undefined) {
+					path = [...path, field]
+					keyLocation = true
+				}
+			}
+			throw error
+		}
+	}
+	function validateInventory(rows: unknown) {
+		path = ['vaultInventory']
+		if (!Array.isArray(rows)) throw new TypeError('vaultInventory must be a sequence')
+		const scopes = new Set<string>()
+		for (const [index, row] of rows.entries()) {
+			const prefix = ['vaultInventory', index]
+			path = prefix
+			assertFields(row, 'Vault inventory record', [
+				'owner',
+				'namespace',
+				'observedAt',
+				'kv',
+				'blobs',
+			])
+			path = [...prefix, 'owner']
+			if (typeof row.owner !== 'string')
+				throw new TypeError('Vault inventory requires a node reference')
+			address(row.owner)
+			if ('namespace' in row) {
+				path = [...prefix, 'namespace']
+				if (typeof row.namespace !== 'string')
+					throw new TypeError('Invalid Vault inventory namespace')
+				validateVaultKey(row.namespace)
+			}
+			const id = JSON.stringify([row.owner, row.namespace])
+			if (scopes.has(id)) throw new TypeError('Duplicate Vault inventory scope')
+			scopes.add(id)
+			path = [...prefix, 'observedAt']
+			if (
+				typeof row.observedAt !== 'string' ||
+				!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.observedAt) ||
+				!Number.isFinite(Date.parse(row.observedAt))
+			)
+				throw new TypeError('Vault inventory observedAt must be an ISO timestamp with a timezone')
+			path = prefix
+			if (!('kv' in row || 'blobs' in row))
+				throw new TypeError('Vault inventory must list KV or blobs')
+			for (const category of ['kv', 'blobs'] as const) {
+				if (!(category in row)) continue
+				path = [...prefix, category]
+				const names = row[category]
+				if (!Array.isArray(names)) throw new TypeError('Vault inventory names must be a sequence')
+				const unique = new Set<string>()
+				path = [...prefix, category, 0]
+				for (const [offset, name] of names.entries()) {
+					path[3] = offset
+					if (typeof name !== 'string') throw new TypeError('Vault inventory names must be strings')
+					validateVaultKey(name)
+					if (unique.has(name)) throw new TypeError('Duplicate Vault inventory name')
+					unique.add(name)
+				}
+			}
+		}
+	}
 	try {
 		const input = loadDeploymentYaml(text)
-		assertDataObject(input, 'deployment document', [
+		stage = 'deployment'
+		assertFields(input, 'deployment document', [
 			'version',
 			'pluginNodes',
 			'policy',
 			'vaultInventory',
 		])
-		if (input.version !== 1) throw new TypeError('Expected deployment document version 1')
+		if (input.version !== 1) {
+			path = ['version']
+			throw new TypeError('Expected deployment document version 1')
+		}
 		const records: PluginConfigRecordSnapshot[] = []
 		const autoStart = [],
 			forks = [],
@@ -86,8 +197,10 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			assertDataObject(input.pluginNodes, 'pluginNodes')
 			for (const [ref, entry] of Object.entries(input.pluginNodes)) {
 				path = ['pluginNodes', ref]
+				keyLocation = true
 				const node = address(ref)
-				assertDataObject(entry, ref, ['deploy', 'autoStart', 'dependencyOverrides', 'config'])
+				keyLocation = false
+				assertFields(entry, ref, ['deploy', 'autoStart', 'dependencyOverrides', 'config'])
 				if ('autoStart' in entry) {
 					path = ['pluginNodes', ref, 'autoStart']
 					if (typeof entry.autoStart !== 'boolean')
@@ -104,6 +217,7 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 					path = ['pluginNodes', ref, 'dependencyOverrides']
 					assertDataObject(entry.dependencyOverrides, 'dependencyOverrides')
 					for (const [req, provider] of Object.entries(entry.dependencyOverrides)) {
+						path = ['pluginNodes', ref, 'dependencyOverrides', req]
 						if (provider !== null && typeof provider !== 'string')
 							throw new TypeError('Expected provider reference or null')
 						dependencyOverrides.push({
@@ -122,12 +236,14 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 		path = ['policy']
 		const globals: Fields = {}
 		if ('policy' in input) {
-			assertDataObject(input.policy, 'policy', HOST_GLOBAL_POLICY_FIELDS)
+			assertFields(input.policy, 'policy', HOST_GLOBAL_POLICY_FIELDS)
 			Object.assign(globals, input.policy)
 			if ('providerDefaults' in globals) {
+				path = ['policy', 'providerDefaults']
 				assertDataObject(globals.providerDefaults, 'providerDefaults')
 				globals.providerDefaults = Object.entries(globals.providerDefaults).map(
 					([token, provider]) => {
+						path = ['policy', 'providerDefaults', token]
 						if (typeof provider !== 'string')
 							throw new TypeError('Expected provider node reference')
 						return { token: definition(token), provider: address(provider) }
@@ -135,25 +251,49 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 				)
 			}
 		}
-		const policy = canonicalHostPolicyInput(
-			{ ...globals, autoStart, forks, dependencyOverrides } as HostPolicyInput,
-			false,
-		)
-		if ('vaultInventory' in input && !Array.isArray(input.vaultInventory))
-			throw new TypeError('vaultInventory must be a sequence')
+		path = ['policy']
+		let policy: HostPolicyInput
+		try {
+			policy = canonicalHostPolicyInput(
+				{ ...globals, autoStart, forks, dependencyOverrides } as HostPolicyInput,
+				false,
+			)
+		} catch (error) {
+			// Recheck individual global fields only on failure, without depending on a validator's message.
+			for (const [field, value] of Object.entries(globals)) {
+				path = ['policy', field]
+				canonicalHostPolicyInput({ [field]: value }, false)
+			}
+			path = ['policy']
+			throw error
+		}
+		path = ['vaultInventory']
+		if ('vaultInventory' in input) validateInventory(input.vaultInventory)
 		const tree = input as DocumentTree
 		return { tree, records, policy, vaultInventory: tree.vaultInventory, locate }
 	} catch (cause) {
-		let position
+		let position: SourceLocation | undefined
+		const mark = cause instanceof YAMLException ? cause.mark : undefined
 		try {
-			position = locate(path)
-		} catch {
-			/* Parser errors already carry their source location. */
+			if (mark) {
+				position = { line: mark.line + 1, column: mark.column + 1 }
+				path = deploymentPathAt((syntax ??= deploymentSyntax(text)), mark.position)
+			} else {
+				if (cause instanceof YamlValueError) path = cause.path
+
+				position = locateDeploymentField((syntax ??= deploymentSyntax(text)), path, keyLocation)
+			}
+		} catch (syntaxError) {
+			const fallback = syntaxError instanceof YAMLParseError ? syntaxError.linePos?.[0] : undefined
+			if (!position && fallback) position = { line: fallback.line, column: fallback.col }
 		}
-		throw new Error(
-			`Cannot load pluxel.yaml${position ? `:${position.line}:${position.column}` : ''}${path.length > 0 ? ` (${path.join('.')})` : ''}: ${cause instanceof Error ? cause.message : String(cause)}`,
-			{ cause },
-		)
+		const reason =
+			cause instanceof YAMLException
+				? cause.reason
+				: cause instanceof Error
+					? cause.message
+					: String(cause)
+		throw new DeploymentDocumentError(stage, path, position, reason, cause)
 	}
 }
 
@@ -175,7 +315,14 @@ function replaceConfig(
 function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree {
 	const nodes: NodeFields = Object.create(null)
 	for (const [ref, entry] of Object.entries(tree.pluginNodes ?? {})) {
-		if ('config' in entry) nodes[ref] = { config: entry.config }
+		const retained: Fields = {}
+		if ('config' in entry) retained.config = entry.config
+		if (
+			isDeploymentMapping(entry.dependencyOverrides) &&
+			Object.keys(entry.dependencyOverrides).length === 0
+		)
+			retained.dependencyOverrides = Object.create(null)
+		if (Object.keys(retained).length > 0 || Object.keys(entry).length === 0) nodes[ref] = retained
 	}
 	const at = (node: PluginNodeAddress) => (nodes[formatPluginNodeReference(node)] ??= {})
 	for (const { node, autoStart } of input.autoStart ?? []) at(node).autoStart = autoStart
@@ -204,7 +351,8 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 	}
 	const next = { ...tree }
 	if (Object.keys(nodes).length > 0 || tree.pluginNodes) next.pluginNodes = nodes
-	if (Object.keys(policy).length > 0) next.policy = policy
+	if (Object.keys(policy).length > 0 || (tree.policy && Object.keys(tree.policy).length === 0))
+		next.policy = policy
 	else delete next.policy
 	return next
 }
@@ -255,7 +403,10 @@ export class DeploymentFile {
 		const before = this.accepted!
 		if ((await this.storage.getText(DEPLOYMENT_FILENAME)) !== before.text)
 			throw new DeploymentRevisionConflict()
-		await prepareConfigValue(next)
+		await Promise.all([
+			prepareConfigValue(ref ? before.tree.pluginNodes?.[ref] : before.tree),
+			prepareConfigValue(next),
+		])
 		const source = before.text ?? empty
 		let text: string
 		const span =
@@ -297,15 +448,24 @@ export class DeploymentFile {
 		const tree = replacePolicy(this.accepted!.tree, policy)
 		await this.commit(initial ? replaceConfig(tree, initial.owner, initial.config) : tree)
 	}
-	async writeInventory(inventory: readonly unknown[]) {
+	async writeInventory(inventory: readonly VaultInventoryRecord[]) {
 		const previous = this.accepted!.tree.vaultInventory
-		const names = (rows: readonly unknown[]) =>
-			rows.map((row) => {
-				if (!isDeploymentMapping(row)) return row
-				const { observedAt: _, ...fields } = row
-				return fields
+		if (
+			previous?.length === inventory.length &&
+			previous.every((row, i) => {
+				const next = inventory[i]!
+				return (
+					row.owner === next.owner &&
+					row.namespace === next.namespace &&
+					configValueEqual(row.kv, next.kv) &&
+					configValueEqual(row.blobs, next.blobs)
+				)
 			})
-		if (previous && configValueEqual(names(previous), names(inventory))) return
+		) {
+			if ((await this.storage.getText(DEPLOYMENT_FILENAME)) !== this.accepted!.text)
+				throw new DeploymentRevisionConflict()
+			return
+		}
 		await this.commit({ ...this.accepted!.tree, vaultInventory: inventory })
 	}
 }

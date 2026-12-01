@@ -1458,11 +1458,12 @@ export function parseConfigRevisionNotice(
 
 export function parseConfigState(input: unknown): HostConfigState {
 	const value = rootRecord(input, 'config state')
-	shape(value, ['readonly', 'document'], [], 'config state')
+	shape(value, ['readonly', 'managedRevision', 'document'], [], 'config state')
 	const document = object(value.document, 'config state.document')
 	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
 	return Object.freeze({
 		readonly: boolean(value.readonly, 'config state.readonly'),
+		managedRevision: text(value.managedRevision, 'config state.managedRevision'),
 		document: Object.freeze({
 			state: literal(
 				document.state,

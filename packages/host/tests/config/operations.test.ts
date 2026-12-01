@@ -243,7 +243,10 @@ it('replaces a configuration branch in one save and restores its default on rese
 		plugins: [{ plugin: Board }],
 		document: false,
 	})
-	await expect(host.config.patch(node, { set: {} })).resolves.toMatchObject({ managedInput: {} })
+	await host.config.patch(node, { set: { title: 'Temporarily managed' } })
+	await expect(host.config.patch(node, { remove: [['title']], set: {} })).resolves.toMatchObject({
+		managedInput: {},
+	})
 	await expect(host.config.reset(node, [['missing']])).resolves.toMatchObject({
 		managedInput: {},
 		persistence: { status: 'unchanged' },

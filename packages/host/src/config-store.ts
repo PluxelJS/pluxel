@@ -21,6 +21,7 @@ import {
 	DeploymentFile,
 	type DeploymentDocument,
 	type DeploymentObservation,
+	type VaultInventoryRecord,
 } from './deployment-document'
 import { ConfigMutationRejectedError } from './mutation'
 import {
@@ -60,8 +61,30 @@ export type ManagedConfigTransaction = Readonly<{
 	desiredChanged: boolean
 }>
 
+export function configRevisionConflict(managedRevision: string, expected: string | undefined) {
+	if (expected === undefined || expected === managedRevision) return undefined
+	return {
+		ok: false,
+		code: 'revision_conflict',
+		state: 'unchanged',
+		message: 'Managed config changed; refresh before editing.',
+		managedRevision,
+	} as const
+}
+
+export type ConfigRevisionNotice = Readonly<{
+	managedRevision: string
+	desiredRevision: number
+	appliedRevision: number | null
+}>
+type ConfigObservers = {
+	listeners: Set<(notice: ConfigRevisionNotice) => void>
+	last: ConfigRevisionNotice
+}
+
 /** Host owns raw inputs; Core owns the sole validated output and generation revisions. */
 export class HostConfigStore extends ConfigService {
+	private readonly observers = new Map<string, ConfigObservers>()
 	private managedIndex = new Map<string, PluginConfigRecordSnapshot>()
 	private readonly declaredRecords: ReadonlyMap<
 		string,
@@ -104,6 +127,65 @@ export class HostConfigStore extends ConfigService {
 	}
 	get managedRevision(): string {
 		return `config:${this.instance}:${this.managedSequence}`
+	}
+	private configNotice(owner: PluginNodeAddress): ConfigRevisionNotice {
+		return Object.freeze({
+			managedRevision: this.managedRevision,
+			desiredRevision: this.getConfigRevision(owner),
+			appliedRevision: this.getAppliedConfigRevision(owner),
+		})
+	}
+	isConfigObserved(owner: PluginNodeAddress): boolean {
+		return this.observers.has(pluginNodeIndexKey(owner))
+	}
+	observeConfig(
+		owner: PluginNodeAddress,
+		listener: (notice: ConfigRevisionNotice) => void,
+	): () => void {
+		const key = pluginNodeIndexKey(owner)
+		const initial = this.configNotice(owner)
+		const group = this.observers.get(key) ?? { listeners: new Set(), last: initial }
+		const unsubscribe = () => {
+			group.listeners.delete(listener)
+			if (group.listeners.size === 0) this.observers.delete(key)
+		}
+		group.listeners.add(listener)
+		this.observers.set(key, group)
+		try {
+			listener(initial)
+		} catch (error) {
+			unsubscribe()
+			throw error
+		}
+		return unsubscribe
+	}
+	notifyConfig(owner: PluginNodeAddress, repeat = false): void {
+		const group = this.observers.get(pluginNodeIndexKey(owner))
+		if (!group) return
+		const current = this.configNotice(owner)
+		if (
+			!repeat &&
+			group.last.managedRevision === current.managedRevision &&
+			group.last.desiredRevision === current.desiredRevision &&
+			group.last.appliedRevision === current.appliedRevision
+		)
+			return
+		group.last = current
+		for (const listener of group.listeners) {
+			try {
+				listener(current)
+			} catch (error) {
+				this.ctx.logger.error('Config revision observer failed', { error })
+			}
+		}
+	}
+	override markConfigApplied(owner: PluginNodeAddress, revision: number): void {
+		super.markConfigApplied(owner, revision)
+		this.notifyConfig(owner)
+	}
+	override clearConfigApplied(owner: PluginNodeAddress): void {
+		super.clearConfigApplied(owner)
+		this.notifyConfig(owner)
 	}
 	getMode(owner: PluginNodeAddress): HostInputMode {
 		return this.declaredRecords.get(pluginNodeIndexKey(owner))?.mode ?? this.options.mode
@@ -167,10 +249,12 @@ export class HostConfigStore extends ConfigService {
 			configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective)
 		)
 			return result.output
-		return this.publish(
+		const output = this.publish(
 			{ owner, authority, expectedRevision: this.getConfigRevision(owner), value: result.output },
 			effective,
 		)
+		this.notifyConfig(owner)
+		return output
 	}
 	private publish(
 		validation: Validation,
@@ -321,6 +405,7 @@ export class HostConfigStore extends ConfigService {
 		try {
 			super.deleteConfig(owner)
 			this.validatedInputs.delete(pluginNodeIndexKey(owner))
+			this.notifyConfig(owner)
 		} finally {
 			this.internalMutation = false
 		}
@@ -359,7 +444,7 @@ export class HostConfigStore extends ConfigService {
 	rejectExternal(error: unknown) {
 		this.deployment?.reject(error)
 	}
-	async writeVaultInventory(rows: readonly unknown[]) {
+	async writeVaultInventory(rows: readonly VaultInventoryRecord[]) {
 		if (this.isReadonly || !this.deployment) throw new ConfigMutationRejectedError('vaultInventory')
 		await this.deployment.writeInventory(rows)
 	}
@@ -424,6 +509,7 @@ export class HostConfigStore extends ConfigService {
 	dispose(): Promise<void> {
 		return (this.closing ??= (async () => {
 			this.disposed = true
+			this.observers.clear()
 			this.stopObserving()
 			try {
 				await this.ready

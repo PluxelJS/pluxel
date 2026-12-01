@@ -1,5 +1,6 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { createPluginNodeAddressEvidence } from '../../internal/plugin-address-evidence'
+import { immutableConfigRecord } from '../../services/config/immutable'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
 import { consumePluginMarker, getPluginMarker } from '../decorators/marker'
 import type { PluginConstructor, PluginToken } from '../types'
@@ -548,7 +549,11 @@ async function validateConfigNode(
 	input: unknown,
 ): Promise<StandardSchemaV1.Result<Record<string, unknown>>> {
 	const candidate = input === undefined ? {} : input
-	if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+	if (
+		!candidate ||
+		typeof candidate !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(candidate))
+	) {
 		return { issues: [{ message: 'Expected an object', path: node.path }] }
 	}
 	const record = candidate as Record<string, unknown>
@@ -566,14 +571,8 @@ async function validateConfigNode(
 				for (const issue of ownResult.issues ?? []) {
 					issues.push({ ...issue, path: [...node.path, ...(issue.path ?? [])] })
 				}
-			} else if (
-				!ownResult.value ||
-				typeof ownResult.value !== 'object' ||
-				Array.isArray(ownResult.value)
-			) {
-				issues.push({ message: 'Config schema must produce an object', path: node.path })
 			} else {
-				Object.assign(output, ownResult.value)
+				Object.assign(output, immutableConfigRecord(ownResult.value as Record<string, unknown>))
 			}
 		} catch (error) {
 			issues.push({

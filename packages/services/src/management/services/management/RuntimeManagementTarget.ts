@@ -87,7 +87,7 @@ import {
 import {
 	type ConfigResult,
 	type PolicyResult,
-	type ManagedInputMutationOptions,
+	type ForkMutationOptions,
 	type ConfigPresentationResult,
 	type RuntimeMeta,
 	type EnsureForkResult,
@@ -528,7 +528,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 
 	async ensurePluginForkDto(input: unknown, options?: unknown): Promise<EnsureForkResult> {
 		this.signal?.throwIfAborted()
-		const parsed = parseManagedInputOptions(options)
+		const parsed = parseManagedInputOptions(options, true)
 		if (!parsed.ok) return checkedDto(invalidDependencyInput('Invalid managed input options'))
 		const record = readRpcRecord(input)
 		const fork = parseRpcNode(record?.fork)
@@ -584,7 +584,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 
 	async removePluginForkDto(input: unknown, options?: unknown): Promise<RemoveForkResult> {
 		this.signal?.throwIfAborted()
-		const parsed = parseManagedInputOptions(options)
+		const parsed = parseManagedInputOptions(options, true)
 		if (!parsed.ok) return checkedDto(invalidDependencyInput('Invalid managed input options'))
 		const fork = parseRpcNode(input)
 		if (fork?.variant !== 'fork') {
@@ -1339,14 +1339,20 @@ function invalidPolicyInput(message: string): PolicyResult {
 
 function parseManagedInputOptions(
 	input: unknown,
-): { ok: true; value: ManagedInputMutationOptions } | { ok: false } {
+	fork = false,
+): { ok: true; value: ForkMutationOptions } | { ok: false } {
 	if (input === undefined) return { ok: true, value: {} }
 	const record = readRpcRecord(input)
-	if (!record || !hasOnlyKeys(record, ['expectedManagedRevision'])) return { ok: false }
-	const revision = record.expectedManagedRevision
-	if (revision === undefined) return { ok: true, value: {} }
-	if (typeof revision !== 'string' || revision.length === 0) return { ok: false }
-	return { ok: true, value: { expectedManagedRevision: revision } }
+	const keys = fork
+		? ['expectedManagedRevision', 'expectedConfigManagedRevision']
+		: ['expectedManagedRevision']
+	if (!record || !hasOnlyKeys(record, keys)) return { ok: false }
+	for (const key of keys) {
+		const revision = record[key]
+		if (revision !== undefined && (typeof revision !== 'string' || revision.length === 0))
+			return { ok: false }
+	}
+	return { ok: true, value: record as ForkMutationOptions }
 }
 
 function invalidDependencyInput(message: string): {

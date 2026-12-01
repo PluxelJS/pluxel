@@ -2,7 +2,7 @@ import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import { parsePluginNodeAddress } from '../plugins/runtime/identity'
 import { VaultError } from './error'
 import { validateKey } from './paths'
-import type { VaultBindingRecord } from './types'
+import type { VaultBindingRecord, VaultMetadataScope } from './types'
 import { cloneJson, freezeJson } from './value'
 
 /** Capture deployment inputs before Host IO and reject conflicting authoritative records. */
@@ -44,4 +44,38 @@ export function snapshotVaultBindings(
 			})
 		}),
 	)
+}
+
+/** Snapshot the exact owner and name categories the caller may enumerate. */
+export function snapshotVaultMetadataScope(scope: VaultMetadataScope): VaultMetadataScope {
+	if (
+		!scope ||
+		typeof scope !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(scope))
+	)
+		throw new VaultError('INVALID_CONFIG', 'Vault metadata scope must be a plain object.')
+	for (const key of Reflect.ownKeys(scope)) {
+		const field = Object.getOwnPropertyDescriptor(scope, key)!
+		if (
+			typeof key !== 'string' ||
+			!['owner', 'namespace', 'kv', 'blobs'].includes(key) ||
+			!field.enumerable ||
+			!('value' in field)
+		)
+			throw new VaultError('INVALID_CONFIG', 'Unknown or invalid Vault metadata scope field.')
+	}
+	const { owner, namespace, kv, blobs } = scope
+	if (
+		(kv !== undefined && typeof kv !== 'boolean') ||
+		(blobs !== undefined && typeof blobs !== 'boolean') ||
+		(kv !== true && blobs !== true)
+	)
+		throw new VaultError('INVALID_CONFIG', 'Select KV or blobs for Vault metadata.')
+	if (namespace !== undefined) validateKey(namespace)
+	return Object.freeze({
+		owner: parsePluginNodeAddress(owner),
+		...(namespace === undefined ? {} : { namespace }),
+		kv: kv === true,
+		blobs: blobs === true,
+	})
 }

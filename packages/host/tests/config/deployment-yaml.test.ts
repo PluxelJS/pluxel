@@ -1,10 +1,16 @@
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
+import { validateConfigRecord } from '@pluxel/core/services'
+import { parseConfigYaml, stringifyConfigYaml } from '../../src/config-yaml'
 import { createHost } from '../../src/index'
 import { dumpDeploymentYaml, loadDeploymentYaml } from '../../src/deployment-yaml'
 import { editDeploymentText } from '../../src/deployment-edit'
-import { parseDeploymentDocument } from '../../src/deployment-document'
+import {
+	DeploymentDocumentError,
+	DeploymentFile,
+	parseDeploymentDocument,
+} from '../../src/deployment-document'
 import { createDocumentStorage } from '../support/document-storage'
 
 it('preserves scalar kinds, collection key types, Blob and File bytes and metadata', async () => {
@@ -166,4 +172,221 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		.poll(() => host.config.status().document)
 		.toMatchObject({ state: 'rejected', error: expect.stringContaining('pluxel.yaml:5:') })
 	expect(await host.config.get(node)).toMatchObject({ config: { id: 2n } })
+})
+
+it('preserves block-scalar header comments, CRLF and equivalent untouched attachment source', async () => {
+	const disk = createDocumentStorage()
+	const node = Deployed.nodeAddress()
+	const ref = formatPluginNodeReference(node)
+	const source = [
+		'version: 1',
+		'pluginNodes:',
+		`  '${ref}':`,
+		'    config:',
+		'      reply: |-  # wording for operators',
+		'        previous',
+		'        text',
+		'      icon: !blob { bytes: !!binary YWI=, type: text/plain } # retain spelling',
+		'',
+	].join('\r\n')
+	await disk.put('pluxel.yaml', source)
+	const file = new DeploymentFile(disk)
+	await file.loaded()
+	await file.writeConfig(node, { reply: 'updated', icon: new Blob(['ab'], { type: 'text/plain' }) })
+	expect(await disk.getText('pluxel.yaml')).toBe(
+		source.replace(
+			'|-  # wording for operators\r\n        previous\r\n        text',
+			'updated  # wording for operators',
+		),
+	)
+})
+
+it('keeps unrelated empty intent blocks and their comments when changing policy', async () => {
+	const disk = createDocumentStorage()
+	const node = Deployed.nodeAddress()
+	const ref = formatPluginNodeReference(node)
+	const source = `version: 1\npolicy: {} # retained\npluginNodes:\n  'package:demo::Empty': {} # reserved\n  'package:demo::Other': { dependencyOverrides: {} } # pending\n  '${ref}': { autoStart: false }\n`
+	await disk.put('pluxel.yaml', source)
+	const file = new DeploymentFile(disk)
+	await file.loaded()
+	await file.writePolicy({ autoStart: [{ node, autoStart: true }] })
+	expect(await disk.getText('pluxel.yaml')).toBe(
+		source.replace('autoStart: false', 'autoStart: true'),
+	)
+})
+
+it.each([
+	['!!timestamp 2025-02-29', 'yaml'],
+	['!strangetag oops', 'yaml'],
+	['9007199254740993', 'yaml'],
+	['!blob {type: text/plain, bytes: wrong}', 'yaml'],
+])('locates failing tagged or exceptional values for %s', (invalid, stage) => {
+	const ref = 'package:demo::Bot'
+	const source = `version: 1\npluginNodes:\n  '${ref}':\n    config:\n      route:\n        cursor: ${invalid}\n`
+	let error: unknown
+	try {
+		parseDeploymentDocument(source)
+	} catch (cause) {
+		error = cause
+	}
+	expect(error).toBeInstanceOf(DeploymentDocumentError)
+	expect(error).toMatchObject({
+		stage,
+		path: ['pluginNodes', ref, 'config', 'route', 'cursor'],
+		location: { line: 6 },
+	})
+})
+
+it('runs the Valibot input and output contracts after reading sparse tagged fields', async () => {
+	const schema = v.objectAsync({
+		exact: v.exactOptional(v.string()),
+		present: v.undefinedable(v.string()),
+		nullable: v.nullable(v.string()),
+		route: v.map(v.union([v.string(), v.number()]), v.string()),
+		created: v.pipeAsync(
+			v.string(),
+			v.checkAsync(async (value) => value.endsWith('Z')),
+			v.toDate(),
+		),
+		retries: v.fallback(v.number(), 3),
+	})
+	const source =
+		"present: !undefined\nnullable: null\nroute: !!omap [{ 1: east }, { '1': west }]\ncreated: '2026-12-01T00:00:00Z'\nretries: invalid\n"
+	const text = await stringifyConfigYaml(parseConfigYaml(source))
+	const input = parseConfigYaml(text)
+	expect(Object.hasOwn(input, 'exact')).toBe(false)
+	expect(Object.hasOwn(input, 'present')).toBe(true)
+	expect(input.retries).toBe('invalid')
+	const checked = await validateConfigRecord(schema, input)
+	expect(checked).toMatchObject({
+		ok: true,
+		output: {
+			created: new Date('2026-12-01T00:00:00Z'),
+			retries: 3,
+			route: new Map<unknown, string>([
+				[1, 'east'],
+				['1', 'west'],
+			]),
+		},
+	})
+	expect(
+		await validateConfigRecord(schema, parseConfigYaml(source + 'exact: !undefined\n')),
+	).toMatchObject({ ok: false })
+})
+
+it('rejects behavioral values, hidden properties and cycles before writing an editor buffer', async () => {
+	const cyclic: Record<string, unknown> = {}
+	cyclic.self = cyclic
+	for (const value of [() => 1, Promise.resolve(1), Symbol('symbol'), cyclic])
+		await expect(stringifyConfigYaml({ value })).rejects.toThrow(/Config(Service| output| at)/)
+	const record = Object.defineProperty({}, 'getter', {
+		enumerable: true,
+		get() {
+			throw new Error('accessor was invoked')
+		},
+	})
+	await expect(stringifyConfigYaml(record)).rejects.toThrow('enumerable data property')
+})
+
+it('checks portable Valibot schema families with their native reconstructed input', async () => {
+	const cases: readonly [v.GenericSchema, unknown][] = [
+		[v.string(), '1'],
+		[v.boolean(), false],
+		[v.number(), -0],
+		[v.nan(), NaN],
+		[v.null(), null],
+		[v.bigint(), 1n],
+		[v.undefined(), undefined],
+		[v.void(), undefined],
+		[v.literal('east'), 'east'],
+		[v.enum({ East: 'east' }), 'east'],
+		[v.picklist(['east']), 'east'],
+		[v.array(v.number()), [2]],
+		[v.tuple([v.string()]), ['x']],
+		[v.strictTuple([v.string()]), ['x']],
+		[v.looseTuple([v.string()]), ['x', false]],
+		[v.tupleWithRest([v.string()], v.boolean()), ['x', false]],
+		[v.object({ known: v.string() }), { known: 'yes', extra: 'retained raw' }],
+		[v.strictObject({ known: v.string() }), { known: 'yes' }],
+		[v.looseObject({}), { extra: 'yes' }],
+		[v.objectWithRest({}, v.number()), { more: 3 }],
+		[v.record(v.string(), v.bigint()), { '1': 2n }],
+		[v.date(), new Date(0)],
+		[v.map(v.number(), v.string()), new Map([[1, 'x']])],
+		[v.set(v.bigint()), new Set([3n, 1n])],
+		[v.blob(), new Blob(['x'])],
+		[v.file(), new File(['x'], 'a.txt', { lastModified: 0 })],
+		[v.optional(v.string()), undefined],
+		[v.nullish(v.string()), null],
+		[v.nonOptional(v.optional(v.string())), 'x'],
+		[v.nonNullable(v.nullable(v.number())), 0],
+		[v.nonNullish(v.nullish(v.boolean())), false],
+		[v.variant('type', [v.object({ type: v.literal('one') })]), { type: 'one' }],
+		[v.intersect([v.object({ a: v.number() }), v.object({ b: v.bigint() })]), { a: 1, b: 2n }],
+		[v.lazy(() => v.array(v.string())), ['child']],
+		[v.any(), new Set([1])],
+		[v.unknown(), 2n],
+		[v.custom((value) => value instanceof Date), new Date(0)],
+		[v.instance(Uint8Array), Uint8Array.of(1, 2)],
+	]
+	for (const [schema, value] of cases) {
+		const restored = parseConfigYaml(await stringifyConfigYaml({ value }))
+		const result = await validateConfigRecord(v.object({ value: schema }), restored)
+		expect(result.ok === false ? result.errors : schema.type).toBe(schema.type)
+	}
+	for (const schema of [v.function(), v.promise(), v.symbol(), v.never()]) {
+		const result = await validateConfigRecord(
+			v.object({ value: schema }),
+			parseConfigYaml('value: text'),
+		)
+		expect(result.ok ? schema.type : 'rejected').toBe('rejected')
+	}
+	const output = await validateConfigRecord(
+		v.object({
+			value: v.pipe(
+				v.string(),
+				v.transform(() => new URL('https://example.com/')),
+			),
+		}),
+		{ value: 'x' },
+	)
+	expect(output).toMatchObject({ ok: false })
+})
+
+it('reports a measured UTF-8 size or a safe lower bound for over-budget documents', () => {
+	expect(() => parseDeploymentDocument('a'.repeat(8388609))).toThrow('at least 8388609 UTF-8 bytes')
+	expect(() => parseDeploymentDocument('中'.repeat(2796203))).toThrow('8388609 UTF-8 bytes')
+})
+
+it('locates prohibited merge keys at the specific nested mapping', () => {
+	const source =
+		"version: 1\npluginNodes:\n  'package:demo::Bot':\n    config:\n      safe: yes\n      <<: { a: 1 }\n"
+	let issue: unknown
+	try {
+		parseDeploymentDocument(source)
+	} catch (error) {
+		issue = error
+	}
+	expect(issue).toMatchObject({
+		stage: 'yaml',
+		path: ['pluginNodes', 'package:demo::Bot', 'config', '<<'],
+		location: { line: 6 },
+	})
+})
+
+it('locates an unknown tag on a later sequence element and invalid global policy fields', () => {
+	const source =
+		"version: 1\npluginNodes:\n  'package:demo::Bot':\n    config:\n      items:\n        - ok\n        - !bad wrong\n"
+	for (const [text, path, line] of [
+		[source, ['pluginNodes', 'package:demo::Bot', 'config', 'items', 1], 7],
+		['version: 1\npolicy:\n  startTimeoutMs: -1\n', ['policy', 'startTimeoutMs'], 3],
+	] as const) {
+		let issue: unknown
+		try {
+			parseDeploymentDocument(text)
+		} catch (error) {
+			issue = error
+		}
+		expect(issue).toMatchObject({ path, location: { line } })
+	}
 })

@@ -2,6 +2,7 @@ import {
 	isMap,
 	isNode,
 	isScalar,
+	isSeq,
 	LineCounter,
 	parseDocument,
 	type Node,
@@ -131,6 +132,14 @@ export async function editDeploymentText(
 					end = range(pair.value)[1]
 				let replacement = await dumpDeploymentYaml(b, true)
 				if (start === end && text[start - 1] === ':') replacement = ' ' + replacement
+				const token = pair.srcToken?.value
+				if (token?.type === 'block-scalar' && token.props.some((prop) => prop.type === 'comment')) {
+					const header = token.props.find((prop) => prop.type === 'block-scalar-header')
+					if (!header || !('source' in header))
+						throw new Error('Cannot locate YAML block scalar header')
+					const newline = token.props.find((prop) => prop.type === 'newline')
+					replacement += text.slice(header.offset + header.source.length, newline?.offset ?? end)
+				}
 				if (text.slice(start, end).endsWith('\n')) replacement += eol
 				edits.push({ start, end, text: replacement })
 			}
@@ -182,9 +191,15 @@ export async function editDeploymentText(
 export function locateDeploymentField(
 	syntax: ReturnType<typeof deploymentSyntax>,
 	path: readonly (string | number)[],
+	keyLocation = false,
 ) {
 	let current = syntax.doc.contents as Node | null
-	for (const key of path) {
+	for (const [index, key] of path.entries()) {
+		if (keyLocation && index === path.length - 1 && isMap(current)) {
+			const pair = current.items.find((item) => isScalar(item.key) && item.key.value === key)
+			if (pair && isNode(pair.key)) current = pair.key
+			break
+		}
 		if (!current || !('get' in current)) break
 		const next = current.get(key, true)
 		if (!isNode(next)) break
@@ -193,4 +208,33 @@ export function locateDeploymentField(
 	if (!current?.range) return undefined
 	const { line, col } = syntax.lineCounter.linePos(current.range[0])
 	return { line, column: col }
+}
+
+/** Reverse source lookup is only needed when the YAML constructor reports a marked parse error. */
+export function deploymentPathAt(syntax: ReturnType<typeof deploymentSyntax>, offset: number) {
+	const path: (string | number)[] = []
+	let current = syntax.doc.contents
+	while (isMap(current) || isSeq(current)) {
+		if (isMap(current)) {
+			const pair = current.items.findLast(
+				({ key }) => isScalar(key) && key.range && key.range[0] <= offset,
+			)
+			if (!pair || !isScalar(pair.key) || typeof pair.key.value !== 'string') break
+			path.push(pair.key.value)
+			current = isNode(pair.value) ? pair.value : null
+		} else {
+			const tokens = current.srcToken
+			const index = current.items.findLastIndex((item, i) => {
+				const tag = tokens?.items[i]?.start.find((token) => token.type === 'tag')
+				const start = tag?.offset ?? (isNode(item) ? item.range?.[0] : undefined)
+				return start !== undefined && start <= offset
+			})
+			if (index < 0) break
+			path.push(index)
+			const child = current.items[index]
+			current = isNode(child) ? child : null
+		}
+		if (!current?.range || offset < current.range[0] || offset > current.range[2]) break
+	}
+	return path
 }

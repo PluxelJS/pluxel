@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHost } from '@pluxel/host'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import {
 	type VaultServiceConfig,
 	type VaultStorageApi,
@@ -186,6 +186,29 @@ describe('Vault structured records', () => {
 		}
 	})
 
+	it('notifies prefix watchers only for changed records on an external replacement', async () => {
+		const backend = await diskConfig()
+		await using host = await setup(backend)
+		const kv = requireVaultHost(host.ctx).forOwner(host.ctx).kv()
+		await kv.batch((tx) => {
+			tx.delete('gone')
+			tx.set('stable', { a: 1, b: 2 })
+			tx.set('updated', 'before')
+		})
+		const observed: string[] = []
+		const watch = await kv.watchPrefix('', (row) => {
+			observed.push(row.key)
+		})
+		expect(watch.snapshots.map((row) => row.key)).toEqual(['stable', 'updated'])
+		const { snapshot } = await decryptState(backend)
+		snapshot.kv.stable = { b: 2, a: 1 }
+		snapshot.kv.updated = 'after'
+		await replaceSnapshot(backend, snapshot)
+		expect(await kv.get('updated')).toMatchObject({ revision: 1, value: 'after' })
+		await expect.poll(() => observed).toEqual(['updated'])
+		watch.dispose()
+	})
+
 	it('retains valid state on a damaged external snapshot and resumes after the file is repaired', async () => {
 		const backend = await diskConfig()
 		const host = await setup(backend)
@@ -312,6 +335,36 @@ describe('Vault structured records', () => {
 		}
 	})
 
+	it('reconciles a published write with a lost acknowledgement before admitting the next transaction', async () => {
+		await using host = await setup()
+		const kv = requireVaultHost(host.ctx).forOwner(host.ctx).kv()
+		await kv.set('token', 'before')
+		const fs = await requireFs(host.ctx).directory('services/vault')
+		const rename = fs.rename
+		const lost = vi.spyOn(fs, 'rename').mockImplementationOnce(async (from, to) => {
+			await Reflect.apply(rename, fs, [from, to])
+			throw new Error('acknowledgement lost')
+		})
+		await expect(kv.set('token', 'on disk', { expectedRevision: 1 })).rejects.toThrow(
+			'acknowledgement lost',
+		)
+		lost.mockRestore()
+		const unreadable = vi
+			.spyOn(fs, 'readFile')
+			.mockRejectedValueOnce(new Error('recovery unavailable'))
+		const blocked = vi.fn()
+		await expect(kv.batch(blocked)).rejects.toThrow('recovery unavailable')
+		expect(blocked).not.toHaveBeenCalled()
+		unreadable.mockRestore()
+		await expect(kv.set('token', 'stale', { expectedRevision: 1 })).rejects.toMatchObject({
+			code: 'REVISION_CONFLICT',
+		})
+		expect(await kv.set('token', 'after', { expectedRevision: 2 })).toMatchObject({
+			value: 'after',
+			revision: 3,
+		})
+	})
+
 	it('commits a batch atomically, rolls back conflicts and prevents retained transaction access', async () => {
 		const host = await setup()
 		try {
@@ -374,6 +427,12 @@ describe('Vault structured records', () => {
 				Number.NaN,
 				undefined,
 				cycle,
+				Object.defineProperty({}, 'hidden', {
+					get() {
+						throw new Error('getter ran')
+					},
+				}),
+				Object.assign(Array<unknown>(1), { misplaced: 'lost on serialization' }),
 				{
 					get secret() {
 						throw new Error('getter ran')
@@ -705,6 +764,140 @@ describe('Vault release and scope persistence', () => {
 		}
 	})
 
+	it('validates every record of an authenticated release before announcing the unlock', async () => {
+		const { Encrypter, generateIdentity, identityToRecipient } = await import('age-encryption')
+		const privateKey = await generateIdentity()
+		const enc = new Encrypter()
+		enc.addRecipient(await identityToRecipient(privateKey))
+		const record = {
+			owner: formatPluginNodeReference(owner),
+			kind: 'kv',
+			key: 'live',
+			revision: 1,
+			value: true,
+		}
+		for (const invalid of [
+			{ ...record, key: '__proto__' },
+			{ ...record, key: 'other', namespace: '' },
+			{ ...record, key: 'other', ignored: true },
+			record,
+			{ owner: record.owner, kind: 'blob', key: 'cert', data: 'AB==' },
+		]) {
+			const ciphertext = await enc.encrypt(
+				new TextEncoder().encode(
+					JSON.stringify({
+						kind: 'pluxel.vault.release',
+						version: 1,
+						records: [record, invalid],
+					}),
+				),
+			)
+			await using host = await setup(undefined, {
+				backend: 'sealed',
+				ciphertext,
+				deployIdentity: privateKey,
+			})
+			const admin = requireVaultHost(host.ctx).admin
+			const opened = vi.fn()
+			admin.onUnlock(opened)
+			await expect(admin.metadata({ owner, kv: true })).rejects.toMatchObject({
+				code: 'INVALID_FORMAT',
+			})
+			expect(opened).not.toHaveBeenCalled()
+		}
+	})
+
+	it('verifies staged encrypted files before publishing and refuses to seed over unknown files', async () => {
+		const { privateKey, ciphertext } = await sealFixture()
+		const backend = await diskConfig()
+		await using host = await setup(backend, {
+			backend: 'encrypted',
+			seed: ciphertext,
+			deployIdentity: privateKey,
+		})
+		const fs = await requireFs(host.ctx).directory('services/vault')
+		const admin = requireVaultHost(host.ctx).admin
+		const opened = vi.fn()
+		admin.onUnlock(opened)
+		await fs.writeFile('unrecognized.enc', 'preserve')
+		await expect(admin.preflight()).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		expect(await fs.readFile('unrecognized.enc', 'utf8')).toBe('preserve')
+		expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
+		await fs.unlink('unrecognized.enc')
+		const rename = fs.rename
+		const damaged = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+			await Reflect.apply(rename, fs, [from, to])
+			if (String(to).endsWith('.blob')) await fs.writeFile(to, new Uint8Array(1))
+		})
+		await expect(admin.preflight()).rejects.toMatchObject({ code: 'IO' })
+		expect(nativeFs.existsSync(vaultPath(backend, 'mount'))).toBe(false)
+		expect(opened).not.toHaveBeenCalled()
+		damaged.mockRestore()
+		expect(await admin.metadata({ owner, blobs: true })).toEqual({ blobs: ['client/cert'] })
+		expect(opened).toHaveBeenCalledOnce()
+	})
+
+	it('sorts ten thousand names once across one hundred pages and reuses the index after rotation', async () => {
+		await using host = await setup()
+		const kv = requireVaultHost(host.ctx).forOwner(host.ctx).kv()
+		await kv.batch((tx) => {
+			for (let i = 9999; i >= 0; i--) tx.set('page-' + String(i).padStart(4, '0'), i)
+		})
+		const sorts = vi.spyOn(Array.prototype, 'sort')
+		let after: string | undefined
+		for (let i = 0; i < 100; i++) {
+			const names = await kv.keys({ after, limit: 100 })
+			expect(names).toHaveLength(100)
+			expect(names[0]).toBe('page-' + String(i * 100).padStart(4, '0'))
+			after = names.at(-1)
+		}
+		expect(after).toBe('page-9999')
+		await kv.set('page-0000', 'rotated')
+		expect(await kv.keys({ limit: 1 })).toEqual(['page-0000'])
+		expect(
+			sorts.mock.contexts.filter((list) => Array.isArray(list) && list.length === 10000),
+		).toHaveLength(1)
+	})
+
+	it('reads and replaces only the selected namespace or blob on an open mount', async () => {
+		const backend = await diskConfig()
+		await using host = await setup(backend)
+		const storage = requireVaultHost(host.ctx).forOwner(host.ctx)
+		const kv = storage.kv()
+		const blob = storage.blobs().open('certificate')
+		await kv.set('token', 'expected')
+		await storage.kv({ namespace: 'other' }).set('token', 'unrelated')
+		await blob.writeText('ABCDE')
+		const fs = await requireFs(host.ctx).directory('services/vault')
+		const reads = vi.spyOn(fs, 'readFile')
+		const writes = vi.spyOn(fs, 'rename')
+		expect(await blob.readText()).toBe('ABCDE')
+		expect(reads.mock.calls.map(([path]) => path)).toEqual([blob.describe().path])
+		const blobStat = await fs.stat(blob.describe().path)
+		expect(blobStat.size).toBe(5 + 12 + 16)
+		reads.mockClear()
+		await blob.writeText('12345')
+		expect(reads).not.toHaveBeenCalled()
+		expect(writes.mock.calls.map(([, to]) => to)).toEqual([blob.describe().path])
+		writes.mockClear()
+		await kv.set('token', 'rotated')
+		const path = 'mount/' + nsFile
+		expect(reads.mock.calls.map(([file]) => file)).toEqual([path])
+		expect(writes.mock.calls.map(([, file]) => file)).toEqual([path])
+		const namespaceStat = await fs.stat(path)
+		expect(namespaceStat.size).toBe(
+			12 +
+				16 +
+				Buffer.byteLength(
+					JSON.stringify({
+						version: 1,
+						kv: { token: 'rotated' },
+						revisions: { token: 2 },
+					}),
+				),
+		)
+	})
+
 	it('resolves exact bindings without opening the encrypted backend', async () => {
 		const backend = await diskConfig()
 		await using host = await createHost({
@@ -798,6 +991,19 @@ describe('Vault release and scope persistence', () => {
 		const long = '資'.repeat(510)
 		await storage.blobs().open(long).writeText('long name')
 		expect(await storage.blobs().list()).toEqual(['CERT', 'cert', 'client/cert', long])
+
+		const leadingBom = '\uFEFFcertificate'
+		await storage.blobs().open(leadingBom).writeText('bom is part of this name')
+		expect(await storage.blobs().list()).toContain(leadingBom)
+		expect(await storage.blobs().open(leadingBom).readText()).toBe('bom is part of this name')
+		const noncanonical = a
+			.describe()
+			.path.replace(/b-([a-f0-9]+)\.blob$/, (_, hex: string) => 'b-' + hex.toUpperCase() + '.blob')
+		await fs.rename(a.describe().path, noncanonical)
+		await expect(
+			requireVaultHost(first.ctx).admin.metadata({ owner, blobs: true }),
+		).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		await fs.rename(noncanonical, a.describe().path)
 
 		await writeFile(
 			vaultPath(backend, b.describe().path),

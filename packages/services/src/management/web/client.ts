@@ -15,6 +15,7 @@ import {
 	type ConfigFieldMutation,
 	type ConfigPatch,
 	type ManagedInputMutationOptions,
+	type ForkMutationOptions,
 	type ConfigPresentationResult,
 	type ConfigResult,
 	type PolicyResult,
@@ -203,12 +204,9 @@ export type RuntimeManagementClient = Readonly<{
 					requirement: PluginDefinitionAddress
 				}
 			},
-			options?: ManagedInputMutationOptions,
+			options?: ForkMutationOptions,
 		): Promise<EnsureForkResult>
-		remove(
-			fork: PluginForkNodeAddress,
-			options?: ManagedInputMutationOptions,
-		): Promise<RemoveForkResult>
+		remove(fork: PluginForkNodeAddress, options?: ForkMutationOptions): Promise<RemoveForkResult>
 	}>
 	logging: Readonly<LoggingHandleApi>
 	outboundHttp: OutboundHttpHandleApi

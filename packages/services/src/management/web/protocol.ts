@@ -40,7 +40,7 @@ export type {
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 18 as const
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 19 as const
 export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugin-catalog',
 	'plugins.status',
@@ -164,6 +164,8 @@ export type PluginStatusQueryResult =
 
 export type ConfigPatch = import('@pluxel/host').HostConfigMutation
 export type ManagedInputMutationOptions = Readonly<{ expectedManagedRevision?: string }>
+export type ForkMutationOptions = ManagedInputMutationOptions &
+	Readonly<{ expectedConfigManagedRevision?: string }>
 export type ConfigFieldMutation = Readonly<{
 	fieldPath: string
 	value: unknown

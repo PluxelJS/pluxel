@@ -1,4 +1,5 @@
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
+import { requirePluginService } from '@pluxel/core/internal'
 import { createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
 import { expect, test, vi } from 'vitest'
@@ -23,6 +24,16 @@ const Connections = v.object({
 
 class ConnectionPart extends PluginPart<ConnectionPair> {
 	readonly config = this.configs.use(Connections)
+	save(label: string, expectedManagedRevision: string) {
+		return this.configs.patch(
+			Connections,
+			{ set: { labels: { description: label } } },
+			{ expectedManagedRevision },
+		)
+	}
+	init() {
+		this.configs.onUpdate(this.config, () => {})
+	}
 }
 
 @Plugin()
@@ -131,4 +142,48 @@ test('keeps an empty section and shows opaque declarations and seeds as read-onl
 	})
 	expect(plan.sections[2]?.fields[0]).toMatchObject({ name: 'vendorConfig', readOnly: true })
 	expect(JSON.stringify(plan)).not.toContain('validate')
+})
+
+test('keeps separate occurrences of the same Part isolated across Plugin and RPC writes', async () => {
+	await using host = await createHost({
+		plugins: [{ plugin: ConnectionPair, autoStart: true }],
+		services: [managementAccess(), management()],
+		document: false,
+	})
+	await host.start()
+	const owner = ConnectionPair.nodeAddress()
+	const instance = requirePluginService(host.ctx).getInstance(owner) as ConnectionPair
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	const before = await client.config.get(owner)
+	if (before.ok === false) throw new Error(before.message)
+	const changed = await instance.east.save('east only', before.managedRevision)
+	expect(changed).toMatchObject({
+		ok: true,
+		config: { labels: { description: 'east only' } },
+		application: 'applied',
+	})
+	if (changed.ok === false) throw new Error(changed.message)
+	expect(changed.config).not.toHaveProperty('west')
+	expect(await client.config.get(owner)).toMatchObject({
+		managedInput: { east: { labels: { description: 'east only' } } },
+		adoptionSource: 'plugin',
+	})
+	const remoteChange = await client.config.patch(
+		owner,
+		{ set: { west: { labels: { description: 'west only' } } } },
+		{ expectedManagedRevision: changed.managedRevision },
+	)
+	expect(remoteChange).toMatchObject({
+		ok: true,
+		application: 'applied',
+		adoptionSource: 'management',
+	})
+	expect(await instance.east.save('stale', changed.managedRevision)).toMatchObject({
+		ok: false,
+		code: 'revision_conflict',
+	})
+	expect(requirePluginService(host.ctx).getInstance(owner)).toBe(instance)
+	expect(instance.east.config.labels.description).toBe('east only')
+	expect(instance.west.config.labels.description).toBe('west only')
 })

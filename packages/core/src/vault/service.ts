@@ -12,7 +12,7 @@ import {
 import { VaultMount } from './mount'
 import { sealedBlobPath, validateKey } from './paths'
 import { VaultError } from './error'
-import { cloneJson, freezeJson } from './value'
+import { cloneJson, freezeJson, sameJson } from './value'
 import type {
 	VaultAdminState,
 	VaultBlobsHandle,
@@ -257,10 +257,19 @@ export class VaultService {
 		scope.error = undefined
 		for (const key of keys) {
 			if (this.overlays.get(id)?.has(key)) continue
-			if (Object.hasOwn(before.kv, key) !== Object.hasOwn(state.kv, key)) scope.names = undefined
-			for (const w of scope.exact.get(key) ?? []) w.notify(this.snapshot(id, state, key))
-			for (const w of scope.prefixes)
-				if (key.startsWith(w.key)) w.notify(this.snapshot(id, state, key))
+			const membershipChanged = Object.hasOwn(before.kv, key) !== Object.hasOwn(state.kv, key)
+			if (membershipChanged) scope.names = undefined
+			const exact = scope.exact.get(key)
+			if (!exact && scope.prefixes.size === 0) continue
+			if (
+				!membershipChanged &&
+				before.revisions[key] === state.revisions[key] &&
+				sameJson(before.kv[key], state.kv[key])
+			)
+				continue
+			const snapshot = this.snapshot(id, state, key)
+			for (const w of exact ?? []) w.notify(snapshot)
+			for (const w of scope.prefixes) if (key.startsWith(w.key)) w.notify(snapshot)
 		}
 	}
 	private sync(id: string, scope: Scope): Promise<void> {
@@ -424,20 +433,17 @@ export class VaultService {
 				}
 			})
 		const subscribe = (
-			initial: readonly VaultRecordSnapshot[],
 			key: string,
 			prefix: boolean,
 			listener: (snapshot: VaultRecordSnapshot) => void | Promise<void>,
 		) => {
 			let closed = false
 			let running = false
-			const snapshots = new Map(initial.map((snapshot) => [snapshot.key, JSON.stringify(snapshot)]))
 			const pending = new Map<string, VaultRecordSnapshot>()
 			const observers = prefix ? scope.prefixes : (scope.exact.get(key) ?? new Set<Observer>())
 			const dispose = () => {
 				if (closed) return
 				closed = true
-				snapshots.clear()
 				pending.clear()
 				observers.delete(observer)
 				if (!prefix && observers.size === 0) scope.exact.delete(key)
@@ -470,9 +476,7 @@ export class VaultService {
 				key,
 				prefix,
 				notify(value: VaultRecordSnapshot) {
-					const encoded = JSON.stringify(value)
-					if (closed || snapshots.get(value.key) === encoded) return
-					snapshots.set(value.key, encoded)
+					if (closed) return
 					pending.set(value.key, value)
 					schedule()
 				},
@@ -504,7 +508,7 @@ export class VaultService {
 				const r = this.snapshot(id, scope.state, key)
 				return Object.freeze({
 					snapshot: r as never,
-					dispose: subscribe([r], key, false, listener as never),
+					dispose: subscribe(key, false, listener as never),
 				})
 			},
 			watchPrefix: async (prefix, listener) => {
@@ -520,7 +524,7 @@ export class VaultService {
 				)
 				return Object.freeze({
 					snapshots: initial as never,
-					dispose: subscribe(initial, prefix, true, listener as never),
+					dispose: subscribe(prefix, true, listener as never),
 				})
 			},
 		}

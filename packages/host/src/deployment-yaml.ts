@@ -20,6 +20,13 @@ import {
 
 /** Distinguish an explicitly ordered mapping from the carrier for ordinary YAML mappings. */
 class OrderedMapping extends Map<unknown, unknown> {}
+const unsafeInteger = Symbol('unsafe YAML integer')
+
+/** A value constructor can discover a problem after parsing. Retain its path for source lookup. */
+export class YamlValueError extends TypeError {
+	readonly path: (string | number)[] = []
+}
+
 class Attachment {
 	constructor(
 		readonly tag: '!file' | '!blob',
@@ -81,8 +88,7 @@ const schema = CORE_SCHEMA.withTags(
 		...intCoreTag,
 		resolve(source, explicit, name) {
 			const value = intCoreTag.resolve(source, explicit, name)
-			if (typeof value === 'number' && !Number.isSafeInteger(value))
-				throw new TypeError('Unsafe YAML integer; quote it or use !bigint')
+			if (typeof value === 'number' && !Number.isSafeInteger(value)) return unsafeInteger
 			return value
 		},
 	}),
@@ -141,7 +147,22 @@ function assertUniqueComplexKey(seen: Set<string>, key: unknown) {
 	seen.add(canonical)
 }
 
+function materializeChild(key: string | number, value: unknown) {
+	try {
+		return materialize(value)
+	} catch (cause) {
+		const error =
+			cause instanceof YamlValueError
+				? cause
+				: new YamlValueError(cause instanceof Error ? cause.message : String(cause), { cause })
+		error.path.unshift(key)
+		throw error
+	}
+}
+
 function materialize(value: unknown): unknown {
+	if (value === unsafeInteger)
+		throw new YamlValueError('Unsafe YAML integer; quote it or use !bigint')
 	if (value instanceof Attachment) return value.materialize()
 	if (value instanceof OrderedMapping || value instanceof Set) {
 		const seen = new Set<string>()
@@ -170,13 +191,19 @@ function materialize(value: unknown): unknown {
 				!key ||
 				key.includes('\0') ||
 				['__proto__', 'constructor', 'prototype'].includes(key)
-			)
-				throw new TypeError('YAML mappings require safe string keys; use !!omap for typed keys')
-			result[key] = materialize(v)
+			) {
+				const error = new YamlValueError(
+					'YAML mappings require safe string keys; use !!omap for typed keys',
+				)
+				if (typeof key === 'string' || typeof key === 'number' || typeof key === 'boolean')
+					error.path.push(String(key))
+				throw error
+			}
+			result[key] = materializeChild(key, v)
 		}
 		return result
 	}
-	return Array.isArray(value) ? value.map(materialize) : value
+	return Array.isArray(value) ? value.map((child, index) => materializeChild(index, child)) : value
 }
 
 export function loadDeploymentYaml(text: string): unknown {

@@ -34,9 +34,11 @@ import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core
 import { createWorkerHost } from '@pluxel/host/cloudflare'
 class Credentials extends BasePlugin {
  async read(){
+  try {
   const record=await this.ctx.vault.kv().get('token')
   const certificate=await this.ctx.vault.blobs().open('certificate').readText()
   return {value:record.value,revision:record.revision,writable:record.writable,certificate}
+  } catch (error) { return {error:error.code} }
  }
 }
 Plugin()(Credentials)
@@ -83,16 +85,23 @@ export default {async fetch(req,env,ctx){return Response.json(await read(env,ctx
 	try {
 		await mkdir(join(release, 'empty'))
 		await writeFile(join(release, 'empty', 'app.mjs'), chunk.code)
-		const node = await promisify(execFile)(
-			process.execPath,
-			[
-				'--input-type=module',
-				'-e',
-				"const {read} = await import('./app.mjs'); console.log(JSON.stringify(await read({PLUXEL_VAULT_DEPLOY_IDENTITY:process.env.PLUXEL_VAULT_DEPLOY_IDENTITY})))",
-			],
-			{ cwd: join(release, 'empty'), env: input },
-		)
-		expect(JSON.parse(node.stdout.trim())).toEqual(expected)
+		const wrong = await requireVaultHost(buildHost.ctx).admin.generateDeployKey()
+		for (const [env, result] of [
+			[input, expected],
+			[{}, { error: 'MISSING_IDENTITY' }],
+			[{ PLUXEL_VAULT_DEPLOY_IDENTITY: wrong.privateKey }, { error: 'DECRYPT_FAILED' }],
+		] as const) {
+			const node = await promisify(execFile)(
+				process.execPath,
+				[
+					'--input-type=module',
+					'-e',
+					"const {read} = await import('./app.mjs'); console.log(JSON.stringify(await read({PLUXEL_VAULT_DEPLOY_IDENTITY:process.env.PLUXEL_VAULT_DEPLOY_IDENTITY})))",
+				],
+				{ cwd: join(release, 'empty'), env },
+			)
+			expect(JSON.parse(node.stdout.trim())).toEqual(result)
+		}
 	} finally {
 		await rm(release, { recursive: true, force: true })
 	}

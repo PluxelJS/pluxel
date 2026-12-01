@@ -69,7 +69,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 `js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。文本写入先检查源修订，按需用 YAML concrete syntax tree 定位变化字段并替换，随后重新读取候选并验证语义差异。无法准确定位或有未接纳的外部编辑时保留原文。原子替换仍需写出整个文件。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
-`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。已部署 fork 的初始配置相同时可以重试；不同则报告冲突，后续编辑使用配置用例。自启策略遵循现有运行意图规则，调用方读取 status/report 确认实例状态。
+`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验配置域。两个条件在同一独占队列轮次内、产生副作用前核对。已部署 fork 的初始配置相同时可以重试；不同则报告冲突，后续编辑使用配置用例。自启策略遵循现有运行意图规则，调用方读取 status/report 确认实例状态。
 
 ## Static startup config
 
@@ -120,7 +120,7 @@ validate once → stage raw input + immutable output → flush raw input
 
 stage 对外不可见。flush 失败不发布候选，返回 persistence_failed/unknown，需检查实际 backing。首次 schema output 是保存前唯一结果，保存后不重复执行 schema。effective input/definition 未变的查询复用 cache；snapshot 同时绑定 record revision 和 immutable candidate identity，两者均匹配才可复用注入。
 
-通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，`host.config.apply(owner, expectedDesiredRevision)` 重用已验证的快照，已采用直接返回，过期修订返回 `revision_conflict`。fork 的记录、revision、listener 各自隔离。查询回传最近一次配置采用的来源，失败回传已定位的声明路径；部署文件、远端管理、插件自写与显式重试共用这一通知。获授权的 Management 会话可订阅特定节点的修订，订阅元数据引导客户端重读有效值。
+通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，`host.config.apply(owner, expectedDesiredRevision)` 重用已验证的快照，已采用直接返回，过期修订返回 `revision_conflict`。fork 的记录、revision、listener 各自隔离。查询回传最近一次配置采用的来源，失败回传已定位的声明路径；部署文件、远端管理、插件自写与显式重试共用这一通知。获授权的 Management 会话可订阅特定节点的修订。启动、停止、提交和重试会更新该节点的采用状态，订阅元数据引导客户端重读有效值。
 
 persistence 独立报告 unchanged、confirmed（session/declared-durable/unknown retention）或 unknown。Plugin 拥有业务状态、外部资源、幂等与 cleanup，listener 已发生的副作用不会自动回滚。HostStateStore 同 revision 复用 immutable snapshot；readonly 读取既有文档，不创建缺失文件或修复坏文件。
 
@@ -170,6 +170,8 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 - [部署策略](../packages/host/tests/policy/deployment.test.ts)、[策略编辑](../packages/host/tests/policy/management.test.ts)、[执行参数绑定](../packages/core/tests/plugins/plugin-execution-binding.test.ts)：当前 Host 参数固定、重建采用新目标。
 
 保存回归重点是冲突先于副作用、flush 失败不发布、schema 只执行一次、snapshot identity 正确；[监听器通知](../packages/host/tests/config/listeners.test.ts) 覆盖监听器缺失或拒绝、实例撤回、Part 先于 owner、fork 隔离及保留 desired。在线验证从现有 [devconsole](../docs/development/dev-console.md) 检查 persistence/application/applyFailure。
+
+[Bot、配置和凭据联调](../packages/services/tests/management/bot-config-vault.test.ts) 以两个轻量连接对象模拟业务资源。离线配置缺少一个 token 时保留健康连接，远端可以停用它，插件自写可重新启用。凭据补齐后，watch 让等待中的连接就绪，同一 desired 修订可再次确认采用。刷新 Vault 清单和编辑其他 bot 均保留健康连接与插件实例。
 
 ## Agent 离线编辑实测
 

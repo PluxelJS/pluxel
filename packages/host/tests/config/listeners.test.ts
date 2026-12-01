@@ -247,6 +247,13 @@ class RichOwner extends BasePlugin {
 	view() {
 		return this.configs.get(richConfig)
 	}
+	removeChild(expectedManagedRevision: string) {
+		return this.configs.patch(
+			richConfig,
+			{ remove: [['delivery', 'target']] },
+			{ expectedManagedRevision },
+		)
+	}
 	save(routes: Map<number | string, string>, expectedManagedRevision: string) {
 		return this.configs.patch(richConfig, { set: { routes } }, { expectedManagedRevision })
 	}
@@ -272,6 +279,15 @@ it('conditionally persists the owner slice, isolates rich values, and retries a 
 	const before = await instance.view()
 	if (before.ok === false) throw new Error(before.message)
 	expect(Object.keys(before.config)).not.toContain('delivery')
+	expect(await instance.removeChild(before.managedRevision)).toMatchObject({
+		ok: false,
+		code: 'mutation_rejected',
+	})
+	expect(await host.config.patch(node, { set: { delivery: new Date(0) } })).toMatchObject({
+		ok: false,
+		code: 'validation_failed',
+	})
+	expect(await instance.view()).toMatchObject({ managedRevision: before.managedRevision })
 	instance.refuse = true
 	const routes = new Map<number | string, string>([
 		[1, 'east'],
@@ -323,4 +339,33 @@ it('conditionally persists the owner slice, isolates rich values, and retries a 
 	expect(instance.refuse).toBe(false)
 	await host.stopNode(node)
 	expect(await instance.view()).toMatchObject({ ok: false, code: 'generation_changed' })
+})
+
+const shaped = v.pipe(
+	v.object({ shape: v.optional(v.string(), 'plain') }),
+	v.transform(({ shape }) => (shape === 'map' ? new Map([['value', 3]]) : { value: 3 })),
+)
+class ShapePart extends PluginPart<Composite> {
+	config = this.configs.use(shaped)
+}
+@Plugin()
+class Composite extends BasePlugin {
+	part = this.parts.use(ShapePart)
+}
+it('rejects non-record transform outputs at the exact Part before publishing a composite', async () => {
+	await using host = await createHost({
+		plugins: [{ plugin: Composite, autoStart: true }],
+		document: false,
+	})
+	await host.start()
+	const node = Composite.nodeAddress()
+	const before = await host.config.get(node)
+	expect(await host.config.patch(node, { set: { part: { shape: 'map' } } })).toMatchObject({
+		ok: false,
+		code: 'validation_failed',
+		errors: {
+			_root: { part: [{ path: ['part'], message: expect.stringContaining('plain object') }] },
+		},
+	})
+	expect(await host.config.get(node)).toEqual(before)
 })

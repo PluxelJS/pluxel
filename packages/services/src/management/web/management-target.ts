@@ -15,6 +15,7 @@ import {
 import {
 	type ConfigPatch,
 	type ManagedInputMutationOptions,
+	type ForkMutationOptions,
 	type ConfigPresentationResult,
 	type ConfigResult,
 	type PolicyResult,
@@ -166,11 +167,11 @@ export interface RuntimeManagementTarget extends RpcTarget {
 				requirement: PluginDefinitionAddress
 			}
 		},
-		options?: ManagedInputMutationOptions,
+		options?: ForkMutationOptions,
 	) => Promise<EnsureForkResult>
 	removePluginForkDto: (
 		fork: PluginForkNodeAddress,
-		options?: ManagedInputMutationOptions,
+		options?: ForkMutationOptions,
 	) => Promise<RemoveForkResult>
 	setPluginAutoStartDto: (
 		items: PluginAutoStartBatchItem[],

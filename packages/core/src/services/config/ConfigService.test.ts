@@ -224,6 +224,30 @@ describe('ConfigService', () => {
 		})
 	})
 
+	it('retains Blob slice bytes across validation and rejects altered attachment descriptors', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const service = requireConfigService(host.ctx)
+			const owner = host.cfg(P).owner
+			const source = new Blob(['abcd']).slice(1, 3, 'text/plain')
+			service.patchConfig(owner, { file: source })
+			const authority = { schema: ObjectSchema }
+			const initial = await service.ensureValidated(owner, authority)
+			const file = initial.file as Blob
+			expect(file).not.toBe(source)
+			expect(await file.text()).toBe('bc')
+			expect((service.getValidatedConfig(owner, authority).file as Blob).type).toBe('text/plain')
+			const get = vi.fn(() => Blob)
+			const impostor = Object.defineProperty(new Blob(), 'constructor', { get })
+			expect(() => service.patchConfig(owner, { file: impostor })).toThrow(
+				/Unexpected attachment property/,
+			)
+			expect(get).not.toHaveBeenCalled()
+			expect(() =>
+				service.patchConfig(owner, { file: Object.assign(new Blob(), { note: 'metadata' }) }),
+			).toThrow(/Unexpected attachment property/)
+		})
+	})
+
 	it('computes and caches defaults from one explicit semantic input', async () => {
 		let validationRuns = 0
 		const schema: StandardSchemaV1<unknown, { nested: { values: string[] } }> = {

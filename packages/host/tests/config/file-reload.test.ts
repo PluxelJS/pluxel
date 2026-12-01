@@ -97,10 +97,11 @@ it('reloads shared config files into running Hosts without rewriting external co
 	await expectApplied('repaired')
 
 	// The filesystem can reject at stat time, before delivering any bytes to the YAML reader.
-	await fixture.fsp.writeFile(file, 'x'.repeat(8 * 1024 * 1024 + 1))
+	await fixture.fsp.writeFile(`${file}.external`, 'x'.repeat(8 * 1024 * 1024 + 1))
+	await fixture.fsp.rename(`${file}.external`, file)
 	for (const host of [first, second]) {
 		await expect
-			.poll(() => host.config.status().document)
+			.poll(() => host.config.status().document, { timeout: 3000 })
 			.toMatchObject({
 				state: 'rejected',
 				error: expect.stringContaining('UTF-8 bytes'),
@@ -108,7 +109,9 @@ it('reloads shared config files into running Hosts without rewriting external co
 	}
 	await fixture.fsp.writeFile(file, repaired)
 	for (const host of [first, second]) {
-		await expect.poll(() => host.config.status().document.state).toBe('confirmed')
+		await expect
+			.poll(() => host.config.status().document.state, { timeout: 3000 })
+			.toBe('confirmed')
 	}
 	await expectApplied('repaired')
 

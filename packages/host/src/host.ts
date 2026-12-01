@@ -112,7 +112,10 @@ export interface PluginHost extends AsyncDisposable {
 			fork: PluginForkNodeAddress,
 			options?: Parameters<typeof ensureFork>[2],
 		): Promise<ForkEnsureResult>
-		remove(fork: PluginForkNodeAddress, options?: HostOperationOptions): Promise<ForkRemoveResult>
+		remove(
+			fork: PluginForkNodeAddress,
+			options?: Parameters<typeof removeFork>[2],
+		): Promise<ForkRemoveResult>
 	}
 	/** Idempotently publishes the initial catalog and reconciles startup policy. */
 	start(): Promise<PluginApplyReport>
@@ -196,21 +199,23 @@ export async function createResolvedHost(
 		await Promise.all([state.ready, requireConfigService(ctx).ready])
 		executionBinding.bind(state.executionSnapshot())
 		await prepareCoreContext(ctx)
-		installPluginHostCoordinator(ctx, { state })
+		const coordinator = installPluginHostCoordinator(ctx, { state })
+		const catalogSnapshot = () => {
+			const current = coordinator.catalogSnapshot()
+			return current.revision === 0 ? catalog(0, fixed, ctx) : current
+		}
+		const observeDeployment = () => reloadSavedConfig(ctx, catalogSnapshot)
 		if (options.vaultBindings?.length) requireVaultHost(ctx).installBindings(options.vaultBindings)
 		const vaultInventory =
-			options.vaultInventory && installVaultInventory(ctx, options.vaultInventory)
+			options.vaultInventory &&
+			installVaultInventory(ctx, options.vaultInventory, observeDeployment)
 		installPluginConfigAccess(ctx, (scope, change, revision) =>
 			accessOwnPluginConfig(ctx, scope, change, revision),
 		)
 		await prepareHostServices(ctx, services, fixed, applicationEntry)
 		const store = requireConfigService(ctx) as HostConfigStore
-		const catalogSnapshot = () => {
-			const current = requirePluginHostCoordinator(ctx).catalogSnapshot()
-			return current.revision === 0 ? catalog(0, fixed, ctx) : current
-		}
 		await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
-		await store.observe(() => reloadSavedConfig(ctx, catalogSnapshot))
+		await store.observe(observeDeployment)
 		return createPreparedHost(options, initialCatalog, ctx, vaultInventory)
 	} catch (error) {
 		const failures: unknown[] = [error]
@@ -406,7 +411,7 @@ function createPreparedHost(
 				assertOpen()
 				return ensureFork(ctx, fork, forkOptions)
 			},
-			async remove(fork: PluginForkNodeAddress, mutation?: HostOperationOptions) {
+			async remove(fork: PluginForkNodeAddress, mutation?: Parameters<typeof removeFork>[2]) {
 				await startHost()
 				assertOpen()
 				return removeFork(ctx, fork, mutation)

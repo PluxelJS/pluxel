@@ -15,6 +15,10 @@ export const validateCommand = define({
 			env: process.env,
 		})
 		ctx.log(JSON.stringify(result, null, 2))
-		if (result.nodes.some((node) => node.status === 'invalid')) process.exitCode = 1
+		if (
+			result.document.status === 'invalid' ||
+			result.nodes.some((node) => node.status === 'invalid')
+		)
+			process.exitCode = 1
 	},
 })

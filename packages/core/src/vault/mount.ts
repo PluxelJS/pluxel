@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js'
 import type { FsPromises } from '../fs/service'
 import { writeFileAtomic } from '../fs/atomic'
 import {
@@ -15,6 +16,7 @@ import { cloneJson, freezeJson } from './value'
 const ROOT = 'mount'
 const ENVELOPE = 'mount/keys.age'
 const IDENTITY = 'identity.agekey'
+const STAGING = '.initializing'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 type Envelope = { version: 1; hostRecipient: string; recipients: string[]; key: string }
@@ -72,6 +74,10 @@ async function encrypt(key: CryptoKey, path: string, bytes: Uint8Array): Promise
 	return out
 }
 
+function encryptState(key: CryptoKey, path: string, state: NamespaceState) {
+	return encrypt(key, path, encoder.encode(JSON.stringify({ version: 1, ...state })))
+}
+
 async function decrypt(key: CryptoKey, path: string, bytes: Uint8Array): Promise<Uint8Array> {
 	try {
 		return new Uint8Array(
@@ -106,6 +112,8 @@ function assertState(input: unknown): NamespaceState {
 		Array.isArray(input.revisions)
 	)
 		throw new VaultError('INVALID_FORMAT', 'Invalid Vault namespace snapshot.')
+	if (Object.keys(input).some((name) => !['version', 'kv', 'revisions'].includes(name)))
+		throw new VaultError('INVALID_FORMAT', 'Unknown Vault namespace field.')
 	const state = emptyNamespace()
 	for (const [k, rev] of Object.entries(input.revisions)) {
 		validateKey(k)
@@ -219,14 +227,23 @@ export class VaultMount {
 				})
 			throw new VaultError('ACCESS_DENIED', 'Existing Vault requires a matching identity.')
 		}
+		const entries = await this.fs.readdir('.')
+		if (
+			entries.some(
+				(name) =>
+					name !== STAGING &&
+					name !== IDENTITY &&
+					!/^\.tmp\.identity\.agekey\.[0-9a-f-]{36}$/.test(name),
+			)
+		)
+			throw new VaultError('INVALID_FORMAT', 'Cannot initialize a nonempty Vault directory.')
 		const release = this.config.seed
 			? await openRelease(this.config.seed, this.config.deployIdentity)
 			: undefined
 		const local = await this.ensureIdentity()
 
-		const stage = '.initializing'
-		// The single mount writer publishes a complete tree. Only this staging path may be retried.
-		await this.fs.rm(stage, { recursive: true, force: true })
+		// A single mount writer may retry an unpublished tree.
+		await this.fs.rm(STAGING, { recursive: true, force: true })
 		const { identityToRecipient } = await import('age-encryption')
 		const recipients = await Promise.all(identities.map((k) => identityToRecipient(k)))
 		const material = await importKey(
@@ -235,13 +252,31 @@ export class VaultMount {
 			await identityToRecipient(local),
 			recipients,
 		)
-		await writeFileAtomic(this.fs, stage + '/keys.age', await this.envelope(material, recipients))
-		for (const [scope, state] of release?.namespaces ?? [])
-			await this.putState(scope, state, material.key, stage)
-		for (const [scope, blobs] of release?.blobs ?? [])
-			for (const [name, b64] of blobs)
-				await this.putBlob(scope, name, decodeBytes(b64), material.key, stage)
-		await this.fs.rename(stage, ROOT)
+		const staged = new Map<string, Uint8Array>()
+		const stageFile = async (path: string, content: Uint8Array) => {
+			const digest = sha256(content)
+			await writeFileAtomic(this.fs, STAGING + '/' + path, content)
+			staged.set(path, digest)
+		}
+		await stageFile('keys.age', await this.envelope(material, recipients))
+		for (const [scope, state] of release?.namespaces ?? []) {
+			const path = namespaceFile(scope)
+			await stageFile(path, await encryptState(material.key, path, state))
+		}
+		for (const [scope, blobs] of release?.blobs ?? []) {
+			for (const [name, b64] of blobs) {
+				const path = blobFile(scope, name)
+				await stageFile(path, await encrypt(material.key, path, decodeBytes(b64)))
+			}
+		}
+		if (decoder.decode(await this.fs.readFile(IDENTITY)) !== local)
+			throw new VaultError('IO', 'Vault identity failed read-back verification.')
+		for (const [path, expected] of staged) {
+			const actual = sha256(await this.fs.readFile(STAGING + '/' + path))
+			if (!expected.every((byte, index) => byte === actual[index]))
+				throw new VaultError('IO', 'Staged Vault failed read-back verification.')
+		}
+		await this.fs.rename(STAGING, ROOT)
 		this.material = material
 	}
 
@@ -268,16 +303,18 @@ export class VaultMount {
 		try {
 			return assertState(JSON.parse(decoder.decode(plain)))
 		} catch (cause) {
-			if (cause instanceof VaultError) throw cause
+			if (cause instanceof VaultError && cause.code === 'INVALID_FORMAT') throw cause
 			throw new VaultError('INVALID_FORMAT', 'Invalid Vault namespace snapshot.', { cause })
+		} finally {
+			plain.fill(0)
 		}
 	}
-	async putState(scope: string, state: NamespaceState, key = this.material!.key, root = ROOT) {
+	async putState(scope: string, state: NamespaceState) {
 		const path = namespaceFile(scope)
-		const bytes = await encrypt(key, path, encoder.encode(JSON.stringify({ version: 1, ...state })))
-		const dir = root + '/kv/' + scopeId(scope)
+		const bytes = await encryptState(this.material!.key, path, state)
+		const dir = ROOT + '/kv/' + scopeId(scope)
 		if (await optional(() => this.fs.stat(dir))) {
-			await writeFileAtomic(this.fs, root + '/' + path, bytes)
+			await writeFileAtomic(this.fs, ROOT + '/' + path, bytes)
 		} else {
 			const stage = dir + '.initializing'
 			await this.fs.rm(stage, { recursive: true, force: true })
@@ -301,15 +338,13 @@ export class VaultMount {
 	async removeBlob(scope: string, name: string) {
 		await optional(() => this.fs.unlink(this.describeBlob(scope, name)))
 	}
-	async putBlob(
-		scope: string,
-		name: string,
-		bytes: Uint8Array,
-		key = this.material!.key,
-		root = ROOT,
-	) {
+	async putBlob(scope: string, name: string, bytes: Uint8Array) {
 		const path = blobFile(scope, name)
-		await writeFileAtomic(this.fs, root + '/' + path, await encrypt(key, path, bytes))
+		await writeFileAtomic(
+			this.fs,
+			ROOT + '/' + path,
+			await encrypt(this.material!.key, path, bytes),
+		)
 	}
 	async listBlobs(scope: string): Promise<string[]> {
 		const found: string[] = []
@@ -317,7 +352,10 @@ export class VaultMount {
 			const entries = (await optional(() => this.fs.readdir(path))) ?? []
 			for (const entry of entries) {
 				if (entry.startsWith('b-') && entry.endsWith('.blob')) {
-					found.push(blobName(prefix + entry.slice(2, -5)))
+					const leaf = entry.slice(2, -5)
+					if (leaf.length === 0 || leaf.length > 180)
+						throw new VaultError('INVALID_FORMAT', 'Invalid Vault blob filename.')
+					found.push(blobName(prefix + leaf))
 				} else if (entry.startsWith('p-') && entry.length === 182) {
 					await collect(path + '/' + entry, prefix + entry.slice(2))
 				}

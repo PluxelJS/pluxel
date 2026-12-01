@@ -4,6 +4,8 @@ import {
 	preparedBlobBytes,
 } from '../services/config/immutable'
 
+export { immutableConfigRecord }
+
 /** Configuration fields use JSON-compatible values on management transports.
  * A record bearing this discriminator is escaped as ordinary entries. */
 const marker = '$pluxel'

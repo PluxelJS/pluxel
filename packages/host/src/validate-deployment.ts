@@ -11,13 +11,18 @@ import { validateConfigRecord } from '@pluxel/core/services'
 import { InputBindingError } from './bindings'
 import { createPluginCatalogSnapshot } from './catalog'
 import { composeConfigInput } from './config-records'
-import { parseDeploymentDocument } from './deployment-document'
+import {
+	DeploymentDocumentError,
+	parseDeploymentDocument,
+	type DeploymentDocument,
+} from './deployment-document'
 import { validateInputBindingCandidates } from './input-binding-contract'
 import { createNativeSourceLoader } from './native-source-loader'
 import { readModuleDeployment, resolveHostApplication } from './node-application'
 import { discoverPluginSources } from './source-discovery'
 
 type ValidationIssue = Readonly<{
+	stage: 'schema'
 	path: readonly (string | number)[]
 	message: string
 	line?: number
@@ -39,12 +44,39 @@ export async function validateDeploymentFile(options: {
 	const file = resolve(root, options.file)
 	await using handle = await open(file, 'r')
 	const stat = await handle.stat()
-	if (stat.size > MAX_DOCUMENT_BYTES)
-		throw new RangeError(`${file} exceeds the ${MAX_DOCUMENT_BYTES}-byte document limit`)
-	const document = parseDeploymentDocument(await handle.readFile('utf8'))
+	let document: DeploymentDocument
+	try {
+		if (stat.size > MAX_DOCUMENT_BYTES)
+			throw new DeploymentDocumentError(
+				'deployment',
+				[],
+				undefined,
+				`Document is ${stat.size} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`,
+			)
+		document = parseDeploymentDocument(await handle.readFile('utf8'))
+	} catch (error) {
+		if (!(error instanceof DeploymentDocumentError)) throw error
+		const node = error.path[0] === 'pluginNodes' ? error.path[1] : undefined
+		return {
+			file,
+			document: {
+				status: 'invalid' as const,
+				issue: {
+					stage: error.stage,
+					path: error.path,
+					node,
+					...error.location,
+					message: error.reason,
+				},
+			},
+			nodes: [] as NodeValidation[],
+		}
+	}
+	const structure = { status: 'valid' as const }
 	const fileOwners = Object.keys(document.tree.pluginNodes ?? {}).map(parsePluginNodeReference)
 	const unverified = (reason: string) => ({
 		file,
+		document: structure,
 		nodes: fileOwners.map((owner): NodeValidation => ({
 			node: formatPluginNodeReference(owner),
 			status: 'unverified',
@@ -101,8 +133,16 @@ export async function validateDeploymentFile(options: {
 					nodes.push({
 						node,
 						status: 'invalid',
-						issues: [{ path: [], message: 'Plugin declares no config schema' }],
+						issues: [
+							{
+								stage: 'schema',
+								path: [],
+								...document.locate(['pluginNodes', node, 'config']),
+								message: 'Plugin declares no config schema',
+							},
+						],
 					})
+				else nodes.push({ node, status: 'unverified', reason: 'Plugin declares no config schema' })
 				continue
 			}
 			const declaration = declared.get(pluginNodeIndexKey(owner))
@@ -116,12 +156,18 @@ export async function validateDeploymentFile(options: {
 					.flatMap((fields) => Object.values(fields).flat())
 					.map((issue) => {
 						const at = document.locate(['pluginNodes', node, 'config', ...issue.path])
-						return { path: issue.path, message: issue.message, line: at?.line, column: at?.column }
+						return {
+							stage: 'schema' as const,
+							path: issue.path,
+							message: issue.message,
+							line: at?.line,
+							column: at?.column,
+						}
 					})
 				nodes.push({ node, status: 'invalid', issues })
 			}
 		}
-		return { file, nodes }
+		return { file, document: structure, nodes }
 	} catch (error) {
 		if (
 			error instanceof InputBindingError &&

@@ -431,11 +431,15 @@ vp exec pluxel config validate --file ./pluxel.yaml
 vp exec pluxel config validate --file ./pluxel.yaml --application ./dist/app.mjs
 ```
 
+预检输出的 `document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文件或 schema 无效时命令以 1 退出。诊断给出 `yaml`、`deployment` 或 `schema` 阶段、原因及可定位的节点、字段和行列；缺少应用或绑定的节点显示 `unverified`。
+
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
+
+需要在建 fork 时同时保存初始配置时，把 `host.policy.get()` 成功回执的 `managedRevision` 和 `host.config.status().managedRevision` 分别作为 `host.forks.ensure(fork, { config, expectedManagedRevision, expectedConfigManagedRevision })` 的两项基线。移除 fork 也可传入这两个基线。任一过期时在保存或停止实例前返回 `revision_conflict`。
 
 Workbench、SDK 和插件业务方法通过拥有该节点的 Host 写入。管理查询展示保存输入、有效输入、覆盖来源和采用结果。插件自写入口只返回本声明的有效配置与提交状态。修改携带读取时的 `expectedManagedRevision`；`persistence` 表示保存结果，`application` 表示当前运行代是否采用。仅配置变化可由插件在当前实例接纳，缺少监听器或监听器失败会得到 `saved-not-applied`，停止中的节点为 `deferred`。已保存目标可用 `host.config.apply(owner, desiredRevision)` 重试采用。 [共享文件与外部修改](#共享文件与外部修改)
 
-可以在应用声明中设置 `vaultInventory: [{ owner: Bot.nodeAddress(), kv: true, blobs: true }]`。解锁后 Host 把已授权范围的键名写到同文件的根级 `vaultInventory`。也可显式 `await host.vaultInventory?.refresh()` 并查询 `status()`。清单里的时间记录上一次发布的名称集合，轮换值不会触发配置采用。
+可以在应用声明中设置 `vaultInventory: [{ owner: Bot.nodeAddress(), kv: true, blobs: true }]`。解锁后 Host 把已授权范围的键名写到同文件的根级 `vaultInventory`。也可显式 `await host.vaultInventory?.refresh()` 并查询 `status()`。清单里的时间记录上一次发布的名称集合，轮换值不会触发配置采用。 显式刷新会先处理尚未观察到的有效配置编辑，再写入名称；若文件有错误或策略待采用，刷新报告失败并保留文件。缩小公开范围后显式刷新会移除已撤回的条目，`vaultInventory: []` 可清空已有清单。以只读方式部署时，可先在可写的部署准备目录生成清单，再连同 YAML 发布。
 
 已认证的管理会话可用 `await management.security.vault.metadata({ owner: Bot.nodeAddress(), namespace: 'chat', kv: true, blobs: true })` 查询指定范围的当前状态。省略 `namespace` 查询节点的默认范围。只传 `kv: true` 时返回键名和 `exists`、`revision`、`source`、`writable`，包括已声明但缺少值的绑定；只传 `blobs: true` 时返回 blob 名称。响应不含 KV 值或 blob 内容。此查询不依赖 YAML 中是否发布过该范围。部署和轮换凭据见 [Vault](../plugin-development/vault.md)。
 

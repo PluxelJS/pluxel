@@ -37,7 +37,12 @@ import type {
 } from './coordinator'
 import type { HostStateSnapshot } from './policy'
 import { requireHostStateStore, requirePluginHostCoordinator } from './install'
-import type { HostConfigStore, HostConfigSource } from './config-store'
+import {
+	configRevisionConflict,
+	type HostConfigStore,
+	type HostConfigSource,
+	type ConfigRevisionNotice,
+} from './config-store'
 import { assertDataObject, mergeRecord, snapshotConfigInput } from './config-records'
 import type { HostInputMode } from './input-mode'
 import type { HostPersistenceResult } from './persistence'
@@ -142,11 +147,19 @@ export interface HostPluginConfig {
 	): Promise<HostPluginConfigResult>
 }
 
-export type HostConfigState = Readonly<{ readonly: boolean; document: DeploymentObservation }>
+export type HostConfigState = Readonly<{
+	readonly: boolean
+	managedRevision: string
+	document: DeploymentObservation
+}>
 
 export function readHostConfigState(ctx: Context): HostConfigState {
 	const service = requireConfigService(ctx) as HostConfigStore
-	return Object.freeze({ readonly: service.isReadonly, document: service.observation })
+	return Object.freeze({
+		readonly: service.isReadonly,
+		managedRevision: service.managedRevision,
+		document: service.observation,
+	})
 }
 
 type ConfigLookup =
@@ -217,63 +230,13 @@ export function lookupPluginConfig(
 	)
 }
 
-export type ConfigRevisionNotice = Readonly<{
-	managedRevision: string
-	desiredRevision: number
-	appliedRevision: number | null
-}>
-const configObservers = new WeakMap<
-	Context,
-	Map<string, Set<(notice: ConfigRevisionNotice) => void>>
->()
-
+export type { ConfigRevisionNotice } from './config-store'
 export function observePluginConfig(
 	ctx: Context,
 	owner: PluginNodeAddress,
 	listener: (notice: ConfigRevisionNotice) => void,
 ): () => void {
-	const key = pluginNodeIndexKey(owner)
-	let nodes = configObservers.get(ctx.root)
-	if (!nodes) {
-		nodes = new Map()
-		configObservers.set(ctx.root, nodes)
-	}
-	const listeners = nodes.get(key) ?? new Set()
-	listeners.add(listener)
-	nodes.set(key, listeners)
-	try {
-		const store = requireConfigService(ctx) as HostConfigStore
-		listener({
-			managedRevision: store.managedRevision,
-			desiredRevision: store.getConfigRevision(owner),
-			appliedRevision: store.getAppliedConfigRevision(owner),
-		})
-	} catch (error) {
-		listeners.delete(listener)
-		if (listeners.size === 0) nodes.delete(key)
-		throw error
-	}
-	return () => {
-		listeners.delete(listener)
-		if (listeners.size === 0) nodes.delete(key)
-	}
-}
-function announceConfig(ctx: Context, owner: PluginNodeAddress): void {
-	const listeners = configObservers.get(ctx.root)?.get(pluginNodeIndexKey(owner))
-	if (!listeners?.size) return
-	const store = requireConfigService(ctx) as HostConfigStore
-	const notice = Object.freeze({
-		managedRevision: store.managedRevision,
-		desiredRevision: store.getConfigRevision(owner),
-		appliedRevision: store.getAppliedConfigRevision(owner),
-	})
-	for (const listener of listeners) {
-		try {
-			listener(notice)
-		} catch (error) {
-			ctx.logger.error('Config revision observer failed', { error })
-		}
-	}
+	return (requireConfigService(ctx) as HostConfigStore).observeConfig(owner, listener)
 }
 export type ConfigAdoptionSource = 'file' | 'management' | 'plugin' | 'retry'
 type ApplyFailure = NonNullable<HostPluginConfigResultOk['applyFailure']>
@@ -348,7 +311,7 @@ function changeInput(
 	const candidate = mergeRecord(undefined, current ?? undefined)
 	const removed = removeConfigPaths(candidate, change.remove ?? [])
 	const next = mergeRecord(candidate, set)
-	if (Object.keys(next).length === 0 && (removed || (current === null && set === undefined)))
+	if (set === undefined && Object.keys(next).length === 0 && (removed || current === null))
 		return null
 	return snapshotConfigInput(next)
 }
@@ -593,7 +556,7 @@ async function mutatePluginConfig(
 						source,
 					)
 				: configApplicationState(ctx, owner)
-			if (staged.changed || staged.desiredChanged) announceConfig(ctx, owner)
+			if (staged.changed || staged.desiredChanged) store.notifyConfig(owner)
 			return {
 				ok: true,
 				persistence: staged.changed
@@ -606,20 +569,6 @@ async function mutatePluginConfig(
 		},
 		options,
 	)
-}
-
-function configRevisionConflict(
-	managedRevision: string,
-	expected: string | undefined,
-): Extract<HostPluginConfigResultErr, { code: 'revision_conflict' }> | undefined {
-	if (expected === undefined || expected === managedRevision) return undefined
-	return {
-		ok: false,
-		code: 'revision_conflict',
-		state: 'unchanged',
-		message: 'Managed config changed; refresh before editing.',
-		managedRevision,
-	}
 }
 
 /** External documents are validated completely before publishing any raw input or output. */
@@ -688,17 +637,14 @@ export async function reloadSavedConfig(
 					effective,
 				})
 			}
-			const observers = configObservers.get(ctx.root)
-			const changedOwners = observers
-				? [...owners.values()].filter(
-						(owner) =>
-							observers.has(pluginNodeIndexKey(owner)) &&
-							!configValueEqual(
-								store.getManagedInput(owner),
-								recordIndex.get(pluginNodeIndexKey(owner)) ?? null,
-							),
-					)
-				: []
+			const changedOwners = [...owners.values()].filter(
+				(owner) =>
+					store.isConfigObserved(owner) &&
+					!configValueEqual(
+						store.getManagedInput(owner),
+						recordIndex.get(pluginNodeIndexKey(owner)) ?? null,
+					),
+			)
 			let updates: ReturnType<HostConfigStore['acceptExternal']> = []
 			if (changedPolicy) {
 				await policy.adoptExternalPolicy(document.policy, () =>
@@ -726,7 +672,7 @@ export async function reloadSavedConfig(
 					address,
 				]),
 			).values())
-				announceConfig(ctx, owner)
+				store.notifyConfig(owner)
 		} catch (error) {
 			store.rejectExternal(error)
 			throw error
@@ -793,7 +739,8 @@ export async function pluginConfigApply(
 				store.getAppliedConfigRevision(owner) === revision
 					? configApplicationState(ctx, owner)
 					: await applyDesiredConfig(ctx, owner, session, output, revision, 'retry')
-			if ('report' in application) announceConfig(ctx, owner)
+			if ('report' in application)
+				store.notifyConfig(owner, application.application === 'saved-not-applied')
 			return {
 				ok: true,
 				...snapshot(store, owner, output),

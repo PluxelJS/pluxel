@@ -211,13 +211,19 @@ export function usePluginDependencyControls() {
 						const fork = { definition: base.definition, variant: 'fork' as const, forkId }
 						if (!forkPolicy(fork)?.canWrite || !overridePolicy(requirement)?.canWrite)
 							throw new Error('当前 Fork 或依赖选择由宿主策略控制')
+						if (config && !configStateQuery.data) throw new Error('配置基线尚未加载')
 						const result = await management.forks.ensure(
 							{
 								fork,
 								...(config && { config }),
 								selectFor: { consumer: owner, requirement },
 							},
-							{ expectedManagedRevision: statePolicy.managedRevision },
+							{
+								expectedManagedRevision: statePolicy.managedRevision,
+								...(config && {
+									expectedConfigManagedRevision: configStateQuery.data?.managedRevision,
+								}),
+							},
 						)
 						if (result.ok || result.state === 'unknown' || result.code === 'revision_conflict')
 							await refreshAll()
@@ -229,6 +235,7 @@ export function usePluginDependencyControls() {
 				},
 			),
 		[
+			configStateQuery.data,
 			forkPolicy,
 			management.forks,
 			owner,
@@ -248,6 +255,7 @@ export function usePluginDependencyControls() {
 						throw new Error('当前宿主的 Fork 策略或配置只读或尚未加载')
 					const result = await management.forks.remove(fork, {
 						expectedManagedRevision: statePolicy.managedRevision,
+						expectedConfigManagedRevision: configStateQuery.data?.managedRevision,
 					})
 					if (
 						result.ok ||
@@ -262,7 +270,15 @@ export function usePluginDependencyControls() {
 					throw error
 				}
 			}),
-		[canRemoveFork, statePolicy, management.forks, ownerKey, refreshAll, runPending],
+		[
+			canRemoveFork,
+			configStateQuery.data,
+			statePolicy,
+			management.forks,
+			ownerKey,
+			refreshAll,
+			runPending,
+		],
 	)
 
 	const requirements = requirementsQuery.data ?? null

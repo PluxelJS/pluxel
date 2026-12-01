@@ -8,13 +8,19 @@ export function cloneJson<T>(value: T): T {
 		if (!input || typeof input !== 'object' || seen.has(input))
 			throw new VaultError('INVALID_FORMAT', 'Vault values must be finite acyclic JSON data.')
 		const prototype = Object.getPrototypeOf(input)
+		const names = Object.getOwnPropertyNames(input)
+		const keys = Object.keys(input)
 		if (
 			Object.getOwnPropertySymbols(input).length > 0 ||
-			(Array.isArray(input) && Object.keys(input).length !== input.length)
+			(Array.isArray(input)
+				? names.length !== input.length + 1 ||
+					keys.length !== input.length ||
+					keys.some((key, index) => key !== String(index))
+				: names.length !== keys.length)
 		)
 			throw new VaultError(
 				'INVALID_FORMAT',
-				'Vault values cannot contain symbols or sparse arrays.',
+				'Vault values must contain only enumerable JSON fields and dense array indices.',
 			)
 		if (!Array.isArray(input) && prototype !== Object.prototype && prototype !== null)
 			throw new VaultError('INVALID_FORMAT', 'Vault values must be plain JSON data.')
@@ -23,7 +29,7 @@ export function cloneJson<T>(value: T): T {
 			const output: Record<string, unknown> | unknown[] = Array.isArray(input)
 				? []
 				: Object.create(null)
-			for (const key of Object.keys(input)) {
+			for (const key of keys) {
 				const descriptor = Object.getOwnPropertyDescriptor(input, key)!
 				if (!('value' in descriptor))
 					throw new VaultError('INVALID_FORMAT', 'Vault values cannot contain accessors.')
@@ -47,4 +53,18 @@ export function freezeJson<T>(input: T): T {
 		Object.freeze(input)
 	}
 	return input
+}
+
+/** Compare validated immutable JSON values after an external replacement reuses a revision. */
+export function sameJson(left: unknown, right: unknown): boolean {
+	if (left === right) return true
+	if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+	if (Array.isArray(left) !== Array.isArray(right)) return false
+	const a = left as Record<string, unknown>
+	const b = right as Record<string, unknown>
+	const keys = Object.keys(a)
+	return (
+		keys.length === Object.keys(b).length &&
+		keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
+	)
 }

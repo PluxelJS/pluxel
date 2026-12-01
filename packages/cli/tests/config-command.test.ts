@@ -49,9 +49,40 @@ export default () => ({plugins:[{plugin:Bot}],prepare(){throw new Error('unexpec
 			)
 		await writeFile(join(root, 'pluxel.yaml'), source('!bigint 1'))
 		const structural = await validate()
-		expect(JSON.parse(structural.stdout).nodes[0].status).toBe('unverified')
+		expect(JSON.parse(structural.stdout)).toMatchObject({
+			document: { status: 'valid' },
+			nodes: [{ status: 'unverified' }],
+		})
 		const checked = await validate('--application', 'app.mjs')
 		expect(JSON.parse(checked.stdout).nodes[0].status).toBe('valid')
+		for (const [input, stage, field, line] of [
+			[source('!not-a-tag 1'), 'yaml', 'count', 5],
+			[source('9007199254740993'), 'yaml', 'count', 5],
+			[source('1').replace('config:', 'unexpected:'), 'deployment', 'unexpected', 4],
+		] as const) {
+			await writeFile(join(root, 'pluxel.yaml'), input)
+			const failure = await validate().then(
+				() => {
+					throw new Error('Expected invalid deployment file')
+				},
+				(error: { code: number; stdout: string }) => {
+					expect(error.code).toBe(1)
+					return JSON.parse(error.stdout)
+				},
+			)
+			expect(failure).toMatchObject({
+				document: {
+					status: 'invalid',
+					issue: {
+						stage,
+						node: 'package:offline-test::Bot',
+						path: expect.arrayContaining([field]),
+						line,
+						column: expect.any(Number),
+					},
+				},
+			})
+		}
 		await writeFile(join(root, 'pluxel.yaml'), source('1'))
 		await expect(validate('--application', 'app.mjs')).rejects.toMatchObject({
 			code: 1,

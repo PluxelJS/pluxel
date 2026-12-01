@@ -108,8 +108,15 @@ describe('management protocol validation', () => {
 	})
 
 	it('validates config write policy without invoking accessors', () => {
-		expect(parseConfigState({ readonly: true, document: { state: 'session' } })).toEqual({
+		expect(
+			parseConfigState({
+				readonly: true,
+				managedRevision: 'config:1',
+				document: { state: 'session' },
+			}),
+		).toEqual({
 			readonly: true,
+			managedRevision: 'config:1',
 			document: { state: 'session' },
 		})
 		const getter = vi.fn(() => false)

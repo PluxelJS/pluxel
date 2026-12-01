@@ -30,6 +30,18 @@ function invalid(): never {
 	throw new VaultError('INVALID_FORMAT', 'Invalid Vault release record or format.')
 }
 
+function allowsFields(row: object, fields: readonly string[]): boolean {
+	return Reflect.ownKeys(row).every((key) => {
+		const descriptor = Object.getOwnPropertyDescriptor(row, key)!
+		return (
+			typeof key === 'string' &&
+			fields.includes(key) &&
+			descriptor.enumerable &&
+			'value' in descriptor
+		)
+	})
+}
+
 function indexRelease(data: unknown): ReleaseData {
 	if (
 		!data ||
@@ -38,6 +50,7 @@ function indexRelease(data: unknown): ReleaseData {
 		data.version !== 1 ||
 		!('kind' in data) ||
 		data.kind !== 'pluxel.vault.release' ||
+		!allowsFields(data, ['version', 'kind', 'records']) ||
 		!('records' in data) ||
 		!Array.isArray(data.records)
 	)
@@ -59,6 +72,7 @@ function indexRelease(data: unknown): ReleaseData {
 			row.namespace === undefined ? base : base + '~' + encodeURIComponent(row.namespace)
 		validateKey(row.key)
 		if (row.kind === 'kv') {
+			if (!allowsFields(row, ['owner', 'namespace', 'key', 'kind', 'revision', 'value'])) invalid()
 			if (!Number.isSafeInteger(row.revision) || row.revision < 1) invalid()
 			const state = namespaces.get(scope) ?? emptyNamespace()
 			if (Object.hasOwn(state.revisions, row.key)) invalid()
@@ -67,6 +81,7 @@ function indexRelease(data: unknown): ReleaseData {
 			namespaces.set(scope, state)
 		} else if (row.kind === 'blob') {
 			if (
+				!allowsFields(row, ['owner', 'namespace', 'key', 'kind', 'data']) ||
 				typeof row.data !== 'string' ||
 				row.data.length % 4 ||
 				!/^[A-Za-z0-9+/]*={0,2}$/.test(row.data) ||
@@ -96,6 +111,18 @@ export async function sealVault(
 		kind: 'pluxel.vault.release',
 		version: 1,
 		records: records.map((row) => {
+			if (
+				!row ||
+				typeof row !== 'object' ||
+				!allowsFields(row, [
+					'owner',
+					'namespace',
+					'kind',
+					'key',
+					...(row.kind === 'kv' ? ['revision', 'value'] : ['bytes']),
+				])
+			)
+				invalid()
 			const scope = {
 				owner: formatPluginNodeReference(row.owner),
 				namespace: row.namespace,
@@ -153,7 +180,7 @@ export async function openRelease(ciphertext: Uint8Array, identity?: string): Pr
 		if (plain.length > MAX_RELEASE_PLAIN_BYTES) invalid()
 		return indexRelease(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)))
 	} catch (cause) {
-		if (cause instanceof VaultError) throw cause
+		if (cause instanceof VaultError && cause.code === 'INVALID_FORMAT') throw cause
 		throw new VaultError('INVALID_FORMAT', 'Invalid Vault release data.', { cause })
 	} finally {
 		plain.fill(0)

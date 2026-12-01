@@ -122,6 +122,6 @@ export default defineHostApplication((startup) => ({
 
 ### 在运行中持久轮换
 
-Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenfs.durableMounts` 声明覆盖 `services/vault/` 的持久挂载。新挂载可显式传入 `seed: ciphertext` 和对应 `deployIdentity`，首次打开发布完整种子；后续启动读取挂载中的实际状态。每个节点、命名空间各有自己的 KV 快照，单个 blob 独立保存。备份或恢复时停写并复制整个 Vault 目录。 [文件后端](../host/configuration.md#选择文件后端)
+Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenfs.durableMounts` 声明覆盖 `services/vault/` 的持久挂载。新挂载可显式传入 `seed: ciphertext` 和对应 `deployIdentity`，首次打开在暂存目录写入并回读校验整份种子，再发布挂载。已有库直接使用挂载中的状态。初始化遇到未识别的旧文件会报错并保留原目录，部署方可选择新的空挂载。每个节点、命名空间各有自己的 KV 快照，单个 blob 独立保存。备份或恢复时停写并复制整个 Vault 目录。 [文件后端](../host/configuration.md#选择文件后端)
 
 调用方需要恢复时捕获 `VaultError` 并检查 `code`。例如密文包缺身份为 `MISSING_IDENTITY`，现有挂载锁定为 `ACCESS_DENIED`，认证失败为 `DECRYPT_FAILED`，内容非法为 `INVALID_FORMAT`，条件写入冲突为 `REVISION_CONFLICT`。

@@ -12,7 +12,11 @@ export function immutableConfigRecord(value: Readonly<ConfigRecord>): Readonly<C
 	return cloneConfigValue(value) as Readonly<ConfigRecord>
 }
 
-const attachmentSymbols = new WeakMap<object, ReadonlySet<symbol>>()
+type AttachmentProperties = {
+	symbols: ReadonlySet<symbol>
+	sliceConstructor?: PropertyDescriptor
+}
+const attachmentProperties = new WeakMap<object, AttachmentProperties>()
 const snapshots = new WeakSet<object>()
 const attachments = new WeakSet<object>()
 const mutable = new WeakSet<object>()
@@ -95,26 +99,12 @@ export function cloneConfigValue(
 				(Object.getPrototypeOf(value) === Blob.prototype ||
 					(typeof File !== 'undefined' && Object.getPrototypeOf(value) === File.prototype))
 			) {
-				const proto = Object.getPrototypeOf(value)
-				let intrinsic = attachmentSymbols.get(proto)
-				if (!intrinsic) {
-					const reference =
-						typeof File !== 'undefined' && value instanceof File
-							? new File([], '', { lastModified: 0 })
-							: new Blob()
-					intrinsic = new Set(Object.getOwnPropertySymbols(reference))
-					attachmentSymbols.set(proto, intrinsic)
-				}
-				if (
-					Object.getOwnPropertyNames(value).length > 0 ||
-					Object.getOwnPropertySymbols(value).some((key) => !intrinsic.has(key))
-				)
-					throw new TypeError(`[ConfigService] Unexpected attachment property at ${path}`)
+				assertAttachmentProperties(value, path)
 				// Standard Blob bytes and File metadata are immutable. Clone the wrapper before exposing it.
 				const attachment =
 					typeof File !== 'undefined' && value instanceof File
 						? new File([value], value.name, { type: value.type, lastModified: value.lastModified })
-						: value.slice(0, value.size, value.type)
+						: new Blob([value], { type: value.type })
 				blobSource.set(attachment, blobSource.get(value) ?? value)
 				copy = attachment
 			} else throw new TypeError(`[ConfigService] Unsupported config value at ${path}`)
@@ -171,6 +161,42 @@ export function cloneConfigValue(
 		return Object.freeze(out)
 	} finally {
 		ancestors.delete(value)
+	}
+}
+
+function assertAttachmentProperties(value: Blob, path: string): void {
+	const prototype = Object.getPrototypeOf(value)
+	let intrinsic = attachmentProperties.get(prototype)
+	if (!intrinsic) {
+		const reference =
+			typeof File !== 'undefined' && value instanceof File
+				? new File([], '', { lastModified: 0 })
+				: new Blob()
+		intrinsic = {
+			symbols: new Set(Object.getOwnPropertySymbols(reference)),
+			// Node's native Blob.slice() adds this own descriptor, while browser Blobs inherit it.
+			sliceConstructor:
+				prototype === Blob.prototype
+					? Object.getOwnPropertyDescriptor(reference.slice(), 'constructor')
+					: undefined,
+		}
+		attachmentProperties.set(prototype, intrinsic)
+	}
+	for (const key of Reflect.ownKeys(value)) {
+		const actual = Object.getOwnPropertyDescriptor(value, key)!
+		if (typeof key === 'symbol' && intrinsic.symbols.has(key) && 'value' in actual) continue
+		const expected = intrinsic.sliceConstructor
+		if (
+			key === 'constructor' &&
+			expected &&
+			'value' in actual &&
+			actual.value === expected.value &&
+			actual.writable === expected.writable &&
+			actual.enumerable === expected.enumerable &&
+			actual.configurable === expected.configurable
+		)
+			continue
+		throw new TypeError(`[ConfigService] Unexpected attachment property at ${path}`)
 	}
 }
 

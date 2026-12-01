@@ -27,7 +27,7 @@ import {
 	type PluginApplyReport,
 } from './coordinator'
 import { listForkIds } from './state-helpers'
-import type { HostConfigStore } from './config-store'
+import { configRevisionConflict, type HostConfigStore } from './config-store'
 
 class ForkMetadataPersistenceError extends Error {
 	constructor(
@@ -111,10 +111,15 @@ export type ForkRemoveResult =
 			message: string
 	  }
 
+export type HostForkOperationOptions = HostOperationOptions & {
+	/** Conditional baseline for fork configuration, independent of the policy managed revision. */
+	readonly expectedConfigManagedRevision?: string
+}
+
 export async function ensureFork(
 	ctx: Context,
 	fork: PluginForkNodeAddress,
-	options: HostOperationOptions & {
+	options: HostForkOperationOptions & {
 		/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
 		autoStart?: boolean
 		/** Sparse initial input for a newly persisted fork. */
@@ -149,6 +154,12 @@ export async function ensureFork(
 			'fork-ensure',
 			async (session): Promise<ForkEnsureResult> => {
 				session.validateRuntimeStatePatch(patch, options.expectedManagedRevision)
+				const store = requireConfigService(ctx) as HostConfigStore
+				const conflict = configRevisionConflict(
+					store.managedRevision,
+					options.expectedConfigManagedRevision,
+				)
+				if (conflict) return conflict
 				const update = (onGraphCommitted?: () => void) =>
 					session.update({
 						statePatch: patch,
@@ -159,7 +170,6 @@ export async function ensureFork(
 				let report: PluginApplyReport
 				if (options.config === undefined) report = await update()
 				else {
-					const store = requireConfigService(ctx) as HostConfigStore
 					const authority = pluginCatalogEntry(coordinator.catalogSnapshot(), node.definition)
 						?.candidate.declaration.config
 					if (!authority)
@@ -221,6 +231,7 @@ export async function ensureFork(
 								() =>
 									update(() => {
 										store.confirmManagedConfig(transaction)
+										store.notifyConfig(node)
 									}),
 							)
 						} finally {
@@ -245,7 +256,7 @@ export async function ensureFork(
 export async function removeFork(
 	ctx: Context,
 	fork: PluginForkNodeAddress,
-	options?: HostOperationOptions,
+	options?: HostForkOperationOptions,
 ): Promise<ForkRemoveResult> {
 	const node = parseForkAddress(fork)
 	if (!node) return invalidFork('Invalid fork node address')
@@ -261,12 +272,18 @@ export async function removeFork(
 					{ type: 'remove-fork', node },
 				)
 				session.validateRuntimeStatePatch(removalPatch, options?.expectedManagedRevision)
+				const store = requireConfigService(ctx) as HostConfigStore
+				const conflict = configRevisionConflict(
+					store.managedRevision,
+					options?.expectedConfigManagedRevision,
+				)
+				if (conflict) return conflict
 				const state = session.runtimeStateSnapshot()
 				if (!listForkIds(state, node.definition).includes(node.forkId)) {
 					return { ok: true, status: 'already-absent', node }
 				}
 				// Reject readonly metadata before stopping a generation.
-				;(requireConfigService(ctx) as HostConfigStore).assertManagedMutation()
+				store.assertManagedMutation()
 				phase = 'stop'
 				stopReport = await session.update({
 					lifecycleCommands: [{ address: node, desiredState: 'stopped' }],

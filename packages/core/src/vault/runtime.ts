@@ -1,6 +1,5 @@
 import type { Context, RootContext } from '../context/Context'
 import type { FsService } from '../fs/service'
-import { parsePluginNodeAddress } from '../plugins/runtime/identity'
 import type { VaultService } from './service'
 import type {
 	VaultAdminApi,
@@ -15,7 +14,7 @@ import type {
 } from './types'
 import { runVaultOperation } from './operation'
 import { cloneJson } from './value'
-import { snapshotVaultBindings } from './bindings'
+import { snapshotVaultBindings, snapshotVaultMetadataScope } from './bindings'
 import { namespaceFrom, blobFile, sealedBlobPath, validateKey, ownerNamespace } from './paths'
 import { VaultError } from './error'
 
@@ -63,14 +62,9 @@ export class VaultRuntime {
 					this.listeners.delete(listener)
 				}
 			},
-			metadata: async ({ owner, namespace, kv, blobs }: VaultMetadataScope) => {
-				if (
-					(kv !== undefined && typeof kv !== 'boolean') ||
-					(blobs !== undefined && typeof blobs !== 'boolean') ||
-					(kv !== true && blobs !== true)
-				)
-					throw new VaultError('INVALID_CONFIG', 'Select KV or blobs for Vault metadata.')
-				const id = ownerNamespace(parsePluginNodeAddress(owner), namespace)
+			metadata: async (scope: VaultMetadataScope) => {
+				const { owner, namespace, kv, blobs } = snapshotVaultMetadataScope(scope)
+				const id = ownerNamespace(owner, namespace)
 				return run(async (v) => {
 					await v.prepare()
 					return v.metadata(id, { kv, blobs })

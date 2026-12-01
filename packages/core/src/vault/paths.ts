@@ -57,9 +57,15 @@ export function blobFile(scope: string, name: string): string {
 }
 
 export function blobName(hex: string): string {
-	const name = new TextDecoder('utf-8', { fatal: true }).decode(hexToBytes(hex))
-	validateKey(name)
-	return name
+	try {
+		if (hex !== hex.toLowerCase())
+			throw new VaultError('INVALID_FORMAT', 'Noncanonical Vault blob filename.')
+		const name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(hexToBytes(hex))
+		validateKey(name)
+		return name
+	} catch (cause) {
+		throw new VaultError('INVALID_FORMAT', 'Invalid Vault blob filename.', { cause })
+	}
 }
 
 export function sealedBlobPath(scope: string, name: string): string {

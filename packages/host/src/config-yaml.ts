@@ -1,4 +1,5 @@
-import { loadDeploymentYaml, isDeploymentMapping } from './deployment-yaml'
+import { immutableConfigRecord } from '@pluxel/core/internal/config-values'
+import { loadDeploymentYaml, dumpDeploymentYaml, isDeploymentMapping } from './deployment-yaml'
 
 /** Read a single configuration mapping with the same scalar and collection tags as pluxel.yaml. */
 export function parseConfigYaml(text: string): Readonly<Record<string, unknown>> {
@@ -8,4 +9,8 @@ export function parseConfigYaml(text: string): Readonly<Record<string, unknown>>
 }
 
 /** Render the saved input for an editor using the deployment document's canonical tags. */
-export { dumpDeploymentYaml as stringifyConfigYaml } from './deployment-yaml'
+export async function stringifyConfigYaml(
+	value: Readonly<Record<string, unknown>>,
+): Promise<string> {
+	return dumpDeploymentYaml(immutableConfigRecord(value))
+}
