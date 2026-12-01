@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import {
 	BasePlugin,
 	comparePluginNodeAddress,
@@ -68,6 +69,7 @@ class AuditFixture extends BasePlugin {
 
 interface EnginePlan {
 	readonly allowed: boolean
+	readonly cached?: PermissionEngine.Runtime['cached']
 	provide?(decisions: PermissionEngine.Decisions): void | Promise<void>
 	read?(context: Perm.Context): Promise<boolean>
 	view?(): PermissionEngine.View
@@ -87,6 +89,7 @@ class EngineFixture extends BasePlugin {
 		const plan = this.plan
 		this.ctx.effects.defer(() => plan.stop?.(), { phase: 'shutdown' })
 		const decisions = this.slot.provide({
+			cached: plan.cached,
 			can: async (_action, context) => (plan.read ? plan.read(context) : plan.allowed),
 			access: async () =>
 				plan.view
@@ -192,6 +195,20 @@ it('validates every batch handle while short-circuiting policy decisions', async
 	expect(() => view.canAll(missing)).toThrow(TypeError)
 	expect(() => view.canAny(missing)).toThrow(TypeError)
 	expect(() => view.checkMany(missing)).toThrow(TypeError)
+	const inherited = Array<Perm.Handle>(1)
+	Object.setPrototypeOf(inherited, [read])
+	expect(() => view.checkMany(inherited)).toThrow('Missing permission action at index 0')
+	const own = Array<Perm.Handle>(1)
+	Object.defineProperty(own, 0, { value: read, enumerable: false })
+	expect(view.checkMany(own)).toEqual([true])
+	const changing = [read, exportReport]
+	Object.defineProperty(changing, 0, {
+		get() {
+			changing.pop()
+			return read
+		},
+	})
+	expect(() => view.canAny(changing)).toThrow('Missing permission action at index 1')
 
 	const controller = new AbortController()
 	const cancellable = await report.perm.access(event.withSignal(controller.signal))
@@ -228,6 +245,12 @@ it('distinguishes denial, invalid decisions and provider errors in single and sn
 	}
 	await expect(report.perm.can(handle, event)).rejects.toBe(failure)
 	expect(() => view.can(handle)).toThrow(failure)
+
+	// @ts-expect-error JavaScript providers can accidentally implement a synchronous decision as async.
+	decide = async () => {
+		throw failure
+	}
+	expect(() => view.can(handle)).toThrow(TypeError)
 })
 
 it('rejects malformed provider metadata and enforces the published expiry', async () => {
@@ -254,13 +277,116 @@ it('rejects malformed provider metadata and enforces the published expiry', asyn
 		supplied = { ...valid, ...invalid }
 		await expect(perm.access(event)).rejects.toThrow(TypeError)
 	}
+	for (const field of ['policyRevision', 'expiresAt', 'isFresh']) {
+		supplied = { ...valid, [field]: Promise.reject(new Error(`asynchronous ${field}`)) }
+		await expect(perm.access(event)).rejects.toThrow(TypeError)
+	}
 	let now = Date.now()
 	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-	supplied = { ...valid, expiresAt: now + 1 }
+	let revision = 0
+	let deadline = now
+	supplied = {
+		...valid,
+		get policyRevision() {
+			return ++revision
+		},
+		get expiresAt() {
+			return ++deadline
+		},
+	}
 	const view = await perm.access(event)
+	expect(view.policyRevision).toBe(1)
+	expect(view.expiresAt).toBe(now + 1)
 	now++
 	expect(view.isFresh).toBe(false)
 	expect(() => view.can(handles.read)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+})
+
+it('checks a synchronous provider decision before delivering it', async () => {
+	let now = 100
+	using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+	let fresh = true
+	const decide = vi.fn(() => true)
+	enginePlan = {
+		allowed: true,
+		view: () => ({
+			policyRevision: 1,
+			expiresAt: 101,
+			get isFresh() {
+				return fresh
+			},
+			can: decide,
+		}),
+	}
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+	const controller = new AbortController()
+	const reason = new Error('cancelled by the decision')
+	const cancelled = await perm.access(event.withSignal(controller.signal))
+	decide.mockImplementationOnce(() => {
+		controller.abort(reason)
+		return true
+	})
+	expect(() => cancelled.can(handles.read)).toThrow(reason)
+
+	const view = await perm.access(event)
+	decide.mockImplementationOnce(() => {
+		fresh = false
+		return true
+	})
+	expect(() => view.can(handles.read)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	fresh = true
+	const timed = await perm.access(event)
+	decide.mockImplementationOnce(() => {
+		now = 101
+		return true
+	})
+	expect(() => timed.can(handles.read)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => timed.can(handles.read)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(decide).toHaveBeenCalledTimes(3)
+})
+
+it('observes Host changes made by the final provider freshness getter', async () => {
+	let onFresh: (() => void) | undefined
+	const read = vi.fn(() => ({
+		policyRevision: 1,
+		expiresAt: null,
+		get isFresh() {
+			const callback = onFresh
+			onFresh = undefined
+			callback?.()
+			return true
+		},
+		can: () => true,
+	}))
+	enginePlan = { allowed: true, view: read }
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+	const root = host.ctx.service(Perm)
+	onFresh = () => root.registerScope(definePerm.scope('reports.at-bind', String))
+	const view = await perm.access(event)
+	expect(view.isFresh).toBe(true)
+	expect(read).toHaveBeenCalledTimes(2)
+	onFresh = () => {
+		onFresh = () => root.registerScope(definePerm.scope('reports.at-return', String))
+	}
+	expect(() => view.checkMany([handles.read])).toThrow(
+		expect.objectContaining({ code: 'STALE_VIEW' }),
+	)
+
+	const controller = new AbortController()
+	const context = event.withSignal(controller.signal)
+	const cancellable = await perm.access(context)
+	onFresh = () => controller.abort(Number.NaN)
+	expect(cancellable.isFresh).toBe(false)
+	const duringBinding = new AbortController()
+	const reason = new Error('cancelled by provider freshness')
+	onFresh = () => duringBinding.abort(reason)
+	await expect(perm.access(event.withSignal(duringBinding.signal))).rejects.toBe(reason)
 })
 
 it('shares a generation view with its Part and in a caller view, while forks retain distinct handles', async () => {
@@ -336,6 +462,52 @@ class IntegerClaim extends BasePlugin {
 	readonly key = this.perm.registerScope(contestedInteger)
 	readonly actions = this.perm.registerActions(reportActions)
 }
+
+@Plugin({ forkable: true })
+class ForkPolicy extends BasePlugin {
+	protected override init() {
+		const node = this.ctx.pluginInfo.nodeAddress
+		this.ctx.service(Perm).registerActions(
+			definePerm.actions({
+				read: {
+					action: 'fork.read',
+					description: 'Read',
+					defaultEffect: node.variant === 'fork' && node.forkId === 'restricted' ? 'deny' : 'allow',
+				},
+			}),
+		)
+	}
+}
+
+it('rejects competing fork declarations and publishes a replacement without rewriting other definitions', async () => {
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	const primary = host.fork(ForkPolicy, 'primary')
+	const restricted = host.fork(ForkPolicy, 'restricted')
+	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture).start(primary)
+	await host.commit()
+	const { slot } = host.require(EngineFixture)
+	const before = slot.catalog
+	const key = formatPluginDefinitionReference(ForkPolicy.address())
+	const reports = formatPluginDefinitionReference(ReportFixture.address())
+	const original = before.action(key, 'fork.read')
+	const report = before.action(reports, 'report.read')
+	expect(original?.defaultEffect).toBe('allow')
+	expect(report).toBeDefined()
+
+	host.start(restricted)
+	const failed = await host.commitAllowFail()
+	assertPluginLifecycleIssue(failed, restricted, {
+		kind: 'start-failed',
+		message: /conflicting declarations/i,
+	})
+	expect(slot.catalog).toBe(before)
+
+	host.stop(primary).start(restricted)
+	await host.commit()
+	expect(slot.catalog.action(key, 'fork.read')?.defaultEffect).toBe('deny')
+	expect(slot.catalog.action(reports, 'report.read')).toBe(report)
+	expect(before.action(key, 'fork.read')).toBe(original)
+})
 
 @Plugin()
 class InitRejected extends BasePlugin {
@@ -532,6 +704,144 @@ it('rejects a pending context until commit and releases a losing candidate key a
 		message: /conflicting types/i,
 	})
 	await expect(reports.perm.can(reports.handles.read, pendingClaim!)).rejects.toThrow(TypeError)
+})
+
+it('keeps cancellations independent when callers reuse scoped events', async () => {
+	const observed: AbortSignal[] = []
+	enginePlan = {
+		allowed: true,
+		async read(call) {
+			observed.push(call.signal!)
+			return true
+		},
+	}
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
+	await host.commit()
+	const report = host.require(ReportFixture)
+	const first = new AbortController()
+	const other = new AbortController()
+	const scoped = event.with(report.project, 'A')
+	const incoming = scoped.withSignal(first.signal)
+	const peer = scoped.withSignal(other.signal)
+	for (const context of [incoming, peer, incoming])
+		expect(await report.perm.can(report.handles.read, context)).toBe(true)
+	const reason = new Error('first event stopped')
+	first.abort(reason)
+	expect(observed.map((signal) => signal.aborted)).toEqual([true, false, true])
+	expect(observed[0]!.reason).toBe(reason)
+	await expect(report.perm.can(report.handles.read, incoming)).rejects.toBe(reason)
+	expect(await report.perm.can(report.handles.read, peer)).toBe(true)
+})
+
+it('uses resident decisions and views and observes cancellation before either promise settles', async () => {
+	const controller = new AbortController()
+	const context = event.withSignal(controller.signal)
+	const decide = vi.fn((_action: PermissionEngine.Action, _context: Perm.Context) => false)
+	const snapshot: PermissionEngine.View = {
+		policyRevision: 2,
+		expiresAt: null,
+		isFresh: true,
+		can: () => false,
+	}
+	const access = vi.fn((_context: Perm.Context) => snapshot)
+	const read = vi.fn(async () => true)
+	const view = vi.fn(() => ({ ...snapshot, can: () => true }))
+	enginePlan = { allowed: true, cached: { can: decide, access }, read, view }
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+
+	expect(await perm.can(handles.read, context)).toBe(false)
+	expect(decide.mock.calls[0]![1]).toBe(context)
+	decide.mockReturnValue(true)
+	expect(await perm.can(handles.read, context)).toBe(true)
+	const bound = await perm.access(context)
+	expect(access.mock.calls[0]![0]).toBe(context)
+	expect(bound.can(handles.read)).toBe(false)
+
+	const decision = perm.can(handles.read, context)
+	const binding = perm.access(context)
+	const reason = new Error('cancelled after the synchronous read')
+	controller.abort(reason)
+	await expect(decision).rejects.toBe(reason)
+	await expect(binding).rejects.toBe(reason)
+	expect(() => bound.can(handles.read)).toThrow(reason)
+	expect(read).not.toHaveBeenCalled()
+	expect(view).not.toHaveBeenCalled()
+})
+
+it('forwards a cache miss with the live composite signal and rejects asynchronous cache results', async () => {
+	const controller = new AbortController()
+	const context = event.withSignal(controller.signal)
+	const read = vi.fn(async (_call: Perm.Context) => true)
+	const decide = vi.fn<() => boolean | undefined>(() => undefined)
+	const access = vi.fn<() => PermissionEngine.View | undefined>(() => undefined)
+	enginePlan = { allowed: true, cached: { can: decide, access }, read }
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+	expect(await perm.can(handles.read, context)).toBe(true)
+	const fallback = await perm.access(context)
+	expect(fallback.can(handles.read)).toBe(true)
+	const forwarded = read.mock.calls[0]![0].signal!
+	expect(forwarded).toBeInstanceOf(AbortSignal)
+	expect(forwarded).not.toBe(controller.signal)
+	// @ts-expect-error JavaScript providers can violate the synchronous read contract.
+	decide.mockReturnValue(Promise.resolve(true))
+	const foreignRejection = runInNewContext(
+		'() => Promise.reject(new Error("invalid asynchronous view"))',
+	) as () => Promise<never>
+	// @ts-expect-error A provider from another realm can also violate the synchronous read contract.
+	access.mockImplementation(foreignRejection)
+	await expect(perm.can(handles.read, context)).rejects.toThrow(TypeError)
+	await expect(perm.access(context)).rejects.toThrow(TypeError)
+	expect(read).toHaveBeenCalledTimes(1)
+	decide.mockReturnValue(undefined)
+	const other = new AbortController()
+	await perm.can(handles.read, event.withSignal(other.signal))
+	const providerFirst = read.mock.calls[1]![0].signal!
+	const reason = new Error('caller stopped')
+	controller.abort(reason)
+	host.stop(EngineFixture)
+	await host.commit()
+	expect(forwarded.reason).toBe(reason)
+	expect(providerFirst.aborted).toBe(true)
+	const stopped = providerFirst.reason
+	other.abort(reason)
+	expect(providerFirst.reason).toBe(stopped)
+})
+
+it('retries resident results when the catalog changes or the selected policy view expires', async () => {
+	const decide = vi.fn(() => false).mockReturnValueOnce(true)
+	const current: PermissionEngine.View = {
+		policyRevision: 2,
+		expiresAt: null,
+		isFresh: true,
+		can: () => false,
+	}
+	const prior = { ...current, policyRevision: 1 }
+	const access = vi.fn(() => current).mockReturnValueOnce(prior)
+	enginePlan = { allowed: true, cached: { can: decide, access } }
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
+	await host.commit()
+	const { perm, handles } = host.require(ReportFixture)
+
+	const decision = perm.can(handles.read, event)
+	host.ctx.service(Perm).registerScope(definePerm.scope('reports.late', String))
+	expect(await decision).toBe(false)
+	expect(decide).toHaveBeenCalledTimes(2)
+
+	const binding = perm.access(event)
+	prior.isFresh = false
+	const rebound = await binding
+	expect(rebound.policyRevision).toBe(2)
+	expect(access).toHaveBeenCalledTimes(2)
+	access.mockReturnValue({ ...current, isFresh: false })
+	await expect(perm.access(event)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
 })
 
 it('admits the engine after commit, releases failed reservations, and drains the old instance before replacement', async () => {

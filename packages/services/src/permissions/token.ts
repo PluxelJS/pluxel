@@ -9,7 +9,7 @@ import type {
 import type { ScopeCatalog } from './scope'
 
 export declare const contextBrand: unique symbol
-declare const handleBrand: unique symbol
+export declare const handleBrand: unique symbol
 declare const keyBrand: unique symbol
 declare const selectorBrand: unique symbol
 
@@ -123,6 +123,14 @@ export declare namespace PermissionEngine {
 	}
 
 	export interface Runtime {
+		/**
+		 * Optional synchronous reads from resident policy. Return undefined to request the
+		 * regular read. The context belongs to the caller and must not be retained for I/O.
+		 */
+		readonly cached?: {
+			can?(action: Action, context: Perm.Context): boolean | undefined
+			access?(context: Perm.Context): View | undefined
+		}
 		can(action: Action, context: Perm.Context): Promise<boolean>
 		access(context: Perm.Context): Promise<View>
 	}
@@ -132,6 +140,7 @@ export declare namespace PermissionEngine {
 		readonly policyRevision: number
 		/** A finite Unix timestamp in milliseconds, or null for no time-based expiry. */
 		readonly expiresAt: number | null
+		/** Whether the provider still accepts this policy snapshot. The Host also checks its catalog and expiresAt. */
 		readonly isFresh: boolean
 		can(action: Action): boolean
 	}

@@ -1,21 +1,20 @@
-import { formatPluginDefinitionReference, parsePluginDefinitionAddress } from '@pluxel/core'
+import {
+	formatPluginDefinitionReference,
+	parsePluginDefinitionAddress,
+	type PluginDefinitionAddress,
+} from '@pluxel/core'
 import { isActionName } from './definition'
 import type { ScopeCatalog } from './scope'
 import type { PermissionEngine } from './token'
 
 export type ActionIndex = Map<string, Map<string, PermissionEngine.Action>>
 
-export function addressKey({ definition, action }: PermissionEngine.Address) {
+export function readAddress({
+	definition,
+	action,
+}: PermissionEngine.Address): PermissionEngine.Address {
 	if (!isActionName(action)) throw new TypeError('Invalid permission action')
-	return {
-		definitionKey: formatPluginDefinitionReference(parsePluginDefinitionAddress(definition)),
-		action,
-	}
-}
-
-export function actionAt(catalog: PermissionCatalog, address: PermissionEngine.Address) {
-	const key = addressKey(address)
-	return catalog.action(key.definitionKey, key.action)
+	return { definition: parsePluginDefinitionAddress(definition), action }
 }
 
 export function sameAction(left: PermissionEngine.Action, right: PermissionEngine.Action): boolean {
@@ -26,6 +25,7 @@ export function sameActions(left: ActionIndex, right: ActionIndex): boolean {
 	if (left.size !== right.size) return false
 	for (const [definition, actions] of left) {
 		const other = right.get(definition)
+		if (actions === other) continue
 		if (actions.size !== other?.size) return false
 		for (const [name, action] of actions) if (other.get(name) !== action) return false
 	}
@@ -35,6 +35,10 @@ export function sameActions(left: ActionIndex, right: ActionIndex): boolean {
 /** Map instances remain private to the prepared/committed directory. */
 export class PermissionCatalog implements PermissionEngine.Catalog {
 	readonly #index: ActionIndex
+	readonly #byDefinition = new WeakMap<
+		PluginDefinitionAddress,
+		Map<string, PermissionEngine.Action>
+	>()
 
 	constructor(
 		readonly catalogRevision: number,
@@ -47,6 +51,22 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 
 	action(definitionKey: string, action: string): PermissionEngine.Action | undefined {
 		return this.#index.get(definitionKey)?.get(action)
+	}
+
+	static resolve(
+		catalog: PermissionCatalog,
+		{ definition, action }: PermissionEngine.Address,
+	): PermissionEngine.Action | undefined {
+		const known = catalog.#byDefinition.get(definition)
+		const hit = known?.get(action)
+		if (hit) return hit
+		if (!isActionName(action)) throw new TypeError('Invalid permission action')
+		if (known) return undefined
+		const canonical = parsePluginDefinitionAddress(definition)
+		const actions = catalog.#index.get(formatPluginDefinitionReference(canonical))
+		// Only Core-owned immutable addresses can be reused across checks on this snapshot.
+		if (actions && definition === canonical) catalog.#byDefinition.set(canonical, actions)
+		return actions?.get(action)
 	}
 
 	*actions(definitionKey?: string): IterableIterator<PermissionEngine.Action> {

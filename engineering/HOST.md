@@ -10,11 +10,13 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 `permissions()` 为每个 Host root 安装一个 `Perm` 目录。scope service 分发 root 或 Plugin generation 的视图，Part 和 caller-view 共用所属 generation 的登记与句柄。业务插件在生命周期准备阶段登记声明，可信入口构造带主体与原生维度键的 `Perm.Context`。所有入口调用同一业务权限方法。[权限用法](../docs/plugins/permissions.md)
 
-Core 按稳定次序结算候选。权限目录按最终 `started`、`stopped` 准备发布，合并期间成功的 root 维度登记，撤回未接纳候选的键。一次提交只有公开目录变化时推进一次 `catalogRevision`。已提交维度在 root 寿命内稳定。业务动作在 owner 开始停止时关闭接纳，最后一个贡献停止后从目录下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+Core 按稳定次序结算候选。权限目录按最终 `started`、`stopped` 准备发布，合并期间成功的 root 维度登记，撤回未接纳候选的键。冲突检查按候选声明涉及的定义进行。发布只重建贡献方发生变化的动作分组，复用其余分组。一次提交只有公开目录变化时推进一次 `catalogRevision`。已提交维度在 root 寿命内稳定。业务动作在 owner 开始停止时关闭接纳，最后一个贡献停止后从目录下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
 `provider` 模式在同一 root 安装 owner-only 的 `PermissionEngine`。提供方用 `slot.provide(runtime)` 预留插槽，再激活策略，随 generation 提交成为活动引擎。`provide` 返回的 `PermissionEngine.Decisions` 仅能在本次安装的引擎活动时按地址判定。停止取消并排空本代引擎的在途读取。
 
-业务服务按本代句柄解析动作，提供方按 `PermissionEngine.Address` 解析动作。Host 让两种读取经过同一引擎接纳与版本检查，并在 `Perm.Access<A>` 上统一处理批量、取消与失效。业务快照还绑定句柄所属的运行代。引擎只需实现单次 `can` 和情境快照 `access`。Host 校验单次和视图裁决均为布尔值，同时校验视图的修订号、截止时间和新鲜度标志。无效返回值抛 `TypeError`，到达声明的截止时间后视图失效。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
+业务服务按本代句柄解析动作，提供方按 `PermissionEngine.Address` 解析动作。Host 让两种读取经过同一引擎接纳与版本检查，并在 `Perm.Access<A>` 上统一处理批量、取消与失效。业务快照还绑定句柄所属的运行代。引擎只需实现单次 `can` 和情境快照 `access`。Host 校验裁决为布尔值，绑定时一次读取并校验提供方的修订号和截止时间。公开视图在判定开始和交付结果时校验事件、运行代、目录、策略和已捕获的截止时间。读取引擎的新鲜度 getter 也可能触发取消或目录发布，Host 在它返回后复核绑定。Core 在派发取消事件前关闭运行代接纳，权限目录直接读取该状态，冷读继续用同一运行代的信号取消在途工作。同步接口误返 Promise 时，Host 报告 `TypeError` 并接住该 Promise 的拒绝。其他无效返回值同样报告 `TypeError`。到达声明的截止时间后视图失效。SQLite 策略、写者版本、解释和 Workbench 归官方插件。[策略提供方](../plugins/permissions/DESIGN.md)
+
+提供方可实现 `runtime.cached.can` 或 `runtime.cached.access`，用调用方的原始上下文同步读取当前内存策略。命中返回布尔值或视图，`false` 是最终拒绝。缺少所需数据时返回 `undefined`，Host 才为常规读取合并调用方、消费插件和提供方的取消信号。缓存方法须在返回前完成读取，不能持有事件等待异步工作。两条路径都会在向调用方交付结果前复核取消、运行代及目录，交付视图时还会复核策略新鲜度和截止时间。
 
 ## 应用工厂与运行寿命
 

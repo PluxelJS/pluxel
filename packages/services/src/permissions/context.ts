@@ -264,11 +264,16 @@ class NativeContext implements Perm.Context {
 	}
 }
 
+/** Read the native cancellation state, including when a signal has its own properties. */
+export function isSignalAborted(signal: AbortSignal): boolean {
+	return getSignalAborted
+		? getSignalAborted.call(signal)
+		: Reflect.get(AbortSignal.prototype, 'aborted', signal)
+}
+
 function requireAbortSignal(signal: AbortSignal): void {
 	if (!(signal instanceof AbortSignal)) throw new TypeError('signal must be an AbortSignal')
-	// Invoke the native getter as a brand check, including for already-cancelled calls.
-	if (getSignalAborted) getSignalAborted.call(signal)
-	else Reflect.get(AbortSignal.prototype, 'aborted', signal)
+	isSignalAborted(signal)
 }
 
 /** Build the identity of a call from authenticated or configured subject data. */

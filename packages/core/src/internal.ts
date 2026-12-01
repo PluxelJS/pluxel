@@ -3,9 +3,11 @@ export {
 	assertOwnerInvocationOpen,
 	closeOwnerInvocations,
 	enterOwnerInvocation,
+	ownerInvocationLifetime,
 	ownerInvocationSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLease,
+	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
 
 export { PluginSlotRegistry } from './plugins/runtime/identity'

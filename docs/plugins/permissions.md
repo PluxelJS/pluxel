@@ -102,11 +102,13 @@ export default defineHostApplication(() => ({
 
 两种内存模式可独立安装，官方 `Permissions` 插件需要 `provider` 模式的引擎插槽。应用可以把 `permissions()` 加在 `servicesPreset()` 的服务列表中。[Host 服务组合](../host/services.md)
 
+自定义策略提供方实现 `PermissionEngine.Runtime.can` 与 `access` 即可接入。已有内存策略的提供方还可实现同步的 `cached.can` 或 `cached.access`，由 Host 在需要异步读取时合并取消信号。[引擎接纳与缓存读取](../../engineering/HOST.md#权限目录与引擎)
+
 `await perm.can(handle, context)` 返回当前是否放行。本代已撤回的真句柄返回 `false`，其他 owner 的句柄、伪造值或错误 Host 的上下文抛 `TypeError`。插件代际提交前或引擎暂不可用时抛 `PermissionEngineError`，其 `code` 为 `NOT_READY`。过载和多次跨越版本分别报告 `OVERLOADED`、`POLICY_BUSY`。
 
 在同一主体和资源范围内检查多个动作，先取 `const access = await perm.access(context)`。后续判断同步复用同一策略和目录版本。`access.can(handle)` 检查一个动作，`access.canAll(handles)` 要求全部允许，`access.canAny(handles)` 要求至少一个允许。后二者对空数组分别返回 `true` 和 `false`。`access.checkMany(handles)` 按输入顺序返回各动作的布尔值，`access.filterAllowed(items, item => item.handle)` 保留获准的原始项。动作数组有缺项或含其他运行代的句柄时抛 `TypeError`。
 
-视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或所属插件运行代发生变化，或到达有限的截止时间，继续判定会抛 `STALE_VIEW`。需要接着判断时用当前上下文重新获取视图。`expiresAt: null` 表示没有时间截止。事件取消时传播原始原因。
+视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或所属插件运行代发生变化，或到达有限的截止时间，继续判定会抛 `STALE_VIEW`。若引擎在本次判定中撤回策略，或截止时间在返回前到达，本次判定也会抛出该错误。需要接着判断时用当前上下文重新获取视图。`expiresAt: null` 表示没有时间截止。事件取消时传播原始原因。
 
 ## 策略顺序
 
@@ -157,9 +159,9 @@ export default (async (sdk, { signal }) => {
 
 `status()` 提供 `enforce`、`policyRevision` 和 `catalogRevision`。写入时携带 `expectedRevision`，用 `applyChanges` 原子提交多条编辑。`REVISION_CONFLICT` 带当前版本，`INVALID_POLICY` 提供字段位置。`COMMIT_UNKNOWN` 后先等恢复再读取事实。`setGrant` 默认要求 pattern 匹配当前动作，`allowInactive: true` 可显式预置离线动作。`pruneExpired()` 省略版本时在串行写入内取当前版本。
 
-`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。`listByScope` 和 `clearScopePolicy` 按单键单值查询或清理。`subjectRoleSummary({ context })` 返回该情境的有效角色和最高等级，传入 `outranks` 还可比较主体或指定等级。分页修订变化后从首页重新读取。
+`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。`listByScope` 和 `clearScopePolicy` 按单键单值查询或清理。`subjectRoleSummary({ context })` 返回该情境的有效角色和最高等级，传入 `outranks` 还可比较主体或指定等级。比较两个主体时，摘要的 `expiresAt` 取两个绑定中较早的有效期。分页修订变化后从首页重新读取。
 
-需要定位命中规则时，调用官方插件的 `await permissions.explain({ ...address, context })`。返回的 `allowed` 是实际结果，`decision` 给出真实策略的裁决和原因。`decision.until` 是胜出拒绝的期限，`expiresAt` 是本次动作解释下次可能变化的时间。`explain` 和 `effectivePermissions` 的请求也可用 `subjectKey`、`scopes` 与 `signal` 指定情境。
+需要定位命中规则时，调用官方插件的 `await permissions.explain({ ...address, context })`。返回的 `allowed` 是实际结果，`decision` 给出真实策略的裁决和原因。`decision.until` 是胜出拒绝的期限，`expiresAt` 是本次动作解释下次可能变化的时间。`explain` 和 `effectivePermissions` 的请求也可用 `subjectKey`、`scopes` 与 `signal` 指定情境。`effectivePermissions` 在动作说明生成后复核事件与快照，期间取消会传播原始原因，目录、策略或期限失效会抛 `STALE_VIEW`。
 
 `PermissionsConfig.enforce` 默认为 `true`。设为 `false` 时启用预演，业务句柄和管理地址对当前有效动作都报告放行。`explain().decision`、`effectivePermissions` 和角色摘要仍报告真实策略。Workbench 使用已认证会话，按 `workbench.readers` 和 `workbench.writers` 的 `{ provider, subject }` 匹配权限，并按界面语言读取动作说明。省略 `workbench` 时使用 Host 已认证会话，显式 `{}` 拒绝所有会话。
 
