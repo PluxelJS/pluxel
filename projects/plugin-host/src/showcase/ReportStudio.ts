@@ -149,6 +149,13 @@ export class ReportStudioPlugin extends BasePlugin {
 				title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
 				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
 			}),
+			output: obj({
+				id: Type.String(),
+				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+				byteLength: Type.Integer(),
+				objectKey: Type.String(),
+				cacheHit: Type.Boolean(),
+			}),
 			execute: async (request) => {
 				const artifact = await this.generate(request)
 				return Result.ok(pickCommandArtifact(artifact))
@@ -158,9 +165,10 @@ export class ReportStudioPlugin extends BasePlugin {
 			name: 'showcase.cache.clear',
 			description: 'Clear the Report Studio caller-owned preview cache.',
 			input: obj({}),
+			output: Type.Null(),
 			execute: async () => {
 				await this.clearCache()
-				return Result.ok()
+				return Result.ok(null)
 			},
 		})
 

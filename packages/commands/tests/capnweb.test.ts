@@ -1,163 +1,191 @@
 import { createServer } from 'node:http'
+import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, expectTypeOf, it } from 'vitest'
-import { Result, defineCommand, type CommandContext } from '../src/index'
-import { Type, obj } from '../src/typebox'
-import {
-	RpcStub,
-	RpcTarget,
-	deserialize,
-	newHttpBatchRpcSession,
-	nodeHttpBatchRpcResponse,
-	serialize,
-} from 'capnweb'
-import { toCapnweb } from '../src/capnweb'
+import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Result, type CommandFailure } from '../src/index'
+import { createCommandTarget, readCommandFailure, type CommandExports } from '../src/capnweb'
 
-interface NoteContext extends CommandContext {
-	readonly actor: string
+interface Api extends RpcTarget {
+	notes(): Notes
 }
-
-const read = defineCommand({
-	name: 'notes.read',
-	description: 'Read one note.',
-	input: obj({ id: Type.String() }),
-	execute({ id }, context: NoteContext) {
-		return id === 'missing'
-			? Result.err({ code: 'REJECTED' as const, reason: 'not_found', message: 'Missing note' })
-			: Result.ok({ id, actor: context.actor })
-	},
+interface Notes extends RpcTarget {
+	read(input: { id: string }): Promise<{ text: string }>
+	count(input: { text: string }): Promise<number>
+}
+const string = { type: 'string' }
+const object = (key: string) => ({
+	type: 'object',
+	properties: { [key]: string },
+	required: [key],
+	additionalProperties: false,
+})
+const read = {
+	node: { id: 'A' },
+	name: 'note.read',
+	description: 'Read a note.',
+	inputSchema: object('id'),
+	outputSchema: object('text'),
+}
+const count = {
+	...read,
+	name: 'note.count',
+	inputSchema: object('text'),
+	outputSchema: { type: 'number' },
+}
+const original = { notes: { read, count } }
+let published: CommandExports<{ id: string }> = original
+const calls: string[] = []
+function target(actor: string) {
+	return createCommandTarget(
+		() => published,
+		async (command, input) => {
+			calls.push(command.name)
+			if (command.name === count.name) return Result.ok((input as { text: string }).text.length)
+			const id = (input as { id: string }).id
+			if (id === 'missing')
+				return Result.err({
+					code: 'REJECTED',
+					reason: 'not_found',
+					message: 'Missing note',
+					cause: new Error('private diagnostic'),
+				})
+			if (id === 'unsafe') return Result.ok({ text: { map: 'unprojectable' } })
+			if (id === 'invalid')
+				return Result.err({
+					code: 'INPUT_VALIDATION',
+					message: 'Invalid id',
+					issues: [{ message: 'unknown', path: ['id'] }],
+				})
+			return Result.ok({ text: actor + id })
+		},
+	)
+}
+afterEach(() => {
+	published = original
+	calls.length = 0
 })
 
-describe('toCapnweb', () => {
-	it('calls selected Command methods through a native RpcTarget and keeps context server-side', async () => {
-		const Notes = toCapnweb({ read })
-		class Library extends RpcTarget {
-			notes() {
-				return new Notes({ actor: 'alice' })
-			}
-		}
-		using stub = new RpcStub(new Library())
-		const notes = await stub.notes()
-		expect(await notes.read({ id: 'one' })).toEqual({
-			ok: true,
-			value: { id: 'one', actor: 'alice' },
+describe('native command capabilities', () => {
+	it('serves native method chains in a single POST and rejects downstream dependencies on error', async () => {
+		let posts = 0
+		const server = createServer((req, res) => {
+			posts++
+			void nodeHttpBatchRpcResponse(req, res, target('actor:'))
 		})
-		expect(deserialize(serialize(await notes.read({ id: 'one' })))).toEqual({
-			ok: true,
-			value: { id: 'one', actor: 'alice' },
-		})
-		expect(await notes.read({ id: 'missing' })).toEqual({
-			ok: false,
-			error: { code: 'REJECTED', reason: 'not_found', message: 'Missing note' },
-		})
-		expect(await notes.read({ id: 1 } as never)).toMatchObject({
-			ok: false,
-			error: { code: 'INPUT_VALIDATION' },
-		})
-		expect(Object.getPrototypeOf(new Notes({ actor: 'alice' }))).toHaveProperty('read')
-	})
-
-	it('rejects non-JSON success values and reserved method names', async () => {
-		const invalid = defineCommand({
-			name: 'notes.invalid',
-			description: 'Return an invalid value.',
-			input: obj({}),
-			execute: () => Result.ok({ count: Number.NaN }),
-		})
-		const Target = toCapnweb({ invalid })
-		using stub = new RpcStub(new Target({}))
-		expect(await stub.invalid({})).toEqual({
-			ok: false,
-			error: { code: 'OUTPUT_ENCODING', message: 'Command output is not JSON' },
-		})
-		expect(() => toCapnweb({ constructor: invalid })).toThrow(TypeError)
-		expect(() => toCapnweb(null as never)).toThrow(TypeError)
-		expect(() => toCapnweb([invalid] as never)).toThrow(TypeError)
-		expect(() => toCapnweb(Object.create({ inherited: invalid }))).toThrow(TypeError)
-		expect(() => toCapnweb({ [Symbol('hidden')]: invalid } as never)).toThrow(TypeError)
-		for (const name of ['dup', 'map', 'onRpcBroken', 'catch', 'finally']) {
-			expect(() => toCapnweb({ [name]: invalid })).toThrow(TypeError)
-		}
-	})
-
-	it('rejects values that Cap’n Web would silently change or cannot encode', async () => {
-		const unsafe = defineCommand({
-			name: 'notes.unsafe',
-			description: 'Return unsupported data.',
-			input: obj({}),
-			execute: () => Result.ok({ nested: JSON.parse('{"toString":"discarded"}') }),
-		})
-		const deep = defineCommand({
-			name: 'notes.deep',
-			description: 'Return excessively deep data.',
-			input: obj({}),
-			execute: () =>
-				Result.ok(Array.from({ length: 270 }).reduce<object>((value) => ({ next: value }), {})),
-		})
-		const Target = toCapnweb({ unsafe, deep })
-		using stub = new RpcStub(new Target({}))
-		for (const result of [await stub.unsafe({}), await stub.deep({})]) {
-			expect(result).toEqual({
-				ok: false,
-				error: { code: 'OUTPUT_ENCODING', message: 'Command output is not JSON' },
-			})
-		}
-		const unsupportedInput = defineCommand({
-			name: 'notes.unsupportedInput',
-			description: 'Use a field lost in Cap’n Web transport.',
-			input: obj({ nested: Type.Object({ ['toString']: Type.String() }) }),
-			execute: () => Result.ok(null),
-		})
-		expect(() => toCapnweb({ unsupportedInput })).toThrow(TypeError)
-	})
-
-	it('keeps trusted contexts separate when remote callers invoke the same method concurrently', async () => {
-		const Notes = toCapnweb({ read })
-		expectTypeOf<{}>().not.toExtend<ConstructorParameters<typeof Notes>[0]>()
-		using alice = new RpcStub(new Notes({ actor: 'alice' }))
-		using bob = new RpcStub(new Notes({ actor: 'bob' }))
-		const [first, second] = await Promise.all([
-			alice.read({ id: 'shared' }),
-			bob.read({ id: 'shared' }),
-		])
-		expect(first).toEqual({ ok: true, value: { id: 'shared', actor: 'alice' } })
-		expect(second).toEqual({ ok: true, value: { id: 'shared', actor: 'bob' } })
-		expect(await alice.read({ id: 'shared', actor: 'mallory' } as never)).toMatchObject({
-			ok: false,
-			error: { code: 'INPUT_VALIDATION' },
-		})
-	})
-
-	it('delivers the generated method through a real Cap’n Web HTTP batch', async () => {
-		const fail = defineCommand({
-			name: 'notes.fail',
-			description: 'Exercise an unexpected dependency failure.',
-			input: obj({}),
-			execute(): never {
-				throw new Error('private dependency detail')
-			},
-		})
-		const Notes = toCapnweb({ read, fail })
-		const server = createServer((request, response) => {
-			void nodeHttpBatchRpcResponse(request, response, new Notes({ actor: 'server' }))
-		})
+		server.listen(0, '127.0.0.1')
+		await once(server, 'listening')
 		try {
-			await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-			const address = server.address() as AddressInfo
-			using remote = newHttpBatchRpcSession<InstanceType<typeof Notes>>(
-				`http://127.0.0.1:${address.port}`,
-			)
-			const [success, failure] = await Promise.all([remote.read({ id: 'wire' }), remote.fail({})])
-			expect(success).toEqual({
-				ok: true,
-				value: { id: 'wire', actor: 'server' },
+			const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+			async function chain(id: string) {
+				using rpc = newHttpBatchRpcSession<Api>(url)
+				using notes = rpc.notes()
+				using report = notes.read({ id })
+				return await notes.count({ text: report.text })
+			}
+			expect(await chain('a')).toBe(7)
+			expect(posts).toBe(1)
+			expect(calls.splice(0)).toEqual(['note.read', 'note.count'])
+			const error = await chain('missing').catch((e) => e)
+			expect(readCommandFailure(error)).toEqual({
+				code: 'REJECTED',
+				message: 'Missing note',
+				reason: 'not_found',
 			})
-			expect(failure).toEqual({
-				ok: false,
-				error: { code: 'INTERNAL', message: 'Command failed' },
-			})
+			expect(calls).toEqual(['note.read'])
+			expect(posts).toBe(2)
 		} finally {
-			await new Promise<void>((resolve) => server.close(() => resolve()))
+			server.closeAllConnections()
+			await new Promise<void>((resolve, reject) =>
+				server.close((error) => (error ? reject(error) : resolve())),
+			)
 		}
+	})
+
+	it('rechecks exposure after a pipelined dependency settles', async () => {
+		const started = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		using rpc = new RpcStub(
+			createCommandTarget(
+				() => published,
+				async (command) => {
+					calls.push(command.name)
+					started.resolve()
+					await release.promise
+					return Result.ok({ text: 'ready' })
+				},
+			) as Api,
+		)
+		using notes = rpc.notes()
+		using first = notes.read({ id: 'weekly' })
+		const next = notes.count({ text: first.text }).then(
+			(): undefined => undefined,
+			(error) => readCommandFailure(error),
+		)
+		await started.promise
+		published = { notes: { read } }
+		release.resolve()
+		expect(await next).toMatchObject({ code: 'COMMAND_NOT_FOUND' })
+		expect(calls).toEqual(['note.read'])
+	})
+
+	it('pins the member of cached capabilities and checks current access on every admission', async () => {
+		using rpc = new RpcStub(target('alice:') as Api)
+		using notes = await rpc.notes()
+		expect(await notes.read({ id: 'a' })).toEqual({ text: 'alice:a' })
+		published = { notes: { read: { ...read, node: { id: 'B' } } } }
+		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
+			commandFailure: { code: 'PUBLICATION_GONE' },
+		})
+		published = { notes: {} }
+		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
+			commandFailure: { code: 'COMMAND_NOT_FOUND' },
+		})
+		expect(calls).toEqual(['note.read'])
+	})
+	it('rejects names and output fields that the native stub cannot project', async () => {
+		for (const name of ['constructor', 'dup', 'map', 'onRpcBroken', 'catch', 'finally'])
+			expect(() =>
+				createCommandTarget(
+					() => ({ notes: { [name]: read } }),
+					async () => Result.ok(null),
+				),
+			).toThrow(/Unusable Cap’n Web method/)
+		expect(() =>
+			createCommandTarget(
+				() => ({ notes: { read: { ...read, outputSchema: object('then') } } }),
+				async () => Result.ok(null),
+			),
+		).toThrow(/notes.read.output.then/)
+		using rpc = new RpcStub(target('session:') as Api)
+		using notes = await rpc.notes()
+		await expect(notes.read({ id: 'unsafe' })).rejects.toMatchObject({
+			commandFailure: { code: 'OUTPUT_ENCODING' },
+		})
+		const error = await notes.read({ id: 'invalid' }).catch((e) => e)
+		expect(readCommandFailure(error)).toMatchObject({
+			code: 'INPUT_VALIDATION',
+			issues: [{ path: ['id'] }],
+		})
+	})
+	it('keeps other errors intact and validates untrusted failure fields', () => {
+		for (const failure of [
+			null,
+			{},
+			{ code: 'UNKNOWN', message: 'x' },
+			{ code: 'REJECTED', message: 'x' },
+			{ code: 'INPUT_VALIDATION', message: 'x', issues: [{ message: 'x', path: [{}] }] },
+		])
+			expect(readCommandFailure({ commandFailure: failure })).toBeUndefined()
+		expect(readCommandFailure(new Error('transport'))).toBeUndefined()
+		const failure: CommandFailure = {
+			code: 'DEPENDENCY',
+			message: 'Unavailable',
+			cause: new Error('private'),
+		}
+		expect(readCommandFailure({ commandFailure: failure })).toEqual({
+			code: 'DEPENDENCY',
+			message: 'Unavailable',
+		})
 	})
 })

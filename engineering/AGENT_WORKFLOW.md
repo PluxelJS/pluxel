@@ -44,7 +44,7 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 ## 终端适配与命令挂载
 
-[`packages/agent-sdk/src/cli/`](../packages/agent-sdk/src/cli/) 拥有 `script run/result/cancel/sync`、`dev instances/run/hmr/sync` 的适配，命令调用 `/client`。`manifest.ts` 定义 Gunshi lazy children 与参数，`options.ts` 统一未知选项/多余参数检查，`output.ts` 统一 JSON、阶段、诊断与退出码。CLI 的解析失败和服务状态也复用该呈现。
+[`packages/agent-sdk/src/cli/`](../packages/agent-sdk/src/cli/) 拥有 `script run/result/cancel/sync`、`dev instances/hmr/sync` 的适配，命令调用 `/client`。`manifest.ts` 定义 Gunshi lazy children 与参数，`options.ts` 统一未知选项/多余参数检查，`output.ts` 统一 JSON、阶段、诊断与退出码。CLI 的解析失败和服务状态也复用该呈现。
 
 帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。`/source`、`/host`、`/client` 保持普通库行为，不导入终端适配或修改 `process.exitCode`。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`dev status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
 

@@ -52,7 +52,7 @@ if (commands) {
 }
 ```
 
-复制该导入到 Host 脚本后，使用 `sdk.ctx.service(Commands).list()`。访问范围为 `owner` 的服务需要从插件的 Context 借用，见[借用已安装的服务](./scripts.md#借用已安装的服务)。
+复制该导入到 Host 脚本后，使用 `sdk.ctx.service(Commands).snapshot()`。访问范围为 `owner` 的服务需要从插件的 Context 借用，见[借用已安装的服务](./scripts.md#借用已安装的服务)。
 
 查询插件和服务时，如果 TypeScript 无法打印某个复杂泛型方法的实例签名，`signatures` 保留原声明的全部重载，`declaredIn` 给出各重载所属类型、文件和行号。查询依赖包接口需要安装对应的公开类型依赖，例如完整查询 `ElysiaApp` 用到 Elysia 的 Bun 类型 `@types/bun`。
 

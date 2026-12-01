@@ -1,21 +1,15 @@
-# Commands implementation
+# Command definition and execution
 
-The public contract and examples live in [README.md](../README.md). The package owns the validated local call, name registry, and optional protocol projections. Carriers own publication, authorization, output limits, and presentation.
+The [public package guide](../README.md) documents standalone commands and argv. [Host integration](../../../engineering/COMMANDS.md) owns business publication, admission and withdrawal.
 
-## One input plan
+## Compile once per schema
 
-The author schema is compiled once by identity. The plan shares a normalized frozen JSON projection, validator, defaults, and codec. Definition captures the name, trimmed description, schema plan, and handler. Mutating the original config later cannot change the command. Input validation accepts strict JSON, clones it, fills declared defaults, validates the wire shape, and decodes once. Decode failures return `INPUT_VALIDATION`; the handler never receives invalid input.
+The command captures its handler, input plan and detached descriptor. A schema identity shares a compiled validator, JSON projection, defaults and codec. Each call clones strict JSON, applies input defaults, validates, then decodes. Decode failures use `INPUT_VALIDATION`. A standalone success preserves its value. Business publication compiles an additional output validator and attaches its schema to the descriptor. A success crosses strict JSON copying and output validation before the owner releases the invocation. Invalid results use `OUTPUT_ENCODING` with local diagnostic details.
 
-## Result boundary
+The handler returns Better Result. Malformed results and unexpected exceptions produce `INTERNAL`. Each call composes the trusted signal and absolute deadline and releases timers and listeners after settlement. An abort matching this call's cancellation reason becomes `ABORTED` or `TIMEOUT`. A completed business result retains its original meaning.
 
-The handler must return an upstream Better Result. Its Ok value is local business data and is never scanned, flattened, or encoded here. Its Err must contain a valid `CommandFailure`. Malformed results and thrown errors return `INTERNAL`; diagnostic causes remain local. No logger is installed by the kernel. Configuration and argv syntax continue to raise `CommandError` at their own boundaries.
+## Argv binding
 
-Each call composes the caller signal with an absolute deadline into a signal delivered to the handler. The first cancellation reason determines `ABORTED` or `TIMEOUT`. Validation checks cancellation before the handler. Once the handler starts, the kernel waits for its completion and preserves any valid Result it returns. Only a rejection caused by this call's cancellation maps to cancellation failure. Timers and listeners are released on completion.
+A definition snapshots its optional CLI layout. Binding captures a command's descriptor and execute method, chooses routes and the effective layout, then compiles the descriptor used for both help and dispatch. A trie matches longest route prefixes. Conflicts are checked across the full proposed mount before any route is installed. Each entry belongs to a single binding and its disposer. The help list is cached by router revision.
 
-## Registry and argv
-
-The registry preserves revision-cached snapshots, synchronous ordered reentrant notifications, and subscriber isolation. `snapshotCommand()` validates and captures one execute function and a detached frozen descriptor without registry state, preserving the receiver and publication marker. Registries and carrier definitions share this operation. A registration captures one implementation and descriptor. Disposal makes that handle permanently unavailable; dynamic lookup alone follows a later registration. Disposal does not alter calls already admitted.
-
-Argv binds an existing command and only constructs a candidate. The command still validates the candidate. Route syntax failures stay in argv; output display belongs to the caller. The router uses longest-prefix lookup and has a revision-cached help list.
-
-Protocol projections have independent `/mcp` and `/capnweb` entries. Neither the kernel nor MCP loads Cap’n Web. Services uses the framework-only `/internal` Result check to supervise carrier handlers with the same failure contract as `defineCommand()`.
+Programmatic calling and argv share the same command input validator. Argv converts tokens to a wire candidate and reports syntax errors at their token. The receiving async operation still performs schema checks, decoding and business authorization.

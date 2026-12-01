@@ -4,6 +4,7 @@ import { createScriptScope, type Script } from '@pluxel/agent-sdk/host'
 import { elysia, ElysiaApp } from '@pluxel/services/elysia'
 import { ElysiaRuntime } from '@pluxel/services/internal'
 import { Commands, commands } from '@pluxel/services/commands'
+import { createContext } from '@pluxel/services/permissions'
 import { Result } from '@pluxel/commands'
 import { expect, it, vi } from 'vitest'
 
@@ -29,7 +30,7 @@ it('uses installed service declarations through the portable SDK', async () => {
 			return {
 				status: response.status,
 				body: await response.json(),
-				commands: sdk.ctx.service(Commands).list(),
+				commands: sdk.ctx.service(Commands).snapshot().descriptors,
 			}
 		}
 		expect(
@@ -61,7 +62,13 @@ it('passes run cancellation explicitly to a borrowed service', async () => {
 	)
 	try {
 		const script: Script = (sdk, run) =>
-			sdk.ctx.service(Commands).execute('pending', {}, { signal: run.signal })
+			sdk.ctx
+				.service(Commands)
+				.execute(
+					{ node: Health.nodeAddress(), name: 'pending' },
+					{},
+					{ signal: run.signal, permissionContext: createContext('job:test') },
+				)
 		const pending = script(scope.sdk, { id: 'test', input: undefined, signal: controller.signal })
 		expect(await entered.promise).toBe(controller.signal)
 		controller.abort()

@@ -40,7 +40,7 @@ Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 
 
 service access 区分 `all`、真实 Plugin/Part `owner` 和真实 `root`。`ctx.service(Service)` 保留 missing/access/construction 错误。`ctx.root` 是受信任代码可持有的真实根引用；内部 graph/config/storage authority 留在 framework 入口，Core 固定能力通过 Context 属性提供，见 [Core](CORE.md#context-service-kernel)。
 
-`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management、管理命令及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Pg 单独安装，见 [Pg](DATABASE.md)。未选择的服务不创建 backend、watcher、compiler、route 或状态。
+`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management 及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Pg 单独安装，见 [Pg](DATABASE.md)。未选择的服务不创建 backend、watcher、compiler、route 或状态。
 
 部署清单决定 Node 制品 owner：standalone 使用应用固定目录；modules 保留已加载模块 owner，Node 服务按各 owner inventory 读取，不能用应用目录覆盖外部 worker。详见[官方默认组合](../docs/host/services.md#官方服务预设servicespreset)。
 
@@ -86,7 +86,7 @@ carrier `url` 保存物理监听地址；显式 `publicOrigin` 用于管理会�
 
 Node 客户端断线由 srvx 原生 `request.signal` 传播，owner lease 合成关闭取消。Host handler 接收 root lease signal，同时保留原 ingress 的地址和 upgrade identity。
 
-Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择；`managementCommands()` 是独立 Commands 接入。
+Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publication、Shell 和页面。`managementHttp()` 唯一安装管理 endpoint，`workbenchHttp()` 只安装 Shell fallback。preset 用既有 bindings 组合 session/artifact handler，并以 `requires: { workbench: WorkbenchHost }` 声明准备顺序。业务 HTTP 的认证由业务自己选择。插件启停和状态查询通过 Management 或 Script SDK。
 
 `pluginApplyReportOutcome()` 统一归约 Host 操作报告，保留持久化未知、生命周期/协调失败或完成结论及原报告。Script SDK 直接返回成功值，失败抛出携带领域信息的 `ScriptError`；Management 映射 DTO。生命周期失败仍返回操作后的 control 和 report，UI 据此刷新与展示诊断。配置、policy、fork 删除分别保留保存、采用和排空结果。Services `web/control-batch.ts` 共用于执行和 wire 校验；任一项 persistence unknown 使批量摘要为 unknown，逐项结果完整保留。
 

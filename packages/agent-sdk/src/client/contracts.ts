@@ -8,8 +8,8 @@ import type { ControlSyncSelection } from './materials'
 
 export type HostCredentials = Readonly<{ password?: string; code?: string; cookie?: string }>
 export type LocalHostTarget = Readonly<{
-	/** Start of the existing project's profile lookup; does not start a service. */
-	root: string
+	/** Profile lookup start. Omit to discover the project from cwd. */
+	root?: string
 	profile?: string
 	instance?: string
 	endpoint?: never

@@ -16,11 +16,11 @@ export default ((sdk, run) => {
 
 远程 Node 应用接收作者侧编译的 JavaScript 制品，应用机器只需运行时。已知插件使用[生成的控制入口](./plugin-control.md)，可直接推导配置类型并调用实际实例的方法。Node 和 Vite 脚本使用同一个 `Script` 类型和 `ScriptSdk`，通过 `sdk.ctx` 使用内建 Context 能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。Vite 项目脚本可以 import 当前模块图中的项目模块与服务声明，见[开发控制台](./dev-console.md)。
 
-按目标选择执行方式，脚本函数保持相同：
+`pluxel script run` 默认选择本地 Vite 实例。多个实例匹配时，用 `pluxel dev instances` 查看并带上 `--instance ID`。显式 `--endpoint URL` 选择已部署的 Host，与本地的 `--root`、`--profile`、`--instance` 互斥。`--credentials-file` 用于远端认证。脚本文件相对于调用方当前目录。
 
 | 目标             | 命令                                                 | 类型与模块来源                                                                        |
 | ---------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 当前开发应用     | `pluxel dev run ./dev/task.ts`                       | 当前 Vite 模块图；可直接导入项目 class 与服务声明                                     |
+| 当前开发应用     | `pluxel script run ./dev/task.ts`                    | 当前 Vite 模块图；可直接导入项目 class 与服务声明                                     |
 | 已部署 Node 应用 | `pluxel script run ./scripts/task.ts --endpoint URL` | 作者侧检查并上传；使用包的 `./control` 或[同步材料](./plugin-control.md#取得控制入口) |
 
 Node 每次执行重新初始化上传模块的局部变量；Vite 复用模块缓存，顶层状态可能跨 run 保留。将业务工作放在导出函数中，每次从参数取得 SDK；只在当前 run 中使用 SDK 引用与实例视图。
@@ -135,7 +135,7 @@ export default ((sdk) => {
 	const required = sdk.ctx.service(Commands)
 	const optional = sdk.ctx.service(CommandsRef)
 	sdk.ctx.logger.info('Inspecting installed commands')
-	return { sameService: required === optional, commands: required.list() }
+	return { sameService: required === optional, commands: required.snapshot() }
 }) satisfies Script
 ```
 
@@ -204,7 +204,7 @@ TypeScript 检查失败的 `error.diagnostics` 保留 `{ file?, line?, column?, 
 
 ### 保存和恢复 receipt
 
-`script run`、`dev run` 和 `dev hmr` 均支持 `--receipt-file FILE`。CLI 在首次提交前以 `0600` 新建文件，写入完成后才向 stderr 输出 `{ stage: 'prepared', receipt }`；收到接纳后输出 `{ stage: 'accepted', receipt }`。路径相对终端当前目录，父目录需已存在，每次新操作使用新文件名；同名文件不会覆盖，写入失败不会提交操作。
+`script run` 和 `dev hmr` 均支持 `--receipt-file FILE`。CLI 在首次提交前以 `0600` 新建文件，写入完成后才向 stderr 输出 `{ stage: 'prepared', receipt }`；收到接纳后输出 `{ stage: 'accepted', receipt }`。路径相对终端当前目录，父目录需已存在，每次新操作使用新文件名；同名文件不会覆盖，写入失败不会提交操作。
 
 查询和取消直接读取保存的文件，避免复制长 token：
 

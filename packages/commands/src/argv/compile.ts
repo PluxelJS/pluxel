@@ -1,8 +1,15 @@
+import { cloneJsonValue } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
-import { CommandError, type AnyCommand, type Command, type CommandContext } from '../types'
+import {
+	CommandError,
+	type AnyCommand,
+	type CommandDescriptor,
+	type CommandContext,
+} from '../types'
 import type {
 	ArgvBinding,
 	ArgvCommandDescriptor,
+	ArgvMountOptions,
 	ArgvOptionBinding,
 	ArgvParameterDescriptor,
 	ArgvPositionalBinding,
@@ -15,8 +22,11 @@ export type CompiledParameter = ArgvParameterDescriptor & {
 	schema: Record<string, unknown>
 }
 
-export type CompiledEntry<Ctx extends CommandContext> = {
+export type CompiledEntry<Ctx extends CommandContext> = CompiledLayout & {
 	command: AnyCommand<Ctx>
+}
+
+export type CompiledLayout = {
 	descriptor: ArgvCommandDescriptor
 	tokenizedRoutes: readonly (readonly string[])[]
 	optionAliases: ReadonlyMap<string, CompiledParameter>
@@ -24,14 +34,60 @@ export type CompiledEntry<Ctx extends CommandContext> = {
 	tail?: ArgvTailConfig<any>
 }
 
-const routeTokenPattern = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/
+const routeTokenPattern = /^[a-zA-Z0-9._-]+$/
 const parameterNamePattern = /^[a-z0-9][a-z0-9_-]*$/i
 
-export function compileEntry<I, O, Ctx extends CommandContext>(
-	command: Command<I, O, Ctx>,
+export function compileMount<I>(
+	command: CommandDescriptor,
+	overrides?: ArgvMountOptions<I>,
+	absolutePath?: readonly [string, string],
+): CompiledLayout {
+	const mount = overrides === undefined ? {} : (cloneJsonValue(overrides) as ArgvMountOptions<I>)
+	checkFields(command.name, 'overrides', mount, ['routes', 'description', 'cli'])
+	if (mount.cli !== undefined)
+		checkFields(command.name, 'overrides.cli', mount.cli, ['options', 'positionals', 'tail'])
+	const cli = mount.cli ?? command.cli
+	const routes = mount.routes !== undefined ? mount.routes : command.cli?.routes
+	return compileLayout<any>(
+		command,
+		{ ...cli, ...(routes === undefined ? {} : { routes }) },
+		mount.description,
+		absolutePath,
+	)
+}
+
+// Public RPC names are complete argv tokens, including names that require shell quoting.
+function shellWord(word: string): string {
+	return /^[A-Za-z0-9_.-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'"
+}
+
+export function compileLayout<I>(
+	command: CommandDescriptor,
 	binding: ArgvBinding<I>,
-): CompiledEntry<Ctx> {
-	const schema = command.descriptor.inputSchema
+	description = command.description,
+	absolutePath?: readonly [string, string],
+): CompiledLayout {
+	checkFields(command.name, 'cli', binding, ['routes', 'options', 'positionals', 'tail'])
+	if (typeof description !== 'string' || !description.trim() || description.length > 4000)
+		throw configError(
+			'Expected a nonempty command description of at most 4000 characters',
+			command.name,
+			'description',
+		)
+	if (binding.positionals !== undefined && !Array.isArray(binding.positionals))
+		throw configError('Expected an array of positional fields', command.name, 'positionals')
+	if (binding.options !== undefined) checkFields(command.name, 'options', binding.options)
+	if (binding.tail !== undefined) {
+		checkFields(command.name, 'tail', binding.tail, ['mode', 'key', 'placeholder'])
+		if (
+			!['json', 'text'].includes(binding.tail.mode) ||
+			typeof binding.tail.key !== 'string' ||
+			!binding.tail.key ||
+			(binding.tail.placeholder !== undefined && typeof binding.tail.placeholder !== 'string')
+		)
+			throw configError('Invalid argv tail binding', command.name, 'tail')
+	}
+	const schema = command.inputSchema
 	if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object') {
 		throw configError(
 			`Command "${command.name}" requires an object input schema for argv binding`,
@@ -42,10 +98,14 @@ export function compileEntry<I, O, Ctx extends CommandContext>(
 	}
 	const properties = schema.properties as Record<string, unknown>
 	const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : [])
-	const routes = normalizeRoutes(command.name, binding.routes)
+	const routes = absolutePath
+		? [absolutePath.map(shellWord).join(' ')]
+		: normalizeRoutes(command.name, binding.routes === undefined ? [command.name] : binding.routes)
 	const positionals: CompiledParameter[] = []
 	const positionalKeys = new Set<string>()
 	for (const raw of binding.positionals ?? []) {
+		if (typeof raw !== 'string')
+			checkFields(command.name, 'positionals', raw, ['key', 'format', 'name'])
 		const value = normalizePositional(raw)
 		assertProperty(command.name, properties, value.key, 'positionals')
 		if (positionalKeys.has(value.key)) {
@@ -92,6 +152,12 @@ export function compileEntry<I, O, Ctx extends CommandContext>(
 		}
 	}
 	for (const key of Object.keys(binding.options ?? {})) {
+		checkFields(command.name, 'options', binding.options![key as keyof I & string], [
+			'name',
+			'aliases',
+			'description',
+			'format',
+		])
 		assertProperty(command.name, properties, key, 'options')
 		if (positionalKeys.has(key)) {
 			throw configError(
@@ -120,7 +186,9 @@ export function compileEntry<I, O, Ctx extends CommandContext>(
 				rawSchema as Record<string, unknown>,
 				required.has(key),
 				'option',
-				binding.options?.[key as keyof I & string],
+				binding.options && Object.hasOwn(binding.options, key)
+					? binding.options[key as keyof I & string]
+					: undefined,
 			),
 		)
 	}
@@ -151,15 +219,14 @@ export function compileEntry<I, O, Ctx extends CommandContext>(
 	const descriptor: ArgvCommandDescriptor = deepFreeze({
 		name: command.name,
 		routes,
-		description: command.descriptor.description,
+		description,
 		usage: usageFor(routes[0]!, positionals, options, tailDescriptor?.placeholder),
 		parameters,
 		...(tailDescriptor ? { tail: tailDescriptor } : {}),
 	})
 	return {
-		command,
 		descriptor,
-		tokenizedRoutes: routes.map((route) => route.split(' ')),
+		tokenizedRoutes: absolutePath ? [absolutePath] : routes.map((route) => route.split(' ')),
 		optionAliases: aliases,
 		positionals,
 		...(binding.tail ? { tail: binding.tail } : {}),
@@ -175,8 +242,14 @@ function compileParameter(
 	binding?: ArgvOptionBinding,
 ): CompiledParameter {
 	const bindingField = kind === 'option' ? 'options' : 'positionals'
-	const name = binding?.name?.trim() || (kind === 'option' ? kebabCase(key) : key)
-	if (!parameterNamePattern.test(name)) {
+	if (
+		(binding?.format !== undefined && binding.format !== 'json') ||
+		(binding?.description !== undefined && typeof binding.description !== 'string') ||
+		(binding?.aliases !== undefined && !Array.isArray(binding.aliases))
+	)
+		throw configError(`Invalid argv options for "${key}"`, commandId, bindingField)
+	const name = binding?.name ?? (kind === 'option' ? kebabCase(key) : key)
+	if (typeof name !== 'string' || !parameterNamePattern.test(name)) {
 		throw configError(
 			`Invalid argv parameter name "${name}"`,
 			commandId,
@@ -184,53 +257,31 @@ function compileParameter(
 			'invalid_name',
 		)
 	}
-	const type = binding?.format === 'json' ? 'json' : schemaType(schema)
-	if (!type) {
-		throw configError(
-			`Input field "${key}" uses a complex schema; bind it with format: "json" or a tail parser`,
-			commandId,
-			bindingField,
-			'complex_schema_requires_json',
-		)
-	}
+	let type = binding?.format === 'json' ? 'json' : (schemaType(schema) ?? 'json')
 	let itemType: ArgvValueType | undefined
 	let itemSchema: Record<string, unknown> | undefined
 	if (type === 'array') {
-		const items = schema.items
-		itemSchema =
-			items && typeof items === 'object' && !Array.isArray(items)
-				? (items as Record<string, unknown>)
-				: undefined
-		const resolvedItemType = itemSchema ? (schemaType(itemSchema) ?? undefined) : undefined
-		if (!resolvedItemType || resolvedItemType === 'array') {
-			throw configError(
-				`Array field "${key}" must contain scalar values or use format: "json"`,
-				commandId,
-				bindingField,
-				'complex_array_requires_json',
-			)
-		}
-		itemType = resolvedItemType
+		itemSchema = schema.items as Record<string, unknown> | undefined
+		const scalar = itemSchema && schemaType(itemSchema)
+		if (scalar && scalar !== 'array') itemType = scalar
+		else type = 'json'
 	}
 	const choices = type === 'json' ? undefined : stringChoices(itemSchema ?? schema)
 	const aliases: string[] = []
 	const seenAliases = new Set([normalizeParameterName(name)])
 	for (const rawAlias of kind === 'option' ? (binding?.aliases ?? []) : []) {
-		const alias = rawAlias.trim()
-		const normalized = normalizeParameterName(alias)
-		if (seenAliases.has(normalized)) continue
-		seenAliases.add(normalized)
-		aliases.push(alias)
-	}
-	for (const alias of aliases) {
-		if (!parameterNamePattern.test(alias)) {
+		if (typeof rawAlias !== 'string' || !parameterNamePattern.test(rawAlias))
 			throw configError(
-				`Invalid alias "${alias}" for input field "${key}"`,
+				`Invalid alias for input field "${key}"`,
 				commandId,
 				bindingField,
 				'invalid_alias',
 			)
-		}
+		const alias = rawAlias
+		const normalized = normalizeParameterName(alias)
+		if (seenAliases.has(normalized)) continue
+		seenAliases.add(normalized)
+		aliases.push(alias)
 	}
 	return {
 		key,
@@ -295,14 +346,20 @@ function stringChoices(schema: Record<string, unknown>): readonly string[] | und
 	return [...new Set(values)]
 }
 
-function normalizeRoutes(command: string, input: readonly string[]): readonly string[] {
-	const routes = [...new Set(input.map((route) => route.trim().toLowerCase()).filter(Boolean))]
-	if (routes.length === 0)
+export function normalizeRoutes(command: string, input: readonly string[]): readonly string[] {
+	if (!Array.isArray(input) || input.length === 0)
 		throw configError(`Command "${command}" must bind at least one route`, command, 'routes')
-	for (const route of routes) {
-		if (!route.split(/\s+/).every((token) => routeTokenPattern.test(token))) {
+	const routes: string[] = []
+	for (const route of input) {
+		if (
+			typeof route !== 'string' ||
+			!route.split(' ').every((token) => routeTokenPattern.test(token))
+		) {
 			throw configError(`Invalid command route "${route}"`, command, 'routes', 'invalid_route')
 		}
+		if (routes.includes(route))
+			throw configError(`Duplicate command route "${route}"`, command, 'routes', 'route_conflict')
+		routes.push(route)
 	}
 	return routes
 }
@@ -385,4 +442,19 @@ export function configError(
 		message,
 		details: { command, ...(field ? { field } : {}), ...(reason ? { reason } : {}) },
 	})
+}
+
+export function checkFields(
+	command: string,
+	field: string,
+	value: unknown,
+	allowed?: readonly string[],
+): void {
+	if (!value || typeof value !== 'object' || Array.isArray(value))
+		throw configError(`Expected an object for ${field}`, command, field)
+	if (allowed)
+		for (const key of Object.keys(value)) {
+			if (!allowed.includes(key))
+				throw configError(`Unknown argv field "${field}.${key}"`, command, field)
+		}
 }

@@ -58,9 +58,10 @@ describe('pluxel bin launcher', () => {
 	it.each([
 		{ argv: ['script', 'run'], boundary: 'missing script positional argument' },
 		{ argv: ['script', 'result'], boundary: 'missing receipt selection' },
+		{ argv: ['dev', 'run', 'task.ts'], boundary: 'removed dev subcommand' },
 		{ argv: ['dev', '--profile', 'app', 'statuz'], boundary: 'unknown dev subcommand' },
 		{ argv: ['dev', 'status', '--root'], boundary: 'missing CLI option value' },
-		{ argv: ['dev', 'run', 'task.ts', '--receipt-file'], boundary: 'missing SDK option value' },
+		{ argv: ['script', 'run', 'task.ts', '--receipt-file'], boundary: 'missing SDK option value' },
 	])('prints one control JSON error for $boundary', async ({ argv }) => {
 		const result = await runNode([await releaseBin(), ...argv], tmpdir())
 		expect(result.code).toBe(1)

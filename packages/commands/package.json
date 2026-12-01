@@ -39,10 +39,10 @@
 			"import": "./dist/internal.mjs",
 			"require": "./dist/internal.cjs"
 		},
-		"./mcp": {
-			"@pluxel/source": "./src/mcp.ts",
-			"import": "./dist/mcp.mjs",
-			"require": "./dist/mcp.cjs"
+		"./sdk": {
+			"@pluxel/source": "./src/sdk.ts",
+			"import": "./dist/sdk.mjs",
+			"require": "./dist/sdk.cjs"
 		},
 		"./typebox": {
 			"@pluxel/source": "./src/typebox.ts",
@@ -69,9 +69,9 @@
 				"import": "./dist/internal.mjs",
 				"require": "./dist/internal.cjs"
 			},
-			"./mcp": {
-				"import": "./dist/mcp.mjs",
-				"require": "./dist/mcp.cjs"
+			"./sdk": {
+				"import": "./dist/sdk.mjs",
+				"require": "./dist/sdk.cjs"
 			},
 			"./typebox": {
 				"import": "./dist/typebox.mjs",
@@ -92,21 +92,17 @@
 		"better-result": "catalog:prod"
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/sdk": "catalog:prod",
 		"@pluxel/test": "workspace:*",
 		"@sinclair/parsebox": "catalog:dev",
 		"@types/node": "catalog:types",
 		"capnweb": "catalog:dev",
+		"typescript": "catalog:dev",
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
-		"@modelcontextprotocol/sdk": "catalog:prod",
 		"capnweb": "catalog:prod"
 	},
 	"peerDependenciesMeta": {
-		"@modelcontextprotocol/sdk": {
-			"optional": true
-		},
 		"capnweb": {
 			"optional": true
 		}

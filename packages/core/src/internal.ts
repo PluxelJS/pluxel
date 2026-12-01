@@ -143,6 +143,8 @@ export { validateKey as validateVaultKey } from './vault/paths'
 
 export { snapshotVaultConfig } from './vault/options'
 
+export { coreContextScope } from './context/core-context'
+export { isPluginInitializing } from './plugins/composition/init-window'
 export {
 	installPluginConfigAccess,
 	type PluginConfigAccess,

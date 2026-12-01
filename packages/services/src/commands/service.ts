@@ -1,235 +1,172 @@
-import { type Context as CoreContext } from '@pluxel/core'
+import { formatPluginNodeReference, type Context, type PluginNodeAddress } from '@pluxel/core'
+import {
+	enterOwnerInvocation,
+	isPluginInitializing,
+	ownerInvocationLifetime,
+} from '@pluxel/core/internal'
 import {
 	CommandError,
 	Result,
-	createCommandRegistry,
-	defineCommand,
-	type Command,
-	type CommandCatalogSnapshot,
 	type CommandContext,
-	type CommandDescriptor,
 	type CommandRegistration,
 	type CommandFailure,
-	type DefineCommandConfig,
 	type ObjectSchema,
+	type Schema,
 	type Wire,
 } from '@pluxel/commands'
-import { enterOwnerInvocation } from '@pluxel/core/internal'
-import { createCommandMount, type CommandMount } from './mount'
+import { definePublishedCommand, type PublishedCommandConfig } from '@pluxel/commands/internal'
+import type {
+	CommandDirectory,
+	CommandTarget,
+	CommandCatalogSnapshot,
+	HostCommandDescriptor,
+} from './directory'
 import { pinOwnerContext } from '../internal/owner-view'
 import {
 	assertPermissionContext,
 	isSignalAborted,
 	replaceContextSignal,
 	signalReason,
-	throwIfSignalAborted,
 } from '../permissions/context'
 import { PermissionEngineError, type Perm } from '../permissions/token'
 
-export type { CommandCatalogSnapshot } from '@pluxel/commands'
-export type { CommandMount } from './mount'
-
-type CatalogCall = CommandContext & { readonly permissionContext?: Perm.Context }
-
-/** Trusted input for a Host business command. Construct the identity at the caller's entry point. */
+/** Trusted input supplied by an authenticated session, event or job. */
 export interface HostCommandCall extends CommandContext {
 	readonly permissionContext: Perm.Context
 }
 
-/** Context received by a Host business handler after invocation admission and deadline setup. */
+/** Admission merges the request, permission, deadline and generation cancellation. */
 export interface HostCommandContext extends HostCommandCall {
 	readonly signal: AbortSignal
 }
 
+export type HostCommandRegistration<Input, Output> = CommandRegistration<
+	Input,
+	Output,
+	HostCommandCall
+> & { readonly descriptor: HostCommandDescriptor }
+
 export class CommandsService {
-	private registry?: ReturnType<typeof createCommandRegistry<CatalogCall>>
+	readonly #directory: CommandDirectory
 
 	constructor(
-		public readonly ctx: CoreContext,
-		private readonly rootService?: CommandsService,
+		public readonly ctx: Context,
+		directory: CommandDirectory,
 	) {
 		pinOwnerContext(this, ctx)
+		this.#directory = directory
 	}
 
-	/** Publish a business command until its owner stops or the returned handle is disposed. */
-	register<S extends ObjectSchema, O>(
-		definition: DefineCommandConfig<S, O, HostCommandContext>,
-	): CommandRegistration<Wire<S>, O, HostCommandCall>
-	/** Publish a compiled management command from the Host root. */
-	register<I, O>(command: Command<I, O>): CommandRegistration<I, O>
-	register<I, O, S extends ObjectSchema>(
-		definition: Command<I, O> | DefineCommandConfig<S, O, HostCommandContext>,
-	): CommandRegistration<I, O> | CommandRegistration<Wire<S>, O, HostCommandCall> {
-		const root = this.ctx === this.ctx.root
-		if ('descriptor' in definition) {
-			if (!root) {
-				throw new CommandError('COMMAND_CONFIG', 'Register the business command definition')
+	register<I extends ObjectSchema, O extends Schema>(
+		definition: PublishedCommandConfig<I, O, HostCommandContext>,
+	): HostCommandRegistration<Wire<I>, Wire<O>> {
+		const owner = this.ctx
+		if (!owner.pluginInfo || !isPluginInitializing(owner))
+			throw new CommandError('COMMAND_CONFIG', 'Register commands during Plugin or Part init()')
+		const node = owner.pluginInfo.nodeAddress
+		const command = compileHostCommand(node, definition)
+		const descriptor = Object.freeze({ ...command.descriptor, node })
+		const lifetime = ownerInvocationLifetime(owner)
+		const gone = () =>
+			Result.err({
+				code: 'PUBLICATION_GONE' as const,
+				message: `Command ${command.name} is no longer available`,
+			})
+		async function execute(
+			input: Wire<I>,
+			context: HostCommandCall,
+		): Promise<Result<Wire<O>, CommandFailure>> {
+			if (lifetime.closed || !registration.published()) return gone()
+			let lease
+			try {
+				const { signal: callerSignal, permissionContext, ...rest } = context
+				const call = { ...rest, permissionContext }
+				assertPermissionContext(permissionContext)
+				let signal = callerSignal
+				if (signal !== undefined && !(signal instanceof AbortSignal))
+					throw new TypeError('Invalid command signal')
+				const identitySignal = permissionContext.signal
+				if (identitySignal)
+					signal =
+						signal && signal !== identitySignal
+							? AbortSignal.any([signal, identitySignal])
+							: identitySignal
+				// Reading an application context can run accessors and withdraw this registration.
+				if (lifetime.closed || !registration.published()) return gone()
+				if (signal && isSignalAborted(signal))
+					return await command.execute(input, { ...call, signal })
+				lease = enterOwnerInvocation(owner, signal)
+				return await command.execute(input, { ...call, signal: lease.signal })
+			} catch (cause) {
+				return Result.err({ code: 'INTERNAL', message: 'Command invocation failed', cause })
+			} finally {
+				lease?.dispose()
 			}
-			return this.registerFor(this.ctx, definition)
 		}
-		if (root) throw new CommandError('COMMAND_CONFIG', 'Register a compiled root command')
-		return this.registerFor(this.ctx, defineHostCommand(definition))
+		const registration = this.#directory.register(owner, {
+			descriptor,
+			execute: (candidate, context) => execute(candidate as Wire<I>, context),
+		})
+		return Object.freeze({
+			name: command.name,
+			descriptor,
+			execute,
+			dispose: registration.dispose,
+			[Symbol.dispose]: registration.dispose,
+		})
 	}
 
-	/** Create an empty carrier publication mount owned by the calling Context. */
-	createMount<Ctx extends CommandContext = CommandContext>(): CommandMount<Ctx> {
-		return createCommandMount<Ctx>(this.ctx)
-	}
-
-	list(): readonly CommandDescriptor[] {
-		return this.rootRegistry().list()
-	}
-
-	/** Return the registry's current immutable catalog snapshot. */
 	snapshot(): CommandCatalogSnapshot {
-		return this.rootRegistry().snapshot()
-	}
-
-	/** Subscribe to command publication changes. The caller owns the returned disposer. */
-	subscribe(listener: (snapshot: CommandCatalogSnapshot) => void): () => void {
-		return this.rootRegistry().subscribe(listener)
+		return this.#directory.snapshot()
 	}
 
 	execute(
-		name: string,
-		candidate: unknown,
-		context?: CatalogCall,
+		target: CommandTarget,
+		input: unknown,
+		context: HostCommandCall,
 	): Promise<Result<unknown, CommandFailure>> {
-		return this.rootRegistry().execute(name, candidate, context)
+		return this.#directory.execute(target, input, context)
 	}
+}
 
-	private rootRegistry(): ReturnType<typeof createCommandRegistry<CatalogCall>> {
-		const rootService = this.rootService ?? this
-		return (rootService.registry ??= createCommandRegistry())
-	}
-
-	private registerFor<I, O>(
-		owner: CoreContext,
-		command: Command<I, O, CatalogCall>,
-	): CommandRegistration<I, O, CatalogCall> {
-		const registration = this.rootRegistry().register(bindCommandOwner(owner, command))
-		let active = true
-		const cleanup = () => {
-			if (!active) return
-			active = false
-			registration.dispose()
-		}
-
-		let guard: { cancel(): void }
-		try {
-			guard = owner.effects.defer(cleanup, { tag: `Command:${registration.name}` })
-		} catch (error) {
-			cleanup()
-			throw error
-		}
-
-		const ownedRegistration = Object.create(registration) as CommandRegistration<I, O, CatalogCall>
-		Object.defineProperty(ownedRegistration, 'dispose', {
-			value() {
-				guard.cancel()
-				cleanup()
-			},
-			enumerable: true,
-		})
-		Object.defineProperty(ownedRegistration, Symbol.dispose, {
-			value() {
-				guard.cancel()
-				cleanup()
+function compileHostCommand<I extends ObjectSchema, O extends Schema>(
+	node: PluginNodeAddress,
+	definition: PublishedCommandConfig<I, O, HostCommandContext>,
+) {
+	try {
+		const handler = definition.execute
+		if (typeof handler !== 'function')
+			throw new CommandError('COMMAND_CONFIG', 'Command execute must be a function', {
+				details: { field: 'execute' },
+			})
+		return definePublishedCommand<I, O, HostCommandContext>({
+			...definition,
+			async execute(input, context) {
+				const permissionContext = replaceContextSignal(context.permissionContext, context.signal)
+				try {
+					return await handler(input, { ...context, permissionContext })
+				} catch (cause) {
+					if (isSignalAborted(context.signal) && Object.is(cause, signalReason(context.signal)))
+						throw cause
+					if (cause instanceof PermissionEngineError) {
+						return Result.err({
+							code: 'DEPENDENCY',
+							message: 'Permission check unavailable',
+							cause,
+						})
+					}
+					throw cause
+				}
 			},
 		})
-		return Object.freeze(ownedRegistration)
+	} catch (cause) {
+		if (!(cause instanceof CommandError) || cause.code !== 'COMMAND_CONFIG') throw cause
+		const reference = formatPluginNodeReference(node)
+		const command = definition.name
+		throw new CommandError('COMMAND_CONFIG', cause.publicMessage, {
+			message: `${reference} / ${command}: ${cause.message}`,
+			details: { ...cause.details, node: reference, command },
+			cause,
+		})
 	}
-}
-
-function defineHostCommand<S extends ObjectSchema, O>(
-	definition: DefineCommandConfig<S, O, HostCommandContext>,
-): Command<Wire<S>, O, CatalogCall> {
-	const execute = definition.execute
-	if (typeof execute !== 'function') {
-		throw new CommandError('COMMAND_CONFIG', 'Command execute must be a function')
-	}
-	return defineCommand<S, O, CatalogCall>({
-		...definition,
-		async execute(input, context) {
-			// The owner boundary already composed the identity signal into context.signal before deadline setup.
-			const signal = context.signal!
-			const permissionContext = replaceContextSignal(context.permissionContext!, signal)
-			try {
-				return await execute(input, { ...context, permissionContext, signal })
-			} catch (error) {
-				if (isSignalAborted(signal) && Object.is(error, signalReason(signal))) throw error
-				if (error instanceof PermissionEngineError) {
-					return Result.err({
-						code: 'DEPENDENCY',
-						message: 'Permission check unavailable',
-						cause: error,
-					})
-				}
-				throw error
-			}
-		},
-	})
-}
-
-function bindCommandOwner<I, O>(
-	owner: CoreContext,
-	command: Command<I, O, CatalogCall>,
-): Command<I, O, CatalogCall> {
-	const business = owner !== owner.root
-	return {
-		name: command.name,
-		descriptor: command.descriptor,
-		async execute(candidate: I, context?: CatalogCall): Promise<Result<O, CommandFailure>> {
-			let signal: AbortSignal | undefined
-			let permissionContext: Perm.Context | undefined
-			try {
-				signal = context?.signal
-				if (signal !== undefined) {
-					if (!(signal instanceof AbortSignal)) {
-						throw new TypeError('Command context signal must be an AbortSignal')
-					}
-					isSignalAborted(signal)
-				}
-				if (business) {
-					permissionContext = context?.permissionContext
-					assertPermissionContext(permissionContext)
-					const identitySignal = permissionContext.signal
-					if (identitySignal) {
-						signal =
-							signal && signal !== identitySignal
-								? AbortSignal.any([identitySignal, signal])
-								: identitySignal
-					}
-					if (signal && isSignalAborted(signal)) {
-						// The compiled business command classifies inherited timeouts before running its handler.
-						return command.execute(candidate, { signal, permissionContext })
-					}
-				}
-			} catch (error) {
-				return Result.err({ code: 'INTERNAL', message: 'Invalid command context', cause: error })
-			}
-			let lease
-			try {
-				throwIfSignalAborted(signal)
-				lease = enterOwnerInvocation(owner, signal)
-			} catch (error) {
-				return Result.err(cancellationFailure(error))
-			}
-			try {
-				return await command.execute(candidate, {
-					...context,
-					signal: lease.signal,
-					...(permissionContext ? { permissionContext } : {}),
-				})
-			} catch (error) {
-				return Result.err({ code: 'INTERNAL', message: 'Command execution failed', cause: error })
-			} finally {
-				lease.dispose()
-			}
-		},
-	}
-}
-
-function cancellationFailure(error: unknown): CommandFailure {
-	return { code: 'ABORTED', message: 'Command cancelled', cause: error }
 }

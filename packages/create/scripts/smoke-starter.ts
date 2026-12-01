@@ -297,7 +297,7 @@ async function verifyViteApplication(root: string): Promise<void> {
 				[
 					'exec',
 					'pluxel',
-					'dev',
+					'script',
 					'run',
 					statusFile,
 					'--profile',

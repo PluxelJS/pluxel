@@ -35,7 +35,6 @@ export default defineConfig({
 		'management/access': './src/management/access.ts',
 		'management/service': './src/management/service.ts',
 		'management/http': './src/management/http.ts',
-		'management/commands': './src/management/commands.ts',
 		'management/internal': './src/management/internal.ts',
 		'management/internal/http': './src/management/http-internal.ts',
 		'management/internal/test': './src/management/test-internal.ts',

@@ -2,7 +2,7 @@ import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands } from '@pluxel/services/commands'
 import { createContext } from '@pluxel/services/permissions'
 import { Result } from '@pluxel/commands'
-import { obj } from '@pluxel/commands/typebox'
+import { obj, Type } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core/internal/test'
@@ -29,6 +29,7 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 			name: 'part.capability.read',
 			description: 'Read a value registered by a PluginPart.',
 			input: obj({}),
+			output: obj({ value: Type.String() }),
 			execute: () => Result.ok({ value: 'part' }),
 		})
 		this.ctx.service(ElysiaApp).get('/part-capability', () => 'part-route')
@@ -81,7 +82,7 @@ describe('PluginPart runtime capabilities', () => {
 			}).toThrow(TypeError)
 			await expect(
 				host.commands.execute(
-					'part.capability.read',
+					{ node: CapabilityOwner.nodeAddress(), name: 'part.capability.read' },
 					{},
 					{
 						permissionContext: createContext('job:part-capabilities-test'),
@@ -93,7 +94,9 @@ describe('PluginPart runtime capabilities', () => {
 			expect(await mounted.text()).toBe('part-route')
 
 			await host.commit((change) => change.catalog.remove(CapabilityOwner))
-			expect(host.commands.list().some(({ name }) => name === 'part.capability.read')).toBe(false)
+			expect(
+				host.commands.snapshot().descriptors.some(({ name }) => name === 'part.capability.read'),
+			).toBe(false)
 			const removed = await host.http.fetch(new Request('http://local/part-capability'))
 			expect(removed.status).toBe(404)
 		}

@@ -185,14 +185,16 @@ if (await confirmInUI(prepared.plan)) {
 包管理器注册了标准 Commands 命令。宿主从已认证的会话或配置的作业账号构造权限上下文，作为独立调用参数传入。
 
 ```ts no-twoslash
+import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
 import { Commands } from '@pluxel/services/commands'
 import { createContext } from '@pluxel/services/permissions'
 
+const node = PackageManagerPlugin.nodeAddress()
 const context = { permissionContext: createContext('job:package-maintenance') }
 
 // 直接安装
 const installed = await ctx.service(Commands).execute(
-	'package.install',
+	{ node, name: 'package.install' },
 	{
 		specs: ['@acme/example-plugin@^2.0.0'],
 	},
@@ -202,7 +204,7 @@ if (installed.isErr()) throw new Error(installed.error.message)
 
 // 卸载插件
 const removed = await ctx.service(Commands).execute(
-	'package.remove',
+	{ node, name: 'package.remove' },
 	{
 		specs: ['@acme/example-plugin'],
 	},
@@ -213,7 +215,7 @@ if (removed.isErr()) throw new Error(removed.error.message)
 
 支持的命令列表：
 
-- `package.prepare({ specs })`：生成两阶段安装预览计划。
+- `package.prepare({ specs })`：返回供审核的两阶段安装计划。无法生成计划时返回 `REJECTED`，`reason` 为 `prepare_failed`。
 - `package.confirm({ planId })`：确认指定计划，返回与 `packages.confirmInstall(planId)` 相同的回执。
 - `package.install({ specs })`：一步完成依赖解析与安装发布。
 - `package.remove({ specs })`：从受管目录中撤回指定插件的包装入口。

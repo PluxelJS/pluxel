@@ -16,10 +16,7 @@ import type {
 import { pluginDefinitionAddressOf, pluginNodeAddressOf } from '../runtime/definition'
 import type { PluginPartDefinitionTree } from '../runtime/part-definition'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import {
-	closeConfigUpdateRegistrationWindow,
-	openConfigUpdateRegistrationWindow,
-} from './ConfigUpdate'
+import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
 import {
 	createRootPluginParts,
@@ -286,12 +283,12 @@ export function getPluginLifecycleAdapter<P extends BasePlugin>(
 			try {
 				await startPluginParts(state.parts, signal)
 				if (typeof init === 'function') {
-					openConfigUpdateRegistrationWindow(ctx)
+					openPluginInit(ctx)
 					const cleanup = await init.call(plugin, signal)
 					await adoptCleanup(ctx, cleanup)
 				}
 			} finally {
-				closeConfigUpdateRegistrationWindow(ctx)
+				closePluginInit(ctx)
 				state.initActive = false
 			}
 		},

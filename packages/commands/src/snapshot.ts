@@ -1,32 +1,12 @@
-import { deepFreeze, isDeepFrozen } from './internal/freeze'
-import {
-	assertJsonValue,
-	cloneJsonValue,
-	isStrictJsonSnapshot,
-	markStrictJsonSnapshot,
-} from './internal/json'
-import {
-	CommandError,
-	type Command,
-	type CommandContext,
-	type CommandDescriptor,
-	type DirectCommand,
-} from './types'
+import { deepFreeze } from './internal/freeze'
+import { cloneJsonValue, isStrictJsonSnapshot, markStrictJsonSnapshot } from './internal/json'
+import { CommandError, type Command, type CommandContext, type CommandDescriptor } from './types'
 
 /**
  * Capture a command's descriptor and execute function without publishing it.
  * The frozen facade preserves the original receiver and execution lifetime. It does not
  * validate inputs, supervise results, or turn an existing publication into a new definition.
  */
-export function snapshotCommand<I, O, Ctx extends CommandContext>(
-	command: Command<I, O, Ctx> & ({ readonly dispose: unknown } | { readonly mounted: true }),
-): Command<I, O, Ctx> & { readonly mounted: true }
-export function snapshotCommand<I, O, Ctx extends CommandContext>(
-	command: DirectCommand<I, O, Ctx>,
-): DirectCommand<I, O, Ctx>
-export function snapshotCommand<I, O, Ctx extends CommandContext>(
-	command: Command<I, O, Ctx>,
-): Command<I, O, Ctx> & { readonly mounted?: true }
 export function snapshotCommand<I, O, Ctx extends CommandContext>(
 	command: Command<I, O, Ctx>,
 ): Command<I, O, Ctx> {
@@ -56,8 +36,6 @@ export function snapshotCommand<I, O, Ctx extends CommandContext>(
 			name,
 			descriptor,
 			execute: invoke,
-			// A snapshot must not launder an existing publication into a mountable definition.
-			...('dispose' in command || 'mounted' in command ? { mounted: true as const } : {}),
 		})
 	} catch (cause) {
 		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', { cause })
@@ -66,9 +44,5 @@ export function snapshotCommand<I, O, Ctx extends CommandContext>(
 
 function descriptorSnapshot(descriptor: CommandDescriptor): CommandDescriptor {
 	if (isStrictJsonSnapshot(descriptor)) return descriptor
-	if (isDeepFrozen(descriptor)) {
-		assertJsonValue(descriptor)
-		return markStrictJsonSnapshot(descriptor)
-	}
 	return markStrictJsonSnapshot(deepFreeze(cloneJsonValue(descriptor) as CommandDescriptor))
 }

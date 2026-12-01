@@ -9,4 +9,13 @@
 | [Elysia declarations](elysia-declarations/README.md) | 独立安装下的泛型声明兼容性与最小复现                                |
 | [Command 的 Cap’n Web 调用链](command-pipeline.mjs)  | 能否一次 POST 串起三个命令，以及在同一 WebSocket 上按结果决定下一步 |
 
-Command 实验的运行方法见[外部 agent 连续调用三条命令](../proposals/COMMAND_PUBLICATION.md#外部-agent-连续调用三条命令)。其他实验的运行方法和观察见各自 README。上游能力探测另见 [spikes](../spikes/README.md)。
+其他实验的运行方法和观察见各自 README。上游能力探测另见 [spikes](../spikes/README.md)。
+
+## 命令调用链实验
+
+```sh
+vp run @pluxel/commands#compile
+vp exec node engineering/experiments/command-pipeline.mjs
+```
+
+实验手工组装地点、天气、行李建议三个具名 RPC 方法，检查 HTTP 批量执行、上游拒绝传播和 WebSocket 会话内分支。[Host 端到端回归](../../packages/services/tests/services/command-export.test.ts) 从已提交登记生成契约包，并通过独立消费进程验证业务端点。

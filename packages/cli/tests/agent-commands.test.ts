@@ -78,17 +78,16 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 		expect(result.stderr).toBe('')
 	}
 	for (const args of [
-		['run', file, '--input', '{"count":4}'],
-		['hmr', 'pause'],
+		['script', 'run', file, '--input', '{"count":4}'],
+		['dev', 'hmr', 'pause'],
 	]) {
-		const receiptFile = `${args[0]}.receipt`
+		const receiptFile = `${args[1]}.receipt`
 		const result = await run(web, [
-			'dev',
+			...args,
 			'--root',
 			root,
 			'--profile',
 			'app',
-			...args,
 			'--receipt-file',
 			receiptFile,
 		])
@@ -108,7 +107,7 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 			{ stage: 'accepted', receipt: output.value.receipt },
 		])
 		expect(await readFile(join(web, receiptFile), 'utf8')).toBe(output.value.receipt + '\n')
-		const query = args[0] === 'run' ? 'result' : 'cancel'
+		const query = args[1] === 'run' ? 'result' : 'cancel'
 		const queried = await run(web, ['script', query, '--receipt-file', receiptFile])
 		expect({ code: queried.code, stderr: queried.stderr }).toEqual({ code: 0, stderr: '' })
 		expect(JSON.parse(queried.stdout)).toEqual({ ok: true, value: output.value })
@@ -122,6 +121,9 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 	expect(inner.requests.some((request) => !['connect', 'describe'].includes(request.method))).toBe(
 		false,
 	)
+	const nearest = await run(web, ['script', 'run', 'task.ts'])
+	expect(nearest.code).toBe(0)
+	expect(JSON.parse(nearest.stdout).value.run.instanceId).toBe(inner.instance.instanceId)
 })
 
 it('reports candidate instances as terminal options and requires explicit selection', async () => {
@@ -134,7 +136,7 @@ it('reports candidate instances as terminal options and requires explicit select
 	)
 	const file = join(web, 'task.ts')
 	await writeFile(file, 'export default () => null')
-	const ambiguous = await run(web, ['dev', 'run', file, '--root', root, '--profile', 'app'])
+	const ambiguous = await run(web, ['script', 'run', file, '--root', root, '--profile', 'app'])
 	expect({ code: ambiguous.code, stderr: ambiguous.stderr }).toEqual({ code: 1, stderr: '' })
 	const failure = JSON.parse(ambiguous.stdout)
 	expect(failure).toMatchObject({
@@ -147,7 +149,7 @@ it('reports candidate instances as terminal options and requires explicit select
 	expect(outer.requests.some(({ method }) => method === 'submit')).toBe(false)
 	expect(another.requests.some(({ method }) => method === 'submit')).toBe(false)
 	const selected = await run(web, [
-		'dev',
+		'script',
 		'run',
 		file,
 		'--root',

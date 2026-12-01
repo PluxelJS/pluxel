@@ -16,7 +16,7 @@ description: 从源码或控制材料发现插件，选择进程内 Host 操作�
 
 ## 终端命令
 
-`@pluxel/cli` 提供唯一的 `pluxel` 可执行入口，按需挂载 Agent SDK 拥有的 `script run/result/cancel/sync` 和 `dev instances/run/hmr/sync`。SDK 统一维护这些命令的帮助、参数、输入与凭据文件、receipt 保存、JSON 与进度输出和退出码。安装 SDK 本身只提供库，不增加可执行命令。
+`@pluxel/cli` 提供唯一的 `pluxel` 可执行入口，按需挂载 Agent SDK 拥有的 `script run/result/cancel/sync` 和 `dev instances/hmr/sync`。SDK 统一维护这些命令的帮助、参数、输入与凭据文件、receipt 保存、JSON 与进度输出和退出码。安装 SDK 本身只提供库，不增加可执行命令。
 
 `pluxel dev` 的服务启动、复用和前台进程仍由 CLI 管理。`dev status` 对 Host 复用 SDK 发现，对 `scripts: false` 服务查询 Pitchfork；两者都不会启动服务。命令用法见[自动化脚本](./scripts.md)与[开发控制台](./dev-console.md)，普通 Node 程序直接使用下文的函数入口。
 
@@ -44,7 +44,7 @@ scope 关闭时排空已接纳的操作，Host 的寿命由创建者管理。`/h
 
 `/client` 的函数接收显式目标，每次调用自行关闭连接。目标二选一：
 
-- 本地 `{ root, profile?, instance? }`：从 `root` 查找项目已有的 `pluxel.dev` 配置，选择匹配的 Vite 实例；没有实例时返回错误，不启动服务。
+- 本地 `{ root?, profile?, instance? }`：从 `root`（省略时为当前目录）查找项目已有的 `pluxel.dev` 配置，选择匹配的 Vite 实例；没有实例时返回错误，不启动服务。
 - 远端 `{ endpoint, credentials? }`：连接显式 endpoint，沿用 Management 认证。`credentials` 接收 `password`、`code` 或已有的 `cookie`；凭据文件由调用方读取。
 
 本地发现返回 `{ workspace, root, profile?, instances }`。多个匹配实例时，执行操作要求明确选择 `instance`；返回的实例信息不包含控制台 nonce 或 socket 路径。坏记录或协议不匹配会明确失败，`failure.context` 提供记录路径与期望/实际协议；已知 `instance` 和原 receipt 只读取所属记录，仍验证目录权限与目标握手。

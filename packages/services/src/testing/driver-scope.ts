@@ -69,13 +69,13 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
 	const commands = Object.freeze<ServiceCommandsTestDriver>({
-		execute(name, input, context) {
+		execute(target, input, context) {
 			gate.assertAccepting('commands.execute')
-			return ctx.service(Commands).execute(name, input, context)
+			return ctx.service(Commands).execute(target, input, context)
 		},
-		list() {
-			gate.assertAccepting('commands.list')
-			return ctx.service(Commands).list()
+		snapshot() {
+			gate.assertAccepting('commands.snapshot')
+			return ctx.service(Commands).snapshot()
 		},
 	})
 

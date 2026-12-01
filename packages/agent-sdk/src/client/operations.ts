@@ -95,10 +95,14 @@ function target(input: HostTarget): HostTarget {
 	}
 	if (input.credentials !== undefined)
 		invalid('Local targets use console authentication; omit credentials')
-	text(input.root, 'root')
+	if (input.root !== undefined) text(input.root, 'root')
 	if (input.profile !== undefined) text(input.profile, 'profile')
 	if (input.instance !== undefined) text(input.instance, 'instance')
-	return { root: resolve(input.root), profile: input.profile, instance: input.instance }
+	return {
+		root: input.root === undefined ? undefined : resolve(input.root),
+		profile: input.profile,
+		instance: input.instance,
+	}
 }
 function signal(input?: AbortSignal): AbortSignal | undefined {
 	if (input !== undefined && !(input instanceof AbortSignal))

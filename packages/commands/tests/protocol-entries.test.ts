@@ -1,27 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { Command } from '../src/types'
+import { expect, it, vi } from 'vitest'
 
 vi.mock('capnweb', () => {
 	throw new Error('Cap’n Web is not installed')
 })
-vi.mock('@modelcontextprotocol/sdk/types.js', () => {
-	throw new Error('MCP SDK is not installed')
-})
 
-describe('optional protocol dependencies', () => {
-	it('loads and calls the kernel and MCP projection without protocol runtimes', async () => {
-		const { defineCommand, Result } = await import('../src/index')
-		const { toMcp } = await import('../src/mcp')
-		const { Type, obj } = await import('../src/typebox')
-		const command: Command<{ message: string }, string> = defineCommand({
-			name: 'echo',
-			description: 'Echo a message.',
-			input: obj({ message: Type.String() }),
-			execute: ({ message }) => Result.ok(message),
-		})
-		const tool = toMcp(command)
-		expect(await tool.call({ message: 'hello' })).toEqual({
-			content: [{ type: 'text', text: '"hello"' }],
-		})
+it('loads the standalone kernel and argv without a protocol runtime', async () => {
+	const { defineCommand, Result } = await import('../src/index')
+	const { createArgvRouter } = await import('../src/argv')
+	const { obj, Type } = await import('../src/typebox')
+	const command = defineCommand({
+		name: 'echo',
+		description: 'Echo',
+		input: obj({ text: Type.String() }),
+		execute: ({ text }) => Result.ok(text),
 	})
+	const router = createArgvRouter()
+	using _binding = router.bind(command)
+	const call = router.resolve('echo --text hello')
+	expect(await call?.command.execute(call.candidate)).toMatchObject({ value: 'hello' })
 })

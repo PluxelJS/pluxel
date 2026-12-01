@@ -1,10 +1,10 @@
-import { CommandError, type CommandContext } from '../types'
+import { CommandError } from '../types'
 import { closestSuggestions, suggestionSuffix, type SuggestionCandidate } from './suggest'
-import type { CompiledEntry, CompiledParameter } from './compile'
+import type { CompiledLayout, CompiledParameter } from './compile'
 import type { ArgvTailConfig, ArgvToken } from './types'
 
-export function parseCandidate<Ctx extends CommandContext>(
-	entry: CompiledEntry<Ctx>,
+export function parseCandidate(
+	entry: CompiledLayout,
 	tokens: readonly ArgvToken[],
 	start: number,
 	input: string,
@@ -202,8 +202,8 @@ function looksLikeOption(token: ArgvToken): boolean {
 	return token.value === '--' || /^--?[^-]/.test(token.value)
 }
 
-function unknownParameter<Ctx extends CommandContext>(
-	entry: CompiledEntry<Ctx>,
+function unknownParameter(
+	entry: CompiledLayout,
 	token: ArgvToken,
 	name: string,
 ): CommandError<'ARGUMENT_SYNTAX'> {

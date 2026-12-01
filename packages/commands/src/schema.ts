@@ -80,25 +80,61 @@ export class SchemaCompilationError extends Error {
 	}
 }
 
-function normalizeStrictObjects<T>(value: T): T {
-	if (Array.isArray(value)) return value.map((entry) => normalizeStrictObjects(entry)) as T
+function normalizeStrictObjects<T>(value: T, literalChecks: (() => void)[]): T {
+	if (Array.isArray(value))
+		return value.map((entry) => normalizeStrictObjects(entry, literalChecks)) as T
 	if (!value || typeof value !== 'object') return value
 	const output = Object.create(Object.getPrototypeOf(value))
 	const current = value as Record<PropertyKey, unknown>
 	for (const key of Reflect.ownKeys(current)) {
 		const descriptor = Object.getOwnPropertyDescriptor(current, key)
 		if (!descriptor) continue
-		if ('value' in descriptor) descriptor.value = normalizeStrictObjects(descriptor.value)
+		if ('value' in descriptor) {
+			descriptor.value = normalizeStrictObjects(descriptor.value, literalChecks)
+			descriptor.writable = true
+			descriptor.configurable = true
+		}
 		Object.defineProperty(output, key, descriptor)
 	}
 	const normalized = output as Record<PropertyKey, unknown>
 	if (
+		normalized[Kind] === 'Object' &&
 		normalized.type === 'object' &&
 		normalized.properties &&
 		typeof normalized.properties === 'object' &&
 		normalized.additionalProperties === undefined
 	) {
 		normalized.additionalProperties = false
+	}
+	// TypeBox checks its kind-specific keywords. Preserve scalar enum/const assertions supplied
+	// as schema options by intersecting the execution plan with the corresponding literal union.
+	if (
+		['String', 'Number', 'Integer', 'Boolean', 'Null', 'Any', 'Unknown'].includes(
+			normalized[Kind] as string,
+		)
+	) {
+		const choices = Array.isArray(normalized.enum)
+			? normalized.enum
+			: Object.hasOwn(normalized, 'const')
+				? [normalized.const]
+				: undefined
+		if (
+			choices?.every(
+				(choice) => choice === null || ['string', 'number', 'boolean'].includes(typeof choice),
+			)
+		) {
+			literalChecks.push(() => {
+				const base = { ...output }
+				delete base.$id
+				delete base[TransformKind]
+				const literals = choices.map((choice) =>
+					choice === null ? Type.Null() : Type.Literal(choice as string | number | boolean),
+				)
+				delete normalized.type
+				normalized[Kind] = 'Intersect'
+				normalized.allOf = [base, Type.Union(literals)]
+			})
+		}
 	}
 	return output
 }
@@ -156,23 +192,30 @@ function assertValidDefaults(schema: Schema, references: TSchema[]): void {
 }
 
 function collectSchemaReferences(schema: Schema): TSchema[] {
-	const output: TSchema[] = []
-	const seen = new WeakSet<object>()
-	visit(schema)
-	return output
+	const references: TSchema[] = []
+	const pointers = new Set<string>()
+	const targets = new Map<string, TSchema>()
+	visit(schema, '#')
+	// TypeBox resolves by ID. Give a referenced JSON Pointer a private alias in the execution
+	// plan so public schemas keep their authored IDs and remain self contained.
+	for (const path of pointers) {
+		const target = targets.get(path)
+		if (!target) throw new SchemaReferenceError(path)
+		references.push({ ...target, $id: path })
+	}
+	return references
 
-	function visit(value: unknown): void {
-		if (!value || typeof value !== 'object' || seen.has(value)) return
-		seen.add(value)
-		const current = value as Record<PropertyKey, unknown>
-		if (typeof current[Kind] === 'string' && typeof current.$id === 'string') {
-			output.push(current as unknown as TSchema)
+	function visit(value: unknown, path: string): void {
+		if (!value || typeof value !== 'object') return
+		const current = value as TSchema
+		if (typeof current[Kind] === 'string') {
+			targets.set(path, current)
+			if (typeof current.$id === 'string') references.push(current)
+			if (typeof current.$ref === 'string' && current.$ref.startsWith('#'))
+				pointers.add(current.$ref)
 		}
-		if (Array.isArray(value)) {
-			for (const entry of value) visit(entry)
-			return
-		}
-		for (const entry of Object.values(value)) visit(entry)
+		for (const [key, entry] of Object.entries(value))
+			visit(entry, path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'))
 	}
 }
 
@@ -226,8 +269,8 @@ function assertPortableSchema(schema: Schema, references: TSchema[]): void {
 		const current = value as Record<PropertyKey, unknown>
 		const kind = current[Kind]
 		if (
+			typeof kind === 'string' &&
 			typeof current.$ref === 'string' &&
-			!current.$ref.startsWith('#') &&
 			!embeddedIds.has(current.$ref)
 		) {
 			throw new SchemaReferenceError(current.$ref)
@@ -271,14 +314,16 @@ export type CompiledSchema<S extends Schema> = {
 export function compileSchema<S extends Schema>(schema: S): CompiledSchema<S> {
 	const cached = compiledSchemaCache.get(schema as object) as CompiledSchema<S> | undefined
 	if (cached) return cached
-	const normalized = normalizeStrictObjects(schema) as S
+	const literalChecks: (() => void)[] = []
+	const normalized = normalizeStrictObjects(schema, literalChecks) as S
+	const jsonSchema = markStrictJsonSnapshot(deepFreeze(jsonSchemaClone(normalized)))
+	for (const apply of literalChecks) apply()
 	const references = collectSchemaReferences(normalized)
 	assertPortableSchema(normalized, references)
 	assertValidDefaults(normalized, references)
-	const jsonSchema = markStrictJsonSnapshot(deepFreeze(jsonSchemaClone(normalized)))
 	let compiled: TypeCheck<S>
 	try {
-		compiled = TypeCompiler.Compile(normalized)
+		compiled = TypeCompiler.Compile(normalized, references)
 	} catch (error) {
 		throw new SchemaCompilationError(error)
 	}
@@ -288,7 +333,7 @@ export function compileSchema<S extends Schema>(schema: S): CompiledSchema<S> {
 		try {
 			candidate = cloneJsonValue(value)
 			if (defaults) {
-				candidate = Value.Default(normalized as S, candidate)
+				candidate = Value.Default(normalized, references, candidate)
 				assertJsonValue(candidate)
 			}
 		} catch (error) {

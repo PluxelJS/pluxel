@@ -2,11 +2,8 @@ import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
 import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import {
-	assignPluginConfigField,
-	closeConfigUpdateRegistrationWindow,
-	openConfigUpdateRegistrationWindow,
-} from './ConfigUpdate'
+import { assignPluginConfigField } from './ConfigUpdate'
+import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
 import type {
 	PluginPartClass,
@@ -342,7 +339,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 	).init
 	if (typeof init !== 'function') return
 	state.initActive = true
-	openConfigUpdateRegistrationWindow(state.ctx)
+	openPluginInit(state.ctx)
 	try {
 		try {
 			await adoptPartCleanup(state.ctx.effects, await init.call(part, signal))
@@ -351,7 +348,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 			throw new PluginPartInitError(state.path, error)
 		}
 	} finally {
-		closeConfigUpdateRegistrationWindow(state.ctx)
+		closePluginInit(state.ctx)
 		state.initActive = false
 	}
 }

@@ -1,3 +1,4 @@
+import { isPluginInitializing } from './init-window'
 import {
 	immutableConfigRecord,
 	configValueEqual,
@@ -87,15 +88,6 @@ export type PluginConfigNotificationResult =
 const fieldByValue = new WeakMap<object, ConfigFieldBinding>()
 const generationByPlugin = new WeakMap<object, ConfigGenerationBinding>()
 const generationFrames: ConfigGenerationFrame[] = []
-const registrationWindows = new WeakSet<Context>()
-
-export function openConfigUpdateRegistrationWindow(ctx: Context): void {
-	registrationWindows.add(ctx)
-}
-
-export function closeConfigUpdateRegistrationWindow(ctx: Context): void {
-	registrationWindows.delete(ctx)
-}
 
 export function registerPluginConfigUpdateListener<T extends object>(
 	owner: Context,
@@ -119,7 +111,7 @@ export function registerPluginConfigUpdateListener<T extends object>(
 			'[pluxel/core] configs.onUpdate() config field belongs to another Plugin/Part owner',
 		)
 	}
-	if (!registrationWindows.has(owner)) {
+	if (!isPluginInitializing(owner)) {
 		throw new Error('[pluxel/core] configs.onUpdate() is only available during the owner init()')
 	}
 	if (binding.listener) {

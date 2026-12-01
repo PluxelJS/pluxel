@@ -120,8 +120,8 @@ From the repository root, discover the already running host and use its returned
 ```sh
 plugin_host_root="$(pwd)/projects/plugin-host"
 vp exec pluxel dev instances --root "$plugin_host_root"
-vp exec pluxel dev run projects/plugin-host/dev/inspect.ts --root "$plugin_host_root" --instance <id>
-vp exec pluxel dev run projects/plugin-host/dev/inspect.ts --export health --input '{"origin":"http://127.0.0.1:3310"}' --root "$plugin_host_root" --instance <id>
+vp exec pluxel script run projects/plugin-host/dev/inspect.ts --root "$plugin_host_root" --instance <id>
+vp exec pluxel script run projects/plugin-host/dev/inspect.ts --export health --input '{"origin":"http://127.0.0.1:3310"}' --root "$plugin_host_root" --instance <id>
 ```
 
 Multiple Vite processes can share this project root, so always keep the selected instance ID for subsequent `run`, `result` and `cancel` commands. Add ordinary named exports to

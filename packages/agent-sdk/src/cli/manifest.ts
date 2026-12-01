@@ -13,39 +13,56 @@ const receiptFileArg = {
 	description: 'Save the original receipt to a new private file before submitting the operation',
 } as const
 
+export const devCommonArgs = {
+	profile: {
+		type: 'string',
+		description: 'Named pluxel.dev profile; defaults to configured default or the sole profile',
+	},
+	root: {
+		type: 'string',
+		description:
+			'Project directory from which to find dev profiles (defaults to current directory)',
+	},
+	instance: {
+		type: 'string',
+		description: 'Exact running instance when a Vite root has multiple consoles',
+	},
+} as const
+
+const executionArgs = {
+	detach: { type: 'boolean', default: false, description: 'Return the receipt without waiting' },
+	'receipt-file': receiptFileArg,
+	timeout: {
+		type: 'string',
+		default: '30000',
+		description: 'Cooperative operation deadline in milliseconds (1–300000)',
+	},
+} as const
+
 export const scriptRunArgs = {
+	...devCommonArgs,
+	...executionArgs,
 	...scriptConnectionArgs,
 	file: {
 		type: 'positional',
 		required: true,
-		description: 'Portable TypeScript module to compile and upload',
+		description:
+			'TypeScript file relative to cwd; a local file must be inside the selected Vite root',
 	},
 	endpoint: {
 		type: 'string',
-		required: true,
-		description: 'HTTP(S) origin or runtime session WebSocket URL',
+		description: 'Run on this authenticated deployment; omit to select a local Vite console',
 	},
 	export: { type: 'string', default: 'default', description: 'Exported function to call' },
 	input: { type: 'string', description: 'Explicit JSON input' },
 	'input-file': { type: 'string', description: 'Read explicit JSON input from this file' },
-	timeout: {
-		type: 'string',
-		default: '30000',
-		description: 'Cooperative execution deadline in milliseconds (1–300000)',
-	},
-	detach: {
-		type: 'boolean',
-		default: false,
-		description: 'Return after admission without waiting for settlement',
-	},
-	'receipt-file': receiptFileArg,
 } as const
 export const scriptReceiptArgs = {
 	...scriptConnectionArgs,
 	receipt: {
 		type: 'positional',
 		required: false,
-		description: 'Complete receipt returned by script run, dev run or dev hmr',
+		description: 'Complete receipt returned by script run or dev hmr',
 	},
 	'receipt-file': {
 		type: 'string',
@@ -54,7 +71,7 @@ export const scriptReceiptArgs = {
 } as const
 export const scriptRunDefinition = {
 	name: 'run',
-	description: 'Compile and execute a trusted script on an explicitly enabled Host',
+	description: 'Execute on a local Vite console or upload to a trusted script endpoint',
 	args: scriptRunArgs,
 } as const
 const controlSyncSelectionArgs = {
@@ -99,8 +116,7 @@ export const scriptCancelDefinition = {
 } as const
 export const scriptCommand = define({
 	name: 'script',
-	description:
-		'Read Plugin contracts and execute trusted TypeScript on an authenticated deployment',
+	description: 'Read Plugin contracts and run TypeScript on a local or deployed Host',
 	args: {},
 	subCommands: new Map<string, SubCommandable>([
 		[
@@ -144,22 +160,6 @@ export const scriptCommand = define({
 	},
 })
 
-export const devCommonArgs = {
-	profile: {
-		type: 'string',
-		description: 'Named pluxel.dev profile; defaults to configured default or the sole profile',
-	},
-	root: {
-		type: 'string',
-		description:
-			'Project directory from which to find dev profiles (defaults to current directory)',
-	},
-	instance: {
-		type: 'string',
-		description: 'Exact running instance when a Vite root has multiple consoles',
-	},
-} as const
-
 /** Gunshi routes raw positionals before resolving option values on commands with children. */
 export function normalizeDevArgs(argv: string[]): string[] {
 	if (argv[0] !== 'dev') return argv
@@ -187,19 +187,9 @@ export const devInstancesDefinition = {
 	args: devCommonArgs,
 } as const
 
-const devExecutionArgs = {
-	detach: { type: 'boolean', default: false, description: 'Return the receipt without waiting' },
-	'receipt-file': receiptFileArg,
-	timeout: {
-		type: 'string',
-		default: '30000',
-		description: 'Cooperative operation deadline in milliseconds (1–300000)',
-	},
-} as const
-
 export const devHmrArgs = {
 	...devCommonArgs,
-	...devExecutionArgs,
+	...executionArgs,
 	action: { type: 'positional', required: true, description: 'pause, apply or resume' },
 } as const
 
@@ -209,27 +199,6 @@ export const devHmrDefinition = {
 	args: devHmrArgs,
 } as const
 
-export const devRunArgs = {
-	...devCommonArgs,
-	...devExecutionArgs,
-	file: {
-		type: 'positional',
-		required: true,
-		description:
-			'TypeScript module inside the selected Vite root; path is relative to current directory',
-	},
-	export: { type: 'string', default: 'default', description: 'Exported function to call' },
-	input: { type: 'string', description: 'JSON input passed to the execution context' },
-	'input-file': { type: 'string', description: 'Read JSON input from this file' },
-} as const
-
-export const devRunDefinition = {
-	name: 'run',
-	description:
-		'Execute in a running application; print final JSON and a receipt pinned to the original instance',
-	toKebab: true,
-	args: devRunArgs,
-} as const
 export const devSyncArgs = {
 	...devCommonArgs,
 	...controlSyncSelectionArgs,
@@ -265,13 +234,6 @@ export const devSubCommands = new Map<string, SubCommandable>([
 		lazy(
 			() => (ctx) => import('./dev').then((module) => module.devHmrCommand.run!(ctx)),
 			devHmrDefinition,
-		),
-	],
-	[
-		'run',
-		lazy(
-			() => (ctx) => import('./dev').then((module) => module.devRunCommand.run!(ctx)),
-			devRunDefinition,
 		),
 	],
 ])

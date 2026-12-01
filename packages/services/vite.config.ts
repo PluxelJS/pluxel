@@ -24,6 +24,8 @@ export default defineConfig({
 			},
 			'check-tests': {
 				command: 'vp test run',
+				// The independently installed CLI fixture must honor the caller’s temporary filesystem.
+				cache: { env: ['TMPDIR', 'TEMP', 'TMP'] },
 				dependsOn: [
 					'compile',
 					'@pluxel/cli#compile',

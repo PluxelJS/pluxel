@@ -287,9 +287,12 @@ describe('development control through native Capn Web', () => {
 		const receiptFile = resolve(root, 'operation.receipt')
 		const progress = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
 		const output: string[] = []
-		await cli(['run', await script(root), '--root', root, '--receipt-file', receiptFile], {
-			log: (value) => output.push(String(value)),
-		})
+		await cli(
+			['script', 'run', await script(root), '--root', root, '--receipt-file', receiptFile],
+			{
+				log: (value) => output.push(String(value)),
+			},
+		)
 		const failure = JSON.parse(output[0]!)
 		expect(failure).toMatchObject({
 			ok: false,

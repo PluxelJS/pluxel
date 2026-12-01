@@ -29,7 +29,7 @@ export default defineHostApplication(async (startup) => ({
 - **HTTP 路由**：挂载 Elysia 2 Web 框架，分发插件请求；
 - **Commands 指令系统**：提供命令目录与调度能力；
 - **Worker 线程池与 Node 模块加载器**：支持后台计算任务；
-- **管理能力**：认证、运行状态、管理命令与管理 HTTP 入口；
+- **管理能力**：认证、运行状态、插件治理与管理 HTTP 入口；
 - **Workbench 管理后台**：提供位于 `/__pluxel/workbench` 的可视化插件管理与调试页面。
 
 应用在 `services` 中按需安装托管数据库。`postgres(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)

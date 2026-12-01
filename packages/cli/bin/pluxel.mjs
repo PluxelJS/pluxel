@@ -29,7 +29,7 @@ const isGitCli =
 
 // A bound Git workspace must not silently execute another checkout's CLI.
 if (!process.argv.slice(2).some((arg) => ['--help', '-h', '--version', '-v'].includes(arg))) {
-	const args = process.argv.slice(2)
+	const args = process.argv[2] === 'cmd' ? [] : process.argv.slice(2)
 	const rootOption = args[0] === 'pncat' ? '--cwd' : '--root'
 	let requestedRoot = startupCwd
 	for (let index = 0; index < args.length; index += 1) {

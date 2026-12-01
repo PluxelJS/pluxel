@@ -70,6 +70,22 @@ async function command(args: string[]) {
 	}
 }
 
+it.each([
+	['--endpoint', 'https://host.test/', '--root', '.'],
+	['--endpoint', 'https://host.test/', '--profile', 'dev'],
+	['--endpoint', 'https://host.test/', '--instance', 'owner'],
+	['--credentials-file', 'remote-credentials.json'],
+])(
+	'rejects conflicting target options before resolving a Host or reading credentials: %s',
+	async (...flags) => {
+		const [output] = await command(['run', 'task.ts', ...flags])
+		expect(output).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+		expect(mocks.compile).not.toHaveBeenCalled()
+		expect(mocks.connect).not.toHaveBeenCalled()
+		expect(events).toEqual([])
+	},
+)
+
 it('prints the same run envelope and stages for uploaded code, preserving a returned domain Err', async () => {
 	const submit = vi.fn(async (input: ScriptSubmission) => ({
 		instanceId: original.instanceId,

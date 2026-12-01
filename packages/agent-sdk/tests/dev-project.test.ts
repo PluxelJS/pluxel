@@ -1,5 +1,10 @@
 import { cli as gunshiCli, define } from 'gunshi'
-import { normalizeDevArgs, devCommonArgs, devSubCommands } from '@pluxel/agent-sdk/internal/cli'
+import {
+	normalizeDevArgs,
+	devCommonArgs,
+	devSubCommands,
+	scriptCommand,
+} from '@pluxel/agent-sdk/internal/cli'
 const devCommand = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -357,15 +362,19 @@ it('isolates nested and outer declarations with the same profile name and Vite r
 	vi.spyOn(process.stderr, 'write').mockReturnValue(true)
 	const file = resolve(project.web, 'task.ts')
 	await writeFile(file, 'export default () => null')
-	for (const args of [['instances'], ['run', file], ['hmr', 'pause']]) {
+	for (const args of [
+		['dev', 'instances'],
+		['script', 'run', file],
+		['dev', 'hmr', 'pause'],
+	]) {
 		await gunshiCli(
-			normalizeDevArgs(['dev', ...args, '--root', project.root]),
+			normalizeDevArgs([...args, '--root', project.root]),
 			{ run() {} },
-			{ subCommands: { dev: devCommand } },
+			{ subCommands: { dev: devCommand, script: scriptCommand } },
 		)
 		const result = JSON.parse(output.pop()!)
 		expect(result.ok).toBe(true)
-		const instances = args[0] === 'instances' ? result.value : undefined
+		const instances = args[1] === 'instances' ? result.value : undefined
 		const owners = instances
 			? instances.map((item: { instanceId: string }) => item.instanceId)
 			: [result.value.run.instanceId]

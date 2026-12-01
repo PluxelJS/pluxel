@@ -5,7 +5,7 @@ import { repositoryTasks } from '../../scripts/vite-tasks'
 const tasks = {
 	compile: {
 		command: 'vp pack',
-		dependsOn: ['@pluxel/agent-sdk#compile'],
+		dependsOn: ['@pluxel/agent-sdk#compile', '@pluxel/commands#compile'],
 		cache: {
 			input: [
 				{

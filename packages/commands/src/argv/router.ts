@@ -1,13 +1,14 @@
 import { deepFreeze } from '../internal/freeze'
 import { compareStrings } from '../internal/compare'
 import { CommandError, type Command, type CommandContext, type Registration } from '../types'
-import { configError, type CompiledEntry } from './compile'
-import { compiledCliCommand, type CliCommand } from './cli'
+import { compileMount, configError, type CompiledEntry } from './compile'
+import { snapshotCommand } from '../snapshot'
 import { tokenizeArgv } from './tokenize'
 import { parseCandidate, syntaxError } from './parse'
 import type {
 	ArgvCommandDescriptor,
 	ArgvInput,
+	ArgvMountOptions,
 	ArgvResolution,
 	ArgvRouterOptions,
 	ArgvToken,
@@ -23,7 +24,7 @@ type TrieNode<Ctx extends CommandContext> = {
 export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = unknown> {
 	private readonly caseInsensitive: boolean
 	private readonly maxTextLength: number
-	private readonly entries = new Map<string, CompiledEntry<Ctx>>()
+	private readonly entries = new Set<CompiledEntry<Ctx>>()
 	private readonly root: TrieNode<Ctx> = { next: new Map() }
 	private revision = 0
 	private listRevision = -1
@@ -41,32 +42,42 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		this.maxTextLength = maxTextLength
 	}
 
-	bind<I, O extends Output>(projection: CliCommand<I, O, Ctx>): Registration {
-		const entry = compiledCliCommand(projection)
-		const command = entry.command
-		const name = command.name
-		if (this.entries.has(name)) {
-			throw configError(
-				`Command "${name}" already has an argv binding`,
-				name,
-				'routes',
-				'duplicate_binding',
-			)
-		}
+	bind<I, O extends Output>(
+		command: Command<I, O, Ctx>,
+		overrides?: ArgvMountOptions<NoInfer<I>>,
+	): Registration {
+		const captured = snapshotCommand(command)
+		const { name, descriptor } = captured
+		const layout = compileMount(descriptor, overrides)
+		const entry = { command: captured, ...layout }
 		this.assertRoutesAvailable(entry)
 		this.insertRoutes(entry)
-		this.entries.set(name, entry)
+		this.entries.add(entry)
 		this.bumpRevision()
 		let active = true
 		const dispose = () => {
 			if (!active) return
 			active = false
-			if (this.entries.get(name) !== entry) return
-			this.entries.delete(name)
+			this.entries.delete(entry)
 			this.removeRoutes(entry)
 			this.bumpRevision()
 		}
 		return Object.freeze({ name, dispose, [Symbol.dispose]: dispose })
+	}
+
+	/** Look up one complete route for a carrier that has already decoded its input. */
+	commandAt(route: string): Command<any, Output, Ctx> | undefined {
+		return this.nodeAt(route.split(' '))?.entry?.command as Command<any, Output, Ctx> | undefined
+	}
+
+	private nodeAt(tokens: readonly string[]): TrieNode<Ctx> | undefined {
+		let node = this.root
+		for (const token of tokens) {
+			const next = node.next.get(this.normalize(token))
+			if (!next) return undefined
+			node = next
+		}
+		return node
 	}
 
 	resolve(input: ArgvInput): ArgvResolution<Ctx, Output> | undefined {
@@ -116,15 +127,21 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 	}
 
 	private assertRoutesAvailable(entry: CompiledEntry<Ctx>): void {
+		const names = new Set<string>()
 		for (const routeTokens of entry.tokenizedRoutes) {
-			let node: TrieNode<Ctx> | undefined = this.root
-			for (const token of routeTokens) {
-				node = node.next.get(this.normalize(token))
-				if (!node) break
-			}
+			const route = this.normalize(routeTokens.join(' '))
+			if (names.has(route))
+				throw configError(
+					`Command "${entry.command.name}" repeats route "${route}"`,
+					entry.command.name,
+					'routes',
+					'route_conflict',
+				)
+			names.add(route)
+			const node = this.nodeAt(routeTokens)
 			if (node?.entry) {
 				throw configError(
-					`Route "${routeTokens.join(' ')}" is already bound to "${node.entry.descriptor.name}"`,
+					`Route "${routeTokens.join(' ')}" for "${entry.descriptor.name}" is already bound to "${node.entry.descriptor.name}"`,
 					entry.command.name,
 					'routes',
 					'route_conflict',
@@ -180,7 +197,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 	}
 }
 
-function prepareArgvInput(input: ArgvInput): { source: string; tokens: ArgvToken[] } {
+export function prepareArgvInput(input: ArgvInput): { source: string; tokens: ArgvToken[] } {
 	if (typeof input === 'string') return { source: input, tokens: tokenizeArgv(input) }
 	const source = argvInputSource(input)
 	let offset = 0

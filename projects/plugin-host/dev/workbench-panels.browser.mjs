@@ -45,7 +45,7 @@ async function inspect() {
 		process.execPath,
 		[
 			resolve(repository, 'packages/cli/bin/pluxel.mjs'),
-			'dev',
+			'script',
 			'run',
 			resolve(project, 'dev/workbench.ts'),
 			'--root',

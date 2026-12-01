@@ -8,7 +8,7 @@ export default defineConfig({
 		index: './src/index.ts',
 		internal: './src/internal.ts',
 		argv: './src/argv.ts',
-		mcp: './src/mcp.ts',
+		sdk: './src/sdk.ts',
 		capnweb: './src/capnweb.ts',
 		typebox: './src/typebox.ts',
 	},

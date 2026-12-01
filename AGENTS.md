@@ -37,7 +37,7 @@
 
 已注册服务可由 URL 唤起，访问会执行启动命令。进程故障先查有界 Pitchfork 日志；应用配置、Workbench RPC、Plugin 方法/生命周期和业务日志必须使用现有 Vite 控制台：
 
-1. `pluxel dev status` 确认 profile、Vite root、实例与应用状态；后续 `dev run` 保持选择，多个匹配实例才加 `--instance`。
+1. `pluxel dev status` 确认 profile、Vite root、实例与应用状态；后续 `script run` 保持选择，多个匹配实例才加 `--instance`。
 2. 提交普通 TypeScript 导出函数，检查运行结果、领域/应用报告与日志。
 3. 保存 `receipt`；`script result/cancel` 使用原 receipt，不转投重启后的实例。
 

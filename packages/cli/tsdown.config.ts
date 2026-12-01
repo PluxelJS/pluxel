@@ -13,6 +13,7 @@ export default defineConfig({
 		neverBundle: [
 			'@pluxel/agent-sdk',
 			'@pluxel/agent-sdk/*',
+			'@pluxel/commands/*',
 			'@pluxel/core',
 			'@pluxel/core/*',
 			'@pluxel/rolldown',

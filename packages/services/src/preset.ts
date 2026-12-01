@@ -83,13 +83,11 @@ export async function servicesPreset(
 		),
 		workers(workersOptions),
 	]
-	const [{ managementAccess }, { management }, { managementCommands }, { managementHttp }] =
-		await Promise.all([
-			import('./management/access'),
-			import('./management/service'),
-			import('./management/commands'),
-			import('./management/http'),
-		])
+	const [{ managementAccess }, { management }, { managementHttp }] = await Promise.all([
+		import('./management/access'),
+		import('./management/service'),
+		import('./management/http'),
+	])
 	const workbench = withWorkbench
 		? await Promise.all([
 				import('@pluxel/workbench/service'),
@@ -123,7 +121,6 @@ export async function servicesPreset(
 	return [
 		...base,
 		managementAccess(),
-		managementCommands(),
 		workbench
 			? {
 					...managementTransport,

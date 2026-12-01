@@ -56,7 +56,7 @@ pitchfork logs <service> --since 5min -n 100 --no-pager
 
 已有应用运行且要跨文件或连续编辑时，先读控制台指南的「HMR 批次控制」。用同一 profile/instance 的 `dev status` 记录原模式，再 `dev hmr pause`，等待当前批次结算后编辑。完成相关静态检查，执行 `dev hmr apply`，核对 HMR 结果、应用报告和实际行为；执行期间新增的修改仍需下一批 apply。
 
-失败后保持暂停，检查 `dev status` 与有界日志，再修复和 apply。只有本次任务暂停了原本 auto 的实例、更新成功且待处理变化已清空时才 `dev hmr resume`；不要在 finally 中无条件恢复，不替其他任务恢复原本 paused 的实例。暂停按 Vite 实例共享，并行 agent 由一个协调者应用批次。控制命令无需加载应用脚本，源码损坏时仍可使用；不要重启服务模拟 apply，或让 `dev run` 代替应用待处理源码。普通 browser HMR 与 Vite 配置重启的范围以指南为准。
+失败后保持暂停，检查 `dev status` 与有界日志，再修复和 apply。只有本次任务暂停了原本 auto 的实例、更新成功且待处理变化已清空时才 `dev hmr resume`；不要在 finally 中无条件恢复，不替其他任务恢复原本 paused 的实例。暂停按 Vite 实例共享，并行 agent 由一个协调者应用批次。控制命令无需加载应用脚本，源码损坏时仍可使用；不要重启服务模拟 apply，或让 `script run` 代替应用待处理源码。普通 browser HMR 与 Vite 配置重启的范围以指南为准。
 
 ## 在线操作与交付
 
@@ -64,7 +64,7 @@ pitchfork logs <service> --since 5min -n 100 --no-pager
 
 ```sh
 vp run pluxel dev status
-vp run pluxel dev run projects/plugin-host/dev/inspect.ts
+vp run pluxel script run projects/plugin-host/dev/inspect.ts
 ```
 
 - 配置、Plugin 方法/生命周期、Workbench RPC 和业务日志都通过现有控制台；每次取得当前 handle，await 操作，释放自建资源，不重开应用数据库。

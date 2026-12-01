@@ -1,3 +1,4 @@
+import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { execFileSync } from 'node:child_process'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { installOwnerViewService } from '@pluxel/core/host'
@@ -44,7 +45,7 @@ it('imports the Fetch entry without loading the Node Host, ZenFS or a listener',
 	expect(handlerType).toBe('function')
 })
 
-it('runs a custom service and Management commands with the Workbench disabled', async () => {
+it('runs a custom service and Script governance with the Workbench disabled', async () => {
 	const greeting = defineHostService({
 		name: 'Greeting',
 		provides: [
@@ -68,9 +69,10 @@ it('runs a custom service and Management commands with the Workbench disabled', 
 	const fetch = createElysiaHandler(host)
 	const response = await fetch(new Request('http://local.test/greeting'))
 	expect(await response.text()).toBe('Hello from Greeter')
-	const list = await host.ctx.service(Commands).execute('plugin.list', {})
-	expect(list.unwrap()).toMatchObject({
-		plugins: [{ address: Greeter.nodeAddress(), lifecycleState: 'running' }],
+	expect(host.ctx.service(Commands).snapshot().descriptors).toEqual([])
+	await using scope = createScriptScope({ ctx: host.ctx })
+	expect(await scope.sdk.plugins.list()).toMatchObject({
+		nodes: [{ address: Greeter.nodeAddress(), lifecycleState: 'running' }],
 	})
 	const session = await fetch(new Request('http://local.test/__pluxel/runtime/session'))
 	expect(session.status).toBe(400)

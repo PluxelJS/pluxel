@@ -1,5 +1,11 @@
 export {
-	toCapnweb,
+	createCommandTarget,
+	readCommandFailure,
 	type CapnwebCommandFailure,
-	type CapnwebCommandResult,
 } from './adapters/capnweb'
+export type { CommandExports, ExportedCommand } from './adapters/export'
+export {
+	createRemoteCommandCli,
+	type CommandManifestEntry,
+	type CommandShortcut,
+} from './adapters/remote-cli'

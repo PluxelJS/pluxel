@@ -910,7 +910,7 @@ try {
  assert.ok(owned)
  assert.ok(isolated)
  assert.notEqual(owned, isolated)
- assert.deepEqual(first.ctx.service(Commands).list(), [])
+ assert.deepEqual(first.ctx.service(Commands).snapshot().descriptors, [])
  assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'installed database services must load their drivers and ORM only on use')
  assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'host creation and owner credential access must leave encryption unloaded')

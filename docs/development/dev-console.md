@@ -13,7 +13,7 @@ description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实�
 
 ```sh
 vp exec pluxel dev status
-vp exec pluxel dev run host/web/dev/inspect.ts --receipt-file inspect.receipt
+vp exec pluxel script run host/web/dev/inspect.ts --receipt-file inspect.receipt
 ```
 
 先确认 profile、Vite root、instanceId 与 `application.state`。修改运行中应用的多个文件前暂停 HMR，完成检查后 apply 并核对应用报告与实际行为。命令在 stderr 先输出 `{ stage: 'prepared', receipt }`，接纳后输出 `{ stage: 'accepted', receipt }`；stdout 保留一个最终 `{ ok: true, value: { receipt, run } }` JSON。命令失败使用 `{ ok: false, error }`，已准备的 receipt 保留在 error 中。保存 receipt，后续查询和取消始终定位原实例。
@@ -23,11 +23,11 @@ vp exec pluxel script result --receipt-file inspect.receipt
 vp exec pluxel script cancel --receipt-file inspect.receipt
 ```
 
-`dev run` 和 `dev hmr` 都可在提交前保存 receipt，文件路径相对终端当前目录。创建、失败与恢复规则统一见[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)。
+`script run` 和 `dev hmr` 都可在提交前保存 receipt，文件路径相对终端当前目录。创建、失败与恢复规则统一见[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)。
 
-CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。`dev status/instances/run/hmr` 查询现有实例，`pluxel dev` 才负责启动或复用配置的开发服务。
+CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。`dev status/instances/hmr` 和本地 `script run` 查询现有实例，`pluxel dev` 才负责启动或复用配置的开发服务。
 
-`dev status/instances/run/hmr/sync` 的参数缺失、未知选项和多余位置参数统一在 stdout 输出单个 `{ ok: false, error: { code: 'invalid_input', message } }`，退出码为 `1`，stderr 不输出额外文本诊断。`--help` 保持普通帮助文本。
+`dev status/instances/hmr/sync` 和 `script run` 的参数缺失、未知选项和多余位置参数统一在 stdout 输出单个 `{ ok: false, error: { code: 'invalid_input', message } }`，退出码为 `1`，stderr 不输出额外文本诊断。`--help` 保持普通帮助文本。
 
 未知 `dev` 子命令同样返回 `invalid_input` JSON。多个实例时，错误列出 `candidates` 并提示使用 `--instance`；保持原 `--root` 和 `--profile`，不要自动选第一个实例。提交结果不确定时，提示使用原 receipt 的查询命令，不建议重新提交。
 
@@ -41,7 +41,7 @@ CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录�
 vp exec pluxel dev hmr pause
 # 编辑源码并完成静态检查
 vp exec pluxel dev hmr apply
-vp exec pluxel dev run host/web/dev/inspect.ts
+vp exec pluxel script run host/web/dev/inspect.ts
 vp exec pluxel dev hmr resume
 ```
 
@@ -78,8 +78,8 @@ export const add = (async (sdk, run) => {
 ```
 
 ```sh
-vp exec pluxel dev run host/web/dev/inspect.ts
-vp exec pluxel dev run host/web/dev/inspect.ts --export add --input '"测试待办事项"'
+vp exec pluxel script run host/web/dev/inspect.ts
+vp exec pluxel script run host/web/dev/inspect.ts --export add --input '"测试待办事项"'
 ```
 
 项目与上传脚本统一使用 `Script` 和 `satisfies`；输入从 unknown 校验。`Provider.nodeAddress(id?)` 取得默认节点或 fork 地址，`sdk.plugin(address)` 同步选择目标。成功值直接使用，默认让异常中断后续步骤，需要恢复时按[自动化脚本](./scripts.md#失败取消和释放)捕获。源码屏障结算后，执行器完成 TypeScript 检查并核对真实缓存模块的原始输入，声明或源码变化时会明确失败。返回 JSON 或共享的顶层 Result，由执行边界编码；实例、Context、函数和其他运行句柄留在目标进程。

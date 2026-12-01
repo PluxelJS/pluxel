@@ -1,3 +1,4 @@
+import type { ArgvBinding } from './argv/types'
 import type { Result as BetterResult } from 'better-result'
 import type { Static, StaticDecode, TObject, TSchema } from '@sinclair/typebox'
 
@@ -75,6 +76,8 @@ export type ArgumentSyntaxReason =
 
 type CommandErrorDetailsByCode = {
 	COMMAND_CONFIG?: {
+		/** Canonical source node reference for a Host publication. */
+		node?: string
 		command?: string
 		field?: string
 		reason?: string
@@ -197,7 +200,26 @@ export type CommandDescriptor = {
 	readonly name: string
 	readonly description: string
 	readonly inputSchema: Readonly<Record<string, unknown>>
+	readonly cli?: ArgvBinding<any>
 }
+
+export type PublishedCommandDescriptor = CommandDescriptor & {
+	readonly outputSchema: Readonly<Record<string, unknown>>
+}
+
+type ReadonlyWire<T> = T extends readonly (infer Item)[]
+	? number extends T['length']
+		? readonly ReadonlyWire<Item>[]
+		: { readonly [K in keyof T]: ReadonlyWire<T[K]> }
+	: T extends object
+		? { readonly [K in keyof T]: ReadonlyWire<T[K]> }
+		: T
+
+export type PublishedCommandConfig<
+	SIn extends ObjectSchema,
+	SOut extends Schema,
+	Ctx extends CommandContext = CommandContext,
+> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx> & { readonly output: SOut }
 
 export type DefineCommandConfig<
 	SIn extends ObjectSchema,
@@ -207,6 +229,7 @@ export type DefineCommandConfig<
 	readonly name: string
 	readonly description: string
 	readonly input: SIn
+	readonly cli?: ArgvBinding<Wire<NoInfer<SIn>>>
 	readonly execute: (
 		input: Infer<SIn>,
 		context: Ctx,
@@ -226,14 +249,6 @@ export interface Command<I = unknown, O = unknown, Ctx extends CommandContext = 
 	) => Promise<BetterResult<O, CommandFailure>>
 }
 
-export type DirectCommand<
-	I = unknown,
-	O = unknown,
-	Ctx extends CommandContext = CommandContext,
-> = Command<I, O, Ctx> & {
-	readonly dispose?: never
-	readonly mounted?: never
-}
 export type AnyCommand<Ctx extends CommandContext = CommandContext> = Command<any, unknown, Ctx>
 export type Registration = {
 	readonly name: string

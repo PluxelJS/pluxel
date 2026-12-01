@@ -1,10 +1,18 @@
 import { Result, type Result as BetterResult } from 'better-result'
-import { compileCommand } from './compile'
+import { compileCommand, compileCommandSchema } from './compile'
+import { assertPublishedTypeBoxSchema } from './wire-schema'
+import { deepFreeze } from './internal/freeze'
+import type { CompiledSchema, JsonValidator } from './schema'
 import { isCommandResult } from './internal/result'
 import {
+	CommandError,
 	type Command,
 	type CommandContext,
 	type CommandContextArgs,
+	type CommandDescriptor,
+	type Schema,
+	type PublishedCommandDescriptor,
+	type PublishedCommandConfig,
 	type CommandFailure,
 	type DefineCommandConfig,
 	type Infer,
@@ -112,9 +120,47 @@ export function defineCommand<
 	Ctx extends CommandContext = CommandContext,
 >(config: DefineCommandConfig<SIn, O, Ctx>): Command<Wire<SIn>, O, Ctx> {
 	const compiled = compileCommand(config)
-	const implementation = config.execute
-	const name = compiled.descriptor.name
-	const descriptor = compiled.descriptor
+	return executable(compiled.descriptor, compiled.input, config.execute)
+}
+
+/** Compile one generation's business member and validate its detached JSON output inside execute. */
+export function definePublishedCommand<
+	SIn extends ObjectSchema,
+	SOut extends Schema,
+	Ctx extends CommandContext = CommandContext,
+>(
+	config: PublishedCommandConfig<SIn, SOut, Ctx>,
+): Command<Wire<SIn>, Wire<SOut>, Ctx> & { readonly descriptor: PublishedCommandDescriptor } {
+	const { output, ...definition } = config
+	if (!output)
+		throw new CommandError('COMMAND_CONFIG', 'Published commands require an output schema', {
+			details: { command: config.name, field: 'output' },
+		})
+	assertPublishedTypeBoxSchema(config.input, config.name, 'input')
+	assertPublishedTypeBoxSchema(output, config.name, 'output')
+	const compiled = compileCommand(definition)
+	const plan = compileCommandSchema(output, config.name, 'output')
+	const descriptor = deepFreeze({ ...compiled.descriptor, outputSchema: plan.jsonSchema })
+	return executable<SIn, Wire<SOut>, Ctx, typeof descriptor>(
+		descriptor,
+		compiled.input,
+		definition.execute,
+		plan.validateOutput,
+	)
+}
+
+function executable<
+	SIn extends ObjectSchema,
+	O,
+	Ctx extends CommandContext,
+	D extends CommandDescriptor,
+>(
+	descriptor: D,
+	input: CompiledSchema<SIn>,
+	implementation: (input: Infer<SIn>, context: Ctx) => unknown,
+	validateOutput?: JsonValidator<O>,
+): Command<Wire<SIn>, O, Ctx> & { readonly descriptor: D } {
+	const name = descriptor.name
 	async function execute(
 		candidate: Wire<SIn>,
 		...args: CommandContextArgs<Ctx>
@@ -129,11 +175,11 @@ export function defineCommand<
 		try {
 			const prior = cancellation(call.context)
 			if (prior) return Result.err(prior)
-			const validated = compiled.input.validateInput(candidate)
+			const validated = input.validateInput(candidate)
 			if (validated.ok !== true) return Result.err(inputFailure(validated.issues))
 			let decoded: Infer<SIn>
 			try {
-				decoded = compiled.input.decode(validated.value)
+				decoded = input.decode(validated.value)
 			} catch (error) {
 				return Result.err(
 					inputFailure(
@@ -158,8 +204,20 @@ export function defineCommand<
 				}
 				return Result.err(failure('INTERNAL', 'Command failed', error))
 			}
-			if (isCommandResult(output)) return output as BetterResult<O, CommandFailure>
-			return Result.err(failure('INTERNAL', 'Command returned an invalid Result', output))
+			if (!isCommandResult(output))
+				return Result.err(failure('INTERNAL', 'Command returned an invalid Result', output))
+			if (validateOutput && output.isOk()) {
+				const checked = validateOutput(output.value)
+				if (checked.ok !== true)
+					return Result.err(
+						failure('OUTPUT_ENCODING', 'Command returned an invalid output', {
+							command: name,
+							issues: checked.issues,
+						}),
+					)
+				return Result.ok(checked.value)
+			}
+			return output as BetterResult<O, CommandFailure>
 		} catch (error) {
 			return Result.err(failure('INTERNAL', 'Command failed', error))
 		} finally {
