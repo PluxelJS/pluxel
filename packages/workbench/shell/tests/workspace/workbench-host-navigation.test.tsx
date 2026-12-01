@@ -153,6 +153,8 @@ beforeEach(() => {
 			get: vi.fn(async () => ({ ok: false, code: 'config_not_found' })),
 			patch: vi.fn(),
 			patchField: vi.fn(),
+			apply: vi.fn(),
+			follow: vi.fn(async () => ({ [Symbol.dispose]: vi.fn() })),
 			validate: vi.fn(),
 			reset: vi.fn(),
 		},
@@ -176,6 +178,7 @@ beforeEach(() => {
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey: vi.fn(),
 				generateDeployKey: vi.fn(),

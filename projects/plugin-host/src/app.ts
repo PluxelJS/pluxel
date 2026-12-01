@@ -133,7 +133,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 			],
 		},
 		coreConfig: {
-			vault: { deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
+			vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
 			logtape: {},
 			zenfs: {
 				mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },

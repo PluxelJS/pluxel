@@ -12,8 +12,11 @@ import {
 	type VaultStorageApi,
 	type VaultKvTransaction,
 } from '@pluxel/core/vault'
+import { createHash } from 'node:crypto'
 import { Decrypter } from 'age-encryption'
 
+const nsFile = 'kv/' + createHash('sha256').update('default').digest('hex') + '/state.enc'
+const aad = new TextEncoder().encode('pluxel.vault.v1/' + nsFile)
 const directories: string[] = []
 afterEach(async () => {
 	vi.restoreAllMocks()
@@ -32,7 +35,7 @@ const vaultPath = (config: DiskConfig, key: string) =>
 	join(config.mounts['/'].prefix, 'services/vault', key)
 function setup(
 	config: FsConfig = { mounts: { '/': { backend: InMemory } } },
-	vaultConfig?: VaultServiceConfig,
+	vaultConfig: VaultServiceConfig = { backend: 'encrypted' },
 ) {
 	return createHost({
 		plugins: [],
@@ -58,19 +61,20 @@ function decode(bytes: Uint8Array) {
 	return new TextDecoder().decode(bytes)
 }
 async function decryptState(backend: DiskConfig) {
-	const identity = JSON.parse(await readFile(vaultPath(backend, 'security/identity.json'), 'utf8'))
+	const identity = await readFile(vaultPath(backend, 'identity.agekey'), 'utf8')
 	const decrypter = new Decrypter()
-	decrypter.addIdentity(identity.vault.hostIdentity)
-	const dek = await decrypter.decrypt(await readFile(vaultPath(backend, 'global/keys.age')))
+	decrypter.addIdentity(identity)
+	const payload = await decrypter.decrypt(await readFile(vaultPath(backend, 'mount/keys.age')))
+	const dek = Buffer.from(JSON.parse(decode(payload)).key, 'base64')
 	const key = await crypto.subtle.importKey('raw', dek as BufferSource, 'AES-GCM', false, [
 		'decrypt',
 		'encrypt',
 	])
-	const bytes = await readFile(vaultPath(backend, 'global/state.enc'))
+	const bytes = await readFile(vaultPath(backend, 'mount/' + nsFile))
 	const plain = await crypto.subtle.decrypt(
-		{ name: 'AES-GCM', iv: bytes.slice(5, 17) },
+		{ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: aad },
 		key,
-		bytes.slice(17),
+		bytes.slice(12),
 	)
 	return { key, snapshot: JSON.parse(decode(new Uint8Array(plain))) }
 }
@@ -79,21 +83,21 @@ async function replaceSnapshot(backend: DiskConfig, snapshot: unknown) {
 	const nonce = crypto.getRandomValues(new Uint8Array(12))
 	const cipher = new Uint8Array(
 		await crypto.subtle.encrypt(
-			{ name: 'AES-GCM', iv: nonce },
+			{ name: 'AES-GCM', iv: nonce, additionalData: aad },
 			key,
 			new TextEncoder().encode(JSON.stringify(snapshot)),
 		),
 	)
-	await writeFile(
-		vaultPath(backend, 'global/state.enc'),
-		new Uint8Array([...new TextEncoder().encode('PVLT2'), ...nonce, ...cipher]),
-	)
+	await writeFile(vaultPath(backend, 'mount/' + nsFile), new Uint8Array([...nonce, ...cipher]))
 }
 
 describe('Vault structured records', () => {
 	it('creates and exposes owner credentials lazily without generating keys during management reads', async () => {
 		const backend = await diskConfig()
-		const host = await createHost({ plugins: [{ plugin: Owner }], coreConfig: { zenfs: backend } })
+		const host = await createHost({
+			plugins: [{ plugin: Owner }],
+			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
+		})
 		try {
 			await host.startNode(Owner.nodeAddress())
 			const vault = owners.get('one')!
@@ -105,14 +109,14 @@ describe('Vault structured records', () => {
 				unlocked: false,
 				hostIdentityPresent: false,
 			})
-			expect(nativeFs.existsSync(vaultPath(backend, 'security/identity.json'))).toBe(false)
-			expect(nativeFs.existsSync(vaultPath(backend, 'global/keys.age'))).toBe(false)
-			expect(nativeFs.existsSync(vaultPath(backend, 'global/state.enc'))).toBe(false)
+			expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
+			expect(nativeFs.existsSync(vaultPath(backend, 'mount/keys.age'))).toBe(false)
+			expect(nativeFs.existsSync(vaultPath(backend, 'mount/' + nsFile))).toBe(false)
 			await expect(vault.kv().get('missing')).resolves.toMatchObject({
 				exists: false,
 				writable: true,
 			})
-			expect(nativeFs.existsSync(vaultPath(backend, 'security/identity.json'))).toBe(true)
+			expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(true)
 		} finally {
 			await host.close()
 		}
@@ -146,16 +150,17 @@ describe('Vault structured records', () => {
 
 			// An external editor/backup can replace content without advancing this instance's revision.
 			const { snapshot } = await decryptState(backend)
-			snapshot.namespaces.default.kv.token = 'external'
-			snapshot.namespaces.default.revisions.token = 1
+			snapshot.kv.token = 'external'
+			snapshot.revisions.token = 1
 			await replaceSnapshot(backend, snapshot)
 			await expect.poll(() => target.get('token')).toMatchObject({ value: 'external', revision: 1 })
-			snapshot.namespaces.default.kv.token = 'same revision'
+			snapshot.kv.token = 'same revision'
 			await replaceSnapshot(backend, snapshot)
 			await expect
 				.poll(() => target.get('token'))
 				.toMatchObject({ value: 'same revision', revision: 1 })
-			delete snapshot.namespaces.default
+			snapshot.kv = {}
+			snapshot.revisions = {}
 			await replaceSnapshot(backend, snapshot)
 			await expect
 				.poll(() => observed)
@@ -187,7 +192,8 @@ describe('Vault structured records', () => {
 		try {
 			const kv = requireVaultHost(host.ctx).forOwner(host.ctx).kv()
 			await kv.set('token', 'valid')
-			const path = vaultPath(backend, 'global/state.enc')
+			await kv.watch('token', () => {})
+			const path = vaultPath(backend, 'mount/' + nsFile)
 			const valid = await readFile(path)
 			const damaged = new Uint8Array(valid)
 			damaged[damaged.length - 1] ^= 1
@@ -217,17 +223,17 @@ describe('Vault structured records', () => {
 		await using host = await setup(
 			{
 				...backend,
-				mounts: { ...backend.mounts, '/services/vault/global/blobs': InMemory },
+				mounts: { ...backend.mounts, '/services/vault/mount/blobs': InMemory },
 			},
-			{ durable: true },
+			{ backend: 'encrypted', durable: true },
 		)
 		const vault = requireVaultHost(host.ctx)
 		await expect(vault.forOwner(host.ctx).kv().set('token', 'secret')).rejects.toMatchObject({
 			code: 'ENOTSUP',
 		})
-		expect(nativeFs.existsSync(vaultPath(backend, 'security/identity.json'))).toBe(false)
-		expect(nativeFs.existsSync(vaultPath(backend, 'global/keys.age'))).toBe(false)
-		expect(nativeFs.existsSync(vaultPath(backend, 'global/state.enc'))).toBe(false)
+		expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
+		expect(nativeFs.existsSync(vaultPath(backend, 'mount/keys.age'))).toBe(false)
+		expect(nativeFs.existsSync(vaultPath(backend, 'mount/' + nsFile))).toBe(false)
 	})
 
 	it('rejects a durability requirement for read-only deployment bindings at Host creation', async () => {
@@ -239,7 +245,7 @@ describe('Vault structured records', () => {
 
 	it('commits immutable snapshots before returning and preserves revision tombstones across restart', async () => {
 		const backend = await diskConfig()
-		const host = await setup(backend, { durable: true })
+		const host = await setup(backend, { backend: 'encrypted', durable: true })
 		try {
 			const kv = requireVaultHost(host.ctx).forOwner(host.ctx).kv()
 			const input = { token: 'secret', nested: { enabled: true } }
@@ -265,7 +271,7 @@ describe('Vault structured records', () => {
 		} finally {
 			await host.close()
 		}
-		const reopened = await setup(backend, { durable: true })
+		const reopened = await setup(backend, { backend: 'encrypted', durable: true })
 		try {
 			expect(
 				await requireVaultHost(reopened.ctx).forOwner(reopened.ctx).kv().get('account'),
@@ -436,7 +442,7 @@ describe('Vault structured records', () => {
 		}
 		const host = await createHost({
 			plugins: [],
-			coreConfig: { zenfs: backend },
+			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
 			vaultBindings: [
 				{
 					owner: Owner.nodeAddress(),
@@ -479,6 +485,7 @@ describe('Vault structured records', () => {
 		const host = await createHost({
 			plugins: [{ plugin: Owner }, { plugin: OtherOwner }],
 			services: [],
+			coreConfig: { vault: { backend: 'encrypted' } },
 		})
 		try {
 			await host.startNode(Owner.nodeAddress())
@@ -509,24 +516,25 @@ describe('Vault structured records', () => {
 		}
 	})
 
-	it.each([undefined, 1, 3])(
+	it.each([undefined, 2, 3])(
 		'rejects unsupported snapshot version %s without rewriting storage',
 		async (version) => {
 			const backend = await diskConfig()
 			const host = await setup(backend)
-			await requireVaultHost(host.ctx).admin.unlock()
+			await requireVaultHost(host.ctx).forOwner(host.ctx).kv().set('token', 'initial')
 			await host.close()
 			await replaceSnapshot(backend, {
-				kind: 'pluxel.vault.snapshot',
+				kind: 'pluxel.vault.namespace',
 				version,
-				namespaces: { default: { kv: { token: 'saved' }, revisions: { token: 1 } } },
+				kv: { token: 'saved' },
+				revisions: { token: 1 },
 			})
-			const before = await readFile(vaultPath(backend, 'global/state.enc'))
+			const before = await readFile(vaultPath(backend, 'mount/' + nsFile))
 			await using invalid = await setup(backend)
 			await expect(
 				requireVaultHost(invalid.ctx).forOwner(invalid.ctx).kv().get('token'),
 			).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
-			expect(await readFile(vaultPath(backend, 'global/state.enc'))).toEqual(before)
+			expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
 		},
 	)
 
@@ -535,19 +543,20 @@ describe('Vault structured records', () => {
 		async (revisions) => {
 			const backend = await diskConfig()
 			const host = await setup(backend)
-			await requireVaultHost(host.ctx).admin.unlock()
+			await requireVaultHost(host.ctx).forOwner(host.ctx).kv().set('token', 'initial')
 			await host.close()
 			await replaceSnapshot(backend, {
 				kind: 'pluxel.vault.snapshot',
-				version: 2,
-				namespaces: { default: { kv: { token: 'saved' }, revisions } },
+				version: 1,
+				kv: { token: 'saved' },
+				revisions,
 			})
-			const before = await readFile(vaultPath(backend, 'global/state.enc'))
+			const before = await readFile(vaultPath(backend, 'mount/' + nsFile))
 			await using invalid = await setup(backend)
 			await expect(
 				requireVaultHost(invalid.ctx).forOwner(invalid.ctx).kv().get('token'),
 			).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
-			expect(await readFile(vaultPath(backend, 'global/state.enc'))).toEqual(before)
+			expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
 		},
 	)
 
@@ -555,13 +564,13 @@ describe('Vault structured records', () => {
 		const backend = await diskConfig()
 		const host = await setup(backend)
 		await requireVaultHost(host.ctx).forOwner(host.ctx).kv().set('token', 'secret')
-		const before = await readFile(vaultPath(backend, 'global/state.enc'))
+		const before = await readFile(vaultPath(backend, 'mount/' + nsFile))
 		const pair = await requireVaultHost(host.ctx).admin.generateDeployKey()
 		await requireVaultHost(host.ctx).admin.setDeployRecipients([pair.publicKey])
 		await requireVaultHost(host.ctx).admin.rekey()
-		expect(await readFile(vaultPath(backend, 'global/state.enc'))).toEqual(before)
+		expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
 		await host.close()
-		await unlink(vaultPath(backend, 'security/identity.json'))
+		await unlink(vaultPath(backend, 'identity.agekey'))
 		{
 			await using locked = await setup(backend)
 			expect(await requireVaultHost(locked.ctx).admin.describe()).toMatchObject({
@@ -572,9 +581,9 @@ describe('Vault structured records', () => {
 			await expect(
 				requireVaultHost(locked.ctx).forOwner(locked.ctx).kv().get('token'),
 			).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
-			expect(nativeFs.existsSync(vaultPath(backend, 'security/identity.json'))).toBe(false)
+			expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
 		}
-		const unlocked = await setup(backend, { deployIdentity: pair.privateKey })
+		const unlocked = await setup(backend, { backend: 'encrypted', deployIdentity: pair.privateKey })
 		try {
 			expect(
 				await requireVaultHost(unlocked.ctx)
@@ -591,21 +600,216 @@ describe('Vault structured records', () => {
 		} finally {
 			await unlocked.close()
 		}
-		const original = await readFile(vaultPath(backend, 'global/state.enc'))
+		const original = await readFile(vaultPath(backend, 'mount/' + nsFile))
 		const damaged = new Uint8Array(original)
 		damaged[damaged.length - 1] ^= 1
-		await writeFile(vaultPath(backend, 'global/state.enc'), damaged)
+		await writeFile(vaultPath(backend, 'mount/' + nsFile), damaged)
 		{
-			await using damagedHost = await setup(backend, { deployIdentity: pair.privateKey })
+			await using damagedHost = await setup(backend, {
+				backend: 'encrypted',
+				deployIdentity: pair.privateKey,
+			})
 			await expect(
 				requireVaultHost(damagedHost.ctx).forOwner(damagedHost.ctx).kv().get('token'),
 			).rejects.toMatchObject({ code: 'DECRYPT_FAILED' })
 		}
-		expect(new Uint8Array(await readFile(vaultPath(backend, 'global/state.enc')))).toEqual(damaged)
-		await unlink(vaultPath(backend, 'global/state.enc'))
-		await using missingState = await setup(backend, { deployIdentity: pair.privateKey })
+		expect(new Uint8Array(await readFile(vaultPath(backend, 'mount/' + nsFile)))).toEqual(damaged)
+		await unlink(vaultPath(backend, 'mount/' + nsFile))
+		await using missingState = await setup(backend, {
+			backend: 'encrypted',
+			deployIdentity: pair.privateKey,
+		})
 		await expect(
 			requireVaultHost(missingState.ctx).forOwner(missingState.ctx).kv().get('token'),
 		).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+	})
+})
+
+describe('Vault release and scope persistence', () => {
+	const owner = Owner.nodeAddress()
+
+	async function sealFixture() {
+		const { generateIdentity, identityToRecipient } = await import('age-encryption')
+		const { sealVault } = await import('@pluxel/core/vault')
+		const privateKey = await generateIdentity()
+		const ciphertext = await sealVault(
+			[
+				{ owner, kind: 'kv', key: 'token', revision: 3, value: 'deployed' },
+				{ owner, kind: 'kv', key: 'removed', revision: 7 },
+				{ owner, kind: 'blob', key: 'client/cert', bytes: new Uint8Array([0, 255]) },
+			],
+			[await identityToRecipient(privateKey)],
+		)
+		return { privateKey, ciphertext }
+	}
+
+	it('opens one age release for concurrent KV and blob reads, and discloses only selected metadata', async () => {
+		const { privateKey, ciphertext } = await sealFixture()
+		await using host = await createHost({
+			plugins: [{ plugin: Owner }],
+			coreConfig: { vault: { backend: 'sealed', ciphertext, deployIdentity: privateKey } },
+		})
+		ciphertext.fill(0)
+		await host.startNode(owner)
+		const store = owners.get('one')!
+		const admin = requireVaultHost(host.ctx).admin
+		expect(await admin.describe()).toMatchObject({ present: true, unlocked: false })
+		const unlocked = vi.fn()
+		const off = admin.onUnlock(unlocked)
+		const [t, b] = await Promise.all([
+			store.kv().get('token'),
+			store.blobs().open('client/cert').readBytes(),
+		])
+		expect(t).toMatchObject({ value: 'deployed', revision: 3, writable: false })
+		expect(b).toEqual(new Uint8Array([0, 255]))
+		expect(unlocked).toHaveBeenCalledTimes(1)
+		expect(await store.kv().get('removed')).toMatchObject({ exists: false, revision: 7 })
+		expect(await admin.metadata({ owner, kv: true, blobs: true })).toEqual({
+			kv: [{ key: 'token', exists: true, revision: 3, source: 'kv', writable: false }],
+			blobs: ['client/cert'],
+		})
+		await expect(store.kv().delete('token')).rejects.toMatchObject({ code: 'READ_ONLY' })
+		await expect(store.blobs().open('client/cert').remove()).rejects.toMatchObject({
+			code: 'READ_ONLY',
+		})
+		off()
+	})
+
+	it('distinguishes missing identity, invalid age material and a malformed release without publishing metadata', async () => {
+		const { privateKey, ciphertext } = await sealFixture()
+		const { privateKey: other } = await sealFixture()
+		const corrupt = Uint8Array.from(ciphertext)
+		corrupt[corrupt.length - 1] ^= 1
+		const { Encrypter, identityToRecipient } = await import('age-encryption')
+		const encrypter = new Encrypter()
+		encrypter.addRecipient(await identityToRecipient(privateKey))
+		const invalid = await encrypter.encrypt(
+			new TextEncoder().encode('{"kind":"pluxel.vault.release","version":2,"records":[]}'),
+		)
+		for (const [identity, bytes, code] of [
+			[undefined, ciphertext, 'MISSING_IDENTITY'],
+			[other, ciphertext, 'DECRYPT_FAILED'],
+			[privateKey, corrupt, 'DECRYPT_FAILED'],
+			[privateKey, invalid, 'INVALID_FORMAT'],
+		] as const) {
+			await using host = await createHost({
+				plugins: [],
+				coreConfig: { vault: { backend: 'sealed', deployIdentity: identity, ciphertext: bytes } },
+			})
+			const admin = requireVaultHost(host.ctx).admin
+			const listener = vi.fn()
+			admin.onUnlock(listener)
+			await expect(admin.metadata({ owner, kv: true })).rejects.toMatchObject({ code })
+			expect(await admin.describe()).toMatchObject({ unlocked: false, lastError: { code } })
+			expect(listener).not.toHaveBeenCalled()
+		}
+	})
+
+	it('resolves exact bindings without opening the encrypted backend', async () => {
+		const backend = await diskConfig()
+		await using host = await createHost({
+			plugins: [{ plugin: Owner }],
+			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
+			vaultBindings: [
+				{ owner, key: 'primary', source: 'env', value: 'bound' },
+				{ owner, key: 'absent', source: 'env', value: undefined },
+			],
+		})
+		await host.startNode(owner)
+		const kv = owners.get('one')!.kv()
+		const dir = await requireFs(host.ctx).directory('services/vault')
+		const reads = vi.spyOn(dir, 'readFile'),
+			writes = vi.spyOn(dir, 'rename')
+		expect(await kv.get('primary')).toMatchObject({ exists: true, source: 'env' })
+		const watched = await kv.watch('absent', () => {})
+		expect(watched.snapshot).toMatchObject({
+			exists: false,
+			source: 'env',
+		})
+		await expect(kv.delete('absent')).rejects.toMatchObject({ code: 'READ_ONLY' })
+		expect(reads).not.toHaveBeenCalled()
+		expect(writes).not.toHaveBeenCalled()
+		expect(await kv.keys()).toEqual(['absent', 'primary'])
+		const metadata = await requireVaultHost(host.ctx).admin.metadata({ owner, kv: true })
+		expect(metadata.kv?.map((r) => [r.key, r.exists])).toEqual([
+			['absent', false],
+			['primary', true],
+		])
+	})
+
+	it('reads the last committed view while a transaction awaits and writes another scope independently', async () => {
+		await using host = await setup()
+		const root = requireVaultHost(host.ctx).forOwner(host.ctx)
+		const first = root.kv(),
+			second = root.kv({ namespace: 'other' })
+		await first.set('live', 'old')
+		const entered = Promise.withResolvers<void>(),
+			release = Promise.withResolvers<void>()
+		const pending = first.batch(async (tx) => {
+			tx.set('live', 'new')
+			expect(tx.get('live').value).toBe('new')
+			entered.resolve()
+			await release.promise
+		})
+		try {
+			await entered.promise
+			expect(await first.get('live')).toMatchObject({ value: 'old' })
+			expect(await second.set('live', 'independent')).toMatchObject({ revision: 1 })
+		} finally {
+			release.resolve()
+			await pending
+		}
+		expect(await first.get('live')).toMatchObject({ value: 'new' })
+	})
+
+	it('publishes a complete seed once and authenticates the scope and logical blob name', async () => {
+		const { privateKey, ciphertext } = await sealFixture()
+		const backend = await diskConfig()
+		const open = () =>
+			createHost({
+				plugins: [{ plugin: Owner }],
+				coreConfig: {
+					zenfs: backend,
+					vault: { backend: 'encrypted', seed: ciphertext, deployIdentity: privateKey },
+				},
+			})
+		await using first = await open()
+		const fs = await requireFs(first.ctx).directory('services/vault')
+		const rename = fs.rename
+		const interrupted = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+			if (String(to) === 'mount') throw Error('interrupted seed')
+			return Reflect.apply(rename, fs, [from, to])
+		})
+		await expect(requireVaultHost(first.ctx).admin.preflight()).rejects.toThrow('interrupted seed')
+		expect(nativeFs.existsSync(vaultPath(backend, 'mount'))).toBe(false)
+		interrupted.mockRestore()
+		await first.startNode(owner)
+		const storage = owners.get('one')!
+		expect(await storage.kv().get('token')).toMatchObject({ value: 'deployed', revision: 3 })
+		expect(await storage.kv().get('removed')).toMatchObject({ exists: false, revision: 7 })
+		await storage.kv().set('token', 'rotated')
+		const a = storage.blobs().open('client/cert'),
+			b = storage.blobs().open('cert')
+		await b.writeText('another file')
+		expect(await storage.blobs().list()).toEqual(['cert', 'client/cert'])
+		const upper = storage.blobs().open('CERT')
+		await upper.writeText('uppercase')
+		expect(upper.describe().path.toLowerCase()).not.toEqual(b.describe().path.toLowerCase())
+		const long = '資'.repeat(510)
+		await storage.blobs().open(long).writeText('long name')
+		expect(await storage.blobs().list()).toEqual(['CERT', 'cert', 'client/cert', long])
+
+		await writeFile(
+			vaultPath(backend, b.describe().path),
+			await readFile(vaultPath(backend, a.describe().path)),
+		)
+		await expect(b.readBytes()).rejects.toMatchObject({ code: 'DECRYPT_FAILED' })
+		await first.close()
+		await using next = await open()
+		await next.startNode(owner)
+		expect(await owners.get('one')!.kv().get('token')).toMatchObject({
+			value: 'rotated',
+			revision: 4,
+		})
 	})
 })

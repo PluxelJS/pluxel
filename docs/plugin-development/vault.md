@@ -50,7 +50,7 @@ await kv.batch((tx) => {
 })
 ```
 
-如果批处理内部出现未处理的版本冲突或校验失败，整批修改都不会被提交。
+批次等待异步回调时，普通读取仍可取得最近确认的值，其他命名空间可独立写入。同一作用域的写者排队，回调执行一次；版本冲突或校验失败则整批拒绝。
 
 ## 监听凭据变动（Watch）
 
@@ -79,23 +79,49 @@ const savedBytes = await blob.readBytes()
 
 ## Host 后端与部署输入
 
-Host 通过 `coreConfig.vault` 配置凭据后端。配置和记录类型、`VaultError` 从 `@pluxel/core/vault` 导入。Node 和浏览器的默认加密后端借用 `coreConfig.zenfs` 选择的文件系统，Cloudflare 使用只读绑定。首次数据操作按需初始化全新加密库，管理员也可通过管理面的解锁操作初始化或解锁存储。已有库缺少匹配密钥或解密失败时，由访问该库的操作报告错误。
+默认 Host 从应用声明的 env/file 绑定读取只读 KV。选择 `sealed` 可以发布带小型 blob 的完整加密制品；选择 `encrypted` 允许应用在配置的文件后端持久写入。三个入口的绑定都整条覆盖同名 KV，即使绑定值缺失也保持只读。精确 get 或 watch 命中绑定时直接读取根的部署快照。 [绑定部署输入](../host/configuration.md#绑定部署环境与-json-文件)
+
+### 发布一个加密文件
+
+在受信打包环境用插件地址、凭据和部署公钥调用 `sealVault`。得到标准 age 密文字节，可由构建器内联到服务端入口。每条 KV 携带正整数修订，省略 value 表示删除修订。相同 owner、命名空间和类别内键名唯一。
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { sealVault } from '@pluxel/core/vault'
+import { AuthServicePlugin } from './auth'
+
+export async function sealCredentials(token: string, certificate: Uint8Array, publicKey: string) {
+	const owner = AuthServicePlugin.nodeAddress()
+	return sealVault(
+		[
+			{ owner, kind: 'kv', key: 'primary-token', revision: 1, value: { token } },
+			{ owner, kind: 'blob', key: 'client-certificate', bytes: certificate },
+		],
+		[publicKey],
+	)
+}
+```
+
+下面的 `ciphertext` 是构建时提供的密文字节。Node 或 Worker 的部署环境提供匹配的私钥。浏览器端使用用户自己的凭据及身份，服务端密钥与 token 留在服务端。
+
+```ts
+import { defineHostApplication } from '@pluxel/host/application'
+import { ciphertext } from './sealed-credentials'
 
 export default defineHostApplication((startup) => ({
 	coreConfig: {
 		vault: {
-			backend: 'encrypted',
+			backend: 'sealed',
+			ciphertext,
 			deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY,
 		},
 	},
 }))
 ```
 
-部署私钥由应用工厂显式传入。需要关闭并重开 Host 后保留记录时，给 `services/vault/` 配置持久后端，在 `zenfs.durableMounts` 声明覆盖该目录的挂载点及其子挂载，并设置 `coreConfig.vault.durable: true`。首次打开 Vault 时检查这些声明，缺少声明会在创建密钥或写入凭据前以 `ENOTSUP` 拒绝操作。备份和恢复应在停机后复制完整的 `services/vault/` 数据目录。见[选择文件后端](../host/configuration.md#选择文件后端)。
+首次实际访问包内数据时整份解密和校验，之后按作用域和键查内存索引。包内明文 JSON 的上限为 16 MiB。写入返回 `READ_ONLY`。发布新密文并以新根启动即可轮换。离线清单列出上次成功盘点时的键名，在线是否可用需按作用域查询 Vault。
 
-只使用部署凭据的应用可设 `coreConfig.vault` 为 `{ backend: 'bindings' }`。在插件或 fork 条目上用 `envBindings` 声明 schema、记录键和部署变量名。Node、浏览器和 Cloudflare 的应用启动入口在创建根时校验并注入完整只读记录。托管 Node 还支持用 `fileBindings` 读取部署侧 JSON 文件。读取这些内存记录无需加载 age 加密库。该后端在配置阶段拒绝 `durable: true`。使用加密后端时同名部署记录仍为只读。见[部署输入绑定](../host/configuration.md#绑定部署环境与-json-文件)。
+### 在运行中持久轮换
 
-调用方需要恢复时，捕获 `VaultError` 并检查稳定的 `code`：锁定或权限拒绝为 `ACCESS_DENIED`，无法解密为 `DECRYPT_FAILED`，只读写入为 `READ_ONLY`，乐观写入冲突为 `REVISION_CONFLICT`。不要解析错误消息，也不要在错误处理时输出凭据值。
+Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenfs.durableMounts` 声明覆盖 `services/vault/` 的持久挂载。新挂载可显式传入 `seed: ciphertext` 和对应 `deployIdentity`，首次打开发布完整种子；后续启动读取挂载中的实际状态。每个节点、命名空间各有自己的 KV 快照，单个 blob 独立保存。备份或恢复时停写并复制整个 Vault 目录。 [文件后端](../host/configuration.md#选择文件后端)
+
+调用方需要恢复时捕获 `VaultError` 并检查 `code`。例如密文包缺身份为 `MISSING_IDENTITY`，现有挂载锁定为 `ACCESS_DENIED`，认证失败为 `DECRYPT_FAILED`，内容非法为 `INVALID_FORMAT`，条件写入冲突为 `REVISION_CONFLICT`。

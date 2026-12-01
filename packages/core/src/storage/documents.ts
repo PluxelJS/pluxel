@@ -10,22 +10,17 @@ export interface HostDocumentStorage {
 	put(key: string, value: string): Promise<void>
 	/** Only existence is required; providers may return their existing file metadata. */
 	stat(key: string): Promise<object | undefined>
-	/** External changes to this namespace. Reread documents when notified; unsubscribe before closing the consumer.
-	 * Omitted by adapters that do not observe external writes. Local puts need not notify.
-	 */
-	subscribe?(listener: () => void): () => void
+	/** Observe external changes, optionally limited to one key. A recovered read notifies even
+	 * when the bytes match the previous successful read. Local puts need not notify. */
+	subscribe?(
+		listener: () => void,
+		options?: Readonly<{ key: string; onError?: (error: unknown) => void }>,
+	): () => void
 }
 
 /** Core can acquire a writable document namespace before opening a mutable Store. */
 export interface CoreDocumentStorage extends HostDocumentStorage {
 	requireWritable?(): Promise<void>
-	/** A Core consumer may observe one key. Notify on external changes and after observation
-	 * recovers, including when the recovered bytes match the last successful read.
-	 */
-	subscribe?(
-		listener: () => void,
-		options?: Readonly<{ key: string; onError?: (error: unknown) => void }>,
-	): () => void
 }
 
 /** Root-owned documents and the file capability, when the Host supplies one. */

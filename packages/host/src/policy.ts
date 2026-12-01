@@ -1,5 +1,4 @@
 import type { HostInputMode } from './input-mode'
-import type { HostDocumentOptions } from './document-storage'
 import {
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
@@ -53,7 +52,6 @@ export type HostPolicyModes = Readonly<Partial<Record<HostPolicyField, HostInput
 export type HostPolicyOptions = Readonly<{
 	mode?: HostInputMode
 	modes?: HostPolicyModes
-	document?: false | HostDocumentOptions
 	providerDefaults?: readonly HostProviderDefaultState[]
 	execution?: CoreExecutionConfig
 }>

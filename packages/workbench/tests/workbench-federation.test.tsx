@@ -362,6 +362,7 @@ it('borrows management operations only for the opened View lifetime', async () =
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey,
 				generateDeployKey: vi.fn(),

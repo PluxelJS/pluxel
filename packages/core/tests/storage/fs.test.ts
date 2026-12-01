@@ -62,6 +62,48 @@ describe('Core-owned filesystem', () => {
 		for (const { value: timer } of timers.mock.results) expect(cleared).toHaveBeenCalledWith(timer)
 	})
 
+	it('checks large idle documents by stat and still detects an overwrite with identical metadata', async () => {
+		await using host = createCoreTestHost()
+		const fs = requireFs(getCoreTestHostContext(host))
+		const directory = await fs.directory('large-doc')
+		const documents = fs.documents('large-doc')
+		const value = 'a'.repeat(64 * 1024)
+		await documents.put('value', value)
+		const stableStat = await directory.stat('value')
+		const changed = vi.fn()
+		const read = vi.spyOn(directory, 'readFile')
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+		const stop = documents.subscribe!(changed, { key: 'value' })
+		try {
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(read).toHaveBeenCalledTimes(1)
+			expect(changed).toHaveBeenCalledTimes(0)
+
+			await directory.writeFile('value', 'b' + value.slice(1))
+			const metadata = vi.spyOn(directory, 'stat').mockResolvedValue(stableStat)
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(read).toHaveBeenCalledTimes(1)
+			expect(changed).toHaveBeenCalledTimes(0)
+			// A conditional writer must see the current backing bytes even between observation scans.
+			const current = await documents.getText('value')
+			expect(current?.[0]).toBe('b')
+			await vi.advanceTimersByTimeAsync(25_000)
+			expect(read).toHaveBeenCalledTimes(3)
+			expect(changed).toHaveBeenCalledTimes(1)
+
+			metadata.mockRestore()
+			await directory.unlink('value')
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(2)
+			await directory.writeFile('value', value)
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(3)
+		} finally {
+			stop()
+			vi.useRealTimers()
+		}
+	})
+
 	it('shares a poll per document and releases key subscriptions independently', async () => {
 		await using host = createCoreTestHost()
 		const documents = requireFs(getCoreTestHostContext(host)).documents('services/tinybase/nodes')

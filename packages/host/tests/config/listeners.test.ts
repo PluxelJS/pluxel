@@ -211,3 +211,116 @@ it('discards an update acknowledgement when its listener’s generation has been
 	expect(current.config.target).toBe('initial')
 	expect(config.getAppliedConfigRevision(node)).toBe(config.getConfigRevision(node))
 })
+
+const richConfig = v.object({
+	routes: v.optional(
+		v.map(v.union([v.number(), v.string()]), v.string()),
+		() => new Map<number | string, string>(),
+	),
+	codes: v.optional(v.set(v.string()), () => new Set<string>()),
+})
+
+class RichDelivery extends PluginPart<RichOwner> {
+	readonly config = this.configs.use(target)
+	view() {
+		return this.configs.get(target)
+	}
+	save(targetValue: string, rev: string) {
+		return this.configs.patch(
+			target,
+			{ set: { target: targetValue } },
+			{ expectedManagedRevision: rev },
+		)
+	}
+	init() {
+		this.configs.onUpdate(this.config, () => {})
+	}
+}
+
+@Plugin()
+class RichOwner extends BasePlugin {
+	readonly config = this.configs.use(richConfig)
+	readonly delivery = this.parts.use(RichDelivery)
+	refuse = false
+	attempts = 0
+	nestedCode = ''
+	view() {
+		return this.configs.get(richConfig)
+	}
+	save(routes: Map<number | string, string>, expectedManagedRevision: string) {
+		return this.configs.patch(richConfig, { set: { routes } }, { expectedManagedRevision })
+	}
+	init() {
+		this.configs.onUpdate(this.config, async ({ desired }) => {
+			this.attempts++
+			const nested = await this.view()
+			if (nested.ok === false) this.nestedCode = nested.code
+			desired.routes.clear()
+			if (this.refuse) throw new Error('try again')
+		})
+	}
+}
+
+it('conditionally persists the owner slice, isolates rich values, and retries a failed revision', async () => {
+	await using host = await createHost({
+		document: false,
+		plugins: [{ plugin: RichOwner, autoStart: true }],
+	})
+	await host.start()
+	const node = RichOwner.nodeAddress()
+	const instance = requirePluginService(host.ctx).getInstance(node) as RichOwner
+	const before = await instance.view()
+	if (before.ok === false) throw new Error(before.message)
+	expect(Object.keys(before.config)).not.toContain('delivery')
+	instance.refuse = true
+	const routes = new Map<number | string, string>([
+		[1, 'east'],
+		['1', 'west'],
+	])
+	const result = await instance.save(routes, before.managedRevision)
+	if (result.ok === false) throw new Error(result.message)
+	expect(result.application).toBe('saved-not-applied')
+	expect(instance.nestedCode).toBe('host_busy')
+	const saved = await host.config.get(node)
+	if (saved.ok === false) throw new Error(saved.message)
+	expect(saved.applyFailure).toMatchObject({ code: 'listener_failed', path: [] })
+	routes.clear()
+	;(saved.config.routes as Map<unknown, unknown>).clear()
+	instance.refuse = false
+	expect(await host.config.apply(node, result.desiredRevision)).toMatchObject({
+		ok: true,
+		application: 'applied',
+		persistence: { status: 'unchanged' },
+	})
+	expect(instance.attempts).toBe(2)
+	expect([...instance.config.routes]).toEqual([
+		[1, 'east'],
+		['1', 'west'],
+	])
+	instance.config.routes.clear()
+	const after = await instance.view()
+	if (after.ok === false) throw new Error(after.message)
+	expect(after.config.routes.size).toBe(2)
+	expect(await host.config.apply(node, result.desiredRevision)).toMatchObject({
+		ok: true,
+		application: 'applied',
+	})
+	expect(await host.config.apply(node, result.desiredRevision + 1)).toMatchObject({
+		ok: false,
+		code: 'revision_conflict',
+	})
+	expect(await instance.save(routes, before.managedRevision)).toMatchObject({
+		ok: false,
+		code: 'revision_conflict',
+	})
+	const part = await instance.delivery.view()
+	if (part.ok === false) throw new Error(part.message)
+	expect(Object.keys(part.config)).toEqual(['target'])
+	expect(await instance.delivery.save('east', part.managedRevision)).toMatchObject({
+		ok: true,
+		config: { target: 'east' },
+	})
+	expect(instance.refuse).toBe(false)
+	await host.stopNode(node)
+	expect(await instance.view()).toMatchObject({ ok: false, code: 'generation_changed' })
+})

@@ -10,12 +10,21 @@ import {
 	validateConfigRecord,
 	type PluginConfigRecordSnapshot,
 } from '@pluxel/core/services'
-import { immutableConfigRecord } from '@pluxel/core/internal'
-import { hash } from 'ohash'
-import { SuperJSON } from 'superjson'
-import { ConfigMutationRejectedError } from './config'
 import {
-	coercePluginConfigRecords,
+	immutableConfigRecord,
+	exposeConfigRecord,
+	prepareConfigValue,
+	configValueEqual,
+} from '@pluxel/core/internal'
+import {
+	DEPLOYMENT_FILENAME,
+	DeploymentFile,
+	type DeploymentDocument,
+	type DeploymentObservation,
+} from './deployment-document'
+import { ConfigMutationRejectedError } from './mutation'
+import {
+	composeConfigInput,
 	configProvenance,
 	mergeRecord,
 	snapshotConfigInput,
@@ -35,10 +44,6 @@ import {
 import type { HostInputMode } from './input-mode'
 import type { HostPersistenceRetention } from './persistence'
 
-export interface PluginConfigFile {
-	version: 4
-	plugins: readonly PluginConfigRecordSnapshot[]
-}
 export type HostConfigSource = Readonly<{
 	owner: PluginNodeAddress
 	path: readonly string[]
@@ -57,7 +62,7 @@ export type ManagedConfigTransaction = Readonly<{
 
 /** Host owns raw inputs; Core owns the sole validated output and generation revisions. */
 export class HostConfigStore extends ConfigService {
-	private readonly file = 'config.json'
+	private managedIndex = new Map<string, PluginConfigRecordSnapshot>()
 	private readonly declaredRecords: ReadonlyMap<
 		string,
 		ResolvedHostConfigOptions['records'][number]
@@ -65,13 +70,12 @@ export class HostConfigStore extends ConfigService {
 	private managed: readonly PluginConfigRecordSnapshot[] = []
 	private readonly instance = crypto.randomUUID()
 	private managedSequence = 0
-	private readonly inputDigests = new Map<string, string>()
+	private readonly validatedInputs = new Map<string, Readonly<Record<string, unknown>>>()
 	private pending?: ManagedConfigTransaction
 	private saving?: Promise<void>
 	private disposed = false
 	private closing?: Promise<void>
 	private internalMutation = false
-	private lastWrittenDigest?: string
 	private unsubscribe?: () => void
 	readonly retention: HostPersistenceRetention
 
@@ -79,6 +83,9 @@ export class HostConfigStore extends ConfigService {
 		ctx: Context,
 		private readonly options: ResolvedHostConfigOptions = snapshotHostConfig(),
 		private readonly documents: ResolvedHostStoreStorageOptions = {},
+		private readonly deployment = documents.storage
+			? new DeploymentFile(documents.storage)
+			: undefined,
 	) {
 		super(ctx)
 		assertResolvedHostStoreStorage(documents)
@@ -105,10 +112,11 @@ export class HostConfigStore extends ConfigService {
 		return mergeRecord(undefined, this.declaredRecords.get(pluginNodeIndexKey(owner))?.config)
 	}
 	getManagedRecords(): readonly PluginConfigRecordSnapshot[] {
-		return this.managed
+		return this.managed.map(({ owner, config }) => ({ owner, config: exposeConfigRecord(config) }))
 	}
 	getManagedInput(owner: PluginNodeAddress): Readonly<Record<string, unknown>> | null {
-		return this.managed.find((entry) => pluginNodeAddressEqual(entry.owner, owner))?.config ?? null
+		const record = this.managedIndex.get(pluginNodeIndexKey(owner))?.config
+		return record ? exposeConfigRecord(record) : null
 	}
 	getManagedConfig(owner: PluginNodeAddress): Record<string, unknown> {
 		return mergeRecord(undefined, this.getManagedInput(owner) ?? undefined)
@@ -117,19 +125,17 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): Record<string, unknown> {
-		const declared = this.getDeclaredConfig(owner)
-		const mode = this.getMode(owner)
-		return mode === 'declared-only'
-			? declared
-			: mode === 'declared-first'
-				? mergeRecord(managed ?? undefined, declared)
-				: mergeRecord(declared, managed ?? undefined)
+		return composeConfigInput(
+			this.declaredRecords.get(pluginNodeIndexKey(owner))?.config,
+			managed ?? undefined,
+			this.getMode(owner),
+		)
 	}
 	override getRawConfig<T extends object = Record<string, unknown>>(
 		owner: PluginNodeAddress,
 	): Readonly<T> {
 		return (
-			this.inputDigests.has(pluginNodeIndexKey(owner))
+			this.validatedInputs.has(pluginNodeIndexKey(owner))
 				? super.getRawConfig(owner)
 				: snapshotConfigInput(this.composeConfig(owner))
 		) as Readonly<T>
@@ -140,8 +146,9 @@ export class HostConfigStore extends ConfigService {
 		authority: Validation['authority'],
 		effective: Readonly<Record<string, unknown>>,
 	) {
+		await prepareConfigValue(effective)
 		const cached = this.tryGetValidatedConfig(owner, authority)
-		if (cached && this.inputDigests.get(pluginNodeIndexKey(owner)) === hash(effective))
+		if (cached && configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective))
 			return { ok: true as const, output: cached }
 		return validateConfigRecord(authority.schema, effective)
 	}
@@ -157,7 +164,7 @@ export class HostConfigStore extends ConfigService {
 			throw new ConfigValidationError('Plugin config validation failed.', result.errors)
 		if (
 			this.tryGetValidatedConfig(owner, authority) &&
-			this.inputDigests.get(pluginNodeIndexKey(owner)) === hash(effective)
+			configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective)
 		)
 			return result.output
 		return this.publish(
@@ -173,7 +180,10 @@ export class HostConfigStore extends ConfigService {
 		try {
 			const ticket = super.stageValidatedConfig(validation)
 			const result = super.confirmValidatedConfig(ticket)
-			this.inputDigests.set(pluginNodeIndexKey(validation.owner), hash(effective))
+			this.validatedInputs.set(
+				pluginNodeIndexKey(validation.owner),
+				immutableConfigRecord(effective),
+			)
 			return result
 		} finally {
 			this.internalMutation = false
@@ -256,10 +266,10 @@ export class HostConfigStore extends ConfigService {
 			},
 			managed,
 			effective,
-			changed: hash(current) !== hash(managed),
+			changed: !configValueEqual(current, managed),
 			desiredChanged:
 				!this.tryGetValidatedConfig(input.owner, input.authority) ||
-				this.inputDigests.get(pluginNodeIndexKey(input.owner)) !== hash(effective),
+				!configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(input.owner)), effective),
 		})
 		this.pending = transaction
 		return transaction
@@ -271,7 +281,9 @@ export class HostConfigStore extends ConfigService {
 			? this.publish(transaction.validation, transaction.effective)
 			: this.getRawConfig(transaction.validation.owner)
 		if (transaction.changed) {
-			this.managed = replaceManaged(this.managed, transaction.validation.owner, transaction.managed)
+			this.setManaged(
+				replaceManaged(this.managed, transaction.validation.owner, transaction.managed),
+			)
 			this.managedSequence++
 		}
 		this.pending = undefined
@@ -283,17 +295,14 @@ export class HostConfigStore extends ConfigService {
 	override async flush(): Promise<void> {
 		if (this.saving) await this.saving
 		if (!this.pending?.changed || !this.documents.storage) return
-		await this.write(
-			replaceManaged(this.managed, this.pending.validation.owner, this.pending.managed),
-		)
+		await this.write(this.pending.validation.owner, this.pending.managed)
 	}
-	private async write(records: readonly PluginConfigRecordSnapshot[]): Promise<void> {
-		if (!this.documents.storage) return
-		const content = SuperJSON.stringify({ version: 4, plugins: records } satisfies PluginConfigFile)
-		const task = this.documents.storage.put(this.file, content).then((): undefined => {
-			this.lastWrittenDigest = hash(content)
-			return undefined
-		})
+	private async write(
+		owner: PluginNodeAddress,
+		config: Readonly<Record<string, unknown>> | null,
+	): Promise<void> {
+		if (!this.deployment) return
+		const task = this.deployment.writeConfig(owner, config)
 		this.saving = task
 		try {
 			await task
@@ -305,13 +314,13 @@ export class HostConfigStore extends ConfigService {
 		this.assertManagedMutation()
 		if (this.getManagedInput(owner) === null) return
 		const next = replaceManaged(this.managed, owner, null)
-		await this.write(next)
-		this.managed = next
+		await this.write(owner, null)
+		this.setManaged(next)
 		this.managedSequence++
 		this.internalMutation = true
 		try {
 			super.deleteConfig(owner)
-			this.inputDigests.delete(pluginNodeIndexKey(owner))
+			this.validatedInputs.delete(pluginNodeIndexKey(owner))
 		} finally {
 			this.internalMutation = false
 		}
@@ -335,27 +344,24 @@ export class HostConfigStore extends ConfigService {
 		this.assertManagedMutation()
 		throw new TypeError('[HostConfigStore] Use host.config.reset for raw input transactions.')
 	}
-	private async load(): Promise<void> {
-		const text = await this.documents.storage!.getText(this.file)
-		this.lastWrittenDigest = hash(text)
-		if (text !== undefined) this.managed = this.parseDocument(text)
+	private setManaged(records: readonly PluginConfigRecordSnapshot[]) {
+		this.managed = records
+		this.managedIndex = new Map(records.map((record) => [pluginNodeIndexKey(record.owner), record]))
 	}
-	private parseDocument(text: string): readonly PluginConfigRecordSnapshot[] {
-		try {
-			const value = SuperJSON.parse(text) as { version?: unknown; plugins?: unknown }
-			if (!value || typeof value !== 'object' || Array.isArray(value))
-				throw new Error('persisted config must be an object')
-			if (value.version !== 4)
-				throw new Error(
-					`unsupported persisted config version: ${String(value.version)}; expected 4`,
-				)
-			return Object.freeze(coercePluginConfigRecords(value.plugins))
-		} catch (cause) {
-			throw new Error(
-				`[ConfigService] Cannot load ${this.file}: ${cause instanceof Error ? cause.message : String(cause)}. Existing document unchanged; repair or restore it before restarting.`,
-				{ cause },
-			)
-		}
+	private async load(): Promise<void> {
+		const doc = await this.deployment!.loaded()
+		await prepareConfigValue(doc.records)
+		this.setManaged(doc.records)
+	}
+	get observation(): DeploymentObservation {
+		return this.deployment?.observation ?? { state: 'session' }
+	}
+	rejectExternal(error: unknown) {
+		this.deployment?.reject(error)
+	}
+	async writeVaultInventory(rows: readonly unknown[]) {
+		if (this.isReadonly || !this.deployment) throw new ConfigMutationRejectedError('vaultInventory')
+		await this.deployment.writeInventory(rows)
 	}
 	async observe(reload: () => Promise<void>): Promise<void> {
 		if (!this.documents.storage) return
@@ -367,8 +373,12 @@ export class HostConfigStore extends ConfigService {
 				if (!this.disposed) this.ctx.logger.error('ConfigService external reload failed', { error })
 			}
 		}
-		this.unsubscribe = this.documents.storage.subscribe?.(() => {
+		const notify = () => {
 			void observe()
+		}
+		this.unsubscribe = this.documents.storage.subscribe?.(notify, {
+			key: DEPLOYMENT_FILENAME,
+			onError: notify,
 		})
 		await observe()
 	}
@@ -376,16 +386,23 @@ export class HostConfigStore extends ConfigService {
 		this.unsubscribe?.()
 		this.unsubscribe = undefined
 	}
-	async readExternal(): Promise<
-		{ text: string | undefined; records: readonly PluginConfigRecordSnapshot[] } | undefined
-	> {
-		if (this.disposed || !this.documents.storage) return undefined
-		const text = await this.documents.storage.getText(this.file)
-		if (hash(text) === this.lastWrittenDigest) return undefined
-		return { text, records: text === undefined ? [] : this.parseDocument(text) }
+	matchesManaged(records: readonly PluginConfigRecordSnapshot[]): boolean {
+		return (
+			records.length === this.managedIndex.size &&
+			records.every((record) =>
+				configValueEqual(
+					this.managedIndex.get(pluginNodeIndexKey(record.owner))?.config,
+					record.config,
+				),
+			)
+		)
+	}
+	async readExternal(explicit: boolean, initial: boolean) {
+		if (this.disposed || !this.deployment) return undefined
+		return initial ? this.deployment.loaded() : this.deployment.readExternal(explicit)
 	}
 	acceptExternal(
-		document: { text: string | undefined; records: readonly PluginConfigRecordSnapshot[] },
+		document: DeploymentDocument & { text: string | undefined },
 		validated: readonly (Validation & { effective: Readonly<Record<string, unknown>> })[],
 	): readonly {
 		owner: PluginNodeAddress
@@ -397,11 +414,11 @@ export class HostConfigStore extends ConfigService {
 			snapshot: this.publish(entry, entry.effective),
 			revision: this.getConfigRevision(entry.owner),
 		}))
-		if (hash(this.managed) !== hash(document.records)) {
-			this.managed = document.records
+		if (!this.matchesManaged(document.records)) {
+			this.setManaged(document.records)
 			this.managedSequence++
 		}
-		this.lastWrittenDigest = hash(document.text)
+		this.deployment?.confirm(document)
 		return updates
 	}
 	dispose(): Promise<void> {

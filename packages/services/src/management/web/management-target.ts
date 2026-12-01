@@ -13,7 +13,6 @@ import {
 	type LogStreamMeta,
 } from '@pluxel/core/logging/protocol'
 import {
-	type ConfigFieldMutation,
 	type ConfigPatch,
 	type ManagedInputMutationOptions,
 	type ConfigPresentationResult,
@@ -107,6 +106,14 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		options?: ManagedInputMutationOptions,
 	) => Promise<PolicyResult>
 	pluginConfigDto: (owner: PluginNodeAddress) => Promise<ConfigResult>
+	followPluginConfig: (
+		owner: PluginNodeAddress,
+		observer: (notice: unknown) => Promise<void>,
+	) => RuntimeSubscriptionTarget
+	applyPluginConfigDto: (
+		owner: PluginNodeAddress,
+		expectedDesiredRevision: number,
+	) => Promise<ConfigResult>
 	patchPluginConfigDto: (
 		owner: PluginNodeAddress,
 		patch: ConfigPatch,
@@ -124,7 +131,7 @@ export interface RuntimeManagementTarget extends RpcTarget {
 	) => Promise<ConfigResult>
 	patchPluginConfigFieldDto: (
 		owner: PluginNodeAddress,
-		input: ConfigFieldMutation,
+		input: Readonly<Record<string, unknown>>,
 		options?: ManagedInputMutationOptions,
 	) => Promise<ConfigResult>
 	pluginDependencyGraphDto: () => Promise<PluginDependencyGraphSnapshot>
@@ -153,6 +160,7 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		input: {
 			fork: PluginForkNodeAddress
 			autoStart?: boolean
+			config?: Readonly<Record<string, unknown>>
 			selectFor?: {
 				consumer: PluginNodeAddress
 				requirement: PluginDefinitionAddress
@@ -196,6 +204,9 @@ export interface RuntimeManagementTarget extends RpcTarget {
 	securityEventsDto: (
 		limit?: unknown,
 	) => readonly SecurityAuditEvent[] | Promise<readonly SecurityAuditEvent[]>
+	vaultMetadataDto: (
+		scope: import('@pluxel/core/vault').VaultMetadataScope,
+	) => Promise<import('@pluxel/core/vault').VaultMetadata>
 	vaultUnlockDto: () => VaultAdminState | Promise<VaultAdminState>
 	vaultEnsureHostKeyDto: () =>
 		| Readonly<{ publicKey: string }>

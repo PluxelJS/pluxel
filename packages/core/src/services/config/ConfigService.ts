@@ -4,7 +4,12 @@ import { pluginNodeIndexKey, type PluginNodeAddress } from '../../plugins/runtim
 import { safeParseStandardSchema } from './standardSchema'
 import { ConfigValidationError } from './types'
 import { groupConfigIssues } from './ops'
-import { immutableConfigRecord } from './immutable'
+import {
+	immutableConfigRecord,
+	exposeConfigRecord,
+	prepareConfigValue,
+	configValueEqual,
+} from './immutable'
 import { pinOwnerContext } from '../../context/owner-view'
 
 type ConfigRecord = Record<string, unknown>
@@ -49,7 +54,7 @@ export class ConfigService {
 	>()
 	private readonly staged = new Map<
 		string,
-		{ ticket: StagedPluginConfigValidation; revision: number }
+		{ ticket: StagedPluginConfigValidation; revision: number; snapshot: Readonly<ConfigRecord> }
 	>()
 	private readonly revisions = new Map<string, number>()
 	private readonly appliedRevisions = new Map<string, number>()
@@ -104,7 +109,7 @@ export class ConfigService {
 		const key = pluginNodeIndexKey(owner)
 		const record = this.records.get(key)?.config
 		if (!record) return EMPTY_CONFIG as T
-		return record as T
+		return exposeConfigRecord(record) as T
 	}
 
 	getConfigRevision(owner: PluginNodeAddress): number {
@@ -138,7 +143,7 @@ export class ConfigService {
 		if (!cached || cached.rev !== this.getConfigRevision(owner) || cached.authority !== authority) {
 			throw new Error('[ConfigService] Validated config is not ready for the Plugin node.')
 		}
-		return cached.snapshot as T
+		return exposeConfigRecord(cached.snapshot) as T
 	}
 
 	tryGetValidatedConfig<T extends object = ConfigRecord>(
@@ -147,7 +152,7 @@ export class ConfigService {
 	): Readonly<T> | undefined {
 		const cached = this.validated.get(pluginNodeIndexKey(owner))
 		return cached?.rev === this.getConfigRevision(owner) && cached.authority === authority
-			? (cached.snapshot as T)
+			? (exposeConfigRecord(cached.snapshot) as T)
 			: undefined
 	}
 
@@ -163,7 +168,8 @@ export class ConfigService {
 			throw new ConfigValidationPendingPersistenceError()
 		}
 		const cached = this.validated.get(key)
-		if (cached?.rev === revision && cached.authority === authority) return cached.snapshot
+		if (cached?.rev === revision && cached.authority === authority)
+			return exposeConfigRecord(cached.snapshot)
 
 		const raw = this.getRawConfig<ConfigRecord>(owner)
 		const validationInput =
@@ -178,11 +184,13 @@ export class ConfigService {
 		if (!result.output || typeof result.output !== 'object' || Array.isArray(result.output)) {
 			throw new TypeError('[ConfigService] Plugin config schema must produce an object')
 		}
+		const output = immutableConfigRecord(result.output as ConfigRecord)
+		await prepareConfigValue(output)
 		return this.installValidatedConfig({
 			owner,
 			authority,
 			expectedRevision: revision,
-			value: result.output as ConfigRecord,
+			value: output,
 		})
 	}
 
@@ -204,9 +212,9 @@ export class ConfigService {
 			owner,
 			authority,
 			revision: ++this.sequence,
-			snapshot,
+			snapshot: exposeConfigRecord(snapshot),
 		})
-		this.staged.set(key, { ticket, revision: expectedRevision })
+		this.staged.set(key, { ticket, revision: expectedRevision, snapshot })
 		this.onConfigChanged(owner)
 		return ticket
 	}
@@ -219,21 +227,21 @@ export class ConfigService {
 			throw new Error('[ConfigService] Staged config validation is stale.')
 		}
 		this.staged.delete(key)
-		this.records.set(key, { owner: ticket.owner, config: ticket.snapshot })
+		this.records.set(key, { owner: ticket.owner, config: staged.snapshot })
 		this.revisions.set(key, ticket.revision)
 		this.validated.set(key, {
 			rev: ticket.revision,
 			authority: ticket.authority,
-			snapshot: ticket.snapshot,
+			snapshot: staged.snapshot,
 		})
-		return ticket.snapshot
+		return exposeConfigRecord(staged.snapshot)
 	}
 
 	getConfigSnapshot(): { plugins: readonly PluginConfigRecordSnapshot[] } {
 		return {
 			plugins: [...this.records.values()].map(({ owner, config }) => ({
 				owner,
-				config: { ...config },
+				config: exposeConfigRecord(config),
 			})),
 		}
 	}
@@ -245,7 +253,7 @@ export class ConfigService {
 		const entry = current?.config ?? EMPTY_CONFIG
 		const patchSnapshot = immutableConfigRecord(patch as ConfigRecord)
 		const next = immutableConfigRecord({ ...entry, ...patchSnapshot })
-		if (shallowEqual(entry, next)) return
+		if (configValueEqual(entry, next)) return
 		this.records.set(ownerKey, { owner, config: next })
 		this.changed(owner, ownerKey)
 	}
@@ -307,14 +315,14 @@ export class ConfigService {
 		}
 		const snapshot = immutableConfigRecord(value)
 		const raw = this.getRawConfig<ConfigRecord>(owner)
-		if (!shallowEqual(raw, snapshot)) this.replaceRecord(owner, snapshot)
+		if (!configValueEqual(raw, snapshot)) this.replaceRecord(owner, snapshot)
 		const key = pluginNodeIndexKey(owner)
 		this.validated.set(key, {
 			rev: this.getConfigRevision(owner),
 			authority,
 			snapshot,
 		})
-		return snapshot
+		return exposeConfigRecord(snapshot)
 	}
 
 	private changed(owner: PluginNodeAddress, key: string): void {
@@ -327,12 +335,4 @@ export class ConfigService {
 		this.validated.delete(key)
 		this.staged.delete(key)
 	}
-}
-
-function shallowEqual(left: Readonly<ConfigRecord>, right: Readonly<ConfigRecord>): boolean {
-	const leftKeys = Object.keys(left)
-	const rightKeys = Object.keys(right)
-	if (leftKeys.length !== rightKeys.length) return false
-	for (const key of leftKeys) if (left[key] !== right[key]) return false
-	return true
 }

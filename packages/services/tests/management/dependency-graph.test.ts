@@ -48,7 +48,7 @@ const start = { address: consumer, command: 'start' } as const
 it('shows declared edges before startup and effective edges only for the active graph', async () => {
 	await using host = await createHost({
 		plugins: [{ plugin: LocalJournal }, { plugin: ReceiptWriter }, { plugin: Checkout }],
-		policy: { document: false },
+		document: false,
 		services: [managementAccess(), management()],
 	})
 	await host.start()
@@ -116,7 +116,7 @@ it('rejects a dependency cycle and keeps both the saved policy and the committed
 			{ plugin: Checkout },
 			{ plugin: RecursiveJournal },
 		],
-		policy: { document: false },
+		document: false,
 		services: [managementAccess(), management()],
 	})
 	await host.start()

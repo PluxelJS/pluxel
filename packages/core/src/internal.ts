@@ -118,7 +118,13 @@ export {
 	type WorkbenchContentTableCell,
 	type WorkbenchContentTableRow,
 } from './internal/workbench-content-artifact'
-export { immutableConfigRecord } from './services/config/immutable'
+export {
+	immutableConfigRecord,
+	cloneConfigValue,
+	exposeConfigRecord,
+	prepareConfigValue,
+	configValueEqual,
+} from './services/config/immutable'
 
 export {
 	assertStartTimeoutMs,
@@ -136,3 +142,10 @@ export { snapshotVaultBindings } from './vault/bindings'
 export { validateKey as validateVaultKey } from './vault/paths'
 
 export { snapshotVaultConfig } from './vault/options'
+
+export {
+	installPluginConfigAccess,
+	type PluginConfigAccess,
+} from './plugins/composition/ConfigUpdate'
+
+export { MAX_DOCUMENT_BYTES } from './storage/documents'

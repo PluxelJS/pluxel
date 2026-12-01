@@ -265,7 +265,9 @@ export async function runHostApplication(
 }
 
 /** Native module deliveries carry the same compiled application identity as static deliveries. */
-async function readModuleDeployment(entry: string): Promise<HostStartupContext['deployment']> {
+export async function readModuleDeployment(
+	entry: string,
+): Promise<HostStartupContext['deployment']> {
 	const root = installedPackageFacts(entry)?.root ?? dirname(entry)
 	let text: string
 	try {

@@ -1,3 +1,4 @@
+import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
@@ -15,7 +16,8 @@ import {
 	consumePluginDefinitionCandidate,
 	type PreparedCoreFacilities,
 } from '@pluxel/core/internal'
-import type { VaultBindingRecord } from '@pluxel/core/vault'
+import { snapshotVaultInventory } from './vault-inventory'
+import type { VaultBindingRecord, VaultMetadataScope } from '@pluxel/core/vault'
 import type { HostEnvironmentBinding, HostFileBinding, OwnedInputBindings } from './bindings'
 import {
 	assertDataObject,
@@ -66,6 +68,8 @@ export type HostPluginNodesDeclaration<Node = HostPluginNodeOptions> = WithForks
 
 export type HostDeclarations<Node = HostPluginNodeOptions> = Readonly<{
 	name?: string
+	document?: false | HostDocumentOptions
+	vaultInventory?: readonly VaultMetadataScope[]
 	plugins?: readonly HostPluginDeclaration<Node>[]
 	pluginNodes?: readonly HostPluginNodesDeclaration<Node>[]
 	services?: readonly HostService[]
@@ -84,6 +88,8 @@ export type SnapshotCoreFacilities = (input?: CoreFacilitiesConfig) => PreparedC
 
 export type ResolvedHostOptions = Readonly<{
 	name?: string
+	document?: false | HostDocumentOptions
+	vaultInventory?: readonly VaultMetadataScope[]
 	plugins: readonly PluginConstructor[]
 	declaredNodes: readonly PluginNodeAddress[]
 	services?: readonly HostService[]
@@ -96,8 +102,10 @@ export type ResolvedHostOptions = Readonly<{
 
 export const HOST_DECLARATION_FIELDS = [
 	'name',
+	'document',
 	'plugins',
 	'pluginNodes',
+	'vaultInventory',
 	'services',
 	'coreConfig',
 	'policy',
@@ -260,6 +268,8 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 	return {
 		options: Object.freeze({
 			name: input.name,
+			document: snapshotHostDocument(input.document, 'document'),
+			vaultInventory: snapshotVaultInventory(input.vaultInventory),
 			plugins: Object.freeze(plugins),
 			declaredNodes: Object.freeze(declaredNodes),
 			services:

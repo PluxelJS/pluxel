@@ -9,6 +9,7 @@ import {
 	Stack,
 	Text,
 	TextInput,
+	Textarea,
 	Tooltip,
 } from '@mantine/core'
 import { openConfirmModal } from '@mantine/modals'
@@ -487,6 +488,7 @@ function DependencyImplementationControl({
 			row.options.find((option) => option.address.variant === 'default') ?? row.options[0]
 		if (!base) return
 		let forkId = ''
+		let configText = ''
 		openConfirmModal({
 			title: '创建并选择 Fork',
 			children: (
@@ -504,6 +506,15 @@ function DependencyImplementationControl({
 						}}
 						styles={{ input: { fontFamily: 'var(--mantine-font-monospace)' } }}
 					/>
+					<Textarea
+						mt="sm"
+						label="初始配置（YAML，可选）"
+						autosize
+						minRows={2}
+						onChange={(event) => {
+							configText = event.currentTarget.value
+						}}
+					/>
 				</Box>
 			),
 			labels: { confirm: '创建并选择', cancel: '取消' },
@@ -512,7 +523,17 @@ function DependencyImplementationControl({
 					try {
 						const normalized = forkId.trim()
 						if (!normalized) throw new Error('forkId 不能为空')
-						const result = await controls.createFork(base.address, normalized, row.requirement)
+						let config: Readonly<Record<string, unknown>> | undefined
+						if (configText.trim()) {
+							const { parseConfigYaml } = await import('@pluxel/host/config-yaml')
+							config = parseConfigYaml(configText)
+						}
+						const result = await controls.createFork(
+							base.address,
+							normalized,
+							row.requirement,
+							config,
+						)
 						if (result.ok === false) throw new Error(result.error || result.code || '创建失败')
 						const deferred = result.status === 'deferred'
 						notifyAndRecord({

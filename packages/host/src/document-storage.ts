@@ -3,6 +3,13 @@ import { requireHostDocumentRetention, requireHostDocuments } from '@pluxel/core
 import type { HostPersistenceRetention } from './persistence'
 export type { HostDocumentStorage } from '@pluxel/core'
 
+/** The storage was re-read and differs from the bytes on which this edit was based. */
+export class DeploymentRevisionConflict extends Error {
+	constructor() {
+		super('Deployment document changed; reload pluxel.yaml before editing')
+	}
+}
+
 export type HostDocumentOptions = Readonly<{
 	readOnly?: boolean
 	/** Called once after root creation and before document IO; the returned namespace is borrowed. */
@@ -35,14 +42,13 @@ function assertHostDocumentOptions(options: HostDocumentOptions, label: string):
 export function resolveHostStoreStorage(
 	options: false | HostDocumentOptions | undefined,
 	root: RootContext,
-	namespace: 'config' | 'state',
 ): ResolvedHostStoreStorageOptions {
 	if (options === false) return Object.freeze({ readOnly: false, retention: 'session' })
 	if (options?.storage === undefined)
 		return Object.freeze({
-			storage: requireHostDocuments(root, namespace),
+			storage: requireHostDocuments(root, 'deployment'),
 			readOnly: options?.readOnly ?? false,
-			retention: requireHostDocumentRetention(root, namespace),
+			retention: requireHostDocumentRetention(root, 'deployment'),
 		})
 	const storage = options.storage(root)
 	assertDocumentStorage(storage)

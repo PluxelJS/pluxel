@@ -55,6 +55,7 @@ export interface ScriptPluginConfig<
 		change: HostConfigMutation<I>,
 		options?: HostOperationOptions,
 	) => Promise<ScriptConfigSnapshot<O>>
+	readonly apply: (expectedDesiredRevision: number) => Promise<ScriptConfigSnapshot<O>>
 	/** Omitted paths reset all managed input; an empty list changes nothing. */
 	readonly reset: (
 		paths?: readonly (readonly string[])[],

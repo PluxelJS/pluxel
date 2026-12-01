@@ -120,12 +120,9 @@ describe('ConfigService', () => {
 			expect(() =>
 				configService.patchConfig(owner, { [Symbol('answer')]: 42 } as Record<string, unknown>),
 			).toThrow(/symbol key/i)
-			expect(() => configService.patchConfig(owner, { answer: undefined })).toThrow(
-				/portable data/i,
-			)
-			expect(() => configService.patchConfig(owner, { answer: Number.POSITIVE_INFINITY })).toThrow(
-				/portable data/i,
-			)
+			configService.patchConfig(owner, { answer: undefined, maximum: Infinity })
+			expect(Object.hasOwn(configService.getRawConfig(owner), 'answer')).toBe(true)
+			expect(configService.getRawConfig(owner).maximum).toBe(Infinity)
 			expect(() => configService.patchConfig(owner, null as never)).toThrow(/plain object/i)
 			expect(() => configService.patchConfig(owner, [] as never)).toThrow(/plain object/i)
 			const arrayAccessor = Object.defineProperty([0], '0', {
@@ -141,11 +138,7 @@ describe('ConfigService', () => {
 			expect(reads).toBe(0)
 
 			const prototypeKey = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>
-			configService.patchConfig(owner, prototypeKey)
-			const snapshot = configService.getRawConfig(owner)
-			expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
-			expect(Object.hasOwn(snapshot, '__proto__')).toBe(true)
-			expect(snapshot.__proto__).toEqual({ polluted: true })
+			expect(() => configService.patchConfig(owner, prototypeKey)).toThrow(/unsafe config field/i)
 			expect(({} as { polluted?: boolean }).polluted).toBeUndefined()
 		})
 	})

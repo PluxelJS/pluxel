@@ -3,7 +3,7 @@ title: 声明和更新插件配置
 description: 使用 Valibot Schema 统一定义插件配置的类型推导、默认值填充、运行时校验与 Workbench 表单。
 ---
 
-配置项用于管理随部署环境或用户意图动态调整的参数（例如服务地址、请求超时、并发上限等）。Pluxel 采用 [Valibot](https://valibot.dev/) 作为统一的配置定义工具：一份 Schema 同时搞定 TypeScript 静态类型推导、默认值填充、启动时严格校验以及 Workbench 可视化表单生成。
+配置项用于管理随部署环境或用户意图动态调整的参数（例如服务地址、请求超时、并发上限等）。用 Valibot 声明输入、默认值和转换，Host 在启动或配置变更时运行同一份 schema。Workbench 根据可展示的输入字段生成表单，也可直接编辑 YAML。
 
 ## 先添加一个有默认值的字段
 
@@ -39,7 +39,31 @@ export class WorkerPlugin extends BasePlugin {
 1. **类顶层字段声明**：`this.configs.use()` 必须声明为插件类（或 `PluginPart` 类）的普通类属性。请勿将其放置在构造函数体内、类方法中或外部辅助函数中。
 2. **使用 TypeScript 属性**：使用常规的 `private`、`protected` 或 `readonly` 关键字，不要使用 JavaScript 原生私有字段（`#config`）。
 3. **顶层输入与输出是普通对象**：定义具名的 `v.object(...)` 或 `v.strictObject(...)`，再传给 `this.configs.use()`。Core 接受符合对象输入和输出约定的 Standard Schema。Workbench 能展开 Valibot 的对象、严格对象及这些对象的交集。
-4. **深层冻结只读**：`this.configs.use()` 返回的是深度冻结的只读快照。如果业务需要对配置内的数据进行就地排序或增删，请先进行浅拷贝（例如 `[...this.config.items]`）。
+4. **按值注入**：普通对象和数组深冻结。Date、Map、Set、Uint8Array、Blob、File 按原生类型注入，各运行代和监听器拥有隔离副本。本地对象上的修改仅影响该副本。
+
+## 配置文件中的类型
+
+`pluxel.yaml` 的节点 `config` 和 Workbench 的 YAML 编辑器接收同一种映射。例如，下列片段表达一个截止时间、超过安全整数范围的计数和两种不同类型的 Map 键。
+
+```yaml
+expiresAt: !!timestamp 2026-12-01T09:00:00.000Z
+quota: !bigint 9007199254740993
+routes: !!omap [{ 1: east }, { '1': west }]
+regions: !!set { east: null, west: null }
+payload: !!binary SGk=
+override: !undefined ''
+```
+
+| 配置值                                              | 文件表示及约束                                                                                                                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| string、boolean、number、null、普通对象、数组或元组 | 使用常规 YAML。日期形状的无标签文本保持字符串。`.nan`、`.inf`、`-.inf` 和 `-0.0` 可表达特殊浮点值。超出安全整数范围的整数使用 `!bigint` 保留精度。                           |
+| Date、bigint、undefined                             | 分别用 `!!timestamp`、`!bigint` 和 `!undefined`。日期精确到毫秒，保存时年份须在 0000 至 9999 之间。删除键可恢复继承，显式写入 undefined 会保留该键。                         |
+| Map、Set                                            | `!!omap` 使用一系列单键映射，`!!set` 使用值为 null 的映射。两者均保留顺序。同一集合内的键或成员按 YAML 值唯一，包括结构相同的对象。                                          |
+| Uint8Array、Blob、File                              | `!!binary` 接受 Base64。例：`!blob { type: text/plain, bytes: !!binary SGk= }`。使用 `!file` 时另外给出字符串 `name` 和整数毫秒 `lastModified`。宿主须提供对应的原生构造器。 |
+
+校验、默认值、联合类型和 transform 都由原 schema 执行。例如，从字符串转换成 Date 的 schema 在文件中仍填写字符串，运行代收到 Date。输入和输出的根均为普通对象，字段可包含上表的数据。函数、symbol、自定义实例（包括 URL、RegExp）、循环引用和对象访问器无法作为快照值。可以保存 URL 或正则的描述字段，再在 `init()` 和更新回调里构造业务对象。YAML 普通映射使用安全字符串键，数组使用连续元素。每份文件只含一个文档，不使用别名、合并键或未知标签。
+
+普通对象按属性递归合并，数组、Map、Set 和附件按字段整体替换。机器人启用项、路由和凭据键适合由操作者离线维护为配置。消息历史、逐条游标或高频计数属于业务状态，持久化配置变化需要验证节点并写出整份部署文件。 [部署文件与离线校验](../host/configuration.md#离线部署文件与在线采用) · [TinyBase](./tinybase.md)
 
 ## 增强表单展示（valibot-form）
 
@@ -80,10 +104,7 @@ export class WorkerPlugin extends BasePlugin {
 
 ## 让运行中的 Plugin 接收配置更新
 
-通过 Workbench 或管理 API 保存新配置时，宿主首先完成新配置的持久化。如果当前插件处于运行中，有以下两种方式使新配置生效：
-
-1. **重启插件**：默认情况下，插件将在下一次重启时加载最新配置。
-2. **原地热应用（Live Update）**：在 `init()` 中注册 `this.configs.onUpdate()` 监听器，在不重启插件的前提下无缝应用新参数。
+Host 确认保存有效输入后，将更新投递给运行中的 Plugin/Part。插件在 `init()` 注册自己的监听器。只改一条 bot 的规则或凭据引用时，可以只调整它的资源，其他连接继续工作。停机节点在下次启动时读取最新配置。
 
 ```ts twoslash
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -113,7 +134,23 @@ export class GatewayPlugin extends BasePlugin {
 }
 ```
 
-在更新回调中，`desired` 代表已保存的新配置对象。更新回调执行完成后，框架即确认新配置已成功应用（`applied`）。如果底层连接必须完全断开重连才能改变配置，通常无需注册 `onUpdate`，由用户或宿主触发插件重启即可。
+所有变化的声明均有监听器且全部成功后，Host 确认整节点的 `appliedRevision`。缺少监听器或回调失败可在管理查询看到 `saved-not-applied` 和原因，框架保留已保存的 desired。监听器按实际资源状态收敛，重试时不要重复启动先前已成功的连接。Workbench 的「重试采用」调用同一 Host 用例。程序先从成功的查询取得 `desiredRevision`，再调用 `host.config.apply(owner, desiredRevision)` 或脚本中的 `plugin.config.apply(desiredRevision)`。Host 重用已确认的目标快照，运行代已采用该修订时直接返回，过期修订返回 `revision_conflict`。凭据本身的轮换结果由插件的业务状态报告。
+
+## 从插件的业务方法写入
+
+插件或 Part 使用注册配置字段的同一份 schema 读取保存基线。业务 API 应先核对调用者对该业务操作的权限，再提交输入类型的 patch。下面的方法放在声明了 `this.configs.use(WorkerConfig)` 的 Worker 中。
+
+```ts
+readSettings() {
+	return this.configs.get(WorkerConfig)
+}
+
+setConcurrency(concurrency: number, expectedManagedRevision: string) {
+	return this.configs.patch(WorkerConfig, { set: { concurrency } }, { expectedManagedRevision })
+}
+```
+
+调用方先检查回执的 `ok`。成功时 `config` 为该声明的有效输出，`application` 区分已采用、待启动和保存后未采用。Part 内的路径相对于自己的声明；每次提交仍验证整个节点。清除覆盖用 `remove: [['concurrency']]`，显式 undefined 用 `set: { concurrency: undefined }`。旧基线返回 `revision_conflict`；所属运行代撤回返回 `generation_changed`。协调用例正在执行时插件入口返回 `host_busy`，避免插件在初始化、监听器或关闭期间等待占用自己的队列。待当前操作结束后重新读取基线。保存回执不确定时先回读原 Host。
 
 ## 嵌套相关设置与 Part config
 
@@ -154,7 +191,7 @@ class SearchPlugin extends BasePlugin {
 
 ## 配置表单
 
-在 Workbench 中，插件主配置会默认归入“常规”分区，各个 Part 的配置会按路径呈现为独立分区。支持使用快捷键保存修改：
+Workbench 的「编辑 YAML」可编辑完整保存层，包括富类型字段和显式 undefined；表单与 YAML 共用条件写入、校验和采用回执。插件主配置会默认归入“常规”分区，各个 Part 的配置会按路径呈现为独立分区。在表单中还可使用以下快捷键。
 
 - `Ctrl/⌘ + S`：保存当前分区所做的修改；
 - `Ctrl/⌘ + Shift + S`：一次性保存当前插件所有分区的改动。

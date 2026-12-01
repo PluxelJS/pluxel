@@ -17,7 +17,7 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 
 ### 重开后还要保留什么
 
-Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复插件的启停选择和配置，可给 `policy.document`、`config.document` 接入平台持久存储，或将 Host 的文档目录挂载到持久介质。Cloudflare 默认只在当前根内保留文档。isolate 回收没有可靠的关闭回调，需跨 isolate 恢复的数据应在业务操作完成前提交到持久服务。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
+Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复插件的启停选择和配置，可给 顶层 `document` 接入平台持久存储，或将 Host 的文档目录挂载到持久介质。Cloudflare 默认只在当前根内保留文档。isolate 回收没有可靠的关闭回调，需跨 isolate 恢复的数据应在业务操作完成前提交到持久服务。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
 
 插件保存自己的文件、状态或凭据时，可在首次使用时声明持久性要求。
 
@@ -59,7 +59,7 @@ Host 与插件须使用同一份框架运行时。按目标引擎打包宿主，
 | `ctx.fetch`、`ctx.wretch`   | URL、Headers、Request、Response、DOMException、`signal.throwIfAborted()` 和可取消的 Fetch。Wretch 的 GET 也需要全局 FormData。并发排队用到 `Promise.withResolvers()`，计时用到 `performance.now()`。限制 origin 时，传输必须遵守 `redirect: 'manual'` |
 | `ctx.logger`                | 配置 LogTape 的 sink 和级别，在真实输出端检查插件日志。同一份 LogTape 运行时同时只允许一个根托管其配置                                                                                                                                                |
 | 文件与 TinyBase 快照        | 提供所需 ZenFS 后端或文档存储。快照使用 UTF-8 和 `queueMicrotask`。验收持久介质时，写入后关闭并重开 Host，读回原值                                                                                                                                    |
-| 加密 Vault                  | 可写文件、UTF-8、`crypto.getRandomValues()`、WebCrypto AES-GCM 的 `importKey`、`encrypt`、`decrypt` 及 age 的运行依赖。使用加密后端时，读取只读部署记录也会先打开加密库                                                                               |
+| 加密 Vault                  | 可写文件、UTF-8、`crypto.getRandomValues()`、WebCrypto AES-GCM 的 `importKey`、`encrypt`、`decrypt` 及 age 的运行依赖。内嵌加密包使用 age 与部署身份，无需文件能力。绑定点查直接走内存                                                                |
 
 LLRT 示例在加载应用前补齐英文 Intl。该示例使用的 LLRT v0.9.0-beta 在取消从现有 signal 创建的 Request 时，监听器可能已触发而 `request.signal.aborted` 仍为 `false`。可直接调用 `ctx.fetch(url, { signal })`。Expo 示例补齐安全随机数、UUID 和资源释放 Symbol，设备上的 HTTP 验收另需覆盖取消、响应流和跨 origin 重定向。移动端示例使用 Android release 和注入的测试传输。分别见 `projects/host-llrt/src/bootstrap.ts` 和 `projects/host-expo/src/run.ts`。
 

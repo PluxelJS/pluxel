@@ -24,7 +24,11 @@ import {
 	type PluginCatalogSnapshot,
 } from './catalog'
 import { type HostStatePatch } from './state'
-import { changedPolicyFields, hostPolicyInputEqual } from './state-store'
+import {
+	HostPolicyRevisionConflictError,
+	changedPolicyFields,
+	hostPolicyInputEqual,
+} from './state-store'
 import type { HostPersistenceResult } from './persistence'
 import { validateHostStateMutation, validateHostPolicyChange } from './mutation'
 import {
@@ -659,6 +663,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				} catch (error) {
 					prepared?.rollback()
 					if (error instanceof HostStateRevisionConflictError) continue
+					if (error instanceof HostPolicyRevisionConflictError) throw error
 					throw new HostStatePersistenceError(error)
 				}
 			}

@@ -30,7 +30,6 @@ export async function run() {
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 		},
-		policy: { document: false },
 	} satisfies HostOptions
 	let host: PluginHost | undefined
 	try {

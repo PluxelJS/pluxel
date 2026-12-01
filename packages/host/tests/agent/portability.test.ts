@@ -90,12 +90,7 @@ it('loads the compiled factory in real workerd and bridges ordinary SDK calls to
 				plugin: WorkerCounter,
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	await host.start()
 	await host.startNode(WorkerCounter.nodeAddress())

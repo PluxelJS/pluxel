@@ -45,7 +45,7 @@ await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR
 const { createHost } = await import('@pluxel/host')
 await using host = await createHost({
   plugins: [], services: [permissions({ mode: 'allow-all' })],
-  config: { document: false }, policy: { document: false },
+  document: false,
 })
 await host.start()
 const channel = host.ctx.service(Perm).registerScope(definePerm.scope('discord.channel', BigInt))
@@ -290,7 +290,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(
 			join(root, 'app.mjs'),
-			`import { defineHostApplication } from '@pluxel/host'\nimport { permissions } from '${permissions}'\nexport default defineHostApplication(({ env }) => ({\n  plugins: [], config: { document: false }, policy: { document: false },\n  services: env.PERMISSIONS === 'on' ? [permissions({ mode: 'allow-all' })] : [],\n}))\n`,
+			`import { defineHostApplication } from '@pluxel/host'\nimport { permissions } from '${permissions}'\nexport default defineHostApplication(({ env }) => ({\n  plugins: [], document: false,\n  services: env.PERMISSIONS === 'on' ? [permissions({ mode: 'allow-all' })] : [],\n}))\n`,
 		)
 		await writeFile(join(root, 'script.mjs'), scriptConsumer)
 		await run(process.execPath, ['script.mjs'], root)

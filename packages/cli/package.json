@@ -55,6 +55,7 @@
 	},
 	"devDependencies": {
 		"@pluxel-internal/pncat": "workspace:*",
+		"@pluxel/host": "workspace:*",
 		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
@@ -65,6 +66,7 @@
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
+		"@pluxel/host": "workspace:^",
 		"@pluxel/rolldown": "workspace:^",
 		"vite-plus": "catalog:build"
 	},
@@ -73,6 +75,9 @@
 			"optional": true
 		},
 		"vite-plus": {
+			"optional": true
+		},
+		"@pluxel/host": {
 			"optional": true
 		}
 	},

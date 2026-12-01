@@ -28,7 +28,7 @@ import {
 	type LogCursor,
 	type LogReadOptions,
 } from '@pluxel/core/logging'
-import { requirePluginHostCoordinator } from '../install'
+import { requireHostStateStore, requirePluginHostCoordinator } from '../install'
 import {
 	projectPluginApplyReport,
 	projectPluginConfigResult,
@@ -38,11 +38,11 @@ import {
 	pluginConfigGet,
 	pluginConfigValidate,
 	pluginConfigPatch,
+	pluginConfigApply,
 	pluginConfigReset,
 	type HostConfigMutation,
 } from '../config'
 import { createHostPolicy } from '../policy-management'
-import { requireHostStateStore } from '../host'
 import { hostPluginStatusFromView } from '../status'
 import { readHostPluginLifecycleIssues } from '../diagnostics'
 import { readHostRecentUpdates } from '../recent-update'
@@ -566,6 +566,23 @@ export function createScriptScope(
 						}, instanceError)
 				: undefined
 		const config = Object.freeze({
+			apply: (expectedDesiredRevision: number) =>
+				queued(
+					async () =>
+						scriptConfigSnapshot(
+							projectPluginConfigResult(
+								ctx,
+								await pluginConfigApply(
+									ctx,
+									node,
+									expectedDesiredRevision,
+									admission,
+									implementation ?? descriptor?.contracts.config,
+								),
+							),
+						),
+					controlError,
+				),
 			get: () =>
 				queued(
 					async () =>

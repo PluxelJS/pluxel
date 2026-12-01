@@ -35,8 +35,7 @@ test('transports each original Part-only declaration and preserves typed issue p
 	await using host = await createHost({
 		plugins: [{ plugin: ConnectionPair }],
 		services: [managementAccess(), management()],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))

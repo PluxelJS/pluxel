@@ -60,6 +60,14 @@ export type HostStateMutationRejection =
 			message: string
 	  }>
 
+export class ConfigMutationRejectedError extends Error {
+	readonly code = 'config_mutation_rejected' as const
+	constructor(action: string) {
+		super(`[ConfigService] ${action} is disabled because config documents are readonly.`)
+		this.name = 'ConfigMutationRejectedError'
+	}
+}
+
 export class HostStateMutationRejectedError extends Error {
 	public readonly code: HostStateMutationRejection['code']
 

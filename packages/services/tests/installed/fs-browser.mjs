@@ -167,7 +167,7 @@ export async function corruptConfig() {
 			},
 		})
 		const original = '{broken'
-		await requireHostDocuments(host.ctx, 'config').put('config.json', original)
+		await requireHostDocuments(host.ctx, 'deployment').put('pluxel.yaml', original)
 		await host.close()
 		host = undefined
 		let failure
@@ -175,9 +175,7 @@ export async function corruptConfig() {
 		try {
 			host = await createHost({
 				plugins: [],
-				config: {
-					document: { storage: (root) => (documents = requireHostDocuments(root, 'config')) },
-				},
+				document: { storage: (root) => (documents = requireHostDocuments(root, 'deployment')) },
 				coreConfig: {
 					zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 				},
@@ -187,19 +185,19 @@ export async function corruptConfig() {
 		}
 		let closed
 		try {
-			await documents.getText('config.json')
+			await documents.getText('pluxel.yaml')
 		} catch (error) {
 			closed = error.code
 		}
 		await host?.close()
 		host = await createHost({
 			plugins: [],
-			config: { document: false },
+			document: false,
 			coreConfig: {
 				zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 			},
 		})
-		const text = await requireHostDocuments(host.ctx, 'config').getText('config.json')
+		const text = await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml')
 		return {
 			failure: failure?.message,
 			cause: failure?.cause?.name,

@@ -1,3 +1,5 @@
+import { encodeConfigRecord } from '@pluxel/core/internal/config-values'
+import { decodeConfigResult } from './config-wire'
 import type { HostConfigState, HostPolicyPatch, HostPolicyResetTarget } from '@pluxel/host'
 import {
 	cloneRuntimeUpdateSnapshot,
@@ -47,9 +49,9 @@ import {
 import { type RuntimeSecurityClient } from './security'
 import {
 	parseConfigPresentationResult,
-	parseConfigResult,
 	parsePolicyResult,
 	parseConfigState,
+	parseConfigRevisionNotice,
 	parseEnsureForkResult,
 	parseLogRangeResult,
 	parseLogStreamMeta,
@@ -69,6 +71,7 @@ import {
 	parseRuntimeLogStreamsIndex,
 	parseSecurityAuditEvents,
 	parseSecurityOverview,
+	parseVaultMetadata,
 	parseVaultAdminState,
 	parseVaultKeyPair,
 	parseVaultPublicKeyResult,
@@ -128,6 +131,13 @@ export type RuntimeManagementClient = Readonly<{
 		status(): Promise<HostConfigState>
 		presentation(owner: PluginNodeAddress): Promise<ConfigPresentationResult>
 		get(owner: PluginNodeAddress): Promise<ConfigResult>
+		follow(
+			owner: PluginNodeAddress,
+			observer: (
+				notice: import('@pluxel/host/internal').ConfigRevisionNotice,
+			) => void | Promise<void>,
+		): Promise<Disposable>
+		apply(owner: PluginNodeAddress, expectedDesiredRevision: number): Promise<ConfigResult>
 		validate(
 			owner: PluginNodeAddress,
 			patch: ConfigPatch,
@@ -187,6 +197,7 @@ export type RuntimeManagementClient = Readonly<{
 			input: {
 				fork: PluginForkNodeAddress
 				autoStart?: boolean
+				config?: Readonly<Record<string, unknown>>
 				selectFor?: {
 					consumer: PluginNodeAddress
 					requirement: PluginDefinitionAddress
@@ -276,15 +287,30 @@ export function createRuntimeManagementClient(
 			status: () => call((root) => root.configStateDto(), parseConfigState),
 			presentation: (owner) =>
 				call((root) => root.pluginConfigPresentationDto(owner), parseConfigPresentationResult),
-			get: (owner) => call((root) => root.pluginConfigDto(owner), parseConfigResult),
+			get: (owner) => call((root) => root.pluginConfigDto(owner), decodeConfigResult),
+			follow: async (owner, observer) => {
+				if (typeof observer !== 'function')
+					throw new TypeError('Config observer must be a function')
+				return await management.followPluginConfig(owner, async (notice) =>
+					observer(parseConfigRevisionNotice(notice)),
+				)
+			},
+			apply: (owner, revision) =>
+				call((root) => root.applyPluginConfigDto(owner, revision), decodeConfigResult),
 			validate: (owner, patch, options) =>
-				call((root) => root.validatePluginConfigDto(owner, patch, options), parseConfigResult),
+				encodeConfigRecord(patch).then((wire) =>
+					call((root) => root.validatePluginConfigDto(owner, wire, options), decodeConfigResult),
+				),
 			patch: (owner, patch, options) =>
-				call((root) => root.patchPluginConfigDto(owner, patch, options), parseConfigResult),
+				encodeConfigRecord(patch).then((wire) =>
+					call((root) => root.patchPluginConfigDto(owner, wire, options), decodeConfigResult),
+				),
 			reset: (owner, paths, options) =>
-				call((root) => root.resetPluginConfigDto(owner, paths, options), parseConfigResult),
+				call((root) => root.resetPluginConfigDto(owner, paths, options), decodeConfigResult),
 			patchField: (owner, input, options) =>
-				call((root) => root.patchPluginConfigFieldDto(owner, input, options), parseConfigResult),
+				encodeConfigRecord(input).then((wire) =>
+					call((root) => root.patchPluginConfigFieldDto(owner, wire, options), decodeConfigResult),
+				),
 		}),
 		policy: Object.freeze({
 			get: () => call((root) => root.hostPolicyDto(), parsePolicyResult),
@@ -319,8 +345,13 @@ export function createRuntimeManagementClient(
 				),
 		}),
 		forks: Object.freeze({
-			ensure: (input, options) =>
-				call((root) => root.ensurePluginForkDto(input, options), parseEnsureForkResult),
+			ensure: async (input, options) => {
+				const wire =
+					input.config === undefined
+						? input
+						: { ...input, config: await encodeConfigRecord(input.config) }
+				return call((root) => root.ensurePluginForkDto(wire, options), parseEnsureForkResult)
+			},
 			remove: (input, options) =>
 				call((root) => root.removePluginForkDto(input, options), parseRemoveForkResult),
 		}),
@@ -382,6 +413,8 @@ export function createRuntimeManagementClient(
 			listEvents: (limit) =>
 				call((root) => root.securityEventsDto(limit), parseSecurityAuditEvents),
 			vault: Object.freeze({
+				metadata: (scope: import('@pluxel/core/vault').VaultMetadataScope) =>
+					call((root) => root.vaultMetadataDto(scope), parseVaultMetadata),
 				unlock: () => call((root) => root.vaultUnlockDto(), parseVaultAdminState),
 				ensureHostKey: () =>
 					call((root) => root.vaultEnsureHostKeyDto(), parseVaultPublicKeyResult),

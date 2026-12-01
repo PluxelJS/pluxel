@@ -1,6 +1,6 @@
 # 配置表单所有权
 
-修改配置表单时，先确定变化属于字段呈现、section baseline 还是提交协议。公开配置声明和服务端验证不由浏览器实现替代；Shell 只编辑 portable plan 允许的投影。
+修改配置表单时，先确定变化属于字段呈现、section baseline 还是提交协议。表单只编辑 portable plan 允许的投影，YAML 编辑器操作该节点完整的保存层输入。两种模式共用 Host 的合成、校验与采用回执。
 
 | 所有者                        | 负责的事实                                                          | 不负责                                                     |
 | ----------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -9,6 +9,8 @@
 | `useConfigForms`              | 在 TanStack Store 注册 form instances，派生 action dock flags       | 再保存一份表单值；普通 value 变化不应产生新 flags snapshot |
 | `ConfigForm`                  | 选择提交范围，一次捕获参与的 draft，协调保存全部                    | 复制每 section 的 baseline                                 |
 | `useConfigSave`               | Query mutation 请求状态、cache commit、read model refresh、通知     | 把过期结果写回已经改变的表单                               |
+
+`ConfigYamlEditor` 用 `@pluxel/host/config-yaml` 展示和解析原生类型，保留开始编辑时的修订及原有顶层键。提交在同一 patch 中先删除基线键、再写入当前映射，省略的键恢复继承。外部更新触发回读，冲突保留草稿，撤销后采纳新的基线。
 
 卸载 section 时移除 form store 依赖。同插件的多个文档有独立 instances、baseline 和 DOM anchors，不能按 plugin 名共享表单或草稿。
 

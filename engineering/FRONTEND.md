@@ -24,7 +24,7 @@ Shell 要求 bootstrap 包含 Workbench capability。认证、publication invent
 
 Shell 在 `App` 内创建 QueryClient，session epoch 结束时清空。Key 来自 `managementQueryKeys`，使用 canonical node。默认 `retry: false`、`networkMode: 'always'`、`refetchOnReconnect: false`；普通 snapshot 允许 stale window 和 window-focus refresh。
 
-Mutation 精确失效受影响的 read model。结果为 `unknown` 或提交后 transport 断开时，先取消旧 fetch，再等待权威 refetch，防止旧结果覆盖写入。Management 普通读取没有统一 change feed，当前更新来源为本地 mutation、显式刷新和 focus freshness；有权威变更源与单调 revision 的领域可提供 push invalidation。Plugin watch 使用 subscribe-before-read，有序流使用专用协议、gap recovery 和有界 buffer。
+Mutation 精确失效受影响的 read model。结果为 `unknown` 或提交后 transport 断开时，先取消旧 fetch，再等待权威 refetch，防止旧结果覆盖写入。Management 普通读取没有统一 change feed，当前更新来源为本地 mutation、显式刷新和 focus freshness；有权威变更源与单调 revision 的领域可提供 push invalidation。打开的插件配置订阅其节点的保存与采用修订，入订同时取得当前修订，变化时回读 Host。连接撤回时释放回调和订阅。Plugin watch 使用 subscribe-before-read，有序流使用专用协议、gap recovery 和有界 buffer。
 
 ## Layout 和 entry activation
 

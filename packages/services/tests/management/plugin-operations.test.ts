@@ -55,11 +55,10 @@ function application() {
 		],
 		services: [managementAccess(), management()],
 		policy: {
-			document: false,
 			modes: { providerDefaults: 'saved-first' },
 			providerDefaults: [{ token: Queue.address(), provider: primary }],
 		},
-		config: { document: false },
+		document: false,
 	})
 }
 

@@ -26,12 +26,7 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 				plugin: DeliveryCounter,
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	const generation = await generatePluginControl({
 		root: hostRoot,

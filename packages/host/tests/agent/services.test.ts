@@ -376,6 +376,7 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 
 it('withdraws retained Vault KV, namespace, blob and subscription capabilities when their script closes', async () => {
 	await using host = await createHost({
+		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [
 			{
 				plugin: ServiceOwner,
@@ -406,7 +407,7 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 	const blob = blobs.open('certificate')
 	await blob.writeText('certificate data')
 	expect(await blob.readText()).toBe('certificate data')
-	expect(blob.describe().path).toContain('certificate.blob')
+	expect(blob.describe().path).toMatch(/\.blob$/)
 	const get = scopedKv.get
 	const dispose = watched.dispose
 	const watch = subscriptions.mock.results[0]!.value
@@ -440,6 +441,7 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 
 it('guards Vault transaction callbacks and retained transaction methods with the borrowing run', async () => {
 	await using host = await createHost({
+		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [
 			{
 				plugin: ServiceOwner,
@@ -481,6 +483,7 @@ it('guards Vault transaction callbacks and retained transaction methods with the
 
 it('rejects a queued Vault batch callback after its borrowing run closes', async () => {
 	await using host = await createHost({
+		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [
 			{
 				plugin: ServiceOwner,
@@ -514,6 +517,7 @@ it('rejects a queued Vault batch callback after its borrowing run closes', async
 
 it('drains a Vault watch callback before releasing its script subscription', async () => {
 	await using host = await createHost({
+		coreConfig: { vault: { backend: 'encrypted' } },
 		plugins: [
 			{
 				plugin: ServiceOwner,

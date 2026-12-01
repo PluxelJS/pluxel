@@ -5,10 +5,9 @@ import { join } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress, type HostDocumentStorage } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { requireFs, requireHostDocuments, requireTinyBaseHost } from '@pluxel/core/internal'
-import { SuperJSON } from 'superjson'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as v from 'valibot'
-import { requireHostStateStore } from '../../src/host'
+import { requireHostStateStore } from '../../src/install'
 import { createHost } from '../../src/index'
 
 @Plugin()
@@ -26,7 +25,7 @@ async function temporaryDirectory(): Promise<string> {
 
 async function savedDocuments(prefix: string): Promise<readonly (readonly [string, string])[]> {
 	return Promise.all(
-		['config/config.json', 'state/state.json'].map(
+		['deployment/pluxel.yaml'].map(
 			async (name) => [name, await readFile(join(prefix, 'services/host', name), 'utf8')] as const,
 		),
 	)
@@ -49,8 +48,12 @@ describe('Host built-in storage without Services', () => {
 				plugins: [{ plugin: Configured }],
 				coreConfig: { zenfs: storage },
 			})
-			expect(await requireHostDocuments(seed.ctx, 'config').getText('config.json')).toBeUndefined()
-			expect(await requireHostDocuments(seed.ctx, 'state').getText('state.json')).toBeUndefined()
+			expect(
+				await requireHostDocuments(seed.ctx, 'deployment').getText('pluxel.yaml'),
+			).toBeUndefined()
+			expect(
+				await requireHostDocuments(seed.ctx, 'deployment').getText('pluxel.yaml'),
+			).toBeUndefined()
 			await expect(
 				seed.config.patch(owner, { set: { value: 'persisted' } }),
 			).resolves.toMatchObject({
@@ -68,8 +71,9 @@ describe('Host built-in storage without Services', () => {
 		{
 			await using reopened = await createHost({
 				plugins: [{ plugin: Configured, config: { value: 'replacement seed' } }],
-				config: { mode: 'saved-first', document: { readOnly: true } },
-				policy: { document: { readOnly: true }, modes: { autoStart: 'saved-first' } },
+				document: { readOnly: true },
+				config: { mode: 'saved-first' },
+				policy: { modes: { autoStart: 'saved-first' } },
 				coreConfig: { zenfs: { ...storage, readOnly: true } },
 			})
 			await expect(reopened.config.get(owner)).resolves.toMatchObject({
@@ -109,12 +113,8 @@ describe('Host built-in storage without Services', () => {
 					config: { value: 'readonly seed' },
 				},
 			],
-			config: {
-				document: { readOnly: true },
-			},
-			policy: {
-				document: { readOnly: true },
-			},
+			document: { readOnly: true },
+
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },
@@ -132,8 +132,12 @@ describe('Host built-in storage without Services', () => {
 			expect(requireHostStateStore(host.ctx).snapshot().autoStart).toEqual([
 				parsePluginNodeAddress(owner),
 			])
-			expect(await requireHostDocuments(host.ctx, 'config').getText('config.json')).toBeUndefined()
-			expect(await requireHostDocuments(host.ctx, 'state').getText('state.json')).toBeUndefined()
+			expect(
+				await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml'),
+			).toBeUndefined()
+			expect(
+				await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml'),
+			).toBeUndefined()
 		} finally {
 			await host.close()
 		}
@@ -155,12 +159,7 @@ describe('Host built-in storage without Services', () => {
 					durableMounts: ['/'],
 				},
 			},
-			policy: {
-				document: false,
-			},
-			config: {
-				document: false,
-			},
+			document: false,
 		})
 		try {
 			await expect(
@@ -193,25 +192,15 @@ describe('Host built-in storage without Services', () => {
 			coreConfig: {
 				zenfs: { mounts: { '/': { backend, fs: nativeFs, prefix } }, durableMounts: ['/'] },
 			},
-			policy: {
-				document: {
-					storage(root) {
-						calls.push('state factory')
-						return requireHostDocuments(root, 'state')
-					},
-				},
-			},
-			config: {
-				document: {
-					storage(root) {
-						calls.push('config factory')
-						return requireHostDocuments(root, 'config')
-					},
+			document: {
+				storage(root) {
+					calls.push('config factory')
+					return requireHostDocuments(root, 'deployment')
 				},
 			},
 		})
 		try {
-			expect(calls.slice(0, 3)).toEqual(['config factory', 'state factory', 'open'])
+			expect(calls.slice(0, 3)).toEqual(['config factory', 'open'])
 			expect(calls.filter((call) => call === 'open')).toHaveLength(1)
 			await Promise.all([requireFs(host.ctx).ready(), requireFs(host.ctx).ready()])
 			expect(calls.filter((call) => call === 'open')).toHaveLength(1)
@@ -238,15 +227,10 @@ describe('Host built-in storage without Services', () => {
 				coreConfig: {
 					zenfs: { mounts: { '/': { backend, fs: nativeFs, prefix } }, durableMounts: ['/'] },
 				},
-				policy: {
-					document: { storage: (root) => requireHostDocuments(root, 'state') },
-				},
-				config: {
-					document: {
-						storage(root) {
-							filesystem = requireFs(root)
-							return requireHostDocuments(root, 'config')
-						},
+				document: {
+					storage(root) {
+						filesystem = requireFs(root)
+						return requireHostDocuments(root, 'deployment')
 					},
 				},
 			}),
@@ -266,11 +250,7 @@ describe('Host built-in storage without Services', () => {
 		const original = '{broken'
 		const seed = await createHost({ coreConfig })
 		try {
-			await requireHostDocuments(seed.ctx, 'config').put('config.json', original)
-			await requireHostDocuments(seed.ctx, 'state').put(
-				'state.json',
-				SuperJSON.stringify({ version: 8 }),
-			)
+			await requireHostDocuments(seed.ctx, 'deployment').put('pluxel.yaml', original)
 		} finally {
 			await seed.close()
 		}
@@ -280,22 +260,20 @@ describe('Host built-in storage without Services', () => {
 		await expect(
 			createHost({
 				coreConfig,
-				config: {
-					document: {
-						storage(root) {
-							filesystem = requireFs(root)
-							documents = requireHostDocuments(root, 'config')
-							return documents
-						},
+				document: {
+					storage(root) {
+						filesystem = requireFs(root)
+						documents = requireHostDocuments(root, 'deployment')
+						return documents
 					},
 				},
 			}),
 		).rejects.toMatchObject({
-			message: expect.stringContaining('[ConfigService] Cannot load config.json:'),
-			cause: expect.any(SyntaxError),
+			message: expect.stringContaining('Cannot load pluxel.yaml'),
+			cause: expect.any(Error),
 		})
 		await expect(filesystem.ready()).rejects.toMatchObject({ code: 'EBADF' })
-		expect(() => documents.getText('config.json')).toThrow(
+		expect(() => documents.getText('pluxel.yaml')).toThrow(
 			expect.objectContaining({ code: 'EBADF' }),
 		)
 		expect(await savedDocuments(prefix)).toEqual(before)

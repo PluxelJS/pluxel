@@ -1,21 +1,30 @@
 import type { PluginNodeAddress } from '../plugins/runtime/identity'
 
-export type VaultServiceConfig = {
-	/** Explicit age private identity supplied by the application startup factory. */
-	deployIdentity?: string
-} & (
-	| {
-			/** Default backend. Opens the encrypted Vault on first use. */
-			backend?: 'encrypted'
-			/** Require every mount backing services/vault to declare persistence across reopening. */
-			durable?: boolean
-	  }
-	| {
-			/** Read-only deployment records held by the current root. */
-			backend?: 'bindings'
-			durable?: false
-	  }
-)
+export type VaultServiceConfig =
+	| { backend?: 'bindings'; deployIdentity?: never; durable?: false }
+	| { backend: 'sealed'; ciphertext: Uint8Array; deployIdentity?: string; durable?: false }
+	| { backend: 'encrypted'; durable?: boolean; deployIdentity?: string; seed?: Uint8Array }
+
+/** Exactly the namespace and categories the administrator elects to disclose. */
+export type VaultMetadataScope = Readonly<{
+	owner: PluginNodeAddress
+	namespace?: string
+	kv?: boolean
+	blobs?: boolean
+}>
+export type VaultMetadata = Readonly<{
+	kv?: readonly Omit<VaultRecordSnapshot, 'value'>[]
+	blobs?: readonly string[]
+}>
+
+/** Input to offline age sealing. An omitted KV value carries a deletion revision. */
+export type VaultReleaseRecord = Readonly<
+	{
+		owner: PluginNodeAddress
+		namespace?: string
+		key: string
+	} & ({ kind: 'kv'; revision: number; value?: unknown } | { kind: 'blob'; bytes: Uint8Array })
+>
 
 export type VaultNamespaceOptions = {
 	namespace?: string
@@ -128,6 +137,8 @@ export type VaultStorageApi = {
 }
 
 export type VaultAdminApi = {
+	metadata(scope: VaultMetadataScope): Promise<VaultMetadata>
+	onUnlock(listener: () => void): () => void
 	preflight: () => Promise<VaultAdminState>
 	describe: () => Promise<VaultAdminState>
 	unlock: () => Promise<VaultAdminState>

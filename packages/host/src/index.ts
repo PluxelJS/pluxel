@@ -68,15 +68,15 @@ export {
 	type HostService,
 	type HostServiceDependencies,
 } from './services'
-export {
-	ConfigMutationRejectedError,
-	type HostPluginConfig,
-	type HostConfigState,
-	type HostConfigMutation,
-	type HostConfigInputSnapshot,
-	type HostPluginConfigResult,
-	type HostPluginConfigResultOk,
-	type HostPluginConfigResultErr,
+export { ConfigMutationRejectedError } from './mutation'
+export type {
+	HostPluginConfig,
+	HostConfigState,
+	HostConfigMutation,
+	HostConfigInputSnapshot,
+	HostPluginConfigResult,
+	HostPluginConfigResultOk,
+	HostPluginConfigResultErr,
 } from './config'
 export type { HostDocumentStorage, HostDocumentOptions } from './document-storage'
 export type { HostConfigSource } from './config-store'

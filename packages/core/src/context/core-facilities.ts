@@ -92,11 +92,11 @@ export function snapshotWorkerCoreFacilitiesConfig(
 ): PreparedCoreFacilities {
 	assertCoreConfigObject(input, '[core] Worker Host facilities', workerFacilityFields)
 	const vault = snapshotVaultConfig(input.vault)
-	if (vault.backend === 'encrypted' || vault.deployIdentity !== undefined || vault.durable)
-		throw new TypeError('[core.vault] Worker Host supports only deployment bindings')
+	if (vault.backend === 'encrypted')
+		throw new TypeError('[core.vault] Worker Host supports sealed Vaults and deployment bindings')
 	return prepareFacilities(input, {
 		createStorage: createMemoryStorage,
-		vault: Object.freeze({ backend: 'bindings' }),
+		vault,
 		http: snapshotOutboundHttpOptions(input.http),
 	})
 }

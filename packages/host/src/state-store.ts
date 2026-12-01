@@ -1,6 +1,7 @@
+import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { pluginNodeIndexKey, type Context, type PluginNodeAddress } from '@pluxel/core'
 import { DEFAULT_PLUGIN_EXECUTION } from '@pluxel/core/internal'
-import { SuperJSON } from 'superjson'
+import { DeploymentFile } from './deployment-document'
 import { HostStateMutationRejectedError } from './mutation'
 import { applyHostStatePatch, type HostStatePatch } from './state'
 import {
@@ -31,13 +32,13 @@ import {
 	type ResolvedHostPolicy,
 } from './policy-input'
 import {
+	DeploymentRevisionConflict,
 	assertResolvedHostStoreStorage,
 	type ResolvedHostStoreStorageOptions,
 } from './document-storage'
 import { hostInputSource, type HostInputMode, type HostInputSource } from './input-mode'
 import type { HostPersistenceRetention, HostPersistenceResult } from './persistence'
 
-export type HostStateFile = Readonly<{ version: 8 }> & HostPolicyInput
 export type HostNodePolicySelection = Readonly<{
 	target: HostNodePolicyTarget
 	mode: HostInputMode
@@ -87,6 +88,8 @@ export class HostStateStore {
 	private graph!: HostStateSnapshot
 	private versioned!: HostStateVersionedSnapshot
 	private appliedExecution!: HostExecutionPolicy
+	private initialFork?: PluginConfigRecordSnapshot
+	private externalPolicy?: HostPolicyInput
 	private disposed = false
 	private closing?: Promise<void>
 	private activeCommit?: Promise<HostStateVersionedSnapshot>
@@ -97,6 +100,9 @@ export class HostStateStore {
 		private readonly options: ResolvedHostPolicy = snapshotHostPolicy(),
 		private readonly documents: ResolvedHostStoreStorageOptions = {},
 		declaredNodes: readonly PluginNodeAddress[] = [],
+		private readonly deployment = documents.storage
+			? new DeploymentFile(documents.storage)
+			: undefined,
 	) {
 		this.nodeModes = indexChoices(options.nodeModes)
 		this.declaredNodes = new Map(declaredNodes.map((node) => [pluginNodeIndexKey(node), node]))
@@ -313,7 +319,7 @@ export class HostStateStore {
 		expectedRevision: number,
 		input: HostPolicyInput,
 	): Promise<HostStateVersionedSnapshot> {
-		this.assertMutable()
+		if (input !== this.externalPolicy) this.assertMutable()
 		if (this.activeCommit) throw new Error('[HostStateStore] Nested policy commit is not allowed')
 		if (expectedRevision !== this.revision)
 			throw new HostStateRevisionConflictError(expectedRevision, this.revision)
@@ -321,11 +327,15 @@ export class HostStateStore {
 		this.effectiveSnapshot(normalized)
 		if (hostPolicyInputEqual(this.managed, normalized)) return this.versioned
 		const commit = (async () => {
-			if (this.documents.storage)
-				await this.documents.storage.put(
-					'state.json',
-					SuperJSON.stringify({ version: 8, ...normalized } satisfies HostStateFile),
-				)
+			if (input !== this.externalPolicy) {
+				try {
+					await this.deployment?.writePolicy(normalized, this.initialFork)
+				} catch (error) {
+					if (error instanceof DeploymentRevisionConflict)
+						throw new HostPolicyRevisionConflictError(this.managedRevision())
+					throw error
+				}
+			}
 			this.managed = normalized
 			this.revision++
 			this.refresh()
@@ -353,24 +363,27 @@ export class HostStateStore {
 		this.versioned = Object.freeze({ revision: this.revision, state: this.graph })
 	}
 	private async loadFromDisk(): Promise<void> {
-		const text = await this.documents.storage!.getText('state.json')
-		if (text === undefined) return
+		const document = await this.deployment!.loaded()
+		this.managed = document.policy
+		if (Object.keys(this.managed).length > 0) this.revision++
+	}
+	async withInitialForkConfig<T>(
+		record: PluginConfigRecordSnapshot,
+		run: () => Promise<T>,
+	): Promise<T> {
+		this.initialFork = record
 		try {
-			const raw = SuperJSON.parse(text) as Record<string, unknown>
-			if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-				throw new HostPolicyInputError('[host] persisted policy must be an object')
-			if (raw.version !== 8)
-				throw new HostPolicyInputError(
-					`[host] unsupported persisted state version: ${String(raw.version)}`,
-				)
-			const { version: _, ...input } = raw
-			this.managed = canonicalHostPolicyInput(input as HostPolicyInput, false)
-			this.revision++
-		} catch (cause) {
-			throw new Error(
-				'[HostStateStore] Cannot load state.json; existing document unchanged; repair it before restarting',
-				{ cause },
-			)
+			return await run()
+		} finally {
+			this.initialFork = undefined
+		}
+	}
+	async adoptExternalPolicy<T>(input: HostPolicyInput, run: () => Promise<T>): Promise<T> {
+		this.externalPolicy = input
+		try {
+			return await run()
+		} finally {
+			this.externalPolicy = undefined
 		}
 	}
 }

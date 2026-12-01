@@ -44,7 +44,7 @@ service access 区分 `all`、真实 Plugin/Part `owner` 和真实 `root`。`ctx
 
 部署清单决定 Node 制品 owner：standalone 使用应用固定目录；modules 保留已加载模块 owner，Node 服务按各 owner inventory 读取，不能用应用目录覆盖外部 worker。详见[官方默认组合](../docs/host/services.md#官方服务预设servicespreset)。
 
-Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 使用根所有的会话文档和只读 Vault bindings。文档、TinyBase 会话数据和 logger 根标识在同一根的各次调用间保留。请求日志可显式用 `ctx.logger.with({ requestId })` 关联到单次事件。所选 Plugin 和 Services 的依赖闭包由应用构建验证。 [嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 设施](../packages/core/src/context/core-facilities.ts)
+Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 使用根所有的会话文档和只读 Vault（绑定或内嵌密文）。文档、TinyBase 会话数据和 logger 根标识在同一根的各次调用间保留。请求日志可显式用 `ctx.logger.with({ requestId })` 关联到单次事件。所选 Plugin 和 Services 的依赖闭包由应用构建验证。 [嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 设施](../packages/core/src/context/core-facilities.ts)
 
 ## 应用、开发和部署
 
@@ -120,7 +120,7 @@ Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Service
 | Node artifacts、Workers              | `packages/services/src/node/`、`workers/`；[Artifact Build](ARTIFACT_BUILD.md)                                                  |
 | Management/Workbench                 | [Workbench](WORKBENCH.md)、[管理接入](../docs/host/management.md)                                                               |
 
-Host 文档默认借用 Core 提供的存储，Node 和嵌入式入口使用 ZenFS，Cloudflare 使用根内会话文档。`config.document` 与 `policy.document` 分别选择 IO、写权限和同步 root storage factory。config v4、state v8 只保存稀疏原始输入；缺失文档不写种子，坏格式保留原文件并拒绝准备。关闭先取消观察、排空本域任务，再由 Core 关闭 backend，见 [Config](CONFIG.md#存储与创建边界)。
+Host 文档默认借用 Core 提供的存储，Node 和嵌入式入口使用 ZenFS，Cloudflare 使用根内会话文档。顶层 `document` 选择部署文档的 I/O、写权限和同步 root storage factory。pluxel.yaml 保存稀疏配置与策略输入；缺失文档不写种子，坏格式保留原文件并拒绝准备。关闭先取消观察、排空本域任务，再由 Core 关闭 backend，见 [Config](CONFIG.md#存储与创建边界)。
 
 Worker caller result 与底层 execution settlement 分开；`settlement: 'execution'` 等到线程可复用或退出再发布结果，供调用方清理文件等资源。
 
@@ -136,12 +136,6 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 
 ## Vault 记录与宿主输入
 
-Vault 是 Core 固定能力，Plugin 通过 `ctx.vault` 取得 owner 存储视图；KV 是结构化记录，blobs 保留文件语义。`coreConfig.vault` 选择默认加密 backend 或只读 bindings backend。加密后端按需借用 Core FS，bindings 后端不准备密钥或磁盘。Host 在 Plugin admission 前通过 Core 内部边界安装已校验的 owner/key/value/source；凭据契约和存储实现归 Core，部署 Schema 与 env 解码由三个 Host 的应用启动入口共用。托管 Node 负责相对部署根解析 JSON 文件。Worker 以入口显式传入的部署变量投影选择根，从同一份 env 快照解析绑定；替换成功后旧事件仍使用原根。见[部署输入与启动](../docs/host/configuration.md#绑定部署环境与-json-文件)。
+插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装作用域固定的 env/file 只读绑定。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
 
-创建 Host、读取凭据能力、创建 KV/blob 句柄或管理 describe 不生成密钥；首次数据操作按需初始化新加密库，也可由管理员显式 unlock 初始化。已有库缺少匹配密钥或解密失败时保留错误，不阻止未使用凭据的 Host 启动。能力存在不代表密钥已配置、存储已解锁或记录存在，具体操作报告实际状态；管理面通过 `requireVaultHost(root).admin` 借用根管理接口，所有后端准备、观察和最终释放仍归 Core。
-
-KV mutation 在本实例 backend lock 内 clone、检查 revision、加密、原子提交，再交换 snapshot 并通知。失败不推进 revision，删除保留 tombstone。watch/watchPrefix 在同一 lock 读取初值并注册，通知在锁外、owner invocation 内运行。env/file 整记录只读且不落盘，所有写路径检查 overlay。`vault.namespace` 的命名子空间与 default/fork owner 隔离，root 保留管理权限。
-
-同一 owner 复用默认 KV 句柄，显式 namespace 句柄复用自己的后端视图。watch 的 `dispose()` 释放 owner 登记、脚本借用登记和通知快照，已经接纳的回调仍按运行代协议结算。
-
-外部加密快照由 Vault 解密校验，在 lock 内交换有效 view、锁外通知；无效更新保留最后有效值和原文件。外部 revision 可重复或回退，本地检查不是跨实例 CAS。格式只接受 version 2 的 KV/revision；加密、轮换和恢复见 [Vault](../docs/plugin-development/vault.md)。后端与原子文件规则见 [FS](FS.md)。
+根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。配置文件的公开范围和写回授权归 Host。事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

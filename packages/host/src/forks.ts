@@ -1,9 +1,11 @@
+import { snapshotConfigInput } from './config-records'
+import { pluginCatalogEntry } from './catalog'
 import { removeHostNodeMetadata } from './services'
 import { clearLoggingPolicy } from '@pluxel/core/logging/internal'
 import { HostPolicyRevisionConflictError, HostPolicyMutationRejectedError } from './state-store'
-import { HostStateMutationRejectedError } from './mutation'
+import { ConfigMutationRejectedError, HostStateMutationRejectedError } from './mutation'
 import { hostStatePatch } from './state'
-import { requirePluginHostCoordinator } from './install'
+import { requirePluginHostCoordinator, requireHostStateStore } from './install'
 import {
 	parsePluginNodeAddress,
 	type Context,
@@ -12,6 +14,8 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
+	configValueEqual,
+	prepareConfigValue,
 	clearOutboundHttpNode,
 	requireConfigService,
 	requirePluginService,
@@ -23,7 +27,6 @@ import {
 	type PluginApplyReport,
 } from './coordinator'
 import { listForkIds } from './state-helpers'
-import { ConfigMutationRejectedError } from './config'
 import type { HostConfigStore } from './config-store'
 
 class ForkMetadataPersistenceError extends Error {
@@ -37,6 +40,13 @@ class ForkMetadataPersistenceError extends Error {
 }
 
 export type ForkEnsureResult =
+	| {
+			ok: false
+			code: 'invalid_config'
+			state: 'unchanged'
+			message: string
+			errors?: import('@pluxel/core/services').ConfigValidationErrors
+	  }
 	| {
 			ok: true
 			status: 'applied' | 'deferred'
@@ -107,6 +117,8 @@ export async function ensureFork(
 	options: HostOperationOptions & {
 		/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
 		autoStart?: boolean
+		/** Sparse initial input for a newly persisted fork. */
+		config?: Readonly<Record<string, unknown>>
 		selectFor?: Readonly<{
 			consumer: PluginNodeAddress
 			requirement: PluginDefinitionAddress
@@ -117,30 +129,114 @@ export async function ensureFork(
 	if (!node) return invalidFork('Invalid fork node address')
 	const coordinator = requirePluginHostCoordinator(ctx)
 	try {
-		const report = await coordinator.updateRuntimeState(
-			hostStatePatch(
-				{ type: 'ensure-fork', node },
-				...(options.autoStart === undefined
-					? []
-					: [{ type: 'set-auto-start' as const, node, autoStart: options.autoStart }]),
-				...(options.selectFor
-					? [
-							{
-								type: 'set-dependency-override' as const,
-								consumer: options.selectFor.consumer,
-								requirement: options.selectFor.requirement,
-								provider: node,
-							},
-						]
-					: []),
-			),
+		const patch = hostStatePatch(
+			{ type: 'ensure-fork', node },
+			...(options.autoStart === undefined
+				? []
+				: [{ type: 'set-auto-start' as const, node, autoStart: options.autoStart }]),
+			...(options.selectFor
+				? [
+						{
+							type: 'set-dependency-override' as const,
+							consumer: options.selectFor.consumer,
+							requirement: options.selectFor.requirement,
+							provider: node,
+						},
+					]
+				: []),
+		)
+		return await coordinator.runExclusive(
 			'fork-ensure',
+			async (session): Promise<ForkEnsureResult> => {
+				session.validateRuntimeStatePatch(patch, options.expectedManagedRevision)
+				const update = (onGraphCommitted?: () => void) =>
+					session.update({
+						statePatch: patch,
+						reason: 'fork-ensure',
+						mode: 'live',
+						onGraphCommitted,
+					})
+				let report: PluginApplyReport
+				if (options.config === undefined) report = await update()
+				else {
+					const store = requireConfigService(ctx) as HostConfigStore
+					const authority = pluginCatalogEntry(coordinator.catalogSnapshot(), node.definition)
+						?.candidate.declaration.config
+					if (!authority)
+						return {
+							ok: false,
+							code: 'invalid_config',
+							state: 'unchanged',
+							message: 'Fork has no configuration declaration',
+						}
+					let managed: Readonly<Record<string, unknown>>
+					try {
+						managed = snapshotConfigInput(options.config)
+					} catch (error) {
+						return {
+							ok: false,
+							code: 'invalid_config',
+							state: 'unchanged',
+							message: error instanceof Error ? error.message : String(error),
+						}
+					}
+					const existing = listForkIds(session.runtimeStateSnapshot(), node.definition).includes(
+						node.forkId,
+					)
+					if (existing) {
+						const saved = store.getManagedInput(node)
+						await Promise.all([prepareConfigValue(managed), prepareConfigValue(saved)])
+						if (!configValueEqual(saved, managed))
+							return {
+								ok: false,
+								code: 'revision_conflict',
+								state: 'unchanged',
+								message: 'Fork already exists with different initial input',
+							}
+						report = await update()
+					} else {
+						const result = await store.validateEffective(
+							node,
+							authority,
+							store.composeConfig(node, managed),
+						)
+						if (result.ok === false)
+							return {
+								ok: false,
+								code: 'invalid_config',
+								state: 'unchanged',
+								message: 'Invalid initial fork configuration',
+								errors: result.errors,
+							}
+						const transaction = store.stageManagedConfig({
+							owner: node,
+							authority,
+							managed,
+							value: result.output,
+							expectedRevision: store.getConfigRevision(node),
+						})
+						try {
+							report = await requireHostStateStore(ctx).withInitialForkConfig(
+								{ owner: node, config: managed },
+								() =>
+									update(() => {
+										store.confirmManagedConfig(transaction)
+									}),
+							)
+						} finally {
+							store.discardManagedConfig(transaction)
+						}
+					}
+				}
+				return {
+					ok: true,
+					status: requirePluginService(ctx).isRunning(node) ? 'applied' : 'deferred',
+					node,
+					report,
+				}
+			},
 			options,
 		)
-		if (requirePluginService(ctx).isRunning(node)) {
-			return { ok: true, status: 'applied', node, report }
-		}
-		return { ok: true, status: 'deferred', node, report }
 	} catch (error) {
 		return forkMutationFailure(error)
 	}
@@ -237,6 +333,8 @@ function invalidFork(message: string): ForkEnsureResult & ForkRemoveResult {
 }
 
 function forkMutationFailure(error: unknown): ForkEnsureResult {
+	if (error instanceof ConfigMutationRejectedError)
+		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
 		error instanceof HostPolicyMutationRejectedError

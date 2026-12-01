@@ -18,7 +18,7 @@ type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'
 	Readonly<{
 		zenfs?: never
 		logtape?: never
-		vault?: Readonly<{ backend?: 'bindings'; deployIdentity?: never; durable?: false }>
+		vault?: Exclude<NonNullable<CoreFacilitiesConfig['vault']>, { backend: 'encrypted' }>
 		http?: CoreFacilitiesConfig['http'] & Readonly<{ proxyUrl?: never; allowProxyChanges?: never }>
 	}>
 

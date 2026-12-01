@@ -37,7 +37,7 @@ physicalKey 为 canonical node bytes 的完整 SHA-256，包含 fork，排除 ge
 
 ## Host 文档与关闭
 
-`requireHostDocuments(root, namespace)` 借用当前 Core 的文档存储。Node 与浏览器将 namespace 映射到原有 ZenFS 目录。Cloudflare Worker Host 按 root 保存内存文档，省略外部变更观察。`config.document` 和 `policy.document` 接受同步 root factory，也可分别设为 `false` 以关闭对应的文档 IO。
+`requireHostDocuments(root, namespace)` 借用当前 Core 的文档存储。Node 与浏览器将 namespace 映射到原有 ZenFS 目录。Cloudflare Worker Host 按 root 保存内存文档，省略外部变更观察。应用的顶层 `document.storage` 可提供同步 root factory，`document: false` 使用会话内的部署输入。
 
 Core 定义 `HostDocumentStorage`，Host 原名 re-export：getText、put、stat 和可选 subscribe。put 等待完整原子提交；仅真正缺失返回 undefined，坏内容保留原文件。普通文档单文件预算为 UTF-8 8 MiB，TinyBase snapshot 自有预算。原子写失败可能已发生提交，领域 owner 决定后续发布/恢复。
 
@@ -47,9 +47,9 @@ caller 等待自己的文件操作，并释放 FileHandle、watcher、任务；�
 
 ## 共享文件与观察
 
-实际 backend 决定跨 Host 是否共享文件；FS 不复制数据或协调 writer。TinyBase/Vault 各自校验和接纳文件，Host config 接纳 v4/schema 并通知 generation，state 只在启动读取。
+实际 backend 决定跨 Host 的文件可见性。TinyBase 和 Vault 各自处理本领域的外部变化。Host 从 `pluxel.yaml` 同时读取配置和策略，自动采用通过校验的纯配置变化。策略变化等待显式 reload 或下次创建 Host。 [部署文档接纳](CONFIG.md#外部保存配置)
 
-`fs/observe.ts` 每 250 ms 异步读取内容，前次读取/处理结束后才进行下一次。相同 string/bytes 不重复通知，相同坏内容不反复接纳；读取错误在恢复前只报告一次。取消停止后续读取并排空当前工作。观察不依赖进程内 watch，不保证每个中间版本可见。
+`fs/observe.ts` 每 250 ms 检查一次，前次读取和处理完成后才进行下一次。对至少 64 KiB 的普通文档，观察器先比较设备、inode、权限、大小和修改时间。元数据变化立即读全文，元数据相同时每 30 秒仍读全文，以识别保留时间戳的覆盖。小文档逐次读内容，显式读取和提交前核对始终读取当前字节。相同内容不重复通知或解析，读取错误在恢复前只报告一次。取消停止后续读取并排空当前工作。观察不依赖进程内 watch，不保证每个中间版本可见。
 
 ## 完整提交与发布边界
 

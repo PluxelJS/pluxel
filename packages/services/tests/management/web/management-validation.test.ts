@@ -108,7 +108,10 @@ describe('management protocol validation', () => {
 	})
 
 	it('validates config write policy without invoking accessors', () => {
-		expect(parseConfigState({ readonly: true })).toEqual({ readonly: true })
+		expect(parseConfigState({ readonly: true, document: { state: 'session' } })).toEqual({
+			readonly: true,
+			document: { state: 'session' },
+		})
 		const getter = vi.fn(() => false)
 		const borrowed = Object.defineProperty({}, 'readonly', { enumerable: true, get: getter })
 		expect(() => parseConfigState(borrowed)).toThrow(/data property/)

@@ -246,6 +246,7 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 				assignPluginConfigField({
 					target: entry.instance,
 					fieldName: declaration.fieldName,
+					schema: declaration.schema,
 					value: Object.freeze(own),
 					ctx: pluginPartStateOf(entry.instance).ctx,
 					path: pluginPartStateOf(entry.instance).path,

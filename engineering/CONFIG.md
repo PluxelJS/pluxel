@@ -35,7 +35,7 @@ Vault envelope/轮换和渲染预算属于各领域，不复制为 SDK 参数镜
 
 ## Host 管理用例
 
-`host.config` 提供 get、validate、patch、reset 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
+`host.config` 提供 get、validate、patch、reset、apply、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
 
 | 所有者             | 持有内容                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------- |
@@ -46,41 +46,30 @@ Vault envelope/轮换和渲染预算属于各领域，不复制为 SDK 参数镜
 
 Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot 转成 Address。存储策略拒绝统一使用 `ConfigMutationRejectedError`。
 
-查询和成功修改返回 `HostConfigInputSnapshot`：mode、readonly、managedInput、effectiveInput、sources、shadowedPaths、managedRevision，另带 output、persistence 和 application/desired/applied revision。`managedInput: null` 表示无记录，显式 `{}` 仍是记录。validation_failed 带完整输入与错误；persistence_failed 带最后已接纳输入和 unknown 回执；早期 invalid_input/node_unavailable 不伪造 snapshot/output。Workbench 只提交变化路径，effectiveInput 用于继承提示。
+查询和成功修改返回 `HostConfigInputSnapshot`：mode、readonly、managedInput、effectiveInput、sources、shadowedPaths、managedRevision，另带 output、persistence 和 application/desired/applied revision。`managedInput: null` 表示无记录，显式 `{}` 仍是记录。validation_failed 带完整输入与错误；persistence_failed 带最后已接纳输入和 unknown 回执；早期 invalid_input/node_unavailable 不伪造 snapshot/output。Workbench 表单按变化路径提交，YAML 编辑器按节点原基线的全部保存键替换稀疏输入，effectiveInput 用于继承提示。管理传输对富类型字段编码并在客户端还原，普通记录中的传输判别字段可无损往返。Workbench 可直接编辑节点的 YAML 保存输入。
 
 ## 不变量
 
 - 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.configs.use(ObjectSchema)`，且不能是 `#private`。
 - Plugin schema 为 flat root，Part schema 按 occurrence field path 嵌套；owner output 不与直接 Part field 重名。
-- schema 同时拥有默认值和展示 metadata，output 为深冻结 `ConfigSnapshot`，类型包括深只读 array/tuple。
+- schema 同时拥有默认值和展示 metadata，output 为 `ConfigSnapshot`，普通对象和 array/tuple 深冻结。富类型按原生值拷贝到各运行代与监听器。
 - 配置在构造后、init 前注入；constructor/其他 field initializer 不读取配置值。
 - metadata 由编译器产生，Core validation 不依赖 FS 或 Workbench。
 - owner 是 canonical node address，ConfigService 以稳定 index key 索引，不创建 Core Slot。
 - 原始输入与 normalized output 分开。output、defaults、声明和 env 不反写保存输入。
-- `getRawConfig()` 在同一 revision 返回同一深冻结 snapshot，新 revision 换 identity，旧引用不变。
+- `getRawConfig()` 复用同一 revision 的纯冻结数据；含可变原生对象时返回隔离副本。
 - 任一 Part mutation 重新验证整个 composite record，共用 owner revision、保存和通知。
 - 应用构建保留 factory 代码，启动时才求值，见 [Application Build](APPLICATION_BUILD.md)。
 
 ## 存储与创建边界
 
-节点条目提供输入与 mode。`config.document` 和 `policy.document` 各接受 `false` 或 `{ readOnly?, storage? }`。`false` 关闭该域 IO 和订阅，`readOnly` 拒绝本实例管理写入。输入优先级单独选择。
+应用的 `document?: false | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`false` 表示会话输入，`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
 
-storage 是同步 `(root: RootContext) => HostDocumentStorage`，在唯一 root 创建后、IO 前各求值一次。factory 只接线，不执行 IO、不访问尚未准备的 Plugin/config，也不返回 Promise。`HostDocumentStorage` 的目录、原子 put、订阅和借用关闭边界由 [FS](FS.md#host-文档与关闭) 维护；Node 与浏览器默认通过 ZenFS 读写 `services/host/<namespace>/<key>`，Cloudflare 默认在根内内存中保存文档。
+`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。根级 `vaultInventory` 是可选的 Host 观测结果。文件版本固定为 1。
 
-`HostConfigStore` 继承 CoreConfigService，但分别持有 declaration/saved input 和已校验 output；`HostStateStore` 持有 policy input、effective value、revision。config 仅接受 SuperJSON v4，state 仅接受 v8。缺失文档不写入声明或默认种子；明确 mutation 才保存稀疏原始记录。内容摘要去重，发布等待保存确认，坏格式保留原文件。
+`js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。文本写入先检查源修订，按需用 YAML concrete syntax tree 定位变化字段并替换，随后重新读取候选并验证语义差异。无法准确定位或有未接纳的外部编辑时保留原文。原子替换仍需写出整个文件。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
-`createCoreContextHost({ createConfigService })` 只允许在固定 CONFIG_SERVICE 惰性 factory 位置创建服务。Host 读取 stores、组合 policy，一次绑定 PluginService 执行参数，再准备 coordinator 和服务。失败/关闭沿[同一 Host 资源路径](HOST.md#服务与资源)，先排空协调操作，再排空 store 写入并聚合错误。
-
-### v7 运行策略迁移
-
-将旧工厂返回的 `policy` 按原样导出为 JSON，放在 `{ "policy": { ... } }` 中。可附加 `nodes` 数组，将其他需要核对的节点地址纳入比较。构建 Host 后，在仓库根目录预览转换。
-
-```sh
-vp run @pluxel/host#compile
-vp exec node packages/host/scripts/migrate-policy-v7.mjs --policy author.json --state state.json
-```
-
-报告的 `declaration` 提供逐节点代码选项，将已有固定实现的选项合入对应 `plugins` 条目。`comparison` 和 `global` 逐项比对采用结果，`adjustments` 列出为保留旧遮盖语义而修改的保存选择。核对报告及 `futureKeys` 后，停下写入该文档的旧 Host，以相同命令附加 `--write`。工具在 `unresolved` 为空且目标文件仍为本次读取的内容时原子替换文档。
+`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。已部署 fork 的初始配置相同时可以重试；不同则报告冲突，后续编辑使用配置用例。自启策略遵循现有运行意图规则，调用方读取 status/report 确认实例状态。
 
 ## Static startup config
 
@@ -100,7 +89,7 @@ Node 的应用加载器、直接启动入口、浏览器与 Cloudflare 均从根
 
 fork 省略代码 `config` 时以默认节点的代码数据为起点，显式空对象从空输入开始。其他节点字段、保存值和校验结果分别归属各自节点。按地址声明可以先于实现接纳，Host 保留输入并投影 unavailable。Part 归入所在节点的聚合输入。
 
-原始来源先通过可移植数据树校验；普通对象递归合并，array/tuple 整项替换。只有最终 effective input 执行完整 schema。被遮盖值仅验证结构，在取消遮盖或 definition 改变时重新验证。env/file 不建立管理写锁，mode、权限、文档 readOnly 独立。来源证明保存在内部 WeakMap，与 shadowedPaths 在同一协调查询投影。
+原始来源先通过可移植数据树校验；普通对象递归合并，数组、Map、Set、日期及二进制字段整项替换。只有最终 effective input 执行完整 schema。被遮盖值仅验证结构，在取消遮盖或 definition 改变时重新验证。env/file 不建立管理写锁，mode、权限、文档 readOnly 独立。来源证明保存在内部 WeakMap，与 shadowedPaths 在同一协调查询投影。
 
 `patch/validate({ set?, remove? })` 先按字符串属性路径删除 saved fields，再递归合并 set，最后校验一次。删除末尾子项会清理空祖先，需显式保存空对象时在同一 patch 的 `set` 写回 `{}`。`reset(owner)` 删除保存记录，带 paths 时只删指定嵌套字段，`[]` 只读。reset 恢复继承。路径非空、有界、安全、互不重叠，数组按整项写入。Core mutation 不能绕过 Host 事务。
 
@@ -110,11 +99,9 @@ Host 在 Plugin admission 前通过 Core 的内部注入边界安装已校验的
 
 ## 外部保存配置
 
-Host 准备后订阅 config 文档并补读一次，追平准备期间写入。观察器属于 [FS](FS.md#共享文件与观察)；Host 在同一 exclusive queue 读取最新 v4 文档，按摘要去重，完整替换 saved layer。文件删除清空保存输入并重组声明，不后台重建。
+Host 订阅部署文档后补读一次。纯配置变化经统一独占队列校验，只有全部可用目标通过后才发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释或生成的 Vault 清单不推进配置修订。观察期间发现策略或 fork 变化时，整批保留为 `pending-policy`。显式 `host.config.reload()` 或下次创建 Host 时采用同一份候选；重新读取也适用于没有 subscribe 的存储。 [文件观察](FS.md#共享文件与观察)
 
-当前可用 owner 的 effective config 全部通过 schema 后，才接纳文档、推进 managedRevision、发布 output 并通知变化 generation。未知 owner 保留原输入到实际 admission，不创建 Slot/fork/generation。外部写入已经保存，本实例不重复写盘。
-
-运行中坏内容保留当前有效配置，后续有效内容可恢复；启动遇坏文档拒绝准备。listener 失败保留 desired，readonly 实例仍可读取外部更新。关闭先取消订阅，再排空已接纳工作。policy 文档仅在启动读取，外部修改不自动启停节点。
+`host.config.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入；启动遇坏文档拒绝准备。listener 失败保留已保存 desired。关闭时先取消订阅，再排空已接纳的提交。
 
 多个 Host 是否共享文件由实际 backend 决定。完整替换防止半文件读取，并发读改写仍可能丢失修改；expectedManagedRevision 只作用于本 Host，跨实例一致性业务使用数据库。公开说明见[共享文件](../docs/host/configuration.md#共享文件与外部修改)。
 
@@ -133,7 +120,7 @@ validate once → stage raw input + immutable output → flush raw input
 
 stage 对外不可见。flush 失败不发布候选，返回 persistence_failed/unknown，需检查实际 backing。首次 schema output 是保存前唯一结果，保存后不重复执行 schema。effective input/definition 未变的查询复用 cache；snapshot 同时绑定 record revision 和 immutable candidate identity，两者均匹配才可复用注入。
 
-通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，后续 mutation/restart/boot 可重试。fork 的记录、revision、listener 各自隔离。
+通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，`host.config.apply(owner, expectedDesiredRevision)` 重用已验证的快照，已采用直接返回，过期修订返回 `revision_conflict`。fork 的记录、revision、listener 各自隔离。查询回传最近一次配置采用的来源，失败回传已定位的声明路径；部署文件、远端管理、插件自写与显式重试共用这一通知。获授权的 Management 会话可订阅特定节点的修订，订阅元数据引导客户端重读有效值。
 
 persistence 独立报告 unchanged、confirmed（session/declared-durable/unknown retention）或 unknown。Plugin 拥有业务状态、外部资源、幂等与 cleanup，listener 已发生的副作用不会自动回滚。HostStateStore 同 revision 复用 immutable snapshot；readonly 读取既有文档，不创建缺失文件或修复坏文件。
 
@@ -143,21 +130,21 @@ Management catalog.statePolicy 附带同一 committed view 的 managedRevision�
 
 Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 注册一次 generation-bound listener。field 同时提供类型和运行时 identity；registration 不进入 metadata，也不返回 disposer，随 rollback/stop/restart/replacement/shutdown 撤销。
 
-Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入深冻结 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
+Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
 reject 停止后续通知，保留 framework-confirmed fields/revision，Plugin 继续 running，较早 listener 的副作用可保留。稳定错误码是 listener_not_registered、listener_failed、generation_changed。listener 自己保持幂等并收敛 desired，不等待会重新进入本 coordinator 的 mutation/restart/graph operation。withdrawal signal 不代表 operation timeout。
 
 ## 输入接纳与成本
 
-RPC 从 unknown 校验 owner、mutation descriptor 和 fieldPath。原始树拒绝 accessor/class、稀疏数组、非有限数值、undefined/symbol、循环及危险键；fieldPath 非空、有界、安全。结构失败为 invalid_input，schema validation_failed 保留完整原始输入；未知 schema/programming error 继续 reject，不能按 message 猜分类。
+RPC 从 unknown 校验 owner、mutation descriptor 和 fieldPath。原始树接纳上述 YAML 值域，拒绝 accessor、自定义类、稀疏数组、symbol、循环及危险键；fieldPath 非空、有界、安全。结构失败为 invalid_input，schema validation_failed 保留完整原始输入；未知 schema/programming error 继续 reject，不能按 message 猜分类。
 
-Core revision cache 按 owner 索引；Host 按节点索引代码声明，完整文档重写 O(B)。每次明确 mutation 等待自身确认，不后台 debounce 或重试。FS 普通文档预算为 8 MiB，独立于 TinyBase；无界 config/fork 规模需改变存储实现。
+Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启动解析和每次确认落盘均随文档字节增长，已验证节点的普通配置查询复用缓存。附件读写须处理实际字节。每次明确 mutation 等待自身确认，不后台 debounce 或重试。部署文件预算为 8 MiB UTF-8，Base64 附件计入预算。[部署基准](../packages/host/bench/deployment.bench.ts) 对固定 1,000 个 fork 测量 Host 准备、启动和一次确认保存，允许调整活跃节点数与字段字节数。
 
 ## Toolchain metadata
 
 `configSourcePlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
 
-normalized output 只能是无环 plain object/array 和 JSON primitives；Core clone/freeze，拒绝 Date/Map/Set、class、function、symbol、accessor 等隐藏行为或 identity。
+输入和 normalized output 均以普通对象为根。Core 递归复制并冻结普通对象和稠密数组，按值隔离原生日期、集合及二进制字段。Map/Set 比较顺序和递归值，Blob/File 比较字节与元数据；函数、symbol、访问器、自定义原型和循环引用在快照边界拒绝。文件标记及实际支持范围见[配置文件中的类型](../docs/plugin-development/configuration.md#配置文件中的类型)。
 
 Management 从 owner 和每个 Part occurrence 的原声明生成 version 3 presentation plan，其中 `sections` 包含 `path`、`fieldName` 和 `fields`。通用字段读取由 `valibot-form` 的 `parseFormFields` 执行。无法表达的 node 带只读原因。General/Part sections 独立编辑并共用一次节点保存与验证。校验路径保留数字数组下标，Shell 以最长 occurrence 前缀定位分区。
 
@@ -183,3 +170,45 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 - [部署策略](../packages/host/tests/policy/deployment.test.ts)、[策略编辑](../packages/host/tests/policy/management.test.ts)、[执行参数绑定](../packages/core/tests/plugins/plugin-execution-binding.test.ts)：当前 Host 参数固定、重建采用新目标。
 
 保存回归重点是冲突先于副作用、flush 失败不发布、schema 只执行一次、snapshot identity 正确；[监听器通知](../packages/host/tests/config/listeners.test.ts) 覆盖监听器缺失或拒绝、实例撤回、Part 先于 owner、fork 隔离及保留 desired。在线验证从现有 [devconsole](../docs/development/dev-console.md) 检查 persistence/application/applyFailure。
+
+## Agent 离线编辑实测
+
+在 1,000 个相邻 fork 的 215,929 字节样本中，编辑 agent 按完整地址定位 `east`，读取 19 行上下文，用一次文本补丁修改高精度游标、删除继承覆盖并新增 `east-backup`，再读取 19 行核对。逐字节比较确认原有 999 个其他节点、行尾注释和未修改字段保留，包含地址前缀相同的 `east-standby`。随后只读 CLI 预检识别 1,001 个节点。该次未加载应用 schema，节点均标记为 `unverified`。这是单次任务记录。文件块范围、注释和流式映射另由[局部编辑回归](../packages/host/tests/config/deployment-yaml.test.ts)覆盖。
+
+## 性能测量
+
+每个样本启动一个新的 Vitest 进程，创建 Host、启动指定节点，再修改一个正在运行的节点的字符串字段并等待采用回执。1,000 个 fork 来自同一个已注册的 Bot 定义，每个节点保存一个字符串和一个带 `!bigint` 标签的游标。基准检查实际运行数、写后的游标、回执及其余 999 个节点的原文。节点的初始化仅注册更新监听器。
+
+在 Linux x86-64、Intel Core i5-11400H、Node.js 24.22.2、Vitest 5.0.5 上，每个后端轮换运行四种场景各 5 次。表格记录中位数 [最小值–最大值]，耗时单位为毫秒。准备对应 `createHost()`，就绪累计到 `host.start()` 完成，保存对应 `host.config.patch()` 到确认采用。RSS 是截至保存完成时测试进程的峰值，包含 Vitest、模块和测试输入。
+
+| 文档后端    | 文件字节数 | 活跃节点 |       准备 ms |       就绪 ms |       保存 ms |  峰值 RSS MiB |
+| ----------- | ---------: | -------: | ------------: | ------------: | ------------: | ------------: |
+| 内存        |    928,904 |       10 | 251 [240–386] | 326 [314–461] | 121 [111–157] | 181 [181–182] |
+| 内存        |    927,914 |    1,000 | 258 [231–478] | 447 [412–800] | 139 [117–204] | 196 [196–197] |
+| 内存        |  8,360,904 |       10 | 339 [291–361] | 425 [368–447] | 189 [169–195] | 213 [212–215] |
+| 内存        |  8,359,914 |    1,000 | 385 [316–518] | 660 [537–864] | 232 [186–286] | 256 [254–256] |
+| Node / ext4 |    928,904 |       10 | 286 [197–365] | 391 [278–472] | 145 [114–171] | 200 [196–206] |
+| Node / ext4 |    927,914 |    1,000 | 295 [202–387] | 554 [380–683] | 142 [126–181] | 218 [215–233] |
+| Node / ext4 |  8,360,904 |       10 | 385 [326–514] | 457 [393–613] | 291 [263–376] | 316 [312–324] |
+| Node / ext4 |  8,359,914 |    1,000 | 384 [357–510] | 600 [546–901] | 275 [224–905] | 336 [326–344] |
+
+大输入约占 8 MiB 文档预算的 99.7%。内存后端通过 Map 保存字符串。Node 后端使用内置 FS 文档存储，在 NVMe 的 ext4 挂载上读写，同目录临时文件关闭后原子替换；输入在每次计时前刚写入，读取可命中 OS 页缓存。两组均排除 Node 启动、模块导入、样本构造和 Host 释放。本机同期运行工作区检查，样本跨度反映了调度波动。真实部署中的冷盘、网络挂载、多个不同插件的模块发现和业务初始化需要在目标部署上另测。
+
+复现时在 `packages/host` 运行 `vp test bench --run --silent=false --reporter=verbose bench/deployment.bench.ts`。用 `PLUXEL_BENCH_ACTIVE` 选择 10 或 1000 个活跃节点，`PLUXEL_BENCH_FIELD_BYTES` 选择每个字符串 768 或 8200 字节。指定 `PLUXEL_BENCH_FS_DIR` 为目标卷上已有目录即可测量内置 FS，每次运行后删除该次测试的临时目录。每个进程输出一条含原始计时和 RSS 的 JSON。
+
+### 同一输入的编解码成本
+
+固定一份逻辑对象 `{ version: 1, pluginNodes }`，分别测量旧 Host 使用的 SuperJSON 2.2.7 的 `stringify/parse`、现行 `dumpDeploymentYaml/loadDeploymentYaml`，以及 js-yaml 5.5.0 Core Schema 加字段转换。后者在写入前将已知路径 `config.cursor` 转成十进制字符串，在读回后检查类型并调用 `BigInt()`，两次转换均计时。三个编码器各自产生输入文本，各自解码，核对所有 1,000 个节点的字段值、策略和游标类型。
+
+复核数据可令 `i = 0…999`，节点键取 `package:@bench/config::Bot#fork=<i>`，节点值为 `{ deploy: true, autoStart: i < 10, config: { reply: "x".repeat(宽度), cursor: 9007199254740993n + BigInt(i) } }`。每个组合以 5 个新 Node 进程交错测量，每进程先校验并预热两个往返，再取 5 次完整编码和 5 次完整解码的各自中位数。表格为 5 个进程中位数的中位数 [最小值–最大值]，运行环境同上，直接调用编码器。
+
+| 字符串宽度 | 编码器               | 文件字节数 |            解码 ms |             编码 ms |
+| ---------: | -------------------- | ---------: | -----------------: | ------------------: |
+|        768 | SuperJSON 2.2.7      |    964,834 |      4.9 [4.2–6.8] |       5.7 [4.3–7.4] |
+|        768 | 部署 YAML            |    911,903 |   24.5 [19.1–31.9] |    46.0 [34.8–58.7] |
+|        768 | 普通 YAML + 字段转换 |    903,904 |   19.9 [14.9–29.1] |    41.8 [28.9–55.2] |
+|       8200 | SuperJSON 2.2.7      |  8,396,834 |    12.8 [8.6–18.3] |    17.2 [12.7–26.8] |
+|       8200 | 部署 YAML            |  8,343,903 | 124.5 [87.7–167.0] | 208.3 [145.3–253.7] |
+|       8200 | 普通 YAML + 字段转换 |  8,335,904 | 102.4 [82.6–105.7] | 205.9 [163.2–237.1] |
+
+在这份以长字符串和 BigInt 为主的数据上，SuperJSON 编解码更快，部署 YAML 的文本更短。大输入的 SuperJSON 输出超过 8 MiB，表中测的是独立编解码调用。普通 YAML 的转换依赖预先知道游标字段类型；部署 YAML 由标签恢复类型。两种 YAML 的差值还包含映射处理和写出规则的差异，不能单独归因于标签。生产 Host 的启动还要验证配置并接纳图；一次字段保存复用原文并重读验证完整候选文档，耗时见上表。

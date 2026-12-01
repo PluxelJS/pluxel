@@ -1,3 +1,4 @@
+import { encodeConfigResult, readConfigMutation } from '../../web/config-wire'
 import { listSecurityEvents, requireVaultHost, resolveContextService } from '@pluxel/core/internal'
 import { requireOutboundHttp } from '@pluxel/core/host'
 import { validateRuntimePortableData } from '../../web/validation'
@@ -6,7 +7,7 @@ import { Management } from '../../token'
 import { AdminAccess } from '../../access'
 import { readManagementHostOptions } from '../../host-options'
 import {
-	type PluginRecentUpdateRead,
+	observePluginConfig,
 	readHostConfigState,
 	ensureFork,
 	removeFork,
@@ -38,6 +39,7 @@ import {
 import {
 	pluginConfigGet,
 	pluginConfigPatch,
+	pluginConfigApply,
 	pluginConfigValidate,
 	pluginConfigReset,
 	pluginConfigPatchField,
@@ -103,7 +105,6 @@ import {
 } from '../../web/protocol'
 import {
 	parseConfigPresentationResult,
-	parseConfigResult,
 	parsePolicyResult,
 	parsePluginControlBatchResult,
 } from '../../web/management-validation'
@@ -186,9 +187,15 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 
 	followRuntimeUpdates(observer: (snapshot: unknown) => Promise<void>): RuntimeSubscriptionTarget {
 		this.signal?.throwIfAborted()
-		return new RuntimeUpdateSubscription(
-			readManagementHostOptions(this.ctx)?.recentUpdate,
+		const source = readManagementHostOptions(this.ctx)?.recentUpdate
+		return new RuntimeUpdateSubscription<RuntimeUpdateSnapshot | null>(
 			observer as RpcStub<(snapshot: unknown) => Promise<void>>,
+			this.signal,
+			(notify) => {
+				const unsubscribe = source?.subscribeUpdates?.(notify) ?? (() => {})
+				notify(source?.latestUpdate?.() ?? null)
+				return unsubscribe
+			},
 		)
 	}
 
@@ -314,7 +321,33 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		return parseConfigResult(await pluginConfigGet(this.ctx, address, this.#admission))
+		return encodeConfigResult(await pluginConfigGet(this.ctx, address, this.#admission))
+	}
+
+	followPluginConfig(
+		owner: unknown,
+		observer: (notice: unknown) => Promise<void>,
+	): RuntimeSubscriptionTarget {
+		this.signal?.throwIfAborted()
+		const address = parseRpcNode(owner)
+		if (!address) throw new TypeError('Invalid Plugin node address')
+		return new RuntimeUpdateSubscription<import('@pluxel/host/internal').ConfigRevisionNotice>(
+			observer as RpcStub<(snapshot: unknown) => Promise<void>>,
+			this.signal,
+			(notify) => observePluginConfig(this.ctx, address, notify),
+		)
+	}
+
+	async applyPluginConfigDto(
+		owner: unknown,
+		expectedDesiredRevision: number,
+	): Promise<ConfigResult> {
+		this.signal?.throwIfAborted()
+		const address = parseRpcNode(owner)
+		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
+		return encodeConfigResult(
+			await pluginConfigApply(this.ctx, address, expectedDesiredRevision, this.#admission),
+		)
 	}
 
 	async patchPluginConfigDto(
@@ -325,11 +358,11 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		const record = readRpcRecord(patch)
+		const record = readConfigMutation(patch)
 		if (!record) return checkedDto(invalidConfigInput('Config patch must be an object'))
 		const parsed = parseManagedInputOptions(options)
 		if (!parsed.ok) return checkedDto(invalidConfigInput('Invalid config mutation options'))
-		return parseConfigResult(
+		return encodeConfigResult(
 			await pluginConfigPatch(this.ctx, address, record, { ...parsed.value, ...this.#admission }),
 		)
 	}
@@ -341,11 +374,11 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	): Promise<ConfigResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
-		const record = readRpcRecord(patch)
+		const record = readConfigMutation(patch)
 		const parsed = parseManagedInputOptions(options)
 		if (!address || !record || !parsed.ok)
 			return checkedDto(invalidConfigInput('Invalid config validation input'))
-		return parseConfigResult(
+		return encodeConfigResult(
 			await pluginConfigValidate(this.ctx, address, record, {
 				...parsed.value,
 				...this.#admission,
@@ -372,7 +405,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		) {
 			return checkedDto(invalidConfigInput('Invalid config reset input'))
 		}
-		return parseConfigResult(
+		return encodeConfigResult(
 			await pluginConfigReset(
 				this.ctx,
 				address,
@@ -390,12 +423,12 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		if (!readRpcRecord(input))
-			return checkedDto(invalidConfigInput('Config field mutation must be an object'))
+		const record = readConfigMutation(input)
+		if (!record) return checkedDto(invalidConfigInput('Config field mutation must be an object'))
 		const parsed = parseManagedInputOptions(options)
 		if (!parsed.ok) return checkedDto(invalidConfigInput('Invalid config mutation options'))
-		return parseConfigResult(
-			await pluginConfigPatchField(this.ctx, address, input, {
+		return encodeConfigResult(
+			await pluginConfigPatchField(this.ctx, address, record, {
 				...parsed.value,
 				...this.#admission,
 			}),
@@ -501,9 +534,11 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		const fork = parseRpcNode(record?.fork)
 		const autoStart = record?.autoStart
 		const selectFor = parseRpcForkSelection(record?.selectFor)
+		const config = record?.config === undefined ? undefined : readConfigMutation(record.config)
 		if (
 			!record ||
-			!hasOnlyKeys(record, ['fork', 'autoStart', 'selectFor']) ||
+			!hasOnlyKeys(record, ['fork', 'autoStart', 'selectFor', 'config']) ||
+			(record.config !== undefined && !config) ||
 			fork?.variant !== 'fork' ||
 			(autoStart !== undefined && typeof autoStart !== 'boolean') ||
 			!selectFor.ok
@@ -517,6 +552,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		}
 		const result = await ensureFork(this.ctx, fork, {
 			autoStart: autoStart as boolean | undefined,
+			config,
 			...parsed.value,
 			...this.#admission,
 			...(selectFor.value === undefined ? {} : { selectFor: selectFor.value }),
@@ -542,6 +578,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 			code: result.code,
 			state: result.state,
 			error: result.message,
+			...(result.code === 'invalid_config' && result.errors ? { errors: result.errors } : {}),
 		})
 	}
 
@@ -793,6 +830,30 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	securityEventsDto(limit?: unknown): readonly SecurityAuditEvent[] {
 		this.signal?.throwIfAborted()
 		return checkedDto(Object.freeze(listSecurityEvents(this.ctx, parseSecurityEventLimit(limit))))
+	}
+
+	async vaultMetadataDto(input: unknown) {
+		this.signal?.throwIfAborted()
+		const scope = readRpcRecord(input)
+		const owner = parseRpcNode(scope?.owner)
+		if (
+			!scope ||
+			!owner ||
+			!hasOnlyKeys(scope, ['owner', 'namespace', 'kv', 'blobs']) ||
+			(scope.namespace !== undefined && typeof scope.namespace !== 'string') ||
+			(scope.kv !== undefined && typeof scope.kv !== 'boolean') ||
+			(scope.blobs !== undefined && typeof scope.blobs !== 'boolean') ||
+			(scope.kv !== true && scope.blobs !== true)
+		)
+			throw new TypeError('Invalid Vault metadata scope')
+		return checkedDto(
+			await this.#vaultAdmin().metadata({
+				owner,
+				namespace: typeof scope.namespace === 'string' ? scope.namespace : undefined,
+				kv: scope.kv === true,
+				blobs: scope.blobs === true,
+			}),
+		)
 	}
 
 	async vaultUnlockDto(): Promise<VaultAdminState> {
@@ -1332,35 +1393,48 @@ function unavailableProviderPolicyQuery(error: unknown): {
 }
 
 /** Snapshots coalesce while a client is slow; history is route-owned, never queued per connection. */
-class RuntimeUpdateSubscription extends RpcTarget {
+class RuntimeUpdateSubscription<T> extends RpcTarget {
+	private readonly close = () => this[Symbol.dispose]()
 	private readonly observer: RpcStub<(snapshot: unknown) => Promise<void>>
 	private unsubscribe: () => void = () => {}
-	private pending: RuntimeUpdateSnapshot | null | undefined
+	private pending: T | undefined
 	private active = true
 	private draining = false
 
 	constructor(
-		source: PluginRecentUpdateRead | undefined,
 		observer: RpcStub<(snapshot: unknown) => Promise<void>>,
+		private readonly signal: AbortSignal | undefined,
+		subscribe: (notify: (snapshot: T) => void) => () => void,
 	) {
 		super()
 		if (typeof observer !== 'function' || typeof observer.dup !== 'function')
 			throw new TypeError('Update observer must be an RPC callback')
 		this.observer = observer.dup()
-		this.unsubscribe =
-			source?.subscribeUpdates?.((snapshot) => this.#enqueue(snapshot)) ?? (() => {})
-		this.#enqueue(source?.latestUpdate?.() ?? null)
+		try {
+			const unsubscribe = subscribe((snapshot) => this.#enqueue(snapshot))
+			if (!this.active) {
+				unsubscribe()
+				return
+			}
+			this.unsubscribe = unsubscribe
+			signal?.addEventListener('abort', this.close, { once: true })
+			if (signal?.aborted) this.close()
+		} catch (error) {
+			this[Symbol.dispose]()
+			throw error
+		}
 	}
 
 	[Symbol.dispose](): void {
 		if (!this.active) return
 		this.active = false
 		this.pending = undefined
+		this.signal?.removeEventListener('abort', this.close)
 		this.unsubscribe()
 		this.observer[Symbol.dispose]()
 	}
 
-	#enqueue(snapshot: RuntimeUpdateSnapshot | null): void {
+	#enqueue(snapshot: T): void {
 		if (!this.active) return
 		this.pending = snapshot
 		if (!this.draining) void this.#drain()

@@ -1,6 +1,16 @@
+import {
+	immutableConfigRecord,
+	configValueEqual,
+	exposeConfigRecord,
+} from '../../services/config/immutable'
 import type { Context } from '../../context/Context'
-import { enterOwnerInvocation } from '../../internal/owner-invocations'
-import type { ConfigUpdateListener } from './PluginConfigs'
+import { enterOwnerInvocation, ownerInvocationSignal } from '../../internal/owner-invocations'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type {
+	ConfigUpdateListener,
+	PluginOwnConfigResult,
+	PluginConfigChange,
+} from './PluginConfigs'
 
 type ConfigRecord = Readonly<Record<string, unknown>>
 
@@ -14,6 +24,50 @@ type ConfigFieldBinding = {
 	listener?: ConfigUpdateListener<Record<string, unknown>>
 }
 
+export type PluginConfigAccess = Readonly<{
+	owner: Context
+	path: readonly string[]
+	childKeys: ReadonlySet<string>
+	signal: AbortSignal
+}>
+type ConfigAccessHandler = (
+	scope: PluginConfigAccess,
+	change?: PluginConfigChange,
+	expectedManagedRevision?: string,
+) => Promise<PluginOwnConfigResult<Record<string, unknown>>>
+const hostAccess = new WeakMap<Context, ConfigAccessHandler>()
+const configByOwner = new WeakMap<
+	Context,
+	{ scope: PluginConfigAccess; schema: StandardSchemaV1 }
+>()
+
+export function installPluginConfigAccess(ctx: Context, handler: ConfigAccessHandler): void {
+	hostAccess.set(ctx.root, handler)
+}
+export async function accessPluginConfig(
+	owner: Context | undefined,
+	schema: StandardSchemaV1,
+	change?: PluginConfigChange,
+	expectedManagedRevision?: string,
+): Promise<PluginOwnConfigResult<Record<string, unknown>>> {
+	const binding = owner && configByOwner.get(owner)
+	if (!owner || !binding || binding.schema !== schema)
+		throw new TypeError('configs.get/patch requires the schema registered by this Plugin or Part')
+	if (binding.scope.signal.aborted)
+		return {
+			ok: false,
+			code: 'generation_changed',
+			message: 'Plugin generation has been withdrawn.',
+		}
+	const handler = hostAccess.get(owner.root)
+	if (!handler)
+		return {
+			ok: false,
+			code: 'mutation_rejected',
+			message: 'This root has no managed config writer.',
+		}
+	return handler(binding.scope, change, expectedManagedRevision)
+}
 type ConfigGenerationBinding = {
 	readonly fields: ConfigFieldBinding[]
 }
@@ -104,6 +158,7 @@ export function abortPluginConfigGeneration(frame: ConfigGenerationFrame): void 
 }
 
 export function assignPluginConfigField(input: {
+	schema: StandardSchemaV1
 	target: object
 	fieldName: string
 	value: ConfigRecord
@@ -116,17 +171,28 @@ export function assignPluginConfigField(input: {
 		throw new Error('[pluxel/core] Plugin config field assignment has no active generation binding')
 	}
 	const target = input.target as Record<string, unknown>
-	target[input.fieldName] = input.value
+	const current = immutableConfigRecord(input.value)
+	const exposed = exposeConfigRecord(current)
+	target[input.fieldName] = exposed
 	const binding: ConfigFieldBinding = {
 		target,
 		fieldName: input.fieldName,
 		ctx: input.ctx,
 		path: Object.freeze([...input.path]),
 		childKeys: new Set(input.childKeys),
-		current: input.value,
+		current,
 	}
+	configByOwner.set(input.ctx, {
+		scope: {
+			owner: input.ctx,
+			path: binding.path,
+			childKeys: binding.childKeys,
+			signal: ownerInvocationSignal(input.ctx),
+		},
+		schema: input.schema,
+	})
 	frame.binding.fields.push(binding)
-	fieldByValue.set(input.value, binding)
+	fieldByValue.set(exposed, binding)
 }
 
 export async function notifyPluginConfigGeneration(
@@ -160,8 +226,8 @@ export async function notifyPluginConfigGeneration(
 		try {
 			await item.field.listener!(
 				Object.freeze({
-					applied: item.field.current,
-					desired: item.desired,
+					applied: exposeConfigRecord(item.field.current),
+					desired: immutableConfigRecord(item.desired),
 					signal: lease.signal,
 				}),
 			)
@@ -198,30 +264,8 @@ function selectDeclarationSlice(
 }
 
 function publishConfigField(binding: ConfigFieldBinding, value: ConfigRecord): void {
-	binding.target[binding.fieldName] = value
-	binding.current = value
-	fieldByValue.set(value, binding)
-}
-
-function configValueEqual(left: unknown, right: unknown): boolean {
-	if (Object.is(left, right)) return true
-	if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
-	if (Array.isArray(left) || Array.isArray(right)) {
-		if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
-		for (let index = 0; index < left.length; index++) {
-			if (!configValueEqual(left[index], right[index])) return false
-		}
-		return true
-	}
-	const leftRecord = left as Record<string, unknown>
-	const rightRecord = right as Record<string, unknown>
-	const leftKeys = Object.keys(leftRecord)
-	const rightKeys = Object.keys(rightRecord)
-	if (leftKeys.length !== rightKeys.length) return false
-	for (const key of leftKeys) {
-		if (!Object.hasOwn(rightRecord, key) || !configValueEqual(leftRecord[key], rightRecord[key])) {
-			return false
-		}
-	}
-	return true
+	binding.current = immutableConfigRecord(value)
+	const exposed = exposeConfigRecord(binding.current)
+	binding.target[binding.fieldName] = exposed
+	fieldByValue.set(exposed, binding)
 }

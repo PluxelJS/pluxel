@@ -931,6 +931,9 @@ catalogs:
     jose:
       specifier: ^6.2.18
       version: 6.2.18
+    js-yaml:
+      specifier: ^5.5.0
+      version: 5.5.0
     jsonc-parser:
       specifier: ^3.3.1
       version: 3.3.1
@@ -1130,9 +1133,6 @@ catalogs:
     option-t:
       specifier: ^56.1.2
       version: 56.1.2
-    superjson:
-      specifier: ^2.2.7
-      version: 2.2.7
     valibot:
       specifier: ^1.5.0
       version: 1.5.0
@@ -1294,6 +1294,9 @@ importers:
       '@pluxel-internal/pncat':
         specifier: workspace:*
         version: link:../../vendor/pncat
+      '@pluxel/host':
+        specifier: workspace:*
+        version: link:../host
       '@pluxel/rolldown':
         specifier: workspace:*
         version: link:../rolldown
@@ -1497,6 +1500,9 @@ importers:
       '@standard-schema/spec':
         specifier: catalog:prod
         version: 1.1.0
+      js-yaml:
+        specifier: catalog:prod
+        version: 5.5.0
       ohash:
         specifier: catalog:prod
         version: 2.0.12
@@ -1509,9 +1515,6 @@ importers:
       std-env:
         specifier: catalog:prod
         version: 4.3.0
-      superjson:
-        specifier: catalog:validation
-        version: 2.2.7
       valibot-form:
         specifier: workspace:^
         version: link:../valibot-form
@@ -8672,6 +8675,9 @@ packages:
     resolution: {integrity: sha512-KwIVkfFfJSSzBmZhDGuTmkhWqTdyB5oNVzzznBJbBZ5bZtHiqSrcugRF0RKJKT4Ss3d7ZrcjnlFVDlQNmtWfWw==}
     engines: {node: '>=14'}
 
+  argparse@3.0.4:
+    resolution: {integrity: sha512-fwWK3Zq22l4XJJjx5mcBHGikIk+hJqO+32dPm0Jur7+rtG5x1scOjSfdT9ZKeWHPpsya/l0HHK4tDImBkTrtvA==}
+
   aria-hidden@1.2.6:
     resolution: {integrity: sha512-ik3ZgC9dY/lYVVM++OISsaYDeg1tb0VtP5uL3ouh1koGOaUMDPpbFIei4JkFimWUFPn90sbMNMXQAIVOlnYKJA==}
     engines: {node: '>=10'}
@@ -8931,10 +8937,6 @@ packages:
 
   cookie@1.1.1:
     resolution: {integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==}
-    engines: {node: '>=18'}
-
-  copy-anything@4.1.5:
-    resolution: {integrity: sha512-vePst2VLTSqPglW7Q98VwFpGiGpOHTyXIo81MO5VyLecA5zMbZw/P/V1vmwD1jksa2iJpn/YkDrJ3XhTfzUyhQ==}
     engines: {node: '>=18'}
 
   cors@2.8.6:
@@ -9928,6 +9930,10 @@ packages:
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  js-yaml@5.5.0:
+    resolution: {integrity: sha512-paNr4LFIFPjeeSmwNYdrb8FafLLG/Cr2Af3GjbsHJ5CxIjH4r0c2emlmRdAtpPAieP1gRVzk6buBbVP5gBMGAg==}
+    hasBin: true
 
   jsdom@30.1.3:
     resolution: {integrity: sha512-hQMUPvRgN7KxsfIytDQji7bimuJeRQa6Qo5+iuiZQk5CafeRxLIA10/cG5YCBFNpD9RO3oqIiN4CO1Y44kxqXg==}
@@ -11510,10 +11516,6 @@ packages:
   sumchecker@3.0.1:
     resolution: {integrity: sha512-MvjXzkz/BOfyVDkG0oFOtBxHX2u3gKbMHIF/dXblZsgD3BWOFLmHovIpZY7BykJdAjcqRCBi1WYBNdEC9yI7vg==}
     engines: {node: '>= 8.0'}
-
-  superjson@2.2.7:
-    resolution: {integrity: sha512-QK/H+tosbovdRvIuGqcWn8g3IxPZY7B8ZPowCAmWsV8bPvCk+bGMlZt90C4AxZjnzMO2WBRDacr1+0i1AOy/5g==}
-    engines: {node: '>=16'}
 
   superlock@1.4.14:
     resolution: {integrity: sha512-2T3RH5NTmV20FWCBkX3svOxgjCbKyl1nBnNE3I/qLU+LBvjFQ5JP1JFw4ULhdElwr+/02V5h/nnf04KrtsBuHQ==}
@@ -16152,6 +16154,8 @@ snapshots:
 
   ansis@4.5.0: {}
 
+  argparse@3.0.4: {}
+
   aria-hidden@1.2.6:
     dependencies:
       tslib: 2.9.1
@@ -16379,8 +16383,6 @@ snapshots:
   cookie@0.7.2: {}
 
   cookie@1.1.1: {}
-
-  copy-anything@4.1.5: {}
 
   cors@2.8.6:
     dependencies:
@@ -17324,6 +17326,10 @@ snapshots:
   js-tokens@10.0.0: {}
 
   js-tokens@4.0.0: {}
+
+  js-yaml@5.5.0:
+    dependencies:
+      argparse: 3.0.4
 
   jsdom@30.1.3(@noble/hashes@2.4.0):
     dependencies:
@@ -19424,10 +19430,6 @@ snapshots:
       debug: 4.4.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
-
-  superjson@2.2.7:
-    dependencies:
-      copy-anything: 4.1.5
 
   superlock@1.4.14: {}
 

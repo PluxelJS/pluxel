@@ -62,6 +62,7 @@ export default defineConfig({
 		federation: 'src/federation.ts',
 		internal: 'src/internal.ts',
 		'internal/plugin-address-evidence': 'src/internal/plugin-address-evidence.ts',
+		'internal/config-values': 'src/internal/config-values.ts',
 		'internal/control-manifest': 'src/internal/control-manifest.ts',
 		'internal/test': 'src/internal-test.ts',
 		'internal/zenfs': 'src/internal/zenfs.ts',

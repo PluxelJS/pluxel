@@ -104,9 +104,7 @@ it('rejects declared fork policy writes before stopping or deleting metadata', a
 				},
 			},
 		],
-		policy: {
-			document: false,
-		},
+		document: false,
 		services: [
 			defineHostService({
 				name: 'Metadata',

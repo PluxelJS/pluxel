@@ -9,7 +9,6 @@ import {
 } from '@pluxel/core'
 import { assertStartTimeoutMs } from '@pluxel/core/internal'
 import { readPluginNodeAddressEvidence } from '@pluxel/core/internal/plugin-address-evidence'
-import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
 import {
 	HOST_EXECUTION_POLICY_FIELDS,
@@ -34,7 +33,6 @@ export type ResolvedHostPolicy = Readonly<{
 	declared: HostPolicyInput
 	mode: Readonly<Record<HostPolicyField, HostInputMode>>
 	nodeModes: readonly HostNodePolicyMode[]
-	document?: false | HostDocumentOptions
 }>
 
 export function snapshotHostPolicy(
@@ -42,12 +40,8 @@ export function snapshotHostPolicy(
 	choices: Pick<HostPolicyInput, 'autoStart' | 'forks' | 'dependencyOverrides'> = {},
 	nodeModes: readonly HostNodePolicyMode[] = [],
 ): ResolvedHostPolicy {
-	assertPolicyRecord(
-		input,
-		['mode', 'modes', 'document', 'providerDefaults', 'execution'],
-		'policy',
-	)
-	const { mode, modes = {}, document, execution = {}, providerDefaults } = input
+	assertPolicyRecord(input, ['mode', 'modes', 'providerDefaults', 'execution'], 'policy')
+	const { mode, modes = {}, execution = {}, providerDefaults } = input
 	assertPolicyRecord(modes, HOST_POLICY_FIELDS, 'policy.modes')
 	assertPolicyRecord(execution, HOST_EXECUTION_POLICY_FIELDS, 'policy.execution')
 	const fallback = parseHostInputMode(mode, 'policy.mode')
@@ -65,7 +59,6 @@ export function snapshotHostPolicy(
 			),
 		) as ResolvedHostPolicy['mode'],
 		nodeModes: sortChoices(nodeModes, nodePolicyKey),
-		document: snapshotHostDocument(document, 'policy.document'),
 	})
 }
 

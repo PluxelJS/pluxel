@@ -749,10 +749,16 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 		})
 	}
 	if (value.ok !== false) fail('ensure fork result.ok must be boolean')
-	shape(value, ['ok', 'code', 'state', 'error'], [], 'ensure fork result')
+	shape(
+		value,
+		['ok', 'code', 'state', 'error'],
+		value.code === 'invalid_config' ? ['errors'] : [],
+		'ensure fork result',
+	)
 	const code = literal(
 		value.code,
 		[
+			'invalid_config',
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
@@ -779,6 +785,9 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 		code,
 		state,
 		error: text(value.error, 'ensure fork result.error'),
+		...(value.errors === undefined
+			? {}
+			: { errors: configValidationErrors(value.errors, 'ensure fork result.errors') }),
 	}) as EnsureForkResult
 }
 
@@ -1430,11 +1439,43 @@ function configSources(input: unknown): readonly import('@pluxel/host').HostConf
 	)
 }
 
+export function parseConfigRevisionNotice(
+	input: unknown,
+): import('@pluxel/host/internal').ConfigRevisionNotice {
+	const value = rootRecord(input, 'config revision notification')
+	shape(
+		value,
+		['managedRevision', 'desiredRevision', 'appliedRevision'],
+		[],
+		'config revision notification',
+	)
+	return Object.freeze({
+		managedRevision: revisionToken(value.managedRevision, 'managedRevision'),
+		desiredRevision: nonNegativeInteger(value.desiredRevision, 'desiredRevision'),
+		appliedRevision: nullableNonNegativeInteger(value.appliedRevision, 'appliedRevision'),
+	})
+}
+
 export function parseConfigState(input: unknown): HostConfigState {
 	const value = rootRecord(input, 'config state')
-	shape(value, ['readonly'], [], 'config state')
+	shape(value, ['readonly', 'document'], [], 'config state')
+	const document = object(value.document, 'config state.document')
+	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
 	return Object.freeze({
 		readonly: boolean(value.readonly, 'config state.readonly'),
+		document: Object.freeze({
+			state: literal(
+				document.state,
+				['session', 'confirmed', 'pending-policy', 'rejected', 'unknown'] as const,
+				'deployment observation.state',
+			),
+			...(document.revision === undefined
+				? {}
+				: { revision: text(document.revision, 'deployment observation.revision') }),
+			...(document.error === undefined
+				? {}
+				: { error: text(document.error, 'deployment observation.error') }),
+		}),
 	})
 }
 
@@ -1507,7 +1548,7 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 			'desiredRevision',
 			'appliedRevision',
 		],
-		['report', 'applyFailure'],
+		['report', 'applyFailure', 'adoptionSource'],
 		'config result',
 	)
 	const application = literal(
@@ -1520,7 +1561,7 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 		if (application !== 'saved-not-applied')
 			fail('config result.applyFailure requires saved-not-applied')
 		const failure = object(value.applyFailure, 'config result.applyFailure')
-		shape(failure, ['code', 'message'], [], 'config result.applyFailure')
+		shape(failure, ['code', 'message'], ['path'], 'config result.applyFailure')
 		applyFailure = Object.freeze({
 			code: literal(
 				failure.code,
@@ -1528,6 +1569,15 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 				'config result.applyFailure.code',
 			),
 			message: text(failure.message, 'config result.applyFailure.message'),
+			...(failure.path === undefined
+				? {}
+				: {
+						path: Object.freeze(
+							array(failure.path, 'config result.applyFailure.path').map((k) =>
+								text(k, 'path segment'),
+							),
+						),
+					}),
 		})
 	}
 	const persistence = persistenceResult(value.persistence, 'config result.persistence')
@@ -1547,6 +1597,15 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 			? {}
 			: { report: pluginApplyReport(value.report, 'config result.report') }),
 		...(applyFailure ? { applyFailure } : {}),
+		...(value.adoptionSource === undefined
+			? {}
+			: {
+					adoptionSource: literal(
+						value.adoptionSource,
+						['file', 'management', 'plugin', 'retry'] as const,
+						'config result.adoptionSource',
+					),
+				}),
 	})
 }
 
@@ -2083,6 +2142,32 @@ export function parseSecurityAuditEvents(input: unknown): readonly SecurityAudit
 	return Object.freeze(
 		value.map((item, index) => securityAuditEvent(item, `security audit events[${index}]`)),
 	)
+}
+
+export function parseVaultMetadata(input: unknown): import('@pluxel/core/vault').VaultMetadata {
+	const scope = rootRecord(input, 'vault metadata')
+	shape(scope, [], ['kv', 'blobs'], 'vault metadata')
+	const kv =
+		scope.kv === undefined
+			? undefined
+			: Object.freeze(
+					array(scope.kv, 'kv').map((item) => {
+						const row = object(item, 'KV metadata')
+						shape(row, ['key', 'revision', 'writable', 'exists', 'source'], [], 'KV metadata')
+						return Object.freeze({
+							key: text(row.key, 'key'),
+							revision: nonNegativeInteger(row.revision, 'revision'),
+							writable: boolean(row.writable, 'writable'),
+							exists: boolean(row.exists, 'exists'),
+							source: literal(row.source, ['kv', 'env', 'file'], 'source'),
+						})
+					}),
+				)
+	const blobs =
+		scope.blobs === undefined
+			? undefined
+			: Object.freeze(array(scope.blobs, 'blobs').map((item) => text(item, 'blob name')))
+	return Object.freeze({ ...(kv && { kv }), ...(blobs && { blobs }) })
 }
 
 /** Validate and deep-freeze a Vault administration state HTTP payload. */

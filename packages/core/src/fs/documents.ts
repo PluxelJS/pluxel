@@ -8,6 +8,11 @@ import { writeFileAtomic } from './atomic'
 import { observeFile } from './observe'
 import type { FsPromises, FsRequirement } from './service'
 
+// Remote and virtual mounts may preserve timestamps across edits. Recheck bytes even with a stable stamp.
+const LARGE_DOCUMENT_BYTES = 64 * 1024
+const FULL_OBSERVATION_INTERVAL_MS = 30_000
+type ObservedRead = { stamp?: string; checkedAt?: number; text?: string }
+
 type Subscription = {
 	listener: () => void
 	key?: string
@@ -111,17 +116,39 @@ export class FsDocuments implements CoreDocumentStorage {
 		if (errors.length > 0) throw new AggregateError(errors, 'Failed to drain filesystem documents')
 	}
 
-	private async read(key: string): Promise<string | undefined> {
+	private async read(key: string, observed?: ObservedRead): Promise<string | undefined> {
 		const fs = await this.directory()
 		try {
 			// Bound reads before allocating the document text as well as after a concurrent replacement.
 			const stat = await fs.stat(key)
 			if (stat.size > this.maxBytes)
 				throw new RangeError(`[core.fs] document exceeds ${this.maxBytes} UTF-8 bytes`)
+			const stamp =
+				observed && stat.size >= LARGE_DOCUMENT_BYTES
+					? `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeMs}`
+					: undefined
+			const now = performance.now()
+			if (
+				observed &&
+				stamp !== undefined &&
+				observed.stamp === stamp &&
+				observed.checkedAt !== undefined &&
+				now - observed.checkedAt < FULL_OBSERVATION_INTERVAL_MS
+			)
+				return observed.text
 			const text = await fs.readFile(key, 'utf8')
 			assertDocumentBudget(text, this.maxBytes)
+			if (observed) {
+				observed.stamp = stamp
+				observed.checkedAt = now
+				observed.text = text
+			}
 			return text
 		} catch (error) {
+			if (observed) {
+				observed.stamp = undefined
+				observed.text = undefined
+			}
 			if (missing(error)) return undefined
 			throw error
 		}
@@ -129,10 +156,11 @@ export class FsDocuments implements CoreDocumentStorage {
 
 	private observe(key: string): void {
 		if (this.closed || this.observers.has(key) || !this.hasListener(key)) return
+		const observed: ObservedRead = {}
 		this.observers.set(
 			key,
 			observeFile(
-				() => this.read(key),
+				() => this.read(key, observed),
 				this.accessed.get(key),
 				(text) => {
 					this.accessed.set(key, text)

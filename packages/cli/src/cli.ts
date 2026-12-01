@@ -4,6 +4,7 @@ import pkg from '../package.json'
 import { renderCliHeader } from './render-header'
 import {
 	buildCommandDefinition,
+	configCommandDefinition,
 	databaseCommandDefinition,
 	devCommandDefinition,
 	distributionCommandDefinition,
@@ -23,6 +24,7 @@ import {
 
 const commands = new Map<string, SubCommandable>([
 	['script', scriptCommand],
+	['config', define(configCommandDefinition)],
 	[
 		'pncat',
 		define({ name: 'pncat', description: 'Run the bundled pncat CLI with its native arguments' }),

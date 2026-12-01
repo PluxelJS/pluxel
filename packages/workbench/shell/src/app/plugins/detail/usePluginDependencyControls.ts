@@ -197,7 +197,12 @@ export function usePluginDependencyControls() {
 	)
 
 	const createFork = useCallback(
-		async (base: PluginNodeAddress, forkId: string, requirement: PluginDefinitionAddress) =>
+		async (
+			base: PluginNodeAddress,
+			forkId: string,
+			requirement: PluginDefinitionAddress,
+			config?: Readonly<Record<string, unknown>>,
+		) =>
 			await runPending(
 				`${ownerKey}:fork-create:${pluginDefinitionIndexKey(requirement)}`,
 				async () => {
@@ -209,6 +214,7 @@ export function usePluginDependencyControls() {
 						const result = await management.forks.ensure(
 							{
 								fork,
+								...(config && { config }),
 								selectFor: { consumer: owner, requirement },
 							},
 							{ expectedManagedRevision: statePolicy.managedRevision },

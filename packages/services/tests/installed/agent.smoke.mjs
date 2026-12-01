@@ -542,8 +542,7 @@ export default defineHostApplication((startup):HostApplication=>({
  plugins:[{ plugin: ScriptCliAuthentication, autoStart: true }, { plugin: Counter, autoStart: true }],
  services:[applicationServices(),elysia(),managementAccess(),management(),managementHttp({scripts:true})],
  coreConfig:{vault:{backend:'bindings'},logtape:({createRuntimeLogSink})=>({sinks:{history:createRuntimeLogSink({windowLines:100})},loggers:[{category:['pluxel'],lowestLevel:'trace',sinks:['history']},{category:['logtape','meta'],lowestLevel:'fatal',sinks:[]}]})},
- config:{document:false},
- policy:{document:false},
+ document: false,
  prepare:({host})=>{host.ctx.effects.defer(()=>{process.stdout.write(JSON.stringify({stage:'closed',authentication:scriptTestAuthentication})+'\\n')},{tag:'AgentSmokeShutdown',phase:'shutdown'})},
  launch:async({host})=>{const listener=await listenElysia(host,{hostname:startup.env.AGENT_SMOKE_HOST,port:0,tls:{key:await readFile('tls.key','utf8'),cert:await readFile('tls.crt','utf8')}});process.stdout.write(JSON.stringify({stage:'ready',endpoint:'https://'+listener.address.host+':'+listener.address.port})+'\\n')},
 }))

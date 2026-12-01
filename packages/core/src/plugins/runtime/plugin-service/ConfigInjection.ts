@@ -21,6 +21,7 @@ export function assignValidatedPluginConfig(
 			assignPluginConfigField({
 				target,
 				fieldName: definition.fieldName,
+				schema: definition.schema,
 				value: Object.freeze({ ...record }),
 				ctx: plugin.ctx,
 				path: Object.freeze([]),
@@ -42,6 +43,7 @@ export function assignValidatedPluginConfig(
 			assignPluginConfigField({
 				target,
 				fieldName: definition.owner.fieldName,
+				schema: definition.owner.schema,
 				value: Object.freeze(own),
 				ctx: plugin.ctx,
 				path: Object.freeze([]),

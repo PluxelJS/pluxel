@@ -24,19 +24,17 @@ private readonly config = this.configs.use(PluginConfig)
 - `collectConfigDefaults(schema, { missingObjectDefault })`：取得完整 object defaults；
 - `validateConfigRecord(schema, record)`：校验并返回 normalized object。
 
-schema output 必须是可持久化的 plain object/array tree，leaf 只允许 JSON-compatible primitive。validation boundary 会 deep clone、
-deep freeze 并拒绝 cycle、accessor、`Date`、`Map`、`Set`、class instance、function、symbol 等携带隐藏 identity 或 behavior 的值；缓存和
-generation 只读取这份 immutable snapshot。
+schema 的输入和输出以普通对象为根，支持有限无环值树及原生 Date、Map、Set、Uint8Array、Blob、File、bigint、undefined 和特殊数值。校验结果独立于保存输入。普通数据深冻结，携带原生对象的记录按值提供隔离副本。Map/Set 保留顺序，Blob/File 比较字节及标准元数据。
 
 ## 关键语义
 
 - owner 是 `ctx.pluginInfo.nodeAddress` 或 control plane 提交的 canonical `PluginNodeAddress`；ConfigService 不 intern Core slot，
   因此 unmaterialized definition/fork 的 durable config 不会创建 Core tombstone。
 - `getValidatedConfig(address, authority)` 不回退 raw；revision 或 candidate authority 不匹配、或未先完成 validation 时抛错。
-- `getRawConfig(address)` 返回当前有效 raw snapshot，用于 runtime control plane。
+- `getRawConfig(address)` 读取当前内存 record；Host 的原始保存层通过 `getManagedInput(address)` 单独持有。
 - `ensureValidated(address, authority)` 只在 raw revision 与 immutable candidate authority 都未变化时复用 cache。
 - control plane 第一次校验成功后先 stage normalized desired record 与 validated snapshot，persistence flush 成功后才 confirm 为新的
-  revision；随后 Core generation 注入复用同一对象，不再次执行可能非确定的 schema transform。confirm 同时检查校验前 revision，拒绝覆盖
+  revision；随后 Core generation 注入复用该次校验结果，不再次执行可能非确定的 schema transform。confirm 同时检查校验前 revision，拒绝覆盖
   并发的新 record；flush 失败的 staged revision 对 Core 不可见。
 - `patchConfig(address, patch)` 与 `unsetConfigKeys(address, keys)` 修改同一个 owner record；`batch()` 只用于 runtime 合并持久化写入，
   不承诺事务回滚。
@@ -44,7 +42,7 @@ generation 只读取这份 immutable snapshot。
 
 ## Runtime adapter
 
-Host adapter 从基础记录、saved storage 和显式部署 bindings 合成 effective records。`getRawConfig()` 在 Host 中读取有效层；只有管理修改的 saved layer 写入 SuperJSON v3 文档。`envBindings` 的缺失值不产生覆盖，存在的 env 路径只读；Core 不读取环境或文件。完整来源及 merge 契约见 [`engineering/CONFIG.md`](../../../../../engineering/CONFIG.md)。
+Host adapter 从声明、saved storage 和显式部署 bindings 合成 effective input，用它及定义身份验证缓存。Host 的 `getRawConfig()` 在首次验证前返回合成输入，之后读取已发布的 Core record。管理查询分别暴露 `managedInput`、`effectiveInput` 和已验证的 `config`。管理及插件自写操作只把原始保存层写入 pluxel.yaml 的节点 config 块。`envBindings` 的缺失值不产生覆盖，存在的 env 路径只读；Core 不读取环境或文件。完整来源及 merge 契约见 [`engineering/CONFIG.md`](../../../../../engineering/CONFIG.md)。
 
 ## 测试策略
 

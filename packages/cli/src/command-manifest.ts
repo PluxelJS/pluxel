@@ -623,3 +623,29 @@ export const devCommandDefinition = {
 		],
 	]),
 } as const
+
+export const configValidateDefinition = {
+	name: 'validate',
+	description: 'Validate an offline deployment file and report unverified plugin inputs',
+	args: {
+		file: { type: 'string', default: 'pluxel.yaml', description: 'YAML deployment file' },
+		root: { type: 'string', default: '.', description: 'Deployment project root' },
+		application: {
+			type: 'string',
+			description: 'Precompiled ESM application for schema and binding validation',
+		},
+	},
+} as const
+export const configCommandDefinition = {
+	name: 'config',
+	description: 'Inspect offline plugin deployment configuration',
+	subCommands: new Map<string, SubCommandable>([
+		[
+			'validate',
+			lazy(
+				() => import('./commands/config').then((module) => module.validateCommand),
+				configValidateDefinition,
+			),
+		],
+	]),
+} as const

@@ -180,6 +180,7 @@ describe('Core Context integration', () => {
 		{ http: { proxyUrl: null } },
 		{ http: { allowProxyChanges: false } },
 	] as const)('rejects facilities that the Worker assembly does not own: %j', (config) => {
+		// @ts-expect-error Exercise runtime validation of untyped deployment input.
 		expect(() => snapshotWorkerCoreFacilitiesConfig(config)).toThrow(TypeError)
 	})
 })

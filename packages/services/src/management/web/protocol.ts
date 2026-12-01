@@ -40,7 +40,7 @@ export type {
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 17 as const
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 18 as const
 export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugin-catalog',
 	'plugins.status',
@@ -488,6 +488,13 @@ export type EnsureForkResult =
 			status: 'applied' | 'deferred'
 			fork: PluginForkNodeAddress
 			report: PluginApplyReport
+	  }>
+	| Readonly<{
+			ok: false
+			code: 'invalid_config'
+			state: 'unchanged'
+			error: string
+			errors?: ConfigValidationErrors
 	  }>
 	| Readonly<{
 			ok: false

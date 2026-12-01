@@ -1,4 +1,4 @@
-import { type Context, type CommitSummary } from '@pluxel/core'
+import { type Context, type RootContext, type CommitSummary } from '@pluxel/core'
 import { installHostPluginDiagnostics } from './diagnostics'
 import { PluginHostCoordinator, type HostStateCoordinatorStore } from './coordinator'
 import { corePluginGraphDriver } from './driver'
@@ -33,4 +33,22 @@ export function requirePluginHostCoordinator(ctx: Context): PluginHostCoordinato
 	const coordinator = coordinators.get(ctx.root)
 	if (!coordinator) throw new Error('[host] root has no Plugin host coordinator')
 	return coordinator
+}
+
+const hostStateStores = new WeakMap<RootContext, HostStateStore>()
+export function installHostStateStore(root: RootContext, store: HostStateStore): void {
+	hostStateStores.set(root, store)
+	root.effects.defer(
+		() => {
+			hostStateStores.delete(root)
+		},
+		{ phase: 'shutdown' },
+	)
+}
+
+/** The same prepared policy store used by the root's sole coordinator. */
+export function requireHostStateStore(ctx: Context): HostStateStore {
+	const store = hostStateStores.get(ctx.root)
+	if (!store) throw new Error('[host] root has no Host state store')
+	return store
 }

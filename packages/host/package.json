@@ -31,6 +31,10 @@
 			"@pluxel/source": "./src/cloudflare.ts",
 			"default": "./dist/cloudflare.mjs"
 		},
+		"./config-yaml": {
+			"@pluxel/source": "./src/config-yaml.ts",
+			"default": "./dist/config-yaml.mjs"
+		},
 		"./embedded": {
 			"@pluxel/source": "./src/embedded.ts",
 			"default": "./dist/embedded.mjs"
@@ -83,6 +87,10 @@
 			"@pluxel/source": "./src/shared-runtime.ts",
 			"default": "./dist/internal/shared-runtime.mjs"
 		},
+		"./internal/validate-deployment": {
+			"@pluxel/source": "./src/validate-deployment.ts",
+			"default": "./dist/internal/validate-deployment.mjs"
+		},
 		"./sources": {
 			"@pluxel/source": "./src/sources.ts",
 			"default": "./dist/sources.mjs"
@@ -95,6 +103,7 @@
 			"./application": "./dist/application.mjs",
 			"./bindings": "./dist/bindings.mjs",
 			"./cloudflare": "./dist/cloudflare.mjs",
+			"./config-yaml": "./dist/config-yaml.mjs",
 			"./embedded": "./dist/embedded.mjs",
 			"./environment": "./dist/environment.mjs",
 			"./internal": "./dist/internal.mjs",
@@ -108,6 +117,7 @@
 			"./internal/control-reference": "./dist/internal/control-reference.mjs",
 			"./internal/protocol": "./dist/internal/protocol.mjs",
 			"./internal/shared-runtime": "./dist/internal/shared-runtime.mjs",
+			"./internal/validate-deployment": "./dist/internal/validate-deployment.mjs",
 			"./sources": "./dist/sources.mjs",
 			"./package.json": "./package.json"
 		},
@@ -121,11 +131,11 @@
 	},
 	"dependencies": {
 		"@standard-schema/spec": "catalog:prod",
+		"js-yaml": "catalog:prod",
 		"ohash": "catalog:prod",
 		"picomatch": "catalog:prod",
 		"semver": "catalog:prod",
 		"std-env": "catalog:prod",
-		"superjson": "catalog:validation",
 		"valibot-form": "workspace:^",
 		"yaml": "catalog:prod"
 	},

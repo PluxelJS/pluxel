@@ -3,6 +3,8 @@ import { defineConfig } from 'vite-plus/pack'
 export default defineConfig({
 	exports: { devExports: '@pluxel/source' },
 	entry: {
+		'config-yaml': './src/config-yaml.ts',
+		'internal/validate-deployment': './src/validate-deployment.ts',
 		'internal/agent-types': './src/agent.ts',
 		'internal/agent/host': './src/agent-host.ts',
 		'internal/agent/runtime': './src/agent-runtime.ts',

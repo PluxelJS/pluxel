@@ -1,3 +1,4 @@
+import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
 import { createPluginControlReference } from '@pluxel/host/internal/control-reference'
@@ -163,9 +164,9 @@ describe('service test host', () => {
 			initialConfig: { text: ' seeded ' },
 		})
 		expect(instance.config).toEqual({ text: 'seeded', fallback: 'default' })
-		const saved = await requireHostDocuments(host.ctx, 'config').getText('config.json')
-		expect(JSON.parse(saved!).json).toMatchObject({
-			plugins: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
+		const saved = await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml')
+		expect(parseDeploymentDocument(saved!)).toMatchObject({
+			records: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
 		})
 	})
 
