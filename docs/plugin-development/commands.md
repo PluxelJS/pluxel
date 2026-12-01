@@ -233,7 +233,7 @@ vp exec pluxel cmd --contract @my-app/commands/commands.json --help
 vp exec pluxel cmd --contract @my-app/commands/commands.json --endpoint https://app.example/rpc --headers ./headers.json notes read --id weekly
 ```
 
-CLI 自身的选项放在成员路径前面。部署方可以显式传入 `--shortcuts ./routes.json`。例如下面的一条决定保留 `notes read --id weekly`，同时增加 `note weekly`。用 `--help note` 查看快捷路由的实际参数。程序化 CLI 可用 `createRemoteCommandCli` 读取同一份清单，更新成员或快捷路由后从 `diagnostics` 读取停用原因。[CLI 集成 API](../../packages/commands/README.md#calling-an-exported-command-from-a-cli)
+CLI 自身的选项放在成员路径前面。可以通过 `--shortcuts ./routes.json` 为 `notes read --id weekly` 增加简写 `note weekly`。用 `--help note` 查看快捷路由的实际参数。程序化 CLI 可从 `@pluxel/commands/capnweb` 导入 `createRemoteCommandCli` 读取同一份清单，更新成员或快捷路由后从 `diagnostics` 读取停用原因。[CLI 集成 API](https://github.com/PluxelJS/pluxel/tree/main/packages/commands#calling-an-exported-command-from-a-cli)
 
 ```json
 [{ "route": "note", "group": "notes", "method": "read", "cli": { "positionals": ["id"] } }]
