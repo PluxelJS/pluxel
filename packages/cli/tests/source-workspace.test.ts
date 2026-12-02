@@ -549,13 +549,26 @@ describe('source workspace planning', () => {
 		})
 		await writeFile(
 			resolve(provider, 'node_modules/vite-plus/launcher.mjs'),
-			"import { writeFileSync } from 'node:fs'; writeFileSync('observed.json', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), workspace: process.env.PNPM_CONFIG_WORKSPACE_DIR }));",
+			"import { writeFileSync } from 'node:fs'; writeFileSync('observed.json', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), workspace: process.env.PNPM_CONFIG_WORKSPACE_DIR, targets: process.env.PLUXEL_SOURCE_BUILD_TARGETS }));",
 		)
 		await buildSourceWorkspace({ plan, force: true, log: () => {} })
 		expect(JSON.parse(await readFile(resolve(provider, 'observed.json'), 'utf8'))).toEqual({
 			args: ['run', '--no-cache', '@acme/lib#build'],
 			cwd: provider,
 			workspace: provider,
+		})
+		await writeJson(resolve(provider, 'package.json'), {
+			name: 'provider',
+			devDependencies: { 'vite-plus': '*' },
+			pluxel: { sourceBuildTask: 'source:compile' },
+		})
+		const aggregate = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		await buildSourceWorkspace({ plan: aggregate, log: () => {} })
+		expect(JSON.parse(await readFile(resolve(provider, 'observed.json'), 'utf8'))).toEqual({
+			args: ['run', '--workspace-root', 'source:compile'],
+			cwd: provider,
+			workspace: provider,
+			targets: '["@acme/lib"]',
 		})
 	})
 
@@ -598,30 +611,18 @@ describe('source workspace planning', () => {
 				pluxel: { sourceBuild: false },
 			}),
 		).toBe(false)
-		const app = { name: '@acme/app', manifest: { scripts: { build: 'vp run compile' } } }
-		const shared = { name: '@acme/shared', manifest: app.manifest }
-		const custom = { name: '@acme/custom', manifest: { scripts: { build: 'node build.mjs' } } }
-		const lifecycle = {
-			name: '@acme/extra',
-			manifest: { scripts: { build: 'vp run compile', postbuild: 'node extra.mjs' } },
-		}
-		expect(createSourceBuildArgs([app, shared, custom, lifecycle], true, true)).toEqual([
-			[
-				'run',
-				'--no-cache',
-				'--filter',
-				'@acme/app',
-				'--filter',
-				'@acme/shared',
-				'--fail-if-no-match',
-				'compile',
-			],
-			['run', '--no-cache', '@acme/custom#build'],
-			['run', '--no-cache', '@acme/extra#build'],
+		const names = ['@acme/app', '@acme/shared']
+		expect(createSourceBuildArgs(names, true, true, 'source:compile')).toEqual([
+			['run', '--no-cache', '--workspace-root', 'source:compile'],
 		])
-		expect(createSourceBuildArgs([app], false)).toEqual([
+		expect(createSourceBuildArgs(names, true)).toEqual([
+			['run', '@acme/app#build'],
+			['run', '@acme/shared#build'],
+		])
+		expect(createSourceBuildArgs(['@acme/app'], false)).toEqual([
 			['--filter', '@acme/app...', '--if-present', 'run', 'build'],
 		])
+		expect(() => createSourceBuildArgs(names, false, false, 'source:compile')).toThrow('Vite+')
 
 		const artifact = {
 			name: '@acme/artifact',

@@ -397,38 +397,28 @@ export function createPnpmInvocation(packageManager: string | undefined, args: s
 }
 
 export function createSourceBuildArgs(
-	packages: readonly Pick<SourceWorkspacePackage, 'name' | 'manifest'>[],
+	names: readonly string[],
 	hasVitePlus: boolean,
 	force = false,
+	sourceBuildTask?: string,
 ) {
+	if (
+		sourceBuildTask !== undefined &&
+		(!hasVitePlus ||
+			typeof sourceBuildTask !== 'string' ||
+			!/^[a-zA-Z0-9][a-zA-Z0-9:_-]*$/.test(sourceBuildTask))
+	) {
+		throw new Error('pluxel.sourceBuildTask must name a root Vite+ task in a Vite+ workspace')
+	}
 	if (!hasVitePlus) {
 		return [
-			[
-				...packages.flatMap(({ name }) => ['--filter', `${name}...`]),
-				'--if-present',
-				'run',
-				'build',
-			],
+			[...names.flatMap((name) => ['--filter', `${name}...`]), '--if-present', 'run', 'build'],
 		]
 	}
 	const run = ['run', ...(force ? ['--no-cache'] : [])]
-	const invocations: string[][] = []
-	let filters: string[] = []
-	const flush = () => {
-		if (filters.length > 0) invocations.push([...run, ...filters, '--fail-if-no-match', 'compile'])
-		filters = []
-	}
-	for (const { name, manifest } of packages) {
-		const scripts = manifest.scripts
-		if (scripts?.build === 'vp run compile' && !scripts.prebuild && !scripts.postbuild) {
-			filters.push('--filter', name)
-		} else {
-			flush()
-			invocations.push([...run, `${name}#build`])
-		}
-	}
-	flush()
-	return invocations
+	return sourceBuildTask
+		? [[...run, '--workspace-root', sourceBuildTask]]
+		: names.map((name) => [...run, `${name}#build`])
 }
 
 async function runPnpmInstall(
@@ -834,14 +824,21 @@ async function buildSourceCheckout(
 	const hasVitePlus = Boolean(
 		manifest.devDependencies?.['vite-plus'] || manifest.dependencies?.['vite-plus'],
 	)
-	const args = createSourceBuildArgs(targets, hasVitePlus, force)
+	const names = targets.map(({ name }) => name)
+	const sourceBuildTask = manifest.pluxel?.sourceBuildTask
+	const args = createSourceBuildArgs(names, hasVitePlus, force, sourceBuildTask)
 	if (hasVitePlus) {
 		// Resolve only this checkout's installation; a consumer/global vp must not own its tasks.
 		const packagePath = resolve(checkout.root, 'node_modules/vite-plus/package.json')
 		const installed = JSON.parse(readFileSync(packagePath, 'utf8')) as { bin: { vp: string } }
 		const executable = resolve(dirname(packagePath), installed.bin.vp)
 		for (const invocation of args) {
-			await runInherited(process.execPath, [executable, ...invocation], checkout.root)
+			await runInherited(
+				process.execPath,
+				[executable, ...invocation],
+				checkout.root,
+				sourceBuildTask ? names : undefined,
+			)
 		}
 	} else {
 		for (const invocation of args) {
@@ -903,12 +900,20 @@ function readPackageManager(root: string): string | undefined {
 	return packageManager as string | undefined
 }
 
-async function runInherited(command: string, args: string[], cwd: string) {
+async function runInherited(
+	command: string,
+	args: string[],
+	cwd: string,
+	targets?: readonly string[],
+) {
 	const { spawn } = await import('node:child_process')
 	await new Promise<void>((resolvePromise, reject) => {
 		const child = spawn(command, args, {
 			cwd,
-			env: sourceChildEnvironment(cwd),
+			env: {
+				...sourceChildEnvironment(cwd),
+				PLUXEL_SOURCE_BUILD_TARGETS: targets && JSON.stringify(targets),
+			},
 			stdio: 'inherit',
 			shell: process.platform === 'win32',
 		})

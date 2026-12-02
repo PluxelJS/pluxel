@@ -36,6 +36,7 @@ export interface SourcePackageManifest {
 	peerDependenciesMeta?: Record<string, { optional?: boolean }>
 	pluxel?: {
 		sourceBuild?: boolean
+		sourceBuildTask?: string
 		[key: string]: unknown
 	}
 }

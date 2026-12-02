@@ -52,6 +52,7 @@
 	},
 	"packageManager": "pnpm@11.28.10",
 	"pluxel": {
+		"sourceBuildTask": "source:compile",
 		"dev": {
 			"default": "plugin-host",
 			"plugin-host": {

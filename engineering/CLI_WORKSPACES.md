@@ -40,7 +40,7 @@ Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。�
 
 source install/build/commit 按 canonical checkout 路径排序锁住整个来源图，共享 provider 串行、独立图可并行。install 持同锁调用内部 build，失败也等待各层已启动操作 settle 后释放；install marker 仅表示未完成。坏锁/无活持有者不自动接管，防止仍在写的子进程失去所有权。操作者显式处理。直接上游 vp/verify 和 source 返回后的 consumer task 不在锁内。
 
-执行层级来自 package/nested source edges，同层独立 checkout 并行。优先交精确目标给 provider 的 Vite+ graph/cache；force 才 `--no-cache`。根声明 vite-plus 时用 Node 执行根本地 vp run package#build，避免 pnpm exec 的隐式安装，其他 provider 用通用 pnpm recursive filter。子进程移除继承 `COREPACK_ROOT`，并把 `PNPM_CONFIG_WORKSPACE_DIR` 设为自身根，保留各仓精确 pnpm 和 catalog。
+执行层级来自 package/nested source edges，同层独立 checkout 并行。优先交精确目标给 provider 的 Vite+ graph/cache；force 才 `--no-cache`。上游根可通过 `package.json` 的 `pluxel.sourceBuildTask` 声明 Vite+ 聚合任务。CLI 以 `PLUXEL_SOURCE_BUILD_TARGETS` 传入选中包名的 JSON 数组。本仓的 `source:compile` 对选中包声明显式任务边，共享前置任务执行一次。其他 Vite+ 上游用各自的本地 `vp run package#build`，其他包管理工作区用 pnpm recursive filter。子进程移除继承 `COREPACK_ROOT`，并把 `PNPM_CONFIG_WORKSPACE_DIR` 设为自身根，保留各仓精确 pnpm 和 catalog。
 
 source 不改变 workspace membership/release。单仓 workspace 命令只写 pnpm-workspace patterns；单包无文件时仅 root，添加成员前创建 workspace 文件。发现按正向 glob 固定前缀裁无关树，坏 manifest/读目录失败中止，scan 候选仍需显式加入。runtime 动态来源只发布 file entry，和开发 package overlay 分属两条生命周期。
 
