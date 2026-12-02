@@ -56,7 +56,7 @@ describe('inspection and transform semantic parity', () => {
 				code,
 				id,
 			)
-			const inspected = await inspectPluginSource({ moduleId: id, root, sourceSpaces })
+			const inspected = await inspectPluginSource({ moduleIds: [id], root, sourceSpaces })
 			const expected = packageRoot
 				? { entry: { kind: 'package-root', packageName: '@fixture/parity' }, exportName: 'Owner' }
 				: {
@@ -124,7 +124,7 @@ describe('inspection and transform semantic parity', () => {
 		})
 		await expect(
 			inspectPluginSource({
-				moduleId: fixture.getPath('plugin.ts'),
+				moduleIds: [fixture.getPath('plugin.ts')],
 				root: fixture.getPath(),
 				maxFiles: 1,
 			}),

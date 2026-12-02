@@ -1,31 +1,27 @@
 #!/usr/bin/env node
 import { cli, define, lazy, type SubCommandable } from 'gunshi'
+import { agentHostCommands, printCommandFailure } from '@pluxel/agent-sdk/internal/cli'
 import pkg from '../package.json'
 import { renderCliHeader } from './render-header'
 import {
+	agentCommandDefinition,
 	buildCommandDefinition,
-	configCommandDefinition,
 	databaseCommandDefinition,
 	devCommandDefinition,
+	devStatusDefinition,
 	distributionCommandDefinition,
 	docsCommandDefinition,
 	i18nCommandDefinition,
 	newCommandDefinition,
+	findPluginSourcesDefinition,
 	publishCommandDefinition,
 	sourceCommandDefinition,
 	workspaceCommandDefinition,
 } from './command-manifest'
 import { vaultCommandDefinition } from './vault-manifest'
-import {
-	scriptCommand,
-	normalizeDevArgs,
-	isControlCommandPath,
-	printCommandFailure,
-} from '@pluxel/agent-sdk/internal/cli'
 
 const commands = new Map<string, SubCommandable>([
-	['script', scriptCommand],
-	['config', define(configCommandDefinition)],
+	[agentCommandDefinition.name, define(agentCommandDefinition)],
 	['vault', define(vaultCommandDefinition)],
 	[
 		'cmd',
@@ -113,6 +109,13 @@ const rootCommand = define({
 	},
 })
 
+function isHostAgentCommand(path: readonly string[]): boolean {
+	return (
+		path[0] === 'agent' &&
+		(path[1] === devStatusDefinition.name || agentHostCommands.has(path[1] ?? ''))
+	)
+}
+
 async function main() {
 	let failureReported = false
 	try {
@@ -127,29 +130,36 @@ async function main() {
 			await runPncat(argv.slice(1))
 			return
 		}
-		const nextArgv = argv.length === 0 ? ['--help'] : argv
-		await cli(normalizeDevArgs(nextArgv), rootCommand, {
+		if (argv.length === 0 || (argv.length === 1 && argv[0] === 'agent')) argv.push('--help')
+		await cli(argv, rootCommand, {
 			name: pkg.name ?? 'pluxel',
 			version: pkg.version,
+			strict: argv[0] === 'agent' && !isHostAgentCommand(argv),
 			renderHeader: renderCliHeader,
 			subCommands: commands,
 			onBeforeCommand(ctx) {
 				// Run before Gunshi's global decorator renders validation errors on stdout.
+				const [group, command] = ctx.commandPath
+				const acceptsNoOperands =
+					group === 'dev' ||
+					(group === 'agent' &&
+						!isHostAgentCommand(ctx.commandPath) &&
+						command !== findPluginSourcesDefinition.name)
 				if (
-					isControlCommandPath(ctx.commandPath, ctx.validationError) &&
-					!ctx.values.help &&
-					!ctx.values.version &&
-					ctx.validationError
+					acceptsNoOperands &&
+					(ctx.positionals.length > ctx.commandPath.length || ctx.rest.length > 0)
 				)
-					throw ctx.validationError
+					throw (
+						ctx.validationError?.errors[0] ??
+						new Error('Unexpected argument; check the selected command’s --help')
+					)
+				if (ctx.validationError && !ctx.values.help && !ctx.values.version) {
+					if (isHostAgentCommand(ctx.commandPath)) throw ctx.validationError
+					if (group === 'agent' || group === 'dev') throw ctx.validationError.errors[0]
+				}
 			},
 			async onErrorCommand(ctx, error) {
-				if (
-					!isControlCommandPath(ctx.commandPath, ctx.validationError) ||
-					ctx.values.help ||
-					ctx.values.version
-				)
-					return
+				if (!isHostAgentCommand(ctx.commandPath) || ctx.values.help || ctx.values.version) return
 				await printCommandFailure(ctx.log, error, error === ctx.validationError)
 				failureReported = true
 			},

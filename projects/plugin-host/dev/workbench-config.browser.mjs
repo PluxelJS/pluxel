@@ -44,8 +44,8 @@ async function consoleRead(file, exportName = 'default', input) {
 		process.execPath,
 		[
 			resolve(repository, 'packages/cli/bin/pluxel.mjs'),
-			'script',
-			'run',
+			'agent',
+			'run-script',
 			resolve(project, 'dev', file),
 			'--export',
 			exportName,

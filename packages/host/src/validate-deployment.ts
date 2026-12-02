@@ -232,7 +232,7 @@ async function validateDeployment(
 					const key = pluginNodeIndexKey(owner)
 					const node = formatPluginNodeReference(owner)
 					if (owner.variant === 'fork' && !activeForks.has(key)) {
-						if (selectedOwner)
+						if (selectedOwner || saved.has(key))
 							nodes.push({ node, status: 'unverified', reason: 'Fork is not deployed' })
 						continue
 					}

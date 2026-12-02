@@ -3,7 +3,7 @@ title: Vite 项目脚本与 HMR
 description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实插件和 Context，并控制源码更新批次。
 ---
 
-项目脚本由目标 Vite 的现有 ModuleRunner 加载。它与应用共享 Plugin constructor、服务声明和模块身份。配置、插件、策略与日志使用 [Script SDK](./scripts.md)，异步控制操作成功直接返回值，失败抛出 `ScriptError`。`sdk.plugin(Constructor.nodeAddress())` 按当前实现选择节点，并通过 `.instance()` 借用受守卫的实例；通过 `pluxel dev sync` 取得[控制类型与配置源码描述](./plugin-control.md)后，生成提供者的 `.nodeAddress()` 通过同一入口提供准确配置类型。脱离 Vite 的部署使用同一 SDK 的上传执行。
+项目脚本由目标 Vite 的现有 ModuleRunner 加载。它与应用共享 Plugin constructor、服务声明和模块身份。配置、插件、策略与日志使用 [Script SDK](./scripts.md)，异步控制操作成功直接返回值，失败抛出 `ScriptError`。`sdk.plugin(Constructor.nodeAddress())` 按当前实现选择节点，并通过 `.instance()` 借用受守卫的实例；通过 `pluxel agent sync-control` 取得[控制类型与配置源码描述](./plugin-control.md)后，生成提供者的 `.nodeAddress()` 通过同一入口提供准确配置类型。脱离 Vite 的部署使用同一 SDK 的上传执行。
 
 源码定位使用 `@pluxel/agent-sdk` 的普通函数，直接运行 Node；声明、Part、Schema 和应用输入的查询见[源码查询](./inspection.md)。
 
@@ -12,24 +12,24 @@ description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实�
 ## 推荐工作流程
 
 ```sh
-vp exec pluxel dev status
-vp exec pluxel script run host/web/dev/inspect.ts --receipt-file inspect.receipt
+vp exec pluxel agent show-dev-status
+vp exec pluxel agent run-script host/web/dev/inspect.ts --receipt-file inspect.receipt
 ```
 
 先确认 profile、Vite root、instanceId 与 `application.state`。修改运行中应用的多个文件前暂停 HMR，完成检查后 apply 并核对应用报告与实际行为。命令在 stderr 先输出 `{ stage: 'prepared', receipt }`，接纳后输出 `{ stage: 'accepted', receipt }`；stdout 保留一个最终 `{ ok: true, value: { receipt, run } }` JSON。命令失败使用 `{ ok: false, error }`，已准备的 receipt 保留在 error 中。保存 receipt，后续查询和取消始终定位原实例。
 
 ```sh
-vp exec pluxel script result --receipt-file inspect.receipt
-vp exec pluxel script cancel --receipt-file inspect.receipt
+vp exec pluxel agent get-script-result --receipt-file inspect.receipt
+vp exec pluxel agent cancel-script --receipt-file inspect.receipt
 ```
 
-`script run` 和 `dev hmr` 都可在提交前保存 receipt，文件路径相对终端当前目录。创建、失败与恢复规则统一见[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)。
+`agent run-script` 和 `agent control-hmr` 都可在提交前保存 receipt，文件路径相对终端当前目录。创建、失败与恢复规则统一见[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)。
 
-CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。`dev status/instances/hmr` 和本地 `script run` 查询现有实例，`pluxel dev` 才负责启动或复用配置的开发服务。
+CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录和 socket 受当前用户文件权限保护；Vite 的公共 HTTP listener 不提供脚本执行。开发实例查询、HMR 控制和本地脚本使用 `pluxel agent` 操作现有实例。启动或复用配置的开发服务使用 `pluxel dev`。
 
-`dev status/instances/hmr/sync` 和 `script run` 的参数缺失、未知选项和多余位置参数统一在 stdout 输出单个 `{ ok: false, error: { code: 'invalid_input', message } }`，退出码为 `1`，stderr 不输出额外文本诊断。`--help` 保持普通帮助文本。
+开发控制台命令的参数缺失、未知选项或多余位置参数会在 stdout 输出单个 `{ ok: false, error: { code: 'invalid_input', message } }`，退出码为 `1`。用 `pluxel agent --help` 查看操作，用 `pluxel agent run-script --help` 查看脚本参数。 [终端命令](./agent-sdk.md#终端命令)
 
-未知 `dev` 子命令同样返回 `invalid_input` JSON。多个实例时，错误列出 `candidates` 并提示使用 `--instance`；保持原 `--root` 和 `--profile`，不要自动选第一个实例。提交结果不确定时，提示使用原 receipt 的查询命令，不建议重新提交。
+多个实例时，错误列出 `candidates` 并提示使用 `--instance`；保持原 `--root` 和 `--profile`，不要自动选第一个实例。提交结果不确定时，提示使用原 receipt 的查询命令，不建议重新提交。
 
 默认发现会跳过 socket 已消失或拒绝连接的实例。发现记录损坏或版本不匹配时，错误 `context` 包含 `root`、`recordFile`，协议错误另含 `expectedProtocol` / `actualProtocol`。默认发现会报告这些记录；已知 `--instance` 或原 receipt 只读取目标记录，无关坏记录不阻断它。核对路径与进程后可显式清理已废弃记录；客户端不自动删除。客户端与目标使用同一版本的脚本控制协议。
 
@@ -38,11 +38,11 @@ CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录�
 ## HMR 批次控制
 
 ```sh
-vp exec pluxel dev hmr pause
+vp exec pluxel agent control-hmr pause
 # 编辑源码并完成静态检查
-vp exec pluxel dev hmr apply
-vp exec pluxel script run host/web/dev/inspect.ts
-vp exec pluxel dev hmr resume
+vp exec pluxel agent control-hmr apply
+vp exec pluxel agent run-script host/web/dev/inspect.ts
+vp exec pluxel agent control-hmr resume
 ```
 
 `pause` 等待已接纳批次结算，然后保持 `paused`，watcher 继续收集变化。`apply` 应用有限的一批待处理变化，完成后仍保持暂停。`resume` 完成有限待处理工作后回到 `auto`。失败时保持暂停修复；成功且原来为自动模式时才恢复。
@@ -78,8 +78,8 @@ export const add = (async (sdk, run) => {
 ```
 
 ```sh
-vp exec pluxel script run host/web/dev/inspect.ts
-vp exec pluxel script run host/web/dev/inspect.ts --export add --input '"测试待办事项"'
+vp exec pluxel agent run-script host/web/dev/inspect.ts
+vp exec pluxel agent run-script host/web/dev/inspect.ts --export add --input '"测试待办事项"'
 ```
 
 项目与上传脚本统一使用 `Script` 和 `satisfies`；输入从 unknown 校验。`Provider.nodeAddress(id?)` 取得默认节点或 fork 地址，`sdk.plugin(address)` 同步选择目标。成功值直接使用，默认让异常中断后续步骤，需要恢复时按[自动化脚本](./scripts.md#失败取消和释放)捕获。源码屏障结算后，执行器完成 TypeScript 检查并核对真实缓存模块的原始输入，声明或源码变化时会明确失败。返回 JSON 或共享的顶层 Result，由执行边界编码；实例、Context、函数和其他运行句柄留在目标进程。

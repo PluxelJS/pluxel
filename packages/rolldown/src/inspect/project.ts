@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
-import { dirname, resolve, relative, isAbsolute } from 'node:path'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { dirname, resolve, relative, isAbsolute, sep } from 'node:path'
 import {
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
@@ -16,6 +16,7 @@ import type {
 } from '../rolldown/plugins/pluginSemanticsPlugin'
 import type { inspectOwnerConfigs } from './config'
 import type { ConfigSourceSymbol } from '../rolldown/plugins/configSourcePlugin'
+import { hasPluginSourceEntry } from '../source-exports'
 import {
 	discoverPackages,
 	isInspectionPackageName,
@@ -24,6 +25,7 @@ import {
 } from './workspace'
 import {
 	InspectionError,
+	type FindPluginsOptions,
 	type Inspection,
 	type InspectionConfigDeclaration,
 	type InspectionDiagnostic,
@@ -67,6 +69,42 @@ type Occurrence = {
 	mount?: InspectionSourceLocation
 }
 type LoadedPackage = { pkg?: WorkspacePackage; semantic: InspectedPluginPackage }
+type FoundDefinition = InspectedPluginPackage['definitions'][number]
+type PluginTarget = PluginDefinitionAddress | InspectionPluginSummary | string
+
+/** Find all declarations in the named packages and directories, or throw if discovery fails. */
+export async function findPlugins(
+	targets: readonly string[],
+	input: FindPluginsOptions = {},
+): Promise<readonly InspectionPluginSummary[]> {
+	validateObject(input, ['root', 'application', 'signal'])
+	if (!Array.isArray(targets) || targets.length === 0)
+		invalid('Pass at least one package or directory')
+	const names = new Set<string>()
+	const directories = new Set<string>()
+	for (const target of targets) {
+		if (typeof target !== 'string' || !target.trim()) invalid('Expected a package or directory')
+		if (
+			isAbsolute(target) ||
+			target === '.' ||
+			target === '..' ||
+			(!target.startsWith('@') && (target.includes('/') || target.includes(sep)))
+		)
+			directories.add(target)
+		else if (isInspectionPackageName(target)) names.add(target)
+		else invalid(`Expected an npm package name or a directory path such as ./plugins: ${target}`)
+	}
+	const application = copyApplication(input.application)
+	const options = {
+		root: input.root === undefined ? process.cwd() : input.root,
+		signal: input.signal,
+	}
+	const result = await runInspection(options, async (snapshot) => {
+		if (application) await snapshot.selectApplication(application)
+		return snapshot.findTargets([...names], directories)
+	})
+	return result.data
+}
 
 export async function inspectProject(
 	input: InspectionPageOptions,
@@ -120,25 +158,24 @@ export async function listPlugins(
 }
 
 export function inspectPlugin(
-	target: PluginDefinitionAddress | string,
-	options: InspectionPluginOptions & { readonly include?: readonly [] },
+	target: PluginTarget,
+	options?: InspectionPluginOptions & { readonly include?: readonly [] },
 ): Promise<Inspection<InspectionPluginReport<readonly []>>>
 export function inspectPlugin<const S extends readonly InspectionPluginSection[]>(
-	target: PluginDefinitionAddress | string,
+	target: PluginTarget,
 	options: InspectionPluginOptions & { readonly include: S },
 ): Promise<Inspection<InspectionPluginReport<S>>>
 export function inspectPlugin<const S extends readonly InspectionPluginSection[]>(
-	target: PluginDefinitionAddress | string,
+	target: PluginTarget,
 	options: InspectionPluginOptions & { readonly include?: S },
 ): Promise<Inspection<InspectionPluginReport<readonly S[number][]>>>
 export async function inspectPlugin<
 	const S extends readonly InspectionPluginSection[] = readonly [],
 >(
-	target: PluginDefinitionAddress | string,
+	target: PluginTarget,
 	input: InspectionPluginOptions & {
 		readonly include?: S
-		readonly partPath?: readonly string[]
-	},
+	} = {},
 ): Promise<Inspection<InspectionPluginReport<S>>> {
 	validateObject(input, ['root', 'signal', 'include', 'partPath', 'application'])
 	const options = { ...input }
@@ -152,25 +189,35 @@ export async function inspectPlugin<
 	const partPath = Array.from(options.partPath ?? [])
 	if (partPath.some((part) => typeof part !== 'string' || !part))
 		invalid('partPath must contain non-empty field names')
-	const address = definitionTarget(target)
-	const application = copyApplication(options.application)
-	if (!application && (address.entry.kind === 'source-entry' || include.includes('inputs')))
-		invalid('An explicit application is required for inputs and source-entry queries.')
-	return runInspection(options, async (snapshot) => {
-		const root = snapshot.root
-		const loaded = application
-			? await snapshot.applicationTarget(address, application)
-			: await snapshot.load(
-					await resolveInspectionPackage(
-						root,
-						(address.entry as { packageName: string }).packageName,
-						await snapshot.packages(),
-					),
-				)
+	const located = typeof target === 'object' && target !== null && 'declaration' in target
+	const address = definitionTarget(located ? target.definition : target)
+	const declarationFile = located ? target.declaration?.file : undefined
+	if (located && (typeof declarationFile !== 'string' || !isAbsolute(declarationFile)))
+		invalid('Expected a discovered Plugin with an absolute declaration file')
+	const context = located ? target.context : undefined
+	if (located && (typeof context?.root !== 'string' || !isAbsolute(context.root)))
+		invalid('Expected a discovered Plugin with an absolute context.root')
+	const root = options.root === undefined ? (context?.root ?? process.cwd()) : options.root
+	const application = copyApplication(
+		options.application === undefined ? context?.application : options.application,
+	)
+	if (!application && include.includes('inputs'))
+		invalid('An explicit application is required for input inspection.')
+	return runInspection({ root, signal: options.signal }, async (snapshot) => {
+		if (application) await snapshot.selectApplication(application)
+		const loaded = await snapshot.target(address, declarationFile)
 		const pkg = loaded.pkg
 		const definition = loaded.semantic.definitions.find((item) =>
 			sameDefinition(item.definition, address),
 		)
+		if (declarationFile !== undefined && definition?.moduleId !== declarationFile)
+			throw new InspectionError(
+				'source_changed',
+				`Plugin is no longer declared at ${declarationFile}. Run findPlugins again.`,
+				{
+					context: { reference: reference(address), file: declarationFile },
+				},
+			)
 		if (!definition)
 			throw new InspectionError(
 				'plugin_not_found',
@@ -397,7 +444,9 @@ async function runInspection<T>(
 	let root: string
 	try {
 		root = await realpath(declaredRoot)
-		await discoverPackages(root, { signal: options.signal })
+		const rootStat = await stat(root)
+		if (!rootStat.isDirectory())
+			throw new InspectionError('project_not_found', `Project directory not found: ${declaredRoot}`)
 	} catch (cause) {
 		checkSignal(options.signal)
 		throw normalizeError(cause, 'project_not_found')
@@ -565,22 +614,23 @@ class Snapshot {
 		const id = await realpath(moduleId)
 		let pending = this.loadedModules.get(id)
 		if (!pending) {
-			pending = (async () => {
-				const { inspectPluginSource } = await import('../rolldown/plugins/pluginSemanticsPlugin')
-				const semantic = await inspectPluginSource({
-					moduleId: id,
-					root: this.application!.root,
-					sourceSpaces: this.application!.sourceSpaces.filter((space) => space.name !== 'app'),
-					resolve: this.resolve,
-					readSource: (file) => this.read(file),
-					signal: this.signal,
-				})
-				this.observe(semantic.files)
-				return semantic
-			})().catch((cause) => this.failRead(cause))
+			pending = this.sourceModules([id]).catch((cause) => this.failRead(cause))
 			this.loadedModules.set(id, pending)
 		}
 		return pending
+	}
+	private async sourceModules(moduleIds: readonly string[]): Promise<InspectedPluginPackage> {
+		const { inspectPluginSource } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+		const semantic = await inspectPluginSource({
+			moduleIds,
+			root: this.application?.root ?? this.root,
+			sourceSpaces: this.application?.sourceSpaces.filter((space) => space.name !== 'app'),
+			resolve: this.resolve,
+			readSource: (file) => this.read(file),
+			signal: this.signal,
+		})
+		this.observe(semantic.files)
+		return semantic
 	}
 	async selectApplication(
 		selection: InspectionApplicationSelection,
@@ -601,12 +651,36 @@ class Snapshot {
 		this.application = { root, entry, sourceSpaces }
 		return this.application
 	}
-	async applicationTarget(
-		address: PluginDefinitionAddress,
-		selection: InspectionApplicationSelection,
-	): Promise<LoadedPackage> {
-		const { entry, sourceSpaces } = await this.selectApplication(selection)
+	private checkApplicationRoot(file: string, pkg: WorkspacePackage | undefined) {
+		if (this.application || !pkg || pkg.root === this.root || !containsFile(this.root, pkg.root))
+			return
+		throw new InspectionError(
+			'invalid_input',
+			`Choose the application root for ${file}. The lookup root ${this.root} contains a nested package at ${pkg.root}. If that package is the application, use --root ${pkg.root} with targets relative to it. For an application spanning packages, pass its root and entry in the SDK application option, or use --root with --app-entry.`,
+			{ context: { root: this.root, packageRoot: pkg.root, file } },
+		)
+	}
+	async target(address: PluginDefinitionAddress, declarationFile?: string): Promise<LoadedPackage> {
 		if (address.entry.kind !== 'source-entry') {
+			if (declarationFile !== undefined) {
+				const pkg = await this.packageFor(declarationFile)
+				if (pkg?.manifest.name !== address.entry.packageName)
+					throw new InspectionError(
+						'source_changed',
+						`Source no longer belongs to ${address.entry.packageName}: ${declarationFile}`,
+					)
+				return this.load(pkg)
+			}
+			if (!this.application)
+				return this.load(
+					await resolveInspectionPackage(
+						this.root,
+						address.entry.packageName,
+						await this.packages(),
+						{ signal: this.signal },
+					),
+				)
+			const { entry } = this.application
 			const specifier =
 				address.entry.packageName +
 				(address.entry.kind === 'package-subpath' ? address.entry.subpath.slice(1) : '')
@@ -625,12 +699,26 @@ class Snapshot {
 			return this.load(pkg)
 		}
 		const sourceEntry = address.entry
+		const sourceSpaces = this.application?.sourceSpaces ?? [{ name: 'app', root: this.root }]
 		const selectedSpace = sourceSpaces.find((space) => space.name === sourceEntry.sourceSpace)
-		if (!selectedSpace) invalid(`Unknown source space: ${address.entry.sourceSpace}`)
-		const file = await realpath(resolve(selectedSpace.root, address.entry.path))
-		const semantic = await this.sourceModule(file)
+		if (!selectedSpace)
+			invalid(
+				`Unknown source space: ${sourceEntry.sourceSpace}. Provide the application's sourceSpaces.`,
+			)
+		const moduleId = await realpath(
+			declarationFile ?? resolve(selectedSpace.root, address.entry.path),
+		).catch((cause) => {
+			if (declarationFile !== undefined && isMissing(cause))
+				throw new InspectionError(
+					'source_changed',
+					`Plugin source disappeared: ${declarationFile}`,
+					{ cause },
+				)
+			throw cause
+		})
+		const semantic = await this.sourceModule(moduleId)
 		const canonical = semantic.definitions.find(
-			(item) => item.definition.exportName === address.exportName && item.moduleId === file,
+			(item) => item.definition.exportName === address.exportName && item.moduleId === moduleId,
 		)
 		if (canonical && !sameDefinition(canonical.definition, address))
 			throw new InspectionError(
@@ -638,7 +726,9 @@ class Snapshot {
 				'The requested source address differs from its canonical Plugin identity.',
 				{ context: { reference: reference(canonical.definition) } },
 			)
-		return { semantic, pkg: await this.packageFor(file) }
+		const pkg = await this.packageFor(moduleId)
+		if (canonical) this.checkApplicationRoot(moduleId, pkg)
+		return { semantic, pkg }
 	}
 	private async selectedPackages(
 		names: readonly string[] | undefined,
@@ -664,6 +754,90 @@ class Snapshot {
 			}
 		}
 		return packages
+	}
+	async findTargets(
+		names: readonly string[],
+		directories: ReadonlySet<string>,
+	): Promise<readonly InspectionPluginSummary[]> {
+		const origins = new Map<string, string>()
+		const found: InspectionPluginSummary[] = []
+		const add = (definition: FoundDefinition) => {
+			if (firstDefinition(origins, definition)) found.push(summary(definition, this))
+		}
+		const packages = await this.selectedPackages(names)
+		for (const pkg of packages) {
+			if (!hasPluginSourceEntry(pkg.manifest.exports))
+				throw new InspectionError(
+					'analysis_unavailable',
+					`Package ${pkg.manifest.name} exposes no public author source entry. Select its source checkout, or use openControl for generated control material.`,
+					{ context: { file: pkg.manifestPath } },
+				)
+			const { semantic } = await this.load(pkg)
+			for (const definition of semantic.definitions) add(definition)
+		}
+		if (directories.size > 0) await this.findDirectories(directories, add)
+		return found.sort((a, b) => compare(a.reference, b.reference))
+	}
+
+	private async findDirectories(
+		targets: ReadonlySet<string>,
+		add: (item: FoundDefinition) => void,
+	) {
+		const { semanticHint } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+		const pending: { directory: string; inPluginPackage?: boolean }[] = []
+		for (const target of targets) {
+			const path = resolve(this.root, target)
+			const directory = await realpath(path).catch((cause) => {
+				throw new InspectionError('invalid_input', `Cannot open directory: ${path}`, { cause })
+			})
+			const info = await stat(directory)
+			if (!info.isDirectory()) invalid(`Expected a directory: ${path}`)
+			pending.push({ directory })
+		}
+		const visited = new Set<string>()
+		const modules = new Set<string>()
+		while (pending.length > 0) {
+			checkSignal(this.signal)
+			const next = pending.pop()!
+			const { directory } = next
+			if (visited.has(directory)) continue
+			visited.add(directory)
+			const entries = await readdir(directory, { withFileTypes: true })
+			let inPluginPackage = next.inPluginPackage
+			if (inPluginPackage === undefined || entries.some((entry) => entry.name === 'package.json')) {
+				const pkg = await this.packageFor(resolve(directory, 'package.json'))
+				const published =
+					pkg && hasPluginSourceEntry(pkg.manifest.exports) ? await this.load(pkg) : undefined
+				const definitions = published?.semantic.definitions ?? []
+				inPluginPackage = definitions.length > 0
+				for (const item of definitions) {
+					if (containsFile(directory, item.moduleId)) add(item)
+				}
+			}
+			for (const entry of entries) {
+				const path = resolve(directory, entry.name)
+				if (entry.isDirectory()) {
+					if (entry.name !== 'node_modules' && entry.name !== 'dist' && !entry.name.startsWith('.'))
+						pending.push({ directory: path, inPluginPackage })
+				} else if (
+					!inPluginPackage &&
+					entry.isFile() &&
+					/\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name) &&
+					!/\.d\.[cm]?ts$/.test(entry.name)
+				) {
+					if (semanticHint(await this.read(path))) modules.add(path)
+				}
+			}
+		}
+		if (modules.size > 0) {
+			const semantic = await this.sourceModules([...modules].sort(compare))
+			for (const item of semantic.definitions) {
+				if (!modules.has(item.moduleId)) continue
+				if (!this.application && item.definition.entry.kind === 'source-entry')
+					this.checkApplicationRoot(item.moduleId, await this.packageFor(item.moduleId))
+				add(item)
+			}
+		}
 	}
 	async sources(
 		options: InspectionDiscoveryOptions,
@@ -766,17 +940,9 @@ class Snapshot {
 		const seen = new Map<string, string>()
 		const unique: LoadedPackage[] = []
 		for (const loaded of sources) {
-			const definitions = loaded.semantic.definitions.filter((definition) => {
-				const key = pluginDefinitionIndexKey(definition.definition)
-				const previous = seen.get(key)
-				if (previous && previous !== definition.moduleId)
-					throw new InspectionError(
-						'analysis_unavailable',
-						'Conflicting physical sources for one Plugin definition.',
-					)
-				seen.set(key, definition.moduleId)
-				return previous === undefined
-			})
+			const definitions = loaded.semantic.definitions.filter((definition) =>
+				firstDefinition(seen, definition),
+			)
 			unique.push({ ...loaded, semantic: { ...loaded.semantic, definitions } })
 		}
 		return { sources: unique, gaps }
@@ -984,23 +1150,54 @@ function configDeclarations(
 	return declarations
 }
 
-function summary(
-	definition: InspectedPluginPackage['definitions'][number],
-	snapshot: Snapshot,
-): InspectionPluginSummary {
-	return {
+function summary(definition: FoundDefinition, snapshot: Snapshot): InspectionPluginSummary {
+	const application = snapshot.application
+	const declaration = {
 		definition: definition.definition,
 		reference: reference(definition.definition),
 		exportName: definition.definition.exportName,
 		className: definition.className,
-		kind: definition.kind,
 		declaration: snapshot.location(definition.moduleId, definition.start, definition.end),
+		context: {
+			root: snapshot.root,
+			...(application && {
+				application: {
+					root: application.root,
+					entry: application.entry,
+					sourceSpaces: application.sourceSpaces.filter((space) => space.name !== 'app'),
+				},
+			}),
+		},
 	}
+	if (definition.kind === 'abstract') return { ...declaration, kind: 'abstract', nodeAddress: null }
+	return {
+		...declaration,
+		kind: 'plugin',
+		nodeAddress: { definition: definition.definition, variant: 'default' },
+	}
+}
+function containsFile(directory: string, file: string): boolean {
+	const path = relative(directory, file)
+	return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)
+}
+function firstDefinition(seen: Map<string, string>, item: FoundDefinition): boolean {
+	const key = pluginDefinitionIndexKey(item.definition)
+	const previous = seen.get(key)
+	if (previous !== undefined && previous !== item.moduleId)
+		throw new InspectionError(
+			'analysis_unavailable',
+			'Conflicting physical sources for one Plugin definition.',
+			{
+				context: { reference: reference(item.definition), first: previous, second: item.moduleId },
+			},
+		)
+	seen.set(key, item.moduleId)
+	return previous === undefined
 }
 function reference(definition: PluginDefinitionAddress): string {
 	return formatPluginDefinitionReference(definition)
 }
-function definitionTarget(target: PluginDefinitionAddress | string): PluginDefinitionAddress {
+function definitionTarget(target: unknown): PluginDefinitionAddress {
 	try {
 		return typeof target === 'string'
 			? parsePluginDefinitionReference(target)

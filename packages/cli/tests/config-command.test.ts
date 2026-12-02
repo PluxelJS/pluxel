@@ -37,7 +37,7 @@ Plugin()(Bot)
 __setPluginConfig(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema})
 __setPluginDefinition(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Bot'}})
 export class Chart extends BasePlugin {}
-Plugin()(Chart)
+Plugin({forkable:true})(Chart)
 __setPluginConfig(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema:v.object({label:v.optional(v.string(),'report')})})
 __setPluginDefinition(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Chart'}})
 export default (startup) => {
@@ -59,7 +59,7 @@ export default (startup) => {
 				process.execPath,
 				[
 					resolve(import.meta.dirname, '../dist/cli.mjs'),
-					'config',
+					'agent',
 					command,
 					'--root',
 					root,
@@ -67,7 +67,7 @@ export default (startup) => {
 				],
 				{ cwd: root },
 			)
-		const validate = (...args: string[]) => config('validate', ...args)
+		const validate = (...args: string[]) => config('validate-config', ...args)
 		await writeFile(join(root, 'pluxel.yaml'), source('!bigint 1'))
 		const structural = await validate()
 		expect(JSON.parse(structural.stdout)).toMatchObject({
@@ -114,18 +114,12 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 			stdout: expect.stringContaining('PLUXEL_TEST_VAULT_TOKEN'),
 		})
 		await writeFile(join(root, 'test.env'), 'PLUXEL_TEST_VAULT_TOKEN=synthetic-fixture\n')
-		const strict = await validate(
-			'--application',
-			'app.mjs',
-			'--no-env',
-			'--strict',
-			'--env-file',
-			'test.env',
-		)
+		const withBindings = ['--application', 'app.mjs', '--no-env', '--env-file', 'test.env']
+		const strict = await validate(...withBindings, '--strict')
 		expect(JSON.parse(strict.stdout).vaultBindings).toEqual([])
 		expect(strict.stdout).not.toContain('synthetic-fixture')
 		const effective = await config(
-			'effective',
+			'show-effective-config',
 			'--application',
 			'app.mjs',
 			'--node',
@@ -136,7 +130,7 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 			sources: [{ kind: 'saved', path: ['count'] }],
 		})
 		const schema = await config(
-			'schema',
+			'show-config-schema',
 			'--application',
 			'app.mjs',
 			'--node',
@@ -145,6 +139,34 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 		expect(JSON.parse(schema.stdout)).toMatchObject({
 			type: 'object',
 			properties: { label: { type: 'string' } },
+		})
+		const fork = 'package:offline-test::Chart#fork=tenant'
+		const policyOnly = 'package:offline-test::Chart#fork=spare'
+		const withFork = (deploy: boolean) =>
+			source('!bigint 1') +
+			`  '${fork}': {deploy: ${deploy}, config: {label: 99}}\n  '${policyOnly}': {deploy: false}\n`
+		await writeFile(join(root, 'pluxel.yaml'), withFork(false))
+		const parked = await validate(...withBindings)
+		const report = JSON.parse(parked.stdout)
+		expect(report).toMatchObject({
+			status: 'unverified',
+			policy: { status: 'valid' },
+			vaultBindings: [],
+		})
+		expect(report.nodes).toContainEqual({
+			node: fork,
+			status: 'unverified',
+			reason: 'Fork is not deployed',
+		})
+		expect(report.nodes).not.toContainEqual(expect.objectContaining({ node: policyOnly }))
+		await expect(validate(...withBindings, '--strict')).rejects.toMatchObject({
+			code: 1,
+			stdout: parked.stdout,
+		})
+		await writeFile(join(root, 'pluxel.yaml'), withFork(true))
+		await expect(validate(...withBindings, '--format', 'text')).rejects.toMatchObject({
+			code: 1,
+			stdout: expect.stringContaining(`${fork} — invalid`),
 		})
 		await writeFile(
 			join(root, 'pluxel.yaml'),

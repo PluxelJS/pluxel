@@ -1,25 +1,36 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import {
+	formatPluginNodeReference,
+	parsePluginNodeAddress,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import type {
-	DeploymentSchemaOptions,
+	DeploymentSchemaOptions as HostSchemaOptions,
 	DeploymentValidationOptions as HostValidationOptions,
 	DeploymentValidationReport as HostValidationReport,
 } from '@pluxel/host/internal/validate-deployment'
 
-export type { DeploymentSchemaOptions } from '@pluxel/host/internal/validate-deployment'
+export type DeploymentSchemaOptions = Omit<HostSchemaOptions, 'node'> &
+	Readonly<{ node: string | PluginNodeAddress }>
 export type DeploymentValidationReport = HostValidationReport &
 	Readonly<{
 		/** Invalid findings take precedence over checks that could not be performed. */
 		status: 'valid' | 'invalid' | 'unverified'
 	}>
-export type DeploymentValidationOptions = HostValidationOptions &
+export type DeploymentValidationOptions = Omit<HostValidationOptions, 'node'> &
 	Readonly<{
+		node?: string | PluginNodeAddress
 		/** Validate these candidate contents; file supplies their path for diagnostics. */
 		text?: string
 	}>
 
 type ValidationModule = typeof import('@pluxel/host/internal/validate-deployment')
+
+function nodeReference(node: string | PluginNodeAddress) {
+	return typeof node === 'string' ? node : formatPluginNodeReference(parsePluginNodeAddress(node))
+}
 
 /** Native application loading must bind the target project's Host and Core singletons. */
 async function applicationValidator(root: string): Promise<ValidationModule> {
@@ -51,7 +62,12 @@ async function applicationValidator(root: string): Promise<ValidationModule> {
 export async function validateDeploymentFile(
 	options: DeploymentValidationOptions,
 ): Promise<DeploymentValidationReport> {
-	const input = { ...options, root: resolve(options.root), env: options.env && { ...options.env } }
+	const input = {
+		...options,
+		node: options.node === undefined ? undefined : nodeReference(options.node),
+		root: resolve(options.root),
+		env: options.env && { ...options.env },
+	}
 	const validator =
 		input.application === undefined
 			? await import('@pluxel/host/internal/validate-deployment')
@@ -91,7 +107,12 @@ function validationStatus(report: HostValidationReport): DeploymentValidationRep
 export async function deploymentConfigJsonSchema(
 	options: DeploymentSchemaOptions,
 ): Promise<Readonly<Record<string, unknown>>> {
-	const input = { ...options, root: resolve(options.root), env: options.env && { ...options.env } }
+	const input = {
+		...options,
+		node: nodeReference(options.node),
+		root: resolve(options.root),
+		env: options.env && { ...options.env },
+	}
 	const validator = await applicationValidator(input.root)
 	return validator.deploymentConfigJsonSchema(input)
 }

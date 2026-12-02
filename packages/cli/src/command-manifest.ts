@@ -1,5 +1,5 @@
 import { lazy, type SubCommandable } from 'gunshi'
-import { devCommonArgs, devSubCommands } from '@pluxel/agent-sdk/internal/cli'
+import { agentHostCommands, devCommonArgs } from '@pluxel/agent-sdk/internal/cli'
 
 export const docsCommandArgs = {
 	path: {
@@ -13,6 +13,27 @@ export const docsCommandDefinition = {
 	name: 'docs',
 	description: 'Read Pluxel documentation from the current development source',
 	args: docsCommandArgs,
+} as const
+
+export const findPluginSourcesDefinition = {
+	name: 'find-plugin-sources',
+	description: 'Locate plugin declarations and addresses in packages and directories',
+	args: {
+		targets: {
+			type: 'positional',
+			multiple: true,
+			description: 'One or more npm package names or directory paths (e.g. ./src or .)',
+		},
+		root: { type: 'string', description: 'Root for package and directory lookup (default: cwd)' },
+		'app-entry': {
+			type: 'string',
+			description: 'Source application entry relative to --root (the application source root)',
+		},
+		json: {
+			type: 'boolean',
+			description: 'Print full declarations and structured addresses as JSON',
+		},
+	},
 } as const
 
 export const newCommandArgs = {
@@ -603,8 +624,8 @@ export const workspaceCommandDefinition = {
 } as const
 
 export const devStatusDefinition = {
-	name: 'status',
-	description: 'Inspect application or service state and URLs without starting a service',
+	name: 'show-dev-status',
+	description: 'List matching instances and their application state, or inspect a managed service',
 	args: devCommonArgs,
 } as const
 
@@ -612,16 +633,6 @@ export const devCommandDefinition = {
 	name: 'dev',
 	description: 'Start or reuse the project application or service and display current addresses',
 	args: devCommonArgs,
-	subCommands: new Map<string, SubCommandable>([
-		...devSubCommands,
-		[
-			'status',
-			lazy(
-				() => (ctx) => import('./commands/dev').then((module) => module.devStatusCommand.run!(ctx)),
-				devStatusDefinition,
-			),
-		],
-	]),
 } as const
 
 const configApplicationArgs = {
@@ -648,7 +659,7 @@ const configNodeArg = {
 } as const
 
 export const configValidateDefinition = {
-	name: 'validate',
+	name: 'validate-config',
 	description: 'Validate an offline deployment file and report unverified plugin inputs',
 	args: {
 		...configApplicationArgs,
@@ -664,7 +675,7 @@ export const configValidateDefinition = {
 } as const
 
 export const configEffectiveDefinition = {
-	name: 'effective',
+	name: 'show-effective-config',
 	description: 'Show a Plugin node’s merged inputs, source paths and shadowed values',
 	args: {
 		...configApplicationArgs,
@@ -675,7 +686,7 @@ export const configEffectiveDefinition = {
 } as const
 
 export const configSchemaDefinition = {
-	name: 'schema',
+	name: 'show-config-schema',
 	description: 'Print the Plugin node’s JSON input schema for an IDE',
 	args: {
 		...configApplicationArgs,
@@ -684,30 +695,63 @@ export const configSchemaDefinition = {
 	},
 } as const
 
-export const configCommandDefinition = {
-	name: 'config',
-	description: 'Inspect offline plugin deployment configuration',
-	subCommands: new Map<string, SubCommandable>([
-		[
-			'validate',
-			lazy(
-				() => import('./commands/config').then((module) => module.validateCommand),
-				configValidateDefinition,
-			),
-		],
-		[
-			'effective',
-			lazy(
-				() => import('./commands/config').then((module) => module.configEffectiveCommand),
-				configEffectiveDefinition,
-			),
-		],
-		[
-			'schema',
-			lazy(
-				() => import('./commands/config').then((module) => module.configSchemaCommand),
-				configSchemaDefinition,
-			),
-		],
-	]),
+const agentCommands = new Map<string, SubCommandable>([
+	[
+		findPluginSourcesDefinition.name,
+		lazy(
+			() => import('./commands/plugins').then((module) => module.findPluginSourcesCommand),
+			findPluginSourcesDefinition,
+		),
+	],
+	[
+		configValidateDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.validateCommand),
+			configValidateDefinition,
+		),
+	],
+	[
+		configEffectiveDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.configEffectiveCommand),
+			configEffectiveDefinition,
+		),
+	],
+	[
+		configSchemaDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.configSchemaCommand),
+			configSchemaDefinition,
+		),
+	],
+	[
+		devStatusDefinition.name,
+		lazy(
+			() => (ctx) => import('./commands/dev').then((module) => module.devStatusCommand.run!(ctx)),
+			devStatusDefinition,
+		),
+	],
+	...agentHostCommands,
+])
+
+export const agentCommandDefinition = {
+	name: 'agent',
+	description: 'Discover plugin source, inspect deployment files and operate a selected Host',
+	subCommands: agentCommands,
+	rendering: {
+		usage: async () =>
+			[
+				'USAGE:',
+				'  pluxel agent <command> [arguments]',
+				'',
+				...Array.from(
+					agentCommands,
+					([name, command]) => `  ${name.padEnd(22)}${command.description}`,
+				),
+				'',
+				'Run pluxel agent <command> --help for arguments and options.',
+				'For multi-step tasks, write a Node script that imports @pluxel/agent-sdk.',
+				'For code executed inside a Host, import the Script type from @pluxel/agent-sdk/host.',
+			].join('\n'),
+	},
 } as const

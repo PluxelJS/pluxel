@@ -24,11 +24,11 @@ starter 的 Host package 拥有唯一 Vite/app/build，Web package 只含浏览�
 
 command 在声明目录前台继承终端/退出码，CLI 注入 `PLUXEL_DEV_PROJECT/PROFILE`。控制台捕获 canonical declaring package、profile、root；Pitchfork profile 先按原生 daemon 短服务名筛选，启动再核对完整 ID。同 root/短服务的不同 namespace 多实例仍须 `--instance`，不能越过归属检查。
 
-配置发现止于最近 Git/pnpm workspace；`--root` 选择起点，不绕过已发现配置。无配置时用最近 package root，显式 `--root` 用该目录；此时 `--profile` 失败。普通 dev status/hmr/instances 和本地 script run 只读实例描述和握手，不启动服务。多个匹配实例再明确选择。
+配置发现止于最近 Git/pnpm workspace；`--root` 选择起点，不绕过已发现配置。无配置时用最近 package root，显式 `--root` 用该目录；此时 `--profile` 失败。`pluxel agent` 通过实例描述和握手定位本地目标，服务启动由 `pluxel dev` 管理。多个匹配实例再明确选择。
 
-scripts 默认 true。仅 Pitchfork profile 可设 false（如 docs），启动等待原生 readiness 后重读状态/URL，status 查 Pitchfork；run/instances/--instance 在副作用前报 `unsupported_scripts`，不伪造 Host console。create 只声明真实默认 app/前台 local。
+scripts 默认 true，`show-dev-status` 给出所有匹配实例及其状态。仅 Pitchfork profile 可设 false（如 docs），启动等待原生 readiness 后重读状态和 URL，`show-dev-status` 此时查 Pitchfork。需要控制台的 `run-script`、`control-hmr` 或显式 `--instance` 在副作用前报 `unsupported_scripts`。create 只声明真实默认 app/前台 local。
 
-Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。启动不新增 supervisor/就绪轮询，复用实例时读取当前地址；Pitchfork 始终为可选启动集成。细节见[项目入口](../docs/development/dev-console.md#项目入口与启动方式)。script run、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
+Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。启动不新增 supervisor/就绪轮询，复用实例时读取当前地址；Pitchfork 始终为可选启动集成。细节见[项目入口](../docs/development/dev-console.md#项目入口与启动方式)。`agent run-script`、统一 receipt/输出/退出码归 [Agent Workflow](AGENT_WORKFLOW.md#运行身份失败和预算)，材料 module/exportName 与快照归 [Plugin Control](PLUGIN_CONTROL.md#同步与脚本输入)。
 
 ## Independent source workspaces
 

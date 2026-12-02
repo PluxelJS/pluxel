@@ -13,7 +13,7 @@ import type {
 } from '@pluxel/host/internal/deployment-file'
 import type { ControlCatalog } from '@pluxel/rolldown/internal/control-inspection'
 
-/** Open a local build or synchronized catalog of plugin and service interfaces. */
+/** Inspect a build's control directory or the snapshotRoot returned by syncPluginControl(). */
 export async function openControl(root: string): Promise<ControlCatalog> {
 	const control = await import('@pluxel/rolldown/internal/control-inspection')
 	return control.openControl(root)

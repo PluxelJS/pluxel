@@ -3,11 +3,15 @@ import { requireHostDocumentRetention, requireHostDocuments } from '@pluxel/core
 import type { HostPersistenceRetention } from './persistence'
 export type { HostDocumentStorage } from '@pluxel/core'
 
-/** The storage was re-read and differs from the bytes on which this edit was based. */
+/** The baseline changed or another cooperating writer is publishing a deployment file. */
 export class DeploymentRevisionConflict extends Error {
 	readonly code = 'revision_conflict' as const
-	constructor(readonly revision?: string) {
-		super('Deployment document changed; reload pluxel.yaml before editing')
+	constructor(
+		readonly revision?: string,
+		message = 'Deployment document changed; reload pluxel.yaml before editing',
+		options?: ErrorOptions,
+	) {
+		super(message, options)
 	}
 }
 

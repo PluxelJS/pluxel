@@ -9,15 +9,8 @@ import { SCRIPT_PROTOCOL } from '@pluxel/host/internal/agent/runtime'
 import { chmod, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { dirname, resolve } from 'node:path'
-import { cli as gunshiCli, define } from 'gunshi'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-	scriptCommand,
-	normalizeDevArgs,
-	devCommonArgs,
-	devSubCommands,
-} from '@pluxel/agent-sdk/internal/cli'
-const devCommand = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
+import { runAgentCommand } from './helpers/agent-command'
 import { connectDevInstance, discoverDevInstances, selectDevInstance } from '../src/client/dev'
 import { decodeScriptReceipt } from '../src/client/receipt'
 import { createDevFixture } from './helpers/dev-fixture'
@@ -42,11 +35,7 @@ async function script(root: string, name = 'operation.ts') {
 async function cli(argv: string[], options: { log?(value: string): void } = {}) {
 	const output = options.log ? vi.spyOn(console, 'log').mockImplementation(options.log) : undefined
 	try {
-		return await gunshiCli(
-			normalizeDevArgs(argv[0] === 'script' ? argv : ['dev', ...argv]),
-			{ run() {} },
-			{ subCommands: { dev: devCommand, script: scriptCommand } },
-		)
+		return await runAgentCommand(argv)
 	} finally {
 		output?.mockRestore()
 	}
@@ -109,11 +98,6 @@ describe('development control through native Capn Web', () => {
 		})
 		expect(JSON.stringify(error.failure)).not.toContain('private-nonce')
 		expect(JSON.stringify(error.failure)).not.toContain('private-socket')
-		const output: string[] = []
-		await cli(['instances', '--root', root], { log: (value) => output.push(value) })
-		expect(output.map((value) => JSON.parse(value))).toMatchObject([
-			{ ok: false, error: { code: 'protocol_mismatch', context: error.failure.context } },
-		])
 	})
 	it('reads only the explicitly selected owner for execution and original receipt recovery', async () => {
 		const { root, directory, instance } = await fixture()
@@ -239,7 +223,7 @@ describe('development control through native Capn Web', () => {
 			submitted.push(requests.some(({ method }) => method === 'submit' || method === 'control'))
 			return true
 		})
-		await cli(['hmr', 'pause', '--root', root, '--receipt-file', receiptFile], {
+		await cli(['control-hmr', 'pause', '--root', root, '--receipt-file', receiptFile], {
 			log: (value) => output.push(String(value)),
 		})
 		expect(output).toHaveLength(1)
@@ -265,7 +249,7 @@ describe('development control through native Capn Web', () => {
 		await writeFile(receiptFile, 'previous receipt')
 		const progress = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
 		const output: string[] = []
-		await cli(['hmr', 'pause', '--root', root, '--receipt-file', receiptFile], {
+		await cli(['control-hmr', 'pause', '--root', root, '--receipt-file', receiptFile], {
 			log: (value) => output.push(String(value)),
 		})
 		expect(output).toHaveLength(1)
@@ -287,16 +271,16 @@ describe('development control through native Capn Web', () => {
 		const receiptFile = resolve(root, 'operation.receipt')
 		const progress = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
 		const output: string[] = []
-		await cli(
-			['script', 'run', await script(root), '--root', root, '--receipt-file', receiptFile],
-			{
-				log: (value) => output.push(String(value)),
-			},
-		)
+		await cli(['run-script', await script(root), '--root', root, '--receipt-file', receiptFile], {
+			log: (value) => output.push(String(value)),
+		})
 		const failure = JSON.parse(output[0]!)
 		expect(failure).toMatchObject({
 			ok: false,
-			error: { code: 'outcome_unknown', hint: expect.stringContaining('pluxel script result') },
+			error: {
+				code: 'outcome_unknown',
+				hint: expect.stringContaining('pluxel agent get-script-result'),
+			},
 		})
 		const saved = await readFile(receiptFile, 'utf8')
 		const receipt = saved.slice(0, -1)
@@ -307,7 +291,7 @@ describe('development control through native Capn Web', () => {
 		const original = decodeScriptReceipt(receipt)
 		await executor.settled(original.runId, instance.instanceId)
 		output.length = 0
-		await cli(['script', 'result', '--receipt-file', receiptFile], {
+		await cli(['get-script-result', '--receipt-file', receiptFile], {
 			log: (value) => output.push(String(value)),
 		})
 		expect(JSON.parse(output[0]!)).toMatchObject({

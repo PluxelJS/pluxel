@@ -63,7 +63,9 @@ try {
 	console.info(`\nNext: cd ${relative(process.cwd(), destination) || '.'}`)
 	if (!options.install) console.info('      vp install')
 	console.info('      vp run setup')
-	console.info('      # Locate the example plugin and schema offline: vp exec node dev/inspect.mjs')
+	console.info(
+		'      # List plugin files and addresses: vp exec pluxel agent find-plugin-sources ./plugins/todo',
+	)
 	console.info('      vp run dev')
 	console.info('      # In a Git repository: vp run hooks:install')
 	console.info('      # Todo tests: vp run @example/todo-plugin#check-tests tests/plugin.test.ts')

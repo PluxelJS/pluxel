@@ -82,9 +82,11 @@ scope/generation 等待已接纳工作。为避免 provider 与 coordinator 互�
 
 Management 的 plugins.control-materials 与 Vite target 沿原连接读材料，独立于 scripts 开关。读取固定 committed catalog、已安装服务集合和所选 definitions/services；每连接最长缓存 5 分钟、128 份、共 64 MiB，索引分页、文件按 32 KiB UTF-8/base64 分块。过期报 `control_snapshot_expired`，重新同步。
 
-script sync/dev sync 共用客户端实现；packageName/完整 definition 互斥筛选在连接前校验，收齐索引后只下载选中 snapshot，仍完整验证该 snapshot 的声明闭包。无匹配定义报错且保留 current。验证后写 `.snapshots/<digest>`，再原子切换 current symlink。按 canonical entry 生成稳定模块，只导出所选Plugin/Service定义；普通具名导出保留原名，特殊名称冲突在生成时处理，输出 module/exportName/importStatement 供直接导入。原始材料保留验证后的声明/数据，执行模块由标准模板生成。owner marker、内容和锁检查拒绝覆盖作者文件或被修改快照，旧快照由显式维护清理。
+`pluxel agent sync-control` 的本地和远端目标共用 SDK 客户端。packageName/完整 definition 互斥筛选在连接前校验，收齐索引后只下载选中 snapshot，仍完整验证该 snapshot 的声明闭包。无匹配定义报错且保留 current。验证后写 `.snapshots/<digest>`，再原子切换 current symlink。同步结果的 `snapshotRoot` 是刚发布的不可变材料目录的绝对路径。传给 `openControl` 后，声明读取和检查返回的导入路径都指向这一版。原始材料保留验证后的声明与数据，执行模块由标准模板生成。owner marker、内容和锁检查拒绝覆盖作者文件或被修改快照，旧快照由显式维护清理。
 
-完整性检查不比较作者安装的外部类型与生成环境。package/closure 都可能引用外部声明，作者须提供匹配版本；Host 摘要只核对 descriptor 与已接纳实现。
+同步结果中的 `definitions` 和 `services` 按 canonical entry 暴露所选定义，保留原导出名并处理特殊名称冲突。其 `module` 和 `importStatement` 经过 `current`，供脚本在后续同步中继续从同一入口导入。
+
+材料完整性覆盖交付的文件。package 和 closure 都可能引用作者侧安装的外部声明，须提供与生成环境匹配的版本。详细检查会比对本地声明中的公开成员和材料已有的成员索引。两者对本次查询的成员给出不同结果时抛出 `control_declaration_mismatch`，附带快照、定义引用、种类和成员名。未知成员沿用 `RangeError`。Host 摘要另行核对 descriptor 与已接纳实现。
 
 上传与 Vite 类型检查共用 native TS 固定读取器：固定内容、缺失结果、目录 realpath，current 原子切换不改变同次编译输入。控制入口完整验证后才进入上传工厂，检查结束还验证 TS 实际读取对应声明；package exports 在两阶段切换明确失败。共享 namespace 和工厂格式由 [Agent Workflow](AGENT_WORKFLOW.md#代码交付和加载)拥有。Vite 使用原 `ModuleRunner`，比对实际缓存与受检输入，失败不调用导出；请求/receipt 保持原协议，读集属于本次加载证据。
 

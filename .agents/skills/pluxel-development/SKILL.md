@@ -23,7 +23,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 | 装配应用或服务                          | `host/configuration.md`；扩展服务读 `host/services.md`，不要混用生产应用、独立 Host 与 test host API                                                               |
 | 插件状态、偏好或有界结构化记录          | `plugin-development/tinybase.md`；使用原生 Store，Host 托管恢复与保存；部署配置继续使用 `configs.use()`                                                            |
 | 插件文件、后端或文档保存                | `plugin-development/fs.md`；Host 后端与 config/state 接线读 `host/configuration.md` 对应章节，保留原生 errno 和完整提交                                            |
-| 定位声明、应用绑定或编辑部署文件        | `development/agent-sdk.md` 用 `listPlugins({ root, packages })` 按包发现、定位 YAML 节点、预览并批量保存。查 schema、Part 或绑定细节看 `development/inspection.md` |
+| 定位声明、应用绑定或编辑部署文件        | `development/agent-sdk.md` 用 `pluxel agent find-plugin-sources` 或 `findPlugins` 查插件地址和部署节点的位置。查 schema、Part 或绑定看 `development/inspection.md` |
 | 复用插件 UI 或向中心注册来源            | 见 `workbench/composition.md`。发现 Attachment 用 `inspectPlugin` 的 `workbench` section 查导入和声明，见 `development/inspection.md`。                            |
 | 验证插件依赖、配置或生命周期            | `plugin-development/testing.md`；使用真实 lowering 的 `@pluxel/test`，显式安装所需服务并释放 test host；普通函数用普通测试                                         |
 | 部署应用的自动化脚本                    | `development/scripts.md`；外部用 `runScript` 或 CLI 提交普通 `Script`、原 receipt 查询与取消；目标必须显式授权脚本执行                                             |
@@ -36,11 +36,11 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 框架内部维护按仓库 `AGENTS.md` → `engineering/README.md` 选择领域。表格是路由，不是通读清单；已明确契约、所有者、调用方和验证方式后开始修改。
 
-给出包名时用 `listPlugins({ root, packages })` 一起发现定义，再用 `inspectPlugin(definition, { root, include: ['config'] })` 查看类和 schema 的位置。打开一次明确的部署文件，用 `file.nodesFor(definition)` 区分默认节点、fork 和已保存字段。批改时先看 `patchDeploymentConfig` 的 diff，用 `validateDeploymentFile` 校验候选文本，最后调用一次 `writeDeploymentFile`。筛选、参数和输出写在任务自己的脚本中。查询失败或来源不完整时查返回的诊断。仓库可运行 `node projects/plugin-host/dev/source.mjs`。
+只需插件位置和地址时，运行 `pluxel agent find-plugin-sources <包名或 ./目录>…`。需要筛选、对照源码或批改配置时，直接写 Node 脚本，从 `@pluxel/agent-sdk` 调用 `findPlugins(targets, { root })` 一次取得条目。把条目传给 `inspectPlugin` 查 schema。修改默认节点用具体插件的 `nodeAddress`，修改已有 fork 用 `file.nodesFor(plugin.definition)` 返回的节点 `address`。只有 YAML 字段路径时，从 `file.nodes` 筛选 `node.locate(path)` 有结果的节点。在同一脚本里预览 `patchDeploymentConfig` 的 diff，校验候选文本后用 `writeDeploymentFile` 一次保存。仓库可运行 `node projects/plugin-host/dev/source.mjs`。
 
 ## 需要运行应用时
 
-先读 `package.json` 的 `pluxel.dev` 并运行 `pluxel dev status`。profile 选择顺序：显式 `--profile` → `default` → 唯一 profile；跨目录用 `--root` 指定配置查找起点。多个匹配实例用 `dev instances` 后明确 `--instance`，不猜最近进程。
+用 `pluxel agent show-dev-status` 查看选中的 profile、root 和实例。profile 按显式 `--profile`、`package.json` 的 `pluxel.dev.default`、唯一 profile 的顺序选择。跨目录时用 `--root` 指定配置查找起点。多个实例时，直接从 `value.instances` 或操作失败时的 `error.candidates` 选择 `instanceId`，在同一目标上带 `--instance ID` 继续。
 
 确需启动时用项目 `vp run dev`：已有实例会再次显示实际地址。`command` 保持前台，Ctrl+C 停止；Pitchfork 启动就绪后返回，停止/完整重启用 `pitchfork stop/restart <service>`。`scripts: false` 是没有 Pluxel 控制台的托管服务，只查服务状态，不执行 console 操作。
 
@@ -54,22 +54,22 @@ pitchfork logs <service> --since 5min -n 100 --no-pager
 
 ## 分批修改运行中的源码
 
-已有应用运行且要跨文件或连续编辑时，先读控制台指南的「HMR 批次控制」。用同一 profile/instance 的 `dev status` 记录原模式，再 `dev hmr pause`，等待当前批次结算后编辑。完成相关静态检查，执行 `dev hmr apply`，核对 HMR 结果、应用报告和实际行为；执行期间新增的修改仍需下一批 apply。
+已有应用运行且要跨文件或连续编辑时，先读控制台指南的「HMR 批次控制」。用同一 profile/instance 的 `agent show-dev-status` 记录原模式，再 `agent control-hmr pause`，等待当前批次结算后编辑。完成相关静态检查，执行 `agent control-hmr apply`，核对 HMR 结果、应用报告和实际行为；执行期间新增的修改仍需下一批 apply。
 
-失败后保持暂停，检查 `dev status` 与有界日志，再修复和 apply。只有本次任务暂停了原本 auto 的实例、更新成功且待处理变化已清空时才 `dev hmr resume`；不要在 finally 中无条件恢复，不替其他任务恢复原本 paused 的实例。暂停按 Vite 实例共享，并行 agent 由一个协调者应用批次。控制命令无需加载应用脚本，源码损坏时仍可使用；不要重启服务模拟 apply，或让 `script run` 代替应用待处理源码。普通 browser HMR 与 Vite 配置重启的范围以指南为准。
+失败后保持暂停，检查 `agent show-dev-status` 与有界日志，再修复和 apply。只有本次任务暂停了原本 auto 的实例、更新成功且待处理变化已清空时才 `agent control-hmr resume`；不要在 finally 中无条件恢复，不替其他任务恢复原本 paused 的实例。暂停按 Vite 实例共享，并行 agent 由一个协调者应用批次。控制命令无需加载应用脚本，源码损坏时仍可使用；不要重启服务模拟 apply，或让 `agent run-script` 代替应用待处理源码。普通 browser HMR 与 Vite 配置重启的范围以指南为准。
 
 ## 在线操作与交付
 
 执行前读控制台指南，用同一 profile 核对 `application.state` 和 `latestUpdate`，在其 Vite root 内写普通 `(sdk, run) => … satisfies Script` TypeScript 函数，类型统一从 `@pluxel/agent-sdk/host` 导入。文件参数相对终端当前目录，`--root` 不改变文件基准。源码仓库已有只读入口：
 
 ```sh
-vp run pluxel dev status
-vp run pluxel script run projects/plugin-host/dev/inspect.ts
+vp run pluxel agent show-dev-status
+vp run pluxel agent run-script projects/plugin-host/dev/inspect.ts
 ```
 
 - 配置、Plugin 方法/生命周期、Workbench RPC 和业务日志都通过现有控制台；每次取得当前 handle，await 操作，释放自建资源，不重开应用数据库。
 - SDK 控制操作成功直接返回值，失败抛出 `ScriptError`；普通 await 会中断后续步骤，只在任务需要恢复时 catch 并检查 `error.details.code`。通过 `const { instance } = await plugin.instance()` 借用业务实例，`sdk.ctx` 直接使用当前 run 的内建能力，`sdk.ctx.service(Service)` 借用应用安装的根服务。原插件业务方法保留自身签名与失败协议，完整用法见 `development/scripts.md`。
 - 检查退出码、run state、领域结果、apply report 和相关日志。配置保存或 CLI 成功不等于运行实例已采用修改。
-- 执行前通过 `--receipt-file FILE` 保存原 receipt；超时或 `outcome_unknown` 先用 `script result --receipt-file FILE` 查询，取消用 `script cancel --receipt-file FILE`。文件规则见 `development/scripts.md` 的「保存和恢复 receipt」。两者不附带目标参数，始终绑定原实例；不因重启而重投写操作，取消不回滚已提交变更。
+- 执行前通过 `--receipt-file FILE` 保存原 receipt；超时或 `outcome_unknown` 先用 `agent get-script-result --receipt-file FILE` 查询，取消用 `agent cancel-script --receipt-file FILE`。文件规则见 `development/scripts.md` 的「保存和恢复 receipt」。两者不附带目标参数，始终绑定原实例；不因重启而重投写操作，取消不回滚已提交变更。
 
 按改动风险运行目标 scripts 和相应隔离/在线验证；不要为纯函数测试启动应用，也不通过关闭 lowering 或 lint 让检查通过。交付说明实际结果及未验证边界，用法变化同步所属文档。

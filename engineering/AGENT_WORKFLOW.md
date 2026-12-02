@@ -42,9 +42,11 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 ## 终端适配与命令挂载
 
-[`packages/agent-sdk/src/cli/`](../packages/agent-sdk/src/cli/) 拥有 `script run/result/cancel/sync`、`dev instances/hmr/sync` 的适配，命令调用 SDK 的客户端操作。`manifest.ts` 定义 Gunshi lazy children 与参数，`options.ts` 统一未知选项/多余参数检查，`output.ts` 统一 JSON、阶段、诊断与退出码。CLI 的解析失败和服务状态也复用该呈现。
+新增源码、配置或 Host 能力时，先提供脚本可以直接调用的 SDK 函数。常用且有独立结果的操作适合挂成终端命令，例如列出一组包的插件位置、为 CI 校验一份配置，或按 receipt 查询一次运行。已有结果包含所需字段时，调用方直接取字段。跨来源对照、按条件选节点、决定如何修改及是否保存，由普通脚本组合 SDK 函数。需要业务实例的部分交给 Host 执行的 `Script`。
 
-帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。Node 根入口和 `/host` 直接返回值或抛错，CLI 负责终端输出和退出码。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`dev status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
+`@pluxel/cli` 将 SDK 的终端操作统一挂载在 `pluxel agent`。离线查询和预检复用 Node SDK。Host 客户端的参数、receipt、阶段与领域错误由 SDK 终端适配处理。`sync-control` 和 `run-script` 通过目标选项区分本地实例与远端 endpoint。 [SDK 终端适配](../packages/agent-sdk/src/cli/) · [操作与 SDK 对照](../docs/development/agent-sdk.md#终端命令)
+
+帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。Node 根入口和 `/host` 直接返回值或抛错，CLI 负责终端输出和退出码。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`agent show-dev-status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
 
 命令侧 `receipt.ts` 复用客户端的 token 预算与校验，负责提交前保存及有界文件读取，文件用法见[保存和恢复 receipt](../docs/development/scripts.md#保存和恢复-receipt)。SDK 命令主体测试与 CLI executable 的挂载测试分属各自包；独立安装验收由 Services [独立安装 smoke](../packages/services/tests/installed/agent.smoke.mjs) 完成。
 
@@ -82,7 +84,7 @@ Vite 输入是路径、导出名和源码摘要，保留项目的 `ModuleRunner`
 
 v3 receipt 在首次发送前保存/输出，固定 instanceId、runId、requestHash 和 local root/serviceId 或 remote endpoint。查询重新认证原实例；无法连接、owner 消失、运行不存在与结果过期分别报告。进程重启后的业务变化由调用方核对。receipt codec 统一校验规范 UTF-8/base64 编码，payload 上限 8 KiB、token 上限 16 KiB，凭据/nonce/socket 不进入回执。
 
-run/result/cancel 输出 `{ ok: true, value: { receipt, run } }`；sync 输出 `{ ok: true, value }`。命令失败为 `{ ok: false, error }` 并保留已准备 receipt，stdout 只写最终 JSON，stderr 写 prepared/accepted 阶段。领域 Err 可以是成功运行的 `run.value`；退出码由终态与等待策略决定。
+`run-script`、`get-script-result` 和 `cancel-script` 输出 `{ ok: true, value: { receipt, run } }`；`sync-control` 输出 `{ ok: true, value }`。命令失败为 `{ ok: false, error }` 并保留已准备 receipt，stdout 只写最终 JSON，stderr 写 prepared/accepted 阶段。领域 Err 可以是成功运行的 `run.value`；退出码由终态与等待策略决定。
 
 执行阶段是 admission、load、execute、encode、cleanup。queued/preparing/running 最终进入 succeeded/failed/cancelled；取消中的活动任务保持 cancelling，直到脚本与 scope 结算。成功要求函数、编码和清理全部完成。SDK 失败的 `run.error.details` 保留持久化、配置和 lifecycle 报告；保存后尚未采用的 `application`、持久化 unknown 和部分变更保持原义。已提交修改继续有效，执行器不自动回滚或重试。
 

@@ -117,14 +117,14 @@ configuration to run the host without the console.
 From the repository root, the default `plugin-host` profile selects this application's Vite root. Check its status, then run the project's inspection script. Save the receipt in a fresh file to query the same run later.
 
 ```sh
-vp exec pluxel dev status
-vp exec pluxel script run projects/plugin-host/dev/inspect.ts --receipt-file inspect.receipt
-vp exec pluxel script result --receipt-file inspect.receipt
+vp run pluxel agent show-dev-status
+vp run pluxel agent run-script projects/plugin-host/dev/inspect.ts --receipt-file inspect.receipt
+vp run pluxel agent get-script-result --receipt-file inspect.receipt
 ```
 
-If several instances match, add the intended `--instance <id>` to `script run`. To cancel an accepted run, use `vp exec pluxel script cancel --receipt-file inspect.receipt`. Both receipt operations contact the instance that accepted the run.
+If several instances match, add the intended `--instance <id>` to `agent run-script`. To cancel an accepted run, use `vp run pluxel agent cancel-script --receipt-file inspect.receipt`. Both receipt operations contact the instance that accepted the run.
 
-The default export lists plugins. The `health` export checks the showcase and Workbench HTTP routes and returns bounded logs. Pass `--export health --input '{"origin":"http://127.0.0.1:3310"}'` to `script run`, using the origin reported by your instance.
+The default export lists plugins. The `health` export checks the showcase and Workbench HTTP routes and returns bounded logs. Pass `--export health --input '{"origin":"http://127.0.0.1:3310"}'` to `agent run-script`, using the origin reported by your instance.
 
 Follow the [development console guide](../../docs/development/dev-console.md) for typed config,
 explicit service access and recovery. Node and Vite scripts use `satisfies Script` from `@pluxel/agent-sdk/host`. SDK control operations return values directly and throw `ScriptError` on failure. Use `sdk.ctx.service(Token)` for services and `const { instance } = await plugin.instance()` for Plugin business methods; pass `run.signal` and release resources created by the script. The shared SDK is documented in [Host scripts](../../docs/development/scripts.md). Isolated regressions continue to use the test host.
@@ -174,4 +174,4 @@ imports in Native, renders Takumi/HeroUI PNG, Markdown with Typst mathematics an
 左侧列表使用 `host.navigation.navigate()` 按 URL 复用文档，不读取 Shell store 或建立全局“当前机器人”。
 
 `dev/bot-lab.ts` 提供当前 Vite 实例的只读检查、真实 Workbench API 保存以及 Discord 来源停止/启动操作。
-从仓库根目录运行 `vp exec pluxel script run projects/plugin-host/dev/bot-lab.ts` 执行默认检查。实例选择、具名导出和回执用法见[运行时操作](#coding-agent-runtime-operations)。
+从仓库根目录运行 `vp run pluxel agent run-script projects/plugin-host/dev/bot-lab.ts` 执行默认检查。实例选择、具名导出和回执用法见[运行时操作](#coding-agent-runtime-operations)。

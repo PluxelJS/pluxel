@@ -9,7 +9,7 @@ description: 在插件节点登记命令，读取运行实例的快照，生成�
 | 在进程内调用             | 发布者用 `handle.execute(input, context)` 调用本次登记，其他调用方用 `commands.execute({ node, name }, input, context)` 查找当前成员。                                                      |
 | 编写独立 CLI             | `defineCommand({ … })` 可选填 `cli`，`router.bind(command, overrides?)` 挂载并生成帮助。[参数与覆盖](#挂载独立-cli)                                                                         |
 | 为聊天机器人提供命令     | `defineChatCommand(…)` 定义，`bot.register(command)` 接入选中的机器人。[Chimel 示例](#向-chimel-机器人提供聊天命令)                                                                         |
-| 获取运行实例已登记的命令 | `pluxel script run ./dev/commands.ts` 选择目标，脚本返回 `sdk.ctx.service(Commands).snapshot()`。[实例选择与回执](../development/scripts.md)                                                |
+| 获取运行实例已登记的命令 | `pluxel agent run-script ./dev/commands.ts` 选择目标，脚本返回 `sdk.ctx.service(Commands).snapshot()`。[实例选择与回执](../development/scripts.md)                                          |
 | 导出类型包与业务端点     | 用同一份显式选择调用 `writeCommandPackage(members, { name, out })` 生成包，服务端用 `compileCommandExports(members)` 编译后为已认证会话打开 target。[从快照到契约包](#从登记快照导出契约包) |
 | 从外部调用               | 消费方导入包里的 `AppCommands`，使用 `api.notes().read({ id })`。终端可用 `pluxel cmd` 加载包内清单。[RPC 与 CLI 示例](#调用已导出的方法)                                                   |
 
@@ -175,7 +175,7 @@ using flags = router.bind(echoCommand, { routes: ['text echo'], cli: {} })
 
 ## 从登记快照导出契约包
 
-在应用中保存一个普通 Script，使用 `vp exec pluxel script run ./dev/commands.ts` 读取选中实例的快照。远端使用同一命令加 `--endpoint` 和 Management 凭据。运行成功后，结果的 `run.value` 是可保存的 JSON。[运行与目标选择](../development/scripts.md)
+在应用中保存一个普通 Script，使用 `vp exec pluxel agent run-script ./dev/commands.ts` 读取选中实例的快照。远端使用同一命令加 `--endpoint` 和 Management 凭据。运行成功后，结果的 `run.value` 是可保存的 JSON。[运行与目标选择](../development/scripts.md)
 
 ```ts no-twoslash
 // dev/commands.ts

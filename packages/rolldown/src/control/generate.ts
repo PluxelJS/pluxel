@@ -204,7 +204,7 @@ export async function generateControl(options: {
 		for (const source of definitions) {
 			if (source.kind === 'service') continue
 			const inspected = await pluginAnalysis![0].inspectPluginSource({
-				moduleId: moduleFile(source.moduleId),
+				moduleIds: [moduleFile(source.moduleId)],
 				root,
 				readSource: async (path) => read(path) ?? fail(`Source disappeared: ${path}`),
 			})

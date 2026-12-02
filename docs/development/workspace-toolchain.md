@@ -29,7 +29,7 @@ description: 用 Vite+ 统一安装与执行、hk 执行提交检查、Pitchfork
 | 安装依赖               | `vp install`；CI 使用 `vp install --frozen-lockfile`                                  |
 | 添加、移除或更新依赖   | `vp add`、`vp remove`、`vp update`                                                    |
 | 执行项目脚本与任务     | `vp run <task>`，例如 `vp run verify`                                                 |
-| 执行项目工具或开发脚本 | `vp exec <command>`，例如 `vp exec pluxel dev status`、`vp exec node dev/inspect.mjs` |
+| 执行项目工具或开发脚本 | `vp exec <command>`，如 `vp exec pluxel agent --help`、`vp exec node dev/inspect.mjs` |
 | 检查、测试与库构建     | `vp check`、`vp test run`、`vp pack`                                                  |
 
 Vite+ 根据 `package.json` 的 `packageManager` 选择并安装包管理器版本。本仓库和内置模板使用 pnpm，继续由 `pnpm-workspace.yaml` 与 `pnpm-lock.yaml` 维护 workspace、catalog 和锁定结果。全局 `vp` 将构建、检查和测试交给项目本地的 `vite-plus` 版本。
@@ -205,7 +205,7 @@ pitchfork stop app
 | :------------------------- | :--------------------------------------- | :------------------------------------------------ |
 | 确认服务状态与访问端口     | `pitchfork list` / `pitchfork status`    | 检查进程是否处于运行状态及实际公开访问地址        |
 | 排查服务崩溃或编译失败     | `pitchfork logs app --since 5min -n 100` | 查看 Node.js 进程报错、未捕获异常与构建日志       |
-| 确认应用就绪与 HMR 状态    | `pluxel dev status`                      | 查看当前 Vite 实例、插件加载状态与 HMR 批次状态   |
+| 确认应用就绪与 HMR 状态    | `pluxel agent show-dev-status`           | 查看当前 Vite 实例、插件加载状态与 HMR 批次状态   |
 | 查看插件业务日志与调用追踪 | [开发控制台](./dev-console.md)           | 在线查看插件日志、调用 RPC 方法及执行临时测试脚本 |
 
 <span id="修改-hk-与-pkl-配置"></span>

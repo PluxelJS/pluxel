@@ -1,10 +1,14 @@
 import { fileURLToPath } from 'node:url'
-import { inspectPlugin } from '@pluxel/agent-sdk'
+import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const report = await inspectPlugin('source:app/src/showcase/ReportStudio.ts::ReportStudioPlugin', {
+const plugins = await findPlugins(['./src/showcase'], {
 	root,
 	application: { root: '.', entry: 'src/app.ts' },
+})
+const studio = plugins.find((plugin) => plugin.exportName === 'ReportStudioPlugin')
+if (!studio) throw new Error('ReportStudioPlugin was not found in src/showcase')
+const report = await inspectPlugin(studio, {
 	include: ['config', 'parts', 'dependencies', 'inputs', 'checks'],
 })
 console.log(JSON.stringify(report, null, 2))

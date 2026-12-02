@@ -6,21 +6,21 @@
 
 ## 按任务读取
 
-| 任务                                             | 必读入口                                                                                                                                            |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                    |
-| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                            |
-| 插件发现、声明与部署文件编辑                     | [Agent SDK](docs/development/agent-sdk.md)。Node 从 `@pluxel/agent-sdk` 查多包源码，定位、批改与校验 YAML。Host 中的脚本用 `@pluxel/agent-sdk/host` |
-| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services          |
-| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                    |
-| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                            |
-| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                 |
-| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                          |
-| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                               |
-| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                       |
-| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                    |
+| 任务                                             | 必读入口                                                                                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                     |
+| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                             |
+| 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPlugins`。 [Agent SDK](docs/development/agent-sdk.md) |
+| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services                                           |
+| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                                                     |
+| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                                                             |
+| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                                                  |
+| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                                                           |
+| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                                                                |
+| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                                                        |
+| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                                                     |
 
-先满足本任务必读约束，链接按相关性展开，未变化的文档不重读。明确修改点、契约、所有者、调用方和验证方式后开始实现；事实冲突或未知跨域影响再补查。插件和 schema 定位优先用 SDK 的 `listPlugins`、`inspectPlugin`；部署配置用 `readDeploymentFile` 关联节点，批量 patch 后校验并保存。普通文本查找用 `rg`。查询返回当前磁盘位置，运行中的采用版本由 Host 报告。
+先满足本任务必读约束，链接按相关性展开，未变化的文档不重读。明确修改点、契约、所有者、调用方和验证方式后开始实现；事实冲突或未知跨域影响再补查。查 schema 时将发现的插件条目直接传给 `inspectPlugin`。编辑默认节点用插件的 `nodeAddress`。反查 YAML 字段用 `file.nodes` 和 `node.locate(path)`，已知定义用 `file.nodesFor(definition)`。把选中的 `node.address` 交给批量 patch，校验后保存。普通文本查找用 `rg`。查询返回当前磁盘位置，运行中的采用版本由 Host 报告。
 
 ## 仓库约束
 
@@ -37,11 +37,11 @@
 
 已注册服务可由 URL 唤起，访问会执行启动命令。进程故障先查有界 Pitchfork 日志；运行中应用实际采用的配置、Workbench RPC、Plugin 方法/生命周期和业务日志必须使用现有 Vite 控制台：
 
-1. `pluxel dev status` 确认 profile、Vite root、实例与应用状态；后续 `script run` 保持选择，多个匹配实例才加 `--instance`。
+1. `pluxel agent show-dev-status` 确认 profile、Vite root、实例与应用状态；后续 `agent run-script` 保持选择，多个匹配实例才加 `--instance`。
 2. 提交普通 TypeScript 导出函数，检查运行结果、领域/应用报告与日志。
-3. 保存 `receipt`；`script result/cancel` 使用原 receipt，不转投重启后的实例。
+3. 保存 `receipt`；`agent get-script-result` 或 `agent cancel-script` 使用原 receipt，不转投重启后的实例。
 
-在运行中的应用上进行多文件或连续源码修改前，用同一目标的 `dev hmr pause` 等待当前批次结算；完成检查后 `dev hmr apply`，核对 HMR 与应用报告及实际行为。失败保持暂停继续修复，成功且原模式为 auto 时才 `dev hmr resume`。控制范围与待处理变化见[HMR 批次控制](docs/development/dev-console.md#hmr-批次控制)；不通过重启服务代替 apply。
+在运行中的应用上进行多文件或连续源码修改前，用同一目标的 `agent control-hmr pause` 等待当前批次结算；完成检查后 `agent control-hmr apply`，核对 HMR 与应用报告及实际行为。失败保持暂停继续修复，成功且原模式为 auto 时才 `agent control-hmr resume`。控制范围与待处理变化见[HMR 批次控制](docs/development/dev-console.md#hmr-批次控制)；不通过重启服务代替 apply。
 
 profile 选择、日志命令、服务就绪与应用 ready 的区别由 skill 和指南说明。隔离 test host 不能证明在线状态。
 

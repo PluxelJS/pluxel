@@ -1,8 +1,8 @@
-import { define, isCommandNotFoundError, lazy, type SubCommandable } from 'gunshi'
+import { lazy, type SubCommandable } from 'gunshi'
 
 // Gunshi resolves selected lazy loaders even for help; import command bodies only when run.
 
-export const scriptConnectionArgs = {
+const scriptConnectionArgs = {
 	'credentials-file': {
 		type: 'string',
 		description: 'Private JSON file containing password, code or session cookie',
@@ -39,19 +39,23 @@ const executionArgs = {
 	},
 } as const
 
-export const scriptRunArgs = {
+export const hostTargetArgs = {
 	...devCommonArgs,
-	...executionArgs,
 	...scriptConnectionArgs,
+	endpoint: {
+		type: 'string',
+		description: 'Authenticated deployment endpoint. Omit to use the selected local Vite console.',
+	},
+} as const
+
+export const scriptRunArgs = {
+	...hostTargetArgs,
+	...executionArgs,
 	file: {
 		type: 'positional',
 		required: true,
 		description:
 			'TypeScript file relative to cwd; a local file must be inside the selected Vite root',
-	},
-	endpoint: {
-		type: 'string',
-		description: 'Run on this authenticated deployment; omit to select a local Vite console',
 	},
 	export: { type: 'string', default: 'default', description: 'Exported function to call' },
 	input: { type: 'string', description: 'Explicit JSON input' },
@@ -62,7 +66,7 @@ export const scriptReceiptArgs = {
 	receipt: {
 		type: 'positional',
 		required: false,
-		description: 'Complete receipt returned by script run or dev hmr',
+		description: 'Complete receipt returned by run-script or control-hmr',
 	},
 	'receipt-file': {
 		type: 'string',
@@ -70,11 +74,12 @@ export const scriptReceiptArgs = {
 	},
 } as const
 export const scriptRunDefinition = {
-	name: 'run',
+	name: 'run-script',
 	description: 'Execute on a local Vite console or upload to a trusted script endpoint',
 	args: scriptRunArgs,
 } as const
-const controlSyncSelectionArgs = {
+export const controlSyncArgs = {
+	...hostTargetArgs,
 	'package-name': {
 		type: 'string',
 		description: 'Synchronize only definitions from this exact npm package (including subpaths)',
@@ -83,170 +88,71 @@ const controlSyncSelectionArgs = {
 		type: 'string',
 		description: 'Synchronize one canonical definition reference; excludes --package-name',
 	},
-} as const
-export const scriptSyncArgs = {
-	...scriptConnectionArgs,
-	...controlSyncSelectionArgs,
-	endpoint: {
-		type: 'string',
-		required: true,
-		description: 'Authenticated HTTP(S) origin or runtime session WebSocket URL',
-	},
 	out: {
 		type: 'string',
-		default: '.pluxel/control',
 		description:
-			'Tool-owned Plugin and service contract directory; import each definition using its returned module path',
+			'Contract directory. Defaults to .pluxel/control under the selected Vite root locally or cwd for --endpoint.',
 	},
 } as const
-export const scriptSyncDefinition = {
-	name: 'sync',
-	description: 'Download and verify Plugin and service contracts without enabling code execution',
-	args: scriptSyncArgs,
+export const controlSyncDefinition = {
+	name: 'sync-control',
+	description: 'Synchronize Plugin and service contracts from a local console or deployed Host',
+	args: controlSyncArgs,
 } as const
 export const scriptResultDefinition = {
-	name: 'result',
+	name: 'get-script-result',
 	description: 'Query the original script owner without resubmitting',
 	args: scriptReceiptArgs,
 } as const
 export const scriptCancelDefinition = {
-	name: 'cancel',
+	name: 'cancel-script',
 	description: 'Request cooperative cancellation at the original script owner',
 	args: scriptReceiptArgs,
 } as const
-export const scriptCommand = define({
-	name: 'script',
-	description: 'Read Plugin contracts and run TypeScript on a local or deployed Host',
-	args: {},
-	subCommands: new Map<string, SubCommandable>([
-		[
-			'sync',
-			lazy(
-				() => (ctx) => import('./script-sync').then((module) => module.scriptSyncCommand.run!(ctx)),
-				scriptSyncDefinition,
-			),
-		],
-		[
-			'run',
-			lazy(
-				() => (ctx) => import('./script').then((module) => module.scriptRunCommand.run!(ctx)),
-				scriptRunDefinition,
-			),
-		],
-		[
-			'result',
-			lazy(
-				() => (ctx) => import('./script').then((module) => module.scriptResultCommand.run!(ctx)),
-				scriptResultDefinition,
-			),
-		],
-		[
-			'cancel',
-			lazy(
-				() => (ctx) => import('./script').then((module) => module.scriptCancelCommand.run!(ctx)),
-				scriptCancelDefinition,
-			),
-		],
-	]),
-	async run(ctx) {
-		const { validateCommandOptions } = await import('./options')
-		const { printCommandFailure } = await import('./output')
-		try {
-			await validateCommandOptions(ctx)
-			throw new Error('Choose a script command; use pluxel script --help')
-		} catch (error) {
-			await printCommandFailure(ctx.log, error, true)
-		}
-	},
-})
-
-/** Gunshi routes raw positionals before resolving option values on commands with children. */
-export function normalizeDevArgs(argv: string[]): string[] {
-	if (argv[0] !== 'dev') return argv
-	const normalized: string[] = []
-	for (let index = 0; index < argv.length; index++) {
-		const argument = argv[index]!
-		if (argument === '--') return [...normalized, ...argv.slice(index)]
-		const next = argv[index + 1]
-		if (
-			argument.startsWith('--') &&
-			Object.hasOwn(devCommonArgs, argument.slice(2)) &&
-			next !== undefined &&
-			!next.startsWith('-')
-		) {
-			normalized.push(`${argument}=${next}`)
-			index++
-		} else normalized.push(argument)
-	}
-	return normalized
-}
-
-export const devInstancesDefinition = {
-	name: 'instances',
-	description: 'Discover running consoles in the selected Vite root',
-	args: devCommonArgs,
-} as const
-
-export const devHmrArgs = {
-	...devCommonArgs,
-	...executionArgs,
-	action: { type: 'positional', required: true, description: 'pause, apply or resume' },
-} as const
-
 export const devHmrDefinition = {
-	name: 'hmr',
+	name: 'control-hmr',
 	description: 'Control Host HMR batches without loading project code; return an operation receipt',
-	args: devHmrArgs,
-} as const
-
-export const devSyncArgs = {
-	...devCommonArgs,
-	...controlSyncSelectionArgs,
-	out: {
-		type: 'string',
-		description:
-			'Tool-owned contract directory; defaults to the selected Vite root .pluxel/control',
+	args: {
+		...devCommonArgs,
+		...executionArgs,
+		action: { type: 'positional', required: true, description: 'pause, apply or resume' },
 	},
 } as const
-export const devSyncDefinition = {
-	name: 'sync',
-	description: 'Download Plugin and service contracts from the selected development console',
-	args: devSyncArgs,
-} as const
 
-export const devSubCommands = new Map<string, SubCommandable>([
+export const agentHostCommands = new Map<string, SubCommandable>([
 	[
-		'sync',
-		lazy(
-			() => (ctx) => import('./dev-sync').then((module) => module.devSyncCommand.run!(ctx)),
-			devSyncDefinition,
-		),
-	],
-	[
-		'instances',
-		lazy(
-			() => (ctx) => import('./dev').then((module) => module.devInstancesCommand.run!(ctx)),
-			devInstancesDefinition,
-		),
-	],
-	[
-		'hmr',
+		devHmrDefinition.name,
 		lazy(
 			() => (ctx) => import('./dev').then((module) => module.devHmrCommand.run!(ctx)),
 			devHmrDefinition,
 		),
 	],
+	[
+		controlSyncDefinition.name,
+		lazy(
+			() => (ctx) => import('./control-sync').then((module) => module.controlSyncCommand.run!(ctx)),
+			controlSyncDefinition,
+		),
+	],
+	[
+		scriptRunDefinition.name,
+		lazy(
+			() => (ctx) => import('./script').then((module) => module.scriptRunCommand.run!(ctx)),
+			scriptRunDefinition,
+		),
+	],
+	[
+		scriptResultDefinition.name,
+		lazy(
+			() => (ctx) => import('./script').then((module) => module.scriptResultCommand.run!(ctx)),
+			scriptResultDefinition,
+		),
+	],
+	[
+		scriptCancelDefinition.name,
+		lazy(
+			() => (ctx) => import('./script').then((module) => module.scriptCancelCommand.run!(ctx)),
+			scriptCancelDefinition,
+		),
+	],
 ])
-
-/** The script family and mounted dev operations promise one final control JSON envelope. */
-export function isControlCommandPath(path: readonly string[], validationError?: unknown): boolean {
-	if (path[0] === 'script') return true
-	if (path[0] !== 'dev') return false
-	if (path.length === 1) {
-		const errors =
-			validationError instanceof AggregateError ? validationError.errors : [validationError]
-		return errors.some(isCommandNotFoundError)
-	}
-	// Status is mounted by CLI because it also queries services without a script Host.
-	return path.length === 2 && (path[1] === 'status' || devSubCommands.has(path[1]!))
-}

@@ -173,8 +173,8 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 				process.execPath,
 				[
 					cli,
-					'script',
-					'sync',
+					'agent',
+					'sync-control',
 					'--endpoint',
 					disabled.endpoint,
 					'--credentials-file',
@@ -211,8 +211,8 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 					process.execPath,
 					[
 						cli,
-						'script',
-						'sync',
+						'agent',
+						'sync-control',
 						'--endpoint',
 						disabled.endpoint,
 						'--credentials-file',
@@ -330,7 +330,16 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			const cli = resolve(import.meta.dirname, '../../../cli/dist/cli.mjs')
 			const result = await execute(
 				process.execPath,
-				[cli, 'script', 'run', file, '--endpoint', endpoint, '--credentials-file', credentials],
+				[
+					cli,
+					'agent',
+					'run-script',
+					file,
+					'--endpoint',
+					endpoint,
+					'--credentials-file',
+					credentials,
+				],
 				{
 					cwd: resolve(import.meta.dirname, '../../../cli'),
 					env: { ...process.env, NODE_EXTRA_CA_CERTS: certificate },
@@ -356,7 +365,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			).toEqual(['prepared', 'accepted'])
 			const queried = await execute(
 				process.execPath,
-				[cli, 'script', 'result', output.receipt, '--credentials-file', credentials],
+				[cli, 'agent', 'get-script-result', output.receipt, '--credentials-file', credentials],
 				{
 					env: { ...process.env, NODE_EXTRA_CA_CERTS: certificate },
 					timeout: 15_000,

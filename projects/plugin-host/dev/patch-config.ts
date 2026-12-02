@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
+	findPlugins,
 	inspectPlugin,
-	listPlugins,
 	patchDeploymentConfig,
 	readDeploymentFile,
 	validateDeploymentFile,
@@ -13,43 +13,51 @@ import {
 } from '@pluxel/agent-sdk'
 
 // Restore the inherited tuning values for these two default nodes.
-const tuning = new Map([
-	['package:@pluxel/plugin-redis::RedisCacheBackendPlugin', 'scanCount'],
-	['package:@pluxel/plugin-rates::MemoryRatesBackendPlugin', 'maxIdentities'],
-])
+const tuning = [
+	{
+		packageName: '@pluxel/plugin-redis',
+		exportName: 'RedisCacheBackendPlugin',
+		field: 'scanCount',
+	},
+	{
+		packageName: '@pluxel/plugin-rates',
+		exportName: 'MemoryRatesBackendPlugin',
+		field: 'maxIdentities',
+	},
+]
 const { positionals, values } = parseArgs({
 	options: { write: { type: 'boolean' }, application: { type: 'string' } },
 	allowPositionals: true,
 })
-const [path, ...packages] = positionals
-if (!path || packages.length === 0)
-	throw new Error('Usage: patch-config.ts FILE PACKAGE... [--application BUILT_ENTRY] [--write]')
+const [path, ...targets] = positionals
+if (!path || targets.length === 0)
+	throw new Error('Usage: patch-config.ts FILE TARGET... [--application BUILT_ENTRY] [--write]')
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const file = await readDeploymentFile(path)
 const changes: DeploymentConfigPatch[] = []
-let cursor: string | undefined
-do {
-	const result = await listPlugins({ root, packages, cursor })
-	const page = complete(result.data)
-	for (const plugin of page.items) {
-		const { data } = await inspectPlugin(plugin.definition, { root, include: ['config'] })
-		console.log(plugin.reference, sourcePosition(plugin.declaration))
-		for (const { schema } of complete(data.sections.config).declarations)
-			console.log('  schema', sourcePosition(schema.declaration ?? schema.usage))
+for (const plugin of await findPlugins(targets, { root })) {
+	const { data } = await inspectPlugin(plugin, { include: ['config'] })
+	console.log(plugin.reference, sourcePosition(plugin.declaration))
+	for (const { schema } of complete(data.sections.config).declarations)
+		console.log('  schema', sourcePosition(schema.declaration ?? schema.usage))
 
-		const nodes = file.nodesFor(plugin.definition)
-		if (nodes.length === 0) console.log('  no entry in', file.file)
-		for (const node of nodes) {
-			const field = tuning.get(node.reference)
-			const saved = field ? node.locate([field]) : undefined
-			const at = saved ?? node.location
-			console.log(' ', node.reference, `${file.file}:${at.line}:${at.column}`)
-			if (field && saved) changes.push({ node: node.reference, remove: [[field]] })
-		}
+	const entry = plugin.definition.entry
+	const rule = tuning.find(
+		(target) =>
+			entry.kind === 'package-root' &&
+			entry.packageName === target.packageName &&
+			plugin.exportName === target.exportName,
+	)
+	const nodes = file.nodesFor(plugin.definition)
+	if (nodes.length === 0) console.log('  no entry in', file.file)
+	for (const node of nodes) {
+		const saved = rule && node.address.variant === 'default' ? node.locate([rule.field]) : undefined
+		const at = saved ?? node.location
+		console.log(' ', node.reference, `${file.file}:${at.line}:${at.column}`)
+		if (rule && saved) changes.push({ node: node.address, remove: [[rule.field]] })
 	}
-	cursor = page.nextCursor ?? undefined
-} while (cursor)
+}
 
 const draft = await patchDeploymentConfig(file, changes)
 console.log(draft.diff || 'No saved overrides to remove.')

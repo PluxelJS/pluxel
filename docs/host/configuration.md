@@ -441,20 +441,20 @@ pluginNodes:
         support: { enabled: true, tokenKey: telegram-support }
 ```
 
-节点地址独占一块，fork 在地址末尾写 `#fork=east`，按需增加 `deploy: true`。agent 用 `@pluxel/agent-sdk` 的 `readDeploymentFile(path)` 打开一次文件，通过 `nodesFor(definition)` 找到同一插件的默认节点和 fork，按完整地址生成一份批量修改。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
+每个节点有自己的配置块，上述 YAML 中的键是节点的 `reference`。终端用 `vp exec pluxel agent find-plugin-sources @acme/telegram` 查插件文件和地址。Node 脚本用 `readDeploymentFile(path)` 打开一次文件，按 YAML 顺序从 `file.nodes` 筛选已保存的默认节点和 fork。例如，`file.nodes.filter(node => node.locate(['bots', 'support']))` 能找到含该配置路径的节点。已知插件时可用 `file.nodesFor(plugin.definition)`。把选中节点的 `address` 交给批量 patch，首次修改默认节点可使用 `findPlugins` 返回的 `nodeAddress`。部署 fork 可按需增加 `deploy: true`。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
 
 停机时也能在终端或 CI 中校验文件。带 `--application` 的调用从指定项目解析 `@pluxel/host`，装入受信的预编译 ESM 应用，核对运行策略、部署绑定和配置 schema。工厂收到 `startup.validateOnly: true`，应跳过创建目录或准备服务等启动操作。Pluxel 跳过 Host 的 `prepare`、插件启动和监听器启动。缺失的 Vault 绑定会独立标为未验证。
 
 ```sh
-vp exec pluxel config validate --file ./pluxel.yaml
-vp exec pluxel config validate --application ./dist/app.mjs --strict --no-env --env-file ./deployment.env --format text
-vp exec pluxel config effective --application ./dist/app.mjs --node 'package:@acme/telegram::Bot'
-vp exec pluxel config schema --application ./dist/app.mjs --node 'package:@acme/telegram::Bot' > bot-config.schema.json
+vp exec pluxel agent validate-config --file ./pluxel.yaml
+vp exec pluxel agent validate-config --application ./dist/app.mjs --strict --no-env --env-file ./deployment.env --format text
+vp exec pluxel agent show-effective-config --application ./dist/app.mjs --node 'package:@acme/telegram::Bot'
+vp exec pluxel agent show-config-schema --application ./dist/app.mjs --node 'package:@acme/telegram::Bot' > bot-config.schema.json
 ```
 
-`validate` 默认输出 JSON。无效结果退出码为 1，`--strict` 也将未验证结果视为失败。`--no-env` 关闭进程环境继承，`--env-file` 提供显式覆盖。`effective` 输出所选节点的合并输入、来源与被遮盖路径，富类型沿用 Management 的 JSON 编码。`schema` 为可表达的 Valibot 或 Standard JSON Schema 输入生成 Draft 2020-12 文档。遇到无法投影的配置时，命令会给出错误。
+`validate-config` 默认输出 JSON。无效结果退出码为 1，`--strict` 也将未验证结果视为失败。`--no-env` 关闭进程环境继承，`--env-file` 提供显式覆盖。`show-effective-config` 输出所选节点的合并输入、来源与被遮盖路径，富类型沿用 Management 的 JSON 编码。`show-config-schema` 为可表达的 Valibot 或 Standard JSON Schema 输入生成 Draft 2020-12 文档。遇到无法投影的配置时，命令会给出错误。
 
-预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文件或 schema 无效时命令以 1 退出。诊断给出 `yaml`、`deployment` 或 `schema` 阶段、原因及可定位的节点、字段和行列；缺少应用或绑定的节点显示 `unverified`。
+预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文档结构有效时，整文件预检覆盖每个含 `config` 的已保存节点。未部署的 fork 保留输入并返回 `unverified`，原因为 `Fork is not deployed`。已停用且只含策略的 fork 由策略报告覆盖。在 `nodes` 中按地址核对本次修改的节点，即可区分已验证、无效和仍待验证的改动。诊断给出阶段、原因及可定位的节点、字段和行列，缺少应用或绑定时也会给出未验证原因。
 
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
 
@@ -679,4 +679,4 @@ Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后�
 
 仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.config.previewPendingPolicy()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.config.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
 
-需要多实例读取同一文件时，把各 Host 的部署文档目录挂载到同一个后端。原子替换保证读取完整文件，`expectedManagedRevision` 检查单个 Host 的保存基线。多进程并发读改写需由部署方安排单一写入者或提供存储侧并发控制。
+需要多实例读取同一文件时，把各 Host 的部署文档目录挂载到同一个后端。原子替换保证读取完整文件，`expectedManagedRevision` 检查单个 Host 的保存基线。多个 Host、编辑器或自定义后端共写时，由部署方安排单一写入者或提供存储侧并发控制。多个离线脚本通过 SDK 的 `writeDeploymentFile` 共写同一文件时，写入冲突会以 `revision_conflict` 返回。 [离线脚本的写入与恢复](../development/agent-sdk.md#预览校验和保存一批修改)

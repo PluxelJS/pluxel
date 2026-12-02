@@ -4,9 +4,13 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 ## Offline plugin inspection
 
-`@pluxel/agent-sdk` 发布 `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject` 普通函数，实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果，并在调用内释放资源；查询间无共享 watcher、队列或索引，取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
+`@pluxel/agent-sdk` 的源码查询实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果。取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
 
-源码发现沿显式 source-spaces 中的静态 import 图查定义，动态来源保留 gaps。结果注明 current-disk/query-process/runtimeMatch: unverified；Host 的 committed catalog 和生成控制材料各由运行面维护。
+`findPlugins` 与 CLI `pluxel agent find-plugin-sources` 共享一次定向查询。包使用编译器的公开入口，包内目录再按声明的真实路径筛选。应用目录按给定源码根与映射批量分析作者源码，可发现尚未导入的声明。默认内建 `app` 空间使用观察根，当实际发现的应用内声明属于嵌套包时，要求调用方选择源码根或提供应用入口。显式应用可拥有跨包源码。CLI 对源码地址显示所选根目录，`--json` 与 SDK 返回同一结构。
+
+条目将绝对观察根与显式应用选择放在 `context` 中，额外的 source-space 各自记录实际根目录。`inspectPlugin(row)` 用它重建查询并核对物理声明，序列化后的条目与当前进程内条目用法一致。具体声明返回普通默认节点地址，抽象 token 返回 `nodeAddress: null`。已配置的 fork 来自部署文件，运行实例采用的节点由 Host 报告。
+
+`listPlugins` 适合分页查询工作区，指定应用时沿 source-spaces 中的静态 import 图查定义，动态来源保留 gaps。源码位置和地址描述查询进程观察到的磁盘，运行实例接纳的定义由 Host catalog 确定。
 
 构建与查询共用以下分析入口：
 

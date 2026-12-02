@@ -255,3 +255,46 @@ it('reports a missing Service instance declaration in otherwise valid material',
 		'Missing control export ClockServiceInstance',
 	)
 })
+
+it('distinguishes member index drift in installed declarations from an unknown member', async () => {
+	const reference = 'package:first::Clock'
+	const files = material(
+		renderControlCatalog([
+			{
+				kind: 'service',
+				reference,
+				exportName: 'ClockService',
+				access: 'root',
+				members: ['oldReading', 'shared'],
+			},
+		]),
+		{
+			plugins: [],
+			services: [clockService],
+			serviceDeclaration: "export type { Clock as ClockServiceInstance } from 'clock-dep'",
+		},
+	)
+	await using fixture = await createFixture({
+		control: files,
+		'node_modules/clock-dep/package.json': '{"name":"clock-dep","types":"index.d.ts"}',
+		'node_modules/clock-dep/index.d.ts':
+			'export declare class Clock { newReading(): number; shared(): number }',
+	})
+	using catalog = await openControl(join(fixture.path, 'control'))
+	const mismatch = {
+		code: 'control_declaration_mismatch',
+		snapshot: catalog.snapshot,
+		kind: 'service',
+		reference,
+	}
+	await expect(catalog.inspectService(reference)).rejects.toMatchObject(mismatch)
+	for (const member of ['oldReading', 'newReading'])
+		await expect(catalog.inspectService(reference, { member })).rejects.toMatchObject({
+			...mismatch,
+			member,
+		})
+	await expect(catalog.inspectService(reference, { member: 'unknown' })).rejects.toThrow(RangeError)
+	await expect(catalog.inspectService(reference, { member: 'shared' })).resolves.toMatchObject({
+		members: [{ name: 'shared' }],
+	})
+})

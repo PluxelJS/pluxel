@@ -53,8 +53,8 @@ const command = promisify(execFile)
 async function consoleRun(exportName, file = 'workbench.ts', input) {
 	const args = [
 		resolve(repository, 'packages/cli/bin/pluxel.mjs'),
-		'script',
-		'run',
+		'agent',
+		'run-script',
 		resolve(project, 'dev', file),
 		'--export',
 		exportName,

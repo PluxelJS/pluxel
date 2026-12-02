@@ -46,7 +46,10 @@ export interface ControlMaterialSource {
 	file(input: PluginControlFileRequest): PluginControlFileChunk | Promise<PluginControlFileChunk>
 }
 export type ControlSyncResult = Readonly<{
+	/** Output directory that owns the current import pointer. */
 	out: string
+	/** Absolute directory for this verified snapshot. Pass it directly to openControl(). */
+	snapshotRoot: string
 	snapshot: string
 	catalogRevision: number
 	unavailableCount: number
@@ -57,7 +60,7 @@ type ControlSyncExport = Readonly<{
 	definition: PluginDefinitionAddress
 	exportName: string
 	module: string
-	/** Complete import using this module path and generated export name. */
+	/** Complete import through current for scripts that follow later synchronizations. */
 	importStatement: string
 }>
 const MAX_BYTES = 64 * 1024 * 1024
@@ -344,7 +347,7 @@ export async function syncPluginControl(
 	await verifyPluginControlMaterial(manifest, files)
 	checkAbort(options.signal)
 	// Publication settles atomically once started, including when the caller aborts.
-	await installSnapshot(out, manifest.snapshot, files)
+	const snapshotRoot = await installSnapshot(out, manifest.snapshot, files)
 	const resultExports = (
 		entries: readonly { definition: PluginDefinitionAddress; exportName: string; module: string }[],
 	) =>
@@ -361,6 +364,7 @@ export async function syncPluginControl(
 		)
 	return Object.freeze({
 		out,
+		snapshotRoot,
 		snapshot: manifest.snapshot,
 		catalogRevision: first.catalogRevision,
 		unavailableCount: first.unavailableCount,
@@ -436,7 +440,7 @@ async function installSnapshot(
 	out: string,
 	snapshot: string,
 	files: Readonly<Record<string, string>>,
-): Promise<void> {
+): Promise<string> {
 	await ownedDirectory(out)
 	let lock
 	try {
@@ -492,6 +496,7 @@ async function installSnapshot(
 		)
 		await rename(temporaryLink, current)
 		temporaryLink = undefined
+		return final
 	} finally {
 		if (temporaryLink) await rm(temporaryLink, { force: true })
 		if (stage) await rm(stage, { recursive: true, force: true })

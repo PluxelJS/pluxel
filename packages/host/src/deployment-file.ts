@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { link, lstat, open, realpath, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { diff } from 'node:util'
@@ -48,6 +47,8 @@ export type DeploymentFileSnapshot = Readonly<{
 	file: string
 	/** The original UTF-8 text, or undefined for a new file. */
 	text: string | undefined
+	/** Saved default and fork nodes in YAML order, including policy-only entries. */
+	nodes: readonly DeploymentConfigNode[]
 	nodesFor(definition: string | PluginDefinitionAddress): readonly DeploymentConfigNode[]
 }>
 
@@ -98,39 +99,33 @@ export async function readDeploymentFile(file: string): Promise<DeploymentFileSn
 	const configs = new Map(
 		document.records.map(({ owner, config }) => [formatPluginNodeReference(owner), config]),
 	)
-	const byDefinition = new Map<string, DeploymentConfigNode[]>()
-	for (const reference of Object.keys(document.tree.pluginNodes ?? {})) {
-		const address = parsePluginNodeReference(reference)
-		const definition = formatPluginDefinitionReference(address.definition)
-		let entries = byDefinition.get(definition)
-		if (!entries) {
-			entries = []
-			byDefinition.set(definition, entries)
-		}
+	const nodes = Object.keys(document.tree.pluginNodes ?? {}).map((reference) => {
 		const config = configs.get(reference)
 		const nodePath = ['pluginNodes', reference]
-		entries.push(
-			Object.freeze({
-				address,
-				reference,
-				get managedInput() {
-					return config ? exposeConfigRecord(config) : null
-				},
-				get location() {
-					return document.locate(nodePath, true)!
-				},
-				locate(configPath: readonly (string | number)[]) {
-					if (!config) return undefined
-					const found = document.locate([...nodePath, 'config', ...configPath])
-					return found?.locatedPath ? undefined : found
-				},
-			}),
-		)
-	}
+		return Object.freeze({
+			address: parsePluginNodeReference(reference),
+			reference,
+			get managedInput() {
+				return config ? exposeConfigRecord(config) : null
+			},
+			get location() {
+				return document.locate(nodePath, true)!
+			},
+			locate(configPath: readonly (string | number)[]) {
+				if (!config) return undefined
+				const found = document.locate([...nodePath, 'config', ...configPath])
+				return found?.locatedPath ? undefined : found
+			},
+		})
+	})
+	const byDefinition = Map.groupBy(nodes, ({ address }) =>
+		formatPluginDefinitionReference(address.definition),
+	)
 	for (const entries of byDefinition.values()) Object.freeze(entries)
 	const snapshot: DeploymentFileSnapshot = Object.freeze({
 		file: path,
 		text: stored?.text,
+		nodes: Object.freeze(nodes),
 		nodesFor(definition: string | PluginDefinitionAddress) {
 			const address =
 				typeof definition === 'string'
@@ -215,11 +210,20 @@ async function commit(draft: DeploymentConfigDraft, snapshot: DeploymentFileSnap
 	if (current?.text !== original) throw new DeploymentRevisionConflict()
 	if (draft.text === (original ?? emptyDeploymentText)) return
 
-	const temporary = join(dirname(file), `.tmp.${basename(file)}.${randomUUID()}`)
+	// The exclusive staging name also arbitrates independent SDK processes. Keep ownership
+	// through the baseline check and publish. A successful rename releases it atomically.
+	const temporary = join(dirname(file), `.${basename(file)}.pluxel-pending`)
 	let created = false
 	try {
 		{
-			await using handle = await open(temporary, 'wx', 0o600)
+			await using handle = await open(temporary, 'wx', 0o600).catch((cause: unknown) => {
+				if (!hasCode(cause, 'EEXIST')) throw cause
+				throw new DeploymentRevisionConflict(
+					undefined,
+					`A deployment write is pending at ${temporary}. Read the deployment again after the writer finishes. If it was interrupted, inspect and remove the pending file after all writers have stopped.`,
+					{ cause },
+				)
+			})
 			created = true
 			await handle.writeFile(draft.text)
 			if (current) await handle.chmod(current.mode)
@@ -243,7 +247,7 @@ async function commit(draft: DeploymentConfigDraft, snapshot: DeploymentFileSnap
 	}
 }
 
-/** Commit the entire draft by atomic replacement. External processes should coordinate a single writer. */
+/** Publish one whole draft against its baseline. Competing SDK processes can report revision_conflict. */
 export async function writeDeploymentFile(draft: DeploymentConfigDraft): Promise<void> {
 	const snapshot = drafts.get(draft)
 	if (!snapshot) throw new TypeError('Expected a draft returned by patchDeploymentConfig')

@@ -7,36 +7,16 @@ import {
 	scriptReceiptArgs,
 } from './manifest'
 import { validateCommandOptions } from './options'
-import {
-	runScript,
-	getScriptResult,
-	cancelScript,
-	HostClientError,
-	type HostTarget,
-} from '../client'
+import { runScript, getScriptResult, cancelScript, HostClientError } from '../client'
 import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
 import { parseInput, readBoundedFile } from '../client/dev'
 import { readScriptCredentials } from './credentials'
+import { readHostTarget } from './target'
 import { readReceipt, savePreparedReceipt } from './receipt'
 import { printFailure, printRun, printRunProgress } from './output'
 
 type RunValues = ArgValues<typeof scriptRunArgs>
 type ReceiptValues = ArgValues<typeof scriptReceiptArgs>
-
-async function runTarget(values: RunValues): Promise<HostTarget> {
-	const { endpoint, root, profile, instance } = values
-	if (endpoint === undefined) {
-		if (values['credentials-file'] !== undefined)
-			throw new ScriptExecutionError('invalid_input', '--credentials-file requires --endpoint')
-		return { root, profile, instance }
-	}
-	if (root !== undefined || profile !== undefined || instance !== undefined)
-		throw new ScriptExecutionError(
-			'invalid_input',
-			'--endpoint excludes --root, --profile and --instance',
-		)
-	return { endpoint, credentials: await readScriptCredentials(values['credentials-file']) }
-}
 
 export const scriptRunCommand = define({
 	...scriptRunDefinition,
@@ -50,7 +30,7 @@ export const scriptRunCommand = define({
 				values['input-file'] !== undefined ? await readBoundedFile(values['input-file']) : undefined
 			const inputText = inputFile === undefined ? values.input : inputFile.toString('utf8')
 			const result = await runScript({
-				target: await runTarget(values),
+				target: await readHostTarget(values),
 				file: values.file,
 				exportName: values.export,
 				input: inputText === undefined ? undefined : parseInput(inputText),

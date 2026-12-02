@@ -1,11 +1,5 @@
-import { cli as gunshiCli, define } from 'gunshi'
-import {
-	normalizeDevArgs,
-	devCommonArgs,
-	devSubCommands,
-	scriptCommand,
-} from '@pluxel/agent-sdk/internal/cli'
-const devCommand = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
+import { runAgentCommand } from './helpers/agent-command'
+import { listHosts } from '@pluxel/agent-sdk'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
@@ -130,6 +124,9 @@ describe('development profiles', () => {
 		const console = await consoleInstance(project.web, 'fixture/docs')
 		vi.stubEnv('PATH', '')
 		await expect(connectDevProject({ root: project.root })).rejects.toMatchObject({
+			code: 'unsupported_scripts',
+		})
+		await expect(listHosts({ root: project.root })).rejects.toMatchObject({
 			code: 'unsupported_scripts',
 		})
 		expect(console.requests).toHaveLength(0)
@@ -362,23 +359,19 @@ it('isolates nested and outer declarations with the same profile name and Vite r
 	vi.spyOn(process.stderr, 'write').mockReturnValue(true)
 	const file = resolve(project.web, 'task.ts')
 	await writeFile(file, 'export default () => null')
+	const discovery = await listHosts({ root: project.root })
+	expect(discovery.instances.map((instance) => instance.instanceId)).toEqual([
+		outer.instance.instanceId,
+	])
 	for (const args of [
-		['dev', 'instances'],
-		['script', 'run', file],
-		['dev', 'hmr', 'pause'],
+		['run-script', file],
+		['control-hmr', 'pause'],
 	]) {
-		await gunshiCli(
-			normalizeDevArgs([...args, '--root', project.root]),
-			{ run() {} },
-			{ subCommands: { dev: devCommand, script: scriptCommand } },
-		)
-		const result = JSON.parse(output.pop()!)
-		expect(result.ok).toBe(true)
-		const instances = args[1] === 'instances' ? result.value : undefined
-		const owners = instances
-			? instances.map((item: { instanceId: string }) => item.instanceId)
-			: [result.value.run.instanceId]
-		expect(owners).toEqual([outer.instance.instanceId])
+		await runAgentCommand([...args, '--root', project.root])
+		expect(JSON.parse(output.pop()!)).toMatchObject({
+			ok: true,
+			value: { run: { instanceId: outer.instance.instanceId } },
+		})
 	}
 	expect(await connectDevProject({ root: project.root })).toEqual(outer.instance)
 	expect(await connectDevProject({ root: project.web })).toEqual(inner.instance)

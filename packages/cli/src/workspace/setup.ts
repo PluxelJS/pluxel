@@ -29,7 +29,16 @@ const statePath = '.pluxel/development.json'
 const skillPath = '.agents/skills/pluxel-development'
 const agentStart = '<!-- pluxel:development -->'
 const agentEnd = '<!-- /pluxel:development -->'
-const instructions = `${agentStart}\n\nFor Pluxel development, use [.agents/skills/pluxel-development/SKILL.md](.agents/skills/pluxel-development/SKILL.md).\nUse vp install for dependencies, vp run for project tasks and vp exec for project tools; follow the [workspace toolchain](docs/pluxel/development/workspace-toolchain.md#统一命令入口).\nUse the [Agent SDK](docs/pluxel/development/agent-sdk.md) from ordinary Node scripts to discover plugins and schemas, locate saved YAML values, and preview, validate and write a batch of changes. Import functions from @pluxel/agent-sdk. Use [source inspection](docs/pluxel/development/inspection.md) for application bindings and [plugin control](docs/pluxel/development/plugin-control.md) for generated interfaces. Host-executed functions import Script from @pluxel/agent-sdk/host. See [automation scripts](docs/pluxel/development/scripts.md) for submitted runs and original receipts, and the [development console](docs/pluxel/development/dev-console.md) for online operations and HMR.\nMissing generated resources: Git users run their upstream CLI's source install; npm users install dependencies then run vp exec pluxel workspace setup.\nKeep upstream instructions in their source; maintain only project-specific constraints here.\n${agentEnd}`
+const instructions = `${agentStart}
+
+For Pluxel development, use the [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md). Use \`vp install\` for dependencies, \`vp run\` for project tasks and \`vp exec\` for project tools. See the [workspace toolchain](docs/pluxel/development/workspace-toolchain.md#统一命令入口).
+
+For a single operation, use \`vp exec pluxel agent --help\` to find the command. Pass package names or directories to \`vp exec pluxel agent find-plugin-sources\` to get plugin files and addresses. For multi-step work, write a Node script and call \`findPlugins\` from \`@pluxel/agent-sdk\` directly. Pass a result to \`inspectPlugin\` for its schema, or use its \`nodeAddress\` to patch a default node. To start from a saved YAML field, filter \`file.nodes\` with \`node.locate(path)\`. The [Agent SDK guide](docs/pluxel/development/agent-sdk.md) walks through previewing, validating and saving one batch.
+
+Use [source inspection](docs/pluxel/development/inspection.md) for application bindings and [plugin control](docs/pluxel/development/plugin-control.md) for generated interfaces. Host-executed functions import \`Script\` from \`@pluxel/agent-sdk/host\`. See [automation scripts](docs/pluxel/development/scripts.md) for submitted runs and receipts, and the [development console](docs/pluxel/development/dev-console.md) for online operations and HMR.
+
+If generated resources are missing, Git users run their upstream CLI's \`source install\`. npm users install dependencies and run \`vp exec pluxel workspace setup\`. Keep upstream instructions in their source and maintain project-specific constraints here.
+${agentEnd}`
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
 	const git = Object.values(discoverCliCheckout(moduleUrl))[0]

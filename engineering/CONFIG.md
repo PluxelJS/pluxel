@@ -157,7 +157,8 @@ Core 的 `configs.use()` 接受 Standard Schema。Workbench 读取 Valibot 的�
 - `packages/core/src/services/config/`：output、revision、validation cache。
 - `packages/core/src/plugins/composition/{PluginConfigs,ConfigUpdate}.ts`、`plugins/runtime/plugin-service/ConfigUpdate.ts`：声明与 generation listener。
 - `packages/host/src/{config-store,config-records,config-paths,input-mode,persistence,input-bindings,config}.ts`：原始输入、事务、来源和保存。
-- [离线文件编辑](../packages/host/src/deployment-file.ts)按定义关联节点并生成批量草稿。Host 与离线编辑共用配置 patch 语义和部署文本编辑器。[SDK 预检](../packages/agent-sdk/src/validation.ts)按调用方选择读取文件或草稿，装入应用时解析目标项目的 Host。
+- [离线文件编辑](../packages/host/src/deployment-file.ts)按 YAML 顺序建立节点快照，`nodes` 和按定义筛选的 `nodesFor` 返回同一组节点对象。Host 与离线编辑共用配置 patch 语义和部署文本编辑器。[SDK 预检](../packages/agent-sdk/src/validation.ts)可读取文件或草稿，装入应用时解析目标项目的 Host。整文件预检将已保存配置与有效部署策略对照，未部署 fork 的配置列为未验证，仅含停用策略的 fork 由策略报告覆盖。
+- 离线 SDK 写入者在独占暂存文件后复查基线并原子发布。跨进程竞争和遗留暂存都使用 `revision_conflict`；后者的错误包含恢复路径。其他写入端的协调由部署方负责。 [写入与恢复](../docs/development/agent-sdk.md#预览校验和保存一批修改)
 - `packages/valibot-form/src/core/{fields,fieldData,rawInput}.ts` 负责字段提取、字段读取和原始输入投影。
 - `packages/rolldown/src/rolldown/plugins/{configSourcePlugin,staticConfigEnvironment}.ts`、`src/cli/static-config-environment-output.ts`：metadata 与 binding 编译。
 

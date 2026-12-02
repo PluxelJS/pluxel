@@ -162,7 +162,7 @@ export function requireDevScripts(project: DevProject): void {
 			'unsupported_scripts',
 			`Profile ${project.profile} has no Pluxel development scripts.`,
 			{
-				hint: 'Use dev status for service state, or select an application profile for script operations.',
+				hint: 'Use pluxel agent show-dev-status for service state, or select an application profile for script operations.',
 			},
 		)
 }
