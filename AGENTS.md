@@ -9,6 +9,7 @@
 | 任务                                             | 必读入口                                                                                                                                                                             |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                     |
+| 跨仓库源码联调、下游 CI 安装                     | [源码工作区指南](docs/development/source-workspaces.md)按上游 Git SHA 或应用归档选择 setup                                                                                           |
 | 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                             |
 | 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPlugins`。 [Agent SDK](docs/development/agent-sdk.md) |
 | 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services                                           |

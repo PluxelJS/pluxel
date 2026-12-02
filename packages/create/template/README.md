@@ -11,7 +11,14 @@ The skill routes development, service diagnostics and live operations to the rel
 Start with the [current upstream Pluxel documentation](https://github.com/PluxelJS/pluxel/blob/main/docs/index.md),
 or find source inspection, live operations and tests with `vp exec pluxel docs development/index.md`.
 Prepare the global Vite+ CLI, Node.js 24+, hk and Pitchfork as described in the
-[workspace guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md), then run:
+[workspace guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md).
+
+For Git source development, start in the compiled Pluxel checkout and run
+`vp run pluxel source install --root /path/to/project`. In CI, choose a pinned upstream checkout or the
+project's committed archives. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before the frozen install.
+[Source workspace setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+
+For the default registry setup, run the following commands.
 
 ```sh
 vp install
@@ -20,8 +27,6 @@ vp run setup
 vp run hooks:install
 vp run dev
 ```
-
-For Git source development, run `vp run pluxel source install --root /path/to/project` once from the compiled Pluxel checkout. In this project, run `vp exec pluxel source` to inspect the binding and `vp exec pluxel source commit --all -m "message"` to build upstream packages and commit the application with its CI archives. Omit `--all` to keep your current staging selection.
 
 Application starters and standalone plugin templates share the same `vp` command convention.
 Use `vp install` for dependencies, `vp run` for project tasks and `vp exec` for project tools.

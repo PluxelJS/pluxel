@@ -1,8 +1,8 @@
 # Coding agent 工作入口
 
-开发 Pluxel 应用或插件前先使用 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md)，由 skill 指导工具选择、开发服务、日志和在线操作；只按当前任务展开其引用文档。
+首次安装按 [README](./README.md) 和本次 CI 作业选择依赖来源。使用发行包按 README 安装；联调源码从选定的 Pluxel checkout 执行 `source install`；使用提交的归档时，安装前显式设置 `PLUXEL_SOURCE_MODE=archive`。
 
-入口缺失时：Git 用户从上游 checkout 的 CLI 执行 `source install --root <本项目>`；npm 用户安装依赖后执行 `vp exec pluxel workspace setup`。`vp exec pluxel docs` 可直接读取当前来源的正文。CLI 管理生成链接，不复制或提交上游正文。 Git 工程在本项目用 `vp exec pluxel source` 核对绑定，用 `vp exec pluxel source commit -m "说明"` 一并提交暂存的业务改动与 CI 归档。要暂存整个项目，加 `--all`。
+接入后，按 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md) 选择开发工具、日志和在线操作。
 
 日常修改用 `vp run check-tests tests/<file>.test.ts` 运行相关测试文件。按风险补充类型检查或消费应用的回归。`vp run verify` 用于完整验收。报告实际结果与未验证边界。在线效果使用现有 dev console 验证。
 
@@ -11,7 +11,7 @@
 - 修改插件、公共契约、package metadata、`tsdown.config.ts` 或 lint / fmt 规则前，按开发指南确认对应契约；包发布见 `vp exec pluxel docs development/plugin-package.md`。
 - `tsdown.config.ts` 只描述包的输入输出；`pluxel build` 拥有编译语义与生成的插件依赖 metadata。
 
-工作区使用全局 Vite+ 统一依赖安装与命令执行；`mise.toml` 仅提供可选的工具安装与版本固定。命令约定与应用、插件及团队模板共同遵循工作区工具链指南。准备好工具后运行 `vp install`、`vp run setup`，已有 Git 仓库再 `vp run hooks:install`。`hk.pkl` 只选择文件并调用 `vp check`；`vp run verify` 委托 `workspace:verify` 原生任务图。`oxlint.config.ts` 与 `oxfmt.config.ts` 分别维护规则，根 `vite.config.ts` 引用为 `lint` / `fmt` 并启用类型检查；每份规则只维护一个来源，详见工作区工具链指南。
+工作区使用全局 Vite+ 统一依赖安装与命令执行；`mise.toml` 仅提供可选的工具安装与版本固定。命令约定与应用、插件及团队模板共同遵循工作区工具链指南。需要本机 Git hooks 时运行 `vp run hooks:install`。`hk.pkl` 只选择文件并调用 `vp check`；`vp run verify` 委托 `workspace:verify` 原生任务图。`oxlint.config.ts` 与 `oxfmt.config.ts` 分别维护规则，根 `vite.config.ts` 引用为 `lint` / `fmt` 并启用类型检查；每份规则只维护一个来源，详见工作区工具链指南。
 
 独立插件没有可运行应用，不声明空的 `pluxel.dev` 或启动临时 Host。在线调试时用 `--root` 从消费应用目录发现配置，显式 `--profile` 优先于应用 default，没有默认且多 profile 时必须指定；匹配实例仍有多个时使用 `--instance`。没有配置的手动 Vite 可用 `--root` 指定其真实根目录。操作与 receipt 恢复方式由 skill 和开发控制台指南维护。
 

@@ -15,7 +15,7 @@ description: 掌握 Pluxel 插件与应用的开发、代码检查、调试测�
 | 配置自动化、插件启停与远程脚本       | [Host 自动化脚本](./scripts.md)               | 普通 TypeScript SDK、条件修改、实际采用与运行查询          |
 | 插件业务方法、配置类型与材料同步     | [插件控制类型](./plugin-control.md)           | 生成 class 声明、配置源码描述、实例调用与同步              |
 | 运行中调试、HMR 批次控制与日志查询   | [开发控制台（Dev Console）](./dev-console.md) | 在开发服务运行期间执行测试脚本、修改配置并精准控制热替换   |
-| 多包联调与框架源码开发               | [源码工作区管理](./source-workspaces.md)      | 配置本地 Git 联调环境、工作区 Catalog 与文档同步           |
+| 跨仓库联调与 CI                      | [源码工作区管理](./source-workspaces.md)      | 选择上游 Git SHA 或应用归档，完成安装与验证                |
 | 理解官方脚手架项目结构               | [单体仓库脚手架指南](./starter-monorepo.md)   | 了解模板工程的模块划分、依赖管理与常用 package scripts     |
 | CLI 命令系统与编译机制               | [CLI 与构建工具](./tooling.md)                | 了解 Pluxel CLI 的指令设计、Rollup/Vite 插件转换与打包逻辑 |
 | 打包分发独立插件包                   | [插件包发布](./plugin-package.md)             | 配置插件元数据清单、依赖声明与导出规范                     |

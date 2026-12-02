@@ -1,6 +1,6 @@
 # 源码工作区归档的跨平台验收
 
-开发接入、`source commit` 和 CI 冻结安装见[源码工作区指南](../../docs/development/source-workspaces.md)。绑定、选包、Vite+ 缓存与暂存区核验的实现入口见 [CLI 工程文档](../CLI_WORKSPACES.md#提交与归档安装)。首个消费应用为 [Chimel](https://github.com/PluxelJS/chimel)。
+按上游 Git SHA 构建或按应用归档验收的选择与安装命令见[源码工作区指南](../../docs/development/source-workspaces.md)。绑定、选包、Vite+ 缓存与暂存区核验的实现入口见 [CLI 工程文档](../CLI_WORKSPACES.md#提交与归档安装)。首个消费应用为 [Chimel](https://github.com/PluxelJS/chimel)。
 
 ## 待验证的边界
 

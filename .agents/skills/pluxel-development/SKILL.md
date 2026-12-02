@@ -9,11 +9,11 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 ## 入口与职责
 
-- 在项目根调用 CLI：下游用 `vp exec pluxel …`，Pluxel 源码仓库用 `vp run pluxel …`。首次 checkout 或启动器报告 CLI 过期时，先运行 `vp run @pluxel/cli#compile`。
+- 在项目根调用 CLI：下游用 `vp exec pluxel …`，Pluxel 源码仓库用 `vp run pluxel …`。在 Pluxel checkout 首次构建或启动器报告 CLI 过期时，运行 `vp run @pluxel/cli#compile`。
 - Plugin/Part 拥有业务与声明；Host 拥有装配、配置输入和服务安装；Vite 拥有开发期执行与 HMR。Core 自带 `events/logger/effects`、`ctx.fs()`、`ctx.tinybase` 和 `ctx.vault`；应用通过 `coreConfig.zenfs` 选择数据后端，通过 `coreConfig.logtape` 选择日志输出，直接填写原生配置。应用在插件或 fork 条目上声明配置、绑定与启动意图。Host 在同一份 `pluxel.yaml` 中保存节点配置和部署策略；编辑后可从 Host 查询保存及采用结果。Vault 后端由 `coreConfig.vault` 配置，凭据操作按需初始化；Pg、Workbench 等服务由应用安装；托管 SQL 从 Services 子入口接入并使用原生 Drizzle，应用也可自管连接。
 - 默认工作区用 `vp install` 安装依赖、`vp exec` 执行命令、`vp run` 执行 package scripts 与任务图；全局 CLI 按 `packageManager` 选择包管理器，项目本地 Vite+ 管构建工具与缓存，hk 管提交检查，Pitchfork 管托管进程；`mise.toml` 仅提供工具安装与版本固定。Pluxel 也支持前台命令和手动 Vite。
 
-正文优先读项目 `docs/pluxel/`，源码仓库则读 `docs/`；下表路径相对该目录。`pluxel docs <path>` 输出当前来源正文。入口缺失或源码来源不明时读 `development/source-workspaces.md`，按 Git/npm 接入方式修复，不复制另一版本文档。
+正文优先读项目 `docs/pluxel/`，源码仓库则读 `docs/`；下表路径相对该目录。`pluxel docs <path>` 输出当前来源正文。首次安装按项目 README 或当前 CI job 选择上游源码、提交的归档或 npm 发行包。
 
 ## 按任务选正文
 
@@ -31,7 +31,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 | 为现有应用发现可调用的插件业务接口      | 在 `catalog.json` 按成员名找插件或服务，用 `@pluxel/agent-sdk` 查业务签名或配置，见 `development/plugin-control.md`                                                |
 | 操作运行中的应用、分批接纳源码修改      | `development/dev-console.md`；使用现有 Vite 控制台与 HMR 批次控制，隔离 host 不能证明在线状态                                                                      |
 | 安装工具、管理服务或修改任务缓存/hk/Pkl | `development/workspace-toolchain.md`；先看现有配置与服务                                                                                                           |
-| 源码联调、安装、catalog 或开发文档接入  | `development/source-workspaces.md`；source doctor 不证明构建产物最新，按需 source build                                                                            |
+| 源码联调、归档 CI 或开发文档接入        | `development/source-workspaces.md` 按所选来源 setup，核验实际安装用 `source doctor`                                                                                |
 | CLI、构建/HMR、包导出或发布             | `development/tooling.md`、`development/plugin-package.md`；跨包职责查 `reference/package-matrix.md`                                                                |
 
 框架内部维护按仓库 `AGENTS.md` → `engineering/README.md` 选择领域。表格是路由，不是通读清单；已明确契约、所有者、调用方和验证方式后开始修改。

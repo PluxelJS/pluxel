@@ -1,8 +1,8 @@
 # Coding agent 工作入口
 
-开发 Pluxel 应用或插件前先使用 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md)，由 skill 指导工具选择、开发服务、日志和在线操作；只按当前任务展开其引用文档。
+首次安装按 [README](./README.md) 和本次 CI 作业选择依赖来源。使用发行包按 README 安装；联调源码从选定的 Pluxel checkout 执行 `source install`；使用提交的归档时，安装前显式设置 `PLUXEL_SOURCE_MODE=archive`。
 
-入口缺失时：Git 用户从上游 checkout 的 CLI 执行 `source install --root <本项目>`；npm 用户安装依赖后执行 `vp exec pluxel workspace setup`。`vp exec pluxel docs` 可直接读取当前来源的正文。CLI 管理生成链接，不复制或提交上游正文。 Git 工程在本项目用 `vp exec pluxel source` 核对绑定，用 `vp exec pluxel source commit -m "说明"` 一并提交暂存的业务改动与 CI 归档。要暂存整个项目，加 `--all`。
+接入后，按 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md) 选择开发工具、日志和在线操作。
 
 日常修改运行所属包的相关测试，例如 `vp run @example/todo-plugin#check-tests tests/plugin.test.ts`。按风险补充类型检查或受影响调用方的回归。`vp run verify` 用于整仓验收。报告实际结果与未验证边界。在线效果使用现有 dev console 验证。
 
@@ -19,7 +19,7 @@
 
 ## 工作区工具与服务
 
-先读 `docs/pluxel/development/workspace-toolchain.md`（或 `vp exec pluxel docs development/workspace-toolchain.md`）。Vite+ 统一依赖安装、命令执行与任务图，package scripts 提供项目操作入口，`hk.pkl` 定义检查，`pitchfork.toml` 声明 `app` 服务；`mise.toml` 仅提供可选的工具安装与版本固定。命令约定与应用、插件及团队模板共同遵循工作区工具链指南。准备好工具后运行 `vp install`、`vp run setup`；已有 Git 仓库再运行 `vp run hooks:install`。
+先读 `docs/pluxel/development/workspace-toolchain.md`（或 `vp exec pluxel docs development/workspace-toolchain.md`）。Vite+ 统一依赖安装、命令执行与任务图，package scripts 提供项目操作入口，`hk.pkl` 定义检查，`pitchfork.toml` 声明 `app` 服务；`mise.toml` 仅提供可选的工具安装与版本固定。命令约定与应用、插件及团队模板共同遵循工作区工具链指南。需要本机 Git hooks 时运行 `vp run hooks:install`。
 
 修改服务前先读现有配置、运行 `pitchfork list` 和 `pitchfork status app`，按需查询 `pitchfork <command> --help` 与官方文档。用 `vp run dev` 启动或复用并显示当前应用与 Workbench 地址（项目 CLI 的 `dev`；`package.json` 中 `pluxel.dev.default` 选择 `app`，`pluxel.dev.app` 声明 `root: host/web` 与 `pitchfork: app`）；用原生 stop、restart、logs 管理，不手写后台进程、端口探测、轮询或 supervisor。命名空间默认由目录决定，保留 Git worktree 隔离。Vite 已拥有 HMR，不重复配置进程级源码 watch。
 

@@ -34,14 +34,19 @@ This plugin follows the same `vp` commands as Pluxel application starters. Vite+
 `packageManager` to select and install the pinned package manager; `mise.toml` offers
 optional pinned tool installation.
 
+For Git source development, start in the compiled Pluxel checkout and run
+`vp run pluxel source install --root /path/to/project`. In CI, choose a pinned upstream checkout or the
+project's committed archives. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before the frozen install.
+[Source workspace setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+
+For the default registry setup, run the following commands.
+
 ```sh
 vp install
 vp run setup
 # Once the project is a Git repository:
 vp run hooks:install
 ```
-
-For Git source development, run `vp run pluxel source install --root /path/to/project` once from the compiled Pluxel checkout. In this project, run `vp exec pluxel source` to inspect the binding and `vp exec pluxel source commit --all -m "message"` to build upstream packages and commit the application with its CI archives. Omit `--all` to keep your current staging selection.
 
 Run the relevant test file while editing, for example `vp run check-tests tests/{{pluginName}}.test.ts`.
 For complete verification, `vp run verify` checks Oxfmt, Oxlint with the Pluxel rule plugin, unused
