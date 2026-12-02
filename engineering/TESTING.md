@@ -33,7 +33,7 @@ constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider d
 
 `@pluxel/test/vitest` 的 definePluxelVitestConfig 是唯一 preset，原生 Vite/Vitest 配置在顶层，source lowering/extraction 参数在 pluxel namespace。
 
-配置模块先于 resolve.conditions 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`。
+配置模块先于 resolve.conditions 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`。Services 的测试入口声明源码导出时，Vitest 内联 Services。归档和发行包使用 Node 加载该包，使测试 Host 和已打包 Plugin 使用同一套服务类。
 
 SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需按每次 import/require 选择分支，否则 pg 等 CJS 内部会误载 ESM。[`packages/test/tests/vitest.test.ts`](../packages/test/tests/vitest.test.ts) 在真实 Vitest worker 中以原生 require 验证分支选择。
 
