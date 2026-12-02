@@ -26,7 +26,7 @@ const metadata = Object.freeze({
 	ready: true as const,
 	protocol: Object.freeze({
 		name: 'pluxel.management' as const,
-		major: 19 as const,
+		major: 20 as const,
 		capabilities: RUNTIME_MANAGEMENT_CAPABILITIES,
 	}),
 	application: Object.freeze({ product: null }),
@@ -243,7 +243,8 @@ it('round trips rich configuration and ordinary discriminator keys using the man
 	} as const
 	const client = createRuntimeManagementClient({
 		async patchPluginConfigDto(_owner: unknown, input: unknown) {
-			const fields = readConfigMutation(input)?.set as Record<string, unknown>
+			const change = await readConfigMutation(input)
+			const fields = change?.set as Record<string, unknown>
 			expect(fields.keys).toEqual(
 				new Map([
 					[1, 'numeric'],

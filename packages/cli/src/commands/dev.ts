@@ -15,7 +15,7 @@ import {
 	selectDevInstance,
 	withDevContext,
 } from '@pluxel/agent-sdk/internal/client'
-import { listHosts } from '@pluxel/agent-sdk/client'
+import { listHosts } from '@pluxel/agent-sdk'
 import { readDevService, startDevService } from '../dev/project'
 import { runDevCommand } from '../dev/process'
 

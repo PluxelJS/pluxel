@@ -1,4 +1,8 @@
-import { encodeConfigResult, readConfigMutation } from '../../web/config-wire'
+import {
+	encodeConfigResult,
+	readConfigMutation,
+	type ConfigWireResult,
+} from '../../web/config-wire'
 import { listSecurityEvents, requireVaultHost, resolveContextService } from '@pluxel/core/internal'
 import { requireOutboundHttp } from '@pluxel/core/host'
 import { validateRuntimePortableData } from '../../web/validation'
@@ -9,6 +13,10 @@ import { readManagementHostOptions } from '../../host-options'
 import {
 	observePluginConfig,
 	readHostConfigState,
+	previewPendingDeployment,
+	reloadSavedConfig,
+	describeDeploymentReloadFailure,
+	projectDeploymentReload,
 	ensureFork,
 	removeFork,
 	projectPluginApplyReport,
@@ -74,8 +82,13 @@ import {
 	type LogStreamMeta,
 } from '@pluxel/core/logging/protocol'
 import { type VaultAdminApi, type VaultAdminState, type VaultKeyPair } from '@pluxel/core/vault'
-import { type SecurityOverview, type SecurityAuditEvent } from '../../web/security'
+import {
+	VAULT_PROVISION_BYTES,
+	type SecurityOverview,
+	type SecurityAuditEvent,
+} from '../../web/security'
 import { RUNTIME_SESSION_RPC_PAYLOAD_BUDGET_BYTES } from '../../web/session/limits'
+import { readManagementBytes } from '../../web/session/transfer'
 import {
 	type RuntimeLogFollowInput,
 	type RuntimeLogStreamsIndex,
@@ -86,6 +99,7 @@ import {
 } from '../../web/management-target'
 import {
 	type ConfigResult,
+	type DeploymentReloadResult,
 	type PolicyResult,
 	type ForkMutationOptions,
 	type ConfigPresentationResult,
@@ -273,9 +287,40 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		)
 	}
 
-	configStateDto() {
+	deploymentStatusDto(owner?: unknown) {
 		this.signal?.throwIfAborted()
-		return checkedDto(readHostConfigState(this.ctx))
+		const address = owner === undefined ? undefined : parseRpcNode(owner)
+		if (owner !== undefined && !address) throw new TypeError('Invalid Plugin node address')
+		return checkedDto(readHostConfigState(this.ctx, address))
+	}
+
+	async previewPendingDeploymentDto() {
+		this.signal?.throwIfAborted()
+		return checkedDto(await previewPendingDeployment(this.ctx, this.#admission))
+	}
+
+	async reloadDeploymentDto(expectedRevision: unknown): Promise<DeploymentReloadResult> {
+		this.signal?.throwIfAborted()
+		if (typeof expectedRevision !== 'string' || !expectedRevision || expectedRevision.length > 512)
+			throw new TypeError('A deployment preview revision is required')
+		const coordinator = requirePluginHostCoordinator(this.ctx)
+		try {
+			const result = await reloadSavedConfig(
+				this.ctx,
+				() => coordinator.catalogSnapshot(),
+				'adopt',
+				{
+					expectedRevision,
+					...this.#admission,
+				},
+			)
+			return checkedDto({ ok: true, value: projectDeploymentReload(this.ctx, result) })
+		} catch (error) {
+			this.signal?.throwIfAborted()
+			const failure = describeDeploymentReloadFailure(this.ctx, error)
+			if (failure) return checkedDto({ ok: false, ...failure })
+			throw error
+		}
 	}
 
 	async hostPolicyDto(): Promise<PolicyResult> {
@@ -317,7 +362,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		return parsePolicyResult(projectHostPolicyResult(this.ctx, result))
 	}
 
-	async pluginConfigDto(owner: unknown): Promise<ConfigResult> {
+	async pluginConfigDto(owner: unknown): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
@@ -341,7 +386,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	async applyPluginConfigDto(
 		owner: unknown,
 		expectedDesiredRevision: number,
-	): Promise<ConfigResult> {
+	): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
@@ -354,11 +399,11 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		owner: unknown,
 		patch: unknown,
 		options?: unknown,
-	): Promise<ConfigResult> {
+	): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		const record = readConfigMutation(patch)
+		const record = await readConfigMutation(patch, this.signal)
 		if (!record) return checkedDto(invalidConfigInput('Config patch must be an object'))
 		const parsed = parseManagedInputOptions(options)
 		if (!parsed.ok) return checkedDto(invalidConfigInput('Invalid config mutation options'))
@@ -371,10 +416,10 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		owner: unknown,
 		patch: unknown,
 		options?: unknown,
-	): Promise<ConfigResult> {
+	): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
-		const record = readConfigMutation(patch)
+		const record = await readConfigMutation(patch, this.signal)
 		const parsed = parseManagedInputOptions(options)
 		if (!address || !record || !parsed.ok)
 			return checkedDto(invalidConfigInput('Invalid config validation input'))
@@ -390,7 +435,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		owner: unknown,
 		paths?: unknown,
 		options?: unknown,
-	): Promise<ConfigResult> {
+	): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		const parsed = parseManagedInputOptions(options)
@@ -419,11 +464,11 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		owner: unknown,
 		input: unknown,
 		options?: unknown,
-	): Promise<ConfigResult> {
+	): Promise<ConfigWireResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) return checkedDto(invalidConfigInput('Invalid Plugin node address'))
-		const record = readConfigMutation(input)
+		const record = await readConfigMutation(input, this.signal)
 		if (!record) return checkedDto(invalidConfigInput('Config field mutation must be an object'))
 		const parsed = parseManagedInputOptions(options)
 		if (!parsed.ok) return checkedDto(invalidConfigInput('Invalid config mutation options'))
@@ -534,7 +579,10 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		const fork = parseRpcNode(record?.fork)
 		const autoStart = record?.autoStart
 		const selectFor = parseRpcForkSelection(record?.selectFor)
-		const config = record?.config === undefined ? undefined : readConfigMutation(record.config)
+		const config =
+			record?.config === undefined
+				? undefined
+				: await readConfigMutation(record.config, this.signal)
 		if (
 			!record ||
 			!hasOnlyKeys(record, ['fork', 'autoStart', 'selectFor', 'config']) ||
@@ -832,7 +880,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		return checkedDto(Object.freeze(listSecurityEvents(this.ctx, parseSecurityEventLimit(limit))))
 	}
 
-	async vaultMetadataDto(input: unknown) {
+	async vaultMetadataDto(input: unknown, options?: unknown) {
 		this.signal?.throwIfAborted()
 		const scope = readRpcRecord(input)
 		const owner = parseRpcNode(scope?.owner)
@@ -846,36 +894,125 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 			(scope.kv !== true && scope.blobs !== true)
 		)
 			throw new TypeError('Invalid Vault metadata scope')
+		const fields = options === undefined ? {} : readRpcRecord(options)
+		if (
+			!fields ||
+			!hasOnlyKeys(fields, ['prefix', 'after', 'limit']) ||
+			(fields.prefix !== undefined && typeof fields.prefix !== 'string') ||
+			(fields.after !== undefined && typeof fields.after !== 'string') ||
+			(fields.limit !== undefined &&
+				(typeof fields.limit !== 'number' ||
+					!Number.isSafeInteger(fields.limit) ||
+					fields.limit < 1 ||
+					fields.limit > 50))
+		)
+			throw new TypeError('Invalid Vault metadata page. Management accepts a limit from 1 to 50.')
 		return checkedDto(
-			await this.#vaultAdmin().metadata({
-				owner,
-				namespace: typeof scope.namespace === 'string' ? scope.namespace : undefined,
-				kv: scope.kv === true,
-				blobs: scope.blobs === true,
+			await this.#vaultAdmin().metadata(
+				{
+					owner,
+					namespace: typeof scope.namespace === 'string' ? scope.namespace : undefined,
+					kv: scope.kv === true,
+					blobs: scope.blobs === true,
+				},
+				{
+					prefix: fields.prefix as string | undefined,
+					after: fields.after as string | undefined,
+					limit: (fields.limit as number | undefined) ?? 50,
+					...this.#admission,
+				},
+			),
+		)
+	}
+
+	async vaultUnlockDto(identity?: unknown): Promise<VaultAdminState> {
+		this.signal?.throwIfAborted()
+		if (identity !== undefined && (typeof identity !== 'string' || identity.length > 16_384))
+			throw new TypeError('Invalid Vault unlock identity')
+		return checkedDto(
+			await this.#vaultAdmin().unlock({
+				identity: typeof identity === 'string' ? identity : undefined,
+				...this.#admission,
 			}),
 		)
 	}
 
-	async vaultUnlockDto(): Promise<VaultAdminState> {
-		this.signal?.throwIfAborted()
-		return checkedDto(await this.#vaultAdmin().unlock())
-	}
-
 	async vaultEnsureHostKeyDto(): Promise<Readonly<{ publicKey: string }>> {
 		this.signal?.throwIfAborted()
-		return checkedDto(Object.freeze({ publicKey: await this.#vaultAdmin().ensureHostKey() }))
+		return checkedDto(
+			Object.freeze({ publicKey: await this.#vaultAdmin().ensureHostKey(this.#admission) }),
+		)
 	}
 
 	async vaultGenerateDeployKeyDto(): Promise<VaultKeyPair> {
 		this.signal?.throwIfAborted()
-		return checkedDto(await this.#vaultAdmin().generateDeployKey())
+		return checkedDto(
+			Object.freeze({ ...(await this.#vaultAdmin().generateDeployKey(this.#admission)) }),
+		)
 	}
 
 	async vaultSetDeployRecipientsDto(publicKeys: unknown): Promise<VaultAdminState> {
 		this.signal?.throwIfAborted()
 		return checkedDto(
-			await this.#vaultAdmin().setDeployRecipients(parseDeployRecipients(publicKeys)),
+			await this.#vaultAdmin().setDeployRecipients(
+				parseDeployRecipients(publicKeys),
+				this.#admission,
+			),
 		)
+	}
+
+	async vaultRotateDataKeyDto(): Promise<VaultAdminState> {
+		this.signal?.throwIfAborted()
+		return checkedDto(await this.#vaultAdmin().rotateDataKey(this.#admission))
+	}
+
+	async vaultRotateHostKeyDto(): Promise<VaultAdminState> {
+		this.signal?.throwIfAborted()
+		return checkedDto(await this.#vaultAdmin().rotateHostKey(this.#admission))
+	}
+
+	async vaultProvision(input: unknown): Promise<void> {
+		this.signal?.throwIfAborted()
+		const record = readRpcRecord(input)
+		const owner = parseRpcNode(record?.owner)
+		const { namespace, key, action, kind, payload } = record ?? {}
+		if (
+			!record ||
+			!owner ||
+			typeof key !== 'string' ||
+			(namespace !== undefined && typeof namespace !== 'string') ||
+			(kind !== 'kv' && kind !== 'blob') ||
+			!hasOnlyKeys(record, ['owner', 'namespace', 'key', 'kind', 'action', 'payload'])
+		)
+			throw new TypeError('Invalid Vault provisioning scope')
+		const scope = { owner, namespace: typeof namespace === 'string' ? namespace : undefined, key }
+		const vault = this.#vaultAdmin()
+		if (action === 'delete' && !Object.hasOwn(record, 'payload')) {
+			await vault.provision({ ...scope, kind, action }, this.#admission)
+			return
+		}
+		if (action !== 'set' || !(payload instanceof ReadableStream))
+			throw new TypeError('Invalid Vault provisioning action or payload')
+		const bytes = await readManagementBytes(
+			payload,
+			VAULT_PROVISION_BYTES,
+			'Vault provisioning input',
+			this.signal,
+		)
+		try {
+			if (kind === 'blob') await vault.provision({ ...scope, kind, action, bytes }, this.#admission)
+			else {
+				let value: unknown
+				try {
+					value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+				} catch {
+					throw new TypeError('Vault provisioning requires a UTF-8 JSON value')
+				}
+				await vault.provision({ ...scope, kind, action, value }, this.#admission)
+			}
+		} finally {
+			bytes.fill(0)
+		}
 	}
 
 	async #logPolicy(expectedRevision: number) {

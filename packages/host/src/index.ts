@@ -72,6 +72,9 @@ export { ConfigMutationRejectedError } from './mutation'
 export type {
 	HostPluginConfig,
 	HostConfigState,
+	HostConfigReloadOptions,
+	HostConfigReloadResult,
+	HostPendingDeployment,
 	HostConfigMutation,
 	HostConfigInputSnapshot,
 	HostPluginConfigResult,

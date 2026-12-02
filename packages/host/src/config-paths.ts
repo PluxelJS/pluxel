@@ -1,12 +1,15 @@
+import { isConfigKey, MAX_CONFIG_DEPTH } from '@pluxel/core/internal'
+
 /** Object layers merge recursively; arrays and scalar values occupy one atomic path. */
 export function configLeafPaths(
 	value: Readonly<Record<string, unknown>>,
 	parent: readonly string[] = [],
+	ignoreEmptyObjects = false,
 ): string[][] {
 	return Object.entries(value).flatMap(([key, child]) => {
 		const path = [...parent, key]
-		return isConfigObject(child) && Object.keys(child).length > 0
-			? configLeafPaths(child, path)
+		return isConfigObject(child) && (ignoreEmptyObjects || Object.keys(child).length > 0)
+			? configLeafPaths(child, path, ignoreEmptyObjects)
 			: [path]
 	})
 }
@@ -49,15 +52,8 @@ export function assertConfigPaths(input: unknown): asserts input is readonly (re
 		const path = paths[index]!
 		if (
 			path.length === 0 ||
-			path.length > 64 ||
-			path.some(
-				(part) =>
-					typeof part !== 'string' ||
-					!part ||
-					part.length > 256 ||
-					part.includes('\0') ||
-					['__proto__', 'constructor', 'prototype'].includes(part),
-			)
+			path.length > MAX_CONFIG_DEPTH ||
+			path.some((part) => !isConfigKey(part))
 		)
 			throw new TypeError('[host] config paths must contain safe non-empty field names')
 		if (

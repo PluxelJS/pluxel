@@ -6,7 +6,7 @@
 
 ```text
 pluxel → agent-sdk/internal/cli：参数、文件、终端
-编辑器 / Node → agent-sdk/client：发现、编译、连接、提交、receipt 恢复
+编辑器 / Node → agent-sdk：本地发现或显式连接、提交、receipt 恢复
   → Cap’n Web target：describe / submit / result / cancel / control
   → ScriptExecutor：接纳、队列、运行身份、取消、保留结果
       ├─ Vite ModuleRunner：目标项目模块
@@ -17,20 +17,18 @@ pluxel → agent-sdk/internal/cli：参数、文件、终端
 
 Host 拥有装配、catalog、运行意图和持久策略，coordinator 调用 Core 的 graph、配置事实和 generation；SDK 调用原用例并复用 Management 的报告投影。控制成功直接返回领域值，已知失败抛出 `ScriptError`，`details` 保留原领域联合；未知异常保持原对象。业务方法继续使用提供方的返回协议。SDK 在进程内直接调用 Host，跨进程 target 负责接纳和控制 run。
 
-| 入口                                        | 职责                                                                                                 |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `@pluxel/agent-sdk/source`                  | 普通源码查询函数；实现与类型由 Rolldown 拥有，见 [Toolchain](TOOLCHAIN.md#offline-plugin-inspection) |
-| `@pluxel/agent-sdk/control`                 | 在作者侧查询构建或同步的插件和服务接口，见[控制材料](PLUGIN_CONTROL.md)                              |
-| `@pluxel/agent-sdk/host`                    | 唯一 Script/ScriptSdk、`ScriptError`、`createScriptScope` 和地址关联类型                             |
-| `@pluxel/agent-sdk/client`                  | 外部发现、提交、HMR、材料同步和原 receipt 查询/取消                                                  |
-| `@pluxel/agent-sdk/internal/cli`            | 官方命令挂载与终端呈现                                                                               |
-| `@pluxel/host/internal/agent/runtime`       | 可移植执行内核、材料读取和输入输出协议                                                               |
-| Host `/internal/agent/node`                 | 可信 Node 工厂加载器与执行 owner                                                                     |
-| Host `/internal/agent/transport`、`/socket` | 共享 target / Promise client 与本地 socket carrier                                                   |
-| `@pluxel/rolldown/scripts`                  | 作者侧 TS 检查、依赖打包和 source map                                                                |
-| Services management session                 | 远程认证、脚本权限与连接接线                                                                         |
+| 入口                                        | 职责                                                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `@pluxel/agent-sdk`                         | Node 查询源码和 control 材料、[部署 YAML 编辑与预检](CONFIG.md)、实例发现、脚本提交、HMR 和回执恢复 |
+| `@pluxel/agent-sdk/host`                    | 唯一 Script/ScriptSdk、`ScriptError`、`createScriptScope` 和地址关联类型                            |
+| `@pluxel/agent-sdk/internal/cli`            | 官方命令挂载与终端呈现                                                                              |
+| `@pluxel/host/internal/agent/runtime`       | 可移植执行内核、材料读取和输入输出协议                                                              |
+| Host `/internal/agent/node`                 | 可信 Node 工厂加载器与执行 owner                                                                    |
+| Host `/internal/agent/transport`、`/socket` | 共享 target / Promise client 与本地 socket carrier                                                  |
+| `@pluxel/rolldown/scripts`                  | 作者侧 TS 检查、依赖打包和 source map                                                               |
+| Services management session                 | 远程认证、脚本权限与连接接线                                                                        |
 
-`/source` 不经过 Script、Host、receipt 或 Vite。源码 definition 与运行节点共享标准地址，但源码发现按 import 图返回定义，运行列表按 committed catalog 返回节点。
+根入口按实际操作加载源码分析、部署编辑或连接实现。源码发现按 import 图返回定义，运行列表按 committed catalog 返回节点，两者与部署文档使用同一套地址。 [源码分析](TOOLCHAIN.md#offline-plugin-inspection) · [部署文档](CONFIG.md) · [控制材料](PLUGIN_CONTROL.md)
 
 `/host` 的运行时值来自 Host 的 `internal/agent/host` 命名空间。Node 工厂直接绑定它；Vite 单例解析映射到驱动采用的同一 Host 并核对版本。生成声明引用 Host 的 `internal/agent-types`，插件无需引入编译器。可移植 runtime 的闭包不含 Node builtin、Vite、Services、编译器和平台加载器，transport/socket 从各自叶子入口选择。没有 Services 的 Host 也可直接使用 `createScriptScope({ ctx, signal })`。
 
@@ -44,9 +42,9 @@ CLI 通过 `/internal/client` 复用项目/profile/实例选择及错误上下�
 
 ## 终端适配与命令挂载
 
-[`packages/agent-sdk/src/cli/`](../packages/agent-sdk/src/cli/) 拥有 `script run/result/cancel/sync`、`dev instances/hmr/sync` 的适配，命令调用 `/client`。`manifest.ts` 定义 Gunshi lazy children 与参数，`options.ts` 统一未知选项/多余参数检查，`output.ts` 统一 JSON、阶段、诊断与退出码。CLI 的解析失败和服务状态也复用该呈现。
+[`packages/agent-sdk/src/cli/`](../packages/agent-sdk/src/cli/) 拥有 `script run/result/cancel/sync`、`dev instances/hmr/sync` 的适配，命令调用 SDK 的客户端操作。`manifest.ts` 定义 Gunshi lazy children 与参数，`options.ts` 统一未知选项/多余参数检查，`output.ts` 统一 JSON、阶段、诊断与退出码。CLI 的解析失败和服务状态也复用该呈现。
 
-帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。`/source`、`/host`、`/client` 保持普通库行为，不导入终端适配或修改 `process.exitCode`。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`dev status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
+帮助路径仅加载 Gunshi 和轻量目录；lazy loader 返回执行回调，实际运行才导入主体及失败依赖。Node 根入口和 `/host` 直接返回值或抛错，CLI 负责终端输出和退出码。`@pluxel/cli` 拥有唯一 executable、总命令树、前台启动与 Pitchfork 管理；`dev status` 对 Host 调用 `listHosts`，对 `scripts: false` 服务查询 Pitchfork。
 
 命令侧 `receipt.ts` 复用客户端的 token 预算与校验，负责提交前保存及有界文件读取，文件用法见[保存和恢复 receipt](../docs/development/scripts.md#保存和恢复-receipt)。SDK 命令主体测试与 CLI executable 的挂载测试分属各自包；独立安装验收由 Services [独立安装 smoke](../packages/services/tests/installed/agent.smoke.mjs) 完成。
 

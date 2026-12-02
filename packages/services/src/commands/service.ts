@@ -14,7 +14,12 @@ import {
 	type Schema,
 	type Wire,
 } from '@pluxel/commands'
-import { definePublishedCommand, type PublishedCommandConfig } from '@pluxel/commands/internal'
+import {
+	definePublishedCommand,
+	isSignalError,
+	linkAbortSignals,
+	type PublishedCommandConfig,
+} from '@pluxel/commands/internal'
 import type {
 	CommandDirectory,
 	CommandTarget,
@@ -22,12 +27,7 @@ import type {
 	HostCommandDescriptor,
 } from './directory'
 import { pinOwnerContext } from '../internal/owner-view'
-import {
-	assertPermissionContext,
-	isSignalAborted,
-	replaceContextSignal,
-	signalReason,
-} from '../permissions/context'
+import { assertPermissionContext, replaceContextSignal } from '../permissions/context'
 import { PermissionEngineError, type Perm } from '../permissions/token'
 
 /** Trusted input supplied by an authenticated session, event or job. */
@@ -39,6 +39,19 @@ export interface HostCommandCall extends CommandContext {
 export interface HostCommandContext extends HostCommandCall {
 	readonly signal: AbortSignal
 }
+
+export type CommandInvocationEvent = {
+	readonly node: PluginNodeAddress
+	readonly name: string
+	readonly subjectKey: string
+} & (
+	| { readonly phase: 'start' }
+	| {
+			readonly phase: 'finish'
+			readonly durationMs: number
+			readonly outcome: 'ok' | CommandFailure['code']
+	  }
+)
 
 export type HostCommandRegistration<Input, Output> = CommandRegistration<
 	Input,
@@ -52,6 +65,7 @@ export class CommandsService {
 	constructor(
 		public readonly ctx: Context,
 		directory: CommandDirectory,
+		private readonly observeInvocation?: (event: CommandInvocationEvent) => void,
 	) {
 		pinOwnerContext(this, ctx)
 		this.#directory = directory
@@ -67,6 +81,7 @@ export class CommandsService {
 		const command = compileHostCommand(node, definition)
 		const descriptor = Object.freeze({ ...command.descriptor, node })
 		const lifetime = ownerInvocationLifetime(owner)
+		const observeInvocation = this.observeInvocation
 		const gone = () =>
 			Result.err({
 				code: 'PUBLICATION_GONE' as const,
@@ -78,28 +93,43 @@ export class CommandsService {
 		): Promise<Result<Wire<O>, CommandFailure>> {
 			if (lifetime.closed || !registration.published()) return gone()
 			let lease
+			let linked: ReturnType<typeof linkAbortSignals> | undefined
 			try {
 				const { signal: callerSignal, permissionContext, ...rest } = context
 				const call = { ...rest, permissionContext }
 				assertPermissionContext(permissionContext)
-				let signal = callerSignal
-				if (signal !== undefined && !(signal instanceof AbortSignal))
-					throw new TypeError('Invalid command signal')
-				const identitySignal = permissionContext.signal
-				if (identitySignal)
-					signal =
-						signal && signal !== identitySignal
-							? AbortSignal.any([signal, identitySignal])
-							: identitySignal
 				// Reading an application context can run accessors and withdraw this registration.
 				if (lifetime.closed || !registration.published()) return gone()
-				if (signal && isSignalAborted(signal))
-					return await command.execute(input, { ...call, signal })
-				lease = enterOwnerInvocation(owner, signal)
-				return await command.execute(input, { ...call, signal: lease.signal })
+				if (callerSignal !== undefined && !(callerSignal instanceof AbortSignal))
+					throw new TypeError('Invalid command signal')
+				const identitySignal = permissionContext.signal
+				lease = enterOwnerInvocation(owner)
+				if (callerSignal || identitySignal)
+					linked = linkAbortSignals(callerSignal, identitySignal, lease.signal)
+				const invoked = { ...call, signal: linked?.signal ?? lease.signal }
+				if (!observeInvocation) return await command.execute(input, invoked)
+				const facts = { node, name: command.name, subjectKey: permissionContext.subjectKey }
+				const start = performance.now()
+				observeInvocation(Object.freeze({ ...facts, phase: 'start' as const }))
+				let outcome: 'ok' | CommandFailure['code'] = 'INTERNAL'
+				try {
+					const result = await command.execute(input, invoked)
+					outcome = result.isOk() ? 'ok' : result.error.code
+					return result
+				} finally {
+					observeInvocation(
+						Object.freeze({
+							...facts,
+							phase: 'finish' as const,
+							durationMs: performance.now() - start,
+							outcome,
+						}),
+					)
+				}
 			} catch (cause) {
 				return Result.err({ code: 'INTERNAL', message: 'Command invocation failed', cause })
 			} finally {
+				linked?.dispose()
 				lease?.dispose()
 			}
 		}
@@ -118,6 +148,10 @@ export class CommandsService {
 
 	snapshot(): CommandCatalogSnapshot {
 		return this.#directory.snapshot()
+	}
+
+	subscribe(listener: (revision: number) => void | Promise<void>): () => void {
+		return this.#directory.subscribe(listener)
 	}
 
 	execute(
@@ -146,8 +180,7 @@ function compileHostCommand<I extends ObjectSchema, O extends Schema>(
 				try {
 					return await handler(input, { ...context, permissionContext })
 				} catch (cause) {
-					if (isSignalAborted(context.signal) && Object.is(cause, signalReason(context.signal)))
-						throw cause
+					if (isSignalError(context.signal, cause)) throw cause
 					if (cause instanceof PermissionEngineError) {
 						return Result.err({
 							code: 'DEPENDENCY',

@@ -34,7 +34,13 @@ export type { PluginHost } from './host'
 export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export type { PluginApplyReport } from './coordinator'
 export type { HostPluginStatusOverview, HostPluginStatusSnapshot } from './status'
-export type { HostConfigState, HostPluginConfigResult } from './config'
+export type {
+	HostConfigState,
+	HostConfigReloadOptions,
+	HostConfigReloadResult,
+	HostPendingDeployment,
+	HostPluginConfigResult,
+} from './config'
 export type { HostConfigMutation, HostConfigInputSnapshot, HostPluginConfig } from './config'
 export type { HostConfigOptions, ConfigInputPatch } from './config-records'
 export type { HostPolicyOptions, HostPolicyInput, HostPolicyValues } from './policy'

@@ -9,7 +9,7 @@ import {
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { readFile, realpath } from 'node:fs/promises'
 import { installedPackageFacts } from './shared-packages'
-import { resolveApplicationBindings } from './input-bindings'
+import { resolveApplicationBindings, type UnverifiedVaultInput } from './input-bindings'
 import { createNativeSourceLoader } from './native-source-loader'
 import { discoverPluginSources } from './source-discovery'
 import { installPluginSources, snapshotPluginSource } from './source-contract'
@@ -31,6 +31,8 @@ export type HostStartupContext<
 > = Readonly<{
 	root: string
 	mode: 'development' | 'production' | 'test'
+	/** Offline preflight evaluates declarations without starting a Host. Factories skip startup IO. */
+	validateOnly?: true
 	env: Readonly<Record<string, string | undefined>>
 	bindings: TBindings
 	deployment?: Readonly<{
@@ -58,6 +60,7 @@ export type ResolvedHostApplication = ResolvedHostOptions &
 		prepare?: HostApplication['prepare']
 		acceptStartup?: HostApplication['acceptStartup']
 		launch?: HostApplication['launch']
+		unverifiedVault?: readonly UnverifiedVaultInput[]
 	}>
 function record(input: unknown, label: string): Record<string, unknown> {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -72,13 +75,15 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 	const startup = record(input, '[host] startup')
 	assertFields(
 		startup,
-		new Set(['root', 'mode', 'env', 'bindings', 'deployment']),
+		new Set(['root', 'mode', 'env', 'bindings', 'deployment', 'validateOnly']),
 		'[host] startup',
 	)
 	if (typeof startup.root !== 'string' || !isAbsolute(startup.root))
 		throw new TypeError('[host] startup.root must be absolute')
 	if (!['development', 'production', 'test'].includes(startup.mode as string))
 		throw new TypeError('[host] startup.mode must be development, production or test')
+	if (startup.validateOnly !== undefined && startup.validateOnly !== true)
+		throw new TypeError('[host] startup.validateOnly must be true when present')
 	const env = record(startup.env, '[host] startup.env')
 	for (const [key, value] of Object.entries(env))
 		if (value !== undefined && typeof value !== 'string')
@@ -148,10 +153,23 @@ async function evaluateHostApplication(
 		)
 	recordLoadedApplicationPlugins(factory, resolved.plugins)
 	const { prepare, acceptStartup, launch } = application
-	const bound = await resolveApplicationBindings(resolved, bindings, startup.env, (path) =>
-		readFile(resolve(startup.root, path), 'utf8'),
+	const unverifiedVault: UnverifiedVaultInput[] | undefined = startup.validateOnly ? [] : undefined
+	const bound = await resolveApplicationBindings(
+		resolved,
+		bindings,
+		startup.env,
+		(path) => readFile(resolve(startup.root, path), 'utf8'),
+		unverifiedVault,
 	)
-	return Object.freeze({ ...bound, startup, sources, prepare, acceptStartup, launch })
+	return Object.freeze({
+		...bound,
+		startup,
+		sources,
+		prepare,
+		acceptStartup,
+		launch,
+		...(unverifiedVault ? { unverifiedVault: Object.freeze(unverifiedVault) } : {}),
+	})
 }
 /**
  * Start from a fresh Node launcher before importing the application or its business dependency graph.
@@ -161,7 +179,7 @@ async function evaluateHostApplication(
 export async function runHostApplication(
 	entry: string,
 	options: Readonly<{
-		startup: Omit<HostStartupContext, 'deployment'>
+		startup: Omit<HostStartupContext, 'deployment' | 'validateOnly'>
 		/** Packages whose public entries share the application's exact installation. Core/Host are always shared. */
 		sharedPackages?: readonly string[]
 	}>,
@@ -171,6 +189,8 @@ export async function runHostApplication(
 	record(options, '[host] native application options')
 	if (Object.hasOwn(record(options.startup, '[host] startup'), 'deployment'))
 		throw new TypeError('[host] native module startup cannot declare a frozen deployment')
+	if (Object.hasOwn(options.startup, 'validateOnly'))
+		throw new TypeError('[host] native module startup cannot declare validation mode')
 	for (const key of Object.keys(options))
 		if (!['startup', 'sharedPackages'].includes(key))
 			throw new TypeError(`[host] native application unsupported ${key}`)

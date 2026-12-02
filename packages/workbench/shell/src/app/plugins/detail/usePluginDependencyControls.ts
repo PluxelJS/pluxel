@@ -118,7 +118,7 @@ export function usePluginDependencyControls() {
 	const ownerKey = pluginNodeIndexKey(owner)
 	const configStateQuery = useQuery({
 		queryKey: managementQueryKeys.configState(),
-		queryFn: () => management.config.status(),
+		queryFn: () => management.deployment.status(),
 	})
 	const canRemoveFork = useCallback(
 		(fork: PluginForkNodeAddress) =>
@@ -212,6 +212,7 @@ export function usePluginDependencyControls() {
 						if (!forkPolicy(fork)?.canWrite || !overridePolicy(requirement)?.canWrite)
 							throw new Error('当前 Fork 或依赖选择由宿主策略控制')
 						if (config && !configStateQuery.data) throw new Error('配置基线尚未加载')
+						const configState = config && (await management.deployment.status(fork))
 						const result = await management.forks.ensure(
 							{
 								fork,
@@ -220,8 +221,8 @@ export function usePluginDependencyControls() {
 							},
 							{
 								expectedManagedRevision: statePolicy.managedRevision,
-								...(config && {
-									expectedConfigManagedRevision: configStateQuery.data?.managedRevision,
+								...(configState && {
+									expectedConfigManagedRevision: configState.managedRevision,
 								}),
 							},
 						)
@@ -237,6 +238,7 @@ export function usePluginDependencyControls() {
 		[
 			configStateQuery.data,
 			forkPolicy,
+			management.deployment,
 			management.forks,
 			owner,
 			ownerKey,
@@ -253,9 +255,10 @@ export function usePluginDependencyControls() {
 				try {
 					if (!statePolicy || !canRemoveFork(fork))
 						throw new Error('当前宿主的 Fork 策略或配置只读或尚未加载')
+					const configState = await management.deployment.status(fork)
 					const result = await management.forks.remove(fork, {
 						expectedManagedRevision: statePolicy.managedRevision,
-						expectedConfigManagedRevision: configStateQuery.data?.managedRevision,
+						expectedConfigManagedRevision: configState.managedRevision,
 					})
 					if (
 						result.ok ||
@@ -272,8 +275,8 @@ export function usePluginDependencyControls() {
 			}),
 		[
 			canRemoveFork,
-			configStateQuery.data,
 			statePolicy,
+			management.deployment,
 			management.forks,
 			ownerKey,
 			refreshAll,

@@ -30,7 +30,7 @@ import {
 	syncPluginControl as writePluginControl,
 	type ControlMaterialSource,
 } from '../src/client/materials'
-import { syncPluginControl } from '@pluxel/agent-sdk/client'
+import { syncPluginControl } from '@pluxel/agent-sdk'
 import { createDevFixture } from './helpers/dev-fixture'
 
 const remote = vi.hoisted(() => ({ connect: vi.fn() }))
@@ -631,7 +631,7 @@ it('publishes verified entry modules atomically and compiles the import found by
 				}
 				return next(specifier, context)
 			} })
-			const { openControl } = await import('@pluxel/agent-sdk/control')
+			const { openControl } = await import('@pluxel/agent-sdk')
 			using control = await openControl(process.argv[1])
 			const [plugin] = control.plugins
 			const [service] = control.services

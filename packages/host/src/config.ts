@@ -1,6 +1,8 @@
-import { DeploymentRevisionConflict } from './document-storage'
+import { DeploymentEditError, DeploymentRevisionConflict } from './document-storage'
 import {
+	formatPluginDefinitionReference,
 	formatPluginNodeReference,
+	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type CommitSummary,
@@ -8,6 +10,7 @@ import {
 	type PluginNodeAddress,
 	type PluginConstructor,
 	type ConfigSnapshot,
+	type ConfigApplyFailure,
 	type PluginConfigChange,
 	type PluginOwnConfigResult,
 } from '@pluxel/core'
@@ -19,9 +22,11 @@ import {
 	configValueEqual,
 	prepareConfigValue,
 	type PluginConfigAccess,
+	type PluginConfigOperation,
 } from '@pluxel/core/internal'
 import {
 	ConfigValidationError,
+	groupConfigIssues,
 	type ConfigValidationErrors as CoreConfigValidationErrors,
 } from '@pluxel/core/services'
 import {
@@ -35,7 +40,13 @@ import type {
 	HostPluginGraphExclusiveSession,
 	PluginApplyReport,
 } from './coordinator'
-import type { HostStateSnapshot } from './policy'
+import {
+	HOST_EXECUTION_POLICY_FIELDS,
+	type HostPolicyField,
+	type HostPolicyInput,
+	type HostStateSnapshot,
+} from './policy'
+import { changedPolicyFields } from './state-store'
 import { requireHostStateStore, requirePluginHostCoordinator } from './install'
 import {
 	configRevisionConflict,
@@ -43,10 +54,10 @@ import {
 	type HostConfigSource,
 	type ConfigRevisionNotice,
 } from './config-store'
-import { assertDataObject, mergeRecord, snapshotConfigInput } from './config-records'
+import { assertDataObject, changeConfigInput, snapshotConfigInput } from './config-records'
 import type { HostInputMode } from './input-mode'
 import type { HostPersistenceResult } from './persistence'
-import { assertConfigPaths, removeConfigPaths } from './config-paths'
+import { assertConfigPaths, isConfigObject } from './config-paths'
 import { ConfigMutationRejectedError } from './mutation'
 import type { DeploymentObservation } from './deployment-document'
 
@@ -73,17 +84,13 @@ export type HostPluginConfigResultOk<
 > = ConfigValueResult<O> &
 	Readonly<{
 		ok: true
-		persistence: HostPersistenceResult
+		persistence: Exclude<HostPersistenceResult, Readonly<{ status: 'unknown' }>>
 		application: 'applied' | 'deferred' | 'saved-not-applied'
 		adoptionSource?: ConfigAdoptionSource
 		desiredRevision: number
 		appliedRevision: number | null
 		report?: TReport
-		applyFailure?: Readonly<{
-			code: 'listener_not_registered' | 'listener_failed' | 'generation_changed'
-			message: string
-			path?: readonly string[]
-		}>
+		applyFailure?: ConfigApplyFailure
 	}>
 export type HostPluginConfigResultErr =
 	| (HostConfigInputSnapshot &
@@ -122,9 +129,16 @@ export type HostPluginConfigResult<
 
 /** Raw input edits, validation and reads share the catalog/lifecycle queue. */
 export interface HostPluginConfig {
-	reload(): Promise<HostConfigState>
-	status(): HostConfigState
-	get(owner: PluginNodeAddress): Promise<HostPluginConfigResult>
+	reload(options?: HostConfigReloadOptions): Promise<HostConfigReloadResult>
+	/** An owner selects that node's editing revision, including before a fork is deployed. */
+	status(owner?: PluginNodeAddress): HostConfigState
+	previewPendingPolicy(
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<HostPendingDeployment | null>
+	get(
+		owner: PluginNodeAddress,
+		options?: Pick<HostOperationOptions, 'signal'>,
+	): Promise<HostPluginConfigResult>
 	validate(
 		owner: PluginNodeAddress,
 		change: HostConfigMutation,
@@ -153,11 +167,162 @@ export type HostConfigState = Readonly<{
 	document: DeploymentObservation
 }>
 
-export function readHostConfigState(ctx: Context): HostConfigState {
+export type HostConfigReloadOptions = Readonly<{
+	signal?: AbortSignal
+	/** If set, adopt only the document observed by previewPendingPolicy(). */
+	expectedRevision?: string
+}>
+export type HostPendingDeployment = Readonly<{
+	revision: string
+	policy: readonly HostPolicyField[]
+	policyChanges: readonly Readonly<{
+		path: readonly string[]
+		before?: boolean | number | string | null
+		after?: boolean | number | string | null
+	}>[]
+	configs: readonly Readonly<{
+		owner: PluginNodeAddress
+		change: 'added' | 'changed' | 'removed'
+		paths: readonly (readonly string[])[]
+	}>[]
+}>
+export type HostConfigReloadResult = HostConfigState &
+	Readonly<{
+		changedNodes: readonly PluginNodeAddress[]
+		policyChanged: boolean
+		applications: readonly Readonly<{
+			owner: PluginNodeAddress
+			application: HostPluginConfigResultOk['application']
+			applyFailure?: HostPluginConfigResultOk['applyFailure']
+		}>[]
+		report: PluginApplyReport
+	}>
+export async function previewPendingDeployment(
+	ctx: Context,
+	options?: Pick<HostOperationOptions, 'signal'>,
+): Promise<HostPendingDeployment | null> {
+	return requirePluginHostCoordinator(ctx).runExclusive(
+		'deployment-preview',
+		async () => {
+			const store = requireConfigService(ctx) as HostConfigStore
+			const pending = await store.previewPendingPolicy()
+			options?.signal?.throwIfAborted()
+			if (!pending) return null
+			await prepareConfigValue(pending.document.records)
+			const records = new Map(
+				pending.document.records.map((entry) => [pluginNodeIndexKey(entry.owner), entry]),
+			)
+			const previous = new Map(
+				store.getManagedRecords().map((entry) => [pluginNodeIndexKey(entry.owner), entry]),
+			)
+			const configs: HostPendingDeployment['configs'][number][] = []
+			for (const key of new Set([...previous.keys(), ...records.keys()])) {
+				const a = previous.get(key)
+				const b = records.get(key)
+				if (configValueEqual(a?.config, b?.config)) continue
+				configs.push({
+					owner: (a ?? b)!.owner,
+					change: !a ? 'added' : !b ? 'removed' : 'changed',
+					paths: changedConfigPaths(a?.config ?? {}, b?.config ?? {}),
+				})
+			}
+			const before = requireHostStateStore(ctx).managedSnapshot()
+			const after = pending.document.policy
+			return {
+				revision: pending.revision,
+				policy: changedPolicyFields(before, after),
+				policyChanges: changedPolicyChoices(before, after),
+				configs,
+			}
+		},
+		options,
+	)
+}
+
+type PolicyValue = boolean | number | string | null
+
+function savedPolicyChoices(input: HostPolicyInput) {
+	const choices = new Map<string, { path: string[]; value: PolicyValue }>()
+	const add = (path: string[], value: PolicyValue) => {
+		choices.set(JSON.stringify(path), { path, value })
+	}
+	for (const field of HOST_EXECUTION_POLICY_FIELDS) {
+		const value = input[field]
+		if (value !== undefined) add(['policy', field], value)
+	}
+	for (const { node, autoStart } of input.autoStart ?? [])
+		add(['pluginNodes', formatPluginNodeReference(node), 'autoStart'], autoStart)
+	for (const { node, deploy } of input.forks ?? [])
+		add(['pluginNodes', formatPluginNodeReference(node), 'deploy'], deploy)
+	for (const {
+		consumerAddress,
+		requirementAddress,
+		providerAddress,
+	} of input.dependencyOverrides ?? [])
+		add(
+			[
+				'pluginNodes',
+				formatPluginNodeReference(consumerAddress),
+				'dependencyOverrides',
+				formatPluginDefinitionReference(requirementAddress),
+			],
+			providerAddress === null ? null : formatPluginNodeReference(providerAddress),
+		)
+	// An explicit empty mapping overrides inherited defaults as a whole.
+	if (input.providerDefaults?.length === 0) add(['policy', 'providerDefaults'], '{}')
+	for (const { token, provider } of input.providerDefaults ?? [])
+		add(
+			['policy', 'providerDefaults', formatPluginDefinitionReference(token)],
+			formatPluginNodeReference(provider),
+		)
+	return choices
+}
+
+function changedPolicyChoices(
+	before: HostPolicyInput,
+	after: HostPolicyInput,
+): HostPendingDeployment['policyChanges'] {
+	const previous = savedPolicyChoices(before)
+	const next = savedPolicyChoices(after)
+	const changes: HostPendingDeployment['policyChanges'][number][] = []
+	for (const key of new Set([...previous.keys(), ...next.keys()])) {
+		const a = previous.get(key)
+		const b = next.get(key)
+		if (Object.is(a?.value, b?.value)) continue
+		changes.push({
+			path: (a ?? b)!.path,
+			...(a ? { before: a.value } : {}),
+			...(b ? { after: b.value } : {}),
+		})
+	}
+	return changes
+}
+
+function changedConfigPaths(
+	before: Readonly<Record<string, unknown>>,
+	after: Readonly<Record<string, unknown>>,
+	parent: readonly string[] = [],
+): readonly (readonly string[])[] {
+	const paths: Array<readonly string[]> = []
+	for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+		const a = before[key]
+		const b = after[key]
+		if (Object.hasOwn(before, key) === Object.hasOwn(after, key) && configValueEqual(a, b)) continue
+		const path = [...parent, key]
+		if (isConfigObject(a) && isConfigObject(b)) paths.push(...changedConfigPaths(a, b, path))
+		else paths.push(path)
+	}
+	return paths
+}
+
+export function readHostConfigState(ctx: Context, owner?: PluginNodeAddress): HostConfigState {
 	const service = requireConfigService(ctx) as HostConfigStore
 	return Object.freeze({
 		readonly: service.isReadonly,
-		managedRevision: service.managedRevision,
+		managedRevision:
+			owner === undefined
+				? service.managedRevision
+				: service.managedRevisionFor(parsePluginNodeAddress(owner)),
 		document: service.observation,
 	})
 }
@@ -279,7 +444,7 @@ function inputSnapshot(
 		effectiveInput: snapshotConfigInput(store.composeConfig(owner, managed)),
 		sources: store.getConfigSources(owner, managed),
 		shadowedPaths: store.getShadowedPaths(owner, managed),
-		managedRevision: store.managedRevision,
+		managedRevision: store.managedRevisionFor(owner),
 	})
 }
 function snapshot(
@@ -301,21 +466,6 @@ function failure(error: unknown): HostPluginConfigResultErr {
 		message: errorText(error),
 	}
 }
-function changeInput(
-	current: Readonly<Record<string, unknown>> | null,
-	change: HostConfigMutation,
-): Readonly<Record<string, unknown>> | null {
-	assertDataObject(change, 'config mutation', ['set', 'remove'])
-	if (change.remove !== undefined) assertConfigPaths(change.remove)
-	const set = change.set === undefined ? undefined : snapshotConfigInput(change.set)
-	const candidate = mergeRecord(undefined, current ?? undefined)
-	const removed = removeConfigPaths(candidate, change.remove ?? [])
-	const next = mergeRecord(candidate, set)
-	if (set === undefined && Object.keys(next).length === 0 && (removed || current === null))
-		return null
-	return snapshotConfigInput(next)
-}
-
 export async function pluginConfigGet(
 	ctx: Context,
 	owner: PluginNodeAddress,
@@ -372,7 +522,7 @@ export async function pluginConfigValidate(
 		async (session) => {
 			const store = requireConfigService(ctx) as HostConfigStore
 			const conflict = configRevisionConflict(
-				store.managedRevision,
+				store.managedRevisionFor(owner),
 				options?.expectedManagedRevision,
 			)
 			if (conflict) return conflict
@@ -385,7 +535,7 @@ export async function pluginConfigValidate(
 			if (lookup.ok === false) return lookup
 			let managed: Readonly<Record<string, unknown>> | null
 			try {
-				managed = changeInput(store.getManagedInput(owner), change)
+				managed = changeConfigInput(store.getManagedInput(owner), change)
 			} catch (error) {
 				if (error instanceof TypeError) return failure(error)
 				throw error
@@ -431,7 +581,11 @@ async function applyDesiredConfig(
 			application: 'saved-not-applied'
 			report: PluginApplyReport
 			applyFailure: {
-				code: 'listener_not_registered' | 'listener_failed' | 'generation_changed'
+				code:
+					| 'listener_not_registered'
+					| 'listener_failed'
+					| 'generation_changed'
+					| 'restart_required'
 				message: string
 			}
 	  }
@@ -456,6 +610,7 @@ async function applyDesiredConfig(
 	const messages = {
 		listener_not_registered: 'A changed config declaration has no update listener.',
 		listener_failed: 'A Plugin config update listener failed.',
+		restart_required: 'Restart the Plugin to adopt this configuration.',
 		generation_changed: 'The Plugin generation changed before the config update was confirmed.',
 	} as const
 	const applyFailure = Object.freeze({
@@ -484,7 +639,7 @@ async function mutatePluginConfig(
 		async (session) => {
 			const store = requireConfigService(ctx) as HostConfigStore
 			const conflict = configRevisionConflict(
-				store.managedRevision,
+				store.managedRevisionFor(owner),
 				options?.expectedManagedRevision,
 			)
 			if (conflict) return conflict
@@ -499,6 +654,7 @@ async function mutatePluginConfig(
 			try {
 				store.assertManagedMutation()
 				managed = build(store.getManagedInput(owner))
+				await prepareConfigValue(managed)
 			} catch (error) {
 				if (error instanceof TypeError || error instanceof ConfigMutationRejectedError)
 					return failure(error)
@@ -515,7 +671,6 @@ async function mutatePluginConfig(
 					errors: validation.errors,
 					...inputSnapshot(store, owner, managed),
 				}
-			await prepareConfigValue(managed)
 			options?.signal?.throwIfAborted()
 			const staged = store.stageManagedConfig({
 				owner,
@@ -528,14 +683,23 @@ async function mutatePluginConfig(
 				await store.flush()
 			} catch (error) {
 				store.discardManagedConfig(staged)
-				if (error instanceof DeploymentRevisionConflict)
+				if (error instanceof DeploymentRevisionConflict) {
+					try {
+						await reloadSavedConfigExclusive(ctx, session, coordinator.catalogSnapshot(), 'observe')
+					} catch (observationError) {
+						ctx.logger.error('Deployment changed before the config edit could be saved', {
+							error: observationError,
+						})
+					}
 					return {
 						ok: false,
 						code: 'revision_conflict',
 						state: 'unchanged',
 						message: error.message,
-						managedRevision: store.managedRevision,
+						managedRevision: store.managedRevisionFor(owner),
 					}
+				}
+				if (error instanceof DeploymentEditError) return failure(error)
 				return {
 					ok: false,
 					code: 'persistence_failed',
@@ -572,113 +736,172 @@ async function mutatePluginConfig(
 }
 
 /** External documents are validated completely before publishing any raw input or output. */
-export async function reloadSavedConfig(
+export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial' = 'observe',
-): Promise<void> {
+	options?: HostConfigReloadOptions,
+): Promise<HostConfigReloadResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
-	await coordinator.runExclusive('config-file-reload', async (session) => {
-		const store = requireConfigService(ctx) as HostConfigStore
-		try {
-			const document = await store.readExternal(mode === 'adopt', mode === 'initial')
-			if (!document) return
-			await prepareConfigValue(document.records)
-			const policy = requireHostStateStore(ctx)
-			const changedPolicy = !configValueEqual(policy.managedSnapshot(), document.policy)
-			if (mode !== 'initial' && !changedPolicy && store.matchesManaged(document.records)) {
-				store.acceptExternal(document, [])
-				return
-			}
-			const state = changedPolicy
+	return coordinator.runExclusive(
+		'config-file-reload',
+		(session) => reloadSavedConfigExclusive(ctx, session, catalogSnapshot(), mode, options),
+		options,
+	)
+}
+
+async function reloadSavedConfigExclusive(
+	ctx: Context,
+	session: HostPluginGraphExclusiveSession<CommitSummary>,
+	catalog: PluginCatalogSnapshot,
+	mode: 'observe' | 'adopt' | 'initial',
+	options?: HostConfigReloadOptions,
+): Promise<HostConfigReloadResult> {
+	const store = requireConfigService(ctx) as HostConfigStore
+	const summary = (
+		changes?: Pick<
+			HostConfigReloadResult,
+			'changedNodes' | 'policyChanged' | 'applications' | 'report'
+		>,
+	): HostConfigReloadResult => ({
+		...readHostConfigState(ctx),
+		...(changes ?? {
+			changedNodes: [],
+			policyChanged: false,
+			applications: [],
+			report: session.report(),
+		}),
+	})
+	try {
+		const document = await store.readExternal(
+			mode === 'adopt',
+			mode === 'initial',
+			options?.expectedRevision,
+		)
+		if (!document) return summary()
+		await prepareConfigValue(document.records)
+		const policy = requireHostStateStore(ctx)
+		const changedPolicy = !configValueEqual(policy.managedSnapshot(), document.policy)
+		if (mode !== 'initial' && !changedPolicy && store.matchesManaged(document.records)) {
+			await store.assertExternalCurrent(document)
+			store.acceptExternal(document, [])
+			return summary()
+		}
+		const state =
+			changedPolicy || mode === 'initial'
 				? policy.effectiveSnapshot(document.policy)
 				: session.runtimeStateSnapshot()
-			const catalog = catalogSnapshot()
-			const forks = new Set(state.forks.map(pluginNodeIndexKey))
-			const recordIndex = new Map(
-				document.records.map((record) => [pluginNodeIndexKey(record.owner), record.config]),
-			)
-			const owners = new Map(
-				[...store.getManagedRecords(), ...document.records].map((entry) => [
-					pluginNodeIndexKey(entry.owner),
-					entry.owner,
-				]),
-			)
-			const validated: Parameters<HostConfigStore['acceptExternal']>[1][number][] = []
-			for (const owner of owners.values()) {
-				const lookup = configLookup(catalog, state, owner, undefined, forks)
-				if (lookup.ok === false) continue
-				const managed = recordIndex.get(pluginNodeIndexKey(owner)) ?? null
-				const effective = store.composeConfig(owner, managed)
-				const previous = store.composeConfig(owner)
-				await Promise.all([prepareConfigValue(previous), prepareConfigValue(effective)])
-				if (
-					configValueEqual(previous, effective) &&
-					store.tryGetValidatedConfig(owner, lookup.config)
-				)
-					continue
-				const result = await store.validateEffective(owner, lookup.config, effective)
-				if (result.ok === false) {
+		const forks = new Set(state.forks.map(pluginNodeIndexKey))
+		const recordIndex = new Map(
+			document.records.map((record) => [pluginNodeIndexKey(record.owner), record.config]),
+		)
+		const owners = new Map(
+			[...store.getManagedRecords(), ...document.records].map((entry) => [
+				pluginNodeIndexKey(entry.owner),
+				entry.owner,
+			]),
+		)
+		const validated: Parameters<HostConfigStore['acceptExternal']>[1][number][] = []
+		for (const owner of owners.values()) {
+			const lookup = configLookup(catalog, state, owner, undefined, forks)
+			const managed = recordIndex.get(pluginNodeIndexKey(owner)) ?? null
+			if (lookup.ok === false) {
+				if (lookup.code === 'config_not_found' && managed !== null) {
 					const ref = formatPluginNodeReference(owner)
-					const issue = Object.values(result.errors).flatMap((group) =>
-						Object.values(group).flat(),
-					)[0]
-					const at = document.locate(['pluginNodes', ref, 'config', ...(issue?.path ?? [])])
-					throw new Error(
-						`[host:config] External document rejected by a Plugin config schema at pluxel.yaml:${at?.line ?? 1}:${at?.column ?? 1} (${ref} ${issue?.path.join('.') ?? ''}): ${issue?.message ?? 'invalid configuration'}`,
-						{ cause: result.errors },
-					)
+					throw new Error(`${ref}: ${lookup.message}`)
 				}
-				validated.push({
-					owner,
-					authority: lookup.config,
-					expectedRevision: store.getConfigRevision(owner),
-					value: result.output,
-					effective,
-				})
+				continue
 			}
-			const changedOwners = [...owners.values()].filter(
-				(owner) =>
-					store.isConfigObserved(owner) &&
-					!configValueEqual(
-						store.getManagedInput(owner),
-						recordIndex.get(pluginNodeIndexKey(owner)) ?? null,
-					),
+			const effective = store.composeConfig(owner, managed)
+			const previous = store.composeConfig(owner)
+			await Promise.all([prepareConfigValue(previous), prepareConfigValue(effective)])
+			if (
+				configValueEqual(previous, effective) &&
+				store.tryGetValidatedConfig(owner, lookup.config)
 			)
-			let updates: ReturnType<HostConfigStore['acceptExternal']> = []
-			if (changedPolicy) {
-				await policy.adoptExternalPolicy(document.policy, () =>
-					session.update({
-						policyInput: document.policy,
-						reason: 'deployment-file-adopt',
-						onGraphCommitted() {
-							updates = store.acceptExternal(document, validated)
-						},
-					}),
+				continue
+			const result = await store.validateEffective(owner, lookup.config, effective)
+			if (result.ok === false) {
+				if (mode === 'initial' && store.isolateInvalidStartup) {
+					store.recordStartupConfigRejection(owner)
+					continue
+				}
+				const ref = formatPluginNodeReference(owner)
+				const issue = Object.values(result.errors).flatMap((group) =>
+					Object.values(group).flat(),
+				)[0]
+				const at = document.locate(['pluginNodes', ref, 'config', ...(issue?.path ?? [])])
+				const location = at ? `pluxel.yaml:${at.line}:${at.column}` : 'pluxel.yaml'
+				throw new Error(
+					`[host:config] External document rejected by a Plugin config schema at ${location} (${ref} ${issue?.path.join('.') ?? ''}): ${issue?.message ?? 'invalid configuration'}`,
+					{ cause: result.errors },
 				)
-			} else updates = store.acceptExternal(document, validated)
-			for (const update of updates)
-				await applyDesiredConfig(
-					ctx,
-					update.owner,
-					session,
-					update.snapshot,
-					update.revision,
-					'file',
-				)
-			for (const owner of new Map(
+			}
+			validated.push({
+				owner,
+				authority: lookup.config,
+				expectedRevision: store.getConfigRevision(owner),
+				value: result.output,
+				effective,
+			})
+		}
+		const changedOwners = [...owners.values()].filter(
+			(owner) =>
+				!configValueEqual(
+					store.getManagedInput(owner),
+					recordIndex.get(pluginNodeIndexKey(owner)) ?? null,
+				),
+		)
+		options?.signal?.throwIfAborted()
+		let updates: ReturnType<HostConfigStore['acceptExternal']> = []
+		let report: PluginApplyReport
+		if (changedPolicy) {
+			report = await session.update({
+				policyInput: document.policy,
+				reason: 'deployment-file-adopt',
+				assertExternalDocumentCurrent: () => store.assertExternalCurrent(document),
+				onGraphCommitted() {
+					updates = store.acceptExternal(document, validated)
+				},
+			})
+		} else {
+			if (mode !== 'initial') await store.assertExternalCurrent(document)
+			updates = store.acceptExternal(document, validated)
+			report = session.report()
+		}
+		const applications: HostConfigReloadResult['applications'][number][] = []
+		for (const update of updates) {
+			const applied = await applyDesiredConfig(
+				ctx,
+				update.owner,
+				session,
+				update.snapshot,
+				update.revision,
+				'file',
+			)
+			applications.push({
+				owner: update.owner,
+				application: applied.application,
+				...('applyFailure' in applied ? { applyFailure: applied.applyFailure } : {}),
+			})
+		}
+		const changedNodes = [
+			...new Map(
 				[...changedOwners, ...updates.map((u) => u.owner)].map((address) => [
 					pluginNodeIndexKey(address),
 					address,
 				]),
-			).values())
-				store.notifyConfig(owner)
-		} catch (error) {
+			).values(),
+		]
+		for (const owner of changedNodes) store.notifyConfig(owner)
+		return summary({ changedNodes, policyChanged: changedPolicy, applications, report })
+	} catch (error) {
+		if (!(error instanceof DeploymentRevisionConflict) && !options?.signal?.aborted)
 			store.rejectExternal(error)
-			throw error
-		}
-	})
+		throw error
+	}
 }
+
 export async function pluginConfigPatch(
 	ctx: Context,
 	owner: PluginNodeAddress,
@@ -690,7 +913,7 @@ export async function pluginConfigPatch(
 		ctx,
 		owner,
 		'plugin-config-patch',
-		(current) => changeInput(current, change),
+		(current) => changeConfigInput(current, change),
 		options,
 		expectedControl,
 	)
@@ -714,7 +937,7 @@ export async function pluginConfigApply(
 				expectedControl,
 			)
 			if (lookup.ok === false) return lookup
-			const revision = store.getConfigRevision(owner)
+			let revision = store.getConfigRevision(owner)
 			if (!Number.isSafeInteger(expectedDesiredRevision) || expectedDesiredRevision < 0)
 				return failure(
 					new TypeError('Expected desired revision must be a nonnegative safe integer'),
@@ -725,16 +948,26 @@ export async function pluginConfigApply(
 					code: 'revision_conflict',
 					state: 'unchanged',
 					message: 'Desired configuration changed; refresh before applying.',
-					managedRevision: store.managedRevision,
+					managedRevision: store.managedRevisionFor(owner),
 				}
-			const output = store.tryGetValidatedConfig(owner, lookup.config)
-			if (!output)
-				return {
-					ok: false,
-					code: 'mutation_rejected',
-					state: 'unchanged',
-					message: 'Read the current validated configuration before applying.',
+			let output = store.tryGetValidatedConfig(owner, lookup.config)
+			if (!output) {
+				try {
+					output = await store.ensureValidated(owner, lookup.config)
+					revision = store.getConfigRevision(owner)
+				} catch (error) {
+					if (error instanceof ConfigValidationError)
+						return {
+							ok: false,
+							code: 'validation_failed',
+							state: 'unchanged',
+							message: 'Validation failed.',
+							errors: error.errors,
+							...inputSnapshot(store, owner),
+						}
+					throw error
 				}
+			}
 			const application =
 				store.getAppliedConfigRevision(owner) === revision
 					? configApplicationState(ctx, owner)
@@ -756,104 +989,151 @@ export async function pluginConfigApply(
 export async function accessOwnPluginConfig(
 	ctx: Context,
 	scope: PluginConfigAccess,
-	change?: PluginConfigChange,
+	operation: PluginConfigOperation,
 	expectedManagedRevision?: string,
 ): Promise<PluginOwnConfigResult<Record<string, unknown>>> {
 	const owner = scope.owner.pluginInfo?.nodeAddress
-	if (!owner || scope.signal.aborted)
-		return {
-			ok: false,
-			code: 'generation_changed',
-			message: 'Plugin generation has been withdrawn.',
-		}
-	// A borrowed Plugin cannot wait behind the coordinator that may be draining it.
-	if (!requirePluginHostCoordinator(ctx).readCommittedIfIdle(() => true))
-		return {
-			ok: false,
-			code: 'host_busy',
-			message: 'The Host is coordinating another operation. Reread after completion.',
-		}
+	const withdrawn = {
+		ok: false,
+		code: 'generation_changed',
+		message: 'Plugin generation has been withdrawn.',
+	} as const
+	if (!owner || scope.signal.aborted) return withdrawn
+	const coordinator = requirePluginHostCoordinator(ctx)
 	const options = { signal: scope.signal, expectedManagedRevision }
-	let patch: HostConfigMutation | undefined
-	if (change) {
-		try {
-			assertDataObject(change, 'plugin config mutation', ['set', 'remove'])
-			const set = change.set === undefined ? undefined : snapshotConfigInput(change.set)
-			if (change.remove !== undefined) assertConfigPaths(change.remove)
+	let result: HostPluginConfigResult
+	try {
+		// A borrowed Plugin cannot wait behind the coordinator that may be draining it.
+		if (!coordinator.readCommittedIfIdle(() => true))
+			return {
+				ok: false,
+				code: 'host_busy',
+				message: 'The Host is coordinating another operation. Reread after completion.',
+			}
+		if (operation.kind === 'get') result = await pluginConfigGet(ctx, owner, options)
+		else {
+			let set: Readonly<Record<string, unknown>> | undefined
+			let paths: readonly (readonly string[])[] | undefined
+			try {
+				if (operation.kind === 'patch') {
+					const change = operation.change
+					assertDataObject(change, 'plugin config mutation', ['set', 'remove'])
+					if (change.set !== undefined) set = snapshotConfigInput(change.set)
+					if (change.remove !== undefined) {
+						assertConfigPaths(change.remove)
+						paths = change.remove
+					}
+				} else if (operation.paths !== undefined) {
+					assertConfigPaths(operation.paths)
+					paths = operation.paths
+				}
+			} catch (error) {
+				if (error instanceof TypeError)
+					return { ok: false, code: 'invalid_input', message: error.message }
+				throw error
+			}
 			if (
-				Object.keys(set ?? {}).some((k) => scope.childKeys.has(k)) ||
-				change.remove?.some((path) => scope.childKeys.has(path[0]!))
+				Object.keys(set ?? {}).some((key) => scope.childKeys.has(key)) ||
+				paths?.some((path) => scope.childKeys.has(path[0]!))
 			)
 				return {
 					ok: false,
 					code: 'mutation_rejected',
 					message: 'Cannot edit a child Part declaration.',
 				}
-			patch = {
-				...(set === undefined
-					? {}
-					: {
-							set: scope.path.reduceRight<Record<string, unknown>>(
-								(value, key) => ({ [key]: value }),
-								set,
-							),
-						}),
-				...(change.remove === undefined
-					? {}
-					: { remove: change.remove.map((path) => [...scope.path, ...path]) }),
-			}
-		} catch (error) {
-			if (error instanceof TypeError)
-				return { ok: false, code: 'invalid_input', message: error.message }
-			throw error
+			const owningPath = scope.path
+			const compositeSet =
+				set &&
+				owningPath.reduceRight<Record<string, unknown>>((value, key) => ({ [key]: value }), set)
+			result = await mutatePluginConfig(
+				ctx,
+				owner,
+				operation.kind === 'reset' ? 'plugin-config-reset' : 'plugin-config-patch',
+				(current) => {
+					const all = operation.kind === 'reset' && paths === undefined
+					if (all && owningPath.length === 0 && scope.childKeys.size === 0) return null
+					const relative = all
+						? Object.keys(ownConfigSlice(scope, current) ?? {}).map((key) => [key])
+						: paths
+					if (!compositeSet && !relative?.length) return current
+					return changeConfigInput(current, {
+						set: compositeSet,
+						remove: relative?.map((path) => owningPath.concat(path)),
+					})
+				},
+				options,
+				undefined,
+				'plugin',
+			)
 		}
-	}
-	let result: HostPluginConfigResult
-	try {
-		result = patch
-			? await mutatePluginConfig(
-					ctx,
-					owner,
-					'plugin-config-patch',
-					(current) => changeInput(current, patch!),
-					options,
-					undefined,
-					'plugin',
-				)
-			: await pluginConfigGet(ctx, owner, options)
 	} catch (error) {
-		if (scope.signal.aborted)
-			return {
-				ok: false,
-				code: 'generation_changed',
-				message: 'Plugin generation was withdrawn before submission.',
-			}
+		if (scope.signal.aborted || coordinator.isDisposed) return withdrawn
 		throw error
 	}
-	if (result.ok === false)
-		return {
-			ok: false,
-			code: result.code,
-			message:
-				result.code === 'validation_failed'
-					? 'Composite configuration failed validation.'
-					: result.message,
+	if (result.ok === false) {
+		if (result.code === 'validation_failed') {
+			const errors = groupConfigIssues(
+				Object.values(result.errors)
+					.flatMap((fields) => Object.values(fields).flat())
+					.filter(({ path }) => pathBelongsTo(scope, path))
+					.map(({ message, path }) => ({ message, path: path.slice(scope.path.length) })),
+			)
+			return {
+				ok: false,
+				code: result.code,
+				message: 'Composite configuration failed validation.',
+				errors,
+			}
 		}
-	let value: unknown = result.config
-	for (const key of scope.path) value = (value as Record<string, unknown> | undefined)?.[key]
-	const own = Object.fromEntries(
-		Object.entries(value ?? {}).filter(([key]) => !scope.childKeys.has(key)),
-	)
+		if (result.code === 'revision_conflict')
+			return {
+				ok: false,
+				code: result.code,
+				message: result.message,
+				managedRevision: result.managedRevision,
+			}
+		return { ok: false, code: result.code, message: result.message }
+	}
+	const applyFailure = result.applyFailure
 	return {
 		ok: true,
-		config: immutableConfigRecord(own),
+		config: ownConfigSlice(scope, result.config) ?? Object.freeze({}),
+		managedInput: ownConfigSlice(scope, result.managedInput),
 		managedRevision: result.managedRevision,
 		desiredRevision: result.desiredRevision,
 		appliedRevision: result.appliedRevision,
 		application: result.application,
+		...(applyFailure
+			? {
+					applyFailure: {
+						code: applyFailure.code,
+						message: applyFailure.message,
+						...(applyFailure.path && pathBelongsTo(scope, applyFailure.path)
+							? { path: applyFailure.path.slice(scope.path.length) }
+							: {}),
+					},
+				}
+			: {}),
 		persistence: result.persistence,
 	}
 }
+function pathBelongsTo(scope: PluginConfigAccess, path: readonly (string | number)[]): boolean {
+	return (
+		scope.path.every((part, index) => part === path[index]) &&
+		!scope.childKeys.has(String(path[scope.path.length]))
+	)
+}
+function ownConfigSlice(
+	scope: PluginConfigAccess,
+	record: Readonly<Record<string, unknown>> | null,
+): Readonly<Record<string, unknown>> | null {
+	let value: unknown = record
+	for (const key of scope.path) value = isConfigObject(value) ? value[key] : undefined
+	if (!isConfigObject(value)) return null
+	const own = Object.fromEntries(Object.entries(value).filter(([key]) => !scope.childKeys.has(key)))
+	return immutableConfigRecord(own)
+}
+
 export async function pluginConfigReset(
 	ctx: Context,
 	owner: PluginNodeAddress,
@@ -861,12 +1141,15 @@ export async function pluginConfigReset(
 	options?: HostOperationOptions,
 	expectedControl?: string | null | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
-	if (paths?.length === 0) return pluginConfigGet(ctx, owner, options, expectedControl)
 	return mutatePluginConfig(
 		ctx,
 		owner,
 		'plugin-config-reset',
-		(current) => (paths === undefined ? null : changeInput(current, { remove: paths })),
+		(current) => {
+			if (paths === undefined) return null
+			assertConfigPaths(paths)
+			return paths.length === 0 ? current : changeConfigInput(current, { remove: paths })
+		},
 		options,
 		expectedControl,
 	)

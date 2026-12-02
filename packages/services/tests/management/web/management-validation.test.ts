@@ -401,12 +401,13 @@ describe("management Cap'n Web DTO validation", () => {
 		).toBe(true)
 
 		const vault = {
+			backend: 'encrypted',
+			writable: true,
 			present: true,
 			unlocked: true,
 			unlockedBy: 'host',
 			deploy: { env: 'PLUXEL_VAULT_DEPLOY_IDENTITY', identityPresent: false, recipients: [] },
 			hostIdentityPresent: true,
-			namespaces: [{ namespace: 'fixture', kvKeys: 1, blobs: 3 }],
 		} as const
 		const overview = parseSecurityOverview({
 			adminAccess: {

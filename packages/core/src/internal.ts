@@ -121,6 +121,13 @@ export {
 export {
 	immutableConfigRecord,
 	cloneConfigValue,
+	configBytesToBase64,
+	duplicateConfigKeyIndex,
+	isConfigDate,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	MAX_CONFIG_KEY_LENGTH,
+	rememberConfigBlobBytes,
 	exposeConfigRecord,
 	prepareConfigValue,
 	configValueEqual,
@@ -148,6 +155,7 @@ export { isPluginInitializing } from './plugins/composition/init-window'
 export {
 	installPluginConfigAccess,
 	type PluginConfigAccess,
+	type PluginConfigOperation,
 } from './plugins/composition/ConfigUpdate'
 
 export { MAX_DOCUMENT_BYTES } from './storage/documents'

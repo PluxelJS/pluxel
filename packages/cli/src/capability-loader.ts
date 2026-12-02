@@ -10,7 +10,6 @@ type PackageManifest = {
 }
 
 type OfficialCapabilityModules = {
-	'host-config': typeof import('@pluxel/host/internal/validate-deployment')
 	'rolldown-build': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-i18n': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-database': typeof import('@pluxel/rolldown/database')
@@ -23,7 +22,7 @@ type OfficialCapabilityId = keyof OfficialCapabilityModules
 
 type OfficialCapabilityMetadata = {
 	command: string
-	owner: '@pluxel/rolldown' | '@pluxel/host'
+	owner: '@pluxel/rolldown'
 	subpath: '.' | `./${string}`
 	install: string
 }
@@ -31,12 +30,6 @@ type OfficialCapabilityMetadata = {
 const STARTUP_CWD_SYMBOL = Symbol.for('pluxel.cli.startupCwd')
 
 const OFFICIAL_CAPABILITIES = {
-	'host-config': {
-		command: 'config validate',
-		owner: '@pluxel/host',
-		subpath: './internal/validate-deployment',
-		install: 'vp add @pluxel/host',
-	},
 	'rolldown-build': {
 		command: 'build',
 		owner: '@pluxel/rolldown',

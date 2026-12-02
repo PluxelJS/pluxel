@@ -37,7 +37,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 	const prefix = resolve(dataRoot, 'fs')
 	const localStorageRoot = resolve(dataRoot, 'showcase/s3')
 	const workbench = environment.workbench ?? startup.deployment?.variant !== 'headless'
-	await nativeFs.promises.mkdir(prefix, { recursive: true })
+	if (!startup.validateOnly) await nativeFs.promises.mkdir(prefix, { recursive: true })
 	return {
 		name: 'pluxel-architecture-lab',
 		plugins: [
@@ -100,18 +100,20 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 				include: ['*.mjs'],
 			},
 		],
-		services: await servicesPreset(startup, {
-			product,
-			workbench: workbench
-				? {
-						service: {
-							initialShortcuts: [
-								{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
-							],
-						},
-					}
-				: false,
-		}),
+		services: startup.validateOnly
+			? []
+			: await servicesPreset(startup, {
+					product,
+					workbench: workbench
+						? {
+								service: {
+									initialShortcuts: [
+										{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
+									],
+								},
+							}
+						: false,
+				}),
 		async launch({ host }) {
 			await listenElysia(host, {
 				hostname: environment.hostBind,

@@ -8,3 +8,4 @@ export {
 } from './cli/manifest'
 export { validateCommandOptions } from './cli/options'
 export { printValue, printDevFailure, printCommandFailure } from './cli/output'
+export { parseInput, readBoundedFile } from './cli/input'

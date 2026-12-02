@@ -4,7 +4,7 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 ## Offline plugin inspection
 
-`@pluxel/agent-sdk/source` 发布 `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject` 普通函数，实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果，并在调用内释放资源；查询间无共享 watcher、队列或索引，取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
+`@pluxel/agent-sdk` 发布 `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject` 普通函数，实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果，并在调用内释放资源；查询间无共享 watcher、队列或索引，取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
 
 源码发现沿显式 source-spaces 中的静态 import 图查定义，动态来源保留 gaps。结果注明 current-disk/query-process/runtimeMatch: unverified；Host 的 committed catalog 和生成控制材料各由运行面维护。
 

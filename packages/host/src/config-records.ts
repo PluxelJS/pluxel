@@ -4,9 +4,11 @@ import {
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginNodeAddress,
+	type PluginConfigChange,
 } from '@pluxel/core'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { assertConfigPaths, removeConfigPaths } from './config-paths'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
 
 export type { ConfigInputPatch } from '@pluxel/core'
@@ -17,9 +19,12 @@ type HostConfigRecordInput = Readonly<{
 }>
 export type HostConfigOptions = Readonly<{
 	mode?: HostInputMode
+	/** Allow unrelated nodes and management to start when one saved config fails validation. */
+	startupValidation?: 'strict' | 'isolate'
 }>
 export type ResolvedHostConfigOptions = Readonly<{
 	mode: HostInputMode
+	startupValidation: NonNullable<HostConfigOptions['startupValidation']>
 	records: readonly HostConfigRecordInput[]
 }>
 export type ConfigDeclarationSource = Readonly<{
@@ -49,9 +54,16 @@ export function snapshotHostConfig(
 	input: HostConfigOptions = {},
 	nodes: readonly HostConfigRecordInput[] = [],
 ): ResolvedHostConfigOptions {
-	assertDataObject(input, 'config', ['mode'])
+	assertDataObject(input, 'config', ['mode', 'startupValidation'])
+	if (
+		input.startupValidation !== undefined &&
+		input.startupValidation !== 'strict' &&
+		input.startupValidation !== 'isolate'
+	)
+		throw new TypeError('[host] config.startupValidation must be strict or isolate')
 	return snapshotHostConfigRecords({
 		mode: parseHostInputMode(input.mode, 'config.mode'),
+		startupValidation: input.startupValidation ?? 'strict',
 		records: nodes,
 	})
 }
@@ -103,6 +115,21 @@ export function assertDataObject(
 export function snapshotConfigInput(value: unknown): Readonly<Record<string, unknown>> {
 	assertDataObject(value, 'config input')
 	return immutableConfigRecord(value)
+}
+
+export function changeConfigInput(
+	current: Readonly<Record<string, unknown>> | null,
+	change: PluginConfigChange<Readonly<Record<string, unknown>>>,
+): Readonly<Record<string, unknown>> | null {
+	assertDataObject(change, 'config mutation', ['set', 'remove'])
+	if (change.remove !== undefined) assertConfigPaths(change.remove)
+	const set = change.set === undefined ? undefined : snapshotConfigInput(change.set)
+	const candidate = mergeRecord(undefined, current ?? undefined)
+	const removed = removeConfigPaths(candidate, change.remove ?? [])
+	const next = mergeRecord(candidate, set)
+	if (set === undefined && Object.keys(next).length === 0 && (removed || current === null))
+		return null
+	return snapshotConfigInput(next)
 }
 
 export function mergeConfigRecords(

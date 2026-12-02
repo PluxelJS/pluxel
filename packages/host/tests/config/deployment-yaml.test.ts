@@ -13,6 +13,21 @@ import {
 } from '../../src/deployment-document'
 import { createDocumentStorage } from '../support/document-storage'
 
+it.each([false, true])(
+	'preserves large scalars and literal token text with flow=%s',
+	async (flow) => {
+		const data = {
+			note: '"__pluxel_scalar_0__"',
+			text: '段落\n'.repeat(70_000) + '"__pluxel_scalar_1__"',
+			bytes: new Uint8Array(2 * 1024 * 1024).fill(61),
+		}
+		const rebuilt = parseConfigYaml(await dumpDeploymentYaml(data, flow))
+		expect(rebuilt.note).toBe(data.note)
+		expect(rebuilt.text).toBe(data.text)
+		expect(Buffer.compare(rebuilt.bytes as Uint8Array, data.bytes)).toBe(0)
+	},
+)
+
 it('preserves scalar kinds, collection key types, Blob and File bytes and metadata', async () => {
 	const values = {
 		string: '00123',
@@ -163,8 +178,32 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		config: { id: 1n },
 		managedRevision: before.managedRevision,
 	})
-	expect(await host.config.reload()).toMatchObject({ document: { state: 'confirmed' } })
-	expect(await host.config.get(node)).toMatchObject({ config: { id: 2n } })
+	const pending = await host.config.previewPendingPolicy()
+	expect(pending).toMatchObject({
+		policy: ['autoStart'],
+		policyChanges: [{ path: ['pluginNodes', ref, 'autoStart'], after: true }],
+		configs: [{ owner: node, change: 'changed', paths: [['id']] }],
+	})
+	expect(pending?.policyChanges[0]).not.toHaveProperty('before')
+	expect(JSON.stringify(pending)).not.toContain('!bigint')
+	await disk.put('pluxel.yaml', mixed + '# revised after preview\n')
+	await expect(host.config.reload({ expectedRevision: pending!.revision })).rejects.toThrow(
+		'changed',
+	)
+	await disk.put('pluxel.yaml', mixed)
+	expect(await host.config.reload({ expectedRevision: pending!.revision })).toMatchObject({
+		document: { state: 'confirmed' },
+		policyChanged: true,
+		changedNodes: [node],
+		applications: [{ owner: node, application: 'deferred' }],
+	})
+	const { statuses } = await host.status()
+	expect(statuses).toMatchObject([{ address: node, autoStart: true, lifecycleState: 'stopped' }])
+	await host.startNode(node)
+	expect(await host.config.get(node)).toMatchObject({
+		config: { id: 2n },
+		application: 'applied',
+	})
 	expect(await disk.getText('pluxel.yaml')).toBe(mixed)
 	await disk.put('pluxel.yaml', mixed.replace('!bigint 2', 'oops'))
 	changed!()
@@ -389,4 +428,66 @@ it('locates an unknown tag on a later sequence element and invalid global policy
 		}
 		expect(issue).toMatchObject({ path, location: { line } })
 	}
+})
+
+it('edits indentless sequences, empty and implicit values, and flow tail commas without touching adjacent nodes', async () => {
+	const disk = createDocumentStorage()
+	const node = Deployed.nodeAddress()
+	const ref = formatPluginNodeReference(node)
+	const unchanged = [
+		"  'package:demo::Other':",
+		'    config:',
+		'      reference: |1',
+		`       '${ref}': literal text`,
+		'',
+	].join('\n')
+	const source =
+		'version: 1\npluginNodes:\n' +
+		unchanged +
+		[
+			`  "${ref}":`,
+			'    config:',
+			'      items:',
+			'      - 1',
+			'      - 2',
+			'      a: # retain null note',
+			'      b: !undefined # retain undefined note',
+			'      flow: { x: 1, }',
+			'      single: { old, }',
+			'      inline: { missing }',
+			'      empty: {} # retain mapping note',
+			'',
+		].join('\n')
+	await disk.put('pluxel.yaml', source)
+	const file = new DeploymentFile(disk)
+	await file.loaded()
+	const config = {
+		items: 3,
+		a: 42,
+		b: 42,
+		flow: { x: 1, y: 2 },
+		single: { replacement: 2 },
+		inline: { missing: 2 },
+		empty: { nested: [1, 2] },
+	}
+	await file.writeConfig(node, config)
+	const edited = (await disk.getText('pluxel.yaml'))!
+	expect(
+		parseDeploymentDocument(edited).records.find(
+			({ owner }) => formatPluginNodeReference(owner) === ref,
+		)?.config,
+	).toEqual(config)
+	expect(edited).toContain(unchanged)
+	expect(edited).toContain('items: 3\n')
+	expect(edited).toContain('a: 42 # retain null note')
+	expect(edited).toContain('b: 42 # retain undefined note')
+	expect(edited).toContain('empty: # retain mapping note\n        nested:\n')
+})
+
+it('freezes editor input and rejects noncanonical tags before editing', () => {
+	const config = parseConfigYaml('value: {children: [one, two]}')
+	expect(Object.isFrozen(config)).toBe(true)
+	expect(Object.isFrozen((config.value as { children: string[] }).children)).toBe(true)
+	expect(() => parseConfigYaml('n: !bigint -0')).toThrow('cannot resolve')
+	expect(() => parseConfigYaml('a'.repeat(8 * 1024 * 1024 + 1))).toThrow('document limit')
 })

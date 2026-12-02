@@ -66,15 +66,17 @@ class Bots extends BasePlugin {
 it('keeps healthy bot connections through offline, remote and plugin edits, missing credentials and retry', async () => {
 	const owner = Bots.nodeAddress()
 	let yaml = `version: 1\npluginNodes:\n  '${formatPluginNodeReference(owner)}':\n    autoStart: true\n    config:\n      bots:\n        support: { enabled: true, tokenKey: token-support } # keep connected\n        sales: { enabled: true, tokenKey: token-sales }\n`
+	const otherDocuments = new Map<string, string>()
 	await using host = await createHost({
 		plugins: [{ plugin: Bots }],
 		services: [managementAccess(), management()],
 		document: {
 			storage: () => ({
-				getText: async () => yaml,
-				stat: async () => ({}),
-				put: async (_key, text) => {
-					yaml = text
+				getText: async (key) => (key === 'pluxel.yaml' ? yaml : otherDocuments.get(key)),
+				stat: async (key) => (key === 'pluxel.yaml' || otherDocuments.has(key) ? {} : undefined),
+				put: async (key, text) => {
+					if (key === 'pluxel.yaml') yaml = text
+					else otherDocuments.set(key, text)
 				},
 			}),
 		},
@@ -121,6 +123,7 @@ it('keeps healthy bot connections through offline, remote and plugin edits, miss
 	const notifications = instance.adoptions
 	await host.vaultInventory!.refresh()
 	expect(instance.adoptions).toBe(notifications)
+	expect(otherDocuments.get('vault-inventory.json')).toContain('token-sales')
 	expect(yaml).not.toContain('secret-')
 	expect(yaml).toContain('# keep connected')
 

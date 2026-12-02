@@ -59,6 +59,10 @@
 			"@pluxel/source": "./src/agent/node.ts",
 			"default": "./dist/internal/agent/node.mjs"
 		},
+		"./internal/agent/protocol": {
+			"@pluxel/source": "./src/agent/protocol.ts",
+			"default": "./dist/internal/agent/protocol.mjs"
+		},
 		"./internal/agent/runtime": {
 			"@pluxel/source": "./src/agent-runtime.ts",
 			"default": "./dist/internal/agent/runtime.mjs"
@@ -78,6 +82,10 @@
 		"./internal/control-reference": {
 			"@pluxel/source": "./src/control-reference.ts",
 			"default": "./dist/internal/control-reference.mjs"
+		},
+		"./internal/deployment-file": {
+			"@pluxel/source": "./src/deployment-file.ts",
+			"default": "./dist/internal/deployment-file.mjs"
 		},
 		"./internal/protocol": {
 			"@pluxel/source": "./src/protocol.ts",
@@ -110,11 +118,13 @@
 			"./internal/agent-types": "./dist/internal/agent-types.mjs",
 			"./internal/agent/host": "./dist/internal/agent/host.mjs",
 			"./internal/agent/node": "./dist/internal/agent/node.mjs",
+			"./internal/agent/protocol": "./dist/internal/agent/protocol.mjs",
 			"./internal/agent/runtime": "./dist/internal/agent/runtime.mjs",
 			"./internal/agent/socket": "./dist/internal/agent/socket.mjs",
 			"./internal/agent/transport": "./dist/internal/agent/transport.mjs",
 			"./internal/control-manifest": "./dist/internal/control-manifest.mjs",
 			"./internal/control-reference": "./dist/internal/control-reference.mjs",
+			"./internal/deployment-file": "./dist/internal/deployment-file.mjs",
 			"./internal/protocol": "./dist/internal/protocol.mjs",
 			"./internal/shared-runtime": "./dist/internal/shared-runtime.mjs",
 			"./internal/validate-deployment": "./dist/internal/validate-deployment.mjs",
@@ -131,6 +141,7 @@
 	},
 	"dependencies": {
 		"@standard-schema/spec": "catalog:prod",
+		"@valibot/to-json-schema": "catalog:validation",
 		"js-yaml": "catalog:prod",
 		"ohash": "catalog:prod",
 		"picomatch": "catalog:prod",

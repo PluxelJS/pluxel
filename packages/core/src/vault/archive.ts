@@ -1,8 +1,9 @@
 import { formatPluginNodeReference, parsePluginNodeReference } from '../plugins/runtime/identity'
 import { VaultError } from './error'
 import { ownerNamespace, validateKey } from './paths'
-import type { VaultReleaseRecord } from './types'
+import type { VaultReleaseMetadata, VaultReleaseRecord } from './types'
 import { cloneJson, freezeJson } from './value'
+import { ageRecipients, encryptAge, parseAgeIdentities } from './age'
 
 import { MAX_RELEASE_PLAIN_BYTES, MAX_RELEASE_CIPHER_BYTES } from './options'
 export type NamespaceState = { kv: Record<string, unknown>; revisions: Record<string, number> }
@@ -42,7 +43,7 @@ function allowsFields(row: object, fields: readonly string[]): boolean {
 	})
 }
 
-function indexRelease(data: unknown): ReleaseData {
+function indexRelease(data: unknown, metadata?: VaultReleaseMetadata[]): ReleaseData {
 	if (
 		!data ||
 		typeof data !== 'object' ||
@@ -57,28 +58,43 @@ function indexRelease(data: unknown): ReleaseData {
 		invalid()
 	const namespaces = new Map<string, NamespaceState>()
 	const blobs = new Map<string, Map<string, string>>()
-	const owners = new Map<string, string>()
+	const owners = new Map<
+		string,
+		{ address: ReturnType<typeof parsePluginNodeReference>; base: string }
+	>()
 	for (const row of data.records) {
 		if (!row || typeof row !== 'object' || typeof row.owner !== 'string') invalid()
-		let base = owners.get(row.owner)
-		if (base === undefined) {
+		let owner = owners.get(row.owner)
+		if (owner === undefined) {
 			const address = parsePluginNodeReference(row.owner)
 			if (formatPluginNodeReference(address) !== row.owner) invalid()
-			base = ownerNamespace(address)
-			owners.set(row.owner, base)
+			owner = { address, base: ownerNamespace(address) }
+			owners.set(row.owner, owner)
 		}
 		if (row.namespace !== undefined) validateKey(row.namespace)
 		const scope =
-			row.namespace === undefined ? base : base + '~' + encodeURIComponent(row.namespace)
+			row.namespace === undefined
+				? owner.base
+				: owner.base + '~' + encodeURIComponent(row.namespace)
 		validateKey(row.key)
+		const location = metadata && {
+			owner: owner.address,
+			...(row.namespace === undefined ? {} : { namespace: row.namespace }),
+			key: row.key,
+		}
 		if (row.kind === 'kv') {
 			if (!allowsFields(row, ['owner', 'namespace', 'key', 'kind', 'revision', 'value'])) invalid()
 			if (!Number.isSafeInteger(row.revision) || row.revision < 1) invalid()
 			const state = namespaces.get(scope) ?? emptyNamespace()
 			if (Object.hasOwn(state.revisions, row.key)) invalid()
 			state.revisions[row.key] = row.revision
-			if (Object.hasOwn(row, 'value')) state.kv[row.key] = freezeJson(cloneJson(row.value))
+			const exists = Object.hasOwn(row, 'value')
+			if (exists) state.kv[row.key] = freezeJson(cloneJson(row.value))
 			namespaces.set(scope, state)
+			if (location)
+				metadata!.push(
+					Object.freeze({ ...location, kind: exists ? 'kv' : 'kv-delete', revision: row.revision }),
+				)
 		} else if (row.kind === 'blob') {
 			if (
 				!allowsFields(row, ['owner', 'namespace', 'key', 'kind', 'data']) ||
@@ -95,6 +111,7 @@ function indexRelease(data: unknown): ReleaseData {
 			if (names.has(row.key)) invalid()
 			names.set(row.key, row.data)
 			blobs.set(scope, names)
+			if (location) metadata!.push(Object.freeze({ ...location, kind: 'blob' }))
 		} else invalid()
 	}
 	return { namespaces, blobs }
@@ -105,8 +122,15 @@ export async function sealVault(
 	records: readonly VaultReleaseRecord[],
 	recipients: readonly string[],
 ): Promise<Uint8Array> {
-	if (!Array.isArray(records) || recipients.length === 0)
+	if (!Array.isArray(records) || !Array.isArray(recipients) || recipients.length === 0)
 		throw new VaultError('INVALID_CONFIG', 'Vault sealing requires records and age recipients.')
+	let estimatedBytes = 0
+	const budget = <T>(row: T): T => {
+		estimatedBytes += JSON.stringify(row).length + 1
+		if (estimatedBytes > MAX_RELEASE_PLAIN_BYTES)
+			throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+		return row
+	}
 	const release = {
 		kind: 'pluxel.vault.release',
 		version: 1,
@@ -119,7 +143,11 @@ export async function sealVault(
 					'namespace',
 					'kind',
 					'key',
-					...(row.kind === 'kv' ? ['revision', 'value'] : ['bytes']),
+					...(row.kind === 'kv'
+						? ['revision', 'value']
+						: row.kind === 'kv-delete'
+							? ['revision']
+							: ['bytes']),
 				])
 			)
 				invalid()
@@ -131,39 +159,41 @@ export async function sealVault(
 			if (row.kind === 'blob') {
 				if (!(row.bytes instanceof Uint8Array) || row.bytes.length > MAX_RELEASE_PLAIN_BYTES)
 					invalid()
-				return { ...scope, kind: 'blob', data: encodeBytes(row.bytes) }
+				return budget({ ...scope, kind: 'blob', data: encodeBytes(row.bytes) })
 			}
-			if (row.kind !== 'kv') invalid()
-			return {
+			if (row.kind !== 'kv' && row.kind !== 'kv-delete') invalid()
+			return budget({
 				...scope,
 				kind: 'kv',
 				revision: row.revision,
-				...(row.value === undefined ? {} : { value: cloneJson(row.value) }),
-			}
+				...(row.kind === 'kv' ? { value: cloneJson(row.value) } : {}),
+			})
 		}),
 	}
 	indexRelease(release)
 	const bytes = new TextEncoder().encode(JSON.stringify(release))
-	if (bytes.byteLength > MAX_RELEASE_PLAIN_BYTES)
-		throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
-	const selected = [...recipients]
-	const { Encrypter } = await import('age-encryption')
-	const enc = new Encrypter()
-	for (const recipient of new Set(selected)) enc.addRecipient(recipient)
-	const ciphertext = await enc.encrypt(bytes)
-	if (ciphertext.length > MAX_RELEASE_CIPHER_BYTES)
-		throw new VaultError('INVALID_FORMAT', 'Vault ciphertext exceeds size limit.')
-	return ciphertext
+	try {
+		if (bytes.byteLength > MAX_RELEASE_PLAIN_BYTES)
+			throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+		const ciphertext = await encryptAge(recipients, bytes)
+		if (ciphertext.length > MAX_RELEASE_CIPHER_BYTES)
+			throw new VaultError('INVALID_FORMAT', 'Vault ciphertext exceeds size limit.')
+		return ciphertext
+	} finally {
+		bytes.fill(0)
+	}
 }
 
-export async function openRelease(ciphertext: Uint8Array, identity?: string): Promise<ReleaseData> {
-	const identities = identity
-		?.split(/\r?\n/)
-		.map((s) => s.trim())
-		.filter((s) => s && !s.startsWith('#'))
-	if (!identities?.length)
+export async function openRelease(
+	ciphertext: Uint8Array,
+	identity?: string,
+	metadata?: VaultReleaseMetadata[],
+): Promise<ReleaseData> {
+	const identities = parseAgeIdentities(identity)
+	if (identities.length === 0)
 		throw new VaultError('MISSING_IDENTITY', 'Vault release needs a deployment identity.')
-	if (ciphertext.byteLength > MAX_RELEASE_CIPHER_BYTES)
+	await ageRecipients(identities)
+	if (!(ciphertext instanceof Uint8Array) || ciphertext.byteLength > MAX_RELEASE_CIPHER_BYTES)
 		throw new VaultError('INVALID_FORMAT', 'Vault ciphertext exceeds size limit.')
 	const { Decrypter } = await import('age-encryption')
 	const dec = new Decrypter()
@@ -178,11 +208,24 @@ export async function openRelease(ciphertext: Uint8Array, identity?: string): Pr
 	}
 	try {
 		if (plain.length > MAX_RELEASE_PLAIN_BYTES) invalid()
-		return indexRelease(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)))
+		return indexRelease(
+			JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)),
+			metadata,
+		)
 	} catch (cause) {
 		if (cause instanceof VaultError && cause.code === 'INVALID_FORMAT') throw cause
-		throw new VaultError('INVALID_FORMAT', 'Invalid Vault release data.', { cause })
+		throw new VaultError('INVALID_FORMAT', 'Invalid Vault release data.')
 	} finally {
 		plain.fill(0)
 	}
+}
+
+/** Verify a sealed release and return only names, ownership and stored revisions. */
+export async function inspectVaultRelease(
+	ciphertext: Uint8Array,
+	identity: string,
+): Promise<readonly VaultReleaseMetadata[]> {
+	const metadata: VaultReleaseMetadata[] = []
+	await openRelease(ciphertext, identity, metadata)
+	return Object.freeze(metadata)
 }

@@ -5,7 +5,7 @@ import { loadDeploymentYaml, dumpDeploymentYaml, isDeploymentMapping } from './d
 export function parseConfigYaml(text: string): Readonly<Record<string, unknown>> {
 	const value = loadDeploymentYaml(text)
 	if (!isDeploymentMapping(value)) throw new TypeError('Plugin config must be a YAML mapping')
-	return value
+	return immutableConfigRecord(value)
 }
 
 /** Render the saved input for an editor using the deployment document's canonical tags. */

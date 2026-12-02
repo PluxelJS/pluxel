@@ -22,7 +22,7 @@ rg -F '"generate"' projects/plugin-host/dist/control/catalog.json
 也可以用 SDK 筛选目录，只把选中的接口输出给 agent：
 
 ```js
-import { openControl } from '@pluxel/agent-sdk/control'
+import { openControl } from '@pluxel/agent-sdk'
 
 using control = await openControl('.pluxel/control/current')
 const matches = control.plugins.filter((p) => p.members?.includes('generate'))
@@ -134,7 +134,7 @@ const { config } = counter
 const { get, patch } = config
 ```
 
-引用提供 `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 definition 交给 `@pluxel/agent-sdk/source` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择 fork 使用 `Counter.nodeAddress('east')`，同样交给 `sdk.plugin()`。
+引用提供 `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 definition 交给 `@pluxel/agent-sdk` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择 fork 使用 `Counter.nodeAddress('east')`，同样交给 `sdk.plugin()`。
 
 `sdk.plugin(counter.address)` 保留原有类型与调用证据，可以在另一个 run 中重新选择。新引用的寿命属于新 run，保存地址不会延长旧引用或实例的寿命。
 

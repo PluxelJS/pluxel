@@ -1,5 +1,6 @@
 import { deepFreeze } from './internal/freeze'
 import { cloneJsonValue, isStrictJsonSnapshot, markStrictJsonSnapshot } from './internal/json'
+import { schemaReferences } from './schema-references'
 import { CommandError, type Command, type CommandContext, type CommandDescriptor } from './types'
 
 /**
@@ -27,7 +28,10 @@ export function snapshotCommand<I, O, Ctx extends CommandContext>(
 		) {
 			throw new TypeError('Command description must contain 1-4000 characters')
 		}
-		if (!descriptor.inputSchema || descriptor.inputSchema.type !== 'object') {
+		const input = descriptor.inputSchema
+		const root =
+			input && typeof input.$ref === 'string' ? schemaReferences(input).chain(input).at(-1) : input
+		if (root?.type !== 'object') {
 			throw new TypeError('Command input must be an object schema')
 		}
 		const invoke: Command<I, O, Ctx>['execute'] = (candidate, ...context) =>

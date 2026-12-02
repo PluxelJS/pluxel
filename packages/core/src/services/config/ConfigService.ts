@@ -56,6 +56,15 @@ export class ConfigService {
 		string,
 		{ ticket: StagedPluginConfigValidation; revision: number; snapshot: Readonly<ConfigRecord> }
 	>()
+	private readonly validating = new Map<
+		string,
+		{
+			authority: PluginConfigValidationAuthority
+			revision: number
+			missingObjectDefault: unknown
+			result: Promise<Readonly<ConfigRecord>>
+		}[]
+	>()
 	private readonly revisions = new Map<string, number>()
 	private readonly appliedRevisions = new Map<string, number>()
 	private sequence = 0
@@ -171,12 +180,40 @@ export class ConfigService {
 		if (cached?.rev === revision && cached.authority === authority)
 			return exposeConfigRecord(cached.snapshot)
 
+		const active = this.validating.get(key) ?? []
+		const fallback = options.missingObjectDefault
+		const pending = active.find(
+			(run) =>
+				run.authority === authority &&
+				run.revision === revision &&
+				configValueEqual(run.missingObjectDefault, fallback),
+		)
+		if (pending) return exposeConfigRecord(await pending.result)
+		const run = {
+			authority,
+			revision,
+			missingObjectDefault: fallback,
+			result: this.validateAndInstall(owner, authority, revision, fallback),
+		}
+		active.push(run)
+		this.validating.set(key, active)
+		try {
+			return exposeConfigRecord(await run.result)
+		} finally {
+			active.splice(active.indexOf(run), 1)
+			if (active.length === 0) this.validating.delete(key)
+		}
+	}
+
+	private async validateAndInstall(
+		owner: PluginNodeAddress,
+		authority: PluginConfigValidationAuthority,
+		revision: number,
+		fallback: unknown,
+	): Promise<Readonly<ConfigRecord>> {
 		const raw = this.getRawConfig<ConfigRecord>(owner)
-		const validationInput =
-			Object.keys(raw).length === 0 && options.missingObjectDefault !== undefined
-				? options.missingObjectDefault
-				: raw
-		const result = await safeParseStandardSchema(authority.schema, validationInput)
+		const input = Object.keys(raw).length === 0 && fallback !== undefined ? fallback : raw
+		const result = await safeParseStandardSchema(authority.schema, input)
 		if (result.success === false) {
 			const errors = groupConfigIssues(result.issues)
 			throw new ConfigValidationError('Plugin config validation failed.', errors)
@@ -314,9 +351,12 @@ export class ConfigService {
 			throw new Error('[ConfigService] Config revision changed during validation.')
 		}
 		const snapshot = immutableConfigRecord(value)
-		const raw = this.getRawConfig<ConfigRecord>(owner)
-		if (!configValueEqual(raw, snapshot)) this.replaceRecord(owner, snapshot)
 		const key = pluginNodeIndexKey(owner)
+		const previous = this.validated.get(key)?.snapshot ?? this.getRawConfig<ConfigRecord>(owner)
+		if (!configValueEqual(previous, snapshot)) {
+			this.revisions.set(key, ++this.sequence)
+			this.onConfigChanged(owner)
+		}
 		this.validated.set(key, {
 			rev: this.getConfigRevision(owner),
 			authority,

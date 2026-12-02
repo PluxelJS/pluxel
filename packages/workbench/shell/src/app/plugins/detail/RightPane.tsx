@@ -169,13 +169,20 @@ function ConfigContent({
 						{yaml ? '切换到表单' : '编辑 YAML'}
 					</Button>
 				)}
-				{snapshot.ok && snapshot.application === 'saved-not-applied' && (
-					<RetryConfigApply
-						owner={owner}
-						revision={snapshot.desiredRevision}
-						refetch={config.refetch}
-					/>
+				{snapshot.ok && snapshot.applyFailure?.code === 'restart_required' && (
+					<Text size="sm" c="orange" role="status">
+						已保存。重启此节点后采用配置。
+					</Text>
 				)}
+				{snapshot.ok &&
+					snapshot.application === 'saved-not-applied' &&
+					snapshot.applyFailure?.code !== 'restart_required' && (
+						<RetryConfigApply
+							owner={owner}
+							revision={snapshot.desiredRevision}
+							refetch={config.refetch}
+						/>
+					)}
 			</Group>
 			{yaml || !hasForm ? (
 				<ConfigYamlEditor owner={owner} snapshot={snapshot} onDirtyChange={setDirty} />
@@ -193,7 +200,7 @@ function ConfigContent({
 	)
 }
 
-function RetryConfigApply({
+export function RetryConfigApply({
 	owner,
 	revision,
 	refetch,
@@ -211,6 +218,8 @@ function RetryConfigApply({
 		try {
 			const result = await management.config.apply(owner, revision)
 			if (result.ok === false) setFailure(result.message)
+			else if (result.application === 'saved-not-applied')
+				setFailure(result.applyFailure?.message ?? '运行代尚未采用已保存配置。')
 			await refetch()
 		} catch (error) {
 			setFailure(error instanceof Error ? error.message : String(error))

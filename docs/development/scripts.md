@@ -3,6 +3,8 @@ title: Host 自动化脚本
 description: 使用普通 TypeScript 读取配置、计算、条件修改、核对采用，通过 Node 客户端或 CLI 提交与查询运行。
 ---
 
+只查询本地源码、control 材料或编辑部署 YAML 时，在普通 Node 程序中使用包根函数。 [Agent SDK](./agent-sdk.md)
+
 脚本导出一个普通函数。执行器传入 `ScriptSdk` 与本次运行的 `{ id, input, signal }`。`sdk.plugin(nodeAddress)` 同步选择插件节点；异步控制操作成功直接返回值，失败抛出 `ScriptError`，直接使用目标 Host 的实现。单次操作可以直接返回：
 
 ```ts
@@ -81,11 +83,15 @@ export default (async (sdk, run) => {
 
 ## 插件、策略、更新与日志
 
-`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, runtimeStateRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider.nodeAddress())` 固定默认节点，`Provider.nodeAddress(id)` 选择已声明的 fork，随后通过引用的 `status/start/stop/restart` 操作节点。源码定位使用独立的 [`@pluxel/agent-sdk/source`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。生成地址保留的类型关联还提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
+`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, runtimeStateRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider.nodeAddress())` 固定默认节点，`Provider.nodeAddress(id)` 选择已声明的 fork，随后通过引用的 `status/start/stop/restart` 操作节点。源码定位使用独立的 [`@pluxel/agent-sdk`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。生成地址保留的类型关联还提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
 
 包管理器动态新增的插件在 Host 接纳后同样可发现，尚未启动也能查询。默认通过 `sdk.plugins.list({ packageName })` 定向发现包，已知完整 definition 时传 `{ definition }`；按页的 `nextCursor` 继续查询，再按节点的 default/fork 选择，将返回的完整 `address` 直接交给 `sdk.plugin()`。已有地址无需先列举。分页、材料同步与 class import 的使用条件见[动态安装后的发现与操作](./plugin-control.md#动态安装后的发现与操作)。
 
 `policy.get/validate/patch/reset` 管理 Host 执行策略，修改使用相同的 `expectedManagedRevision` 条件。策略结果会区分已保存策略与需要重建 Host 才采用的设置。`updates.latest()` 读取 Host 最近一次更新报告，没有记录时返回 `null`。
+
+`sdk.deployment.status()` 读取当前部署文档状态。传入节点地址时，返回该节点的配置编辑修订。`sdk.deployment.previewPendingPolicy()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
+
+`sdk.vault.provision({ owner, namespace, key, kind: 'kv', action: 'set', value })` 向明确的节点范围写入凭据。`kind: 'blob'` 的写入接受 `bytes`，`action: 'delete'` 清除选定记录。回执为 `void`，失败的 `ScriptError.details.vaultCode` 保留 Vault 的原因。 [凭据运维](../host/configuration.md#离线-vault-运维)
 
 日志沿用应用配置的 Core Logging 历史流。以下脚本在重启前标记范围，随后最多等待两秒读取该节点的前 100 条日志：
 
@@ -163,7 +169,7 @@ run 关闭或该 generation 被停止、重启、替换后，旧视图与已借�
 
 ## 向 Node 应用提交
 
-程序调用使用 [`@pluxel/agent-sdk/client`](./agent-sdk.md#从-node-连接现有-host) 的 `runScript`、`getScriptResult` 和 `cancelScript`，可直接运行普通 Node 文件。以下 CLI 命令使用同一客户端实现。
+程序调用使用 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 的 `runScript`、`getScriptResult` 和 `cancelScript`，可直接运行普通 Node 文件。以下 CLI 命令使用同一客户端实现。
 
 在作者项目安装所用依赖，使用 Node 24 或更新版本：
 

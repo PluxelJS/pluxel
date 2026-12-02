@@ -38,6 +38,7 @@ export {
 export type {
 	ConfigUpdate,
 	ConfigUpdateListener,
+	ConfigApplyFailure,
 	ConfigSnapshot,
 	ConfigInputPatch,
 	PluginConfigChange,

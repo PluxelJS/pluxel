@@ -7,7 +7,7 @@ import {
 	inspectFile,
 	type InspectionSection,
 	type InspectionSourceLocation,
-} from '@pluxel/agent-sdk/source'
+} from '@pluxel/agent-sdk'
 
 const reference = 'package:@fixture/mail::MailPlugin'
 const plugin = `
@@ -211,9 +211,17 @@ describe('application-aware public Plugin inspection', () => {
 		])
 		const context = { root: fixture.path }
 		const subpathReference = 'package:@fixture/mail/plugins::MailPlugin'
-		const listResult = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const listResult = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		const listed = available(listResult.data)
 		expect(listed.items.map((item) => item.reference)).toEqual([subpathReference])
+		const installedList = await listPlugins({
+			...context,
+			application: { root: 'host', entry: 'a.ts' },
+			packages: ['@fixture/mail'],
+		})
+		expect(available(installedList.data).items.map((item) => item.declaration.file)).toEqual([
+			fixture.getPath('installed/mail/src/index.ts'),
+		])
 		const workspace = await inspectPlugin(subpathReference, context)
 		expect(workspace.data.summary.declaration.file).toBe(
 			fixture.getPath('plugins/mail/src/index.ts'),

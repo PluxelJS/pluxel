@@ -9,7 +9,7 @@ const fromWorkbench = createRequire(
 )
 const { defineCommand, Result } = fromCommands('@pluxel/commands')
 const { Type, obj } = fromCommands('@pluxel/commands/typebox')
-const { createCommandTarget, readCommandFailure } = fromCommands('@pluxel/commands/capnweb')
+const { compileCommandExports, readCommandFailure } = fromCommands('@pluxel/commands/capnweb')
 const { newHttpBatchRpcSession, newWebSocketRpcSession, nodeHttpBatchRpcResponse } =
 	fromCommands('capnweb')
 const { WebSocketServer } = fromWorkbench('ws')
@@ -68,10 +68,10 @@ const members = Object.fromEntries(
 		),
 	]),
 )
+const publication = await compileCommandExports(members)
 function gateway() {
-	return createCommandTarget(
-		() => members,
-		(member, input) => groups[member.node.group][member.name].execute(input),
+	return publication.openSession((member, input, { signal }) =>
+		groups[member.node.group][member.name].execute(input, { signal }),
 	)
 }
 

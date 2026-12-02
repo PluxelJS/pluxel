@@ -83,7 +83,6 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 	useEffect(() => {
 		if (!owner || !hasConfig) return
 		let active = true
-		let initial = true
 		let subscription: Disposable | undefined
 		const node = owner
 		async function subscribe() {
@@ -93,10 +92,8 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 					const current = queryClient.getQueryData<PluginConfigSnapshot>(
 						managementQueryKeys.pluginSavedConfig(node),
 					)
-					const first = initial
-					initial = false
 					if (
-						first &&
+						!notice.forceRefresh &&
 						current?.ok &&
 						current.managedRevision === notice.managedRevision &&
 						current.desiredRevision === notice.desiredRevision &&

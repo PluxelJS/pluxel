@@ -1,3 +1,4 @@
+import { setTimeout as nativeDelay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { defineCommand, Result, type CommandContext } from '../src/index'
 import { Type, obj } from '../src/typebox'
@@ -107,11 +108,20 @@ describe('command execution', () => {
 			description: 'Reject a request.',
 			input: obj({}),
 			execute() {
-				return Result.err({ code: 'REJECTED' as const, reason: 'closed', message: 'Closed' })
+				return Result.err({
+					code: 'REJECTED' as const,
+					reason: 'closed',
+					message: 'Closed',
+					details: { retryAfter: 30 },
+				})
 			},
 		})
 		const failure = await rejected.execute({})
-		expect(failure.isErr() && failure.error).toMatchObject({ code: 'REJECTED', reason: 'closed' })
+		expect(failure.isErr() && failure.error).toMatchObject({
+			code: 'REJECTED',
+			reason: 'closed',
+			details: { retryAfter: 30 },
+		})
 	})
 
 	it('classifies faults, invalid Results, and cancellation without hiding unrelated errors', async () => {
@@ -292,5 +302,26 @@ describe('command execution', () => {
 		void command.execute({ id: 'x' })
 		const result = await command.execute({ id: 'x' }, { actorId: 'alice' })
 		expect(result.isOk() && result.value).toBe('alice:x')
+	})
+})
+
+it('classifies real Node AbortError wrappers and native timeout signals', async () => {
+	const command = defineCommand({
+		name: 'wait.native',
+		description: 'Wait with the native timers API.',
+		input: obj({}),
+		async execute(_input, { signal }) {
+			await nativeDelay(30_000, undefined, { signal })
+			return Result.ok(null)
+		},
+	})
+	const controller = new AbortController()
+	const interrupted = command.execute({}, { signal: controller.signal })
+	controller.abort(new Error('Caller stopped'))
+	await expect(interrupted).resolves.toMatchObject({
+		error: { code: 'ABORTED', message: 'Command cancelled' },
+	})
+	await expect(command.execute({}, { signal: AbortSignal.timeout(5) })).resolves.toMatchObject({
+		error: { code: 'TIMEOUT', message: 'Command timed out' },
 	})
 })

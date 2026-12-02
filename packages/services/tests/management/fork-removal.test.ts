@@ -102,15 +102,27 @@ it.each(['configuration', 'log policy'] as const)(
 		expect(body).toBeDefined()
 		expect(await operator.plugins.applyLifecycleCommands([start])).toMatchObject({ ok: true })
 
+		const confirmedDeployment = await operator.deployment.status(fork)
+		const confirmedBody = body
 		fail = true
 		expect(await operator.forks.remove(fork)).toMatchObject({
 			ok: false,
 			code: 'persistence_failed',
-			state: 'stopped-retained',
+			state: metadata === 'configuration' ? 'unknown' : 'stopped-retained',
 			fork,
 		})
+		expect(body).toBe(confirmedBody)
 		expect(await operator.plugins.status(fork)).toMatchObject({
 			value: { lifecycleState: 'stopped', autoStart: true },
+		})
+		expect(await operator.deployment.status(fork)).toMatchObject({
+			document: {
+				state: metadata === 'configuration' ? 'unknown' : confirmedDeployment.document.state,
+			},
+		})
+		expect(await operator.config.get(fork)).toMatchObject({
+			ok: true,
+			managedInput: metadata === 'configuration' ? { restore: false } : null,
 		})
 
 		fail = false

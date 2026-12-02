@@ -40,7 +40,6 @@ export function bindWorkbenchManagement(
 			applyLifecycleCommands: method(input.plugins, 'applyLifecycleCommands'),
 		}),
 		config: Object.freeze({
-			status: method(input.config, 'status'),
 			presentation: method(input.config, 'presentation'),
 			get: method(input.config, 'get'),
 			patch: method(input.config, 'patch'),
@@ -84,6 +83,9 @@ export function bindWorkbenchManagement(
 				ensureHostKey: method(input.security.vault, 'ensureHostKey'),
 				generateDeployKey: method(input.security.vault, 'generateDeployKey'),
 				setDeployRecipients: method(input.security.vault, 'setDeployRecipients'),
+				rotateDataKey: method(input.security.vault, 'rotateDataKey'),
+				rotateHostKey: method(input.security.vault, 'rotateHostKey'),
+				provision: method(input.security.vault, 'provision'),
 			}),
 		}),
 	})

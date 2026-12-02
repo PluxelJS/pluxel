@@ -4,7 +4,7 @@ CLI 拥有命令加载、项目生成、跨仓库 source overlay 和开发资源
 
 ## CLI 与 scaffold 所有权
 
-CLI 是静态目录和交互 adapter。可选领域工具从启动 cwd 的依赖图解析官方 owner、验证 optional peer 后 lazy import public subpath；`--root` 是领域输入，不改变解析基准。help/version/completion 不扫描依赖或加载领域主体。owner 保持 external，缺包、版本、subpath、加载失败分开诊断，最后保留 cause。agent 命令从必需直接依赖的 SDK internal/cli 挂载。
+CLI 是静态目录和交互 adapter。可选领域工具从启动 cwd 的依赖图解析官方 owner、验证 optional peer 后 lazy import public subpath；`--root` 是领域输入，不改变解析基准。help/version/completion 不扫描依赖或加载领域主体。owner 保持 external，缺包、版本、subpath、加载失败分开诊断，最后保留 cause。agent 命令从必需直接依赖的 SDK internal/cli 挂载。配置预检调用 SDK 根入口，带应用的校验按显式 `root` 解析该项目的 Host。
 
 全局发行 launcher 委托最近直接声明 CLI 的项目 executable；Git CLI 固定自身 checkout，已绑定 workspace 拒绝不同 checkout。source 命令在委托前运行，以便建立含本地 CLI 的 overlay。依赖查找止于最近 Git/workspace/lockfile，声明但安装不全则失败；package scripts/CI 固定本地 CLI。
 

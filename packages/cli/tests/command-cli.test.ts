@@ -97,6 +97,52 @@ it('reads the generated package from the calling project and invokes the shown s
 			stderr: expect.stringContaining('--endpoint'),
 		})
 		expect(calls).toEqual([{ id: 'one' }])
+		const environment = {
+			...process.env,
+			PLUXEL_CMD_CONTRACT: 'notes-contract/commands.json',
+			PLUXEL_CMD_ENDPOINT: endpoint,
+		}
+		const envRun = (args: string[]) =>
+			exec(process.execPath, [bin, 'cmd', ...args], { cwd, env: environment })
+		const localHelp = await envRun(['notes', 'read', '--help'])
+		expect(localHelp.stdout).toContain('notes read --id')
+		await writeFile(join(cwd, 'input.json'), JSON.stringify({ id: 'from-file' }))
+		const fromFile = await envRun([
+			'--headers',
+			'headers.json',
+			'--input-file',
+			'input.json',
+			'notes',
+			'read',
+		])
+		expect(fromFile.stdout).toBe('"from-file"\n')
+		await expect(
+			envRun(['--json', '--headers', 'headers.json', 'notes', 'read']),
+		).rejects.toMatchObject({
+			code: 1,
+			stderr: expect.stringContaining('"code":"INPUT_VALIDATION"'),
+		})
+		await writeFile(join(cwd, 'bad-headers.json'), '{"authorization":"private-token-data"')
+		const malformed = await envRun([
+			'--headers',
+			'bad-headers.json',
+			'notes',
+			'read',
+			'--id=two',
+		]).catch((error) => error)
+		expect(malformed.stderr).toContain('--headers expects')
+		expect(malformed.stderr).not.toContain('private-token-data')
+		await writeFile(
+			join(cwd, 'large-headers.json'),
+			JSON.stringify({ authorization: 'x'.repeat(16 * 1024) }),
+		)
+		await expect(
+			envRun(['--headers', 'large-headers.json', 'notes', 'read', '--id=two']),
+		).rejects.toMatchObject({
+			code: 1,
+			stderr: expect.stringContaining('16 KiB'),
+		})
+		expect(calls).toEqual([{ id: 'one' }, { id: 'from-file' }])
 	} finally {
 		await server[Symbol.asyncDispose]()
 		await rm(cwd, { recursive: true, force: true })

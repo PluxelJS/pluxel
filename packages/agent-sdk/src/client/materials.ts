@@ -1,4 +1,5 @@
 import { checkAbort } from './signal'
+import { parseControlSyncSelection, type ControlSyncSelection } from './control-selection'
 import { randomUUID, createHash } from 'node:crypto'
 import {
 	lstat,
@@ -14,11 +15,7 @@ import {
 	writeFile,
 } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
-import {
-	formatPluginDefinitionReference,
-	parsePluginDefinitionAddress,
-	parsePluginEntryAddress,
-} from '@pluxel/core'
+import { formatPluginDefinitionReference } from '@pluxel/core'
 import {
 	isControlExportName,
 	encodeControlData,
@@ -48,19 +45,6 @@ export interface ControlMaterialSource {
 	manifest(input?: PluginControlManifestRequest): Promise<PluginControlManifestIndex>
 	file(input: PluginControlFileRequest): PluginControlFileChunk | Promise<PluginControlFileChunk>
 }
-/** Omit both fields to synchronize all committed definitions. */
-export type ControlSyncSelection = Readonly<
-	| {
-			/** Exact npm package name, including definitions from its subpaths. */
-			packageName?: string
-			definition?: never
-	  }
-	| {
-			packageName?: never
-			/** One exact standard definition address, including source-entry definitions. */
-			definition?: PluginDefinitionAddress
-	  }
->
 export type ControlSyncResult = Readonly<{
 	out: string
 	snapshot: string
@@ -81,30 +65,6 @@ const OWNER_FILE = '.pluxel-control-owner.json'
 const OWNER_CONTENT = '{"format":"pluxel-control-sync/3"}\n'
 const sha256 = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex')
 const failure = (code: string, message: string) => new ScriptExecutionError(code, message)
-
-/** Validate and fix the optional selection before opening a target or downloading material. */
-export function parseControlSyncSelection(
-	input: Readonly<{ packageName?: unknown; definition?: unknown }>,
-): ControlSyncSelection {
-	const { packageName, definition } = input
-	if (packageName !== undefined && definition !== undefined)
-		throw failure('invalid_input', 'Choose packageName or definition for control synchronization')
-	try {
-		if (definition !== undefined)
-			return Object.freeze({ definition: parsePluginDefinitionAddress(definition) })
-		if (packageName !== undefined) {
-			if (typeof packageName !== 'string') throw new TypeError('packageName must be a string')
-			parsePluginEntryAddress({ kind: 'package-root', packageName })
-			return Object.freeze({ packageName })
-		}
-		return Object.freeze({})
-	} catch (error) {
-		throw failure(
-			'invalid_input',
-			error instanceof Error ? error.message : 'Invalid control synchronization selection',
-		)
-	}
-}
 
 /** Download an immutable snapshot completely before changing the tool-owned import pointer. */
 export async function syncPluginControl(

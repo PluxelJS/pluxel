@@ -5,7 +5,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 # Pluxel 开发
 
-先读项目 `AGENTS.md`、目标包 scripts 与已安装版本。已知文件或符号直接查源码；通过 `@pluxel/agent-sdk/source` 的普通函数定位声明、Part、配置和应用绑定，直接使用 Node。进程内 Host 操作用 `@pluxel/agent-sdk/host`，外部 Node 操作用 `/client` 普通函数。终端命令由唯一 `pluxel` 入口提供，选择与所有权见 `development/agent-sdk.md` 的「终端命令」。只展开本次任务所需章节。
+先读项目 `AGENTS.md`、目标包 scripts 与已安装版本。在自己的 Node 脚本里从 `@pluxel/agent-sdk` 导入普通函数。插件、Part、schema 和部署配置的定位优先用 SDK，按返回的文件和行列读源码。查已运行实例时由同一入口提交任务，Host 执行的函数从 `@pluxel/agent-sdk/host` 导入 `Script`。
 
 ## 入口与职责
 
@@ -23,12 +23,12 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 | 装配应用或服务                          | `host/configuration.md`；扩展服务读 `host/services.md`，不要混用生产应用、独立 Host 与 test host API                                                               |
 | 插件状态、偏好或有界结构化记录          | `plugin-development/tinybase.md`；使用原生 Store，Host 托管恢复与保存；部署配置继续使用 `configs.use()`                                                            |
 | 插件文件、后端或文档保存                | `plugin-development/fs.md`；Host 后端与 config/state 接线读 `host/configuration.md` 对应章节，保留原生 errno 和完整提交                                            |
-| 查声明、配置绑定与源码位置              | `development/agent-sdk.md` 与 `development/inspection.md`；`/source` 的 inspectPlugin/listPlugins/inspectFile/inspectProject 是普通函数，显式指定 root/application |
+| 定位声明、应用绑定或编辑部署文件        | `development/agent-sdk.md` 用 `listPlugins({ root, packages })` 按包发现、定位 YAML 节点、预览并批量保存。查 schema、Part 或绑定细节看 `development/inspection.md` |
 | 复用插件 UI 或向中心注册来源            | 见 `workbench/composition.md`。发现 Attachment 用 `inspectPlugin` 的 `workbench` section 查导入和声明，见 `development/inspection.md`。                            |
 | 验证插件依赖、配置或生命周期            | `plugin-development/testing.md`；使用真实 lowering 的 `@pluxel/test`，显式安装所需服务并释放 test host；普通函数用普通测试                                         |
-| 部署应用的自动化脚本                    | `development/scripts.md`；普通 `Script`、`/client` 函数或 CLI 编译上传、原 receipt 查询与取消；目标必须显式授权脚本执行                                            |
+| 部署应用的自动化脚本                    | `development/scripts.md`；外部用 `runScript` 或 CLI 提交普通 `Script`、原 receipt 查询与取消；目标必须显式授权脚本执行                                             |
 | 取得插件类型、配置源码与业务实例        | `development/plugin-control.md`；`./control`、材料同步、`sdk.plugin(Provider.nodeAddress())`、配置、实例及 JSDoc；外部类型依赖使用匹配版本                         |
-| 为现有应用发现可调用的插件业务接口      | 在 `catalog.json` 按成员名找插件或服务，用 `@pluxel/agent-sdk/control` 查业务签名或配置，见 `development/plugin-control.md`                                        |
+| 为现有应用发现可调用的插件业务接口      | 在 `catalog.json` 按成员名找插件或服务，用 `@pluxel/agent-sdk` 查业务签名或配置，见 `development/plugin-control.md`                                                |
 | 操作运行中的应用、分批接纳源码修改      | `development/dev-console.md`；使用现有 Vite 控制台与 HMR 批次控制，隔离 host 不能证明在线状态                                                                      |
 | 安装工具、管理服务或修改任务缓存/hk/Pkl | `development/workspace-toolchain.md`；先看现有配置与服务                                                                                                           |
 | 源码联调、安装、catalog 或开发文档接入  | `development/source-workspaces.md`；source doctor 不证明构建产物最新，按需 source build                                                                            |
@@ -36,7 +36,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 框架内部维护按仓库 `AGENTS.md` → `engineering/README.md` 选择领域。表格是路由，不是通读清单；已明确契约、所有者、调用方和验证方式后开始修改。
 
-源码查询返回当前磁盘位置；检查 section 状态和 source 元数据，由查询进程所在环境的编辑器或 agent 打开文件。查询失败 reject InspectionError，不需要启动应用或提交 Script。仓库示例：`node projects/plugin-host/dev/source.mjs`。
+给出包名时用 `listPlugins({ root, packages })` 一起发现定义，再用 `inspectPlugin(definition, { root, include: ['config'] })` 查看类和 schema 的位置。打开一次明确的部署文件，用 `file.nodesFor(definition)` 区分默认节点、fork 和已保存字段。批改时先看 `patchDeploymentConfig` 的 diff，用 `validateDeploymentFile` 校验候选文本，最后调用一次 `writeDeploymentFile`。筛选、参数和输出写在任务自己的脚本中。查询失败或来源不完整时查返回的诊断。仓库可运行 `node projects/plugin-host/dev/source.mjs`。
 
 ## 需要运行应用时
 

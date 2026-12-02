@@ -18,7 +18,7 @@ export default defineHostApplication(async (startup) => {
 	const dataRoot = resolve(startup.deployment?.root ?? startup.root, environment.dataRoot)
 	const { env } = startup
 	const prefix = resolve(dataRoot, 'fs')
-	await nativeFs.promises.mkdir(prefix, { recursive: true })
+	if (!startup.validateOnly) await nativeFs.promises.mkdir(prefix, { recursive: true })
 	return {
 		name: 'pluxel-example',
 		config: { mode: 'saved-first' },
@@ -42,11 +42,15 @@ export default defineHostApplication(async (startup) => {
 				include: ['*.mjs'],
 			},
 		],
-		services: await servicesPreset(startup, {
-			product,
-			workbench:
-				(environment.workbench ?? startup.deployment?.variant !== 'headless') ? undefined : false,
-		}),
+		services: startup.validateOnly
+			? []
+			: await servicesPreset(startup, {
+					product,
+					workbench:
+						(environment.workbench ?? startup.deployment?.variant !== 'headless')
+							? undefined
+							: false,
+				}),
 		async launch({ host }) {
 			await listenElysia(host, {
 				hostname: environment.hostBind,

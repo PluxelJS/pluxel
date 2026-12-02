@@ -1,25 +1,27 @@
-import { newHttpBatchRpcSession, type RpcTarget } from 'capnweb'
+import {
+	newHttpBatchRpcSession,
+	newWebSocketRpcSession,
+	type RpcCompatible,
+	type RpcStub,
+	type RpcTarget,
+} from 'capnweb'
 import { checkFields, compileMount, normalizeRoutes, type CompiledLayout } from '../argv/compile'
 import { parseCandidate, syntaxError } from '../argv/parse'
-import { prepareArgvInput } from '../argv/router'
-import type { ArgvBinding, ArgvMountOptions } from '../argv/types'
+import { ArgvCursor } from '../argv/tokenize'
+import type { ArgvMountOptions } from '../argv/types'
 import { compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { cloneJsonValue } from '../internal/json'
 import { assertCommandWireSchema } from '../wire-schema'
 import { assertRpcMethodName } from './export'
+import { commandAnnotations } from '../internal/annotations'
+import { compileWireSchema } from '../schema'
+import { rejected } from './capnweb'
+import { readCommandManifest, type CommandManifestEntry } from './manifest'
 
 type Member = {
 	readonly group: string
 	readonly method: string
-}
-
-/** Public entries from a generated package's commands.json export. */
-export type CommandManifestEntry = Member & {
-	readonly description: string
-	readonly inputSchema: Readonly<Record<string, unknown>>
-	readonly outputSchema: Readonly<Record<string, unknown>>
-	readonly cli?: ArgvBinding<any>
 }
 
 export type CommandShortcut = Member &
@@ -30,7 +32,8 @@ export type CommandShortcut = Member &
 type Mounted = { member: CommandManifestEntry; layout: CompiledLayout }
 type Group = Map<string, Mounted>
 type DynamicApi = RpcTarget & Record<string, () => DynamicGroup>
-type DynamicGroup = RpcTarget & Record<string, (input: Record<string, unknown>) => Promise<unknown>>
+type DynamicGroup = RpcTarget & Record<string, (input: unknown) => Promise<unknown>>
+type DiscoveryApi = RpcTarget & { describeCommands(): Promise<unknown> }
 
 function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Group> {
 	const snapshot = cloneJsonValue(members) as readonly CommandManifestEntry[]
@@ -43,7 +46,10 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 			'description',
 			'inputSchema',
 			'outputSchema',
+			'rejectionDetailsSchema',
 			'cli',
+			'annotations',
+			'contractHash',
 		])
 		const { group, method } = member
 		assertRpcMethodName(group, 'group')
@@ -51,6 +57,7 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 		const label = group + '.' + method
 		assertCommandWireSchema(member.inputSchema, label, 'input')
 		assertCommandWireSchema(member.outputSchema, label, 'output')
+		if (member.annotations !== undefined) commandAnnotations(member.annotations)
 		if (member.cli !== undefined)
 			checkFields(label, 'cli', member.cli, ['routes', 'options', 'positionals', 'tail'])
 		const layout = compileMount({ ...member, name: method }, undefined, [group, method])
@@ -62,12 +69,54 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 	return groups
 }
 
+type JsonRequest = Request | { url: string; signal?: AbortSignal }
+
+async function useTransport<Api extends RpcCompatible<Api>, Output>(
+	connection: JsonRequest,
+	use: (api: RpcStub<Api>) => Promise<Output>,
+): Promise<Output> {
+	const { url, signal } = connection
+	signal?.throwIfAborted()
+	const endpoint = new URL(url)
+	if (endpoint.protocol === 'ws:' || endpoint.protocol === 'wss:') {
+		const socket = new WebSocket(endpoint)
+		const abort = () => socket.close()
+		signal?.addEventListener('abort', abort, { once: true })
+		try {
+			using api = newWebSocketRpcSession<Api>(socket)
+			return await use(api)
+		} catch (error) {
+			signal?.throwIfAborted()
+			throw error
+		} finally {
+			signal?.removeEventListener('abort', abort)
+			socket.close()
+		}
+	}
+	if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:')
+		throw new TypeError('Expected an HTTP or WebSocket command endpoint')
+	using api = newHttpBatchRpcSession<Api>(
+		connection instanceof Request ? connection : new Request(url, { signal }),
+	)
+	return await use(api)
+}
+
+/** Call only the endpoint's opt-in, session-authorized metadata method. */
+export async function discoverCommandManifest(
+	connection: JsonRequest,
+): Promise<import('./manifest').CommandManifest> {
+	return useTransport<DiscoveryApi, import('./manifest').CommandManifest>(connection, async (api) =>
+		readCommandManifest(cloneJsonValue(await api.describeCommands(), { ignoreSymbols: true })),
+	)
+}
+
 function mountShortcuts(
 	groups: Map<string, Group>,
 	reserved: Set<string>,
 	shortcuts: readonly CommandShortcut[],
 	updatingMembers: boolean,
 ) {
+	if (!Array.isArray(shortcuts)) throw new TypeError('Expected a command shortcuts array')
 	const routes = new Set<string>()
 	const index = new Map<string, Mounted>()
 	const diagnostics: { route: string; message: string }[] = []
@@ -118,8 +167,13 @@ function mountShortcuts(
 export function createRemoteCommandCli(
 	members: readonly CommandManifestEntry[],
 	initialShortcuts: readonly CommandShortcut[] = [],
+	options?: { readonly preflight?: boolean; readonly maxTextLength?: number },
 ) {
+	const maxTextLength = options?.maxTextLength ?? 16 * 1024
+	if (!Number.isSafeInteger(maxTextLength) || maxTextLength <= 0)
+		throw new TypeError('Expected a positive maxTextLength')
 	let groups = mountMembers(members)
+	const validators = new WeakMap<CommandManifestEntry, ReturnType<typeof compileWireSchema>>()
 	let reserved = new Set(groups.keys())
 	let shortcuts = cloneJsonValue(initialShortcuts) as readonly CommandShortcut[]
 	let mounted = mountShortcuts(groups, reserved, shortcuts, false)
@@ -165,25 +219,46 @@ export function createRemoteCommandCli(
 				.map(({ layout }) => layout.descriptor)
 				.sort((a, b) => compareStrings(a.routes[0]!, b.routes[0]!))
 		},
-		resolve(argv: readonly string[]) {
+		resolve(argv: readonly string[], structured?: { readonly input: unknown }) {
 			const entry = match(argv)
 			if (!entry) return undefined
-			const {
-				layout,
-				member: { group, method },
-			} = entry
-			const { source, tokens } = prepareArgvInput(argv)
-			if (source.length > 16 * 1024)
-				throw syntaxError('Command input exceeds 16384 characters', { reason: 'input_too_long' })
-			const candidate = parseCandidate(layout, tokens, layout.tokenizedRoutes[0]!.length, source)
+			const { layout, member } = entry
+			const { group, method } = member
+			const cursor = new ArgvCursor(argv)
+			cursor.position = layout.tokenizedRoutes[0]!.length
+			if (structured && cursor.rest !== undefined)
+				throw new TypeError('JSON input cannot be combined with command arguments')
+			if (cursor.source.length > maxTextLength)
+				throw syntaxError(`Command input exceeds ${maxTextLength} characters`, {
+					reason: 'input_too_long',
+				})
+			const candidate = structured ? structured.input : parseCandidate(layout, cursor)
 			return {
 				group,
 				method,
 				candidate,
-				async invoke(request: Request): Promise<unknown> {
-					using api = newHttpBatchRpcSession<DynamicApi>(request)
-					using capability = api[group]!()
-					return await capability[method]!(candidate)
+				annotations: member.annotations,
+				async invoke(connection: JsonRequest): Promise<unknown> {
+					if (options?.preflight !== false) {
+						let validator = validators.get(member)
+						if (!validator) {
+							validator = compileWireSchema(member.inputSchema)
+							validators.set(member, validator)
+						}
+						const checked = validator.validateInput(candidate)
+						if (checked.ok !== true)
+							throw rejected({
+								code: 'INPUT_VALIDATION',
+								message: 'Invalid command input',
+								issues: checked.issues,
+							})
+					}
+					return useTransport<DynamicApi, unknown>(connection, async (api) => {
+						using capability = api[group]!()
+						const output = await capability[method]!(candidate)
+						// Cap’n Web may include a disposer on composite return values.
+						return cloneJsonValue(output, { ignoreSymbols: true })
+					})
 				},
 			}
 		},

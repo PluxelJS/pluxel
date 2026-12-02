@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Type as UpstreamType } from '@sinclair/typebox'
 import { Result } from '../src/index'
 import { definePublishedCommand, assertCommandWireSchema } from '../src/internal'
 import { Type, obj } from '../src/typebox'
@@ -136,9 +137,82 @@ describe('published command wire contract', () => {
 				name: 'write',
 				description: 'Write.',
 				input: obj({}),
-				output: Type.Tuple([Type.String()]),
+				output: UpstreamType.Tuple([Type.String()]),
 				execute: () => Result.ok(['a'] as const),
 			}),
 		).toThrow(expect.objectContaining({ code: 'COMMAND_CONFIG' }))
+	})
+})
+
+it('executes imported object inputs and reuses recursive schemas with one embedded ID', async () => {
+	const imported = Type.Module({ Input: obj({ text: Type.String() }) }).Import('Input')
+	const echo = definePublishedCommand({
+		name: 'echo',
+		description: 'Echo imported text.',
+		input: imported,
+		output: Type.String(),
+		execute: ({ text }) => Result.ok(text),
+	})
+	const echoed = await echo.execute({ text: 'imported' })
+	expect(echoed.unwrap()).toBe('imported')
+
+	const tree = Type.Recursive((self) => obj({ text: Type.String(), child: Type.Optional(self) }), {
+		$id: 'Tree',
+	})
+	const input = obj({ before: tree, after: tree })
+	const command = definePublishedCommand({
+		name: 'compare',
+		description: 'Compare trees.',
+		input,
+		output: Type.Boolean(),
+		execute: ({ before, after }) => Result.ok(before.text === after.child?.text),
+	})
+	const evaluated = await command.execute({
+		before: { text: 'a' },
+		after: { text: 'b', child: { text: 'a' } },
+	})
+	expect(evaluated.unwrap()).toBe(true)
+	expect(JSON.stringify(command.descriptor.inputSchema).match(/"\$id":"Tree"/g)).toHaveLength(1)
+	expect(() =>
+		assertCommandWireSchema(command.descriptor.inputSchema, command.name, 'input'),
+	).not.toThrow()
+})
+
+it('validates declared public rejection details before returning them', async () => {
+	const command = definePublishedCommand({
+		name: 'reject',
+		description: 'Return details when rejected.',
+		input: obj({ mode: Type.Union([Type.Literal('valid'), Type.Literal('invalid')]) }),
+		output: Type.Null(),
+		rejectionDetails: obj({ runId: Type.String() }),
+		execute: ({ mode }) =>
+			Result.err({
+				code: 'REJECTED',
+				reason: 'failed',
+				message: 'Could not process the request',
+				details: { runId: mode === 'valid' ? 'run-1' : null },
+			}),
+	})
+	expect(await command.execute({ mode: 'valid' })).toMatchObject({
+		error: { code: 'REJECTED', details: { runId: 'run-1' } },
+	})
+	expect(await command.execute({ mode: 'invalid' })).toMatchObject({
+		error: { code: 'OUTPUT_ENCODING' },
+	})
+	const undeclared = definePublishedCommand({
+		name: 'reject.undeclared',
+		description: 'Reject without a rejectionDetails schema.',
+		input: obj({}),
+		output: Type.Null(),
+		execute: () =>
+			Result.err({
+				code: 'REJECTED',
+				reason: 'failed',
+				message: 'Rejected',
+				details: { secret: true },
+			}),
+	})
+	expect(await undeclared.execute({})).toMatchObject({
+		error: { code: 'OUTPUT_ENCODING' },
 	})
 })

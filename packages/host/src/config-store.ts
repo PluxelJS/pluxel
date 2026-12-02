@@ -15,13 +15,13 @@ import {
 	exposeConfigRecord,
 	prepareConfigValue,
 	configValueEqual,
+	pluginNodePhysicalKey,
 } from '@pluxel/core/internal'
 import {
 	DEPLOYMENT_FILENAME,
 	DeploymentFile,
 	type DeploymentDocument,
 	type DeploymentObservation,
-	type VaultInventoryRecord,
 } from './deployment-document'
 import { ConfigMutationRejectedError } from './mutation'
 import {
@@ -76,6 +76,7 @@ export type ConfigRevisionNotice = Readonly<{
 	managedRevision: string
 	desiredRevision: number
 	appliedRevision: number | null
+	forceRefresh?: true
 }>
 type ConfigObservers = {
 	listeners: Set<(notice: ConfigRevisionNotice) => void>
@@ -93,13 +94,18 @@ export class HostConfigStore extends ConfigService {
 	private managed: readonly PluginConfigRecordSnapshot[] = []
 	private readonly instance = crypto.randomUUID()
 	private managedSequence = 0
+	private readonly managedRevisions = new Map<string, number>()
 	private readonly validatedInputs = new Map<string, Readonly<Record<string, unknown>>>()
+	private readonly rejectedStartup = new Set<string>()
 	private pending?: ManagedConfigTransaction
 	private saving?: Promise<void>
 	private disposed = false
 	private closing?: Promise<void>
 	private internalMutation = false
 	private unsubscribe?: () => void
+	private observing = false
+	private observeAgain = false
+	private observationTask?: Promise<void>
 	readonly retention: HostPersistenceRetention
 
 	constructor(
@@ -122,22 +128,33 @@ export class HostConfigStore extends ConfigService {
 	get isReadonly(): boolean {
 		return this.documents.readOnly ?? false
 	}
+	get isolateInvalidStartup(): boolean {
+		return this.options.startupValidation === 'isolate'
+	}
+	recordStartupConfigRejection(owner: PluginNodeAddress): void {
+		this.rejectedStartup.add(pluginNodeIndexKey(owner))
+	}
+	startupConfigRejected(owner: PluginNodeAddress): boolean {
+		return this.rejectedStartup.has(pluginNodeIndexKey(owner))
+	}
 	get supportsExternalReload(): boolean {
 		return typeof this.documents.storage?.subscribe === 'function'
 	}
 	get managedRevision(): string {
 		return `config:${this.instance}:${this.managedSequence}`
 	}
+	managedRevisionFor(owner: PluginNodeAddress): string {
+		const key = pluginNodeIndexKey(owner)
+		return `config:${this.instance}:${pluginNodePhysicalKey(owner)}:${this.managedRevisions.get(key) ?? 0}`
+	}
 	private configNotice(owner: PluginNodeAddress): ConfigRevisionNotice {
 		return Object.freeze({
-			managedRevision: this.managedRevision,
+			managedRevision: this.managedRevisionFor(owner),
 			desiredRevision: this.getConfigRevision(owner),
 			appliedRevision: this.getAppliedConfigRevision(owner),
 		})
 	}
-	isConfigObserved(owner: PluginNodeAddress): boolean {
-		return this.observers.has(pluginNodeIndexKey(owner))
-	}
+
 	observeConfig(
 		owner: PluginNodeAddress,
 		listener: (notice: ConfigRevisionNotice) => void,
@@ -173,7 +190,7 @@ export class HostConfigStore extends ConfigService {
 		group.last = current
 		for (const listener of group.listeners) {
 			try {
-				listener(current)
+				listener(repeat ? Object.freeze({ ...current, forceRefresh: true as const }) : current)
 			} catch (error) {
 				this.ctx.logger.error('Config revision observer failed', { error })
 			}
@@ -216,11 +233,10 @@ export class HostConfigStore extends ConfigService {
 	override getRawConfig<T extends object = Record<string, unknown>>(
 		owner: PluginNodeAddress,
 	): Readonly<T> {
-		return (
-			this.validatedInputs.has(pluginNodeIndexKey(owner))
-				? super.getRawConfig(owner)
-				: snapshotConfigInput(this.composeConfig(owner))
-		) as Readonly<T>
+		return this.getRawInput(owner) as Readonly<T>
+	}
+	getRawInput(owner: PluginNodeAddress): Readonly<Record<string, unknown>> {
+		return snapshotConfigInput(this.composeConfig(owner))
 	}
 	/** Cache against effective input AND immutable definition facts, never schema output as input. */
 	async validateEffective(
@@ -264,6 +280,7 @@ export class HostConfigStore extends ConfigService {
 		try {
 			const ticket = super.stageValidatedConfig(validation)
 			const result = super.confirmValidatedConfig(ticket)
+			this.rejectedStartup.delete(pluginNodeIndexKey(validation.owner))
 			this.validatedInputs.set(
 				pluginNodeIndexKey(validation.owner),
 				immutableConfigRecord(effective),
@@ -277,61 +294,35 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): readonly HostConfigSource[] {
-		const mode = this.getMode(owner)
-		const declared = this.getDeclaredConfig(owner)
-		const effective = this.composeConfig(owner, managed)
-		const facts = configProvenance(this.options).sources.filter((source) =>
-			pluginNodeAddressEqual(source.owner, owner),
-		)
-		return Object.freeze(
-			configLeafPaths(effective).map((path) => {
-				const fromSaved =
-					mode !== 'declared-only' &&
-					configHasPath(managed ?? {}, path) &&
-					(mode === 'saved-first' || !configHasPath(declared, path))
-				const source = fromSaved
-					? undefined
-					: facts.toReversed().find((fact) => configPathContains(fact.path, path))
-				return Object.freeze({
-					owner,
-					path: Object.freeze(path),
-					kind: fromSaved
-						? this.documents.storage
-							? ('saved' as const)
-							: ('memory' as const)
-						: (source?.kind ?? ('declaration' as const)),
-					readonly: this.isReadonly,
-					...(source ? { name: source.name } : {}),
-				})
-			}),
-		)
+		return describeConfigSources({
+			owner,
+			declared: this.getDeclaredConfig(owner),
+			managed,
+			mode: this.getMode(owner),
+			bindings: configProvenance(this.options).sources,
+			readonly: this.isReadonly,
+			savedKind: this.documents.storage ? 'saved' : 'memory',
+			effective: this.composeConfig(owner, managed),
+		})
 	}
 	getShadowedPaths(
 		owner: PluginNodeAddress,
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): readonly (readonly string[])[] {
-		const sources = this.getConfigSources(owner, managed)
-		return Object.freeze(
-			configLeafPaths(managed ?? {})
-				.filter(
-					(path) =>
-						!sources.some(
-							(source) =>
-								['saved', 'memory'].includes(source.kind) && configPathsOverlap(source.path, path),
-						),
-				)
-				.map((path) => Object.freeze(path)),
-		)
+		return shadowedConfigPaths(managed, this.getConfigSources(owner, managed), this.getMode(owner))
 	}
 	assertManagedMutation(): void {
-		this.assertConfigMutable('config mutation')
-	}
-	protected override assertConfigMutable(action: string): void {
-		if (this.internalMutation) return
+		const action = 'config mutation'
 		if (!this.isReady)
 			throw new Error(`[ConfigService] ${action} requires a successfully loaded config document.`)
 		if (this.disposed) throw new Error(`[ConfigService] ${action} is disabled after dispose.`)
 		if (this.isReadonly) throw new ConfigMutationRejectedError(action)
+	}
+	protected override assertConfigMutable(_action: string): void {
+		if (!this.internalMutation)
+			throw new TypeError(
+				'[HostConfigStore] Use host.config.patch/reset for raw input transactions.',
+			)
 	}
 	stageManagedConfig(
 		input: Validation & { managed: Readonly<Record<string, unknown>> | null },
@@ -363,12 +354,12 @@ export class HostConfigStore extends ConfigService {
 			throw new Error('[HostConfigStore] Raw config transaction is stale')
 		const output = transaction.desiredChanged
 			? this.publish(transaction.validation, transaction.effective)
-			: this.getRawConfig(transaction.validation.owner)
+			: this.getValidatedConfig(transaction.validation.owner, transaction.validation.authority)
 		if (transaction.changed) {
 			this.setManaged(
 				replaceManaged(this.managed, transaction.validation.owner, transaction.managed),
+				true,
 			)
-			this.managedSequence++
 		}
 		this.pending = undefined
 		return output
@@ -394,13 +385,9 @@ export class HostConfigStore extends ConfigService {
 			if (this.saving === task) this.saving = undefined
 		}
 	}
-	async deleteManagedConfig(owner: PluginNodeAddress): Promise<void> {
-		this.assertManagedMutation()
-		if (this.getManagedInput(owner) === null) return
-		const next = replaceManaged(this.managed, owner, null)
-		await this.write(owner, null)
-		this.setManaged(next)
-		this.managedSequence++
+	/** Called by the graph commit that atomically removed the fork's saved config and intent. */
+	confirmConfigRemoval(owner: PluginNodeAddress): void {
+		this.setManaged(replaceManaged(this.managed, owner, null), true)
 		this.internalMutation = true
 		try {
 			super.deleteConfig(owner)
@@ -410,28 +397,16 @@ export class HostConfigStore extends ConfigService {
 			this.internalMutation = false
 		}
 	}
-	override stageValidatedConfig(_input: Validation): never {
-		this.assertManagedMutation()
-		throw new TypeError('[HostConfigStore] Use host.config.patch/reset for raw input transactions.')
-	}
-	override patchConfig<T extends object = Record<string, unknown>>(
-		_owner: PluginNodeAddress,
-		_patch: Partial<T>,
-	): never {
-		this.assertManagedMutation()
-		throw new TypeError('[HostConfigStore] Use host.config.patch/reset for raw input transactions.')
-	}
-	override unsetConfigKeys(_owner: PluginNodeAddress, _keys: readonly string[]): never {
-		this.assertManagedMutation()
-		throw new TypeError('[HostConfigStore] Use host.config.patch/reset for raw input transactions.')
-	}
-	override deleteConfig(_owner: PluginNodeAddress): never {
-		this.assertManagedMutation()
-		throw new TypeError('[HostConfigStore] Use host.config.reset for raw input transactions.')
-	}
-	private setManaged(records: readonly PluginConfigRecordSnapshot[]) {
+	private setManaged(records: readonly PluginConfigRecordSnapshot[], trackChanges = false): void {
+		const previous = this.managedIndex
 		this.managed = records
 		this.managedIndex = new Map(records.map((record) => [pluginNodeIndexKey(record.owner), record]))
+		if (!trackChanges) return
+		const changed = new Set([...previous.keys(), ...this.managedIndex.keys()])
+		for (const key of changed) {
+			if (!configValueEqual(previous.get(key)?.config, this.managedIndex.get(key)?.config))
+				this.managedRevisions.set(key, ++this.managedSequence)
+		}
 	}
 	private async load(): Promise<void> {
 		const doc = await this.deployment!.loaded()
@@ -444,30 +419,36 @@ export class HostConfigStore extends ConfigService {
 	rejectExternal(error: unknown) {
 		this.deployment?.reject(error)
 	}
-	async writeVaultInventory(rows: readonly VaultInventoryRecord[]) {
-		if (this.isReadonly || !this.deployment) throw new ConfigMutationRejectedError('vaultInventory')
-		await this.deployment.writeInventory(rows)
-	}
-	async observe(reload: () => Promise<void>): Promise<void> {
-		if (!this.documents.storage) return
-		const observe = async () => {
-			if (this.disposed) return
-			try {
-				await reload()
-			} catch (error) {
-				if (!this.disposed) this.ctx.logger.error('ConfigService external reload failed', { error })
-			}
-		}
-		const notify = () => {
-			void observe()
+	observe(reload: () => Promise<unknown>): Promise<void> {
+		if (!this.documents.storage) return Promise.resolve()
+		this.observing = true
+		const notify = (): Promise<void> | undefined => {
+			if (!this.observing) return undefined
+			this.observeAgain = true
+			return (this.observationTask ??= (async () => {
+				try {
+					while (this.observing && this.observeAgain) {
+						this.observeAgain = false
+						try {
+							await Promise.resolve().then(reload)
+						} catch (error) {
+							if (this.observing)
+								this.ctx.logger.error('ConfigService external reload failed', { error })
+						}
+					}
+				} finally {
+					this.observationTask = undefined
+				}
+			})())
 		}
 		this.unsubscribe = this.documents.storage.subscribe?.(notify, {
 			key: DEPLOYMENT_FILENAME,
 			onError: notify,
 		})
-		await observe()
+		return notify() ?? Promise.resolve()
 	}
 	stopObserving(): void {
+		this.observing = false
 		this.unsubscribe?.()
 		this.unsubscribe = undefined
 	}
@@ -482,9 +463,17 @@ export class HostConfigStore extends ConfigService {
 			)
 		)
 	}
-	async readExternal(explicit: boolean, initial: boolean) {
+	async readExternal(explicit: boolean, initial: boolean, expectedRevision?: string) {
 		if (this.disposed || !this.deployment) return undefined
-		return initial ? this.deployment.loaded() : this.deployment.readExternal(explicit)
+		return initial
+			? this.deployment.loaded()
+			: this.deployment.readExternal(explicit, expectedRevision)
+	}
+	previewPendingPolicy() {
+		return this.deployment?.previewPendingPolicy()
+	}
+	async assertExternalCurrent(document: DeploymentDocument & { text: string | undefined }) {
+		await this.deployment?.assertCurrent(document)
 	}
 	acceptExternal(
 		document: DeploymentDocument & { text: string | undefined },
@@ -499,10 +488,7 @@ export class HostConfigStore extends ConfigService {
 			snapshot: this.publish(entry, entry.effective),
 			revision: this.getConfigRevision(entry.owner),
 		}))
-		if (!this.matchesManaged(document.records)) {
-			this.setManaged(document.records)
-			this.managedSequence++
-		}
+		if (!this.matchesManaged(document.records)) this.setManaged(document.records, true)
 		this.deployment?.confirm(document)
 		return updates
 	}
@@ -516,9 +502,59 @@ export class HostConfigStore extends ConfigService {
 			} catch {
 				/* preparation owns the original failure */
 			}
+			await this.observationTask
 			if (this.saving) await this.saving
 		})())
 	}
+}
+export function describeConfigSources(input: {
+	owner: PluginNodeAddress
+	declared?: Readonly<Record<string, unknown>>
+	managed: Readonly<Record<string, unknown>> | null
+	mode: HostInputMode
+	readonly: boolean
+	savedKind: 'saved' | 'memory'
+	bindings: ReturnType<typeof configProvenance>['sources']
+	effective: Readonly<Record<string, unknown>>
+}): readonly HostConfigSource[] {
+	const { owner, declared, managed, mode, savedKind, bindings, effective } = input
+	const facts = bindings.filter((source) => pluginNodeAddressEqual(source.owner, owner))
+	return Object.freeze(
+		configLeafPaths(effective).map((path) => {
+			const fromSaved =
+				mode !== 'declared-only' &&
+				configHasPath(managed ?? {}, path) &&
+				(mode === 'saved-first' || !configHasPath(declared ?? {}, path))
+			const source = fromSaved
+				? undefined
+				: facts.findLast((fact) => configPathContains(fact.path, path))
+			return Object.freeze({
+				owner,
+				path: Object.freeze(path),
+				kind: fromSaved ? savedKind : (source?.kind ?? 'declaration'),
+				readonly: input.readonly,
+				...(source ? { name: source.name } : {}),
+			})
+		}),
+	)
+}
+
+export function shadowedConfigPaths(
+	managed: Readonly<Record<string, unknown>> | null,
+	sources: readonly HostConfigSource[],
+	mode: HostInputMode,
+): readonly (readonly string[])[] {
+	return Object.freeze(
+		configLeafPaths(managed ?? {}, [], mode === 'saved-first')
+			.filter(
+				(path) =>
+					!sources.some(
+						(source) =>
+							['saved', 'memory'].includes(source.kind) && configPathsOverlap(source.path, path),
+					),
+			)
+			.map((path) => Object.freeze(path)),
+	)
 }
 function replaceManaged(
 	records: readonly PluginConfigRecordSnapshot[],

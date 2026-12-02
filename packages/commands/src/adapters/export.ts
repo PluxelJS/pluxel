@@ -4,6 +4,8 @@ import type { PublishedCommandDescriptor } from '../types'
 import { cloneJsonValue } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
 import { assertCommandWireSchema } from '../wire-schema'
+import { schemaReferences } from '../schema-references'
+import { commandAnnotations } from '../internal/annotations'
 
 export type ExportedCommand<Node = unknown> = PublishedCommandDescriptor & {
 	readonly node: Node
@@ -51,7 +53,10 @@ function checkFields(schema: Record<string, unknown>, path: string, output: bool
 		for (const child of schema.anyOf) checkFields(child, path, output)
 }
 
-export function checkedExports<Node>(members: CommandExports<Node>): CommandExports<Node> {
+export function checkedExports<Node>(
+	members: CommandExports<Node>,
+	options?: { validateCli?: boolean },
+): CommandExports<Node> {
 	const snapshot = cloneJsonValue(members) as CommandExports<Node>
 	const record = (value: unknown): boolean =>
 		!!value && typeof value === 'object' && !Array.isArray(value)
@@ -78,9 +83,16 @@ export function checkedExports<Node>(members: CommandExports<Node>): CommandExpo
 					assertCommandWireSchema(schema, path, field)
 					checkFields(schema, `${path}.${field}`, field === 'output')
 				}
-				if (command.inputSchema.type !== 'object')
+				if (command.rejectionDetailsSchema !== undefined) {
+					assertCommandWireSchema(command.rejectionDetailsSchema, path, 'output')
+					checkFields(command.rejectionDetailsSchema, `${path}.rejectionDetails`, true)
+				}
+				if (command.annotations !== undefined) commandAnnotations(command.annotations)
+				if (
+					schemaReferences(command.inputSchema).chain(command.inputSchema).at(-1)?.type !== 'object'
+				)
 					throw new TypeError(`Expected object input for ${path}`)
-				if (command.cli !== undefined) compileLayout(command, command.cli)
+				if (options?.validateCli && command.cli !== undefined) compileLayout(command, command.cli)
 			} catch (cause) {
 				const source = JSON.stringify(command.node) + ' / ' + command.name
 				throw new TypeError(
@@ -91,24 +103,4 @@ export function checkedExports<Node>(members: CommandExports<Node>): CommandExpo
 		}
 	}
 	return deepFreeze(snapshot)
-}
-
-/** Structural equality for detached JSON facts, independent of insertion order. */
-export function sameFact(a: unknown, b: unknown): boolean {
-	if (a === b) return true
-	if (
-		!a ||
-		!b ||
-		typeof a !== 'object' ||
-		typeof b !== 'object' ||
-		Array.isArray(a) !== Array.isArray(b)
-	)
-		return false
-	return (
-		Object.keys(a).length === Object.keys(b).length &&
-		Object.entries(a).every(
-			([key, value]) =>
-				Object.hasOwn(b, key) && sameFact(value, (b as Record<string, unknown>)[key]),
-		)
-	)
 }

@@ -72,7 +72,7 @@ describe('Core-owned filesystem', () => {
 		const stableStat = await directory.stat('value')
 		const changed = vi.fn()
 		const read = vi.spyOn(directory, 'readFile')
-		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance', 'Date'] })
 		const stop = documents.subscribe!(changed, { key: 'value' })
 		try {
 			await vi.advanceTimersByTimeAsync(1_000)
@@ -81,13 +81,13 @@ describe('Core-owned filesystem', () => {
 
 			await directory.writeFile('value', 'b' + value.slice(1))
 			const metadata = vi.spyOn(directory, 'stat').mockResolvedValue(stableStat)
-			await vi.advanceTimersByTimeAsync(5_000)
+			await vi.advanceTimersByTimeAsync(800)
 			expect(read).toHaveBeenCalledTimes(1)
 			expect(changed).toHaveBeenCalledTimes(0)
 			// A conditional writer must see the current backing bytes even between observation scans.
 			const current = await documents.getText('value')
 			expect(current?.[0]).toBe('b')
-			await vi.advanceTimersByTimeAsync(25_000)
+			await vi.advanceTimersByTimeAsync(500)
 			expect(read).toHaveBeenCalledTimes(3)
 			expect(changed).toHaveBeenCalledTimes(1)
 
@@ -96,6 +96,9 @@ describe('Core-owned filesystem', () => {
 			await vi.advanceTimersByTimeAsync(250)
 			expect(changed).toHaveBeenCalledTimes(2)
 			await directory.writeFile('value', value)
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(3)
+			await documents.put('value', 'c' + value.slice(1))
 			await vi.advanceTimersByTimeAsync(250)
 			expect(changed).toHaveBeenCalledTimes(3)
 		} finally {
@@ -340,6 +343,41 @@ describe('Core-owned filesystem', () => {
 			errors: [primary, cleanup],
 		})
 		expect(await directory.readFile('document', 'utf8')).toBe('OLD')
+	})
+
+	it('syncs a native temporary file before rename and its parent after publication', async () => {
+		await using disk = await createDiskFixture()
+		const events: string[] = []
+		const native = {
+			...nativeFs,
+			promises: {
+				...nativeFs.promises,
+				async open(...args: Parameters<typeof nativeFs.promises.open>) {
+					const handle = await nativeFs.promises.open(...args)
+					const sync = handle.sync.bind(handle)
+					handle.sync = () => {
+						const path = String(args[0])
+						events.push(path.includes('.tmp.') ? 'file fsync' : 'directory fsync')
+						return sync()
+					}
+					return handle
+				},
+				async rename(from: nativeFs.PathLike, to: nativeFs.PathLike) {
+					events.push('rename')
+					return nativeFs.promises.rename(from, to)
+				},
+			},
+		}
+		await using host = createCoreTestHost({
+			zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix: disk.path } } },
+		})
+		const directory = await requireFs(getCoreTestHostContext(host)).directory('documents')
+		events.length = 0
+		await writeFileAtomic(directory, 'document', 'confirmed', { durable: true })
+		const expected = ['file fsync', 'rename', 'directory fsync']
+		const supported = process.platform === 'win32' ? [expected.slice(0, 2), expected] : [expected]
+		expect(supported).toContainEqual(events)
+		expect(await readFile(join(disk.path, 'documents/document'), 'utf8')).toBe('confirmed')
 	})
 
 	it('requires durability honestly and rejects writes on a readonly native backend', async () => {

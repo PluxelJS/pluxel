@@ -15,8 +15,21 @@ import {
 	realMapTag,
 	setTag,
 	timestampTag,
+	visit,
+	type ScalarNode,
 	type ScalarStyleRule,
 } from 'js-yaml'
+import { stringify as stringifyYaml } from 'yaml'
+import {
+	configBytesToBase64,
+	duplicateConfigKeyIndex,
+	isConfigDate,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	MAX_DOCUMENT_BYTES,
+	prepareConfigValue,
+	rememberConfigBlobBytes,
+} from '@pluxel/core/internal'
 
 /** Distinguish an explicitly ordered mapping from the carrier for ordinary YAML mappings. */
 class OrderedMapping extends Map<unknown, unknown> {}
@@ -63,6 +76,7 @@ class Attachment {
 			value = new Blob([Uint8Array.from(bytes)], { type })
 		}
 		if (value.type !== type) throw new TypeError(`${name} has a noncanonical media type`)
+		rememberConfigBlobBytes(value, bytes)
 		return value
 	}
 }
@@ -101,7 +115,7 @@ const schema = CORE_SCHEMA.withTags(
 		},
 	}),
 	defineScalarTag('!bigint', {
-		resolve: (s) => (/^-?(0|[1-9]\d*)$/.test(s) ? BigInt(s) : NOT_RESOLVED),
+		resolve: (s) => (/^(?:0|-?[1-9]\d*)$/.test(s) ? BigInt(s) : NOT_RESOLVED),
 		identify: (x) => typeof x === 'bigint',
 	}),
 	defineScalarTag('!undefined', {
@@ -124,6 +138,7 @@ const schema = CORE_SCHEMA.withTags(
 )
 
 const writeSchema = schema.withTags(
+	defineScalarTag(binaryTag.tagName, { ...binaryTag, represent: configBytesToBase64 }),
 	defineScalarTag(intCoreTag.tagName, {
 		...intCoreTag,
 		identify: (x) => Number.isSafeInteger(x) && !Object.is(x, -0),
@@ -138,18 +153,14 @@ const writeSchema = schema.withTags(
 	}),
 )
 
-/** YAML collection keys have value equality, including objects with reordered fields.
- * Only complex keys pay for a canonical representation; primitive membership stays O(1). */
-function assertUniqueComplexKey(seen: Set<string>, key: unknown) {
-	if (typeof key !== 'object' || key === null) return
-	const canonical = dump(key, { schema: writeSchema, sortKeys: true, flowLevel: 0, noRefs: true })
-	if (seen.has(canonical)) throw new TypeError('Duplicate complex YAML collection key')
-	seen.add(canonical)
-}
-
-function materializeChild(key: string | number, value: unknown) {
+function materializeChild(
+	key: string | number,
+	value: unknown,
+	depth: number,
+	deployment: boolean,
+) {
 	try {
-		return materialize(value)
+		return materialize(value, depth, deployment)
 	} catch (cause) {
 		const error =
 			cause instanceof YamlValueError
@@ -160,38 +171,40 @@ function materializeChild(key: string | number, value: unknown) {
 	}
 }
 
-function materialize(value: unknown): unknown {
+function materialize(value: unknown, depth: number, deployment: boolean): unknown {
+	// A deployment adds three mapping levels around each Plugin config record.
+	if (depth > MAX_CONFIG_DEPTH + (deployment ? 3 : 0))
+		throw new YamlValueError('YAML exceeds maximum nesting depth')
+	const childDepth = depth + 1
 	if (value === unsafeInteger)
 		throw new YamlValueError('Unsafe YAML integer; quote it or use !bigint')
+	if (value instanceof Date && !isConfigDate(value))
+		throw new YamlValueError('Date outside YAML timestamp range')
 	if (value instanceof Attachment) return value.materialize()
 	if (value instanceof OrderedMapping || value instanceof Set) {
-		const seen = new Set<string>()
-		if (value instanceof Set)
-			return new Set(
-				Array.from(value, (item) => {
-					const key = materialize(item)
-					assertUniqueComplexKey(seen, item)
-					return key
-				}),
-			)
-		const result = new Map()
-		for (const [input, v] of value) {
-			const key = materialize(input)
-			assertUniqueComplexKey(seen, input)
-			result.set(key, materialize(v))
+		const entries = Array.from(value.keys(), (key, index) =>
+			materializeChild(value instanceof Set ? index : `key[${index}]`, key, childDepth, deployment),
+		)
+		const duplicate = duplicateConfigKeyIndex(entries)
+		if (duplicate !== undefined) {
+			const error = new YamlValueError('Duplicate complex YAML collection key')
+			error.path.push(value instanceof Set ? duplicate : `key[${duplicate}]`)
+			throw error
 		}
-		return result
+		if (value instanceof Set) return new Set(entries)
+		return new Map(
+			Array.from(value.values(), (child, index) => [
+				entries[index],
+				materializeChild(`value[${index}]`, child, childDepth, deployment),
+			]),
+		)
 	}
 	if (value instanceof Map) {
 		const result: Record<string, unknown> = Object.create(null)
 		for (const [key, v] of value) {
-			if (
-				typeof key !== 'string' ||
-				key === '<<' ||
-				!key ||
-				key.includes('\0') ||
-				['__proto__', 'constructor', 'prototype'].includes(key)
-			) {
+			// Whole documents also carry canonical Plugin addresses as keys. Config records
+			// are checked at their own root when the structured deployment is assembled.
+			if (!isConfigKey(key, deployment ? Infinity : undefined)) {
 				const error = new YamlValueError(
 					'YAML mappings require safe string keys; use !!omap for typed keys',
 				)
@@ -199,19 +212,33 @@ function materialize(value: unknown): unknown {
 					error.path.push(String(key))
 				throw error
 			}
-			result[key] = materializeChild(key, v)
+			result[key] = materializeChild(key, v, childDepth, deployment)
 		}
 		return result
 	}
-	return Array.isArray(value) ? value.map((child, index) => materializeChild(index, child)) : value
+	return Array.isArray(value)
+		? value.map((child, index) => materializeChild(index, child, childDepth, deployment))
+		: value
 }
 
-export function loadDeploymentYaml(text: string): unknown {
-	return materialize(load(text, { schema, filename: 'pluxel.yaml', maxAliases: 0 }))
+export function loadDeploymentYaml(text: string, deployment = false): unknown {
+	assertDeploymentTextSize(text)
+	return materialize(load(text, { schema, filename: 'pluxel.yaml', maxAliases: 0 }), 0, deployment)
+}
+
+export function assertDeploymentTextSize(text: string): void {
+	const bytes =
+		text.length <= MAX_DOCUMENT_BYTES / 3
+			? text.length
+			: text.length > MAX_DOCUMENT_BYTES
+				? text.length
+				: new TextEncoder().encode(text).byteLength
+	if (bytes > MAX_DOCUMENT_BYTES)
+		throw new RangeError(`YAML exceeds the ${MAX_DOCUMENT_BYTES}-byte document limit`)
 }
 
 async function printable(value: unknown): Promise<unknown> {
-	if (value instanceof Date && (!Number.isFinite(+value) || value.toISOString().length !== 24))
+	if (value instanceof Date && !isConfigDate(value))
 		throw new TypeError('Date outside YAML timestamp range')
 	if (typeof Blob !== 'undefined' && value instanceof Blob) {
 		const fields = new Map<string, unknown>([
@@ -227,20 +254,13 @@ async function printable(value: unknown): Promise<unknown> {
 	}
 	if (value instanceof Map) {
 		const items = new OrderedMapping()
-		const seen = new Set<string>()
 		for (const [k, v] of value) {
 			const key = await printable(k)
-			assertUniqueComplexKey(seen, key)
 			items.set(key, await printable(v))
 		}
 		return items
 	}
-	if (value instanceof Set) {
-		const items = await Promise.all(Array.from(value, printable))
-		const seen = new Set<string>()
-		for (const key of items) assertUniqueComplexKey(seen, key)
-		return new Set(items)
-	}
+	if (value instanceof Set) return new Set(await Promise.all(Array.from(value, printable)))
 	if (Array.isArray(value)) return Promise.all(value.map(printable))
 	if (isDeploymentMapping(value)) {
 		const result: Record<string, unknown> = Object.create(null)
@@ -263,11 +283,53 @@ const quoteAddress: ScalarStyleRule = (layout) => {
 		layout.style = SCALAR_STYLE.SINGLE_QUOTED
 }
 export async function dumpDeploymentYaml(value: unknown, flow = false): Promise<string> {
+	await prepareConfigValue(value)
+	// js-yaml probes styles with recursive regular expressions. Emit large scalars as
+	// quoted YAML after presentation so the probe never receives a multi-megabyte value.
+	const largeScalars = new Map<string, string>()
+	const token = /__pluxel_scalar_\d+__/g
+	const quoteLarge: ScalarStyleRule = (layout) => {
+		if (largeScalars.has(layout.node.value)) layout.style = SCALAR_STYLE.DOUBLE_QUOTED
+	}
 	return dump(await printable(value), {
 		schema: writeSchema,
 		noRefs: true,
 		flowLevel: flow ? 0 : -1,
 		lineWidth: -1,
-		scalarStyleRules: [quoteAddress, ...Object.values(DEFAULT_SCALAR_STYLE_RULES)],
-	}).replace(/\n$/, '')
+		scalarStyleRules: [quoteLarge, quoteAddress, ...Object.values(DEFAULT_SCALAR_STYLE_RULES)],
+		transform(documents) {
+			const large: ScalarNode[] = []
+			visit(documents, (node) => {
+				if (node.kind === 'scalar' && node.value.length > 16_384) large.push(node)
+			})
+			if (large.length === 0) return
+			const occupied = new Set<string>()
+			visit(documents, (node) => {
+				if (node.kind !== 'scalar') return
+				for (const match of node.value.matchAll(token)) occupied.add(match[0])
+			})
+			let index = 0
+			for (const node of large) {
+				let key: string
+				do key = `__pluxel_scalar_${index++}__`
+				while (occupied.has(key))
+				largeScalars.set(
+					key,
+					stringifyYaml(node.value, {
+						defaultStringType: 'QUOTE_DOUBLE',
+						doubleQuotedAsJSON: true,
+						lineWidth: 0,
+						// Keep line breaks in quotes so a local CST splice needs no extra indentation.
+						blockQuote: false,
+					}).trimEnd(),
+				)
+				node.value = key
+			}
+		},
+	})
+		.replaceAll(
+			/"(__pluxel_scalar_\d+__)"/g,
+			(match, key: string) => largeScalars.get(key) ?? match,
+		)
+		.replace(/\n$/, '')
 }

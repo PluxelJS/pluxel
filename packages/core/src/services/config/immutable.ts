@@ -1,5 +1,25 @@
 type ConfigRecord = Record<string, unknown>
 
+export const MAX_CONFIG_DEPTH = 64
+export const MAX_CONFIG_KEY_LENGTH = 256
+
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype', '<<'])
+
+export function isConfigKey(key: unknown, maxLength = MAX_CONFIG_KEY_LENGTH): key is string {
+	return (
+		typeof key === 'string' &&
+		key.length > 0 &&
+		key.length <= maxLength &&
+		!key.includes('\0') &&
+		!reservedKeys.has(key)
+	)
+}
+
+export function isConfigDate(value: Date): boolean {
+	const year = value.getUTCFullYear()
+	return year >= 0 && year <= 9999
+}
+
 /** Clone and deeply freeze the portable data tree produced by a Plugin config schema. */
 export function immutableConfigRecord(value: Readonly<ConfigRecord>): Readonly<ConfigRecord> {
 	if (
@@ -18,6 +38,7 @@ type AttachmentProperties = {
 }
 const attachmentProperties = new WeakMap<object, AttachmentProperties>()
 const snapshots = new WeakSet<object>()
+const snapshotHeights = new WeakMap<object, number>()
 const attachments = new WeakSet<object>()
 const mutable = new WeakSet<object>()
 const blobSource = new WeakMap<Blob, Blob>()
@@ -33,7 +54,10 @@ export function cloneConfigValue(
 	value: unknown,
 	ancestors = new Set<object>(),
 	path = '$',
+	depth = 0,
 ): unknown {
+	if (depth > MAX_CONFIG_DEPTH)
+		throw new TypeError(`[ConfigService] Config at ${path} exceeds maximum nesting depth`)
 	if (value === null) return null
 	switch (typeof value) {
 		case 'string':
@@ -47,7 +71,11 @@ export function cloneConfigValue(
 		default:
 			throw new TypeError(`[ConfigService] Config at ${path} must be portable data`)
 	}
-	if (snapshots.has(value) && !mutable.has(value)) return value
+	if (snapshots.has(value) && !mutable.has(value)) {
+		if (depth + (snapshotHeights.get(value) ?? 0) > MAX_CONFIG_DEPTH)
+			throw new TypeError(`[ConfigService] Config at ${path} exceeds maximum nesting depth`)
+		return value
+	}
 	if (ancestors.has(value)) {
 		throw new TypeError(`[ConfigService] Config output at ${path} contains a cycle`)
 	}
@@ -56,7 +84,7 @@ export function cloneConfigValue(
 		if (Array.isArray(value)) {
 			if (Object.getPrototypeOf(value) !== Array.prototype)
 				throw new TypeError(`[ConfigService] Unsupported array subclass at ${path}`)
-			return cloneConfigArray(value, ancestors, path)
+			return cloneConfigArray(value, ancestors, path, depth)
 		}
 		if (
 			value instanceof Date ||
@@ -74,18 +102,20 @@ export function cloneConfigValue(
 			if (
 				value instanceof Date &&
 				Object.getPrototypeOf(value) === Date.prototype &&
-				Number.isFinite(value.getTime())
+				isConfigDate(value)
 			)
 				copy = new Date(value.getTime())
 			else if (value instanceof Map && Object.getPrototypeOf(value) === Map.prototype) {
 				copy = new Map(
 					[...value].map(([k, v], i) => [
-						cloneConfigValue(k, ancestors, `${path}.key[${i}]`),
-						cloneConfigValue(v, ancestors, `${path}.value[${i}]`),
+						cloneConfigValue(k, ancestors, `${path}.key[${i}]`, depth + 1),
+						cloneConfigValue(v, ancestors, `${path}.value[${i}]`, depth + 1),
 					]),
 				)
 			} else if (value instanceof Set && Object.getPrototypeOf(value) === Set.prototype) {
-				copy = new Set([...value].map((v, i) => cloneConfigValue(v, ancestors, `${path}[${i}]`)))
+				copy = new Set(
+					[...value].map((v, i) => cloneConfigValue(v, ancestors, `${path}[${i}]`, depth + 1)),
+				)
 			} else if (
 				value instanceof Uint8Array &&
 				Object.getPrototypeOf(value) === Uint8Array.prototype
@@ -100,6 +130,12 @@ export function cloneConfigValue(
 					(typeof File !== 'undefined' && Object.getPrototypeOf(value) === File.prototype))
 			) {
 				assertAttachmentProperties(value, path)
+				if (
+					typeof File !== 'undefined' &&
+					value instanceof File &&
+					!Number.isSafeInteger(value.lastModified)
+				)
+					throw new TypeError(`[ConfigService] Invalid File timestamp at ${path}`)
 				// Standard Blob bytes and File metadata are immutable. Clone the wrapper before exposing it.
 				const attachment =
 					typeof File !== 'undefined' && value instanceof File
@@ -108,6 +144,13 @@ export function cloneConfigValue(
 				blobSource.set(attachment, blobSource.get(value) ?? value)
 				copy = attachment
 			} else throw new TypeError(`[ConfigService] Unsupported config value at ${path}`)
+			if (copy instanceof Map || copy instanceof Set) {
+				const duplicate = duplicateConfigKeyIndex(copy.keys())
+				if (duplicate !== undefined)
+					throw new TypeError(
+						`[ConfigService] Duplicate config collection key at ${path}[${duplicate}]`,
+					)
+			}
 			if (typeof Blob !== 'undefined' && copy instanceof Blob) attachments.add(copy)
 			if (copy instanceof Map) {
 				for (const [key, child] of copy)
@@ -133,6 +176,7 @@ export function cloneConfigValue(
 			)
 		}
 		const out: ConfigRecord = prototype === null ? Object.create(null) : {}
+		let height = 0
 		for (const key of Reflect.ownKeys(value)) {
 			if (typeof key !== 'string') {
 				throw new TypeError(`[ConfigService] Config output at ${path} has a symbol key`)
@@ -143,9 +187,10 @@ export function cloneConfigValue(
 					`[ConfigService] Config output at ${path}.${key} must be an enumerable data property`,
 				)
 			}
-			if (!key || key.includes('\0') || ['__proto__', 'constructor', 'prototype'].includes(key))
+			if (!isConfigKey(key))
 				throw new TypeError(`[ConfigService] Unsafe config field at ${path}.${key}`)
-			const child = cloneConfigValue(descriptor.value, ancestors, `${path}.${key}`)
+			const child = cloneConfigValue(descriptor.value, ancestors, `${path}.${key}`, depth + 1)
+			height = Math.max(height, childHeight(child))
 			if (child && typeof child === 'object') {
 				if (mutable.has(child)) mutable.add(out)
 				if (attachments.has(child)) attachments.add(out)
@@ -158,6 +203,7 @@ export function cloneConfigValue(
 			})
 		}
 		snapshots.add(out)
+		snapshotHeights.set(out, height)
 		return Object.freeze(out)
 	} finally {
 		ancestors.delete(value)
@@ -204,8 +250,10 @@ function cloneConfigArray(
 	value: readonly unknown[],
 	ancestors: Set<object>,
 	path: string,
+	depth: number,
 ): unknown {
 	const out: unknown[] = []
+	let height = 0
 	for (let index = 0; index < value.length; index++) {
 		const descriptor = Reflect.getOwnPropertyDescriptor(value, String(index))
 		if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
@@ -213,7 +261,8 @@ function cloneConfigArray(
 				`[ConfigService] Config output at ${path}[${index}] must be an enumerable data property`,
 			)
 		}
-		const child = cloneConfigValue(descriptor.value, ancestors, `${path}[${index}]`)
+		const child = cloneConfigValue(descriptor.value, ancestors, `${path}[${index}]`, depth + 1)
+		height = Math.max(height, childHeight(child))
 		if (child && typeof child === 'object') {
 			if (mutable.has(child)) mutable.add(out)
 			if (attachments.has(child)) attachments.add(out)
@@ -232,7 +281,95 @@ function cloneConfigArray(
 		throw new TypeError(`[ConfigService] Config output at ${path}.${key} is not portable data`)
 	}
 	snapshots.add(out)
+	snapshotHeights.set(out, height)
 	return Object.freeze(out)
+}
+
+function childHeight(value: unknown): number {
+	return 1 + (value !== null && typeof value === 'object' ? (snapshotHeights.get(value) ?? 0) : 0)
+}
+
+/** Attach the already decoded bytes to an immutable native attachment. */
+export function rememberConfigBlobBytes(blob: Blob, bytes: Uint8Array): void {
+	blobBytes.set(blob, bytes)
+}
+
+/** Value equality for collection keys. Ordered maps preserve entry order. Sets compare as sets. */
+export function duplicateConfigKeyIndex(values: Iterable<unknown>): number | undefined {
+	const primitives = new Set()
+	const complex = new Set<string>()
+	let index = 0
+	for (const value of values) {
+		if (value === null || typeof value !== 'object') {
+			if (primitives.has(value)) return index
+			primitives.add(value)
+		} else {
+			const key = configKeyFingerprint(value)
+			if (key !== undefined) {
+				if (complex.has(key)) return index
+				complex.add(key)
+			}
+		}
+		index++
+	}
+	return undefined
+}
+
+function configKeyFingerprint(value: unknown): string | undefined {
+	if (value === null || typeof value !== 'object') {
+		switch (typeof value) {
+			case 'number':
+				return `number:${Object.is(value, -0) ? '-0' : value}`
+			case 'bigint':
+				return `bigint:${value}`
+			default:
+				return `${typeof value}:${JSON.stringify(value)}`
+		}
+	}
+	if (value instanceof Date) return `date:${value.getTime()}`
+	if (value instanceof Uint8Array) return `bytes:${configBytesToBase64(value)}`
+	if (typeof Blob !== 'undefined' && value instanceof Blob) {
+		const bytes = blobBytes.get(blobSource.get(value) ?? value)
+		if (!bytes) return undefined
+		const fields = [value.type, configBytesToBase64(bytes)]
+		return typeof File !== 'undefined' && value instanceof File
+			? `file:${JSON.stringify([...fields, value.name, value.lastModified])}`
+			: `blob:${JSON.stringify(fields)}`
+	}
+	const entries =
+		value instanceof Map
+			? [...value].map(([key, item]) => configKeyParts([key, item]))
+			: value instanceof Set || Array.isArray(value)
+				? [...value].map(configKeyFingerprint)
+				: Object.keys(value)
+						.sort()
+						.map((key) => {
+							const child = configKeyFingerprint((value as ConfigRecord)[key])
+							return child === undefined ? undefined : `${JSON.stringify(key)}:${child}`
+						})
+	if (entries.some((entry) => entry === undefined)) return undefined
+	if (value instanceof Set) entries.sort()
+	const kind =
+		value instanceof Map
+			? 'map'
+			: value instanceof Set
+				? 'set'
+				: Array.isArray(value)
+					? 'array'
+					: 'record'
+	return `${kind}:[${entries.join(',')}]`
+}
+
+function configKeyParts(values: readonly unknown[]): string | undefined {
+	const parts = values.map(configKeyFingerprint)
+	return parts.some((part) => part === undefined) ? undefined : `[${parts.join(',')}]`
+}
+
+export function configBytesToBase64(bytes: Uint8Array): string {
+	let binary = ''
+	for (let i = 0; i < bytes.length; i += 8192)
+		binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+	return btoa(binary)
 }
 
 async function prepareBlob(source: Blob): Promise<void> {
@@ -247,7 +384,9 @@ async function prepareBlob(source: Blob): Promise<void> {
 /** Materialize bytes only when a comparison needs opaque Blob/File payloads. */
 export async function prepareConfigValue(value: unknown): Promise<void> {
 	const tasks: Promise<void>[] = []
-	function visit(item: unknown): void {
+	const collectionKeys: Array<{ collection: Map<unknown, unknown> | Set<unknown>; path: string }> =
+		[]
+	function visit(item: unknown, path: string): void {
 		if (!item || typeof item !== 'object' || (snapshots.has(item) && !attachments.has(item))) return
 		if (typeof Blob !== 'undefined' && item instanceof Blob) {
 			const source = blobSource.get(item) ?? item
@@ -259,18 +398,31 @@ export async function prepareConfigValue(value: unknown): Promise<void> {
 			}
 			tasks.push(pending)
 		} else if (item instanceof Map) {
+			collectionKeys.push({ collection: item, path })
+			let index = 0
 			for (const [key, child] of item) {
-				visit(key)
-				visit(child)
+				visit(key, `${path}.key[${index}]`)
+				visit(child, `${path}.value[${index++}]`)
 			}
-		} else if (item instanceof Set || Array.isArray(item)) {
-			for (const child of item) visit(child)
+		} else if (item instanceof Set) {
+			collectionKeys.push({ collection: item, path })
+			let index = 0
+			for (const child of item) visit(child, `${path}[${index++}]`)
+		} else if (Array.isArray(item)) {
+			item.forEach((child, index) => visit(child, `${path}[${index}]`))
 		} else if (!(item instanceof Uint8Array) && !(item instanceof Date)) {
-			for (const child of Object.values(item)) visit(child)
+			for (const [key, child] of Object.entries(item)) visit(child, `${path}.${key}`)
 		}
 	}
-	visit(value)
+	visit(value, '$')
 	if (tasks.length > 0) await Promise.all(tasks)
+	for (const { collection, path } of collectionKeys) {
+		const duplicate = duplicateConfigKeyIndex(collection.keys())
+		if (duplicate !== undefined)
+			throw new TypeError(
+				`[ConfigService] Duplicate config collection key at ${path}[${duplicate}]`,
+			)
+	}
 }
 
 export function configValueEqual(left: unknown, right: unknown): boolean {

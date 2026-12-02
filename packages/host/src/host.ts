@@ -13,6 +13,7 @@ import {
 	accessOwnPluginConfig,
 	pluginConfigReset,
 	readHostConfigState,
+	previewPendingDeployment,
 	reloadSavedConfig,
 	type HostPluginConfig,
 } from './config'
@@ -208,7 +209,7 @@ export async function createResolvedHost(
 		if (options.vaultBindings?.length) requireVaultHost(ctx).installBindings(options.vaultBindings)
 		const vaultInventory =
 			options.vaultInventory &&
-			installVaultInventory(ctx, options.vaultInventory, observeDeployment)
+			installVaultInventory(ctx, options.vaultInventory, configStorageOptions)
 		installPluginConfigAccess(ctx, (scope, change, revision) =>
 			accessOwnPluginConfig(ctx, scope, change, revision),
 		)
@@ -440,12 +441,18 @@ function createPreparedHost(
 			},
 		} satisfies HostPolicy),
 		config: Object.freeze({
-			status: () => readHostConfigState(ctx),
-			async reload() {
+			status: (owner) => readHostConfigState(ctx, owner),
+			async reload(reloadOptions) {
+				reloadOptions?.signal?.throwIfAborted()
 				await startHost()
 				assertOpen()
-				await reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt')
-				return readHostConfigState(ctx)
+				return reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt', reloadOptions)
+			},
+			async previewPendingPolicy(readOptions) {
+				readOptions?.signal?.throwIfAborted()
+				await startHost()
+				assertOpen()
+				return previewPendingDeployment(ctx, readOptions)
 			},
 			async apply(
 				owner: PluginNodeAddress,
@@ -456,10 +463,11 @@ function createPreparedHost(
 				assertOpen()
 				return pluginConfigApply(ctx, owner, desiredRevision, mutation)
 			},
-			async get(owner: PluginNodeAddress) {
+			async get(owner, readOptions) {
+				readOptions?.signal?.throwIfAborted()
 				await startHost()
 				assertOpen()
-				return pluginConfigGet(ctx, owner)
+				return pluginConfigGet(ctx, owner, readOptions)
 			},
 			async validate(
 				owner: PluginNodeAddress,
@@ -488,7 +496,7 @@ function createPreparedHost(
 				assertOpen()
 				return pluginConfigReset(ctx, owner, keys, mutation)
 			},
-		}),
+		} satisfies HostPluginConfig),
 		catalog: () => coordinator.catalogSnapshot(),
 		updateCatalog,
 		async startNode(address: PluginNodeAddress) {

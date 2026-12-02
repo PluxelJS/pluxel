@@ -135,3 +135,99 @@ describe('command defaults and mount overrides', () => {
 		)
 	})
 })
+
+it('leaves free text untouched after option and positional structure', () => {
+	const command = defineCommand({
+		name: 'note',
+		description: 'Record literal text.',
+		input: obj({
+			verbose: Type.Optional(Type.Boolean()),
+			count: Type.Integer(),
+			text: Type.String(),
+		}),
+		cli: { positionals: ['count'], tail: { mode: 'text', key: 'text' } },
+		execute: (value) => Result.ok(value),
+	})
+	const child = defineCommand({
+		name: 'note.read',
+		description: 'Read a note.',
+		input: obj({}),
+		execute: () => Result.ok(null),
+	})
+	const router = createArgvRouter()
+	using _note = router.bind(command)
+	using _read = router.bind(child, { routes: ['note read'] })
+	expect(router.resolve("note --verbose -5 don't panic  ")?.candidate).toEqual({
+		verbose: true,
+		count: -5,
+		text: "don't panic  ",
+	})
+	expect(router.resolve('note --NO-VERBOSE 0 C:\\foo\\')?.candidate).toEqual({
+		verbose: false,
+		count: 0,
+		text: 'C:\\foo\\',
+	})
+	expect(router.resolve(['note', '--verbose=false', '0', ' text '])?.candidate).toEqual({
+		verbose: false,
+		count: 0,
+		text: ' text ',
+	})
+	expect(router.resolve('note read')?.route).toEqual('note read')
+})
+
+it('rejects empty numeric values and options accidentally presented as another value', () => {
+	const command = defineCommand({
+		name: 'adjust',
+		description: 'Adjust amount.',
+		input: obj({ amount: Type.Number(), count: Type.Optional(Type.Integer()) }),
+		execute: (value) => Result.ok(value),
+	})
+	const router = createArgvRouter()
+	using _command = router.bind(command)
+	expect(() => router.resolve('adjust --amount=""')).toThrow(
+		expect.objectContaining({
+			details: expect.objectContaining({ reason: 'invalid_number' }),
+		}),
+	)
+	expect(() => router.resolve('adjust --count="   "')).toThrow(
+		expect.objectContaining({
+			details: expect.objectContaining({ reason: 'invalid_integer' }),
+		}),
+	)
+	for (const next of ['--count', '---foo']) {
+		expect(() => router.resolve('adjust --amount ' + next)).toThrow(
+			expect.objectContaining({
+				details: expect.objectContaining({ reason: 'missing_value' }),
+			}),
+		)
+	}
+	expect(router.resolve('adjust --amount -5')?.candidate).toEqual({ amount: -5 })
+})
+
+it('resolves imported object fields, scalar literals without type and a leading underscore option', () => {
+	const input = Type.Module({
+		City: Type.Unknown({ enum: ['west', 'east'], default: 'west' }),
+		Text: Type.Unknown({ const: 'literal' }),
+		Input: obj({ _id: Type.Ref('City'), text: Type.Ref('Text') }),
+	}).Import('Input')
+	const command = defineCommand({
+		name: 'write',
+		description: 'Write a literal.',
+		input,
+		execute: (value) => Result.ok(value),
+	})
+	const router = createArgvRouter()
+	using _command = router.bind(command, {
+		cli: { tail: { key: 'text', mode: 'text' } as never },
+	})
+	expect(router.list()[0]?.parameters[0]).toMatchObject({
+		name: 'id',
+		type: 'string',
+		choices: ['west', 'east'],
+		defaultValue: 'west',
+	})
+	expect(router.resolve('write --id=east literal')?.candidate).toEqual({
+		_id: 'east',
+		text: 'literal',
+	})
+})

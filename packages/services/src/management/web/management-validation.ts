@@ -1,6 +1,8 @@
 import type {
 	HostConfigState,
 	HostInputMode,
+	HostPendingDeployment,
+	HostPluginConfigResultOk,
 	HostNodePolicyTarget,
 	HostPolicyInput,
 	HostPolicyValues,
@@ -37,6 +39,7 @@ import {
 import {
 	type ConfigPresentationResult,
 	type ConfigResult,
+	type DeploymentReloadResult,
 	type PolicyResult,
 	type ConfigValidationErrors,
 	type EnsureForkResult,
@@ -88,7 +91,10 @@ import {
 } from '@pluxel/host/internal/protocol'
 import {
 	parseConfigPresentationPlanV3,
+	parseConfigPortableData,
+	parseConfigFieldPathSegments,
 	parseRuntimePortableData,
+	validateConfigPortableData,
 	validateRuntimePortableData,
 	RuntimeProtocolValidationError,
 } from './validation'
@@ -294,7 +300,8 @@ export function parsePluginCatalogLayoutMutationResult(
 
 /** Validate and deep-freeze config query and mutation results. */
 export function parseConfigResult(input: unknown): ConfigResult {
-	const value = rootRecord(input, 'config result')
+	validateConfigPortableData(input, 'config result', true)
+	const value = object(input, 'config result')
 	if (value.ok === true) return configSuccess(value)
 	if (value.ok === false) return configFailure(value)
 	fail('config result.ok must be boolean')
@@ -328,24 +335,25 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 			[],
 			'policy result',
 		)
-		const state = literal(
-			value.state,
-			code === 'persistence_failed' ? ['unknown'] : ['unchanged'],
-			'policy result.state',
-		)
 		const persistence = persistenceResult(value.persistence, 'policy result.persistence')
-		if (persistence.status !== (state === 'unknown' ? 'unknown' : 'unchanged'))
-			fail('Inconsistent policy failure persistence')
-		return Object.freeze({
-			ok: false,
-			code,
-			state,
-			persistence,
-			message: text(value.message, 'policy result.message'),
-			...(code === 'revision_conflict'
-				? { managedRevision: revisionToken(value.managedRevision, 'policy result.managedRevision') }
-				: {}),
-		})
+		const message = text(value.message, 'policy result.message')
+		if (code === 'persistence_failed') {
+			const state = literal(value.state, ['unknown'], 'policy result.state')
+			if (persistence.status !== 'unknown') fail('Inconsistent policy failure persistence')
+			return Object.freeze({ ok: false, code, state, message, persistence })
+		}
+		const state = literal(value.state, ['unchanged'], 'policy result.state')
+		if (persistence.status !== 'unchanged') fail('Inconsistent policy failure persistence')
+		if (code === 'revision_conflict')
+			return Object.freeze({
+				ok: false,
+				code,
+				state,
+				message,
+				persistence,
+				managedRevision: revisionToken(value.managedRevision, 'policy result.managedRevision'),
+			})
+		return Object.freeze({ ok: false, code, state, message, persistence })
 	}
 	if (value.ok !== true) fail('policy result.ok must be boolean')
 	shape(
@@ -1446,36 +1454,162 @@ export function parseConfigRevisionNotice(
 	shape(
 		value,
 		['managedRevision', 'desiredRevision', 'appliedRevision'],
-		[],
+		['forceRefresh'],
 		'config revision notification',
 	)
+	if (value.forceRefresh !== undefined && value.forceRefresh !== true)
+		fail('forceRefresh must be true')
 	return Object.freeze({
 		managedRevision: revisionToken(value.managedRevision, 'managedRevision'),
 		desiredRevision: nonNegativeInteger(value.desiredRevision, 'desiredRevision'),
 		appliedRevision: nullableNonNegativeInteger(value.appliedRevision, 'appliedRevision'),
+		...(value.forceRefresh === true ? { forceRefresh: true as const } : {}),
 	})
 }
 
 export function parseConfigState(input: unknown): HostConfigState {
 	const value = rootRecord(input, 'config state')
 	shape(value, ['readonly', 'managedRevision', 'document'], [], 'config state')
-	const document = object(value.document, 'config state.document')
-	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
+	return ownConfigState(value)
+}
+
+function ownConfigState(value: Record<string, unknown>): HostConfigState {
 	return Object.freeze({
 		readonly: boolean(value.readonly, 'config state.readonly'),
-		managedRevision: text(value.managedRevision, 'config state.managedRevision'),
-		document: Object.freeze({
-			state: literal(
-				document.state,
-				['session', 'confirmed', 'pending-policy', 'rejected', 'unknown'] as const,
-				'deployment observation.state',
+		managedRevision: revisionToken(value.managedRevision, 'config state.managedRevision'),
+		document: deploymentObservation(value.document),
+	})
+}
+
+function deploymentObservation(input: unknown): HostConfigState['document'] {
+	const document = object(input, 'deployment observation')
+	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
+	return Object.freeze({
+		state: literal(
+			document.state,
+			['session', 'confirmed', 'pending-policy', 'rejected', 'unknown'],
+			'deployment observation.state',
+		),
+		...(document.revision === undefined
+			? {}
+			: { revision: revisionToken(document.revision, 'deployment observation.revision') }),
+		...(document.error === undefined
+			? {}
+			: { error: text(document.error, 'deployment observation.error') }),
+	})
+}
+
+export function parsePendingDeployment(input: unknown): HostPendingDeployment | null {
+	if (input === null) return null
+	const label = 'pending deployment'
+	const value = rootRecord(input, label)
+	shape(value, ['revision', 'policy', 'policyChanges', 'configs'], [], label)
+	return Object.freeze({
+		revision: revisionToken(value.revision, label + '.revision'),
+		policy: policyFields(value.policy, HOST_POLICY_FIELDS, label + '.policy'),
+		policyChanges: Object.freeze(
+			array(value.policyChanges, label + '.policyChanges').map((entry) => {
+				const change = object(entry, 'changed policy setting')
+				shape(change, ['path'], ['before', 'after'], 'changed policy setting')
+				const path = Object.freeze(
+					array(change.path, 'changed policy setting.path').map((part) =>
+						text(part, 'policy path segment'),
+					),
+				)
+				if (path.length === 0 || (change.before === undefined && change.after === undefined))
+					fail('Changed policy setting requires a path and a before or after value')
+				return Object.freeze({
+					path,
+					...(change.before === undefined ? {} : { before: policyDiffValue(change.before) }),
+					...(change.after === undefined ? {} : { after: policyDiffValue(change.after) }),
+				})
+			}),
+		),
+		configs: Object.freeze(
+			array(value.configs, label + '.configs').map((entry) => {
+				const item = object(entry, 'changed config')
+				shape(item, ['owner', 'change', 'paths'], [], 'changed config')
+				return Object.freeze({
+					owner: nodeAddress(item.owner, 'changed config.owner'),
+					change: literal(item.change, ['added', 'changed', 'removed'], 'changed config.change'),
+					paths: Object.freeze(
+						array(item.paths, 'changed config.paths').map((path) =>
+							parseConfigFieldPathSegments(path, 'changed config path'),
+						),
+					),
+				})
+			}),
+		),
+	})
+}
+
+function policyDiffValue(value: unknown): boolean | number | string | null {
+	if (value === null) return null
+	if (typeof value === 'string' || typeof value === 'boolean') return value
+	return finiteNumber(value, 'policy setting')
+}
+
+export function parseDeploymentReload(input: unknown): DeploymentReloadResult {
+	const label = 'deployment reload'
+	const result = rootRecord(input, label)
+	if (result.ok === false) {
+		shape(result, ['ok', 'code', 'message', 'document'], [], label)
+		return Object.freeze({
+			ok: false,
+			code: literal(
+				result.code,
+				['deployment_revision_conflict', 'deployment_rejected'],
+				label + '.code',
 			),
-			...(document.revision === undefined
-				? {}
-				: { revision: text(document.revision, 'deployment observation.revision') }),
-			...(document.error === undefined
-				? {}
-				: { error: text(document.error, 'deployment observation.error') }),
+			message: text(result.message, label + '.message'),
+			document: deploymentObservation(result.document),
+		})
+	}
+	if (result.ok !== true) fail('deployment reload.ok must be boolean')
+	shape(result, ['ok', 'value'], [], label)
+	const value = object(result.value, label + '.value')
+	shape(
+		value,
+		[
+			'readonly',
+			'managedRevision',
+			'document',
+			'changedNodes',
+			'policyChanged',
+			'applications',
+			'report',
+		],
+		[],
+		label + '.value',
+	)
+	return Object.freeze({
+		ok: true,
+		value: Object.freeze({
+			...ownConfigState(value),
+			changedNodes: Object.freeze(
+				array(value.changedNodes, label + '.changedNodes').map((entry) =>
+					nodeAddress(entry, 'changed node'),
+				),
+			),
+			policyChanged: boolean(value.policyChanged, label + '.policyChanged'),
+			applications: Object.freeze(
+				array(value.applications, label + '.applications').map((entry) => {
+					const item = object(entry, 'config adoption')
+					shape(item, ['owner', 'application'], ['applyFailure'], 'config adoption')
+					const application = literal(
+						item.application,
+						['applied', 'deferred', 'saved-not-applied'],
+						'config adoption.application',
+					)
+					const failure = configApplyFailure(item.applyFailure, application)
+					return Object.freeze({
+						owner: nodeAddress(item.owner, 'config adoption.owner'),
+						application,
+						...(failure ? { applyFailure: failure } : {}),
+					})
+				}),
+			),
+			report: pluginApplyReport(value.report, label + '.report'),
 		}),
 	})
 }
@@ -1504,7 +1638,11 @@ function persistenceResult(
 }
 
 function configValue(value: Record<string, unknown>) {
-	return { ...configInput(value), config: portableRecord(value.config, 'config result.config') }
+	return { ...configInput(value), config: configRecord(value.config, 'config result.config') }
+}
+
+function configRecord(input: unknown, label: string): RuntimeJsonObject {
+	return parseConfigPortableData(object(input, label), label) as RuntimeJsonObject
 }
 function configInput(value: Record<string, unknown>) {
 	const managedRevision = text(value.managedRevision, 'config result.managedRevision')
@@ -1515,27 +1653,41 @@ function configInput(value: Record<string, unknown>) {
 		managedInput:
 			value.managedInput === null
 				? null
-				: portableRecord(value.managedInput, 'config result.managedInput'),
-		effectiveInput: portableRecord(value.effectiveInput, 'config result.effectiveInput'),
+				: configRecord(value.managedInput, 'config result.managedInput'),
+		effectiveInput: configRecord(value.effectiveInput, 'config result.effectiveInput'),
 		sources: configSources(value.sources),
 		shadowedPaths: Object.freeze(
 			array(value.shadowedPaths, 'config result.shadowedPaths').map((path) =>
-				Object.freeze(
-					array(path, 'shadowed path').map((segment) => {
-						const key = text(segment, 'shadowed path segment')
-						if (
-							!key ||
-							key.includes('\0') ||
-							['__proto__', 'constructor', 'prototype'].includes(key)
-						)
-							fail('Invalid shadowed config path')
-						return key
-					}),
-				),
+				parseConfigFieldPathSegments(path, 'shadowed path'),
 			),
 		),
 		managedRevision,
 	}
+}
+
+function configApplyFailure(
+	input: unknown,
+	application: string,
+): HostPluginConfigResultOk['applyFailure'] {
+	if (input === undefined) return undefined
+	if (application !== 'saved-not-applied') fail('applyFailure requires saved-not-applied')
+	const failure = object(input, 'config apply failure')
+	shape(failure, ['code', 'message'], ['path'], 'config apply failure')
+	return Object.freeze({
+		code: literal(
+			failure.code,
+			['listener_not_registered', 'listener_failed', 'generation_changed', 'restart_required'],
+			'config apply failure.code',
+		),
+		message: text(failure.message, 'config apply failure.message'),
+		...(failure.path === undefined
+			? {}
+			: {
+					path: Object.freeze(
+						array(failure.path, 'part path').map((key) => text(key, 'part path segment')),
+					),
+				}),
+	})
 }
 
 function configSuccess(value: Record<string, unknown>): ConfigResult {
@@ -1557,30 +1709,7 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 		['applied', 'deferred', 'saved-not-applied'],
 		'config result.application',
 	)
-	let applyFailure: import('@pluxel/host').HostPluginConfigResultOk['applyFailure']
-	if (value.applyFailure !== undefined) {
-		if (application !== 'saved-not-applied')
-			fail('config result.applyFailure requires saved-not-applied')
-		const failure = object(value.applyFailure, 'config result.applyFailure')
-		shape(failure, ['code', 'message'], ['path'], 'config result.applyFailure')
-		applyFailure = Object.freeze({
-			code: literal(
-				failure.code,
-				['listener_not_registered', 'listener_failed', 'generation_changed'],
-				'config result.applyFailure.code',
-			),
-			message: text(failure.message, 'config result.applyFailure.message'),
-			...(failure.path === undefined
-				? {}
-				: {
-						path: Object.freeze(
-							array(failure.path, 'config result.applyFailure.path').map((k) =>
-								text(k, 'path segment'),
-							),
-						),
-					}),
-		})
-	}
+	const applyFailure = configApplyFailure(value.applyFailure, application)
 	const persistence = persistenceResult(value.persistence, 'config result.persistence')
 	if (persistence.status === 'unknown')
 		fail('Successful config result cannot have unknown persistence')
@@ -2189,11 +2318,15 @@ export function parseVaultKeyPair(
 ): Awaited<ReturnType<RuntimeSecurityClient['vault']['generateDeployKey']>> {
 	const value = rootRecord(input, 'vault key pair')
 	shape(value, ['publicKey', 'privateKey', 'envName'], [], 'vault key pair')
-	return Object.freeze({
+	const pair = {
 		publicKey: text(value.publicKey, 'vault key pair.publicKey'),
 		privateKey: text(value.privateKey, 'vault key pair.privateKey'),
 		envName: text(value.envName, 'vault key pair.envName'),
+	}
+	Object.defineProperty(pair, Symbol.for('nodejs.util.inspect.custom'), {
+		value: () => ({ publicKey: pair.publicKey, envName: pair.envName, privateKey: '[REDACTED]' }),
 	})
+	return Object.freeze(pair)
 }
 
 function logStreamMeta(input: unknown, label: string): LogStreamMeta {
@@ -2313,13 +2446,18 @@ function vaultAdminState(input: unknown, label: string): VaultAdminState {
 	const value = object(input, label)
 	shape(
 		value,
-		['present', 'unlocked', 'unlockedBy', 'deploy', 'hostIdentityPresent'],
-		['reason', 'lastError', 'namespaces'],
+		['backend', 'writable', 'present', 'unlocked', 'unlockedBy', 'deploy', 'hostIdentityPresent'],
+		['reason', 'lastError'],
 		label,
 	)
 	const deploy = object(value.deploy, `${label}.deploy`)
 	shape(deploy, ['env', 'identityPresent', 'recipients'], [], `${label}.deploy`)
+	const backend = literal(value.backend, ['bindings', 'sealed', 'encrypted'], `${label}.backend`)
+	const writable = boolean(value.writable, `${label}.writable`)
+	if (writable && backend !== 'encrypted') fail(`${label} backend is read-only`)
 	return Object.freeze({
+		backend,
+		writable,
 		present: boolean(value.present, `${label}.present`),
 		unlocked: boolean(value.unlocked, `${label}.unlocked`),
 		...(value.reason === undefined
@@ -2339,18 +2477,9 @@ function vaultAdminState(input: unknown, label: string): VaultAdminState {
 				array(deploy.recipients, `${label}.deploy.recipients`).map((item, index) =>
 					text(item, `${label}.deploy.recipients[${index}]`),
 				),
-			) as string[],
+			),
 		}),
 		hostIdentityPresent: boolean(value.hostIdentityPresent, `${label}.hostIdentityPresent`),
-		...(value.namespaces === undefined
-			? {}
-			: {
-					namespaces: Object.freeze(
-						array(value.namespaces, `${label}.namespaces`).map((item, index) =>
-							vaultNamespace(item, `${label}.namespaces[${index}]`),
-						),
-					) as VaultAdminState['namespaces'],
-				}),
 	})
 }
 
@@ -2366,19 +2495,6 @@ function vaultStatusError(
 	})
 }
 
-function vaultNamespace(
-	input: unknown,
-	label: string,
-): NonNullable<VaultAdminState['namespaces']>[number] {
-	const value = object(input, label)
-	shape(value, ['namespace', 'kvKeys', 'blobs'], [], label)
-	return Object.freeze({
-		namespace: text(value.namespace, `${label}.namespace`),
-		kvKeys: nonNegativeInteger(value.kvKeys, `${label}.kvKeys`),
-		blobs: nonNegativeInteger(value.blobs, `${label}.blobs`),
-	})
-}
-
 function securityAuditEvent(input: unknown, label: string): SecurityAuditEvent {
 	const value = object(input, label)
 	shape(value, ['id', 'at', 'area', 'action', 'status', 'message'], ['mount', 'reason'], label)
@@ -2388,7 +2504,22 @@ function securityAuditEvent(input: unknown, label: string): SecurityAuditEvent {
 		area: literal(value.area, ['adminAccess', 'vault'], `${label}.area`),
 		action: literal(
 			value.action,
-			['authorize', 'verify', 'clear', 'preflight', 'unlock', 'rekey'],
+			[
+				'authorize',
+				'verify',
+				'clear',
+				'preflight',
+				'unlock',
+				'rekey',
+				'metadata',
+				'ensureHostKey',
+				'generateDeployKey',
+				'rotateDataKey',
+				'rotateHostKey',
+				'provision',
+				'export',
+				'compact',
+			],
 			`${label}.action`,
 		),
 		status: literal(value.status, ['success', 'failure', 'info'], `${label}.status`),

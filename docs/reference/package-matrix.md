@@ -16,7 +16,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 | `@pluxel/context`                | 独立宿主的上下文能力组合与惰性初始化内核               | [组合 Context host](./context-hosts.md)                      |
 | `@pluxel/services`               | 官方服务组合与单项服务（HTTP、命令与管理端点）         | [组合 Host 服务](../host/services.md)                        |
 | `@pluxel/workbench`              | 控制台 Content、View 与 Attachment 定义及前端 SDK      | [工作台视图](../workbench/view.md)                           |
-| `@pluxel/agent-sdk`              | Agent 源码查询、进程内操作、外部客户端与官方终端适配   | [Agent SDK](../development/agent-sdk.md)                     |
+| `@pluxel/agent-sdk`              | 插件与 schema 定位、部署 YAML 编辑、Host 脚本和客户端  | [Agent SDK](../development/agent-sdk.md)                     |
 | `@pluxel/host`                   | 宿主应用装配、静态/动态来源加载与运行策略              | [配置插件宿主](../host/configuration.md)                     |
 | `@pluxel/host-vite`              | 基于 Vite 的开发与生产运行支持、热更新与控制台驱动     | [CLI 与工具链](../development/tooling.md)                    |
 | `@pluxel/cli`                    | 项目管理、脚手架、编译构建、发行物打包与工作区治理工具 | [CLI 与工具链](../development/tooling.md)                    |

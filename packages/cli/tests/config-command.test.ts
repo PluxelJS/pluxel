@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, symlink, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
@@ -15,6 +15,11 @@ it('preflights the YAML file and the supplied built application without starting
 				join(root, 'node_modules/@pluxel', name),
 				'dir',
 			)
+		await symlink(
+			resolve(import.meta.dirname, '../../host/node_modules/valibot'),
+			join(root, 'node_modules/valibot'),
+			'dir',
+		)
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({ name: 'offline-test', version: '1.0.0', type: 'module' }),
@@ -23,38 +28,132 @@ it('preflights the YAML file and the supplied built application without starting
 			join(root, 'app.mjs'),
 			`
 import {Plugin,BasePlugin} from '@pluxel/core'
+import * as v from 'valibot'
+import {envBinding} from '@pluxel/host'
 import {__setPluginDefinition,__setPluginConfig,PLUGIN_LOWERING_ABI_VERSION} from '@pluxel/core/toolchain'
 const schema={'~standard':{version:1,vendor:'test',validate(input){return typeof input.count === 'bigint'?{value:input}:{issues:[{message:'Expected bigint',path:['count']}]}}}}
 export class Bot extends BasePlugin {init(){throw new Error('unexpected startup')}}
 Plugin()(Bot)
 __setPluginConfig(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema})
 __setPluginDefinition(Bot,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Bot'}})
-export default () => ({plugins:[{plugin:Bot}],prepare(){throw new Error('unexpected preparation')}})
+export class Chart extends BasePlugin {}
+Plugin()(Chart)
+__setPluginConfig(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,fieldName:'config',schema:v.object({label:v.optional(v.string(),'report')})})
+__setPluginDefinition(Chart,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'offline-test'},exportName:'Chart'}})
+export default (startup) => {
+	if (!startup.validateOnly) throw new Error('expected declaration-only mode')
+	return {
+		plugins:[
+			{plugin:Bot,envBindings:[envBinding({vault:{schema:v.object({token:v.string()}),mapping:{token:'PLUXEL_TEST_VAULT_TOKEN'}}})]},
+			{plugin:Chart},
+		],
+		prepare(){throw new Error('unexpected preparation')},
+	}
+}
 `,
 		)
 		const source = (count: string) =>
 			`version: 1\npluginNodes:\n  'package:offline-test::Bot':\n    config:\n      count: ${count}\n`
-		const validate = (...args: string[]) =>
+		const config = (command: string, ...args: string[]) =>
 			run(
 				process.execPath,
 				[
 					resolve(import.meta.dirname, '../dist/cli.mjs'),
 					'config',
-					'validate',
+					command,
 					'--root',
 					root,
 					...args,
 				],
 				{ cwd: root },
 			)
+		const validate = (...args: string[]) => config('validate', ...args)
 		await writeFile(join(root, 'pluxel.yaml'), source('!bigint 1'))
 		const structural = await validate()
 		expect(JSON.parse(structural.stdout)).toMatchObject({
 			document: { status: 'valid' },
 			nodes: [{ status: 'unverified' }],
 		})
-		const checked = await validate('--application', 'app.mjs')
-		expect(JSON.parse(checked.stdout).nodes[0].status).toBe('valid')
+		const checked = await validate('--application', 'app.mjs', '--no-env')
+		const direct = await run(
+			process.execPath,
+			[
+				'--input-type=module',
+				'--eval',
+				`import { validateDeploymentFile } from '@pluxel/agent-sdk'
+const file = { root: process.cwd(), file: 'pluxel.yaml' }
+const app = { ...file, application: 'app.mjs' }
+const structural = await validateDeploymentFile(file)
+const saved = await validateDeploymentFile(app)
+const draft = await validateDeploymentFile({ ...app, text: process.argv[1] })
+console.log(JSON.stringify({ structural, saved, draft }))`,
+				source('1'),
+			],
+			{ cwd: root },
+		)
+		const sdk = JSON.parse(direct.stdout)
+		expect(sdk.structural).toEqual(JSON.parse(structural.stdout))
+		expect(sdk.saved).toEqual(JSON.parse(checked.stdout))
+		expect(sdk.draft.status).toBe('invalid')
+		expect(sdk.draft.nodes[0]).toMatchObject({
+			node: 'package:offline-test::Bot',
+			status: 'invalid',
+			issues: [{ message: 'Expected bigint', line: 5 }],
+		})
+		expect(await readFile(join(root, 'pluxel.yaml'), 'utf8')).toBe(source('!bigint 1'))
+		expect(JSON.parse(checked.stdout)).toMatchObject({
+			status: 'unverified',
+			policy: { status: 'valid' },
+			nodes: [{ node: 'package:offline-test::Bot', status: 'valid' }, { status: 'valid' }],
+			vaultBindings: [{ node: 'package:offline-test::Bot', source: 'env', status: 'unverified' }],
+		})
+		await expect(
+			validate('--application', 'app.mjs', '--no-env', '--strict'),
+		).rejects.toMatchObject({
+			code: 1,
+			stdout: expect.stringContaining('PLUXEL_TEST_VAULT_TOKEN'),
+		})
+		await writeFile(join(root, 'test.env'), 'PLUXEL_TEST_VAULT_TOKEN=synthetic-fixture\n')
+		const strict = await validate(
+			'--application',
+			'app.mjs',
+			'--no-env',
+			'--strict',
+			'--env-file',
+			'test.env',
+		)
+		expect(JSON.parse(strict.stdout).vaultBindings).toEqual([])
+		expect(strict.stdout).not.toContain('synthetic-fixture')
+		const effective = await config(
+			'effective',
+			'--application',
+			'app.mjs',
+			'--node',
+			'package:offline-test::Bot',
+		)
+		expect(JSON.parse(effective.stdout).nodes[0].effective).toMatchObject({
+			input: { count: { $pluxel: ['bigint', '1'] } },
+			sources: [{ kind: 'saved', path: ['count'] }],
+		})
+		const schema = await config(
+			'schema',
+			'--application',
+			'app.mjs',
+			'--node',
+			'package:offline-test::Chart',
+		)
+		expect(JSON.parse(schema.stdout)).toMatchObject({
+			type: 'object',
+			properties: { label: { type: 'string' } },
+		})
+		await writeFile(
+			join(root, 'pluxel.yaml'),
+			"version: 1\npluginNodes:\n  'package:offline-test::Bot#fork=tenant':\n    deploy: true\n",
+		)
+		await expect(validate('--application', 'app.mjs', '--format', 'text')).rejects.toMatchObject({
+			code: 1,
+			stdout: expect.stringContaining('fork'),
+		})
 		for (const [input, stage, field, line] of [
 			[source('!not-a-tag 1'), 'yaml', 'count', 5],
 			[source('9007199254740993'), 'yaml', 'count', 5],

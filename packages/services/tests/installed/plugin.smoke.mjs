@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import { listHosts, runScript } from '@pluxel/agent-sdk/client'
+import { listHosts, runScript } from '@pluxel/agent-sdk'
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
 const require = createRequire(join(workspace, 'packages/host-vite/package.json'))
 const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)

@@ -12,7 +12,7 @@ configs.use(ObjectSchema) / owned PluginPart declarations
   → Management report / Workbench presentation
 ```
 
-公开声明、binding 和调用示例见[配置指南](../docs/plugin-development/configuration.md)。
+公开声明和 binding 见[配置指南](../docs/plugin-development/configuration.md)。Node 侧的部署文件查询、批量 patch 和候选预检见[Agent SDK](../docs/development/agent-sdk.md#预览校验和保存一批修改)。
 
 ## 第三方代码配置
 
@@ -35,7 +35,7 @@ Vault envelope/轮换和渲染预算属于各领域，不复制为 SDK 参数镜
 
 ## Host 管理用例
 
-`host.config` 提供 get、validate、patch、reset、apply、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
+`host.config` 提供 get、validate、patch、reset、apply、previewPendingPolicy、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
 
 | 所有者             | 持有内容                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------- |
@@ -65,11 +65,11 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 应用的 `document?: false | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`false` 表示会话输入，`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
 
-`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。根级 `vaultInventory` 是可选的 Host 观测结果。文件版本固定为 1。
+`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
 
 `js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。文本写入先检查源修订，按需用 YAML concrete syntax tree 定位变化字段并替换，随后重新读取候选并验证语义差异。无法准确定位或有未接纳的外部编辑时保留原文。原子替换仍需写出整个文件。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
-`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验配置域。两个条件在同一独占队列轮次内、产生副作用前核对。已部署 fork 的初始配置相同时可以重试；不同则报告冲突，后续编辑使用配置用例。自启策略遵循现有运行意图规则，调用方读取 status/report 确认实例状态。
+`host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。移除时先停止节点并结算其他服务的清理，随后一次写入 config 与策略的删除；声明的部署意图需要显式覆盖时，文件保留相应布尔禁用记录。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验通过 `host.config.status(node)` 取得的节点修订。两个条件在副作用前核对。其他服务的清理失败保留已停止的 fork，部署文档写入未确认时返回 `persistence_failed/unknown`。已部署 fork 的初始配置相同时可以重试，后续编辑使用配置用例。
 
 ## Static startup config
 
@@ -99,15 +99,15 @@ Host 在 Plugin admission 前通过 Core 的内部注入边界安装已校验的
 
 ## 外部保存配置
 
-Host 订阅部署文档后补读一次。纯配置变化经统一独占队列校验，只有全部可用目标通过后才发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释或生成的 Vault 清单不推进配置修订。观察期间发现策略或 fork 变化时，整批保留为 `pending-policy`。显式 `host.config.reload()` 或下次创建 Host 时采用同一份候选；重新读取也适用于没有 subscribe 的存储。 [文件观察](FS.md#共享文件与观察)
+Host 订阅部署文档后补读一次。同一时刻只运行一次观察，期间到达的通知合并为下一次读取。纯配置变化经统一独占队列校验，全部可用目标通过后发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释不推进配置修订。候选策略变化时，`previewPendingPolicy()` 给出保存策略的前后值和受影响配置路径，`reload({ expectedRevision })` 重新核对来源并接纳。外部策略与已验证配置在图确认回调一起发布。 [文件观察](FS.md#共享文件与观察)
 
-`host.config.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入；启动遇坏文档拒绝准备。listener 失败保留已保存 desired。关闭时先取消订阅，再排空已接纳的提交。
+`host.config.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入。启动遇语法或结构错误时拒绝准备。选择 `config.startupValidation: 'isolate'` 时，保留 schema 校验失败节点的原始记录，Core 启动报告标记该节点及其依赖方，默认应用启动判定允许管理面继续运行。关闭先取消订阅，再排空在途观察和已接纳提交。
 
 多个 Host 是否共享文件由实际 backend 决定。完整替换防止半文件读取，并发读改写仍可能丢失修改；expectedManagedRevision 只作用于本 Host，跨实例一致性业务使用数据库。公开说明见[共享文件](../docs/host/configuration.md#共享文件与外部修改)。
 
 ## 保存与应用
 
-patch/reset/field mutation 与 fork/catalog mutation 共用 coordinator exclusive queue。expectedManagedRevision 在任何副作用前比较本领域原始保存版本；只改被遮盖值推进 managedRevision，不推进 desired/applied revision 或通知 listener。
+patch/reset/field mutation 与 fork/catalog mutation 共用 coordinator exclusive queue。配置的 `expectedManagedRevision` 在副作用前比较目标节点的保存版本。`reset([])` 同样核验修订和只读前提。只改被遮盖值只推进该节点的保存修订。写入前发现外部编辑时尝试观察新输入，已验证的纯配置变更可成为调用方的下一次编辑基线。
 
 显式 `config.validate` 可带 `expectedManagedRevision`。Host 在同一队列中、构造候选和运行 schema 前检查版本，冲突返回 `revision_conflict`。预检结果描述候选配置，编辑器从保存回执或权威回读更新基线。
 
@@ -118,7 +118,7 @@ validate once → stage raw input + immutable output → flush raw input
   → publish confirmed input/output → notify addressed generation
 ```
 
-stage 对外不可见。flush 失败不发布候选，返回 persistence_failed/unknown，需检查实际 backing。首次 schema output 是保存前唯一结果，保存后不重复执行 schema。effective input/definition 未变的查询复用 cache；snapshot 同时绑定 record revision 和 immutable candidate identity，两者均匹配才可复用注入。
+stage 对外不可见。文本构造或写前校验失败返回 `invalid_input/unchanged`。已调用存储写入后收到失败，返回 `persistence_failed/unknown` 并保留最后确认的运行态。首次 schema output 是保存前唯一结果，保存后复用输出。同修订和同候选身份的并发验证共用结果。Core 原始输入与已验证输出分别读取。
 
 通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，`host.config.apply(owner, expectedDesiredRevision)` 重用已验证的快照，已采用直接返回，过期修订返回 `revision_conflict`。fork 的记录、revision、listener 各自隔离。查询回传最近一次配置采用的来源，失败回传已定位的声明路径；部署文件、远端管理、插件自写与显式重试共用这一通知。获授权的 Management 会话可订阅特定节点的修订。启动、停止、提交和重试会更新该节点的采用状态，订阅元数据引导客户端重读有效值。
 
@@ -132,11 +132,11 @@ Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 
 
 Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
-reject 停止后续通知，保留 framework-confirmed fields/revision，Plugin 继续 running，较早 listener 的副作用可保留。稳定错误码是 listener_not_registered、listener_failed、generation_changed。listener 自己保持幂等并收敛 desired，不等待会重新进入本 coordinator 的 mutation/restart/graph operation。withdrawal signal 不代表 operation timeout。
+reject 或 `{ restartRequired: true }` 停止后续通知，保留 framework-confirmed fields 和 revision。已产生的外部副作用由 listener 负责。返回的原因包括 `listener_not_registered`、`listener_failed`、`generation_changed` 和 `restart_required`。命令集合等初始化资源随显式换代采用。listener 自己保持幂等并收敛 desired，避免在通知中重新申请 coordinator。
 
 ## 输入接纳与成本
 
-RPC 从 unknown 校验 owner、mutation descriptor 和 fieldPath。原始树接纳上述 YAML 值域，拒绝 accessor、自定义类、稀疏数组、symbol、循环及危险键；fieldPath 非空、有界、安全。结构失败为 invalid_input，schema validation_failed 保留完整原始输入；未知 schema/programming error 继续 reject，不能按 message 猜分类。
+RPC 从 unknown 校验 owner、mutation descriptor 和数组形式的 fieldPath。Core 统一检查原始树、YAML 值和 Management 编码，包括最多 64 层嵌套、最长 256 字符的键、日期范围、集合复杂键和 `<<` 等保留键。结构失败为 invalid_input，schema validation_failed 保留完整原始输入。未知 schema/programming error 继续 reject。
 
 Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启动解析和每次确认落盘均随文档字节增长，已验证节点的普通配置查询复用缓存。附件读写须处理实际字节。每次明确 mutation 等待自身确认，不后台 debounce 或重试。部署文件预算为 8 MiB UTF-8，Base64 附件计入预算。[部署基准](../packages/host/bench/deployment.bench.ts) 对固定 1,000 个 fork 测量 Host 准备、启动和一次确认保存，允许调整活跃节点数与字段字节数。
 
@@ -157,6 +157,7 @@ Core 的 `configs.use()` 接受 Standard Schema。Workbench 读取 Valibot 的�
 - `packages/core/src/services/config/`：output、revision、validation cache。
 - `packages/core/src/plugins/composition/{PluginConfigs,ConfigUpdate}.ts`、`plugins/runtime/plugin-service/ConfigUpdate.ts`：声明与 generation listener。
 - `packages/host/src/{config-store,config-records,config-paths,input-mode,persistence,input-bindings,config}.ts`：原始输入、事务、来源和保存。
+- [离线文件编辑](../packages/host/src/deployment-file.ts)按定义关联节点并生成批量草稿。Host 与离线编辑共用配置 patch 语义和部署文本编辑器。[SDK 预检](../packages/agent-sdk/src/validation.ts)按调用方选择读取文件或草稿，装入应用时解析目标项目的 Host。
 - `packages/valibot-form/src/core/{fields,fieldData,rawInput}.ts` 负责字段提取、字段读取和原始输入投影。
 - `packages/rolldown/src/rolldown/plugins/{configSourcePlugin,staticConfigEnvironment}.ts`、`src/cli/static-config-environment-output.ts`：metadata 与 binding 编译。
 

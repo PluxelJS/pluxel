@@ -16,7 +16,7 @@ import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { projectRawInput, type Schema } from 'valibot-form'
 import { InputBindingError, type OwnedInputBindings } from './bindings'
-import { snapshotVaultBindings, validateVaultKey } from '@pluxel/core/internal'
+import { isConfigKey, snapshotVaultBindings, validateVaultKey } from '@pluxel/core/internal'
 import type { ApplicationEnvironment } from './application'
 import type { ResolvedHostOptions } from './node-declarations'
 import type { VaultBindingRecord } from '@pluxel/core/vault'
@@ -88,13 +88,7 @@ function vaultEntries(value: unknown, label: string): [string, unknown][] {
 	})
 }
 function segment(key: string): void {
-	if (
-		!key ||
-		key.length > 256 ||
-		key.includes('\0') ||
-		['__proto__', 'prototype', 'constructor'].includes(key)
-	)
-		fail('[host] Input binding contains an invalid field or record key')
+	if (!isConfigKey(key)) fail('[host] Input binding contains an invalid field or record key')
 }
 function unwrap(input: InputSchema): InputSchema & Record<string, unknown> {
 	let current = input as InputSchema & Record<string, unknown>
@@ -232,6 +226,7 @@ export async function resolveInputBindings(
 	application: OwnedInputBindings & { plugins: readonly PluginConstructor[] },
 	env: ApplicationEnvironment['env'],
 	readFile?: ReadInputFile,
+	unverifiedVault?: UnverifiedVaultInput[],
 ): Promise<ResolvedInputBindings> {
 	const records: PluginConfigRecordSnapshot[] = []
 	const declarationSources: ResolvedInputBindings['declarationSources'][number][] = []
@@ -239,6 +234,25 @@ export async function resolveInputBindings(
 	const vaultBindings: VaultBindingRecord[] = []
 	const seen = new Set<string>()
 	const bindings: ConfigBindingProof[] = []
+	const checkVault = async (
+		owner: PluginNodeAddress,
+		key: string,
+		source: 'file' | 'env',
+		value: () => Promise<unknown>,
+		namespace: string | undefined,
+	): Promise<void> => {
+		try {
+			vaultBindings.push({ owner, key, namespace, source, value: await value() })
+		} catch (error) {
+			if (
+				!unverifiedVault ||
+				!(error instanceof InputBindingError) ||
+				(error.code !== 'MISSING_INPUT' && error.code !== 'FILE_READ_FAILED')
+			)
+				throw error
+			unverifiedVault.push({ owner, source, key, namespace, reason: error.message })
+		}
+	}
 	const configTargets = new Map<string, (readonly string[])[]>()
 	const target = (plugin: PluginNodeAddress, kind: string, namespace = '', key = '') => {
 		const owner = parsePluginNodeAddress(plugin)
@@ -352,15 +366,16 @@ export async function resolveInputBindings(
 			const owner = target(binding.plugin, 'vault', binding.vault?.namespace, key)
 			if (typeof path !== 'string') fail('[host] Vault file bindings must name JSON files')
 			const declared = binding.vault!.schema
-			const raw = await readJson(path, readFile)
-			const entry: VaultBindingRecord = {
+			await checkVault(
 				owner,
 				key,
-				namespace: binding.vault?.namespace,
-				source: 'file',
-				value: await validateVault(declared, key, raw),
-			}
-			vaultBindings.push(entry)
+				'file',
+				async () => {
+					const raw = await readJson(path, readFile)
+					return validateVault(declared, key, raw)
+				},
+				binding.vault?.namespace,
+			)
 		}
 	}
 	for (const binding of envBindings) {
@@ -406,19 +421,28 @@ export async function resolveInputBindings(
 		for (const [key, mapping] of binding.vault?.mapping ?? []) {
 			const owner = target(binding.plugin, 'vault', binding.vault?.namespace, key)
 			const declared = binding.vault!.schema
-			const decoded = decode(vaultRecordSchema(declared, key), mapping, env, true)
-			const entry: VaultBindingRecord = {
+			await checkVault(
 				owner,
 				key,
-				namespace: binding.vault?.namespace,
-				source: 'env',
-				value: await validateVault(declared, key, decoded.value),
-			}
-			vaultBindings.push(entry)
+				'env',
+				async () => {
+					const decoded = decode(vaultRecordSchema(declared, key), mapping, env, true)
+					return validateVault(declared, key, decoded.value)
+				},
+				binding.vault?.namespace,
+			)
 		}
 	}
 	return { records, declarationSources, overlays, vaultBindings, bindings }
 }
+
+export type UnverifiedVaultInput = Readonly<{
+	owner: PluginNodeAddress
+	key: string
+	namespace?: string
+	source: 'file' | 'env'
+	reason: string
+}>
 
 /** Apply per-node deployment declarations before Host preparation, preserving configuration sources. */
 export async function resolveApplicationBindings(
@@ -426,12 +450,14 @@ export async function resolveApplicationBindings(
 	bindings: OwnedInputBindings,
 	env: ApplicationEnvironment['env'],
 	readFile?: ReadInputFile,
+	unverifiedVault?: UnverifiedVaultInput[],
 ): Promise<ResolvedHostOptions> {
 	if (bindings.envBindings.length === 0 && bindings.fileBindings.length === 0) return resolved
 	const inputs = await resolveInputBindings(
 		{ ...bindings, plugins: resolved.plugins },
 		env,
 		readFile,
+		unverifiedVault,
 	)
 	const bound = { ...resolved }
 	if (inputs.bindings.length > 0) bound.config = mergeConfigBindings(resolved.config, inputs)

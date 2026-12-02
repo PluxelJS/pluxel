@@ -369,3 +369,62 @@ it('rejects non-record transform outputs at the exact Part before publishing a c
 	})
 	expect(await host.config.get(node)).toEqual(before)
 })
+
+class LocalHelper extends PluginPart<OwnSettings> {}
+class OwnSettings extends PluginPart<LocalOwner> {
+	readonly helper = this.parts.use(LocalHelper)
+	readonly config = this.configs.use(v.object({ helper: v.optional(v.string(), 'local') }))
+
+	init() {
+		this.configs.onUpdate(this.config, ({ desired }) => {
+			return desired.helper === 'restart' ? { restartRequired: true } : undefined
+		})
+	}
+	read() {
+		return this.configs.get(this.config)
+	}
+	write(helper: string, expectedManagedRevision: string) {
+		return this.configs.patch(this.config, { set: { helper } }, { expectedManagedRevision })
+	}
+	restore(expectedManagedRevision: string) {
+		return this.configs.reset(this.config, { expectedManagedRevision })
+	}
+}
+
+@Plugin()
+class LocalOwner extends BasePlugin {
+	readonly settings = this.parts.use(OwnSettings)
+}
+
+it('injects and edits a Part field that shares a name with a configless child Part', async () => {
+	const node = LocalOwner.nodeAddress()
+	await using host = await createHost({
+		document: false,
+		plugins: [{ plugin: LocalOwner, autoStart: true }],
+	})
+	await host.start()
+	const current = () => (requirePluginService(host.ctx).getInstance(node) as LocalOwner).settings
+	expect(current().config.helper).toBe('local')
+	const before = await current().read()
+	if (before.ok === false) throw new Error(before.message)
+	const saved = await current().write('edited', before.managedRevision)
+	if (saved.ok === false) throw new Error(saved.message)
+	expect(saved).toMatchObject({ application: 'applied', managedInput: { helper: 'edited' } })
+	expect(current().config.helper).toBe('edited')
+	const pending = await current().write('restart', saved.managedRevision)
+	expect(pending).toMatchObject({
+		ok: true,
+		application: 'saved-not-applied',
+		applyFailure: { code: 'restart_required', path: [] },
+	})
+	expect(current().config.helper).toBe('edited')
+	await host.restartNode(node)
+	expect(current().config.helper).toBe('restart')
+	const latest = await current().read()
+	if (latest.ok === false) throw new Error(latest.message)
+	await expect(current().restore(latest.managedRevision)).resolves.toMatchObject({
+		ok: true,
+		config: { helper: 'local' },
+		managedInput: null,
+	})
+})

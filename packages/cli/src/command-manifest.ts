@@ -624,18 +624,66 @@ export const devCommandDefinition = {
 	]),
 } as const
 
+const configApplicationArgs = {
+	root: { type: 'string', default: '.', description: 'Deployment project root' },
+	application: { type: 'string', description: 'Precompiled ESM application' },
+	env: {
+		type: 'boolean',
+		default: true,
+		negatable: true,
+		description: 'Inherit process environment when resolving application bindings',
+	},
+	'env-file': { type: 'string', description: 'Overlay environment values from a file' },
+} as const
+
+const configFileArg = {
+	type: 'string',
+	default: 'pluxel.yaml',
+	description: 'YAML deployment file',
+} as const
+const configNodeArg = {
+	type: 'string',
+	required: true,
+	description: 'Canonical Plugin node reference',
+} as const
+
 export const configValidateDefinition = {
 	name: 'validate',
 	description: 'Validate an offline deployment file and report unverified plugin inputs',
 	args: {
-		file: { type: 'string', default: 'pluxel.yaml', description: 'YAML deployment file' },
-		root: { type: 'string', default: '.', description: 'Deployment project root' },
-		application: {
-			type: 'string',
-			description: 'Precompiled ESM application for schema and binding validation',
+		...configApplicationArgs,
+		file: configFileArg,
+		strict: { type: 'boolean', description: 'Fail if any result is unverified' },
+		format: {
+			type: 'enum',
+			default: 'json',
+			choices: ['json', 'text'],
+			description: 'Diagnostic output format',
 		},
 	},
 } as const
+
+export const configEffectiveDefinition = {
+	name: 'effective',
+	description: 'Show a Plugin node’s merged inputs, source paths and shadowed values',
+	args: {
+		...configApplicationArgs,
+		application: { ...configApplicationArgs.application, required: true },
+		file: configFileArg,
+		node: configNodeArg,
+	},
+} as const
+
+export const configSchemaDefinition = {
+	name: 'schema',
+	description: 'Print the Plugin node’s JSON input schema for an IDE',
+	args: {
+		...configApplicationArgs,
+		application: { ...configApplicationArgs.application, required: true },
+		node: configNodeArg,
+	},
+} as const
+
 export const configCommandDefinition = {
 	name: 'config',
 	description: 'Inspect offline plugin deployment configuration',
@@ -645,6 +693,20 @@ export const configCommandDefinition = {
 			lazy(
 				() => import('./commands/config').then((module) => module.validateCommand),
 				configValidateDefinition,
+			),
+		],
+		[
+			'effective',
+			lazy(
+				() => import('./commands/config').then((module) => module.configEffectiveCommand),
+				configEffectiveDefinition,
+			),
+		],
+		[
+			'schema',
+			lazy(
+				() => import('./commands/config').then((module) => module.configSchemaCommand),
+				configSchemaDefinition,
 			),
 		],
 	]),

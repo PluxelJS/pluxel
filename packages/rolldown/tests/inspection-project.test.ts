@@ -8,7 +8,7 @@ import {
 	inspectFile,
 	inspectProject,
 	type InspectionSection,
-} from '@pluxel/agent-sdk/source'
+} from '@pluxel/agent-sdk'
 
 const roots: string[] = []
 const mailReference = 'package:@fixture/mail::MailPlugin'
@@ -78,10 +78,52 @@ afterEach(async () => {
 })
 
 describe('project inspection public API', () => {
+	it('discovers multiple named packages in one paged query and preserves an explicit empty selection', async () => {
+		const { root } = await fixture()
+		const directory = join(root, 'plugins', 'alerts')
+		await mkdir(directory)
+		await writeFile(
+			join(directory, 'package.json'),
+			JSON.stringify({
+				name: '@fixture/alerts',
+				exports: { '.': { '@pluxel/source': './index.ts', default: './dist/index.js' } },
+			}),
+		)
+		await writeFile(
+			join(directory, 'index.ts'),
+			`
+import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class AlertPlugin extends BasePlugin {}
+`,
+		)
+		const packages = ['@fixture/mail', '@fixture/alerts']
+		const firstPage = await listPlugins({ root, packages, limit: 2 })
+		const first = available(firstPage.data)
+		expect(first.items.map((item) => item.reference)).toEqual([
+			'package:@fixture/alerts::AlertPlugin',
+			mailReference,
+		])
+		expect(first.nextCursor).toBeTypeOf('string')
+		const lastPage = await listPlugins({
+			root,
+			packages: [...packages.toReversed(), packages[0]!],
+			limit: 2,
+			cursor: first.nextCursor!,
+		})
+		const rest = available(lastPage.data)
+		expect(rest.items.map((item) => item.reference)).toEqual(['package:@fixture/mail::OtherPlugin'])
+		expect(rest.nextCursor).toBeNull()
+		const empty = await listPlugins({ root, packages: [] })
+		expect(available(empty.data).items).toEqual([])
+		await expect(listPlugins({ root, packages: ['../alerts'] })).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
+	})
+
 	it('lists package Plugins and locates repeated Part config without executing project code', async () => {
 		const { root, packageRoot } = await fixture()
 		const context = { root }
-		const listResult = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const listResult = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		const list = available(listResult.data)
 		expect(list.items.map((item) => item.exportName).sort()).toEqual(['MailPlugin', 'OtherPlugin'])
 		expect(list.nextCursor).toBeNull()
@@ -180,12 +222,12 @@ describe('project inspection public API', () => {
 		const { root, packageRoot } = await fixture()
 		const context = { root }
 		const before = await inspectPlugin(mailReference, { ...context, include: ['config'] })
-		const firstResult = await listPlugins({ ...context, packageName: '@fixture/mail', limit: 1 })
+		const firstResult = await listPlugins({ ...context, packages: ['@fixture/mail'], limit: 1 })
 		const first = available(firstResult.data)
 		expect(first.nextCursor).not.toBeNull()
 		const nextResult = await listPlugins({
 			...context,
-			packageName: '@fixture/mail',
+			packages: ['@fixture/mail'],
 			limit: 1,
 			cursor: first.nextCursor!,
 		})
@@ -204,12 +246,12 @@ describe('project inspection public API', () => {
 		await expect(
 			listPlugins({
 				...context,
-				packageName: '@fixture/mail',
+				packages: ['@fixture/mail'],
 				limit: 1,
 				cursor: first.nextCursor!,
 			}),
 		).rejects.toMatchObject({ code: 'cursor_stale' })
-		const renamed = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const renamed = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		expect(available(renamed.data).items.map((item) => item.exportName)).toEqual(['RenamedPlugin'])
 		expect(before.data.summary.exportName).toBe('MailPlugin')
 	})
@@ -236,9 +278,9 @@ describe('project inspection public API', () => {
 	it('captures query inputs before file IO so later caller edits cannot alter validation or scope', async () => {
 		const { root } = await fixture()
 		const context = { root }
-		const options = { packageName: '@fixture/mail', limit: 1 }
+		const options = { packages: ['@fixture/mail'], limit: 1 }
 		const pending = listPlugins({ ...context, ...options })
-		options.packageName = '@fixture/missing'
+		options.packages[0] = '@fixture/missing'
 		options.limit = 201
 		const result = await pending
 		expect(available(result.data).items).toHaveLength(1)

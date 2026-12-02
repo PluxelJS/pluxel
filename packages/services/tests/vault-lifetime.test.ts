@@ -103,7 +103,7 @@ it('drains an accepted transaction before generation stop and rejects retained K
 		expect(stopped).toBe(false)
 		await expect(kv.set('stale', true)).rejects.toThrow('stopped')
 		await expect(blob.remove()).rejects.toThrow('stopped')
-		await expect(ownerVault.flush()).rejects.toThrow('stopped')
+		await expect(kv.get('')).rejects.toThrow('stopped')
 		release.resolve()
 		await accepted
 		await stop

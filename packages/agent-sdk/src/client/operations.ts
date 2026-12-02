@@ -13,7 +13,7 @@ import {
 	type ScriptCode,
 	type ScriptControlSubmission,
 	type ScriptSubmission,
-} from '@pluxel/host/internal/agent/runtime'
+} from '@pluxel/host/internal/agent/protocol'
 import type { ScriptControlClient } from '@pluxel/host/internal/agent/transport'
 import {
 	connectDevInstance,
@@ -32,12 +32,8 @@ import {
 	parseRemoteEndpoint,
 	type ScriptReceipt,
 } from './receipt'
-import {
-	syncPluginControl as writePluginControl,
-	parseControlSyncSelection,
-	type ControlMaterialSource,
-	type ControlSyncResult,
-} from './materials'
+import type { ControlMaterialSource, ControlSyncResult } from './materials'
+import { parseControlSyncSelection } from './control-selection'
 import {
 	HostClientError,
 	type HostTarget,
@@ -451,9 +447,15 @@ export async function syncPluginControl(input: ControlSyncOptions): Promise<Cont
 				[Symbol.dispose]: () => connection[Symbol.dispose](),
 			}
 		}
-		return await connected(open, cancellation, (connection) =>
-			writePluginControl({ source: connection.source, out, ...selection, signal: cancellation }),
-		)
+		return await connected(open, cancellation, async (connection) => {
+			const { syncPluginControl: writePluginControl } = await import('./materials')
+			return writePluginControl({
+				source: connection.source,
+				out,
+				...selection,
+				signal: cancellation,
+			})
+		})
 	} catch (cause) {
 		throw failure(cause, 'control_sync_failed')
 	}

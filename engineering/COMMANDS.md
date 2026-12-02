@@ -6,7 +6,7 @@
 
 `@pluxel/services/commands` 的 `commands()` 为每台 Host 安装独立目录。Plugin 及其 Part 在各自的 `init()` 中登记，共享同一节点下的成员名空间。fork 各有自己的节点地址。命令内核在登记时编译输入、输出 schema 和可选 CLI 布局，成功结果在 owner invocation lease 内按输出 schema 校验并复制。
 
-每个候选代有自己的成员表。Core 的 `prepareCommit` 给出最终进入运行态和已经退出的代，服务依此准备节点映射，`publishCommit` 同步将其发布。启动中或失败的登记均不进入快照。`snapshot()` 返回按节点、成员名排序的冻结描述与目录 revision。同一份快照可用于离线检查。
+每个候选代有自己的成员表。Core 的同步 `publishCommit` 给出最终进入运行态和已经退出的代。目录在此时提交仍有效的登记，只有可见描述变化时才推进 revision。启动中或失败的登记均不进入快照。`snapshot()` 返回按节点、成员名排序的冻结描述与目录 revision。同一份快照可用于离线检查。
 
 `execute({ node, name }, input, context)` 查找当前已提交成员，缺失时返回 `COMMAND_NOT_FOUND`。`register()` 返回的句柄固定本次登记，撤回后返回 `PUBLICATION_GONE`。手动 `dispose()` 保留在途调用和同节点的其他成员。代停止时关闭接纳，取消在途调用并等待其释放 lease，再清理 owner 资源。
 
@@ -14,9 +14,11 @@
 
 ## 业务端点与生成包
 
-应用将已提交的描述映射为具名的 group 和 method。调用方的 `writeCommandPackage()` 和服务端的 `createCommandTarget()` 接受相同的映射。包只含公开成员的声明及描述。生成器先完成 schema、引用和 Cap’n Web 保留字段检查，再写入按内容寻址的文件，最后原子更新包入口。成员选择和公共命名由部署方提供。统一授权、命名和跨版本兼容策略见[导出标准的待定问题](proposals/COMMAND_PUBLICATION.md)。[导出用法](../docs/plugin-development/commands.md#从登记快照导出契约包)
+应用将已提交的描述映射为具名的 group 和 method。部署拥有选择规则，`selectCommandExports` 提供节点和 fork 的显式成员映射。`writeCommandPackage()` 和 `compileCommandExports()` 消费同一映射。生成器校验 schema、引用和 Cap’n Web 保留字段，在独占写锁下更新包入口并回收旧制品。工具通过 `commands.json` 的契约摘要检测旧包漂移。摘要涵盖方法名及 wire schema，描述、CLI 参数布局及安全注解可以独立修订。[导出用法](../docs/plugin-development/commands.md#从登记快照导出契约包)
 
-每个服务端会话在原生 `RpcTarget` 的 prototype 上安装具名方法。每次调用在接纳前读取当前导出范围，检查原目标及输入输出 schema，然后进入 Host 目录的执行边界。会话身份和权限由业务端点绑定。成功交付可投影的 JSON，失败通过 RPC 拒绝传播，公开的 `commandFailure` 移除本地 cause。外部 `pluxel cmd` 从包内清单取得方法和参数。接入 MCP 时由应用的 MCP server 选择 tools，并转调用已公开的业务方法。
+发布编译时构造原生 `RpcTarget` 的 prototype、公共清单与 schema 指纹。会话绑定已认证的执行上下文，每次调用检查当前允许范围与登记事实。受限发现使用同一范围过滤清单。接纳向 Host 目录传递会话或分组的取消信号。成功结果在 wire 边界经过保留字段和深度检查，公开失败剥离本地诊断。目录的 `subscribe()` 用于更新后续会话的编译结果。配置控制的成员通过配置保存的 `restart_required` 和节点换代采用。[部署入口](../docs/plugin-development/commands.md#提供业务端点)
+
+MCP 投影扩展操作者对已授权发布的只读观察，可转换工具名和自包含的 schema 引用。应用自己的 MCP server 拥有身份、工具选择和调用。发布继续采用 TypeBox 与严格 JSON 值。更换 Schema 生态等待稳定的 Standard JSON Schema 契约和具体消费方。
 
 ## 挂载与覆盖
 

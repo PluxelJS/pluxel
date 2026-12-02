@@ -10,6 +10,7 @@ export default defineConfig({
 		argv: './src/argv.ts',
 		sdk: './src/sdk.ts',
 		capnweb: './src/capnweb.ts',
+		mcp: './src/mcp.ts',
 		typebox: './src/typebox.ts',
 	},
 	dts: {

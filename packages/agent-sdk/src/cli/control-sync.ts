@@ -1,6 +1,6 @@
 import { parsePluginDefinitionReference } from '@pluxel/core'
-import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
-import { parseControlSyncSelection, type ControlSyncSelection } from '../client/materials'
+import { ScriptExecutionError } from '@pluxel/host/internal/agent/protocol'
+import { parseControlSyncSelection, type ControlSyncSelection } from '../client/control-selection'
 
 /** CLI references are the text representation of the client's standard definition addresses. */
 export function parseControlSyncArgs(

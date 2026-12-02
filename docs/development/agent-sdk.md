@@ -1,30 +1,105 @@
 ---
 title: Agent SDK
-description: 从源码或控制材料发现插件，选择进程内 Host 操作和外部 Node 客户端函数。
+description: 用普通 Node 脚本查插件、定位和编辑部署 YAML，或在运行中的 Host 内调用插件。
 ---
 
-`@pluxel/agent-sdk` 是 agent 和自动化程序的公共库，按代码执行的位置选择入口：
+| 脚本由谁执行             | 导入入口                 | 用途                                                                        |
+| ------------------------ | ------------------------ | --------------------------------------------------------------------------- |
+| 自己启动的 Node 24+ 进程 | `@pluxel/agent-sdk`      | 查 TypeScript 源码、已生成的 control 材料和部署 YAML，也可显式连接目标 Host |
+| Host 执行的 `Script`     | `@pluxel/agent-sdk/host` | 借用插件实例、调用业务方法、查看或修改运行中应用                            |
 
-| 入口                        | 执行环境                     | 调用                                                                                               |
-| --------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
-| `@pluxel/agent-sdk/source`  | Node，可读取项目源码         | `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject`                                    |
-| `@pluxel/agent-sdk/control` | Node，有构建或同步的控制材料 | `openControl`、`catalog.plugins` / `services`、`inspectPlugin` / `inspectService`、`inspectConfig` |
-| `@pluxel/agent-sdk/host`    | 已启动的 Host 内部           | `Script`、`ScriptSdk`、`ScriptError`、`createScriptScope`                                          |
-| `@pluxel/agent-sdk/client`  | 外部 Node 程序               | `listHosts`、`runScript`、`controlHmr`、`getScriptResult`、`cancelScript`、`syncPluginControl`     |
+在已安装 SDK 的项目里写普通 `.ts` 或 `.mjs` 文件，用 `node 文件名 参数…` 运行。包名、fork 选择、筛选条件和输出由脚本决定。`runScript` 等客户端操作会访问所选实例。升级现有脚本时，把原来的 `/source`、`/control`、`/client` 导入改为 `@pluxel/agent-sdk`，源码发现的 `packageName: name` 改为 `packages: [name]`。Host 脚本从 `/host` 取类型，插件的控制声明从各插件包自身的 `./control` 导入。
 
-包要求 Node 24 或更新版本，不提供混合根入口。源码查询和客户端函数直接用 `node tool.mjs` 调用；终端命令的选择见下节。代码调用无需启动 CLI，也不需要额外的 client 会话或脚本包装。
+## 按包名定位插件和已保存的配置
 
-## 终端命令
+把下面的内容保存成 `find-config.ts`，在应用目录运行 `node find-config.ts ./pluxel.yaml @pluxel/plugin-redis @pluxel/plugin-rates`。第一个参数选明实际部署文件，其余参数是要一起查询的包。
 
-`@pluxel/cli` 提供唯一的 `pluxel` 可执行入口，按需挂载 Agent SDK 拥有的 `script run/result/cancel/sync` 和 `dev instances/hmr/sync`。SDK 统一维护这些命令的帮助、参数、输入与凭据文件、receipt 保存、JSON 与进度输出和退出码。安装 SDK 本身只提供库，不增加可执行命令。
+```ts no-twoslash
+import { inspectPlugin, listPlugins, readDeploymentFile } from '@pluxel/agent-sdk'
 
-`pluxel dev` 的服务启动、复用和前台进程仍由 CLI 管理。`dev status` 对 Host 复用 SDK 发现，对 `scripts: false` 服务查询 Pitchfork；两者都不会启动服务。命令用法见[自动化脚本](./scripts.md)与[开发控制台](./dev-console.md)，普通 Node 程序直接使用下文的函数入口。
+const root = process.cwd()
+const [path, ...packages] = process.argv.slice(2)
+if (!path || !packages.length) throw new Error('Usage: find-config.ts FILE PACKAGE...')
+const file = await readDeploymentFile(path)
+let cursor: string | undefined
+do {
+	const { data } = await listPlugins({ root, packages, cursor })
+	if (data.status === 'unavailable') throw new Error(data.reason.message)
+	if (data.status === 'partial') console.warn(data.gaps)
+	for (const plugin of data.value.items) {
+		const report = await inspectPlugin(plugin.definition, { root, include: ['config'] })
+		console.dir(
+			{
+				definition: plugin.reference,
+				plugin: plugin.declaration,
+				schemas: report.data.sections.config,
+				saved: file
+					.nodesFor(plugin.definition)
+					.map(({ reference, location }) => ({ reference, location })),
+			},
+			{ depth: null },
+		)
+	}
+	cursor = data.value.nextCursor ?? undefined
+} while (cursor)
+```
+
+一个包可以导出多个插件。同一个 `definition` 既可查 Plugin/Part 的 schema，也可列出这份 YAML 中对应的默认节点和 fork。源码位置带绝对文件名，YAML 行列属于 `file.file`。对每个匹配节点，`managedInput` 保留已保存的稀疏配置及其原生值（如 bigint），只有策略的节点返回 `null`。用 `node.locate(['bots', 'support', 'enabled'])` 定位具体字段，缺键返回 `undefined`。指定 `application: { root: 'host', entry: 'src/app.ts' }` 并请求 `inputs` 可进一步定位应用源码里的 config 与 env/file 绑定。 [源码查询](./inspection.md)
+
+## 预览、校验和保存一批修改
+
+知道完整节点地址时可以直接从读文件开始。下面的脚本给 Redis 默认节点设置扫描批量，并删除 Rates 默认节点的本地覆盖，以便它重新继承配置。把脚本保存在应用目录，执行 `node patch-config.ts ./pluxel.yaml ./dist/app.mjs`。第二个参数指定用于校验的受信任预编译应用。
+
+```ts no-twoslash
+import {
+	readDeploymentFile,
+	patchDeploymentConfig,
+	validateDeploymentFile,
+	writeDeploymentFile,
+} from '@pluxel/agent-sdk'
+
+const [path, application] = process.argv.slice(2)
+if (!path || !application) throw new Error('Usage: patch-config.ts FILE BUILT_APPLICATION')
+const file = await readDeploymentFile(path)
+const draft = await patchDeploymentConfig(file, [
+	{ node: 'package:@pluxel/plugin-redis::RedisCacheBackendPlugin', set: { scanCount: 500 } },
+	{ node: 'package:@pluxel/plugin-rates::MemoryRatesBackendPlugin', remove: [['maxIdentities']] },
+])
+console.log(draft.diff)
+const report = await validateDeploymentFile({
+	root: process.cwd(),
+	file: draft.file,
+	text: draft.text,
+	application,
+})
+if (report.status !== 'valid') {
+	console.dir(report, { depth: null })
+	throw new Error('Candidate did not pass the full application preflight')
+}
+await writeDeploymentFile(draft)
+```
+
+`patchDeploymentConfig` 在内存构造候选文本。`set` 递归合并对象，数组等值整项替换，`remove` 按字段路径删除保存值。要批量改 fork，先用 `nodesFor(definition)` 筛选 `address.variant === 'fork'` 和所需 `forkId`，把选中的 `address` 直接传给 `node`。首个覆盖可以写入尚未有配置块的节点。配置编辑只涉及节点的 `config`，部署 fork 的策略见[宿主配置](../host/configuration.md#离线部署文件与在线采用)。
+
+`validateDeploymentFile({ root, file: draft.file, text: draft.text })` 可以只检查候选 YAML 和部署结构，此时有效文档的总体结果为 `unverified`，`report.document.status` 为 `valid`。显式提供 `application` 时，由 `root` 项目的 Host 装入受信任的预编译应用并执行 schema。Node 函数通过 `env` 接受需要的环境输入。
+
+`report.status` 汇总所有检查。任一检查失败即为 `invalid`，尚有未验证项时为 `unverified`，全部通过为 `valid`。脚本可以像示例一样要求完整验证，也可以选择按文档、策略、节点和 Vault 绑定的明细做决定。读取磁盘上已有文件时省略 `text`。查询有效输入和覆盖来源用 `includeEffective: true` 与具体 `node`，查询可表达的 JSON Schema 用 `deploymentConfigJsonSchema({ root, application, node })`。
+
+`writeDeploymentFile(draft)` 用生成草稿时的基线一次保存。遇到 `revision_conflict` 时重新读文件，按新内容重新决定变更。文件缺失时可在已有目录保存第一项配置。多个进程同时写同一文件时，由部署方安排单一写入者。成功保存后，运行实例的采用结果由 Host 报告。 [共享文件与外部修改](../host/configuration.md#共享文件与外部修改)
+
+仓库提供可运行的多包示例。以下命令只输出位置、差异和校验结果，加上 `--write` 才保存。它读取参数指定的文件并恢复两个默认节点已经保存的调优字段。 [完整示例](https://github.com/PluxelJS/pluxel/blob/main/projects/plugin-host/dev/patch-config.ts)
+
+```sh
+node projects/plugin-host/dev/patch-config.ts ./pluxel.yaml @pluxel/plugin-redis @pluxel/plugin-rates
+```
 
 ## 查询源码
 
-`/source` 接收显式工作区，每次调用自行结算，见[源码查询](./inspection.md)。它使用 Rolldown 的共享静态分析器，不创建 Host、脚本执行器或远端连接。同一个标准 definition 可来自源码发现、生成控制入口或运行节点的 `address.definition`。
+`inspectPlugin`、`listPlugins`、`inspectFile` 和 `inspectProject` 直接读取指定工作区。返回的位置可以打开到作者源码，其中 `partial` 和 `unavailable` 携带无法静态定位的原因。要检查已同步或构建的接口，使用 `using catalog = await openControl(directory)`，再用 `catalog.inspectPlugin`、`catalog.inspectService` 或 `catalog.inspectConfig` 查业务签名和配置。 [源码查询](./inspection.md) · [按需浏览业务接口](./plugin-control.md#按需浏览业务接口)
 
-要给已有的应用写脚本，从 `/control` 打开一次构建或同步的材料。用生成的 `catalog.json` 按成员名找插件或服务，再按完整 definition 查方法签名、关联类型和导入语句。插件也可查配置，服务会标出访问范围。见[按需浏览业务接口](./plugin-control.md#按需浏览业务接口)。
+## 终端命令
+
+`vp exec pluxel config validate --file ./pluxel.yaml` 适合在终端或 CI 中使用退出码。命令从 SDK 取得与普通 Node 相同的报告，再处理环境参数、显示格式和 `--strict` 退出条件。`script run/result/cancel/sync` 和 `dev instances/hmr/sync` 也使用 SDK。`pluxel dev` 的服务启动由 CLI 和 Pitchfork 管理。 [配置预检](../host/configuration.md#离线部署文件与在线采用) · [自动化脚本](./scripts.md) · [开发控制台](./dev-console.md)
 
 ## 操作进程内的 Host
 
@@ -42,7 +117,7 @@ scope 关闭时排空已接纳的操作，Host 的寿命由创建者管理。`/h
 
 ## 从 Node 连接现有 Host
 
-`/client` 的函数接收显式目标，每次调用自行关闭连接。目标二选一：
+Node 根入口的客户端函数接受显式目标，每次调用自行关闭连接。可使用本地开发实例或远端部署。
 
 - 本地 `{ root?, profile?, instance? }`：从 `root`（省略时为当前目录）查找项目已有的 `pluxel.dev` 配置，选择匹配的 Vite 实例；没有实例时返回错误，不启动服务。
 - 远端 `{ endpoint, credentials? }`：连接显式 endpoint，沿用 Management 认证。`credentials` 接收 `password`、`code` 或已有的 `cookie`；凭据文件由调用方读取。
@@ -50,7 +125,7 @@ scope 关闭时排空已接纳的操作，Host 的寿命由创建者管理。`/h
 本地发现返回 `{ workspace, root, profile?, instances }`。多个匹配实例时，执行操作要求明确选择 `instance`；返回的实例信息不包含控制台 nonce 或 socket 路径。坏记录或协议不匹配会明确失败，`failure.context` 提供记录路径与期望/实际协议；已知 `instance` 和原 receipt 只读取所属记录，仍验证目录权限与目标握手。
 
 ```js
-import { listHosts } from '@pluxel/agent-sdk/client'
+import { listHosts } from '@pluxel/agent-sdk'
 
 const discovery = await listHosts({ root: process.cwd() })
 console.log(discovery.instances)
@@ -60,7 +135,7 @@ console.log(discovery.instances)
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { runScript, HostClientError } from '@pluxel/agent-sdk/client'
+import { runScript, HostClientError } from '@pluxel/agent-sdk'
 
 try {
 	const { receipt, run } = await runScript({
@@ -83,7 +158,7 @@ try {
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { getScriptResult, cancelScript } from '@pluxel/agent-sdk/client'
+import { getScriptResult, cancelScript } from '@pluxel/agent-sdk'
 
 const receipt = await readFile('./task.receipt', 'utf8')
 const current = await getScriptResult(receipt)

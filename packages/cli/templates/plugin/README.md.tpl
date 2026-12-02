@@ -47,4 +47,10 @@ lint suppressions, types, tests, and the production plugin build. Core is a peer
 and test tooling stays in development dependencies. `pnpm-workspace.yaml` owns their shared compatible
 ranges through the catalog and explicitly allows the esbuild install script required by the toolchain.
 
+In a Node script, import `listPlugins` from `@pluxel/agent-sdk` and pass
+`{ root: process.cwd(), packages: ['{{packageName}}'] }` to locate the plugin declarations.
+Use their definitions to find schema sources and matching nodes in a consumer's deployment YAML.
+The [Agent SDK guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/agent-sdk.md)
+shows how to preview, validate and save a batch of edits.
+
 To inspect this plugin in a running consumer, use `vp exec pluxel dev status --root <app-project>` to find the application’s Vite root. Save the script inside that root and run `vp exec pluxel script run <script-path> --root <app-project>`. The script path is relative to your current directory. Choose a profile with `--profile <name>` when needed and add `--instance <id>` if several instances match. Query or cancel the run using its receipt. The development skill covers HMR batches for edits to a running consumer.

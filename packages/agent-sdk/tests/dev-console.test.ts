@@ -4,7 +4,7 @@ import {
 	cancelScript,
 	listHosts,
 	HostClientError,
-} from '@pluxel/agent-sdk/client'
+} from '@pluxel/agent-sdk'
 import { SCRIPT_PROTOCOL } from '@pluxel/host/internal/agent/runtime'
 import { chmod, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'

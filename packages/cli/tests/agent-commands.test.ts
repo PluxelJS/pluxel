@@ -219,7 +219,7 @@ it('renders command discovery and leaf help without loading clients or compilers
 		guard,
 		`import {registerHooks} from 'node:module'
 registerHooks({resolve(specifier, context, next) {
- if(['@pluxel/host','@pluxel/rolldown','@pluxel/services','@pluxel/agent-sdk/client','@pluxel/agent-sdk/internal/client'].some(name=>specifier===name||specifier.startsWith(name+'/'))) throw new Error('Help loaded '+specifier)
+ if(specifier==='@pluxel/agent-sdk'||['@pluxel/host','@pluxel/rolldown','@pluxel/services','@pluxel/agent-sdk/internal/client'].some(name=>specifier===name||specifier.startsWith(name+'/'))) throw new Error('Help loaded '+specifier)
  return next(specifier,context)
 }})
 `,
@@ -229,6 +229,8 @@ registerHooks({resolve(specifier, context, next) {
 		['dev'],
 		['script'],
 		['script', 'run'],
+		['config', 'validate'],
+		['config', 'schema'],
 		['dev', 'status'],
 		['dev', 'hmr'],
 		['docs'],

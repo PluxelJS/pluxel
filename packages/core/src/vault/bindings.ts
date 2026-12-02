@@ -2,8 +2,44 @@ import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import { parsePluginNodeAddress } from '../plugins/runtime/identity'
 import { VaultError } from './error'
 import { validateKey } from './paths'
-import type { VaultBindingRecord, VaultMetadataScope } from './types'
+import type { VaultBindingRecord, VaultListOptions, VaultMetadataScope, VaultScope } from './types'
 import { cloneJson, freezeJson } from './value'
+
+function fields(input: unknown, allowed: readonly string[], label: string): void {
+	if (
+		!input ||
+		typeof input !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(input))
+	)
+		throw new VaultError('INVALID_CONFIG', 'Vault ' + label + ' must be a plain object.')
+	for (const key of Reflect.ownKeys(input)) {
+		const field = Object.getOwnPropertyDescriptor(input, key)!
+		if (
+			typeof key !== 'string' ||
+			!allowed.includes(key) ||
+			!field.enumerable ||
+			!('value' in field)
+		)
+			throw new VaultError('INVALID_CONFIG', 'Unknown or invalid Vault ' + label + ' field.')
+	}
+}
+
+function ownerOf(input: VaultScope): VaultScope {
+	if (input.namespace !== undefined) validateKey(input.namespace)
+	try {
+		return Object.freeze({
+			owner: parsePluginNodeAddress(input.owner),
+			...(input.namespace === undefined ? {} : { namespace: input.namespace }),
+		})
+	} catch {
+		throw new VaultError('INVALID_CONFIG', 'Vault scope requires a canonical node address.')
+	}
+}
+
+export function snapshotVaultScope(input: VaultScope): VaultScope {
+	fields(input, ['owner', 'namespace'], 'scope')
+	return ownerOf(input)
+}
 
 /** Capture deployment inputs before Host IO and reject conflicting authoritative records. */
 export function snapshotVaultBindings(
@@ -48,34 +84,39 @@ export function snapshotVaultBindings(
 
 /** Snapshot the exact owner and name categories the caller may enumerate. */
 export function snapshotVaultMetadataScope(scope: VaultMetadataScope): VaultMetadataScope {
-	if (
-		!scope ||
-		typeof scope !== 'object' ||
-		![Object.prototype, null].includes(Object.getPrototypeOf(scope))
-	)
-		throw new VaultError('INVALID_CONFIG', 'Vault metadata scope must be a plain object.')
-	for (const key of Reflect.ownKeys(scope)) {
-		const field = Object.getOwnPropertyDescriptor(scope, key)!
-		if (
-			typeof key !== 'string' ||
-			!['owner', 'namespace', 'kv', 'blobs'].includes(key) ||
-			!field.enumerable ||
-			!('value' in field)
-		)
-			throw new VaultError('INVALID_CONFIG', 'Unknown or invalid Vault metadata scope field.')
-	}
-	const { owner, namespace, kv, blobs } = scope
+	fields(scope, ['owner', 'namespace', 'kv', 'blobs'], 'metadata scope')
+	const { kv, blobs } = scope
 	if (
 		(kv !== undefined && typeof kv !== 'boolean') ||
 		(blobs !== undefined && typeof blobs !== 'boolean') ||
 		(kv !== true && blobs !== true)
 	)
 		throw new VaultError('INVALID_CONFIG', 'Select KV or blobs for Vault metadata.')
-	if (namespace !== undefined) validateKey(namespace)
 	return Object.freeze({
-		owner: parsePluginNodeAddress(owner),
-		...(namespace === undefined ? {} : { namespace }),
+		...ownerOf(scope),
 		kv: kv === true,
 		blobs: blobs === true,
 	})
+}
+
+export function validatePrefix(prefix: string): void {
+	if (
+		typeof prefix !== 'string' ||
+		prefix.length > 512 ||
+		/[\uD800-\uDFFF]/u.test(prefix) ||
+		[...prefix].some((character) => character.charCodeAt(0) < 32)
+	)
+		throw new VaultError('INVALID_CONFIG', 'Invalid Vault prefix.')
+}
+
+export function snapshotVaultList(options: VaultListOptions = {}): VaultListOptions {
+	fields(options, ['prefix', 'after', 'limit', 'signal'], 'list options')
+	if (options.prefix !== undefined) validatePrefix(options.prefix)
+	if (options.after !== undefined) validateKey(options.after)
+	if (
+		options.limit !== undefined &&
+		(!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 1000)
+	)
+		throw new VaultError('INVALID_CONFIG', 'Vault list limit must be between 1 and 1000.')
+	return { ...options }
 }

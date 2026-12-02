@@ -1,3 +1,4 @@
+import { setTimeout as nativeDelay } from 'node:timers/promises'
 import {
 	commands,
 	Commands,
@@ -172,9 +173,7 @@ describe('CommandsService', () => {
 						handlerSignal = signal
 						identitySignal = permissionContext.signal
 						started.resolve()
-						await new Promise<never>((_resolve, reject) => {
-							signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-						})
+						await nativeDelay(30_000, undefined, { signal })
 						return Result.ok(null)
 					},
 				})
@@ -881,5 +880,56 @@ describe('CommandsService', () => {
 			lifecycleState: 'running',
 		})
 		expect({ providerStarts, consumerStarts }).toEqual({ providerStarts: 2, consumerStarts: 2 })
+	})
+})
+
+it('keeps empty publications out of the catalog and reports only committed revisions', async () => {
+	const prepared = Promise.withResolvers<void>()
+	const publish = Promise.withResolvers<void>()
+	const barrier = defineHostService({
+		name: 'CommandEmptyPublicationBarrier',
+		provides: [],
+		lifecycle: () => ({
+			async prepareCommit({ started }) {
+				if (started.length === 0) return
+				prepared.resolve()
+				await publish.promise
+			},
+		}),
+	})
+	const onInvoke = vi.fn()
+	await using host = await createServiceInternalTestHarness({
+		services: [commands({ onInvoke }), barrier],
+	})
+	const catalog = host.ctx.service(Commands)
+	const seen: number[] = []
+	using _subscription = {
+		[Symbol.dispose]: catalog.subscribe((revision) => {
+			seen.push(revision)
+		}),
+	}
+	const initial = catalog.snapshot()
+	let registration!: HostCommandRegistration<{}, { value: string }>
+	@Plugin()
+	class Volatile extends BasePlugin {
+		override init() {
+			registration = this.ctx.service(Commands).register(valueDefinition('present'))
+		}
+	}
+	lowerTestPlugin(Volatile)
+	host.add(Volatile).start(Volatile)
+	const committing = host.commit()
+	await prepared.promise
+	registration.dispose()
+	publish.resolve()
+	await committing
+	expect(catalog.snapshot()).toBe(initial)
+	expect(seen).toEqual([])
+	expect(onInvoke).not.toHaveBeenCalled()
+	await expect(catalog.execute(undefined as never, {}, call)).resolves.toMatchObject({
+		error: { code: 'COMMAND_NOT_FOUND' },
+	})
+	await expect(catalog.execute(undefined as never, {}, {} as never)).resolves.toMatchObject({
+		error: { code: 'INTERNAL' },
 	})
 })

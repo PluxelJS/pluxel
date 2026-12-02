@@ -7,7 +7,8 @@ export type Schema = TSchema
 export type Infer<S extends Schema> = StaticDecode<S>
 /** JSON value accepted and returned by public command boundaries. */
 export type Wire<S extends Schema> = Static<S>
-export type ObjectSchema = TObject
+/** Direct object schemas and self-contained references to an object schema. */
+export type ObjectSchema = TObject | (TSchema & { readonly $ref: string })
 
 export type ValidationIssue = {
 	/** Path segments from the command root to the invalid value. Omitted for command-wide issues. */
@@ -35,28 +36,7 @@ export function issue(
 	}
 }
 
-export function constraint(
-	path: string | number | Array<string | number>,
-	message: string,
-	options?: { code?: string; meta?: Record<string, unknown> },
-): ValidationIssue {
-	return issue(message, {
-		path: Array.isArray(path) ? path : [path],
-		code: options?.code ?? 'constraint',
-		...(options?.meta ? { meta: options.meta } : {}),
-	})
-}
-
-export type CommandErrorCode =
-	| 'COMMAND_CONFIG'
-	| 'COMMAND_NOT_FOUND'
-	| 'ARGUMENT_SYNTAX'
-	| 'INPUT_VALIDATION'
-	| 'FORBIDDEN'
-	| 'ABORTED'
-	| 'TIMEOUT'
-	| 'DEPENDENCY'
-	| 'INTERNAL'
+export type CommandErrorCode = 'COMMAND_CONFIG' | 'ARGUMENT_SYNTAX'
 
 export type CommandErrorKind = 'expected' | 'fault'
 
@@ -84,7 +64,6 @@ type CommandErrorDetailsByCode = {
 		/** Schema location for configuration failures that apply below a top-level field. */
 		path?: Array<string | number>
 	}
-	COMMAND_NOT_FOUND?: { name?: string; input?: string; suggestions?: readonly string[] }
 	ARGUMENT_SYNTAX?: {
 		reason?: ArgumentSyntaxReason
 		parameter?: string
@@ -94,24 +73,12 @@ type CommandErrorDetailsByCode = {
 		/** Closed string values accepted by the parameter. */
 		allowedValues?: readonly string[]
 	}
-	INPUT_VALIDATION?: { issues: ValidationIssue[] }
-	FORBIDDEN?: { permission?: string; reason?: string }
-	ABORTED?: undefined
-	TIMEOUT?: { now?: number; deadlineMs?: number }
-	DEPENDENCY?: { service?: string; command?: string; retryable?: boolean; causeCode?: string }
-	INTERNAL?: Record<string, unknown>
 }
 
 export type CommandErrorDetails<C extends CommandErrorCode = CommandErrorCode> =
 	C extends keyof CommandErrorDetailsByCode
 		? NonNullable<CommandErrorDetailsByCode[C]> | undefined
 		: Record<string, unknown> | undefined
-
-function kindOfCommandError(code: CommandErrorCode): CommandErrorKind {
-	return code === 'COMMAND_CONFIG' || code === 'DEPENDENCY' || code === 'INTERNAL'
-		? 'fault'
-		: 'expected'
-}
 
 export class CommandError<C extends CommandErrorCode = CommandErrorCode> extends Error {
 	readonly code: C
@@ -134,22 +101,10 @@ export class CommandError<C extends CommandErrorCode = CommandErrorCode> extends
 		)
 		this.name = 'CommandError'
 		this.code = code
-		this.kind = kindOfCommandError(code)
+		this.kind = code === 'COMMAND_CONFIG' ? 'fault' : 'expected'
 		this.publicMessage = publicMessage
 		this.details = options?.details
 	}
-}
-
-export function toCommandError(
-	error: unknown,
-	fallbackCode: CommandErrorCode,
-	fallbackPublicMessage: string,
-): CommandError {
-	if (error instanceof CommandError) return error
-	return new CommandError(fallbackCode, fallbackPublicMessage, {
-		message: error instanceof Error ? error.message : fallbackPublicMessage,
-		cause: error,
-	})
 }
 
 /**
@@ -169,6 +124,26 @@ export type CommandContextArgs<Ctx extends CommandContext> = CommandContext exte
 	? [context?: Ctx]
 	: [context: Ctx]
 
+export type CommandJsonValue =
+	| null
+	| string
+	| number
+	| boolean
+	| readonly CommandJsonValue[]
+	| {
+			readonly [key: string]: CommandJsonValue
+	  }
+
+/** Descriptive hints for callers. Authorization and idempotency remain application contracts. */
+export type CommandAnnotations = {
+	readonly readOnly?: boolean
+	readonly destructive?: boolean
+	readonly idempotent?: boolean
+	readonly deprecated?: boolean
+	readonly title?: string
+	readonly tags?: readonly string[]
+}
+
 export type CommandFailure = {
 	readonly message: string
 	readonly cause?: unknown
@@ -181,18 +156,11 @@ export type CommandFailure = {
 				readonly message: string
 			}[]
 	  }
-	| { readonly code: 'REJECTED'; readonly reason: string }
+	| { readonly code: 'REJECTED'; readonly reason: string; readonly details?: CommandJsonValue }
+	| { readonly code: 'FORBIDDEN' | 'TIMEOUT' | 'DEPENDENCY'; readonly retryable?: boolean }
+	| { readonly code: 'PUBLICATION_GONE'; readonly expectedDigest?: string }
 	| {
-			readonly code:
-				| 'FORBIDDEN'
-				| 'COMMAND_NOT_FOUND'
-				| 'PUBLICATION_GONE'
-				| 'ABORTED'
-				| 'TIMEOUT'
-				| 'DEPENDENCY'
-				| 'INTERNAL'
-				| 'OUTPUT_ENCODING'
-				| 'OUTPUT_LIMIT'
+			readonly code: 'COMMAND_NOT_FOUND' | 'ABORTED' | 'INTERNAL' | 'OUTPUT_ENCODING'
 	  }
 )
 
@@ -201,10 +169,12 @@ export type CommandDescriptor = {
 	readonly description: string
 	readonly inputSchema: Readonly<Record<string, unknown>>
 	readonly cli?: ArgvBinding<any>
+	readonly annotations?: CommandAnnotations
 }
 
 export type PublishedCommandDescriptor = CommandDescriptor & {
 	readonly outputSchema: Readonly<Record<string, unknown>>
+	readonly rejectionDetailsSchema?: Readonly<Record<string, unknown>>
 }
 
 type ReadonlyWire<T> = T extends readonly (infer Item)[]
@@ -219,7 +189,11 @@ export type PublishedCommandConfig<
 	SIn extends ObjectSchema,
 	SOut extends Schema,
 	Ctx extends CommandContext = CommandContext,
-> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx> & { readonly output: SOut }
+> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx> & {
+	readonly output: SOut
+	/** Wire schema for optional public REJECTED details. */
+	readonly rejectionDetails?: Schema
+}
 
 export type DefineCommandConfig<
 	SIn extends ObjectSchema,
@@ -230,6 +204,7 @@ export type DefineCommandConfig<
 	readonly description: string
 	readonly input: SIn
 	readonly cli?: ArgvBinding<Wire<NoInfer<SIn>>>
+	readonly annotations?: CommandAnnotations
 	readonly execute: (
 		input: Infer<SIn>,
 		context: Ctx,

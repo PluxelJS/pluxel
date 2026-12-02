@@ -11,10 +11,15 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { createHost } from '@pluxel/host'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { Result } from '@pluxel/commands'
-import { createCommandTarget } from '@pluxel/commands/capnweb'
+import { compileCommandExports, sanitizeCommandRpcError } from '@pluxel/commands/capnweb'
 import { writeCommandPackage } from '@pluxel/commands/sdk'
 import { Type, obj } from '@pluxel/commands/typebox'
-import { Commands, commands, type CommandCatalogSnapshot } from '@pluxel/services/commands'
+import {
+	Commands,
+	commands,
+	selectCommandExports,
+	type CommandCatalogSnapshot,
+} from '@pluxel/services/commands'
 import { createContext } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
 
@@ -59,11 +64,16 @@ it('uses a package generated from the script snapshot to pipeline calls to a rea
 	const catalog = scope.sdk.ctx.service(Commands)
 	// This fixture's deployment selects two public methods. The third stays local.
 	function select(snapshot: CommandCatalogSnapshot) {
-		const read = snapshot.descriptors.find((d) => d.name === 'read')
-		const size = snapshot.descriptors.find((d) => d.name === 'size')
-		if (!read || !size) throw new Error('Reports unavailable')
-		return { reports: { read, size } }
+		return selectCommandExports(snapshot, [
+			{
+				node: Reports.nodeAddress(),
+				group: 'reports',
+				members: { read: 'read', size: 'size' },
+			},
+		])
 	}
+	const publication = await compileCommandExports(select(catalog.snapshot()))
+
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-host-command-package-'))
 	const out = join(root, 'node_modules/app-commands')
 	const calls: string[] = []
@@ -71,14 +81,14 @@ it('uses a package generated from the script snapshot to pipeline calls to a rea
 	const server = createServer((req, res) => {
 		posts++
 		const permissionContext = createContext('job:reader')
-		const target = createCommandTarget(
-			() => select(catalog.snapshot()),
-			(command, input) => {
+		const target = publication.openSession(
+			(command, input, { signal }) => {
 				calls.push(command.name)
-				return catalog.execute(command, input, { permissionContext })
+				return catalog.execute(command, input, { permissionContext, signal })
 			},
+			{ current: () => select(catalog.snapshot()) },
 		)
-		void nodeHttpBatchRpcResponse(req, res, target)
+		void nodeHttpBatchRpcResponse(req, res, target, { onSendError: sanitizeCommandRpcError })
 	})
 	try {
 		await writeCommandPackage(select(catalog.snapshot()), { name: 'app-commands', out })
@@ -86,7 +96,10 @@ it('uses a package generated from the script snapshot to pipeline calls to a rea
 		const published = JSON.parse(
 			await readFile(join(out, manifest.exports['./commands.json']), 'utf8'),
 		)
-		expect(published.map((entry: { method: string }) => entry.method)).toEqual(['read', 'size'])
+		expect(published.commands.map((entry: { method: string }) => entry.method)).toEqual([
+			'read',
+			'size',
+		])
 		const require = createRequire(import.meta.url)
 		await symlink(
 			dirname(dirname(require.resolve('capnweb'))),
@@ -145,4 +158,19 @@ try {
 		await new Promise<void>((done) => server.close(() => done()))
 		await rm(root, { recursive: true, force: true })
 	}
+})
+
+it('rejects invalid export rules even when the selected node is offline', () => {
+	const empty: CommandCatalogSnapshot = Object.freeze({
+		revision: 0,
+		descriptors: Object.freeze([]),
+	})
+	expect(() =>
+		selectCommandExports(empty, [{ node: Reports.nodeAddress(), group: '   ', members: '*' }]),
+	).toThrow('group')
+	expect(() =>
+		selectCommandExports(empty, [
+			{ node: Reports.nodeAddress(), group: 'reports', members: { '': 'read' } },
+		]),
+	).toThrow('nonempty')
 })

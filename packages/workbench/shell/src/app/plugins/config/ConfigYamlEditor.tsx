@@ -1,4 +1,4 @@
-import { Button, Group, Stack, Text, Textarea } from '@mantine/core'
+import { Alert, Button, Group, Stack, Text, Textarea } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { PluginNodeAddress } from '@pluxel/core'
@@ -12,6 +12,16 @@ import {
 } from './usePluginConfig'
 
 type Baseline = { text: string; revision: string; keys: readonly string[] }
+
+async function readBaseline(snapshot: PluginConfigSnapshot): Promise<Baseline> {
+	const input = snapshot.managedInput ?? {}
+	const { stringifyConfigYaml } = await import('@pluxel/host/config-yaml')
+	return {
+		text: await stringifyConfigYaml(input),
+		revision: snapshot.managedRevision,
+		keys: Object.keys(input),
+	}
+}
 
 export function ConfigYamlEditor({
 	owner,
@@ -29,46 +39,66 @@ export function ConfigYamlEditor({
 	const [baseline, setBaseline] = useState<Baseline>()
 	const [draft, setDraft] = useState<string>()
 	const [pending, setPending] = useState(false)
+	const [conflicted, setConflicted] = useState(false)
 	const [message, setMessage] = useState('')
 	const guard = useRef(false)
+	const submittedSnapshot = useRef<PluginConfigSnapshot | undefined>(undefined)
 	const dirty = draft !== undefined && draft !== baseline?.text
+	const newerRevision = baseline !== undefined && baseline.revision !== snapshot.managedRevision
+
 	useEffect(() => {
-		let current = true
-		async function renderBaseline() {
-			const input = snapshot.managedInput ?? {}
+		if (
+			dirty ||
+			pending ||
+			baseline?.revision === snapshot.managedRevision ||
+			submittedSnapshot.current === snapshot
+		)
+			return
+		let active = true
+		async function refreshBaseline() {
 			try {
-				const codec = await import('@pluxel/host/config-yaml')
-				const text = await codec.stringifyConfigYaml(input)
-				if (current) {
-					setBaseline({ text, revision: snapshot.managedRevision, keys: Object.keys(input) })
-					setDraft(undefined)
-				}
+				const next = await readBaseline(snapshot)
+				if (!active) return
+				setBaseline(next)
+				setDraft(undefined)
 			} catch (error) {
-				if (current) setMessage(String(error))
+				if (active) setMessage(error instanceof Error ? error.message : String(error))
 			}
 		}
-		if (!dirty && !pending) void renderBaseline()
+		void refreshBaseline()
 		return () => {
-			current = false
+			active = false
 		}
-	}, [snapshot, dirty, pending])
+	}, [baseline?.revision, snapshot, dirty, pending])
 
-	async function save() {
-		if (!baseline || !dirty || guard.current || snapshot.readonly) return
+	async function save(action: 'save' | 'replace' | 'inherit' = 'save') {
+		if (!baseline || guard.current || snapshot.readonly || (action !== 'inherit' && !dirty)) return
 		guard.current = true
 		setPending(true)
 		setMessage('')
 		let submitted = false
 		try {
-			const codec = await import('@pluxel/host/config-yaml')
-			const set = codec.parseConfigYaml(draft!)
-			submitted = true
-			const result = await management.config.patch(
-				owner,
-				{ set, remove: baseline.keys.map((k) => [k]) },
-				{ expectedManagedRevision: baseline.revision },
-			)
+			const latest = action === 'replace'
+			const options = {
+				expectedManagedRevision: latest ? snapshot.managedRevision : baseline.revision,
+			}
+			let result
+			if (action === 'inherit') {
+				submitted = true
+				result = await management.config.reset(owner, undefined, options)
+			} else {
+				const { parseConfigYaml } = await import('@pluxel/host/config-yaml')
+				const set = parseConfigYaml(draft!)
+				const keys = latest ? Object.keys(snapshot.managedInput ?? {}) : baseline.keys
+				submitted = true
+				result = await management.config.patch(
+					owner,
+					{ set, remove: keys.map((key) => [key]) },
+					options,
+				)
+			}
 			if (result.ok === false) {
+				if (result.code === 'revision_conflict') setConflicted(true)
 				setMessage(
 					result.code === 'validation_failed'
 						? Object.values(result.errors)
@@ -81,15 +111,14 @@ export function ConfigYamlEditor({
 					await refreshPluginConfig(cache, owner)
 				return
 			}
+
+			submittedSnapshot.current = snapshot
 			commitPluginConfig(cache, owner, result)
+			setBaseline(await readBaseline(result))
 			state.current.dirty = false
 			state.current.token++
 			setDraft(undefined)
-			setBaseline({
-				text: draft!,
-				keys: Object.keys(result.managedInput ?? {}),
-				revision: result.managedRevision,
-			})
+			setConflicted(false)
 			setMessage(
 				result.application === 'applied'
 					? '当前运行代已采用。'
@@ -99,12 +128,19 @@ export function ConfigYamlEditor({
 			)
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : String(error))
-			if (submitted) await refreshPluginConfig(cache, owner)
+			if (submitted) await refreshPluginConfig(cache, owner).catch(() => {})
 		} finally {
 			guard.current = false
 			setPending(false)
 		}
 	}
+
+	function discard() {
+		setDraft(undefined)
+		setConflicted(false)
+		setMessage('')
+	}
+
 	const state = useRef({ dirty, draft, baseline, pending, token: 0, save })
 	const last = state.current
 	const changed = draft !== last.draft || pending !== last.pending || baseline !== last.baseline
@@ -128,6 +164,7 @@ export function ConfigYamlEditor({
 		onDirtyChange(dirty || pending)
 		workspace?.notifyContentState()
 	}, [dirty, pending, onDirtyChange, workspace])
+
 	return (
 		<Stack gap="xs">
 			<Textarea
@@ -147,18 +184,42 @@ export function ConfigYamlEditor({
 				>
 					保存 YAML
 				</Button>
-				<Button
-					size="xs"
-					variant="subtle"
-					disabled={!dirty || pending}
-					onClick={() => {
-						setDraft(undefined)
-						setMessage('')
-					}}
-				>
+				<Button size="xs" variant="subtle" disabled={!dirty || pending} onClick={discard}>
 					撤销草稿
 				</Button>
+				<Button
+					size="xs"
+					variant="default"
+					disabled={
+						!baseline || dirty || pending || snapshot.readonly || snapshot.managedInput === null
+					}
+					onClick={() => void save('inherit')}
+				>
+					恢复继承
+				</Button>
 			</Group>
+			{dirty && (conflicted || newerRevision) && (
+				<Alert color="yellow" title="保存层修订冲突">
+					<Text size="sm">重新提交会用当前草稿替换最新保存层的全部字段。</Text>
+					<Group gap="xs" mt="xs">
+						<Button
+							size="xs"
+							variant="default"
+							disabled={!newerRevision || pending}
+							onClick={discard}
+						>
+							放弃草稿并加载最新
+						</Button>
+						<Button
+							size="xs"
+							disabled={!newerRevision || pending || snapshot.readonly}
+							onClick={() => void save('replace')}
+						>
+							基于最新修订重新提交
+						</Button>
+					</Group>
+				</Alert>
+			)}
 			{message && (
 				<Text size="sm" role="status">
 					{message}

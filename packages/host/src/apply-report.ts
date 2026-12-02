@@ -13,7 +13,13 @@ import type { PluginApplyReport } from './coordinator'
 import type { PluginReconciliationIssue } from './reconcile'
 import type { HostPolicyField } from './policy'
 import type { HostPersistenceResult } from './persistence'
-import type { HostPluginConfigResult } from './config'
+import {
+	readHostConfigState,
+	type HostConfigReloadResult,
+	type HostConfigState,
+	type HostPluginConfigResult,
+} from './config'
+import { DeploymentRevisionConflict } from './document-storage'
 import type { HostPolicyResult } from './policy-management'
 export type PluginApplyLifecycleErrorInfo = Readonly<{
 	name: string
@@ -59,6 +65,40 @@ export type PluginApplyReportSnapshot = Readonly<{
 		| Readonly<{ status: 'unchanged' }>
 		| Readonly<{ status: 'committed'; summary: PluginApplyCommitSummary }>
 }>
+
+export type DeploymentReloadSnapshot = Omit<HostConfigReloadResult, 'report'> &
+	Readonly<{
+		report: PluginApplyReportSnapshot
+	}>
+
+export type DeploymentReloadFailure = Readonly<{
+	code: 'deployment_revision_conflict' | 'deployment_rejected'
+	message: string
+	document: HostConfigState['document']
+}>
+
+export function projectDeploymentReload(
+	ctx: Context,
+	result: HostConfigReloadResult,
+): DeploymentReloadSnapshot {
+	return Object.freeze({ ...result, report: projectPluginApplyReport(ctx, result.report) })
+}
+
+export function describeDeploymentReloadFailure(
+	ctx: Context,
+	error: unknown,
+): DeploymentReloadFailure | undefined {
+	const { document } = readHostConfigState(ctx)
+	if (error instanceof DeploymentRevisionConflict)
+		return { code: 'deployment_revision_conflict', message: error.message, document }
+	if (document.state === 'rejected')
+		return {
+			code: 'deployment_rejected',
+			message: document.error ?? 'Deployment was rejected',
+			document,
+		}
+	return undefined
+}
 
 /** The configuration domain result with an address-only report for every control-plane consumer. */
 export function projectPluginConfigResult<O extends object = Readonly<Record<string, unknown>>>(

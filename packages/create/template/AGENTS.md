@@ -12,7 +12,7 @@
 - 生产 listener 与 `publicDir` 由应用 `launch` 显式选择；启动意图通过判定后才执行，关闭统一使用 Host。Vite 自己持有 listener，不执行应用 `acceptStartup` 或 `launch`。
 - 浏览器 React/Vite 代码位于 `host/web/`；Node catalog、配置和路由策略位于 `host/`；共享中立逻辑位于 `packages/`。
 - Workbench 使用的精确 `capnweb` 版本由 `host/package.json` 的直接依赖和 backend catalog 声明。
-- 源码查询从 `@pluxel/agent-sdk/source` 导入普通函数，运行 `vp exec node dev/inspect.mjs`。本应用使用 `application: { root: 'host', entry: 'src/app.ts' }`；用法见 `vp exec pluxel docs development/inspection.md`。进程内 Host 操作入口为 `@pluxel/agent-sdk/host`，外部 Node 程序通过 `/client` 发现、执行和查询原 receipt。
+- 普通 Node 脚本从 `@pluxel/agent-sdk` 导入函数。运行 `vp exec node dev/inspect.mjs` 可定位示例插件与 schema；本应用在源码查询中使用 `application: { root: 'host', entry: 'src/app.ts' }`。批改部署配置时，按包名找定义，用 `readDeploymentFile` 关联 YAML 节点后一起预览、校验并保存。示例见 `vp exec pluxel docs development/agent-sdk.md`。Host 内脚本使用 `@pluxel/agent-sdk/host`。
 - 内置插件的启停与配置见 `vp exec pluxel docs host/fixed-plugins.md`。应用装配见 `vp exec pluxel docs host/configuration.md`，移植宿主见 `vp exec pluxel docs host/runtime-portability.md`。修改插件、公共契约或检查规则前按开发指南核对。
 
 插件范式按需读 `docs/pluxel/plugin-development/` 的对应章节。
@@ -37,13 +37,15 @@
 
 `vp run build` 通过 Vite Task 调度各包的标准 `build` 入口（委托 `compile` task）；`vp run verify` 组合治理、`vp check`、测试和构建。根 `package.json` scripts 保留 IDE 可发现的开发、构建、测试和检查入口；聚合 scripts 委托给 `workspace:*` 原生任务，入口不缓存，底层任务按各自规则缓存。`oxlint.config.ts` 与 `oxfmt.config.ts` 分别维护规则，根 `vite.config.ts` 引用为 `lint` / `fmt` 并启用类型检查；包配置拥有任务、依赖和缓存。CI 直接运行 `vp run --concurrency-limit=2 workspace:verify`，让并发限制覆盖实际任务图。原生 `tsdown.config.ts` 通过 `pack` 引用，Plugin 构建继续使用 `pluxel build` 的编译语义。依赖操作使用 `vp exec pluxel pncat`，版本对齐使用 `vp exec pluxel workspace sync`；不要添加重复的 catalog 脚本。
 
-项目和上传脚本统一使用 `satisfies Script`（`@pluxel/agent-sdk/host`），通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。控制操作直接 `await` 成功值，失败抛 `ScriptError`；业务实例用 `const { instance } = await plugin.instance()` 借用。调用、失败恢复和资源释放见 `vp exec pluxel docs development/scripts.md`，项目模块与 HMR 操作见 `vp exec pluxel docs development/dev-console.md`。配置修改后核对保存结果与实际采用。
+由 Host 执行的 Vite 项目脚本和 Node 上传脚本使用 `satisfies Script`（`@pluxel/agent-sdk/host`），通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。控制操作直接 `await` 成功值，失败抛 `ScriptError`；业务实例用 `const { instance } = await plugin.instance()` 借用。调用、失败恢复和资源释放见 `vp exec pluxel docs development/scripts.md`，项目模块与 HMR 操作见 `vp exec pluxel docs development/dev-console.md`。配置修改后核对保存结果与实际采用。
 
-为现有应用写控制脚本时，在已同步的 `current/catalog.json` 里按成员名找插件或服务。用 `@pluxel/agent-sdk/control` 的 `openControl` 打开材料，再用 `catalog.inspectPlugin`、`catalog.inspectService` 查签名，或用 `catalog.inspectConfig` 查插件配置。插件地址、同步、配置类型和业务实例调用见 `vp exec pluxel docs development/plugin-control.md`。
+为现有应用写控制脚本时，在已同步的 `current/catalog.json` 里按成员名找插件或服务。用 `@pluxel/agent-sdk` 的 `openControl` 打开材料，再用 `catalog.inspectPlugin`、`catalog.inspectService` 查签名，或用 `catalog.inspectConfig` 查插件配置。插件地址、同步、配置类型和业务实例调用见 `vp exec pluxel docs development/plugin-control.md`。
 
 ## 持久状态与原生依赖
 
 Host 在 `host/src/app.ts` 的应用工厂中声明 `coreConfig`，通过 `config.mode` 和 `policy.mode` 分别指定配置和策略的优先级。插件业务配置使用 `configs.use()`。配置之外的有界状态通过固定的 `ctx.tinybase.open()` 取得每个 Plugin node 唯一的托管 Store，原生 API 和类型直接从 `tinybase` 与上游子路径导入。持久位置、恢复和保存归 Host。密钥通过固定的 `ctx.vault` 访问，后端由 Host 的 `coreConfig.vault` 配置。`host/src/app.ts` 显式把 `startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY` 注入该配置。大文件通过固定的 `ctx.fs()` 保存，后端通过 `coreConfig.zenfs` 选择，日志输出通过 `coreConfig.logtape` 选择。
+
+`pluxel config validate --application <预编译入口>` 调用工厂时传入 `startup.validateOnly: true`。保留配置、策略和输入绑定的声明。创建数据目录和准备服务的操作应跳过。
 
 共享托管 Store 的包使用 catalog 所选的精确 `tinybase` peer 与同版 dev dependency；Core 内建精确 TinyBase runtime；应用仅在直接使用原生 TinyBase 时声明自己的 dependency。`pluxel build` 生成 `pluxel.tinybase` 接纳事实，不手写标记或使用全局 override。仅使用配置的包不需要新增 TinyBase import。独立私有 Store 保留普通依赖与自身解析；开始交换宿主托管 Store 后再进入共享契约。完整用法见 `vp exec pluxel docs development/plugin-package.md`。
 

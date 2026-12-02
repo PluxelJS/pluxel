@@ -1,10 +1,8 @@
 import { defineConfig } from 'vite-plus/pack'
 export default defineConfig({
 	entry: {
+		index: './src/index.ts',
 		host: './src/host.ts',
-		source: './src/source.ts',
-		client: './src/client.ts',
-		control: './src/control.ts',
 		'internal/cli': './src/internal-cli.ts',
 		'internal/client': './src/internal-client.ts',
 	},

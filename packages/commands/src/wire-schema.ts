@@ -1,5 +1,6 @@
 import { assertJsonValue, cloneJsonValue, JsonValueError } from './internal/json'
 import { CommandError } from './types'
+import { normalizeRepeatedSchemaIds, schemaPointer } from './schema-references'
 
 const wireTypes = new Set(['string', 'integer', 'number', 'boolean', 'object', 'array', 'null'])
 const stringKeywords = new Set([
@@ -75,6 +76,7 @@ export function assertPublishedTypeBoxSchema(
 	let json: unknown
 	try {
 		json = cloneJsonValue(schema, { ignoreSymbols: true })
+		if (record(json)) normalizeRepeatedSchemaIds(json)
 	} catch (error) {
 		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
 			message: `Command "${command}" ${field} schema could not be read: ${error}`,
@@ -166,6 +168,23 @@ export function assertCommandWireSchema(
 					return false
 			}
 			const extra = index.additionalProperties
+			const indexFields = record(index.properties) ? index.properties : {}
+			if (
+				extra === false &&
+				(value.additionalProperties !== false ||
+					Object.keys(fields).some((key) => !Object.hasOwn(indexFields, key)))
+			)
+				return false
+			const valueExtra = value.additionalProperties
+			if (
+				valueExtra !== false &&
+				Object.entries(indexFields).some(
+					([key, target]) =>
+						!Object.hasOwn(fields, key) &&
+						!fitsIndex(record(valueExtra) ? valueExtra : {}, target as JsonSchema),
+				)
+			)
+				return false
 			if (record(extra)) {
 				if (!Object.values(fields).every((child) => fitsIndex(child as JsonSchema, extra)))
 					return false
@@ -203,11 +222,7 @@ export function assertCommandWireSchema(
 	function visit(node: unknown, path: (string | number)[]): void {
 		if (!record(node)) return fail(path, 'expected a schema object')
 		paths.set(node, path)
-		targets.set(
-			'#' +
-				path.map((key) => '/' + String(key).replaceAll('~', '~0').replaceAll('/', '~1')).join(''),
-			node,
-		)
+		targets.set(schemaPointer(path), node)
 		const shape = ['$ref', 'anyOf', 'enum', 'const'].find((key) => Object.hasOwn(node, key))
 		const literal = shape === 'const' || shape === 'enum'
 		for (const [key, value] of Object.entries(node)) {

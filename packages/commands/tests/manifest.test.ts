@@ -1,0 +1,93 @@
+import { expect, it } from 'vitest'
+import { createCommandManifest, diffCommandExports, readCommandManifest } from '../src/sdk'
+import { projectCommandTools } from '../src/mcp'
+
+const descriptor = {
+	name: 'internal.command',
+	node: { key: 'local-only' },
+	description: 'Read a tree.',
+	inputSchema: {
+		$ref: 'Lookup',
+		$defs: {
+			Lookup: {
+				$id: 'Lookup',
+				type: 'object',
+				properties: { id: { type: 'string' } },
+				required: ['id'],
+			},
+		},
+	},
+	outputSchema: { type: 'string' },
+	annotations: { readOnly: true },
+}
+
+it('distinguishes metadata edits, addition and breaking method changes', async () => {
+	const baseline = await createCommandManifest({ 'notes.all': { 'read one': descriptor } })
+	const metadata = await createCommandManifest({
+		'notes.all': {
+			'read one': {
+				...descriptor,
+				inputSchema: { ...descriptor.inputSchema, description: 'Edited annotation.' },
+			},
+			'read another': descriptor,
+		},
+	})
+	expect(diffCommandExports(baseline, metadata)).toMatchObject({
+		compatible: true,
+		changes: [{ kind: 'added' }, { kind: 'metadata' }],
+	})
+	expect(await readCommandManifest(JSON.parse(JSON.stringify(baseline)))).toEqual(baseline)
+	const changed = await createCommandManifest({
+		'notes.all': { 'read one': { ...descriptor, outputSchema: { type: 'number' } } },
+	})
+	expect(diffCommandExports(baseline, changed)).toMatchObject({
+		compatible: false,
+		changes: [{ kind: 'contract-changed' }],
+	})
+	await expect(readCommandManifest({ ...changed, digest: baseline.digest })).rejects.toThrow(
+		'digest',
+	)
+})
+
+it('rewrites named references for MCP object tools and detects normalization conflicts', async () => {
+	const manifest = await createCommandManifest({ 'notes.all': { 'read one': descriptor } })
+	const [projected] = projectCommandTools(manifest)
+	expect(projected).toMatchObject({
+		group: 'notes.all',
+		method: 'read one',
+		wrapOutput: true,
+		tool: {
+			name: 'notes_all_read_one',
+			annotations: { readOnlyHint: true },
+			inputSchema: {
+				type: 'object',
+				$defs: { contract: { $ref: '#/$defs/contract/$defs/Lookup' } },
+			},
+			outputSchema: {
+				type: 'object',
+				properties: { value: { $ref: '#/$defs/contract' } },
+			},
+		},
+	})
+	expect(JSON.stringify(projected)).not.toContain('"$id"')
+	const plain = await createCommandManifest({
+		notes: {
+			list: {
+				...descriptor,
+				inputSchema: { type: 'object', properties: { limit: { type: 'integer' } } },
+				outputSchema: {
+					type: 'object',
+					properties: { items: { type: 'array', items: { type: 'string' } } },
+				},
+			},
+		},
+	})
+	const [plainTool] = projectCommandTools(plain)
+	expect(plainTool?.tool.inputSchema).not.toHaveProperty('$defs')
+	expect(plainTool?.tool.outputSchema).not.toHaveProperty('$defs')
+	const colliding = await createCommandManifest({
+		'notes.all': { 'read one': descriptor },
+		notes_all: { read_one: descriptor },
+	})
+	expect(() => projectCommandTools(colliding)).toThrow('conflicts')
+})

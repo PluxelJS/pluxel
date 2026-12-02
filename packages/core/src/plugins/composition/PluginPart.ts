@@ -19,6 +19,10 @@ import { inheritPinnedPluginInfo } from './context-projection'
 import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { EFFECTS_PART_PATH } from '../../internal/effects-part-path'
 
+function partContainsConfig(part: PluginPartDefinitionNode): boolean {
+	return part.config !== undefined || part.parts.some(partContainsConfig)
+}
+
 type PartPath = readonly string[]
 type PluginPartHost = BasePlugin | PluginPart<any, any>
 
@@ -232,7 +236,10 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 				childValue && typeof childValue === 'object'
 					? (childValue as Record<string, unknown>)
 					: Object.freeze({})
-			const childKeys = new Set(entry.definition.parts.map((x) => x.fieldName))
+			const configParts = entry.definition.parts
+				.filter(partContainsConfig)
+				.map((part) => part.fieldName)
+			const childKeys = new Set(configParts)
 			entry.host.assignConfig(childRecord)
 			const declaration = entry.definition.config
 			if (declaration) {
@@ -247,7 +254,7 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 					value: Object.freeze(own),
 					ctx: pluginPartStateOf(entry.instance).ctx,
 					path: pluginPartStateOf(entry.instance).path,
-					childKeys: entry.definition.parts.map((part) => part.fieldName),
+					childKeys: configParts,
 				})
 			}
 		}

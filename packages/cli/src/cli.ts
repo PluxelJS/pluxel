@@ -15,6 +15,7 @@ import {
 	sourceCommandDefinition,
 	workspaceCommandDefinition,
 } from './command-manifest'
+import { vaultCommandDefinition } from './vault-manifest'
 import {
 	scriptCommand,
 	normalizeDevArgs,
@@ -25,6 +26,7 @@ import {
 const commands = new Map<string, SubCommandable>([
 	['script', scriptCommand],
 	['config', define(configCommandDefinition)],
+	['vault', define(vaultCommandDefinition)],
 	[
 		'cmd',
 		define({ name: 'cmd', description: 'Call an exported command at a business RPC endpoint' }),

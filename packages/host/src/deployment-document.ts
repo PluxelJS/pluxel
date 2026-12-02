@@ -1,4 +1,4 @@
-import { DeploymentRevisionConflict } from './document-storage'
+import { DeploymentEditError, DeploymentRevisionConflict } from './document-storage'
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
@@ -7,12 +7,7 @@ import {
 	type HostDocumentStorage,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import {
-	MAX_DOCUMENT_BYTES,
-	configValueEqual,
-	prepareConfigValue,
-	validateVaultKey,
-} from '@pluxel/core/internal'
+import { MAX_DOCUMENT_BYTES, configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { hash } from 'ohash'
 import { YAMLException } from 'js-yaml'
@@ -31,40 +26,31 @@ import { canonicalHostPolicyInput } from './policy-input'
 
 type Fields = Record<string, unknown>
 type NodeFields = Record<string, Fields>
-export type VaultInventoryRecord = Readonly<{
-	owner: string
-	namespace?: string
-	observedAt: string
-	kv?: readonly string[]
-	blobs?: readonly string[]
-}>
 type DocumentTree = {
 	version: 1
 	pluginNodes?: NodeFields
 	policy?: Fields
-	vaultInventory?: readonly VaultInventoryRecord[]
 }
 export type DeploymentObservation = Readonly<{
 	state: 'session' | 'confirmed' | 'pending-policy' | 'rejected' | 'unknown'
 	revision?: string
 	error?: string
 }>
-type SourceLocation = { line: number; column: number }
+type SourceLocation = { line: number; column: number; locatedPath?: readonly (string | number)[] }
 export type DeploymentDocument = {
 	tree: DocumentTree
 	records: readonly PluginConfigRecordSnapshot[]
 	policy: HostPolicyInput
-	vaultInventory?: readonly VaultInventoryRecord[]
-	locate(path: readonly (string | number)[]): SourceLocation | undefined
+	locate(path: readonly (string | number)[], keyLocation?: boolean): SourceLocation | undefined
 }
 
-function address(ref: string) {
+export function parseDeploymentNodeReference(ref: string) {
 	const owner = parsePluginNodeReference(ref)
 	if (formatPluginNodeReference(owner) !== ref)
 		throw new TypeError(`Noncanonical node reference: ${ref}`)
 	return owner
 }
-function definition(ref: string) {
+export function parseDeploymentDefinitionReference(ref: string) {
 	const owner = parsePluginDefinitionReference(ref)
 	if (formatPluginDefinitionReference(owner) !== ref)
 		throw new TypeError(`Noncanonical definition reference: ${ref}`)
@@ -98,8 +84,8 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			throw new RangeError(`pluxel.yaml is ${bytes} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`)
 	}
 	let syntax: ReturnType<typeof deploymentSyntax> | undefined
-	const locate = (path: readonly (string | number)[]) =>
-		locateDeploymentField((syntax ??= deploymentSyntax(text)), path)
+	const locate = (path: readonly (string | number)[], keyLocation = false) =>
+		locateDeploymentField((syntax ??= deploymentSyntax(text)), path, keyLocation)
 	let path: (string | number)[] = []
 	let keyLocation = false
 	let stage: 'yaml' | 'deployment' = 'yaml'
@@ -121,69 +107,10 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			throw error
 		}
 	}
-	function validateInventory(rows: unknown) {
-		path = ['vaultInventory']
-		if (!Array.isArray(rows)) throw new TypeError('vaultInventory must be a sequence')
-		const scopes = new Set<string>()
-		for (const [index, row] of rows.entries()) {
-			const prefix = ['vaultInventory', index]
-			path = prefix
-			assertFields(row, 'Vault inventory record', [
-				'owner',
-				'namespace',
-				'observedAt',
-				'kv',
-				'blobs',
-			])
-			path = [...prefix, 'owner']
-			if (typeof row.owner !== 'string')
-				throw new TypeError('Vault inventory requires a node reference')
-			address(row.owner)
-			if ('namespace' in row) {
-				path = [...prefix, 'namespace']
-				if (typeof row.namespace !== 'string')
-					throw new TypeError('Invalid Vault inventory namespace')
-				validateVaultKey(row.namespace)
-			}
-			const id = JSON.stringify([row.owner, row.namespace])
-			if (scopes.has(id)) throw new TypeError('Duplicate Vault inventory scope')
-			scopes.add(id)
-			path = [...prefix, 'observedAt']
-			if (
-				typeof row.observedAt !== 'string' ||
-				!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(row.observedAt) ||
-				!Number.isFinite(Date.parse(row.observedAt))
-			)
-				throw new TypeError('Vault inventory observedAt must be an ISO timestamp with a timezone')
-			path = prefix
-			if (!('kv' in row || 'blobs' in row))
-				throw new TypeError('Vault inventory must list KV or blobs')
-			for (const category of ['kv', 'blobs'] as const) {
-				if (!(category in row)) continue
-				path = [...prefix, category]
-				const names = row[category]
-				if (!Array.isArray(names)) throw new TypeError('Vault inventory names must be a sequence')
-				const unique = new Set<string>()
-				path = [...prefix, category, 0]
-				for (const [offset, name] of names.entries()) {
-					path[3] = offset
-					if (typeof name !== 'string') throw new TypeError('Vault inventory names must be strings')
-					validateVaultKey(name)
-					if (unique.has(name)) throw new TypeError('Duplicate Vault inventory name')
-					unique.add(name)
-				}
-			}
-		}
-	}
 	try {
-		const input = loadDeploymentYaml(text)
+		const input = loadDeploymentYaml(text, true)
 		stage = 'deployment'
-		assertFields(input, 'deployment document', [
-			'version',
-			'pluginNodes',
-			'policy',
-			'vaultInventory',
-		])
+		assertFields(input, 'deployment document', ['version', 'pluginNodes', 'policy'])
 		if (input.version !== 1) {
 			path = ['version']
 			throw new TypeError('Expected deployment document version 1')
@@ -198,7 +125,7 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			for (const [ref, entry] of Object.entries(input.pluginNodes)) {
 				path = ['pluginNodes', ref]
 				keyLocation = true
-				const node = address(ref)
+				const node = parseDeploymentNodeReference(ref)
 				keyLocation = false
 				assertFields(entry, ref, ['deploy', 'autoStart', 'dependencyOverrides', 'config'])
 				if ('autoStart' in entry) {
@@ -222,8 +149,9 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 							throw new TypeError('Expected provider reference or null')
 						dependencyOverrides.push({
 							consumerAddress: node,
-							requirementAddress: definition(req),
-							providerAddress: typeof provider === 'string' ? address(provider) : null,
+							requirementAddress: parseDeploymentDefinitionReference(req),
+							providerAddress:
+								typeof provider === 'string' ? parseDeploymentNodeReference(provider) : null,
 						})
 					}
 				}
@@ -246,7 +174,10 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 						path = ['policy', 'providerDefaults', token]
 						if (typeof provider !== 'string')
 							throw new TypeError('Expected provider node reference')
-						return { token: definition(token), provider: address(provider) }
+						return {
+							token: parseDeploymentDefinitionReference(token),
+							provider: parseDeploymentNodeReference(provider),
+						}
 					},
 				)
 			}
@@ -267,10 +198,8 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			path = ['policy']
 			throw error
 		}
-		path = ['vaultInventory']
-		if ('vaultInventory' in input) validateInventory(input.vaultInventory)
 		const tree = input as DocumentTree
-		return { tree, records, policy, vaultInventory: tree.vaultInventory, locate }
+		return { tree, records, policy, locate }
 	} catch (cause) {
 		let position: SourceLocation | undefined
 		const mark = cause instanceof YAMLException ? cause.mark : undefined
@@ -297,19 +226,23 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 	}
 }
 
-function replaceConfig(
+/** Replace only saved config values, retaining the policy and unrelated node entries. */
+export function replaceDeploymentConfigs(
 	tree: DocumentTree,
-	owner: PluginNodeAddress,
-	config: Readonly<Fields> | null,
+	changes: readonly ConfigWrite[],
 ): DocumentTree {
-	const ref = formatPluginNodeReference(owner)
-	const nodes = { ...tree.pluginNodes },
-		entry = { ...nodes[ref] }
-	if (config === null) delete entry.config
-	else entry.config = config
-	if (Object.keys(entry).length > 0) nodes[ref] = entry
-	else delete nodes[ref]
-	return { ...tree, pluginNodes: nodes }
+	const nodes = { ...tree.pluginNodes }
+	for (const { owner, config } of changes) {
+		const ref = formatPluginNodeReference(owner)
+		const entry = { ...nodes[ref] }
+		if (config === null) {
+			if (!Object.hasOwn(entry, 'config')) continue
+			delete entry.config
+		} else entry.config = config
+		if (Object.keys(entry).length > 0) nodes[ref] = entry
+		else delete nodes[ref]
+	}
+	return tree.pluginNodes || Object.keys(nodes).length > 0 ? { ...tree, pluginNodes: nodes } : tree
 }
 
 function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree {
@@ -358,15 +291,60 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 }
 
 export const DEPLOYMENT_FILENAME = 'pluxel.yaml'
-const empty = 'version: 1\n'
+export const emptyDeploymentText = 'version: 1\n'
 type ReadDocument = DeploymentDocument & { text: string | undefined }
+type ConfigWrite = Readonly<{
+	owner: PluginNodeAddress
+	config: Readonly<Fields> | null
+}>
+
+export async function editDeploymentDocument(
+	before: ReadDocument,
+	next: DocumentTree,
+	ref?: string,
+): Promise<DeploymentDocument & { text: string }> {
+	await Promise.all([prepareConfigValue(before.tree), prepareConfigValue(next)])
+	const source = before.text ?? emptyDeploymentText
+	const syntax = deploymentSyntax(source)
+	async function verify(text: string): Promise<DeploymentDocument & { text: string }> {
+		const parsed = parseDeploymentDocument(text)
+		await prepareConfigValue(parsed.tree)
+		if (!configValueEqual(parsed.tree, next))
+			throw new Error('YAML edit changed unrelated input; original file preserved')
+		return { ...parsed, text }
+	}
+	const span =
+		ref && before.tree.pluginNodes?.[ref] && next.pluginNodes?.[ref]
+			? deploymentNodeRange(source, ref, syntax)
+			: undefined
+	if (span && ref) {
+		const [start, end] = span
+		try {
+			const edited = await editDeploymentText(
+				source.slice(start, end),
+				{ [ref]: before.tree.pluginNodes![ref] },
+				{ [ref]: next.pluginNodes![ref] },
+			)
+			return await verify(source.slice(0, start) + edited + source.slice(end))
+		} catch {
+			// A standalone block can still be compact relative to the surrounding document.
+		}
+	}
+	try {
+		return await verify(await editDeploymentText(source, before.tree, next, { syntax }))
+	} catch (error) {
+		if (!ref || !next.pluginNodes?.[ref]) throw error
+		return verify(await editDeploymentText(source, before.tree, next, { syntax, rewriteNode: ref }))
+	}
+}
+
 export class DeploymentFile {
 	private readonly ready: Promise<void>
 	private accepted?: ReadDocument
 	observation: DeploymentObservation = { state: 'session' }
 	constructor(readonly storage: HostDocumentStorage) {
 		this.ready = storage.getText(DEPLOYMENT_FILENAME).then((text) => {
-			const data = { ...parseDeploymentDocument(text ?? empty), text }
+			const data = { ...parseDeploymentDocument(text ?? emptyDeploymentText), text }
 			return this.confirm(data)
 		})
 	}
@@ -385,87 +363,70 @@ export class DeploymentFile {
 			error: error instanceof Error ? error.message : String(error),
 		}
 	}
-	async readExternal(explicit = false) {
+	async readExternal(explicit = false, expectedRevision?: string) {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
-		if (text === this.accepted?.text) {
+		const same = text === this.accepted?.text
+		const revision = hash(text)
+		if (same) {
 			if (this.observation.state !== 'confirmed') this.confirm(this.accepted!)
+			if (expectedRevision !== undefined && expectedRevision !== revision)
+				throw new DeploymentRevisionConflict(revision)
 			return undefined
 		}
-		this.observation = { state: 'unknown', revision: hash(text) }
-		const doc = { ...parseDeploymentDocument(text ?? empty), text }
-		if (!explicit && !configValueEqual(doc.policy, this.accepted!.policy)) {
-			this.observation = { state: 'pending-policy', revision: hash(text) }
-			return undefined
-		}
-		return doc
+		this.observation = { state: 'unknown', revision }
+		const doc = { ...parseDeploymentDocument(text ?? emptyDeploymentText), text }
+		const policyChanged = !configValueEqual(doc.policy, this.accepted!.policy)
+		if (policyChanged) this.observation = { state: 'pending-policy', revision }
+		if (expectedRevision !== undefined && expectedRevision !== revision)
+			throw new DeploymentRevisionConflict(revision)
+		return !explicit && policyChanged ? undefined : doc
+	}
+	async previewPendingPolicy() {
+		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
+		if (text === this.accepted?.text) return undefined
+		const document = parseDeploymentDocument(text ?? emptyDeploymentText)
+		return configValueEqual(document.policy, this.accepted!.policy)
+			? undefined
+			: { document, revision: hash(text) }
+	}
+	async assertCurrent(document: ReadDocument): Promise<void> {
+		const current = await this.storage.getText(DEPLOYMENT_FILENAME)
+		if (current === document.text) return
+		const revision = hash(current)
+		this.observation = { state: 'unknown', revision }
+		throw new DeploymentRevisionConflict(revision)
 	}
 	private async commit(next: DocumentTree, ref?: string) {
 		const before = this.accepted!
-		if ((await this.storage.getText(DEPLOYMENT_FILENAME)) !== before.text)
-			throw new DeploymentRevisionConflict()
-		await Promise.all([
-			prepareConfigValue(ref ? before.tree.pluginNodes?.[ref] : before.tree),
-			prepareConfigValue(next),
-		])
-		const source = before.text ?? empty
-		let text: string
-		const span =
-			ref && before.tree.pluginNodes?.[ref] && next.pluginNodes?.[ref]
-				? deploymentNodeRange(source, ref)
-				: undefined
-		if (span && ref) {
-			const [start, end] = span
-			const segment = source.slice(start, end)
-			const edited = await editDeploymentText(
-				segment,
-				{ [ref]: before.tree.pluginNodes![ref] },
-				{ [ref]: next.pluginNodes![ref] },
-			)
-			text = source.slice(0, start) + edited + source.slice(end)
-		} else text = await editDeploymentText(source, before.tree, next)
-		const parsed = parseDeploymentDocument(text)
-		await prepareConfigValue(parsed.tree)
-		if (!configValueEqual(parsed.tree, next))
-			throw new Error('YAML edit changed unrelated input; original file preserved')
-		if (text === before.text) return
-		if ((await this.storage.getText(DEPLOYMENT_FILENAME)) !== before.text)
-			throw new DeploymentRevisionConflict()
+		let draft: ReadDocument
 		try {
-			await this.storage.put(DEPLOYMENT_FILENAME, text)
+			await this.assertCurrent(before)
+			draft = await editDeploymentDocument(before, next, ref)
+			if (draft.text === before.text) return
+			await this.assertCurrent(before)
+		} catch (error) {
+			if (error instanceof DeploymentRevisionConflict) throw error
+			throw new DeploymentEditError(
+				error instanceof Error ? error.message : 'Could not prepare deployment edit',
+				{ cause: error },
+			)
+		}
+		try {
+			await this.storage.put(DEPLOYMENT_FILENAME, draft.text!)
 		} catch (error) {
 			this.observation = { state: 'unknown', revision: hash(before.text) }
 			throw error
 		}
-		this.confirm({ ...parsed, text })
+		this.confirm(draft)
 	}
 	async writeConfig(owner: PluginNodeAddress, config: Readonly<Fields> | null) {
 		await this.commit(
-			replaceConfig(this.accepted!.tree, owner, config),
+			replaceDeploymentConfigs(this.accepted!.tree, [{ owner, config }]),
 			formatPluginNodeReference(owner),
 		)
 	}
-	async writePolicy(policy: HostPolicyInput, initial?: PluginConfigRecordSnapshot) {
+	async writePolicy(policy: HostPolicyInput, edit?: ConfigWrite) {
 		const tree = replacePolicy(this.accepted!.tree, policy)
-		await this.commit(initial ? replaceConfig(tree, initial.owner, initial.config) : tree)
-	}
-	async writeInventory(inventory: readonly VaultInventoryRecord[]) {
-		const previous = this.accepted!.tree.vaultInventory
-		if (
-			previous?.length === inventory.length &&
-			previous.every((row, i) => {
-				const next = inventory[i]!
-				return (
-					row.owner === next.owner &&
-					row.namespace === next.namespace &&
-					configValueEqual(row.kv, next.kv) &&
-					configValueEqual(row.blobs, next.blobs)
-				)
-			})
-		) {
-			if ((await this.storage.getText(DEPLOYMENT_FILENAME)) !== this.accepted!.text)
-				throw new DeploymentRevisionConflict()
-			return
-		}
-		await this.commit({ ...this.accepted!.tree, vaultInventory: inventory })
+		await this.commit(edit ? replaceDeploymentConfigs(tree, [edit]) : tree)
 	}
 }

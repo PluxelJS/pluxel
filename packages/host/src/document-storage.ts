@@ -5,10 +5,14 @@ export type { HostDocumentStorage } from '@pluxel/core'
 
 /** The storage was re-read and differs from the bytes on which this edit was based. */
 export class DeploymentRevisionConflict extends Error {
-	constructor() {
+	readonly code = 'revision_conflict' as const
+	constructor(readonly revision?: string) {
 		super('Deployment document changed; reload pluxel.yaml before editing')
 	}
 }
+
+/** An edit was rejected before the storage writer was called. */
+export class DeploymentEditError extends TypeError {}
 
 export type HostDocumentOptions = Readonly<{
 	readOnly?: boolean

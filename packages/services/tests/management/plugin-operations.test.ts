@@ -126,7 +126,10 @@ it('previews and saves input through Management, while an older editor keeps its
 	const patch = { set: { endpoint: '   offline   ' } }
 	const revision = { expectedManagedRevision: before.managedRevision }
 	expect(
-		await client.config.patchField(dispatcher, { fieldPath: '__proto__.endpoint', value: true }),
+		await client.config.patchField(dispatcher, {
+			fieldPath: ['__proto__', 'endpoint'],
+			value: true,
+		}),
 	).toMatchObject({ ok: false, code: 'invalid_input', state: 'unchanged' })
 	expect(await client.config.validate(dispatcher, patch, revision)).toMatchObject({
 		ok: true,
@@ -334,8 +337,12 @@ it('checks both the policy and configuration baselines before creating or stoppi
 	const client = createRuntimeManagementClient(remote)
 	const policy = await client.policy.get()
 	if (policy.ok === false) throw new Error(policy.message)
-	const configBefore = await client.config.status()
 	const fork = Dispatcher.nodeAddress('night')
+	expect(await client.plugins.status(fork)).toEqual({ ok: true, value: null })
+	const configBefore = await client.deployment.status(fork)
+	await expect(
+		client.config.patch(dispatcher, { set: { endpoint: 'changed elsewhere' } }),
+	).resolves.toMatchObject({ ok: true })
 	const input = { fork, autoStart: true, config: { endpoint: 'online' } }
 	const options = {
 		expectedManagedRevision: policy.managedRevision,
@@ -346,13 +353,19 @@ it('checks both the policy and configuration baselines before creating or stoppi
 		{ expectedConfigManagedRevision: 'stale' },
 	])
 		expect(await client.forks.ensure(input, { ...options, ...stale })).toMatchObject(conflict)
-	const afterConflicts = await client.config.status()
+	const afterConflicts = await client.deployment.status(fork)
 	expect(afterConflicts.managedRevision).toBe(configBefore.managedRevision)
 	expect(await client.forks.ensure(input, options)).toMatchObject({ ok: true, status: 'deferred' })
+	const latestConfig = await client.deployment.status(fork)
+	expect(latestConfig.managedRevision).not.toBe(configBefore.managedRevision)
 	expect(
 		await client.plugins.applyLifecycleCommands([{ address: fork, command: 'start' }]),
 	).toMatchObject({ ok: true })
-	expect(await client.config.get(fork)).toMatchObject({ ok: true, config: input.config })
+	expect(await client.config.get(fork)).toMatchObject({
+		ok: true,
+		config: input.config,
+		managedRevision: latestConfig.managedRevision,
+	})
 	const latestPolicy = await client.policy.get()
 	if (latestPolicy.ok === false) throw new Error(latestPolicy.message)
 	expect(

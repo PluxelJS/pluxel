@@ -3,7 +3,7 @@ import { compareStrings } from '../internal/compare'
 import { CommandError, type Command, type CommandContext, type Registration } from '../types'
 import { compileMount, configError, type CompiledEntry } from './compile'
 import { snapshotCommand } from '../snapshot'
-import { tokenizeArgv } from './tokenize'
+import { ArgvCursor } from './tokenize'
 import { parseCandidate, syntaxError } from './parse'
 import type {
 	ArgvCommandDescriptor,
@@ -11,14 +11,12 @@ import type {
 	ArgvMountOptions,
 	ArgvResolution,
 	ArgvRouterOptions,
-	ArgvToken,
 } from './types'
 
 type TrieNode<Ctx extends CommandContext> = {
 	next: Map<string, TrieNode<Ctx>>
 	entry?: CompiledEntry<Ctx>
 	route?: string
-	consumed?: number
 }
 
 export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = unknown> {
@@ -81,19 +79,22 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 	}
 
 	resolve(input: ArgvInput): ArgvResolution<Ctx, Output> | undefined {
-		const prepared = prepareArgvInput(input)
-		if (prepared.source.length > this.maxTextLength) {
+		const length =
+			typeof input === 'string'
+				? input.length
+				: input.reduce((total, value, i) => total + value.length + Number(i > 0), 0)
+		if (length > this.maxTextLength) {
 			throw syntaxError(`Command input exceeds ${this.maxTextLength} characters`, {
 				reason: 'input_too_long',
 			})
 		}
-		const { source, tokens } = prepared
-		const matched = this.match(tokens)
+		const cursor = new ArgvCursor(input)
+		const matched = this.match(cursor)
 		if (!matched) return undefined
 		return {
 			command: matched.entry.command as Command<any, Output, Ctx>,
 			route: matched.route,
-			candidate: parseCandidate(matched.entry, tokens, matched.consumed, source),
+			candidate: parseCandidate(matched.entry, cursor),
 		}
 	}
 
@@ -112,17 +113,26 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		return this.caseInsensitive ? value.toLowerCase() : value
 	}
 
-	private match(tokens: readonly ArgvToken[]) {
+	private match(cursor: ArgvCursor) {
 		let node = this.root
-		let best: { entry: CompiledEntry<Ctx>; route: string; consumed: number } | undefined
-		for (let index = 0; index < tokens.length; index += 1) {
-			const next = node.next.get(this.normalize(tokens[index]!.value))
+		let best: { entry: CompiledEntry<Ctx>; route: string; position: number } | undefined
+		while (node.next.size > 0) {
+			let token
+			try {
+				token = cursor.next()
+			} catch (error) {
+				if (!best?.entry.tail) throw error
+				break
+			}
+			if (!token) break
+			const next = node.next.get(this.normalize(token.value))
 			if (!next) break
 			node = next
-			if (node.entry && node.route && node.consumed !== undefined) {
-				best = { entry: node.entry, route: node.route, consumed: node.consumed }
+			if (node.entry && node.route) {
+				best = { entry: node.entry, route: node.route, position: cursor.position }
 			}
 		}
+		if (best) cursor.position = best.position
 		return best
 	}
 
@@ -164,7 +174,6 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 			}
 			node.entry = entry
 			node.route = routeTokens.join(' ')
-			node.consumed = routeTokens.length
 		}
 	}
 
@@ -182,7 +191,6 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 			if (node.entry !== entry) continue
 			delete node.entry
 			delete node.route
-			delete node.consumed
 			for (let index = path.length - 1; index >= 0; index -= 1) {
 				const current = path[index]!
 				if (current.node.entry || current.node.next.size > 0) break
@@ -195,23 +203,6 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		this.revision += 1
 		this.listRevision = -1
 	}
-}
-
-export function prepareArgvInput(input: ArgvInput): { source: string; tokens: ArgvToken[] } {
-	if (typeof input === 'string') return { source: input, tokens: tokenizeArgv(input) }
-	const source = argvInputSource(input)
-	let offset = 0
-	const tokens = input.map((value) => {
-		const start = offset
-		const end = start + value.length
-		offset = end + 1
-		return { value, raw: value, start, end }
-	})
-	return { source, tokens }
-}
-
-function argvInputSource(input: ArgvInput): string {
-	return typeof input === 'string' ? input : input.join(' ')
 }
 
 export function createArgvRouter<Ctx extends CommandContext = CommandContext, Output = unknown>(

@@ -1,7 +1,7 @@
 import type { Context as PluxelContext } from '../context/Context'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { VaultError } from './error'
 import type { VaultNamespaceOptions } from './types'
 
@@ -32,7 +32,7 @@ export function namespaceFrom(ctx: PluxelContext, options?: VaultNamespaceOption
 	const address = ctx.pluginInfo?.nodeAddress
 	const name = options?.namespace
 	if (name !== undefined) validateKey(name)
-	if (!address) return name ?? 'default'
+	if (!address) return name === undefined ? 'default' : 'host~' + encodeURIComponent(name)
 	let base = ownerNamespaces.get(ctx)
 	if (base === undefined) {
 		base = ownerNamespace(address)
@@ -46,28 +46,5 @@ export function scopeId(scope: string): string {
 }
 export function blobFile(scope: string, name: string): string {
 	validateKey(name)
-	// Lowercase ASCII round-trips on case-insensitive and Unicode-normalizing filesystems.
-	const encoded = bytesToHex(new TextEncoder().encode(name))
-	const parts: string[] = []
-	for (let i = 0; i < encoded.length; i += 180) {
-		const chunk = encoded.slice(i, i + 180)
-		parts.push(i + 180 < encoded.length ? 'p-' + chunk : 'b-' + chunk + '.blob')
-	}
-	return `blobs/n-${scopeId(scope)}/${parts.join('/')}`
-}
-
-export function blobName(hex: string): string {
-	try {
-		if (hex !== hex.toLowerCase())
-			throw new VaultError('INVALID_FORMAT', 'Noncanonical Vault blob filename.')
-		const name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(hexToBytes(hex))
-		validateKey(name)
-		return name
-	} catch (cause) {
-		throw new VaultError('INVALID_FORMAT', 'Invalid Vault blob filename.', { cause })
-	}
-}
-
-export function sealedBlobPath(scope: string, name: string): string {
-	return `sealed/${encodeURIComponent(scope)}/${encodeURIComponent(name)}`
+	return 'blobs/n-' + scopeId(scope) + '/' + scopeId(name) + '.blob'
 }

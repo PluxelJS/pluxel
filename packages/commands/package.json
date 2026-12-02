@@ -39,6 +39,11 @@
 			"import": "./dist/internal.mjs",
 			"require": "./dist/internal.cjs"
 		},
+		"./mcp": {
+			"@pluxel/source": "./src/mcp.ts",
+			"import": "./dist/mcp.mjs",
+			"require": "./dist/mcp.cjs"
+		},
 		"./sdk": {
 			"@pluxel/source": "./src/sdk.ts",
 			"import": "./dist/sdk.mjs",
@@ -68,6 +73,10 @@
 			"./internal": {
 				"import": "./dist/internal.mjs",
 				"require": "./dist/internal.cjs"
+			},
+			"./mcp": {
+				"import": "./dist/mcp.mjs",
+				"require": "./dist/mcp.cjs"
 			},
 			"./sdk": {
 				"import": "./dist/sdk.mjs",

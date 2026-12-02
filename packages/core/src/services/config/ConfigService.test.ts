@@ -5,6 +5,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { PluginNodeAddress } from '../../plugins/runtime/identity'
 import { ConfigService, type PluginConfigRecordSnapshot } from './ConfigService'
 import { collectConfigDefaults } from './ops'
+import { decodeConfigRecord } from '../../internal/config-values'
 
 const ObjectSchema: StandardSchemaV1<unknown, { answer?: number }> = {
 	'~standard': {
@@ -246,6 +247,41 @@ describe('ConfigService', () => {
 				service.patchConfig(owner, { file: Object.assign(new Blob(), { note: 'metadata' }) }),
 			).toThrow(/Unexpected attachment property/)
 		})
+	})
+
+	it('shares an asynchronous validation for one input revision and keeps raw input distinct from output', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const owner = host.cfg(P).owner
+			const service = requireConfigService(host.ctx)
+			const release = Promise.withResolvers<void>()
+			const validate = vi.fn(async () => {
+				await release.promise
+				return { value: { answer: 12 } }
+			})
+			const authority = {
+				schema: { '~standard': { version: 1, vendor: 'test', validate } },
+			} as const
+			service.patchConfig(owner, { answer: '12' })
+			const first = service.ensureValidated(owner, authority)
+			const second = service.ensureValidated(owner, authority)
+			release.resolve()
+			expect(await Promise.all([first, second])).toEqual([{ answer: 12 }, { answer: 12 }])
+			expect(validate).toHaveBeenCalledTimes(1)
+			expect(service.getRawConfig(owner)).toEqual({ answer: '12' })
+		})
+	})
+
+	it.each([
+		['date', 'invalid'],
+		['date', '+010000-01-01T00:00:00.000Z'],
+		['bigint', '-0'],
+		['bytes', 'bad!'],
+		['blob', 'YQ==', 'TEXT/PLAIN'],
+		['file', 'YQ==', 'TEXT/PLAIN', 'name', 0],
+	])('rejects noncanonical wire values (%s) using the same error', (...tag) => {
+		expect(() => decodeConfigRecord({ value: { $pluxel: tag } })).toThrow(
+			'Invalid management config encoding',
+		)
 	})
 
 	it('computes and caches defaults from one explicit semantic input', async () => {

@@ -70,10 +70,10 @@ describe('ConfigPresentationPlanV3 validation', () => {
 			),
 		).toThrow(/sections\[0\].fields.*source/)
 		expect(() => parseConfigPresentationPlanV3(plan({ path: ['safe', 'constructor'] }))).toThrow(
-			/reserved/,
+			/valid config key/,
 		)
-		expect(() => parseConfigPresentationPlanV3(plan({ path: ['x'.repeat(129)] }))).toThrow(
-			/128 characters/,
+		expect(() => parseConfigPresentationPlanV3(plan({ path: ['x'.repeat(257)] }))).toThrow(
+			/valid config key/,
 		)
 		const duplicate = plan()
 		expect(() =>

@@ -4,6 +4,7 @@ import { assertPublishedTypeBoxSchema } from './wire-schema'
 import { deepFreeze } from './internal/freeze'
 import type { CompiledSchema, JsonValidator } from './schema'
 import { isCommandResult } from './internal/result'
+import { abortSignalFailure, isSignalAborted, isSignalError, signalReason } from './internal/signal'
 import {
 	CommandError,
 	type Command,
@@ -14,6 +15,7 @@ import {
 	type PublishedCommandDescriptor,
 	type PublishedCommandConfig,
 	type CommandFailure,
+	type CommandJsonValue,
 	type DefineCommandConfig,
 	type Infer,
 	type ObjectSchema,
@@ -21,20 +23,7 @@ import {
 	type Wire,
 } from './types'
 
-const cancellationCode = new WeakMap<AbortSignal, 'ABORTED' | 'TIMEOUT'>()
-const cancellationReasonCode = new WeakMap<object, 'TIMEOUT'>()
 const maxTimerDelayMs = 2_147_483_647
-
-function codeForSignal(signal: AbortSignal): 'ABORTED' | 'TIMEOUT' {
-	const direct = cancellationCode.get(signal)
-	if (direct) return direct
-	const reason = signal.reason
-	if (reason && (typeof reason === 'object' || typeof reason === 'function')) {
-		const inherited = cancellationReasonCode.get(reason)
-		if (inherited) return inherited
-	}
-	return 'ABORTED'
-}
 
 function failure(code: CommandFailure['code'], message: string, cause?: unknown): CommandFailure {
 	return { code, message, ...(cause === undefined ? {} : { cause }) } as CommandFailure
@@ -54,8 +43,13 @@ function inputFailure(issues: readonly ValidationIssue[], cause?: unknown): Comm
 }
 
 function cancellation(context: CommandContext): CommandFailure | undefined {
-	if (context.signal?.aborted) {
-		return failure(codeForSignal(context.signal), 'Command cancelled', context.signal.reason)
+	if (context.signal && isSignalAborted(context.signal)) {
+		const code = abortSignalFailure(context.signal)
+		return failure(
+			code,
+			code === 'TIMEOUT' ? 'Command timed out' : 'Command cancelled',
+			signalReason(context.signal),
+		)
 	}
 	if (context.deadlineMs !== undefined && Date.now() >= context.deadlineMs) {
 		return failure('TIMEOUT', 'Command timed out')
@@ -79,36 +73,29 @@ function invocationContext<Ctx extends CommandContext>(
 	}
 	const existing = cancellation(context)
 	if (existing) return { context, cleanup: () => {}, error: existing }
+	if (context.deadlineMs === undefined) return { context, cleanup: () => {} }
+	const { signal, deadlineMs, ...rest } = context
 	const controller = new AbortController()
 	let timer: ReturnType<typeof setTimeout> | undefined
-	const abortCaller = () => {
+	const abortCaller = () => controller.abort(signalReason(signal!))
+	if (signal)
+		EventTarget.prototype.addEventListener.call(signal, 'abort', abortCaller, { once: true })
+	if (signal && isSignalAborted(signal)) abortCaller()
+	const scheduleDeadline = () => {
 		if (controller.signal.aborted) return
-		cancellationCode.set(controller.signal, codeForSignal(context.signal!))
-		controller.abort(context.signal?.reason)
-	}
-	context.signal?.addEventListener('abort', abortCaller, { once: true })
-	if (context.signal?.aborted) abortCaller()
-	if (context.deadlineMs !== undefined) {
-		const deadlineMs = context.deadlineMs
-		const scheduleDeadline = () => {
-			if (controller.signal.aborted) return
-			const remainingMs = deadlineMs - Date.now()
-			if (remainingMs <= 0) {
-				const reason = new Error('Command deadline reached')
-				cancellationCode.set(controller.signal, 'TIMEOUT')
-				cancellationReasonCode.set(reason, 'TIMEOUT')
-				controller.abort(reason)
-				return
-			}
-			timer = setTimeout(scheduleDeadline, Math.min(remainingMs, maxTimerDelayMs))
+		const remainingMs = deadlineMs - Date.now()
+		if (remainingMs <= 0) {
+			controller.abort(new DOMException('Command deadline reached', 'TimeoutError'))
+			return
 		}
-		scheduleDeadline()
+		timer = setTimeout(scheduleDeadline, Math.min(remainingMs, maxTimerDelayMs))
 	}
-	const composed = { ...context, signal: controller.signal } as Ctx
+	scheduleDeadline()
+	const composed = { ...rest, deadlineMs, signal: controller.signal } as Ctx
 	return {
 		context: composed,
 		cleanup: () => {
-			context.signal?.removeEventListener('abort', abortCaller)
+			if (signal) EventTarget.prototype.removeEventListener.call(signal, 'abort', abortCaller)
 			if (timer) clearTimeout(timer)
 		},
 	}
@@ -131,21 +118,29 @@ export function definePublishedCommand<
 >(
 	config: PublishedCommandConfig<SIn, SOut, Ctx>,
 ): Command<Wire<SIn>, Wire<SOut>, Ctx> & { readonly descriptor: PublishedCommandDescriptor } {
-	const { output, ...definition } = config
+	const { output, rejectionDetails, ...definition } = config
 	if (!output)
 		throw new CommandError('COMMAND_CONFIG', 'Published commands require an output schema', {
 			details: { command: config.name, field: 'output' },
 		})
 	assertPublishedTypeBoxSchema(config.input, config.name, 'input')
 	assertPublishedTypeBoxSchema(output, config.name, 'output')
+	if (rejectionDetails) assertPublishedTypeBoxSchema(rejectionDetails, config.name, 'output')
 	const compiled = compileCommand(definition)
 	const plan = compileCommandSchema(output, config.name, 'output')
-	const descriptor = deepFreeze({ ...compiled.descriptor, outputSchema: plan.jsonSchema })
+	const rejection =
+		rejectionDetails && compileCommandSchema(rejectionDetails, config.name, 'output')
+	const descriptor = deepFreeze({
+		...compiled.descriptor,
+		outputSchema: plan.jsonSchema,
+		...(rejection ? { rejectionDetailsSchema: rejection.jsonSchema } : {}),
+	})
 	return executable<SIn, Wire<SOut>, Ctx, typeof descriptor>(
 		descriptor,
 		compiled.input,
 		definition.execute,
 		plan.validateOutput,
+		rejection?.validateOutput,
 	)
 }
 
@@ -159,6 +154,7 @@ function executable<
 	input: CompiledSchema<SIn>,
 	implementation: (input: Infer<SIn>, context: Ctx) => unknown,
 	validateOutput?: JsonValidator<O>,
+	validateRejection?: JsonValidator<unknown>,
 ): Command<Wire<SIn>, O, Ctx> & { readonly descriptor: D } {
 	const name = descriptor.name
 	async function execute(
@@ -199,13 +195,26 @@ function executable<
 			try {
 				output = await implementation(decoded, call.context)
 			} catch (error) {
-				if (call.context.signal?.aborted && Object.is(error, call.context.signal.reason)) {
+				if (isSignalError(call.context.signal, error)) {
 					return Result.err(cancellation(call.context)!)
 				}
 				return Result.err(failure('INTERNAL', 'Command failed', error))
 			}
 			if (!isCommandResult(output))
 				return Result.err(failure('INTERNAL', 'Command returned an invalid Result', output))
+			if (
+				validateOutput &&
+				output.isErr() &&
+				output.error.code === 'REJECTED' &&
+				output.error.details !== undefined
+			) {
+				const checked = validateRejection?.(output.error.details)
+				if (!checked?.ok)
+					return Result.err(
+						failure('OUTPUT_ENCODING', 'Command returned invalid rejection details'),
+					)
+				return Result.err({ ...output.error, details: checked.value as CommandJsonValue })
+			}
 			if (validateOutput && output.isOk()) {
 				const checked = validateOutput(output.value)
 				if (checked.ok !== true)

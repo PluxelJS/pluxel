@@ -9,24 +9,16 @@ import {
 	pluginDefinitionIndexKey,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import { ResolverFactory } from 'oxc-resolver'
-import {
-	inspectPluginPackage,
-	inspectPluginSource,
-	inspectSourceSpaces,
-	type InspectedPluginPackage,
-	type InspectedSemanticOwner,
+import type { ResolverFactory } from 'oxc-resolver'
+import type {
+	InspectedPluginPackage,
+	InspectedSemanticOwner,
 } from '../rolldown/plugins/pluginSemanticsPlugin'
-import { inspectOwnerConfigs } from './config'
-import { inspectApplicationInputs } from './application'
-import {
-	parseStandaloneWithLang,
-	readLiteralString,
-	walkAst,
-} from '../rolldown/plugins/pluginUtils'
+import type { inspectOwnerConfigs } from './config'
 import type { ConfigSourceSymbol } from '../rolldown/plugins/configSourcePlugin'
 import {
 	discoverPackages,
+	isInspectionPackageName,
 	resolveInspectionPackage,
 	type InspectionPackage as WorkspacePackage,
 } from './workspace'
@@ -112,14 +104,14 @@ export async function listPlugins(
 			loaded.semantic.definitions.map((definition) => summary(definition, snapshot)),
 		)
 		found.sort((a, b) => compare(a.reference, b.reference))
-		if (options.packageName !== undefined && gaps.length > 0 && found.length === 0) {
+		if (options.packages !== undefined && gaps.length > 0 && found.length === 0) {
 			return { status: 'unavailable' as const, reason: gaps[0]! }
 		}
 		return section(
 			page(
 				found,
 				options,
-				`${root}:plugins:${JSON.stringify([options.packageName ?? null, options.application ?? null])}`,
+				`${root}:plugins:${JSON.stringify([options.packages ?? null, options.application ?? null])}`,
 				digest([snapshot.revision(), gaps]),
 			),
 			gaps,
@@ -286,6 +278,7 @@ export async function inspectPlugin<
 						},
 					}
 		if (include.includes('inputs')) {
+			const { inspectApplicationInputs } = await import('./application')
 			sections.inputs = await inspectApplicationInputs({
 				application: snapshot.application!,
 				read: (file) => snapshot.read(file),
@@ -361,15 +354,15 @@ export async function inspectFile(
 			{
 				file,
 				scope:
-					options.application && options.packageName === undefined
+					options.application && options.packages === undefined
 						? ('application-source-graph' as const)
-						: options.packageName
+						: options.packages
 							? ('package-plugin-declarations' as const)
 							: ('workspace-plugin-declarations' as const),
 				...page(
 					owners,
 					options,
-					`${root}:file:${file}:${JSON.stringify([options.packageName ?? null, options.application ?? null])}`,
+					`${root}:file:${file}:${JSON.stringify([options.packages ?? null, options.application ?? null])}`,
 					digest([snapshot.revision(), gaps]),
 				),
 			},
@@ -379,14 +372,19 @@ export async function inspectFile(
 }
 
 function discoveryOptions(input: InspectionDiscoveryOptions): InspectionDiscoveryOptions {
-	validatePage(input, ['packageName', 'application'])
-	const options = { ...input, application: copyApplication(input.application) }
+	validatePage(input, ['packages', 'application'])
+	const { packages } = input
 	if (
-		options.packageName !== undefined &&
-		(typeof options.packageName !== 'string' || !options.packageName.trim())
+		packages !== undefined &&
+		(!Array.isArray(packages) ||
+			Array.from(packages).some((name) => !isInspectionPackageName(name)))
 	)
-		invalid('packageName must be a non-empty package name')
-	return options
+		invalid('packages must be an array of npm package names')
+	return {
+		...input,
+		packages: packages === undefined ? undefined : [...new Set(packages)].sort(compare),
+		application: copyApplication(input.application),
+	}
 }
 
 /** Each call owns its source snapshot and settles all of its IO before returning. */
@@ -405,7 +403,15 @@ async function runInspection<T>(
 		throw normalizeError(cause, 'project_not_found')
 	}
 	try {
-		const snapshot = new Snapshot(root, options.signal)
+		const { ResolverFactory } = await import('oxc-resolver')
+		const resolver = new ResolverFactory({
+			conditionNames: ['@pluxel/hmr', '@pluxel/source', 'development', 'node', 'import', 'default'],
+			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'],
+			mainFields: ['module', 'main'],
+			symlinks: true,
+			tsconfig: 'auto',
+		})
+		const snapshot = new Snapshot(root, options.signal, resolver)
 		const data = await work(snapshot)
 		await snapshot.verify()
 		const result = {
@@ -438,16 +444,11 @@ class Snapshot {
 	private readonly loadedModules = new Map<string, Promise<InspectedPluginPackage>>()
 	private readonly definitionOrigins = new Map<string, string>()
 	application?: InspectionInputs['application']
-	private readonly resolver = new ResolverFactory({
-		conditionNames: ['@pluxel/hmr', '@pluxel/source', 'development', 'node', 'import', 'default'],
-		extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'],
-		mainFields: ['module', 'main'],
-		symlinks: true,
-		tsconfig: 'auto',
-	})
+
 	constructor(
 		readonly root: string,
-		readonly signal?: AbortSignal,
+		readonly signal: AbortSignal | undefined,
+		private readonly resolver: ResolverFactory,
 	) {}
 	async read(file: string): Promise<string> {
 		checkSignal(this.signal)
@@ -500,6 +501,7 @@ class Snapshot {
 		if (!pending) {
 			pending = (async () => {
 				this.observe([{ id: pkg.manifestPath, code: pkg.source }])
+				const { inspectPluginPackage } = await import('../rolldown/plugins/pluginSemanticsPlugin')
 				const semantic = await inspectPluginPackage({
 					packageJsonPath: pkg.manifestPath,
 					resolve: this.resolve,
@@ -563,19 +565,19 @@ class Snapshot {
 		const id = await realpath(moduleId)
 		let pending = this.loadedModules.get(id)
 		if (!pending) {
-			pending = inspectPluginSource({
-				moduleId: id,
-				root: this.application!.root,
-				sourceSpaces: this.application!.sourceSpaces.filter((space) => space.name !== 'app'),
-				resolve: this.resolve,
-				readSource: (file) => this.read(file),
-				signal: this.signal,
-			})
-				.then((semantic) => {
-					this.observe(semantic.files)
-					return semantic
+			pending = (async () => {
+				const { inspectPluginSource } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+				const semantic = await inspectPluginSource({
+					moduleId: id,
+					root: this.application!.root,
+					sourceSpaces: this.application!.sourceSpaces.filter((space) => space.name !== 'app'),
+					resolve: this.resolve,
+					readSource: (file) => this.read(file),
+					signal: this.signal,
 				})
-				.catch((cause) => this.failRead(cause))
+				this.observe(semantic.files)
+				return semantic
+			})().catch((cause) => this.failRead(cause))
 			this.loadedModules.set(id, pending)
 		}
 		return pending
@@ -591,6 +593,7 @@ class Snapshot {
 		await this.read(entry)
 		let sourceSpaces: InspectionInputs['application']['sourceSpaces']
 		try {
+			const { inspectSourceSpaces } = await import('../rolldown/plugins/pluginSemanticsPlugin')
 			sourceSpaces = await inspectSourceSpaces(declaredRoot, selection.sourceSpaces)
 		} catch (cause) {
 			throw new InspectionError('invalid_input', 'Invalid application sourceSpaces.', { cause })
@@ -637,15 +640,42 @@ class Snapshot {
 			)
 		return { semantic, pkg: await this.packageFor(file) }
 	}
+	private async selectedPackages(
+		names: readonly string[] | undefined,
+	): Promise<readonly WorkspacePackage[]> {
+		if (names === undefined) return this.packages()
+		if (names.length === 0) return []
+		const entry = this.application?.entry
+		const root = entry ? dirname(entry) : this.root
+		const workspace = entry ? [] : await this.packages()
+		const packages: WorkspacePackage[] = []
+		for (const name of names) {
+			const path = entry && (await this.resolve(name, entry))
+			if (path) {
+				const pkg = await this.packageFor(path)
+				if (!pkg || pkg.manifest.name !== name)
+					throw new InspectionError('package_not_found', `Cannot resolve ${name} from ${entry}`)
+				packages.push(pkg)
+			} else {
+				// Subpath-only packages also have a root manifest, even without a bare import.
+				packages.push(
+					await resolveInspectionPackage(root, name, workspace, { signal: this.signal }),
+				)
+			}
+		}
+		return packages
+	}
 	async sources(
 		options: InspectionDiscoveryOptions,
 	): Promise<{ sources: LoadedPackage[]; gaps: InspectionDiagnostic[] }> {
 		const sources: LoadedPackage[] = []
 		const gaps: InspectionDiagnostic[] = []
 		if (options.application) await this.selectApplication(options.application)
-		if (this.application && options.packageName === undefined) {
+		if (this.application && options.packages === undefined) {
 			// Follow statically named imports within the explicit source spaces. This is
 			// a source graph, not a claim about the factory's runtime Plugin selection.
+			const { parseStandaloneWithLang, readLiteralString, walkAst } =
+				await import('../rolldown/plugins/pluginUtils')
 			const pending = [this.application.entry]
 			const visited = new Set<string>()
 			const within = (file: string) =>
@@ -720,21 +750,7 @@ class Snapshot {
 				}
 			}
 		} else {
-			let packages: readonly WorkspacePackage[]
-			if (this.application && options.packageName !== undefined) {
-				const entry = await this.resolve(options.packageName, this.application.entry)
-				const pkg = entry && (await this.packageFor(entry))
-				if (!pkg || pkg.manifest.name !== options.packageName)
-					throw new InspectionError(
-						'package_not_found',
-						`Cannot resolve ${options.packageName} from ${this.application.entry}`,
-					)
-				packages = [pkg]
-			} else {
-				packages = await this.packages()
-				if (options.packageName !== undefined)
-					packages = [await resolveInspectionPackage(this.root, options.packageName, packages)]
-			}
+			const packages = await this.selectedPackages(options.packages)
 			for (const pkg of packages) {
 				if (!hasExports(pkg)) continue
 				try {
@@ -807,6 +823,7 @@ class Snapshot {
 		const files = loaded.semantic.files.filter(
 			(file) => /\.(?:[cm]?[jt]sx?)$/.test(file.id) && !/\.d\.[cm]?ts$/.test(file.id),
 		)
+		const { inspectOwnerConfigs } = await import('./config')
 		const result = await inspectOwnerConfigs(files, this.resolve, {
 			signal: this.signal,
 			readSource: (file) => this.read(file),

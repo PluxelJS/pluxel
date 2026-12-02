@@ -221,7 +221,8 @@ export interface InspectionPageOptions extends InspectionQueryOptions {
 /** Select an application source graph, or package exports in the observation workspace. */
 export interface InspectionDiscoveryOptions extends InspectionPageOptions {
 	readonly application?: InspectionApplicationSelection
-	readonly packageName?: string
+	/** Exact npm packages to inspect together. An empty list selects none. */
+	readonly packages?: readonly string[]
 }
 
 export interface InspectionPackage {

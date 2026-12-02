@@ -17,11 +17,11 @@
 
 消费应用运行时，跨文件或连续修改按指南的「HMR 批次控制」使用 `dev hmr pause` → 修改与检查 → `dev hmr apply` → 验证。失败保持暂停；成功且原本 auto 才恢复，不为独立插件测试另起应用。
 
-项目和上传脚本统一使用 `satisfies Script`（`@pluxel/agent-sdk/host`），通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。控制操作直接 `await` 成功值，失败抛 `ScriptError`；业务实例用 `const { instance } = await plugin.instance()` 借用。调用、失败恢复和资源释放见 `vp exec pluxel docs development/scripts.md`，项目模块与 HMR 操作见 `vp exec pluxel docs development/dev-console.md`。配置修改后核对保存结果与实际采用。
+由 Host 执行的 Vite 项目脚本和 Node 上传脚本使用 `satisfies Script`（`@pluxel/agent-sdk/host`），通过 `sdk.ctx` 使用内建能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。控制操作直接 `await` 成功值，失败抛 `ScriptError`；业务实例用 `const { instance } = await plugin.instance()` 借用。调用、失败恢复和资源释放见 `vp exec pluxel docs development/scripts.md`，项目模块与 HMR 操作见 `vp exec pluxel docs development/dev-console.md`。配置修改后核对保存结果与实际采用。
 
 插件地址、控制材料同步、配置类型和业务实例调用见 `vp exec pluxel docs development/plugin-control.md`。完整调用由这些随 CLI 交付的指南维护。
 
-源码查询见 `vp exec pluxel docs development/inspection.md`。从 `@pluxel/agent-sdk/source` 导入普通查询函数，通过 Node 直接发现、定位源码；指定 root/application，不启动应用。Host 脚本类型和直接操作入口从 `@pluxel/agent-sdk/host` 导入。
+普通 Node 脚本从 `@pluxel/agent-sdk` 导入函数，按包名查插件、Part 和 schema 的源码位置。编辑消费应用的部署 YAML 时，用 `readDeploymentFile` 关联节点、预览批量 patch 并校验候选文本。完整示例见 `vp exec pluxel docs development/agent-sdk.md`。Host 内脚本从 `@pluxel/agent-sdk/host` 导入类型。
 
 ## 持久状态与原生依赖
 

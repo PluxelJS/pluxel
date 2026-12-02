@@ -13,8 +13,9 @@ import {
 } from '@pluxel/core/internal'
 import type { CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { CommandError, Result, type CommandFailure } from '@pluxel/commands'
-import type { PublishedCommandDescriptor } from '@pluxel/commands/internal'
+import { sameJsonFact, type PublishedCommandDescriptor } from '@pluxel/commands/internal'
 import type { HostCommandCall } from './service'
+import { assertPermissionContext } from '../permissions/context'
 
 export interface CommandTarget {
 	readonly node: PluginNodeAddress
@@ -41,35 +42,43 @@ type Members = Map<string, Member>
 export class CommandDirectory {
 	readonly #generations = new WeakMap<Context, Members>()
 	#published = new Map<string, Members>()
-	#prepared?: Map<string, Members>
+	readonly #listeners = new Set<(revision: number) => void | Promise<void>>()
+	#notifyPending = false
 	#snapshot?: CommandCatalogSnapshot
 	#revision = 0
 
+	constructor(private readonly onSubscriberError: (error: unknown) => void) {}
+
 	readonly lifecycle: CorePluginLifecycleHooks = {
-		prepareCommit: ({ stopped, started }) => {
-			let next: Map<string, Members> | undefined
+		publishCommit: ({ stopped, started }) => {
+			const changed = new Map<string, Members | undefined>()
 			for (const ctx of stopped) {
 				const key = pluginNodeIndexKey(ctx.pluginInfo.nodeAddress)
 				const published = this.#published.get(key)
-				if (!published || this.#generations.get(ctx) !== published) continue
-				next ??= new Map(this.#published)
-				next.delete(key)
+				if (published && this.#generations.get(ctx) === published) changed.set(key, undefined)
 			}
 			for (const ctx of started) {
 				const members = this.#generations.get(ctx)
-				if (!members?.size) continue
-				next ??= new Map(this.#published)
-				next.set(pluginNodeIndexKey(ctx.pluginInfo.nodeAddress), members)
+				if (members?.size) changed.set(pluginNodeIndexKey(ctx.pluginInfo.nodeAddress), members)
 			}
-			this.#prepared = next
-		},
-		publishCommit: () => {
-			if (this.#prepared) {
-				this.#published = this.#prepared
-				this.#prepared = undefined
-				this.#changed()
+			let visibleChange = false
+			for (const [key, members] of changed) {
+				const prior = this.#published.get(key)
+				if (members) this.#published.set(key, members)
+				else this.#published.delete(key)
+				visibleChange ||= !sameMembers(prior, members)
 			}
+			if (visibleChange) this.#changed()
 		},
+	}
+
+	/** Report the latest committed revision once per microtask after a visible directory change. */
+	subscribe(listener: (revision: number) => void | Promise<void>): () => void {
+		if (typeof listener !== 'function') throw new TypeError('Expected a Command directory listener')
+		this.#listeners.add(listener)
+		return () => {
+			this.#listeners.delete(listener)
+		}
 	}
 
 	snapshot(): CommandCatalogSnapshot {
@@ -89,11 +98,24 @@ export class CommandDirectory {
 	}
 
 	async execute(
-		{ node, name }: CommandTarget,
+		target: CommandTarget,
 		input: unknown,
 		context: HostCommandCall,
 	): Promise<Result<unknown, CommandFailure>> {
-		const address = parsePluginNodeAddress(node)
+		try {
+			assertPermissionContext(context.permissionContext)
+		} catch (cause) {
+			return Result.err({ code: 'INTERNAL', message: 'Invalid command permission context', cause })
+		}
+		let address: PluginNodeAddress
+		let name: string
+		try {
+			address = parsePluginNodeAddress(target.node)
+			name = target.name
+			if (typeof name !== 'string' || !name) throw new TypeError('Invalid command name')
+		} catch {
+			return Result.err({ code: 'COMMAND_NOT_FOUND', message: 'Invalid command target' })
+		}
 		const member = this.#published.get(pluginNodeIndexKey(address))?.get(name)
 		if (member) return member.execute(input, context)
 		return Result.err({
@@ -126,8 +148,11 @@ export class CommandDirectory {
 		const published = () => this.#published.get(key) === members && members.get(name) === member
 		const dispose = () => {
 			if (members.get(name) !== member) return
-			if (published()) this.#changed()
+			const visible = published()
 			members.delete(name)
+			if (!visible) return
+			if (members.size === 0) this.#published.delete(key)
+			this.#changed()
 		}
 		return { published, dispose }
 	}
@@ -135,5 +160,28 @@ export class CommandDirectory {
 	#changed(): void {
 		this.#revision++
 		this.#snapshot = undefined
+		if (this.#listeners.size === 0 || this.#notifyPending) return
+		this.#notifyPending = true
+		queueMicrotask(() => {
+			this.#notifyPending = false
+			const revision = this.#revision
+			const listeners = [...this.#listeners]
+			for (const listener of listeners) {
+				try {
+					void Promise.resolve(listener(revision)).catch(this.onSubscriberError)
+				} catch (error) {
+					this.onSubscriberError(error)
+				}
+			}
+		})
 	}
+}
+
+function sameMembers(left: Members | undefined, right: Members | undefined): boolean {
+	if (left === right) return true
+	if (!left || !right || left.size !== right.size) return false
+	for (const [name, member] of left) {
+		if (!sameJsonFact(member.descriptor, right.get(name)?.descriptor)) return false
+	}
+	return true
 }

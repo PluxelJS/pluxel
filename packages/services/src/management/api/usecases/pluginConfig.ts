@@ -151,9 +151,6 @@ function parseConfigFieldMutation(
 	) {
 		return { ok: false, message: 'Config field mutation requires only fieldPath and value.' }
 	}
-	if (typeof record.fieldPath !== 'string') {
-		return { ok: false, message: 'fieldPath is required.' }
-	}
 	try {
 		return {
 			ok: true,

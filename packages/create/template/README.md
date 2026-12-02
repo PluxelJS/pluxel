@@ -39,10 +39,12 @@ Local scripts live inside the selected Vite root. When calling from another dire
 
 For continuous or multi-file edits while the application is running, use the console guide's HMR batch workflow: `dev hmr pause`, edit and check, then `dev hmr apply` and verify the result. Failed updates remain paused; use `dev hmr resume` only after verification if the original mode was auto. These commands use the same profile and instance selection as `script run`.
 
-Run `vp exec node dev/inspect.mjs` to locate the example Plugin, Parts, Schema and application bindings directly from local source. This uses `@pluxel/agent-sdk/source` and works before starting the app. See the [source query guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/inspection.md).
+Run `vp exec node dev/inspect.mjs` to locate the example Plugin, Parts, Schema and application bindings directly from local source. The same Node entry, `@pluxel/agent-sdk`, can discover multiple packages, locate saved values in a deployment YAML file, and preview, validate and write a batch of configuration changes before starting the app. See the [Agent SDK guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/agent-sdk.md) and the [source query guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/inspection.md).
 
 The host declares its plugins in `host/src/app.ts`. The template sets `config.mode` and `policy.mode` to `saved-first` so user settings take precedence. For an example settings screen, run `vp exec pluxel docs host/fixed-plugins.md`.
 Vite development and production execution consume the same `defineHostApplication(factory)` declaration. Keep explicit plugin lists statically resolvable for standalone and modules builds. Use `startup.env` to set `autoStart` and select services. The Node entry point also supplies the deployment root and startup bindings. When targeting another runtime, run `vp exec pluxel docs host/runtime-portability.md` for host requirements and release checks.
+
+Offline `pluxel config validate --application <built-entry>` passes `startup.validateOnly: true`. Keep the application's configuration and policy declarations available and skip startup work such as creating data directories and preparing services.
 The application factory returns an explicit service list; `servicesPreset()` from `@pluxel/services/preset` combines base services,
 Management and optional Workbench. Set `workbench: false` for a headless application with management capabilities.
 Core provides `ctx.vault` directly. `coreConfig.vault` passes `startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY` as the deployment key.

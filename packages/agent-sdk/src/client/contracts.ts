@@ -2,9 +2,9 @@ import type {
 	ScriptFailure,
 	ScriptHmrAction,
 	ScriptRunSnapshot,
-} from '@pluxel/host/internal/agent/runtime'
+} from '@pluxel/host/internal/agent/protocol'
 import type { publicInstance } from './dev'
-import type { ControlSyncSelection } from './materials'
+import type { ControlSyncSelection } from './control-selection'
 
 export type HostCredentials = Readonly<{ password?: string; code?: string; cookie?: string }>
 export type LocalHostTarget = Readonly<{

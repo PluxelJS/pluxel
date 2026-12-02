@@ -33,6 +33,8 @@ export {
 	type ConfigRevisionNotice,
 	pluginConfigReset,
 	readHostConfigState,
+	previewPendingDeployment,
+	reloadSavedConfig,
 } from './config'
 export { HostConfigStore } from './config-store'
 export {
@@ -62,9 +64,13 @@ export {
 export * from './recent-update'
 
 export {
+	describeDeploymentReloadFailure,
+	projectDeploymentReload,
 	projectPluginApplyReport,
 	projectPluginConfigResult,
 	projectHostPolicyResult,
+	type DeploymentReloadSnapshot,
+	type DeploymentReloadFailure,
 } from './apply-report'
 
 export { setHostCatalogProvenance } from './catalog-provenance'

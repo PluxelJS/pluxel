@@ -1,21 +1,28 @@
 import { formatPluginNodeReference, type RootContext } from '@pluxel/core'
 import {
-	requireConfigService,
+	enterOwnerInvocation,
+	MAX_DOCUMENT_BYTES,
 	requireVaultHost,
 	snapshotVaultMetadataScope,
 } from '@pluxel/core/internal'
 import type { VaultMetadataScope } from '@pluxel/core/vault'
-import type { HostConfigStore } from './config-store'
-import type { VaultInventoryRecord } from './deployment-document'
-import { DeploymentRevisionConflict } from './document-storage'
-import { requirePluginHostCoordinator } from './install'
+import type { ResolvedHostStoreStorageOptions } from './document-storage'
+
+export const VAULT_INVENTORY_FILENAME = 'vault-inventory.json'
+
+type InventoryEntry = {
+	owner: string
+	namespace?: string
+	kv?: readonly string[]
+	blobs?: readonly string[]
+}
 
 export type HostVaultInventoryStatus =
 	| { readonly state: 'idle' | 'refreshing' | 'published' }
 	| { readonly state: 'failed'; readonly message: string }
 
 export interface HostVaultInventory {
-	/** Gather fresh names in the application's authorized scopes and await the YAML commit. */
+	/** Publish a fresh observation of the application's authorized Vault names. */
 	refresh(): Promise<void>
 	status(): HostVaultInventoryStatus
 }
@@ -36,34 +43,51 @@ export function snapshotVaultInventory(input: readonly VaultMetadataScope[] | un
 export function installVaultInventory(
 	ctx: RootContext,
 	scopes: readonly VaultMetadataScope[],
-	observeDeployment: () => Promise<void>,
+	documents: ResolvedHostStoreStorageOptions,
 ): HostVaultInventory {
 	const vault = requireVaultHost(ctx).admin
-	const store = requireConfigService(ctx) as HostConfigStore
-	const coordinator = requirePluginHostCoordinator(ctx)
 	let pending: Promise<void> | undefined
+	let trailing: Promise<void> | undefined
 	let status: HostVaultInventoryStatus = { state: 'idle' }
 	let closed = false
-	async function collectAndPublish(): Promise<void> {
+
+	async function collectNames(
+		scope: VaultMetadataScope,
+		category: 'kv' | 'blobs',
+		signal: AbortSignal,
+	) {
+		const limit = 1000
+		const names: string[] = []
+		let after: string | undefined
+		while (true) {
+			const { kv, blobs } = await vault.metadata(
+				{ owner: scope.owner, namespace: scope.namespace, [category]: true },
+				{ limit, after, signal },
+			)
+			const page = kv ?? blobs ?? []
+			for (const record of page) {
+				if (typeof record === 'string') names.push(record)
+				else if (record.exists) names.push(record.key)
+			}
+			if (page.length < limit) return names
+			const last = page[page.length - 1]!
+			after = typeof last === 'string' ? last : last.key
+		}
+	}
+
+	async function collectAndPublish(signal: AbortSignal) {
+		const { storage, readOnly } = documents
+		if (!storage || readOnly) throw new Error('Vault inventory requires writable document storage')
 		const observedAt = new Date().toISOString()
-		const entries: VaultInventoryRecord[] = []
+		const entries: InventoryEntry[] = []
 		for (const scope of scopes) {
 			const owner = formatPluginNodeReference(scope.owner)
 			try {
-				const { kv, blobs } = await vault.metadata(scope)
 				entries.push({
 					owner,
 					...(scope.namespace === undefined ? {} : { namespace: scope.namespace }),
-					observedAt,
-					...(kv
-						? {
-								kv: kv
-									.filter((record) => record.exists)
-									.map((record) => record.key)
-									.sort(),
-							}
-						: {}),
-					...(blobs ? { blobs: [...blobs].sort() } : {}),
+					...(scope.kv ? { kv: await collectNames(scope, 'kv', signal) } : {}),
+					...(scope.blobs ? { blobs: await collectNames(scope, 'blobs', signal) } : {}),
 				})
 			} catch (cause) {
 				throw new Error(
@@ -72,57 +96,83 @@ export function installVaultInventory(
 				)
 			}
 		}
-		const publish = () =>
-			coordinator.runExclusive('vault-inventory', async () => {
-				if (closed) throw new Error('Vault inventory is closed')
-				try {
-					await store.writeVaultInventory(entries)
-				} catch (error) {
-					if (!(error instanceof RangeError)) throw error
-					const ranges = entries
-						.slice(0, 3)
-						.map((row) => `${row.owner} (${row.namespace ?? 'default'})`)
-					throw new RangeError(
-						`Vault inventory for ${entries.length} scope(s) [${ranges.join(', ')}]: ${error.message}`,
-						{ cause: error },
-					)
-				}
-			})
-		try {
-			await publish()
-		} catch (error) {
-			if (!(error instanceof DeploymentRevisionConflict) || closed) throw error
-			// An editor may have changed configuration or the graph since the last observation.
-			await observeDeployment()
-			await publish()
+		const serialize = (timestamp: string) =>
+			JSON.stringify({ version: 1, observedAt: timestamp, entries }, null, 2) + '\n'
+		const text = serialize(observedAt)
+		if (
+			text.length > MAX_DOCUMENT_BYTES ||
+			(text.length * 3 > MAX_DOCUMENT_BYTES &&
+				new TextEncoder().encode(text).byteLength > MAX_DOCUMENT_BYTES)
+		) {
+			throw new RangeError(`Vault inventory exceeds ${MAX_DOCUMENT_BYTES} UTF-8 bytes`)
 		}
-		status = { state: 'published' }
+		const previous = await storage.getText(VAULT_INVENTORY_FILENAME)
+		if (previous !== undefined) {
+			let timestamp: unknown
+			try {
+				timestamp = JSON.parse(previous)?.observedAt
+			} catch {
+				// The next observation can replace a damaged generated artifact.
+			}
+			if (
+				typeof timestamp === 'string' &&
+				Number.isFinite(Date.parse(timestamp)) &&
+				new Date(timestamp).toISOString() === timestamp &&
+				previous === serialize(timestamp)
+			)
+				return
+		}
+		signal.throwIfAborted()
+		await storage.put(VAULT_INVENTORY_FILENAME, text)
 	}
 
-	const refresh = (): Promise<void> => {
-		if (closed) return Promise.reject(new Error('Vault inventory is closed'))
-		if (pending) return pending
+	async function publish() {
 		status = { state: 'refreshing' }
-		pending = collectAndPublish()
-			.catch((error: unknown) => {
-				status = {
-					state: 'failed',
-					message: error instanceof Error ? error.message : String(error),
-				}
-				throw error
-			})
-			.finally(() => {
-				pending = undefined
-			})
+		try {
+			const lease = enterOwnerInvocation(ctx)
+			try {
+				await collectAndPublish(lease.signal)
+			} finally {
+				lease.dispose()
+			}
+			status = { state: 'published' }
+		} catch (error) {
+			status = {
+				state: 'failed',
+				message: error instanceof Error ? error.message : String(error),
+			}
+			throw error
+		}
+	}
+
+	function start() {
+		pending = publish().finally(() => {
+			pending = undefined
+		})
 		return pending
 	}
+
+	function startTrailing() {
+		trailing = undefined
+		if (closed) throw new Error('Vault inventory is closed')
+		return start()
+	}
+
+	function refresh(): Promise<void> {
+		if (closed) return Promise.reject(new Error('Vault inventory is closed'))
+		if (trailing) return trailing
+		if (!pending) return start()
+		trailing = pending.then(startTrailing, startTrailing)
+		return trailing
+	}
+
 	const unsubscribe = vault.onUnlock(() => {
-		void refresh().catch(() => {})
+		if (!pending && !trailing) void refresh().catch(() => {})
 	})
 	ctx.effects.defer(async () => {
 		closed = true
 		unsubscribe()
-		await pending?.catch(() => {})
+		await (trailing ?? pending)?.catch(() => {})
 	})
 	return Object.freeze({ refresh, status: () => ({ ...status }) })
 }

@@ -7,11 +7,7 @@ import {
 import type { Context } from '../../context/Context'
 import { enterOwnerInvocation, ownerInvocationSignal } from '../../internal/owner-invocations'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type {
-	ConfigUpdateListener,
-	PluginOwnConfigResult,
-	PluginConfigChange,
-} from './PluginConfigs'
+import type { ConfigUpdateListener, PluginOwnConfigResult } from './PluginConfigs'
 
 type ConfigRecord = Readonly<Record<string, unknown>>
 
@@ -31,15 +27,20 @@ export type PluginConfigAccess = Readonly<{
 	childKeys: ReadonlySet<string>
 	signal: AbortSignal
 }>
+export type PluginConfigOperation =
+	| Readonly<{ kind: 'get' }>
+	| Readonly<{ kind: 'patch'; change: unknown }>
+	| Readonly<{ kind: 'reset'; paths?: readonly (readonly string[])[] }>
+
 type ConfigAccessHandler = (
 	scope: PluginConfigAccess,
-	change?: PluginConfigChange,
+	operation: PluginConfigOperation,
 	expectedManagedRevision?: string,
 ) => Promise<PluginOwnConfigResult<Record<string, unknown>>>
 const hostAccess = new WeakMap<Context, ConfigAccessHandler>()
 const configByOwner = new WeakMap<
 	Context,
-	{ scope: PluginConfigAccess; schema: StandardSchemaV1 }
+	{ scope: PluginConfigAccess; schema: StandardSchemaV1; field: ConfigFieldBinding }
 >()
 
 export function installPluginConfigAccess(ctx: Context, handler: ConfigAccessHandler): void {
@@ -47,13 +48,22 @@ export function installPluginConfigAccess(ctx: Context, handler: ConfigAccessHan
 }
 export async function accessPluginConfig(
 	owner: Context | undefined,
-	schema: StandardSchemaV1,
-	change?: PluginConfigChange,
+	selection: object,
+	operation: PluginConfigOperation,
 	expectedManagedRevision?: string,
 ): Promise<PluginOwnConfigResult<Record<string, unknown>>> {
 	const binding = owner && configByOwner.get(owner)
-	if (!owner || !binding || binding.schema !== schema)
-		throw new TypeError('configs.get/patch requires the schema registered by this Plugin or Part')
+	if (
+		!owner ||
+		!binding ||
+		(selection !== binding.schema && fieldByValue.get(selection) !== binding.field)
+	) {
+		return {
+			ok: false,
+			code: 'invalid_input',
+			message: 'Config access requires this Plugin or Part’s schema or injected field.',
+		}
+	}
 	if (binding.scope.signal.aborted)
 		return {
 			ok: false,
@@ -67,7 +77,7 @@ export async function accessPluginConfig(
 			code: 'mutation_rejected',
 			message: 'This root has no managed config writer.',
 		}
-	return handler(binding.scope, change, expectedManagedRevision)
+	return handler(binding.scope, operation, expectedManagedRevision)
 }
 type ConfigGenerationBinding = {
 	readonly fields: ConfigFieldBinding[]
@@ -83,6 +93,7 @@ export type PluginConfigNotificationResult =
 	| Readonly<{ status: 'applied' }>
 	| Readonly<{ status: 'listener_not_registered'; path: readonly string[] }>
 	| Readonly<{ status: 'listener_failed'; path: readonly string[] }>
+	| Readonly<{ status: 'restart_required'; path: readonly string[] }>
 	| Readonly<{ status: 'generation_changed' }>
 
 const fieldByValue = new WeakMap<object, ConfigFieldBinding>()
@@ -100,7 +111,11 @@ export function registerPluginConfigUpdateListener<T extends object>(
 	if (typeof listener !== 'function') {
 		throw new TypeError('[pluxel/core] configs.onUpdate() listener must be a function')
 	}
-	const binding = fieldByValue.get(current)
+	const registered = configByOwner.get(owner)
+	const binding =
+		registered && Object.is(registered.schema, current)
+			? registered.field
+			: fieldByValue.get(current)
 	if (!binding) {
 		throw new TypeError(
 			"[pluxel/core] configs.onUpdate() must receive this generation's injected config field",
@@ -182,6 +197,7 @@ export function assignPluginConfigField(input: {
 			signal: ownerInvocationSignal(input.ctx),
 		},
 		schema: input.schema,
+		field: binding,
 	})
 	frame.binding.fields.push(binding)
 	fieldByValue.set(exposed, binding)
@@ -216,7 +232,7 @@ export async function notifyPluginConfigGeneration(
 			return Object.freeze({ status: 'generation_changed' })
 		}
 		try {
-			await item.field.listener!(
+			const update = await item.field.listener!(
 				Object.freeze({
 					applied: exposeConfigRecord(item.field.current),
 					desired: immutableConfigRecord(item.desired),
@@ -224,6 +240,8 @@ export async function notifyPluginConfigGeneration(
 				}),
 			)
 			if (lease.signal.aborted) return Object.freeze({ status: 'generation_changed' })
+			if (update && update.restartRequired)
+				return Object.freeze({ status: 'restart_required', path: item.field.path })
 		} catch (error) {
 			if (lease.signal.aborted) return Object.freeze({ status: 'generation_changed' })
 			item.field.ctx.logger.error('Plugin config update listener failed', { error })

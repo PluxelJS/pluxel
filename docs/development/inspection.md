@@ -1,16 +1,16 @@
 ---
 title: 查询插件源码
-description: 通过 @pluxel/agent-sdk/source 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
+description: 通过 @pluxel/agent-sdk 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
 ---
 
-`@pluxel/agent-sdk/source` 提供普通异步函数。安装依赖后，用 Node 即可查询磁盘源码；查询不启动 Host、不加载项目模块、不执行应用工厂或 Schema。运行中的应用操作按执行位置选择 [Host SDK 或外部客户端](./agent-sdk.md)。
+`@pluxel/agent-sdk` 提供普通异步函数。安装依赖后，用 Node 即可查询磁盘源码；查询不启动 Host、不加载项目模块、不执行应用工厂或 Schema。把发现的定义关联到部署文件，用同一入口的 `readDeploymentFile` 和 `nodesFor`。 [多包定位与批量编辑](./agent-sdk.md#按包名定位插件和已保存的配置)
 
 ## 直接定位声明
 
 将以下内容保存为项目根的 `inspect.mjs`，执行 `node inspect.mjs`：
 
 ```js
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { inspectPlugin } from '@pluxel/agent-sdk'
 
 const report = await inspectPlugin('package:@example/todo-plugin::TodoPlugin', {
 	root: process.cwd(),
@@ -40,7 +40,7 @@ console.log(report.data)
 
 ## 发现与文件反查
 
-同一入口提供四个函数：
+源码查询使用以下四个函数。
 
 | 函数                                 | 用途                                       |
 | ------------------------------------ | ------------------------------------------ |
@@ -52,7 +52,7 @@ console.log(report.data)
 所有 options 都要求 `root`。`listPlugins`、`inspectFile` 和 `inspectProject` 默认每页 50，最多 200；把非空 `nextCursor` 交给相同查询的 `cursor` 参数。查询输入或观察到的源码变化后返回 `cursor_stale`，从第一页重新查询。
 
 ```js
-import { listPlugins, inspectPlugin } from '@pluxel/agent-sdk/source'
+import { listPlugins, inspectPlugin } from '@pluxel/agent-sdk'
 
 const options = {
 	root: process.cwd(),
@@ -68,9 +68,9 @@ for (const item of found.data.value.items) {
 
 发现范围由输入决定：
 
-- 省略 application 时，查询工作区 package 的公开插件入口；`packageName` 可定位某个工作区或已安装 package。
+- 省略 application 时，查询工作区 package 的公开插件入口。用 `packages: ['@scope/a', '@scope/b']` 一次限定要查询的工作区包或已安装包。显式传入空数组会得到空范围。
 - 提供 application 时，沿 entry 的静态 import/re-export 和字面量动态 import，查找显式 source-spaces 内的 TypeScript 声明。应用无需 package exports。结果描述源码图；运行时安装的节点由 Host 发现。
-- 同时提供 application 与 packageName 时，从该应用解析指定 package 的公开入口。
+- 同时提供 application 与 `packages` 时，从该应用解析指定包的公开入口。
 
 未知动态 import 和无法读取的源码保留 `partial.gaps`。`inspectFile` 使用同样的范围，返回 `scope`、定义及 declaration/part/config-schema 关系；它不分析任意 import 的修改影响。
 
@@ -109,7 +109,7 @@ Section 的 `complete` 表示请求范围内分析完整；`partial` 保留可�
 给插件添加字体标签前，可以在能解析 Fonts 作者源码的项目里查询它的 Attachment。
 
 ```js
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { inspectPlugin } from '@pluxel/agent-sdk'
 
 const report = await inspectPlugin('package:@pluxel/plugin-fonts::FontsPlugin', {
 	root: process.cwd(),

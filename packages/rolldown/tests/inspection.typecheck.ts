@@ -3,7 +3,7 @@ import {
 	inspectPlugin,
 	type InspectionSection,
 	type InspectionSectionData,
-} from '@pluxel/agent-sdk/source'
+} from '@pluxel/agent-sdk'
 
 const context = { root: '/workspace' }
 const reference = 'package:@fixture/mail::MailPlugin'

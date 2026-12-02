@@ -325,6 +325,23 @@ export default defineHostApplication(() => ({
 
 默认读取部署绑定。选择 `sealed` 可用一个内嵌 age 密文提供 KV 和证书。插件需要自行写入并跨重启保存凭据时，Node 或嵌入式宿主应选择加密后端和持久挂载。 [Vault 后端与部署输入](../plugin-development/vault.md#host-后端与部署输入)
 
+#### 离线 Vault 运维
+
+`--mount` 指向实际数据目录，通常是宿主数据下的 `services/vault`。在访问离线挂载前，停止使用该目录的应用，并确保只有一个维护进程持有该目录。首次 `kv set` 或 `blob put` 可以创建挂载。
+
+```sh
+vp exec pluxel vault keygen --identity-file ./deploy.agekey
+vp exec pluxel vault kv set token --mount ./data/services/vault \
+  --owner 'package:@example/mail::MailPlugin' --stdin < ./credential.json
+vp exec pluxel vault verify --mount ./data/services/vault
+```
+
+`kv set` 读入 JSON 值，`blob put` 读入原始字节。写入从 `--stdin` 或 `--file` 读取数据。`kv get` 默认输出记录元数据，`--out FILE` 将值写入新文件。`blob get` 要求 `--out`。明确传入 `--out -` 可将数据交给管道。密钥生成将私钥写入新文件，只在 stdout 输出公钥和环境变量名。在支持 POSIX 权限的平台，新文件以 `0600` 打开。
+
+`--identity-file` 接受 age 身份文件，省略时使用 `PLUXEL_VAULT_DEPLOY_IDENTITY`。宿主声明 `hostIdentity: false` 时，离线命令要带 `--external-identity-only`，新挂载从外部身份派生初始接收者。`set-recipients --recipient KEY` 显式替换部署接收者，`rotate-dek` 更换数据密钥并重新加密挂载，`rotate-host-key` 在可以用部署密钥解锁时重建或轮换本地身份。`compact` 移除删除记录的修订，缓存旧修订的调用方需要重新读取基线。
+
+`seal --records FILE --recipient KEY --out FILE` 生成发布包。JSON 文件是记录数组，每项含 canonical `owner`、可选 `namespace`、`key` 与 `kind`。`kv` 项还含 `revision` 和 JSON `value`，`kv-delete` 项带 `revision`，`blob` 项用 `file` 指向源文件。`export-sealed --mount DIR --scopes FILE --recipient KEY --out FILE` 从加密挂载选取记录，`--scopes` 文件是 `{ owner, namespace? }` 数组。`inspect --file FILE --identity-file FILE` 验证发布包并列出范围、名称和修订。
+
 ---
 
 ## 受管出站 HTTP
@@ -408,7 +425,7 @@ export const zenfs = {
 | 节点策略     | `policyMode → policy.modes[field] → policy.mode → declared-first` |
 | 应用级策略   | `policy.modes[field] → policy.mode → declared-first`              |
 
-`declared-first` 采用代码并从保存值补缺。`saved-first` 采用保存值并从代码补缺。`declared-only` 只采用代码。节点配置按叶路径合并，缺失值由 schema 处理。节点的 `policyMode` 同时作用于自动启动、fork 可用性和其作为 consumer 的覆盖。
+`declared-first` 采用代码并从保存值补缺。`saved-first` 采用保存值并从代码补缺。`declared-only` 只采用代码。节点配置按叶路径合并，缺失值由 schema 处理。节点的 `policyMode` 同时作用于自动启动、fork 可用性和其作为 consumer 的覆盖。默认 `config.startupValidation: 'strict'`，保存输入不通过 schema 时中止启动。需要通过管理端修复线上配置时，可显式设为 `'isolate'`。坏配置的节点会在启动时报告失败，其依赖方随之阻塞，其余节点与管理端仍可启动。修复保存输入后重新启动受影响的节点。
 
 ### 离线部署文件与在线采用
 
@@ -424,24 +441,30 @@ pluginNodes:
         support: { enabled: true, tokenKey: telegram-support }
 ```
 
-节点地址独占一块，fork 在地址末尾写 `#fork=east`，按需增加 `deploy: true`。agent 可以精确搜索加引号的地址，在该块中编辑。停机时可在已安装 `@pluxel/host` 的应用目录运行只读预检；第二种调用会装入受信的预编译 ESM 应用、解析部署绑定并执行实际 schema。命令在缺少上下文时报告未验证的输入。
+节点地址独占一块，fork 在地址末尾写 `#fork=east`，按需增加 `deploy: true`。agent 用 `@pluxel/agent-sdk` 的 `readDeploymentFile(path)` 打开一次文件，通过 `nodesFor(definition)` 找到同一插件的默认节点和 fork，按完整地址生成一份批量修改。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
+
+停机时也能在终端或 CI 中校验文件。带 `--application` 的调用从指定项目解析 `@pluxel/host`，装入受信的预编译 ESM 应用，核对运行策略、部署绑定和配置 schema。工厂收到 `startup.validateOnly: true`，应跳过创建目录或准备服务等启动操作。Pluxel 跳过 Host 的 `prepare`、插件启动和监听器启动。缺失的 Vault 绑定会独立标为未验证。
 
 ```sh
 vp exec pluxel config validate --file ./pluxel.yaml
-vp exec pluxel config validate --file ./pluxel.yaml --application ./dist/app.mjs
+vp exec pluxel config validate --application ./dist/app.mjs --strict --no-env --env-file ./deployment.env --format text
+vp exec pluxel config effective --application ./dist/app.mjs --node 'package:@acme/telegram::Bot'
+vp exec pluxel config schema --application ./dist/app.mjs --node 'package:@acme/telegram::Bot' > bot-config.schema.json
 ```
 
-预检输出的 `document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文件或 schema 无效时命令以 1 退出。诊断给出 `yaml`、`deployment` 或 `schema` 阶段、原因及可定位的节点、字段和行列；缺少应用或绑定的节点显示 `unverified`。
+`validate` 默认输出 JSON。无效结果退出码为 1，`--strict` 也将未验证结果视为失败。`--no-env` 关闭进程环境继承，`--env-file` 提供显式覆盖。`effective` 输出所选节点的合并输入、来源与被遮盖路径，富类型沿用 Management 的 JSON 编码。`schema` 为可表达的 Valibot 或 Standard JSON Schema 输入生成 Draft 2020-12 文档。遇到无法投影的配置时，命令会给出错误。
+
+预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文件或 schema 无效时命令以 1 退出。诊断给出 `yaml`、`deployment` 或 `schema` 阶段、原因及可定位的节点、字段和行列；缺少应用或绑定的节点显示 `unverified`。
 
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
 
-需要在建 fork 时同时保存初始配置时，把 `host.policy.get()` 成功回执的 `managedRevision` 和 `host.config.status().managedRevision` 分别作为 `host.forks.ensure(fork, { config, expectedManagedRevision, expectedConfigManagedRevision })` 的两项基线。移除 fork 也可传入这两个基线。任一过期时在保存或停止实例前返回 `revision_conflict`。
+创建 fork 时需要同时保存初始配置，可把 `host.policy.get()` 成功回执的 `managedRevision` 和 `host.config.status(fork).managedRevision` 分别作为 `host.forks.ensure(fork, { config, expectedManagedRevision, expectedConfigManagedRevision })` 的两项基线。管理客户端用 `deployment.status(fork)` 读取该节点的基线，支持尚未部署的 fork。移除 fork 也可传入这两个基线。任一过期时在保存或停止实例前返回 `revision_conflict`。
 
 Workbench、SDK 和插件业务方法通过拥有该节点的 Host 写入。管理查询展示保存输入、有效输入、覆盖来源和采用结果。插件自写入口只返回本声明的有效配置与提交状态。修改携带读取时的 `expectedManagedRevision`；`persistence` 表示保存结果，`application` 表示当前运行代是否采用。仅配置变化可由插件在当前实例接纳，缺少监听器或监听器失败会得到 `saved-not-applied`，停止中的节点为 `deferred`。已保存目标可用 `host.config.apply(owner, desiredRevision)` 重试采用。 [共享文件与外部修改](#共享文件与外部修改)
 
-可以在应用声明中设置 `vaultInventory: [{ owner: Bot.nodeAddress(), kv: true, blobs: true }]`。解锁后 Host 把已授权范围的键名写到同文件的根级 `vaultInventory`。也可显式 `await host.vaultInventory?.refresh()` 并查询 `status()`。清单里的时间记录上一次发布的名称集合，轮换值不会触发配置采用。 显式刷新会先处理尚未观察到的有效配置编辑，再写入名称；若文件有错误或策略待采用，刷新报告失败并保留文件。缩小公开范围后显式刷新会移除已撤回的条目，`vaultInventory: []` 可清空已有清单。以只读方式部署时，可先在可写的部署准备目录生成清单，再连同 YAML 发布。
+应用声明可设置 `vaultInventory: [{ owner: Bot.nodeAddress(), kv: true, blobs: true }]`。解锁后 Host 把已授权范围的现存名称写入与 `pluxel.yaml` 同目录的 `vault-inventory.json`，格式为 `{ version: 1, observedAt, entries }`。可以调用 `await host.vaultInventory?.refresh()`，并用 `status()` 核对发布结果。名称集合相同时保留上次的文件和时间戳。缩小公开范围后刷新会撤回对应条目，`vaultInventory: []` 会清空清单。升级时从 `pluxel.yaml` 移除旧的根级 `vaultInventory` 块，再在可写的文档目录刷新。
 
-已认证的管理会话可用 `await management.security.vault.metadata({ owner: Bot.nodeAddress(), namespace: 'chat', kv: true, blobs: true })` 查询指定范围的当前状态。省略 `namespace` 查询节点的默认范围。只传 `kv: true` 时返回键名和 `exists`、`revision`、`source`、`writable`，包括已声明但缺少值的绑定；只传 `blobs: true` 时返回 blob 名称。响应不含 KV 值或 blob 内容。此查询不依赖 YAML 中是否发布过该范围。部署和轮换凭据见 [Vault](../plugin-development/vault.md)。
+已认证的管理会话可用 `management.security.vault.metadata({ owner: Bot.nodeAddress(), namespace: 'chat', kv: true, blobs: true })` 查询指定范围。KV 元数据包含键名及 `exists`、`revision`、`source`、`writable`，包括已声明但缺少值的绑定。Blob 元数据包含名称。第二个参数支持 `prefix`、`after` 和 `limit`，每页最多 50 项。继续读取时选择一个类别，并以该页末尾名称作为 `after`。在可写 Vault 中，`management.security.vault.provision(change)` 或 Workbench 的 Vault 页可预置、覆盖和删除指定凭据，回执只确认操作。移除 fork 会保留其 Vault 范围，运维可用该 fork 的 canonical 地址导出或删除需要处理的记录。 [Vault](../plugin-development/vault.md)
 
 ### 八项运行策略
 
@@ -644,7 +667,7 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 3. 校验启动报告，确认每个预期运行的插件均成功达到 `running` 状态；
 4. 执行应用 `launch()` 开启物理监听。
 
-如果启动过程中任何必需插件初始化失败，宿主将安全终止并输出完整的异常报告，防止应用在未就绪的状态下接收外部流量。
+默认判定在任一必需插件未运行时关闭宿主并输出启动报告。启用 `config.startupValidation: 'isolate'` 后，默认判定允许保存配置校验失败的节点和因此阻塞的依赖方停机，并继续启动管理端。应用自定义的 `acceptStartup` 仍持有启动判定权。
 
 ---
 
@@ -652,8 +675,8 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 
 ## 共享文件与外部修改
 
-Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后再补读一次。内建 ZenFS 文档适配器先检查大文件的元数据，并定期复核全文。通常在下一次 250 ms 检查时发现编辑，覆盖时保留所有元数据的文件可能需要 30 秒。内容变化后才重新解析。自定义存储可以实现 `subscribe` 主动通知 Host，也可由应用显式 `await host.config.reload()` 读取。
+Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后再补读一次。内建 ZenFS 文档适配器先检查大文件的元数据。通常在下一次 250 ms 检查时发现编辑，覆写保留元数据时通过每 2 秒的全文复核发现。当前 Host 确认的本地写入会同步观察基线。自定义存储可以实现 `subscribe` 主动通知 Host，也可由应用显式调用 `host.config.reload()`。
 
-仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选同时涉及策略、fork 或依赖选择时，自动观察会保留整批候选。用 `host.config.status().document` 检查状态。`pending-policy` 表示待协调采用，可显式调用 `await host.config.reload()` 或下次启动时采用。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部更新。
+仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.config.previewPendingPolicy()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.config.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
 
 需要多实例读取同一文件时，把各 Host 的部署文档目录挂载到同一个后端。原子替换保证读取完整文件，`expectedManagedRevision` 检查单个 Host 的保存基线。多进程并发读改写需由部署方安排单一写入者或提供存储侧并发控制。

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -41,7 +41,22 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-command-sdk-'))
 	try {
 		const out = join(root, 'node_modules', 'app-commands')
-		const selected = { weather: { 'weekly.forecast': descriptor } }
+		const selected = {
+			weather: {
+				'weekly.forecast': descriptor,
+				save: {
+					...descriptor,
+					inputSchema: {
+						type: 'object',
+						properties: { label: { type: 'string' }, requiredDefault: { $ref: 'Label' } },
+						required: ['requiredDefault'],
+						additionalProperties: true,
+						$defs: { Label: { $id: 'Label', type: 'string', default: 'ready' } },
+					},
+					outputSchema: { type: 'object', properties: {}, additionalProperties: false },
+				},
+			},
+		}
 		await writeCommandPackage(selected, { out, name: 'app-commands' })
 		const pkg = await readFile(join(out, 'package.json'), 'utf8')
 		await writeCommandPackage(JSON.parse(JSON.stringify(selected)), { out, name: 'app-commands' })
@@ -78,6 +93,12 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 				"weather['weekly.forecast']({city:'unknown'})",
 				'// @ts-expect-error unknown output field',
 				'report.nonexistent',
+				'interface Saved { label?: string; tag: string }',
+				'declare const saved: Saved',
+				'using empty = weather.save(saved)',
+				'weather.save({ label: "value", extra: 5 })',
+				'// @ts-expect-error empty reply has no arbitrary fields',
+				'empty.nonexistent',
 			].join('\n'),
 		)
 		await exec(
@@ -96,6 +117,19 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 			],
 			{ cwd: root },
 		)
+		await writeCommandPackage(
+			{
+				weather: {
+					...selected.weather,
+					'weekly.forecast': { ...descriptor, description: 'Updated description' },
+				},
+			},
+			{ out, name: 'app-commands' },
+		)
+		const finalPackage = JSON.parse(await readFile(join(out, 'package.json'), 'utf8'))
+		expect(finalPackage.types).not.toEqual(JSON.parse(pkg).types)
+		const emitted = await readdir(out)
+		expect(emitted.sort()).toEqual(['package.json', ...finalPackage.files].sort())
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

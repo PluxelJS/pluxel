@@ -30,6 +30,7 @@ import {
 	hostPolicyInputEqual,
 } from './state-store'
 import type { HostPersistenceResult } from './persistence'
+import { DeploymentEditError } from './document-storage'
 import { validateHostStateMutation, validateHostPolicyChange } from './mutation'
 import {
 	catalogTransitionRejections,
@@ -104,6 +105,10 @@ export interface HostStateCoordinatorStore {
 		expectedRevision: number,
 		next: HostPolicyInput,
 	): Promise<HostStateVersionedSnapshot>
+	stageExternalPolicy?(
+		expectedRevision: number,
+		next: HostPolicyInput,
+	): () => HostStateVersionedSnapshot
 }
 
 export type PluginApplyReport<TSummary = CommitSummary> = Readonly<{
@@ -171,6 +176,8 @@ export type HostPluginGraphUpdate = Readonly<{
 	statePatch?: HostStatePatch
 	/** Complete sparse managed candidate, prepared within the coordinator queue. */
 	policyInput?: HostPolicyInput
+	/** The input was read from the external document and will publish at the graph commit point. */
+	assertExternalDocumentCurrent?: () => Promise<void>
 	expectedManagedRevision?: string
 	/** Cold boot has no last-known-good catalog and therefore projects structural issues as blocked. */
 	mode?: 'cold-boot' | 'live'
@@ -407,6 +414,10 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		if (this.disposed) throw new Error('[host:reconciliation] coordinator is disposed')
 		if (this.pendingMutations > 0) return undefined
 		return requireSynchronousRead(read(this.currentView()))
+	}
+
+	get isDisposed(): boolean {
+		return this.disposed
 	}
 
 	private enqueueRead<T>(read: () => T, options?: HostOperationOptions): Promise<T> {
@@ -654,16 +665,32 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			}
 
 			let committedState = pinnedState
+			let publishExternalPolicy: (() => HostStateVersionedSnapshot) | undefined
 			if (!hostPolicyInputEqual(pinnedSavedState, nextSavedState)) {
 				try {
-					committedState = await this.runtimeState.commitVersioned(
-						pinnedState.revision,
-						nextSavedState,
-					)
+					if (update.assertExternalDocumentCurrent) {
+						if (!this.runtimeState.stageExternalPolicy)
+							throw new Error(
+								'[host] Runtime state store does not support external policy adoption',
+							)
+						publishExternalPolicy = this.runtimeState.stageExternalPolicy(
+							pinnedState.revision,
+							nextSavedState,
+						)
+					} else {
+						committedState = await this.runtimeState.commitVersioned(
+							pinnedState.revision,
+							nextSavedState,
+						)
+					}
 				} catch (error) {
 					prepared?.rollback()
 					if (error instanceof HostStateRevisionConflictError) continue
-					if (error instanceof HostPolicyRevisionConflictError) throw error
+					if (
+						error instanceof HostPolicyRevisionConflictError ||
+						error instanceof DeploymentEditError
+					)
+						throw error
 					throw new HostStatePersistenceError(error)
 				}
 			}
@@ -675,12 +702,21 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				prepared?.rollback()
 				continue
 			}
+			if (update.assertExternalDocumentCurrent) {
+				try {
+					await update.assertExternalDocumentCurrent()
+				} catch (error) {
+					prepared?.rollback()
+					throw error
+				}
+			}
 
 			let core: PluginApplyReport<TSummary>['core']
 			let graphPublished = false
 			const publishGraph = (): void => {
 				if (graphPublished) return
 				graphPublished = true
+				if (publishExternalPolicy) committedState = publishExternalPolicy()
 				this.catalog = proposedCatalog
 				this.definitionRoles = preparedDefinitionRoles
 				this.sessionIntents = prospectiveSession

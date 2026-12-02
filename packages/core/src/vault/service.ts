@@ -1,34 +1,42 @@
 import type { Context } from '../context/Context'
 import type { FsPromises } from '../fs/service'
-import { runVaultOperation } from './operation'
-import { recordSecurityEvent } from '../internal/security'
+import { ownerInvocationSignal } from '../internal/owner-invocations'
+import { recordSecurityEvent, type SecurityEvent } from '../internal/security'
+import { ageRecipients, parseAgeIdentities } from './age'
 import {
 	emptyNamespace,
 	openRelease,
 	decodeBytes,
+	sealVault,
 	type NamespaceState,
 	type ReleaseData,
 } from './archive'
+import { snapshotVaultList, validatePrefix } from './bindings'
+import { VaultError, vaultIo } from './error'
+import { sameBytes } from './files'
 import { VaultMount } from './mount'
-import { sealedBlobPath, validateKey } from './paths'
-import { VaultError } from './error'
-import { cloneJson, freezeJson, sameJson } from './value'
+import { checkVaultSignal, runVaultOperation } from './operation'
+import { MAX_RELEASE_PLAIN_BYTES, VAULT_IDENTITY_ENV } from './options'
+import { ownerNamespace, validateKey } from './paths'
 import type {
 	VaultAdminState,
+	VaultBlobHandle,
 	VaultBlobsHandle,
-	VaultKeyPair,
-	VaultKvHandle,
 	VaultKvTransaction,
 	VaultListOptions,
 	VaultMetadata,
 	VaultMetadataScope,
+	VaultOperationOptions,
 	VaultRecordSnapshot,
+	VaultReleaseRecord,
+	VaultScope,
 	VaultServiceConfig,
-	VaultWriteOptions,
 	VaultStatusError,
+	VaultWriteOptions,
 } from './types'
+import { cloneJson, freezeJson, sameJson } from './value'
 
-const IDENTITY_ENV = 'PLUXEL_VAULT_DEPLOY_IDENTITY'
+const FULL_VERIFY_INTERVAL_MS = 1000
 
 class Queue {
 	private tail = Promise.resolve()
@@ -40,7 +48,7 @@ class Queue {
 		)
 		return result
 	}
-	drain() {
+	drain(): Promise<void> {
 		return this.tail
 	}
 }
@@ -50,27 +58,52 @@ type Scope = {
 	state: NamespaceState
 	loaded: boolean
 	writing: boolean
+	inCallback: boolean
 	writer: Queue
+	blobWriter: Queue
 	bytes?: Uint8Array
-	refresh?: Promise<void>
+	stamp?: string
+	checkedAt?: number
+	refresh?: { forced: boolean; task: Promise<void> }
+	commit?: Promise<void>
 	names?: string[]
 	error?: VaultStatusError
 	exact: Map<string, Set<Observer>>
 	prefixes: Set<Observer>
 }
 
-function status(error: unknown): VaultStatusError {
-	return {
-		code: error instanceof VaultError ? error.code : 'IO',
-		message: error instanceof Error ? error.message : 'Vault I/O failed',
-	}
+type BatchActivity = { active: boolean }
+type BatchContext = Pick<
+	import('node:async_hooks').AsyncLocalStorage<BatchActivity>,
+	'getStore' | 'run'
+>
+type VaultKvOperations = Omit<import('./types').VaultKvHandle, 'read'>
+
+function batchContext(): BatchContext | undefined {
+	// Avoid a Node import in browser and Worker builds. Browser transactions guard active scopes.
+	if (typeof process === 'undefined') return undefined
+	const Storage = process.getBuiltinModule?.('async_hooks')?.AsyncLocalStorage
+	return Storage ? new Storage<BatchActivity>() : undefined
 }
+
+function status(error: unknown): VaultStatusError {
+	return error instanceof VaultError
+		? { code: error.code, message: error.message }
+		: { code: 'IO', message: 'Vault storage operation failed.' }
+}
+
 function readOnly(): never {
 	throw new VaultError('READ_ONLY', 'Vault source is read-only.')
 }
+
+function checkListener(listener: unknown): void {
+	if (typeof listener !== 'function')
+		throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener function.')
+}
+
 function lowerBound(items: readonly string[], value: string, exclusive = false): number {
-	let start = 0,
-		end = items.length
+	let start = 0
+	let end = items.length
 	while (start < end) {
 		const mid = (start + end) >>> 1
 		if (items[mid]! < value || (exclusive && items[mid] === value)) start = mid + 1
@@ -78,10 +111,9 @@ function lowerBound(items: readonly string[], value: string, exclusive = false):
 	}
 	return start
 }
-function page(names: readonly string[], options: VaultListOptions = {}): string[] {
+
+function page(names: readonly string[], options: VaultListOptions): string[] {
 	const limit = options.limit ?? 100
-	if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
-		throw new VaultError('INVALID_CONFIG', 'Vault list limit must be between 1 and 1000.')
 	const prefix = options.prefix ?? ''
 	const first = Math.max(
 		lowerBound(names, prefix),
@@ -97,127 +129,408 @@ function page(names: readonly string[], options: VaultListOptions = {}): string[
 	return result
 }
 
+export function auditVault(
+	ctx: Context,
+	action: SecurityEvent['action'],
+	success: boolean,
+	message: string,
+	error?: unknown,
+): void {
+	recordSecurityEvent(ctx, {
+		area: 'vault',
+		action,
+		status: success ? 'success' : 'failure',
+		message,
+		...(!success ? { reason: status(error).code } : {}),
+	})
+}
+
 /** Root owns key material, committed snapshots and the single watcher poll. */
 export class VaultService {
 	private readonly observed = new Map<string, Scope>()
 	private readonly scopes = new Map<string, Scope>()
 	private readonly adminQueue = new Queue()
-	private release?: ReleaseData
+	private readonly transactions?: BatchContext
+	private readonly backend: VaultAdminState['backend']
+	private readonly identityEnv: string
 	private readonly mount?: VaultMount
+	private sealed?: Uint8Array
+	private deployIdentity?: string
+	private identityPresent?: boolean
+	private release?: ReleaseData
 	private ready?: Promise<void>
 	private opened = false
+	private closed = false
 	private failure?: VaultStatusError
 	private timer?: ReturnType<typeof setInterval>
 	private polling?: Promise<void>
+	private activeCallbacks = 0
+	private activeOperations = 0
+	private drain?: PromiseWithResolvers<void>
+	private maintenance = 0
+	private barrier?: PromiseWithResolvers<void>
+
 	constructor(
 		private readonly ctx: Context,
-		private readonly config: VaultServiceConfig,
-		store: FsPromises | undefined,
+		config: VaultServiceConfig,
+		store:
+			| { fs: FsPromises; ensureDirectory(): Promise<void>; ensureReplaceable(): Promise<void> }
+			| undefined,
 		private readonly overlays: ReadonlyMap<string, ReadonlyMap<string, VaultRecordSnapshot>>,
 		private readonly openedEvent: () => void,
 	) {
+		this.backend = config.backend ?? 'bindings'
+		this.identityEnv = config.deployIdentityEnv ?? VAULT_IDENTITY_ENV
+		this.deployIdentity = config.deployIdentity
+		if (config.backend === 'sealed') this.sealed = config.ciphertext
 		if (config.backend === 'encrypted') {
 			if (!store) throw new VaultError('INVALID_CONFIG', 'Writable Vault requires a filesystem.')
-			this.mount = new VaultMount(store, config)
+			this.mount = new VaultMount(store.fs, config, store.ensureDirectory, store.ensureReplaceable)
+			this.transactions = batchContext()
+			ownerInvocationSignal(ctx.root).addEventListener('abort', () => this.stopPoll(), {
+				once: true,
+			})
 		}
 	}
-	prepare(): Promise<void> {
-		return (this.ready ??= this.adminQueue
+
+	private assertOpen(): void {
+		if (this.closed) throw new VaultError('ACCESS_DENIED', 'Vault is closed.')
+	}
+
+	private async configuredIdentity(): Promise<boolean> {
+		if (this.identityPresent !== undefined) return this.identityPresent
+		const keys = parseAgeIdentities(this.deployIdentity)
+		await ageRecipients(keys)
+		return (this.identityPresent = keys.length > 0)
+	}
+
+	prepare(identity?: string, signal?: AbortSignal): Promise<void> {
+		this.assertOpen()
+		checkVaultSignal(signal)
+		if (this.opened) return Promise.resolve()
+		if (this.ready) {
+			const pending = this.ready
+			return identity === undefined ? pending : pending.catch(() => this.prepare(identity, signal))
+		}
+		this.ready = this.adminQueue
 			.run(async () => {
-				if (this.config.backend === 'sealed')
-					this.release = await openRelease(this.config.ciphertext, this.config.deployIdentity)
-				else await this.mount?.open()
+				const selected = identity ?? this.deployIdentity
+				if (identity === undefined) await this.configuredIdentity()
+				checkVaultSignal(signal)
+				if (this.sealed) this.release = await openRelease(this.sealed, selected)
+				else if (this.mount) await vaultIo(() => this.mount!.open(selected, signal), signal)
 				this.opened = true
 				this.failure = undefined
+				this.sealed = undefined
+				this.identityPresent ??= false
+				this.deployIdentity = undefined
 				if (this.mount || this.release) {
-					recordSecurityEvent(this.ctx, {
-						area: 'vault',
-						action: 'unlock',
-						status: 'success',
-						reason: this.mount?.material?.source ?? 'deploy',
-						message: 'Vault opened.',
-					})
+					auditVault(this.ctx, 'unlock', true, 'Vault opened.')
+					const warning = this.mount?.warning
+					if (warning) this.ctx.root.logger.warn('Vault identity warning {code}', warning)
 					this.openedEvent()
 				}
 			})
 			.catch((error: unknown) => {
 				this.ready = undefined
 				this.failure = status(error)
-				recordSecurityEvent(this.ctx, {
-					area: 'vault',
-					action: 'unlock',
-					status: 'failure',
-					reason: this.failure.code,
-					message: 'Vault open failed.',
-				})
+				auditVault(this.ctx, 'unlock', false, 'Vault open failed.', error)
 				throw error
-			}))
+			})
+		return this.ready
 	}
+
 	async describe(): Promise<VaultAdminState> {
+		this.assertOpen()
 		const info = await this.mount?.inspect()
-		const present = !!info?.envelope || this.config.backend === 'sealed'
-		const bindings = !this.mount && this.config.backend !== 'sealed'
-		const unlocked = bindings || this.opened
-		const lastError = this.failure ?? Array.from(this.scopes.values()).find((s) => s.error)?.error
+		let identityPresent = false
+		let identityError: VaultStatusError | undefined
+		try {
+			identityPresent = await this.configuredIdentity()
+		} catch (error) {
+			identityError = status(error)
+		}
+		const present = !!info?.present || this.backend === 'sealed'
+		const unlocked = this.backend === 'bindings' || this.opened
+		const lastError =
+			this.failure ??
+			info?.error ??
+			identityError ??
+			Array.from(this.scopes.values()).find((s) => s.error)?.error
 		return {
+			backend: this.backend,
+			writable: this.backend === 'encrypted',
 			present,
 			unlocked,
 			unlockedBy: this.mount?.material?.source ?? (this.release ? 'deploy' : null),
-			...(!unlocked && present && !info?.hostIdentity && !this.config.deployIdentity
+			...(!unlocked &&
+			(present || info?.externalOnly) &&
+			!info?.hostIdentityPresent &&
+			!identityPresent &&
+			!lastError
 				? { reason: 'unlock_required' as const }
 				: {}),
 			...(lastError ? { lastError } : {}),
-			hostIdentityPresent: !!info?.hostIdentity,
+			hostIdentityPresent: !!info?.hostIdentityPresent,
 			deploy: {
-				env: IDENTITY_ENV,
-				identityPresent: !!this.config.deployIdentity,
+				env: this.identityEnv,
+				identityPresent,
 				recipients: [...(this.mount?.material?.recipients ?? [])],
 			},
 		}
 	}
-	async unlock() {
+
+	async unlock(identity?: string, signal?: AbortSignal): Promise<VaultAdminState> {
 		const state = await this.describe()
-		if (state.reason === 'unlock_required') return state
-		await this.prepare()
+		if (identity === undefined && state.reason === 'unlock_required') return state
+		await this.prepare(identity, signal)
 		return this.describe()
 	}
-	async rekey(recipients?: readonly string[]) {
-		if (!this.mount) readOnly()
-		await this.prepare()
+
+	async preflight(signal?: AbortSignal): Promise<VaultAdminState> {
+		return this.audited(
+			'preflight',
+			'Vault readiness verified.',
+			'Vault readiness check failed.',
+			async () => {
+				await this.prepare(undefined, signal)
+				return this.describe()
+			},
+		)
+	}
+
+	private async audited<T>(
+		action: SecurityEvent['action'],
+		success: string,
+		failure: string,
+		run: () => Promise<T>,
+	): Promise<T> {
 		try {
-			await this.adminQueue.run(() => this.mount!.rekey(recipients))
-			recordSecurityEvent(this.ctx, {
-				area: 'vault',
-				action: 'rekey',
-				status: 'success',
-				message: 'Vault key envelope replaced.',
-			})
+			const result = await run()
+			auditVault(this.ctx, action, true, success)
+			return result
 		} catch (error) {
-			recordSecurityEvent(this.ctx, {
-				area: 'vault',
-				action: 'rekey',
-				status: 'failure',
-				reason: status(error).code,
-				message: 'Vault key envelope update failed.',
-			})
+			auditVault(this.ctx, action, false, failure, error)
 			throw error
 		}
 	}
-	async ensureHostKey() {
-		if (!this.mount) readOnly()
-		return this.adminQueue.run(async () => {
-			const { identityToRecipient } = await import('age-encryption')
-			return identityToRecipient(await this.mount!.ensureIdentity())
+
+	async rekey(recipients?: readonly string[], signal?: AbortSignal): Promise<void> {
+		const mount = this.writableMount()
+		this.assertMaintenanceAllowed()
+		if (
+			recipients !== undefined &&
+			(!Array.isArray(recipients) || recipients.some((key) => typeof key !== 'string'))
+		)
+			throw new VaultError(
+				'INVALID_CONFIG',
+				'Vault deployment recipients must be an array of strings.',
+			)
+		const selected = recipients && [...recipients]
+		await this.prepare(undefined, signal)
+		return this.exclusive(signal, async () => {
+			const before = mount.material!.recipients
+			try {
+				await vaultIo(() => mount.rekey(selected, signal), signal)
+				const after = mount.material!.recipients
+				const added = after.filter((recipient) => !before.includes(recipient)).length
+				const removed = before.filter((recipient) => !after.includes(recipient)).length
+				auditVault(
+					this.ctx,
+					'rekey',
+					true,
+					`Vault envelope updated (${added} recipients added, ${removed} removed).`,
+				)
+			} catch (error) {
+				auditVault(this.ctx, 'rekey', false, 'Vault envelope update failed.', error)
+				throw error
+			}
 		})
 	}
-	private scope(id: string) {
+
+	async ensureHostKey(signal?: AbortSignal): Promise<string> {
+		const mount = this.writableMount()
+		return this.exclusive(signal, () =>
+			this.audited(
+				'ensureHostKey',
+				'Vault local identity confirmed.',
+				'Vault local identity could not be prepared.',
+				() => vaultIo(() => mount.ensureIdentity(signal), signal),
+			),
+		)
+	}
+
+	async rotateHostKey(signal?: AbortSignal): Promise<VaultAdminState> {
+		await this.maintenanceOf('rotateHostKey', 'Vault local identity rotated.', signal, (mount) =>
+			mount.rotateHostKey(signal),
+		)
+		return this.describe()
+	}
+
+	async rotateDataKey(signal?: AbortSignal): Promise<VaultAdminState> {
+		await this.maintenanceOf('rotateDataKey', 'Vault data key rotated.', signal, (mount) =>
+			mount.rewrite('rotate', signal),
+		)
+		return this.describe()
+	}
+
+	verify(signal?: AbortSignal): Promise<{ namespaces: number; blobs: number }> {
+		return this.maintenanceOf('verify', 'Vault mount verified.', signal, (mount) =>
+			mount.verify(signal),
+		)
+	}
+
+	async compact(signal?: AbortSignal): Promise<{ removedTombstones: number }> {
+		const removedTombstones = await this.maintenanceOf(
+			'compact',
+			'Vault tombstones compacted.',
+			signal,
+			(mount) => mount.rewrite('compact', signal),
+		)
+		return { removedTombstones }
+	}
+
+	exportSealed(
+		scopes: readonly VaultScope[],
+		recipients: readonly string[],
+		signal?: AbortSignal,
+	): Promise<Uint8Array> {
+		return this.maintenanceOf('export', 'Vault sealed release exported.', signal, async (mount) => {
+			const records: VaultReleaseRecord[] = []
+			let unsealedBlobBytes = 0
+			try {
+				for (const scope of scopes) {
+					checkVaultSignal(signal)
+					const id = ownerNamespace(scope.owner, scope.namespace)
+					const loaded = await mount.readState(id)
+					if (loaded.bytes) {
+						const state = await mount.decodeState(id, loaded.bytes)
+						for (const [key, revision] of Object.entries(state.revisions)) {
+							records.push(
+								Object.hasOwn(state.kv, key)
+									? { ...scope, key, revision, kind: 'kv', value: state.kv[key] }
+									: { ...scope, key, revision, kind: 'kv-delete' },
+							)
+						}
+					}
+					for (const key of await mount.listBlobs(id)) {
+						checkVaultSignal(signal)
+						const bytes = await mount.readBlob(id, key)
+						if (!bytes)
+							throw new VaultError(
+								'INVALID_FORMAT',
+								'A Vault blob disappeared during release export.',
+							)
+						records.push({ ...scope, kind: 'blob', key, bytes })
+						unsealedBlobBytes += bytes.length
+						if (unsealedBlobBytes > MAX_RELEASE_PLAIN_BYTES)
+							throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+					}
+				}
+				return await sealVault(records, recipients)
+			} finally {
+				for (const record of records) if (record.kind === 'blob') record.bytes.fill(0)
+			}
+		})
+	}
+
+	private writableMount(): VaultMount {
+		this.assertOpen()
+		return this.mount ?? readOnly()
+	}
+
+	private async maintenanceOf<T>(
+		action: SecurityEvent['action'],
+		message: string,
+		signal: AbortSignal | undefined,
+		run: (mount: VaultMount) => Promise<T>,
+	): Promise<T> {
+		const mount = this.writableMount()
+		this.assertMaintenanceAllowed()
+		const state = await mount.inspect()
+		if (!state.present) throw new VaultError('ACCESS_DENIED', 'Vault mount has no published state.')
+		await this.prepare(undefined, signal)
+		return this.exclusive(signal, () =>
+			this.audited(action, message, 'Vault maintenance failed.', () =>
+				vaultIo(() => run(mount), signal),
+			),
+		)
+	}
+
+	private assertMaintenanceAllowed(): void {
+		if (this.transactions ? this.transactions.getStore()?.active : this.activeCallbacks > 0)
+			throw new VaultError('INVALID_CONFIG', 'Vault maintenance cannot run inside a transaction.')
+	}
+
+	assertWriteAllowed(id: string): void {
+		if (
+			this.transactions
+				? this.transactions.getStore()?.active
+				: this.scopes.get(id)?.inCallback || (this.maintenance > 0 && this.activeCallbacks > 0)
+		)
+			throw new VaultError(
+				'INVALID_CONFIG',
+				'Use the transaction handle for Vault writes inside a batch.',
+			)
+	}
+
+	private async idle(): Promise<void> {
+		if (this.activeOperations > 0) await (this.drain ??= Promise.withResolvers<void>()).promise
+	}
+
+	async access<T>(
+		action: () => Promise<T>,
+		options?: VaultOperationOptions,
+		writeScope?: string,
+	): Promise<T> {
+		this.assertOpen()
+		if (writeScope !== undefined) this.assertWriteAllowed(writeScope)
+		const nestedRead =
+			writeScope === undefined &&
+			(this.transactions ? this.transactions.getStore()?.active : this.activeCallbacks > 0)
+		while (this.barrier && !nestedRead) await this.barrier.promise
+		this.assertOpen()
+		checkVaultSignal(options?.signal)
+		this.activeOperations++
+		try {
+			return await action()
+		} finally {
+			if (--this.activeOperations === 0) {
+				this.drain?.resolve()
+				this.drain = undefined
+			}
+		}
+	}
+
+	private exclusive<T>(signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+		this.assertOpen()
+		this.assertMaintenanceAllowed()
+		const barrier = (this.barrier ??= Promise.withResolvers<void>())
+		this.maintenance++
+		return this.adminQueue
+			.run(async () => {
+				await this.idle()
+				checkVaultSignal(signal)
+				return run()
+			})
+			.finally(() => {
+				if (--this.maintenance === 0) {
+					this.barrier = undefined
+					barrier.resolve()
+				}
+			})
+	}
+
+	private scope(id: string): Scope {
 		let scope = this.scopes.get(id)
 		if (!scope) {
 			scope = {
 				state: this.release?.namespaces.get(id) ?? emptyNamespace(),
 				loaded: !this.mount,
 				writing: false,
+				inCallback: false,
 				writer: new Queue(),
+				blobWriter: new Queue(),
 				exact: new Map(),
 				prefixes: new Set(),
 			}
@@ -225,31 +538,36 @@ export class VaultService {
 		}
 		return scope
 	}
-	private listNames(id: string, scope: Scope) {
+
+	private listNames(id: string, scope: Scope): string[] {
 		return (scope.names ??= [
 			...new Set([...Object.keys(scope.state.kv), ...(this.overlays.get(id)?.keys() ?? [])]),
-		].sort())
+		]
+			.filter((key) => this.overlays.get(id)?.get(key)?.exists !== false)
+			.sort())
 	}
+
 	private snapshot(id: string, state: NamespaceState, key: string): VaultRecordSnapshot {
-		return (
-			this.overlays.get(id)?.get(key) ??
-			Object.freeze({
-				key,
-				value: state.kv[key],
-				exists: Object.hasOwn(state.kv, key),
-				revision: state.revisions[key] ?? 0,
-				source: 'kv' as const,
-				writable: !!this.mount,
-			})
-		)
+		const bound = this.overlays.get(id)?.get(key)
+		if (bound) return bound
+		return Object.freeze({
+			key,
+			revision: state.revisions[key] ?? 0,
+			source: 'kv',
+			writable: !!this.mount,
+			...(Object.hasOwn(state.kv, key)
+				? { exists: true as const, value: state.kv[key] }
+				: { exists: false as const, value: undefined }),
+		})
 	}
+
 	private publish(
 		id: string,
 		scope: Scope,
 		state: NamespaceState,
 		bytes: Uint8Array | undefined,
 		keys: Iterable<string>,
-	) {
+	): void {
 		const before = scope.state
 		scope.state = state
 		scope.bytes = bytes
@@ -257,7 +575,10 @@ export class VaultService {
 		scope.error = undefined
 		for (const key of keys) {
 			if (this.overlays.get(id)?.has(key)) continue
-			const membershipChanged = Object.hasOwn(before.kv, key) !== Object.hasOwn(state.kv, key)
+			const existed = Object.hasOwn(before.kv, key)
+			const exists = Object.hasOwn(state.kv, key)
+			if (!existed && !exists) continue
+			const membershipChanged = existed !== exists
 			if (membershipChanged) scope.names = undefined
 			const exact = scope.exact.get(key)
 			if (!exact && scope.prefixes.size === 0) continue
@@ -268,174 +589,248 @@ export class VaultService {
 			)
 				continue
 			const snapshot = this.snapshot(id, state, key)
-			for (const w of exact ?? []) w.notify(snapshot)
-			for (const w of scope.prefixes) if (key.startsWith(w.key)) w.notify(snapshot)
+			for (const watcher of exact ?? []) watcher.notify(snapshot)
+			for (const watcher of scope.prefixes)
+				if (key.startsWith(watcher.key)) watcher.notify(snapshot)
 		}
 	}
-	private sync(id: string, scope: Scope): Promise<void> {
-		if (!this.mount) return Promise.resolve()
+
+	private async sync(id: string, scope: Scope, forced = false): Promise<void> {
 		const mount = this.mount
-		return (scope.refresh ??= (async () => {
-			const bytes = await mount.readState(id)
-			if (
-				scope.loaded &&
-				(bytes === scope.bytes ||
-					(bytes &&
-						scope.bytes &&
-						bytes.length === scope.bytes.length &&
-						bytes.every((b, i) => b === scope.bytes![i])))
-			) {
+		if (!mount) return
+		if (scope.refresh) {
+			if (!forced || scope.refresh.forced) return scope.refresh.task
+			await scope.refresh.task.catch(() => {})
+			return this.sync(id, scope, true)
+		}
+		const task = vaultIo(async () => {
+			const now = performance.now()
+			const allowStat =
+				!forced &&
+				!scope.error &&
+				scope.checkedAt !== undefined &&
+				now - scope.checkedAt < FULL_VERIFY_INTERVAL_MS
+			const result = await mount.readState(id, allowStat ? scope.stamp : undefined)
+			if (result.unchanged) return
+			scope.checkedAt = now
+			scope.stamp = result.stamp
+			const { bytes } = result
+			if (scope.loaded && sameBytes(bytes, scope.bytes)) {
 				scope.error = undefined
 				return
 			}
 			if (!bytes && scope.bytes)
 				throw new VaultError('INVALID_FORMAT', 'An opened Vault namespace file disappeared.')
 			const state = bytes ? await mount.decodeState(id, bytes) : emptyNamespace()
-			const changed = new Set([
-				...Object.keys(scope.state.revisions),
-				...Object.keys(state.revisions),
-			])
-			this.publish(id, scope, state, bytes, changed)
-		})()
-			.catch((err: unknown) => {
-				scope.error = status(err)
-				throw err
+			this.publish(
+				id,
+				scope,
+				state,
+				bytes,
+				new Set([...Object.keys(scope.state.revisions), ...Object.keys(state.revisions)]),
+			)
+		})
+			.catch((error: unknown) => {
+				scope.error = status(error)
+				throw error
 			})
 			.finally(() => {
 				scope.refresh = undefined
-			}))
+			})
+		scope.refresh = { forced, task }
+		return task
 	}
+
 	private async readScope(id: string, strict = false): Promise<Scope> {
 		const scope = this.scope(id)
 		try {
-			if (scope.writing) await scope.refresh
-			else await this.sync(id, scope)
+			if (scope.commit) await scope.commit.catch(() => {})
+			if (strict || !scope.writing) await this.sync(id, scope, strict)
+			else await scope.refresh?.task
 		} catch (error) {
 			if (!scope.loaded || strict) throw error
 		}
-		if (strict && scope.error) throw new VaultError('IO', 'Vault scope could not be verified.')
 		return scope
 	}
-	private startPoll() {
-		if (!this.mount || this.timer) return
+
+	private startPoll(): void {
+		if (!this.mount || this.timer || this.closed || ownerInvocationSignal(this.ctx.root).aborted)
+			return
 		this.timer = setInterval(() => {
 			if (this.polling) return
-			this.polling = Promise.all(
-				[...this.observed]
-					.filter(([, s]) => !s.writing)
-					.map(([id, s]) => this.sync(id, s).catch(() => {})),
+			this.polling = runVaultOperation(this.ctx, () =>
+				this.access(async () => {
+					await Promise.all(
+						[...this.observed]
+							.filter(([, scope]) => !scope.writing)
+							.map(([id, scope]) => this.sync(id, scope).catch(() => {})),
+					)
+				}),
 			)
-				.then((): undefined => undefined)
+				.catch(() => {})
 				.finally(() => {
 					this.polling = undefined
 				})
 		}, 250)
 		if (typeof this.timer === 'object' && 'unref' in this.timer) this.timer.unref()
 	}
-	private stopIdlePoll() {
-		if (this.timer && this.observed.size === 0) {
-			clearInterval(this.timer)
-			this.timer = undefined
-		}
-	}
-	async close() {
+
+	private stopPoll(): void {
 		if (this.timer) clearInterval(this.timer)
+		this.timer = undefined
+	}
+
+	async close(): Promise<void> {
+		this.closed = true
+		this.stopPoll()
 		await this.polling
-		await this.flush()
-		this.mount?.material?.raw.fill(0)
+		await this.idle()
+		await this.adminQueue.drain()
+		this.mount?.close()
+		this.opened = false
+		this.ready = undefined
 		this.release = undefined
+		this.sealed = undefined
+		this.deployIdentity = undefined
 		for (const scope of this.scopes.values()) scope.state = emptyNamespace()
 		this.observed.clear()
 		this.scopes.clear()
 	}
-	async flush() {
-		await Promise.all([...this.scopes.values()].map((s) => s.writer.drain()))
-		await this.adminQueue.drain()
+
+	private async runBatch<T>(scope: Scope, action: () => T | Promise<T>): Promise<T> {
+		const activity = { active: true }
+		this.activeCallbacks++
+		scope.inCallback = true
+		try {
+			return await (this.transactions ? this.transactions.run(activity, action) : action())
+		} finally {
+			activity.active = false
+			scope.inCallback = false
+			this.activeCallbacks--
+		}
 	}
-	kv(ctx: Context, id: string): VaultKvHandle {
+
+	kv(ctx: Context, id: string): VaultKvOperations {
 		const scope = this.scope(id)
-		const batch = <T>(run: (tx: VaultKvTransaction) => T | Promise<T>): Promise<T> =>
-			scope.writer.run(async () => {
-				if (!this.mount) readOnly()
+		const batch = <T>(
+			run: (tx: VaultKvTransaction) => T | Promise<T>,
+			options?: VaultOperationOptions,
+		): Promise<T> => {
+			this.assertWriteAllowed(id)
+			return scope.writer.run(async () => {
+				const mount = this.writableMount()
+				checkVaultSignal(options?.signal)
 				scope.writing = true
 				try {
-					await this.sync(id, scope)
+					await this.sync(id, scope, true)
+					checkVaultSignal(options?.signal)
+					const baseline = scope.state
 					const changed = new Map<string, VaultRecordSnapshot>()
 					let active = true
-					const check = (key?: string) => {
+					const check = () => {
 						if (!active) throw new VaultError('ACCESS_DENIED', 'Vault transaction is closed.')
-						if (key !== undefined) validateKey(key)
 					}
 					const get = (key: string) => {
 						check()
 						validateKey(key)
-						return changed.get(key) ?? this.snapshot(id, scope.state, key)
+						return changed.get(key) ?? this.snapshot(id, baseline, key)
 					}
 					const write = (
 						key: string,
-						value: unknown,
-						options: VaultWriteOptions | undefined,
 						remove: boolean,
+						value: unknown,
+						writeOptions?: VaultWriteOptions,
 					) => {
 						const current = get(key)
+						checkVaultSignal(writeOptions?.signal)
 						if (!current.writable) readOnly()
-						if (
-							options?.expectedRevision !== undefined &&
-							options.expectedRevision !== current.revision
-						)
-							throw new VaultError('REVISION_CONFLICT', 'Vault record revision has changed.')
+						const expected = writeOptions?.expectedRevision
+						if (expected !== undefined) {
+							if (!Number.isSafeInteger(expected) || expected < 0)
+								throw new VaultError(
+									'INVALID_CONFIG',
+									'Vault expected revision must be a nonnegative safe integer.',
+								)
+							if (expected !== current.revision)
+								throw new VaultError('REVISION_CONFLICT', 'Vault record revision has changed.')
+						}
+						if (remove && !current.exists) return current
 						if (current.revision >= Number.MAX_SAFE_INTEGER)
 							throw new VaultError('INVALID_FORMAT', 'Vault revision exhausted.')
-						const next = Object.freeze({
+						const next: VaultRecordSnapshot = Object.freeze({
 							...current,
-							exists: !remove,
-							value: remove ? undefined : freezeJson(cloneJson(value)),
 							revision: current.revision + 1,
+							...(remove
+								? { exists: false as const, value: undefined }
+								: {
+										exists: true as const,
+										value: freezeJson(cloneJson(value, mount.limits.valueBytes)),
+									}),
 						})
 						changed.set(key, next)
 						return next
 					}
 					let result: T
 					try {
-						result = await run({
-							get: get as VaultKvTransaction['get'],
-							set: (k, v, o) => write(k, v, o, false),
-							delete: (k, o) => write(k, undefined, o, true),
-							keys: (opts) => {
-								check()
-								const names = new Set(this.listNames(id, scope))
-								for (const [key, r] of changed) {
-									if (r.exists) names.add(key)
-									else names.delete(key)
-								}
-								return Object.freeze(page([...names].sort(), opts))
-							},
-						})
+						result = await this.runBatch(scope, () =>
+							run({
+								get: get as VaultKvTransaction['get'],
+								set: (key, value, opts) => write(key, false, value, opts),
+								delete: (key, opts) => write(key, true, undefined, opts),
+								keys: (opts) => {
+									check()
+									const settings = snapshotVaultList(opts)
+									checkVaultSignal(settings.signal)
+									const names = new Set(this.listNames(id, scope))
+									for (const [key, record] of changed) {
+										if (record.exists) names.add(key)
+										else names.delete(key)
+									}
+									return Object.freeze(page([...names].sort(), settings))
+								},
+							}),
+						)
 					} finally {
 						active = false
 					}
+					checkVaultSignal(options?.signal)
 					if (changed.size > 0) {
+						while (scope.refresh) await scope.refresh.task
+						if (scope.error) await this.sync(id, scope, true)
+						if (baseline !== scope.state)
+							throw new VaultError(
+								'REVISION_CONFLICT',
+								'Vault state changed during the transaction.',
+							)
 						const state: NamespaceState = {
-							kv: Object.assign(Object.create(null), scope.state.kv),
-							revisions: Object.assign(Object.create(null), scope.state.revisions),
+							kv: Object.assign(Object.create(null), baseline.kv),
+							revisions: Object.assign(Object.create(null), baseline.revisions),
 						}
-						for (const [key, r] of changed) {
-							if (r.exists) state.kv[key] = r.value
+						for (const [key, record] of changed) {
+							if (record.exists) state.kv[key] = record.value
 							else delete state.kv[key]
-							state.revisions[key] = r.revision
+							state.revisions[key] = record.revision
 						}
-						const bytes = await this.mount.putState(id, state)
-						this.publish(id, scope, state, bytes, changed.keys())
+						scope.commit = vaultIo(async () => {
+							scope.stamp = undefined
+							const bytes = await mount.putState(id, state, options?.signal)
+							this.publish(id, scope, state, bytes, changed.keys())
+						}, options?.signal).finally(() => {
+							scope.commit = undefined
+						})
+						await scope.commit
 					}
 					return result
 				} finally {
 					scope.writing = false
 				}
 			})
+		}
 		const subscribe = (
 			key: string,
 			prefix: boolean,
 			listener: (snapshot: VaultRecordSnapshot) => void | Promise<void>,
+			signal?: AbortSignal,
 		) => {
 			let closed = false
 			let running = false
@@ -444,37 +839,39 @@ export class VaultService {
 			const dispose = () => {
 				if (closed) return
 				closed = true
+				signal?.removeEventListener('abort', disposeSubscription)
 				pending.clear()
 				observers.delete(observer)
 				if (!prefix && observers.size === 0) scope.exact.delete(key)
 				if (scope.exact.size === 0 && scope.prefixes.size === 0) this.observed.delete(id)
-				this.stopIdlePoll()
+				if (this.observed.size === 0) this.stopPoll()
 			}
 			const schedule = () => {
 				if (closed || running || pending.size === 0) return
 				running = true
-				const drain = async () => {
-					await Promise.resolve()
-					try {
-						while (pending.size > 0 && !closed) {
-							const next = pending.values().next().value!
-							pending.delete(next.key)
-							try {
-								await runVaultOperation(ctx, () => Promise.resolve(listener(next)))
-							} catch {
-								/* Committed storage is independent of consumer application. */
-							}
+				queueMicrotask(() => {
+					void drain()
+				})
+			}
+			const drain = async () => {
+				try {
+					while (pending.size > 0 && !closed) {
+						const next = pending.values().next().value!
+						pending.delete(next.key)
+						try {
+							await runVaultOperation(ctx, async () => listener(next))
+						} catch {
+							if (!ownerInvocationSignal(ctx).aborted && !ownerInvocationSignal(ctx.root).aborted)
+								ctx.logger.error('Vault watch listener failed.')
 						}
-					} finally {
-						running = false
-						schedule()
 					}
+				} finally {
+					running = false
+					schedule()
 				}
-				void drain()
 			}
 			const observer = {
 				key,
-				prefix,
 				notify(value: VaultRecordSnapshot) {
 					if (closed) return
 					pending.set(value.key, value)
@@ -482,101 +879,159 @@ export class VaultService {
 				},
 			}
 			const registration = ctx.effects.defer(dispose, { tag: 'VaultWatch' })
+			const disposeSubscription = () => {
+				void registration.dispose()
+			}
+			signal?.addEventListener('abort', disposeSubscription, { once: true })
 			observers.add(observer)
 			if (!prefix) scope.exact.set(key, observers)
 			this.observed.set(id, scope)
 			this.startPoll()
-			return (): void => {
-				void registration.dispose()
-			}
+			return disposeSubscription
 		}
 
 		return {
-			get: async (key) => {
+			get: async (key, options) => {
 				validateKey(key)
-				const s = await this.readScope(id)
-				return this.snapshot(id, s.state, key) as never
+				const current = await this.readScope(id, options?.verify === true)
+				checkVaultSignal(options?.signal)
+				return this.snapshot(id, current.state, key) as never
 			},
-			set: (key, value, opts) => batch((tx) => tx.set(key, value, opts)),
-			delete: (key, opts) => batch((tx) => tx.delete(key, opts)),
+			set: (key, value, opts) => batch((tx) => tx.set(key, value, opts), opts),
+			delete: (key, opts) => batch((tx) => tx.delete(key, opts), opts),
 			batch,
-			keys: async (opts) =>
-				Object.freeze(page(this.listNames(id, await this.readScope(id, true)), opts)),
-			watch: async (key, listener) => {
+			keys: async (opts) => {
+				const settings = snapshotVaultList(opts)
+				const current = await this.readScope(id, true)
+				checkVaultSignal(settings.signal)
+				return Object.freeze(page(this.listNames(id, current), settings))
+			},
+			watch: async (key, listener, options) => {
 				validateKey(key)
+				checkListener(listener)
 				await this.readScope(id, true)
-				const r = this.snapshot(id, scope.state, key)
+				checkVaultSignal(options?.signal)
 				return Object.freeze({
-					snapshot: r as never,
-					dispose: subscribe(key, false, listener as never),
+					snapshot: this.snapshot(id, scope.state, key) as never,
+					dispose: subscribe(key, false, listener as never, options?.signal),
 				})
 			},
-			watchPrefix: async (prefix, listener) => {
-				if (typeof prefix !== 'string' || prefix.length > 512)
-					throw new VaultError('INVALID_CONFIG', 'Invalid Vault prefix.')
+			watchPrefix: async (prefix, listener, options) => {
+				validatePrefix(prefix)
+				checkListener(listener)
 				await this.readScope(id, true)
+				checkVaultSignal(options?.signal)
 				const names = this.listNames(id, scope)
 				const start = lowerBound(names, prefix)
 				if (names[start + 1000]?.startsWith(prefix))
 					throw new VaultError('INVALID_CONFIG', 'Vault watch prefix exceeds 1000 initial records.')
-				const initial = Object.freeze(
-					page(names, { prefix, limit: 1000 }).map((k) => this.snapshot(id, scope.state, k)),
-				)
 				return Object.freeze({
-					snapshots: initial as never,
-					dispose: subscribe(prefix, true, listener as never),
+					snapshots: Object.freeze(
+						page(names, { prefix, limit: 1000 }).map((key) => this.snapshot(id, scope.state, key)),
+					) as never,
+					dispose: subscribe(prefix, true, listener as never, options?.signal),
 				})
 			},
 		}
 	}
-	blobs(id: string): VaultBlobsHandle {
+
+	blobs(
+		id: string,
+	): Pick<VaultBlobsHandle, 'list'> & { open(name: string): Omit<VaultBlobHandle, 'writeText'> } {
 		const mount = this.mount
 		const sealed = this.release?.blobs.get(id)
+		const writer = this.scope(id).blobWriter
 		return {
-			list: async () => (mount ? mount.listBlobs(id) : [...(sealed?.keys() ?? [])].sort()),
+			list: async (options) => {
+				const settings = snapshotVaultList(options)
+				const names = mount
+					? await vaultIo(() => mount.listBlobs(id))
+					: [...(sealed?.keys() ?? [])].sort()
+				checkVaultSignal(settings.signal)
+				return page(names, settings)
+			},
 			open: (name) => {
 				validateKey(name)
-				const readBytes = async () => {
-					if (mount) return mount.readBlob(id, name)
-					const b = sealed?.get(name)
-					return b === undefined ? undefined : decodeBytes(b)
+				const readBytes = async (options?: VaultOperationOptions) => {
+					const base64 = sealed?.get(name)
+					const bytes = mount
+						? await vaultIo(() => mount.readBlob(id, name))
+						: base64 === undefined
+							? undefined
+							: decodeBytes(base64)
+					if (options?.signal?.aborted) {
+						bytes?.fill(0)
+						checkVaultSignal(options.signal)
+					}
+					return bytes
+				}
+				const write = (
+					options: VaultOperationOptions | undefined,
+					use: (writable: VaultMount) => Promise<void>,
+				) => {
+					this.assertWriteAllowed(id)
+					return writer.run(async () => {
+						checkVaultSignal(options?.signal)
+						if (!mount) readOnly()
+						await vaultIo(() => use(mount), options?.signal)
+					})
 				}
 				return {
-					describe: () => ({ path: mount?.describeBlob(id, name) ?? sealedBlobPath(id, name) }),
-					exists: async () => (mount ? mount.existsBlob(id, name) : (sealed?.has(name) ?? false)),
-					readBytes,
-					readText: async () => {
-						const b = await readBytes()
-						return b && new TextDecoder().decode(b)
+					exists: async (options) => {
+						const exists = mount
+							? await vaultIo(() => mount.existsBlob(id, name))
+							: (sealed?.has(name) ?? false)
+						checkVaultSignal(options?.signal)
+						return exists
 					},
-					writeBytes: async (b) => (mount ? mount.putBlob(id, name, b) : readOnly()),
-					writeText: async (s) =>
-						mount ? mount.putBlob(id, name, new TextEncoder().encode(s)) : readOnly(),
-					remove: async () => (mount ? mount.removeBlob(id, name) : readOnly()),
+					readBytes,
+					readText: async (options) => {
+						const bytes = await readBytes(options)
+						if (!bytes) return undefined
+						try {
+							return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+						} catch {
+							throw new VaultError('INVALID_FORMAT', 'Vault blob is not valid UTF-8.')
+						} finally {
+							bytes.fill(0)
+						}
+					},
+					writeBytes: (bytes, options) =>
+						write(options, (writable) => writable.putBlob(id, name, bytes, options?.signal)),
+					remove: (options) =>
+						write(options, (writable) => writable.removeBlob(id, name, options?.signal)),
 				}
 			},
 		}
 	}
+
 	async metadata(
 		id: string,
 		scope: Pick<VaultMetadataScope, 'kv' | 'blobs'>,
+		options: VaultListOptions,
 	): Promise<VaultMetadata> {
-		const s = scope.kv ? await this.readScope(id, true) : undefined
-		const kv =
-			s &&
-			this.listNames(id, s).map((key) => {
-				const { exists, source, writable, revision } = this.snapshot(id, s.state, key)
-				return Object.freeze({ key, exists, source, writable, revision })
-			})
-		return Object.freeze({
-			...(kv ? { kv: Object.freeze(kv) } : {}),
-			...(scope.blobs ? { blobs: Object.freeze(await this.blobs(id).list()) } : {}),
-		})
+		return this.audited(
+			'metadata',
+			'Vault metadata read.',
+			'Vault metadata could not be read.',
+			async () => {
+				let kv: VaultMetadata['kv']
+				if (scope.kv) {
+					const { state } = await this.readScope(id, true)
+					const names = [
+						...new Set([...Object.keys(state.kv), ...(this.overlays.get(id)?.keys() ?? [])]),
+					].sort()
+					kv = Object.freeze(
+						page(names, options).map((key) => {
+							const { exists, source, writable, revision } = this.snapshot(id, state, key)
+							return Object.freeze({ key, exists, source, writable, revision })
+						}),
+					)
+				}
+				const blobs = scope.blobs ? Object.freeze(await this.blobs(id).list(options)) : undefined
+				checkVaultSignal(options.signal)
+				return Object.freeze({ ...(kv ? { kv } : {}), ...(blobs ? { blobs } : {}) })
+			},
+		)
 	}
-}
-
-export async function generateDeployKey(): Promise<VaultKeyPair> {
-	const { generateIdentity, identityToRecipient } = await import('age-encryption')
-	const privateKey = await generateIdentity()
-	return { privateKey, publicKey: await identityToRecipient(privateKey), envName: IDENTITY_ENV }
 }

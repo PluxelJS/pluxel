@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { createServer } from 'vite'
 import { vitePreset } from '@pluxel/services/vite'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { getScriptResult, listHosts, runScript } from '@pluxel/agent-sdk/client'
+import { getScriptResult, listHosts, runScript } from '@pluxel/agent-sdk'
 
 await using resources = new AsyncDisposableStack()
 const root = await mkdtemp(join(tmpdir(), 'pluxel-command-script-'))

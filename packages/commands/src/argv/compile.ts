@@ -1,5 +1,6 @@
 import { cloneJsonValue } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
+import { schemaReferences, type JsonSchema } from '../schema-references'
 import {
 	CommandError,
 	type AnyCommand,
@@ -19,7 +20,6 @@ import type {
 
 export type CompiledParameter = ArgvParameterDescriptor & {
 	optionNames: readonly string[]
-	schema: Record<string, unknown>
 }
 
 export type CompiledEntry<Ctx extends CommandContext> = CompiledLayout & {
@@ -87,8 +87,12 @@ export function compileLayout<I>(
 		)
 			throw configError('Invalid argv tail binding', command.name, 'tail')
 	}
-	const schema = command.inputSchema
-	if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object') {
+	const references = schemaReferences(command.inputSchema)
+	const schema = references.chain(command.inputSchema).at(-1)!
+	if (
+		schema.type !== 'object' ||
+		(schema.properties !== undefined && typeof schema.properties !== 'object')
+	) {
 		throw configError(
 			`Command "${command.name}" requires an object input schema for argv binding`,
 			command.name,
@@ -96,7 +100,7 @@ export function compileLayout<I>(
 			'non_object_input',
 		)
 	}
-	const properties = schema.properties as Record<string, unknown>
+	const properties = (schema.properties ?? {}) as Record<string, unknown>
 	const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : [])
 	const routes = absolutePath
 		? [absolutePath.map(shellWord).join(' ')]
@@ -122,9 +126,10 @@ export function compileLayout<I>(
 				command.name,
 				value.key,
 				properties[value.key] as Record<string, unknown>,
+				references,
 				required.has(value.key),
 				'positional',
-				{ name: value.name ?? value.key, format: value.format },
+				{ name: value.name, format: value.format },
 			),
 		)
 	}
@@ -141,7 +146,7 @@ export function compileLayout<I>(
 		}
 		if (
 			binding.tail?.mode === 'text' &&
-			schemaType(properties[tailKey] as Record<string, unknown>) !== 'string'
+			schemaType(properties[tailKey] as JsonSchema, references) !== 'string'
 		) {
 			throw configError(
 				`Text tail "${tailKey}" must use a string input schema`,
@@ -184,6 +189,7 @@ export function compileLayout<I>(
 				command.name,
 				key,
 				rawSchema as Record<string, unknown>,
+				references,
 				required.has(key),
 				'option',
 				binding.options && Object.hasOwn(binding.options, key)
@@ -236,7 +242,8 @@ export function compileLayout<I>(
 function compileParameter(
 	commandId: string,
 	key: string,
-	schema: Record<string, unknown>,
+	field: JsonSchema,
+	references: ReturnType<typeof schemaReferences>,
 	required: boolean,
 	kind: 'option' | 'positional',
 	binding?: ArgvOptionBinding,
@@ -248,7 +255,7 @@ function compileParameter(
 		(binding?.aliases !== undefined && !Array.isArray(binding.aliases))
 	)
 		throw configError(`Invalid argv options for "${key}"`, commandId, bindingField)
-	const name = binding?.name ?? (kind === 'option' ? kebabCase(key) : key)
+	const name = binding?.name ?? (kind === 'option' ? kebabCase(key) : key.replace(/^_+/, ''))
 	if (typeof name !== 'string' || !parameterNamePattern.test(name)) {
 		throw configError(
 			`Invalid argv parameter name "${name}"`,
@@ -257,16 +264,22 @@ function compileParameter(
 			'invalid_name',
 		)
 	}
-	let type = binding?.format === 'json' ? 'json' : (schemaType(schema) ?? 'json')
+	const chain = references.chain(field)
+	const schema = chain.at(-1)!
+	let type = binding?.format === 'json' ? 'json' : (schemaType(schema, references) ?? 'json')
 	let itemType: ArgvValueType | undefined
 	let itemSchema: Record<string, unknown> | undefined
 	if (type === 'array') {
 		itemSchema = schema.items as Record<string, unknown> | undefined
-		const scalar = itemSchema && schemaType(itemSchema)
+		const scalar = itemSchema && schemaType(itemSchema, references)
 		if (scalar && scalar !== 'array') itemType = scalar
 		else type = 'json'
 	}
-	const choices = type === 'json' ? undefined : stringChoices(itemSchema ?? schema)
+	const choices = type === 'json' ? undefined : stringChoices(itemSchema ?? schema, references)
+	const defaultField = chain.find((node) => Object.hasOwn(node, 'default'))
+	const description =
+		binding?.description ??
+		(chain.find((node) => typeof node.description === 'string')?.description as string | undefined)
 	const aliases: string[] = []
 	const seenAliases = new Set([normalizeParameterName(name)])
 	for (const rawAlias of kind === 'option' ? (binding?.aliases ?? []) : []) {
@@ -291,56 +304,47 @@ function compileParameter(
 		optionNames: kind === 'option' ? [name, ...aliases] : [name],
 		type,
 		...(itemType ? { itemType } : {}),
-		required,
-		...(binding?.description || typeof schema.description === 'string'
-			? { description: binding?.description ?? schema.description }
-			: {}),
+		required: required && !defaultField,
+		...(description === undefined ? {} : { description }),
 		...(choices ? { choices } : {}),
-		...(Object.hasOwn(schema, 'default') ? { defaultValue: schema.default } : {}),
-		schema,
+		...(defaultField ? { defaultValue: defaultField.default } : {}),
 	} as CompiledParameter
 }
 
-function schemaType(schema: Record<string, unknown>): ArgvValueType | 'array' | undefined {
+function schemaType(
+	field: JsonSchema,
+	references: ReturnType<typeof schemaReferences>,
+): ArgvValueType | 'array' | undefined {
+	const schema = references.chain(field).at(-1)!
 	if (schema.type === 'string') return 'string'
 	if (schema.type === 'number') return 'number'
 	if (schema.type === 'integer') return 'integer'
 	if (schema.type === 'boolean') return 'boolean'
 	if (schema.type === 'array') return 'array'
-	if (
-		Array.isArray(schema.anyOf) &&
-		schema.anyOf.length > 0 &&
-		schema.anyOf.every(
-			(item) =>
-				item &&
-				typeof item === 'object' &&
-				!Array.isArray(item) &&
-				typeof (item as Record<string, unknown>).const === 'string',
-		)
-	) {
-		return 'string'
-	}
+	if (stringChoices(schema, references)) return 'string'
+	const literals = Array.isArray(schema.enum)
+		? schema.enum
+		: Object.hasOwn(schema, 'const')
+			? [schema.const]
+			: []
+	if (literals.length > 0 && literals.every((value) => typeof value === 'number')) return 'number'
+	if (literals.length > 0 && literals.every((value) => typeof value === 'boolean')) return 'boolean'
 	return undefined
 }
 
-function stringChoices(schema: Record<string, unknown>): readonly string[] | undefined {
+function stringChoices(
+	field: JsonSchema,
+	references: ReturnType<typeof schemaReferences>,
+): readonly string[] | undefined {
+	const schema = references.chain(field).at(-1)!
 	let values: string[] | undefined
 	if (Array.isArray(schema.enum) && schema.enum.every((value) => typeof value === 'string')) {
 		values = schema.enum
 	} else if (typeof schema.const === 'string') {
 		values = [schema.const]
-	} else if (
-		Array.isArray(schema.anyOf) &&
-		schema.anyOf.length > 0 &&
-		schema.anyOf.every(
-			(value) =>
-				value &&
-				typeof value === 'object' &&
-				!Array.isArray(value) &&
-				typeof (value as Record<string, unknown>).const === 'string',
-		)
-	) {
-		values = schema.anyOf.map((value) => (value as Record<string, unknown>).const as string)
+	} else if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+		const choices = schema.anyOf.map((child) => references.chain(child).at(-1)?.const)
+		if (choices.every((choice) => typeof choice === 'string')) values = choices
 	}
 	if (!values) return undefined
 	return [...new Set(values)]
@@ -377,6 +381,7 @@ function kebabCase(value: string): string {
 		.replaceAll(/([a-z0-9])([A-Z])/g, '$1-$2')
 		.replaceAll(/[_\s]+/g, '-')
 		.replaceAll(/-+/g, '-')
+		.replace(/^-+/, '')
 		.toLowerCase()
 }
 

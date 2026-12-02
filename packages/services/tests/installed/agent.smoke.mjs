@@ -414,7 +414,7 @@ registerHooks({resolve(specifier, context, next) {
  if(specifier === 'gunshi' || specifier.startsWith('gunshi/') || specifier === '@pluxel/cli' || specifier.startsWith('@pluxel/cli/')) throw new Error('SDK loaded terminal adapter')
  return next(specifier, context)
 }})
-const {syncPluginControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk/client')
+const {syncPluginControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk')
 const credentials = JSON.parse(await readFile('credentials.json','utf8'))
 const target = {endpoint:process.argv[2],credentials}
 const materials = await syncPluginControl({target,out:'sdk-control'})

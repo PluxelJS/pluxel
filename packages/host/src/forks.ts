@@ -28,10 +28,11 @@ import {
 } from './coordinator'
 import { listForkIds } from './state-helpers'
 import { configRevisionConflict, type HostConfigStore } from './config-store'
+import { DeploymentEditError } from './document-storage'
 
 class ForkMetadataPersistenceError extends Error {
 	constructor(
-		public readonly backend: 'config' | 'services' | 'logging' | 'outbound-http',
+		public readonly backend: 'services' | 'logging' | 'outbound-http',
 		cause: unknown,
 	) {
 		super(`[host:fork] failed to persist ${backend} metadata cleanup`, { cause })
@@ -98,7 +99,12 @@ export type ForkRemoveResult =
 	  }
 	| {
 			ok: false
-			code: 'revision_conflict' | 'invalid_fork_address' | 'graph_rejected' | 'policy_shadowed'
+			code:
+				| 'revision_conflict'
+				| 'invalid_fork_address'
+				| 'invalid_input'
+				| 'graph_rejected'
+				| 'policy_shadowed'
 			state: 'unchanged'
 			message: string
 	  }
@@ -156,7 +162,7 @@ export async function ensureFork(
 				session.validateRuntimeStatePatch(patch, options.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
-					store.managedRevision,
+					store.managedRevisionFor(node),
 					options.expectedConfigManagedRevision,
 				)
 				if (conflict) return conflict
@@ -196,7 +202,10 @@ export async function ensureFork(
 					if (existing) {
 						const saved = store.getManagedInput(node)
 						await Promise.all([prepareConfigValue(managed), prepareConfigValue(saved)])
-						if (!configValueEqual(saved, managed))
+						if (
+							!(saved === null && Object.keys(managed).length === 0) &&
+							!configValueEqual(saved, managed)
+						)
 							return {
 								ok: false,
 								code: 'revision_conflict',
@@ -274,7 +283,7 @@ export async function removeFork(
 				session.validateRuntimeStatePatch(removalPatch, options?.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
-					store.managedRevision,
+					store.managedRevisionFor(node),
 					options?.expectedConfigManagedRevision,
 				)
 				if (conflict) return conflict
@@ -291,7 +300,6 @@ export async function removeFork(
 					mode: 'live',
 				})
 				phase = 'metadata'
-				await deleteForkConfig(ctx, node)
 				try {
 					await removeHostNodeMetadata(ctx.root, node)
 				} catch (error) {
@@ -311,11 +319,14 @@ export async function removeFork(
 					throw new ForkMetadataPersistenceError('outbound-http', error)
 				}
 				phase = 'remove'
-				const finalReport = await session.update({
-					statePatch: removalPatch,
-					reason: 'fork-remove-metadata',
-					mode: 'live',
-				})
+				const finalReport = await requireHostStateStore(ctx).withRemovedForkConfig(node, () =>
+					session.update({
+						statePatch: removalPatch,
+						reason: 'fork-remove-metadata',
+						mode: 'live',
+						onGraphCommitted: () => store.confirmConfigRemoval(node),
+					}),
+				)
 				const report = combineRemovalReports(stopReport, finalReport)
 				return {
 					ok: true,
@@ -350,6 +361,8 @@ function invalidFork(message: string): ForkEnsureResult & ForkRemoveResult {
 }
 
 function forkMutationFailure(error: unknown): ForkEnsureResult {
+	if (error instanceof DeploymentEditError)
+		return { ok: false, code: 'invalid_config', state: 'unchanged', message: error.message }
 	if (error instanceof ConfigMutationRejectedError)
 		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
 	if (
@@ -399,6 +412,8 @@ function removeFailure(
 	state: 'retained' | 'stopped-retained' | 'unknown',
 	report?: PluginApplyReport,
 ): ForkRemoveResult {
+	if (error instanceof DeploymentEditError)
+		return { ok: false, code: 'invalid_input', state: 'unchanged', message: error.message }
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
 		error instanceof HostPolicyMutationRejectedError
@@ -453,15 +468,6 @@ function hasDrainIssues(report: PluginApplyReport | undefined): boolean {
 	if (!report) return false
 	if (report.core.status !== 'committed') return false
 	return report.core.summary.lifecycleReport.issues.some((issue) => issue.phase === 'drain')
-}
-
-async function deleteForkConfig(ctx: Context, node: PluginNodeAddress): Promise<void> {
-	const configService = requireConfigService(ctx) as HostConfigStore
-	try {
-		await configService.deleteManagedConfig(node)
-	} catch (error) {
-		throw new ForkMetadataPersistenceError('config', error)
-	}
 }
 
 function combineRemovalReports(

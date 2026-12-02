@@ -5,9 +5,9 @@ description: 在当前 Vite 模块图中执行普通 TypeScript，访问真实�
 
 项目脚本由目标 Vite 的现有 ModuleRunner 加载。它与应用共享 Plugin constructor、服务声明和模块身份。配置、插件、策略与日志使用 [Script SDK](./scripts.md)，异步控制操作成功直接返回值，失败抛出 `ScriptError`。`sdk.plugin(Constructor.nodeAddress())` 按当前实现选择节点，并通过 `.instance()` 借用受守卫的实例；通过 `pluxel dev sync` 取得[控制类型与配置源码描述](./plugin-control.md)后，生成提供者的 `.nodeAddress()` 通过同一入口提供准确配置类型。脱离 Vite 的部署使用同一 SDK 的上传执行。
 
-源码定位使用 `@pluxel/agent-sdk/source` 的普通函数，直接运行 Node；声明、Part、Schema 和应用输入的查询见[源码查询](./inspection.md)。
+源码定位使用 `@pluxel/agent-sdk` 的普通函数，直接运行 Node；声明、Part、Schema 和应用输入的查询见[源码查询](./inspection.md)。
 
-程序调用从 [`@pluxel/agent-sdk/client`](./agent-sdk.md#从-node-连接现有-host) 使用 `listHosts`、`runScript`、`controlHmr` 和原 receipt 查询。以下 CLI 命令使用相同实现；服务启动仍由项目配置与 Pitchfork 管理。
+程序调用从 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 使用 `listHosts`、`runScript`、`controlHmr` 和原 receipt 查询。以下 CLI 命令使用相同实现；服务启动仍由项目配置与 Pitchfork 管理。
 
 ## 推荐工作流程
 

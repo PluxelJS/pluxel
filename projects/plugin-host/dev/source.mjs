@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { inspectPlugin } from '@pluxel/agent-sdk'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const report = await inspectPlugin('source:app/src/showcase/ReportStudio.ts::ReportStudioPlugin', {

@@ -284,11 +284,15 @@ export function getPluginLifecycleAdapter<P extends BasePlugin>(
 				await startPluginParts(state.parts, signal)
 				if (typeof init === 'function') {
 					openPluginInit(ctx)
-					const cleanup = await init.call(plugin, signal)
+					let cleanup: PluginCleanup
+					try {
+						cleanup = await init.call(plugin, signal)
+					} finally {
+						closePluginInit(ctx)
+					}
 					await adoptCleanup(ctx, cleanup)
 				}
 			} finally {
-				closePluginInit(ctx)
 				state.initActive = false
 			}
 		},

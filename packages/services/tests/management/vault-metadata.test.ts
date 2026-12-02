@@ -84,10 +84,42 @@ it('returns only selected Vault metadata across an authenticated management sock
 			kv,
 			blobs: ['certificate'],
 		})
+		const replacement = 'new-credential-available-only-to-the-plugin'
+		await expect(
+			vault.provision({
+				owner,
+				namespace,
+				key: 'replacement',
+				kind: 'kv',
+				action: 'set',
+				value: replacement,
+			}),
+		).resolves.toBeUndefined()
+		expect(await plugin.ctx.vault.kv({ namespace }).get('replacement')).toMatchObject({
+			value: replacement,
+		})
+		const payload = new Uint8Array(300 * 1024).fill(61)
+		await vault.provision({
+			owner,
+			namespace,
+			key: 'large',
+			kind: 'blob',
+			action: 'set',
+			bytes: payload,
+		})
+		const stored = await plugin.ctx.vault.blobs({ namespace }).open('large').readBytes()
+		expect(stored?.length).toBe(payload.length)
+		expect(
+			await vault.metadata({ owner, namespace, blobs: true }, { after: 'certificate', limit: 1 }),
+		).toEqual({ blobs: ['large'] })
+		await vault.provision({ owner, namespace, key: 'replacement', kind: 'kv', action: 'delete' })
+		expect(await plugin.ctx.vault.kv({ namespace }).get('replacement')).toMatchObject({
+			exists: false,
+		})
 		const wire = received.join('\n')
 		expect(wire).toContain('missing-token')
 		expect(wire).toContain('certificate')
-		for (const undisclosed of [secret, blobSecret, 'other-namespace-name'])
+		for (const undisclosed of [secret, blobSecret, replacement, 'other-namespace-name'])
 			expect(wire).not.toContain(undisclosed)
 	} finally {
 		await rm(directory, { recursive: true, force: true })

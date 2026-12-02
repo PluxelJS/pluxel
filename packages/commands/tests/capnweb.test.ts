@@ -4,7 +4,14 @@ import type { AddressInfo } from 'node:net'
 import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Result, type CommandFailure } from '../src/index'
-import { createCommandTarget, readCommandFailure, type CommandExports } from '../src/capnweb'
+import {
+	compileCommandExports,
+	discoverCommandManifest,
+	readCommandFailure,
+	sanitizeCommandRpcError,
+	type CommandExportPublication,
+	type CommandExports,
+} from '../src/capnweb'
 
 interface Api extends RpcTarget {
 	notes(): Notes
@@ -36,9 +43,8 @@ const count = {
 const original = { notes: { read, count } }
 let published: CommandExports<{ id: string }> = original
 const calls: string[] = []
-function target(actor: string) {
-	return createCommandTarget(
-		() => published,
+function target(publication: CommandExportPublication<{ id: string }>, actor: string) {
+	return publication.openSession(
 		async (command, input) => {
 			calls.push(command.name)
 			if (command.name === count.name) return Result.ok((input as { text: string }).text.length)
@@ -59,6 +65,7 @@ function target(actor: string) {
 				})
 			return Result.ok({ text: actor + id })
 		},
+		{ current: () => published },
 	)
 }
 afterEach(() => {
@@ -68,10 +75,13 @@ afterEach(() => {
 
 describe('native command capabilities', () => {
 	it('serves native method chains in a single POST and rejects downstream dependencies on error', async () => {
+		const publication = await compileCommandExports(original)
 		let posts = 0
 		const server = createServer((req, res) => {
 			posts++
-			void nodeHttpBatchRpcResponse(req, res, target('actor:'))
+			void nodeHttpBatchRpcResponse(req, res, target(publication, 'actor:'), {
+				onSendError: sanitizeCommandRpcError,
+			})
 		})
 		server.listen(0, '127.0.0.1')
 		await once(server, 'listening')
@@ -105,16 +115,17 @@ describe('native command capabilities', () => {
 	it('rechecks exposure after a pipelined dependency settles', async () => {
 		const started = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
+		const publication = await compileCommandExports(original)
 		using rpc = new RpcStub(
-			createCommandTarget(
-				() => published,
+			publication.openSession(
 				async (command) => {
 					calls.push(command.name)
 					started.resolve()
 					await release.promise
 					return Result.ok({ text: 'ready' })
 				},
-			) as Api,
+				{ current: () => published },
+			) as unknown as Api,
 		)
 		using notes = rpc.notes()
 		using first = notes.read({ id: 'weekly' })
@@ -130,7 +141,9 @@ describe('native command capabilities', () => {
 	})
 
 	it('pins the member of cached capabilities and checks current access on every admission', async () => {
-		using rpc = new RpcStub(target('alice:') as Api)
+		using rpc = new RpcStub(
+			target(await compileCommandExports(original), 'alice:') as unknown as Api,
+		)
 		using notes = await rpc.notes()
 		expect(await notes.read({ id: 'a' })).toEqual({ text: 'alice:a' })
 		published = { notes: { read: { ...read, node: { id: 'B' } } } }
@@ -145,19 +158,15 @@ describe('native command capabilities', () => {
 	})
 	it('rejects names and output fields that the native stub cannot project', async () => {
 		for (const name of ['constructor', 'dup', 'map', 'onRpcBroken', 'catch', 'finally'])
-			expect(() =>
-				createCommandTarget(
-					() => ({ notes: { [name]: read } }),
-					async () => Result.ok(null),
-				),
-			).toThrow(/Unusable Cap’n Web method/)
-		expect(() =>
-			createCommandTarget(
-				() => ({ notes: { read: { ...read, outputSchema: object('then') } } }),
-				async () => Result.ok(null),
-			),
-		).toThrow(/notes.read.output.then/)
-		using rpc = new RpcStub(target('session:') as Api)
+			await expect(compileCommandExports({ notes: { [name]: read } })).rejects.toThrow(
+				/Unusable Cap’n Web method/,
+			)
+		await expect(
+			compileCommandExports({ notes: { read: { ...read, outputSchema: object('then') } } }),
+		).rejects.toThrow(/notes.read.output.then/)
+		using rpc = new RpcStub(
+			target(await compileCommandExports(original), 'session:') as unknown as Api,
+		)
 		using notes = await rpc.notes()
 		await expect(notes.read({ id: 'unsafe' })).rejects.toMatchObject({
 			commandFailure: { code: 'OUTPUT_ENCODING' },
@@ -185,7 +194,90 @@ describe('native command capabilities', () => {
 		}
 		expect(readCommandFailure({ commandFailure: failure })).toEqual({
 			code: 'DEPENDENCY',
-			message: 'Unavailable',
+			message: 'Command dependency unavailable',
 		})
 	})
+})
+
+it('publishes authorized metadata and rejects a stale digest before calling business code', async () => {
+	const publication = await compileCommandExports(original, { discovery: true })
+	const server = createServer((req, res) => {
+		const sessionRoot = publication.openSession(
+			async () => {
+				calls.push('called')
+				return Result.ok({ text: 'ok' })
+			},
+			{
+				current: () => ({ notes: { read } }),
+				expectedDigest: String(req.headers['x-pluxel-command-digest'] ?? '') || undefined,
+			},
+		)
+		void nodeHttpBatchRpcResponse(req, res, sessionRoot, { onSendError: sanitizeCommandRpcError })
+	})
+	server.listen(0, '127.0.0.1')
+	await once(server, 'listening')
+	try {
+		const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+		const visible = await discoverCommandManifest(new Request(url))
+		expect(visible.commands.map(({ method }) => method)).toEqual(['read'])
+		expect(visible.digest).not.toBe(publication.manifest.digest)
+		await expect(invokeWithDigest(publication.manifest.digest)).rejects.toMatchObject({
+			commandFailure: { code: 'PUBLICATION_GONE', expectedDigest: visible.digest },
+		})
+		expect(calls).toEqual([])
+		await expect(invokeWithDigest(visible.digest)).resolves.toMatchObject({ text: 'ok' })
+		expect(calls).toEqual(['called'])
+
+		async function invokeWithDigest(digest: string) {
+			using rpc = newHttpBatchRpcSession<Api>(
+				new Request(url, { headers: { 'X-Pluxel-Command-Digest': digest } }),
+			)
+			using notes = rpc.notes()
+			return await notes.read({ id: 'a' })
+		}
+	} finally {
+		server.closeAllConnections()
+		await server[Symbol.asyncDispose]()
+	}
+})
+
+it('logs resolver errors privately, handles missing groups, and releases in-flight work on disposal', async () => {
+	const publication = await compileCommandExports(original)
+	const entered = Promise.withResolvers<void>()
+	const faults: unknown[] = []
+	let resolution: () => CommandExports<{ id: string }> = () => original
+	type DisposableApi = Api & Disposable
+	const root = publication.openSession(
+		async (_command, _input, { signal }) => {
+			entered.resolve()
+			await new Promise<void>((_resolve, reject) => {
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+			})
+			return Result.ok({ text: 'finished' })
+		},
+		{
+			current: () => resolution(),
+			onError: (error) => faults.push(error),
+		},
+	) as DisposableApi
+	const notes = root.notes()
+	resolution = () => ({ notes: undefined }) as unknown as typeof original
+	expect(() => root.notes()).toThrow(
+		expect.objectContaining({
+			commandFailure: { code: 'COMMAND_NOT_FOUND', message: 'Command is unavailable' },
+		}),
+	)
+	const cause = new Error('private resolver diagnostic')
+	resolution = () => {
+		throw cause
+	}
+	await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
+		commandFailure: { code: 'INTERNAL', message: 'Command failed' },
+	})
+	expect(faults).toEqual([cause])
+	resolution = () => original
+	const call = notes.read({ id: 'a' })
+	await entered.promise
+	root[Symbol.dispose]()
+	await expect(call).rejects.toMatchObject({ commandFailure: { code: 'ABORTED' } })
 })

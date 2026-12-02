@@ -45,6 +45,7 @@
 		"@clack/prompts": "catalog:prod",
 		"@pluxel/agent-sdk": "workspace:^",
 		"@pluxel/commands": "workspace:^",
+		"@pluxel/core": "workspace:^",
 		"capnweb": "catalog:prod",
 		"gunshi": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
@@ -68,7 +69,6 @@
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
-		"@pluxel/host": "workspace:^",
 		"@pluxel/rolldown": "workspace:^",
 		"vite-plus": "catalog:build"
 	},
@@ -77,9 +77,6 @@
 			"optional": true
 		},
 		"vite-plus": {
-			"optional": true
-		},
-		"@pluxel/host": {
 			"optional": true
 		}
 	},

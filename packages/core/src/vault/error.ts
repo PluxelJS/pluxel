@@ -6,14 +6,23 @@ export class VaultError extends Error {
 		| 'DECRYPT_FAILED'
 		| 'INVALID_CONFIG'
 		| 'INVALID_FORMAT'
+		| 'VALIDATION_FAILED'
 		| 'IO'
-		| 'MISSING_MOUNT'
 		| 'MISSING_IDENTITY'
 
-	constructor(code: VaultError['code'], message: string, options?: { cause?: unknown }) {
-		super(message)
+	constructor(code: VaultError['code'], message: string, options?: ErrorOptions) {
+		super(message, options)
 		this.name = 'VaultError'
 		this.code = code
-		if (options?.cause !== undefined) (this as unknown as { cause?: unknown }).cause = options.cause
+	}
+}
+
+export async function vaultIo<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	try {
+		return await run()
+	} catch (cause) {
+		if (cause instanceof VaultError || (signal?.aborted && Object.is(cause, signal.reason)))
+			throw cause
+		throw new VaultError('IO', 'Vault storage operation failed.', { cause })
 	}
 }

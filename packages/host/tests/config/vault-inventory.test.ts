@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import * as v from 'valibot'
 import { createHost } from '../../src/index'
 import { parseDeploymentDocument } from '../../src/deployment-document'
+import { VAULT_INVENTORY_FILENAME as INVENTORY } from '../../src/vault-inventory'
 import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin()
@@ -34,22 +35,18 @@ it('publishes only present authorized names and preserves the raw deployment and
 	await host.start()
 	const before = await host.config.get(owner)
 	await host.vaultInventory!.refresh()
-	const output = storage.documents.get('pluxel.yaml')!
-	expect(output).toContain(initial.trimEnd())
+	const output = storage.documents.get(INVENTORY)!
+	expect(storage.documents.get('pluxel.yaml')).toBe(initial)
 	expect(output).not.toContain('test-secret')
-	expect(parseDeploymentDocument(output).vaultInventory).toMatchObject([
-		{ owner: ref, kv: ['active'] },
-	])
+	expect(JSON.parse(output)).toMatchObject({
+		version: 1,
+		entries: [{ owner: ref, kv: ['active'] }],
+	})
 	expect(await host.config.get(owner)).toMatchObject({
 		managedRevision: before.ok && before.managedRevision,
 	})
 	await host.vaultInventory!.refresh()
-	expect(storage.documents.get('pluxel.yaml')).toBe(output)
-	const timestamp = parseDeploymentDocument(output).vaultInventory![0]!.observedAt
-	const malformed = output.replace(timestamp, 'undated')
-	await storage.put('pluxel.yaml', malformed)
-	await expect(host.vaultInventory!.refresh()).rejects.toThrow(/vaultInventory\.0\.observedAt/)
-	expect(await storage.getText('pluxel.yaml')).toBe(malformed)
+	expect(storage.documents.get(INVENTORY)).toBe(output)
 })
 
 it('finishes unlock separately from publishing the generated names', async () => {
@@ -63,20 +60,18 @@ it('finishes unlock separately from publishing the generated names', async () =>
 	})
 	await requireVaultHost(host.ctx).admin.unlock()
 	await expect.poll(() => host.vaultInventory?.status().state).toBe('published')
-	expect(
-		parseDeploymentDocument(storage.documents.get('pluxel.yaml')!).vaultInventory,
-	).toMatchObject([{ kv: [], blobs: [] }])
+	expect(JSON.parse(storage.documents.get(INVENTORY)!)).toMatchObject({
+		entries: [{ kv: [], blobs: [] }],
+	})
 })
 
-it('repairs an edited inventory only after applying valid business edits and preserves a pending policy or rejected file', async () => {
+it('publishes independently of pending policy or invalid deployment text', async () => {
 	const owner = Bot.nodeAddress()
 	const reference = formatPluginNodeReference(owner)
 	const storage = createDocumentStorage()
 	const key = 'pluxel.yaml'
-	await storage.put(
-		key,
-		`version: 1\npluginNodes:\n  '${reference}':\n    config:\n      enabled: false # offline intent\n`,
-	)
+	const initial = `version: 1\npluginNodes:\n  '${reference}':\n    config:\n      enabled: false # offline intent\n`
+	await storage.put(key, initial)
 	await using host = await createHost({
 		plugins: [{ plugin: Bot }],
 		document: { storage: () => storage },
@@ -84,46 +79,34 @@ it('repairs an edited inventory only after applying valid business edits and pre
 		vaultInventory: [{ owner, kv: true }],
 	})
 	const inventory = host.vaultInventory!
-	await inventory.refresh()
-	const initial = storage.documents.get(key)!
-	const edited = initial.replace('enabled: false', 'enabled: true').replace('active', 'invented')
-	expect(edited).not.toBe(initial)
-	await storage.put(key, edited)
-	await inventory.refresh()
-	const repaired = storage.documents.get(key)!
-	expect(repaired).toContain('enabled: true # offline intent')
-	expect(parseDeploymentDocument(repaired).vaultInventory).toMatchObject([{ kv: ['active'] }])
-	expect(await host.config.get(owner)).toMatchObject({ config: { enabled: true } })
-
-	const mixed = repaired.replace('    config:', '    autoStart: true\n    config:')
-	await storage.put(key, mixed)
-	await expect(inventory.refresh()).rejects.toThrow(/changed|pending/)
-	expect(inventory.status()).toMatchObject({ state: 'failed' })
-	expect(host.config.status().document.state).toBe('pending-policy')
-	expect(storage.documents.get(key)).toBe(mixed)
-
-	const invalid = repaired.replace('enabled: true', 'enabled: []')
-	await storage.put(key, invalid)
-	await expect(inventory.refresh()).rejects.toThrow(/schema/)
-	expect(host.config.status().document.state).toBe('rejected')
-	expect(storage.documents.get(key)).toBe(invalid)
+	for (const text of [
+		initial.replace('    config:', '    autoStart: true\n    config:'),
+		'version: [invalid\n',
+		'version: 1\n#'.padEnd(8 * 1024 * 1024 - 1, 'x') + '\n',
+	]) {
+		await storage.put(key, text)
+		await storage.put(INVENTORY, '{damaged')
+		await inventory.refresh()
+		expect(JSON.parse(storage.documents.get(INVENTORY)!)).toMatchObject({
+			entries: [{ kv: ['active'] }],
+		})
+		expect(storage.documents.get(key)).toBe(text)
+	}
 })
 
-it('can withdraw previously published scopes and never replaces a read-only or oversized document', async () => {
-	const owner = Bot.nodeAddress()
+it('honors read-only storage and withdraws previously published scopes', async () => {
 	const storage = createDocumentStorage()
-	const key = 'pluxel.yaml'
-	const previous = `version: 1\nvaultInventory:\n  - owner: '${formatPluginNodeReference(owner)}'\n    observedAt: '2026-01-01T00:00:00Z'\n    kv: [old-name]\n`
-	await storage.put(key, previous)
+	const previous = '{"version":1,"entries":[{"kv":["old-name"]}]}'
+	await storage.put(INVENTORY, previous)
 	{
 		await using host = await createHost({
 			plugins: [],
 			document: { readOnly: true, storage: () => storage },
 			vaultInventory: [],
 		})
-		await expect(host.vaultInventory!.refresh()).rejects.toThrow(/readonly|read-only/i)
+		await expect(host.vaultInventory!.refresh()).rejects.toThrow(/requires writable/)
 		expect(host.vaultInventory!.status().state).toBe('failed')
-		expect(await storage.getText(key)).toBe(previous)
+		expect(await storage.getText(INVENTORY)).toBe(previous)
 	}
 	{
 		await using host = await createHost({
@@ -132,19 +115,47 @@ it('can withdraw previously published scopes and never replaces a read-only or o
 			vaultInventory: [],
 		})
 		await host.vaultInventory!.refresh()
-		expect(parseDeploymentDocument(storage.documents.get(key)!).vaultInventory).toEqual([])
+		expect(JSON.parse(storage.documents.get(INVENTORY)!)).toMatchObject({ entries: [] })
 	}
-	const full = 'version: 1\n#'.padEnd(8 * 1024 * 1024 - 1, 'x') + '\n'
-	await storage.put(key, full)
+})
+
+it('waits for a new observation when refresh is requested after an in-flight enumeration', async () => {
+	const owner = Bot.nodeAddress()
+	const storage = createDocumentStorage()
+	const initialWrite = Promise.withResolvers<void>()
+	const resumeWrite = Promise.withResolvers<void>()
+	const put = storage.put
+	let pause = true
+	storage.put = async (key, text) => {
+		if (key === INVENTORY && pause) {
+			pause = false
+			initialWrite.resolve()
+			await resumeWrite.promise
+		}
+		await put(key, text)
+	}
 	await using host = await createHost({
-		plugins: [],
+		plugins: [{ plugin: Bot, autoStart: true, config: { enabled: true } }],
 		document: { storage: () => storage },
-		vaultInventory: [{ owner, kv: true }],
+		coreConfig: { vault: { backend: 'encrypted' } },
+		vaultInventory: [{ owner, namespace: 'work', kv: true }],
 	})
-	await expect(host.vaultInventory!.refresh()).rejects.toThrow(
-		/Vault inventory for 1 scope.*Bot.*8388608/,
-	)
-	expect(await storage.getText(key)).toBe(full)
+	await host.start()
+	const first = host.vaultInventory!.refresh()
+	await initialWrite.promise
+	try {
+		const bot = requirePluginService(host.ctx).getInstance(owner) as Bot
+		await bot.addCredential('work', 'new-key')
+		const fresh = host.vaultInventory!.refresh()
+		resumeWrite.resolve()
+		await fresh
+		expect(JSON.parse(storage.documents.get(INVENTORY)!)).toMatchObject({
+			entries: [{ kv: ['new-key'] }],
+		})
+	} finally {
+		resumeWrite.resolve()
+		await first
+	}
 })
 
 it('rejects invalid namespace declarations before reading storage', async () => {
@@ -194,11 +205,8 @@ it('keeps the entire last published inventory if the second authorized namespace
 		await writer.vaultInventory!.refresh()
 		await plugin.addCredential('one', 'later')
 	}
-	const before = storage.documents.get('pluxel.yaml')!
-	expect(parseDeploymentDocument(before).vaultInventory).toMatchObject([
-		{ kv: ['first'] },
-		{ kv: ['second'] },
-	])
+	const before = storage.documents.get(INVENTORY)!
+	expect(JSON.parse(before)).toMatchObject({ entries: [{ kv: ['first'] }, { kv: ['second'] }] })
 	await disk.fsp.writeFile(brokenFile, 'corrupted snapshot')
 	await using reader = await createHost(options)
 	await expect(reader.vaultInventory!.refresh()).rejects.toThrow(/Cannot enumerate.*two/)
@@ -206,23 +214,11 @@ it('keeps the entire last published inventory if the second authorized namespace
 		state: 'failed',
 		message: expect.stringContaining('two'),
 	})
-	expect(await storage.getText('pluxel.yaml')).toBe(before)
+	expect(await storage.getText(INVENTORY)).toBe(before)
 })
 
-it.each([
-	[{ owner: 'unknown' }, 'vaultInventory.0.owner'],
-	[{ namespace: '\0' }, 'vaultInventory.0.namespace'],
-	[{ kv: ['duplicate', 'duplicate'] }, 'vaultInventory.0.kv.1'],
-	[{ blobs: [17] }, 'vaultInventory.0.blobs.0'],
-	[{ value: 'not inventory metadata' }, 'vaultInventory.0.value'],
-] as const)('points offline validation at a malformed inventory field', (extra, path) => {
-	const row = {
-		owner: formatPluginNodeReference(Bot.nodeAddress()),
-		observedAt: '2026-12-01T00:00:00Z',
-		kv: [] as string[],
-		...extra,
-	}
-	expect(() =>
-		parseDeploymentDocument(JSON.stringify({ version: 1, vaultInventory: [row] })),
-	).toThrow(path)
+it('reports obsolete embedded inventory at its deployment field', () => {
+	expect(() => parseDeploymentDocument('version: 1\nvaultInventory: []\n')).toThrow(
+		/vaultInventory/,
+	)
 })

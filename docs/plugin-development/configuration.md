@@ -134,23 +134,29 @@ export class GatewayPlugin extends BasePlugin {
 }
 ```
 
-所有变化的声明均有监听器且全部成功后，Host 确认整节点的 `appliedRevision`。缺少监听器或回调失败可在管理查询看到 `saved-not-applied` 和原因，框架保留已保存的 desired。监听器按实际资源状态收敛，重试时不要重复启动先前已成功的连接。Workbench 的「重试采用」调用同一 Host 用例。程序先从成功的查询取得 `desiredRevision`，再调用 `host.config.apply(owner, desiredRevision)` 或脚本中的 `plugin.config.apply(desiredRevision)`。Host 重用已确认的目标快照，运行代已采用该修订时直接返回，过期修订返回 `revision_conflict`。凭据本身的轮换结果由插件的业务状态报告。
+所有变化的声明均有监听器且全部成功后，Host 确认整节点的 `appliedRevision`。缺少监听器或回调失败可在管理查询看到 `saved-not-applied` 和原因，框架保留已保存的 desired。监听器按实际资源状态收敛，重试时避免重复启动先前已成功的连接。Workbench 的「重试采用」调用同一 Host 用例。程序从查询取得 `desiredRevision` 后可调用 `host.config.apply(owner, desiredRevision)` 或脚本中的 `plugin.config.apply(desiredRevision)`。Host 重用已确认的目标快照，运行代已采用该修订时直接返回，过期修订返回 `revision_conflict`。凭据本身的轮换结果由插件的业务状态报告。
+
+影响命令集合、依赖或其他初始化资源时，先判断变更是否需要换代。监听器返回 `{ restartRequired: true }` 后，管理查询显示 `saved-not-applied` 和 `applyFailure.code: 'restart_required'`。通过 Workbench 或 Host 重启该节点，下一代从保存配置重新执行 `init()` 并登记命令。
 
 ## 从插件的业务方法写入
 
-插件或 Part 使用注册配置字段的同一份 schema 读取保存基线。业务 API 应先核对调用者对该业务操作的权限，再提交输入类型的 patch。下面的方法放在声明了 `this.configs.use(WorkerConfig)` 的 Worker 中。
+插件或 Part 使用已注入的字段或在 `configs.use()` 声明中使用的同一份 schema 读取保存基线。传 schema 时，`patch` 还能推导转换前的输入类型。业务 API 应先核对调用者对该业务操作的权限。下面的方法放在声明了 `this.configs.use(WorkerConfig)` 的 Worker 中。
 
 ```ts
 readSettings() {
-	return this.configs.get(WorkerConfig)
+	return this.configs.get(this.config)
 }
 
 setConcurrency(concurrency: number, expectedManagedRevision: string) {
 	return this.configs.patch(WorkerConfig, { set: { concurrency } }, { expectedManagedRevision })
 }
+
+restoreConcurrency(expectedManagedRevision: string) {
+	return this.configs.reset(this.config, { expectedManagedRevision, paths: [['concurrency']] })
+}
 ```
 
-调用方先检查回执的 `ok`。成功时 `config` 为该声明的有效输出，`application` 区分已采用、待启动和保存后未采用。Part 内的路径相对于自己的声明；每次提交仍验证整个节点。清除覆盖用 `remove: [['concurrency']]`，显式 undefined 用 `set: { concurrency: undefined }`。旧基线返回 `revision_conflict`；所属运行代撤回返回 `generation_changed`。协调用例正在执行时插件入口返回 `host_busy`，避免插件在初始化、监听器或关闭期间等待占用自己的队列。待当前操作结束后重新读取基线。保存回执不确定时先回读原 Host。
+调用方先检查回执的 `ok`。成功时 `config` 为该声明的有效输出，`managedInput` 是该声明的保存输入，`application` 区分已采用、待启动和保存后未采用。Part 内的路径相对于自己的声明；每次提交仍验证整个节点。省略 `reset` 的 `paths` 可清空本声明的保存输入。用 `set: { concurrency: undefined }` 写入显式 undefined。旧基线返回 `revision_conflict`，所属运行代撤回返回 `generation_changed`。协调用例正在执行时插件入口返回 `host_busy`，避免插件在初始化、监听器或关闭期间等待占用自己的队列。待当前操作结束后重新读取基线。保存回执不确定时先回读原 Host。
 
 ## 嵌套相关设置与 Part config
 

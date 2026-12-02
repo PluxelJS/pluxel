@@ -2,6 +2,8 @@ import { compileLayout } from './argv/compile'
 import { deepFreeze } from './internal/freeze'
 import { assertJsonValue, cloneJsonValue, markStrictJsonSnapshot } from './internal/json'
 import { compileSchema, type CompiledSchema } from './schema'
+import { schemaReferences } from './schema-references'
+import { commandAnnotations } from './internal/annotations'
 import {
 	CommandError,
 	type CommandDescriptor,
@@ -34,14 +36,15 @@ export function compileCommand<SIn extends ObjectSchema>(
 		throw configError('Command execute must be a function', 'execute')
 	const fields = Object.keys(config)
 	for (const field of fields) {
-		if (!['name', 'description', 'input', 'cli', 'execute'].includes(field)) {
+		if (!['name', 'description', 'input', 'cli', 'annotations', 'execute'].includes(field)) {
 			throw configError(`Unknown command definition field "${field}"`, field)
 		}
 	}
 	const input = compileCommandSchema(config.input, config.name, 'input')
-	if (input.jsonSchema.type !== 'object')
+	const chain = schemaReferences(input.jsonSchema).chain(input.jsonSchema)
+	if (chain.at(-1)?.type !== 'object')
 		throw configError('Command input must be an object schema', 'input')
-	const examples = input.jsonSchema.examples
+	const examples = chain.find((schema) => Object.hasOwn(schema, 'examples'))?.examples
 	if (examples !== undefined) {
 		if (!Array.isArray(examples))
 			throw configError('Command input examples must be an array', 'input')
@@ -62,6 +65,9 @@ export function compileCommand<SIn extends ObjectSchema>(
 		...(config.cli === undefined
 			? {}
 			: { cli: cloneJsonValue(config.cli) as NonNullable<CommandDescriptor['cli']> }),
+		...(config.annotations === undefined
+			? {}
+			: { annotations: commandAnnotations(config.annotations) }),
 	}
 	if (config.cli !== undefined) compileLayout(descriptor, config.cli)
 	assertJsonValue(descriptor)

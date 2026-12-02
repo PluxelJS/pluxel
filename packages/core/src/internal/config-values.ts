@@ -1,10 +1,16 @@
 import {
+	configBytesToBase64,
 	immutableConfigRecord,
+	isConfigDate,
+	MAX_CONFIG_DEPTH,
 	prepareConfigValue,
 	preparedBlobBytes,
+	rememberConfigBlobBytes,
 } from '../services/config/immutable'
 
 export { immutableConfigRecord }
+export { isConfigKey, MAX_CONFIG_DEPTH } from '../services/config/immutable'
+export { MAX_DOCUMENT_BYTES } from '../storage/documents'
 
 /** Configuration fields use JSON-compatible values on management transports.
  * A record bearing this discriminator is escaped as ordinary entries. */
@@ -14,13 +20,6 @@ type DataRecord = Readonly<Record<string, unknown>>
 
 function tagged(kind: string, ...args: Json[]): Json {
 	return { [marker]: [kind, ...args] }
-}
-
-function base64(bytes: Uint8Array): string {
-	let binary = ''
-	for (let i = 0; i < bytes.length; i += 8192)
-		binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
-	return btoa(binary)
 }
 
 function encode(value: unknown): Json {
@@ -33,9 +32,9 @@ function encode(value: unknown): Json {
 			: tagged('number', Object.is(value, -0) ? '-0' : String(value))
 	if (typeof value === 'bigint') return tagged('bigint', String(value))
 	if (value instanceof Date) return tagged('date', value.toISOString())
-	if (value instanceof Uint8Array) return tagged('bytes', base64(value))
+	if (value instanceof Uint8Array) return tagged('bytes', configBytesToBase64(value))
 	if (typeof Blob !== 'undefined' && value instanceof Blob) {
-		const bytes = base64(preparedBlobBytes(value))
+		const bytes = configBytesToBase64(preparedBlobBytes(value))
 		return typeof File !== 'undefined' && value instanceof File
 			? tagged('file', bytes, value.type, value.name, value.lastModified)
 			: tagged('blob', bytes, value.type)
@@ -66,17 +65,30 @@ function invalid(): never {
 }
 function decodeBase64(text: unknown): Uint8Array<ArrayBuffer> {
 	if (typeof text !== 'string') return invalid()
-	const raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
-	if (base64(raw) !== text) return invalid()
+	let raw: Uint8Array<ArrayBuffer>
+	try {
+		raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+	} catch {
+		return invalid()
+	}
+	if (configBytesToBase64(raw) !== text) return invalid()
 	return raw
 }
 
-function decode(value: unknown): unknown {
+function decodeAttachment(blob: Blob, bytes: Uint8Array, type: string): Blob {
+	if (blob.type !== type) return invalid()
+	rememberConfigBlobBytes(blob, bytes)
+	return blob
+}
+
+function decode(value: unknown, depth = 0): unknown {
+	if (depth > MAX_CONFIG_DEPTH) return invalid()
+	const child = (item: unknown) => decode(item, depth + 1)
 	if (value === null || typeof value !== 'object') return value
-	if (Array.isArray(value)) return value.map(decode)
+	if (Array.isArray(value)) return value.map(child)
 	const fields = Object.entries(value)
 	if (!Object.hasOwn(value, marker))
-		return Object.fromEntries(fields.map(([k, v]) => [k, decode(v)]))
+		return Object.fromEntries(fields.map(([k, v]) => [k, child(v)]))
 	const tag = (value as DataRecord)[marker]
 	if (fields.length !== 1 || !Array.isArray(tag)) return invalid()
 	const [kind, arg, type, name, time] = tag
@@ -93,15 +105,19 @@ function decode(value: unknown): unknown {
 				return BigInt(arg)
 			break
 		case 'date':
-			if (tag.length === 2 && typeof arg === 'string' && new Date(arg).toISOString() === arg)
-				return new Date(arg)
+			if (tag.length === 2 && typeof arg === 'string') {
+				const date = new Date(arg)
+				if (isConfigDate(date) && date.toISOString() === arg) return date
+			}
 			break
 		case 'bytes':
 			if (tag.length === 2) return decodeBase64(arg)
 			break
 		case 'blob':
-			if (tag.length === 3 && typeof Blob === 'function' && typeof type === 'string')
-				return new Blob([decodeBase64(arg)], { type })
+			if (tag.length === 3 && typeof Blob === 'function' && typeof type === 'string') {
+				const bytes = decodeBase64(arg)
+				return decodeAttachment(new Blob([bytes], { type }), bytes, type)
+			}
 			break
 		case 'file':
 			if (
@@ -110,12 +126,14 @@ function decode(value: unknown): unknown {
 				typeof type === 'string' &&
 				typeof name === 'string' &&
 				Number.isSafeInteger(time)
-			)
-				return new File([decodeBase64(arg)], name, { type, lastModified: time })
+			) {
+				const bytes = decodeBase64(arg)
+				return decodeAttachment(new File([bytes], name, { type, lastModified: time }), bytes, type)
+			}
 			break
 		case 'set':
 			if (tag.length === 2 && Array.isArray(arg)) {
-				const set = new Set(arg.map(decode))
+				const set = new Set(arg.map(child))
 				if (set.size === arg.length) return set
 			}
 			break
@@ -125,9 +143,9 @@ function decode(value: unknown): unknown {
 				const entries = new Map<unknown, unknown>()
 				for (const pair of arg) {
 					if (!Array.isArray(pair) || pair.length !== 2) return invalid()
-					const key = decode(pair[0])
+					const key = child(pair[0])
 					if (entries.has(key) || (kind === 'record' && typeof key !== 'string')) return invalid()
-					entries.set(key, decode(pair[1]))
+					entries.set(key, child(pair[1]))
 				}
 				return kind === 'map' ? entries : Object.fromEntries(entries)
 			}
