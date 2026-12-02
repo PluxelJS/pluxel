@@ -42,6 +42,7 @@ const instructions = `${agentStart}
 
 - 用 \`vp exec pluxel agent find-plugin-sources <包名或目录>\` 定位插件。批量操作见 [Agent SDK](docs/pluxel/development/agent-sdk.md)，应用绑定见[源码查询](docs/pluxel/development/inspection.md)。
 - 插件地址与类型见[插件控制](docs/pluxel/development/plugin-control.md)，脚本提交与回执见[自动化脚本](docs/pluxel/development/scripts.md)，在线操作与 HMR 见[开发控制台](docs/pluxel/development/dev-console.md)。
+
 ${agentEnd}`
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
