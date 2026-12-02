@@ -1,11 +1,17 @@
 import { acquireSourceOperationLocks } from './operation-lock'
-import { syncWorkspaceDependencies } from '../workspace/dependencies'
+import { diagnoseWorkspaceDependencies } from '../workspace/dependencies'
+import { archivePnpmfileContents } from './archive'
+import { SOURCE_CONFIG_FILE } from './config'
+import { discoverCheckoutRepository, sourceGitEnvironment } from './registry'
 import {
+	readDevelopmentCheckouts,
 	preflightDevelopmentSetup,
 	markDevelopmentIncomplete,
 	setupDevelopmentWorkspace,
 } from '../workspace/setup'
 import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { isDeepStrictEqual } from 'node:util'
 import {
 	closeSync,
 	existsSync,
@@ -24,14 +30,19 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve } from 'pathe'
 import { runCommand } from '../utils/exec'
-import { normalizeRepositoryIdentity } from './config'
 import {
-	sourceCheckoutInstallOverrides,
 	createSourceWorkspacePlan,
+	sourceCheckoutInstallOverrides,
+	sourceCheckoutProviders,
+	verifySourceSingletons,
 	type ResolvedSourceCheckout,
 	type SourceWorkspacePlan,
 } from './plan'
-import { sourcePackageNeedsBuild, type SourceWorkspacePackage } from './workspace'
+import {
+	scanSourceWorkspace,
+	sourcePackageNeedsBuild,
+	type SourceWorkspacePackage,
+} from './workspace'
 
 export interface SourcePlanDiagnostics {
 	errors: string[]
@@ -47,7 +58,7 @@ export async function diagnoseSourceWorkspacePlan(
 	for (const checkout of plan.checkouts) {
 		const actual = await discoverCheckoutRepository(checkout.root)
 		if (!actual) {
-			warnings.push(`Could not verify Git remote for ${checkout.repository} at ${checkout.root}`)
+			errors.push(`Expected Git worktree root with origin ${checkout.repository}: ${checkout.root}`)
 		} else if (actual !== checkout.repository) {
 			errors.push(
 				`Registered checkout has the wrong repository: expected ${checkout.repository}, found ${actual} at ${checkout.root}`,
@@ -56,23 +67,86 @@ export async function diagnoseSourceWorkspacePlan(
 	}
 	if (options.checkOverlay !== false) {
 		for (const checkout of plan.checkouts) {
-			const overrides = sourceCheckoutInstallOverrides(checkout, plan)
-			if (Object.keys(overrides).length > 0) {
+			const overrides = sourceCheckoutInstallOverrides(checkout, plan, false)
+			if (
+				Object.keys(overrides).length > 0 ||
+				existsSync(resolve(checkout.root, '.pluxel/source-pnpmfile.cjs'))
+			) {
 				diagnoseSourceOverlay(checkout.root, overrides, plan.checkouts, errors)
 			}
 		}
-		diagnoseSourceOverlay(plan.root, plan.overrides, plan.checkouts, errors)
+		diagnoseSourceOverlay(plan.root, plan.overrides, plan.checkouts, errors, true)
+		try {
+			verifySourceSingletons(plan)
+			for (const checkout of plan.checkouts) {
+				if (checkout.singletons.length > 0) sourceCheckoutInstallOverrides(checkout, plan)
+			}
+		} catch (error) {
+			errors.push(error instanceof Error ? error.message : String(error))
+		}
+		for (const { consumer, name, expected, actual } of await inspectSourceConsumers(plan)) {
+			if (!actual || actual !== expected)
+				errors.push(
+					`${consumer}: ${name} expected ${expected}, installed ${actual ?? '(not installed)'}`,
+				)
+		}
 	}
 	return { errors, warnings }
 }
 
-export async function discoverCheckoutRepository(root: string): Promise<string | undefined> {
-	const result = await runCommand('git', ['-C', root, 'remote', 'get-url', 'origin'])
-	if (result.code === 0 && result.stdout.trim()) {
-		return normalizeRepositoryIdentity(result.stdout.trim())
+/** Resolve each declared edge in its owning workspace; ancestor repositories are not consumers. */
+export async function inspectSourceConsumers(plan: SourceWorkspacePlan) {
+	const rows: { consumer: string; name: string; expected: string; actual?: string }[] = []
+	const workspace = await scanSourceWorkspace(plan.root)
+	const members = workspace.packages.map(({ dir, manifest }) => ({
+		dir,
+		manifest,
+		boundary: plan.root,
+		includeDev: true,
+	}))
+	if (!members.some(({ dir }) => dir === plan.root)) {
+		members.push({
+			dir: plan.root,
+			manifest: workspace.rootManifest,
+			boundary: plan.root,
+			includeDev: true,
+		})
 	}
-	const manifestRepository = await readRootManifestRepository(root)
-	return manifestRepository ? normalizeRepositoryIdentity(manifestRepository) : undefined
+	for (const checkout of plan.checkouts) {
+		for (const pkg of plan.selectedByRepository.get(checkout.repository) ?? []) {
+			members.push({
+				dir: pkg.dir,
+				manifest: pkg.manifest,
+				boundary: checkout.root,
+				includeDev: false,
+			})
+		}
+	}
+	for (const { dir, manifest, boundary, includeDev } of members) {
+		const deps = {
+			...manifest.dependencies,
+			...manifest.optionalDependencies,
+			...manifest.peerDependencies,
+			...(includeDev ? manifest.devDependencies : {}),
+		}
+		for (const name of Object.keys(deps)) {
+			const specifier = plan.overrides[name]
+			if (!specifier) continue
+			const target = specifier.slice('link:'.length)
+			const expected = existsSync(target) ? realpathSync(target) : target
+			let actual: string | undefined
+			for (let owner = dir; ; owner = dirname(owner)) {
+				const path = resolve(owner, 'node_modules', name)
+				if (existsSync(resolve(path, 'package.json'))) {
+					actual = realpathSync(path)
+					break
+				}
+				if (owner === boundary || dirname(owner) === owner) break
+			}
+			rows.push({ consumer: dir, name, expected, actual })
+		}
+	}
+	return rows
 }
 
 export async function installSourceWorkspace(options: {
@@ -81,52 +155,67 @@ export async function installSourceWorkspace(options: {
 	frozenLockfile: boolean
 	log: (...args: unknown[]) => void
 }) {
-	preflightDevelopmentSetup(options.plan.root)
+	preflightDevelopmentSetup(options.plan.root, undefined, options.plan.switchCore)
 	const roots = [options.plan.root, ...options.plan.checkouts.map((checkout) => checkout.root)]
 	const releaseOperations = await acquireSourceOperationLocks(roots, 'install', options.log)
 	try {
 		const releaseLocks = acquireSourceInstallLocks(roots)
 		try {
-			for (const root of new Set([
-				...options.plan.checkouts.map((checkout) => checkout.root),
-				options.plan.root,
-			]))
-				await syncWorkspaceDependencies(root, options.log)
-			// Catalog edits must be re-read before resolving external dependencies into source overlays.
-			options.plan = await createSourceWorkspacePlan({
+			const plan = await createSourceWorkspacePlan({
 				root: options.plan.root,
-				configPath: options.plan.configPath,
 				registryPath: options.plan.registryPath,
+				configPath: options.plan.configPath,
+				checkout: options.plan.checkout,
 			})
-			markDevelopmentIncomplete(options.plan.root)
-			await settleSourceOperations(
-				[options.plan.root, ...options.plan.checkouts.map((checkout) => checkout.root)].map(
-					ensureSourceBootstrapIgnored,
-				),
-			)
-			for (const level of options.plan.executionLevels) {
+			const owned = new Set(roots)
+			if (plan.checkouts.some((checkout) => !owned.has(checkout.root))) {
+				throw new Error(
+					'Source bindings changed while waiting for installation. Run source install again.',
+				)
+			}
+			await assertSharedSourceInstallations(plan)
+			for (const root of new Set([plan.root, ...plan.checkouts.map((checkout) => checkout.root)])) {
+				const errors = await diagnoseWorkspaceDependencies(
+					root,
+					undefined,
+					root === plan.root && plan.switchCore,
+				)
+				if (errors.length > 0) throw new Error(errors.join('\n'))
+			}
+			const identities = await diagnoseSourceWorkspacePlan(plan, { checkOverlay: false })
+			if (identities.errors.length > 0) throw new Error(identities.errors.join('\n'))
+			ensureSourcePnpmfileBootstrap(plan.root, true)
+			await updateSourceBootstrapIgnore(plan.root, true)
+			if (
+				plan.configPath === resolve(plan.root, SOURCE_CONFIG_FILE) &&
+				!existsSync(plan.configPath)
+			) {
+				writeFileSync(plan.configPath, '{\n\t"version": 1,\n\t"sources": []\n}\n', { flag: 'wx' })
+			}
+			markDevelopmentIncomplete(plan.root, undefined, plan.switchCore)
+			for (const level of plan.executionLevels) {
 				await settleSourceOperations(
 					level.map(async (checkout) => {
-						const overrides = sourceCheckoutInstallOverrides(checkout, options.plan)
+						const overrides = sourceCheckoutInstallOverrides(checkout, plan)
 						options.log(`\n→ Installing source checkout ${checkout.repository}`)
-						await runPnpmInstall(
-							checkout.root,
-							overrides,
-							options.plan.checkouts,
-							options.frozenLockfile,
-						)
-						if (options.build) await buildSourceCheckout(checkout, options.plan, options.log)
+						await runPnpmInstall(checkout.root, overrides, plan.checkouts, options.frozenLockfile)
+						if (options.build) await buildSourceCheckout(checkout, plan, options.log)
 					}),
 				)
 			}
+			verifySourceSingletons(plan)
 			options.log('\n→ Installing consumer workspace with source overlay')
-			await runPnpmInstall(
-				options.plan.root,
-				options.plan.overrides,
-				options.plan.checkouts,
-				options.frozenLockfile,
-			)
-			for (const link of setupDevelopmentWorkspace(options.plan.root)) options.log(link)
+			await runPnpmInstall(plan.root, plan.overrides, plan.checkouts, options.frozenLockfile, true)
+			const diagnostics = await diagnoseSourceWorkspacePlan(plan)
+			if (diagnostics.errors.length > 0) throw new Error(diagnostics.errors.join('\n'))
+			for (const checkout of plan.checkouts) rememberProviderConsumer(checkout.root, plan.root)
+			for (const link of setupDevelopmentWorkspace(
+				plan.root,
+				undefined,
+				plan.bindings,
+				plan.switchCore,
+			))
+				options.log(link)
 		} finally {
 			releaseLocks()
 		}
@@ -135,56 +224,136 @@ export async function installSourceWorkspace(options: {
 	}
 }
 
-async function ensureSourceBootstrapIgnored(root: string) {
-	const result = await runCommand('git', ['-C', root, 'rev-parse', '--git-path', 'info/exclude'])
+async function updateSourceBootstrapIgnore(root: string, application: boolean) {
+	const result = await runCommand('git', ['-C', root, 'rev-parse', '--git-path', 'info/exclude'], {
+		env: sourceGitEnvironment(),
+	})
 	if (result.code !== 0 || !result.stdout.trim()) return
 	const rawPath = result.stdout.trim()
-	const path = isAbsolute(rawPath) ? rawPath : resolve(root, rawPath)
-	const current = existsSync(path) ? readFileSync(path, 'utf8') : ''
-	if (current.split(/\r?\n/).includes('.pnpmfile.cjs')) return
+	const excludePath = isAbsolute(rawPath) ? rawPath : resolve(root, rawPath)
+	const files = application ? [excludePath, resolve(root, '.gitignore')] : [excludePath]
+	for (const path of files) {
+		const current = existsSync(path) ? readFileSync(path, 'utf8') : ''
+		if (application) {
+			const next = current.replaceAll(/^\/?\.pnpmfile\.cjs(?:\r?\n|$)/gm, '')
+			if (next !== current) writeFileAtomic(path, next)
+		} else if (!current.split(/\r?\n/).includes('.pnpmfile.cjs')) {
+			writeFileAtomic(
+				path,
+				`${current}${current && !current.endsWith('\n') ? '\n' : ''}.pnpmfile.cjs\n`,
+			)
+		}
+	}
+}
+
+function providerConsumers(root: string): string[] {
+	const path = resolve(root, '.pluxel/source-consumers.json')
+	if (!existsSync(path)) return []
+	const consumers: unknown = JSON.parse(readFileSync(path, 'utf8'))
+	if (
+		!Array.isArray(consumers) ||
+		!consumers.every((entry) => typeof entry === 'string' && isAbsolute(entry))
+	) {
+		throw new Error(`Invalid source consumer list: ${path}`)
+	}
+	return consumers
+}
+
+function rememberProviderConsumer(root: string, consumer: string) {
+	const users = providerConsumers(root)
+	if (users.includes(consumer)) return
 	writeFileAtomic(
-		path,
-		`${current}${current && !current.endsWith('\n') ? '\n' : ''}.pnpmfile.cjs\n`,
+		resolve(root, '.pluxel/source-consumers.json'),
+		JSON.stringify([...users, consumer].sort(), null, 2) + '\n',
 	)
 }
 
-export async function buildSourceWorkspace(options: {
+async function assertSharedSourceInstallations(plan: SourceWorkspacePlan) {
+	const ownerPlans = new Map<string, SourceWorkspacePlan>()
+	for (const checkout of [undefined, ...plan.checkouts]) {
+		const root = checkout?.root ?? plan.root
+		const owners = [root, ...providerConsumers(root)]
+		const consumers = owners.filter((owner) => {
+			if (owner === plan.root) return false
+			const bound = readDevelopmentCheckouts(owner)
+			return bound && (owner === root || Object.values(bound).includes(root))
+		})
+		if (consumers.length === 0) continue
+		const overrides = checkout
+			? sourceCheckoutInstallOverrides(checkout, plan, false)
+			: plan.overrides
+		if (
+			Object.keys(overrides).length === 0 &&
+			!existsSync(resolve(root, '.pluxel/source-pnpmfile.cjs'))
+		)
+			continue
+		// With matching links the current installation can keep serving its other consumers.
+		const errors: string[] = []
+		diagnoseSourceOverlay(root, overrides, plan.checkouts, errors)
+		if (errors.length === 0) continue
+		for (const owner of consumers) {
+			const bound = readDevelopmentCheckouts(owner)!
+			for (const provider of checkout ? sourceCheckoutProviders(checkout, plan) : plan.checkouts) {
+				const previous = bound[provider.repository]
+				if (previous && previous !== provider.root) {
+					throw new Error(
+						`Shared worktree ${root} uses ${provider.repository} at ${previous} for ${owner}, requested ${provider.root} for ${plan.root}. Use independent worktrees.`,
+					)
+				}
+			}
+			let previous = ownerPlans.get(owner)
+			if (!previous) {
+				previous = await createSourceWorkspacePlan({ root: owner, registryPath: plan.registryPath })
+				ownerPlans.set(owner, previous)
+			}
+			const provider = previous.checkouts.find((candidate) => candidate.root === root)
+			const expected =
+				owner === root
+					? previous.overrides
+					: provider && sourceCheckoutInstallOverrides(provider, previous, false)
+			if (expected && !isDeepStrictEqual(expected, overrides)) {
+				throw new Error(
+					`Shared worktree ${root} requires different source overrides for ${owner} and ${plan.root}. Use independent worktrees.`,
+				)
+			}
+		}
+	}
+}
+
+type SourceBuildOptions = {
 	plan: SourceWorkspacePlan
 	packages?: readonly string[]
 	force?: boolean
 	log: (...args: unknown[]) => void
-}) {
+}
+
+export async function buildSourceWorkspace(options: SourceBuildOptions) {
 	const release = await acquireSourceOperationLocks(
 		[options.plan.root, ...options.plan.checkouts.map((checkout) => checkout.root)],
 		'build',
 		options.log,
 	)
 	try {
-		if (options.packages && options.packages.length > 0) {
-			const targets = selectSourceBuildTargets(options.plan, options.packages)
-			const targetNames = new Set(targets.map((target) => target.name))
-			for (const level of options.plan.executionLevels) {
-				await settleSourceOperations(
-					level.map(async (checkout) => {
-						const selected = (
-							options.plan.selectedByRepository.get(checkout.repository) ?? []
-						).filter((pkg) => targetNames.has(pkg.name))
-						if (selected.length === 0) return
-						await buildSourceCheckout(checkout, options.plan, options.log, selected, options.force)
-					}),
-				)
-			}
-			return
-		}
-		for (const level of options.plan.executionLevels) {
-			await settleSourceOperations(
-				level.map((checkout) =>
-					buildSourceCheckout(checkout, options.plan, options.log, undefined, options.force),
-				),
-			)
-		}
+		await buildSourceTargets(options)
 	} finally {
 		release()
+	}
+}
+
+/** Caller owns the source graph for the duration of the build and subsequent pack. */
+export async function buildSourceTargets(options: SourceBuildOptions) {
+	const targets = options.packages?.length
+		? new Set(selectSourceBuildTargets(options.plan, options.packages).map((pkg) => pkg.name))
+		: undefined
+	for (const level of options.plan.executionLevels) {
+		await settleSourceOperations(
+			level.map(async (checkout) => {
+				const selected = options.plan.selectedByRepository.get(checkout.repository) ?? []
+				const packages = targets ? selected.filter((pkg) => targets.has(pkg.name)) : selected
+				if (packages.length > 0)
+					await buildSourceCheckout(checkout, options.plan, options.log, packages, options.force)
+			}),
+		)
 	}
 }
 
@@ -227,17 +396,39 @@ export function createPnpmInvocation(packageManager: string | undefined, args: s
 	return exactVersion ? { command: 'corepack', args: ['pnpm', ...args] } : { command: 'pnpm', args }
 }
 
-export function createSourceBuildArgs(packageNames: string[], hasVitePlus: boolean, force = false) {
-	return hasVitePlus
-		? packageNames.map((name) => ['run', ...(force ? ['--no-cache'] : []), `${name}#build`])
-		: [
-				[
-					...packageNames.flatMap((name) => ['--filter', `${name}...`]),
-					'--if-present',
-					'run',
-					'build',
-				],
-			]
+export function createSourceBuildArgs(
+	packages: readonly Pick<SourceWorkspacePackage, 'name' | 'manifest'>[],
+	hasVitePlus: boolean,
+	force = false,
+) {
+	if (!hasVitePlus) {
+		return [
+			[
+				...packages.flatMap(({ name }) => ['--filter', `${name}...`]),
+				'--if-present',
+				'run',
+				'build',
+			],
+		]
+	}
+	const run = ['run', ...(force ? ['--no-cache'] : [])]
+	const invocations: string[][] = []
+	let filters: string[] = []
+	const flush = () => {
+		if (filters.length > 0) invocations.push([...run, ...filters, '--fail-if-no-match', 'compile'])
+		filters = []
+	}
+	for (const { name, manifest } of packages) {
+		const scripts = manifest.scripts
+		if (scripts?.build === 'vp run compile' && !scripts.prebuild && !scripts.postbuild) {
+			filters.push('--filter', name)
+		} else {
+			flush()
+			invocations.push([...run, `${name}#build`])
+		}
+	}
+	flush()
+	return invocations
 }
 
 async function runPnpmInstall(
@@ -245,10 +436,19 @@ async function runPnpmInstall(
 	overrides: Record<string, string>,
 	checkouts: ResolvedSourceCheckout[],
 	frozenLockfile: boolean,
+	application = false,
 ) {
-	if (Object.keys(overrides).length > 0) {
+	const generated = resolve(root, '.pluxel/source-pnpmfile.cjs')
+	if (application || Object.keys(overrides).length > 0 || existsSync(generated)) {
+		// A workspace already bound as an application retains its committed two-mode hook.
+		if (!application && !applicationSourceHook(root)) {
+			ensureSourcePnpmfileBootstrap(root)
+			if (
+				readFileSync(resolve(root, '.pnpmfile.cjs'), 'utf8') === sourcePnpmfileBootstrapContents()
+			)
+				await updateSourceBootstrapIgnore(root, false)
+		}
 		const stableOverrides = materializeSourceOverrides(root, overrides, checkouts)
-		ensureSourcePnpmfileBootstrap(root)
 		writeSourcePnpmfile(root, stableOverrides)
 	}
 	await runPnpm(createSourceInstallArgs(overrides, frozenLockfile), root)
@@ -282,13 +482,15 @@ function diagnoseSourceOverlay(
 	overrides: Record<string, string>,
 	checkouts: ResolvedSourceCheckout[],
 	errors: string[],
+	application = false,
 ) {
 	const bootstrap = resolve(root, '.pnpmfile.cjs')
 	if (!existsSync(bootstrap)) {
 		errors.push(`Source overlay is not installed in ${root}; run \`pluxel source install\``)
 		return
 	}
-	if (readFileSync(bootstrap, 'utf8') !== sourcePnpmfileBootstrapContents()) {
+	const contents = readFileSync(bootstrap, 'utf8')
+	if (!applicationSourceHook(root) && (application || !providerHook(contents))) {
 		errors.push(`Source overlay bootstrap is stale or custom: ${bootstrap}`)
 	}
 
@@ -377,20 +579,96 @@ function sourcePnpmfileContents(overrides: Record<string, string>) {
 	].join('\n')
 }
 
-export function ensureSourcePnpmfileBootstrap(root: string) {
+function providerHook(contents: string) {
+	return (
+		contents === sourcePnpmfileBootstrapContents() ||
+		/require\(\s*(['"])\.\/\.pluxel\/source-pnpmfile\.cjs\1\s*\)/.test(contents)
+	)
+}
+
+const customHookCompanion = 'pluxel.pnpmfile.cjs'
+
+function matchesRecordedHook(
+	root: string,
+	file: string,
+	contents: string,
+	mode: 'git' | 'archive',
+) {
+	if (
+		!contents.startsWith('// Generated by pluxel source install.') ||
+		!lstatSync(resolve(root, file)).isFile()
+	)
+		return false
+	let manifest: string
+	if (mode === 'git') {
+		const result = spawnSync('git', ['show', 'HEAD:./.ci/pluxel/manifest.json'], {
+			cwd: root,
+			encoding: 'utf8',
+			env: sourceGitEnvironment(),
+		})
+		if (result.status !== 0) return false
+		manifest = result.stdout
+	} else {
+		const path = resolve(root, '.ci/pluxel/manifest.json')
+		if (!existsSync(path)) return false
+		manifest = readFileSync(path, 'utf8')
+	}
+	return (
+		JSON.parse(manifest)?.inputs?.[file] === createHash('sha256').update(contents).digest('hex')
+	)
+}
+
+export function applicationSourceHook(root: string, archive = false) {
 	const path = resolve(root, '.pnpmfile.cjs')
-	const marker = '// Generated by `pluxel source install`; machine-local and safe to delete.'
-	const contents = sourcePnpmfileBootstrapContents(marker)
+	if (!existsSync(path)) return undefined
+	const contents = readFileSync(path, 'utf8')
+	const matches = (file: string, bytes: string) =>
+		bytes === archivePnpmfileContents() ||
+		(archive && matchesRecordedHook(root, file, bytes, 'archive'))
+	if (matches('.pnpmfile.cjs', contents)) return '.pnpmfile.cjs'
+	const companion = resolve(root, customHookCompanion)
+	if (
+		/require\(\s*(['"])\.\/pluxel\.pnpmfile\.cjs\1\s*\)/.test(contents) &&
+		existsSync(companion) &&
+		matches(customHookCompanion, readFileSync(companion, 'utf8'))
+	) {
+		return customHookCompanion
+	}
+	return undefined
+}
+
+export function ensureSourcePnpmfileBootstrap(root: string, application = false) {
+	const path = resolve(root, '.pnpmfile.cjs')
+	const contents = application ? archivePnpmfileContents() : sourcePnpmfileBootstrapContents()
 	if (existsSync(path)) {
 		const current = readFileSync(path, 'utf8')
-		if (current === contents) return path
-		if (current.includes(marker)) {
+		if (application ? applicationSourceHook(root) : providerHook(current)) return path
+		if (
+			application &&
+			(current === sourcePnpmfileBootstrapContents() ||
+				matchesRecordedHook(root, '.pnpmfile.cjs', current, 'git'))
+		) {
 			writeFileAtomic(path, contents)
 			return path
 		}
+		if (application) {
+			const companion = resolve(root, customHookCompanion)
+			if (
+				!existsSync(companion) ||
+				matchesRecordedHook(root, customHookCompanion, readFileSync(companion, 'utf8'), 'git')
+			)
+				writeFileAtomic(companion, contents)
+			if (readFileSync(companion, 'utf8') !== contents)
+				throw new Error(
+					`Custom pnpm hook companion already occupies ${companion}; move it before running source install.`,
+				)
+			if (applicationSourceHook(root)) return path
+			throw new Error(
+				`Preserved custom hook ${path}. Call require('./${customHookCompanion}').hooks.updateConfig(config) after its own updateConfig, return the result, then run source install again. Commit both files.`,
+			)
+		}
 		throw new Error(
-			`Source workspace requires ${path}, but the project already owns a custom pnpmfile. ` +
-				'Compose its hooks with .pluxel/source-pnpmfile.cjs explicitly.',
+			`Source workspace requires ${path}, but the project already owns a custom pnpmfile. Compose its hooks with .pluxel/source-pnpmfile.cjs explicitly.`,
 		)
 	}
 	writeFileAtomic(path, contents)
@@ -556,11 +834,7 @@ async function buildSourceCheckout(
 	const hasVitePlus = Boolean(
 		manifest.devDependencies?.['vite-plus'] || manifest.dependencies?.['vite-plus'],
 	)
-	const args = createSourceBuildArgs(
-		targets.map((pkg) => pkg.name),
-		hasVitePlus,
-		force,
-	)
+	const args = createSourceBuildArgs(targets, hasVitePlus, force)
 	if (hasVitePlus) {
 		// Resolve only this checkout's installation; a consumer/global vp must not own its tasks.
 		const packagePath = resolve(checkout.root, 'node_modules/vite-plus/package.json')
@@ -629,19 +903,6 @@ function readPackageManager(root: string): string | undefined {
 	return packageManager as string | undefined
 }
 
-async function readRootManifestRepository(root: string) {
-	try {
-		const manifest = JSON.parse(
-			await import('node:fs/promises').then((fs) =>
-				fs.readFile(resolve(root, 'package.json'), 'utf8'),
-			),
-		) as { repository?: string | { url?: string } }
-		return typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
-	} catch {
-		return undefined
-	}
-}
-
 async function runInherited(command: string, args: string[], cwd: string) {
 	const { spawn } = await import('node:child_process')
 	await new Promise<void>((resolvePromise, reject) => {
@@ -660,7 +921,7 @@ async function runInherited(command: string, args: string[], cwd: string) {
 }
 
 export function sourceChildEnvironment(root: string): NodeJS.ProcessEnv {
-	const env = { ...process.env }
+	const env = sourceGitEnvironment()
 	// A source checkout owns package-manager selection independently from the consumer. Keeping the
 	// consumer's marker makes pnpm think Corepack already pinned it and prevents nested exact
 	// packageManager declarations from switching versions.

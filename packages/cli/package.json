@@ -49,6 +49,7 @@
 		"capnweb": "catalog:prod",
 		"gunshi": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
+		"modern-tar": "catalog:prod",
 		"package-manager-detector": "catalog:prod",
 		"pathe": "catalog:node",
 		"picomatch": "catalog:prod",

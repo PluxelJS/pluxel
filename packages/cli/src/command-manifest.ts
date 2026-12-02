@@ -369,7 +369,8 @@ export const sourceRegisterDefinition = {
 
 export const sourceDoctorDefinition = {
 	name: 'doctor',
-	description: 'Validate source declarations, checkouts, and package ownership',
+	description:
+		'Verify packages actually installed from bound Git worktrees or committed CI archives',
 	toKebab: true,
 	args: sourceWorkspaceArgs,
 } as const
@@ -381,12 +382,34 @@ export const sourceBuildDefinition = {
 	args: sourceBuildArgs,
 } as const
 
+export const sourceCommitDefinition = {
+	name: 'commit',
+	description:
+		'Build and export bound Git packages, then commit the application and its CI archives',
+	toKebab: true,
+	args: {
+		...sourceRegistryArgs,
+		root: sourceWorkspaceArgs.root,
+		message: { type: 'string', short: 'm', required: true, description: 'Git commit message' },
+		all: {
+			type: 'boolean',
+			default: false,
+			description: 'Also stage new, modified and deleted application files',
+		},
+	},
+} as const
+
 export const sourceInstallDefinition = {
 	name: 'install',
 	description: 'Install and build source checkouts, then install the consumer overlay',
 	toKebab: true,
 	args: {
 		...sourceWorkspaceArgs,
+		checkout: {
+			type: 'string',
+			description:
+				'Explicitly bind this application to a different Git worktree for its repository',
+		},
 		build: {
 			type: 'boolean',
 			description: 'Build required source artifacts before installing the consumer',
@@ -402,6 +425,13 @@ export const sourceInstallDefinition = {
 } as const
 
 export const sourceSubCommands = new Map<string, SubCommandable>([
+	[
+		'commit',
+		lazy(
+			() => import('./commands/source').then((module) => module.sourceCommitCommand),
+			sourceCommitDefinition,
+		),
+	],
 	[
 		'list',
 		lazy(

@@ -41,6 +41,8 @@ vp run setup
 vp run hooks:install
 ```
 
+For Git source development, run `vp run pluxel source install --root /path/to/project` once from the compiled Pluxel checkout. In this project, run `vp exec pluxel source` to inspect the binding and `vp exec pluxel source commit --all -m "message"` to build upstream packages and commit the application with its CI archives. Omit `--all` to keep your current staging selection.
+
 Run the relevant test file while editing, for example `vp run check-tests tests/{{pluginName}}.test.ts`.
 For complete verification, `vp run verify` checks Oxfmt, Oxlint with the Pluxel rule plugin, unused
 lint suppressions, types, tests, and the production plugin build. Core is a peer dependency, and build

@@ -8,7 +8,7 @@ CLI 是静态目录和交互 adapter。可选领域工具从启动 cwd 的依赖
 
 全局发行 launcher 委托最近直接声明 CLI 的项目 executable；Git CLI 固定自身 checkout，已绑定 workspace 拒绝不同 checkout。source 命令在委托前运行，以便建立含本地 CLI 的 overlay。依赖查找止于最近 Git/workspace/lockfile，声明但安装不全则失败；package scripts/CI 固定本地 CLI。
 
-Git launcher 加载 dist 前核对 src/bin/scripts/manifest/构建配置内容指纹，构建成功才写 fingerprint；mtime、缓存恢复和 checkout 搬移不改变判定。缺失/过期时提示精确重建，不自动 build，也不判断其他框架产物。npm launcher 无源码指纹。仓库 pluxel/dev scripts 直接运行 launcher，显式 compile，避免在线操作恢复制品触发 HMR。
+Git launcher 加载 dist 前核对 src/bin/scripts/manifest/构建配置内容指纹，构建成功才写 fingerprint；mtime、缓存恢复和 checkout 搬移不改变判定。已绑定应用的 `source commit` 可在加载 CLI 前持来源锁恢复或编译自己的 CLI。其他入口在缺失或过期时提示重建。npm launcher 无源码指纹。仓库 pluxel/dev scripts 直接运行 launcher，显式 compile，避免在线操作恢复制品触发 HMR。
 
 create 独立交付固定 starter，不加载 CLI/远程模板/registry。目标为空，staging 后原子落盘；tsdown exports.bin 产出带 shebang 的 Node ESM，copy 交付模板。CLI 的 docs/skill 只从权威正文打包，构建输入包含 docs 和 pluxel-development skill，setup 再建立忽略提交的资源入口。
 
@@ -32,21 +32,25 @@ Vite presenter 拥有控制台 URL，runtime environment 解析公开 origin。�
 
 ## Independent source workspaces
 
-pluxel source 是开发期 pnpm 编排。consumer 的 `pluxel.sources.jsonc` 声明稳定 Git identity，机器 registry 映到 checkout；扫描每个来源自己的 workspace/manifest，拒绝名称冲突/cycle，从 consumer dependency 递归选择 package closure。源码 devDependencies 留在其 checkout。
+应用的 `pluxel.sources.jsonc` 声明 Git 仓库身份，首次安装从运行 CLI 的核心 checkout 和机器注册表选择来源。成功接入后，应用自己的 `.pluxel/development.json` 保存实际采用的 worktree。显式 `source install --checkout` 在仓库身份一致时更新该应用的绑定。仅修改注册表不会改变已有绑定。核心切换从新 checkout 的 CLI 发起。
 
-源码 CLI 从自身 module realpath、最近 CLI package 和 workspace/Git 标记发现核心 checkout，优先同 identity 的 registry，不落盘，list 展示，unregister 仅删显式项。独立 provider 也加入隐式核心边，参与安装顺序，但不扩张最终 consumer package closure。
+`src/source/plan.ts` 按消费成员的普通、开发、可选依赖和实际提供的 peer 选择包，递归沿上游安装依赖展开。build 和 commit 共用该图，所选包的源码 Git 根与执行构建的 pnpm workspace 可分别属于子模块和主仓。doctor 从实际消费成员解析物理包路径，并核对配置的 singleton。
 
-singletons 仅用于外部 nominal/private 类型身份：实际选中源码包必须有唯一 direct dependency owner，安装该 owner 后解析物理 copy，项目不记录机器 node_modules 路径。
+应用提交可在安装前独立运行的 pnpm hook。机器映射和稳定的软链接代理由 `source install` 在各自的 `.pluxel/` 管理。应用根开发锁与各来源锁独立，切换 worktree 仍使用同一组代理路径。旧版生成的应用 hook 由安装命令迁移，已有自定义 hook 时按诊断组合。已构建的上游 CLI 提供首次接入入口，后续使用项目自己的 CLI。`source build --package <name>` 可只构建某个目标。
 
-机器本地 pnpmfile/代理原子生成在 .pluxel，代理名为 repository-hash/package-slug-package-hash；lockfile 保留稳定可审查路径和外部依赖，不泄露 checkout。代理只暴露所选 package，移动目录只更新 registry/link，包含 consumer root 的 source package 拒绝。每 checkout 按自己的闭包、Corepack 精确 packageManager 生成 overlay，不合并 lockfile。bootstrap 与 .pluxel 由 CLI 管理并 ignore，存在时才检查 canonical 内容。
-
-首次由全局或 vp dlx CLI 执行 register/install；不能放在 consumer pnpm script，避免脚本前隐式 install 先将私有包发往 registry。source build 的重复 `--package` 指定精确 artifact bootstrap（如 Vitest preset），省略才构建整个 selected artifact closure。只选 manifest 引用标准构建目录或 bin 的包，纯 src export 零构建；非标准产物用 `pluxel.sourceBuild` 覆盖。
-
-source install/build 按 canonical checkout 路径排序锁住整个来源图，共享 provider 串行、独立图可并行。install 持同锁调用内部 build，失败也等待各层已启动操作 settle 后释放；install marker 仅表示未完成。坏锁/无活持有者不自动接管，防止仍在写的子进程失去所有权。操作者显式处理。直接上游 vp/verify 和 source 返回后的 consumer task 不在锁内。
+source install/build/commit 按 canonical checkout 路径排序锁住整个来源图，共享 provider 串行、独立图可并行。install 持同锁调用内部 build，失败也等待各层已启动操作 settle 后释放；install marker 仅表示未完成。坏锁/无活持有者不自动接管，防止仍在写的子进程失去所有权。操作者显式处理。直接上游 vp/verify 和 source 返回后的 consumer task 不在锁内。
 
 执行层级来自 package/nested source edges，同层独立 checkout 并行。优先交精确目标给 provider 的 Vite+ graph/cache；force 才 `--no-cache`。根声明 vite-plus 时用 Node 执行根本地 vp run package#build，避免 pnpm exec 的隐式安装，其他 provider 用通用 pnpm recursive filter。子进程移除继承 `COREPACK_ROOT`，并把 `PNPM_CONFIG_WORKSPACE_DIR` 设为自身根，保留各仓精确 pnpm 和 catalog。
 
 source 不改变 workspace membership/release。单仓 workspace 命令只写 pnpm-workspace patterns；单包无文件时仅 root，添加成员前创建 workspace 文件。发现按正向 glob 固定前缀裁无关树，坏 manifest/读目录失败中止，scan 候选仍需显式加入。runtime 动态来源只发布 file entry，和开发 package overlay 分属两条生命周期。
+
+### 提交与归档安装
+
+`src/source/commit.ts` 读取应用 Git index，调用原 checkout 的构建任务和 pnpm pack。Vite+ 决定哪些任务需要执行。可验证的包按实际打包文件清单和内容复用归档，具有自定义打包行为的包重新打包。清单记录归档摘要、源码和构建仓库的提交以及工作树状态。独立插件仓可与所属构建 workspace 分别追溯。
+
+`src/source/archive.ts` 在隔离的暂存输入上用应用的 pnpm 生成 CI 锁，对照开发锁检查共有的第三方依赖版本及 integrity。仅将核验后的清单、锁和归档增删写回应用。根开发锁继续指向本机稳定代理。普通提交照常走用户的 Git 钩子，`source install` 配置的 commit-msg 检查在 pre-commit 完成后校验最终 index。失败保留暂存内容供检查和重试。
+
+`bin/source-pnpmfile.cjs` 是 pnpm 安装前可直接运行的入口。作业显式设置 `PLUXEL_SOURCE_MODE=archive` 后，它核对提交的输入与文件并选择归档锁。冻结安装后的 doctor 检查实际消费包、项目 CLI 和 singleton。公开操作见[源码工作区](../docs/development/source-workspaces.md)。
 
 ## 实现与验证
 
@@ -68,7 +72,7 @@ docs 从当前 owning checkout（Git）或 dist/resources（npm）读取，拒�
 
 根 pnpm-workspace 拥有安装范围；CLI workspace/dependencies.ts 读取、报告并调内联 pncat/sync plan/apply，不复制 writer。Git 读 owning checkout，npm 读构建的 dependency-policy.json。peer catalog 不作安装版本政策，其他同名冲突拒绝。
 
-workspace sync 显式写，check/doctor 只读；source install 在锁内复用同步，重读后再 overlay/install。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
+workspace sync 显式写，check/doctor 只读；source install 在锁内检查依赖政策，偏差由相应 workspace 的显式 sync 处理。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
 
 若同一种清单错误反复需要人工修复，先用实际样本确认 inventory 或编译结果能给出正确值，再扩展显式维护工具。预览列出字段、原值、期望值、依据和冲突。写入前复核文件快照，完成后重查并报告部分失败。安装树无法确定作者期望的 peer 角色或范围，这些字段继续由作者决定。
 

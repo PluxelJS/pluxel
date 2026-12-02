@@ -20,7 +20,7 @@
 - `src/vault-manifest.ts` 和 `src/commands/vault.ts` 提供 `pluxel vault` 离线运维入口。命令借用 Core Vault 的发布包编解码和挂载维护操作。 [离线 Vault 运维](../../docs/host/configuration.md#离线-vault-运维)
 - `src/commands/`、`src/scaffold/` 按命令加载实现。
 - `@pluxel/agent-sdk/internal/cli`：agent 命令及其终端适配，所有权与内部导出见 [Agent Workflow](../../engineering/AGENT_WORKFLOW.md#终端适配与命令挂载)。服务启动位于 `pluxel dev`，实例状态查询由 `pluxel agent show-dev-status` 复用 SDK。
-- `src/source/`：source checkout 扫描、package/repository DAG、machine-local pnpm overlay、诊断与有锁执行。
+- `src/source/`：source checkout 扫描、package/repository DAG、开发机 pnpm 接线、构建与 Git 提交。归档锁与安装后诊断由 `src/source/archive.ts` 负责；安装前的 Node 入口为 `bin/source-pnpmfile.cjs`。
 
 Scaffold 内部边界：
 

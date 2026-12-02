@@ -21,6 +21,8 @@ vp run hooks:install
 vp run dev
 ```
 
+For Git source development, run `vp run pluxel source install --root /path/to/project` once from the compiled Pluxel checkout. In this project, run `vp exec pluxel source` to inspect the binding and `vp exec pluxel source commit --all -m "message"` to build upstream packages and commit the application with its CI archives. Omit `--all` to keep your current staging selection.
+
 Application starters and standalone plugin templates share the same `vp` command convention.
 Use `vp install` for dependencies, `vp run` for project tasks and `vp exec` for project tools.
 Vite+ reads `packageManager` to select and install the pinned package manager.

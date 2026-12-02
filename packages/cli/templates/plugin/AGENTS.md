@@ -2,7 +2,7 @@
 
 开发 Pluxel 应用或插件前先使用 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md)，由 skill 指导工具选择、开发服务、日志和在线操作；只按当前任务展开其引用文档。
 
-入口缺失时：Git 用户从上游 checkout 的 CLI 执行 `source install --root <本项目>`；npm 用户安装依赖后执行 `vp exec pluxel workspace setup`。`vp exec pluxel docs` 可直接读取当前来源的正文。CLI 管理生成链接，不复制或提交上游正文。
+入口缺失时：Git 用户从上游 checkout 的 CLI 执行 `source install --root <本项目>`；npm 用户安装依赖后执行 `vp exec pluxel workspace setup`。`vp exec pluxel docs` 可直接读取当前来源的正文。CLI 管理生成链接，不复制或提交上游正文。 Git 工程在本项目用 `vp exec pluxel source` 核对绑定，用 `vp exec pluxel source commit -m "说明"` 一并提交暂存的业务改动与 CI 归档。要暂存整个项目，加 `--all`。
 
 日常修改用 `vp run check-tests tests/<file>.test.ts` 运行相关测试文件。按风险补充类型检查或消费应用的回归。`vp run verify` 用于完整验收。报告实际结果与未验证边界。在线效果使用现有 dev console 验证。
 

@@ -24,6 +24,7 @@ interface DevelopmentState {
 	version: 1
 	source: DevelopmentSource
 	complete: boolean
+	checkouts?: Record<string, string>
 }
 const statePath = '.pluxel/development.json'
 const skillPath = '.agents/skills/pluxel-development'
@@ -37,7 +38,7 @@ For a single operation, use \`vp exec pluxel agent --help\` to find the command.
 
 Use [source inspection](docs/pluxel/development/inspection.md) for application bindings and [plugin control](docs/pluxel/development/plugin-control.md) for generated interfaces. Host-executed functions import \`Script\` from \`@pluxel/agent-sdk/host\`. See [automation scripts](docs/pluxel/development/scripts.md) for submitted runs and receipts, and the [development console](docs/pluxel/development/dev-console.md) for online operations and HMR.
 
-If generated resources are missing, Git users run their upstream CLI's \`source install\`. npm users install dependencies and run \`vp exec pluxel workspace setup\`. Keep upstream instructions in their source and maintain project-specific constraints here.
+If generated resources are missing, Git users run their upstream CLI's \`source install\`. npm users install dependencies and run \`vp exec pluxel workspace setup\`. In Git source workspaces, inspect the adopted worktrees with \`vp exec pluxel source\` and commit staged changes and CI archives with \`vp exec pluxel source commit -m "message"\`. Add \`--all\` to stage the entire application. Keep upstream instructions in their source and maintain project-specific constraints here.
 ${agentEnd}`
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
@@ -68,11 +69,22 @@ function state(root: string): DevelopmentState | undefined {
 		typeof value.source?.root !== 'string' ||
 		!isAbsolute(value.source.root) ||
 		typeof value.source?.version !== 'string' ||
-		typeof value.complete !== 'boolean'
+		typeof value.complete !== 'boolean' ||
+		(value.checkouts !== undefined &&
+			(!value.checkouts ||
+				typeof value.checkouts !== 'object' ||
+				Array.isArray(value.checkouts) ||
+				Object.values(value.checkouts).some(
+					(checkout) => typeof checkout !== 'string' || !isAbsolute(checkout),
+				)))
 	) {
 		throw new Error(`Invalid development setup state: ${path}`)
 	}
 	return value
+}
+export function readDevelopmentCheckouts(root: string, requireComplete = false) {
+	const local = state(root)
+	return requireComplete && !local?.complete ? undefined : local?.checkouts
 }
 function stat(path: string) {
 	try {
@@ -86,11 +98,12 @@ export function assertDevelopmentBinding(
 	root: string,
 	source: DevelopmentSource,
 	previous = state(root),
+	switchCheckout = false,
 ) {
 	if (
 		previous &&
 		(previous.source.kind !== source.kind ||
-			(source.kind === 'git' && previous.source.root !== source.root))
+			(source.kind === 'git' && previous.source.root !== source.root && !switchCheckout))
 	) {
 		throw new Error(
 			`Development source mismatch at ${root}: expected ${previous.source.root}, got ${source.root}. Use the bound CLI; setup does not switch sources.`,
@@ -120,11 +133,15 @@ function assertParents(root: string, path: string) {
 		parent = dirname(parent)
 	}
 }
-export function preflightDevelopmentSetup(root: string, source = developmentSource()) {
+export function preflightDevelopmentSetup(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
 	root = realpathSync(root)
 	if (source.kind === 'git' && root === source.root) return
 	const previous = state(root)
-	assertDevelopmentBinding(root, source, previous)
+	assertDevelopmentBinding(root, source, previous, switchCheckout)
 	for (const [path, target] of targets(source)) {
 		if (!existsSync(target)) throw new Error(`Missing development resource: ${target}`)
 		readFileSync(resolve(target, path === skillPath ? 'SKILL.md' : 'development/index.md'), 'utf8')
@@ -133,11 +150,11 @@ export function preflightDevelopmentSetup(root: string, source = developmentSour
 		const current = stat(resolve(root, path))
 		if (current) {
 			const oldTarget = previous && targets(previous.source).get(path)
-			if (
-				!current.isSymbolicLink() ||
-				!oldTarget ||
-				resolve(dirname(resolve(root, path)), readlink(resolve(root, path))) !== oldTarget
-			) {
+			const actual = current.isSymbolicLink()
+				? resolve(dirname(resolve(root, path)), readlink(resolve(root, path)))
+				: undefined
+			const resumingSwitch = previous?.complete === false && switchCheckout && actual === target
+			if (!actual || (actual !== oldTarget && !resumingSwitch)) {
 				throw new Error(
 					`Refusing to replace unmanaged development resource: ${resolve(root, path)}`,
 				)
@@ -169,17 +186,32 @@ function writeAtomic(path: string, text: string) {
 		rmSync(temp, { force: true })
 	}
 }
-export function markDevelopmentIncomplete(root: string, source = developmentSource()) {
+export function markDevelopmentIncomplete(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
 	if (source.kind === 'git' && realpathSync(root) === source.root) return
+	const previous = state(root)
+	assertDevelopmentBinding(root, source, previous, switchCheckout)
 	writeAtomic(
 		resolve(root, statePath),
-		JSON.stringify({ version: 1, source, complete: false }, null, 2) + '\n',
+		JSON.stringify(
+			{ ...previous, version: 1, source: previous?.source ?? source, complete: false },
+			null,
+			2,
+		) + '\n',
 	)
 }
-export function setupDevelopmentWorkspace(root: string, source = developmentSource()) {
+export function setupDevelopmentWorkspace(
+	root: string,
+	source = developmentSource(),
+	checkouts?: Record<string, string>,
+	switchCheckout = false,
+) {
 	root = realpathSync(root)
 	if (source.kind === 'git' && root === source.root) return []
-	preflightDevelopmentSetup(root, source)
+	preflightDevelopmentSetup(root, source, switchCheckout)
 	mkdirSync(resolve(root, '.pluxel'), { recursive: true })
 	const lock = resolve(root, '.pluxel/source-install.lock')
 	let ownsLock = false
@@ -194,8 +226,9 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 			throw new Error(`Another setup/install owns ${lock}`, { cause: error })
 	}
 	try {
-		preflightDevelopmentSetup(root, source)
-		markDevelopmentIncomplete(root, source)
+		preflightDevelopmentSetup(root, source, switchCheckout)
+		const bindings = checkouts ?? readDevelopmentCheckouts(root)
+		markDevelopmentIncomplete(root, source, switchCheckout)
 		for (const [path, target] of targets(source)) {
 			const output = resolve(root, path)
 			mkdirSync(dirname(output), { recursive: true })
@@ -213,7 +246,7 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 		}
 		const ignorePath = resolve(root, '.gitignore')
 		let ignore = existsSync(ignorePath) ? readFileSync(ignorePath, 'utf8') : ''
-		for (const path of ['/.pluxel/', '/.pnpmfile.cjs', '/docs/pluxel', `/${skillPath}`]) {
+		for (const path of ['/.pluxel/', '/docs/pluxel', `/${skillPath}`]) {
 			if (!ignore.split(/\r?\n/).includes(path))
 				ignore += `${ignore.endsWith('\n') || !ignore ? '' : '\n'}${path}\n`
 		}
@@ -230,7 +263,7 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 		)
 		writeAtomic(
 			resolve(root, statePath),
-			JSON.stringify({ version: 1, source, complete: true }, null, 2) + '\n',
+			JSON.stringify({ version: 1, source, complete: true, checkouts: bindings }, null, 2) + '\n',
 		)
 		return [...targets(source)].map(([path, target]) => `${resolve(root, path)} -> ${target}`)
 	} finally {

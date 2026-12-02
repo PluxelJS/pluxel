@@ -33,6 +33,7 @@ export interface SourcePackageManifest {
 	devDependencies?: Record<string, string>
 	optionalDependencies?: Record<string, string>
 	peerDependencies?: Record<string, string>
+	peerDependenciesMeta?: Record<string, { optional?: boolean }>
 	pluxel?: {
 		sourceBuild?: boolean
 		[key: string]: unknown
@@ -97,11 +98,15 @@ export function collectManifestDependencyNames(
 	const groups = [
 		manifest.dependencies,
 		manifest.optionalDependencies,
-		manifest.peerDependencies,
 		options.includeDev ? manifest.devDependencies : undefined,
 	]
 	for (const group of groups) {
 		for (const name of Object.keys(group ?? {})) names.add(name)
+	}
+	// An optional peer joins the source closure only when a real dependency in
+	// the consumer graph provides it. Presence in the scanned checkout is insufficient.
+	for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+		if (manifest.peerDependenciesMeta?.[name]?.optional !== true) names.add(name)
 	}
 	return names
 }
@@ -177,7 +182,11 @@ async function findWorkspaceManifestPaths(root: string, patterns: string[]) {
 		const entries = await readdir(current, { withFileTypes: true })
 		for (const entry of entries) {
 			if (entry.isDirectory()) {
-				if (IGNORED_DIRECTORY_NAMES.has(entry.name)) continue
+				if (
+					IGNORED_DIRECTORY_NAMES.has(entry.name) ||
+					resolve(current, entry.name) === resolve(root, '.ci/pluxel')
+				)
+					continue
 				const child = resolve(current, entry.name)
 				const directory = normalizeRelative(relative(root, child))
 				if (

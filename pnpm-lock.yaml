@@ -1287,6 +1287,9 @@ importers:
       jsonc-parser:
         specifier: catalog:prod
         version: 3.3.1
+      modern-tar:
+        specifier: catalog:prod
+        version: 0.8.6
       package-manager-detector:
         specifier: catalog:prod
         version: 1.9.0

@@ -127,6 +127,9 @@ export const newCommand = define({
 			if (!plan.install) ctx.log('vp install')
 			if (plan.template.kind === 'bundled') {
 				ctx.log('vp run setup')
+				ctx.log(
+					'Git source development and CI archives: vp exec pluxel docs development/source-workspaces.md',
+				)
 				ctx.log('vp exec pluxel agent find-plugin-sources ./src')
 				ctx.log(`vp run check-tests tests/${commandPlan.pluginName}.test.ts`)
 			} else ctx.log('vp run')
