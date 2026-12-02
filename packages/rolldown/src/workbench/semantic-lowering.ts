@@ -158,7 +158,7 @@ const WORKBENCH_REACT_IMPORTS = new Set(['@pluxel/workbench/react'])
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'then'])
 const GENERATED_ABI_VERSION = 4
-const BUILD_REVISION_VERSION = 5
+const BUILD_REVISION_VERSION = 6
 const FIXED_SHARED_PACKAGES = new Set(
 	WORKBENCH_FEDERATION_SHARED_MODULES.map(packageNameFromSpecifier),
 )
@@ -2128,12 +2128,11 @@ async function hashSourceGraph(
 					dependencyPackage.resolutions.add(`${dependency}-><optional-uninstalled>`)
 					continue
 				}
-				// Declared dependencies may export only subpaths or declarations. Neither has a
-				// package-root runtime import; their manifests still contribute to the revision.
-				const hit =
-					installedPackage?.subpathOnly || installedPackage?.declarationOnly
-						? null
-						: resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
+				// A dependency declaration identifies a package, including CLI-only packages
+				// and native payloads. Only a package with a runtime root promises a root import.
+				const hit = installedPackage?.manifestOnly
+					? null
+					: resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
 				const childPackageJson =
 					hit?.packageJsonPath ??
 					installedManifest ??
@@ -2246,8 +2245,7 @@ type PackageFingerprint = {
 	name: string
 	identity: string
 	metadata: string
-	subpathOnly: boolean
-	declarationOnly: boolean
+	manifestOnly: boolean
 	dependencies: readonly string[]
 	optionalDependencies: ReadonlySet<string>
 	resolutions: Set<string>
@@ -2299,30 +2297,33 @@ async function readPackageFingerprint(
 		Object.keys(exports).length > 0 &&
 		Object.keys(exports).every((key) => key.startsWith('./')) &&
 		!Object.hasOwn(exports, '.')
-	// A declaration entry with no runtime root entry contributes its manifest to the
-	// revision, but cannot be imported as a runtime module.
 	const packageRoot = dirname(canonicalPath)
-	const declarationOnly =
-		typeof parsed.types === 'string' &&
-		/\.d\.(?:ts|mts|cts)$/.test(parsed.types) &&
-		existsSync(resolve(packageRoot, parsed.types)) &&
-		(parsed.main === '' || !Object.hasOwn(parsed, 'main')) &&
-		(!Object.hasOwn(parsed, 'exports') || declarationOnlyRootExport(parsed.exports)) &&
-		!Object.hasOwn(parsed, 'module') &&
-		!Object.hasOwn(parsed, 'browser') &&
-		!SOURCE_RESOLVE_OPTIONS.extensions.some((extension) =>
-			existsSync(resolve(packageRoot, `index${extension}`)),
-		)
+	const manifestOnly =
+		exports != null
+			? subpathOnly || declarationOnlyRootExport(exports)
+			: !['main', 'module', 'browser'].some(
+					(field) => typeof parsed[field] === 'string' && parsed[field] !== '',
+				) &&
+				!SOURCE_RESOLVE_OPTIONS.extensions.some((extension) =>
+					existsSync(resolve(packageRoot, `index${extension}`)),
+				)
+	const optionalDependencies = new Set(recordKeys(parsed.optionalDependencies))
+	const peers = parsed.peerDependenciesMeta
+	if (peers && typeof peers === 'object') {
+		for (const [peer, meta] of Object.entries(peers)) {
+			if (meta?.optional === true && !recordKeys(parsed.dependencies).includes(peer))
+				optionalDependencies.add(peer)
+		}
+	}
 	const fingerprint: PackageFingerprint = {
 		path: canonicalPath,
 		root: dirname(canonicalPath),
 		name,
 		identity: `${name}@${version}`,
 		metadata,
-		subpathOnly,
-		declarationOnly,
+		manifestOnly,
 		dependencies,
-		optionalDependencies: new Set(recordKeys(parsed.optionalDependencies)),
+		optionalDependencies,
 		resolutions: new Set(),
 	}
 	packages.set(canonicalPath, fingerprint)
@@ -2399,10 +2400,12 @@ function canonicalPackageMetadata(manifest: Record<string, unknown>): string {
 		'main',
 		'module',
 		'browser',
+		'bin',
 		'sideEffects',
 		'dependencies',
 		'optionalDependencies',
 		'peerDependencies',
+		'peerDependenciesMeta',
 	] as const
 	return JSON.stringify(
 		Object.fromEntries(

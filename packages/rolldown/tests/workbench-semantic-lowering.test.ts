@@ -1791,10 +1791,20 @@ class SemanticPlugin {
 				name: '@example/registry-ui',
 				type: 'module',
 				exports: './index.js',
-				dependencies: { '@example/theme': '^1.0.0' },
+				dependencies: { '@example/theme': '^1.0.0', '@example/cli': '1' },
+				peerDependencies: { '@example/optional-peer': '1' },
+				peerDependenciesMeta: { '@example/optional-peer': { optional: true } },
 				optionalDependencies: { '@example/native': '^1.0.0' },
 			}),
 			[registry + '/index.js']: "export { label } from '@example/theme/label'",
+			['node_modules/@example/cli/package.json']: JSON.stringify({
+				name: '@example/cli',
+				version: '1.0.0',
+				bin: './bin.js',
+				dependencies: { '@example/payload': '1' },
+			}),
+			'node_modules/@example/cli/bin.js': 'process.exit(0)',
+			'node_modules/@example/payload/package.json': '{"name":"@example/payload","version":"1.0.0"}',
 			[dependency + '/package.json']: manifest('1.0.0'),
 			[dependency + '/label.js']: "export const label = 'Settings'",
 			'src/settings.tsx': `import { label } from '@example/registry-ui'
@@ -1803,6 +1813,11 @@ export default function Settings() { return label }`,
 		await symlink(
 			resolve(fixture.path, 'uninstalled-platform-package'),
 			resolve(fixture.path, 'node_modules/@example/native'),
+			'dir',
+		)
+		await symlink(
+			resolve(fixture.path, 'uninstalled-peer'),
+			resolve(fixture.path, 'node_modules/@example/optional-peer'),
 			'dir',
 		)
 		const code = `
@@ -1828,7 +1843,18 @@ class SemanticPlugin {
 		)
 		expect(await revision()).toBe(before)
 		await writeFile(resolve(fixture.path, dependency, 'package.json'), manifest('1.1.0'))
-		expect(await revision()).not.toBe(before)
+		const updatedTheme = await revision()
+		expect(updatedTheme).not.toBe(before)
+		await writeFile(
+			resolve(fixture.path, 'node_modules/@example/payload/package.json'),
+			'{"name":"@example/payload","version":"1.1.0"}',
+		)
+		expect(await revision()).not.toBe(updatedTheme)
+		await writeFile(
+			resolve(fixture.path, 'src/settings.tsx'),
+			"import '@example/cli'; export default () => null",
+		)
+		await expect(revision()).rejects.toThrow('@example/cli')
 
 		await writeFile(
 			resolve(fixture.path, 'src/settings.tsx'),
