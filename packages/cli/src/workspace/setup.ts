@@ -32,13 +32,16 @@ const agentStart = '<!-- pluxel:development -->'
 const agentEnd = '<!-- /pluxel:development -->'
 const instructions = `${agentStart}
 
-For Pluxel development, use the [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md). Use \`vp install\` for dependencies, \`vp run\` for project tasks and \`vp exec\` for project tools. See the [workspace toolchain](docs/pluxel/development/workspace-toolchain.md#统一命令入口).
+按项目 README 或 CI 作业选择依赖来源。[源码工作区指南](docs/pluxel/development/source-workspaces.md)
 
-Follow the project README and CI job for setup. For Git worktrees, run \`vp run pluxel source install --root /path/to/project\` from the compiled Pluxel checkout. For committed archives, set \`PLUXEL_SOURCE_MODE=archive\` before \`vp install --frozen-lockfile\`. For archives and registry packages, run the installed \`vp exec pluxel workspace setup\` after installation. See [source workspace setup](docs/pluxel/development/source-workspaces.md).
+- **Git 源码**　在已构建 CLI 的 Pluxel checkout 执行 \`vp run pluxel source install --root /path/to/project\`。
+- **提交的归档**　在干净的应用 checkout 设置 \`PLUXEL_SOURCE_MODE=archive\`，执行 \`vp install --frozen-lockfile\`、\`vp exec pluxel source doctor\` 和 \`vp exec pluxel workspace setup\`。
+- **npm 发行包**　在项目根目录安装依赖，再运行 \`vp exec pluxel workspace setup\`。
 
-For a single operation, use \`vp exec pluxel agent --help\` to find the command. Pass package names or directories to \`vp exec pluxel agent find-plugin-sources\` to get plugin files and addresses. For multi-step work, write a Node script and call \`findPlugins\` from \`@pluxel/agent-sdk\` directly. Pass a result to \`inspectPlugin\` for its schema, or use its \`nodeAddress\` to patch a default node. To start from a saved YAML field, filter \`file.nodes\` with \`node.locate(path)\`. The [Agent SDK guide](docs/pluxel/development/agent-sdk.md) walks through previewing, validating and saving one batch.
+开发前读 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md)。安装依赖、执行项目任务与工具见[工作区工具链](docs/pluxel/development/workspace-toolchain.md#统一命令入口)。
 
-Use [source inspection](docs/pluxel/development/inspection.md) for application bindings and [plugin control](docs/pluxel/development/plugin-control.md) for generated interfaces. Host-executed functions import \`Script\` from \`@pluxel/agent-sdk/host\`. See [automation scripts](docs/pluxel/development/scripts.md) for submitted runs and receipts, and the [development console](docs/pluxel/development/dev-console.md) for online operations and HMR.
+- 用 \`vp exec pluxel agent find-plugin-sources <包名或目录>\` 定位插件。批量操作见 [Agent SDK](docs/pluxel/development/agent-sdk.md)，应用绑定见[源码查询](docs/pluxel/development/inspection.md)。
+- 插件地址与类型见[插件控制](docs/pluxel/development/plugin-control.md)，脚本提交与回执见[自动化脚本](docs/pluxel/development/scripts.md)，在线操作与 HMR 见[开发控制台](docs/pluxel/development/dev-console.md)。
 ${agentEnd}`
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
