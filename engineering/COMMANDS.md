@@ -10,7 +10,9 @@
 
 `execute({ node, name }, input, run?)` 查找当前已提交成员，缺失时返回 `COMMAND_NOT_FOUND`。`register()` 返回的句柄固定本次登记，撤回后返回 `PUBLICATION_GONE`。手动 `dispose()` 保留在途调用和同节点的其他成员。代停止时关闭接纳，取消在途调用并等待其释放 lease，再清理 owner 资源。
 
-命令目录分别接纳普通实现、仅消费可信主体的实现和原生保护操作。身份绑定函数只持有目录和原生调用者。每次调用独立查找当前成员并获取 lease，权限操作按本次解码资源读取当前策略视图，验证有效性后同步进入业务函数。业务操作、命令发布和动作同属一个 Plugin generation。调用者、身份、owner 和截止时间的取消共同传入检查和业务执行。主体只通过可信执行路径传入；CLI 原文属于该次命令上下文。权限引擎故障在受保护命令边界映射为 `DEPENDENCY`。[业务调用](../docs/plugin-development/commands.md#在-host-发布业务命令) · [治理入口](../docs/development/scripts.md)
+命令目录分别接纳普通实现、仅消费可信主体的实现和原生保护操作。`bindCommandCaller` 在绑定时验证原生调用者，目录提供绑定后的调用函数及其命令返回类型。每次调用重新验证主体，独立查找当前成员并获取 lease。直接执行 `Perm.protect` 的公开声明只依赖 Core 与 Services 自有的调用协议。
+
+权限操作按本次解码资源读取当前策略视图，验证有效性后同步进入业务函数。业务操作、命令发布和动作同属一个 Plugin generation。调用者、身份、owner 和截止时间的取消共同传入检查和业务执行。主体只通过可信执行路径传入，CLI 原文属于该次命令上下文。权限引擎故障在受保护命令边界映射为 `DEPENDENCY`。[业务调用](../docs/plugin-development/commands.md#在-host-发布业务命令) · [治理入口](../docs/development/scripts.md)
 
 ## 业务端点与生成包
 

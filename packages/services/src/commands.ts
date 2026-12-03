@@ -10,10 +10,9 @@ export { selectCommandExports, type CommandExportRule } from './commands/exports
 export type {
 	CommandsService,
 	CommandInvocationEvent,
-	HostCommandCall,
-	HostCommandContext,
 	HostCommandRegistration,
 } from './commands/service'
+export type { HostCommandCall, HostCommandContext } from './commands/operation'
 export type {
 	CommandTarget,
 	HostCommandDescriptor,

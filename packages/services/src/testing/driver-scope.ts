@@ -1,5 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { dispatchAs } from '../commands/operation'
+import { bindCaller } from '../commands/operation'
 import { Commands } from '../commands/token'
 import { type PluginNodeAddress, type RootContext } from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
@@ -74,9 +74,13 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 			gate.assertAccepting('commands.execute')
 			return ctx.service(Commands).execute(target, input, context)
 		},
-		[dispatchAs](authority, target, input, run, caller) {
-			gate.assertAccepting('commands.execute')
-			return ctx.service(Commands)[dispatchAs](authority, target, input, run, caller)
+		[bindCaller](authority, currentCaller) {
+			let invoke: ReturnType<ServiceCommandsTestDriver[typeof bindCaller]> | undefined
+			return async (target, input, run) => {
+				gate.assertAccepting('commands.execute')
+				invoke ??= ctx.service(Commands)[bindCaller](authority, currentCaller)
+				return invoke(target, input, run)
+			}
 		},
 		snapshot() {
 			gate.assertAccepting('commands.snapshot')

@@ -7,7 +7,6 @@ import {
 import {
 	CommandError,
 	Result,
-	type CommandContext,
 	type CommandFailure,
 	type CommandRegistration,
 	type Infer,
@@ -16,7 +15,6 @@ import {
 	type Schema,
 	type Wire,
 } from '@pluxel/commands'
-import type { ArgvInput } from '@pluxel/commands/argv'
 import {
 	assertCommandAccess,
 	linkAbortSignals,
@@ -26,22 +24,21 @@ import {
 	type ReadonlyWire,
 } from '@pluxel/commands/internal'
 import type {
-	CommandCaller,
 	CommandCatalogSnapshot,
 	CommandDirectory,
 	CommandTarget,
 	HostCommandDescriptor,
 } from './directory'
-import { callerAuthority, CommandOperation, dispatchAs, runOperation } from './operation'
+import {
+	bindCaller,
+	callerAuthority,
+	CommandOperation,
+	runOperation,
+	type CommandCaller,
+	type HostCommandCall,
+	type HostCommandContext,
+} from './operation'
 import { pinOwnerContext } from '../internal/owner-view'
-
-export interface HostCommandCall extends CommandContext {
-	readonly cli?: { readonly raw: ArgvInput; readonly route: string }
-}
-
-export interface HostCommandContext extends HostCommandCall {
-	readonly signal: AbortSignal
-}
 
 export type CommandInvocationEvent = {
 	readonly node: PluginNodeAddress
@@ -133,15 +130,21 @@ export class CommandsService {
 		this.#directory = directory
 	}
 
-	[dispatchAs](
-		authority: typeof callerAuthority,
-		target: CommandTarget,
-		input: unknown,
-		run: HostCommandCall | undefined,
-		caller: CommandCaller,
-	) {
+	[bindCaller](authority: typeof callerAuthority, currentCaller: () => CommandCaller) {
 		if (authority !== callerAuthority) throw new TypeError('Expected a verified caller binding')
-		return this.#directory.execute(target, input, run, caller)
+		return async (
+			target: CommandTarget,
+			input: unknown,
+			run?: HostCommandCall,
+		): Promise<Result<unknown, CommandFailure>> => {
+			let caller: CommandCaller
+			try {
+				caller = currentCaller()
+			} catch (cause) {
+				return Result.err({ code: 'INTERNAL', message: 'Command caller is unavailable', cause })
+			}
+			return this.#directory.execute(target, input, run, caller)
+		}
 	}
 
 	register<I extends ObjectSchema, O extends Schema>(

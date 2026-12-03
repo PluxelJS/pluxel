@@ -1,15 +1,22 @@
 import { obj, Type } from '@pluxel/commands/typebox'
-import { Result } from '@pluxel/commands'
+import { Result, type CommandContext, type CommandFailure } from '@pluxel/commands'
+import type { ArgvInput } from '@pluxel/commands/argv'
+import { expectTypeOf } from 'vitest'
+import { bindCommandCaller } from '../permissions/command-caller'
 import type { Perm } from '../permissions/token'
-import type { CommandsService, HostCommandCall } from './service'
+import type { HostCommandCall } from './operation'
+import type { CommandsService } from './service'
 
-function probe(
+async function probe(
 	commands: CommandsService,
 	run: HostCommandCall,
 	perm: Perm,
+	caller: Perm.Context,
 	action: Perm.Handle,
 	key: Perm.ScopeKey<string>,
 ) {
+	expectTypeOf<Omit<HostCommandCall, 'cli'>>().toEqualTypeOf<CommandContext>()
+	expectTypeOf<NonNullable<HostCommandCall['cli']>['raw']>().toEqualTypeOf<ArgvInput>()
 	const definition = {
 		name: 'forecast',
 		description: 'Forecast a city.',
@@ -21,6 +28,15 @@ function probe(
 	// @ts-expect-error The successful wire value must match the output schema.
 	commands.register({ ...definition, output: Type.Number() })
 	const member = commands.register({ ...definition, output: Type.String() })
+	const invoke = bindCommandCaller(commands, caller)
+	expectTypeOf(invoke).toEqualTypeOf<CommandsService['execute']>()
+	// @ts-expect-error Caller binding keeps the node and member target.
+	void invoke(member.name, {})
+	const result = await invoke({ node: member.descriptor.node, name: member.name }, {}, run)
+	if (result.isErr() && result.error.code === 'INPUT_VALIDATION')
+		expectTypeOf(result.error.issues).toEqualTypeOf<
+			Extract<CommandFailure, { code: 'INPUT_VALIDATION' }>['issues']
+		>()
 	void member.descriptor.outputSchema
 	void member.execute({ city: 'Shanghai' })
 	// @ts-expect-error Typed handles validate the input's compile-time shape.

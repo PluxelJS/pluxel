@@ -34,6 +34,7 @@ const nativeConsumer = `
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
+assert.throws(() => import.meta.resolve('@pluxel/commands'), { code: 'ERR_MODULE_NOT_FOUND' })
 const files = []
 const hooks = registerHooks({ load(url, context, next) { files.push(url); return next(url, context) } })
 const { Perm, createContext, definePerm, permissions } = await import('@pluxel/services/permissions')

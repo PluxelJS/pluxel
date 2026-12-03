@@ -14,7 +14,7 @@ import {
 import type { CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { CommandError, Result, type CommandFailure } from '@pluxel/commands'
 import { sameJsonFact, type PublishedCommandDescriptor } from '@pluxel/commands/internal'
-import type { HostCommandCall } from './service'
+import type { CommandCaller, HostCommandCall } from './operation'
 
 export interface CommandTarget {
 	readonly node: PluginNodeAddress
@@ -55,11 +55,6 @@ export function visitNodeDescriptors(
 		if (nodeKey === key) visit(descriptor)
 		else if (sorted && nodeKey > key) break
 	}
-}
-
-export interface CommandCaller {
-	readonly subjectKey: string
-	readonly signal?: AbortSignal
 }
 
 type Member = {

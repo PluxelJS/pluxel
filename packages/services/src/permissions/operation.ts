@@ -1,10 +1,14 @@
 import { formatPluginDefinitionReference, type Context } from '@pluxel/core'
 import { enterOwnerInvocation, ownerInvocationLifetime } from '@pluxel/core/internal'
 import { Result } from '@pluxel/core/better-result'
-import type { CommandFailure } from '@pluxel/commands'
-import type { CommandCaller } from '../commands/directory'
-import { CommandOperation, operationIssuer, runOperation } from '../commands/operation'
-import type { HostCommandContext } from '../commands/service'
+import {
+	CommandOperation,
+	operationIssuer,
+	runOperation,
+	type CommandCaller,
+	type HostCommandContext,
+	type OperationFailure,
+} from '../commands/operation'
 import type { ScopeValue } from './codec'
 import { assertPermissionContext, replaceContextSignal, throwIfSignalAborted } from './context'
 import { PermissionEngineError, type Perm } from './token'
@@ -135,14 +139,14 @@ export class ProtectedOperation<F extends OperationBody> extends CommandOperatio
 		}
 	}
 
-	readonly [runOperation] = <T>(
+	readonly [runOperation] = <T, E>(
 		input: Input<F>,
 		caller: CommandCaller,
 		run: HostCommandContext,
-		present: (value: Result<Value<F>, Failure<F>>) => Result<T, CommandFailure>,
-	): Promise<Result<T, CommandFailure>> => {
+		present: (value: Result<Value<F>, Failure<F>>) => Result<T, E>,
+	): Promise<Result<T, E | OperationFailure>> => {
 		assertPermissionContext(caller)
-		return this.#apply(input, caller, run, present, (cause) => {
+		return this.#apply<T, E | OperationFailure>(input, caller, run, present, (cause) => {
 			if (cause === deadlineReached)
 				return Result.err({ code: 'TIMEOUT', message: 'Command timed out' })
 			if (cause instanceof PermissionEngineError)

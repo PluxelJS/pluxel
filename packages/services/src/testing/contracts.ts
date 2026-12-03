@@ -1,4 +1,4 @@
-import type { dispatchAs } from '../commands/operation'
+import type { bindCaller } from '../commands/operation'
 import type { CommandsService } from '../commands/service'
 import type { PluginTestTarget } from '@pluxel/core/internal/test'
 import type { HostConfigMutation, HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
@@ -24,5 +24,5 @@ export interface ServiceHttpTestDriver {
 
 export type ServiceCommandsTestDriver = Pick<
 	CommandsService,
-	'execute' | 'snapshot' | typeof dispatchAs
+	'execute' | 'snapshot' | typeof bindCaller
 >

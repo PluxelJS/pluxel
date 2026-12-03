@@ -1,3 +1,4 @@
+import { Result } from '@pluxel/core/better-result'
 import {
 	createContext,
 	definePerm,
@@ -27,6 +28,16 @@ export async function permissionTypes(perm: Perm) {
 	const action: 'report.export-details' = handles.exportDetails.action
 	const value: bigint | undefined = context.with([project, 'A'], [channel, 7n]).get(channel)
 	await perm.can(handles.exportDetails, context)
+	const report = perm.protect({
+		action: handles.exportDetails,
+		scope: { key: project, fromInput: 'project' },
+		execute: ({ project }: { project: string }, run) => {
+			run.signal.throwIfAborted()
+			return Result.ok(project)
+		},
+	})
+	const direct: Result<string, { readonly code: 'FORBIDDEN'; readonly message: string }> =
+		await report.execute({ project: 'A' }, context)
 
 	createContext('discord:42', {
 		scopes: [
@@ -50,5 +61,5 @@ export async function permissionTypes(perm: Perm) {
 	view.can({ definition: handles.exportDetails.definition, action })
 	// @ts-expect-error A handle-bound view cannot be widened into an address reader.
 	const byAddress: Perm.Access<PermissionEngine.Address> = view
-	return { action, value, mixed, byAddress }
+	return { action, value, direct, mixed, byAddress }
 }
