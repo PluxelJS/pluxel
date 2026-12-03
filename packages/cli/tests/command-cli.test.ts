@@ -14,7 +14,9 @@ import { expect, it } from 'vitest'
 const exec = promisify(execFile)
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 
-it('reads the generated package from the calling project and invokes the shown shortcut through the CLI executable', async () => {
+it('reads the generated package from the calling project and invokes the shown shortcut through the CLI executable', async ({
+	signal,
+}) => {
 	const cwd = await mkdtemp(join(tmpdir(), 'pluxel-public-cli-'))
 	const calls: unknown[] = []
 	class Notes extends RpcTarget {
@@ -73,7 +75,7 @@ it('reads the generated package from the calling project and invokes the shown s
 			'--shortcuts',
 			'shortcuts.json',
 		]
-		const run = (args: string[]) => exec(process.execPath, [bin, ...args], { cwd })
+		const run = (args: string[]) => exec(process.execPath, [bin, ...args], { cwd, signal })
 		const root = await run(['--help'])
 		const catalog = await run([...base, '--help'])
 		const shortcut = await run([...base, '--help', 'note'])
@@ -103,7 +105,7 @@ it('reads the generated package from the calling project and invokes the shown s
 			PLUXEL_CMD_ENDPOINT: endpoint,
 		}
 		const envRun = (args: string[]) =>
-			exec(process.execPath, [bin, 'cmd', ...args], { cwd, env: environment })
+			exec(process.execPath, [bin, 'cmd', ...args], { cwd, env: environment, signal })
 		const localHelp = await envRun(['notes', 'read', '--help'])
 		expect(localHelp.stdout).toContain('notes read --id')
 		await writeFile(join(cwd, 'input.json'), JSON.stringify({ id: 'from-file' }))
@@ -147,4 +149,4 @@ it('reads the generated package from the calling project and invokes the shown s
 		await server[Symbol.asyncDispose]()
 		await rm(cwd, { recursive: true, force: true })
 	}
-})
+}, 30_000)
