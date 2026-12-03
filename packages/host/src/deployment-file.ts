@@ -14,7 +14,6 @@ import {
 import { exposeConfigRecord } from '@pluxel/core/internal'
 import { assertDataObject, changeConfigInput } from './config-records'
 import {
-	editDeploymentDocument,
 	emptyDeploymentText,
 	parseDeploymentDocument,
 	parseDeploymentDefinitionReference,
@@ -96,23 +95,23 @@ export async function readDeploymentFile(file: string): Promise<DeploymentFileSn
 	const path = await physicalFile(file)
 	const stored = await storedFile(path)
 	const document = parseDeploymentDocument(stored?.text ?? emptyDeploymentText)
-	const configs = new Map(
-		document.records.map(({ owner, config }) => [formatPluginNodeReference(owner), config]),
+	const records = new Map(
+		document.records.map((record) => [formatPluginNodeReference(record.owner), record]),
 	)
 	const nodes = Object.keys(document.tree.pluginNodes ?? {}).map((reference) => {
-		const config = configs.get(reference)
+		const record = records.get(reference)
 		const nodePath = ['pluginNodes', reference]
 		return Object.freeze({
-			address: parsePluginNodeReference(reference),
+			address: record?.owner ?? parsePluginNodeReference(reference),
 			reference,
 			get managedInput() {
-				return config ? exposeConfigRecord(config) : null
+				return record ? exposeConfigRecord(record.config) : null
 			},
 			get location() {
 				return document.locate(nodePath, true)!
 			},
 			locate(configPath: readonly (string | number)[]) {
-				if (!config) return undefined
+				if (!record) return undefined
 				const found = document.locate([...nodePath, 'config', ...configPath])
 				return found?.locatedPath ? undefined : found
 			},
@@ -169,11 +168,7 @@ export async function patchDeploymentConfig(
 	if (changed.size > 0) {
 		const next = replaceDeploymentConfigs(document.tree, [...changed.values()])
 		const onlyNode = changed.size === 1 ? changed.keys().next().value : undefined
-		const edited = await editDeploymentDocument(
-			{ ...document, text: snapshot.text },
-			next,
-			onlyNode,
-		)
+		const edited = await document.edit(next, onlyNode)
 		text = edited.text
 	}
 	let preview: string | undefined

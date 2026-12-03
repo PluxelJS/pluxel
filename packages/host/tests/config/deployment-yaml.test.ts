@@ -5,7 +5,7 @@ import { validateConfigRecord } from '@pluxel/core/services'
 import { parseConfigYaml, stringifyConfigYaml } from '../../src/config-yaml'
 import { createHost } from '../../src/index'
 import { dumpDeploymentYaml, loadDeploymentYaml } from '../../src/deployment-yaml'
-import { editDeploymentText } from '../../src/deployment-edit'
+import { deploymentEntryRanges } from '../../src/deployment-edit'
 import {
 	DeploymentDocumentError,
 	DeploymentFile,
@@ -91,17 +91,151 @@ it.each([
 it('limits text edits to the requested keys in block and flow mappings', async () => {
 	const source =
 		"version: 1\n# node intent\npluginNodes:\n  'package:demo::Bot':\n    config:\n      cursor: !bigint 9007199254740993 # next id\n      flags: { a: true, b: false } # modes\n      timeout: 3\n  'package:demo::Other': { config: {} } # other\n"
-	const before = parseDeploymentDocument(source).tree
-	const after = structuredClone(before)
+	const before = parseDeploymentDocument(source)
+	const other = ['pluginNodes', 'package:demo::Other']
+	expect(before.locate(other, true)).toEqual({ line: 9, column: 3 })
+	const after = structuredClone(before.tree)
 	const input = after.pluginNodes!['package:demo::Bot']!.config as Record<string, unknown>
 	input.cursor = 2n
 	input.flags = { b: true, c: false }
 	delete input.timeout
-	expect(await editDeploymentText(source, before, after)).toBe(
+	const edited = await before.edit(after)
+	expect(edited.text).toBe(
 		source
 			.replace('!bigint 9007199254740993', '!bigint 2')
 			.replace('a: true, b: false', 'b: true, c: false')
 			.replace('      timeout: 3\n', ''),
+	)
+	expect(edited.locate(other, true)).toEqual({ line: 8, column: 3 })
+	expect(before.locate(other, true)).toEqual({ line: 9, column: 3 })
+})
+
+it('edits first, middle and last block entries using the same source bytes as a located document', async () => {
+	const refs = ['package:demo::First', 'package:demo::Middle', 'package:demo::Last']
+	const blocks = refs.map((ref, index) =>
+		[
+			`  "${ref}":`,
+			'    config:',
+			'      label: old # retain',
+			'      note: |',
+			`        '${refs[(index + 1) % refs.length]}': text inside a scalar`,
+			'      id: !bigint 42',
+			`    # comment ${index}`,
+			'',
+		].join('\r\n'),
+	)
+	for (const tail of ['', 'policy: {} # retained\r\n']) {
+		const text = '\uFEFFversion: 1\r\npluginNodes:\r\n' + blocks.join('') + tail
+		for (const [index, ref] of refs.entries()) {
+			const [, node] = deploymentEntryRanges(text, ['pluginNodes', ref])
+			expect(node && text.slice(node.start, node.end)).toBe(blocks[index])
+			const document = parseDeploymentDocument(text)
+			const next = structuredClone(document.tree)
+			const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+			config.label = 'changed'
+			const expected = text.replace(
+				blocks[index]!,
+				blocks[index]!.replace('label: old', 'label: changed'),
+			)
+			await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+			document.locate(['pluginNodes', ref])
+			await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+		}
+	}
+})
+
+it('bounds first, middle and last config field edits by YAML keys in a single-node document', async () => {
+	const ref = 'package:demo::Bot'
+	const label = '      "la\\u0062el": !bigint 42 # keep\n'
+	const siblings = ['      note: |-\n        label: decoy\n', '      blob: !!binary YWI= # peer\n']
+	for (const [index, tail] of ['', 'policy: {} # retained\n', ''].entries()) {
+		const fields = [...siblings]
+		fields.splice(index, 0, label)
+		const text = `version: 1\npluginNodes:\n  '${ref}':\n    config:\n${fields.join('')}${tail}`
+		const [, , , field] = deploymentEntryRanges(text, ['pluginNodes', ref, 'config', 'label'])
+		expect(field && text.slice(field.start, field.end)).toBe(label)
+		const document = parseDeploymentDocument(text)
+		const next = structuredClone(document.tree)
+		const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+		config.label = 47n
+		const expected = text.replace('!bigint 42', '!bigint 47')
+		await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+		document.locate(['pluginNodes', ref])
+		await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+	}
+})
+
+it('uses the whole document line ending when editing a node with different line endings', async () => {
+	const ref = 'package:demo::A'
+	const text = `version: 1\r\npluginNodes:\n  '${ref}':\n    config:\n      label: old # keep\n  'package:demo::B': {}\n`
+	const document = parseDeploymentDocument(text)
+	const next = structuredClone(document.tree)
+	const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+	config.label = 'changed'
+	config.extra = true
+	const expected = text.replace(
+		'label: old # keep\n',
+		'label: changed # keep\r\n      extra: true\r\n',
+	)
+	await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+	document.locate(['pluginNodes', ref])
+	await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+})
+
+it.each([
+	"  ? 'package:demo::Bot'\n  :\n    config: { label: old }",
+	"  'package:demo::Bot': { config: { label: old } }",
+	"  &slot 'package:demo::Bot':\n    config: { label: old }",
+	"  'package:demo::Bot': !!map\n    config: { label: old }",
+])(
+	'retains full-document editing for entries with context-sensitive syntax (%s)',
+	async (entry) => {
+		const ref = 'package:demo::Bot'
+		const text = `version: 1\npluginNodes:\n${entry}\n  'package:demo::Other': {} # keep\n`
+		const [, node] = deploymentEntryRanges(text, ['pluginNodes', ref])
+		expect(node?.block).not.toBe(true)
+		const document = parseDeploymentDocument(text)
+		const next = structuredClone(document.tree)
+		const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+		config.label = 'changed'
+		await expect(document.edit(next, ref)).resolves.toMatchObject({
+			text: text.replace('label: old', 'label: changed'),
+		})
+	},
+)
+
+it.each([
+	'    config: { label: old, sibling: other }',
+	'    config: !!map\n      label: old\n      sibling: other',
+	'    config:\n      ? label\n      : old\n      sibling: other',
+	'    config:\n      label: old\n      ? sibling\n      : other',
+])('falls back when field boundaries require more YAML context (%s)', async (entry) => {
+	const ref = 'package:demo::Bot'
+	const text = `version: 1\npluginNodes:\n  '${ref}':\n${entry} # peer\n`
+	const [, , , leaf] = deploymentEntryRanges(text, ['pluginNodes', ref, 'config', 'label'])
+	expect(leaf).toBeUndefined()
+	const document = parseDeploymentDocument(text)
+	const next = structuredClone(document.tree)
+	const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+	config.label = 'changed'
+	await expect(document.edit(next, ref)).resolves.toMatchObject({
+		text: text.replace('old', 'changed'),
+	})
+})
+
+it('verifies the whole candidate when a node hint accompanies a policy change', async () => {
+	const ref = 'package:demo::Bot'
+	const text = `version: 1\npluginNodes:\n  '${ref}':\n    config: { label: old }\n  'package:demo::Other': {} # keep\npolicy: { startTimeoutMs: 10 }\n`
+	const document = parseDeploymentDocument(text)
+	const next = structuredClone(document.tree)
+	const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+	config.label = 'changed'
+	next.policy!.startTimeoutMs = 20
+	const draft = await document.edit(next, ref)
+	expect(draft.text).toBe(
+		text
+			.replace('label: old', 'label: changed')
+			.replace('startTimeoutMs: 10', 'startTimeoutMs: 20'),
 	)
 })
 
@@ -393,8 +527,23 @@ it('checks portable Valibot schema families with their native reconstructed inpu
 })
 
 it('reports a measured UTF-8 size or a safe lower bound for over-budget documents', () => {
-	expect(() => parseDeploymentDocument('a'.repeat(8388609))).toThrow('at least 8388609 UTF-8 bytes')
-	expect(() => parseDeploymentDocument('中'.repeat(2796203))).toThrow('8388609 UTF-8 bytes')
+	for (const [text, measurement] of [
+		['a'.repeat(8_388_609), 'at least 8388609'],
+		['中'.repeat(2_796_203), '8388609'],
+	] as const) {
+		expect(() => parseDeploymentDocument(text)).toThrow(
+			expect.objectContaining({
+				name: 'RangeError',
+				message: `pluxel.yaml is ${measurement} UTF-8 bytes; limit is 8388608`,
+			}),
+		)
+		expect(() => parseConfigYaml(text)).toThrow(
+			expect.objectContaining({
+				name: 'RangeError',
+				message: 'YAML exceeds the 8388608-byte document limit',
+			}),
+		)
+	}
 })
 
 it('locates prohibited merge keys at the specific nested mapping', () => {

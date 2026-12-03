@@ -10,10 +10,18 @@ import {
 	type YAMLMap,
 } from 'yaml'
 import { configValueEqual } from '@pluxel/core/internal'
+import {
+	COLLECTION_STYLE,
+	EVENT_ID,
+	SCALAR_STYLE,
+	getScalarValue,
+	parseEvents,
+	type Event,
+} from 'js-yaml'
 import { dumpDeploymentYaml, isDeploymentMapping } from './deployment-yaml'
 
 /** Only writes and diagnostics need a concrete syntax tree. Loading uses js-yaml's value reader. */
-export function deploymentSyntax(text: string) {
+export function deploymentSyntax(text: string, lineEndingsFrom = text) {
 	const lineCounter = new LineCounter()
 	const doc = parseDocument(text, {
 		lineCounter,
@@ -23,7 +31,7 @@ export function deploymentSyntax(text: string) {
 		uniqueKeys: false,
 	})
 	if (doc.errors.length > 0) throw doc.errors[0]
-	return { doc, lineCounter }
+	return { text, doc, lineCounter, eol: lineEndingsFrom.includes('\r\n') ? '\r\n' : '\n' }
 }
 
 // Concrete trees are read-only. Index each mapping once when resolving field locations.
@@ -51,6 +59,112 @@ function lineStart(text: string, at: number): number {
 	return text.lastIndexOf('\n', at - 1) + 1
 }
 
+function isPlainBlock(event: Event) {
+	return (
+		event.type === EVENT_ID.MAPPING &&
+		event.style === COLLECTION_STYLE.BLOCK &&
+		event.tagStart === -1 &&
+		event.anchorStart === -1
+	)
+}
+
+/** Search direct pairs, skipping the nested mapping or sequence that forms each value. */
+function findBlockPair(text: string, events: Event[], map: number, name: string) {
+	if (!isPlainBlock(events[map]!)) return undefined
+	let index = map + 1
+	while (events[index]!.type !== EVENT_ID.POP) {
+		const key = events[index++]!
+		if (key.type !== EVENT_ID.SCALAR) return undefined
+		const value = index
+		let depth = 0
+		do {
+			const type = events[index++]!.type
+			if (type === EVENT_ID.MAPPING || type === EVENT_ID.SEQUENCE) depth++
+			else if (type === EVENT_ID.POP) depth--
+		} while (depth > 0)
+		if (getScalarValue(text, key) === name) return { key, value, sibling: events[index]! }
+	}
+	return undefined
+}
+
+/** A single-line implicit key starts after indentation and ends just before its colon. */
+function mappingLine(text: string, event: Event): number | undefined {
+	if (
+		event.type !== EVENT_ID.SCALAR ||
+		event.valueStart < 0 ||
+		event.tagStart !== -1 ||
+		event.anchorStart !== -1
+	)
+		return undefined
+	const quoted =
+		event.style === SCALAR_STYLE.SINGLE_QUOTED || event.style === SCALAR_STYLE.DOUBLE_QUOTED
+	if (!quoted && event.style !== SCALAR_STYLE.PLAIN) return undefined
+	const start = event.valueStart - Number(quoted)
+	const line = lineStart(text, start)
+	if (!/^ *$/.test(text.slice(line, start)) || lineStart(text, event.valueEnd - 1) !== line)
+		return undefined
+	let colon = event.valueEnd + Number(quoted)
+	while (text[colon] === ' ' || text[colon] === '\t') colon++
+	return text[colon] === ':' ? line : undefined
+}
+
+/** Each block entry ends at its next sibling, or inherits the enclosing entry's end. */
+export function* deploymentEntryRanges(text: string, path: readonly string[]) {
+	const events = parseEvents(text, { filename: 'pluxel.yaml' })
+	const doc = events[0]
+	if (doc?.type !== EVENT_ID.DOCUMENT || doc.explicitEnd || doc.directives.length > 0) return
+	let map = 1
+	let end = text.length
+	for (const key of path) {
+		const pair = findBlockPair(text, events, map, key)
+		if (!pair) return
+		const start = mappingLine(text, pair.key)
+		const boundary = pair.sibling.type === EVENT_ID.POP ? end : mappingLine(text, pair.sibling)
+		if (start === undefined || boundary === undefined || start >= boundary) return
+		map = pair.value
+		end = boundary
+		yield { start, end, block: isPlainBlock(events[map]!) }
+	}
+}
+
+function changedConfigField(before: unknown, after: unknown) {
+	if (!isDeploymentMapping(before) || !isDeploymentMapping(after)) return undefined
+	const keys = Object.keys(before)
+	if (keys.length !== Object.keys(after).length) return undefined
+	let field: { key: string; before: unknown; after: unknown } | undefined
+	for (const key of keys) {
+		if (!Object.hasOwn(after, key)) return undefined
+		if (configValueEqual(before[key], after[key])) continue
+		if (field) return undefined
+		field = { key, before: before[key], after: after[key] }
+	}
+	return field
+}
+
+export async function editDeploymentNodeText(
+	text: string,
+	ref: string,
+	before: Record<string, unknown>,
+	after: Record<string, unknown>,
+	hasPeers: boolean,
+): Promise<string | undefined> {
+	const field = changedConfigField(before.config, after.config)
+	if (!field && !hasPeers) return undefined
+	const path = ['pluginNodes', ref]
+	if (field) path.push('config', field.key)
+	const [, node, , leaf] = deploymentEntryRanges(text, path)
+	const span = leaf ?? (hasPeers && node?.block ? node : undefined)
+	if (!span) return undefined
+	const change = leaf && field ? field : { key: ref, before, after }
+	const { start, end } = span
+	const edited = await editDeploymentText(
+		deploymentSyntax(text.slice(start, end), text),
+		{ [change.key]: change.before },
+		{ [change.key]: change.after },
+	)
+	return text.slice(0, start) + edited + text.slice(end)
+}
+
 function afterLine(text: string, at: number): number {
 	if (at > 0 && text[at - 1] === '\n') return at
 	const end = text.indexOf('\n', at)
@@ -63,15 +177,14 @@ function pairEnd(pair: Pair): number {
 
 type Edit = { start: number; end: number; text: string }
 export async function editDeploymentText(
-	text: string,
+	syntax: ReturnType<typeof deploymentSyntax>,
 	before: Record<string, unknown>,
 	after: Record<string, unknown>,
-	options: { rewriteNode?: string; syntax?: ReturnType<typeof deploymentSyntax> } = {},
+	rewriteNode?: string,
 ): Promise<string> {
-	const { doc } = options.syntax ?? deploymentSyntax(text)
+	const { doc, text, eol } = syntax
 	if (!isMap(doc.contents)) throw new TypeError('pluxel.yaml root requires a mapping')
 	const edits: Edit[] = []
-	const eol = text.includes('\r\n') ? '\r\n' : '\n'
 	const pluginNodes = findPair(doc.contents, 'pluginNodes')?.value
 
 	async function replaceValue(node: YAMLMap, pair: Pair, value: unknown) {
@@ -205,7 +318,7 @@ export async function editDeploymentText(
 				isDeploymentMapping(b) &&
 				Object.keys(b).length > 0 &&
 				(!pair.value.flow || node.flow || Object.keys(a).length > 0) &&
-				!(node === pluginNodes && key === options.rewriteNode)
+				!(node === pluginNodes && key === rewriteNode)
 			) {
 				const checkpoint = edits.length
 				try {

@@ -7,7 +7,7 @@ import {
 	type HostDocumentStorage,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { MAX_DOCUMENT_BYTES, configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
+import { configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { hash } from 'ohash'
 import { YAMLException } from 'js-yaml'
@@ -16,10 +16,16 @@ import { assertDataObject, snapshotConfigInput } from './config-records'
 import {
 	deploymentPathAt,
 	deploymentSyntax,
+	editDeploymentNodeText,
 	editDeploymentText,
 	locateDeploymentField,
 } from './deployment-edit'
-import { isDeploymentMapping, loadDeploymentYaml, YamlValueError } from './deployment-yaml'
+import {
+	isDeploymentMapping,
+	loadDeploymentYaml,
+	YamlDocumentSizeError,
+	YamlValueError,
+} from './deployment-yaml'
 import { HOST_GLOBAL_POLICY_FIELDS, type HostPolicyInput } from './policy'
 import { canonicalHostPolicyInput } from './policy-input'
 
@@ -41,6 +47,7 @@ export type DeploymentDocument = {
 	records: readonly PluginConfigRecordSnapshot[]
 	policy: HostPolicyInput
 	locate(path: readonly (string | number)[], keyLocation?: boolean): SourceLocation | undefined
+	edit(next: DocumentTree, ref?: string): Promise<DeploymentDocument & { text: string }>
 }
 
 export function parseDeploymentNodeReference(ref: string) {
@@ -72,19 +79,10 @@ export class DeploymentDocumentError extends Error {
 }
 
 export function parseDeploymentDocument(text: string): DeploymentDocument {
-	// ASCII length is a byte lower bound; UTF-8 uses at most three bytes per UTF-16 code unit.
-	if (text.length > MAX_DOCUMENT_BYTES)
-		throw new RangeError(
-			`pluxel.yaml is at least ${text.length} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`,
-		)
-	if (text.length > MAX_DOCUMENT_BYTES / 3) {
-		const bytes = new TextEncoder().encode(text).byteLength
-		if (bytes > MAX_DOCUMENT_BYTES)
-			throw new RangeError(`pluxel.yaml is ${bytes} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`)
-	}
 	let syntax: ReturnType<typeof deploymentSyntax> | undefined
+	const getSyntax = () => (syntax ??= deploymentSyntax(text))
 	const locate = (path: readonly (string | number)[], keyLocation = false) =>
-		locateDeploymentField((syntax ??= deploymentSyntax(text)), path, keyLocation)
+		locateDeploymentField(getSyntax(), path, keyLocation)
 	let path: (string | number)[] = []
 	let keyLocation = false
 	let stage: 'yaml' | 'deployment' = 'yaml'
@@ -198,18 +196,26 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 			throw error
 		}
 		const tree = input as DocumentTree
-		return { tree, records, policy, locate }
+		return {
+			tree,
+			records,
+			policy,
+			locate,
+			edit: (next, ref) =>
+				editDeploymentDocument(getSyntax, tree, next, ref, syntax ? undefined : text),
+		}
 	} catch (cause) {
+		if (cause instanceof YamlDocumentSizeError) throw cause
 		let position: SourceLocation | undefined
 		const mark = cause instanceof YAMLException ? cause.mark : undefined
 		try {
 			if (mark) {
 				position = { line: mark.line + 1, column: mark.column + 1 }
-				path = deploymentPathAt((syntax ??= deploymentSyntax(text)), mark.position)
+				path = deploymentPathAt(getSyntax(), mark.position)
 			} else {
 				if (cause instanceof YamlValueError) path = cause.path
 
-				position = locateDeploymentField((syntax ??= deploymentSyntax(text)), path, keyLocation)
+				position = locate(path, keyLocation)
 			}
 		} catch (syntaxError) {
 			const fallback = syntaxError instanceof YAMLParseError ? syntaxError.linePos?.[0] : undefined
@@ -297,14 +303,14 @@ type ConfigWrite = Readonly<{
 	config: Readonly<Fields> | null
 }>
 
-export async function editDeploymentDocument(
-	before: ReadDocument,
+async function editDeploymentDocument(
+	getSyntax: () => ReturnType<typeof deploymentSyntax>,
+	before: DocumentTree,
 	next: DocumentTree,
 	ref?: string,
+	unindexedText?: string,
 ): Promise<DeploymentDocument & { text: string }> {
-	await Promise.all([prepareConfigValue(before.tree), prepareConfigValue(next)])
-	const source = before.text ?? emptyDeploymentText
-	const syntax = deploymentSyntax(source)
+	await Promise.all([prepareConfigValue(before), prepareConfigValue(next)])
 	async function verify(text: string): Promise<DeploymentDocument & { text: string }> {
 		const parsed = parseDeploymentDocument(text)
 		await prepareConfigValue(parsed.tree)
@@ -312,11 +318,26 @@ export async function editDeploymentDocument(
 			throw new Error('YAML edit changed unrelated input; original file preserved')
 		return { ...parsed, text }
 	}
+	if (unindexedText !== undefined && ref && before.pluginNodes?.[ref] && next.pluginNodes?.[ref]) {
+		try {
+			const edited = await editDeploymentNodeText(
+				unindexedText,
+				ref,
+				before.pluginNodes[ref],
+				next.pluginNodes[ref],
+				Object.keys(before.pluginNodes).length > 1,
+			)
+			if (edited !== undefined) return await verify(edited)
+		} catch {
+			// A fragment may depend on its surrounding layout, or next may also change policy.
+		}
+	}
+	const syntax = getSyntax()
 	try {
-		return await verify(await editDeploymentText(source, before.tree, next, { syntax }))
+		return await verify(await editDeploymentText(syntax, before, next))
 	} catch (error) {
 		if (!ref || !next.pluginNodes?.[ref]) throw error
-		return verify(await editDeploymentText(source, before.tree, next, { syntax, rewriteNode: ref }))
+		return verify(await editDeploymentText(syntax, before, next, ref))
 	}
 }
 
@@ -383,7 +404,7 @@ export class DeploymentFile {
 		let draft: ReadDocument
 		try {
 			await this.assertCurrent(before)
-			draft = await editDeploymentDocument(before, next, ref)
+			draft = await before.edit(next, ref)
 			if (draft.text === before.text) return
 			await this.assertCurrent(before)
 		} catch (error) {

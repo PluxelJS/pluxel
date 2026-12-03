@@ -40,6 +40,8 @@ export class YamlValueError extends TypeError {
 	readonly path: (string | number)[] = []
 }
 
+export class YamlDocumentSizeError extends RangeError {}
+
 class Attachment {
 	constructor(
 		readonly tag: '!file' | '!blob',
@@ -222,19 +224,18 @@ function materialize(value: unknown, depth: number, deployment: boolean): unknow
 }
 
 export function loadDeploymentYaml(text: string, deployment = false): unknown {
-	assertDeploymentTextSize(text)
+	// UTF-8 uses between one and three bytes per UTF-16 code unit, including surrogate pairs.
+	if (text.length > MAX_DOCUMENT_BYTES / 3) {
+		const lowerBound = text.length > MAX_DOCUMENT_BYTES
+		const bytes = lowerBound ? text.length : new TextEncoder().encode(text).byteLength
+		if (bytes > MAX_DOCUMENT_BYTES)
+			throw new YamlDocumentSizeError(
+				deployment
+					? `pluxel.yaml is ${lowerBound ? 'at least ' : ''}${bytes} UTF-8 bytes; limit is ${MAX_DOCUMENT_BYTES}`
+					: `YAML exceeds the ${MAX_DOCUMENT_BYTES}-byte document limit`,
+			)
+	}
 	return materialize(load(text, { schema, filename: 'pluxel.yaml', maxAliases: 0 }), 0, deployment)
-}
-
-export function assertDeploymentTextSize(text: string): void {
-	const bytes =
-		text.length <= MAX_DOCUMENT_BYTES / 3
-			? text.length
-			: text.length > MAX_DOCUMENT_BYTES
-				? text.length
-				: new TextEncoder().encode(text).byteLength
-	if (bytes > MAX_DOCUMENT_BYTES)
-		throw new RangeError(`YAML exceeds the ${MAX_DOCUMENT_BYTES}-byte document limit`)
 }
 
 async function printable(value: unknown): Promise<unknown> {
