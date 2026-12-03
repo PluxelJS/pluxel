@@ -574,6 +574,7 @@ it.each(process.platform === 'win32' ? ['?query'] : ['?query', 'back\\slash'])(
 	},
 )
 
+// The offline consumer starts a fresh Node process and runs two native TypeScript compilations.
 it('publishes verified entry modules atomically and compiles the import found by an offline agent', async () => {
 	const controller = new AbortController()
 	compilationController = controller
@@ -704,7 +705,7 @@ export default (async (sdk) => {
 		`import type {Script} from '@pluxel/agent-sdk/host';\n${first.definitions[0].importStatement}\nexport default (async(sdk) => {const {patch}=sdk.plugin(Counter.nodeAddress()).config;return patch({set:{step:'wrong'}})}) satisfies Script;\n`,
 	)
 	await expect(compile()).rejects.toMatchObject({ code: 'typecheck_failed' })
-})
+}, 30_000)
 
 it('rejects corrupted or mixed chunks before publishing and preserves author files and edited snapshots', async () => {
 	const { directory, reader } = await fixture()
