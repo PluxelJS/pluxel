@@ -1,8 +1,8 @@
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
-import { expect, it } from 'vitest'
+import { requireFs, requirePluginService, requireVaultHost } from '@pluxel/core/internal'
+import { expect, it, vi } from 'vitest'
 import * as v from 'valibot'
 import { createHost } from '../../src/index'
 import { parseDeploymentDocument } from '../../src/deployment-document'
@@ -47,6 +47,72 @@ it('publishes only present authorized names and preserves the raw deployment and
 	})
 	await host.vaultInventory!.refresh()
 	expect(storage.documents.get(INVENTORY)).toBe(output)
+})
+
+it('authenticates each encrypted blob name once per refresh at a full metadata page', async () => {
+	const owner = Bot.nodeAddress()
+	const storage = createDocumentStorage()
+	await using host = await createHost({
+		plugins: [],
+		document: { storage: () => storage },
+		coreConfig: { vault: { backend: 'encrypted' } },
+		vaultInventory: [{ owner, blobs: true }],
+	})
+	const vault = requireVaultHost(host.ctx)
+	await vault.admin.unlock()
+	const inventory = host.vaultInventory!
+	await inventory.refresh()
+	const blobs = vault.forScope({ owner }).blobs()
+	const names = Array.from({ length: 1000 }, (_, index) => `blob-${String(index).padStart(4, '0')}`)
+	for (const name of names) await blobs.open(name).writeBytes(Uint8Array.of(1))
+	const fs = await requireFs(host.ctx).directory('services/vault')
+	const reads = vi.spyOn(fs, 'open')
+	try {
+		await inventory.refresh()
+		expect(JSON.parse(storage.documents.get(INVENTORY)!).entries[0].blobs).toEqual(names)
+		expect(reads.mock.calls.filter(([path]) => String(path).endsWith('.blob'))).toHaveLength(
+			names.length,
+		)
+		await blobs.open(names[0]!).remove()
+		await inventory.refresh()
+		expect(JSON.parse(storage.documents.get(INVENTORY)!).entries[0].blobs).toEqual(names.slice(1))
+	} finally {
+		reads.mockRestore()
+	}
+}, 30_000)
+
+it('stops reading blob headers when the inventory observation is cancelled', async () => {
+	const owner = Bot.nodeAddress()
+	await using host = await createHost({
+		plugins: [],
+		document: false,
+		coreConfig: { vault: { backend: 'encrypted' } },
+	})
+	const vault = requireVaultHost(host.ctx)
+	const blobs = vault.forScope({ owner }).blobs()
+	for (const name of ['one', 'two']) await blobs.open(name).writeText(name)
+	const fs = await requireFs(host.ctx).directory('services/vault')
+	const open = fs.open
+	const cancel = new AbortController()
+	const reason = new Error('Inventory observation ended')
+	let headers = 0
+	const reads = vi.spyOn(fs, 'open').mockImplementation(async function (
+		this: ThisParameterType<typeof open>,
+		...args
+	) {
+		const handle = await open.apply(this, args)
+		if (String(args[0]).endsWith('.blob')) {
+			headers++
+			cancel.abort(reason)
+		}
+		return handle
+	})
+	try {
+		await expect(vault.inventory({ owner, blobs: true }, cancel.signal)).rejects.toBe(reason)
+		expect(headers).toBe(1)
+	} finally {
+		reads.mockRestore()
+	}
 })
 
 it('finishes unlock separately from publishing the generated names', async () => {

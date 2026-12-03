@@ -21,6 +21,7 @@ import type {
 	VaultBlobHandle,
 	VaultBlobsHandle,
 	VaultKvHandle,
+	VaultMetadataScope,
 	VaultNamespaceOptions,
 	VaultOperationOptions,
 	VaultReadOptions,
@@ -123,13 +124,11 @@ export class VaultRuntime {
 			metadata: (scope, options) =>
 				runVaultOperation(
 					root,
-					async () => {
+					() => {
 						const { owner, namespace, kv, blobs } = snapshotVaultMetadataScope(scope)
 						const settings = snapshotVaultList(options)
 						const id = ownerNamespace(owner, namespace)
-						const service = await this.load()
-						await service.prepare(undefined, settings.signal)
-						return service.access(() => service.metadata(id, { kv, blobs }, settings), settings)
+						return this.use(settings, (service) => service.metadata(id, { kv, blobs }, settings))
 					},
 					options,
 				),
@@ -297,19 +296,34 @@ export class VaultRuntime {
 		})
 	}
 
+	/** @internal Collect present names for one Host inventory scope. */
+	inventory(scope: VaultMetadataScope, signal: AbortSignal) {
+		const options = { signal }
+		return runVaultOperation(
+			this.root,
+			() => {
+				const selected = snapshotVaultMetadataScope(scope)
+				const id = ownerNamespace(selected.owner, selected.namespace)
+				return this.use(options, (service) => service.inventory(id, selected, signal))
+			},
+			options,
+		)
+	}
+
+	private async use<T>(
+		options: VaultOperationOptions | undefined,
+		action: (service: VaultService) => Promise<T>,
+		writeScope?: string,
+	): Promise<T> {
+		const service = await this.load()
+		await service.prepare(undefined, options?.signal)
+		return service.access(() => action(service), options, writeScope)
+	}
+
 	private storage(
 		owner: Context,
 		scope: (options?: VaultNamespaceOptions) => string,
 	): VaultStorageApi {
-		const use = async <T>(
-			options: VaultOperationOptions | undefined,
-			action: (service: VaultService) => Promise<T>,
-			writeScope?: string,
-		): Promise<T> => {
-			const service = await this.load()
-			await service.prepare(undefined, options?.signal)
-			return service.access(() => action(service), options, writeScope)
-		}
 		const ensureWritable = () => {
 			if (this.backend !== 'encrypted')
 				throw new VaultError('READ_ONLY', 'Vault source is read-only.')
@@ -331,7 +345,7 @@ export class VaultRuntime {
 				const r = bound(selected, key)
 				return r
 					? Promise.resolve(r as VaultRecordSnapshot<T>)
-					: use(options, (v) => (handle ??= v.kv(owner, selected)).get<T>(key, options))
+					: this.use(options, (v) => (handle ??= v.kv(owner, selected)).get<T>(key, options))
 			}
 			const view: VaultKvHandle = Object.freeze<VaultKvHandle>({
 				get: (key, options) => runVaultOperation(owner, () => getRecord(key, options), options),
@@ -370,7 +384,7 @@ export class VaultRuntime {
 								throw new VaultError('READ_ONLY', 'Vault source is read-only.')
 							const input = cloneJson(value, this.limits.valueBytes)
 							const settings = options && { ...options }
-							return use(
+							return this.use(
 								settings,
 								(v) => (handle ??= v.kv(owner, selected)).set(key, input, settings),
 								selected,
@@ -386,7 +400,7 @@ export class VaultRuntime {
 							if (bound(selected, key))
 								throw new VaultError('READ_ONLY', 'Vault source is read-only.')
 							const settings = options && { ...options }
-							return use(
+							return this.use(
 								settings,
 								(v) => (handle ??= v.kv(owner, selected)).delete(key, settings),
 								selected,
@@ -399,7 +413,7 @@ export class VaultRuntime {
 						owner,
 						() => {
 							const settings = snapshotVaultList(options)
-							return use(settings, (v) => (handle ??= v.kv(owner, selected)).keys(settings))
+							return this.use(settings, (v) => (handle ??= v.kv(owner, selected)).keys(settings))
 						},
 						options,
 					),
@@ -410,7 +424,7 @@ export class VaultRuntime {
 							ensureWritable()
 							if (typeof action !== 'function')
 								throw new VaultError('INVALID_CONFIG', 'Vault batch requires a callback.')
-							return use(
+							return this.use(
 								options,
 								(v) => (handle ??= v.kv(owner, selected)).batch(action, options),
 								selected,
@@ -426,7 +440,7 @@ export class VaultRuntime {
 								throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener.')
 							const r = bound(selected, key)
 							if (r) return Object.freeze({ snapshot: r as never, dispose() {} })
-							return use(options, (v) =>
+							return this.use(options, (v) =>
 								(handle ??= v.kv(owner, selected)).watch(key, listener, options),
 							)
 						},
@@ -439,7 +453,7 @@ export class VaultRuntime {
 							validatePrefix(prefix)
 							if (typeof listener !== 'function')
 								throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener.')
-							return use(options, (v) =>
+							return this.use(options, (v) =>
 								(handle ??= v.kv(owner, selected)).watchPrefix(prefix, listener, options),
 							)
 						},
@@ -457,7 +471,7 @@ export class VaultRuntime {
 						owner,
 						() => {
 							const settings = snapshotVaultList(options)
-							return use(settings, (v) => v.blobs(id).list(settings))
+							return this.use(settings, (v) => v.blobs(id).list(settings))
 						},
 						options,
 					),
@@ -472,7 +486,11 @@ export class VaultRuntime {
 							() => {
 								validateKey(name)
 								if (write) ensureWritable()
-								return use(options, (v) => action(v.blobs(id).open(name)), write ? id : undefined)
+								return this.use(
+									options,
+									(v) => action(v.blobs(id).open(name)),
+									write ? id : undefined,
+								)
 							},
 							options,
 						)
@@ -491,7 +509,11 @@ export class VaultRuntime {
 									assertBytes(bytes.byteLength, this.limits.blobBytes, 'blob')
 									const copy = Uint8Array.from(bytes)
 									try {
-										await use(options, (v) => v.blobs(id).open(name).writeBytes(copy, options), id)
+										await this.use(
+											options,
+											(v) => v.blobs(id).open(name).writeBytes(copy, options),
+											id,
+										)
 									} finally {
 										copy.fill(0)
 									}
@@ -510,7 +532,11 @@ export class VaultRuntime {
 									const bytes = new TextEncoder().encode(text)
 									try {
 										assertBytes(bytes.byteLength, this.limits.blobBytes, 'blob')
-										await use(options, (v) => v.blobs(id).open(name).writeBytes(bytes, options), id)
+										await this.use(
+											options,
+											(v) => v.blobs(id).open(name).writeBytes(bytes, options),
+											id,
+										)
 									} finally {
 										bytes.fill(0)
 									}

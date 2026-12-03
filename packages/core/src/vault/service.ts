@@ -66,7 +66,7 @@ type Scope = {
 	checkedAt?: number
 	refresh?: { forced: boolean; task: Promise<void> }
 	commit?: Promise<void>
-	names?: string[]
+	names?: readonly string[]
 	error?: VaultStatusError
 	exact: Map<string, Set<Observer>>
 	prefixes: Set<Observer>
@@ -413,7 +413,7 @@ export class VaultService {
 							)
 						}
 					}
-					for (const key of await mount.listBlobs(id)) {
+					for (const key of await mount.listBlobs(id, signal)) {
 						checkVaultSignal(signal)
 						const bytes = await mount.readBlob(id, key)
 						if (!bytes)
@@ -539,12 +539,13 @@ export class VaultService {
 		return scope
 	}
 
-	private listNames(id: string, scope: Scope): string[] {
-		return (scope.names ??= [
-			...new Set([...Object.keys(scope.state.kv), ...(this.overlays.get(id)?.keys() ?? [])]),
-		]
-			.filter((key) => this.overlays.get(id)?.get(key)?.exists !== false)
-			.sort())
+	private listNames(id: string, scope: Scope): readonly string[] {
+		const bound = this.overlays.get(id)
+		return (scope.names ??= Object.freeze(
+			[...new Set([...Object.keys(scope.state.kv), ...(bound?.keys() ?? [])])]
+				.filter((key) => bound?.get(key)?.exists !== false)
+				.sort(),
+		))
 	}
 
 	private snapshot(id: string, state: NamespaceState, key: string): VaultRecordSnapshot {
@@ -935,6 +936,15 @@ export class VaultService {
 		}
 	}
 
+	private async blobNames(id: string, signal?: AbortSignal): Promise<string[]> {
+		const mount = this.mount
+		const names = mount
+			? await vaultIo(() => mount.listBlobs(id, signal), signal)
+			: [...(this.release?.blobs.get(id)?.keys() ?? [])].sort()
+		checkVaultSignal(signal)
+		return names
+	}
+
 	blobs(
 		id: string,
 	): Pick<VaultBlobsHandle, 'list'> & { open(name: string): Omit<VaultBlobHandle, 'writeText'> } {
@@ -944,11 +954,7 @@ export class VaultService {
 		return {
 			list: async (options) => {
 				const settings = snapshotVaultList(options)
-				const names = mount
-					? await vaultIo(() => mount.listBlobs(id))
-					: [...(sealed?.keys() ?? [])].sort()
-				checkVaultSignal(settings.signal)
-				return page(names, settings)
+				return page(await this.blobNames(id, settings.signal), settings)
 			},
 			open: (name) => {
 				validateKey(name)
@@ -1003,6 +1009,20 @@ export class VaultService {
 				}
 			},
 		}
+	}
+
+	inventory(id: string, scope: Pick<VaultMetadataScope, 'kv' | 'blobs'>, signal: AbortSignal) {
+		return this.audited(
+			'metadata',
+			'Vault inventory names read.',
+			'Vault inventory names could not be read.',
+			async () => {
+				const kv = scope.kv ? this.listNames(id, await this.readScope(id, true)) : undefined
+				const blobs = scope.blobs ? Object.freeze(await this.blobNames(id, signal)) : undefined
+				checkVaultSignal(signal)
+				return Object.freeze({ ...(kv ? { kv } : {}), ...(blobs ? { blobs } : {}) })
+			},
+		)
 	}
 
 	async metadata(

@@ -45,35 +45,11 @@ export function installVaultInventory(
 	scopes: readonly VaultMetadataScope[],
 	documents: ResolvedHostStoreStorageOptions,
 ): HostVaultInventory {
-	const vault = requireVaultHost(ctx).admin
+	const vault = requireVaultHost(ctx)
 	let pending: Promise<void> | undefined
 	let trailing: Promise<void> | undefined
 	let status: HostVaultInventoryStatus = { state: 'idle' }
 	let closed = false
-
-	async function collectNames(
-		scope: VaultMetadataScope,
-		category: 'kv' | 'blobs',
-		signal: AbortSignal,
-	) {
-		const limit = 1000
-		const names: string[] = []
-		let after: string | undefined
-		while (true) {
-			const { kv, blobs } = await vault.metadata(
-				{ owner: scope.owner, namespace: scope.namespace, [category]: true },
-				{ limit, after, signal },
-			)
-			const page = kv ?? blobs ?? []
-			for (const record of page) {
-				if (typeof record === 'string') names.push(record)
-				else if (record.exists) names.push(record.key)
-			}
-			if (page.length < limit) return names
-			const last = page[page.length - 1]!
-			after = typeof last === 'string' ? last : last.key
-		}
-	}
 
 	async function collectAndPublish(signal: AbortSignal) {
 		const { storage, readOnly } = documents
@@ -86,8 +62,7 @@ export function installVaultInventory(
 				entries.push({
 					owner,
 					...(scope.namespace === undefined ? {} : { namespace: scope.namespace }),
-					...(scope.kv ? { kv: await collectNames(scope, 'kv', signal) } : {}),
-					...(scope.blobs ? { blobs: await collectNames(scope, 'blobs', signal) } : {}),
+					...(await vault.inventory(scope, signal)),
 				})
 			} catch (cause) {
 				throw new Error(
@@ -166,7 +141,7 @@ export function installVaultInventory(
 		return trailing
 	}
 
-	const unsubscribe = vault.onUnlock(() => {
+	const unsubscribe = vault.admin.onUnlock(() => {
 		if (!pending && !trailing) void refresh().catch(() => {})
 	})
 	ctx.effects.defer(async () => {

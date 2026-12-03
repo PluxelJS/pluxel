@@ -652,10 +652,12 @@ export class VaultMount {
 		await writeDurably(this.fs, ROOT + '/' + path, cipher)
 	}
 
-	async listBlobs(scope: string): Promise<string[]> {
+	async listBlobs(scope: string, signal?: AbortSignal): Promise<string[]> {
 		const found = new Set<string>()
-		for await (const path of blobFiles(this.fs, ROOT, 'blobs/n-' + scopeId(scope)))
+		for await (const path of blobFiles(this.fs, ROOT, 'blobs/n-' + scopeId(scope))) {
+			signal?.throwIfAborted()
 			found.add(await readBlobName(this.fs, ROOT, this.keyMaterial().key, path))
+		}
 		return [...found].sort()
 	}
 
