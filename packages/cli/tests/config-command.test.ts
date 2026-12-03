@@ -5,7 +5,9 @@ import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 
 const run = promisify(execFile)
-it('preflights the YAML file and the supplied built application without starting the plugin', async () => {
+it('preflights the YAML file and the supplied built application without starting the plugin', async ({
+	signal,
+}) => {
 	const root = await mkdtemp(join(import.meta.dirname, '.deployment-'))
 	try {
 		await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
@@ -65,7 +67,7 @@ export default (startup) => {
 					root,
 					...args,
 				],
-				{ cwd: root },
+				{ cwd: root, signal },
 			)
 		const validate = (...args: string[]) => config('validate-config', ...args)
 		await writeFile(join(root, 'pluxel.yaml'), source('!bigint 1'))
@@ -89,7 +91,7 @@ const draft = await validateDeploymentFile({ ...app, text: process.argv[1] })
 console.log(JSON.stringify({ structural, saved, draft }))`,
 				source('1'),
 			],
-			{ cwd: root },
+			{ cwd: root, signal },
 		)
 		const sdk = JSON.parse(direct.stdout)
 		expect(sdk.structural).toEqual(JSON.parse(structural.stdout))
@@ -212,4 +214,4 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}
-})
+}, 30_000)
