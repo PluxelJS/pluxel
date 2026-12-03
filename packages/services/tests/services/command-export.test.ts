@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { promisify } from 'node:util'
 import { nodeHttpBatchRpcResponse } from 'capnweb'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
 import { createHost } from '@pluxel/host'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { Result } from '@pluxel/commands'
@@ -23,11 +23,12 @@ import {
 	commands,
 	selectCommandExports,
 	type CommandCatalogSnapshot,
+	type CommandExportRule,
 } from '@pluxel/services/commands'
 import { bindCommandCaller, createContext } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
 
-@Plugin()
+@Plugin({ forkable: true })
 class Reports extends BasePlugin {
 	init() {
 		const directory = this.ctx.service(Commands)
@@ -205,4 +206,53 @@ it('rejects invalid export rules even when the selected node is offline', () => 
 			{ node: Reports.nodeAddress(), group: 'reports', members: { '': 'read' } },
 		]),
 	).toThrow('nonempty')
+})
+
+it('selects exact nodes and fork aliases from published and reordered snapshots', async () => {
+	const regions = ['east', 'west', 'north', 'south', 'central', 'coast']
+	const forkGroups = regions.map((region) => 'fork_' + region)
+	await using host = await createHost({
+		plugins: [
+			{
+				plugin: Reports,
+				autoStart: true,
+				forks: Object.fromEntries(regions.map((region) => [region, { autoStart: true }])),
+			},
+		],
+		services: [commands()],
+		document: false,
+	})
+	await host.start()
+	const directory = host.ctx.service(Commands)
+	const snapshot = directory.snapshot()
+	const west = Reports.nodeAddress('west')
+	const rules = [
+		{ node: Reports.nodeAddress(), group: 'home', members: '*' },
+		{ node: west, group: 'west', members: { daily: 'read', ignored: 'missing' } },
+		{ node: Reports.nodeAddress('offline'), group: 'offline', members: '*' },
+		{ forksOf: Reports.address(), groupPrefix: 'fork_', members: { length: 'size' } },
+	] satisfies CommandExportRule[]
+	const selected = selectCommandExports(snapshot, rules)
+	expect(Object.keys(selected).sort()).toEqual(['home', 'west', ...forkGroups].sort())
+	expect(Object.keys(selected.home!)).toEqual(['erase', 'read', 'size'])
+	expect(selected.west).toEqual({
+		daily: expect.objectContaining({ node: parsePluginNodeAddress(west), name: 'read' }),
+	})
+	expect(selected.fork_east).toEqual({
+		length: expect.objectContaining({
+			node: parsePluginNodeAddress(Reports.nodeAddress('east')),
+			name: 'size',
+		}),
+	})
+	const external = Object.freeze({
+		...snapshot,
+		descriptors: Object.freeze(snapshot.descriptors.toReversed()),
+	})
+	expect(selectCommandExports(external, rules)).toEqual(selected)
+
+	await host.stopNode(west)
+	expect(Object.keys(selectCommandExports(directory.snapshot(), rules)).sort()).toEqual(
+		['home', ...forkGroups.filter((group) => group !== 'fork_west')].sort(),
+	)
+	expect(selectCommandExports(snapshot, rules)).toEqual(selected)
 })

@@ -31,6 +31,32 @@ export interface CommandCatalogSnapshot {
 	readonly descriptors: readonly HostCommandDescriptor[]
 }
 
+const sortedSnapshots = new WeakSet<CommandCatalogSnapshot>()
+
+/** Only directory snapshots guarantee that equal node keys occupy a contiguous range. */
+export function visitNodeDescriptors(
+	snapshot: CommandCatalogSnapshot,
+	key: string,
+	visit: (descriptor: HostCommandDescriptor) => void,
+): void {
+	const { descriptors } = snapshot
+	const sorted = sortedSnapshots.has(snapshot)
+	let start = 0
+	let end = descriptors.length
+	// Finish short ranges in the same scan that delivers the matching members.
+	while (sorted && end - start > 16) {
+		const middle = Math.floor((start + end) / 2)
+		if (pluginNodeIndexKey(descriptors[middle]!.node) < key) start = middle + 1
+		else end = middle
+	}
+	for (let i = start; i < descriptors.length; i++) {
+		const descriptor = descriptors[i]!
+		const nodeKey = pluginNodeIndexKey(descriptor.node)
+		if (nodeKey === key) visit(descriptor)
+		else if (sorted && nodeKey > key) break
+	}
+}
+
 export interface CommandCaller {
 	readonly subjectKey: string
 	readonly signal?: AbortSignal
@@ -100,10 +126,12 @@ export class CommandDirectory {
 				comparePluginNodeAddress(a.node, b.node) ||
 				(a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 		)
-		return (this.#snapshot = Object.freeze({
+		this.#snapshot = Object.freeze({
 			revision: this.#revision,
 			descriptors: Object.freeze(descriptors),
-		}))
+		})
+		sortedSnapshots.add(this.#snapshot)
+		return this.#snapshot
 	}
 
 	async execute(

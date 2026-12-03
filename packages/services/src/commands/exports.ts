@@ -7,7 +7,11 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import type { CommandExports } from '@pluxel/commands/capnweb'
-import type { CommandCatalogSnapshot, HostCommandDescriptor } from './directory'
+import {
+	visitNodeDescriptors,
+	type CommandCatalogSnapshot,
+	type HostCommandDescriptor,
+} from './directory'
 
 export type CommandExportRule = {
 	/** '*' explicitly exposes every member of each matching node. Otherwise map public to registered names. */
@@ -41,9 +45,7 @@ export function selectCommandExports(
 			if (typeof rule.group !== 'string' || !rule.group.trim())
 				throw new TypeError('Expected a nonempty public command group')
 			const address = pluginNodeIndexKey(parsePluginNodeAddress(rule.node))
-			for (const descriptor of snapshot.descriptors) {
-				if (pluginNodeIndexKey(descriptor.node) === address) add(rule.group, descriptor)
-			}
+			visitNodeDescriptors(snapshot, address, (descriptor) => add(rule.group, descriptor))
 		} else {
 			if (typeof rule.groupPrefix !== 'string')
 				throw new TypeError('Expected a public command group prefix')
