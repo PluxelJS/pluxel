@@ -49,6 +49,7 @@ rm -rf \
 	"$HEAD_DIR" \
 	"$BASE_RESULT_DIR" \
 	"$HEAD_RESULT_DIR"
+rm -f "${RESULT_ROOT}/host-config.json" "${RESULT_ROOT}/host-config.md"
 mkdir -p \
 	"$WORK_ROOT" \
 	"$BASE_RESULT_DIR" \
@@ -126,4 +127,12 @@ REFERENCE_STATUS="$(
 if [ "$REFERENCE_STATUS" != "compatible" ]; then
 	echo "[bench] No compatible base/head reference was produced; performance deltas are unavailable." >&2
 	exit 2
+fi
+
+# Use the head fixture for both revisions so each measures the same public operations.
+if [ -f "$HEAD_DIR/packages/host/bench/config-persistence.mjs" ]; then
+	for dir in "$BASE_DIR" "$HEAD_DIR"; do
+		(cd "$dir" && vp exec --filter valibot-form --filter @pluxel/host --fail-if-no-match -- vp pack)
+	done
+	node "$ROOT/scripts/host-config-bench-compare.mjs" "$BASE_DIR" "$HEAD_DIR" "$RESULT_ROOT"
 fi

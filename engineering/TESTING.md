@@ -85,8 +85,10 @@ Examples 使用同一真实 Host/Typst WASM Worker。浏览器验收覆盖冷启
 
 Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原生构建由消费仓维护；历史宿主验收见 [Worksplit 记录](records/worksplit-adoption.md)。
 
-### Core benchmark
+### Core 与 Host 配置基准
 
-[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context/场景/依赖构建变化触发比较，仅 tests/Markdown 不触发完整对比。
+[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context 运行时、Host 源码、场景及依赖构建变化触发比较。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
+
+同一工作流用两个 revision 构建的 Host 运行 [head 的相同配置操作](../packages/host/bench/config-persistence.mjs)。每版先通过公开 API 写入本版格式，再从本地文件系统重新创建 Host、启动插件并确认单字段修改。每版六个独立进程交错运行，PR 报告列出准备、就绪和确认保存的中位数与变化，artifact 保留所有样本。Host 时间只作提示。多节点、大文件及编解码负载见[配置性能测量](CONFIG.md#性能测量)。
 
 修改 shared test surface、export、runner config 或 Host close 后，运行直接 owner test/typecheck，再按受影响边界选择更外层验证。
