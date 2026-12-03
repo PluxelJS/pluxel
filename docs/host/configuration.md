@@ -431,6 +431,8 @@ export const zenfs = {
 
 Host 用一份 `pluxel.yaml` 保存稀疏部署输入。Node/嵌入式 Host 通过 Core FS 读写 `services/host/deployment/pluxel.yaml`，实际磁盘位置取决于挂载。Cloudflare 默认使用根寿命内的会话文档。应用的顶层 `document` 接受 `false`（关闭文档 I/O）、`{ readOnly: true }`，或 `{ storage: root => storage }`。文件缺失时使用声明输入。运行中读到坏内容会保留原文件和上次接纳的配置。
 
+请将部署文件保存为 UTF-8，可带 BOM。内建文件存储遇到无效 UTF-8 会报告读取失败，修正文件编码后可以重新采用。
+
 ```yaml
 version: 1
 pluginNodes:

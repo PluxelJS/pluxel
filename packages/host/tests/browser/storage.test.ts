@@ -101,8 +101,8 @@ self.onmessage = async () => {
 			}, chunk.code)
 			for (const result of [windowResult, workerResult])
 				expect(result).toMatchObject({
-					beforeStart: { stores: 0, label: 'persisted', application: 'deferred' },
-					reopened: { label: 'persisted', value: 42, file: 'OWNER-FILE' },
+					beforeStart: { stores: 0, label: '已保存😀', application: 'deferred' },
+					reopened: { label: '已保存😀', value: 42, file: 'OWNER-FILE' },
 					closed: 'EBADF',
 					stalePersisted: false,
 					nodeGlobals: false,

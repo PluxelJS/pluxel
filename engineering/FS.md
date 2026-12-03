@@ -41,6 +41,8 @@ physicalKey 为 canonical node bytes 的完整 SHA-256，包含 fork，排除 ge
 
 Core 定义 `HostDocumentStorage`，Host 原名 re-export：getText、put、stat 和可选 subscribe。put 等待完整原子提交；仅真正缺失返回 undefined，坏内容保留原文件。普通文档单文件预算为 UTF-8 8 MiB，TinyBase snapshot 自有预算。原子写失败可能已发生提交，领域 owner 决定后续发布/恢复。
 
+内建文件存储读取原始字节，核对文件元数据与实际读到的字节数后，严格按 UTF-8 解码并保留 BOM。畸形字节使读取或观察失败。文件和会话文档在写入前拒绝含孤立 UTF-16 代理项的字符串，保证成功写入的文本可原样读回。文件存储用同一份编码结果检查字节预算并提交。
+
 内建 Vault 通过 requireFs 按需使用自身目录，Logging、Management 与受管出站 HTTP 借用普通文档。Host 与 Services 先排空各自操作；Core 在关闭文件系统前停止 Vault 观察并排空操作、结算日志和 TinyBase writers，最后关闭 FS 文档和 backend。Host 订阅整个 namespace 时，FS 观察已访问的 key，并随读取加入新 key。TinyBase 的 Core 订阅只观察指定快照；同一 key 的订阅共用一个观察器，最后一个相关订阅撤销时停止。关闭等待在途观察和全部已接纳读写，构造/prepare 失败也走同一清理路径。
 
 caller 等待自己的文件操作，并释放 FileHandle、watcher、任务；原生 promises API 没有 generation Proxy，关闭后不能继续使用借用对象。

@@ -477,13 +477,15 @@ describe('Core-managed native TinyBase', () => {
 		expect(() => decodeSnapshot(text, identity, 10)).toThrow('Snapshot exceeds 10 UTF-8 bytes')
 	})
 
-	it('checks exact document byte limits for ASCII, multibyte text and surrogate code units', () => {
+	it('checks exact document byte limits and rejects unpaired surrogates', () => {
 		expect(() => assertDocumentBudget('', 1)).not.toThrow()
-		for (const text of ['hello', 'é', '漢字', '😀', '\uD800', '\uDFFF', 'a\uD800😀\uDFFF']) {
+		for (const text of ['hello', 'é', '漢字', '😀', 'a😀b']) {
 			const bytes = new TextEncoder().encode(text).byteLength
 			expect(() => assertDocumentBudget(text, bytes)).not.toThrow()
 			expect(() => assertDocumentBudget(text, bytes - 1)).toThrow(`${bytes - 1} UTF-8 bytes`)
 		}
+		for (const text of ['\uD800', '\uDFFF', 'a\uD800😀\uDFFF'])
+			expect(() => assertDocumentBudget(text, 100)).toThrow('unpaired')
 	})
 
 	it('uses the fixed InMemory default and allocates no Store for plugins that never open', async () => {

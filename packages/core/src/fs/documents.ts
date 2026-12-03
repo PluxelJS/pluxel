@@ -1,7 +1,7 @@
 import { withErrno } from 'kerium'
 import {
-	assertDocumentBudget,
 	assertDocumentKey,
+	encodeDocumentText,
 	type CoreDocumentStorage,
 } from '../storage/documents'
 import { writeFileAtomic } from './atomic'
@@ -11,6 +11,7 @@ import type { FsPromises, FsRequirement } from './service'
 // Remote and virtual mounts may preserve timestamps across edits. Recheck bytes even with a stable stamp.
 const LARGE_DOCUMENT_BYTES = 64 * 1024
 const FULL_OBSERVATION_INTERVAL_MS = 2_000
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 type ObservedRead = { stamp?: string; checkedAt?: number; text?: string; epoch?: number }
 type DocumentObserver = { stop(): Promise<void>; confirm(text: string): void }
 
@@ -20,7 +21,7 @@ type Subscription = {
 	onError?: (error: unknown) => void
 }
 
-/** Ordinary files: domains own decoding and confirmed state; this owner drains accepted IO. */
+/** Ordinary UTF-8 files. Domains own their document formats and confirmed state. */
 export class FsDocuments implements CoreDocumentStorage {
 	private readonly accessed = new Map<string, string | undefined>()
 	private readonly listeners = new Set<Subscription>()
@@ -53,9 +54,9 @@ export class FsDocuments implements CoreDocumentStorage {
 
 	put(key: string, text: string): Promise<void> {
 		this.assertKey(key)
-		assertDocumentBudget(text, this.maxBytes)
+		const bytes = encodeDocumentText(text, this.maxBytes)
 		const task = this.tail.then(async (): Promise<void> => {
-			await writeFileAtomic(await this.directory({ writable: true }), key, text, { durable: true })
+			await writeFileAtomic(await this.directory({ writable: true }), key, bytes, { durable: true })
 			this.accessed.set(key, text)
 			this.observers.get(key)?.confirm(text)
 			this.observe(key)
@@ -140,8 +141,15 @@ export class FsDocuments implements CoreDocumentStorage {
 				now - observed.checkedAt < FULL_OBSERVATION_INTERVAL_MS
 			)
 				return observed.text
-			const text = await fs.readFile(key, 'utf8')
-			assertDocumentBudget(text, this.maxBytes)
+			const bytes = await fs.readFile(key)
+			if (bytes.byteLength > this.maxBytes)
+				throw new RangeError(`[core.fs] document exceeds ${this.maxBytes} UTF-8 bytes`)
+			let text: string
+			try {
+				text = decoder.decode(bytes)
+			} catch (cause) {
+				throw new TypeError(`[core.fs] invalid UTF-8 in ${key}`, { cause })
+			}
 			if (observed && observed.epoch === epoch) {
 				observed.stamp = stamp
 				observed.checkedAt = now

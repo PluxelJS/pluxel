@@ -189,9 +189,38 @@ describe('Core-owned filesystem', () => {
 		vi.spyOn(directory, 'rename').mockRejectedValueOnce(failure)
 		await expect(documents.put('value', 'new')).rejects.toBe(failure)
 		expect(await documents.getText('value')).toBe('old')
+		const before = await directory.stat('value')
 		await directory.writeFile('value', 'oversized')
 		await expect(documents.getText('value')).rejects.toThrow('4 UTF-8 bytes')
+		// An external replacement may grow the file between stat and readFile.
+		vi.spyOn(directory, 'stat').mockResolvedValueOnce(before)
+		await expect(documents.getText('value')).rejects.toThrow('4 UTF-8 bytes')
 	})
+
+	it('round-trips UTF-8 bytes including the BOM and refuses lossy document conversions', async () => {
+		await using disk = await createDiskFixture()
+		const config = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: disk.path } } }
+		const text = '\uFEFF文字😀\uFFFD\r\n'
+		const filename = join(disk.path, 'documents', 'value')
+		{
+			await using host = createCoreTestHost({ zenfs: config })
+			const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+			await documents.put('value', text)
+			expect(() => documents.put('value', '\uD800')).toThrow('unpaired')
+			expect(await readFile(filename)).toEqual(Buffer.from(text, 'utf8'))
+		}
+		await using host = createCoreTestHost({ zenfs: config })
+		const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+		expect(await documents.getText('value')).toBe(text)
+
+		const truncated = Buffer.from([0xe4, 0xb8])
+		await writeFile(filename, truncated)
+		await expect(documents.getText('value')).rejects.toThrow('invalid UTF-8 in value')
+		expect(await readFile(filename)).toEqual(truncated)
+		await writeFile(filename, text)
+		expect(await documents.getText('value')).toBe(text)
+	})
+
 	it('rejects malformed declarations and requirements instead of applying truthy defaults', async () => {
 		for (const config of [
 			null,
