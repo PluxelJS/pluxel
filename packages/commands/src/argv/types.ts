@@ -101,6 +101,7 @@ export type ArgvCommandDescriptor = {
 }
 
 export type ArgvResolution<Ctx extends CommandContext = CommandContext, Output = unknown> = {
+	readonly raw: ArgvInput
 	command: Command<any, Output, Ctx>
 	route: string
 	candidate: Record<string, unknown>

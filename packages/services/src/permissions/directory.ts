@@ -26,7 +26,7 @@ import {
 	sameActions,
 	type ActionIndex,
 } from './catalog'
-import { isWellFormedText, type ScopeValue } from './codec'
+import { isWellFormedText, requireFields, type ScopeValue } from './codec'
 import {
 	isSignalAborted,
 	replaceContextSignal,
@@ -41,6 +41,8 @@ import {
 } from './definition'
 import { ScopeRegistry, type ScopeRegistration } from './scope'
 import { PermissionEngineError, type Perm, type PermissionEngine } from './token'
+import { ProtectedOperation } from './operation'
+import { operationIssuer } from '../commands/operation'
 
 export type { InMemoryDecision } from './access'
 
@@ -230,6 +232,23 @@ export class PermissionDirectory {
 	perm(ctx: Context): Perm {
 		const owner = ctx.pluginInfo ? this.#owner(ctx as PluginContext) : undefined
 		return Object.freeze<Perm>({
+			protect: (config) => {
+				const publisher = this.#requireOwner(owner)
+				this.#assertInitializing(publisher)
+				requireFields(config, ['action', 'scope', 'execute'], 'Protected operation')
+				const { action, scope, execute } = config
+				if (scope !== undefined)
+					requireFields(scope, ['key', 'fromInput'], 'Protected operation scope')
+				const resource = scope && { ...scope }
+				ActionHandle.read(publisher, action)
+				if (resource) this.#registry.assertKey(resource.key)
+				return new ProtectedOperation(
+					operationIssuer,
+					publisher.generation.ctx,
+					{ action, scope: resource, execute },
+					(caller) => this.#accessHandle(publisher, caller),
+				)
+			},
 			registerActions: (declaration) => this.#registerActions(owner, declaration),
 			registerScope: (definition) => this.#registerScope(owner, definition),
 			can: (handle, context) => {

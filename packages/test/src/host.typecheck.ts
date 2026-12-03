@@ -1,4 +1,4 @@
-import { createContext } from '@pluxel/services/permissions'
+import { bindCommandCaller, createContext } from '@pluxel/services/permissions'
 import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
 import type { TestHost } from './index'
 import { createTestHost } from './index'
@@ -59,13 +59,10 @@ const { fetch } = host.http
 const { execute } = host.commands
 const { patch } = host.config
 void fetch(new URL('/probe', host.http.origin))
-void execute(
-	{ node: FirstPlugin.nodeAddress(), name: 'probe' },
-	{},
-	{
-		permissionContext: createContext('job:probe'),
-	},
-)
+const target = { node: FirstPlugin.nodeAddress(), name: 'probe' }
+void execute(target, {})
+const asReader = bindCommandCaller(host.commands, createContext('user:reader'))
+void asReader(target, {})
 void patch(FirstPlugin.nodeAddress(), {})
 
 // @ts-expect-error Public author hosts never expose the Host root Context.

@@ -1,4 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
+import { dispatchAs } from '../commands/operation'
 import { Commands } from '../commands/token'
 import { type PluginNodeAddress, type RootContext } from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
@@ -72,6 +73,10 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 		execute(target, input, context) {
 			gate.assertAccepting('commands.execute')
 			return ctx.service(Commands).execute(target, input, context)
+		},
+		[dispatchAs](authority, target, input, run, caller) {
+			gate.assertAccepting('commands.execute')
+			return ctx.service(Commands)[dispatchAs](authority, target, input, run, caller)
 		},
 		snapshot() {
 			gate.assertAccepting('commands.snapshot')

@@ -1,5 +1,6 @@
-import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { ScopeValue } from './codec'
+import type { PluginDefinitionAddress } from '@pluxel/core'
+import type { OperationBody, OperationConfig, ProtectedOperation } from './operation'
 import type {
 	ActionDeclaration,
 	ActionDefinition,
@@ -16,6 +17,9 @@ declare const selectorBrand: unique symbol
 /** Declared actions and their decisions, owned by one Plugin generation. */
 export abstract class Perm {
 	static readonly access = 'all' as const
+
+	/** Declare an owner-bound business operation. Its action is checked on each invocation. */
+	abstract protect<F extends OperationBody>(config: OperationConfig<F>): ProtectedOperation<F>
 
 	/** Register actions during construction or init. Handles belong to this generation. */
 	abstract registerActions<const T extends ActionTable>(

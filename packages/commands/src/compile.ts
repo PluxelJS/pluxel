@@ -20,7 +20,7 @@ export type CompiledCommand<SIn extends ObjectSchema> = {
 }
 
 export function compileCommand<SIn extends ObjectSchema>(
-	config: DefineCommandConfig<SIn, unknown, any>,
+	config: Omit<DefineCommandConfig<SIn, unknown>, 'execute'>,
 ): CompiledCommand<SIn> {
 	if (typeof config.name !== 'string' || !commandNamePattern.test(config.name)) {
 		throw configError(
@@ -32,11 +32,9 @@ export function compileCommand<SIn extends ObjectSchema>(
 	if (!description || description.length > 4_000) {
 		throw configError('Command description must contain 1-4000 characters', 'description')
 	}
-	if (typeof config.execute !== 'function')
-		throw configError('Command execute must be a function', 'execute')
 	const fields = Object.keys(config)
 	for (const field of fields) {
-		if (!['name', 'description', 'input', 'cli', 'annotations', 'execute'].includes(field)) {
+		if (!['name', 'description', 'input', 'cli', 'annotations'].includes(field)) {
 			throw configError(`Unknown command definition field "${field}"`, field)
 		}
 	}

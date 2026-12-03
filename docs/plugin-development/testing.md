@@ -66,6 +66,8 @@ it('能够启动插件并调用其方法', async () => {
 })
 ```
 
+测试已发布的普通命令可以直接调用 `host.commands.execute(target, input)`。对需要主体的命令，使用 `bindCommandCaller(host.commands, createContext('user:reader'))` 取得调用函数。在测试 Host 中安装业务实际使用的权限服务和策略，可以同时断言命令结果与业务副作用。[Host 命令与授权](./commands.md#在-host-发布业务命令)
+
 ### `createTestHost` 常用选项
 
 - `services`：挂载测试所需的服务列表（默认为 `[]`）。

@@ -23,6 +23,13 @@ describe('argv routing', () => {
 		expect(router.commandAt('text')).toBeUndefined()
 		expect(router.commandAt('text echo hello')).toBeUndefined()
 		expect(resolved.candidate).toEqual({ text: 'hello world' })
+		const source = 'text echo  "hello world"  '
+		expect(router.resolve(source)?.raw).toBe(source)
+		const tokens = ['text', 'echo', ' hello world ']
+		const fromTokens = router.resolve(tokens)!
+		tokens.pop()
+		expect(fromTokens.raw).toEqual(['text', 'echo', ' hello world '])
+		expect(Object.isFrozen(fromTokens.raw)).toBe(true)
 		const result = await resolved.command.execute(resolved.candidate)
 		expect(result.isOk() && result.value).toBe('hello world')
 		binding.dispose()

@@ -14,7 +14,7 @@ import {
 } from '../src/capnweb'
 
 interface Api extends RpcTarget {
-	notes(): Notes
+	readonly notes: Notes
 }
 interface Notes extends RpcTarget {
 	read(input: { id: string }): Promise<{ text: string }>
@@ -89,7 +89,7 @@ describe('native command capabilities', () => {
 			const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 			async function chain(id: string) {
 				using rpc = newHttpBatchRpcSession<Api>(url)
-				using notes = rpc.notes()
+				const notes = rpc.notes
 				using report = notes.read({ id })
 				return await notes.count({ text: report.text })
 			}
@@ -127,7 +127,7 @@ describe('native command capabilities', () => {
 				{ current: () => published },
 			) as unknown as Api,
 		)
-		using notes = rpc.notes()
+		const notes = rpc.notes
 		using first = notes.read({ id: 'weekly' })
 		const next = notes.count({ text: first.text }).then(
 			(): undefined => undefined,
@@ -144,8 +144,12 @@ describe('native command capabilities', () => {
 		using rpc = new RpcStub(
 			target(await compileCommandExports(original), 'alice:') as unknown as Api,
 		)
-		using notes = await rpc.notes()
+		using notes = await rpc.notes
 		expect(await notes.read({ id: 'a' })).toEqual({ text: 'alice:a' })
+		published = { notes: { read: { ...read, access: { kind: 'caller' } } } }
+		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
+			commandFailure: { code: 'PUBLICATION_GONE' },
+		})
 		published = { notes: { read: { ...read, node: { id: 'B' } } } }
 		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
 			commandFailure: { code: 'PUBLICATION_GONE' },
@@ -167,7 +171,7 @@ describe('native command capabilities', () => {
 		using rpc = new RpcStub(
 			target(await compileCommandExports(original), 'session:') as unknown as Api,
 		)
-		using notes = await rpc.notes()
+		using notes = await rpc.notes
 		await expect(notes.read({ id: 'unsafe' })).rejects.toMatchObject({
 			commandFailure: { code: 'OUTPUT_ENCODING' },
 		})
@@ -232,7 +236,7 @@ it('publishes authorized metadata and rejects a stale digest before calling busi
 			using rpc = newHttpBatchRpcSession<Api>(
 				new Request(url, { headers: { 'X-Pluxel-Command-Digest': digest } }),
 			)
-			using notes = rpc.notes()
+			const notes = rpc.notes
 			return await notes.read({ id: 'a' })
 		}
 	} finally {
@@ -260,9 +264,9 @@ it('logs resolver errors privately, handles missing groups, and releases in-flig
 			onError: (error) => faults.push(error),
 		},
 	) as DisposableApi
-	const notes = root.notes()
+	const notes = root.notes
 	resolution = () => ({ notes: undefined }) as unknown as typeof original
-	expect(() => root.notes()).toThrow(
+	expect(() => root.notes).toThrow(
 		expect.objectContaining({
 			commandFailure: { code: 'COMMAND_NOT_FOUND', message: 'Command is unavailable' },
 		}),

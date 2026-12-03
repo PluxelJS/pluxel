@@ -27,10 +27,10 @@ describe('public command CLI', () => {
 			}
 		}
 		class Root extends RpcTarget {
-			Weather() {
+			get Weather() {
 				return new Forecast('weather:')
 			}
-			billing() {
+			get billing() {
 				return new Forecast('billing:')
 			}
 		}

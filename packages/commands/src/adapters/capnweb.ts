@@ -321,30 +321,31 @@ export async function compileCommandExports<Node>(
 		}
 	}
 	for (const [group, methods] of captured) {
-		const groupSignals = new WeakMap<RpcTarget, AbortSignal>()
+		const groupStates = new WeakMap<RpcTarget, { session: Session; controller: AbortController }>()
 		class Group extends RpcTarget {
-			readonly #controller = new AbortController()
-			readonly #linked
 			constructor(session: Session) {
 				super()
-				states.set(this, session)
-				this.#linked = linkAbortSignals(session.signal, this.#controller.signal)
-				groupSignals.set(this, this.#linked.signal!)
+				groupStates.set(this, { session, controller: new AbortController() })
 			}
 			[Symbol.dispose]() {
-				this.#controller.abort()
-				this.#linked.dispose()
+				groupStates.get(this)!.controller.abort()
 			}
 		}
 		for (const [method, fact] of methods) {
 			Object.defineProperty(Group.prototype, method, {
-				value(this: Group, input: unknown) {
-					return states.get(this)!.invoke(group, method, fact, input, groupSignals.get(this)!)
+				async value(this: Group, input: unknown) {
+					const { session, controller } = groupStates.get(this)!
+					const linked = linkAbortSignals(session.signal, controller.signal)
+					try {
+						return await session.invoke(group, method, fact, input, linked.signal!)
+					} finally {
+						linked.dispose()
+					}
 				},
 			})
 		}
 		Object.defineProperty(Root.prototype, group, {
-			value(this: Root) {
+			get(this: Root) {
 				const session = states.get(this)!
 				if (isSignalAborted(session.signal)) throw stopped(session.signal)
 				const groups = session.current()

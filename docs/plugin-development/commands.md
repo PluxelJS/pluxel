@@ -6,12 +6,12 @@ description: 在插件节点登记命令，读取运行实例的快照，生成�
 | 你要做什么               | 入口                                                                                                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 在插件节点发布业务命令   | Plugin 或 Part 的 `init()` 调用 `ctx.service(Commands).register({ name, description, input, output, execute })`。[登记与撤回](#在-host-发布业务命令)                                        |
-| 在进程内调用             | 发布者用 `handle.execute(input, context)` 调用本次登记，其他调用方用 `commands.execute({ node, name }, input, context)` 查找当前成员。                                                      |
+| 在进程内调用             | 普通成员可用 `handle.execute(input)` 或 `commands.execute({ node, name }, input)`。需要身份时通过 `bindCommandCaller` 调用。                                                                |
 | 编写独立 CLI             | `defineCommand({ … })` 可选填 `cli`，`router.bind(command, overrides?)` 挂载并生成帮助。[参数与覆盖](#挂载独立-cli)                                                                         |
 | 为聊天机器人提供命令     | `defineChatCommand(…)` 定义，`bot.register(command)` 接入选中的机器人。[Chimel 示例](#向-chimel-机器人提供聊天命令)                                                                         |
 | 获取运行实例已登记的命令 | `pluxel agent run-script ./dev/commands.ts` 选择目标，脚本返回 `sdk.ctx.service(Commands).snapshot()`。[实例选择与回执](../development/scripts.md)                                          |
 | 导出类型包与业务端点     | 用同一份显式选择调用 `writeCommandPackage(members, { name, out })` 生成包，服务端用 `compileCommandExports(members)` 编译后为已认证会话打开 target。[从快照到契约包](#从登记快照导出契约包) |
-| 从外部调用               | 消费方导入包里的 `AppCommands`，使用 `api.notes().read({ id })`。终端可用 `pluxel cmd` 加载包内清单。[RPC 与 CLI 示例](#调用已导出的方法)                                                   |
+| 从外部调用               | 消费方导入包里的 `AppCommands`，使用 `api.notes.read({ id })`。终端可用 `pluxel cmd` 加载包内清单。[RPC 与 CLI 示例](#调用已导出的方法)                                                     |
 
 ## 定义与执行指令
 
@@ -114,50 +114,56 @@ export const readNote = defineCommand({
 
 ## 在 Host 发布业务命令
 
-业务插件在 Plugin 或 Part 的 `init()` 中登记命令。成功输出也需要声明 schema。以下方法读取一条笔记，返回 `Result.ok({ text })` 或领域错误。
+Plugin 或 Part 在 `init()` 中登记成员。普通命令提供 `execute`，调用时传节点、名称和业务输入。下面的命令只使用笔记 ID。
 
 ```ts no-twoslash
 import { Commands } from '@pluxel/services/commands'
-import { createContext } from '@pluxel/services/permissions'
+import { Result } from '@pluxel/commands'
 import { obj, Type } from '@pluxel/commands/typebox'
 
-// NotesPlugin.init()
-const readNote = this.ctx.service(Commands).register({
+const directory = this.ctx.service(Commands)
+const readNote = directory.register({
 	name: 'notes.read',
-	description: '读取当前调用者可查看的笔记。',
+	description: '读取共享笔记',
 	input: obj({ id: Type.String() }),
 	output: obj({ text: Type.String() }),
-	execute: ({ id }, ctx) => this.getNote(id, ctx.permissionContext),
+	execute: ({ id }) => Result.ok({ text: this.store.read(id) }),
 })
 
-// 插件启动并提交后，作业以部署配置中的账号调用。
-const context = { permissionContext: createContext('job:notes-audit') }
-const result = await readNote.execute({ id: 'weekly' }, context)
+// 插件启动并提交后
+const result = await readNote.execute({ id: 'weekly' })
 if (result.isErr()) return result.error
 return result.value.text
 ```
 
-`ctx.service(Commands).snapshot()` 返回 `{ revision, descriptors }`。每条描述含 `node`、`name`、说明、输入与输出 schema，以及可选的 `cli` 和 `annotations`。调用方用描述中的节点和名称查找当前成员，同名 fork 可以分别调用。用 `using subscription = { [Symbol.dispose]: directory.subscribe(listener) }` 订阅已提交的目录 revision。订阅按微任务合并。
+需要调用者身份来选择数据时，登记 `executeAs(subjectKey, input, run)`。需要权限引擎裁决时，登记 `operation: perm.protect({ action, scope, execute })`。三种登记互斥。保护操作可以同时提供给插件直接调用；其业务结果符合命令输出和错误协议时可以直接发布。有领域差异时再用 `mapResult` 转换结果。项目维度从解码后的必填顶层输入字段取得，入口提供的频道等维度继续参与同一决策。[报表登记与直接调用](../plugins/permissions.md#在业务方法中裁决)
 
 ```ts no-twoslash
-const directory = ctx.service(Commands)
-const target = { node: NotesPlugin.nodeAddress('east'), name: 'notes.read' }
-const result = await directory.execute(target, { id: 'weekly' }, context)
+import { bindCommandCaller, createContext } from '@pluxel/services/permissions'
+
+// 入口取得并验证作业主体后，可复用这个调用函数。
+const invoke = bindCommandCaller(directory, createContext('job:reports'))
+const result = await invoke(
+	{ node: Reports.nodeAddress(), name: 'report.export' },
+	{ project: 'A' },
+)
 if (result.isErr()) return result.error
 return result.value
 ```
 
-登记句柄固定原代。`readNote.dispose()` 撤回后续接纳，已进入的调用继续结算。节点退出后旧句柄返回 `PUBLICATION_GONE`，动态查找缺失目标返回 `COMMAND_NOT_FOUND`。输出校验失败返回 `OUTPUT_ENCODING`，写操作可能已生效。
+绑定同步返回执行函数，只保存入口确认的主体和基础维度。每次执行动态查找当前登记、获取所属插件代的调用 lease、校验输入并合成取消信号。受保护操作等待本次权限视图，进入业务函数前同步检查动作和视图有效性。撤权后的下一次调用会重新裁决。已经开始的写操作遵循自己的提交和取消协议。
 
-认证会话、事件或作业根据可信主体构造权限上下文。handler 的 `signal` 和 `permissionContext.signal` 指向同一合成信号，涵盖身份取消、调用取消、截止时间与插件停止。取消返回 `ABORTED` 或 `TIMEOUT`，业务权限拒绝可返回 `FORBIDDEN`，权限引擎不可用返回 `DEPENDENCY`。`commands({ onInvoke })` 接收接纳调用的开始、结算与耗时，以及节点、命令名和主体标识。观测失败独立记录。
+两类需要主体的成员在未绑定调用时返回 `CALLER_REQUIRED`，权限拒绝返回 `FORBIDDEN`，权限服务故障或视图失效返回 `DEPENDENCY`。两者的登记回执只提供描述与撤回。普通命令的登记句柄另有类型化 `execute(input, run?)`，固定本次登记；撤回后返回 `PUBLICATION_GONE`。动态查找已撤回成员返回 `COMMAND_NOT_FOUND`。输出校验失败返回 `OUTPUT_ENCODING`。
 
-`annotations` 支持 `readOnly`、`destructive`、`idempotent`、`deprecated`、`title` 和 `tags`。部署方可将这些提示用于工具描述。业务权限由 handler 裁决，幂等性由业务协议保证。对于 `REJECTED` 的公开 `details`，登记时用 `rejectionDetails` 声明其 JSON schema。校验失败会返回 `OUTPUT_ENCODING`。
+Host 的可选调用参数支持 `signal`、`deadlineMs`、`meta` 和本地 CLI 的 `cli: { raw, route }`。handler 收到的 `run.signal` 涵盖调用、已绑定身份、截止时间和插件停止。取消返回 `ABORTED` 或 `TIMEOUT`。调用主体只能由可信入口绑定。`commands({ onInvoke })` 报告节点、成员、开始、结算和耗时，绑定身份时还会报告 `subjectKey`。
+
+`directory.snapshot()` 返回已提交的 `revision` 与 `descriptors`，`directory.subscribe(listener)` 返回取消订阅函数。描述的 `access.kind` 分别为 `plain`、`caller`、`permission`。最后一种还给出动作定义、动作名和已声明的资源字段。独立于 Host 构造的导出描述可以省略 `access`，此时清单未声明保护方式。端点决定各受众可见的成员。`annotations` 的读写、幂等和弃用提示用于展示。`REJECTED` 的公开 `details` 用 `rejectionDetails` 声明并校验。
 
 配置控制命令集合时，在 `configs.onUpdate` 中返回 `{ restartRequired: true }`。保存报告提示重启该节点。换代时按新配置重新执行 `init()`，目录随整个代提交。[权限裁决指南](../plugins/permissions.md)
 
 ## 挂载独立 CLI
 
-`createArgvRouter().bind(command, overrides?)` 用同一次编译生成帮助和派发规则。命令可在定义中声明 `cli`，包含 `routes`、`positionals`、`options` 和 `tail`。省略布局时从输入对象生成长选项。每次挂载返回独立的可释放句柄。
+`createArgvRouter().bind(command, overrides?)` 用同一次编译生成帮助和派发规则。命令可在定义中声明 `cli`，包含 `routes`、`positionals`、`options` 和 `tail`。省略布局时从输入对象生成长选项。每次挂载返回独立的可释放句柄。解析结果保留收到的原始字符串或参数数组快照。需要来源的本地命令使用 `match.command.execute(match.candidate, { cli: { raw: match.raw, route: match.route } })`。远程 CLI 在本地解析后只发送业务输入。
 
 ```ts no-twoslash
 import { createArgvRouter } from '@pluxel/commands/argv'
@@ -185,16 +191,23 @@ import { Commands } from '@pluxel/services/control'
 export default ((sdk) => sdk.ctx.service(Commands).snapshot()) satisfies Script
 ```
 
-应用决定开放范围与公共名称。下例把 Notes 节点的 `notes.read` 公开为 `notes().read()`。同一规则可用于离线生成或接纳时按会话缩小范围。用 `forksOf` 和 `groupPrefix` 可以按 fork ID 命名。所有命令的开放要求显式使用 `members: '*'`。
+应用决定开放范围与公共名称。下例把 Notes 节点的 `notes.read` 公开为 `notes.read()`。同一规则可用于离线生成或接纳时按会话缩小范围。用 `forksOf` 和 `groupPrefix` 可以按 fork ID 命名。所有命令的开放要求显式使用 `members: '*'`。
 
 ```ts no-twoslash
 import { selectCommandExports } from '@pluxel/services/commands'
 
-const rules = [{ node, group: 'notes', members: { read: 'notes.read' } }]
-const members = selectCommandExports(snapshot, rules)
+const reader = [{ node, group: 'notes', members: { read: 'notes.read' } }]
+const rules = {
+	reader,
+	operator: [
+		...reader,
+		{ node: packageNode, group: 'packages', members: { install: 'package.install' } },
+	],
+}
+const members = selectCommandExports(snapshot, rules.reader)
 ```
 
-在装有 `@pluxel/commands` 与 `capnweb` 的调用方进程，把已选成员写入本地 npm 包。包根导出 `AppCommands` 类型。`./commands.json` 提供 `schemaVersion`、整份契约的 `digest` 和每个成员的 `contractHash`、说明、双向 schema 与 CLI 布局。升级旧数组格式时重新生成契约包。发布前的校验失败保留上次完整产物。
+在装有 `@pluxel/commands` 与 `capnweb` 的调用方进程，把已选成员写入本地 npm 包。包根导出 `AppCommands` 类型。`./commands.json` 提供 `schemaVersion`、整份契约的 `digest` 和每个成员的 `contractHash`、说明、双向 schema 与 CLI 布局。清单版本为 2，接入时用当前导出规则重新生成契约包。契约摘要包含访问要求。发布前的校验失败保留上次完整产物。
 
 ```ts no-twoslash
 import { writeCommandPackage } from '@pluxel/commands/sdk'
@@ -216,24 +229,44 @@ import {
 	sanitizeCommandRpcError,
 } from '@pluxel/commands/capnweb'
 import { newHttpBatchRpcResponse } from 'capnweb'
+import { bindCommandCaller, createContext } from '@pluxel/services/permissions'
 
-const publication = await compileCommandExports(members, { discovery: true })
+const scheme = 'Bearer'
+const exportsFor = (audience: keyof typeof rules) =>
+	selectCommandExports(directory.snapshot(), rules[audience])
+const publication = await compileCommandExports(exportsFor('operator'), { discovery: true })
 
-// Authentication has already bound permissionContext and the allowed rules.
-using target = publication.openSession(
-	(member, input, { signal }) => directory.execute(member, input, { permissionContext, signal }),
-	{
-		current: () => selectCommandExports(directory.snapshot(), allowedRules),
-		signal: request.signal,
-		expectedDigest: request.headers.get(commandDigestHeader) ?? undefined,
-	},
-)
+// 每个请求按部署方的服务端会话表查身份和受众规则。
+const header = request.headers.get('Authorization')
+const token = header?.startsWith(scheme + ' ') ? header.slice(scheme.length + 1) : undefined
+const session = token && sessions.get(token)
+if (!session) return new Response(null, { status: 401 })
+// 认证服务撤销会话时中止 session.signal，请求断开使用 request.signal。
+const caller = createContext(session.subjectKey, { signal: session.signal })
+using target = publication.openSession(bindCommandCaller(directory, caller), {
+	current: () => (sessions.get(token) === session ? exportsFor(session.audience) : {}),
+	signal: request.signal,
+	expectedDigest: request.headers.get(commandDigestHeader) ?? undefined,
+})
 return await newHttpBatchRpcResponse(request, target, { onSendError: sanitizeCommandRpcError })
 ```
 
-示例在业务端点启用 `describeCommands()`。它只公开当前会话允许调用的方法，沿用相同的认证与授权范围。配置 `expectedDigest` 后，摘要不匹配会返回带 `expectedDigest` 的 `PUBLICATION_GONE`。使用 `@pluxel/commands/sdk` 的 `readCommandManifest` 和 `diffCommandExports(previous, next)` 在部署前检查。新增方法和描述变更兼容，移除方法和改动 schema 按破坏性处理。
+示例在业务端点启用 `describeCommands()`。它只公开当前会话允许调用的方法，沿用相同的认证与授权范围。配置 `expectedDigest` 后，摘要不匹配会返回带 `expectedDigest` 的 `PUBLICATION_GONE`。使用 `@pluxel/commands/sdk` 的 `readCommandManifest` 和 `diffCommandExports(previous, next)` 在部署前检查。新增方法和描述变更兼容，移除方法、变更 schema 或访问要求按破坏性处理。部署可将同一认证方式和指定受众的实际清单一起交付审阅，例如：
 
-会话和分组能力释放后会取消对应的在途调用。Node 原生 HTTP 集成应把响应提前关闭转换为 `openSession` 的调用信号。长时间任务可由业务命令返回 JSON 回执，并用另一个命令查询结果。
+```ts no-twoslash
+import { createCommandManifest } from '@pluxel/commands/sdk'
+
+const audience = 'reader'
+const review = {
+	authentication: scheme,
+	audience,
+	manifest: await createCommandManifest(exportsFor(audience)),
+}
+```
+
+审阅结果中的成员、动作和资源字段来自该受众实际使用的导出函数。
+
+一次调用可直接写 `await api.notes.read({ id })`。长连接上需要保留分组时使用 `using notes = await api.notes`。显式释放该分组会取消其在途调用，关闭会话会取消整个会话的在途调用。Node 原生 HTTP 集成应把响应提前关闭转换为 `openSession` 的调用信号。长时间任务可由业务命令返回 JSON 回执，并用另一个命令查询结果。
 
 ### 调用已导出的方法
 
@@ -244,7 +277,7 @@ import type { AppCommands } from '@my-app/commands'
 import { newHttpBatchRpcSession } from 'capnweb'
 
 using api = newHttpBatchRpcSession<AppCommands>(request)
-using notes = api.notes()
+const notes = api.notes
 const { text } = await notes.read({ id: 'weekly' })
 ```
 

@@ -26,7 +26,7 @@ it('reads the generated package from the calling project and invokes the shown s
 		}
 	}
 	class Api extends RpcTarget {
-		notes() {
+		get notes() {
 			return new Notes()
 		}
 	}

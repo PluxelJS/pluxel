@@ -49,6 +49,40 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 	)
 })
 
+it('pins the action and resource to the method contract and validates them on import', async () => {
+	const access = {
+		kind: 'permission' as const,
+		definition: '@example/notes',
+		action: 'notes.read',
+		scope: { key: 'note.id', fromInput: 'id' },
+	}
+	const manifest = (action: typeof access) =>
+		createCommandManifest({ notes: { read: { ...descriptor, access: action } } })
+	const first = await manifest(access)
+	const next = await manifest({ ...access, action: 'notes.edit' })
+	expect(first.schemaVersion).toBe(2)
+	expect(diffCommandExports(first, next)).toMatchObject({
+		compatible: false,
+		changes: [{ kind: 'contract-changed' }],
+	})
+	expect(next.digest).not.toBe(first.digest)
+	expect(await readCommandManifest(JSON.parse(JSON.stringify(first)))).toEqual(first)
+	await expect(readCommandManifest({ ...first, schemaVersion: 1 })).rejects.toThrow('version 2')
+	const command = {
+		...first.commands[0],
+		access: { ...access, scope: { key: 'note.id', fromInput: 'unknown' } },
+	}
+	await expect(readCommandManifest({ ...first, commands: [command] })).rejects.toThrow(
+		'required input field',
+	)
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], access: { kind: 'plain', action: 'notes.read' } }],
+		}),
+	).rejects.toThrow('access fields')
+})
+
 it('rewrites named references for MCP object tools and detects normalization conflicts', async () => {
 	const manifest = await createCommandManifest({ 'notes.all': { 'read one': descriptor } })
 	const [projected] = projectCommandTools(manifest)

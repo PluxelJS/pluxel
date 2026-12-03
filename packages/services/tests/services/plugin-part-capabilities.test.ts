@@ -1,6 +1,5 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
 import { Commands } from '@pluxel/services/commands'
-import { createContext } from '@pluxel/services/permissions'
 import { Result } from '@pluxel/commands'
 import { obj, Type } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
@@ -84,9 +83,6 @@ describe('PluginPart runtime capabilities', () => {
 				host.commands.execute(
 					{ node: CapabilityOwner.nodeAddress(), name: 'part.capability.read' },
 					{},
-					{
-						permissionContext: createContext('job:part-capabilities-test'),
-					},
 				),
 			).resolves.toEqual(Result.ok({ value: 'part' }))
 

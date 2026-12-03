@@ -43,7 +43,15 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 		const out = join(root, 'node_modules', 'app-commands')
 		const selected = {
 			weather: {
-				'weekly.forecast': descriptor,
+				'weekly.forecast': {
+					...descriptor,
+					access: {
+						kind: 'permission' as const,
+						definition: '@example/weather',
+						action: 'weather.forecast',
+						scope: { key: 'weather.city', fromInput: 'city' },
+					},
+				},
 				save: {
 					...descriptor,
 					inputSchema: {
@@ -79,14 +87,18 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 		)
 		// Checking the emitted declarations as a source file keeps strict checking of our own types
 		// while skipLibCheck allows the browser consumer to omit Cap’n Web’s optional Node types.
-		await writeFile(join(root, 'generated.mts'), await readFile(join(out, JSON.parse(pkg).types)))
+		const generated = await readFile(join(out, JSON.parse(pkg).types), 'utf8')
+		expect(generated).toContain(
+			'Requires weather.forecast (@example/weather) with weather.city from input.city.',
+		)
+		await writeFile(join(root, 'generated.mts'), generated)
 		await writeFile(
 			join(root, 'consumer.mts'),
 			[
 				"import {newHttpBatchRpcSession} from 'capnweb'",
 				"import type {AppCommands} from 'app-commands'",
 				"using api = newHttpBatchRpcSession<AppCommands>('https://app.example')",
-				'using weather = api.weather()',
+				'const weather = api.weather',
 				"using report = weather['weekly.forecast']({city:'上海'})",
 				'const temp:number = await report.temp',
 				'// @ts-expect-error unsupported city',

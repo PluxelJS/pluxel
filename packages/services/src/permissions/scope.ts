@@ -229,7 +229,7 @@ export class ScopeRegistry {
 	}
 
 	release(registration: ScopeRegistration): void {
-		const scope = this.#record(registration)
+		const scope = this.assertKey(registration.key)
 		if (scope.reservations === -1 || --scope.reservations !== 0) return
 		const byType = this.#reserved.get(scope.name)!
 		byType.delete(scope.type)
@@ -237,12 +237,13 @@ export class ScopeRegistry {
 	}
 
 	commit(registration: ScopeRegistration): void {
-		this.#record(registration).reservations = -1
+		this.assertKey(registration.key).reservations = -1
 	}
 
 	snapshot(registrations: ReadonlyMap<string, ScopeRegistration>): ScopeCatalog {
 		const scopes = new Map<string, ScopeRecord>()
-		for (const [name, registration] of registrations) scopes.set(name, this.#record(registration))
+		for (const [name, registration] of registrations)
+			scopes.set(name, this.assertKey(registration.key))
 		return new CommittedScopeCatalog(this.#owner, scopes)
 	}
 
@@ -250,8 +251,8 @@ export class ScopeRegistry {
 		return contextValuesForHost(context, this.#owner).status()
 	}
 
-	#record(registration: ScopeRegistration): ScopeRecord {
-		const scope = readScopeKey(registration.key)
+	assertKey(key: unknown): ScopeRecord {
+		const scope = readScopeKey(key)
 		if (scope.owner !== this.#owner) throw new TypeError('Permission scope belongs to another Host')
 		return scope
 	}

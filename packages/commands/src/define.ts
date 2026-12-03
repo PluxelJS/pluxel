@@ -106,8 +106,10 @@ export function defineCommand<
 	O,
 	Ctx extends CommandContext = CommandContext,
 >(config: DefineCommandConfig<SIn, O, Ctx>): Command<Wire<SIn>, O, Ctx> {
-	const compiled = compileCommand(config)
-	return executable(compiled.descriptor, compiled.input, config.execute)
+	const { execute, ...definition } = config
+	const compiled = compileCommand(definition)
+	const invoke = compileExecution<SIn, O, Ctx>(compiled.descriptor.name, compiled.input)
+	return executable(compiled.descriptor, invoke, execute)
 }
 
 /** Compile one generation's business member and validate its detached JSON output inside execute. */
@@ -118,6 +120,17 @@ export function definePublishedCommand<
 >(
 	config: PublishedCommandConfig<SIn, SOut, Ctx>,
 ): Command<Wire<SIn>, Wire<SOut>, Ctx> & { readonly descriptor: PublishedCommandDescriptor } {
+	const { execute, ...definition } = config
+	const { descriptor, invoke } = preparePublishedCommand<SIn, SOut, Ctx>(definition)
+	return executable(descriptor, invoke, execute)
+}
+
+/** Compile one wire boundary. Each invocation supplies its own implementation and call context. */
+export function preparePublishedCommand<
+	SIn extends ObjectSchema,
+	SOut extends Schema,
+	Ctx extends CommandContext,
+>(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx>, 'execute'>) {
 	const { output, rejectionDetails, ...definition } = config
 	if (!output)
 		throw new CommandError('COMMAND_CONFIG', 'Published commands require an output schema', {
@@ -135,35 +148,63 @@ export function definePublishedCommand<
 		outputSchema: plan.jsonSchema,
 		...(rejection ? { rejectionDetailsSchema: rejection.jsonSchema } : {}),
 	})
-	return executable<SIn, Wire<SOut>, Ctx, typeof descriptor>(
+	return {
 		descriptor,
-		compiled.input,
-		definition.execute,
-		plan.validateOutput,
-		rejection?.validateOutput,
-	)
+		invoke: compileExecution<SIn, Wire<SOut>, Ctx>(
+			descriptor.name,
+			compiled.input,
+			plan.validateOutput,
+			rejection?.validateOutput,
+		),
+	}
 }
 
+type Handler<I extends ObjectSchema, C extends CommandContext> = (
+	input: Infer<I>,
+	context: C,
+) => unknown
+
 function executable<
-	SIn extends ObjectSchema,
+	I extends ObjectSchema,
 	O,
-	Ctx extends CommandContext,
+	C extends CommandContext,
 	D extends CommandDescriptor,
 >(
 	descriptor: D,
+	invoke: (
+		candidate: Wire<I>,
+		context: C,
+		handler: Handler<I, C>,
+	) => Promise<BetterResult<O, CommandFailure>>,
+	handler: Handler<I, C>,
+): Command<Wire<I>, O, C> & { readonly descriptor: D } {
+	if (typeof handler !== 'function')
+		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+			message: 'Command execute must be a function',
+			details: { field: 'execute' },
+		})
+	return Object.freeze({
+		name: descriptor.name,
+		descriptor,
+		execute: (input: Wire<I>, ...args: CommandContextArgs<C>) =>
+			invoke(input, (args[0] ?? {}) as C, handler),
+	})
+}
+
+function compileExecution<SIn extends ObjectSchema, O, Ctx extends CommandContext>(
+	name: string,
 	input: CompiledSchema<SIn>,
-	implementation: (input: Infer<SIn>, context: Ctx) => unknown,
 	validateOutput?: JsonValidator<O>,
 	validateRejection?: JsonValidator<unknown>,
-): Command<Wire<SIn>, O, Ctx> & { readonly descriptor: D } {
-	const name = descriptor.name
-	async function execute(
+) {
+	return async (
 		candidate: Wire<SIn>,
-		...args: CommandContextArgs<Ctx>
-	): Promise<BetterResult<O, CommandFailure>> {
+		context: Ctx,
+		implementation: Handler<SIn, Ctx>,
+	): Promise<BetterResult<O, CommandFailure>> => {
 		let call: ReturnType<typeof invocationContext<Ctx>>
 		try {
-			call = invocationContext((args[0] ?? {}) as Ctx)
+			call = invocationContext(context)
 		} catch (error) {
 			return Result.err(failure('INTERNAL', 'Invalid command context', error))
 		}
@@ -233,5 +274,4 @@ function executable<
 			call.cleanup()
 		}
 	}
-	return Object.freeze({ name, descriptor, execute })
 }

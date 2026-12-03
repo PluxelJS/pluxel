@@ -15,7 +15,6 @@ import type { CorePluginLifecycleHooks } from '@pluxel/core/host'
 import { CommandError, Result, type CommandFailure } from '@pluxel/commands'
 import { sameJsonFact, type PublishedCommandDescriptor } from '@pluxel/commands/internal'
 import type { HostCommandCall } from './service'
-import { assertPermissionContext } from '../permissions/context'
 
 export interface CommandTarget {
 	readonly node: PluginNodeAddress
@@ -23,6 +22,7 @@ export interface CommandTarget {
 }
 
 export interface HostCommandDescriptor extends PublishedCommandDescriptor {
+	readonly access: NonNullable<PublishedCommandDescriptor['access']>
 	readonly node: PluginNodeAddress
 }
 
@@ -31,9 +31,18 @@ export interface CommandCatalogSnapshot {
 	readonly descriptors: readonly HostCommandDescriptor[]
 }
 
+export interface CommandCaller {
+	readonly subjectKey: string
+	readonly signal?: AbortSignal
+}
+
 type Member = {
 	readonly descriptor: HostCommandDescriptor
-	execute(input: unknown, context: HostCommandCall): Promise<Result<unknown, CommandFailure>>
+	execute(
+		input: unknown,
+		context?: HostCommandCall,
+		caller?: CommandCaller,
+	): Promise<Result<unknown, CommandFailure>>
 }
 
 type Members = Map<string, Member>
@@ -100,13 +109,9 @@ export class CommandDirectory {
 	async execute(
 		target: CommandTarget,
 		input: unknown,
-		context: HostCommandCall,
+		context: HostCommandCall = {},
+		caller?: CommandCaller,
 	): Promise<Result<unknown, CommandFailure>> {
-		try {
-			assertPermissionContext(context.permissionContext)
-		} catch (cause) {
-			return Result.err({ code: 'INTERNAL', message: 'Invalid command permission context', cause })
-		}
 		let address: PluginNodeAddress
 		let name: string
 		try {
@@ -117,7 +122,7 @@ export class CommandDirectory {
 			return Result.err({ code: 'COMMAND_NOT_FOUND', message: 'Invalid command target' })
 		}
 		const member = this.#published.get(pluginNodeIndexKey(address))?.get(name)
-		if (member) return member.execute(input, context)
+		if (member) return member.execute(input, context, caller)
 		return Result.err({
 			code: 'COMMAND_NOT_FOUND',
 			message: `No command ${name} on ${formatPluginNodeReference(address)}`,

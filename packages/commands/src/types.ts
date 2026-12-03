@@ -160,7 +160,12 @@ export type CommandFailure = {
 	| { readonly code: 'FORBIDDEN' | 'TIMEOUT' | 'DEPENDENCY'; readonly retryable?: boolean }
 	| { readonly code: 'PUBLICATION_GONE'; readonly expectedDigest?: string }
 	| {
-			readonly code: 'COMMAND_NOT_FOUND' | 'ABORTED' | 'INTERNAL' | 'OUTPUT_ENCODING'
+			readonly code:
+				| 'COMMAND_NOT_FOUND'
+				| 'CALLER_REQUIRED'
+				| 'ABORTED'
+				| 'INTERNAL'
+				| 'OUTPUT_ENCODING'
 	  }
 )
 
@@ -173,11 +178,20 @@ export type CommandDescriptor = {
 }
 
 export type PublishedCommandDescriptor = CommandDescriptor & {
+	readonly access?:
+		| { readonly kind: 'plain' }
+		| { readonly kind: 'caller' }
+		| {
+				readonly kind: 'permission'
+				readonly definition: string
+				readonly action: string
+				readonly scope?: { readonly key: string; readonly fromInput: string }
+		  }
 	readonly outputSchema: Readonly<Record<string, unknown>>
 	readonly rejectionDetailsSchema?: Readonly<Record<string, unknown>>
 }
 
-type ReadonlyWire<T> = T extends readonly (infer Item)[]
+export type ReadonlyWire<T> = T extends readonly (infer Item)[]
 	? number extends T['length']
 		? readonly ReadonlyWire<Item>[]
 		: { readonly [K in keyof T]: ReadonlyWire<T[K]> }

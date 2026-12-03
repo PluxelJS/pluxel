@@ -6,6 +6,7 @@ import { deepFreeze } from '../internal/freeze'
 import { assertCommandWireSchema } from '../wire-schema'
 import { schemaReferences } from '../schema-references'
 import { commandAnnotations } from '../internal/annotations'
+import { assertCommandAccess } from '../internal/command-access'
 
 export type ExportedCommand<Node = unknown> = PublishedCommandDescriptor & {
 	readonly node: Node
@@ -88,6 +89,7 @@ export function checkedExports<Node>(
 					checkFields(command.rejectionDetailsSchema, `${path}.rejectionDetails`, true)
 				}
 				if (command.annotations !== undefined) commandAnnotations(command.annotations)
+				assertCommandAccess(path, command.access, command.inputSchema)
 				if (
 					schemaReferences(command.inputSchema).chain(command.inputSchema).at(-1)?.type !== 'object'
 				)

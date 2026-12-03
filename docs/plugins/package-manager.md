@@ -182,21 +182,16 @@ if (await confirmInUI(prepared.plan)) {
 
 ## 命令系统调用
 
-包管理插件在自己的节点登记四个成员。宿主从已认证的会话或配置的作业账号取得权限上下文，再用节点地址和成员名调用。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
+包管理插件在自己的节点登记四个成员。本地作业直接用节点地址、成员名和业务输入调用。远程端点按受众决定是否开放这些成员。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
 
 ```ts no-twoslash
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
 import { Commands } from '@pluxel/services/commands'
-import { createContext } from '@pluxel/services/permissions'
 
 const target = { node: PackageManagerPlugin.nodeAddress(), name: 'package.prepare' }
 const prepared = await ctx
 	.service(Commands)
-	.execute(
-		target,
-		{ specs: ['@acme/example-plugin@^2.0.0'] },
-		{ permissionContext: createContext('job:package-maintenance') },
-	)
+	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })
 if (prepared.isErr()) throw new Error(prepared.error.message)
 return prepared.value
 ```

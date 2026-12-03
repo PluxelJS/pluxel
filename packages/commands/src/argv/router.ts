@@ -79,19 +79,21 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 	}
 
 	resolve(input: ArgvInput): ArgvResolution<Ctx, Output> | undefined {
+		const raw = typeof input === 'string' ? input : Object.freeze([...input])
 		const length =
-			typeof input === 'string'
-				? input.length
-				: input.reduce((total, value, i) => total + value.length + Number(i > 0), 0)
+			typeof raw === 'string'
+				? raw.length
+				: raw.reduce((total, value, i) => total + value.length + Number(i > 0), 0)
 		if (length > this.maxTextLength) {
 			throw syntaxError(`Command input exceeds ${this.maxTextLength} characters`, {
 				reason: 'input_too_long',
 			})
 		}
-		const cursor = new ArgvCursor(input)
+		const cursor = new ArgvCursor(raw)
 		const matched = this.match(cursor)
 		if (!matched) return undefined
 		return {
+			raw,
 			command: matched.entry.command as Command<any, Output, Ctx>,
 			route: matched.route,
 			candidate: parseCandidate(matched.entry, cursor),

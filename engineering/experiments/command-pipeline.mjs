@@ -77,21 +77,21 @@ function gateway() {
 
 async function packingAdvice(url, query) {
 	using remote = newHttpBatchRpcSession(url)
-	using places = remote.places()
-	using weather = remote.weather()
-	using packing = remote.packing()
+	const places = remote.places
+	const weather = remote.weather
+	const packing = remote.packing
 	using place = places.resolve({ query })
 	using report = weather.forecast({ city: place.city })
 	return await packing.recommend({ temperatureC: report.temperatureC })
 }
 
 async function coldWeatherAdvice(remote, query) {
-	using places = remote.places()
-	using weather = remote.weather()
+	const places = remote.places
+	const weather = remote.weather
 	using place = places.resolve({ query })
 	const report = await weather.forecast({ city: place.city })
 	if (report.temperatureC >= 16) return null
-	using packing = remote.packing()
+	const packing = remote.packing
 	return await packing.recommend({ temperatureC: report.temperatureC })
 }
 

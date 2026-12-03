@@ -3,7 +3,7 @@ title: 权限管理
 description: 声明业务动作，从可信入口传递身份，在读取或修改受保护资源前裁决。
 ---
 
-`@pluxel/services/permissions` 的 `definePerm` 可在创建 Host 前声明动作、维度和主体键格式。插件启动时用 `ctx.service(Perm)` 登记自己的动作和维度。聊天、网关或调度入口根据已认证的主体或配置的作业账号构造不可变的 `Perm.Context`，业务方法追加资源维度后检查权限。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略和管理面。
+`@pluxel/services/permissions` 的 `definePerm` 可在创建 Host 前声明动作、维度和主体键格式。插件启动时用 `ctx.service(Perm)` 登记自己的动作和维度。聊天、网关或调度入口根据已认证的主体或配置的作业账号构造不可变的 `Perm.Context`，业务方法按资源维度检查权限。官方 `@pluxel/plugin-permissions` 提供 SQLite 策略和管理面。
 
 ## 在业务方法中裁决
 
@@ -13,6 +13,8 @@ description: 声明业务动作，从可信入口传递身份，在读取或修�
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
 import { definePerm, Perm } from '@pluxel/services/permissions'
+import { Commands } from '@pluxel/services/commands'
+import { obj, Type } from '@pluxel/commands/typebox'
 import { ReportStore } from './report-store'
 
 const project = definePerm.scope('report.project', String)
@@ -34,13 +36,37 @@ export class Reports extends BasePlugin {
 		super()
 	}
 
-	async exportDetails(projectId: string, context: Perm.Context) {
-		if (!(await this.perm.can(this.actions.exportDetails, context.with(this.project, projectId)))) {
-			return Result.err({ code: 'FORBIDDEN', message: '无权导出报表明细' } as const)
-		}
-		const details = await this.store.readDetails(projectId)
-		if (details === undefined) return Result.err({ code: 'PROJECT_NOT_FOUND' } as const)
-		return Result.ok(details)
+	private readonly exportReport = this.perm.protect({
+		action: this.actions.exportDetails,
+		scope: { key: this.project, fromInput: 'project' },
+		execute: async ({
+			project,
+		}: {
+			project: string
+		}): Promise<Result<readonly string[], { code: 'PROJECT_NOT_FOUND' }>> => {
+			const details = await this.store.readDetails(project)
+			return details === undefined ? Result.err({ code: 'PROJECT_NOT_FOUND' }) : Result.ok(details)
+		},
+	})
+
+	exportDetails(project: string, caller: Perm.Context) {
+		return this.exportReport.execute({ project }, caller)
+	}
+
+	protected override init() {
+		this.ctx.service(Commands).register({
+			name: 'report.export',
+			description: '导出一个项目的明细',
+			input: obj({ project: Type.String() }),
+			output: Type.Array(Type.String()),
+			operation: this.exportReport,
+			mapResult: (result) =>
+				result.mapError((error) => ({
+					code: 'REJECTED' as const,
+					reason: error.code,
+					message: '项目不存在',
+				})),
+		})
 	}
 }
 ```
@@ -51,7 +77,7 @@ export class Reports extends BasePlugin {
 
 ## 从可信入口传入身份
 
-在适配器的字段初始化或 `init()` 登记 `discordChannel`。通过认证事件取得用户，并使用服务端频道绑定选择报表项目。作业传入配置的 `subjectKey` 和维度。Host 业务命令将 `ctx.permissionContext` 直接传给 `Reports.exportDetails`。[Host 业务命令](../plugin-development/commands.md#在-host-发布业务命令)
+在适配器的字段初始化或 `init()` 登记 `discordChannel`。通过认证事件取得用户，并使用服务端频道绑定选择报表项目。作业传入配置的 `subjectKey` 和维度。命令入口用 `bindCommandCaller(directory, context)` 绑定身份，插件直接调用和命令目录共用上面的保护操作。授权拒绝在读取报表前返回，领域错误只在命令边界翻译。[Host 业务命令](../plugin-development/commands.md#在-host-发布业务命令)
 
 ```ts
 import { createContext, definePerm } from '@pluxel/services/permissions'
@@ -82,6 +108,7 @@ import { permissions } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Reports } from './reports'
+import { commands } from '@pluxel/services/commands'
 import { ReportStore } from './report-store'
 
 export default defineHostApplication(() => ({
@@ -90,7 +117,7 @@ export default defineHostApplication(() => ({
 		{ plugin: ReportStore, autoStart: true },
 		{ plugin: Reports, autoStart: true },
 	],
-	services: [sqlite(libsql({ directory: './data/sqlite' })), permissions()],
+	services: [sqlite(libsql({ directory: './data/sqlite' })), permissions(), commands()],
 }))
 ```
 

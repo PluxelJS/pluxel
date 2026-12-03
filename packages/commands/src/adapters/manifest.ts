@@ -8,8 +8,10 @@ import { schemaReferences, visitSchema } from '../schema-references'
 import { assertCommandWireSchema } from '../wire-schema'
 import { checkFields } from '../argv/compile'
 import { commandAnnotations } from '../internal/annotations'
+import { assertCommandAccess } from '../internal/command-access'
 
 export type CommandManifestEntry = {
+	readonly access?: PublishedCommandDescriptor['access']
 	readonly group: string
 	readonly method: string
 	readonly description: string
@@ -21,14 +23,14 @@ export type CommandManifestEntry = {
 }
 
 export type CommandManifest = {
-	readonly schemaVersion: 1
+	readonly schemaVersion: 2
 	readonly digest: string
 	readonly commands: readonly (CommandManifestEntry & { readonly contractHash: string })[]
 }
 
 type WireContract = Pick<
 	PublishedCommandDescriptor,
-	'inputSchema' | 'outputSchema' | 'rejectionDetailsSchema'
+	'inputSchema' | 'outputSchema' | 'rejectionDetailsSchema' | 'access'
 >
 
 const cachedSchemas = new WeakMap<Readonly<Record<string, unknown>>, string>()
@@ -62,6 +64,7 @@ export function wireContractFingerprint(member: WireContract): string {
 		schemaFingerprint(member.inputSchema),
 		schemaFingerprint(member.outputSchema),
 		member.rejectionDetailsSchema ? schemaFingerprint(member.rejectionDetailsSchema) : null,
+		member.access ?? null,
 	])
 }
 
@@ -78,6 +81,7 @@ export function commandManifestEntry(
 	return {
 		group,
 		method,
+		...(member.access ? { access: member.access } : {}),
 		description: member.description,
 		inputSchema: member.inputSchema,
 		outputSchema: member.outputSchema,
@@ -109,8 +113,8 @@ export async function commandManifestFromEntries(
 export async function manifestFromHashedEntries(
 	commands: CommandManifest['commands'],
 ): Promise<CommandManifest> {
-	const digest = await sha256(canonicalJson([1, ...commands.map((entry) => entry.contractHash)]))
-	return deepFreeze({ schemaVersion: 1 as const, digest, commands })
+	const digest = await sha256(canonicalJson([2, ...commands.map((entry) => entry.contractHash)]))
+	return deepFreeze({ schemaVersion: 2 as const, digest, commands })
 }
 
 export async function createCommandManifest<Node>(
@@ -127,8 +131,8 @@ export async function createCommandManifest<Node>(
 export async function readCommandManifest(value: unknown): Promise<CommandManifest> {
 	const input = cloneJsonValue(value) as CommandManifest
 	checkFields('manifest', 'manifest', input, ['schemaVersion', 'digest', 'commands'])
-	if (input.schemaVersion !== 1 || !Array.isArray(input.commands))
-		throw new TypeError('Expected a version 1 command manifest')
+	if (input.schemaVersion !== 2 || !Array.isArray(input.commands))
+		throw new TypeError('Expected a version 2 command manifest')
 	const visited = new Set<string>()
 	for (const entry of input.commands) {
 		checkFields('manifest', 'member', entry, [
@@ -140,6 +144,7 @@ export async function readCommandManifest(value: unknown): Promise<CommandManife
 			'rejectionDetailsSchema',
 			'cli',
 			'annotations',
+			'access',
 			'contractHash',
 		])
 		assertRpcMethodName(entry.group, 'group')
@@ -160,6 +165,7 @@ export async function readCommandManifest(value: unknown): Promise<CommandManife
 		if (entry.rejectionDetailsSchema)
 			assertCommandWireSchema(entry.rejectionDetailsSchema, key, 'output')
 		if (entry.annotations !== undefined) commandAnnotations(entry.annotations)
+		assertCommandAccess(key, entry.access, entry.inputSchema)
 	}
 	const manifest = await commandManifestFromEntries(input.commands)
 	const hashes = new Map(

@@ -38,6 +38,7 @@ export function isCommandFailure(value: unknown): value is CommandFailure {
 				(typeof record.expectedDigest === 'string' && /^[0-9a-f]{64}$/.test(record.expectedDigest))
 			)
 		case 'COMMAND_NOT_FOUND':
+		case 'CALLER_REQUIRED':
 		case 'ABORTED':
 		case 'INTERNAL':
 		case 'OUTPUT_ENCODING':

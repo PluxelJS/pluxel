@@ -15,6 +15,7 @@ import { cloneJsonValue } from '../internal/json'
 import { assertCommandWireSchema } from '../wire-schema'
 import { assertRpcMethodName } from './export'
 import { commandAnnotations } from '../internal/annotations'
+import { assertCommandAccess } from '../internal/command-access'
 import { compileWireSchema } from '../schema'
 import { rejected } from './capnweb'
 import { readCommandManifest, type CommandManifestEntry } from './manifest'
@@ -31,7 +32,7 @@ export type CommandShortcut = Member &
 
 type Mounted = { member: CommandManifestEntry; layout: CompiledLayout }
 type Group = Map<string, Mounted>
-type DynamicApi = RpcTarget & Record<string, () => DynamicGroup>
+type DynamicApi = RpcTarget & Record<string, DynamicGroup>
 type DynamicGroup = RpcTarget & Record<string, (input: unknown) => Promise<unknown>>
 type DiscoveryApi = RpcTarget & { describeCommands(): Promise<unknown> }
 
@@ -49,6 +50,7 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 			'rejectionDetailsSchema',
 			'cli',
 			'annotations',
+			'access',
 			'contractHash',
 		])
 		const { group, method } = member
@@ -58,6 +60,7 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 		assertCommandWireSchema(member.inputSchema, label, 'input')
 		assertCommandWireSchema(member.outputSchema, label, 'output')
 		if (member.annotations !== undefined) commandAnnotations(member.annotations)
+		assertCommandAccess(label, member.access, member.inputSchema)
 		if (member.cli !== undefined)
 			checkFields(label, 'cli', member.cli, ['routes', 'options', 'positionals', 'tail'])
 		const layout = compileMount({ ...member, name: method }, undefined, [group, method])
@@ -254,8 +257,7 @@ export function createRemoteCommandCli(
 							})
 					}
 					return useTransport<DynamicApi, unknown>(connection, async (api) => {
-						using capability = api[group]!()
-						const output = await capability[method]!(candidate)
+						const output = await api[group]![method]!(candidate)
 						// Cap’n Web may include a disposer on composite return values.
 						return cloneJsonValue(output, { ignoreSymbols: true })
 					})

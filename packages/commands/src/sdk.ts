@@ -96,11 +96,20 @@ function emitTypes(manifest: CommandManifest): string {
 			const prefix = `G${index}M${methodIndex}`
 			const input = wireType(member.inputSchema, prefix + 'I', declarations, true)
 			const output = wireType(member.outputSchema, prefix + 'O', declarations, false)
+			if (member.access?.kind === 'caller') methods.push('  /** Requires a bound caller. */')
+			if (member.access?.kind === 'permission') {
+				const { definition, action, scope } = member.access
+				const resource = scope ? ` with ${scope.key} from input.${scope.fromInput}` : ''
+				const note = `Requires ${action} (${definition})${resource}.`
+				methods.push(
+					`  /** ${note.replaceAll('*/', '* /').replaceAll(/[\r\n\u2028\u2029]/g, ' ')} */`,
+				)
+			}
 			methods.push(`  ${JSON.stringify(member.method)}(input: ${input}): Promise<${output}>`)
 		}
 		const iface = `Group${index}`
 		declarations.push(`interface ${iface} extends RpcTarget {\n${methods.join('\n')}\n}`)
-		rootMethods.push(`  ${JSON.stringify(group)}(): ${iface}`)
+		rootMethods.push(`  readonly ${JSON.stringify(group)}: ${iface}`)
 	}
 	declarations.push(
 		`export interface AppCommands extends RpcTarget {\n${rootMethods.join('\n')}\n}\n`,
