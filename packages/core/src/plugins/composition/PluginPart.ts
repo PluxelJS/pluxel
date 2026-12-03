@@ -2,13 +2,17 @@ import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
 import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import { assignPluginConfigField } from './ConfigUpdate'
+import { assignPluginConfigField, type ConfigFieldBinding } from './ConfigUpdate'
 import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
-import type {
-	PluginPartClass,
-	PluginPartDefinitionNode,
-	PluginPartDefinitionTree,
+import {
+	configPartKeys,
+	EMPTY_PART_PATH,
+	NO_CONFIG_PARTS,
+	type PartConfigDeclaration,
+	type PluginPartClass,
+	type PluginPartDefinitionNode,
+	type PluginPartDefinitionTree,
 } from '../runtime/part-definition'
 import {
 	EffectsDisposedError,
@@ -18,10 +22,6 @@ import {
 import { inheritPinnedPluginInfo } from './context-projection'
 import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { EFFECTS_PART_PATH } from '../../internal/effects-part-path'
-
-function partContainsConfig(part: PluginPartDefinitionNode): boolean {
-	return part.config !== undefined || part.parts.some(partContainsConfig)
-}
 
 type PartPath = readonly string[]
 type PluginPartHost = BasePlugin | PluginPart<any, any>
@@ -228,35 +228,30 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 		}
 	}
 
-	assignConfig(value: unknown): void {
+	assignConfig(
+		value: unknown,
+		declaration: PartConfigDeclaration | undefined,
+		fields: ConfigFieldBinding[] | undefined,
+	): void {
 		const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-		for (const entry of this.#entries) {
-			const childValue = record[entry.fieldName]
-			const childRecord =
-				childValue && typeof childValue === 'object'
-					? (childValue as Record<string, unknown>)
-					: Object.freeze({})
-			const configParts = entry.definition.parts
-				.filter(partContainsConfig)
-				.map((part) => part.fieldName)
-			const childKeys = new Set(configParts)
-			entry.host.assignConfig(childRecord)
-			const declaration = entry.definition.config
-			if (declaration) {
-				const own: Record<string, unknown> = {}
-				for (const [key, item] of Object.entries(childRecord)) {
-					if (!childKeys.has(key)) own[key] = item
-				}
-				assignPluginConfigField({
-					target: entry.instance,
-					fieldName: declaration.fieldName,
-					schema: declaration.schema,
-					value: Object.freeze(own),
-					ctx: pluginPartStateOf(entry.instance).ctx,
-					path: pluginPartStateOf(entry.instance).path,
-					childKeys: configParts,
-				})
+		const childKeys = configPartKeys(this.definitions)
+		if (childKeys !== NO_CONFIG_PARTS) {
+			for (const entry of this.#entries) {
+				if (Object.hasOwn(childKeys, entry.fieldName))
+					entry.host.assignConfig(record[entry.fieldName], entry.definition.config, fields)
 			}
+		}
+		if (declaration) {
+			const field = assignPluginConfigField({
+				target: this.host,
+				fieldName: declaration.fieldName,
+				schema: declaration.schema,
+				value: record,
+				ctx: this.ctx,
+				path: this.path,
+				childKeys,
+			})
+			fields?.push(field)
 		}
 	}
 }
@@ -370,7 +365,7 @@ export function createRootPluginParts(
 	return new PluginPartsRuntime(
 		plugin,
 		ctx,
-		Object.freeze([]),
+		EMPTY_PART_PATH,
 		new Set([plugin.constructor]),
 		definitions,
 		resolveRequirement,
@@ -392,10 +387,6 @@ export function startPluginParts(
 	signal: AbortSignal,
 ): Promise<void> {
 	return (host as PluginPartsRuntime<BasePlugin>).start(signal)
-}
-
-export function assignPluginPartConfig(host: PluginParts<BasePlugin>, value: unknown): void {
-	;(host as PluginPartsRuntime<BasePlugin>).assignConfig(value)
 }
 
 export type { PluginPartClass } from '../runtime/part-definition'

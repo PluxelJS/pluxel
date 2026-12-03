@@ -437,3 +437,100 @@ it('injects and edits a Part field that shares a name with a configless child Pa
 		managedInput: null,
 	})
 })
+
+class LeafSettings extends PluginPart<SettingsGroup> {
+	config = this.configs.use(target)
+
+	init() {
+		this.configs.onUpdate(this.config, ({ desired }) =>
+			desired.target === 'reload' ? { restartRequired: true } : undefined,
+		)
+	}
+	read() {
+		return this.configs.get(this.config)
+	}
+	write(value: string, expectedManagedRevision: string) {
+		return this.configs.patch(this.config, { set: { target: value } }, { expectedManagedRevision })
+	}
+}
+class SettingsGroup extends PluginPart<MirroredSettings> {
+	leaf = this.parts.use(LeafSettings)
+}
+@Plugin()
+class MirroredSettings extends BasePlugin {
+	config = this.configs.use(v.object({}))
+	left = this.parts.use(SettingsGroup)
+	right = this.parts.use(SettingsGroup)
+}
+
+it('keeps nested occurrences of a configless group isolated through an update and restart', async () => {
+	await using host = await createHost({
+		document: false,
+		plugins: [{ plugin: MirroredSettings, autoStart: true }],
+	})
+	await host.start()
+	const node = MirroredSettings.nodeAddress()
+	const current = () => requirePluginService(host.ctx).getInstance(node) as MirroredSettings
+	const original = current()
+	const left = original.left.leaf
+	const before = await left.read()
+	if (before.ok === false) throw new Error(before.message)
+	expect(await left.write('west', before.managedRevision)).toMatchObject({
+		ok: true,
+		application: 'applied',
+	})
+	expect(original.config).toEqual({})
+	expect(original.right.leaf.config.target).toBe('initial')
+	const result = await host.config.patch(node, { set: { right: { leaf: { target: 'reload' } } } })
+	expect(result).toMatchObject({
+		application: 'saved-not-applied',
+		applyFailure: { code: 'restart_required', path: ['right', 'leaf'] },
+	})
+	await host.restartNode(node)
+	expect(await left.read()).toMatchObject({ ok: false, code: 'generation_changed' })
+	expect(current().left.leaf.config.target).toBe('west')
+	expect(current().right.leaf.config.target).toBe('reload')
+})
+
+let sharedPreset: Readonly<{ label: string }> | undefined
+const presetSchema = v.pipe(
+	v.object({ label: v.optional(v.string(), 'initial'), usePreset: v.optional(v.boolean()) }),
+	v.transform(({ label, usePreset }) => (usePreset && sharedPreset ? sharedPreset : { label })),
+)
+@Plugin({ forkable: true })
+class PresetReader extends BasePlugin {
+	config = this.configs.use(presetSchema)
+
+	init() {
+		this.configs.onUpdate(this.config, () => {})
+	}
+	read() {
+		return this.configs.get(this.config)
+	}
+}
+
+it('retains both fork bindings when a schema returns a field already published by its sibling', async () => {
+	const source = PresetReader.nodeAddress('source')
+	const copy = PresetReader.nodeAddress('copy')
+	await using host = await createHost({
+		document: false,
+		plugins: [
+			{ plugin: PresetReader, forks: { source: { autoStart: true }, copy: { autoStart: true } } },
+		],
+	})
+	await host.start()
+	const registry = requirePluginService(host.ctx)
+	const sourceReader = registry.getInstance(source) as PresetReader
+	const copyReader = registry.getInstance(copy) as PresetReader
+	expect(await host.config.patch(source, { set: { label: 'preset' } })).toMatchObject({
+		application: 'applied',
+	})
+	sharedPreset = sourceReader.config
+	expect(await host.config.patch(copy, { set: { usePreset: true } })).toMatchObject({
+		application: 'applied',
+	})
+	expect(copyReader.config).toEqual(sourceReader.config)
+	expect(copyReader.config).not.toBe(sourceReader.config)
+	for (const instance of [sourceReader, copyReader])
+		expect(await instance.read()).toMatchObject({ ok: true, config: { label: 'preset' } })
+})

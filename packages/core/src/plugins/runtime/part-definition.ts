@@ -35,6 +35,23 @@ export type PluginPartDefinitionNode = Readonly<{
 
 export type PluginPartDefinitionTree = readonly PluginPartDefinitionNode[]
 
+export const EMPTY_PART_PATH: readonly string[] = Object.freeze([])
+export const NO_CONFIG_PARTS: Readonly<Record<string, true>> = Object.freeze({})
+const configKeysByParts = new WeakMap<PluginPartDefinitionTree, Readonly<Record<string, true>>>()
+
+/** Immediate child fields whose own declaration or descendants participate in config. */
+export function configPartKeys(parts: PluginPartDefinitionTree): Readonly<Record<string, true>> {
+	if (parts.length === 0) return NO_CONFIG_PARTS
+	const cached = configKeysByParts.get(parts)
+	if (cached) return cached
+	const entries = parts
+		.filter((part) => part.config !== undefined || configPartKeys(part.parts) !== NO_CONFIG_PARTS)
+		.map((part) => [part.fieldName, true] as const)
+	const keys = entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : NO_CONFIG_PARTS
+	configKeysByParts.set(parts, keys)
+	return keys
+}
+
 export type PluginPartsLoweringPayload = PluginLoweringHeader &
 	Readonly<{
 		readonly occurrences: readonly Readonly<{

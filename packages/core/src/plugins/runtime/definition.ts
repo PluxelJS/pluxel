@@ -19,7 +19,9 @@ import {
 	type PluginLoweringHeader,
 } from './lowering-abi'
 import {
+	configPartKeys,
 	consumePluginPartDefinitionTree,
+	EMPTY_PART_PATH,
 	type PartConfigDeclaration,
 	type PluginPartDefinitionTree,
 } from './part-definition'
@@ -471,6 +473,7 @@ function collectDependencyRequests(
 type ConfigNode = Readonly<{
 	readonly path: readonly string[]
 	readonly own?: PartConfigDeclaration
+	readonly childKeys: Readonly<Record<string, true>>
 	readonly children: readonly Readonly<{ readonly key: string; readonly node: ConfigNode }>[]
 }>
 
@@ -478,7 +481,7 @@ function createPluginConfigDefinition(
 	rootConfig: PartConfigDeclaration | undefined,
 	parts: PluginPartDefinitionTree,
 ): PluginConfigDefinition | undefined {
-	const root = buildConfigNode([], rootConfig, parts)
+	const root = buildConfigNode(EMPTY_PART_PATH, rootConfig, parts)
 	if (!root) return undefined
 	const declarations: Array<{ path: readonly string[]; declaration?: PartConfigDeclaration }> = []
 	const visit = (node: ConfigNode) => {
@@ -515,7 +518,8 @@ function buildConfigNode(
 		.filter((value): value is Readonly<{ key: string; node: ConfigNode }> => value !== undefined)
 	if (!own && children.length === 0) return undefined
 	return Object.freeze({
-		path: Object.freeze([...path]),
+		path,
+		childKeys: configPartKeys(parts),
 		...(own === undefined ? {} : { own }),
 		children: Object.freeze(children),
 	})
@@ -557,13 +561,12 @@ async function validateConfigNode(
 		return { issues: [{ message: 'Expected an object', path: node.path }] }
 	}
 	const record = candidate as Record<string, unknown>
-	const childKeys = new Set(node.children.map((child) => child.key))
 	const output: Record<string, unknown> = {}
 	const issues: StandardSchemaV1.Issue[] = []
 	if (node.own) {
 		const ownInput: Record<string, unknown> = {}
 		for (const [key, value] of Object.entries(record)) {
-			if (!childKeys.has(key)) ownInput[key] = value
+			if (!Object.hasOwn(node.childKeys, key)) ownInput[key] = value
 		}
 		try {
 			const ownResult = await node.own.schema['~standard'].validate(ownInput)

@@ -1,3 +1,4 @@
+import { NO_CONFIG_PARTS } from '../runtime/part-definition'
 import { isPluginInitializing } from './init-window'
 import {
 	immutableConfigRecord,
@@ -11,13 +12,13 @@ import type { ConfigUpdateListener, PluginOwnConfigResult } from './PluginConfig
 
 type ConfigRecord = Readonly<Record<string, unknown>>
 
-type ConfigFieldBinding = {
+export type ConfigFieldBinding = {
 	readonly schema: StandardSchemaV1
 	readonly target: Record<string, unknown>
 	readonly fieldName: string
 	readonly ctx: Context
 	readonly path: readonly string[]
-	readonly childKeys: ReadonlySet<string>
+	readonly childKeys: Readonly<Record<string, true>>
 	current: ConfigRecord
 	listener?: ConfigUpdateListener<Record<string, unknown>>
 }
@@ -25,7 +26,7 @@ type ConfigFieldBinding = {
 export type PluginConfigAccess = Readonly<{
 	owner: Context
 	path: readonly string[]
-	childKeys: ReadonlySet<string>
+	childKeys: Readonly<Record<string, true>>
 	signal: AbortSignal
 }>
 export type PluginConfigOperation =
@@ -82,16 +83,6 @@ export async function accessPluginConfig(
 		expectedManagedRevision,
 	)
 }
-type ConfigGenerationBinding = {
-	readonly fields: ConfigFieldBinding[]
-}
-
-type ConfigGenerationFrame = {
-	readonly plugin: object
-	readonly binding: ConfigGenerationBinding
-	closed: boolean
-}
-
 export type PluginConfigNotificationResult =
 	| Readonly<{ status: 'applied' }>
 	| Readonly<{ status: 'listener_not_registered'; path: readonly string[] }>
@@ -100,8 +91,6 @@ export type PluginConfigNotificationResult =
 	| Readonly<{ status: 'generation_changed' }>
 
 const fieldByValue = new WeakMap<object, ConfigFieldBinding>()
-const generationByPlugin = new WeakMap<object, ConfigGenerationBinding>()
-const generationFrames: ConfigGenerationFrame[] = []
 
 export function registerPluginConfigUpdateListener<T extends object>(
 	owner: Context,
@@ -136,35 +125,6 @@ export function registerPluginConfigUpdateListener<T extends object>(
 	binding.listener = listener as ConfigUpdateListener<Record<string, unknown>>
 }
 
-export function beginPluginConfigGeneration(plugin: object): ConfigGenerationFrame {
-	const frame: ConfigGenerationFrame = {
-		plugin,
-		binding: { fields: [] },
-		closed: false,
-	}
-	generationFrames.push(frame)
-	return frame
-}
-
-export function finishPluginConfigGeneration(frame: ConfigGenerationFrame): void {
-	const active = generationFrames.pop()
-	if (active !== frame || frame.closed) {
-		generationFrames.length = 0
-		throw new Error('[pluxel/core] Plugin config generation binding stack was corrupted')
-	}
-	frame.closed = true
-	generationByPlugin.set(frame.plugin, frame.binding)
-}
-
-export function abortPluginConfigGeneration(frame: ConfigGenerationFrame): void {
-	if (frame.closed) return
-	const active = generationFrames.pop()
-	frame.closed = true
-	if (active === frame) return
-	generationFrames.length = 0
-	throw new Error('[pluxel/core] Plugin config generation binding stack was corrupted')
-}
-
 export function assignPluginConfigField(input: {
 	schema: StandardSchemaV1
 	target: object
@@ -172,14 +132,10 @@ export function assignPluginConfigField(input: {
 	value: ConfigRecord
 	ctx: Context
 	path: readonly string[]
-	childKeys: readonly string[]
-}): void {
-	const frame = generationFrames.at(-1)
-	if (!frame || frame.closed) {
-		throw new Error('[pluxel/core] Plugin config field assignment has no active generation binding')
-	}
+	childKeys: Readonly<Record<string, true>>
+}): ConfigFieldBinding {
 	const target = input.target as Record<string, unknown>
-	const current = immutableConfigRecord(input.value)
+	const current = immutableConfigRecord(copyConfigField(input.value, input.childKeys))
 	const exposed = exposeConfigRecord(current)
 	target[input.fieldName] = exposed
 	const binding: ConfigFieldBinding = {
@@ -187,24 +143,26 @@ export function assignPluginConfigField(input: {
 		target,
 		fieldName: input.fieldName,
 		ctx: input.ctx,
-		path: Object.freeze([...input.path]),
-		childKeys: new Set(input.childKeys),
+		path: input.path,
+		childKeys: input.childKeys,
 		current,
 	}
 	configByOwner.set(input.ctx, binding)
-	frame.binding.fields.push(binding)
 	fieldByValue.set(exposed, binding)
+	return binding
 }
 
-export async function notifyPluginConfigGeneration(
-	plugin: object,
+export async function notifyPluginConfigFields(
+	owner: Context,
+	fields: readonly ConfigFieldBinding[] | undefined,
 	desired: ConfigRecord,
 ): Promise<PluginConfigNotificationResult> {
-	const generation = generationByPlugin.get(plugin)
-	if (!generation) {
-		throw new Error('[pluxel/core] Running Plugin generation has no config binding')
+	if (!fields) {
+		const binding = configByOwner.get(owner)
+		if (!binding) throw new Error('[pluxel/core] Running Plugin generation has no config binding')
+		fields = [binding]
 	}
-	const changed = generation.fields
+	const changed = fields
 		.map((field) => ({ field, desired: selectDeclarationSlice(desired, field) }))
 		.filter(({ field, desired: next }) => !configValueEqual(field.current, next))
 
@@ -258,16 +216,21 @@ function selectDeclarationSlice(
 			value && typeof value === 'object' ? (value as Record<string, unknown>)[segment] : undefined
 	}
 	const record = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-	if (binding.childKeys.size === 0) return record as ConfigRecord
-	const own: Record<string, unknown> = {}
-	for (const [key, item] of Object.entries(record)) {
-		if (!binding.childKeys.has(key)) own[key] = item
-	}
-	return Object.freeze(own)
+	return binding.childKeys === NO_CONFIG_PARTS
+		? (record as ConfigRecord)
+		: copyConfigField(record as ConfigRecord, binding.childKeys)
+}
+
+/** Each injected field needs a distinct identity, including two owners of the same schema. */
+function copyConfigField(record: ConfigRecord, childKeys: Readonly<Record<string, true>>) {
+	if (childKeys === NO_CONFIG_PARTS) return { ...record }
+	return Object.fromEntries(
+		Object.entries(record).filter(([key]) => !Object.hasOwn(childKeys, key)),
+	)
 }
 
 function publishConfigField(binding: ConfigFieldBinding, value: ConfigRecord): void {
-	binding.current = immutableConfigRecord(value)
+	binding.current = immutableConfigRecord(copyConfigField(value, NO_CONFIG_PARTS))
 	const exposed = exposeConfigRecord(binding.current)
 	binding.target[binding.fieldName] = exposed
 	fieldByValue.set(exposed, binding)

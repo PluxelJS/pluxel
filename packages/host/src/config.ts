@@ -1033,8 +1033,8 @@ export async function accessOwnPluginConfig(
 				throw error
 			}
 			if (
-				Object.keys(set ?? {}).some((key) => scope.childKeys.has(key)) ||
-				paths?.some((path) => scope.childKeys.has(path[0]!))
+				Object.keys(set ?? {}).some((key) => Object.hasOwn(scope.childKeys, key)) ||
+				paths?.some((path) => Object.hasOwn(scope.childKeys, path[0]!))
 			)
 				return {
 					ok: false,
@@ -1051,7 +1051,8 @@ export async function accessOwnPluginConfig(
 				operation.kind === 'reset' ? 'plugin-config-reset' : 'plugin-config-patch',
 				(current) => {
 					const all = operation.kind === 'reset' && paths === undefined
-					if (all && owningPath.length === 0 && scope.childKeys.size === 0) return null
+					if (all && owningPath.length === 0 && Object.keys(scope.childKeys).length === 0)
+						return null
 					const relative = all
 						? Object.keys(ownConfigSlice(scope, current) ?? {}).map((key) => [key])
 						: paths
@@ -1120,7 +1121,7 @@ export async function accessOwnPluginConfig(
 function pathBelongsTo(scope: PluginConfigAccess, path: readonly (string | number)[]): boolean {
 	return (
 		scope.path.every((part, index) => part === path[index]) &&
-		!scope.childKeys.has(String(path[scope.path.length]))
+		!Object.hasOwn(scope.childKeys, String(path[scope.path.length]))
 	)
 }
 function ownConfigSlice(
@@ -1130,7 +1131,9 @@ function ownConfigSlice(
 	let value: unknown = record
 	for (const key of scope.path) value = isConfigObject(value) ? value[key] : undefined
 	if (!isConfigObject(value)) return null
-	const own = Object.fromEntries(Object.entries(value).filter(([key]) => !scope.childKeys.has(key)))
+	const own = Object.fromEntries(
+		Object.entries(value).filter(([key]) => !Object.hasOwn(scope.childKeys, key)),
+	)
 	return immutableConfigRecord(own)
 }
 

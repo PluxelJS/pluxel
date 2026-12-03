@@ -6,6 +6,7 @@ import type { GraphBuildError } from '../../internal/di'
 import { createErr, createOk } from 'option-t/plain_result'
 import { requireConfigService } from '../../internal/config-service'
 import {
+	assignValidatedPluginConfig,
 	type BasePlugin,
 	getPluginGenerationContext,
 	type PluginCleanup,
@@ -47,7 +48,6 @@ import {
 	type CommitExecutionPlan,
 	type CommitSummary,
 } from './plugin-service/CommitPlan'
-import { assignValidatedPluginConfig } from './plugin-service/ConfigInjection'
 import { DependentClosureCollector } from './plugin-service/DependentClosureCollector'
 import { InstanceWatcherRegistry } from './plugin-service/InstanceWatcherRegistry'
 import { PluginAttachments, type AttachmentFailure } from './plugin-service/PluginAttachments'
