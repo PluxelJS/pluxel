@@ -276,6 +276,7 @@ it('rejects malformed resource declarations and publication under another owner'
 	}
 	lowerTestPlugin(Issuer)
 	const issuer = await host.start(Issuer.nodeAddress())
+	expect(Object.isFrozen(Object.getPrototypeOf(issuer.read))).toBe(true)
 	@Plugin()
 	class Republisher extends BasePlugin {
 		override init() {

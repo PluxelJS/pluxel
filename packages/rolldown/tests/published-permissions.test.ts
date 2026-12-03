@@ -176,6 +176,8 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 			).toEqual([])
 		}
 		const emitted = (name: keyof typeof sources) => output[name].map(({ code }) => code).join('\n')
+		for (const name of ['token', 'scope', 'context'] as const)
+			expect(emitted(name)).not.toContain('Expected a protected operation implementation')
 		expect(emitted('token')).toMatch(/Perm/)
 		expect(emitted('token')).not.toMatch(/function (scope|actions|subject)\b/)
 		expect(emitted('scope')).toMatch(/function scope\b/)

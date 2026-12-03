@@ -45,7 +45,7 @@ export interface OperationConfig<F extends OperationBody> {
 const deadlineReached = Symbol('Operation deadline reached')
 const refused = Object.freeze({ code: 'FORBIDDEN' as const, message: 'Permission denied' })
 
-export class ProtectedOperation<F extends OperationBody> extends CommandOperation<
+class ProtectedOperation<F extends OperationBody> extends CommandOperation<
 	Input<F>,
 	Value<F>,
 	Failure<F>
@@ -154,8 +154,12 @@ export class ProtectedOperation<F extends OperationBody> extends CommandOperatio
 			throw cause
 		})
 	}
-
-	static {
-		Object.freeze(ProtectedOperation.prototype)
-	}
 }
+
+export type { ProtectedOperation }
+
+// Keep the freeze with the constructor so token-only imports can discard both.
+export const ProtectedOperationConstructor = /* @__PURE__ */ (() => {
+	Object.freeze(ProtectedOperation.prototype)
+	return ProtectedOperation
+})()

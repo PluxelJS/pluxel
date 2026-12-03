@@ -41,7 +41,7 @@ import {
 } from './definition'
 import { ScopeRegistry, type ScopeRegistration } from './scope'
 import { PermissionEngineError, type Perm, type PermissionEngine } from './token'
-import { ProtectedOperation } from './operation'
+import { ProtectedOperationConstructor } from './operation'
 import { operationIssuer } from '../commands/operation'
 
 export type { InMemoryDecision } from './access'
@@ -242,7 +242,7 @@ export class PermissionDirectory {
 				const resource = scope && { ...scope }
 				ActionHandle.read(publisher, action)
 				if (resource) this.#registry.assertKey(resource.key)
-				return new ProtectedOperation(
+				return new ProtectedOperationConstructor(
 					operationIssuer,
 					publisher.generation.ctx,
 					{ action, scope: resource, execute },
