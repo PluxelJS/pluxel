@@ -73,8 +73,10 @@ function indexSchema(root: JsonSchema) {
 }
 
 export function schemaReferences(root: JsonSchema) {
-	const targets = indexSchema(root)
+	// The MCP projection rewrites mutable IDs in place after capturing its resolver.
+	let targets = isStrictJsonSnapshot(root) ? undefined : indexSchema(root)
 	function resolve(reference: string): JsonSchema {
+		targets ??= indexSchema(root)
 		const target = targets.get(reference)
 		if (!target) throw new TypeError(`Unresolved schema reference ${JSON.stringify(reference)}`)
 		return target

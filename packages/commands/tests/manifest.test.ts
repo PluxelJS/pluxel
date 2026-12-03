@@ -91,3 +91,23 @@ it('rewrites named references for MCP object tools and detects normalization con
 	})
 	expect(() => projectCommandTools(colliding)).toThrow('conflicts')
 })
+
+it('resolves a nested MCP reference after its earlier declaration is rewritten', async () => {
+	const manifest = await createCommandManifest({
+		notes: {
+			find: {
+				...descriptor,
+				inputSchema: {
+					type: 'object',
+					$defs: { Key: { $id: 'Key', type: 'string' } },
+					properties: { id: { $ref: 'Key' } },
+				},
+			},
+		},
+	})
+	const [projected] = projectCommandTools(manifest)
+	expect(projected!.tool.inputSchema.properties).toEqual({
+		id: { $ref: '#/$defs/contract/$defs/Key' },
+	})
+	expect(manifest.commands[0]!.inputSchema.$defs).toEqual({ Key: { $id: 'Key', type: 'string' } })
+})

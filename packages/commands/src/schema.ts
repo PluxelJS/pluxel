@@ -245,16 +245,20 @@ function assertValidDefaults(schema: Schema, references: TSchema[]): void {
 function collectSchemaReferences(schema: Schema): TSchema[] {
 	const references: TSchema[] = []
 	const pointers = new Set<string>()
-	const targets = new Map<string, TSchema>()
-	visitSchema(schema, (node, path) => {
+	visitSchema(schema, (node) => {
 		const current = node as TSchema
 		if (typeof current[Kind] !== 'string') return
-		targets.set(schemaPointer(path), current)
 		if (typeof current.$id === 'string') references.push(current)
 		if (typeof current.$ref === 'string' && current.$ref.startsWith('#')) pointers.add(current.$ref)
 	})
+	if (pointers.size === 0) return references
 	// TypeBox resolves by ID. Give a referenced JSON Pointer a private alias in the execution
 	// plan so public schemas keep their authored IDs and remain self contained.
+	const targets = new Map<string, TSchema>()
+	visitSchema(schema, (node, path) => {
+		const current = node as TSchema
+		if (typeof current[Kind] === 'string') targets.set(schemaPointer(path), current)
+	})
 	for (const path of pointers) {
 		const target = targets.get(path)
 		if (!target) throw new SchemaReferenceError(path)
