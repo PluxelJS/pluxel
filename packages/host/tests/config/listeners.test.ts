@@ -268,6 +268,15 @@ class RichOwner extends BasePlugin {
 	}
 }
 
+it('rejects the first managed config read after the generation stops', async () => {
+	await using host = await createHost({ document: false, plugins: [{ plugin: RichOwner }] })
+	const node = RichOwner.nodeAddress()
+	await host.startNode(node)
+	const instance = requirePluginService(host.ctx).getInstance(node) as RichOwner
+	await host.stopNode(node)
+	expect(await instance.view()).toMatchObject({ ok: false, code: 'generation_changed' })
+})
+
 it('conditionally persists the owner slice, isolates rich values, and retries a failed revision', async () => {
 	await using host = await createHost({
 		document: false,

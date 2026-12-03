@@ -5,13 +5,14 @@ import {
 	exposeConfigRecord,
 } from '../../services/config/immutable'
 import type { Context } from '../../context/Context'
-import { enterOwnerInvocation, ownerInvocationSignal } from '../../internal/owner-invocations'
+import { enterOwnerInvocation, openOwnerInvocationSignal } from '../../internal/owner-invocations'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ConfigUpdateListener, PluginOwnConfigResult } from './PluginConfigs'
 
 type ConfigRecord = Readonly<Record<string, unknown>>
 
 type ConfigFieldBinding = {
+	readonly schema: StandardSchemaV1
 	readonly target: Record<string, unknown>
 	readonly fieldName: string
 	readonly ctx: Context
@@ -38,10 +39,7 @@ type ConfigAccessHandler = (
 	expectedManagedRevision?: string,
 ) => Promise<PluginOwnConfigResult<Record<string, unknown>>>
 const hostAccess = new WeakMap<Context, ConfigAccessHandler>()
-const configByOwner = new WeakMap<
-	Context,
-	{ scope: PluginConfigAccess; schema: StandardSchemaV1; field: ConfigFieldBinding }
->()
+const configByOwner = new WeakMap<Context, ConfigFieldBinding>()
 
 export function installPluginConfigAccess(ctx: Context, handler: ConfigAccessHandler): void {
 	hostAccess.set(ctx.root, handler)
@@ -56,7 +54,7 @@ export async function accessPluginConfig(
 	if (
 		!owner ||
 		!binding ||
-		(selection !== binding.schema && fieldByValue.get(selection) !== binding.field)
+		(selection !== binding.schema && fieldByValue.get(selection) !== binding)
 	) {
 		return {
 			ok: false,
@@ -64,7 +62,8 @@ export async function accessPluginConfig(
 			message: 'Config access requires this Plugin or Part’s schema or injected field.',
 		}
 	}
-	if (binding.scope.signal.aborted)
+	const signal = openOwnerInvocationSignal(owner)
+	if (!signal)
 		return {
 			ok: false,
 			code: 'generation_changed',
@@ -77,7 +76,11 @@ export async function accessPluginConfig(
 			code: 'mutation_rejected',
 			message: 'This root has no managed config writer.',
 		}
-	return handler(binding.scope, operation, expectedManagedRevision)
+	return handler(
+		{ owner, path: binding.path, childKeys: binding.childKeys, signal },
+		operation,
+		expectedManagedRevision,
+	)
 }
 type ConfigGenerationBinding = {
 	readonly fields: ConfigFieldBinding[]
@@ -113,9 +116,7 @@ export function registerPluginConfigUpdateListener<T extends object>(
 	}
 	const registered = configByOwner.get(owner)
 	const binding =
-		registered && Object.is(registered.schema, current)
-			? registered.field
-			: fieldByValue.get(current)
+		registered && Object.is(registered.schema, current) ? registered : fieldByValue.get(current)
 	if (!binding) {
 		throw new TypeError(
 			"[pluxel/core] configs.onUpdate() must receive this generation's injected config field",
@@ -182,6 +183,7 @@ export function assignPluginConfigField(input: {
 	const exposed = exposeConfigRecord(current)
 	target[input.fieldName] = exposed
 	const binding: ConfigFieldBinding = {
+		schema: input.schema,
 		target,
 		fieldName: input.fieldName,
 		ctx: input.ctx,
@@ -189,16 +191,7 @@ export function assignPluginConfigField(input: {
 		childKeys: new Set(input.childKeys),
 		current,
 	}
-	configByOwner.set(input.ctx, {
-		scope: {
-			owner: input.ctx,
-			path: binding.path,
-			childKeys: binding.childKeys,
-			signal: ownerInvocationSignal(input.ctx),
-		},
-		schema: input.schema,
-		field: binding,
-	})
+	configByOwner.set(input.ctx, binding)
 	frame.binding.fields.push(binding)
 	fieldByValue.set(exposed, binding)
 }

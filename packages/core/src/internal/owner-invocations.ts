@@ -155,6 +155,13 @@ export function ownerInvocationSignal(owner: Context): AbortSignal {
 	return requireOwnerInvocationGate(owner).signal
 }
 
+/** A first access after withdrawal must not create a new lifetime for the stopped owner. */
+export function openOwnerInvocationSignal(owner: Context): AbortSignal | undefined {
+	if (closedOwners.has(owner)) return undefined
+	const gate = requireOwnerInvocationGate(owner)
+	return gate.closed ? undefined : gate.signal
+}
+
 /** Observe generation closure synchronously without taking a drain lease. */
 export function ownerInvocationLifetime(owner: Context): OwnerInvocationLifetime {
 	return requireOwnerInvocationGate(owner)

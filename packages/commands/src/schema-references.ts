@@ -1,4 +1,4 @@
-import { sameJsonFact } from './internal/json'
+import { isStrictJsonSnapshot, sameJsonFact } from './internal/json'
 
 export type JsonSchema = Record<string, unknown>
 
@@ -58,18 +58,29 @@ export function normalizeRepeatedSchemaIds(root: JsonSchema): void {
 	for (const node of repeated) delete node.$id
 }
 
-export function schemaReferences(root: JsonSchema) {
+const referenceIndexes = new WeakMap<JsonSchema, ReadonlyMap<string, JsonSchema>>()
+
+function indexSchema(root: JsonSchema) {
+	const cached = referenceIndexes.get(root)
+	if (cached) return cached
 	const targets = new Map<string, JsonSchema>()
 	visitSchema(root, (node, path) => {
 		targets.set(schemaPointer(path), node)
 		if (typeof node.$id === 'string' && !targets.has(node.$id)) targets.set(node.$id, node)
 	})
+	if (isStrictJsonSnapshot(root)) referenceIndexes.set(root, targets)
+	return targets
+}
+
+export function schemaReferences(root: JsonSchema) {
+	const targets = indexSchema(root)
 	function resolve(reference: string): JsonSchema {
 		const target = targets.get(reference)
 		if (!target) throw new TypeError(`Unresolved schema reference ${JSON.stringify(reference)}`)
 		return target
 	}
 	function chain(node: JsonSchema): readonly JsonSchema[] {
+		if (typeof node.$ref !== 'string') return [node]
 		const seen = new Set<JsonSchema>()
 		while (true) {
 			if (seen.has(node))
