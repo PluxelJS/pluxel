@@ -67,7 +67,9 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 `DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
 
-`js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。文本写入先检查源修订，按需用 YAML concrete syntax tree 定位变化字段并替换，随后重新读取候选并验证语义差异。无法准确定位或有未接纳的外部编辑时保留原文。原子替换仍需写出整个文件。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
+`js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。
+
+第一次查询行列时，文档快照为自己的原文构造完整的 YAML 具体语法树。后续查询和编辑复用这棵树。直接保存已有节点时，如果仅修改一个既有的顶层 `config` 字段，编辑器优先处理该字段的块映射条目。多节点文档也可按整个节点编辑。两种片段都从解析器取得原文边界，沿用整份原文的换行约定。边界不明确时使用完整语法树。写入前重新解析整份候选，核对所有节点和策略，并再次检查底层文档修订。成功后原子替换整个文件。候选和外部修改各自使用新原文的位置。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
 `host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。移除时先停止节点并结算其他服务的清理，随后一次写入 config 与策略的删除；声明的部署意图需要显式覆盖时，文件保留相应布尔禁用记录。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验通过 `host.config.status(node)` 取得的节点修订。两个条件在副作用前核对。其他服务的清理失败保留已停止的 fork，部署文档写入未确认时返回 `persistence_failed/unknown`。已部署 fork 的初始配置相同时可以重试，后续编辑使用配置用例。
 
@@ -128,7 +130,7 @@ Management catalog.statePolicy 附带同一 committed view 的 managedRevision�
 
 ## Running generation notification
 
-Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 注册一次 generation-bound listener。field 同时提供类型和运行时 identity；registration 不进入 metadata，也不返回 disposer，随 rollback/stop/restart/replacement/shutdown 撤销。
+Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 注册一次 generation-bound listener。每个 owner 的注入字段有独立的顶层对象身份，包括 schema 返回同一份只读预设的情况。不可变的 Part 子键按声明复用；字段、listener 和撤回信号归属具体运行代。registration 随 rollback/stop/restart/replacement/shutdown 撤销。
 
 Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
@@ -181,22 +183,22 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 
 ## 性能测量
 
-每个样本启动一个新的 Vitest 进程，创建 Host、启动指定节点，再修改一个正在运行的节点的字符串字段并等待采用回执。1,000 个 fork 来自同一个已注册的 Bot 定义，每个节点保存一个字符串和一个带 `!bigint` 标签的游标。基准检查实际运行数、写后的游标、回执及其余 999 个节点的原文。节点的初始化仅注册更新监听器。
+PR 的[同机版本对比](TESTING.md#core-与-host-配置基准)覆盖小配置、单节点大值和分布在多节点的配置。以下独立基准测量接近文件预算及大批活跃节点时的成本。每个样本启动一个新的 Vitest 进程，创建 Host、启动指定节点，再修改一个正在运行的节点的字符串字段并等待采用回执。1,000 个 fork 来自同一个已注册的 Bot 定义，每个节点保存一个字符串和一个带 `!bigint` 标签的游标。基准检查实际运行数、写后的游标、回执及其余 999 个节点的原文。节点的初始化仅注册更新监听器。
 
 在 Linux x86-64、Intel Core i5-11400H、Node.js 24.22.2、Vitest 5.0.5 上，每个后端轮换运行四种场景各 5 次。表格记录中位数 [最小值–最大值]，耗时单位为毫秒。准备对应 `createHost()`，就绪累计到 `host.start()` 完成，保存对应 `host.config.patch()` 到确认采用。RSS 是截至保存完成时测试进程的峰值，包含 Vitest、模块和测试输入。
 
 | 文档后端    | 文件字节数 | 活跃节点 |       准备 ms |       就绪 ms |       保存 ms |  峰值 RSS MiB |
 | ----------- | ---------: | -------: | ------------: | ------------: | ------------: | ------------: |
-| 内存        |    928,904 |       10 | 251 [240–386] | 326 [314–461] | 121 [111–157] | 181 [181–182] |
-| 内存        |    927,914 |    1,000 | 258 [231–478] | 447 [412–800] | 139 [117–204] | 196 [196–197] |
-| 内存        |  8,360,904 |       10 | 339 [291–361] | 425 [368–447] | 189 [169–195] | 213 [212–215] |
-| 内存        |  8,359,914 |    1,000 | 385 [316–518] | 660 [537–864] | 232 [186–286] | 256 [254–256] |
-| Node / ext4 |    928,904 |       10 | 286 [197–365] | 391 [278–472] | 145 [114–171] | 200 [196–206] |
-| Node / ext4 |    927,914 |    1,000 | 295 [202–387] | 554 [380–683] | 142 [126–181] | 218 [215–233] |
-| Node / ext4 |  8,360,904 |       10 | 385 [326–514] | 457 [393–613] | 291 [263–376] | 316 [312–324] |
-| Node / ext4 |  8,359,914 |    1,000 | 384 [357–510] | 600 [546–901] | 275 [224–905] | 336 [326–344] |
+| 内存        |    928,904 |       10 | 157 [147–206] | 200 [188–257] |    84 [80–99] | 187 [186–188] |
+| 内存        |    927,914 |    1,000 | 176 [165–206] | 309 [295–335] |   94 [91–101] | 200 [200–202] |
+| 内存        |  8,360,904 |       10 | 219 [199–221] | 262 [239–265] | 159 [154–163] | 218 [218–219] |
+| 内存        |  8,359,914 |    1,000 | 213 [206–237] | 332 [324–364] | 154 [151–171] | 232 [232–233] |
+| Node / ext4 |    928,904 |       10 | 168 [154–199] | 233 [216–270] | 117 [105–154] | 219 [219–220] |
+| Node / ext4 |    927,914 |    1,000 | 185 [169–194] | 334 [301–369] | 129 [120–710] | 269 [265–271] |
+| Node / ext4 |  8,360,904 |       10 | 229 [223–255] | 271 [266–305] | 211 [191–262] | 313 [300–331] |
+| Node / ext4 |  8,359,914 |    1,000 | 247 [230–268] | 366 [347–393] | 219 [203–231] | 333 [331–341] |
 
-大输入约占 8 MiB 文档预算的 99.7%。内存后端通过 Map 保存字符串。Node 后端使用内置 FS 文档存储，在 NVMe 的 ext4 挂载上读写，同目录临时文件关闭后原子替换；输入在每次计时前刚写入，读取可命中 OS 页缓存。两组均排除 Node 启动、模块导入、样本构造和 Host 释放。本机同期运行工作区检查，样本跨度反映了调度波动。真实部署中的冷盘、网络挂载、多个不同插件的模块发现和业务初始化需要在目标部署上另测。
+大输入约占 8 MiB 文档预算的 99.7%。内存后端通过 Map 保存字符串。Node 后端使用内置 FS 文档存储，在 NVMe 的 ext4 挂载上读写，同目录临时文件关闭后原子替换；输入在每次计时前刚写入，读取可命中 OS 页缓存。两组均排除 Node 启动、模块导入、样本构造和 Host 释放。每个组合保留五次观测的跨度。真实部署中的冷盘、网络挂载、多个不同插件的模块发现和业务初始化需要在目标部署上另测。
 
 复现时在 `packages/host` 运行 `vp test bench --run --silent=false --reporter=verbose bench/deployment.bench.ts`。用 `PLUXEL_BENCH_ACTIVE` 选择 10 或 1000 个活跃节点，`PLUXEL_BENCH_FIELD_BYTES` 选择每个字符串 768 或 8200 字节。指定 `PLUXEL_BENCH_FS_DIR` 为目标卷上已有目录即可测量内置 FS，每次运行后删除该次测试的临时目录。每个进程输出一条含原始计时和 RSS 的 JSON。
 
