@@ -65,11 +65,11 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 应用的 `document?: false | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`false` 表示会话输入，`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
 
-`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
+`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。重新读取的原文与已接纳文本完全相等时复用该修订。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
 
 `js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。
 
-第一次查询行列时，文档快照为自己的原文构造完整的 YAML 具体语法树。后续查询和编辑复用这棵树。直接保存已有节点时，如果仅修改一个既有的顶层 `config` 字段，编辑器优先处理该字段的块映射条目。多节点文档也可按整个节点编辑。两种片段都从解析器取得原文边界，沿用整份原文的换行约定。边界不明确时使用完整语法树。写入前重新解析整份候选，核对所有节点和策略，并再次检查底层文档修订。成功后原子替换整个文件。候选和外部修改各自使用新原文的位置。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
+第一次查询行列时，文档快照为自己的原文构造完整的 YAML 具体语法树。后续查询和编辑复用这棵树。直接保存已有节点时，如果仅修改一个既有的顶层 `config` 字段，编辑器优先处理该字段的块映射条目。单行标量的解析范围明确时，仅替换标量本身。缺文件时，首次保存可从 Host 的标准空文档直接生成候选。多节点文档也可按整个节点编辑。两种片段都从解析器取得原文边界，沿用整份原文的换行约定。边界不明确时使用完整语法树。离线批改按顺序验证每条修改，所有目标最终恢复原值时直接复用原文。确有变更时，写入前重新解析整份候选，核对所有节点和策略，并再次检查底层文档修订。成功后原子替换整个文件。候选和外部修改各自使用新原文的位置。 [部署编解码器](../packages/host/src/deployment-yaml.ts) · [源文编辑](../packages/host/src/deployment-edit.ts)
 
 `host.forks.ensure(node, {config, autoStart})` 在图协调队列里验证整个 fork 输入，把初始配置和部署策略一次写入，再在图提交时发布确认快照。移除时先停止节点并结算其他服务的清理，随后一次写入 config 与策略的删除；声明的部署意图需要显式覆盖时，文件保留相应布尔禁用记录。创建或移除 fork 时，`expectedManagedRevision` 核验策略域，`expectedConfigManagedRevision` 核验通过 `host.config.status(node)` 取得的节点修订。两个条件在副作用前核对。其他服务的清理失败保留已停止的 fork，部署文档写入未确认时返回 `persistence_failed/unknown`。已部署 fork 的初始配置相同时可以重试，后续编辑使用配置用例。
 

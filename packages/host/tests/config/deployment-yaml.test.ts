@@ -9,6 +9,7 @@ import { deploymentEntryRanges } from '../../src/deployment-edit'
 import {
 	DeploymentDocumentError,
 	DeploymentFile,
+	emptyDeploymentText,
 	parseDeploymentDocument,
 } from '../../src/deployment-document'
 import { createDocumentStorage } from '../support/document-storage'
@@ -180,6 +181,101 @@ it('uses the whole document line ending when editing a node with different line 
 	await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
 	document.locate(['pluginNodes', ref])
 	await expect(document.edit(next, ref)).resolves.toMatchObject({ text: expected })
+})
+
+it('replaces only the inline scalar token and preserves quoted keys, padding and comments', async () => {
+	const ref = 'package:demo::Bot'
+	for (const [old, value] of [
+		['old', '中 🐟'],
+		['"old"', 'true'],
+		["'quoted ''value'''", 19n],
+		["''", 'one\ntwo'],
+	] as const) {
+		const prefix = `\uFEFFversion: 1\r\npluginNodes:\r\n  '${ref}':\r\n    config:\r\n      "la\\u0062el":\t`
+		const suffix = ' \t# 保留\r\n      peer: !!binary YWI= # keep\r\n'
+		const doc = parseDeploymentDocument(prefix + old + suffix)
+		const next = structuredClone(doc.tree)
+		const config = next.pluginNodes![ref]!.config as Record<string, unknown>
+		config.label = value
+		const expected = prefix + (await dumpDeploymentYaml(value)) + suffix
+		await expect(doc.edit(next, ref)).resolves.toMatchObject({ text: expected })
+		doc.locate(['pluginNodes', ref, 'config', 'label'])
+		await expect(doc.edit(next, ref)).resolves.toMatchObject({ text: expected })
+	}
+})
+
+it('uses full editing rules for scalar line endings and trailing whitespace', async () => {
+	const ref = 'package:demo::Bot'
+	const source = `version: 1\r\npluginNodes:\n  '${ref}':\n    config:\n      label: old   \n`
+	const doc = parseDeploymentDocument(source)
+	const next = { version: 1 as const, pluginNodes: { [ref]: { config: { label: 'new' } } } }
+	const expected = source.replace('old   \n', 'new\r\n')
+	await expect(doc.edit(next, ref)).resolves.toMatchObject({ text: expected })
+	doc.locate(['version'])
+	await expect(doc.edit(next, ref)).resolves.toMatchObject({ text: expected })
+})
+
+it('builds the first fields from the version seed in the same order as a located edit', async () => {
+	const next = {
+		policy: { startTimeoutMs: 50 },
+		pluginNodes: { 'package:demo::A': { config: { label: '中 🐟', id: 12n } } },
+		version: 1 as const,
+	}
+	for (const seed of [emptyDeploymentText, '# operator\nversion: 1\n', '\uFEFFversion: 1\r\n']) {
+		const doc = parseDeploymentDocument(seed)
+		const fresh = await doc.edit(next)
+		doc.locate(['version'])
+		const located = await doc.edit(next)
+		expect(located.text).toBe(fresh.text)
+		expect(fresh.text.startsWith(seed)).toBe(true)
+		expect(fresh.tree).toEqual(next)
+	}
+})
+
+it.each([2, 3])(
+	'detects an external first creation on storage read %i before writing',
+	async (conflictAt) => {
+		const disk = createDocumentStorage()
+		let reads = 0,
+			writes = 0
+		const external = '# 已部署\nversion: 1\n'
+		const file = new DeploymentFile({
+			...disk,
+			async getText(key) {
+				if (++reads === conflictAt) await disk.put(key, external)
+				return disk.getText(key)
+			},
+			async put(key, value) {
+				writes++
+				await disk.put(key, value)
+			},
+		})
+		await file.loaded()
+		await expect(file.writeConfig(Deployed.nodeAddress(), { id: 3n })).rejects.toMatchObject({
+			code: 'revision_conflict',
+		})
+		expect(writes).toBe(0)
+		expect(await disk.getText('pluxel.yaml')).toBe(external)
+	},
+)
+
+it('restores the confirmed revision when an externally pending policy reverts', async () => {
+	const disk = createDocumentStorage()
+	await disk.put('pluxel.yaml', emptyDeploymentText)
+	const file = new DeploymentFile(disk)
+	await file.loaded()
+	const original = file.observation.revision!
+	await disk.put('pluxel.yaml', emptyDeploymentText + 'policy: { startTimeoutMs: 100 }\n')
+	expect(await file.readExternal()).toBeUndefined()
+	const pending = file.observation.revision!
+	expect(pending).not.toBe(original)
+	await disk.put('pluxel.yaml', emptyDeploymentText)
+	await expect(file.readExternal(true, pending)).rejects.toMatchObject({
+		code: 'revision_conflict',
+		revision: original,
+	})
+	expect(file.observation).toEqual({ state: 'confirmed', revision: original })
+	await expect(file.readExternal(true, original)).resolves.toBeUndefined()
 })
 
 it.each([

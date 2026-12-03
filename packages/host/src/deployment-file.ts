@@ -11,7 +11,7 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { exposeConfigRecord } from '@pluxel/core/internal'
+import { configValueEqual, exposeConfigRecord, prepareConfigValue } from '@pluxel/core/internal'
 import { assertDataObject, changeConfigInput } from './config-records'
 import {
 	emptyDeploymentText,
@@ -167,9 +167,17 @@ export async function patchDeploymentConfig(
 	let text = initial
 	if (changed.size > 0) {
 		const next = replaceDeploymentConfigs(document.tree, [...changed.values()])
-		const onlyNode = changed.size === 1 ? changed.keys().next().value : undefined
-		const edited = await document.edit(next, onlyNode)
-		text = edited.text
+		const unchanged = [...changed].every(([ref, { config }]) =>
+			configValueEqual(document.tree.pluginNodes?.[ref]?.config ?? null, config),
+		)
+		if (unchanged) {
+			// Preserve deferred attachment and collection-key checks when reusing the original YAML.
+			await Promise.all([prepareConfigValue(document.tree), prepareConfigValue(next)])
+		} else {
+			const onlyNode = changed.size === 1 ? changed.keys().next().value : undefined
+			const edited = await document.edit(next, onlyNode)
+			text = edited.text
+		}
 	}
 	let preview: string | undefined
 	const draft = Object.freeze({

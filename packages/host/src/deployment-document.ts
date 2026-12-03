@@ -21,6 +21,7 @@ import {
 	locateDeploymentField,
 } from './deployment-edit'
 import {
+	dumpDeploymentYaml,
 	isDeploymentMapping,
 	loadDeploymentYaml,
 	YamlDocumentSizeError,
@@ -297,7 +298,7 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 
 export const DEPLOYMENT_FILENAME = 'pluxel.yaml'
 export const emptyDeploymentText = 'version: 1\n'
-type ReadDocument = DeploymentDocument & { text: string | undefined }
+type ReadDocument = DeploymentDocument & { readonly text: string | undefined }
 type ConfigWrite = Readonly<{
 	owner: PluginNodeAddress
 	config: Readonly<Fields> | null
@@ -317,6 +318,12 @@ async function editDeploymentDocument(
 		if (!configValueEqual(parsed.tree, next))
 			throw new Error('YAML edit changed unrelated input; original file preserved')
 		return { ...parsed, text }
+	}
+	if (unindexedText === emptyDeploymentText && next.version === 1) {
+		const { version: _version, ...additions } = next
+		const content =
+			Object.keys(additions).length > 0 ? (await dumpDeploymentYaml(additions)) + '\n' : ''
+		return verify(emptyDeploymentText + content)
 	}
 	if (unindexedText !== undefined && ref && before.pluginNodes?.[ref] && next.pluginNodes?.[ref]) {
 		try {
@@ -343,7 +350,7 @@ async function editDeploymentDocument(
 
 export class DeploymentFile {
 	private readonly ready: Promise<void>
-	private accepted?: ReadDocument
+	private accepted?: ReadDocument & { readonly revision: string }
 	observation: DeploymentObservation = { state: 'session' }
 	constructor(readonly storage: HostDocumentStorage) {
 		this.ready = storage.getText(DEPLOYMENT_FILENAME).then((text) => {
@@ -356,8 +363,10 @@ export class DeploymentFile {
 		return this.accepted!
 	}
 	confirm(doc: ReadDocument) {
-		this.accepted = doc
-		this.observation = { state: 'confirmed', revision: hash(doc.text) }
+		const revision =
+			this.accepted && this.accepted.text === doc.text ? this.accepted.revision : hash(doc.text)
+		this.accepted = { ...doc, revision }
+		this.observation = { state: 'confirmed', revision }
 	}
 	reject(error: unknown) {
 		this.observation = {
@@ -368,14 +377,14 @@ export class DeploymentFile {
 	}
 	async readExternal(explicit = false, expectedRevision?: string) {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
-		const same = text === this.accepted?.text
-		const revision = hash(text)
-		if (same) {
-			if (this.observation.state !== 'confirmed') this.confirm(this.accepted!)
-			if (expectedRevision !== undefined && expectedRevision !== revision)
-				throw new DeploymentRevisionConflict(revision)
+		const accepted = this.accepted!
+		if (text === accepted.text) {
+			if (this.observation.state !== 'confirmed') this.confirm(accepted)
+			if (expectedRevision !== undefined && expectedRevision !== accepted.revision)
+				throw new DeploymentRevisionConflict(accepted.revision)
 			return undefined
 		}
+		const revision = hash(text)
 		this.observation = { state: 'unknown', revision }
 		const doc = { ...parseDeploymentDocument(text ?? emptyDeploymentText), text }
 		const policyChanged = !configValueEqual(doc.policy, this.accepted!.policy)
@@ -417,7 +426,7 @@ export class DeploymentFile {
 		try {
 			await this.storage.put(DEPLOYMENT_FILENAME, draft.text!)
 		} catch (error) {
-			this.observation = { state: 'unknown', revision: hash(before.text) }
+			this.observation = { state: 'unknown', revision: before.revision }
 			throw error
 		}
 		this.confirm(draft)

@@ -87,8 +87,8 @@ function findBlockPair(text: string, events: Event[], map: number, name: string)
 	return undefined
 }
 
-/** A single-line implicit key starts after indentation and ends just before its colon. */
-function mappingLine(text: string, event: Event): number | undefined {
+/** Parser offsets exclude the delimiters of quoted scalars. */
+function inlineScalar(text: string, event: Event) {
 	if (
 		event.type !== EVENT_ID.SCALAR ||
 		event.valueStart < 0 ||
@@ -100,12 +100,19 @@ function mappingLine(text: string, event: Event): number | undefined {
 		event.style === SCALAR_STYLE.SINGLE_QUOTED || event.style === SCALAR_STYLE.DOUBLE_QUOTED
 	if (!quoted && event.style !== SCALAR_STYLE.PLAIN) return undefined
 	const start = event.valueStart - Number(quoted)
+	const end = event.valueEnd + Number(quoted)
 	const line = lineStart(text, start)
-	if (!/^ *$/.test(text.slice(line, start)) || lineStart(text, event.valueEnd - 1) !== line)
-		return undefined
-	let colon = event.valueEnd + Number(quoted)
+	if (start >= end || lineStart(text, end - 1) !== line) return undefined
+	return { start, end, line }
+}
+
+/** A single-line implicit key starts after indentation and ends just before its colon. */
+function mappingLine(text: string, event: Event): number | undefined {
+	const token = inlineScalar(text, event)
+	if (!token || !/^ *$/.test(text.slice(token.line, token.start))) return undefined
+	let colon = token.end
 	while (text[colon] === ' ' || text[colon] === '\t') colon++
-	return text[colon] === ':' ? line : undefined
+	return text[colon] === ':' ? token.line : undefined
 }
 
 /** Each block entry ends at its next sibling, or inherits the enclosing entry's end. */
@@ -123,7 +130,8 @@ export function* deploymentEntryRanges(text: string, path: readonly string[]) {
 		if (start === undefined || boundary === undefined || start >= boundary) return
 		map = pair.value
 		end = boundary
-		yield { start, end, block: isPlainBlock(events[map]!) }
+		const value = events[map]!
+		yield { start, end, value, block: isPlainBlock(value) }
 	}
 }
 
@@ -141,6 +149,17 @@ function changedConfigField(before: unknown, after: unknown) {
 	return field
 }
 
+/** Replacing only the scalar must preserve the same line ending and comment as a full edit. */
+function inlineValueRange(text: string, keyLine: number, value: Event) {
+	const token = inlineScalar(text, value)
+	if (!token || token.line !== keyLine) return undefined
+	const newline = text.indexOf('\n', token.end)
+	const crlf = newline >= 0 && text[newline - 1] === '\r'
+	if (newline >= 0 && !crlf && text.includes('\r\n')) return undefined
+	const tail = text.slice(token.end, newline < 0 ? text.length : newline - Number(crlf))
+	return tail === '' || /^[ \t]+#[^\r\n]*$/.test(tail) ? token : undefined
+}
+
 export async function editDeploymentNodeText(
 	text: string,
 	ref: string,
@@ -153,6 +172,14 @@ export async function editDeploymentNodeText(
 	const path = ['pluginNodes', ref]
 	if (field) path.push('config', field.key)
 	const [, node, , leaf] = deploymentEntryRanges(text, path)
+	if (field && leaf && (field.after === null || typeof field.after !== 'object')) {
+		const token = inlineValueRange(text, leaf.start, leaf.value)
+		if (token) {
+			const encoded = await dumpDeploymentYaml(field.after)
+			if (!encoded.includes('\n'))
+				return text.slice(0, token.start) + encoded + text.slice(token.end)
+		}
+	}
 	const span = leaf ?? (hasPeers && node?.block ? node : undefined)
 	if (!span) return undefined
 	const change = leaf && field ? field : { key: ref, before, after }

@@ -85,6 +85,67 @@ it('locates exact value paths and previews one batch while preserving unrelated 
 	expect(repeated.ino).toBe(committed.ino)
 })
 
+it('keeps the original bytes and write baseline when a batch restores all saved inputs', async () => {
+	await using workspace = await createWorkspace('restored-offline-deployment')
+	const file = join(workspace.root, 'pluxel.yaml')
+	const original = [
+		'\uFEFF# operator notes',
+		'version: 1',
+		'pluginNodes:',
+		`  '${bot}':`,
+		'    config:',
+		'      counter: !bigint 42 # manual spelling',
+		'      raw: !!binary AQI=',
+		'      icon: !blob { type: text/plain, bytes: !!binary YWI= }',
+		`  '${chart}': {autoStart: false} # policy only`,
+		'',
+	].join('\r\n')
+	await writeFile(file, original)
+	const snapshot = await readDeploymentFile(file)
+	const draft = await patchDeploymentConfig(snapshot, [
+		{ node: bot, set: { counter: 0n, raw: new Uint8Array([0]) } },
+		{ node: chart, set: { temporary: true } },
+		{ node: bot, set: { counter: 42n, raw: new Uint8Array([1, 2]) } },
+		{ node: chart, remove: [['temporary']] },
+	])
+	expect(draft.text).toBe(original)
+	expect(draft.diff).toBe('')
+	await writeDeploymentFile(draft)
+	const restored = await patchDeploymentConfig(snapshot, [
+		{ node: bot, set: { icon: new Blob(['ab'], { type: 'text/plain' }) } },
+	])
+	expect(restored.text).toBe(original)
+	await expect(
+		patchDeploymentConfig(snapshot, [
+			{ node: bot, set: { counter: 0n } },
+			{ node: bot, set: { counter: 42n } },
+			{ node: bot, remove: [['counter', 'child']] },
+		]),
+	).rejects.toThrow(`Invalid config patch [2] for ${bot}`)
+	await writeFile(file, original + '# external edit\r\n')
+	await expect(writeDeploymentFile(draft)).rejects.toMatchObject({ code: 'revision_conflict' })
+	expect(await readFile(file, 'utf8')).toBe(original + '# external edit\r\n')
+})
+
+it('distinguishes an explicit empty config from an absent config across a batch', async () => {
+	await using workspace = await createWorkspace('empty-saved-input')
+	const file = join(workspace.root, 'pluxel.yaml')
+	await writeFile(
+		file,
+		`version: 1\npluginNodes:\n  '${bot}': {autoStart: false}\n  '${chart}': {autoStart: false, config: {}}\n`,
+	)
+	const snapshot = await readDeploymentFile(file)
+	const draft = await patchDeploymentConfig(snapshot, [
+		{ node: bot, set: {} },
+		{ node: chart, set: { temporary: 1 } },
+		{ node: chart, remove: [['temporary']] },
+	])
+	await writeDeploymentFile(draft)
+	const saved = await readDeploymentFile(file)
+	expect(saved.nodesFor(bot)[0]?.managedInput).toEqual({})
+	expect(saved.nodesFor(chart)[0]?.managedInput).toBeNull()
+})
+
 it('refuses stale content including comment-only edits and serializes competing writes through symlinks', async () => {
 	await using workspace = await createWorkspace('concurrent-offline-deployment')
 	const file = join(workspace.root, 'pluxel.yaml')
