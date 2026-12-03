@@ -4,12 +4,11 @@ import { isConfigKey, MAX_CONFIG_DEPTH } from '@pluxel/core/internal'
 export function configLeafPaths(
 	value: Readonly<Record<string, unknown>>,
 	parent: readonly string[] = [],
-	ignoreEmptyObjects = false,
 ): string[][] {
 	return Object.entries(value).flatMap(([key, child]) => {
 		const path = [...parent, key]
-		return isConfigObject(child) && (ignoreEmptyObjects || Object.keys(child).length > 0)
-			? configLeafPaths(child, path, ignoreEmptyObjects)
+		return isConfigObject(child) && Object.keys(child).length > 0
+			? configLeafPaths(child, path)
 			: [path]
 	})
 }

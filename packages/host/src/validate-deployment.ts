@@ -280,7 +280,7 @@ async function validateDeployment(
 							mode,
 							input: await encodeConfigRecord(input),
 							sources,
-							shadowedPaths: shadowedConfigPaths(config ?? null, sources, mode),
+							shadowedPaths: shadowedConfigPaths(config ?? null, declaration?.config, mode),
 						}
 					}
 					const result = await validateConfigRecord(schema, input)

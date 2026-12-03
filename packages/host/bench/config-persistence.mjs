@@ -12,8 +12,9 @@ import {
 import { createHost } from '@pluxel/host'
 import * as v from 'valibot'
 
-const [mode, prefix, nodes, entries] = process.argv.slice(2)
+const [mode, prefix, nodes, entries, shape = 'array'] = process.argv.slice(2)
 assert.ok(mode === 'seed' || mode === 'measure')
+assert.ok(shape === 'array' || shape === 'record')
 const nodeCount = Number(nodes)
 const entriesPerNode = Number(entries)
 assert.ok(Number.isSafeInteger(nodeCount) && nodeCount > 0)
@@ -21,7 +22,7 @@ assert.ok(Number.isSafeInteger(entriesPerNode) && entriesPerNode > 0)
 
 const schema = v.object({
 	label: v.optional(v.string()),
-	entries: v.optional(v.array(v.string())),
+	entries: v.optional(shape === 'record' ? v.record(v.string(), v.number()) : v.array(v.string())),
 })
 let applied
 let starts = 0
@@ -47,12 +48,17 @@ __setPluginConfig(Configured, {
 	schema,
 })
 
-const records = Array.from({ length: nodeCount }, (_, index) => ({
+const records = Array.from({ length: nodeCount }, (_node, index) => ({
 	owner: index === 0 ? Configured.nodeAddress() : Configured.nodeAddress(String(index)),
 	config: {
-		entries: Array.from({ length: entriesPerNode }, (_value, entry) =>
-			String(index * entriesPerNode + entry).padEnd(768, 'x'),
-		),
+		entries:
+			shape === 'record'
+				? Object.fromEntries(
+						Array.from({ length: entriesPerNode }, (_, entry) => [`key-${entry}`, entry]),
+					)
+				: Array.from({ length: entriesPerNode }, (_, entry) =>
+						String(index * entriesPerNode + entry).padEnd(768, 'x'),
+					),
 		label: index === 0 ? 'bench-initial' : `peer-${index}`,
 	},
 }))
@@ -127,7 +133,13 @@ if (mode === 'seed') {
 		assert.equal(saved.application, 'applied')
 		assert.equal(saved.persistence.status, 'confirmed')
 		assert.deepEqual(applied, updated)
-		timing = { prepareMs: prepared - before, readyMs: ready - before, saveMs }
+		const readStart = performance.now()
+		const read = await host.config.get(target.owner)
+		const readMs = performance.now() - readStart
+		assert.equal(read.ok, true)
+		assert.equal(read.sources.length, shape === 'record' ? entriesPerNode + 1 : 2)
+		assert.deepEqual(read.shadowedPaths, [])
+		timing = { prepareMs: prepared - before, readyMs: ready - before, saveMs, readMs }
 	}
 	if (file === deployment) {
 		const written = await readFile(file, 'utf8')
@@ -146,7 +158,10 @@ if (mode === 'seed') {
 	for (const record of records) {
 		const result = await reopened.config.get(record.owner)
 		assert.equal(result.ok, true)
-		assert.deepEqual({ ...result.managedInput }, record === target ? updated : record.config)
+		assert.deepEqual(
+			structuredClone(result.managedInput),
+			record === target ? updated : record.config,
+		)
 	}
 	console.log(JSON.stringify({ bytes: Buffer.byteLength(original), ...timing }))
 }

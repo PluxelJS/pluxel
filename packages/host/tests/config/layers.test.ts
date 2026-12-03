@@ -13,6 +13,7 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { createHost, envBinding, fileBinding, resolveHostApplication } from '../../src/index'
 import { createResolvedHost } from '../../src/host'
+import { shadowedConfigPaths } from '../../src/config-store'
 import { createDocumentStorage } from '../support/document-storage'
 import { renderPluginDescriptors } from '../../src/control-manifest'
 import { runNodeModule } from '../support/node'
@@ -30,6 +31,44 @@ const DeploymentConfig = v.object({
 class DeploymentOwner extends BasePlugin {
 	readonly config = this.configs.use(DeploymentConfig)
 }
+
+it('reports saved paths shadowed by exact declarations or atomic ancestors', () => {
+	const saved = {
+		branch: { overlap: 1, savedOnly: 2 },
+		array: { nested: 1 },
+		nil: { nested: 1 },
+		empty: {},
+		open: { savedOnly: 1 },
+		literal: { 'a.b': 1, toString: 2 },
+	}
+	const declared: Record<string, unknown> = {
+		branch: { overlap: 3 },
+		array: [],
+		nil: null,
+		empty: { child: 1 },
+		open: {},
+		literal: { 'a.b': 3 },
+	}
+	expect(shadowedConfigPaths(saved, declared, 'declared-first')).toEqual([
+		['branch', 'overlap'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['literal', 'a.b'],
+	])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-only')).toEqual([
+		['branch', 'overlap'],
+		['branch', 'savedOnly'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['open', 'savedOnly'],
+		['literal', 'a.b'],
+		['literal', 'toString'],
+	])
+	expect(shadowedConfigPaths(saved, declared, 'saved-first')).toEqual([])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-first')).toEqual([])
+})
 
 it('reads all four config layers at a deployed fork and falls back to environment on reset', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-config-layers-'))

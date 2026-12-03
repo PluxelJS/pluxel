@@ -8,11 +8,13 @@ const scenarios = [
 	{ name: 'Small config', nodes: 1, entriesPerNode: 2 },
 	{ name: 'Large value', nodes: 1, entriesPerNode: 1_000 },
 	{ name: 'Many nodes', nodes: 250, entriesPerNode: 4 },
+	{ name: 'Wide record', nodes: 1, entriesPerNode: 1_000, shape: 'record' },
 ]
 const operations = [
 	['Prepare Host', 'prepareMs'],
 	['Ready', 'readyMs'],
 	['Save and apply one field', 'saveMs'],
+	['Read config and sources', 'readMs'],
 ]
 
 function median(values) {
@@ -74,7 +76,7 @@ export function renderHostConfigReport(results) {
 	const lines = [
 		'**Host config (advisory)** — ' + findings.join(' '),
 		'',
-		'One running plugin on a local filesystem. Scenarios show persisted nodes × 768-byte strings per node. Ready includes preparation. Each sample opens a copy of the seed document in a new process. Imports, closing and reopening to verify every saved node are outside timing.',
+		'One running plugin on a local filesystem. Scenarios show persisted nodes × entries per node. Wide record uses individually named numeric fields. The other scenarios use arrays of 768-byte strings. Ready includes preparation. The config read follows the save. Each sample opens a copy of the seed document in a new process. Imports, closing and reopening to verify every saved node are outside timing.',
 		'',
 		'| Scenario | Operation | Base median ms | Head median ms | Δ ms | Δ % | Slower pairs |',
 		'| --- | --- | ---: | ---: | ---: | ---: | ---: |',
@@ -111,6 +113,7 @@ if (import.meta.main) {
 						prefix,
 						String(scenario.nodes),
 						String(scenario.entriesPerNode),
+						scenario.shape ?? 'array',
 					],
 					{
 						cwd: join(revisions[revision], 'packages/host'),

@@ -32,12 +32,7 @@ import {
 	snapshotHostConfig,
 	type ResolvedHostConfigOptions,
 } from './config-records'
-import {
-	configLeafPaths,
-	configHasPath,
-	configPathContains,
-	configPathsOverlap,
-} from './config-paths'
+import { configLeafPaths, configHasPath, configPathContains, isConfigObject } from './config-paths'
 import {
 	assertResolvedHostStoreStorage,
 	type ResolvedHostStoreStorageOptions,
@@ -309,7 +304,11 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): readonly (readonly string[])[] {
-		return shadowedConfigPaths(managed, this.getConfigSources(owner, managed), this.getMode(owner))
+		return shadowedConfigPaths(
+			managed,
+			this.declaredRecords.get(pluginNodeIndexKey(owner))?.config,
+			this.getMode(owner),
+		)
 	}
 	assertManagedMutation(): void {
 		const action = 'config mutation'
@@ -541,20 +540,29 @@ export function describeConfigSources(input: {
 
 export function shadowedConfigPaths(
 	managed: Readonly<Record<string, unknown>> | null,
-	sources: readonly HostConfigSource[],
+	declared: Readonly<Record<string, unknown>> | undefined,
 	mode: HostInputMode,
 ): readonly (readonly string[])[] {
-	return Object.freeze(
-		configLeafPaths(managed ?? {}, [], mode === 'saved-first')
-			.filter(
-				(path) =>
-					!sources.some(
-						(source) =>
-							['saved', 'memory'].includes(source.kind) && configPathsOverlap(source.path, path),
-					),
-			)
-			.map((path) => Object.freeze(path)),
-	)
+	if (!managed || mode === 'saved-first') return Object.freeze([])
+	const paths = configLeafPaths(managed)
+	const shadowed =
+		mode === 'declared-only' ? paths : paths.filter((path) => declarationCoversPath(declared, path))
+	return Object.freeze(shadowed.map((path) => Object.freeze(path)))
+}
+
+function declarationCoversPath(
+	declared: Readonly<Record<string, unknown>> | undefined,
+	path: readonly string[],
+): boolean {
+	if (!declared) return false
+	let value: unknown = declared
+	for (const key of path) {
+		// An atomic declaration replaces the entire saved subtree at this prefix.
+		if (!isConfigObject(value)) return true
+		if (!Object.hasOwn(value, key)) return false
+		value = value[key]
+	}
+	return true
 }
 function replaceManaged(
 	records: readonly PluginConfigRecordSnapshot[],

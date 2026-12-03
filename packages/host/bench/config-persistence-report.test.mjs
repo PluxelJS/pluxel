@@ -7,8 +7,8 @@ function scenario(name, samples) {
 		nodes: 1,
 		entriesPerNode: 2,
 		rounds: samples.map(([base, head]) => ({
-			base: { prepareMs: 10, readyMs: 20, saveMs: base },
-			head: { prepareMs: 10, readyMs: 20, saveMs: head },
+			base: { prepareMs: 10, readyMs: 20, readMs: 3, saveMs: base },
+			head: { prepareMs: 10, readyMs: 20, readMs: 3, saveMs: head },
 		})),
 	}
 }
@@ -60,6 +60,16 @@ it('reports a decrease and an unchanged comparison without a slowdown alert', ()
 	expect(renderHostConfigReport([scenario('Small', [[10, 9.9999]])])).toContain(
 		'| 10.00 | 10.00 | 0.00 | 0.0% | 0/1 |',
 	)
+})
+
+it('includes reads of wide config records in the paired comparisons', () => {
+	const wide = scenario('Wide record', [[10, 10]])
+	wide.entriesPerNode = 1000
+	wide.rounds[0].base.readMs = 120
+	wide.rounds[0].head.readMs = 6
+	const report = renderHostConfigReport([wide])
+	expect(report.split('\n')[0]).toContain('Wide record / Read config and sources')
+	expect(report).toContain('| Wide record (1 × 1000) | Read config and sources | 120.00 | 6.00')
 })
 
 it('rejects missing or nonfinite samples', () => {
