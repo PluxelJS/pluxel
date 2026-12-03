@@ -61,23 +61,6 @@ function pairEnd(pair: Pair): number {
 	return range(pair.value ?? pair.key)[1]
 }
 
-/** Locate a direct Plugin node entry, including its own indentation and line ending. */
-export function deploymentNodeRange(
-	text: string,
-	reference: string,
-	syntax = deploymentSyntax(text),
-): readonly [number, number] | undefined {
-	const pluginNodes = findPair(syntax.doc.contents, 'pluginNodes')?.value
-	if (!isMap(pluginNodes) || pluginNodes.flow) return undefined
-	const pair = findPair(pluginNodes, reference)
-	if (!pair || pair.srcToken?.start.some(({ type }) => type === 'explicit-key-ind'))
-		return undefined
-	const offset = range(pair.key)[0]
-	const start = lineStart(text, offset)
-	if (!/^ +$/.test(text.slice(start, offset))) return undefined
-	return [start, afterLine(text, pairEnd(pair))]
-}
-
 type Edit = { start: number; end: number; text: string }
 export async function editDeploymentText(
 	text: string,

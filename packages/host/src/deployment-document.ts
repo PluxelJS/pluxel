@@ -14,7 +14,6 @@ import { YAMLException } from 'js-yaml'
 import { YAMLParseError } from 'yaml'
 import { assertDataObject, snapshotConfigInput } from './config-records'
 import {
-	deploymentNodeRange,
 	deploymentPathAt,
 	deploymentSyntax,
 	editDeploymentText,
@@ -312,23 +311,6 @@ export async function editDeploymentDocument(
 		if (!configValueEqual(parsed.tree, next))
 			throw new Error('YAML edit changed unrelated input; original file preserved')
 		return { ...parsed, text }
-	}
-	const span =
-		ref && before.tree.pluginNodes?.[ref] && next.pluginNodes?.[ref]
-			? deploymentNodeRange(source, ref, syntax)
-			: undefined
-	if (span && ref) {
-		const [start, end] = span
-		try {
-			const edited = await editDeploymentText(
-				source.slice(start, end),
-				{ [ref]: before.tree.pluginNodes![ref] },
-				{ [ref]: next.pluginNodes![ref] },
-			)
-			return await verify(source.slice(0, start) + edited + source.slice(end))
-		} catch {
-			// A standalone block can still be compact relative to the surrounding document.
-		}
 	}
 	try {
 		return await verify(await editDeploymentText(source, before.tree, next, { syntax }))
