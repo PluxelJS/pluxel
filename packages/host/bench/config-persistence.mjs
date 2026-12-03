@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import {
 	__setPluginConfig,
@@ -13,21 +12,30 @@ import {
 import { createHost } from '@pluxel/host'
 import * as v from 'valibot'
 
+const [mode, prefix, nodes, entries] = process.argv.slice(2)
+assert.ok(mode === 'seed' || mode === 'measure')
+const nodeCount = Number(nodes)
+const entriesPerNode = Number(entries)
+assert.ok(Number.isSafeInteger(nodeCount) && nodeCount > 0)
+assert.ok(Number.isSafeInteger(entriesPerNode) && entriesPerNode > 0)
+
 const schema = v.object({
 	label: v.optional(v.string()),
 	entries: v.optional(v.array(v.string())),
 })
 let applied
+let starts = 0
 // oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Plain Node runs the same lowered fixture against both built revisions.
 class Configured extends BasePlugin {
 	init() {
+		starts++
 		applied = this.config
 		this.configs.onUpdate(this.config, ({ desired }) => {
 			applied = desired
 		})
 	}
 }
-Plugin()(Configured)
+Plugin({ forkable: true })(Configured)
 __setPluginDefinition(Configured, {
 	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
 	kind: 'plugin',
@@ -39,36 +47,106 @@ __setPluginConfig(Configured, {
 	schema,
 })
 
-const prefix = await mkdtemp(join(tmpdir(), 'pluxel-config-bench-'))
+const records = Array.from({ length: nodeCount }, (_, index) => ({
+	owner: index === 0 ? Configured.nodeAddress() : Configured.nodeAddress(String(index)),
+	config: {
+		entries: Array.from({ length: entriesPerNode }, (_value, entry) =>
+			String(index * entriesPerNode + entry).padEnd(768, 'x'),
+		),
+		label: index === 0 ? 'bench-initial' : `peer-${index}`,
+	},
+}))
+const [target, ...peers] = records
+const updated = { ...target.config, label: 'bench-updated' }
 const options = {
-	plugins: [{ plugin: Configured, autoStart: true }],
+	plugins: [
+		{
+			plugin: Configured,
+			autoStart: true,
+			forks: Object.fromEntries(peers.map(({ owner }) => [owner.forkId, { autoStart: false }])),
+		},
+	],
 	coreConfig: {
 		zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix } }, durableMounts: ['/'] },
 	},
 }
-const node = Configured.nodeAddress()
-const entries = Array.from({ length: 1_000 }, (_, i) => String(i).padEnd(768, 'x'))
-try {
-	// Each revision writes its own on-disk format through the production API.
+
+const deployment = join(prefix, 'services/host/deployment/pluxel.yaml')
+const legacy = join(prefix, 'services/host/config/config.json')
+function configFile() {
+	const [file, ...other] = [deployment, legacy].filter((path) => fs.existsSync(path))
+	assert.ok(file && other.length === 0, 'Expected exactly one persisted config document')
+	return file
+}
+
+if (mode === 'seed') {
+	// Let each revision create its actual file, then seed any additional records in a single write.
 	{
 		await using seed = await createHost(options)
-		const saved = await seed.config.patch(node, { set: { entries, label: 'initial' } })
+		const saved = await seed.config.patch(target.owner, { set: target.config })
 		assert.equal(saved.persistence.status, 'confirmed')
 	}
-	const before = performance.now()
-	await using host = await createHost(options)
-	const prepared = performance.now()
-	const report = await host.start()
-	const ready = performance.now()
-	assert.equal(report.core.status, 'committed')
-	assert.deepEqual(applied, { entries, label: 'initial' })
-	const saveStart = performance.now()
-	const saved = await host.config.patch(node, { set: { label: 'updated' } })
-	const saveMs = performance.now() - saveStart
-	assert.equal(saved.application, 'applied')
-	assert.equal(saved.persistence.status, 'confirmed')
-	assert.deepEqual(applied, { entries, label: 'updated' })
-	console.log(JSON.stringify({ prepareMs: prepared - before, readyMs: ready - before, saveMs }))
-} finally {
-	await rm(prefix, { recursive: true, force: true })
+	const file = configFile()
+	if (peers.length > 0) {
+		let text
+		if (file === deployment) {
+			const { stringifyConfigYaml } = await import('@pluxel/host/config-yaml')
+			const pluginNodes = Object.fromEntries(
+				records.map(({ owner, config }) => [formatPluginNodeReference(owner), { config }]),
+			)
+			text =
+				'# hand-edited deployment\n' +
+				(await stringifyConfigYaml({ version: 1, pluginNodes })) +
+				'\n'
+		} else {
+			const { SuperJSON } = await import('superjson')
+			// Independent addresses match the records a sequence of ordinary saves produces.
+			text = SuperJSON.stringify({
+				version: 4,
+				plugins: records.map((record) => structuredClone(record)),
+			})
+		}
+		await writeFile(file, text)
+	}
+} else {
+	const file = configFile()
+	const original = await readFile(file, 'utf8')
+	let timing
+	{
+		const before = performance.now()
+		await using host = await createHost(options)
+		const prepared = performance.now()
+		const report = await host.start()
+		const ready = performance.now()
+		assert.equal(report.core.status, 'committed')
+		assert.equal(starts, 1)
+		assert.deepEqual(applied, target.config)
+		const saveStart = performance.now()
+		const saved = await host.config.patch(target.owner, { set: { label: updated.label } })
+		const saveMs = performance.now() - saveStart
+		assert.equal(saved.application, 'applied')
+		assert.equal(saved.persistence.status, 'confirmed')
+		assert.deepEqual(applied, updated)
+		timing = { prepareMs: prepared - before, readyMs: ready - before, saveMs }
+	}
+	if (file === deployment) {
+		const written = await readFile(file, 'utf8')
+		assert.ok(original.includes(target.config.label))
+		assert.ok(
+			written === original.replace(target.config.label, updated.label),
+			'Unrelated YAML changed',
+		)
+	}
+	// A fresh Host proves durable recovery beyond the first Host's receipt and listener.
+	await using reopened = await createHost(options)
+	const recovered = await reopened.start()
+	assert.equal(recovered.core.status, 'committed')
+	assert.equal(starts, 2)
+	assert.deepEqual(applied, updated)
+	for (const record of records) {
+		const result = await reopened.config.get(record.owner)
+		assert.equal(result.ok, true)
+		assert.deepEqual({ ...result.managedInput }, record === target ? updated : record.config)
+	}
+	console.log(JSON.stringify({ bytes: Buffer.byteLength(original), ...timing }))
 }

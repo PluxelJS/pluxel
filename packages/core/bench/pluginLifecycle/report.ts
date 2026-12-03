@@ -490,12 +490,12 @@ export function renderMarkdown(input: {
 					: 'pass'
 
 	const lines = [
-		'# Plugin lifecycle benchmark',
+		'# Core plugin lifecycle benchmark',
 		'',
 		`Runtime: ${report.runtime.name} ${report.runtime.version} · Time: ${report.options.timeMs}ms · Warmup: ${report.options.warmupTimeMs}ms`,
 		`Workload: ${report.workload.id} · Reference: ${referenceSummary}`,
 		`Gate: latency > ${regressionTolerancePct}% and +${minRegressionDeltaMs}ms · RME <= ${noisyLatencyRmePct}% · diagnostic tasks excluded`,
-		`Result: ${resultSummary} · Compared: ${tracked.length} · Gate eligible: ${gated.length} · Reliable: ${gated.filter((row) => row.reliable).length} · New: ${
+		`Core lifecycle result: ${resultSummary} · Compared: ${tracked.length} · Gate eligible: ${gated.length} · Reliable: ${gated.filter((row) => row.reliable).length} · New: ${
 			report.comparison.filter((row) => row.status === 'new').length
 		} · Missing: ${report.comparison.filter((row) => row.status === 'missing').length}`,
 		...(noisyCount > 0

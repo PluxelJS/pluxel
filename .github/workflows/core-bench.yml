@@ -1,4 +1,4 @@
-name: Core Benchmarks
+name: Core and Host Benchmarks
 
 on:
   push:
@@ -174,16 +174,16 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             let body = fs.existsSync(reportPath)
               ? fs.readFileSync(reportPath, 'utf8')
-              : `Benchmark ${process.env.BENCHMARK_OUTCOME}: comparison stopped before the head report was generated. See [run logs and partial benchmark artifacts](${runUrl}) for the failing stage.`
+              : `Core lifecycle comparison unavailable (${process.env.BENCHMARK_OUTCOME}). See [run logs and partial benchmark artifacts](${runUrl}) for the failing stage.`
             const hostPath = path.join(process.cwd(), '.bench-results/core/host-config.md')
             const hostReport = fs.existsSync(hostPath)
               ? fs.readFileSync(hostPath, 'utf8')
               : `Host config comparison unavailable. See [benchmark logs](${runUrl}).`
             body = [
               marker,
-              `Same runner: base \`${process.env.BASE_REF}\` -> head \`${process.env.HEAD_REF}\`.`,
-              '',
               hostReport,
+              '',
+              `Same runner: base \`${process.env.BASE_REF}\` -> head \`${process.env.HEAD_REF}\`.`,
               '',
               body,
             ].join('\n')

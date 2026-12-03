@@ -89,6 +89,8 @@ Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原
 
 [`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context 运行时、Host 源码、场景及依赖构建变化触发比较。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
 
-同一工作流用两个 revision 构建的 Host 运行 [head 的相同配置操作](../packages/host/bench/config-persistence.mjs)。每版先通过公开 API 写入本版格式，再从本地文件系统重新创建 Host、启动插件并确认单字段修改。每版六个独立进程交错运行，PR 报告列出准备、就绪和确认保存的中位数与变化，artifact 保留所有样本。Host 时间只作提示。多节点、大文件及编解码负载见[配置性能测量](CONFIG.md#性能测量)。
+同一工作流用两个 revision 构建的 Host 运行 [head 的相同配置操作](../packages/host/bench/config-persistence.mjs)。小配置保存 2 个 768 字节字符串，大字段保存 1,000 个，多节点文档将同样的 1,000 个字符串分给 250 个节点。每次只启动一个节点并改一个标量。准备输入时由 Host 写出本版格式，多节点记录一次性填入同一文件。计时覆盖准备、累计就绪、保存并采用三个操作。计时后用新的 Host 重开并逐一核对保存输入；YAML 还核对目标字段之外的原文。
+
+每个场景先在独立进程为 base 和 head 各生成一次输入。每个采样进程从输入的独立副本首次创建 Host。六轮比较逐轮互换两版的执行顺序。PR 首行同时显示最大中位耗时增量和降幅，附绝对值、百分比及各自同方向的轮数，表格列出全部操作，方向不一致的样本提示复测。各轮耗时和实际文件大小随 artifact 保存。Host 只作提示，Core 使用自己的误差与回退判定。增加活跃节点数、逼近文档大小上限及单独测编解码见[配置性能测量](CONFIG.md#性能测量)。
 
 修改 shared test surface、export、runner config 或 Host close 后，运行直接 owner test/typecheck，再按受影响边界选择更外层验证。
