@@ -111,7 +111,11 @@ async function assertRuntimeCatalog(root: string, names: readonly string[]): Pro
 import assert from 'node:assert/strict'
 const application = await import(${JSON.stringify(pathToFileURL(join(root, 'dist/app.mjs')).href)})
 try {
- assert.deepEqual(globalThis.__selectionHost.catalog().entries.map(entry => entry.address.exportName).sort(), ${JSON.stringify(names)})
+ const host = globalThis.__selectionHost
+ const expected = ${JSON.stringify(names)}
+ assert.deepEqual(host.catalog().entries.map(entry => entry.address.exportName).sort(), expected)
+ const { statuses } = await host.status()
+ assert.deepEqual(statuses.filter(node => node.lifecycleState === 'running').map(node => node.rootExportName).sort(), expected)
 } finally { await application.stop() }
 console.log('SELECTION_RUNTIME_CLOSED')
 `,
@@ -142,7 +146,7 @@ export default defineHostApplication(async startup => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
   name: 'services-selection',
-  plugins: ${selected ? '[{plugin:VaultAdminPlugin}]' : '[]'},
+  plugins: ${selected ? '[{ plugin: VaultAdminPlugin, autoStart: true }]' : '[]'},
   services: await servicesPreset(startup),
   coreConfig: { vault: { backend: 'bindings' } },
   prepare: ({ host }) => { globalThis.__selectionHost = host },
@@ -231,7 +235,7 @@ import { defineHostApplication } from '@pluxel/host'
 import { SelectedPlugin } from './owners.ts'
 export default defineHostApplication(() => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
- return { plugins: [{ plugin: SelectedPlugin }], prepare: ({ host }) => { globalThis.__selectionHost = host } }
+ return { plugins: [{ plugin: SelectedPlugin, autoStart: true }], prepare: ({ host }) => { globalThis.__selectionHost = host } }
 })
 `,
 		)

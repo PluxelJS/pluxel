@@ -1,17 +1,26 @@
 import type { RootContext } from '../context/Context'
 import { MAX_DOCUMENT_BYTES, type CoreDocumentStorage } from '../storage/documents'
-import { InMemory, type BoundContext } from '@zenfs/core'
+import { InMemory, PassthroughFS, type BoundContext, type FileSystem } from '@zenfs/core'
 import { withErrno } from 'kerium'
+import { dirname, join, resolve } from 'pathe'
+import { syncFsDirectory } from './atomic'
 import { FsDocuments } from './documents'
 import { FsMounts, type ResolvedFsConfig } from './config'
 
 export { snapshotFsConfig } from './config'
 export type { FsConfig } from './config'
-export type FsPromises = BoundContext['fs']['promises']
+export type FsPromises = BoundContext['fs']['promises'] & {
+	/** @internal Force data or directory metadata through a backend's native sync boundary. */
+	syncPath?(path: string, directory: boolean): Promise<void>
+}
 
 export interface FsRequirement {
 	durable?: boolean
 	writable?: boolean
+	/** Bind the directory without creating it. Writes can still create files under it. */
+	create?: boolean
+	/** Require a directory tree that can be replaced by a single filesystem. */
+	singleMount?: boolean
 }
 
 function validateDirectory(path: string): void {
@@ -31,6 +40,7 @@ export class FsService {
 	private readyPromise?: Promise<BoundContext>
 	private mounts?: FsMounts
 	private readonly directories = new Map<string, Promise<BoundContext>>()
+	private readonly createdDirectories = new Map<string, Promise<void>>()
 	private readonly documentDirectories = new Map<string, FsDocuments>()
 	private closed = false
 	private disposal?: Promise<void>
@@ -62,6 +72,14 @@ export class FsService {
 			this.directories.set(path, directory)
 		}
 		const context = await directory
+		if (requirement?.create !== false) {
+			let created = this.createdDirectories.get(path)
+			if (!created) {
+				created = this.ensureDirectory(path)
+				this.createdDirectories.set(path, created)
+			}
+			await created
+		}
 		this.assertOpen(requirement)
 		return context.fs.promises
 	}
@@ -117,11 +135,11 @@ export class FsService {
 			if (!requirement || typeof requirement !== 'object' || Array.isArray(requirement))
 				throw new TypeError('[core.fs] requirement must be an object')
 			for (const key of Object.keys(requirement)) {
-				if (key !== 'durable' && key !== 'writable')
+				if (key !== 'durable' && key !== 'writable' && key !== 'create' && key !== 'singleMount')
 					throw new TypeError(`[core.fs] unknown requirement: ${key}`)
 			}
 		}
-		for (const key of ['durable', 'writable'] as const) {
+		for (const key of ['durable', 'writable', 'create', 'singleMount'] as const) {
 			if (requirement?.[key] !== undefined && typeof requirement[key] !== 'boolean')
 				throw new TypeError(`[core.fs] requirement.${key} must be a boolean`)
 		}
@@ -147,7 +165,10 @@ export class FsService {
 
 	private assertRequirements(path: string, requirement?: FsRequirement): void {
 		if (!requirement) return
-		for (const [point, fs] of this.relevantMounts(path)) {
+		const mounts = this.relevantMounts(path)
+		if (requirement.singleMount && mounts.length > 1)
+			throw withErrno('ENOTSUP', 'Replacing a filesystem directory tree requires a single mount')
+		for (const [point, fs] of mounts) {
 			if (requirement.durable && !this.config.durableMounts.includes(point))
 				throw withErrno(
 					'ENOTSUP',
@@ -160,11 +181,61 @@ export class FsService {
 
 	private async bindDirectory(path: string): Promise<BoundContext> {
 		const root = await this.readyPromise!
-		const [[, fs]] = this.relevantMounts(`/${path}`)
-		if (!fs.attributes.has('readonly') && !fs.attributes.has('no_write'))
-			await root.fs.promises.mkdir(path, { recursive: true })
 		this.assertOpen()
-		return root.bind({ root: `/${path}`, pwd: '/' })
+		const bound = root.bind({ root: `/${path}`, pwd: '/' })
+		this.installNativeSync(bound, `/${path}`)
+		return bound
+	}
+
+	private async ensureDirectory(path: string): Promise<void> {
+		const root = await this.readyPromise!
+		const [[, fs]] = this.relevantMounts(`/${path}`)
+		if (fs.attributes.has('readonly') || fs.attributes.has('no_write')) return
+		const first = await root.fs.promises.mkdir(path, { recursive: true })
+		if (!first) return
+		const promises = this.installNativeSync(root, '/')
+		for (let dir = dirname(`/${path}`); ; dir = dirname(dir)) {
+			await syncFsDirectory(promises, dir)
+			if (dir === dirname(first) || dir === '/') break
+		}
+	}
+
+	private installNativeSync(context: BoundContext, base: string): FsPromises {
+		const promises: FsPromises = context.fs.promises
+		if (promises.syncPath) return promises
+		Object.defineProperty(promises, 'syncPath', {
+			value: async (path: string, directory: boolean) => {
+				const fullPath = join(base, resolve('/', path))
+				const [[mount, fs]] = this.relevantMounts(fullPath)
+				const native = nativePassthrough(fs)
+				if (!native) return
+				let relative = fullPath.slice(mount === '/' ? 0 : mount.length) || '/'
+				const fold = fs.attributes.get('case_fold')
+				if (fold === 'lower') relative = relative.toLowerCase()
+				if (fold === 'upper') relative = relative.toUpperCase()
+				try {
+					const handle = await native.nodeFS.promises.open(native.path(relative), 'r')
+					try {
+						await handle.sync?.()
+					} finally {
+						await handle.close()
+					}
+				} catch (error) {
+					const code = error && typeof error === 'object' && 'code' in error && error.code
+					if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') return
+					if (directory && (code === 'EINVAL' || code === 'EISDIR')) return
+					if (
+						directory &&
+						typeof process !== 'undefined' &&
+						process.platform === 'win32' &&
+						(code === 'EPERM' || code === 'EACCES')
+					)
+						return
+					throw error
+				}
+			},
+		})
+		return promises
 	}
 
 	private dispose(): Promise<void> {
@@ -178,15 +249,30 @@ export class FsService {
 			await this.readyPromise?.catch((): undefined => undefined)
 			// Directory preparation is owned here; arbitrary unawaited caller IO is not.
 			await Promise.allSettled(this.directories.values())
+			await Promise.allSettled(this.createdDirectories.values())
 			try {
 				await this.mounts?.dispose()
 			} catch (error) {
 				errors.push(error)
 			}
 			this.directories.clear()
+			this.createdDirectories.clear()
 			this.documentDirectories.clear()
 			if (errors.length > 0) throw new AggregateError(errors, 'Failed to close Host filesystem')
 		})()
 		return this.disposal
 	}
+}
+
+/** Match native Passthrough views from another installed copy as well. */
+function nativePassthrough(fs: FileSystem): PassthroughFS | undefined {
+	if (fs instanceof PassthroughFS) return fs
+	const native = fs as Partial<PassthroughFS>
+	if (
+		typeof native.prefix === 'string' &&
+		typeof native.path === 'function' &&
+		typeof native.nodeFS?.promises?.open === 'function'
+	)
+		return native as PassthroughFS
+	return undefined
 }

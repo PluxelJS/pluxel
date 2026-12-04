@@ -77,6 +77,7 @@ it('drains an accepted transaction before generation stop and rejects retained K
 	const host = await createHost({
 		plugins: [{ plugin: VaultOwner }],
 		services: [],
+		coreConfig: { vault: { backend: 'encrypted' } },
 	})
 	const entered = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
@@ -102,7 +103,7 @@ it('drains an accepted transaction before generation stop and rejects retained K
 		expect(stopped).toBe(false)
 		await expect(kv.set('stale', true)).rejects.toThrow('stopped')
 		await expect(blob.remove()).rejects.toThrow('stopped')
-		await expect(ownerVault.flush()).rejects.toThrow('stopped')
+		await expect(kv.get('')).rejects.toThrow('stopped')
 		release.resolve()
 		await accepted
 		await stop
@@ -137,7 +138,11 @@ it('keeps complete blob IO admitted through Host close, then flushes the final s
 			durableMounts: ['/'],
 		},
 	}
-	const host = await createHost({ plugins: [], services: [], coreConfig: { ...config } })
+	const host = await createHost({
+		plugins: [],
+		services: [],
+		coreConfig: { ...config, vault: { backend: 'encrypted' } },
+	})
 	const directory = await requireFs(host.ctx).directory('services/vault')
 	const rename = directory.rename
 	vi.spyOn(directory, 'rename').mockImplementation(async (from, to) => {
@@ -175,7 +180,11 @@ it('keeps complete blob IO admitted through Host close, then flushes the final s
 		release.resolve()
 		await host.close()
 	}
-	const reopened = await createHost({ plugins: [], services: [], coreConfig: { ...config } })
+	const reopened = await createHost({
+		plugins: [],
+		services: [],
+		coreConfig: { ...config, vault: { backend: 'encrypted' } },
+	})
 	try {
 		const storage = requireVaultHost(reopened.ctx).forOwner(reopened.ctx)
 		await expect(storage.kv().get('final')).resolves.toMatchObject({ value: 'persisted' })

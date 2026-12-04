@@ -281,12 +281,7 @@ it('captures caller-owned filters before admission and rejects the original inva
 				},
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	await host.start()
 	await using scope = createScriptScope({ ctx: host.ctx })
@@ -327,12 +322,7 @@ it('paginates across script scopes on one real Host and feeds discovered address
 				},
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })

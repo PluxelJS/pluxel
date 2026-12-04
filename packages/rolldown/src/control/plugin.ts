@@ -3,18 +3,19 @@ import { generatePluginControl } from './generate-plugin.ts'
 import type { PluginControlGeneration } from './generate.ts'
 import type { PluginSemanticsCollector } from '../rolldown/plugins/pluginSemanticsPlugin.ts'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
-import { collectBundledServiceMaterials, mergeBundledServiceMaterials } from './dependencies'
+import { collectBundledControlMaterials, mergeBundledControlMaterials } from './dependencies'
 
 export type PluginControlPluginOptions = Readonly<{
 	root: string
 	semantics: Pick<
 		PluginSemanticsCollector,
 		'sourceDefinitions' | 'serviceDefinitions' | 'sourceContents'
-	>
+	> &
+		Partial<Pick<PluginSemanticsCollector, 'builtDefinitionModules'>>
 	/** Output directory relative to the build output. @defaultValue 'control' */
 	directory?: string
 	typeImports?: 'closure' | 'package'
-	/** Standalone applications carry native package service contracts into their sidecar. */
+	/** Standalone applications carry native package contracts into their sidecar. */
 	bundleServices?: boolean
 	/** Ordinary Rolldown compiler project. tsdown supplies its actual resolved selection. */
 	tsconfig?: string | false
@@ -41,7 +42,7 @@ export function createPluginControlPlugin(options: PluginControlPluginOptions): 
 		},
 		generateBundle: {
 			order: 'pre',
-			async handler() {
+			async handler(_options, bundle) {
 				const selected = options.definitions?.()
 				const sources = options.semantics
 					.sourceDefinitions()
@@ -52,7 +53,14 @@ export function createPluginControlPlugin(options: PluginControlPluginOptions): 
 					)
 				const services = options.semantics.serviceDefinitions()
 				const dependencies = options.bundleServices
-					? await collectBundledServiceMaterials(this.getModuleIds())
+					? await collectBundledControlMaterials(
+							this.getModuleIds(),
+							options.semantics.builtDefinitionModules?.(
+								Object.values(bundle).flatMap((item) =>
+									item.type === 'chunk' ? Object.keys(item.modules) : [],
+								),
+							),
+						)
 					: []
 				const generated =
 					sources.length > 0 || services.length > 0
@@ -65,7 +73,7 @@ export function createPluginControlPlugin(options: PluginControlPluginOptions): 
 								typeImports: options.typeImports,
 							})
 						: undefined
-				const generation = await mergeBundledServiceMaterials(generated, dependencies)
+				const generation = await mergeBundledControlMaterials(generated, dependencies)
 				if (!generation) return
 				for (const path of Object.keys(generation.inputs)) this.addWatchFile(path)
 				for (const [path, source] of Object.entries(generation.files))

@@ -1,7 +1,7 @@
 {
 	"name": "@pluxel/agent-sdk",
 	"version": "1.1.0",
-	"description": "Source and control interface queries, in-process Host operations and Node clients for Pluxel agents.",
+	"description": "Node tools for Pluxel source inspection, deployment files and Host clients, plus the in-process Host script SDK.",
 	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
@@ -14,13 +14,9 @@
 	],
 	"type": "module",
 	"exports": {
-		"./client": {
-			"@pluxel/source": "./src/client.ts",
-			"default": "./dist/client.mjs"
-		},
-		"./control": {
-			"@pluxel/source": "./src/control.ts",
-			"default": "./dist/control.mjs"
+		".": {
+			"@pluxel/source": "./src/index.ts",
+			"default": "./dist/index.mjs"
 		},
 		"./host": {
 			"@pluxel/source": "./src/host.ts",
@@ -34,20 +30,14 @@
 			"@pluxel/source": "./src/internal-client.ts",
 			"default": "./dist/internal/client.mjs"
 		},
-		"./source": {
-			"@pluxel/source": "./src/source.ts",
-			"default": "./dist/source.mjs"
-		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
 		"exports": {
-			"./client": "./dist/client.mjs",
-			"./control": "./dist/control.mjs",
+			".": "./dist/index.mjs",
 			"./host": "./dist/host.mjs",
 			"./internal/cli": "./dist/internal/cli.mjs",
 			"./internal/client": "./dist/internal/client.mjs",
-			"./source": "./dist/source.mjs",
 			"./package.json": "./package.json"
 		},
 		"access": "public"
@@ -64,10 +54,12 @@
 		"@pluxel/services": "workspace:^",
 		"capnweb": "catalog:prod",
 		"crossws": "catalog:prod",
-		"gunshi": "catalog:prod"
+		"gunshi": "catalog:prod",
+		"semver": "catalog:prod"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:types",
+		"@types/semver": "catalog:types",
 		"vite-plus": "catalog:build"
 	},
 	"engines": {

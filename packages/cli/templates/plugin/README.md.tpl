@@ -34,6 +34,13 @@ This plugin follows the same `vp` commands as Pluxel application starters. Vite+
 `packageManager` to select and install the pinned package manager; `mise.toml` offers
 optional pinned tool installation.
 
+For Git source development, start in the compiled Pluxel checkout and run
+`vp run pluxel source install --root /path/to/project`. In CI, choose a pinned upstream checkout or the
+project's committed archives. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before the frozen install.
+[Source workspace setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
+
+For the default registry setup, run the following commands.
+
 ```sh
 vp install
 vp run setup
@@ -47,4 +54,10 @@ lint suppressions, types, tests, and the production plugin build. Core is a peer
 and test tooling stays in development dependencies. `pnpm-workspace.yaml` owns their shared compatible
 ranges through the catalog and explicitly allows the esbuild install script required by the toolchain.
 
-This standalone plugin has no development service. For live operations, use the consuming application’s `pluxel.dev` configuration with `vp exec pluxel dev status/run --root <app-project>` and use `--profile <name>` to override its default (or to resolve several profiles without a default). Use `--instance <id>` when several live instances match that profile; the console does not require Pitchfork. The development skill explains when to use the application console instead of isolated plugin tests, and how to pause and apply HMR batches while editing a running consumer.
+Run `vp exec pluxel agent find-plugin-sources ./src` to list this package's plugin files, exports and addresses.
+In a Node script, import `findPlugins` from `@pluxel/agent-sdk` and call
+`await findPlugins(['{{packageName}}'], { root: process.cwd() })`.
+Pass a returned entry directly to `inspectPlugin` to locate its schema, or pass its `definition` to
+`file.nodesFor` to find saved nodes in a consumer's deployment YAML. [Agent SDK guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/agent-sdk.md)
+
+To inspect this plugin in a running consumer, use `vp exec pluxel agent show-dev-status --root <app-project>` to find the application’s Vite root. Save the script inside that root and run `vp exec pluxel agent run-script <script-path> --root <app-project>`. The script path is relative to your current directory. Choose a profile with `--profile <name>` when needed and add `--instance <id>` if several instances match. Query or cancel the run using its receipt. The development skill covers HMR batches for edits to a running consumer.

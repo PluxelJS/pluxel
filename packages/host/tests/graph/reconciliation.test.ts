@@ -360,6 +360,55 @@ describe('Host Plugin graph publication', () => {
 		expect(events).toEqual(['before:0', 'artifacts:1', 'after:1'])
 	})
 
+	it('publishes external policy and accepted document together only after graph confirmation', async () => {
+		const Token = definition('PendingToken')
+		const Primary = definition('PrimaryProvider')
+		const Standby = definition('StandbyProvider')
+		const Consumer = definition('PendingConsumer')
+		const owner = node(Consumer)
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(Primary, { provides: Token }) },
+			{ candidate: candidate(Standby, { provides: Token }) },
+			{ candidate: candidate(Consumer, { requires: [Token] }) },
+		])
+		const initial = memoryStateStore(
+			state({
+				autoStart: [owner],
+				providerDefaults: [{ token: Token, provider: node(Primary) }],
+			}),
+		)
+		const defaults = [{ token: Token, provider: node(Standby) }]
+		const publishPolicy = vi.fn(() => ({
+			revision: 1,
+			state: state({ autoStart: [owner], providerDefaults: defaults }),
+		}))
+		const configConfirmed = vi.fn()
+		let fail = false
+		const coordinator = new PluginHostCoordinator(
+			{ ...initial, stageExternalPolicy: () => publishPolicy },
+			coreDriver(async ({ onGraphCommitted }) => {
+				if (fail) throw new Error('pre-confirmation graph failure')
+				onGraphCommitted()
+				return 'committed'
+			}),
+		)
+		await coordinator.reconcileStartup(catalog)
+		fail = true
+		const apply = () =>
+			coordinator.update({
+				policyInput: { autoStart: [{ node: owner, autoStart: true }], providerDefaults: defaults },
+				assertExternalDocumentCurrent: async () => {},
+				onGraphCommitted: configConfirmed,
+			})
+		await expect(apply()).rejects.toThrow('pre-confirmation graph failure')
+		expect(publishPolicy).not.toHaveBeenCalled()
+		expect(configConfirmed).not.toHaveBeenCalled()
+		fail = false
+		await expect(apply()).resolves.toMatchObject({ runtimeStateRevision: 1 })
+		expect(publishPolicy).toHaveBeenCalledOnce()
+		expect(configConfirmed).toHaveBeenCalledOnce()
+	})
+
 	it('keeps the coordinator catalog published after a post-PONR Core failure', async () => {
 		const Plugin = definition('PointOfNoReturn')
 		const firstCatalog = createPluginCatalogSnapshot(1, [{ candidate: candidate(Plugin) }])

@@ -23,6 +23,23 @@ export default defineConfig(() => {
 		.join(' ')
 	// Explicit task edges avoid cycles in the publishing dependency graph.
 	const tasks: Record<string, Task> = {}
+	const sourceTargets = process.env.PLUXEL_SOURCE_BUILD_TARGETS
+	if (sourceTargets !== undefined) {
+		const names: unknown = JSON.parse(sourceTargets)
+		if (!Array.isArray(names) || names.length === 0)
+			throw new Error('Expected PLUXEL_SOURCE_BUILD_TARGETS to be a nonempty package-name array.')
+		const dependsOn = names.map((name) => {
+			const pkg = packages.find(({ manifest }) => manifest.name === name)
+			const scripts = pkg?.manifest.scripts
+			if (!scripts?.build) throw new Error(`Unknown source build target: ${name}`)
+			const task =
+				scripts.build === 'vp run compile' && !scripts.prebuild && !scripts.postbuild
+					? 'compile'
+					: 'build'
+			return `${name}#${task}`
+		})
+		tasks['source:compile'] = { command: [], dependsOn, cache: false }
+	}
 	for (const [scope, selected] of Object.entries({
 		workspace: packages,
 		ci: ciPackages,

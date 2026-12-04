@@ -7,16 +7,20 @@
 
 需要 library API 时直接使用领域包：
 
-- 外部 Host 操作：`@pluxel/agent-sdk/client`；
+- 部署预检从 `@pluxel/agent-sdk` 调用 `validateDeploymentFile` 或 `deploymentConfigJsonSchema`。配置命令解析环境参数、渲染报告并设置退出码。
+- 运行脚本使用 `@pluxel/agent-sdk` 的 `runScript({ target, file })`。本地目标选择运行中的 Vite 实例，远端目标提供 Management 端点和凭据。
+- 调用已导出的业务命令使用生成包的 Cap’n Web 声明。需要动态解析 argv 时，使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli()`。
 - build / Rolldown plugin：`@pluxel/rolldown/internal/cli`（官方 CLI 协作）、`@pluxel/rolldown/vite`；
 
 ## Command loading
 
 - `src/cli.ts`：root wiring，只静态加载命令 manifest。
 - `src/command-manifest.ts`：CLI 自有领域的帮助、参数与 lazy command 映射，挂载 SDK 的 dev children。
-- `src/commands/`、`src/scaffold/`：仅在对应命令执行时加载。
-- `@pluxel/agent-sdk/internal/cli`：agent 命令及其终端适配，所有权与内部导出见 [Agent Workflow](../../engineering/AGENT_WORKFLOW.md#终端适配与命令挂载)。`src/commands/dev.ts` 仅保留服务启动和 status，Host 发现复用 SDK。
-- `src/source/`：source checkout 扫描、package/repository DAG、machine-local pnpm overlay、诊断与有锁执行。
+- `src/commands/cmd.ts` 处理 `pluxel cmd` 入口。从调用方指定的契约文件或包导出读取清单，按公开路径和快捷路由生成帮助，向业务端点调用相应方法。
+- `src/vault-manifest.ts` 和 `src/commands/vault.ts` 提供 `pluxel vault` 离线运维入口。命令借用 Core Vault 的发布包编解码和挂载维护操作。 [离线 Vault 运维](../../docs/host/configuration.md#离线-vault-运维)
+- `src/commands/`、`src/scaffold/` 按命令加载实现。
+- `@pluxel/agent-sdk/internal/cli`：agent 命令及其终端适配，所有权与内部导出见 [Agent Workflow](../../engineering/AGENT_WORKFLOW.md#终端适配与命令挂载)。服务启动位于 `pluxel dev`，实例状态查询由 `pluxel agent show-dev-status` 复用 SDK。
+- `src/source/`：source checkout 扫描、package/repository DAG、开发机 pnpm 接线、构建与 Git 提交。归档锁与安装后诊断由 `src/source/archive.ts` 负责；安装前的 Node 入口为 `bin/source-pnpmfile.cjs`。
 
 Scaffold 内部边界：
 

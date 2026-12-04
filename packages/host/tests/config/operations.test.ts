@@ -1,10 +1,11 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
-import { SuperJSON } from 'superjson'
+import { parseDeploymentDocument } from '../../src/deployment-document'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 import { extractFormFields, formMeta } from 'valibot-form'
 import { buildEditableConfigPatch, editableConfigPaths } from 'valibot-form/web'
 import { beforeEach, expect, it } from 'vitest'
 import { createHost } from '../../src/index'
+import { startHostApplication } from '../../src/application-start'
 import { createDocumentStorage } from '../support/document-storage'
 
 const normalizations: string[] = []
@@ -63,8 +64,8 @@ it('validates before saving, then applies only the winning edit to its addressed
 				forks: { east: { autoStart: true }, west: { autoStart: true } },
 			},
 		],
-		policy: { document: false as const },
-		config: { mode: 'saved-first' as const, document: { storage: () => disk } },
+		document: { storage: () => disk },
+		config: { mode: 'saved-first' as const },
 	}
 	await using host = await createHost(options)
 	await host.start()
@@ -80,7 +81,7 @@ it('validates before saving, then applies only the winning edit to its addressed
 		code: 'validation_failed',
 		state: 'unchanged',
 	})
-	expect(await disk.getText('config.json')).toBeUndefined()
+	expect(await disk.getText('pluxel.yaml')).toBeUndefined()
 	expect(adopted.get('east')).toBe('Shared')
 
 	const expected = { expectedManagedRevision: before.managedRevision }
@@ -111,16 +112,17 @@ it('validates before saving, then applies only the winning edit to its addressed
 		managedInput: null,
 		config: { title: 'Shared' },
 	})
-	const document = await disk.getText('config.json')
-	expect(SuperJSON.parse(document!)).toEqual({
-		version: 4,
-		plugins: [{ owner: parsePluginNodeAddress(east), config: { title: '  East board  ' } }],
+	const document = await disk.getText('pluxel.yaml')
+	expect(parseDeploymentDocument(document!).tree).toEqual({
+		version: 1,
+		pluginNodes: { [formatPluginNodeReference(east)]: { config: { title: '  East board  ' } } },
 	})
 	await host.close()
 
 	await using reopened = await createHost({
 		...options,
-		config: { ...options.config, document: { storage: () => disk, readOnly: true } },
+		document: { storage: () => disk, readOnly: true },
+		config: { ...options.config },
 	})
 	await reopened.start()
 	await expect(reopened.config.get(east)).resolves.toMatchObject({
@@ -132,14 +134,14 @@ it('validates before saving, then applies only the winning edit to its addressed
 		ok: false,
 		code: 'mutation_rejected',
 	})
-	expect(await disk.getText('config.json')).toBe(document)
+	expect(await disk.getText('pluxel.yaml')).toBe(document)
 })
 
 it('distinguishes a stopped node, a failed live adoption, and the next generation reading the saved value', async () => {
 	const node = Board.nodeAddress()
 	await using host = await createHost({
 		plugins: [{ plugin: Board }],
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await expect(host.config.patch(node, { set: { title: 'Drafts' } })).resolves.toMatchObject({
@@ -175,17 +177,14 @@ it('keeps the live configuration when storage may have committed without acknowl
 	let loseAcknowledgement = false
 	const options = {
 		plugins: [{ plugin: Board, autoStart: true }],
-		policy: { document: false as const },
-		config: {
-			document: {
-				storage: () => ({
-					...disk,
-					async put(key: string, value: string) {
-						await disk.put(key, value)
-						if (loseAcknowledgement) throw new Error('Write acknowledgement lost')
-					},
-				}),
-			},
+		document: {
+			storage: () => ({
+				...disk,
+				async put(key: string, value: string) {
+					await disk.put(key, value)
+					if (loseAcknowledgement) throw new Error('Write acknowledgement lost')
+				},
+			}),
 		},
 	}
 	await using host = await createHost(options)
@@ -216,9 +215,9 @@ it('retains shadowed raw input and reports it when new deployment priority requi
 	const node = Board.nodeAddress()
 	const options = {
 		plugins: [{ plugin: Board, config: { title: 'Deploy title' } }],
-		policy: { document: false as const },
+		document: false as const,
 	}
-	await using host = await createHost({ ...options, config: { document: { storage: () => disk } } })
+	await using host = await createHost({ ...options, document: { storage: () => disk } })
 	const before = await host.config.get(node)
 	if (before.ok === false) throw new Error(before.message)
 	await expect(host.config.patch(node, { set: { title: 42 } })).resolves.toMatchObject({
@@ -231,31 +230,11 @@ it('retains shadowed raw input and reports it when new deployment priority requi
 	expect(normalizations).toEqual(['Deploy title'])
 	await host.close()
 
-	await using reopened = await createHost({
-		...options,
-		config: {
-			mode: 'saved-first',
-			document: {
-				storage: () => ({
-					...disk,
-					async put() {
-						throw new Error('Offline')
-					},
-				}),
-			},
-		},
-	})
-	await expect(reopened.config.get(node)).resolves.toMatchObject({
-		ok: false,
-		code: 'validation_failed',
-		managedInput: { title: 42 },
-	})
-	await expect(reopened.config.patch(node, { set: { title: 'Repaired' } })).resolves.toMatchObject({
-		ok: false,
-		code: 'persistence_failed',
-		state: 'unknown',
-		managedInput: { title: 42 },
-		effectiveInput: { title: 42 },
+	await expect(
+		createHost({ ...options, document: { storage: () => disk }, config: { mode: 'saved-first' } }),
+	).rejects.toThrow('External document rejected')
+	expect(parseDeploymentDocument((await disk.getText('pluxel.yaml'))!).records[0]?.config).toEqual({
+		title: 42,
 	})
 })
 
@@ -263,10 +242,12 @@ it('replaces a configuration branch in one save and restores its default on rese
 	const node = Board.nodeAddress()
 	await using host = await createHost({
 		plugins: [{ plugin: Board }],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
-	await expect(host.config.patch(node, { set: {} })).resolves.toMatchObject({ managedInput: {} })
+	await host.config.patch(node, { set: { title: 'Temporarily managed' } })
+	await expect(host.config.patch(node, { remove: [['title']], set: {} })).resolves.toMatchObject({
+		managedInput: {},
+	})
 	await expect(host.config.reset(node, [['missing']])).resolves.toMatchObject({
 		managedInput: {},
 		persistence: { status: 'unchanged' },
@@ -346,8 +327,7 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 	const sibling = { ...preserved, sibling: false }
 	await using host = await createHost({
 		plugins: [{ plugin: SparseBoard }],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await expect(host.config.patch(owner, { set: sibling })).resolves.toMatchObject({ ok: true })
 	async function read(managedInput: Record<string, unknown>, options: unknown) {
@@ -442,8 +422,7 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 it('preserves protected values in untagged object unions during saves and scoped restores', async () => {
 	await using host = await createHost({
 		plugins: [{ plugin: SparseBoard }],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	const owner = SparseBoard.nodeAddress()
 	const fields = extractFormFields(sparseSchema)
@@ -480,8 +459,7 @@ it('preserves protected values in untagged object unions during saves and scoped
 it('treats array order as a saved change and record key order as presentation', async () => {
 	await using host = await createHost({
 		plugins: [{ plugin: SparseBoard }],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	const owner = SparseBoard.nodeAddress()
 	const fields = extractFormFields(sparseSchema)
@@ -518,8 +496,7 @@ it('settles a save already writing to storage and cancels the edit still waiting
 	const node = Board.nodeAddress()
 	await using host = await createHost({
 		plugins: [{ plugin: Board, autoStart: true }],
-		config: { document: { storage: () => storage } },
-		policy: { document: false },
+		document: { storage: () => storage },
 	})
 	await host.start()
 	const admitted = new AbortController()
@@ -543,4 +520,163 @@ it('settles a save already writing to storage and cancels the edit still waiting
 	} finally {
 		release.resolve()
 	}
+})
+
+it('checks conditional and readonly resets even with no paths', async () => {
+	const disk = createDocumentStorage()
+	const owner = Board.nodeAddress()
+	await using host = await createHost({
+		plugins: [{ plugin: Board }],
+		document: { storage: () => disk },
+	})
+	const before = await host.config.get(owner)
+	if (before.ok === false) throw new Error(before.message)
+	await host.config.patch(owner, { set: { title: 'Current' } })
+	await expect(
+		host.config.reset(owner, [], { expectedManagedRevision: before.managedRevision }),
+	).resolves.toMatchObject({
+		ok: false,
+		code: 'revision_conflict',
+		state: 'unchanged',
+	})
+	await expect(host.config.reset(owner, { length: 0 } as never)).resolves.toMatchObject({
+		ok: false,
+		code: 'invalid_input',
+		state: 'unchanged',
+	})
+	await using readonly = await createHost({
+		plugins: [{ plugin: Board }],
+		document: { storage: () => disk, readOnly: true },
+	})
+	await expect(readonly.config.reset(owner, [])).resolves.toMatchObject({
+		ok: false,
+		code: 'mutation_rejected',
+		state: 'unchanged',
+	})
+})
+
+it('preserves separate node baselines and refreshes the losing node from a competing file edit', async () => {
+	const disk = createDocumentStorage()
+	const node = Board.nodeAddress()
+	const peer = Board.nodeAddress('peer')
+	await using host = await createHost({
+		plugins: [{ plugin: Board, forks: { peer: {} } }],
+		document: { storage: () => disk },
+		config: { mode: 'saved-first' },
+	})
+	const [main, second] = await Promise.all([host.config.get(node), host.config.get(peer)])
+	if (!main.ok || !second.ok) throw new Error('Missing config baseline')
+	await expect(
+		host.config.patch(
+			peer,
+			{ set: { title: 'Peer' } },
+			{ expectedManagedRevision: second.managedRevision },
+		),
+	).resolves.toMatchObject({ ok: true })
+	const saved = await host.config.patch(
+		node,
+		{ set: { title: 'Local draft' } },
+		{ expectedManagedRevision: main.managedRevision },
+	)
+	if (saved.ok === false) throw new Error(saved.message)
+	const text = (await disk.getText('pluxel.yaml'))!
+	await disk.put('pluxel.yaml', text.replace('Local draft', 'External edit'))
+	const result = await host.config.patch(
+		node,
+		{ set: { title: 'Second draft' } },
+		{ expectedManagedRevision: saved.managedRevision },
+	)
+	expect(result).toMatchObject({ ok: false, code: 'revision_conflict', state: 'unchanged' })
+	if (result.ok !== false || result.code !== 'revision_conflict')
+		throw new Error('Expected revision conflict')
+	expect(result.managedRevision).not.toBe(saved.managedRevision)
+	expect(host.config.status().document.state).toBe('confirmed')
+	await expect(host.config.get(node)).resolves.toMatchObject({
+		config: { title: 'External edit' },
+		managedRevision: result.managedRevision,
+	})
+})
+
+it('rejects unserializable input before calling the configured storage writer', async () => {
+	const disk = createDocumentStorage()
+	const owner = Board.nodeAddress()
+	await using host = await createHost({
+		plugins: [{ plugin: Board }],
+		document: { storage: () => disk },
+	})
+	const equivalent = [new Set([1, 2]), new Set([2, 1])]
+	const values = [
+		{ '<<': {} },
+		{ date: new Date('+010000-01-01T00:00:00.000Z') },
+		{
+			pairs: new Map([
+				[{ x: 1, y: 2 }, 'a'],
+				[{ y: 2, x: 1 }, 'b'],
+			]),
+		},
+		{ pairs: new Set(equivalent) },
+		{ attachments: new Set([new Blob(['same']), new Blob(['same'])]) },
+	]
+	for (const set of values)
+		await expect(host.config.patch(owner, { set })).resolves.toMatchObject({
+			ok: false,
+			code: 'invalid_input',
+			state: 'unchanged',
+		})
+	expect(await disk.getText('pluxel.yaml')).toBeUndefined()
+})
+
+@Plugin()
+class BoardView extends BasePlugin {
+	constructor(_board: Board) {
+		super()
+	}
+}
+
+it('isolates an invalid saved config and allows management repair before starting that node', async () => {
+	const disk = createDocumentStorage()
+	const owner = Board.nodeAddress()
+	const ref = formatPluginNodeReference(owner)
+	await disk.put('pluxel.yaml', `version: 1\npluginNodes:\n  '${ref}': { config: { title: 23 } }\n`)
+	await using host = await createHost({
+		plugins: [
+			{ plugin: Board, autoStart: true, forks: { healthy: { autoStart: true } } },
+			{ plugin: BoardView, autoStart: true },
+		],
+		config: { startupValidation: 'isolate' },
+		document: { storage: () => disk },
+	})
+	let launched = false
+	await startHostApplication(
+		{
+			startup: {},
+			launch() {
+				launched = true
+			},
+		},
+		host,
+	)
+	expect(launched).toBe(true)
+	const { statuses } = await host.status()
+	const dependent = statuses.find(
+		({ address }) =>
+			formatPluginNodeReference(address) === formatPluginNodeReference(BoardView.nodeAddress()),
+	)
+	expect(dependent).toMatchObject({
+		lifecycleState: 'stopped',
+		issues: expect.arrayContaining([expect.objectContaining({ code: 'dependency-blocked' })]),
+	})
+	expect(adopted.get('healthy')).toBe('Standard')
+	expect(adopted.has('default')).toBe(false)
+	await expect(host.config.get(owner)).resolves.toMatchObject({
+		ok: false,
+		code: 'validation_failed',
+		managedInput: { title: 23 },
+	})
+	await expect(host.config.patch(owner, { set: { title: 'Repaired' } })).resolves.toMatchObject({
+		ok: true,
+		application: 'deferred',
+	})
+	await host.startNode(owner)
+	expect(adopted.get('default')).toBe('Repaired')
 })

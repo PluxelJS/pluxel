@@ -21,8 +21,12 @@ export function readDependencyPolicy(
 	return policy as Record<string, string>
 }
 
-export async function planWorkspaceDependencies(root: string, source = developmentSource()) {
-	assertDevelopmentBinding(root, source)
+export async function planWorkspaceDependencies(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
+	assertDevelopmentBinding(root, source, undefined, switchCheckout)
 	return planCatalogSync({
 		root,
 		command: 'vp exec pluxel pncat',
@@ -34,8 +38,12 @@ export async function planWorkspaceDependencies(root: string, source = developme
 	})
 }
 
-export async function diagnoseWorkspaceDependencies(root: string, source = developmentSource()) {
-	const plan = await planWorkspaceDependencies(root, source)
+export async function diagnoseWorkspaceDependencies(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
+	const plan = await planWorkspaceDependencies(root, source, switchCheckout)
 	return [
 		...plan.conflicts,
 		...plan.changes.map(

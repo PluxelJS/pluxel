@@ -15,18 +15,6 @@ function examplePlugins(): Plugin[] {
 		exampleThemeVariants(),
 		createPluginSemanticsPlugin({
 			root: fileURLToPath(new URL('.', import.meta.url)),
-			include: [
-				'**/*.ts',
-				'**/*.tsx',
-				'**/*.mts',
-				'**/*.cts',
-				'**/*.js',
-				'**/*.jsx',
-				'**/*.mjs',
-				'**/*.cjs',
-				// Query versions still need lowering before Vite erases their TypeScript.
-				'**/src/examples/typst/theme-plugin.ts?example-theme=*',
-			],
 		}).plugin,
 		configSourcePlugin(),
 	] as Plugin[]
@@ -93,10 +81,23 @@ export default defineConfig({
 				command: 'node scripts/generate-playground-types.mjs',
 				cache: false,
 			},
+			'generate:typst-preview': {
+				command: 'node scripts/generate-typst-preview.mjs',
+				cache: {
+					input: [
+						'scripts/generate-typst-preview.mjs',
+						'src/examples/typst/document.ts',
+						'src/assets/fonts/LXGWWenKai-Regular.ttf',
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['.cache/typst-example/**'],
+				},
+			},
 			'prepare:docs': {
 				command: [],
 				dependsOn: [
 					'generate:playground-types',
+					'generate:typst-preview',
 					'@pluxel/core#compile',
 					'@pluxel/host#compile',
 					'@pluxel/services#compile',

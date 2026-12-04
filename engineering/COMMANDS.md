@@ -1,46 +1,39 @@
 # Commands 集成边界
 
-`@pluxel/commands` 拥有 transport-neutral command kernel 和协议投影；Services 拥有 Host 集成、publication 和生命周期。公开用法见 [Commands](../docs/plugin-development/commands.md)，定义、parser 和性能设计见 [package design](../packages/commands/docs/DESIGN.md)，API 清单见 [package README](../packages/commands/README.md)。
+`@pluxel/commands` 负责命令定义、校验、argv 路由和 Cap’n Web 导出。`@pluxel/services/commands` 管理每台 Host 上由插件节点登记的业务命令。Chimel 的机器人独立持有聊天命令的挂载和回复。[各场景的 API](../docs/plugin-development/commands.md) · [命令内核实现](../packages/commands/docs/DESIGN.md)
 
-## Root publication
+## Host 命令目录
 
-`@pluxel/services/commands` 的 `commands()` 安装空 root registry。Plugin 经 `ctx.service(Commands)` 取得 owner view；list、snapshot、subscription 和 execute 委托同一 registry。
+`@pluxel/services/commands` 的 `commands()` 为每台 Host 安装独立目录。Plugin 及其 Part 在各自的 `init()` 中登记，共享同一节点下的成员名空间。fork 各有自己的节点地址。命令内核在登记时编译输入、输出 schema 和可选 CLI 布局，成功结果在 owner invocation lease 内按输出 schema 校验并复制。
 
-`register()` 返回 typed command handle 和 disposer，并把撤销登记到 owner effects。handle 固定本次 publication，撤销后永久失效；动态名称调用跟随当前目录。执行返回 `Result<T, CommandFailure>` 并持有 owner invocation gate。generation stop 关闭 admission、abort 合成 signal、等待调用退出，再 drain effects。手动 dispose 只撤销 publication，已接纳调用与 sibling admission 继续结算。
+每个候选代有自己的成员表。Core 的同步 `publishCommit` 给出最终进入运行态和已经退出的代。目录在此时提交仍有效的登记，只有可见描述变化时才推进 revision。启动中或失败的登记均不进入快照。`snapshot()` 返回按节点、成员名排序的冻结描述与目录 revision。同一份快照可用于离线检查。精确节点的导出规则在目录生成的快照中定位该节点的连续区间，外部提供的快照按传入顺序匹配。
 
-`managementCommands()` 由 `/management/commands` 显式安装，官方 preset 选择它。handler 委托 Host 用例，通用 Commands 不加载管理面。
+`execute({ node, name }, input, run?)` 查找当前已提交成员，缺失时返回 `COMMAND_NOT_FOUND`。`register()` 返回的句柄固定本次登记，撤回后返回 `PUBLICATION_GONE`。手动 `dispose()` 保留在途调用和同节点的其他成员。代停止时关闭接纳，取消在途调用并等待其释放 lease，再清理 owner 资源。
 
-## Carrier publication
+命令目录分别接纳普通实现、仅消费可信主体的实现和原生保护操作。`bindCommandCaller` 在绑定时验证原生调用者，目录提供绑定后的调用函数及其命令返回类型。每次调用重新验证主体，独立查找当前成员并获取 lease。直接执行 `Perm.protect` 的公开声明只依赖 Core 与 Services 自有的调用协议。
 
-root catalog 和 carrier exposure 各自显式选择。provider 创建 `createMount<CarrierContext>()`，caller-bound `bind(command, { install, handle? })` 接收 exact `DirectCommand`，固定 provider 和 publication owner generation，把同步 router/SDK registration cleanup 登记到 caller effects。
+权限操作按本次解码资源读取当前策略视图，验证有效性后同步进入业务函数。业务操作、命令发布和动作同属一个 Plugin generation。调用者、身份、owner 和截止时间的取消共同传入检查和业务执行。主体只通过可信执行路径传入，CLI 原文属于该次命令上下文。权限引擎故障在受保护命令边界映射为 `DEPENDENCY`。[业务调用](../docs/plugin-development/commands.md#在-host-发布业务命令) · [治理入口](../docs/development/scripts.md)
 
-mount 返回 disposer，保留单一 registry。installer 得到带 `mounted: true` 的 `MountedCommand`；registry handle 和 mounted endpoint 在类型及运行时均不能作为新的 direct definition。`snapshotCommand()` 统一校验描述并取得执行快照，保留原 publication 撤回限制。
+## 业务端点与生成包
 
-`toCli()` 在定义侧编译 argv 投影；`createArgvRouter()` 在 bind 时处理发布、冲突和不可信 candidate。carrier 的 `handle(command, candidate, context)` 拥有授权、业务 Context、执行和呈现，整个 callback 在双方 admission 内结算。candidate 为 unknown，由所选 Command 校验；省略 handle 时直接执行原 Command。需要 owner 资源的结果投影也应放在 handle 内，endpoint 返回后的处理已离开该保护范围。
+应用将已提交的描述映射为具名的 group 和 method。部署拥有选择规则，`selectCommandExports` 提供节点和 fork 的显式成员映射。`writeCommandPackage()` 和 `compileCommandExports()` 消费同一映射。生成器校验 schema、引用和 Cap’n Web 保留字段，在独占写锁下更新包入口并回收旧制品。工具通过 `commands.json` 的契约摘要检测旧包漂移。摘要涵盖方法名、wire schema 和成员访问要求，描述、CLI 参数布局及安全注解可以独立修订。[导出用法](../docs/plugin-development/commands.md#从登记快照导出契约包)
 
-Services 与 kernel 共用内部 Result 校验：合法 Result 保留，未知异常或非法返回监督为 INTERNAL。扩展 Context 的命令只进入对应 carrier，root catalog 要求 common `CommandContext`。
+发布编译时构造原生 `RpcTarget` 的 prototype、分组属性、公共清单与契约指纹。会话绑定已认证的执行上下文，每次调用检查当前允许范围与登记事实。受限发现使用同一范围过滤清单。接纳向 Host 目录传递会话或分组的取消信号。成功结果在 wire 边界经过保留字段和深度检查，公开失败剥离本地诊断。目录的 `subscribe()` 用于更新后续会话的编译结果。配置控制的成员通过配置保存的 `restart_required` 和节点换代采用。[部署入口](../docs/plugin-development/commands.md#提供业务端点)
 
-exposure、principal、permission、confirmation、audit 和 registration lifetime 由宿主拥有。carrier 投影本身不创建 server、model client 或 watcher。CLI 是开发构建工具；在线 command 检查使用 [devconsole](DEV_CONSOLE.md)。
+MCP 投影扩展操作者对已授权发布的只读观察，可转换工具名和自包含的 schema 引用。应用自己的 MCP server 拥有身份、工具选择和调用。发布继续采用 TypeBox 与严格 JSON 值。更换 Schema 生态等待稳定的 Standard JSON Schema 契约和具体消费方。
 
-## Cap’n Web 适配
+## 挂载与覆盖
 
-`@pluxel/commands/capnweb` 的 `toCapnweb()` 把选定 Command 映射为原生 `RpcTarget` class 的 prototype 方法。每个方法共用 Command 输入校验和执行 Result，出口投影普通 JSON；宿主为实例绑定可信 Context，远程输入不能选择身份、owner 或策略。普通领域能力也可直接使用 `RpcTarget`，会话、认证、授权与清理由安装 target 的宿主负责。
+独立 CLI 按 binding 持有路由。挂载时可改路径和帮助说明，省略 `cli` 继承参数布局，`cli: {}` 恢复自动长选项。Chimel 由机器人按贡献节点和成员名决定覆盖，挂载的存续同时受机器人和贡献节点的生命周期约束。[CLI 示例](../docs/plugin-development/commands.md#挂载独立-cli) · [聊天示例](../docs/plugin-development/commands.md#向-chimel-机器人提供聊天命令)
 
-创建 class 时拒绝客户端 stub 保留方法名和 Cap’n Web 无法保真的静态字段；动态字段由应用避开这些键。出口检查特殊键和实际编码能力，拒绝会丢字段或超深的结果。输入校验发生在传输解码之后，上游已丢弃的字段不在可检查范围内。
+外部 CLI 的规范路径是公开 group 和 method。替换快捷路由配置时，配置冲突保留上次有效配置。成员清单变化时，失效的快捷路由同时退出帮助和派发，原因保存在 `diagnostics`。离线 group 保留首词，已解析的调用固定所选成员。
 
-原生 `RpcStub` 回归覆盖方法和 Context 隔离，HTTP batch 回归覆盖 wire 调用，serialize/deserialize 覆盖数据往返。HTTP batch 是一次性会话：批次内可并行调用，完成后释放 stub。框架没有独立 Command RPC 发现或模型运行时。
+## 实现与回归
 
-## MCP 投影
-
-`@pluxel/commands/mcp` 的 `toMcp()` 只产生选定 Command 的 MCP SDK `Tool` 描述和 `call()`。每次调用显式传入可信 Context，Command 校验输入，成功值转成 JSON 文本，Err 转为 `isError` 并移除本地 cause。
-
-应用选择工具并接到 SDK handler，拥有 server、认证、会话和 transport。需要 generation admission 时，用 caller-bound mount 的 handle 包住调用及输出映射。MCP 和 Cap’n Web peers 均可选；MCP SDK 仅作类型依赖，默认入口与 MCP 入口不加载 Cap’n Web。
-
-## 实现与验证
-
-- `packages/commands/src/schema.ts`、`compile.ts`、`define.ts`：schema、codec、plan、调用校验。
-- 同目录 `snapshot.ts`、`registry.ts`、`argv/`：快照、publication、动态 dispatch 和 argv grammar。
-- `packages/services/src/commands/service.ts`：owner view、mount、双 owner invocation。
-- `packages/commands/src/adapters/{capnweb,mcp}.ts`：协议投影。
-
-publication 回归覆盖缓存 handle、manual dispose/stop 差异、双方撤回和扩展 Context 限制。Cap’n Web 覆盖原生方法、服务端 Context、Result 和 wire 编码；MCP 使用 SDK 原生请求与内存传输检查 Tool/CallToolResult。parser/codec 在 Commands 包内验证。
+| 契约                            | 实现与回归                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 命令定义、codec、输入与输出校验 | [内核](../packages/commands/src/define.ts)、[发布校验](../packages/commands/tests/published.test.ts)                                                                                                                                                                                                      |
+| 路由覆盖、帮助与派发            | [argv](../packages/commands/src/argv/router.ts)、[外部 CLI 回归](../packages/commands/tests/remote-cli.test.ts)                                                                                                                                                                                           |
+| 节点与代际提交、权限与撤回      | [目录](../packages/services/src/commands/directory.ts)、[Host 回归](../packages/services/tests/services/commands-service.test.ts)、[并发授权与换代](../packages/services/tests/services/command-permissions.test.ts)、[双 Vite 与 Node 脚本快照](../packages/services/tests/installed/commands.smoke.mjs) |
+| 生成包与 Cap’n Web 调用         | [生成器](../packages/commands/src/sdk.ts)、[类型消费方](../packages/commands/tests/sdk.test.ts)、[真实 Host HTTP batch](../packages/services/tests/services/command-export.test.ts)                                                                                                                       |
+| 外部 CLI 与写入回执             | [CLI 二进制的离线帮助与认证调用](../packages/cli/tests/command-cli.test.ts)、[包管理插件确认回复丢失后的状态核对](../plugins/package-manager/tests/native-materialization.test.ts)                                                                                                                        |

@@ -52,6 +52,11 @@
 			"import": "./dist/internal.mjs",
 			"require": "./dist/internal.cjs"
 		},
+		"./internal/config-values": {
+			"@pluxel/source": "./src/internal/config-values.ts",
+			"import": "./dist/internal/config-values.mjs",
+			"require": "./dist/internal/config-values.cjs"
+		},
 		"./internal/control-manifest": {
 			"@pluxel/source": "./src/internal/control-manifest.ts",
 			"import": "./dist/internal/control-manifest.mjs",
@@ -143,6 +148,10 @@
 			"./internal": {
 				"import": "./dist/internal.mjs",
 				"require": "./dist/internal.cjs"
+			},
+			"./internal/config-values": {
+				"import": "./dist/internal/config-values.mjs",
+				"require": "./dist/internal/config-values.cjs"
 			},
 			"./internal/control-manifest": {
 				"import": "./dist/internal/control-manifest.mjs",

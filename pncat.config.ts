@@ -22,12 +22,7 @@ const BACKEND_PACKAGES: (string | RegExp)[] = [
 	'@hono/node-server',
 	'@hono/valibot-validator',
 ]
-const VALIDATION_PACKAGES: (string | RegExp)[] = [
-	'valibot',
-	'option-t',
-	'reflect-metadata',
-	'superjson',
-]
+const VALIDATION_PACKAGES: (string | RegExp)[] = ['valibot', 'option-t', 'reflect-metadata']
 const LOGGING_PACKAGES: (string | RegExp)[] = [
 	'pino',
 	'pino-pretty',

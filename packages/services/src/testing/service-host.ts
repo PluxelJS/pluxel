@@ -1099,7 +1099,7 @@ async function rollbackSeeds(
 	configuredTargets: Set<string>,
 ): Promise<void> {
 	for (const seed of seeds) {
-		await configService.deleteManagedConfig(seed.address)
+		configService.confirmConfigRemoval(seed.address)
 		configuredTargets.delete(seed.key)
 	}
 	await configService.flush()

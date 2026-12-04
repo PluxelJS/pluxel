@@ -1,19 +1,16 @@
 import type { Context as PluxelContext } from '../context/Context'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
-import { basename, join } from 'pathe'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { VaultError } from './error'
 import type { VaultNamespaceOptions } from './types'
 
 const ownerNamespaces = new WeakMap<PluxelContext, string>()
 
-function normalizeSegment(input: string): string {
-	const trimmed = input || 'default'
-	return basename(trimmed).replaceAll(/[^A-Za-z0-9._-]/g, '_')
-}
-
 export function validateKey(key: string): void {
 	if (
 		typeof key !== 'string' ||
+		/[\uD800-\uDFFF]/u.test(key) ||
 		key.length === 0 ||
 		key.length > 512 ||
 		[...key].some((character) => character.charCodeAt(0) < 32) ||
@@ -22,19 +19,32 @@ export function validateKey(key: string): void {
 		throw new VaultError('INVALID_CONFIG', 'Invalid Vault record key.')
 }
 
+export function ownerNamespace(
+	owner: import('../plugins/runtime/identity').PluginNodeAddress,
+	name?: string,
+): string {
+	if (name !== undefined) validateKey(name)
+	const base = `plugin-${pluginNodePhysicalKey(owner)}`
+	return name === undefined ? base : `${base}~${encodeURIComponent(name)}`
+}
+
 export function namespaceFrom(ctx: PluxelContext, options?: VaultNamespaceOptions): string {
 	const address = ctx.pluginInfo?.nodeAddress
 	const name = options?.namespace
 	if (name !== undefined) validateKey(name)
-	if (!address) return name ?? 'default'
+	if (!address) return name === undefined ? 'default' : 'host~' + encodeURIComponent(name)
 	let base = ownerNamespaces.get(ctx)
 	if (base === undefined) {
-		base = `plugin-${pluginNodePhysicalKey(address)}`
+		base = ownerNamespace(address)
 		ownerNamespaces.set(ctx, base)
 	}
 	return name === undefined ? base : `${base}~${encodeURIComponent(name)}`
 }
 
-export function blobPath(runtime: { blobsDir: string }, namespace: string, name: string): string {
-	return join(runtime.blobsDir, namespace, `${normalizeSegment(name)}.blob`)
+export function scopeId(scope: string): string {
+	return bytesToHex(sha256(new TextEncoder().encode(scope)))
+}
+export function blobFile(scope: string, name: string): string {
+	validateKey(name)
+	return 'blobs/n-' + scopeId(scope) + '/' + scopeId(name) + '.blob'
 }

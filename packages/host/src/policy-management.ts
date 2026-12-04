@@ -21,22 +21,32 @@ import {
 	type HostStateStore,
 } from './state-store'
 import type { HostPersistenceResult } from './persistence'
+import { DeploymentEditError } from './document-storage'
 
 export type HostPolicyResult<TReport = PluginApplyReport> =
 	| (HostStateConfigurationSnapshot &
 			Readonly<{ ok: true; persistence: HostPersistenceResult; report?: TReport }>)
 	| Readonly<{
 			ok: false
-			code:
-				| 'invalid_input'
-				| 'validation_failed'
-				| 'mutation_rejected'
-				| 'revision_conflict'
-				| 'persistence_failed'
-			state: 'unchanged' | 'unknown'
+			code: 'invalid_input' | 'validation_failed' | 'mutation_rejected'
+			state: 'unchanged'
 			message: string
-			managedRevision?: string
-			persistence: HostPersistenceResult
+			persistence: Readonly<{ status: 'unchanged' }>
+	  }>
+	| Readonly<{
+			ok: false
+			code: 'revision_conflict'
+			state: 'unchanged'
+			message: string
+			managedRevision: string
+			persistence: Readonly<{ status: 'unchanged' }>
+	  }>
+	| Readonly<{
+			ok: false
+			code: 'persistence_failed'
+			state: 'unknown'
+			message: string
+			persistence: Readonly<{ status: 'unknown' }>
 	  }>
 export interface HostPolicy {
 	get(options?: HostOperationOptions): Promise<HostPolicyResult>
@@ -144,7 +154,7 @@ function failure(error: unknown): HostPolicyResult {
 		})
 	if (error instanceof HostStateMutationRejectedError || error instanceof PluginGraphRejectedError)
 		return Object.freeze({ ...unchanged, code: 'validation_failed', message: error.message })
-	if (error instanceof HostPolicyInputError)
+	if (error instanceof HostPolicyInputError || error instanceof DeploymentEditError)
 		return Object.freeze({ ...unchanged, code: 'invalid_input', message: error.message })
 	throw error
 }

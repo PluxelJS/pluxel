@@ -1,3 +1,8 @@
+html:has(.typst-example) {
+	--default-font-family: system-ui, sans-serif;
+	--font-mono: ui-monospace, monospace;
+	font-family: var(--default-font-family);
+}
 main:has(> .typst-example) {
 	max-width: none;
 	padding: 0;
@@ -296,6 +301,13 @@ body:has(.typst-example)
 	background: var(--color-fd-background);
 	tab-size: 2;
 }
+.typst-example-source-preview {
+	margin: 0;
+	padding: 18px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: 13px/1.85 var(--font-mono);
+}
 .typst-example textarea:focus-visible {
 	box-shadow: inset 2px 0 var(--color-fd-primary);
 }
@@ -306,21 +318,29 @@ body:has(.typst-example)
 	min-height: 0;
 	border: 0;
 }
-.typst-example-empty {
-	display: grid;
-	flex: 1;
-	align-content: center;
-	justify-items: center;
-	gap: 12px;
+.typst-example-initial-preview {
+	overflow: auto;
 	padding: 20px;
-	color: var(--color-fd-muted-foreground);
-	text-align: center;
+}
+.typst-example-font-notice {
+	padding: 6px 12px;
 	font-size: 12px;
 }
-.typst-example-empty > span {
-	font-family: Georgia, serif;
-	font-size: 42px;
-	opacity: 0.3;
+.typst-example-font-options {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.typst-example-font-options button {
+	color: var(--color-fd-primary);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.typst-example-initial-preview img {
+	display: block;
+	width: 100%;
+	background: white;
+	box-shadow: 0 2px 12px #0001;
 }
 .typst-example-navigation {
 	flex-shrink: 0;

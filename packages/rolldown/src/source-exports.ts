@@ -1,5 +1,12 @@
 import { resolve } from 'node:path'
 
+export function hasPluginSourceEntry(value: unknown): boolean {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+	return Object.entries(value).some(
+		([subpath, target]) => subpath.startsWith('.') && readSourceCondition(target) !== undefined,
+	)
+}
+
 /** Source entries shared by package lowering and modules application output. */
 export function readSourceExportEntries(
 	value: unknown,

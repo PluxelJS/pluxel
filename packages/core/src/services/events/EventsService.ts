@@ -2,14 +2,13 @@ import type { Context as PluxelContext } from '../../context/Context'
 import {
 	Eventure,
 	type EmitSettledRecord,
-	type ErrorPolicy,
+	type EventureOptions,
 	type EventArgs,
 	type EventDescriptor,
 	type EventListener,
 	type EventResult,
-	type EventureOptions,
-	type EventureWaitForOptions,
-	type EventureWaitForPromise,
+	type WaitForOptions,
+	type WaitForPromise,
 	type Unsubscribe,
 } from 'eventure'
 import { pinOwnerContext } from '../../context/owner-view'
@@ -22,12 +21,7 @@ import { deferEventCleanup, ownEventWaiter, withEventLogger } from './event-supp
  */
 export interface Events {}
 
-export type EventsServiceConfig = Readonly<{
-	readonly events?: readonly (keyof Events)[]
-	readonly catchPromiseError?: boolean
-	readonly checkSyncFuncReturnPromise?: boolean
-	readonly errorPolicy?: ErrorPolicy
-}>
+export type EventsServiceConfig = Readonly<Omit<EventureOptions, 'logger'>>
 
 type OnOptions = Readonly<{ prepend?: boolean; signal?: AbortSignal }>
 
@@ -88,8 +82,8 @@ export interface EventsService {
 	): EventsWhenGuard<Events[K]>
 	waitFor<K extends keyof Events>(
 		event: K,
-		options?: EventureWaitForOptions<Events, K>,
-	): EventureWaitForPromise<Events, K>
+		options?: WaitForOptions<Events[K]>,
+	): WaitForPromise<Events[K]>
 	emit<K extends keyof Events>(event: K, ...args: EventArgs<Events[K]>): number
 	emitAll<K extends keyof Events>(
 		event: K,
@@ -220,8 +214,8 @@ class EventsServiceView implements EventsService {
 
 	waitFor<K extends keyof Events>(
 		event: K,
-		options?: EventureWaitForOptions<Events, K>,
-	): EventureWaitForPromise<Events, K> {
+		options?: WaitForOptions<Events[K]>,
+	): WaitForPromise<Events[K]> {
 		return ownEventWaiter(this.ctx.caller ?? this.ctx, this.#backend.waitFor(event, options))
 	}
 
@@ -254,17 +248,7 @@ export function createEventsBackend(
 	ctx: PluxelContext,
 	config?: EventsServiceConfig,
 ): Eventure<Events> {
-	let backendConfig: EventureOptions<Events> | undefined
-	if (config) {
-		const { events, catchPromiseError, checkSyncFuncReturnPromise, ...options } = config
-		backendConfig = {
-			...options,
-			captureRejections: catchPromiseError,
-			captureReturnedPromises: checkSyncFuncReturnPromise,
-			...(events ? { preallocateEvents: [...events] } : {}),
-		}
-	}
-	return new Eventure(withEventLogger(ctx, backendConfig))
+	return new Eventure(withEventLogger(ctx, config))
 }
 
 /** @internal Owner-view factory used by the compiled Core Context plan. */

@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
 	BasePlugin,
 	EvtChannel,
+	PASS,
 	Plugin,
+	type ChainResult,
 	type CoreHostConfig,
-	type Events,
 	type EventsService,
 } from '@pluxel/core'
 import { snapshotCoreFacilitiesConfig } from '../../context/zenfs-plan'
@@ -18,17 +19,36 @@ declare module '@pluxel/core' {
 
 const ambientHostConfig = {
 	events: {
-		events: ['test:ambient-changed'],
+		captureRejections: 'all',
 		errorPolicy: 'throw',
 	},
 } satisfies CoreHostConfig
 
+type Route = (key: string) => string | typeof PASS
+const pluginRoute: Route = (key) => (key === 'plugin' ? 'claimed' : PASS)
+
 @Plugin({ displayName: 'Channel owner' })
 class ChannelOwner extends BasePlugin {
 	readonly changed = new EvtChannel<[value: string]>(this.ctx)
+	readonly route = new EvtChannel<Route>(this.ctx)
 
 	listenAmbient(seen: string[]) {
 		this.ctx.events.on('test:ambient-changed', (value) => seen.push(value))
+	}
+}
+
+@Plugin({ displayName: 'Route consumer' })
+class RouteConsumer extends BasePlugin {
+	constructor(private readonly owner: ChannelOwner) {
+		super()
+	}
+
+	get route() {
+		return this.owner.route
+	}
+
+	override init() {
+		this.route.on(pluginRoute)
 	}
 }
 
@@ -69,6 +89,30 @@ class AmbientListener extends BasePlugin {
 }
 
 describe('event boundaries', () => {
+	it('dispatches through the caller view and removes only the stopped consumer’s route', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			host.add([ChannelOwner, RouteConsumer])
+			await host.commit()
+			const owner = host.require(ChannelOwner)
+			const consumer = host.require(RouteConsumer)
+			const fallback: Route = () => 'fallback'
+			owner.route.on(fallback)
+
+			const claim: ChainResult<Route> = await consumer.route.chain('plugin')
+			expect(claim).toEqual({ handled: true, value: 'claimed', fn: pluginRoute })
+			expect(owner.route.chain('other')).toEqual({ handled: true, value: 'fallback', fn: fallback })
+
+			host.remove(RouteConsumer)
+			await host.commit()
+			expect(owner.route.count()).toBe(1)
+			expect(owner.route.chain('plugin')).toEqual({
+				handled: true,
+				value: 'fallback',
+				fn: fallback,
+			})
+		})
+	})
+
 	it('keeps named channels and owner-scoped subscriptions', async () => {
 		await withCoreInternalTestHost(async (host) => {
 			host.add([ChannelOwner, ChannelConsumer])
@@ -115,17 +159,48 @@ describe('event boundaries', () => {
 		})
 	})
 
+	it('keeps reentrant provider registrations when the consumer releases its scope', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			host.add([ChannelOwner, RouteConsumer])
+			await host.commit()
+			const provider = host.require(ChannelOwner)
+			const consumer = host.require(RouteConsumer)
+			const providerRoute: Route = () => 'provider'
+			const scope = consumer.route.at(() => {
+				provider.route.on(providerRoute)
+				return 0
+			})
+			scope.when(() => true).on(() => 'consumer')
+			expect(provider.route.count()).toBe(3)
+
+			host.remove(RouteConsumer)
+			await host.commit()
+			expect(provider.route.count()).toBe(1)
+			expect(provider.route.chain('plugin')).toEqual({
+				handled: true,
+				value: 'provider',
+				fn: providerRoute,
+			})
+		})
+	})
+
 	it('keeps augmented ambient events loose-coupled and owner-scoped', async () => {
 		await withCoreInternalTestHost(async (host) => {
-			expect(ambientHostConfig.events.events).toEqual(['test:ambient-changed'])
-			const configuredEvents: (keyof Events)[] = ['test:ambient-changed']
-			const inputs = snapshotCoreFacilitiesConfig({
-				events: { events: configuredEvents, errorPolicy: 'throw' },
-			})
-			configuredEvents.length = 0
-			expect(inputs.events?.events).toEqual(['test:ambient-changed'])
+			const inputs = snapshotCoreFacilitiesConfig(ambientHostConfig)
+			expect(inputs.events).toEqual({ errorPolicy: 'throw', captureRejections: 'all' })
+			expect(() =>
+				snapshotCoreFacilitiesConfig({
+					// @ts-expect-error Core validates the public configuration before creating any event bus.
+					events: { captureRejections: true },
+				}),
+			).toThrow(/captureRejections/)
 			expect(Object.isFrozen(inputs.events)).toBe(true)
-			expect(Object.isFrozen(inputs.events?.events)).toBe(true)
+			expect(() =>
+				snapshotCoreFacilitiesConfig({
+					// @ts-expect-error Event keys are inferred from the augmented event map.
+					events: { events: ['test:ambient-changed'] },
+				}),
+			).toThrow(/events/)
 
 			host.add([ChannelOwner, AmbientListener])
 			await host.commit()
@@ -216,6 +291,9 @@ describe('event boundaries', () => {
 				message: expect.stringContaining('cancelled'),
 			})
 			await expect(channel.waitFor({ timeout: 0 })).rejects.toThrow('timeout')
+			const clearedWaiter = channel.waitFor()
+			channel.clear()
+			await expect(clearedWaiter).rejects.toThrow('cancelled')
 			expect(countRegistrations()).toBe(initialRegistrations)
 			expect(impl.stacks.flat().length).toBeLessThan(128)
 		})

@@ -1,6 +1,5 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requireConfigService } from '@pluxel/core/internal'
-import { SuperJSON } from 'superjson'
 import { expect, it, vi } from 'vitest'
 import { createHost } from '../../src/index'
 import { mergeRecord, snapshotHostConfig } from '../../src/config-records'
@@ -11,20 +10,18 @@ import { createDocumentStorage } from '../support/document-storage'
 class Tenant extends BasePlugin {}
 
 it.each([
-	['config.json', '{'],
-	['config.json', SuperJSON.stringify({ version: 3, plugins: [] })],
-	['config.json', SuperJSON.stringify({ version: 4, plugins: {} })],
-	['state.json', SuperJSON.stringify({ version: 7 })],
-	['state.json', SuperJSON.stringify({ version: 8, startTimeoutMs: 2_147_483_648 })],
-	['state.json', SuperJSON.stringify({ version: 8, stopConcurrency: 0 })],
-	['state.json', SuperJSON.stringify({ version: 8, unsupported: true })],
+	['pluxel.yaml', '{'],
+	['pluxel.yaml', JSON.stringify({ version: 3, plugins: [] })],
+	['pluxel.yaml', JSON.stringify({ version: 1, pluginNodes: [] })],
+	['pluxel.yaml', JSON.stringify({ version: 7 })],
+	['pluxel.yaml', JSON.stringify({ version: 1, policy: { startTimeoutMs: 2_147_483_648 } })],
+	['pluxel.yaml', JSON.stringify({ version: 1, policy: { stopConcurrency: 0 } })],
+	['pluxel.yaml', JSON.stringify({ version: 1, policy: { unsupported: true } })],
 ])('refuses malformed %s at startup and leaves the file intact (%s)', async (key, text) => {
 	const disk = createDocumentStorage()
 	await disk.put(key, text)
 	const document = { storage: () => disk }
-	await expect(
-		createHost({ plugins: [], config: { document }, policy: { document } }),
-	).rejects.toThrow(key)
+	await expect(createHost({ plugins: [], document: document })).rejects.toThrow(key)
 	expect(await disk.getText(key)).toBe(text)
 })
 
@@ -32,17 +29,17 @@ it('refuses saved startup intent referring to a fork excluded by the selected de
 	const fork = Tenant.nodeAddress('east')
 	const disk = createDocumentStorage()
 	await disk.put(
-		'state.json',
-		SuperJSON.stringify({
-			version: 8,
-			autoStart: [{ node: fork, autoStart: true }],
-			forks: [{ node: fork, deploy: true }],
+		'pluxel.yaml',
+		JSON.stringify({
+			version: 1,
+			pluginNodes: { [formatPluginNodeReference(fork)]: { autoStart: true, deploy: true } },
 		}),
 	)
 	await expect(
 		createHost({
 			plugins: [{ plugin: Tenant }],
-			policy: { document: { storage: () => disk }, modes: { forks: 'declared-only' } },
+			document: { storage: () => disk },
+			policy: { modes: { forks: 'declared-only' } },
 		}),
 	).rejects.toThrow('absent from policy.forks')
 })
@@ -72,8 +69,10 @@ it('validates authored declarations as portable input without reading accessors'
 	]) {
 		expect(() => snapshotHostPolicy(policy as never)).toThrow(/policy/)
 	}
-	for (const value of [undefined, Infinity, new Date(), Array(1)]) {
-		expect(() => snapshotHostConfig({}, [{ owner, config: { value } }])).toThrow(/portable|dense/)
+	for (const value of [Array(1), () => 1]) {
+		expect(() => snapshotHostConfig({}, [{ owner, config: { value } }])).toThrow(
+			/portable|dense|config|Unsupported/i,
+		)
 	}
 })
 

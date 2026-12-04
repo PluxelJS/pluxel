@@ -285,11 +285,11 @@ async function verifyViteApplication(root: string): Promise<void> {
 		await verifyWorkbenchNavigation(`http://127.0.0.1:${port}`)
 		const discovered = JSON.parse(
 			await runVpCapture(
-				['exec', 'pluxel', 'dev', 'instances', '--profile', 'local', '--root', consoleRoot],
+				['exec', 'pluxel', 'agent', 'show-dev-status', '--profile', 'local', '--root', consoleRoot],
 				root,
 			),
 		)
-		if (!discovered.ok || discovered.value.length !== 1) {
+		if (!discovered.ok || discovered.value.instances?.length !== 1) {
 			throw new Error(`Expected one starter development console: ${JSON.stringify(discovered)}`)
 		}
 		const status = JSON.parse(
@@ -297,15 +297,15 @@ async function verifyViteApplication(root: string): Promise<void> {
 				[
 					'exec',
 					'pluxel',
-					'dev',
-					'run',
+					'agent',
+					'run-script',
 					statusFile,
 					'--profile',
 					'local',
 					'--root',
 					consoleRoot,
 					'--instance',
-					discovered.value[0].instanceId,
+					discovered.value.instances[0].instanceId,
 				],
 				root,
 			),

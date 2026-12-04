@@ -19,6 +19,7 @@ import {
 } from './protocol'
 import { RuntimeSessionWebSocket } from './elysia-websocket'
 import { parseRuntimeLogoutResult } from './validation'
+import { ManagementPayloadLimitError } from './transfer'
 
 const invalidateFromHost = Symbol('invalidateFromHost')
 
@@ -58,6 +59,7 @@ export class RuntimeSessionServer implements Disposable {
 			this.remoteRoot = newWebSocketRpcSession<RpcTarget>(options.socket.webSocket, this.root, {
 				onSendError: (error) => {
 					options.onError(error)
+					if (error instanceof ManagementPayloadLimitError) return new Error(error.message)
 					return new Error('Runtime control operation failed')
 				},
 			})

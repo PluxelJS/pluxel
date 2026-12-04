@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { type PluginNodeAddress } from '@pluxel/core'
 import type {
@@ -52,7 +53,7 @@ export function commitPluginConfig(
 	snapshot: ConfigResultOk,
 ): void {
 	queryClient.setQueryData(managementQueryKeys.pluginSavedConfig(owner), snapshot)
-	queryClient.setQueryData(managementQueryKeys.configState(), { readonly: snapshot.readonly })
+	void queryClient.invalidateQueries({ queryKey: managementQueryKeys.configState(), exact: true })
 }
 export async function refreshPluginConfig(
 	queryClient: QueryClient,
@@ -78,6 +79,41 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		queryFn: () => readConfig(client, requireOwner(owner)),
 		enabled: owner !== undefined,
 	})
+	const hasConfig = Boolean(saved.data)
+	useEffect(() => {
+		if (!owner || !hasConfig) return
+		let active = true
+		let subscription: Disposable | undefined
+		const node = owner
+		async function subscribe() {
+			try {
+				const handle = await client.config.follow(node, async (notice) => {
+					if (!active) return
+					const current = queryClient.getQueryData<PluginConfigSnapshot>(
+						managementQueryKeys.pluginSavedConfig(node),
+					)
+					if (
+						!notice.forceRefresh &&
+						current?.ok &&
+						current.managedRevision === notice.managedRevision &&
+						current.desiredRevision === notice.desiredRevision &&
+						current.appliedRevision === notice.appliedRevision
+					)
+						return
+					await refreshPluginConfig(queryClient, node)
+				})
+				if (active) subscription = handle
+				else handle[Symbol.dispose]()
+			} catch {
+				// Disconnected sessions can refresh on reconnect or explicitly.
+			}
+		}
+		void subscribe()
+		return () => {
+			active = false
+			subscription?.[Symbol.dispose]()
+		}
+	}, [client, queryClient, owner, hasConfig])
 	const error = presentation.error ?? saved.error
 	const snapshot = saved.data
 	const data =

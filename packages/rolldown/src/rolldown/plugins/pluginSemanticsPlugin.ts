@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { lowerServiceModule, type ServiceSemanticDefinition } from '../../service-semantics'
 export type { ServiceSemanticDefinition } from '../../service-semantics'
 import MagicString from 'magic-string'
-import { readSourceCondition, readSourceExportEntries } from '../../source-exports'
+import { hasPluginSourceEntry, readSourceExportEntries } from '../../source-exports'
 import { createReadStream } from 'node:fs'
 import { readFile as readSourceFile, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -1051,7 +1051,7 @@ export type InspectedPluginPackage = Readonly<{
  */
 type SourceInspectionOptions = {
 	packageJsonPath?: string
-	moduleId?: string
+	moduleIds?: readonly string[]
 	root?: string
 	sourceSpaces?: PluginSemanticsPluginOptions['sourceSpaces']
 	resolve?(source: string, importer: string): Promise<string | undefined>
@@ -1085,7 +1085,7 @@ export async function inspectPluginSource(
 			...(options.packageJsonPath
 				? { packageJsonPath: await realpath(options.packageJsonPath) }
 				: {}),
-			...(options.moduleId ? { moduleId: await realpath(options.moduleId) } : {}),
+			moduleIds: await Promise.all((options.moduleIds ?? []).map((file) => realpath(file))),
 		}).catch((cause) => {
 			throw reads.failure ?? cause
 		})
@@ -1144,7 +1144,7 @@ async function inspectPluginPackageSource(
 		? await createPackagePlan(options.packageJsonPath, error, 'inspect')
 		: undefined
 	check()
-	if (!plan && !options.moduleId)
+	if (!plan && !options.moduleIds?.length)
 		error('[pluxel:inspection] a package or source module is required')
 	const sourceRoot = options.root ?? plan!.packageRoot
 	const packageOwnerCache = new Map<string, Promise<string | undefined>>()
@@ -1156,7 +1156,7 @@ async function inspectPluginPackageSource(
 	> = []
 	const pending = plan
 		? [...new Set([...plan.addresses.keys()].map((key) => key.split('\0')[0]!))]
-		: [options.moduleId!]
+		: [...options.moduleIds!]
 	const visited = new Set<string>()
 	const sourceSpaces = Promise.resolve(await resolveSourceSpaces(sourceRoot, options.sourceSpaces))
 	const sourceFileRealpaths = new Map<string, Promise<string>>()
@@ -1235,7 +1235,7 @@ async function inspectPluginPackageSource(
 	check()
 	return {
 		packageName: plan?.packageName ?? '',
-		rootEntry: plan?.rootEntry ?? options.moduleId!,
+		rootEntry: plan?.rootEntry ?? options.moduleIds![0]!,
 		definitions,
 		owners,
 		files: [...files].map(([id, code]) => ({ id, code })),
@@ -1671,7 +1671,8 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 		}
 		if (node.type === 'ExportAllDeclaration') {
 			const source = readLiteralString(node.source)
-			if (source && node.exportKind !== 'type') exportAll.push(source)
+			// A namespace re-export exposes a namespace value, not its classes as named exports.
+			if (source && node.exported == null && node.exportKind !== 'type') exportAll.push(source)
 			continue
 		}
 		if (node.type !== 'ExportNamedDeclaration' && node.type !== 'ExportDefaultDeclaration') {
@@ -2246,13 +2247,6 @@ async function findNearestPackageJson(startDirectory: string): Promise<string | 
 	}
 }
 
-function hasPluginSourceEntry(value: unknown): boolean {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-	return Object.entries(value as Record<string, unknown>).some(
-		([subpath, target]) => subpath.startsWith('.') && readSourceCondition(target) !== undefined,
-	)
-}
-
 async function createPackagePlan(
 	packageJsonPath: string,
 	error: (message: string) => never,
@@ -2752,7 +2746,7 @@ function simpleTypeReference(value: unknown): string | undefined {
 	return readIdentifier(node.typeName)
 }
 
-function semanticHint(code: string): boolean {
+export function semanticHint(code: string): boolean {
 	return /\b(?:Plugin|PluginPart|BasePlugin|definePluginRef|defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b|\.(?:plugins|parts)\.use\s*\(/.test(
 		code,
 	)

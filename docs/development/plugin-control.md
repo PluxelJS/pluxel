@@ -5,54 +5,51 @@ description: 使用构建生成的插件描述符、配置源码声明和实例�
 
 插件构建会生成独立的 `control` 入口。入口里的值是冻结的地址提供者，提供 `address()` 和 `nodeAddress(forkId?)`。它们携带构建绑定的类型与校验信息，类型文件保留原 class 的方法、属性、继承、重载与泛型。脚本通过 `sdk.plugin(Descriptor.nodeAddress())` 选择插件，再使用同一个引用读取配置、启停节点或调用业务实例。
 
+## 核对配置采用
+
+Host 脚本用 `plugin.config.get()` 读取保存输入、覆盖来源、有效输出和修订，`plugin.config.patch(change, { expectedManagedRevision })` 条件提交。若回执为 `saved-not-applied`，排除业务故障后调用 `plugin.config.apply(snapshot.desiredRevision)` 重试当前目标；相同运行代已经采用该修订时直接返回。SDK 业务逻辑可读取原生的 Date、Map、Set 或附件。脚本执行回执遵守其独立的 JSON 结果契约，向外返回所需字段、修订与采用结果。 [脚本回执](./scripts.md) · [插件配置更新](../plugin-development/configuration.md#让运行中的-plugin-接收配置更新)
+
 ## 按需浏览业务接口
 
-在作者侧用 Node 打开含 `manifest.json` 的目录。要看一次构建交付的插件和服务，传 `dist/control`。要看目标 Host 已接纳的插件和已安装服务所提供的控制材料，先用 `pluxel dev sync` 或 `pluxel script sync` 同步全部，再打开输出目录下的 `current`。按包或 definition 同步时，列表只包含选中的定义。也可调用 `syncPluginControl`，只取返回的 `out` 用于打开目录，大型应用无需把整个同步结果打印给 agent。
+在作者侧用 Node 打开含 `manifest.json` 的目录。查询一次构建交付的插件和服务时，传 `dist/control`。查询目标 Host 已接纳的材料时，调用 `syncPluginControl`，把返回的 `snapshotRoot` 直接传给 `openControl`。按包或 definition 筛选的快照包含当次选中的定义。终端命令 `pluxel agent sync-control` 返回同一目录。
 
-新构建会在 control 根目录生成 `catalog.json`。每个定义占一行，包含 `kind`、完整 `reference`、实际导出名、公开成员名和已有的类说明。插件行标出 `hasConfig`，服务行标出访问范围 `access`。同步后的目录只列选中的定义。只知道方法名时可以直接搜索：
-
-```sh
-rg -F '"generate"' projects/plugin-host/dist/control/catalog.json
-```
-
-也可以用 SDK 筛选目录，只把选中的接口输出给 agent：
+新构建会在 control 根目录生成 `catalog.json`。打开目录后，`control.plugins` 和 `control.services` 的条目包含 `reference`、实际导出名、公开成员名和已有的类说明。插件条目标出 `hasConfig`，服务条目标出访问范围 `access`。知道方法名时可直接筛选，再把选中条目的 `reference` 传给接口查询。
 
 ```js
-import { openControl } from '@pluxel/agent-sdk/control'
+import { openControl } from '@pluxel/agent-sdk'
 
-using control = await openControl('.pluxel/control/current')
+using control = await openControl('dist/control')
 const matches = control.plugins.filter((p) => p.members?.includes('generate'))
 console.log(matches.map((p) => p.reference))
 
-const studio = 'source:app/src/showcase/ReportStudio.ts::ReportStudioPlugin'
-const method = await control.inspectPlugin(studio, { member: 'generate' })
+const studio = matches.find((plugin) => plugin.exportName === 'ReportStudioPlugin')
+if (!studio) throw new Error('ReportStudioPlugin.generate was not found in this catalog')
+const method = await control.inspectPlugin(studio.reference, { member: 'generate' })
 console.log(method.importStatement, method.members, method.types)
 
-const config = await control.inspectConfig(studio)
+const config = await control.inspectConfig(studio.reference)
 if (config) console.log(config.input, config.output)
 ```
 
-`inspectPlugin(studio)` 返回这个插件的公开业务成员及签名，带 `member` 时展开该成员的参数、返回类型和已有文档。`ReportStudioPlugin.generate` 的结果包含请求必填字段 `title`、`engine`，六种引擎取值和返回的 `ShowcaseArtifact`。返回的 class 或超出展开范围的类型在 `omittedTypes` 给出声明文件与行号。材料内路径相对 `control.root`，外部声明使用绝对路径。把 `importStatement` 复制到 Host 脚本，即可通过 `sdk.plugin(ReportStudioPlugin.nodeAddress()).instance()` 借用实例。
+`inspectPlugin(studio.reference)` 返回这个插件的公开业务成员及签名，带 `member` 时展开该成员的参数、返回类型和已有文档。`ReportStudioPlugin.generate` 的结果包含请求必填字段 `title`、`engine`，六种引擎取值和返回的 `ShowcaseArtifact`。返回的 class 或超出展开范围的类型在 `omittedTypes` 给出声明文件与行号。材料内路径相对 `control.root`，外部声明使用绝对路径。把 `importStatement` 复制到 Host 脚本，即可通过 `sdk.plugin(ReportStudioPlugin.nodeAddress()).instance()` 借用实例。
 
-`inspectConfig(studio)` 返回验证前的 `input` 类型和验证后的 `output` 类型。要看默认值、校验和转换，可以按 `sources` 的 Part 路径选择 schema，并用其中的 `dependencies` 下标读取结果里对应的原始声明。多个配置引用同一声明时只存一份。无托管配置的插件返回 `null`。有配置的构建将详细的 `ConfigDeclaration` 放在 `config.d.mts`，继续通过原入口导出。
+`inspectConfig(studio.reference)` 返回验证前的 `input` 类型和验证后的 `output` 类型。要看默认值、校验和转换，可以按 `sources` 的 Part 路径选择 schema，并用其中的 `dependencies` 下标读取结果里对应的原始声明。多个配置引用同一声明时只存一份。无托管配置的插件返回 `null`。有配置的构建将详细的 `ConfigDeclaration` 放在 `config.d.mts`，继续通过原入口导出。
 
-服务目录可用同样的方式筛选。例如在包含 Commands 服务的材料上，下面的查询会返回 `list` 的签名、关联类型、文档、导入语句和服务访问范围：
+服务目录可用同样的方式筛选。在包含 Commands 服务的材料上，可以查询 `snapshot()` 的签名、关联类型、导入语句和服务访问范围。
 
 ```js
-const commands = control.services.find(
-	(s) => s.reference === 'package:@pluxel/services/commands::Commands',
-)
+const commands = control.services.find((service) => service.exportName === 'Commands')
 if (commands) {
-	const api = await control.inspectService(commands.reference, { member: 'list' })
+	const api = await control.inspectService(commands.reference, { member: 'snapshot' })
 	console.log(api.access, api.importStatement, api.members, api.types)
 }
 ```
 
-复制该导入到 Host 脚本后，使用 `sdk.ctx.service(Commands).list()`。访问范围为 `owner` 的服务需要从插件的 Context 借用，见[借用已安装的服务](./scripts.md#借用已安装的服务)。
+复制该导入到 Host 脚本后，使用 `sdk.ctx.service(Commands).snapshot()`。访问范围为 `owner` 的服务需要从插件的 Context 借用，见[借用已安装的服务](./scripts.md#借用已安装的服务)。
 
 查询插件和服务时，如果 TypeScript 无法打印某个复杂泛型方法的实例签名，`signatures` 保留原声明的全部重载，`declaredIn` 给出各重载所属类型、文件和行号。查询依赖包接口需要安装对应的公开类型依赖，例如完整查询 `ElysiaApp` 用到 Elysia 的 Bun 类型 `@types/bun`。
 
-源码仓库里的演示可以直接查看应用或独立服务包的构建产物：
+源码仓库里的演示不带参数会列出应用构建的条目。要查询其中一项，可把输出中的 `reference` 用作第二个参数。
 
 ```sh
 node projects/plugin-host/dev/control.mjs
@@ -61,10 +58,10 @@ node projects/plugin-host/dev/control.mjs projects/plugin-host/dist/control \
 node projects/plugin-host/dev/control.mjs projects/plugin-host/dist/control \
   'source:app/src/showcase/ReportStudio.ts::ReportStudioPlugin' --config
 node projects/plugin-host/dev/control.mjs packages/services/dist/control \
-  'package:@pluxel/services/commands::Commands' list --service
+  'package:@pluxel/services/commands::Commands' snapshot --service
 ```
 
-打开目录只读取清单与其中登记的 `catalog.json`。旧材料仍可查询，目录行缺少 `members` 表示这份材料没有成员索引，空数组表示已知没有公开业务成员。首次查详细接口时校验材料并启动 TypeScript，后续查询复用同一会话，`using` 负责关闭。查询只读声明与已安装的公开类型依赖。Vite 接纳改动后重新同步，再打开 `current` 即可查看新快照；已打开的会话仍读取原快照。
+打开目录只读取清单与其中登记的 `catalog.json`。旧材料仍可查询，目录行缺少 `members` 表示这份材料没有成员索引，空数组表示已知没有公开业务成员。首次查详细接口时校验材料并启动 TypeScript，后续查询复用同一会话，`using` 负责关闭。查询读取材料声明与已安装的公开类型依赖。在有成员索引的快照上，如果请求的成员只出现在索引或本地解析的声明一侧，会抛出带 `code: 'control_declaration_mismatch'` 的错误。可根据错误里的 `snapshot`、`kind`、`reference` 和 `member` 核对材料及依赖版本。查询完整接口时也会校对成员集合。查询两边均无的成员会抛出 `RangeError`。
 
 ## 取得控制入口
 
@@ -88,21 +85,31 @@ import type {
 
 声明生成要求相关模块的公开类型可被 TypeScript 命名。若插件与应用工厂在同一文件，工厂返回具体服务类导致 `TS2883` / `TS4094`，为回调声明 `: HostApplication` 或 `: Promise<HostApplication>` 返回类型。这样应用保持明确的公开返回类型，插件成员继续保留自身的完整声明。
 
-对运行中的应用，可以通过现有认证连接读取它已接纳的材料。程序调用使用 [`syncPluginControl({ target, out })`](./agent-sdk.md#从-node-连接现有-host)，下面的 CLI 命令使用同一实现：
+要在一个 Node 脚本里同步开发实例并检查当次结果，可以打开返回的快照。对同一 `out` 再做一次不同的筛选后，仍能打开之前的 `snapshotRoot`。该目录上的 `inspectPlugin`、`inspectService` 给出的导入语句固定到对应快照。[从 Node 连接现有 Host](./agent-sdk.md#从-node-连接现有-host)
+
+```js
+import { openControl, syncPluginControl } from '@pluxel/agent-sdk'
+
+const { snapshotRoot } = await syncPluginControl({ target: { root: '.' }, out: '.pluxel/control' })
+using control = await openControl(snapshotRoot)
+console.log(control.plugins.map((plugin) => plugin.reference))
+```
+
+终端可以使用相同的目标和筛选条件。
 
 ```sh
-# 使用 dev status 已选择的 profile；有多个匹配实例时再加 --instance。
-vp exec pluxel dev sync --profile app --package-name @acme/pluxel-plugin-counter
+# 使用 agent show-dev-status 已选择的 profile；有多个匹配实例时再加 --instance。
+vp exec pluxel agent sync-control --profile app --package-name @acme/pluxel-plugin-counter
 
 # 部署应用沿用 Management 管理认证，读取无需开启 scripts。
-vp exec pluxel script sync --endpoint https://app.example.com \
+vp exec pluxel agent sync-control --endpoint https://app.example.com \
   --credentials-file ./admin.json --out .pluxel/control \
   --definition 'package:@acme/pluxel-plugin-counter::Counter'
 ```
 
 `--package-name` 选择一个包，`--definition` 接受完整的标准定义引用，两者互斥，省略则同步全部。程序调用传 `packageName` 或标准 `definition` 地址。筛选先于文件下载；每份选中材料仍完整验证声明闭包。无匹配定义抛出 `control_definition_not_found`，不切换 `current`。
 
-`dev sync` 默认写入所选 Vite root 的 `.pluxel/control`。部署同步的默认目录相对于当前工作目录。两种同步命令均在 `{ ok: true, value }` 的 `value` 中返回 `out`、`snapshot`、`catalogRevision`、`unavailableCount` 、`definitions` 和 `services`。两张列表的每项 definition 都包含完整地址、实际 `exportName`、可导入的 `module` 路径和可复制的 `importStatement`。同步按权威入口生成稳定模块，同一入口的插件共享模块，普通具名导出沿用原名。不同包的同名插件通过模块路径区分。复制返回的 `importStatement`，或按脚本位置将其中的绝对模块路径改为相对路径；特殊导出名或类型名冲突的实际名称也以该输出为准：
+`agent sync-control` 的本地目标默认写入所选 Vite root 的 `.pluxel/control`，显式 `--endpoint` 的远端目标默认写入当前目录的 `.pluxel/control`。命令在 `{ ok: true, value }` 的 `value` 中返回管理目录 `out`、本次快照目录 `snapshotRoot`、快照摘要 `snapshot`、`catalogRevision`、`unavailableCount`、`definitions` 和 `services`。这两张列表的 `module`、`importStatement` 都经过 `current`，适合随同步更新的复用脚本。每项也带有完整地址和实际 `exportName`。按权威入口生成的模块路径能区分不同包的同名插件，同一入口的插件共享模块。可复制 `importStatement`，或按脚本位置将其中的绝对模块路径改为相对路径。
 
 ```ts
 // 使用 sync 实际返回的 module；下面的目录摘要仅展示路径形式。
@@ -130,7 +137,7 @@ const { config } = counter
 const { get, patch } = config
 ```
 
-引用提供 `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 definition 交给 `@pluxel/agent-sdk/source` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择 fork 使用 `Counter.nodeAddress('east')`，同样交给 `sdk.plugin()`。
+引用提供 `address`、`status()`、`start()`、`stop()` 和 `restart()`。把 definition 交给 `@pluxel/agent-sdk` 的 `inspectPlugin` [定位作者源码](./inspection.md)。选择 fork 使用 `Counter.nodeAddress('east')`，同样交给 `sdk.plugin()`。
 
 `sdk.plugin(counter.address)` 保留原有类型与调用证据，可以在另一个 run 中重新选择。新引用的寿命属于新 run，保存地址不会延长旧引用或实例的寿命。
 
@@ -184,7 +191,7 @@ export default (async (sdk) => {
 
 要查看安装清单，读取 PackageManagerPlugin 原生 `snapshot()` 的 `packages`。Host 列表以插件节点为单位，安装包可以包含零个或多个插件；`execution.kind === 'vite'` 且 `execution.origin === 'source'` 表示 Vite 动态来源，也包含其他目录来源。
 
-首次安装且作者尚无类型时，分两次编写脚本：先安装并确认 Host 接纳，然后执行 `dev sync` 或 `script sync`，按包或 definition 筛选并复制返回的 `importStatement`，再调用 `sdk.plugin(Descriptor.nodeAddress()).instance()`。TypeScript 在执行前检查，首次发现的未知类型通过这次同步提供。作者已有匹配版本的包控制入口时，可以直接使用它的描述符。同步读取当前 catalog，Vite 的后续动态来源同样参与。
+首次安装且作者尚无类型时，分两次编写脚本：先安装并确认 Host 接纳，然后执行 `agent sync-control`，按包或 definition 筛选并复制返回的 `importStatement`，再调用 `sdk.plugin(Descriptor.nodeAddress()).instance()`。TypeScript 在执行前检查，首次发现的未知类型通过这次同步提供。作者已有匹配版本的包控制入口时，可以直接使用它的描述符。同步读取当前 catalog，Vite 的后续动态来源同样参与。
 
 包缺少合法控制材料时，同步结果会报告 `unavailableCount`；此时仍可按地址进行动态配置与生命周期管理。生成材料中的公开外部类型依赖仍需在作者环境提供匹配版本。
 

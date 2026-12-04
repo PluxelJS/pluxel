@@ -7,9 +7,8 @@ import {
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import { assertStartTimeoutMs } from '@pluxel/core/internal'
+import { assertStartTimeoutMs, isConfigKey, MAX_CONFIG_DEPTH } from '@pluxel/core/internal'
 import { readPluginNodeAddressEvidence } from '@pluxel/core/internal/plugin-address-evidence'
-import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
 import {
 	HOST_EXECUTION_POLICY_FIELDS,
@@ -34,7 +33,6 @@ export type ResolvedHostPolicy = Readonly<{
 	declared: HostPolicyInput
 	mode: Readonly<Record<HostPolicyField, HostInputMode>>
 	nodeModes: readonly HostNodePolicyMode[]
-	document?: false | HostDocumentOptions
 }>
 
 export function snapshotHostPolicy(
@@ -42,12 +40,8 @@ export function snapshotHostPolicy(
 	choices: Pick<HostPolicyInput, 'autoStart' | 'forks' | 'dependencyOverrides'> = {},
 	nodeModes: readonly HostNodePolicyMode[] = [],
 ): ResolvedHostPolicy {
-	assertPolicyRecord(
-		input,
-		['mode', 'modes', 'document', 'providerDefaults', 'execution'],
-		'policy',
-	)
-	const { mode, modes = {}, document, execution = {}, providerDefaults } = input
+	assertPolicyRecord(input, ['mode', 'modes', 'providerDefaults', 'execution'], 'policy')
+	const { mode, modes = {}, execution = {}, providerDefaults } = input
 	assertPolicyRecord(modes, HOST_POLICY_FIELDS, 'policy.modes')
 	assertPolicyRecord(execution, HOST_EXECUTION_POLICY_FIELDS, 'policy.execution')
 	const fallback = parseHostInputMode(mode, 'policy.mode')
@@ -65,7 +59,6 @@ export function snapshotHostPolicy(
 			),
 		) as ResolvedHostPolicy['mode'],
 		nodeModes: sortChoices(nodeModes, nodePolicyKey),
-		document: snapshotHostDocument(document, 'policy.document'),
 	})
 }
 
@@ -311,7 +304,7 @@ function assertPolicyRecord(
 	)
 		throw new HostPolicyInputError(`[host] ${label} must be a plain object`)
 	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== 'string' || (keys !== undefined && !keys.includes(key)))
+		if (!isConfigKey(key) || (keys !== undefined && !keys.includes(key)))
 			throw new HostPolicyInputError(`[host] ${label} includes unsupported ${String(key)}`)
 		if (!Object.getOwnPropertyDescriptor(value, key)!.enumerable)
 			throw new HostPolicyInputError(`[host] ${label} cannot contain hidden fields`)
@@ -319,7 +312,9 @@ function assertPolicyRecord(
 			throw new HostPolicyInputError(`[host] ${label} cannot contain accessors`)
 	}
 }
-function assertPortablePolicy(value: unknown, seen = new Set<object>()): void {
+function assertPortablePolicy(value: unknown, seen = new Set<object>(), depth = 0): void {
+	if (depth > MAX_CONFIG_DEPTH)
+		throw new HostPolicyInputError('[host] policy input exceeds maximum nesting depth')
 	if (
 		value === null ||
 		typeof value === 'string' ||
@@ -337,7 +332,7 @@ function assertPortablePolicy(value: unknown, seen = new Set<object>()): void {
 			})
 		}
 		if (evidence !== undefined) {
-			assertPortablePolicy(parsePluginNodeAddress(value), seen)
+			assertPortablePolicy(parsePluginNodeAddress(value), seen, depth)
 			return
 		}
 	}
@@ -351,8 +346,7 @@ function assertPortablePolicy(value: unknown, seen = new Set<object>()): void {
 	seen.add(value)
 	for (const key of Reflect.ownKeys(value)) {
 		if (Array.isArray(value) && key === 'length') continue
-		if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key))
-			throw new HostPolicyInputError('[host] unsafe policy input key')
+		if (!isConfigKey(key)) throw new HostPolicyInputError('[host] unsafe policy input key')
 		if (Array.isArray(value) && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))
 			throw new HostPolicyInputError('[host] policy arrays cannot contain additional properties')
 		const descriptor = Object.getOwnPropertyDescriptor(value, key)!
@@ -360,7 +354,7 @@ function assertPortablePolicy(value: unknown, seen = new Set<object>()): void {
 			throw new HostPolicyInputError('[host] policy input cannot contain hidden fields')
 		if (!('value' in descriptor))
 			throw new HostPolicyInputError('[host] policy input cannot contain accessors')
-		assertPortablePolicy(descriptor.value, seen)
+		assertPortablePolicy(descriptor.value, seen, depth + 1)
 	}
 	if (Array.isArray(value) && Object.keys(value).length !== value.length)
 		throw new HostPolicyInputError('[host] policy arrays must be dense')

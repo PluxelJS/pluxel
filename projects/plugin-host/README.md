@@ -96,7 +96,7 @@ The same application Plugin also registers:
 
 - HTTP: `GET /showcase/status`, `POST /showcase/generate/:engine/:title`,
   `GET /showcase/artifacts/:id`;
-- Commands: `showcase.report.generate` with `{ title, engine }`, `showcase.cache.clear`;
+- The Report Studio node publishes `showcase.report.generate` for `{ title, engine }` and `showcase.cache.clear` for `{}`. Generation returns artifact metadata. Clearing the cache returns `null`. To invoke either through the Host directory, pass `{ node: ReportStudioPlugin.nodeAddress(), name }` and the input. [Host business commands](../../docs/plugin-development/commands.md#在-host-发布业务命令)
 - Workbench: one view with an engine selector, status/artifact panels and observer. Open **出站 HTTP**
   in the plugin details to edit its outbound settings. **受管出站 HTTP** in the sidebar shows activity.
 - one object config for admission, preview caching, output prefixes and outbound HTTP.
@@ -114,19 +114,17 @@ console for runtime inspection, config edits, Plugin methods, Workbench RPC, dat
 The current local transport supports Unix systems; on Windows disable `scripts` in the
 configuration to run the host without the console.
 
-From the repository root, discover the already running host and use its returned instance ID:
+From the repository root, the default `plugin-host` profile selects this application's Vite root. Check its status, then run the project's inspection script. Save the receipt in a fresh file to query the same run later.
 
 ```sh
-plugin_host_root="$(pwd)/projects/plugin-host"
-vp exec pluxel dev instances --root "$plugin_host_root"
-vp exec pluxel dev run projects/plugin-host/dev/inspect.ts --root "$plugin_host_root" --instance <id>
-vp exec pluxel dev run projects/plugin-host/dev/inspect.ts --export health --input '{"origin":"http://127.0.0.1:3310"}' --root "$plugin_host_root" --instance <id>
+vp run pluxel agent show-dev-status
+vp run pluxel agent run-script projects/plugin-host/dev/inspect.ts --receipt-file inspect.receipt
+vp run pluxel agent get-script-result --receipt-file inspect.receipt
 ```
 
-Multiple Vite processes can share this project root, so always keep the selected instance ID for subsequent `run`, `result` and `cancel` commands. Add ordinary named exports to
-project-local `dev/*.ts` files for further operations; edits do not restart the dev host or replay
-previous operations. The default `inspect.ts` export returns current Plugin status. Its `health` export checks
-the real showcase and Workbench HTTP routes and returns bounded logs; set `origin` to the address reported by the selected instance.
+If several instances match, add the intended `--instance <id>` to `agent run-script`. To cancel an accepted run, use `vp run pluxel agent cancel-script --receipt-file inspect.receipt`. Both receipt operations contact the instance that accepted the run.
+
+The default export lists plugins. The `health` export checks the showcase and Workbench HTTP routes and returns bounded logs. Pass `--export health --input '{"origin":"http://127.0.0.1:3310"}'` to `agent run-script`, using the origin reported by your instance.
 
 Follow the [development console guide](../../docs/development/dev-console.md) for typed config,
 explicit service access and recovery. Node and Vite scripts use `satisfies Script` from `@pluxel/agent-sdk/host`. SDK control operations return values directly and throw `ScriptError` on failure. Use `sdk.ctx.service(Token)` for services and `const { instance } = await plugin.instance()` for Plugin business methods; pass `run.signal` and release resources created by the script. The shared SDK is documented in [Host scripts](../../docs/development/scripts.md). Isolated regressions continue to use the test host.
@@ -176,4 +174,4 @@ imports in Native, renders Takumi/HeroUI PNG, Markdown with Typst mathematics an
 左侧列表使用 `host.navigation.navigate()` 按 URL 复用文档，不读取 Shell store 或建立全局“当前机器人”。
 
 `dev/bot-lab.ts` 提供当前 Vite 实例的只读检查、真实 Workbench API 保存以及 Discord 来源停止/启动操作。
-调用前使用 `pluxel dev instances --root <absolute-root>` 发现实例，并为后续命令固定 root 和 instance。
+从仓库根目录运行 `vp run pluxel agent run-script projects/plugin-host/dev/bot-lab.ts` 执行默认检查。实例选择、具名导出和回执用法见[运行时操作](#coding-agent-runtime-operations)。

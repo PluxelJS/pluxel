@@ -67,7 +67,7 @@ export async function startHostApplication<Startup>(
 				throw new TypeError('[host] Application acceptStartup must return a boolean')
 			if (!accepted) throw new HostApplicationStartupError(report, status)
 		} else {
-			const status = await readUnreadyHostStatus(host.ctx)
+			const status = await readUnreadyHostStatus(host.ctx, startupRecoveryNodes(host.ctx, report))
 			if (status) throw new HostApplicationStartupError(report, status)
 		}
 		await application.launch?.({ host, startup: application.startup })
@@ -88,4 +88,42 @@ export async function startHostApplication<Startup>(
 			)
 		throw error
 	}
+}
+import { pluginNodeIndexKey, type Context } from '@pluxel/core'
+import { requireConfigService } from '@pluxel/core/internal'
+import { projectPluginApplyReport } from './apply-report'
+import type { HostConfigStore } from './config-store'
+
+function startupRecoveryNodes(ctx: Context, report: PluginApplyReport): ReadonlySet<string> {
+	const result = new Set<string>()
+	const config = requireConfigService(ctx) as HostConfigStore
+	if (!config.isolateInvalidStartup || report.core.status !== 'committed') return result
+	const projected = projectPluginApplyReport(ctx, report).core
+	if (projected.status !== 'committed') return result
+	const issues = projected.summary.lifecycleReport.issues
+	const independentFailures = new Set<string>()
+	for (const issue of issues) {
+		const key = pluginNodeIndexKey(issue.plugin)
+		if (issue.kind === 'config-failed' && config.startupConfigRejected(issue.plugin))
+			result.add(key)
+		else if (issue.kind !== 'dependency-blocked' || !issue.blockedBy) independentFailures.add(key)
+	}
+	for (const key of independentFailures) result.delete(key)
+	let changed: boolean
+	do {
+		changed = false
+		for (const issue of issues) {
+			if (
+				issue.kind !== 'dependency-blocked' ||
+				!issue.blockedBy ||
+				!result.has(pluginNodeIndexKey(issue.blockedBy))
+			)
+				continue
+			const key = pluginNodeIndexKey(issue.plugin)
+			if (result.has(key) || independentFailures.has(key)) continue
+			result.add(key)
+			changed = true
+		}
+	} while (changed)
+	return result
 }

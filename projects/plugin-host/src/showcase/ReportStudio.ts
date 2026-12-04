@@ -6,7 +6,7 @@ import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Cache, type CacheNamespace, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type PortableFontsSnapshot } from '@pluxel/plugin-fonts'
-import { defineCommand, Result } from '@pluxel/commands'
+import { Result } from '@pluxel/commands'
 import { Type, obj } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
@@ -141,31 +141,36 @@ export class ReportStudioPlugin extends BasePlugin {
 		this.renderCounter = meter.createCounter('showcase.report.generated', { unit: '{report}' })
 		this.renderDuration = meter.createHistogram('showcase.report.duration', { unit: 'ms' })
 
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'showcase.report.generate',
-				description: 'Render, cache and publish one Report Studio preview.',
-				input: obj({
-					title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
-					engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-				}),
-				execute: async (request) => {
-					const artifact = await this.generate(request)
-					return Result.ok(pickCommandArtifact(artifact))
-				},
+		const commandCatalog = this.ctx.service(Commands)
+		commandCatalog.register({
+			name: 'showcase.report.generate',
+			description: 'Render, cache and publish one Report Studio preview.',
+			input: obj({
+				title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
+				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
 			}),
-		)
-		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'showcase.cache.clear',
-				description: 'Clear the Report Studio caller-owned preview cache.',
-				input: obj({}),
-				execute: async () => {
-					await this.clearCache()
-					return Result.ok()
-				},
+			output: obj({
+				id: Type.String(),
+				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+				byteLength: Type.Integer(),
+				objectKey: Type.String(),
+				cacheHit: Type.Boolean(),
 			}),
-		)
+			execute: async (request) => {
+				const artifact = await this.generate(request)
+				return Result.ok(pickCommandArtifact(artifact))
+			},
+		})
+		commandCatalog.register({
+			name: 'showcase.cache.clear',
+			description: 'Clear the Report Studio caller-owned preview cache.',
+			input: obj({}),
+			output: Type.Null(),
+			execute: async () => {
+				await this.clearCache()
+				return Result.ok(null)
+			},
+		})
 
 		this.ctx
 			.service(ElysiaApp)

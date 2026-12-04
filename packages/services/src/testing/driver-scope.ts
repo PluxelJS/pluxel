@@ -1,4 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
+import { bindCaller } from '../commands/operation'
 import { Commands } from '../commands/token'
 import { type PluginNodeAddress, type RootContext } from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
@@ -68,14 +69,22 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	}
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
-	const commands: ServiceCommandsTestDriver = Object.freeze({
-		execute(name: string, input: unknown, context?: import('@pluxel/commands').CommandContext) {
+	const commands = Object.freeze<ServiceCommandsTestDriver>({
+		execute(target, input, context) {
 			gate.assertAccepting('commands.execute')
-			return ctx.service(Commands).execute(name, input, context)
+			return ctx.service(Commands).execute(target, input, context)
 		},
-		list() {
-			gate.assertAccepting('commands.list')
-			return ctx.service(Commands).list()
+		[bindCaller](authority, currentCaller) {
+			let invoke: ReturnType<ServiceCommandsTestDriver[typeof bindCaller]> | undefined
+			return async (target, input, run) => {
+				gate.assertAccepting('commands.execute')
+				invoke ??= ctx.service(Commands)[bindCaller](authority, currentCaller)
+				return invoke(target, input, run)
+			}
+		},
+		snapshot() {
+			gate.assertAccepting('commands.snapshot')
+			return ctx.service(Commands).snapshot()
 		},
 	})
 

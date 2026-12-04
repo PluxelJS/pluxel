@@ -10,7 +10,7 @@ export class HostVitePendingError extends Error {
 	readonly code = 'hmr_pending' as const
 	constructor() {
 		super(
-			'Source changes are pending. Use pluxel dev hmr apply and inspect the update result before running a script.',
+			'Source changes are pending. Use pluxel agent control-hmr apply and inspect the update result before running a script.',
 		)
 		this.name = 'HostVitePendingError'
 	}

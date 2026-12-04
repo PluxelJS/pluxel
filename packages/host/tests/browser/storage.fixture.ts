@@ -30,12 +30,11 @@ export async function run() {
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 		},
-		policy: { document: false },
 	} satisfies HostOptions
 	let host: PluginHost | undefined
 	try {
 		host = await createHost(options)
-		const patched = await host.config.patch(owner, { set: { label: ' persisted ' } })
+		const patched = await host.config.patch(owner, { set: { label: ' 已保存😀 ' } })
 		if (patched.ok === false) throw new Error(patched.message)
 		await host.startNode(owner)
 		running.store.setValue('value', 42)

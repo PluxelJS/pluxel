@@ -422,19 +422,24 @@ export function toMainReport(input: {
 const regressionScore = (row: ComparisonRow) =>
 	row.reliable ? Math.max(0, row.latencyDeltaPct ?? 0) : 0
 
-export const isLatencyRegression = (
+const exceedsLatencyTolerance = (
 	row: ComparisonRow,
 	tolerancePct: number,
 	metadata?: TaskMetadata,
 ) =>
 	metadata?.regressionGate !== 'diagnostic' &&
 	row.status === 'measured' &&
-	row.reliable &&
 	row.latencyDeltaPct != null &&
 	row.latencyDeltaPct > tolerancePct &&
 	row.latencyMeanMs != null &&
 	row.referenceLatencyMeanMs != null &&
-	row.latencyMeanMs - row.referenceLatencyMeanMs >= minRegressionDeltaMs
+	round(row.latencyMeanMs - row.referenceLatencyMeanMs) >= minRegressionDeltaMs
+
+export const isLatencyRegression = (
+	row: ComparisonRow,
+	tolerancePct: number,
+	metadata?: TaskMetadata,
+) => row.reliable && exceedsLatencyTolerance(row, tolerancePct, metadata)
 
 const metricSummary = (
 	current: number | null | undefined,
@@ -456,9 +461,11 @@ export function renderMarkdown(input: {
 	const { report, taskMetadata, regressionTolerancePct } = input
 	const tracked = report.comparison.filter((row) => row.status === 'measured')
 	const gated = tracked.filter((row) => taskMetadata[row.name]?.regressionGate !== 'diagnostic')
-	const regressions = gated.filter((row) =>
-		isLatencyRegression(row, regressionTolerancePct, taskMetadata[row.name]),
+	const increases = gated.filter((row) =>
+		exceedsLatencyTolerance(row, regressionTolerancePct, taskMetadata[row.name]),
 	)
+	const regressions = increases.filter((row) => row.reliable)
+	const uncertain = increases.filter((row) => !row.reliable)
 	const regressionRows = regressions.slice().sort((a, b) => regressionScore(b) - regressionScore(a))
 	const hotspotRows = report.tasks
 		.slice()
@@ -483,12 +490,12 @@ export function renderMarkdown(input: {
 					: 'pass'
 
 	const lines = [
-		'# Plugin lifecycle benchmark',
+		'# Core plugin lifecycle benchmark',
 		'',
 		`Runtime: ${report.runtime.name} ${report.runtime.version} · Time: ${report.options.timeMs}ms · Warmup: ${report.options.warmupTimeMs}ms`,
 		`Workload: ${report.workload.id} · Reference: ${referenceSummary}`,
 		`Gate: latency > ${regressionTolerancePct}% and +${minRegressionDeltaMs}ms · RME <= ${noisyLatencyRmePct}% · diagnostic tasks excluded`,
-		`Result: ${resultSummary} · Compared: ${tracked.length} · Gated: ${gated.length} · New: ${
+		`Core lifecycle result: ${resultSummary} · Compared: ${tracked.length} · Gate eligible: ${gated.length} · Reliable: ${gated.filter((row) => row.reliable).length} · New: ${
 			report.comparison.filter((row) => row.status === 'new').length
 		} · Missing: ${report.comparison.filter((row) => row.status === 'missing').length}`,
 		...(noisyCount > 0
@@ -531,6 +538,21 @@ export function renderMarkdown(input: {
 				]
 			: ['None.']),
 		'',
+		...(uncertain.length > 0
+			? [
+					'## Slowdowns to remeasure',
+					'',
+					`These mean increases cross both latency thresholds. The relative margin of error exceeds ${noisyLatencyRmePct}% or is unavailable on at least one revision.`,
+					'',
+					'| Task | Mean Δ | Base ms | Head ms | Base RME | Head RME |',
+					'| --- | ---: | ---: | ---: | ---: | ---: |',
+					...uncertain.map(
+						(row) =>
+							`| ${row.name} | ${pctDisplay(row.latencyDeltaPct)} | ${display(row.referenceLatencyMeanMs)} | ${display(row.latencyMeanMs)} | ${display(row.referenceLatencyRmePct)}% | ${display(taskByName.get(row.name)?.latencyRmePct)}% |`,
+					),
+					'',
+				]
+			: []),
 		'## Hotspots',
 		'',
 		'| Task | Area | Mean ms | p99 ms | Focus |',

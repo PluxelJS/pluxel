@@ -1,6 +1,5 @@
-import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import { SuperJSON } from 'superjson'
 import { describe, expect, it, vi } from 'vitest'
 import { createHost, defineHostService, HostStatePersistenceError } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
@@ -19,7 +18,7 @@ describe('Host public policy management', () => {
 	it('preserves cancellation identity when the reason is a recoverable policy error', async () => {
 		await using host = await createHost({
 			plugins: [],
-			policy: { document: false },
+			document: false,
 		})
 		const before = await host.policy.get()
 		const reason = new HostStatePersistenceError(new Error('caller stopped waiting'))
@@ -36,7 +35,8 @@ describe('Host public policy management', () => {
 	it('previews raw edits, retains shadowed values, resets inheritance and detects stale tokens', async () => {
 		await using host = await createHost({
 			plugins: [],
-			policy: { document: false, execution: { startConcurrency: 3 } },
+			document: false,
+			policy: { execution: { startConcurrency: 3 } },
 		})
 		const initial = await host.policy.get()
 		if (initial.ok === false) throw new Error(initial.message)
@@ -77,12 +77,15 @@ describe('Host public policy management', () => {
 
 	it('binds saved execution values before service prepare and changes them only in a new Host', async () => {
 		const storage = createDocumentStorage()
-		await storage.put('state.json', SuperJSON.stringify({ version: 8, startTimeoutMs: 2000 }))
+		await storage.put(
+			'pluxel.yaml',
+			JSON.stringify({ version: 1, policy: { startTimeoutMs: 2000 } }),
+		)
 		let prepared = false
 		const options = {
 			plugins: [{ plugin: Delayed, autoStart: true }],
+			document: { storage: () => storage },
 			policy: {
-				document: { storage: () => storage },
 				execution: { startTimeoutMs: 5 },
 				modes: { startTimeoutMs: 'saved-first' as const },
 			},
@@ -155,7 +158,7 @@ describe('Host public policy management', () => {
 		const storage = createDocumentStorage()
 		await using host = await createHost({
 			plugins: [],
-			policy: { document: { storage: () => storage } },
+			document: { storage: () => storage },
 		})
 		const initial = await host.policy.get()
 		storage.put = async () => {
@@ -174,7 +177,7 @@ describe('Host public policy management', () => {
 		await using first = await createHost({ plugins: [] })
 		await using second = await createHost({
 			plugins: [],
-			policy: { document: { readOnly: true } },
+			document: { readOnly: true },
 		})
 		const snapshot = await first.policy.get()
 		if (snapshot.ok === false) throw new Error(snapshot.message)
@@ -214,10 +217,10 @@ it('persists independent choices and restores missing records in one revision', 
 	const disabled = parsePluginNodeAddress(Managed.nodeAddress())
 	const savedNode = parsePluginNodeAddress(Delayed.nodeAddress())
 	await storage.put(
-		'state.json',
-		SuperJSON.stringify({
-			version: 8,
-			autoStart: [{ node: savedNode, autoStart: true }],
+		'pluxel.yaml',
+		JSON.stringify({
+			version: 1,
+			pluginNodes: { [formatPluginNodeReference(savedNode)]: { autoStart: true } },
 		}),
 	)
 	const options = {
@@ -225,7 +228,8 @@ it('persists independent choices and restores missing records in one revision', 
 			{ plugin: Managed, autoStart: false, policyMode: 'declared-only' },
 			{ plugin: Delayed },
 		],
-		policy: { mode: 'saved-first', document: { storage: () => storage } },
+		document: { storage: () => storage },
+		policy: { mode: 'saved-first' },
 	} as const
 	{
 		await using host = await createHost(options)
@@ -390,7 +394,7 @@ it('persists a cleared consumer override and restores the declared provider on r
 				dependencyOverrides: [{ requirementAddress, providerAddress: fork }],
 			},
 		],
-		policy: { document: { storage: () => storage } },
+		document: { storage: () => storage },
 	} as const
 	const edges = (host: Awaited<ReturnType<typeof createHost>>) =>
 		requirePluginService(host.ctx).readCommittedDependencyAdjacency().required

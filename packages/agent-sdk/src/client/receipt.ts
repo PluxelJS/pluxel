@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
+import { ScriptExecutionError } from '@pluxel/host/internal/agent/protocol'
 
 const PREFIX = 'pluxel-script-v3.'
 export const MAX_TOKEN_LENGTH = 16 * 1024

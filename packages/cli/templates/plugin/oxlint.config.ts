@@ -17,7 +17,12 @@ const config: OxlintConfig = {
 		suspicious: 'error',
 		perf: 'error',
 	},
-	ignorePatterns: [...pluxelOxlintIgnorePatterns],
+	ignorePatterns: [
+		...pluxelOxlintIgnorePatterns,
+		'.ci/pluxel/**',
+		'.pnpmfile.cjs',
+		'pluxel.pnpmfile.cjs',
+	],
 	rules: {
 		...(prefixPluxelRuleSet(pluxelRules) as RuleMap),
 		'eslint/no-unused-vars': 'warn',

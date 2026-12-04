@@ -26,7 +26,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 应用按业务需要安装以下服务。
 
 - **网络接口**：[HTTP / WebSocket](./http.md) 将路由挂载到宿主的 Elysia 引擎中。
-- **指令系统**：[Commands](./commands.md) 定义控制台命令、MCP 工具或文本交互指令。
+- **业务命令**　插件在自己的节点登记命令，应用读取快照并选择要通过 Cap’n Web 导出的成员。独立 CLI 和聊天机器人各自挂载命令。[Commands 用法与示例](./commands.md)
 - **关系型数据**　通过宿主安装的数据库服务执行 SQL 查询与迁移。 [SQL 数据库](./database.md)
 - **Node 任务与 Worker**：[Node 制品与任务](./node-artifacts.md) 执行后台工作线程与计算密集型逻辑。
 - **可视化界面**：[Workbench 工作台](../workbench/index.md) 为插件定制可视化管理面板与交互视图。

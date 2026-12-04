@@ -29,7 +29,7 @@ it('uses installed service declarations through the portable SDK', async () => {
 			return {
 				status: response.status,
 				body: await response.json(),
-				commands: sdk.ctx.service(Commands).list(),
+				commands: sdk.ctx.service(Commands).snapshot().descriptors,
 			}
 		}
 		expect(
@@ -61,7 +61,9 @@ it('passes run cancellation explicitly to a borrowed service', async () => {
 	)
 	try {
 		const script: Script = (sdk, run) =>
-			sdk.ctx.service(Commands).execute('pending', {}, { signal: run.signal })
+			sdk.ctx
+				.service(Commands)
+				.execute({ node: Health.nodeAddress(), name: 'pending' }, {}, { signal: run.signal })
 		const pending = script(scope.sdk, { id: 'test', input: undefined, signal: controller.signal })
 		expect(await entered.promise).toBe(controller.signal)
 		controller.abort()

@@ -201,13 +201,12 @@ try {
 	assert.equal(await removeHashRoutes.isChecked(), false)
 	assert.equal(
 		await settings.evaluate(async () => {
-			const key = 'pluxel.config/config.json'
+			const key = 'pluxel.config/pluxel.yaml'
 			const stored = await chrome.storage.local.get(key)
 			const raw = stored[key]
-			return JSON.parse(raw).json.plugins.find(({ config }) => 'removeHashRoutes' in config)?.config
-				.removeHashRoutes
+			return /^\s+removeHashRoutes: false\s*$/m.test(raw)
 		}),
-		false,
+		true,
 		'the options page persisted an explicit false',
 	)
 	await fragmentForm.getByRole('button', { name: '恢复插件默认配置' }).click()

@@ -18,7 +18,7 @@ export type ArgvOptionBinding = {
 	/** Extra long or one-character short names, without leading dashes. */
 	aliases?: readonly string[]
 	description?: string
-	/** Complex schemas must opt into JSON decoding instead of being guessed. */
+	/** Force one JSON argument, including for scalar and array fields. */
 	format?: 'json'
 }
 
@@ -52,13 +52,20 @@ export type ArgvTailConfig<Input> =
 /** Carrier syntax over existing Command input fields, not a second input schema. */
 export type ArgvBinding<Input> = {
 	/** Complete token routes. The first route is canonical; the rest are aliases. */
-	routes: readonly string[]
+	routes?: readonly string[]
 	/** Overrides for schema fields exposed as options. Unlisted scalar fields use generated options. */
 	options?: Partial<Record<keyof Input & string, ArgvOptionBinding>>
 	/** One-token positional order. Options may interleave until tail consumption begins. */
 	positionals?: readonly ArgvPositionalBinding<Input>[]
 	/** One field that consumes the remaining source and ends structural argv parsing. */
 	tail?: ArgvTailConfig<Input>
+}
+
+/** Adjust only this mount. Supplying cli replaces the complete parameter layout. */
+export type ArgvMountOptions<Input> = {
+	readonly routes?: readonly string[]
+	readonly description?: string
+	readonly cli?: Omit<ArgvBinding<Input>, 'routes'>
 }
 
 export type ArgvRouterOptions = {
@@ -94,6 +101,7 @@ export type ArgvCommandDescriptor = {
 }
 
 export type ArgvResolution<Ctx extends CommandContext = CommandContext, Output = unknown> = {
+	readonly raw: ArgvInput
 	command: Command<any, Output, Ctx>
 	route: string
 	candidate: Record<string, unknown>

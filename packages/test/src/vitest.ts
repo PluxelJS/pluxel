@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import {
 	configSourcePlugin,
@@ -120,12 +121,19 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 		...COMPILE_ONLY_TYPECHECK_EXCLUDES,
 	])
 	const baseConditions = buildPluxelResolveConditions()
+	// Source metadata and service classes must run in the same loader. A packed
+	// plugin imports published Services with Node, so Vitest must externalize it too.
+	const services = createRequire(import.meta.url)('@pluxel/services/package.json')
+	const testEntry = services.exports['./internal/test']
+	const inlineServices =
+		typeof testEntry === 'object' && Object.hasOwn(testEntry, '@pluxel/source')
+			? ['@pluxel/services']
+			: []
 
 	const base: ViteUserConfig = {
 		oxc: { decorator: { legacy: true } },
 		ssr: {
-			// Generated metadata imports must share the same source-mode runtime instance as tests.
-			noExternal: ['@pluxel/services'],
+			noExternal: inlineServices,
 		},
 		test: {
 			environment: 'node',
@@ -133,7 +141,7 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 			// but still allow CI to fail if a project unexpectedly has no tests.
 			passWithNoTests: !process.env.CI,
 			server: {
-				deps: { inline: ['@pluxel/services'] },
+				deps: { inline: inlineServices },
 			},
 		},
 	}

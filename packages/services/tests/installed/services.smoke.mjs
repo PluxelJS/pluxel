@@ -169,12 +169,12 @@ const checkInstalledBrowserFs = async (root) => {
 		})
 		const bootstrap = await page.evaluate(`${load}.then((runtime) => runtime.corruptConfig())`)
 		expect(bootstrap).toMatchObject({
-			cause: 'SyntaxError',
+			cause: 'YAMLException',
 			closed: 'EBADF',
 			text: '{broken',
 			unchanged: true,
 		})
-		expect(bootstrap.failure).toMatch(/\[ConfigService\] Cannot load config\.json:/)
+		expect(bootstrap.failure).toMatch(/Cannot load pluxel\.yaml/)
 		expect(errors).toEqual([])
 	} finally {
 		try {
@@ -900,7 +900,7 @@ class OwnerService {}
 const core = createCoreContextHost({ services: [installOwnerViewService(OwnerService, { createRoot: () => ({}), createView: (_, owner) => owner.name })] })
 const coreRoot = core.createRoot()
 assert.equal(core.createScope(coreRoot, 'isolated').service(OwnerService), 'isolated')
-const first = await createHost({ plugins: [{ plugin: Credentials }], services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
+const first = await createHost({ plugins: [{ plugin: Credentials }], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
 const second = await createHost({ plugins: [{ plugin: Credentials }], services: [postgres(pglite()), sqlite(libsql({ directory: './data' }))] })
 try {
  await first.startNode(Credentials.nodeAddress())
@@ -910,7 +910,7 @@ try {
  assert.ok(owned)
  assert.ok(isolated)
  assert.notEqual(owned, isolated)
- assert.deepEqual(first.ctx.service(Commands).list(), [])
+ assert.deepEqual(first.ctx.service(Commands).snapshot().descriptors, [])
  assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'installed database services must load their drivers and ORM only on use')
  assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'host creation and owner credential access must leave encryption unloaded')

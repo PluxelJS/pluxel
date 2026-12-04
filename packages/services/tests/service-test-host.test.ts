@@ -1,3 +1,4 @@
+import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
 import { createPluginControlReference } from '@pluxel/host/internal/control-reference'
@@ -163,9 +164,9 @@ describe('service test host', () => {
 			initialConfig: { text: ' seeded ' },
 		})
 		expect(instance.config).toEqual({ text: 'seeded', fallback: 'default' })
-		const saved = await requireHostDocuments(host.ctx, 'config').getText('config.json')
-		expect(JSON.parse(saved!).json).toMatchObject({
-			plugins: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
+		const saved = await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml')
+		expect(parseDeploymentDocument(saved!)).toMatchObject({
+			records: [{ owner: SeedFixture.nodeAddress(), config: { text: ' seeded ' } }],
 		})
 	})
 
@@ -173,13 +174,13 @@ describe('service test host', () => {
 		await using bare = await createTestHost({ services: [] })
 		await bare.start(PublicFixture.nodeAddress())
 		expect(bare.isRunning(PublicFixture.nodeAddress())).toBe(true)
-		expect(() => bare.commands.list()).toThrow(/commands/i)
+		expect(() => bare.commands.snapshot()).toThrow(/commands/i)
 
 		await using httpOnly = await createTestHost({ services: [elysia()] })
 		await httpOnly.start(HttpOnlyFixture.nodeAddress())
 		const response = await httpOnly.http.fetch(new URL('/test-composition', httpOnly.http.origin))
 		expect(await response.text()).toBe('http-only')
-		expect(() => httpOnly.commands.list()).toThrow(/commands/i)
+		expect(() => httpOnly.commands.snapshot()).toThrow(/commands/i)
 	})
 
 	it('starts a typed dependency closure without exposing root authority', async () => {

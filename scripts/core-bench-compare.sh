@@ -35,6 +35,7 @@ RESULT_ROOT="${PLUXEL_BENCH_RESULT_DIR:-${ROOT}/.bench-results/core}"
 BASE_RESULT_DIR="${RESULT_ROOT}/base"
 HEAD_RESULT_DIR="${RESULT_ROOT}/head"
 REFERENCE_REPORT="${BASE_RESULT_DIR}/plugin-lifecycle.json"
+core_status=0
 
 cleanup() {
 	if [ "${PLUXEL_BENCH_KEEP_WORKTREES:-0}" != "1" ]; then
@@ -49,6 +50,7 @@ rm -rf \
 	"$HEAD_DIR" \
 	"$BASE_RESULT_DIR" \
 	"$HEAD_RESULT_DIR"
+rm -f "${RESULT_ROOT}/host-config.json" "${RESULT_ROOT}/host-config.md"
 mkdir -p \
 	"$WORK_ROOT" \
 	"$BASE_RESULT_DIR" \
@@ -92,11 +94,13 @@ run_bench() {
 	fi
 
 	if [ -n "$reference" ]; then
-		if ! PLUXEL_BENCH_OUTPUT_DIR="$output_dir" \
+		PLUXEL_BENCH_OUTPUT_DIR="$output_dir" \
 			PLUXEL_BENCH_REFERENCE="$reference" \
-			node --experimental-strip-types packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1; then
+			node --experimental-strip-types packages/core/bench/pluginLifecycle.bench.ts >>"$log_file" 2>&1 || core_status=$?
+		if [ "$core_status" != 0 ]; then
 			tail -200 "$log_file"
-			return 1
+			# A strict Core regression writes its report. Also measure Host before returning the failure.
+			[ -s "$output_dir/plugin-lifecycle.json" ] || return "$core_status"
 		fi
 	else
 		if ! PLUXEL_BENCH_OUTPUT_DIR="$output_dir" \
@@ -124,6 +128,15 @@ REFERENCE_STATUS="$(
 	' "$HEAD_RESULT_DIR/plugin-lifecycle.json"
 )"
 if [ "$REFERENCE_STATUS" != "compatible" ]; then
-	echo "[bench] No compatible base/head reference was produced; performance deltas are unavailable." >&2
-	exit 2
+	echo "[bench] No compatible Core base/head reference was produced; Core deltas are unavailable." >&2
+	core_status=2
 fi
+
+# Use the head fixture for both revisions so each measures the same public operations.
+if [ -f "$HEAD_DIR/packages/host/bench/config-persistence.mjs" ]; then
+	for dir in "$BASE_DIR" "$HEAD_DIR"; do
+		(cd "$dir" && vp exec --filter valibot-form --filter @pluxel/host --fail-if-no-match -- vp pack)
+	done
+	node "$HEAD_DIR/scripts/host-config-bench-compare.mjs" "$BASE_DIR" "$HEAD_DIR" "$RESULT_ROOT"
+fi
+exit "$core_status"

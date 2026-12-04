@@ -1,5 +1,5 @@
 import { lazy, type SubCommandable } from 'gunshi'
-import { devCommonArgs, devSubCommands } from '@pluxel/agent-sdk/internal/cli'
+import { agentHostCommands, devCommonArgs } from '@pluxel/agent-sdk/internal/cli'
 
 export const docsCommandArgs = {
 	path: {
@@ -13,6 +13,27 @@ export const docsCommandDefinition = {
 	name: 'docs',
 	description: 'Read Pluxel documentation from the current development source',
 	args: docsCommandArgs,
+} as const
+
+export const findPluginSourcesDefinition = {
+	name: 'find-plugin-sources',
+	description: 'Locate plugin declarations and addresses in packages and directories',
+	args: {
+		targets: {
+			type: 'positional',
+			multiple: true,
+			description: 'One or more npm package names or directory paths (e.g. ./src or .)',
+		},
+		root: { type: 'string', description: 'Root for package and directory lookup (default: cwd)' },
+		'app-entry': {
+			type: 'string',
+			description: 'Source application entry relative to --root (the application source root)',
+		},
+		json: {
+			type: 'boolean',
+			description: 'Print full declarations and structured addresses as JSON',
+		},
+	},
 } as const
 
 export const newCommandArgs = {
@@ -348,7 +369,8 @@ export const sourceRegisterDefinition = {
 
 export const sourceDoctorDefinition = {
 	name: 'doctor',
-	description: 'Validate source declarations, checkouts, and package ownership',
+	description:
+		'Verify packages actually installed from bound Git worktrees or committed CI archives',
 	toKebab: true,
 	args: sourceWorkspaceArgs,
 } as const
@@ -360,12 +382,34 @@ export const sourceBuildDefinition = {
 	args: sourceBuildArgs,
 } as const
 
+export const sourceCommitDefinition = {
+	name: 'commit',
+	description:
+		'Build and export bound Git packages, then commit the application and its CI archives',
+	toKebab: true,
+	args: {
+		...sourceRegistryArgs,
+		root: sourceWorkspaceArgs.root,
+		message: { type: 'string', short: 'm', required: true, description: 'Git commit message' },
+		all: {
+			type: 'boolean',
+			default: false,
+			description: 'Also stage new, modified and deleted application files',
+		},
+	},
+} as const
+
 export const sourceInstallDefinition = {
 	name: 'install',
 	description: 'Install and build source checkouts, then install the consumer overlay',
 	toKebab: true,
 	args: {
 		...sourceWorkspaceArgs,
+		checkout: {
+			type: 'string',
+			description:
+				'Explicitly bind this application to a different Git worktree for its repository',
+		},
 		build: {
 			type: 'boolean',
 			description: 'Build required source artifacts before installing the consumer',
@@ -381,6 +425,13 @@ export const sourceInstallDefinition = {
 } as const
 
 export const sourceSubCommands = new Map<string, SubCommandable>([
+	[
+		'commit',
+		lazy(
+			() => import('./commands/source').then((module) => module.sourceCommitCommand),
+			sourceCommitDefinition,
+		),
+	],
 	[
 		'list',
 		lazy(
@@ -603,8 +654,8 @@ export const workspaceCommandDefinition = {
 } as const
 
 export const devStatusDefinition = {
-	name: 'status',
-	description: 'Inspect application or service state and URLs without starting a service',
+	name: 'show-dev-status',
+	description: 'List matching instances and their application state, or inspect a managed service',
 	args: devCommonArgs,
 } as const
 
@@ -612,14 +663,125 @@ export const devCommandDefinition = {
 	name: 'dev',
 	description: 'Start or reuse the project application or service and display current addresses',
 	args: devCommonArgs,
-	subCommands: new Map<string, SubCommandable>([
-		...devSubCommands,
-		[
-			'status',
-			lazy(
-				() => (ctx) => import('./commands/dev').then((module) => module.devStatusCommand.run!(ctx)),
-				devStatusDefinition,
-			),
-		],
-	]),
+} as const
+
+const configApplicationArgs = {
+	root: { type: 'string', default: '.', description: 'Deployment project root' },
+	application: { type: 'string', description: 'Precompiled ESM application' },
+	env: {
+		type: 'boolean',
+		default: true,
+		negatable: true,
+		description: 'Inherit process environment when resolving application bindings',
+	},
+	'env-file': { type: 'string', description: 'Overlay environment values from a file' },
+} as const
+
+const configFileArg = {
+	type: 'string',
+	default: 'pluxel.yaml',
+	description: 'YAML deployment file',
+} as const
+const configNodeArg = {
+	type: 'string',
+	required: true,
+	description: 'Canonical Plugin node reference',
+} as const
+
+export const configValidateDefinition = {
+	name: 'validate-config',
+	description: 'Validate an offline deployment file and report unverified plugin inputs',
+	args: {
+		...configApplicationArgs,
+		file: configFileArg,
+		strict: { type: 'boolean', description: 'Fail if any result is unverified' },
+		format: {
+			type: 'enum',
+			default: 'json',
+			choices: ['json', 'text'],
+			description: 'Diagnostic output format',
+		},
+	},
+} as const
+
+export const configEffectiveDefinition = {
+	name: 'show-effective-config',
+	description: 'Show a Plugin node’s merged inputs, source paths and shadowed values',
+	args: {
+		...configApplicationArgs,
+		application: { ...configApplicationArgs.application, required: true },
+		file: configFileArg,
+		node: configNodeArg,
+	},
+} as const
+
+export const configSchemaDefinition = {
+	name: 'show-config-schema',
+	description: 'Print the Plugin node’s JSON input schema for an IDE',
+	args: {
+		...configApplicationArgs,
+		application: { ...configApplicationArgs.application, required: true },
+		node: configNodeArg,
+	},
+} as const
+
+const agentCommands = new Map<string, SubCommandable>([
+	[
+		findPluginSourcesDefinition.name,
+		lazy(
+			() => import('./commands/plugins').then((module) => module.findPluginSourcesCommand),
+			findPluginSourcesDefinition,
+		),
+	],
+	[
+		configValidateDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.validateCommand),
+			configValidateDefinition,
+		),
+	],
+	[
+		configEffectiveDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.configEffectiveCommand),
+			configEffectiveDefinition,
+		),
+	],
+	[
+		configSchemaDefinition.name,
+		lazy(
+			() => import('./commands/config').then((module) => module.configSchemaCommand),
+			configSchemaDefinition,
+		),
+	],
+	[
+		devStatusDefinition.name,
+		lazy(
+			() => (ctx) => import('./commands/dev').then((module) => module.devStatusCommand.run!(ctx)),
+			devStatusDefinition,
+		),
+	],
+	...agentHostCommands,
+])
+
+export const agentCommandDefinition = {
+	name: 'agent',
+	description: 'Discover plugin source, inspect deployment files and operate a selected Host',
+	subCommands: agentCommands,
+	rendering: {
+		usage: async () =>
+			[
+				'USAGE:',
+				'  pluxel agent <command> [arguments]',
+				'',
+				...Array.from(
+					agentCommands,
+					([name, command]) => `  ${name.padEnd(22)}${command.description}`,
+				),
+				'',
+				'Run pluxel agent <command> --help for arguments and options.',
+				'For multi-step tasks, write a Node script that imports @pluxel/agent-sdk.',
+				'For code executed inside a Host, import the Script type from @pluxel/agent-sdk/host.',
+			].join('\n'),
+	},
 } as const

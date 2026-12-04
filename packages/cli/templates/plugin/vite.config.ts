@@ -10,8 +10,8 @@ export default defineConfig({
 			compile: {
 				command: 'pluxel build',
 				cache: {
-					input: [{ auto: true }, 'mise.toml'],
-					env: ['CI', 'NODE_ENV'],
+					input: [{ auto: true }, 'mise.toml', '.ci/pluxel/pnpm-lock.yaml'],
+					env: ['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE'],
 					output: ['dist/**'],
 				},
 			},
@@ -19,8 +19,8 @@ export default defineConfig({
 				dependsOn: ['compile'],
 				command: 'vp test run',
 				cache: {
-					input: [{ auto: true }, 'mise.toml'],
-					env: ['CI', 'NODE_ENV'],
+					input: [{ auto: true }, 'mise.toml', '.ci/pluxel/pnpm-lock.yaml'],
+					env: ['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE'],
 					output: [],
 				},
 			},

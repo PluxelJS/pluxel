@@ -1,7 +1,6 @@
-import { BasePlugin, Plugin } from '@pluxel/core'
+import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { SuperJSON } from 'superjson'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as v from 'valibot'
 import { createHost, defineHostService } from '../../src/index'
@@ -26,7 +25,6 @@ it('reloads shared config files into running Hosts without rewriting external co
 	const options = {
 		plugins: [{ plugin: FileConfigured, config: { value: 'base' } }],
 		config: { mode: 'saved-first' },
-		policy: { document: false },
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: fixture.fs, prefix: fixture.path } } },
 		},
@@ -48,9 +46,12 @@ it('reloads shared config files into running Hosts without rewriting external co
 		.poll(() => first.config.get(owner), { timeout: 3000 })
 		.toMatchObject({ config: { value: 'second' } })
 
-	const file = fixture.getPath('services/host/config/config.json')
+	const file = fixture.getPath('services/host/deployment/pluxel.yaml')
 	const replace = async (value: unknown) => {
-		const text = SuperJSON.stringify({ version: 4, plugins: [{ owner, config: { value } }] })
+		const text = JSON.stringify({
+			version: 1,
+			pluginNodes: { [formatPluginNodeReference(owner)]: { config: { value } } },
+		})
 		await fixture.fsp.writeFile(`${file}.external`, text)
 		await fixture.fsp.rename(`${file}.external`, file)
 		return text
@@ -92,7 +93,26 @@ it('reloads shared config files into running Hosts without rewriting external co
 	await expectApplied('editor')
 	expect(applied).toEqual(changesBeforeRejection)
 	expect(await fixture.fsp.readFile(file, 'utf8')).toBe(invalid)
-	await replace('repaired')
+	const repaired = await replace('repaired')
+	await expectApplied('repaired')
+
+	// The filesystem can reject at stat time, before delivering any bytes to the YAML reader.
+	await fixture.fsp.writeFile(`${file}.external`, 'x'.repeat(8 * 1024 * 1024 + 1))
+	await fixture.fsp.rename(`${file}.external`, file)
+	for (const host of [first, second]) {
+		await expect
+			.poll(() => host.config.status().document, { timeout: 3000 })
+			.toMatchObject({
+				state: 'rejected',
+				error: expect.stringContaining('UTF-8 bytes'),
+			})
+	}
+	await fixture.fsp.writeFile(file, repaired)
+	for (const host of [first, second]) {
+		await expect
+			.poll(() => host.config.status().document.state, { timeout: 3000 })
+			.toBe('confirmed')
+	}
 	await expectApplied('repaired')
 
 	await fixture.fsp.rm(file)
@@ -106,12 +126,12 @@ it('applies shared file updates in a Host with a readonly filesystem and config 
 	const storage = {
 		mounts: { '/': { backend: Passthrough, fs: fixture.fs, prefix: fixture.path } },
 	}
-	const options = { plugins: [{ plugin: FileConfigured }], policy: { document: false } } as const
+	const options = { plugins: [{ plugin: FileConfigured }] } as const
 	await using writer = await createHost({ ...options, coreConfig: { zenfs: storage } })
 	await using reader = await createHost({
 		...options,
 		coreConfig: { zenfs: { ...storage, readOnly: true } },
-		config: { document: { readOnly: true } },
+		document: { readOnly: true },
 	})
 	await reader.startNode(owner)
 	await writer.config.patch(owner, { set: { value: 'shared' } })
@@ -143,18 +163,20 @@ it('picks up the last external write between initial read and watcher attachment
 	}
 	await using host = await createHost({
 		plugins: [{ plugin: FileConfigured }],
-		config: { document: { storage: () => storage } },
-		policy: { document: false },
+		document: { storage: () => storage },
+
 		services: [
 			defineHostService({
 				name: 'external-writer',
 				provides: [],
 				async prepare() {
 					await disk.put(
-						'config.json',
-						SuperJSON.stringify({
-							version: 4,
-							plugins: [{ owner, config: { value: 'new external value' } }],
+						'pluxel.yaml',
+						JSON.stringify({
+							version: 1,
+							pluginNodes: {
+								[formatPluginNodeReference(owner)]: { config: { value: 'new external value' } },
+							},
 						}),
 					)
 				},

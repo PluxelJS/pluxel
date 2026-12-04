@@ -61,11 +61,13 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 	// selects doctor inputs. A standalone declaration still requires its own valid setup.
 	root ??= boundary ?? cliOwner!
 	const owner = cliOwner ?? root
+	let installationRoot = root
 	let cli: string | undefined
 	for (let installed = owner; ; installed = dirname(installed)) {
 		const candidate = resolve(installed, 'node_modules/@pluxel/cli/package.json')
 		if (existsSync(candidate)) {
 			cli = candidate
+			installationRoot = installed
 			break
 		}
 		if (installed === (boundary ?? owner)) break
@@ -86,7 +88,7 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 		await promisify(execFile)(
 			process.execPath,
 			[resolve(dirname(cli), 'bin/pluxel.mjs'), command, 'doctor', '--root', root],
-			{ cwd: root, timeout: 30000, maxBuffer: 1024 * 1024 },
+			{ cwd: installationRoot, timeout: 30000, maxBuffer: 1024 * 1024 },
 		)
 	} catch (error) {
 		const failure = error as Error & { stdout?: string; stderr?: string }

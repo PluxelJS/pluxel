@@ -1,13 +1,19 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, PluginPart, type PluginNodeAddress } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	BasePlugin,
+	Plugin,
+	PluginPart,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { SuperJSON } from 'superjson'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { createHost, envBinding, fileBinding, resolveHostApplication } from '../../src/index'
 import { createResolvedHost } from '../../src/host'
+import { shadowedConfigPaths } from '../../src/config-store'
 import { createDocumentStorage } from '../support/document-storage'
 import { renderPluginDescriptors } from '../../src/control-manifest'
 import { runNodeModule } from '../support/node'
@@ -26,6 +32,44 @@ class DeploymentOwner extends BasePlugin {
 	readonly config = this.configs.use(DeploymentConfig)
 }
 
+it('reports saved paths shadowed by exact declarations or atomic ancestors', () => {
+	const saved = {
+		branch: { overlap: 1, savedOnly: 2 },
+		array: { nested: 1 },
+		nil: { nested: 1 },
+		empty: {},
+		open: { savedOnly: 1 },
+		literal: { 'a.b': 1, toString: 2 },
+	}
+	const declared: Record<string, unknown> = {
+		branch: { overlap: 3 },
+		array: [],
+		nil: null,
+		empty: { child: 1 },
+		open: {},
+		literal: { 'a.b': 3 },
+	}
+	expect(shadowedConfigPaths(saved, declared, 'declared-first')).toEqual([
+		['branch', 'overlap'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['literal', 'a.b'],
+	])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-only')).toEqual([
+		['branch', 'overlap'],
+		['branch', 'savedOnly'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['open', 'savedOnly'],
+		['literal', 'a.b'],
+		['literal', 'toString'],
+	])
+	expect(shadowedConfigPaths(saved, declared, 'saved-first')).toEqual([])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-first')).toEqual([])
+})
+
 it('reads all four config layers at a deployed fork and falls back to environment on reset', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-config-layers-'))
 	try {
@@ -38,11 +82,13 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 		)
 		const owner = DeploymentOwner.nodeAddress('deployment')
 		const storage = createDocumentStorage()
-		const document = SuperJSON.stringify({
-			version: 4,
-			plugins: [{ owner, config: { value: 'saved', savedOnly: 'from-saved' } }],
+		const document = JSON.stringify({
+			version: 1,
+			pluginNodes: {
+				[formatPluginNodeReference(owner)]: { config: { value: 'saved', savedOnly: 'from-saved' } },
+			},
 		})
-		await storage.put('config.json', document)
+		await storage.put('pluxel.yaml', document)
 		const resolved = await resolveHostApplication(
 			() => ({
 				plugins: [
@@ -67,8 +113,7 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 						},
 					},
 				],
-				policy: { document: false },
-				config: { document: { storage: () => storage } },
+				document: { storage: () => storage },
 			}),
 			{ root, mode: 'test', env: { VALUE: 'environment', ENV_ONLY: 'from-env' }, bindings: {} },
 		)
@@ -87,7 +132,7 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 				savedOnly: 'from-saved',
 			},
 		})
-		expect(await storage.getText('config.json')).toBe(document)
+		expect(await storage.getText('pluxel.yaml')).toBe(document)
 		if (result.ok === false) throw new Error(result.message)
 		await expect(
 			host.config.reset(owner, [['value']], { expectedManagedRevision: result.managedRevision }),
@@ -123,13 +168,15 @@ it('selects and validates Part subtrees within each default or fork owner record
 	const fork = PartOwner.nodeAddress('tenant')
 	const storage = createDocumentStorage()
 	await storage.put(
-		'config.json',
-		SuperJSON.stringify({
-			version: 4,
-			plugins: [owner, fork].map((node) => ({
-				owner: node,
-				config: { part: { value: 'saved', retained: 7 } },
-			})),
+		'pluxel.yaml',
+		JSON.stringify({
+			version: 1,
+			pluginNodes: Object.fromEntries(
+				[owner, fork].map((node) => [
+					formatPluginNodeReference(node),
+					{ config: { part: { value: 'saved', retained: 7 } } },
+				]),
+			),
 		}),
 	)
 	await using host = await createHost({
@@ -145,12 +192,7 @@ it('selects and validates Part subtrees within each default or fork owner record
 				},
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: { storage: () => storage },
-		},
+		document: { storage: () => storage },
 	})
 	await host.startNode(owner)
 	await host.startNode(fork)
@@ -257,19 +299,19 @@ export default ({bindings}) => ({
   }},
   {definition:Separate.address(),configMode:'declared-only',config:{value:'declared-separate'}}
  ],
- config:{mode:'saved-first',document:{storage:()=>bindings.storage}},
- policy:{document:false,modes:{autoStart:'declared-only'}}
+ document:{storage:()=>bindings.storage}, config:{mode:'saved-first'},
+ policy:{modes:{autoStart:'declared-only'}}
 });`,
 	)
 	const result = await runNodeModule(
 		`
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
-import {SuperJSON} from 'superjson';
+import {formatPluginNodeReference} from '@pluxel/core';
 const {runHostApplication,createHost}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const {requirePluginService}=await import('@pluxel/core/internal');
 const root=${JSON.stringify(root)},nodes=${JSON.stringify(nodes)};
-const document=SuperJSON.stringify({version:4,plugins:Object.values(nodes).map(owner=>({owner,config:{value:'saved-'+(owner.variant==='fork'?owner.forkId:owner.definition.exportName)}}))});
+const document=JSON.stringify({version:1,pluginNodes:Object.fromEntries(Object.values(nodes).map(owner=>[formatPluginNodeReference(owner),{config:{value:'saved-'+(owner.variant==='fork'?owner.forkId:owner.definition.exportName)}}]))});
 let writes=0;
 const storage={async getText(){return document},async put(){writes++},async stat(){return {}}};
 const options={startup:{root,mode:'production',env:{},bindings:{storage}}};

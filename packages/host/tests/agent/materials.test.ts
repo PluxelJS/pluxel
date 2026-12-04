@@ -83,12 +83,7 @@ it('reads the committed candidate material and ignores uncommitted route provena
 				plugin: MaterialPlugin,
 			},
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	setHostCatalogProvenance(
 		host.ctx,

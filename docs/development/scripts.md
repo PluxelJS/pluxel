@@ -3,6 +3,8 @@ title: Host 自动化脚本
 description: 使用普通 TypeScript 读取配置、计算、条件修改、核对采用，通过 Node 客户端或 CLI 提交与查询运行。
 ---
 
+只查询本地源码、control 材料或编辑部署 YAML 时，在普通 Node 程序中使用包根函数。 [Agent SDK](./agent-sdk.md)
+
 脚本导出一个普通函数。执行器传入 `ScriptSdk` 与本次运行的 `{ id, input, signal }`。`sdk.plugin(nodeAddress)` 同步选择插件节点；异步控制操作成功直接返回值，失败抛出 `ScriptError`，直接使用目标 Host 的实现。单次操作可以直接返回：
 
 ```ts
@@ -16,12 +18,12 @@ export default ((sdk, run) => {
 
 远程 Node 应用接收作者侧编译的 JavaScript 制品，应用机器只需运行时。已知插件使用[生成的控制入口](./plugin-control.md)，可直接推导配置类型并调用实际实例的方法。Node 和 Vite 脚本使用同一个 `Script` 类型和 `ScriptSdk`，通过 `sdk.ctx` 使用内建 Context 能力，通过 `sdk.ctx.service(Service)` 借用应用安装的服务。Vite 项目脚本可以 import 当前模块图中的项目模块与服务声明，见[开发控制台](./dev-console.md)。
 
-按目标选择执行方式，脚本函数保持相同：
+`pluxel agent run-script` 默认选择本地 Vite 实例。多个实例匹配时，从 `show-dev-status` 的 `value.instances` 或当前错误的 `error.candidates` 选择 `instanceId`，保持原来的 `--root` 和 `--profile`，用 `--instance ID` 提交。显式 `--endpoint URL` 选择已部署的 Host，与本地的 `--root`、`--profile`、`--instance` 互斥。`--credentials-file` 用于远端认证。脚本文件相对于调用方当前目录。
 
-| 目标             | 命令                                                 | 类型与模块来源                                                                        |
-| ---------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 当前开发应用     | `pluxel dev run ./dev/task.ts`                       | 当前 Vite 模块图；可直接导入项目 class 与服务声明                                     |
-| 已部署 Node 应用 | `pluxel script run ./scripts/task.ts --endpoint URL` | 作者侧检查并上传；使用包的 `./control` 或[同步材料](./plugin-control.md#取得控制入口) |
+| 目标             | 命令                                                       | 类型与模块来源                                                                        |
+| ---------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 当前开发应用     | `pluxel agent run-script ./dev/task.ts`                    | 当前 Vite 模块图；可直接导入项目 class 与服务声明                                     |
+| 已部署 Node 应用 | `pluxel agent run-script ./scripts/task.ts --endpoint URL` | 作者侧检查并上传；使用包的 `./control` 或[同步材料](./plugin-control.md#取得控制入口) |
 
 Node 每次执行重新初始化上传模块的局部变量；Vite 复用模块缓存，顶层状态可能跨 run 保留。将业务工作放在导出函数中，每次从参数取得 SDK；只在当前 run 中使用 SDK 引用与实例视图。
 
@@ -29,7 +31,7 @@ Node 每次执行重新初始化上传模块的局部变量；Vite 复用模块�
 
 ## 读取、计算、条件修改与核对采用
 
-以下 `scripts/scale.ts` 使用 QueuePlugin 的控制入口，将数值配置 `concurrency` 乘以输入中的倍数。目标插件需要声明这个配置字段；希望运行中立即采用时，还需注册配置更新监听器，见[插件配置](../plugin-development/configuration.md)。运行中应用也可通过 `script sync` 或 `dev sync` 取得入口，见[控制材料同步](./plugin-control.md#取得控制入口)。
+以下 `scripts/scale.ts` 使用 QueuePlugin 的控制入口，将数值配置 `concurrency` 乘以输入中的倍数。目标插件需要声明这个配置字段；希望运行中立即采用时，还需注册配置更新监听器，见[插件配置](../plugin-development/configuration.md)。运行中应用也可通过 `agent sync-control` 取得入口，见[控制材料同步](./plugin-control.md#取得控制入口)。
 
 ```ts
 import type { Script } from '@pluxel/agent-sdk/host'
@@ -81,11 +83,15 @@ export default (async (sdk, run) => {
 
 ## 插件、策略、更新与日志
 
-`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, runtimeStateRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider.nodeAddress())` 固定默认节点，`Provider.nodeAddress(id)` 选择已声明的 fork，随后通过引用的 `status/start/stop/restart` 操作节点。源码定位使用独立的 [`@pluxel/agent-sdk/source`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。生成地址保留的类型关联还提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
+`plugins.list(options?)` 返回有界发现页，成功值为 `{ nodes, catalogRevision, runtimeStateRevision, nextCursor }`。`nodes` 提供节点地址、期望与实际状态、诊断和最近更新；两个 revision 分别描述已接纳的定义集合与运行意图。按 package / definition 定向查询及分页规则见[动态发现](./plugin-control.md#动态安装后的发现与操作)。`sdk.plugin(Provider.nodeAddress())` 固定默认节点，`Provider.nodeAddress(id)` 选择已声明的 fork，随后通过引用的 `status/start/stop/restart` 操作节点。源码定位使用独立的 [`@pluxel/agent-sdk`](./inspection.md) 函数，可直接接收发现节点的 `address.definition`。启停成功值为应用报告；报告存在生命周期或协调问题时抛出 `lifecycle_failed`，异常的 `details.report` 保留完整报告及已提交的变化。生成地址保留的类型关联还提供 `instance()`，通过 `const { instance } = await plugin.instance()` 取得本次运行的业务实例视图，方法与资源寿命见[实例调用](./plugin-control.md#调用原插件实例)。
 
 包管理器动态新增的插件在 Host 接纳后同样可发现，尚未启动也能查询。默认通过 `sdk.plugins.list({ packageName })` 定向发现包，已知完整 definition 时传 `{ definition }`；按页的 `nextCursor` 继续查询，再按节点的 default/fork 选择，将返回的完整 `address` 直接交给 `sdk.plugin()`。已有地址无需先列举。分页、材料同步与 class import 的使用条件见[动态安装后的发现与操作](./plugin-control.md#动态安装后的发现与操作)。
 
 `policy.get/validate/patch/reset` 管理 Host 执行策略，修改使用相同的 `expectedManagedRevision` 条件。策略结果会区分已保存策略与需要重建 Host 才采用的设置。`updates.latest()` 读取 Host 最近一次更新报告，没有记录时返回 `null`。
+
+`sdk.deployment.status()` 读取当前部署文档状态。传入节点地址时，返回该节点的配置编辑修订。`sdk.deployment.previewPendingPolicy()` 返回待采用修订、保存策略的前后值及受影响的配置路径。审阅后，将该 `revision` 传给 `sdk.deployment.reload(revision)`，再检查运行图报告与各节点的配置采用情况。文档在期间变化会抛出 `deployment_revision_conflict`，调用方可以重新预览。
+
+`sdk.vault.provision({ owner, namespace, key, kind: 'kv', action: 'set', value })` 向明确的节点范围写入凭据。`kind: 'blob'` 的写入接受 `bytes`，`action: 'delete'` 清除选定记录。回执为 `void`，失败的 `ScriptError.details.vaultCode` 保留 Vault 的原因。 [凭据运维](../host/configuration.md#离线-vault-运维)
 
 日志沿用应用配置的 Core Logging 历史流。以下脚本在重启前标记范围，随后最多等待两秒读取该节点的前 100 条日志：
 
@@ -135,7 +141,7 @@ export default ((sdk) => {
 	const required = sdk.ctx.service(Commands)
 	const optional = sdk.ctx.service(CommandsRef)
 	sdk.ctx.logger.info('Inspecting installed commands')
-	return { sameService: required === optional, commands: required.list() }
+	return { sameService: required === optional, commands: required.snapshot() }
 }) satisfies Script
 ```
 
@@ -163,7 +169,7 @@ run 关闭或该 generation 被停止、重启、替换后，旧视图与已借�
 
 ## 向 Node 应用提交
 
-程序调用使用 [`@pluxel/agent-sdk/client`](./agent-sdk.md#从-node-连接现有-host) 的 `runScript`、`getScriptResult` 和 `cancelScript`，可直接运行普通 Node 文件。以下 CLI 命令使用同一客户端实现。
+程序调用使用 [`@pluxel/agent-sdk`](./agent-sdk.md#从-node-连接现有-host) 的 `runScript`、`getScriptResult` 和 `cancelScript`，可直接运行普通 Node 文件。以下 CLI 命令使用同一客户端实现。
 
 在作者项目安装所用依赖，使用 Node 24 或更新版本：
 
@@ -189,7 +195,7 @@ const services = await servicesPreset(startup, {
 
 ```sh
 mkdir -p receipts
-vp exec pluxel script run ./scripts/scale.ts \
+vp exec pluxel agent run-script ./scripts/scale.ts \
   --endpoint https://app.example.com \
   --credentials-file ./admin.json \
   --input '{"factor":2}' \
@@ -198,24 +204,24 @@ vp exec pluxel script run ./scripts/scale.ts \
 
 `--input-file FILE` 可替代 `--input`。默认调用 `default` 导出，具名函数用 `--export NAME`。作者侧先进行 TypeScript 检查和打包，上传 JS 工厂与源码映射。经清单验证的生成插件地址、服务描述符和普通计算依赖可随脚本打包。生成提供者的标准工厂、`@pluxel/agent-sdk/host` 的运行时导出与 `@pluxel/core/better-result` 使用目标框架的受控共享绑定；捕获 `ScriptError` 时沿用目标进程的类身份。其余框架运行时、Node builtin、原生扩展和运行时动态 import 在上传模式中拒绝。异步工作放入导出函数，工厂顶层同步初始化。需要直接 import 项目模块或服务实现时使用 Vite 项目模式。
 
-run、result 和 cancel 的 stdout 返回单个 `{ ok: true, value: { receipt, run } }` JSON；编译、连接或查询失败时返回 `{ ok: false, error: { code, message, receipt?, diagnostics?, context? } }`。dev 与 script 的 sync 同样使用 `{ ok, value/error }`，成功值的 `definitions` 与 `services` 提供可复制的 `importStatement`，见[控制材料同步](./plugin-control.md#取得控制入口)。`script` 缺少子命令、拼错子命令或含未知选项时也返回单个 `invalid_input` JSON，退出码为 `1`；通过 `pluxel script --help` 查看命令。默认等待结算，`--detach` 在接纳后返回；`--timeout` 默认为 30000，最大 300000 毫秒，包含排队与加载时间。
+`run-script`、`get-script-result` 和 `cancel-script` 的 stdout 返回单个 `{ ok: true, value: { receipt, run } }`。编译、连接或查询失败时返回 `{ ok: false, error: { code, message, receipt?, diagnostics?, context? } }`。提交默认等待结算，`--detach` 在接纳后返回。`--timeout` 默认为 30000，最大 300000 毫秒，包含排队与加载时间。同步控制材料使用 `pluxel agent sync-control`，成功值的 `definitions` 与 `services` 提供可复制的 `importStatement`。 [控制材料同步](./plugin-control.md#取得控制入口)
 
 TypeScript 检查失败的 `error.diagnostics` 保留 `{ file?, line?, column?, code, message }`，行列从 1 开始。静态确定不可调用的导出会在检查时拒绝，动态类型由执行时核验；业务输入仍由函数按任务校验，JSON 可移植性检查不替代业务 Schema。
 
 ### 保存和恢复 receipt
 
-`script run`、`dev run` 和 `dev hmr` 均支持 `--receipt-file FILE`。CLI 在首次提交前以 `0600` 新建文件，写入完成后才向 stderr 输出 `{ stage: 'prepared', receipt }`；收到接纳后输出 `{ stage: 'accepted', receipt }`。路径相对终端当前目录，父目录需已存在，每次新操作使用新文件名；同名文件不会覆盖，写入失败不会提交操作。
+`agent run-script` 和 `agent control-hmr` 均支持 `--receipt-file FILE`。CLI 在首次提交前以 `0600` 新建文件，写入完成后才向 stderr 输出 `{ stage: 'prepared', receipt }`；收到接纳后输出 `{ stage: 'accepted', receipt }`。路径相对终端当前目录，父目录需已存在，每次新操作使用新文件名；同名文件不会覆盖，写入失败不会提交操作。
 
 查询和取消直接读取保存的文件，避免复制长 token：
 
 ```sh
-vp exec pluxel script result --receipt-file ./receipts/scale.receipt --credentials-file ./admin.json
-vp exec pluxel script cancel --receipt-file ./receipts/scale.receipt --credentials-file ./admin.json
+vp exec pluxel agent get-script-result --receipt-file ./receipts/scale.receipt --credentials-file ./admin.json
+vp exec pluxel agent cancel-script --receipt-file ./receipts/scale.receipt --credentials-file ./admin.json
 ```
 
 也可将原 receipt token 作为唯一位置参数传入；它与 `--receipt-file` 必须且只能选择一个。文件只包含一个完整 token，可带一个末尾换行，不接受 JSON 包装、额外空白或多行内容；错误文件不会触发连接。
 
-上传与 Vite 项目执行共享 `pluxel-script-v3` receipt。它记录原执行实例、run ID、请求摘要及连接方式：远程保存 endpoint，本地保存 Vite root 和可选 serviceId。所有运行统一用 `script result/cancel` 查询或取消，本地 receipt 使用原控制台认证，省略 `--credentials-file`；远程权限由重新认证的原主体决定。断线后可查询原运行；receipt 本身不授予权限。接纳响应丢失时先查询原 receipt，避免再次提交产生新任务。执行实例关闭或结果过期会明确报错，CLI 会核对原实例与摘要。
+上传与 Vite 项目执行共享 `pluxel-script-v3` receipt。它记录原执行实例、run ID、请求摘要及连接方式：远程保存 endpoint，本地保存 Vite root 和可选 serviceId。所有运行统一用 `agent get-script-result` 或 `agent cancel-script` 查询或取消，本地 receipt 使用原控制台认证，省略 `--credentials-file`；远程权限由重新认证的原主体决定。断线后可查询原运行；receipt 本身不授予权限。接纳响应丢失时先查询原 receipt，避免再次提交产生新任务。执行实例关闭或结果过期会明确报错，CLI 会核对原实例与摘要。
 
 ## 失败、取消和释放
 

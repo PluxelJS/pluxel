@@ -1,3 +1,4 @@
+import { parseDeploymentDocument } from '@pluxel/host/internal'
 import * as nativeFs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -64,9 +65,9 @@ it('keeps saved input sparse and normalizes once across durable Hosts', async ()
 				applyFailure: { code: 'listener_not_registered' },
 			})
 			expect(normalizations).toBe(before + 1)
-			const persisted = await requireHostDocuments(host.ctx, 'config').getText('config.json')
-			expect(JSON.parse(persisted!)).toMatchObject({
-				json: { version: 4, plugins: [{ owner, config: { text: ' saved ' } }] },
+			const persisted = await requireHostDocuments(host.ctx, 'deployment').getText('pluxel.yaml')
+			expect(parseDeploymentDocument(persisted!)).toMatchObject({
+				records: [{ owner, config: { text: ' saved ' } }],
 			})
 		} finally {
 			await host.close()

@@ -7,8 +7,9 @@ export const checkCache = {
 		{ auto: true },
 		{ pattern: 'tsconfig.base.json', base: 'workspace' },
 		{ pattern: 'mise.toml', base: 'workspace' },
+		{ pattern: '.ci/pluxel/pnpm-lock.yaml', base: 'workspace' },
 	],
-	env: ['CI', 'NODE_ENV'],
+	env: ['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE'],
 	output: [],
 } satisfies Exclude<Task['cache'], boolean | undefined>
 

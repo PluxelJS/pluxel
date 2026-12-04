@@ -13,6 +13,7 @@ import { dirname, isAbsolute, relative, resolve } from 'pathe'
 import type { OutputBundle, OutputChunk, Plugin } from 'rolldown'
 import type { UserConfig } from 'vite-plus/pack'
 import { createDistributionManifest } from '../distribution'
+import { resolveWithOxc } from '../resolver/oxc'
 import { staticConfigEnvironmentDeclarationPlugin } from '../rolldown/plugins/staticConfigEnvironmentPlugin'
 import { runWorkbenchOutputTransaction } from '../workbench/build-scheduler'
 import {
@@ -95,6 +96,13 @@ export function createStaticApplicationConfig(
 	}
 	const artifactNativeResiduals = new Map<string, Set<string>>()
 	const buildDir = relative(cwd, outDir) || '.'
+	const services = resolveWithOxc(dirname(entry), '@pluxel/services/package.json', {
+		conditionNames: ['node', 'import', 'default'],
+		tsconfig: false,
+	})
+	const sharedFramework = services
+		? [...BundledFrameworkPackages, '@pluxel/services']
+		: BundledFrameworkPackages
 	const selectWorkbenchDefinitions = (): ReadonlySet<string> => {
 		if (!state.plugins)
 			throw new Error('[static-application] application catalog was not validated')
@@ -171,7 +179,7 @@ export function createStaticApplicationConfig(
 					)
 				},
 			}),
-			staticFrameworkSingletonPlugin(entry, BundledFrameworkPackages),
+			staticFrameworkSingletonPlugin(entry, sharedFramework),
 			staticElysiaSingletonPlugin(cwd),
 			staticWorkbenchCapnwebPlugin(entry),
 			staticTinybasePlugin(entry),

@@ -29,6 +29,7 @@ import { pluginAttention, type PluginAttention } from '../plugins/pluginOverview
 import { useRuntimeMeta } from '../product'
 import { useRuntimeUpdates } from '../runtimeUpdates'
 import { HostExecutionPolicy } from './HostExecutionPolicy'
+import { DeploymentFileControl } from './DeploymentFileControl'
 
 type WorkspaceLink = {
 	title: string
@@ -112,6 +113,9 @@ export function HomeIntro() {
 						{runtimeMeta?.protocol.capabilities.includes('host.policy') ? (
 							<HostExecutionPolicy />
 						) : null}
+						{runtimeMeta?.protocol.capabilities.includes('host.deployment') && (
+							<DeploymentFileControl />
+						)}
 					</Group>
 				</div>
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { Bench, formatNumber } from 'tinybench'
 
 import {
+	captureOptions,
 	readBenchTime,
 	readImportArgs,
 	renderNumber,
@@ -12,14 +13,14 @@ import {
 	resolveImport,
 	resultWithStatistics,
 	writeGitHubMarkdown,
-} from './benchUtils'
+} from './benchUtils.ts'
 
 const NAME = 'Eventure'
 const PAYLOAD = { msg: 'hello' }
 const TIME_MS = readBenchTime()
 const REGRESSION_THRESHOLD_PCT = 8
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const eventureImports = readImportArgs('./tinybench/apiRegression.ts')
+const eventureImports = readImportArgs('bench:api')
 
 type EventureInstance = {
 	on(event: string, listener: (...args: any[]) => unknown): () => void
@@ -40,9 +41,13 @@ type EventureInstance = {
 	maxListeners: number
 }
 
+type Claim = { handled: false } | { handled: true; value: typeof PAYLOAD }
+
 type ChannelInstance = {
+	chain(payload: typeof PAYLOAD): Claim | Promise<Claim>
 	on(listener: (...args: any[]) => unknown): () => void
 	when(predicate?: (...args: any[]) => boolean): {
+		on: (listener: (...args: any[]) => unknown) => () => void
 		many: (times: number, listener: (...args: any[]) => unknown) => () => void
 	}
 	emit(...args: any[]): number
@@ -50,28 +55,20 @@ type ChannelInstance = {
 	maxListeners: number
 }
 
-type BenchEventureOptions = {
-	captureRejections?: boolean
-	catchPromiseError?: boolean
-	captureReturnedPromises?: boolean
-	checkSyncFuncReturnPromise?: boolean
-	logger?: BenchLogger
-}
+type BenchEventureOptions = Partial<ReturnType<typeof captureOptions>> & { logger?: BenchLogger }
 type EventureConstructor = new (options?: BenchEventureOptions) => EventureInstance
 type ChannelConstructor = new (options?: BenchEventureOptions) => ChannelInstance
 type BenchLogger = {
-	trace: (...args: unknown[]) => void
-	debug: (...args: unknown[]) => void
-	info: (...args: unknown[]) => void
 	warn: (...args: unknown[]) => void
 	error: (...args: unknown[]) => void
-	fatal: (...args: unknown[]) => void
 }
 type EventureModule = {
+	PASS?: symbol
 	Eventure: EventureConstructor
 	EvtChannel: ChannelConstructor
 }
 type Candidate = {
+	pass?: symbol
 	label: string
 	createEventure: () => EventureInstance
 	createDefaultEventure: () => EventureInstance
@@ -94,33 +91,22 @@ const importEventure = async (specifier: string, baseDir?: string) =>
 	(await import(resolveImport(specifier, baseDir))) as EventureModule
 
 const silentLogger: BenchLogger = {
-	trace: () => {},
-	debug: () => {},
-	info: () => {},
 	warn: () => {},
 	error: () => {},
-	fatal: () => {},
 }
 
-const eventureOptions = {
-	captureRejections: false,
-	catchPromiseError: false,
-	captureReturnedPromises: false,
-	checkSyncFuncReturnPromise: false,
-	logger: silentLogger,
-} satisfies BenchEventureOptions
-
-const defaultCaptureOptions = {
-	logger: silentLogger,
-} satisfies BenchEventureOptions
-
-const returnedPromiseCaptureOptions = {
-	captureRejections: true,
-	catchPromiseError: true,
-	captureReturnedPromises: true,
-	checkSyncFuncReturnPromise: true,
-	logger: silentLogger,
-} satisfies BenchEventureOptions
+const createCandidate = (label: string, mod: EventureModule): Candidate => {
+	const raw = { ...captureOptions(mod.Eventure, 'none'), logger: silentLogger }
+	const captureAll = { ...captureOptions(mod.Eventure, 'all'), logger: silentLogger }
+	return {
+		label,
+		pass: mod.PASS,
+		createEventure: () => new mod.Eventure(raw),
+		createDefaultEventure: () => new mod.Eventure({ logger: silentLogger }),
+		createPromiseCaptureEventure: () => new mod.Eventure(captureAll),
+		createChannel: () => new mod.EvtChannel(raw),
+	}
+}
 
 const createAsyncEmitHarness = (
 	emitter: EventureInstance,
@@ -172,37 +158,14 @@ const eventureCandidates = await (async () => {
 			importEventure(baselineImport),
 			importEventure(targetImport),
 		])
-		return [
-			{
-				label: `${NAME} base`,
-				createEventure: () => new base.Eventure(eventureOptions),
-				createDefaultEventure: () => new base.Eventure(defaultCaptureOptions),
-				createPromiseCaptureEventure: () => new base.Eventure(returnedPromiseCaptureOptions),
-				createChannel: () => new base.EvtChannel(eventureOptions),
-			},
-			{
-				label: `${NAME} PR`,
-				createEventure: () => new target.Eventure(eventureOptions),
-				createDefaultEventure: () => new target.Eventure(defaultCaptureOptions),
-				createPromiseCaptureEventure: () => new target.Eventure(returnedPromiseCaptureOptions),
-				createChannel: () => new target.EvtChannel(eventureOptions),
-			},
-		] satisfies Candidate[]
+		return [createCandidate(`${NAME} base`, base), createCandidate(`${NAME} PR`, target)]
 	}
 
 	const mod =
 		eventureImports.length === 1
 			? await importEventure(eventureImports[0])
 			: await importEventure('../dist/index.mjs', __dirname)
-	return [
-		{
-			label: NAME,
-			createEventure: () => new mod.Eventure(eventureOptions),
-			createDefaultEventure: () => new mod.Eventure(defaultCaptureOptions),
-			createPromiseCaptureEventure: () => new mod.Eventure(returnedPromiseCaptureOptions),
-			createChannel: () => new mod.EvtChannel(eventureOptions),
-		},
-	] satisfies Candidate[]
+	return [createCandidate(NAME, mod)]
 })()
 
 const pairedCandidates =
@@ -238,6 +201,32 @@ const pairedCandidates =
 		: eventureCandidates
 
 const cases: ApiCase[] = [
+	{
+		name: 'channel.emit.guarded',
+		runs: 100_000,
+		expected: 100_000,
+		setup: (candidate) => {
+			const channel = candidate.createChannel()
+			let count = 0
+			channel
+				.when((value) => value < 0)
+				.on(() => {
+					throw new Error('unexpected match')
+				})
+			channel
+				.when((value) => value > 0)
+				.on(() => {
+					count++
+				})
+			return {
+				run() {
+					count = 0
+					for (let i = 0; i < 100_000; i++) channel.emit(1)
+				},
+				value: () => count,
+			}
+		},
+	},
 	{
 		name: 'eventure.emit.no-listeners',
 		runs: 100_000,
@@ -540,6 +529,55 @@ const cases: ApiCase[] = [
 		},
 	},
 ]
+
+// Only compare claim dispatch when every build in the pair supports it (0.6+).
+if (eventureCandidates.every((candidate) => candidate.pass !== undefined)) {
+	cases.push(
+		{
+			name: 'channel.chain.sync',
+			runs: 50_000,
+			expected: 250_000,
+			setup(candidate) {
+				const channel = candidate.createChannel()
+				channel.on(() => candidate.pass)
+				channel.on((payload) => payload)
+				let count = 0
+				return {
+					run() {
+						count = 0
+						for (let i = 0; i < 50_000; i++) {
+							const claim = channel.chain(PAYLOAD)
+							if ('handled' in claim && claim.handled) count += claim.value.msg.length
+						}
+					},
+					value: () => count,
+				}
+			},
+		},
+		{
+			name: 'channel.chain.async-pass',
+			runs: 10_000,
+			expected: 50_000,
+			async: true,
+			setup(candidate) {
+				const channel = candidate.createChannel()
+				channel.on(async () => candidate.pass)
+				channel.on((payload) => payload)
+				let count = 0
+				return {
+					async run() {
+						count = 0
+						for (let i = 0; i < 10_000; i++) {
+							const claim = await channel.chain(PAYLOAD)
+							if (claim.handled) count += claim.value.msg.length
+						}
+					},
+					value: () => count,
+				}
+			},
+		},
+	)
+}
 
 let checksum = 0
 

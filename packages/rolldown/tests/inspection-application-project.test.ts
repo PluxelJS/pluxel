@@ -2,12 +2,13 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { createFixture } from 'fs-fixture'
 import { describe, expect, it } from 'vitest'
 import {
+	findPlugins,
 	inspectPlugin,
 	listPlugins,
 	inspectFile,
 	type InspectionSection,
 	type InspectionSourceLocation,
-} from '@pluxel/agent-sdk/source'
+} from '@pluxel/agent-sdk'
 
 const reference = 'package:@fixture/mail::MailPlugin'
 const plugin = `
@@ -211,9 +212,41 @@ describe('application-aware public Plugin inspection', () => {
 		])
 		const context = { root: fixture.path }
 		const subpathReference = 'package:@fixture/mail/plugins::MailPlugin'
-		const listResult = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const listResult = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		const listed = available(listResult.data)
 		expect(listed.items.map((item) => item.reference)).toEqual([subpathReference])
+		const installedList = await listPlugins({
+			...context,
+			application: { root: 'host', entry: 'a.ts' },
+			packages: ['@fixture/mail'],
+		})
+		expect(available(installedList.data).items.map((item) => item.declaration.file)).toEqual([
+			fixture.getPath('installed/mail/src/index.ts'),
+		])
+		const installedTargets = ['@fixture/mail', './host/node_modules/@fixture/mail/src']
+		const matches = await findPlugins(installedTargets, {
+			...context,
+			application: { root: 'host', entry: 'a.ts' },
+		})
+		expect(matches).toHaveLength(1)
+		expect(matches[0]).toMatchObject({
+			reference: subpathReference,
+			declaration: { file: fixture.getPath('installed/mail/src/index.ts') },
+		})
+		// The workspace resolves the name to its own copy. A found row pins the inspected checkout.
+		const pinned = await inspectPlugin(JSON.parse(JSON.stringify(matches[0])), {
+			include: ['config', 'inputs'],
+		})
+		expect(pinned.data.summary).toEqual(matches[0])
+		expect(available(pinned.data.sections.config).declarations).toHaveLength(2)
+		expect(available(pinned.data.sections.inputs).bindings[0]!.source).toMatchObject({
+			kind: 'env',
+			name: 'MAIL_UI',
+		})
+		await expect(findPlugins(installedTargets, context)).rejects.toMatchObject({
+			code: 'analysis_unavailable',
+			context: { reference: subpathReference },
+		})
 		const workspace = await inspectPlugin(subpathReference, context)
 		expect(workspace.data.summary.declaration.file).toBe(
 			fixture.getPath('plugins/mail/src/index.ts'),
@@ -313,15 +346,25 @@ describe('application-aware public Plugin inspection', () => {
 		})
 		await symlink(fixture.getPath('physical/host'), fixture.getPath('linked-host'), 'dir')
 		const context = { root: fixture.path }
-		const result = await inspectPlugin('source:shared/mail.ts::MailPlugin', {
+		const [found] = await findPlugins(['./shared'], {
 			...context,
 			application: {
 				root: 'linked-host',
 				entry: 'app.ts',
 				sourceSpaces: [{ name: 'shared', root: '../shared' }],
 			},
-			include: ['inputs'],
 		})
+		expect(found?.reference).toBe('source:shared/mail.ts::MailPlugin')
+		expect(found?.context).toEqual({
+			root: fixture.path,
+			application: {
+				root: fixture.getPath('physical/host'),
+				entry: fixture.getPath('physical/host/app.ts'),
+				sourceSpaces: [{ name: 'shared', root: fixture.getPath('shared') }],
+			},
+		})
+		const result = await inspectPlugin(JSON.parse(JSON.stringify(found)), { include: ['inputs'] })
+		expect(result.data.summary).toEqual(found)
 		const inputs = available(result.data.sections.inputs)
 		expect(inputs.application.root).toBe(fixture.getPath('physical/host'))
 		expect(inputs.application.sourceSpaces).toContainEqual({
@@ -387,7 +430,73 @@ describe('application-aware public Plugin inspection', () => {
 		})
 	})
 
-	it('requires an application for input inspection and source-entry references', async () => {
+	it('finds unimported local plugins by directory with the same source identity as targeted inspection', async () => {
+		await using fixture = await createFixture({
+			'app.ts': "throw new Error('ENTRY_MUST_NOT_EXECUTE')",
+			'host/package.json': JSON.stringify({ private: true }),
+			'host/app.ts': "throw new Error('ENTRY_MUST_NOT_EXECUTE')",
+			'host/plugins/unwired.ts': plugin,
+			'host/plugins/dist/copy.ts': plugin,
+			'host/plugins/.cache/copy.ts': plugin,
+			'host/plugins/node_modules/demo/copy.ts': plugin,
+			'host/plugins2/outside.ts': plugin,
+			'host/data/notes.ts': "export const example = 'Plugin'",
+		})
+		const root = fixture.getPath('host')
+		const targets = ['./plugins']
+		const found = await findPlugins(targets, { root })
+		expect(found.map((p) => p.reference)).toEqual(['source:app/plugins/unwired.ts::MailPlugin'])
+		expect(found[0]?.context).toEqual({ root })
+		const resolved = await inspectPlugin(found[0]!.definition, { root })
+		const pinned = await inspectPlugin(JSON.parse(JSON.stringify(found[0])))
+		expect(resolved.data.summary).toEqual(found[0])
+		expect(pinned.data.summary).toEqual(found[0])
+		const options = {
+			root,
+			application: {
+				root: '.',
+				entry: 'app.ts',
+				sourceSpaces: [{ name: 'custom', root: 'plugins' }],
+			},
+		}
+		const custom = await findPlugins(targets, options)
+		expect(custom.map((p) => p.reference)).toEqual(['source:custom/unwired.ts::MailPlugin'])
+		const mapped = await inspectPlugin(custom[0]!)
+		expect(mapped.data.summary).toEqual(custom[0])
+
+		await expect(findPlugins(['./host/data'], { root: fixture.path })).resolves.toEqual([])
+		const workspaceTargets = ['./host/plugins']
+		await expect(findPlugins(workspaceTargets, { root: fixture.path })).rejects.toMatchObject({
+			code: 'invalid_input',
+			message: expect.stringContaining('--app-entry'),
+			context: {
+				root: fixture.path,
+				packageRoot: root,
+				file: fixture.getPath('host/plugins/unwired.ts'),
+			},
+		})
+		const selected = await findPlugins(workspaceTargets, {
+			root: fixture.path,
+			application: { root: 'host', entry: 'app.ts' },
+		})
+		expect(selected.map((p) => p.reference)).toEqual(found.map((p) => p.reference))
+		expect(selected[0]?.context).toEqual({
+			root: fixture.path,
+			application: { root, entry: fixture.getPath('host/app.ts'), sourceSpaces: [] },
+		})
+		const spanning = await findPlugins(workspaceTargets, {
+			root: fixture.path,
+			application: { root: '.', entry: 'app.ts' },
+		})
+		expect(spanning.map((p) => p.reference)).toEqual([
+			'source:app/host/plugins/unwired.ts::MailPlugin',
+		])
+		await expect(
+			inspectPlugin(spanning[0]!.definition, { root: fixture.path }),
+		).rejects.toMatchObject({ code: 'invalid_input', context: { packageRoot: root } })
+	})
+
+	it('requires an application for input inspection and custom source spaces', async () => {
 		await using fixture = await packageFixture()
 		const context = { root: fixture.path }
 		await expect(
@@ -395,7 +504,9 @@ describe('application-aware public Plugin inspection', () => {
 		).rejects.toMatchObject({
 			code: 'invalid_input',
 		})
-		await expect(inspectPlugin('source:app/mail.ts::MailPlugin', context)).rejects.toMatchObject({
+		await expect(
+			inspectPlugin('source:managed/mail.ts::MailPlugin', context),
+		).rejects.toMatchObject({
 			code: 'invalid_input',
 		})
 	})

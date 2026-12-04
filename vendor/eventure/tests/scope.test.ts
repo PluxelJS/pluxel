@@ -87,28 +87,13 @@ describe.each(harnesses)('at scope ($name)', ({ create }) => {
 	})
 })
 
-describe('Eventure listenersUnsafe alias', () => {
-	let emitter: Eventure<StringEventMap>
-
-	beforeEach(() => {
-		emitter = new Eventure<StringEventMap>({ logger: silentLogger })
-	})
-
-	it('queryListeners returns the same reference as listenersUnsafe', () => {
-		emitter.on('ev', () => {})
-		const a = emitter.listenersUnsafe('ev')
-		const b = emitter.queryListeners('ev')
-		expect(a).toBe(b)
-	})
-
-	it('mutating listenersUnsafe affects subsequent emits (unsafe by design)', () => {
-		const calls: string[] = []
-
-		emitter.on('ev', (v) => calls.push(`A:${v}`))
-		const internal = emitter.listenersUnsafe('ev')
-		internal.push((v) => calls.push(`B:${v}`))
-
-		expect(emitter.emit('ev', 'x')).toBe(2)
-		expect(calls).toEqual(['A:x', 'B:x'])
-	})
+it('keeps registration order and cleanup intact when callers edit a snapshot', () => {
+	const emitter = new Eventure<StringEventMap>()
+	const calls: string[] = []
+	const off = emitter.on('ev', () => calls.push('first'))
+	emitter.on('ev', () => calls.push('second'))
+	emitter.listeners('ev').splice(0, 2, () => calls.push('outside'))
+	off()
+	expect(emitter.emit('ev', 'x')).toBe(1)
+	expect(calls).toEqual(['second'])
 })

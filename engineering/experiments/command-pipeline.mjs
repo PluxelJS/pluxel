@@ -9,8 +9,8 @@ const fromWorkbench = createRequire(
 )
 const { defineCommand, Result } = fromCommands('@pluxel/commands')
 const { Type, obj } = fromCommands('@pluxel/commands/typebox')
-const { toCapnweb } = fromCommands('@pluxel/commands/capnweb')
-const { newHttpBatchRpcSession, newWebSocketRpcSession, nodeHttpBatchRpcResponse, RpcTarget } =
+const { compileCommandExports, readCommandFailure } = fromCommands('@pluxel/commands/capnweb')
+const { newHttpBatchRpcSession, newWebSocketRpcSession, nodeHttpBatchRpcResponse } =
 	fromCommands('capnweb')
 const { WebSocketServer } = fromWorkbench('ws')
 
@@ -45,56 +45,53 @@ const recommend = defineCommand({
 	},
 })
 
-// Keep the existing wire validation and change the success/error boundary on the server.
-function commandGroup(members) {
-	const Methods = toCapnweb(members)
-	class Group extends Methods {}
-	for (const name of Object.keys(members)) {
-		const invoke = Methods.prototype[name]
-		Object.defineProperty(Group.prototype, name, {
-			async value(input) {
-				const result = await invoke.call(this, input)
-				if (result.ok) return result.value
-				throw Object.assign(new Error(result.error.message), result.error)
-			},
-		})
-	}
-	return Group
+// The same selected descriptors can be written to a contract package. The running
+// target binds its trusted session context and dispatches to the owning commands.
+const groups = { places: { resolve }, weather: { forecast }, packing: { recommend } }
+const outputs = {
+	resolve: obj({ city: Type.String() }),
+	forecast: obj({ city: Type.String(), temperatureC: Type.Number() }),
+	recommend: obj({ item: Type.String() }),
 }
-
-const Places = commandGroup({ resolve })
-const Weather = commandGroup({ forecast })
-const Packing = commandGroup({ recommend })
-
-class Gateway extends RpcTarget {
-	places() {
-		return new Places({})
-	}
-	weather() {
-		return new Weather({})
-	}
-	packing() {
-		return new Packing({})
-	}
+const members = Object.fromEntries(
+	Object.entries(groups).map(([group, methods]) => [
+		group,
+		Object.fromEntries(
+			Object.entries(methods).map(([name, command]) => [
+				name,
+				{
+					...command.descriptor,
+					node: { group },
+					outputSchema: JSON.parse(JSON.stringify(outputs[name])),
+				},
+			]),
+		),
+	]),
+)
+const publication = await compileCommandExports(members)
+function gateway() {
+	return publication.openSession((member, input, { signal }) =>
+		groups[member.node.group][member.name].execute(input, { signal }),
+	)
 }
 
 async function packingAdvice(url, query) {
 	using remote = newHttpBatchRpcSession(url)
-	using places = remote.places()
-	using weather = remote.weather()
-	using packing = remote.packing()
+	const places = remote.places
+	const weather = remote.weather
+	const packing = remote.packing
 	using place = places.resolve({ query })
 	using report = weather.forecast({ city: place.city })
 	return await packing.recommend({ temperatureC: report.temperatureC })
 }
 
 async function coldWeatherAdvice(remote, query) {
-	using places = remote.places()
-	using weather = remote.weather()
+	const places = remote.places
+	const weather = remote.weather
 	using place = places.resolve({ query })
 	const report = await weather.forecast({ city: place.city })
 	if (report.temperatureC >= 16) return null
-	using packing = remote.packing()
+	const packing = remote.packing
 	return await packing.recommend({ temperatureC: report.temperatureC })
 }
 
@@ -102,12 +99,12 @@ let posts = 0
 let connections = 0
 const server = createServer((request, response) => {
 	if (request.method === 'POST') posts++
-	void nodeHttpBatchRpcResponse(request, response, new Gateway())
+	void nodeHttpBatchRpcResponse(request, response, gateway())
 })
 const sockets = new WebSocketServer({ server })
 sockets.on('connection', (socket) => {
 	connections++
-	const peer = newWebSocketRpcSession(socket, new Gateway())
+	const peer = newWebSocketRpcSession(socket, gateway())
 	socket.once('close', () => peer[Symbol.dispose]())
 })
 
@@ -120,10 +117,10 @@ try {
 	assert.deepEqual(calls.splice(0), ['resolve', 'forecast', 'recommend'])
 	console.log('HTTP batch: 1 POST, resolve → forecast → recommend, 外套')
 
-	await assert.rejects(packingAdvice(`http://${host}`, '未知'), {
-		code: 'REJECTED',
-		reason: 'unknown_place',
-	})
+	await assert.rejects(
+		packingAdvice(`http://${host}`, '未知'),
+		(error) => readCommandFailure(error)?.reason === 'unknown_place',
+	)
 	assert.equal(posts, 2)
 	assert.deepEqual(calls.splice(0), ['resolve'])
 	console.log('HTTP batch: 1 POST, REJECTED/unknown_place, 0 downstream handlers')

@@ -52,7 +52,7 @@ source graph 在解析包内 `#i18n` 前准备该包的 Paraglide 产物。制�
 | Content plan                                       | `dist/workbench/content/<definition-digest>/<content-set-digest>/content-plan.json` |
 | 根索引                                             | `dist/workbench/pluxel-workbench-producers.json`、`pluxel-workbench-content.json`   |
 
-发布包和应用直接消费预编译 Content，不需 src/*.md。cache/build revision 包含已解析 UI 图、实际 metadata/subpath、fixed shared compatibility、compiler version，无关 lockfile 不参与。类型专用依赖以 manifest 参与，无需 JS 根；声明了 runtime 根则必须可解析。未安装 optionalDependencies（含断链）可跳过 runtime 解析但声明仍入 revision，实际源码 import 缺失仍报错。
+发布包和应用直接消费预编译 Content，不需 src/*.md。cache/build revision 包含已解析 UI 图、实际 metadata/subpath、fixed shared compatibility、compiler version，无关 lockfile 不参与。依赖声明按包追踪。仅有 CLI、类型、子路径或平台二进制的包也将 manifest、实际版本和传递依赖计入 revision。声明了 runtime 根的包必须能解析该入口。未安装的 optional dependency 和可选 peer（含断链）在图中记录缺席，源码直接导入不可用的已安装包入口则报错。
 
 standalone 选择精确固定 catalog：parser 保留 constructor lexical binding，semantic pass 从源码/已编译 ABI 映射 canonical definition，缺失或歧义失败。renderer/Markdown 读取前及 final assembly 都按该集合筛选；依赖 inventory 只接纳最终 server 模块中有 compiled ABI 的定义。本轮源码输出拥有对应 definition，其他 built definition 仍读其真实 owner，可在同包并存。未选 definition 不读取或复制制品树，已选 inventory 仍完整解析并验证 digest/collision；modules/插件包交付各自公开定义。
 

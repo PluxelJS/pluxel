@@ -1,8 +1,20 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTheme } from 'next-themes'
 import type { ExampleBlock, ExampleCompilation } from './protocol'
+import { exampleCharacters } from './document'
+
+const included = new Set(exampleCharacters)
+
+// Inspect rendered text so computed strings count and Typst commands don't.
+function missingExampleCharacter(document: Document) {
+	for (const run of document.querySelectorAll('.typst-text .tsel')) {
+		for (const char of run.textContent ?? '') {
+			if (!included.has(char) && !/[\s\p{Default_Ignorable_Code_Point}]/u.test(char)) return char
+		}
+	}
+}
 
 /** The compiler's link rectangles carry layout geometry, including page breaks. */
 export function ExamplePreview({
@@ -10,14 +22,17 @@ export function ExamplePreview({
 	navigationEnabled,
 	selectedBlock,
 	onNavigate,
+	fontOptions,
 }: {
 	compilation: ExampleCompilation
 	navigationEnabled: boolean
 	selectedBlock?: string
 	onNavigate(block: ExampleBlock): void
+	fontOptions?: ReactNode
 }) {
 	const { resolvedTheme } = useTheme()
 	const frame = useRef<HTMLIFrameElement>(null)
+	const [missingCharacter, setMissingCharacter] = useState<string>()
 	const latest = useRef({ selectedBlock, onNavigate, navigationEnabled })
 	latest.current = { selectedBlock, onNavigate, navigationEnabled }
 
@@ -47,6 +62,7 @@ export function ExamplePreview({
 	function loaded() {
 		const document = frame.current?.contentDocument
 		if (!document) return
+		setMissingCharacter(missingExampleCharacter(document))
 		for (const link of document.querySelectorAll<SVGAElement>('a')) {
 			const href = link.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
 			const block = compilation.blocks.find((item) => href === `pluxel:preview/${item.id}`)
@@ -86,12 +102,19 @@ export function ExamplePreview({
 	}
 
 	return (
-		<iframe
-			ref={frame}
-			title="Typst 排版结果"
-			sandbox="allow-same-origin"
-			onLoad={loaded}
-			srcDoc={`<!doctype html><html lang="zh-CN"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+		<>
+			{missingCharacter && fontOptions && (
+				<div className="typst-example-font-notice" role="status">
+					示例字库未收录「{missingCharacter}」。
+					{fontOptions}
+				</div>
+			)}
+			<iframe
+				ref={frame}
+				title="Typst 排版结果"
+				sandbox="allow-same-origin"
+				onLoad={loaded}
+				srcDoc={`<!doctype html><html lang="zh-CN"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
 html{color-scheme:${resolvedTheme === 'dark' ? 'dark' : 'light'};background:Canvas}
 body{margin:0;padding:20px;background:transparent}
 svg{display:block;width:100%;height:auto;background:white;box-shadow:0 2px 12px #0001}
@@ -101,6 +124,7 @@ a[data-editor-block] .pseudo-link{fill:transparent;stroke:transparent;stroke-wid
 a[data-editor-block]:hover .pseudo-link{fill:#12b88618;stroke:#12b88670}
 a[data-selected] .pseudo-link,a[data-editor-block]:focus-visible .pseudo-link{fill:#12b88630;stroke:#087f5b}
 </style></head><body>${compilation.svg}</body></html>`}
-		/>
+			/>
+		</>
 	)
 }

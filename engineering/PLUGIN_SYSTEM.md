@@ -90,7 +90,7 @@ Constructor dependency facade 固定 provider generation 和 caller Context。Pa
 
 ## 服务、来源与宿主策略
 
-Node 的 `servicesPreset()` 组合入站 HTTP、Commands、NodeModules、Workers、Management、管理命令及可选 Workbench。`workbench: false` 保留管理能力，定制宿主和隔离测试直接组合单项安装器。Pg 由应用单独选择。安装顺序与 root/service/generation 资源边界见 [HOST](HOST.md)。
+Node 的 `servicesPreset()` 组合入站 HTTP、Commands、NodeModules、Workers、Management 及可选 Workbench。`workbench: false` 保留管理能力，定制宿主和隔离测试直接组合单项安装器。Pg 由应用单独选择。安装顺序与 root/service/generation 资源边界见 [HOST](HOST.md)。
 
 固定 imports 与动态来源共用应用声明、catalog 和运行意图。动态来源只发布/删除普通 ESM entry；Package Manager 是显式安装的普通 Plugin，自己拥有 acquisition、registry、安装状态和 UI。生产来源加载与开发 HMR 各有边界，不能从“支持动态来源”推断“支持生产热替换”。
 

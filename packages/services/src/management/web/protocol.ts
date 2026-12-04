@@ -40,7 +40,7 @@ export type {
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 17 as const
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 20 as const
 export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugin-catalog',
 	'plugins.status',
@@ -49,6 +49,7 @@ export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugins.config',
 	'plugins.control-materials',
 	'host.policy',
+	'host.deployment',
 	'plugins.dependencies',
 	'plugins.forks',
 	'logging',
@@ -164,14 +165,20 @@ export type PluginStatusQueryResult =
 
 export type ConfigPatch = import('@pluxel/host').HostConfigMutation
 export type ManagedInputMutationOptions = Readonly<{ expectedManagedRevision?: string }>
+export type ForkMutationOptions = ManagedInputMutationOptions &
+	Readonly<{ expectedConfigManagedRevision?: string }>
 export type ConfigFieldMutation = Readonly<{
-	fieldPath: string
+	fieldPath: readonly string[]
 	value: unknown
 }>
 export type ConfigValidationErrors = Extract<
 	ConfigResultErr,
 	{ code: 'validation_failed' }
 >['errors']
+
+export type DeploymentReloadResult =
+	| Readonly<{ ok: true; value: import('@pluxel/host/internal').DeploymentReloadSnapshot }>
+	| (Readonly<{ ok: false }> & import('@pluxel/host/internal').DeploymentReloadFailure)
 
 export type PluginReconciliationIssue =
 	| Readonly<{
@@ -488,6 +495,13 @@ export type EnsureForkResult =
 			status: 'applied' | 'deferred'
 			fork: PluginForkNodeAddress
 			report: PluginApplyReport
+	  }>
+	| Readonly<{
+			ok: false
+			code: 'invalid_config'
+			state: 'unchanged'
+			error: string
+			errors?: ConfigValidationErrors
 	  }>
 	| Readonly<{
 			ok: false

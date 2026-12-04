@@ -50,10 +50,6 @@
 			"@pluxel/source": "./src/management/client.ts",
 			"default": "./dist/management/client.mjs"
 		},
-		"./management/commands": {
-			"@pluxel/source": "./src/management/commands.ts",
-			"default": "./dist/management/commands.mjs"
-		},
 		"./management/http": {
 			"@pluxel/source": "./src/management/http.ts",
 			"default": "./dist/management/http.mjs"
@@ -97,6 +93,10 @@
 		"./node/vite": {
 			"@pluxel/source": "./src/development/node.ts",
 			"default": "./dist/node/vite.mjs"
+		},
+		"./permissions": {
+			"@pluxel/source": "./src/permissions.ts",
+			"default": "./dist/permissions.mjs"
 		},
 		"./pg": {
 			"@pluxel/source": "./src/pg.ts",
@@ -164,7 +164,6 @@
 			"./management": "./dist/management.mjs",
 			"./management/access": "./dist/management/access.mjs",
 			"./management/client": "./dist/management/client.mjs",
-			"./management/commands": "./dist/management/commands.mjs",
 			"./management/http": "./dist/management/http.mjs",
 			"./management/internal": "./dist/management/internal.mjs",
 			"./management/internal/http": "./dist/management/internal/http.mjs",
@@ -176,6 +175,7 @@
 			"./management/session": "./dist/management/session.mjs",
 			"./node": "./dist/node.mjs",
 			"./node/vite": "./dist/node/vite.mjs",
+			"./permissions": "./dist/permissions.mjs",
 			"./pg": "./dist/pg.mjs",
 			"./pg/node-postgres": "./dist/pg/node-postgres.mjs",
 			"./pg/pglite": "./dist/pg/pglite.mjs",
@@ -201,7 +201,7 @@
 		"bench:worker-task": "vp test bench bench/worker-task.bench.ts",
 		"build": "vp run compile",
 		"test": "vp run check-tests",
-		"test:installed": "vp test run --config tests/installed/smoke.config.mts && node tests/installed/plugin.smoke.mjs && node tests/installed/node.smoke.mjs",
+		"test:installed": "vp test run --config tests/installed/smoke.config.mts && node tests/installed/plugin.smoke.mjs && node tests/installed/node.smoke.mjs && node tests/installed/commands.smoke.mjs",
 		"test:installed-workbench": "node tests/installed/workbench.smoke.mjs",
 		"typecheck": "vp run check-types"
 	},

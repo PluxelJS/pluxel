@@ -28,8 +28,7 @@ for (const forkCount of [1_000, 10_000]) {
 				),
 			},
 		],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using scope = createScriptScope({ ctx: host.ctx })

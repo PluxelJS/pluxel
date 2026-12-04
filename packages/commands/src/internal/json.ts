@@ -11,6 +11,7 @@ export class JsonValueError extends TypeError {
 }
 
 const strictJsonSnapshots = new WeakSet<object>()
+const maxJsonDepth = 256
 
 /** Marks a snapshot only after its complete value has crossed the strict JSON boundary. */
 export function markStrictJsonSnapshot<T>(value: T): T {
@@ -22,14 +23,54 @@ export function isStrictJsonSnapshot(value: unknown): boolean {
 	return !!value && typeof value === 'object' && strictJsonSnapshots.has(value)
 }
 
+/** Structural equality for detached JSON facts, independent of property order. */
+export function sameJsonFact(a: unknown, b: unknown): boolean {
+	if (a === b) return true
+	if (
+		!a ||
+		!b ||
+		typeof a !== 'object' ||
+		typeof b !== 'object' ||
+		Array.isArray(a) !== Array.isArray(b)
+	)
+		return false
+	return (
+		Object.keys(a).length === Object.keys(b).length &&
+		Object.entries(a).every(
+			([key, value]) =>
+				Object.hasOwn(b, key) && sameJsonFact(value, (b as Record<string, unknown>)[key]),
+		)
+	)
+}
+
+/** Canonical encoding of a detached JSON value for content identity. */
+export function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']'
+	if (!value || typeof value !== 'object') return JSON.stringify(value)
+	const record = value as Record<string, unknown>
+	return (
+		'{' +
+		Object.keys(record)
+			.sort()
+			.map((key) => JSON.stringify(key) + ':' + canonicalJson(record[key]))
+			.join(',') +
+		'}'
+	)
+}
+
 /** Clones a JSON value without the coercions and data loss of JSON.stringify(). */
 export function cloneJsonValue(value: unknown, options?: { ignoreSymbols?: boolean }): unknown {
 	return walk(value, [], new WeakSet<object>(), true, options?.ignoreSymbols === true)
 }
 
+type JsonChecks = {
+	maxDepth?: number
+	onKey?: (key: string, parent: readonly (string | number)[]) => void
+}
+
 /** Verifies values inserted by schema defaults without allocating a second clone. */
-export function assertJsonValue(value: unknown): void {
-	walk(value, [], new WeakSet<object>(), false, false)
+export function assertJsonValue(value: unknown, checks?: JsonChecks): void {
+	walk(value, [], new WeakSet<object>(), false, false, checks)
 }
 
 function walk(
@@ -38,7 +79,10 @@ function walk(
 	ancestors: WeakSet<object>,
 	copy: boolean,
 	ignoreSymbols: boolean,
+	checks?: JsonChecks,
 ): unknown {
+	if (path.length > (checks?.maxDepth ?? maxJsonDepth))
+		throw new JsonValueError('nesting limit exceeded', path)
 	assertPrimitive(value, path)
 	if (value === null || typeof value !== 'object') return value
 	enter(value, path, ancestors)
@@ -51,7 +95,14 @@ function walk(
 				if (!descriptor.enumerable || !('value' in descriptor)) {
 					throw new JsonValueError('accessor or non-enumerable item', [...path, index])
 				}
-				const current = walk(descriptor.value, [...path, index], ancestors, copy, ignoreSymbols)
+				const current = walk(
+					descriptor.value,
+					[...path, index],
+					ancestors,
+					copy,
+					ignoreSymbols,
+					checks,
+				)
 				if (copy) output.push(current)
 			}
 			assertArrayKeys(value, path, ignoreSymbols)
@@ -68,7 +119,8 @@ function walk(
 			if (!descriptor.enumerable || !('value' in descriptor)) {
 				throw new JsonValueError('accessor or non-enumerable property', [...path, key])
 			}
-			const current = walk(descriptor.value, [...path, key], ancestors, copy, ignoreSymbols)
+			checks?.onKey?.(key, path)
+			const current = walk(descriptor.value, [...path, key], ancestors, copy, ignoreSymbols, checks)
 			if (copy) {
 				Object.defineProperty(output, key, {
 					value: current,

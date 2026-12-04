@@ -5,6 +5,7 @@ import {
 	pluginConfigGet as getConfig,
 	pluginConfigValidate as validateConfig,
 	pluginConfigPatch as patchConfig,
+	pluginConfigApply as applyConfig,
 	pluginConfigReset as resetConfig,
 	projectPluginConfigResult,
 } from '@pluxel/host/internal'
@@ -19,6 +20,17 @@ export async function pluginConfigGet(
 	options?: HostOperationOptions,
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await getConfig(ctx, owner, options))
+}
+export async function pluginConfigApply(
+	ctx: Context,
+	owner: PluginNodeAddress,
+	expectedDesiredRevision: number,
+	options?: HostOperationOptions,
+): Promise<ConfigResult> {
+	return projectPluginConfigResult(
+		ctx,
+		await applyConfig(ctx, owner, expectedDesiredRevision, options),
+	)
 }
 export async function pluginConfigValidate(
 	ctx: Context,
@@ -138,9 +150,6 @@ function parseConfigFieldMutation(
 		Object.keys(record).some((key) => key !== 'fieldPath' && key !== 'value')
 	) {
 		return { ok: false, message: 'Config field mutation requires only fieldPath and value.' }
-	}
-	if (typeof record.fieldPath !== 'string') {
-		return { ok: false, message: 'fieldPath is required.' }
 	}
 	try {
 		return {

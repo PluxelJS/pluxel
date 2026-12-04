@@ -18,9 +18,40 @@ import {
 	markStrictJsonSnapshot,
 } from './internal/json'
 import { issue, type Infer, type Schema, type ValidationIssue, type Wire } from './types'
+import {
+	normalizeRepeatedSchemaIds,
+	schemaPointer,
+	visitSchema,
+	type JsonSchema,
+} from './schema-references'
 
-/** JSON-only TypeBox builder. JavaScript-only schemas cannot cross tool boundaries. */
-export const Type = new JsonTypeBuilder()
+/** TypeBox constructors for the command wire vocabulary and local input codecs. */
+export const Type: Pick<
+	JsonTypeBuilder,
+	| 'Any'
+	| 'Array'
+	| 'Boolean'
+	| 'Enum'
+	| 'Integer'
+	| 'Literal'
+	| 'Module'
+	| 'Null'
+	| 'Number'
+	| 'Object'
+	| 'Omit'
+	| 'Optional'
+	| 'Partial'
+	| 'Pick'
+	| 'Readonly'
+	| 'ReadonlyOptional'
+	| 'Recursive'
+	| 'Ref'
+	| 'Required'
+	| 'String'
+	| 'Transform'
+	| 'Union'
+	| 'Unknown'
+> = new JsonTypeBuilder()
 export type {
 	Static,
 	StaticDecode,
@@ -80,25 +111,79 @@ export class SchemaCompilationError extends Error {
 	}
 }
 
-function normalizeStrictObjects<T>(value: T): T {
-	if (Array.isArray(value)) return value.map((entry) => normalizeStrictObjects(entry)) as T
+function normalizeStrictObjects<T>(
+	value: T,
+	literalChecks: (() => void)[],
+	ancestors = new WeakSet<object>(),
+): T {
 	if (!value || typeof value !== 'object') return value
+	if (ancestors.has(value)) throw new TypeError('Cyclic schema object; use a recursive $ref')
+	ancestors.add(value)
+	try {
+		if (Array.isArray(value))
+			return value.map((entry) => normalizeStrictObjects(entry, literalChecks, ancestors)) as T
+		return normalizeObject(value, literalChecks, ancestors)
+	} finally {
+		ancestors.delete(value)
+	}
+}
+
+function normalizeObject<T>(
+	value: T,
+	literalChecks: (() => void)[],
+	ancestors: WeakSet<object>,
+): T {
 	const output = Object.create(Object.getPrototypeOf(value))
 	const current = value as Record<PropertyKey, unknown>
 	for (const key of Reflect.ownKeys(current)) {
 		const descriptor = Object.getOwnPropertyDescriptor(current, key)
 		if (!descriptor) continue
-		if ('value' in descriptor) descriptor.value = normalizeStrictObjects(descriptor.value)
+		if ('value' in descriptor) {
+			descriptor.value = normalizeStrictObjects(descriptor.value, literalChecks, ancestors)
+			descriptor.writable = true
+			descriptor.configurable = true
+		}
 		Object.defineProperty(output, key, descriptor)
 	}
 	const normalized = output as Record<PropertyKey, unknown>
 	if (
+		normalized[Kind] === 'Object' &&
 		normalized.type === 'object' &&
 		normalized.properties &&
 		typeof normalized.properties === 'object' &&
 		normalized.additionalProperties === undefined
 	) {
 		normalized.additionalProperties = false
+	}
+	// TypeBox checks its kind-specific keywords. Preserve scalar enum/const assertions supplied
+	// as schema options by intersecting the execution plan with the corresponding literal union.
+	if (
+		['String', 'Number', 'Integer', 'Boolean', 'Null', 'Any', 'Unknown'].includes(
+			normalized[Kind] as string,
+		)
+	) {
+		const choices = Array.isArray(normalized.enum)
+			? normalized.enum
+			: Object.hasOwn(normalized, 'const')
+				? [normalized.const]
+				: undefined
+		if (
+			choices?.every(
+				(choice) => choice === null || ['string', 'number', 'boolean'].includes(typeof choice),
+			)
+		) {
+			literalChecks.push(() => {
+				const base = { ...output }
+				delete base.$id
+				delete base[TransformKind]
+				const literals = choices.map((choice) =>
+					choice === null ? Type.Null() : Type.Literal(choice as string | number | boolean),
+				)
+				delete normalized.type
+				normalized[Kind] = 'Intersect'
+				normalized.allOf = [base, Type.Union(literals)]
+			})
+		}
 	}
 	return output
 }
@@ -108,12 +193,14 @@ function decodeJsonPointerToken(value: string): string {
 }
 
 function pathFromJsonPointer(raw: string): Array<string | number> | undefined {
-	if (!raw || raw === '/') return undefined
+	if (!raw) return undefined
 	const output = raw
+		.slice(1)
 		.split('/')
-		.filter(Boolean)
 		.map(decodeJsonPointerToken)
-		.map((token) => (/^(0|[1-9]\d*)$/.test(token) ? Number(token) : token))
+		.map((token) =>
+			/^(0|[1-9]\d*)$/.test(token) && Number.isSafeInteger(Number(token)) ? Number(token) : token,
+		)
 	return output.length > 0 ? output : undefined
 }
 
@@ -156,24 +243,28 @@ function assertValidDefaults(schema: Schema, references: TSchema[]): void {
 }
 
 function collectSchemaReferences(schema: Schema): TSchema[] {
-	const output: TSchema[] = []
-	const seen = new WeakSet<object>()
-	visit(schema)
-	return output
-
-	function visit(value: unknown): void {
-		if (!value || typeof value !== 'object' || seen.has(value)) return
-		seen.add(value)
-		const current = value as Record<PropertyKey, unknown>
-		if (typeof current[Kind] === 'string' && typeof current.$id === 'string') {
-			output.push(current as unknown as TSchema)
-		}
-		if (Array.isArray(value)) {
-			for (const entry of value) visit(entry)
-			return
-		}
-		for (const entry of Object.values(value)) visit(entry)
+	const references: TSchema[] = []
+	const pointers = new Set<string>()
+	visitSchema(schema, (node) => {
+		const current = node as TSchema
+		if (typeof current[Kind] !== 'string') return
+		if (typeof current.$id === 'string') references.push(current)
+		if (typeof current.$ref === 'string' && current.$ref.startsWith('#')) pointers.add(current.$ref)
+	})
+	if (pointers.size === 0) return references
+	// TypeBox resolves by ID. Give a referenced JSON Pointer a private alias in the execution
+	// plan so public schemas keep their authored IDs and remain self contained.
+	const targets = new Map<string, TSchema>()
+	visitSchema(schema, (node, path) => {
+		const current = node as TSchema
+		if (typeof current[Kind] === 'string') targets.set(schemaPointer(path), current)
+	})
+	for (const path of pointers) {
+		const target = targets.get(path)
+		if (!target) throw new SchemaReferenceError(path)
+		references.push({ ...target, $id: path })
 	}
+	return references
 }
 
 function formatSchemaPath(path: readonly (string | number)[]): string {
@@ -226,8 +317,8 @@ function assertPortableSchema(schema: Schema, references: TSchema[]): void {
 		const current = value as Record<PropertyKey, unknown>
 		const kind = current[Kind]
 		if (
+			typeof kind === 'string' &&
 			typeof current.$ref === 'string' &&
-			!current.$ref.startsWith('#') &&
 			!embeddedIds.has(current.$ref)
 		) {
 			throw new SchemaReferenceError(current.$ref)
@@ -265,40 +356,46 @@ export type CompiledSchema<S extends Schema> = {
 	/** Clone strict JSON and validate exactly what the handler encoded. */
 	readonly validateOutput: JsonValidator<Wire<S>>
 	readonly decode: (value: Wire<S>) => Infer<S>
-	readonly encode: (value: Infer<S>) => Wire<S>
 }
 
 export function compileSchema<S extends Schema>(schema: S): CompiledSchema<S> {
 	const cached = compiledSchemaCache.get(schema as object) as CompiledSchema<S> | undefined
 	if (cached) return cached
-	const normalized = normalizeStrictObjects(schema) as S
+	const literalChecks: (() => void)[] = []
+	const normalized = normalizeStrictObjects(schema, literalChecks) as S
+	const jsonSchema = jsonSchemaClone(normalized)
+	normalizeRepeatedSchemaIds(jsonSchema)
+	markStrictJsonSnapshot(deepFreeze(jsonSchema))
+	for (const apply of literalChecks) apply()
 	const references = collectSchemaReferences(normalized)
 	assertPortableSchema(normalized, references)
 	assertValidDefaults(normalized, references)
-	const jsonSchema = markStrictJsonSnapshot(deepFreeze(jsonSchemaClone(normalized)))
-	let compiled: TypeCheck<S>
+	let compiled: TypeCheck<S> | undefined
 	try {
-		compiled = TypeCompiler.Compile(normalized)
+		compiled = TypeCompiler.Compile(normalized, references)
 	} catch (error) {
-		throw new SchemaCompilationError(error)
+		// Runtimes such as workerd can disable function construction.
+		if (!(error instanceof EvalError)) throw new SchemaCompilationError(error)
 	}
+	const check = (value: unknown) =>
+		compiled ? compiled.Check(value) : Value.Check(normalized, references, value)
 	const transformed = hasTransform(normalized)
 	const validate = (value: unknown, defaults: boolean): JsonValidationResult<Wire<S>> => {
 		let candidate: unknown
 		try {
 			candidate = cloneJsonValue(value)
 			if (defaults) {
-				candidate = Value.Default(normalized as S, candidate)
+				candidate = Value.Default(normalized, references, candidate)
 				assertJsonValue(candidate)
 			}
 		} catch (error) {
 			return { ok: false, issues: [jsonValueIssue(error)] }
 		}
-		return compiled.Check(candidate)
+		return check(candidate)
 			? { ok: true, value: candidate as Wire<S> }
 			: {
 					ok: false,
-					issues: issuesFromTypeBoxErrors(compiled.Errors(candidate)),
+					issues: issuesFromTypeBoxErrors(Value.Errors(normalized, references, candidate)),
 				}
 	}
 	const output: CompiledSchema<S> = Object.freeze({
@@ -306,14 +403,45 @@ export function compileSchema<S extends Schema>(schema: S): CompiledSchema<S> {
 		validateInput: (value) => validate(value, true),
 		validateOutput: (value) => validate(value, false),
 		decode: transformed
-			? (value) => compiled.Decode(value)
+			? (value) => (compiled ? compiled.Decode(value) : Value.Decode(normalized, references, value))
 			: (value) => value as unknown as Infer<S>,
-		encode: transformed
-			? (value) => compiled.Encode(value)
-			: (value) => value as unknown as Wire<S>,
 	})
 	compiledSchemaCache.set(schema as object, output as CompiledSchema<any>)
 	return output
+}
+
+/** Rebuild a validation plan from the published JSON vocabulary without author-side codecs. */
+export function compileWireSchema(schema: Readonly<JsonSchema>): CompiledSchema<Schema> {
+	const json = jsonSchemaClone(schema)
+	const typeKinds = {
+		object: 'Object',
+		array: 'Array',
+		number: 'Number',
+		integer: 'Integer',
+		string: 'String',
+		boolean: 'Boolean',
+		null: 'Null',
+	} as const
+	visitSchema(json, (node) => {
+		// Application formats are owned by the server's TypeBox registry.
+		delete node.format
+		const type = node.type as keyof typeof typeKinds | undefined
+		const kind =
+			typeof node.$ref === 'string'
+				? 'Ref'
+				: Array.isArray(node.anyOf)
+					? 'Union'
+					: type
+						? typeKinds[type]
+						: 'Unknown'
+		if (kind === 'Object') {
+			node.properties ??= {}
+			node.additionalProperties ??= true
+		}
+		if (kind === 'Array') node.items ??= {}
+		Object.defineProperty(node, Kind, { value: kind, enumerable: true, configurable: true })
+	})
+	return compileSchema(json as Schema)
 }
 
 function jsonValueIssue(error: unknown): ValidationIssue {

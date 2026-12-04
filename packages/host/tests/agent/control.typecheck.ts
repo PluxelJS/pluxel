@@ -242,7 +242,7 @@ configFailure.message = 'rewritten'
 void configFailure.ok
 declare const failure: unknown
 if (failure instanceof ScriptError && failure.details.code === 'persistence_failed') {
-	expectTypeOf(failure.details.state).toEqualTypeOf<'unchanged' | 'unknown'>()
+	expectTypeOf(failure.details.state).toEqualTypeOf<'unknown'>()
 }
 const unionResult = await sdk.plugin(mixed.nodeAddress()).config.get()
 // @ts-expect-error A successful union read still requires narrowing its output.
@@ -438,7 +438,7 @@ expectTypeOf<Parameters<ScriptSdk['logs']['wait']>[1]>().toEqualTypeOf<
 // @ts-expect-error The existing finite log wait deadline stays required.
 void sdk.logs.wait(cursor, { filter: { plugin: Counter.nodeAddress() } })
 
-// @ts-expect-error Source queries use @pluxel/agent-sdk/source without a Host.
+// @ts-expect-error Source queries use @pluxel/agent-sdk without a Host.
 void sdk.inspect(Counter.address())
 
 export default (async (api, run) => {

@@ -1,170 +1,378 @@
-import type { CommandContext, CommandFailure, Command } from '../types'
-import { RpcPromise, RpcStub, RpcTarget, serialize } from 'capnweb'
+import { DEFAULT_MAX_DEPTH, RpcTarget } from 'capnweb'
+import {
+	assertDataField,
+	checkedExports,
+	type CommandExports,
+	type ExportedCommand,
+} from './export'
+import {
+	commandManifestEntry,
+	commandManifestFromEntries,
+	manifestFromHashedEntries,
+	wireContractFingerprint,
+	type CommandManifest,
+} from './manifest'
+import { assertJsonValue, canonicalJson } from '../internal/json'
+import { isCommandFailure, isCommandResult } from '../internal/result'
+import {
+	isSignalAborted,
+	isSignalError,
+	linkAbortSignals,
+	abortSignalFailure,
+} from '../internal/signal'
+import type { CommandFailure } from '../types'
+import type { Result } from 'better-result'
 
-type Methods = Readonly<Record<string, Command<any, unknown, any>>>
-type ContextOf<C> = C extends Command<any, unknown, infer Ctx> ? Ctx : never
-type InputOf<C> = C extends Command<infer Input, unknown, any> ? Input : never
-type OutputOf<C> = C extends Command<any, infer Output, any> ? Output : never
-type Intersection<U> = (U extends unknown ? (value: U) => void : never) extends (
-	value: infer I,
-) => void
-	? I
+export type CapnwebCommandFailure = CommandFailure extends infer Failure
+	? Failure extends CommandFailure
+		? Omit<Failure, 'cause'>
+		: never
 	: never
-type ContextFor<T extends Methods> = Intersection<ContextOf<T[keyof T]>> & CommandContext
 
-function isReservedDataKey(key: string): boolean {
-	return key in Object.prototype || key === 'toJSON'
+export const commandDigestHeader = 'X-Pluxel-Command-Digest'
+
+function assertOutput(value: unknown): void {
+	assertJsonValue(value, {
+		maxDepth: DEFAULT_MAX_DEPTH,
+		onKey: (key) => assertDataField(key, 'output', true),
+	})
 }
 
-/** A Command failure projected without its local-only `cause`. */
-export type CapnwebCommandFailure =
-	| {
-			readonly code: 'INPUT_VALIDATION'
-			readonly message: string
-			readonly issues: Extract<CommandFailure, { code: 'INPUT_VALIDATION' }>['issues']
-	  }
-	| { readonly code: 'REJECTED'; readonly message: string; readonly reason: string }
-	| {
-			readonly code: Exclude<CommandFailure['code'], 'INPUT_VALIDATION' | 'REJECTED'>
-			readonly message: string
-	  }
-
-/** The JSON data result of one generated RPC method. A void success is represented by `null`. */
-export type CapnwebCommandResult<T> =
-	| { readonly ok: true; readonly value: T extends void ? null : T }
-	| { readonly ok: false; readonly error: CapnwebCommandFailure }
-
-type TargetMethods<T extends Methods> = {
-	readonly [K in keyof T]: (input: InputOf<T[K]>) => Promise<CapnwebCommandResult<OutputOf<T[K]>>>
-}
-
-/**
- * Make selected Commands into native Cap'n Web prototype methods. Construct the target with a
- * trusted context; remote callers provide only each method's input.
- */
-export function toCapnweb<const T extends Methods>(
-	methods: T,
-): new (context: ContextFor<T>) => RpcTarget & TargetMethods<T> {
-	if (
-		!methods ||
-		typeof methods !== 'object' ||
-		Array.isArray(methods) ||
-		(Object.getPrototypeOf(methods) !== Object.prototype && Object.getPrototypeOf(methods) !== null)
-	) {
-		throw new TypeError("Cap'n Web methods must be an own-property record")
-	}
-	const contexts = new WeakMap<RpcTarget, ContextFor<T>>()
-	class Target extends RpcTarget {
-		constructor(context: ContextFor<T>) {
-			super()
-			contexts.set(this, context)
-		}
-	}
-
-	for (const name of Reflect.ownKeys(methods)) {
-		if (typeof name !== 'string') throw new TypeError("Cap'n Web method names must be strings")
-		const property = Object.getOwnPropertyDescriptor(methods, name)!
-		if (!property.enumerable || !('value' in property)) {
-			throw new TypeError(`Invalid Cap'n Web command method: ${name}`)
-		}
-		const command = property.value as Command<any, unknown, any>
-		if (
-			!name ||
-			name === 'constructor' ||
-			name === 'toJSON' ||
-			name in RpcStub.prototype ||
-			name in RpcPromise.prototype ||
-			name in Target.prototype ||
-			!command ||
-			typeof command.execute !== 'function'
-		) {
-			throw new TypeError(`Invalid Cap'n Web command method: ${name}`)
-		}
-		assertInputFields(command.descriptor.inputSchema)
-		const execute = command.execute.bind(command)
-		Object.defineProperty(Target.prototype, name, {
-			value: async function (this: RpcTarget, input: unknown) {
-				const result = await execute(input, contexts.get(this)!)
-				try {
-					const projected = result.isErr()
-						? { ok: false, error: publicFailure(result.error) }
-						: { ok: true, value: strictJson(result.value === undefined ? null : result.value) }
-					serialize(projected)
-					return projected
-				} catch {
-					return {
-						ok: false,
-						error: { code: 'OUTPUT_ENCODING', message: 'Command output is not JSON' },
-					}
-				}
-			},
-			configurable: false,
-			enumerable: false,
-			writable: false,
-		})
-	}
-	return Target as new (context: ContextFor<T>) => RpcTarget & TargetMethods<T>
-}
-
-function assertInputFields(schema: unknown, visited = new WeakSet<object>()): void {
-	if (!schema || typeof schema !== 'object' || visited.has(schema)) return
-	visited.add(schema)
-	if (Array.isArray(schema)) {
-		for (const item of schema) assertInputFields(item, visited)
-		return
-	}
-	const node = schema as Record<string, unknown>
-	if (node.type === 'object' && node.properties && typeof node.properties === 'object') {
-		for (const name of Object.keys(node.properties)) {
-			if (isReservedDataKey(name)) {
-				throw new TypeError(`Cap'n Web cannot preserve Command input field: ${name}`)
+function projectFailure(failure: CommandFailure): CapnwebCommandFailure {
+	const { code, message } = failure
+	switch (code) {
+		case 'INPUT_VALIDATION':
+			return {
+				code,
+				message,
+				issues: failure.issues.map(({ path, code: issueCode, message: issueMessage }) => ({
+					message: issueMessage,
+					...(path ? { path: [...path] } : {}),
+					...(issueCode === undefined ? {} : { code: issueCode }),
+				})),
 			}
-		}
+		case 'REJECTED':
+			if (failure.details !== undefined) assertOutput(failure.details)
+			return {
+				code,
+				message,
+				reason: failure.reason,
+				...(failure.details === undefined ? {} : { details: failure.details }),
+			}
+		case 'INTERNAL':
+			return { code, message: 'Command failed' }
+		case 'DEPENDENCY':
+		case 'FORBIDDEN':
+		case 'TIMEOUT':
+			return {
+				code,
+				message: code === 'DEPENDENCY' ? 'Command dependency unavailable' : message,
+				...(failure.retryable === undefined ? {} : { retryable: failure.retryable }),
+			}
+		case 'PUBLICATION_GONE':
+			return {
+				code,
+				message,
+				...(failure.expectedDigest ? { expectedDigest: failure.expectedDigest } : {}),
+			}
+		default:
+			return { code, message }
 	}
-	for (const value of Object.values(node)) assertInputFields(value, visited)
 }
 
-function publicFailure(failure: CommandFailure): CapnwebCommandFailure {
-	if (failure.code === 'INPUT_VALIDATION') {
-		return { code: failure.code, message: failure.message, issues: strictJson(failure.issues) }
-	}
-	if (failure.code === 'REJECTED') {
-		return { code: failure.code, message: failure.message, reason: failure.reason }
-	}
-	return { code: failure.code, message: failure.message }
+export function rejected(failure: CommandFailure): Error {
+	const projection = projectFailure(failure)
+	const error = Object.assign(new Error(projection.message), { commandFailure: projection })
+	error.stack = undefined
+	return error
 }
 
-/** Copy only plain JSON data, rejecting silent JSON.stringify coercions and accessors. */
-function strictJson<T>(value: T, ancestors = new WeakSet<object>()): T {
-	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-	if (typeof value === 'number' && Number.isFinite(value)) return value
-	if (typeof value !== 'object' || ancestors.has(value)) throw new TypeError('Not JSON data')
-	const array = Array.isArray(value)
-	if (!array && Object.getPrototypeOf(value) !== Object.prototype)
-		throw new TypeError('Not JSON data')
-	ancestors.add(value)
+export function readCommandFailure(error: unknown): CapnwebCommandFailure | undefined {
+	if (!error || typeof error !== 'object') return undefined
 	try {
-		const copy: Record<string, unknown> | unknown[] = array ? [] : {}
-		const keys = Reflect.ownKeys(value)
-		for (const key of keys) {
-			if (array && key === 'length') continue
-			if (typeof key !== 'string') throw new TypeError('Not JSON data')
-			if (isReservedDataKey(key)) throw new TypeError("Cap'n Web does not preserve this key")
-			if (array && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= (value as unknown[]).length)) {
-				throw new TypeError('Not JSON data')
-			}
-			const property = Object.getOwnPropertyDescriptor(value, key)!
-			if (!property.enumerable || !('value' in property)) throw new TypeError('Not JSON data')
-			Object.defineProperty(copy, key, {
-				value: strictJson(property.value, ancestors),
-				enumerable: true,
-				configurable: true,
-				writable: true,
+		const value = Object.getOwnPropertyDescriptor(error, 'commandFailure')?.value
+		if (!isCommandFailure(value)) return undefined
+		return projectFailure(value)
+	} catch {
+		return undefined
+	}
+}
+
+/** An onSendError hook that preserves public failures and discards other diagnostic data. */
+export function sanitizeCommandRpcError(error: unknown): Error {
+	const failure = readCommandFailure(error)
+	if (failure) return rejected(failure)
+	const sanitized = new Error('Command request failed')
+	sanitized.stack = undefined
+	return sanitized
+}
+
+export type CommandSessionOptions<Node> = {
+	/** Trusted per-session selection, read again at every admission. */
+	readonly current?: () => CommandExports<Node> | undefined
+	readonly signal?: AbortSignal
+	/** Client digest, if the deployment opts into contract checks for this session. */
+	readonly expectedDigest?: string
+	readonly onError?: (error: unknown) => void
+}
+
+type Execute<Node> = (
+	member: ExportedCommand<Node>,
+	input: unknown,
+	options: { readonly signal: AbortSignal },
+) => Promise<Result<unknown, CommandFailure>>
+
+export type CommandExportPublication<Node> = {
+	readonly manifest: CommandManifest
+	openSession(execute: Execute<Node>, options?: CommandSessionOptions<Node>): RpcTarget & Disposable
+}
+
+type Captured<Node> = {
+	readonly member: ExportedCommand<Node>
+	readonly fingerprint: string
+	readonly nodeKey: string
+}
+
+function unavailable(): Error {
+	return rejected({ code: 'COMMAND_NOT_FOUND', message: 'Command is unavailable' })
+}
+
+function stopped(signal: AbortSignal): Error {
+	const code = abortSignalFailure(signal)
+	return rejected({ code, message: code === 'TIMEOUT' ? 'Command timed out' : 'Command cancelled' })
+}
+
+function lookup<Node>(groups: CommandExports<Node> | undefined, group: string, method: string) {
+	if (!groups || !Object.hasOwn(groups, group)) return undefined
+	const members = groups[group]
+	return members && Object.hasOwn(members, method) ? members[method] : undefined
+}
+
+/** Compile the publication once. Open a lightweight target for each authenticated request/session. */
+export async function compileCommandExports<Node>(
+	members: CommandExports<Node>,
+	publicationOptions?: { readonly discovery?: boolean },
+): Promise<CommandExportPublication<Node>> {
+	const initial = checkedExports(members)
+	if (publicationOptions?.discovery && Object.hasOwn(initial, 'describeCommands'))
+		throw new TypeError('describeCommands is reserved when command discovery is enabled')
+	const captured = new Map<string, Map<string, Captured<Node>>>()
+	for (const [group, methods] of Object.entries(initial)) {
+		const entries = new Map<string, Captured<Node>>()
+		for (const [method, member] of Object.entries(methods)) {
+			entries.set(method, {
+				member,
+				fingerprint: wireContractFingerprint(member),
+				nodeKey: canonicalJson(member.node),
 			})
 		}
-		if (array && copy.length !== value.length) throw new TypeError('Not JSON data')
-		return copy as T
-	} finally {
-		ancestors.delete(value)
+		if (entries.size > 0) captured.set(group, entries)
 	}
+	const discoveryEnabled = publicationOptions?.discovery === true
+	const manifest = await commandManifestFromEntries(
+		[...captured].flatMap(([group, methods]) =>
+			[...methods].map(([method, entry]) => commandManifestEntry(group, method, entry.member)),
+		),
+	)
+
+	class Session {
+		readonly controller = new AbortController()
+		readonly linked
+		readonly signal
+		constructor(
+			readonly execute: Execute<Node>,
+			readonly options: CommandSessionOptions<Node>,
+		) {
+			this.linked = linkAbortSignals(this.controller.signal, options.signal)
+			this.signal = this.linked.signal!
+		}
+		[Symbol.dispose]() {
+			this.controller.abort()
+			this.linked.dispose()
+		}
+		fault(error: unknown) {
+			try {
+				this.options.onError?.(error)
+			} catch {
+				// The diagnostic hook cannot change the public failure.
+			}
+			return rejected({ code: 'INTERNAL', message: 'Command failed' })
+		}
+		current() {
+			try {
+				return this.options.current ? this.options.current() : initial
+			} catch (error) {
+				throw this.fault(error)
+			}
+		}
+		select(
+			groups: CommandExports<Node> | undefined,
+			group: string,
+			method: string,
+			fact: Captured<Node>,
+		) {
+			try {
+				const selected = lookup(groups, group, method)
+				if (!selected) return { state: 'missing' } as const
+				if (
+					selected === fact.member ||
+					(selected.name === fact.member.name &&
+						canonicalJson(selected.node) === fact.nodeKey &&
+						wireContractFingerprint(selected) === fact.fingerprint)
+				)
+					return { state: 'available', selected } as const
+				return { state: 'changed' } as const
+			} catch (error) {
+				throw this.fault(error)
+			}
+		}
+		admit(
+			groups: CommandExports<Node> | undefined,
+			group: string,
+			method: string,
+			fact: Captured<Node>,
+		) {
+			const match = this.select(groups, group, method, fact)
+			if (match.state === 'missing') throw unavailable()
+			if (match.state === 'changed')
+				throw rejected({ code: 'PUBLICATION_GONE', message: 'Command publication changed' })
+			return match.selected
+		}
+		discover(groups: CommandExports<Node> | undefined): Promise<CommandManifest> {
+			if (isSignalAborted(this.signal)) throw stopped(this.signal)
+			if (groups === initial) return Promise.resolve(manifest)
+			return manifestFromHashedEntries(
+				manifest.commands.filter(
+					({ group, method }) =>
+						this.select(groups, group, method, captured.get(group)!.get(method)!).state ===
+						'available',
+				),
+			)
+		}
+		async invoke(
+			group: string,
+			method: string,
+			fact: Captured<Node>,
+			input: unknown,
+			signal: AbortSignal,
+		) {
+			if (isSignalAborted(signal)) throw stopped(signal)
+			const groups = this.current()
+			let selected = this.admit(groups, group, method, fact)
+			if (this.options.expectedDigest !== undefined) {
+				const { digest } = await this.discover(groups)
+				if (digest !== this.options.expectedDigest)
+					throw rejected({
+						code: 'PUBLICATION_GONE',
+						message: 'Command contract digest does not match this deployment',
+						expectedDigest: digest,
+					})
+				if (isSignalAborted(signal)) throw stopped(signal)
+				selected = this.admit(this.current(), group, method, fact)
+			}
+			let result
+			try {
+				result = await this.execute(selected, input, { signal })
+				if (!isCommandResult(result)) throw new TypeError('Command returned an invalid Result')
+			} catch (error) {
+				if (isSignalError(signal, error)) throw stopped(signal)
+				throw this.fault(error)
+			}
+			if (result.isErr()) {
+				let error: Error
+				try {
+					error = rejected(result.error)
+				} catch (cause) {
+					throw this.fault(cause)
+				}
+				throw error
+			}
+			try {
+				assertOutput(result.value)
+			} catch (cause) {
+				try {
+					this.options.onError?.(cause)
+				} catch {
+					/* Diagnostics cannot affect the call. */
+				}
+				throw rejected({
+					code: 'OUTPUT_ENCODING',
+					message: 'Command output cannot be delivered over Cap’n Web',
+				})
+			}
+			return result.value
+		}
+	}
+
+	const states = new WeakMap<RpcTarget, Session>()
+	class Root extends RpcTarget {
+		constructor(session: Session) {
+			super()
+			states.set(this, session)
+		}
+		[Symbol.dispose]() {
+			states.get(this)![Symbol.dispose]()
+		}
+	}
+	class DiscoveryRoot extends Root {
+		describeCommands() {
+			const session = states.get(this)!
+			return session.discover(session.current())
+		}
+	}
+	for (const [group, methods] of captured) {
+		const groupStates = new WeakMap<RpcTarget, { session: Session; controller: AbortController }>()
+		class Group extends RpcTarget {
+			constructor(session: Session) {
+				super()
+				groupStates.set(this, { session, controller: new AbortController() })
+			}
+			[Symbol.dispose]() {
+				groupStates.get(this)!.controller.abort()
+			}
+		}
+		for (const [method, fact] of methods) {
+			Object.defineProperty(Group.prototype, method, {
+				async value(this: Group, input: unknown) {
+					const { session, controller } = groupStates.get(this)!
+					const linked = linkAbortSignals(session.signal, controller.signal)
+					try {
+						return await session.invoke(group, method, fact, input, linked.signal!)
+					} finally {
+						linked.dispose()
+					}
+				},
+			})
+		}
+		Object.defineProperty(Root.prototype, group, {
+			get(this: Root) {
+				const session = states.get(this)!
+				if (isSignalAborted(session.signal)) throw stopped(session.signal)
+				const groups = session.current()
+				if (groups !== initial) {
+					let found = false
+					try {
+						for (const method of methods.keys()) {
+							if (lookup(groups, group, method)) {
+								found = true
+								break
+							}
+						}
+					} catch (error) {
+						throw session.fault(error)
+					}
+					if (!found) throw unavailable()
+				}
+				return new Group(session)
+			},
+		})
+	}
+
+	return Object.freeze({
+		manifest,
+		openSession(execute: Execute<Node>, sessionOptions: CommandSessionOptions<Node> = {}) {
+			const session = new Session(execute, sessionOptions)
+			return discoveryEnabled ? new DiscoveryRoot(session) : new Root(session)
+		},
+	})
 }

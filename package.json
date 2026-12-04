@@ -30,7 +30,7 @@
 		"fix": "vp check --fix",
 		"verify": "vp run workspace:verify",
 		"hooks:install": "hk install",
-		"dev:status": "node packages/cli/bin/pluxel.mjs dev status",
+		"dev:status": "node packages/cli/bin/pluxel.mjs agent show-dev-status",
 		"dev:logs": "pitchfork logs plugin-host --follow",
 		"dev:stop": "pitchfork stop plugin-host",
 		"pluxel": "node packages/cli/bin/pluxel.mjs"
@@ -52,6 +52,7 @@
 	},
 	"packageManager": "pnpm@11.28.10",
 	"pluxel": {
+		"sourceBuildTask": "source:compile",
 		"dev": {
 			"default": "plugin-host",
 			"plugin-host": {

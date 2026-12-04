@@ -56,11 +56,15 @@ async function releaseBin() {
 
 describe('pluxel bin launcher', () => {
 	it.each([
-		{ argv: ['script', 'run'], boundary: 'missing script positional argument' },
-		{ argv: ['script', 'result'], boundary: 'missing receipt selection' },
-		{ argv: ['dev', '--profile', 'app', 'statuz'], boundary: 'unknown dev subcommand' },
-		{ argv: ['dev', 'status', '--root'], boundary: 'missing CLI option value' },
-		{ argv: ['dev', 'run', 'task.ts', '--receipt-file'], boundary: 'missing SDK option value' },
+		{ argv: ['agent', 'run-script'], boundary: 'missing script positional argument' },
+		{ argv: ['agent', 'get-script-result'], boundary: 'missing receipt selection' },
+		{ argv: ['agent', 'control-hmr', 'pause', 'extra'], boundary: 'excess online operand' },
+		{ argv: ['agent', 'show-dev-status', '--statuz'], boundary: 'unknown online option' },
+		{ argv: ['agent', 'show-dev-status', '--root'], boundary: 'missing CLI option value' },
+		{
+			argv: ['agent', 'run-script', 'task.ts', '--receipt-file'],
+			boundary: 'missing SDK option value',
+		},
 	])('prints one control JSON error for $boundary', async ({ argv }) => {
 		const result = await runNode([await releaseBin(), ...argv], tmpdir())
 		expect(result.code).toBe(1)
@@ -91,7 +95,7 @@ describe('pluxel bin launcher', () => {
 			'other/.git/HEAD': 'ref: refs/heads/main\n',
 		})
 		for (const [cwd, args] of [
-			[dirname(root), ['dev', 'status', '--root', root]],
+			[dirname(root), ['agent', 'show-dev-status', '--root', root]],
 			[dirname(root), ['pncat', 'clean', `--cwd=${root}`]],
 			[root, ['build', '--', `--root=${resolve(root, 'other')}`]],
 		] as const) {

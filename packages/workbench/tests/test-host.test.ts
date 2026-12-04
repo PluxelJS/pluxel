@@ -33,7 +33,7 @@ it('tracks Workbench leases with only HTTP installed and reports precisely the l
 			entry: WorkbenchLeaseDefinition.lease,
 			principal: { provider: 'test', subject: 'runtime-test-host' },
 		}
-		expect(() => host.commands.list()).toThrow(/commands/i)
+		expect(() => host.commands.snapshot()).toThrow(/commands/i)
 		{
 			using opened = await host.workbench.open(entry)
 			expect(opened).toBeDefined()

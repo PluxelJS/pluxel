@@ -1,19 +1,17 @@
+import { immutableConfigRecord, cloneConfigValue } from '@pluxel/core/internal'
 import {
 	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginNodeAddress,
+	type PluginConfigChange,
 } from '@pluxel/core'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { assertConfigPaths, removeConfigPaths } from './config-paths'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
-import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 
-export type ConfigInputPatch<T> = T extends readonly unknown[]
-	? T
-	: T extends object
-		? { readonly [K in keyof T]?: ConfigInputPatch<T[K]> }
-		: T
+export type { ConfigInputPatch } from '@pluxel/core'
 type HostConfigRecordInput = Readonly<{
 	owner: PluginNodeAddress
 	mode?: HostInputMode
@@ -21,12 +19,13 @@ type HostConfigRecordInput = Readonly<{
 }>
 export type HostConfigOptions = Readonly<{
 	mode?: HostInputMode
-	document?: false | HostDocumentOptions
+	/** Allow unrelated nodes and management to start when one saved config fails validation. */
+	startupValidation?: 'strict' | 'isolate'
 }>
 export type ResolvedHostConfigOptions = Readonly<{
 	mode: HostInputMode
+	startupValidation: NonNullable<HostConfigOptions['startupValidation']>
 	records: readonly HostConfigRecordInput[]
-	document?: false | HostDocumentOptions
 }>
 export type ConfigDeclarationSource = Readonly<{
 	owner: PluginNodeAddress
@@ -55,10 +54,16 @@ export function snapshotHostConfig(
 	input: HostConfigOptions = {},
 	nodes: readonly HostConfigRecordInput[] = [],
 ): ResolvedHostConfigOptions {
-	assertDataObject(input, 'config', ['mode', 'document'])
+	assertDataObject(input, 'config', ['mode', 'startupValidation'])
+	if (
+		input.startupValidation !== undefined &&
+		input.startupValidation !== 'strict' &&
+		input.startupValidation !== 'isolate'
+	)
+		throw new TypeError('[host] config.startupValidation must be strict or isolate')
 	return snapshotHostConfigRecords({
 		mode: parseHostInputMode(input.mode, 'config.mode'),
-		document: snapshotHostDocument(input.document, 'config.document'),
+		startupValidation: input.startupValidation ?? 'strict',
 		records: nodes,
 	})
 }
@@ -109,41 +114,22 @@ export function assertDataObject(
 
 export function snapshotConfigInput(value: unknown): Readonly<Record<string, unknown>> {
 	assertDataObject(value, 'config input')
-	return portable(value, new Set(), []) as Readonly<Record<string, unknown>>
+	return immutableConfigRecord(value)
 }
-function portable(value: unknown, seen: Set<object>, path: readonly string[]): unknown {
-	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-	if (typeof value === 'number' && Number.isFinite(value)) return value
-	if (!value || typeof value !== 'object' || (!Array.isArray(value) && !isRecord(value)))
-		throw new TypeError(
-			`[host] config input at ${path.join('.') || '<root>'} must be portable data`,
-		)
-	if (seen.has(value)) throw new TypeError('[host] config input must not contain cycles')
-	seen.add(value)
-	try {
-		if (Array.isArray(value)) {
-			if (Reflect.ownKeys(value).length !== value.length + 1)
-				throw new TypeError('[host] config arrays must be dense and contain only indexed values')
-			return Object.freeze(
-				Array.from({ length: value.length }, (_, index) => {
-					const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
-					if (!descriptor?.enumerable || !('value' in descriptor))
-						throw new TypeError('[host] config arrays require dense data elements')
-					return portable(descriptor.value, seen, [...path, String(index)])
-				}),
-			)
-		}
-		assertDataObject(value, 'config input')
-		const result: Record<string, unknown> = Object.create(null)
-		for (const key of Object.keys(value)) {
-			if (!key || key.includes('\0') || ['__proto__', 'constructor', 'prototype'].includes(key))
-				throw new TypeError('[host] config input contains an unsafe field')
-			result[key] = portable(value[key], seen, [...path, key])
-		}
-		return Object.freeze(result)
-	} finally {
-		seen.delete(value)
-	}
+
+export function changeConfigInput(
+	current: Readonly<Record<string, unknown>> | null,
+	change: PluginConfigChange<Readonly<Record<string, unknown>>>,
+): Readonly<Record<string, unknown>> | null {
+	assertDataObject(change, 'config mutation', ['set', 'remove'])
+	if (change.remove !== undefined) assertConfigPaths(change.remove)
+	const set = change.set === undefined ? undefined : snapshotConfigInput(change.set)
+	const candidate = mergeRecord(undefined, current ?? undefined)
+	const removed = removeConfigPaths(candidate, change.remove ?? [])
+	const next = mergeRecord(candidate, set)
+	if (set === undefined && Object.keys(next).length === 0 && (removed || current === null))
+		return null
+	return snapshotConfigInput(next)
 }
 
 export function mergeConfigRecords(
@@ -160,17 +146,6 @@ export function mergeConfigRecords(
 	}
 	return merged
 }
-export function coercePluginConfigRecords(input: unknown): PluginConfigRecordSnapshot[] {
-	const records: PluginConfigRecordSnapshot[] = []
-	for (const entry of dataArray(input, 'persisted plugins')) {
-		assertDataObject(entry, 'persisted config record', ['owner', 'config'])
-		const owner = parsePluginNodeAddress(entry.owner)
-		if (records.some((record) => pluginNodeAddressEqual(record.owner, owner)))
-			throw new TypeError('[ConfigService] Persisted plugins duplicate a Plugin node owner')
-		records.push(Object.freeze({ owner, config: snapshotConfigInput(entry.config) }))
-	}
-	return records
-}
 function dataArray(input: unknown, label: string): unknown[] {
 	if (!Array.isArray(input) || Reflect.ownKeys(input).length !== input.length + 1)
 		throw new TypeError(`[host] ${label} must be a dense array of data elements`)
@@ -181,6 +156,15 @@ function dataArray(input: unknown, label: string): unknown[] {
 		return descriptor.value
 	})
 }
+export function composeConfigInput(
+	declared: Readonly<Record<string, unknown>> | undefined,
+	saved: Readonly<Record<string, unknown>> | undefined,
+	mode: HostInputMode,
+): Record<string, unknown> {
+	if (mode === 'declared-only') return mergeRecord(undefined, declared)
+	return mode === 'declared-first' ? mergeRecord(saved, declared) : mergeRecord(declared, saved)
+}
+
 export function mergeRecord(
 	base: Readonly<Record<string, unknown>> | undefined,
 	override: Readonly<Record<string, unknown>> | undefined,
@@ -197,7 +181,7 @@ function clone(value: unknown): unknown {
 		? value.map(clone)
 		: isRecord(value)
 			? mergeRecord(undefined, value)
-			: value
+			: cloneConfigValue(value)
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return (

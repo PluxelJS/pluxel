@@ -34,7 +34,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		await writeFile(resolve(owner, 'late.mjs'), lowered('Late'))
 		await writeFile(
 			resolve(root, 'app.mjs'),
-			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],policy:{document:false}}}",
+			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],document: false}}",
 		)
 		await writeFile(
 			resolve(root, 'conflict/wrapper.mjs'),
@@ -42,7 +42,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		)
 		await writeFile(
 			resolve(root, 'conflict-app.mjs'),
-			"import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[{plugin:Native0}],sources:[{file:'conflict/wrapper.mjs'}],policy:{document:false}})",
+			"import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[{plugin:Native0}],sources:[{file:'conflict/wrapper.mjs'}],document: false})",
 		)
 		const hostEntry = JSON.stringify(new URL('dist/index.mjs', hostPackage).href)
 		const internalEntry = JSON.stringify(new URL('dist/internal.mjs', hostPackage).href)
@@ -95,7 +95,7 @@ it('admits only lowered native ESM and checks shared installation facts without 
 		const run = async (entry = 'entry.mjs') => {
 			await put(
 				'app.mjs',
-				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],policy:{document:false}})`,
+				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],document: false})`,
 			)
 			return runNodeModule(`
 import {registerHooks} from 'node:module'; import assert from 'node:assert/strict';
@@ -208,7 +208,7 @@ it('snapshots startup before loading, rejects invalid inputs before evaluation a
 	const { root } = workspace
 	await writeFile(resolve(root, 'never.mjs'), "throw new Error('UNUSED_MODULE_EXECUTED')")
 	await writeFile(resolve(root, 'invalid.mjs'), "throw new Error('INVALID_INPUT_EXECUTED')")
-	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],policy:{document:false},prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
+	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],document: false,prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
 	await writeFile(resolve(root, 'first.mjs'), application)
 	await writeFile(resolve(root, 'second.mjs'), application)
 	await writeFile(resolve(root, 'preloaded.mjs'), 'export default ()=>({plugins:[]})')

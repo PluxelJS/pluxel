@@ -1,11 +1,28 @@
 import type { SecurityEvent } from '@pluxel/core/internal'
 import type { AdminAccessOverview } from '../services/admin-access/types'
-import type { VaultAdminState, VaultKeyPair } from '@pluxel/core/vault'
+import type {
+	VaultAdminState,
+	VaultKeyPair,
+	VaultListOptions,
+	VaultMetadata,
+	VaultMetadataScope,
+	VaultProvisionChange,
+	VaultUnlockOptions,
+} from '@pluxel/core/vault'
 
 export type { AdminAccessOverview } from '../services/admin-access/types'
 export type { VaultAdminState, VaultKeyPair } from '@pluxel/core/vault'
 
 export type SecurityAuditEvent = SecurityEvent
+
+/** Authentication belongs to the session. The result carries no credential contents. */
+export type VaultProvisionWireChange = Pick<
+	VaultProvisionChange,
+	'owner' | 'namespace' | 'key' | 'kind'
+> &
+	({ action: 'delete' } | { action: 'set'; payload: ReadableStream<Uint8Array> })
+
+export const VAULT_PROVISION_BYTES = 16 * 1024 * 1024
 
 export type SecurityOverview = Readonly<{
 	adminAccess: AdminAccessOverview
@@ -16,9 +33,16 @@ export type RuntimeSecurityClient = Readonly<{
 	readOverview(): Promise<SecurityOverview>
 	listEvents(limit?: number): Promise<readonly SecurityAuditEvent[]>
 	vault: Readonly<{
-		unlock(): Promise<VaultAdminState>
+		metadata(
+			scope: VaultMetadataScope,
+			options?: Omit<VaultListOptions, 'signal'>,
+		): Promise<VaultMetadata>
+		unlock(options?: Pick<VaultUnlockOptions, 'identity'>): Promise<VaultAdminState>
 		ensureHostKey(): Promise<Readonly<{ publicKey: string }>>
 		generateDeployKey(): Promise<VaultKeyPair>
 		setDeployRecipients(publicKeys: readonly string[]): Promise<VaultAdminState>
+		rotateDataKey(): Promise<VaultAdminState>
+		rotateHostKey(): Promise<VaultAdminState>
+		provision(change: VaultProvisionChange): Promise<void>
 	}>
 }>

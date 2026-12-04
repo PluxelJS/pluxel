@@ -1,58 +1,70 @@
 ---
 title: 查询插件源码
-description: 通过 @pluxel/agent-sdk/source 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
+description: 通过 @pluxel/agent-sdk 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
 ---
 
-`@pluxel/agent-sdk/source` 提供普通异步函数。安装依赖后，用 Node 即可查询磁盘源码；查询不启动 Host、不加载项目模块、不执行应用工厂或 Schema。运行中的应用操作按执行位置选择 [Host SDK 或外部客户端](./agent-sdk.md)。
+`vp exec pluxel agent find-plugin-sources @example/todo-plugin` 会列出已安装源码中的插件、声明文件和地址。Node 脚本从 `@pluxel/agent-sdk` 导入等价的 `findPlugins`，将发现的条目传给 `inspectPlugin` 查源码，或用条目的 `definition` 找到对应部署节点。安装依赖后即可离线执行。 [从包名或目录找到插件](./agent-sdk.md#从包名或目录找到插件)
 
 ## 直接定位声明
 
-将以下内容保存为项目根的 `inspect.mjs`，执行 `node inspect.mjs`：
+在项目根将以下内容保存为 `inspect.mjs`。执行 `node inspect.mjs @example/todo-plugin` 可查看包中每项插件声明。参数也可以是一个或多个包或目录，如 `node inspect.mjs ./plugins/todo/src`。
 
 ```js
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { findPlugins } from '@pluxel/agent-sdk'
 
-const report = await inspectPlugin('package:@example/todo-plugin::TodoPlugin', {
-	root: process.cwd(),
-})
-console.log(report.data.summary.declaration)
+const targets = process.argv.slice(2)
+if (!targets.length) throw new Error('Usage: inspect.mjs TARGET...')
+for (const plugin of await findPlugins(targets)) {
+	console.log(plugin.exportName, plugin.declaration, plugin.definition, plugin.nodeAddress)
+}
 ```
 
-`root` 固定本次查询的观察工作区。目标接受标准 definition 对象或 definition reference；从运行节点取得的 `address.definition`、依赖结果的 definition 可直接传入。无需导入和执行 Plugin class 来取得地址。
+`findPlugins` 一次返回所有匹配项。同一插件同时命中包名和目录时只列一次。一份文件可以声明多个插件，各自有独立的 `definition` 和源码位置。具体插件的 `nodeAddress` 可以直接用于编辑默认节点，抽象插件的 `nodeAddress` 为 `null`。运行中的节点清单由 Host 提供，已写入 YAML 的 fork 从 `file.nodesFor(plugin.definition)` 选择。 [多包定位与批量编辑](./agent-sdk.md#按包名定位插件和已保存的配置)
+
+`inspectPlugin(plugin)` 从条目的实际声明文件继续查询。`context.root` 是本次观察的绝对根目录。发现时选择了应用，条目还会返回 `context.application`，包括实际根目录、入口和额外的 source-space 映射。保留整个条目即可从 CLI 的 `--json` 输出或另一工作目录接续，磁盘上同名包的不同 checkout 也能定位到原声明。直接传 `definition` 或 `reference` 时，`inspectPlugin` 从当前目录或显式的查询选项解析来源。
 
 声明位置包含绝对 `file` 和 `start/end: { line, column }`。行列从 1 开始，column 按 UTF-16 计数，end 不包含在范围内。编辑器或 agent 可直接打开该位置。
 
-查询应用自己的源码或配置绑定时，显式指定解析来源：
+要查看生成项目里 Todo 插件的配置声明和应用绑定，在发现阶段指定应用入口即可。
 
 ```js
+import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
+
+const root = process.cwd()
 const application = { root: 'host', entry: 'src/app.ts' }
-const report = await inspectPlugin('source:app/src/mail.ts::MailPlugin', {
-	root: process.cwd(),
-	application,
-	include: ['config', 'inputs'],
-})
+const plugins = await findPlugins(['@example/todo-plugin'], { root, application })
+const todo = plugins.find((plugin) => plugin.exportName === 'TodoPlugin')
+if (!todo) throw new Error('TodoPlugin was not found in @example/todo-plugin')
+const report = await inspectPlugin(todo, { include: ['config', 'inputs'] })
 console.log(report.data)
 ```
 
-`application.root` 相对观察工作区，`entry` 相对 application root。默认 `app` source-space 对应该应用根目录，额外映射通过 `application.sourceSpaces` 提供。source-entry 和 `inputs` 查询要求 application；package 查询提供 application 时从其 entry 解析依赖，省略时从观察工作区解析。
+`application.root` 相对观察工作区，`entry` 相对应用源码根。包名查询默认从工作区解析包，选了应用时从该入口解析依赖。应用内的 `source:` 地址由源码根和映射决定，直接查目录也会找到尚未被入口导入的声明。定位 `inputs` 需要应用入口。有额外映射时，在脚本中传入与构建一致的 `application.sourceSpaces`。
+
+从工作区查仓库里 `ReportStudioPlugin` 的声明，可以直接选定应用源码根。
+
+```sh
+vp run pluxel agent find-plugin-sources --root projects/plugin-host ./src/showcase
+```
+
+此时内建的 `app` 空间对应 `projects/plugin-host`，文本结果的 `app-root` 显示其绝对路径。若从外层工作区发现嵌套包内的应用插件，查询会给出声明位置和候选根目录。按实际应用选择 `--root` 后重试。应用源码确实跨越包边界时，显式指定 `--root <应用源码根> --app-entry <应用入口>`，或在脚本中传 `application`。运行中的安装情况由 Host 报告。
 
 仓库已有可运行示例：`node projects/plugin-host/dev/source.mjs`。生成项目使用 `node dev/inspect.mjs`。
 
 ## 发现与文件反查
 
-同一入口提供四个函数：
+| 函数                             | 用途                                       |
+| -------------------------------- | ------------------------------------------ |
+| `findPlugins(targets, options)`  | 一次取得指定包和目录中的插件地址与声明位置 |
+| `inspectPlugin(target, options)` | 定位声明，按需取得结构和应用绑定           |
+| `listPlugins(options)`           | 分页发现插件，返回可直接继续查询的条目     |
+| `inspectFile(path, options)`     | 反查文件所属的 Plugin、Part 和 Schema      |
+| `inspectProject(options)`        | 列出工作区 package 及根 package 的 scripts |
 
-| 函数                                 | 用途                                       |
-| ------------------------------------ | ------------------------------------------ |
-| `inspectPlugin(definition, options)` | 定位声明，按需取得结构和应用绑定           |
-| `listPlugins(options)`               | 分页发现定义，返回可继续查询的 definition  |
-| `inspectFile(path, options)`         | 反查文件所属的 Plugin、Part 和 Schema      |
-| `inspectProject(options)`            | 列出工作区 package 及根 package 的 scripts |
-
-所有 options 都要求 `root`。`listPlugins`、`inspectFile` 和 `inspectProject` 默认每页 50，最多 200；把非空 `nextCursor` 交给相同查询的 `cursor` 参数。查询输入或观察到的源码变化后返回 `cursor_stale`，从第一页重新查询。
+`listPlugins`、`inspectFile` 和 `inspectProject` 要求显式指定 `root`，默认每页 50，最多 200。把非空 `nextCursor` 交给相同查询的 `cursor` 参数。查询输入或观察到的源码变化后返回 `cursor_stale`，从第一页重新查询。
 
 ```js
-import { listPlugins, inspectPlugin } from '@pluxel/agent-sdk/source'
+import { listPlugins, inspectPlugin } from '@pluxel/agent-sdk'
 
 const options = {
 	root: process.cwd(),
@@ -61,16 +73,16 @@ const options = {
 const found = await listPlugins({ ...options, limit: 50 })
 if (found.data.status === 'unavailable') throw new Error(found.data.reason.message)
 for (const item of found.data.value.items) {
-	const report = await inspectPlugin(item.definition, options)
+	const report = await inspectPlugin(item)
 	console.log(report.data.summary.declaration)
 }
 ```
 
-发现范围由输入决定：
+`listPlugins` 和 `inspectFile` 的发现范围由输入决定。
 
-- 省略 application 时，查询工作区 package 的公开插件入口；`packageName` 可定位某个工作区或已安装 package。
+- 省略 application 时，查询工作区 package 的公开插件入口。用 `packages: ['@scope/a', '@scope/b']` 一次限定要查询的工作区包或已安装包。显式传入空数组会得到空范围。
 - 提供 application 时，沿 entry 的静态 import/re-export 和字面量动态 import，查找显式 source-spaces 内的 TypeScript 声明。应用无需 package exports。结果描述源码图；运行时安装的节点由 Host 发现。
-- 同时提供 application 与 packageName 时，从该应用解析指定 package 的公开入口。
+- 同时提供 application 与 `packages` 时，从该应用解析指定包的公开入口。
 
 未知动态 import 和无法读取的源码保留 `partial.gaps`。`inspectFile` 使用同样的范围，返回 `scope`、定义及 declaration/part/config-schema 关系；它不分析任意 import 的修改影响。
 
@@ -109,12 +121,12 @@ Section 的 `complete` 表示请求范围内分析完整；`partial` 保留可�
 给插件添加字体标签前，可以在能解析 Fonts 作者源码的项目里查询它的 Attachment。
 
 ```js
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
 
-const report = await inspectPlugin('package:@pluxel/plugin-fonts::FontsPlugin', {
-	root: process.cwd(),
-	include: ['workbench'],
-})
+const plugins = await findPlugins(['@pluxel/plugin-fonts'])
+const fonts = plugins.find((plugin) => plugin.exportName === 'FontsPlugin')
+if (!fonts) throw new Error('FontsPlugin was not found in @pluxel/plugin-fonts')
+const report = await inspectPlugin(fonts, { include: ['workbench'] })
 const section = report.data.sections.workbench
 if (section.status === 'unavailable') throw new Error(section.reason.message)
 if (section.status === 'partial') console.warn(section.gaps)
@@ -137,8 +149,10 @@ View、Content 和已放置的 Attachment 返回解析后的 `placement`。例�
 
 ## 结果与失败
 
-每个函数返回 `Inspection<T>`，包含 `root`、`revision`、`data` 和 `source`。`source.content: 'current-disk'`、`environment: 'query-process'` 表示位置属于执行查询的进程；`runtimeMatch: 'unverified'` 表示未核对运行版本。HMR 暂停、应用损坏或未启动时仍可查询磁盘。
+`findPlugins` 返回只读数组，目标无法完整查询时抛出 `InspectionError`。`listPlugins`、`inspectPlugin`、`inspectFile` 和 `inspectProject` 返回 `Inspection<T>`，包含 `root`、`revision`、`data` 和 `source`。`source.content: 'current-disk'`、`environment: 'query-process'` 表示位置属于执行查询的进程；`runtimeMatch: 'unverified'` 表示未核对运行版本。HMR 暂停、应用损坏或未启动时仍可查询磁盘。
 
-作者源码通过正式 package source conditions 或 canonical source-space 解析。控制 `.d.ts` 和普通构建 JavaScript 不充当作者源码；缺少源码时保留具体诊断。解析使用原生 resolver 与正式源码条件，自定义 Vite alias/hook 应显式对应到查询输入。
+作者源码通过正式 package source conditions 或 canonical source-space 解析。包仅提供构建文件时，源码查询会报告缺少作者源码。已生成或同步的 control 材料可用 `openControl` 浏览业务接口和配置类型。[插件控制](./plugin-control.md#按需浏览业务接口)
+
+解析使用原生 resolver 与正式源码条件，自定义 Vite alias/hook 应显式对应到查询输入。
 
 查询级失败 reject `InspectionError`，调用方可按 `code` 分支。源码在查询期间变化返回 `source_changed`；传入 `signal` 可取消，返回 `aborted`。每次调用自行完成并释放文件 IO，结果是冻结的普通数据，不要求创建会话或执行 dispose。

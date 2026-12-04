@@ -1,4 +1,4 @@
-import { Box, ScrollArea, Text } from '@mantine/core'
+import { Alert, Box, Button, Group, ScrollArea, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginNodeAddress } from '@pluxel/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -63,6 +63,8 @@ function ConfigFormInstance({
 	const management = useRuntimeManagementClient()
 	const readOnly = snapshot.readonly
 	const [editingRevision, setEditingRevision] = useState(snapshot.managedRevision)
+	const [conflicted, setConflicted] = useState(false)
+	const onConflict = useCallback(() => setConflicted(true), [])
 	const latestRevision = useRef(snapshot.managedRevision)
 	const document = useOptionalWorkbenchDocument()
 	const workspace = useOptionalWorkspaceSession()
@@ -125,11 +127,15 @@ function ConfigFormInstance({
 
 	const dirtySections = sectionItems.filter((section) => formStates[section.key]?.dirty)
 	const dirtyLabels = dirtySections.map((section) => section.label)
+	const newerRevision = snapshot.managedRevision !== editingRevision
 	useEffect(() => {
 		latestRevision.current = snapshot.managedRevision
 	}, [snapshot.managedRevision])
 	useEffect(() => {
-		if (dirtySections.length === 0 && !saving) setEditingRevision(latestRevision.current)
+		if (dirtySections.length === 0 && !saving) {
+			setEditingRevision(latestRevision.current)
+			setConflicted(false)
+		}
 	}, [dirtySections.length, saving, snapshot.managedRevision])
 	const activeSection = sectionItems.find((section) => section.key === activeKey) ?? sectionItems[0]
 	const resolvedActiveKey = activeSection?.key ?? ''
@@ -187,6 +193,7 @@ function ConfigFormInstance({
 					management.config.reset(owner, paths, { expectedManagedRevision: editingRevision }),
 				all: false,
 				sectionCount: 1,
+				onConflict,
 				onValidation: (errors) => {
 					if (
 						forms.get()[resolvedActiveKey]?.form === bridge.form &&
@@ -195,6 +202,7 @@ function ConfigFormInstance({
 						showValidation(errors, new Set([resolvedActiveKey]))
 				},
 				onSaved: (result) => {
+					setConflicted(false)
 					latestRevision.current = result.managedRevision
 					setEditingRevision(result.managedRevision)
 					if (forms.get()[resolvedActiveKey]?.form === bridge.form)
@@ -217,6 +225,7 @@ function ConfigFormInstance({
 		editingRevision,
 		forms,
 		management.config,
+		onConflict,
 		owner,
 		readOnly,
 		resolvedActiveKey,
@@ -226,7 +235,7 @@ function ConfigFormInstance({
 
 	// Both native section submits and the save-all action enter the same transaction.
 	const save = useCallback(
-		async (key?: string) => {
+		async (key?: string, revision = editingRevision) => {
 			if (readOnly || savingRef.current) return
 			const submitted = sectionItems.flatMap((section) => {
 				const bridge = forms.get()[section.key]
@@ -252,7 +261,7 @@ function ConfigFormInstance({
 						bridge.form.state.values === state.values,
 				)
 			const request = () =>
-				management.config.patch(owner, patch, { expectedManagedRevision: editingRevision })
+				management.config.patch(owner, patch, { expectedManagedRevision: revision })
 			savingRef.current = true
 			saveRevision.current++
 			clearValidation()
@@ -261,11 +270,13 @@ function ConfigFormInstance({
 					request,
 					all: key === undefined,
 					sectionCount: writes.length,
+					onConflict,
 					onValidation: (errors) => {
 						if (!unchanged()) return
 						showValidation(errors, new Set(writes.map(({ section }) => section.key)))
 					},
 					onSaved: (result) => {
+						setConflicted(false)
 						latestRevision.current = result.managedRevision
 						setEditingRevision(result.managedRevision)
 						for (const { section, bridge, state } of targets) {
@@ -289,6 +300,7 @@ function ConfigFormInstance({
 			editingRevision,
 			forms,
 			management,
+			onConflict,
 			owner,
 			readOnly,
 			saveConfig,
@@ -391,6 +403,33 @@ function ConfigFormInstance({
 				表单编辑保存输入。未设置的字段继续继承声明或插件默认值。
 			</Text>
 			<ValidationSummary messages={validationSummary} />
+			{dirtySections.length > 0 && (conflicted || newerRevision) && (
+				<Alert color="yellow" title="保存层修订冲突">
+					<Text size="sm">草稿仍在。重新提交会将已编辑的字段写入最新保存层。</Text>
+					<Group gap="xs" mt="xs">
+						<Button
+							size="xs"
+							variant="default"
+							disabled={!newerRevision || saving}
+							onClick={() => {
+								clearValidation()
+								for (const bridge of Object.values(forms.get())) bridge.reset()
+								setEditingRevision(snapshot.managedRevision)
+								setConflicted(false)
+							}}
+						>
+							放弃草稿并加载最新
+						</Button>
+						<Button
+							size="xs"
+							disabled={!newerRevision || !canSaveAll || saving}
+							onClick={() => void save(undefined, snapshot.managedRevision)}
+						>
+							基于最新修订重新提交
+						</Button>
+					</Group>
+				</Alert>
+			)}
 			{active ? (
 				<Box className="plx-pluginWorkbench__configToolbar">
 					<ConfigActionDock

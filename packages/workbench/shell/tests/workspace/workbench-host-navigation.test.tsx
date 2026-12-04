@@ -147,12 +147,18 @@ beforeEach(() => {
 		catalog: { snapshot: vi.fn(), updateLayout: vi.fn() },
 		plugins: { status: vi.fn(), setAutoStart: vi.fn(), applyLifecycleCommands: vi.fn() },
 		policy: { get: vi.fn(), validate: vi.fn(), patch: vi.fn(), reset: vi.fn() },
-		config: {
+		deployment: {
 			status: vi.fn(async () => ({ readonly: false })),
+			previewPendingPolicy: vi.fn(),
+			reload: vi.fn(),
+		},
+		config: {
 			presentation: vi.fn(async () => ({ ok: false, code: 'presentation_not_found' })),
 			get: vi.fn(async () => ({ ok: false, code: 'config_not_found' })),
 			patch: vi.fn(),
 			patchField: vi.fn(),
+			apply: vi.fn(),
+			follow: vi.fn(async () => ({ [Symbol.dispose]: vi.fn() })),
 			validate: vi.fn(),
 			reset: vi.fn(),
 		},
@@ -176,10 +182,14 @@ beforeEach(() => {
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey: vi.fn(),
 				generateDeployKey: vi.fn(),
 				setDeployRecipients: vi.fn(),
+				rotateDataKey: vi.fn(),
+				rotateHostKey: vi.fn(),
+				provision: vi.fn(),
 			},
 		},
 	}

@@ -27,7 +27,7 @@ export class AuthServicePlugin extends BasePlugin {
 	async getToken(): Promise<string | undefined> {
 		const kv = this.ctx.vault.kv()
 		const record = await kv.get<{ token: string }>('primary-token')
-		return record.exists ? record.value?.token : undefined
+		return record.exists ? record.value.token : undefined
 	}
 }
 ```
@@ -50,7 +50,15 @@ await kv.batch((tx) => {
 })
 ```
 
-如果批处理内部出现未处理的版本冲突或校验失败，整批修改都不会被提交。
+批次等待异步回调时，普通读取仍可取得最近确认的值。使用 `get(key, { verify: true })` 可以强制核对当前磁盘密文。回调内部通过 `tx` 操作本批次，重复从外层句柄写入会得到 `INVALID_CONFIG`。Node 保留独立调用方的排队行为。在缺少异步上下文能力的运行时，同一作用域回调期间到达的写入会立即返回 `INVALID_CONFIG`。其他命名空间可以独立写入。回调执行一次，全部通过校验后批次才提交。
+
+`keys({ prefix, after, limit })` 按名称排序列出存在的键，默认 100 条，最多 1000 条。`after` 使用上一页的最后一个键。删除不存在的记录返回当前修订。
+
+### 校验与取消
+
+`kv.read(key, schema)` 在记录存在时通过 Standard Schema 校验并返回推导后的输出。凭据不符合 schema 时收到 `VALIDATION_FAILED`，由插件决定如何提示轮换。使用 `kv({ namespace: 'accounts' })` 或 `blobs({ namespace: 'accounts' })` 选择节点内的命名空间。
+
+异步操作接受 `signal`。提交开始前取消会拒绝操作。已经开始的持久化提交返回实际结果。取消订阅的信号可结束对应监听。插件换代后，已缓存的句柄随旧代失效。
 
 ## 监听凭据变动（Watch）
 
@@ -64,7 +72,7 @@ await kv.watch('primary-token', (snapshot) => {
 })
 ```
 
-订阅随插件作用域释放。需要提前结束时，可以调用订阅返回值的 `dispose()`。
+`watchPrefix(prefix, listener)` 的 `snapshots` 提供最多 1000 条原子的初始记录。慢监听器处理中，同一个键的待发变化会合并成最新快照。删除存在的记录会发出一次变化。订阅随插件作用域释放，需要提前结束时调用订阅返回值的 `dispose()`。
 
 ## 小型加密二进制存储（Blobs）
 
@@ -77,25 +85,57 @@ await blob.writeBytes(certBytes)
 const savedBytes = await blob.readBytes()
 ```
 
+`exists()` 查询是否存储，`readText()` 校验 UTF-8，`writeText()` 写入 UTF-8，`remove()` 删除。`blobs().list({ prefix, after, limit })` 使用与 KV 相同的分页规则。默认 KV 单值、每个命名空间的 KV 快照和单个 Blob 分别上限 16 MiB。可用 `coreConfig.vault.limits` 为加密后端设置更低的预算。
+
 ## Host 后端与部署输入
 
-Host 通过 `coreConfig.vault` 配置凭据后端。配置和记录类型、`VaultError` 从 `@pluxel/core/vault` 导入。Node 和浏览器的默认加密后端借用 `coreConfig.zenfs` 选择的文件系统，Cloudflare 使用只读绑定。首次数据操作按需初始化全新加密库，管理员也可通过管理面的解锁操作初始化或解锁存储。已有库缺少匹配密钥或解密失败时，由访问该库的操作报告错误。
+默认 Host 从应用声明的 env/file 绑定读取只读 KV。选择 `sealed` 可以发布带小型 blob 的完整加密制品；选择 `encrypted` 允许应用在配置的文件后端持久写入。三个入口的绑定都整条覆盖同名 KV，即使绑定值缺失也保持只读。精确 get 或 watch 命中绑定时直接读取根的部署快照。 [绑定部署输入](../host/configuration.md#绑定部署环境与-json-文件)
+
+### 发布一个加密文件
+
+在受信打包环境用插件地址、凭据和部署公钥调用 `sealVault`。`generateDeployKey()` 可生成原生 age 密钥对。制品可内联到服务端入口，`inspectVaultRelease(ciphertext, identity)` 仅投影节点、作用域、键名、类别和修订。每条 `kv` 携带值和正整数修订，使用 `kind: 'kv-delete'` 记录删除修订。相同 owner、命名空间和类别内键名唯一。
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { sealVault } from '@pluxel/core/vault'
+import { AuthServicePlugin } from './auth'
+
+export async function sealCredentials(token: string, certificate: Uint8Array, publicKey: string) {
+	const owner = AuthServicePlugin.nodeAddress()
+	return sealVault(
+		[
+			{ owner, kind: 'kv', key: 'primary-token', revision: 1, value: { token } },
+			{ owner, kind: 'blob', key: 'client-certificate', bytes: certificate },
+		],
+		[publicKey],
+	)
+}
+```
+
+下面的 `ciphertext` 是构建时提供的密文字节。Node 或 Worker 的部署环境提供匹配的私钥。浏览器端使用用户自己的凭据及身份，服务端密钥与 token 留在服务端。
+
+```ts
+import { defineHostApplication } from '@pluxel/host/application'
+import { ciphertext } from './sealed-credentials'
 
 export default defineHostApplication((startup) => ({
 	coreConfig: {
 		vault: {
-			backend: 'encrypted',
+			backend: 'sealed',
+			ciphertext,
 			deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY,
 		},
 	},
 }))
 ```
 
-部署私钥由应用工厂显式传入。需要关闭并重开 Host 后保留记录时，给 `services/vault/` 配置持久后端，在 `zenfs.durableMounts` 声明覆盖该目录的挂载点及其子挂载，并设置 `coreConfig.vault.durable: true`。首次打开 Vault 时检查这些声明，缺少声明会在创建密钥或写入凭据前以 `ENOTSUP` 拒绝操作。备份和恢复应在停机后复制完整的 `services/vault/` 数据目录。见[选择文件后端](../host/configuration.md#选择文件后端)。
+首次实际访问包内数据时整份解密和校验，之后按作用域和键查内存索引。包内明文 JSON 的上限为 16 MiB。写入返回 `READ_ONLY`。发布新密文并以新根启动即可轮换。离线清单列出上次成功盘点时的键名，在线是否可用需按作用域查询 Vault。
 
-只使用部署凭据的应用可设 `coreConfig.vault` 为 `{ backend: 'bindings' }`。在插件或 fork 条目上用 `envBindings` 声明 schema、记录键和部署变量名。Node、浏览器和 Cloudflare 的应用启动入口在创建根时校验并注入完整只读记录。托管 Node 还支持用 `fileBindings` 读取部署侧 JSON 文件。读取这些内存记录无需加载 age 加密库。该后端在配置阶段拒绝 `durable: true`。使用加密后端时同名部署记录仍为只读。见[部署输入绑定](../host/configuration.md#绑定部署环境与-json-文件)。
+### 在运行中持久轮换
 
-调用方需要恢复时，捕获 `VaultError` 并检查稳定的 `code`：锁定或权限拒绝为 `ACCESS_DENIED`，无法解密为 `DECRYPT_FAILED`，只读写入为 `READ_ONLY`，乐观写入冲突为 `REVISION_CONFLICT`。不要解析错误消息，也不要在错误处理时输出凭据值。
+Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenfs.durableMounts` 声明覆盖 `services/vault/` 的持久挂载。新挂载可显式传入 `seed: ciphertext` 和对应 `deployIdentity`，首次打开在暂存目录写入并回读校验整份种子，再发布挂载。已有库直接使用挂载中的状态。初始化遇到未识别的旧文件会报错并保留原目录，部署方可选择新的空挂载。每个节点、命名空间各有自己的 KV 快照，单个 blob 独立保存。备份或恢复时停写并复制整个 Vault 目录。 [文件后端](../host/configuration.md#选择文件后端)
+
+默认把本地身份写在 `identity.agekey`。需要目录只含密文时，在新建加密后端配置 `hostIdentity: false`，用 `deployIdentity` 或管理端解锁提供匹配的外部 age 私钥。首次初始化从该身份计算接收者。更新接收者时至少保留一条部署公钥。转换已有 Vault 时，先确认备份和外部身份都可用，再停写、移走 `identity.agekey` 并启用 `hostIdentity: false`。使用 `deployIdentityEnv` 可在管理端显示应用采用的环境变量名称。
+
+`rekey` 重新封装现有数据密钥。`rotateDataKey` 在独占挂载内验证并重加密全部密文。数据密钥轮换和压缩要求整棵 Vault 位于同一文件系统挂载。丢失本地私钥时，用已配置的外部身份解锁，再执行 `rotateHostKey` 生成并绑定新的本地身份。离线维护时先停止当前写者，复制完整 Vault 目录后再进行操作。Fork 移除会保留其凭据，管理员可显式按原 canonical node address 清理。 [离线 Vault 运维](../host/configuration.md#离线-vault-运维)
+
+调用方需要恢复时捕获 `VaultError` 并检查 `code`。密文包缺身份为 `MISSING_IDENTITY`，现有挂载锁定为 `ACCESS_DENIED`，认证失败为 `DECRYPT_FAILED`，内容非法为 `INVALID_FORMAT`，条件写入冲突为 `REVISION_CONFLICT`。

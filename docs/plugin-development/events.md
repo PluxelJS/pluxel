@@ -14,8 +14,9 @@ description: 使用 Core 内建的事件机制在插件间传递异步通知，�
 | --------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------ |
 | 松耦合状态通知（如用户登出、全局配置重载）                | `ctx.events`                                                 | 全局广播，任意插件均可监听或发布，不建立 DI 边         |
 | 特定插件的生命期事件（如支付成功、文件导出完成）          | `EvtChannel`                                                 | 挂载在提供方插件上，消费方需声明依赖该插件             |
+| 多个插件按顺序尝试处理同一请求                            | `EvtChannel.chain()`                                         | 第一个认领请求的处理器决定结果                         |
 | 开放式动态能力注册与查询（如多平台适配器、模型 Provider） | [中心注册表 + `declare module`](./model.md#registry-pattern) | 扩展向中心插件注册并增广类型，不触发中心与业务联动重启 |
-| 带有明确返回值或需要等待处理结果的操作                    | 直接方法调用                                                 | 优先通过构造函数依赖直接调用对方的方法                 |
+| 由指定插件处理并返回结果的操作                            | 直接方法调用                                                 | 通过构造函数依赖直接调用对方的方法                     |
 
 ## 全局广播（`ctx.events`）
 
@@ -96,6 +97,8 @@ export class InvoiceProjectionPlugin extends BasePlugin {
 - **`await emitAll(...)`**：等待所有监听器执行完毕。若任一监听器抛出异常或 Promise reject，将立即向上抛错。
 - **`await emitSettled(...)`**：等待所有监听器执行完毕，并返回类似于 `Promise.allSettled` 的数组结构，方便生产者逐项分析各消费方的执行结果与报错原因。
 
+`emitAll()` 和 `emitSettled()` 按注册顺序收集结果。`.when(...)` 条件未命中的监听器不占结果位置，实际执行后返回 `undefined` 的监听器保留一个结果。因此结果数组可能短于 `emit()` 返回的快照长度。需要将结果关联到监听器时，使用 `emitSettled()` 记录中的 `fn`。
+
 ```ts no-twoslash
 // 在业务操作中等待所有下游监听完成
 
@@ -110,6 +113,36 @@ for (const outcome of outcomes) {
 	}
 }
 ```
+
+## 由一个处理器认领请求
+
+提供方可以用 `EvtChannel.chain()` 让多个插件依注册顺序尝试处理同一请求。监听器返回 `PASS` 或解析为 `PASS` 时继续尝试，普通返回值（含 `undefined`）则认领请求。抛错或 Promise 拒绝会结束本次派发并把错误传给调用方。
+
+```ts twoslash
+import { EvtChannel, PASS } from '@pluxel/core'
+
+type Preview = (name: string) => string | typeof PASS | Promise<string | typeof PASS>
+declare const previews: EvtChannel<Preview>
+
+const off = previews.on((name) => (name.endsWith('.txt') ? 'text/plain' : PASS))
+try {
+	const result = await previews.chain('notes.txt')
+	const contentType = result.handled ? result.value : 'application/octet-stream'
+	console.log(contentType)
+} finally {
+	off()
+}
+```
+
+`chain()` 在所有已调用的监听器同步返回时直接给出结果，遇到 Promise 才异步继续。命中时 `result.fn` 是认领请求的原始监听器。派发开始时取得的快照跨越 `await` 仍然有效，消费方退订影响后续派发。需要在指定的监听器快照上派发时，从 `@pluxel/core` 导入 `chainFrom`，调用 `chainFrom(snapshot, ...args)`。
+
+`once()` 和 `many()` 按回调开始执行的次数计数。若某类请求不应消耗次数，把条件放在 `.when(predicate)`。回调已经执行后返回 `PASS` 会让链继续，这次调用仍占一次。
+
+`waitFor()` 按注册顺序观察派发，匹配后解析自己的 Promise，后续处理器仍可认领。排在认领者之后的 waiter 会继续等待下次匹配。通过 `clear` 或 `off` 移除等待中的监听器会取消该 Promise，并释放插件持有的清理项。
+
+## 捕获异步错误
+
+提供方通道的构造选项和 `coreConfig.events` 共用 `captureRejections`。默认的 `'native-async'` 包装原生 async 监听器；普通函数也可能返回 Promise 时可设为 `'all'`，自行处理 rejection 时可设为 `'none'`。原 `catchPromiseError: false` 对应 `'none'`，开启 `checkSyncFuncReturnPromise` 且开启捕获对应 `'all'`。事件名通过 TypeScript module augmentation 声明，升级时删除旧配置中的 `coreConfig.events.events`。
 
 ## 订阅的生命周期与注意事项
 

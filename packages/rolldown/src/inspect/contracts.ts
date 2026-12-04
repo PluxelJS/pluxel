@@ -1,4 +1,4 @@
-import type { PluginDefinitionAddress } from '@pluxel/core'
+import type { PluginDefaultNodeAddress, PluginDefinitionAddress } from '@pluxel/core'
 import type { WorkbenchPlacement } from '@pluxel/workbench/internal/transport'
 
 export type InspectionErrorCode =
@@ -61,13 +61,30 @@ export interface InspectionScript {
 	readonly manifest: string
 }
 
-export interface InspectionPluginSummary {
-	readonly definition: PluginDefinitionAddress
-	readonly reference: string
-	readonly exportName: string
-	readonly className: string
-	readonly kind: 'plugin' | 'abstract'
-	readonly declaration: InspectionSourceLocation
+export type InspectionPluginSummary = Readonly<{
+	definition: PluginDefinitionAddress
+	reference: string
+	exportName: string
+	className: string
+	declaration: InspectionSourceLocation
+	/** Resolved disk scope that produced this definition. Pass the whole row to inspectPlugin to reuse it. */
+	context: Readonly<{
+		/** Absolute observation root. Also the built-in app source root when no application was selected. */
+		root: string
+		/** Explicit application, with physical root, entry and any additional source-space roots. */
+		application?: Required<InspectionApplicationSelection>
+	}>
+}> &
+	(
+		| Readonly<{ kind: 'plugin'; nodeAddress: PluginDefaultNodeAddress }>
+		| Readonly<{ kind: 'abstract'; nodeAddress: null }>
+	)
+
+export interface FindPluginsOptions {
+	/** Base for package and directory targets. Defaults to cwd and supplies the default app source root. */
+	readonly root?: string
+	readonly application?: InspectionApplicationSelection
+	readonly signal?: AbortSignal
 }
 
 export interface InspectionPart {
@@ -187,10 +204,13 @@ export type InspectionPluginReport<S extends readonly InspectionPluginSection[]>
 		: { readonly [K in S[number]]: InspectionSection<InspectionSectionData[K]> }
 }>
 
-export interface InspectionPluginOptions extends InspectionQueryOptions {
-	readonly partPath?: readonly string[]
-	/** Selects source resolution for this query only. Required for inputs and source-entry targets. */
+export interface InspectionPluginOptions {
+	/** Defaults to a discovered row's observation root, or cwd when inspecting an address. */
+	readonly root?: string
+	/** Selects the application used for resolution and bindings. Defaults to the discovered row's application. */
 	readonly application?: InspectionApplicationSelection
+	readonly signal?: AbortSignal
+	readonly partPath?: readonly string[]
 }
 
 export class InspectionError extends Error {
@@ -221,7 +241,8 @@ export interface InspectionPageOptions extends InspectionQueryOptions {
 /** Select an application source graph, or package exports in the observation workspace. */
 export interface InspectionDiscoveryOptions extends InspectionPageOptions {
 	readonly application?: InspectionApplicationSelection
-	readonly packageName?: string
+	/** Exact npm packages to inspect together. An empty list selects none. */
+	readonly packages?: readonly string[]
 }
 
 export interface InspectionPackage {

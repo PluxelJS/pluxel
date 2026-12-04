@@ -69,8 +69,7 @@ describe('Host report protocol and completion', () => {
 		accepted = false
 		await using host = await createHost({
 			plugins: [{ plugin: ChatCenter }, { plugin: WeatherRoutes }, { plugin: FailingProvider }],
-			policy: { document: false },
-			config: { document: false },
+			document: false,
 		})
 		await host.startNode(WeatherRoutes.nodeAddress())
 		const failed = projectPluginApplyReport(
@@ -120,12 +119,7 @@ describe('Host report protocol and completion', () => {
 					plugin: FailingDrain,
 				},
 			],
-			policy: {
-				document: false,
-			},
-			config: {
-				document: false,
-			},
+			document: false,
 		})
 		const failed = projectPluginApplyReport(
 			host.ctx,

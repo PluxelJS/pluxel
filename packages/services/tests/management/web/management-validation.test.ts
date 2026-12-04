@@ -108,7 +108,17 @@ describe('management protocol validation', () => {
 	})
 
 	it('validates config write policy without invoking accessors', () => {
-		expect(parseConfigState({ readonly: true })).toEqual({ readonly: true })
+		expect(
+			parseConfigState({
+				readonly: true,
+				managedRevision: 'config:1',
+				document: { state: 'session' },
+			}),
+		).toEqual({
+			readonly: true,
+			managedRevision: 'config:1',
+			document: { state: 'session' },
+		})
 		const getter = vi.fn(() => false)
 		const borrowed = Object.defineProperty({}, 'readonly', { enumerable: true, get: getter })
 		expect(() => parseConfigState(borrowed)).toThrow(/data property/)
@@ -391,12 +401,13 @@ describe("management Cap'n Web DTO validation", () => {
 		).toBe(true)
 
 		const vault = {
+			backend: 'encrypted',
+			writable: true,
 			present: true,
 			unlocked: true,
 			unlockedBy: 'host',
 			deploy: { env: 'PLUXEL_VAULT_DEPLOY_IDENTITY', identityPresent: false, recipients: [] },
 			hostIdentityPresent: true,
-			namespaces: [{ namespace: 'fixture', kvKeys: 1, blobs: 3 }],
 		} as const
 		const overview = parseSecurityOverview({
 			adminAccess: {

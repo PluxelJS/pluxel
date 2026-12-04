@@ -146,6 +146,42 @@ describe('plugin lifecycle benchmark reference compatibility', () => {
 		expect(markdown).toContain('baseline reset (incompatible reference)')
 	})
 
+	it('reports noisy slowdowns at the absolute threshold and gates reliable ones', () => {
+		const tasks = [row(TASK.configRestart, 0.039)]
+		const reference = compatibleReference({ tasks: [row(TASK.configRestart, 0.029, 11)] })
+		const comparison = buildComparison(tasks, reference)
+		const report = toMainReport({
+			recordedAt: '2026-12-03T00:00:00Z',
+			runtime: { name: 'node', version: '24' },
+			workloadId: WORKLOAD_ID,
+			options: {
+				scenario,
+				selectedTasks: [TASK.configRestart],
+				timeMs: 5000,
+				warmupTimeMs: 1000,
+				warmupIterations: 60,
+				minIterations: null,
+			},
+			taskMetadata: TASK_METADATA,
+			tasks,
+			comparison,
+			referenceCompatibility: assessReferenceCompatibility(reference, {
+				id: WORKLOAD_ID,
+				scenario,
+			}),
+		})
+		const markdown = renderMarkdown({
+			report,
+			taskMetadata: TASK_METADATA,
+			regressionTolerancePct: 5,
+		})
+		expect(markdown).toContain('## Slowdowns to remeasure')
+		expect(markdown).toContain(`| ${TASK.configRestart} | +34.48% | 0.029 | 0.039 | 11% | 1% |`)
+		const measured = comparison[0]!
+		expect(isLatencyRegression(measured, 5)).toBe(false)
+		expect(isLatencyRegression({ ...measured, reliable: true }, 5)).toBe(true)
+	})
+
 	it('keeps diagnostic tasks out of the latency regression gate', () => {
 		const comparison = buildComparison(
 			[row(TASK.noopStar, 0.03), row(TASK.restartLeafStar, 0.03)],

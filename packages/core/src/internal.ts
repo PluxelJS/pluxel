@@ -3,8 +3,11 @@ export {
 	assertOwnerInvocationOpen,
 	closeOwnerInvocations,
 	enterOwnerInvocation,
+	ownerInvocationLifetime,
+	ownerInvocationSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLease,
+	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
 
 export { PluginSlotRegistry } from './plugins/runtime/identity'
@@ -115,7 +118,20 @@ export {
 	type WorkbenchContentTableCell,
 	type WorkbenchContentTableRow,
 } from './internal/workbench-content-artifact'
-export { immutableConfigRecord } from './services/config/immutable'
+export {
+	immutableConfigRecord,
+	cloneConfigValue,
+	configBytesToBase64,
+	duplicateConfigKeyIndex,
+	isConfigDate,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	MAX_CONFIG_KEY_LENGTH,
+	rememberConfigBlobBytes,
+	exposeConfigRecord,
+	prepareConfigValue,
+	configValueEqual,
+} from './services/config/immutable'
 
 export {
 	assertStartTimeoutMs,
@@ -129,7 +145,17 @@ export {
 
 export { recordSecurityEvent, listSecurityEvents, type SecurityEvent } from './internal/security'
 
-export { snapshotVaultBindings } from './vault/bindings'
+export { snapshotVaultBindings, snapshotVaultMetadataScope } from './vault/bindings'
 export { validateKey as validateVaultKey } from './vault/paths'
 
 export { snapshotVaultConfig } from './vault/options'
+
+export { coreContextScope } from './context/core-context'
+export { isPluginInitializing } from './plugins/composition/init-window'
+export {
+	installPluginConfigAccess,
+	type PluginConfigAccess,
+	type PluginConfigOperation,
+} from './plugins/composition/ConfigUpdate'
+
+export { MAX_DOCUMENT_BYTES } from './storage/documents'

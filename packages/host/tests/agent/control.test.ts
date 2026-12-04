@@ -91,8 +91,7 @@ async function setup() {
 	const host = resources.use(
 		await createHost({
 			plugins: [{ plugin: Counter }],
-			policy: { document: false },
-			config: { document: false },
+			document: false,
 		}),
 	)
 	setHostCatalogProvenance(host.ctx, new Map([[Counter, { control: availableControl }]]))

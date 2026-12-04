@@ -38,7 +38,11 @@ export {
 export type {
 	ConfigUpdate,
 	ConfigUpdateListener,
+	ConfigApplyFailure,
 	ConfigSnapshot,
+	ConfigInputPatch,
+	PluginConfigChange,
+	PluginOwnConfigResult,
 	PluginCleanup,
 	PluginConstructor,
 	PluginContextOf,
@@ -106,7 +110,15 @@ export type {
 	RuntimeUpdateCommitSummary,
 } from './plugins'
 
-export { EvtChannel } from './services'
+export {
+	EvtChannel,
+	PASS,
+	chainFrom,
+	fireFrom,
+	fireAsyncFrom,
+	waterfallFrom,
+	type ChainResult,
+} from './services'
 export type { Events, EventsService, EventsServiceConfig, EventsWhenGuard } from './services'
 export type { Cleanup, DisposableLike, Effects, EffectsScope } from './services'
 

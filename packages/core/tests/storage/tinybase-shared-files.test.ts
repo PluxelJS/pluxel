@@ -1,5 +1,5 @@
 import * as nativeFs from 'node:fs'
-import { readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createDiskFixture } from '@pluxel/test/fixtures'
@@ -138,16 +138,16 @@ it('keeps saving local changes after an observer throws during external loading'
 	const owner = await host.add(SharedState.nodeAddress())
 	await owner.state.flush()
 	const runtime = requireTinyBaseHost(getCoreTestHostContext(host))
+	const observerError = new Error('consumer failed')
 	const listener = owner.store.addValueListener('title', () => {
-		throw new Error('consumer failed')
+		throw observerError
 	})
 	const snapshot = JSON.parse(await readFile(file, 'utf8'))
 	snapshot.content[1].title = 'external'
 	try {
-		await writeFile(file, JSON.stringify(snapshot))
-		await expect
-			.poll(() => runtime.status().some((status) => status.error !== undefined))
-			.toBe(true)
+		await writeFile(`${file}.next`, JSON.stringify(snapshot))
+		await rename(`${file}.next`, file)
+		await expect.poll(() => runtime.status()[0]?.error).toBe(observerError)
 		expect(owner.store.getValue('title')).toBe('external')
 	} finally {
 		owner.store.delListener(listener)

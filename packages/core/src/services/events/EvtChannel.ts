@@ -4,14 +4,14 @@ import {
 	EvtChannel as BaseEvtChannel,
 	type EventDescriptor,
 	type EventListener,
-	type EvtChannelOptions,
 	type EvtChannelPosition,
 	type EvtChannelScope,
-	type EvtChannelWaitForOptions,
-	type EvtChannelWaitForPromise,
+	type WaitForOptions,
+	type WaitForPromise,
 	type SubscriptionOptions,
 	type Unsubscribe,
 } from 'eventure'
+import type { EventsServiceConfig } from './EventsService'
 import { deferEventCleanup, ownEventWaiter, withEventLogger } from './event-support'
 
 const REGISTRATION_METHODS = new Set<PropertyKey>([
@@ -22,10 +22,13 @@ const REGISTRATION_METHODS = new Set<PropertyKey>([
 	'onceFront',
 	'many',
 	'manyFront',
+	'at',
+	'when',
 	'waitFor',
 ])
 
-type InvokeWithOwner = (method: Function, receiver: unknown, args: readonly unknown[]) => unknown
+// Source and caller views share the vendor channel while each owns its registrations.
+const registrations = new WeakMap<object, { source: BaseEvtChannel; owner: PluxelContext }>()
 type EventPredicate<D extends EventDescriptor> = (
 	...args: Parameters<EventListener<D>>
 ) => boolean | void
@@ -34,24 +37,11 @@ type EventPredicate<D extends EventDescriptor> = (
 export class EvtChannel<D extends EventDescriptor> extends BaseEvtChannel<D> {
 	readonly #ownerContext: PluxelContext
 	private readonly callerViews = new WeakMap<PluxelContext, EvtChannel<D>>()
-	private registrationOwner?: PluxelContext
 
-	constructor(
-		ctx: PluxelContext,
-		config?: Readonly<{
-			catchPromiseError?: boolean
-			checkSyncFuncReturnPromise?: boolean
-			errorPolicy?: EvtChannelOptions<D>['errorPolicy']
-		}>,
-	) {
-		super(
-			withEventLogger<Record<string, D>>(ctx, {
-				captureRejections: config?.catchPromiseError,
-				captureReturnedPromises: config?.checkSyncFuncReturnPromise,
-				errorPolicy: config?.errorPolicy,
-			}),
-		)
+	constructor(ctx: PluxelContext, config?: EventsServiceConfig) {
+		super(withEventLogger(ctx, config))
 		this.#ownerContext = ctx
+		registrations.set(this, { source: this, owner: ctx.caller ?? ctx })
 	}
 
 	get ctx(): PluxelContext {
@@ -62,20 +52,19 @@ export class EvtChannel<D extends EventDescriptor> extends BaseEvtChannel<D> {
 		listener: EventListener<D>,
 		options?: SubscriptionOptions & { prepend?: boolean },
 	): Unsubscribe {
-		return options?.prepend
-			? this.onFront(listener, { signal: options.signal })
-			: this.ownSubscription(super.on(listener, options))
+		if (options?.prepend) return this.onFront(listener, options)
+		const { source, owner } = registrations.get(this)!
+		return ownSubscription(owner, super.on.call(source, listener, options))
 	}
 
 	override once(
 		listener: EventListener<D>,
 		predicateOrOptions?: EventPredicate<D> | SubscriptionOptions,
 	): Unsubscribe {
-		return this.ownSubscription(
-			typeof predicateOrOptions === 'function'
-				? super.when(predicateOrOptions).once(listener)
-				: super.once(listener, predicateOrOptions),
-		)
+		if (typeof predicateOrOptions === 'function')
+			return this.when(predicateOrOptions).once(listener)
+		const { source, owner } = registrations.get(this)!
+		return ownSubscription(owner, super.once.call(source, listener, predicateOrOptions))
 	}
 
 	override many(
@@ -83,23 +72,28 @@ export class EvtChannel<D extends EventDescriptor> extends BaseEvtChannel<D> {
 		listener: EventListener<D>,
 		predicateOrOptions?: EventPredicate<D> | SubscriptionOptions,
 	): Unsubscribe {
-		return this.ownSubscription(
-			typeof predicateOrOptions === 'function'
-				? super.when(predicateOrOptions).many(times, listener)
-				: super.many(times, listener, predicateOrOptions),
-		)
+		if (typeof predicateOrOptions === 'function')
+			return this.when(predicateOrOptions).many(times, listener)
+		const { source, owner } = registrations.get(this)!
+		return ownSubscription(owner, super.many.call(source, times, listener, predicateOrOptions))
 	}
 
 	override when(predicate?: EventPredicate<D>): EvtChannelScope<D> {
-		return this.ownedScope(super.when(predicate ?? (() => true)))
+		const { source, owner } = registrations.get(this)!
+		return ownedScope(
+			owner,
+			predicate ? super.when.call(source, predicate) : super.at.call(source, 'back'),
+		)
 	}
 
 	override at(position: EvtChannelPosition): EvtChannelScope<D> {
-		return this.ownedScope(super.at(position))
+		const { source, owner } = registrations.get(this)!
+		return ownedScope(owner, super.at.call(source, position))
 	}
 
-	override waitFor(options?: EvtChannelWaitForOptions<D>): EvtChannelWaitForPromise<D> {
-		return ownEventWaiter(this.subscriptionOwner(), super.waitFor(options))
+	override waitFor(options?: WaitForOptions<D>): WaitForPromise<D> {
+		const { source, owner } = registrations.get(this)!
+		return ownEventWaiter(owner, super.waitFor.call(source, options))
 	}
 
 	onFront(listener: EventListener<D>, options?: SubscriptionOptions): Unsubscribe {
@@ -127,49 +121,36 @@ export class EvtChannel<D extends EventDescriptor> extends BaseEvtChannel<D> {
 	[CALLER_CONTEXT_BIND](caller: PluxelContext): EvtChannel<D> {
 		const existing = this.callerViews.get(caller)
 		if (existing) return existing
-		const invokeWithOwner: InvokeWithOwner = (method, receiver, args) => {
-			const previous = this.registrationOwner
-			this.registrationOwner = caller
-			try {
-				return Reflect.apply(method, receiver, args)
-			} finally {
-				this.registrationOwner = previous
-			}
-		}
-		const view = createCallerChannelView(this, invokeWithOwner)
+		const view = createCallerChannelView(this)
+		registrations.set(view, { source: this, owner: caller })
 		this.callerViews.set(caller, view)
 		return view
 	}
+}
 
-	private ownSubscription(unsubscribe: Unsubscribe): Unsubscribe {
-		deferEventCleanup(this.subscriptionOwner(), unsubscribe)
-		return unsubscribe
-	}
+function ownSubscription(owner: PluxelContext, unsubscribe: Unsubscribe): Unsubscribe {
+	deferEventCleanup(owner, unsubscribe)
+	return unsubscribe
+}
 
-	private subscriptionOwner(): PluxelContext {
-		const ctx = this.ctx
-		return this.registrationOwner ?? ctx.caller ?? ctx
-	}
-
-	private ownedScope(scope: EvtChannelScope<D>): EvtChannelScope<D> {
-		return Object.freeze({
-			on: (listener: EventListener<D>, options?: SubscriptionOptions) =>
-				this.ownSubscription(scope.on(listener, options)),
-			once: (listener: EventListener<D>, options?: SubscriptionOptions) =>
-				this.ownSubscription(scope.once(listener, options)),
-			many: (times: number, listener: EventListener<D>, options?: SubscriptionOptions) =>
-				this.ownSubscription(scope.many(times, listener, options)),
-			when: (predicate: EventPredicate<D>) => this.ownedScope(scope.when(predicate)),
-			at: (position: EvtChannelPosition) => this.ownedScope(scope.at(position)),
-		})
-	}
+function ownedScope<D extends EventDescriptor>(
+	owner: PluxelContext,
+	scope: EvtChannelScope<D>,
+): EvtChannelScope<D> {
+	return Object.freeze({
+		on: (listener: EventListener<D>, options?: SubscriptionOptions) =>
+			ownSubscription(owner, scope.on(listener, options)),
+		once: (listener: EventListener<D>, options?: SubscriptionOptions) =>
+			ownSubscription(owner, scope.once(listener, options)),
+		many: (times: number, listener: EventListener<D>, options?: SubscriptionOptions) =>
+			ownSubscription(owner, scope.many(times, listener, options)),
+		when: (predicate: EventPredicate<D>) => ownedScope(owner, scope.when(predicate)),
+		at: (position: EvtChannelPosition) => ownedScope(owner, scope.at(position)),
+	})
 }
 
 /** Compile one ordinary, cached facade so hot channel operations remain Proxy-free. */
-function createCallerChannelView<D extends EventDescriptor>(
-	source: EvtChannel<D>,
-	invokeWithOwner: InvokeWithOwner,
-): EvtChannel<D> {
+function createCallerChannelView<D extends EventDescriptor>(source: EvtChannel<D>): EvtChannel<D> {
 	const view = Object.create(Object.getPrototypeOf(source)) as EvtChannel<D>
 	const defined = new Set<PropertyKey>()
 	let prototype = Object.getPrototypeOf(source) as object | null
@@ -181,15 +162,9 @@ function createCallerChannelView<D extends EventDescriptor>(
 			if (!descriptor) continue
 			if ('value' in descriptor && typeof descriptor.value === 'function') {
 				const method = descriptor.value as Function
-				const value =
-					property === 'when' || property === 'at'
-						? (...args: unknown[]) =>
-								bindChannelScope(Reflect.apply(method, source, args), invokeWithOwner)
-						: REGISTRATION_METHODS.has(property)
-							? (...args: unknown[]) => invokeWithOwner(method, source, args)
-							: (...args: unknown[]) => Reflect.apply(method, source, args)
+				const receiver = REGISTRATION_METHODS.has(property) ? view : source
 				Object.defineProperty(view, property, {
-					value,
+					value: method.bind(receiver),
 					writable: false,
 					configurable: false,
 				})
@@ -206,18 +181,4 @@ function createCallerChannelView<D extends EventDescriptor>(
 		prototype = Object.getPrototypeOf(prototype) as object | null
 	}
 	return Object.preventExtensions(view)
-}
-
-function bindChannelScope(value: unknown, invokeWithOwner: InvokeWithOwner): unknown {
-	if (!value || typeof value !== 'object') return value
-	const scope = value as Record<'on' | 'once' | 'many' | 'when' | 'at', Function>
-	return Object.freeze({
-		on: (...args: unknown[]) => invokeWithOwner(scope.on, scope, args),
-		once: (...args: unknown[]) => invokeWithOwner(scope.once, scope, args),
-		many: (...args: unknown[]) => invokeWithOwner(scope.many, scope, args),
-		when: (...args: unknown[]) =>
-			bindChannelScope(invokeWithOwner(scope.when, scope, args), invokeWithOwner),
-		at: (...args: unknown[]) =>
-			bindChannelScope(invokeWithOwner(scope.at, scope, args), invokeWithOwner),
-	})
 }

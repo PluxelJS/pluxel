@@ -1,10 +1,8 @@
 import { requireConfigService } from '../../../internal/config-service'
 import type { PluginService } from '../PluginService'
 import type { PluginNodeAddress } from '../identity'
-import {
-	notifyPluginConfigGeneration,
-	type PluginConfigNotificationResult,
-} from '../../composition/ConfigUpdate'
+import { notifyPluginConfigGeneration } from '../../composition/BasePlugin'
+import type { PluginConfigNotificationResult } from '../../composition/ConfigUpdate'
 
 export type { PluginConfigNotificationResult } from '../../composition/ConfigUpdate'
 

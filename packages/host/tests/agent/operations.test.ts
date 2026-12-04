@@ -31,8 +31,7 @@ it('edits one running fork from a script and leaves the accepted change visible 
 	const west = Queue.nodeAddress('west')
 	await using host = await createHost({
 		plugins: [{ plugin: Queue, forks: { east: { autoStart: true }, west: { autoStart: true } } }],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -97,7 +96,7 @@ it('preserves unknown persistence in a portable script failure and reads the las
 	const storage = createDocumentStorage()
 	await using host = await createHost({
 		plugins: [{ plugin: Queue, autoStart: true }],
-		config: { document: { storage: () => storage } },
+		document: { storage: () => storage },
 	})
 	await host.start()
 	await using run = createScriptScope({ ctx: host.ctx })

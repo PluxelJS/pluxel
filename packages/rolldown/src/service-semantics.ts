@@ -79,7 +79,11 @@ function analyze(ast: Program): Module {
 					})
 			}
 		}
-		if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+		if (
+			statement.type === 'ExportAllDeclaration' &&
+			statement.exported == null &&
+			statement.exportKind !== 'type'
+		) {
 			const source = readLiteralString(statement.source)
 			if (source) stars.push(source)
 		}

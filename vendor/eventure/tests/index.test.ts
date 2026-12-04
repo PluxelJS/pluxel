@@ -136,31 +136,44 @@ describe('Eventure core', () => {
 		expect(errorSpy.mock.calls.length).toBe(1)
 	})
 
+	it.each([false, true, 'sometimes', null])(
+		'rejects unsupported capture mode %s',
+		(captureRejections) => {
+			// @ts-expect-error Verify untyped callers receive a construction-time error.
+			expect(() => new Eventure({ captureRejections })).toThrow(/captureRejections/)
+			// @ts-expect-error The channel has the same constructor contract.
+			expect(() => new EvtChannel({ captureRejections })).toThrow(/captureRejections/)
+		},
+	)
+
 	it('uses captureRejections to control async listener wrapping', () => {
 		const asyncListener = async () => {}
 
 		const captured = new Eventure({ logger: silentLogger })
 		captured.on('asyncEvt', asyncListener)
-		expect(captured.listenersUnsafe('asyncEvt')[0]).not.toBe(asyncListener)
+		const ordinary = () => Promise.resolve()
+		captured.on('ordinary', ordinary)
+		expect(captured.listeners('ordinary')[0]).toBe(ordinary)
+		expect(captured.listeners('asyncEvt')[0]).not.toBe(asyncListener)
 
 		const raw = new Eventure({
-			captureRejections: false,
+			captureRejections: 'none',
 			logger: silentLogger,
 		})
 		raw.on('asyncEvt', asyncListener)
-		expect(raw.listenersUnsafe('asyncEvt')[0]).toBe(asyncListener)
+		expect(raw.listeners('asyncEvt')[0]).toBe(asyncListener)
 	})
 
-	it('uses captureReturnedPromises for non-async promise listeners', async () => {
+	it('captures promises returned by ordinary functions in all mode', async () => {
 		const errorSpy = vi.fn(() => {})
 		emitter = new Eventure({
-			captureReturnedPromises: true,
+			captureRejections: 'all',
 			logger: { ...silentLogger, error: errorSpy },
 		})
 
 		const listener = () => Promise.reject(new Error('returned'))
 		emitter.on('asyncEvt', listener)
-		expect(emitter.listenersUnsafe('asyncEvt')[0]).not.toBe(listener)
+		expect(emitter.listeners('asyncEvt')[0]).not.toBe(listener)
 
 		emitter.emit('asyncEvt', 'oops')
 		await Promise.resolve()

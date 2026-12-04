@@ -1,13 +1,11 @@
 export { Result } from 'better-result'
 export { defineCommand } from './define'
-export { snapshotCommand } from './snapshot'
-export { createCommandRegistry } from './registry'
-export type { CommandCatalogSnapshot, CommandRegistry } from './registry'
 export { CommandError } from './types'
 export type {
 	ArgumentSyntaxReason,
 	AnyCommand,
 	Command,
+	CommandAnnotations,
 	CommandContext,
 	CommandContextArgs,
 	CommandDescriptor,
@@ -15,9 +13,9 @@ export type {
 	CommandErrorDetails,
 	CommandErrorKind,
 	CommandFailure,
+	CommandJsonValue,
 	CommandRegistration,
 	DefineCommandConfig,
-	DirectCommand,
 	Infer,
 	ObjectSchema,
 	Registration,

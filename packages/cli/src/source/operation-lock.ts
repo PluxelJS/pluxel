@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises'
 /** Own the complete provider graph until every started operation has settled. */
 export async function acquireSourceOperationLocks(
 	roots: readonly string[],
-	operation: 'build' | 'install',
+	operation: 'build' | 'install' | 'commit',
 	log: (...args: unknown[]) => void,
 ): Promise<() => void> {
 	const owned: Array<{ path: string; contents: string }> = []

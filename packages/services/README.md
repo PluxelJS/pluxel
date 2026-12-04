@@ -41,7 +41,7 @@ try {
 - `/sqlite` 提供 SQLite 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。Host 使用 `sqlite(libsql(...))` 选择本地文件驱动，或使用 `sqlite(d1(...))` 选择 Cloudflare D1 驱动。D1 部署端通过 `/sqlite/d1/migrate` 应用 Drizzle 迁移。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/node`：独立 Node module 声明、artifact 解析与 owner setup/cleanup。
 - `/workers`：共享 Worker 预算与调度，显式依赖 Node modules。
-- `/commands`：owner 绑定的命令注册与调用；初始目录为空，由插件或宿主明确发布命令。
+- `/commands` 的 `commands()` 为 Host 安装目录。Plugin 或 Part 在 `init()` 中通过 `ctx.service(Commands).register(definition)` 登记业务成员。插件启动提交后，调用方用 `snapshot()` 读取描述，用 `execute({ node, name }, input, run?)` 调用指定节点的成员。[业务命令](../../docs/plugin-development/commands.md#在-host-发布业务命令)
 
 Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/tinybase.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
 

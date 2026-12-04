@@ -4,7 +4,7 @@ import {
 	controlHmr,
 	syncPluginControl,
 	type HostTarget,
-} from '@pluxel/agent-sdk/client'
+} from '@pluxel/agent-sdk'
 
 declare const target: HostTarget
 void runScript({

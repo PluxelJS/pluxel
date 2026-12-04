@@ -1,10 +1,6 @@
 import type { Context } from '../../context/Context'
-import {
-	observeSubscriptionEnd,
-	type EventureOptions,
-	type IEventMap,
-	type Unsubscribe,
-} from 'eventure'
+import { observeSubscriptionEnd, type EventureOptions, type Unsubscribe } from 'eventure'
+import type { EventsServiceConfig } from './EventsService'
 
 export function deferEventCleanup(owner: Context, cleanup: Unsubscribe): void {
 	try {
@@ -34,12 +30,13 @@ export function ownEventWaiter<T extends Promise<unknown> & { cancel(): void }>(
 	return pending
 }
 
-export function withEventLogger<T extends IEventMap<T>>(
-	ctx: Context,
-	config?: EventureOptions<T>,
-): EventureOptions<T> {
+export function withEventLogger(ctx: Context, config?: EventsServiceConfig): EventureOptions {
+	const logger = ctx.logger.with({ service: 'eventure' })
 	return {
 		...config,
-		logger: ctx.logger.with({ service: 'eventure' }) as unknown as EventureOptions<T>['logger'],
+		logger: {
+			warn: (message) => logger.warn(message),
+			error: (error) => logger.error('Event listener failed', { error }),
+		},
 	}
 }

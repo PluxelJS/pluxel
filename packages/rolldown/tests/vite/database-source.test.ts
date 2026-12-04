@@ -38,6 +38,7 @@ async function sourceServer(root: string) {
 		root,
 		configFile: false,
 		logLevel: 'silent',
+		optimizeDeps: { noDiscovery: true, include: [] },
 		server: { middlewareMode: true },
 		plugins: [databaseSourceVitePlugin({ root })],
 	})

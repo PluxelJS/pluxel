@@ -11,6 +11,7 @@ import { runScript, getScriptResult, cancelScript, HostClientError } from '../cl
 import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
 import { parseInput, readBoundedFile } from '../client/dev'
 import { readScriptCredentials } from './credentials'
+import { readHostTarget } from './target'
 import { readReceipt, savePreparedReceipt } from './receipt'
 import { printFailure, printRun, printRunProgress } from './output'
 
@@ -25,15 +26,11 @@ export const scriptRunCommand = define({
 			const values = ctx.values as RunValues
 			if (values.input !== undefined && values['input-file'] !== undefined)
 				throw new ScriptExecutionError('invalid_input', 'Use one of --input and --input-file')
-			const inputFile = values['input-file']
-				? await readBoundedFile(values['input-file'])
-				: undefined
+			const inputFile =
+				values['input-file'] !== undefined ? await readBoundedFile(values['input-file']) : undefined
 			const inputText = inputFile === undefined ? values.input : inputFile.toString('utf8')
 			const result = await runScript({
-				target: {
-					endpoint: values.endpoint,
-					credentials: await readScriptCredentials(values['credentials-file']),
-				},
+				target: await readHostTarget(values),
 				file: values.file,
 				exportName: values.export,
 				input: inputText === undefined ? undefined : parseInput(inputText),

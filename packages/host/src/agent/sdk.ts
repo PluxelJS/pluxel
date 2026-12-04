@@ -19,6 +19,7 @@ import {
 	getServiceDefinitionKey,
 	resolveInstalledServiceDefinition,
 	assertOwnerInvocationOpen,
+	requireVaultHost,
 } from '@pluxel/core/internal'
 import {
 	markLogs,
@@ -28,8 +29,10 @@ import {
 	type LogCursor,
 	type LogReadOptions,
 } from '@pluxel/core/logging'
-import { requirePluginHostCoordinator } from '../install'
+import { requireHostStateStore, requirePluginHostCoordinator } from '../install'
 import {
+	describeDeploymentReloadFailure,
+	projectDeploymentReload,
 	projectPluginApplyReport,
 	projectPluginConfigResult,
 	projectHostPolicyResult,
@@ -38,11 +41,14 @@ import {
 	pluginConfigGet,
 	pluginConfigValidate,
 	pluginConfigPatch,
+	pluginConfigApply,
 	pluginConfigReset,
+	previewPendingDeployment,
+	readHostConfigState,
+	reloadSavedConfig,
 	type HostConfigMutation,
 } from '../config'
 import { createHostPolicy } from '../policy-management'
-import { requireHostStateStore } from '../host'
 import { hostPluginStatusFromView } from '../status'
 import { readHostPluginLifecycleIssues } from '../diagnostics'
 import { readHostRecentUpdates } from '../recent-update'
@@ -66,7 +72,12 @@ import {
 import { normalizePluginTarget } from './control-target'
 import { createBorrowedValueView } from './instance-view'
 import { createBorrowedVaultView } from './vault-view'
-import type { VaultStorageApi } from '@pluxel/core/vault'
+import {
+	VaultError,
+	type VaultOperationOptions,
+	type VaultProvisionChange,
+	type VaultStorageApi,
+} from '@pluxel/core/vault'
 import {
 	assertPluginControlContract,
 	pluginCatalogEntry,
@@ -566,6 +577,23 @@ export function createScriptScope(
 						}, instanceError)
 				: undefined
 		const config = Object.freeze({
+			apply: (expectedDesiredRevision: number) =>
+				queued(
+					async () =>
+						scriptConfigSnapshot(
+							projectPluginConfigResult(
+								ctx,
+								await pluginConfigApply(
+									ctx,
+									node,
+									expectedDesiredRevision,
+									admission,
+									implementation ?? descriptor?.contracts.config,
+								),
+							),
+						),
+					controlError,
+				),
 			get: () =>
 				queued(
 					async () =>
@@ -729,6 +757,44 @@ export function createScriptScope(
 					)
 				}, runError)
 			},
+		}),
+		deployment: Object.freeze({
+			status: (owner?: PluginNodeAddress) => run(() => readHostConfigState(ctx, owner), runError),
+			previewPendingPolicy: () => queued(() => previewPendingDeployment(ctx, admission), runError),
+			reload: (expectedRevision: string, reloadOptions?: Pick<HostOperationOptions, 'signal'>) =>
+				queued(
+					async () => {
+						if (
+							typeof expectedRevision !== 'string' ||
+							!expectedRevision ||
+							expectedRevision.length > 512
+						)
+							throw new TypeError('A deployment preview revision is required')
+						const result = await reloadSavedConfig(
+							ctx,
+							() => coordinator.catalogSnapshot(),
+							'adopt',
+							{
+								expectedRevision,
+								...mutationOptions(reloadOptions),
+							},
+						)
+						return projectDeploymentReload(ctx, result)
+					},
+					(error) => describeDeploymentReloadFailure(ctx, error) ?? runError(error),
+					reloadOptions?.signal,
+				),
+		}),
+		vault: Object.freeze({
+			provision: (change: VaultProvisionChange, provisionOptions?: VaultOperationOptions) =>
+				run(
+					() => requireVaultHost(ctx).admin.provision(change, mutationOptions(provisionOptions)),
+					(error) =>
+						error instanceof VaultError
+							? { code: 'vault_provision_failed', vaultCode: error.code, message: error.message }
+							: runError(error),
+					provisionOptions?.signal,
+				),
 		}),
 		policy: Object.freeze({
 			get: () =>

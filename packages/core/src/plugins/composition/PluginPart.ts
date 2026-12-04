@@ -2,16 +2,17 @@ import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
 import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import {
-	assignPluginConfigField,
-	closeConfigUpdateRegistrationWindow,
-	openConfigUpdateRegistrationWindow,
-} from './ConfigUpdate'
+import { assignPluginConfigField, type ConfigFieldBinding } from './ConfigUpdate'
+import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
-import type {
-	PluginPartClass,
-	PluginPartDefinitionNode,
-	PluginPartDefinitionTree,
+import {
+	configPartKeys,
+	EMPTY_PART_PATH,
+	NO_CONFIG_PARTS,
+	type PartConfigDeclaration,
+	type PluginPartClass,
+	type PluginPartDefinitionNode,
+	type PluginPartDefinitionTree,
 } from '../runtime/part-definition'
 import {
 	EffectsDisposedError,
@@ -227,31 +228,30 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 		}
 	}
 
-	assignConfig(value: unknown): void {
+	assignConfig(
+		value: unknown,
+		declaration: PartConfigDeclaration | undefined,
+		fields: ConfigFieldBinding[] | undefined,
+	): void {
 		const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-		for (const entry of this.#entries) {
-			const childValue = record[entry.fieldName]
-			const childRecord =
-				childValue && typeof childValue === 'object'
-					? (childValue as Record<string, unknown>)
-					: Object.freeze({})
-			const childKeys = new Set(entry.definition.parts.map((x) => x.fieldName))
-			entry.host.assignConfig(childRecord)
-			const declaration = entry.definition.config
-			if (declaration) {
-				const own: Record<string, unknown> = {}
-				for (const [key, item] of Object.entries(childRecord)) {
-					if (!childKeys.has(key)) own[key] = item
-				}
-				assignPluginConfigField({
-					target: entry.instance,
-					fieldName: declaration.fieldName,
-					value: Object.freeze(own),
-					ctx: pluginPartStateOf(entry.instance).ctx,
-					path: pluginPartStateOf(entry.instance).path,
-					childKeys: entry.definition.parts.map((part) => part.fieldName),
-				})
+		const childKeys = configPartKeys(this.definitions)
+		if (childKeys !== NO_CONFIG_PARTS) {
+			for (const entry of this.#entries) {
+				if (Object.hasOwn(childKeys, entry.fieldName))
+					entry.host.assignConfig(record[entry.fieldName], entry.definition.config, fields)
 			}
+		}
+		if (declaration) {
+			const field = assignPluginConfigField({
+				target: this.host,
+				fieldName: declaration.fieldName,
+				schema: declaration.schema,
+				value: record,
+				ctx: this.ctx,
+				path: this.path,
+				childKeys,
+			})
+			fields?.push(field)
 		}
 	}
 }
@@ -341,7 +341,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 	).init
 	if (typeof init !== 'function') return
 	state.initActive = true
-	openConfigUpdateRegistrationWindow(state.ctx)
+	openPluginInit(state.ctx)
 	try {
 		try {
 			await adoptPartCleanup(state.ctx.effects, await init.call(part, signal))
@@ -350,7 +350,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 			throw new PluginPartInitError(state.path, error)
 		}
 	} finally {
-		closeConfigUpdateRegistrationWindow(state.ctx)
+		closePluginInit(state.ctx)
 		state.initActive = false
 	}
 }
@@ -365,7 +365,7 @@ export function createRootPluginParts(
 	return new PluginPartsRuntime(
 		plugin,
 		ctx,
-		Object.freeze([]),
+		EMPTY_PART_PATH,
 		new Set([plugin.constructor]),
 		definitions,
 		resolveRequirement,
@@ -387,10 +387,6 @@ export function startPluginParts(
 	signal: AbortSignal,
 ): Promise<void> {
 	return (host as PluginPartsRuntime<BasePlugin>).start(signal)
-}
-
-export function assignPluginPartConfig(host: PluginParts<BasePlugin>, value: unknown): void {
-	;(host as PluginPartsRuntime<BasePlugin>).assignConfig(value)
 }
 
 export type { PluginPartClass } from '../runtime/part-definition'

@@ -13,7 +13,9 @@ import { extractFormFields } from 'valibot-form'
 import * as v from 'valibot'
 import { managementQueryKeys, ManagementQueryProvider } from '../../../src/app/managementQuery'
 import * as notifyBridge from '../../../src/app/notifications/notifyBridge'
+import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
+import { RetryConfigApply } from '../../../src/app/plugins/detail/RightPane'
 import type { PluginConfigSnapshot } from '../../../src/app/plugins/config/usePluginConfig'
 import { WorkspaceSession } from '../../../src/app/workbench/session'
 import type { RuntimeManagementClient } from '../../../src/runtime'
@@ -101,9 +103,12 @@ function managedRadio(scope: ParentNode, name: string, value: string) {
 	return control
 }
 
-async function edit(control: HTMLInputElement, value: string) {
+async function edit(control: HTMLInputElement | HTMLTextAreaElement, value: string) {
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value)
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')!.set!.call(
+			control,
+			value,
+		)
 		control.dispatchEvent(new Event('input', { bubbles: true }))
 		control.dispatchEvent(new Event('change', { bubbles: true }))
 	})
@@ -687,4 +692,112 @@ it('blocks close when a user edits again before the earlier save settles', async
 	})
 	expect(control(id).value).toBe('newer correction')
 	expect(session.documents.get(id)?.isDirty()).toBe(true)
+})
+
+it('edits rich YAML using the revision and keys of its original saved layer', async () => {
+	const savedInput = { threshold: 12n, oldField: true }
+	const next = { threshold: 9007199254740995n }
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValue(savedConfig(next))
+	const { container, render } = surface({ patch })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(configSnapshot(savedInput)))
+	const control = container.querySelector('textarea')!
+	await vi.waitFor(() => expect(control.value).toContain('!bigint'))
+	await edit(control, 'threshold: !bigint 9007199254740995')
+	await render(
+		editor(configSnapshot({ ...savedInput, concurrent: 'keep' }, { managedRevision: 'external' })),
+	)
+	expect(control.value).toBe('threshold: !bigint 9007199254740995')
+	await click(container, '保存 YAML')
+	expect(patch).toHaveBeenCalledExactlyOnceWith(
+		owner,
+		{
+			set: next,
+			remove: [['threshold'], ['oldField']],
+		},
+		{ expectedManagedRevision: 'config:initial' },
+	)
+	expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
+it('lets the operator explicitly submit a draft against the newer saved revision', async () => {
+	const external = configSnapshot(
+		{ ...initial, destination: 'external' },
+		{ managedRevision: 'config:external' },
+	)
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValueOnce({
+			ok: false,
+			code: 'revision_conflict',
+			state: 'unchanged',
+			message: 'Reload required',
+			managedRevision: external.managedRevision,
+		})
+		.mockResolvedValueOnce(savedConfig({ ...initial, destination: 'draft' }))
+	const { container, render } = surface({ patch })
+	await render(showConfig(snapshot))
+	await edit(input(container), 'draft')
+	await click(container, '保存')
+	await render(showConfig(external))
+	expect(input(container).value).toBe('draft')
+	await click(container, '基于最新修订重新提交')
+	expect(patch).toHaveBeenLastCalledWith(
+		owner,
+		{ set: { destination: 'draft' } },
+		{ expectedManagedRevision: external.managedRevision },
+	)
+})
+
+it('reloads the latest YAML baseline on discard, then restores inheritance explicitly', async () => {
+	const reset = vi
+		.fn<RuntimeManagementClient['config']['reset']>()
+		.mockResolvedValue(savedConfig({}, { managedInput: null }))
+	const { container, render } = surface({ reset })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(snapshot))
+	const control = container.querySelector('textarea')!
+	await vi.waitFor(() => expect(control.value).toContain('on-call'))
+	await edit(control, 'destination: local draft')
+	await render(
+		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
+	)
+	await click(container, '放弃草稿并加载最新')
+	await vi.waitFor(() => expect(control.value).toContain('external'))
+	await click(container, '恢复继承')
+	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, undefined, {
+		expectedManagedRevision: 'config:external',
+	})
+	await vi.waitFor(() => expect(control.value.trim()).toBe('{}'))
+})
+
+it('shows a failed adoption reported in a successful retry response', async () => {
+	const apply = vi.fn<RuntimeManagementClient['config']['apply']>().mockResolvedValue(
+		savedConfig(initial, {
+			application: 'saved-not-applied',
+			applyFailure: { code: 'listener_failed', message: 'Token is still missing' },
+		}),
+	)
+	const { container, render } = surface({ apply })
+	const refetch = vi.fn(async () => {})
+	await render(
+		<MantineProvider env="test">
+			<RetryConfigApply owner={owner} revision={2} refetch={refetch} />
+		</MantineProvider>,
+	)
+	await click(container, '重试采用')
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain('Token is still missing')
+	expect(refetch).toHaveBeenCalledOnce()
 })

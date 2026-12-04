@@ -1,50 +1,26 @@
-import type { overviewQuery } from './scope.ts'
-export type VaultSnapshot = NonNullable<
-	Extract<
-		NonNullable<ReturnType<typeof overviewQuery.useQuery>['data']>,
-		{ enabled: true }
-	>['state']
->
-export type SecurityBusyKey = 'vault-deploy-generate' | 'vault-deploy-save'
+import type { VaultAdminState } from '@pluxel/core/vault'
 
-export function labelForVaultState(vault: VaultSnapshot): string {
-	if (vault.lastError) return 'error'
-	if (vault.unlocked) return 'unlocked'
-	if (!vault.present) return 'empty'
-	return 'sealed'
+export function labelForVaultState(vault: VaultAdminState): string {
+	if (vault.backend === 'bindings') return '部署绑定（只读）'
+	if (vault.backend === 'sealed')
+		return vault.unlocked ? '已解锁的发布包（只读）' : '发布包待解锁（只读）'
+	if (vault.unlocked) return '加密 Vault 已解锁'
+	return vault.present ? '加密 Vault 待解锁' : '加密 Vault 尚未初始化'
 }
 
-export function labelForUnlockSource(source: VaultSnapshot['unlockedBy']): string {
-	if (source === 'host') return 'host'
-	if (source === 'deploy') return 'deploy'
-	return '-'
-}
-
-export function summarizeInventory(vault: VaultSnapshot) {
-	const namespaces = vault.namespaces ?? []
-	return namespaces.reduce(
-		(acc, row) => {
-			acc.namespaces += 1
-			acc.kv += row.kvKeys
-			acc.blobs += row.blobs
-			return acc
-		},
-		{ namespaces: 0, kv: 0, blobs: 0 },
-	)
+export function labelForUnlockSource(source: VaultAdminState['unlockedBy']): string {
+	if (source === 'host') return '宿主密钥'
+	if (source === 'deploy') return '部署密钥'
+	return '—'
 }
 
 export function parseRecipientsDraft(input: string): string[] {
-	const seen = new Set<string>()
-	const recipients: string[] = []
-	for (const line of input.split('\n')) {
-		const recipient = line.trim()
-		if (!recipient || seen.has(recipient)) continue
-		seen.add(recipient)
-		recipients.push(recipient)
-	}
-	return recipients
-}
-
-export function formatRecipientsDraft(input: readonly string[]): string {
-	return input.join('\n')
+	return [
+		...new Set(
+			input
+				.split('\n')
+				.map((line) => line.trim())
+				.filter(Boolean),
+		),
+	]
 }

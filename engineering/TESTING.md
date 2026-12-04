@@ -17,7 +17,7 @@
 
 ## Unified author test host
 
-`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。name/coreConfig/policy/config/vaultBindings 保持生产语义，Core 内建 FS、TinyBase 与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，`config.document` 和 `policy.document` 控制文档读写。
+`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用传入的 coreConfig/vaultBindings 使用生产契约。Core 内建 FS、TinyBase 与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。
 
 作者 Host 与 Core `createCoreTestHost` 都以源码 `Plugin.nodeAddress(forkId?)` 选择节点。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；JSON/parse、生成地址、复制/其他 Core 副本不能提供实现，replacement 后旧地址仍 stale。字面量 batch 保留准确实例元组。
 
@@ -33,7 +33,7 @@ constructor 仅用于 catalog.add/remove、replaceDefinition、全局 provider d
 
 `@pluxel/test/vitest` 的 definePluxelVitestConfig 是唯一 preset，原生 Vite/Vitest 配置在顶层，source lowering/extraction 参数在 pluxel namespace。
 
-配置模块先于 resolve.conditions 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`。
+配置模块先于 resolve.conditions 求值，因此 source overlay 的任务先执行 pluxel source build `--package` `@pluxel/test`，再从正式 export 加载 preset。只构建该 owner 的真实前置（含 Services/Workbench 发布入口），不预构整个 source closure；构建不表示服务初始化。配置加载后 preset 为测试图设置 `@pluxel/source`、`@pluxel/hmr`。Services 的测试入口声明源码导出时，Vitest 内联 Services。归档和发行包使用 Node 加载该包，使测试 Host 和已打包 Plugin 使用同一套服务类。
 
 SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需按每次 import/require 选择分支，否则 pg 等 CJS 内部会误载 ESM。[`packages/test/tests/vitest.test.ts`](../packages/test/tests/vitest.test.ts) 在真实 Vitest worker 中以原生 require 验证分支选择。
 
@@ -81,12 +81,16 @@ docs build/dev 共用 `prepare:docs`，准备 Core/Host/Services/valibot-form/Ty
 
 [`projects/docs/tests/typst.browser.mjs`](../projects/docs/tests/typst.browser.mjs) 由 `vp run pluxel-docs#test:examples --url <Examples URL>` 对已运行 dev/production 页面验收。默认连接已有 Playwright `ws://127.0.0.1:3000`，可用 --ws/PLAYWRIGHT_WS_ENDPOINT 指定，`--artifacts` 保存截图。只释放自己 context/连接；不安装浏览器或关闭共享服务。
 
-Examples 使用同一真实 Host/Typst WASM Worker。浏览器验收覆盖冷启动 WASM 延迟、编辑自动编译、离线页宽/SVG 变化、模板语法恢复、停止/重启、中文、编辑/预览双向定位和旧预览禁跳；主题切换核对 catalog 的 Theme replacement、Report restart、Typst 保留，且正文/undo/redo、Worker 和 WASM/字体请求保持。页面检查入口导航、桌面主编辑区、手机无横向溢出、热替换视图和深色截图，无源码 POST。详细 oracle 由测试脚本维护，Typst `check-wasm` 是较短生命周期回归。
+Examples 首屏展示构建时生成的 Typst 排版结果，编辑、运行或打开热替换演示时启动真实 Host/Typst WASM Worker。浏览器验收检查默认运行零字体下载、缺字提示、本地字体与显式下载的字形，并覆盖首屏资源请求、慢速冷启动、编辑自动编译、离线页宽/SVG 变化、模板语法恢复、停止/重启、中文、编辑/预览双向定位和旧预览禁跳；主题切换核对 catalog 的 Theme replacement、Report restart、Typst 保留，且正文/undo/redo、Worker 和 WASM/字体请求保持。页面检查入口导航、桌面主编辑区、手机无横向溢出、热替换视图和深色截图，无源码 POST。详细 oracle 由测试脚本维护，Typst `check-wasm` 是较短生命周期回归。
 
 Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原生构建由消费仓维护；历史宿主验收见 [Worksplit 记录](records/worksplit-adoption.md)。
 
-### Core benchmark
+### Core 与 Host 配置基准
 
-[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context/场景/依赖构建变化触发比较，仅 tests/Markdown 不触发完整对比。
+[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context 运行时、Host 源码、场景及依赖构建变化触发比较。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
+
+同一工作流在两个 revision 构建的 Host 上运行[相同的配置操作](../packages/host/bench/config-persistence.mjs)。小配置和大字段分别保存 2 个和 1,000 个 768 字节字符串，多节点文档将 1,000 个字符串分给 250 个节点。配置来源把数组视为一个叶子，宽对象场景用 1,000 个独立数字字段测量逐字段的来源报告。每个场景启动一个节点并修改一个标量。准备输入时由 Host 写出本版格式，多节点记录一次性填入同一文件。分别计时准备 Host、累计就绪、首次保存并采用、保存后读取配置与来源。随后用新 Host 重开并逐一核对保存输入，YAML 还核对目标字段之外的原文。
+
+每个场景先在独立进程为 base 和 head 各生成一次输入。每个采样进程从输入的独立副本首次创建 Host。六轮比较逐轮互换两版的执行顺序。PR 首行同时显示最大中位耗时增量和降幅，附绝对值、百分比及各自同方向的轮数，表格列出全部操作，方向不一致的样本提示复测。各轮耗时和实际文件大小随 artifact 保存。Host 只作提示，Core 使用自己的误差与回退判定。增加活跃节点数、逼近文档大小上限及单独测编解码见[配置性能测量](CONFIG.md#性能测量)。
 
 修改 shared test surface、export、runner config 或 Host close 后，运行直接 owner test/typecheck，再按受影响边界选择更外层验证。

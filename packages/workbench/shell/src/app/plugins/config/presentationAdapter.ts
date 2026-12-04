@@ -32,7 +32,7 @@ export function applyConfigSources(
 		for (const segment of path) output = isRecord(output) ? output[segment] : undefined
 		const inherited =
 			displayScalar && effective !== undefined
-				? `当前有效输入：${JSON.stringify(effective)}`
+				? `当前有效输入：${formatScalar(effective)}`
 				: undefined
 		const presented =
 			displayScalar && effective === undefined && source === undefined
@@ -40,7 +40,7 @@ export function applyConfigSources(
 				: field
 		const target =
 			displayScalar && output !== undefined && presented === field
-				? `目标配置：${JSON.stringify(output)}`
+				? `目标配置：${formatScalar(output)}`
 				: undefined
 		const hints = [origin, inherited, target].filter(Boolean).join('。')
 		const description = field.meta.description?.trimEnd()
@@ -80,4 +80,14 @@ function withDefaultPlaceholder(field: FieldNode, value: unknown): FieldNode {
 
 function contains(parent: readonly string[], child: readonly string[]): boolean {
 	return parent.length <= child.length && parent.every((key, index) => key === child[index])
+}
+
+function formatScalar(value: unknown): string {
+	if (typeof value === 'bigint') return String(value) + 'n'
+	if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value)
+	if (typeof value === 'string') return JSON.stringify(value)
+	if (value instanceof Date) return value.toISOString()
+	return value !== null && typeof value === 'object'
+		? Object.prototype.toString.call(value)
+		: String(value)
 }

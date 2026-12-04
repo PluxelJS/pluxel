@@ -24,18 +24,20 @@ import { initializeCoreRootContext, requireCoreFilesystem, type CoreRuntime } fr
 import { createGenerationContext, createOwnerContext } from './context-factory'
 
 /** Cache one fixed facility without moving it into the extension service registry. */
-function lazy<T>(name: string, create: () => T): () => T {
+function lazy<T>(name: string, factory: () => T): () => T {
 	let value: T
 	let ready = false
 	let constructing = false
+	let create: undefined | (() => T) = factory
 	return () => {
 		if (ready) return value
 		if (constructing) throw new Error(`[core] Construction cycle at ${name}`)
 		constructing = true
 		try {
-			value = create()
+			value = create!()
 			if (value === undefined) throw new TypeError(`[core] ${name} returned undefined`)
 			ready = true
+			create = undefined
 			return value
 		} finally {
 			constructing = false
@@ -64,33 +66,40 @@ const planFields = new Set([
 
 function createCoreRuntime(
 	root: RootContext,
-	inputs: PreparedCoreFacilities,
+	{
+		createStorage,
+		tinybase: tinybaseConfig,
+		vault: vaultConfig,
+		http: httpConfig,
+		events: eventsConfig,
+		logtape,
+	}: PreparedCoreFacilities,
 	config: CoreContextPlanConfig,
 	execution: CorePluginExecutionBinding,
 ): CoreRuntime {
-	const storage = lazy('storage', () => inputs.createStorage(root))
+	const storage = lazy('storage', () => createStorage(root))
 	const published = new WeakSet<Context>()
 	let tinybaseRuntime: TinyBaseRuntime | undefined
 	const tinybase = lazy('TinyBase', () => {
 		tinybaseRuntime = new TinyBaseRuntime(
 			root,
 			storage(),
-			inputs.tinybase.maxSnapshotBytes,
+			tinybaseConfig.maxSnapshotBytes,
 			published,
 		)
 		return tinybaseRuntime
 	})
 	const vault = lazy(
 		'Vault',
-		() => new VaultRuntime(root, inputs.vault, () => requireCoreFilesystem(root)),
+		() => new VaultRuntime(root, vaultConfig, () => requireCoreFilesystem(root)),
 	)
-	const http = lazy('outbound HTTP', () => createOutboundHttpRuntime(root, inputs.http))
-	const events = lazy('events', () => createEventsBackend(root, inputs.events))
+	const http = lazy('outbound HTTP', () => createOutboundHttpRuntime(root, httpConfig))
+	const events = lazy('events', () => createEventsBackend(root, eventsConfig))
 	const configService = lazy('configuration', () =>
 		config.createConfigService ? config.createConfigService(root) : new ConfigService(root),
 	)
-	const logging = inputs.logtape
-		? lazy('logging', () => createCoreLoggingRuntime(root, inputs.logtape!))
+	const logging = logtape
+		? lazy('logging', () => createCoreLoggingRuntime(root, logtape))
 		: undefined
 	const plugins = lazy('Plugin runtime', () => {
 		const executionConfig = execution.read()

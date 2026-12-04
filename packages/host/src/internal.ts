@@ -1,3 +1,4 @@
+export { parseDeploymentDocument } from './deployment-document'
 export * from './catalog'
 export * from './control-manifest'
 export * from './coordinator'
@@ -5,7 +6,11 @@ export * from './mutation'
 export * from './reconcile'
 export * from './state'
 export * from './policy'
-export * from './install'
+export {
+	installPluginHostCoordinator,
+	requirePluginHostCoordinator,
+	requireHostStateStore,
+} from './install'
 export * from './driver'
 export {
 	installPluginSources,
@@ -23,20 +28,24 @@ export {
 	pluginConfigGet,
 	pluginConfigValidate,
 	pluginConfigPatch,
+	pluginConfigApply,
+	observePluginConfig,
+	type ConfigRevisionNotice,
 	pluginConfigReset,
 	readHostConfigState,
+	previewPendingDeployment,
+	reloadSavedConfig,
 } from './config'
-export { HostConfigStore, type PluginConfigFile } from './config-store'
+export { HostConfigStore } from './config-store'
 export {
 	HostStateStore,
 	assertPolicyGraphReferences,
 	HostPolicyRevisionConflictError,
 	HostPolicyMutationRejectedError,
-	type HostStateFile,
 } from './state-store'
 export type { HostStateConfigurationSnapshot } from './state-store'
 export { createHostPolicy } from './policy-management'
-export { coercePluginConfigRecords, mergeConfigRecords } from './config-records'
+export { mergeConfigRecords } from './config-records'
 
 export * from './state-helpers'
 export * from './diagnostics'
@@ -44,7 +53,7 @@ export * from './status'
 
 export { ensureFork, removeFork, type ForkEnsureResult, type ForkRemoveResult } from './forks'
 
-export { createResolvedHost, requireHostStateStore } from './host'
+export { createResolvedHost } from './host'
 export {
 	snapshotHostPolicy,
 	canonicalHostPolicyInput,
@@ -55,9 +64,13 @@ export {
 export * from './recent-update'
 
 export {
+	describeDeploymentReloadFailure,
+	projectDeploymentReload,
 	projectPluginApplyReport,
 	projectPluginConfigResult,
 	projectHostPolicyResult,
+	type DeploymentReloadSnapshot,
+	type DeploymentReloadFailure,
 } from './apply-report'
 
 export { setHostCatalogProvenance } from './catalog-provenance'

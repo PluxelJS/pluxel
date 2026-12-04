@@ -1,4 +1,7 @@
-import { Button, Center, Group, Loader, Menu, Text } from '@mantine/core'
+import { useState } from 'react'
+import { useRuntimeManagementClient } from '../../../runtime'
+import { ConfigYamlEditor } from '../config/ConfigYamlEditor'
+import { Button, Center, Group, Loader, Menu, Text, Stack } from '@mantine/core'
 import { IconChevronDown, IconSettingsOff } from '@tabler/icons-react'
 import { EmptyState, ErrorState } from '../../../components'
 import {
@@ -25,7 +28,7 @@ import { OutboundHttpSettings } from '../../outbound-http/OutboundHttpSettings'
 const EMPTY_PARAMS = Object.freeze({})
 
 export function RightPane({ config }: { config: PluginConfigState }) {
-	const { owner, pluginLabel } = usePluginMeta()
+	const { owner, pluginLabel, pluginRoute } = usePluginMeta()
 	const { entries, snapshot } = useWorkbenchTabs(owner)
 	const pathname = useCurrentPathname()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -106,7 +109,13 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			{outboundHttp ? (
 				<OutboundHttpSettings owner={owner} />
 			) : (
-				<ConfigContent config={config} owner={owner} displayName={pluginLabel} active={active} />
+				<ConfigContent
+					key={pluginRoute}
+					config={config}
+					owner={owner}
+					displayName={pluginLabel}
+					active={active}
+				/>
 			)}
 		</DocumentTabs>
 	)
@@ -123,6 +132,8 @@ function ConfigContent({
 	displayName: string
 	active: boolean
 }) {
+	const [yaml, setYaml] = useState(false)
+	const [dirty, setDirty] = useState(false)
 	if (config.error)
 		return (
 			<ErrorState
@@ -139,7 +150,7 @@ function ConfigContent({
 				<Text c="dimmed">加载配置中…</Text>
 			</Center>
 		)
-	if (!config.data?.snapshot || config.data.sections.every(({ fields }) => fields.length === 0))
+	if (!config.data?.snapshot)
 		return (
 			<EmptyState
 				icon={<IconSettingsOff size={28} />}
@@ -148,14 +159,85 @@ function ConfigContent({
 				minHeight={200}
 			/>
 		)
+	const snapshot = config.data.snapshot
+	const hasForm = config.data.sections.some(({ fields }) => fields.length > 0)
 	return (
-		<ConfigForm
-			owner={owner}
-			displayName={displayName}
-			snapshot={config.data.snapshot}
-			sections={config.data.sections}
-			active={active}
-		/>
+		<Stack gap="xs">
+			<Group gap="xs">
+				{hasForm && (
+					<Button size="xs" variant="subtle" disabled={dirty} onClick={() => setYaml(!yaml)}>
+						{yaml ? '切换到表单' : '编辑 YAML'}
+					</Button>
+				)}
+				{snapshot.ok && snapshot.applyFailure?.code === 'restart_required' && (
+					<Text size="sm" c="orange" role="status">
+						已保存。重启此节点后采用配置。
+					</Text>
+				)}
+				{snapshot.ok &&
+					snapshot.application === 'saved-not-applied' &&
+					snapshot.applyFailure?.code !== 'restart_required' && (
+						<RetryConfigApply
+							owner={owner}
+							revision={snapshot.desiredRevision}
+							refetch={config.refetch}
+						/>
+					)}
+			</Group>
+			{yaml || !hasForm ? (
+				<ConfigYamlEditor owner={owner} snapshot={snapshot} onDirtyChange={setDirty} />
+			) : (
+				<ConfigForm
+					owner={owner}
+					displayName={displayName}
+					snapshot={snapshot}
+					sections={config.data.sections}
+					active={active}
+					onDirtyChange={setDirty}
+				/>
+			)}
+		</Stack>
+	)
+}
+
+export function RetryConfigApply({
+	owner,
+	revision,
+	refetch,
+}: {
+	owner: import('@pluxel/core').PluginNodeAddress
+	revision: number
+	refetch: PluginConfigState['refetch']
+}) {
+	const management = useRuntimeManagementClient()
+	const [retrying, setRetrying] = useState(false)
+	const [failure, setFailure] = useState('')
+	async function retry() {
+		setRetrying(true)
+		setFailure('')
+		try {
+			const result = await management.config.apply(owner, revision)
+			if (result.ok === false) setFailure(result.message)
+			else if (result.application === 'saved-not-applied')
+				setFailure(result.applyFailure?.message ?? '运行代尚未采用已保存配置。')
+			await refetch()
+		} catch (error) {
+			setFailure(error instanceof Error ? error.message : String(error))
+		} finally {
+			setRetrying(false)
+		}
+	}
+	return (
+		<>
+			<Button size="xs" variant="light" loading={retrying} onClick={() => void retry()}>
+				重试采用
+			</Button>
+			{failure && (
+				<Text size="sm" c="red" role="alert">
+					{failure}
+				</Text>
+			)}
+		</>
 	)
 }
 

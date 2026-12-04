@@ -13,19 +13,20 @@ import type {
 	PluginNodeAddress,
 	PluginInstanceNodeAddress,
 } from '../runtime/identity'
-import { pluginDefinitionAddressOf, pluginNodeAddressOf } from '../runtime/definition'
+import {
+	pluginDefinitionAddressOf,
+	pluginNodeAddressOf,
+	type PluginConfigDefinition,
+} from '../runtime/definition'
 import type { PluginPartDefinitionTree } from '../runtime/part-definition'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import {
-	closeConfigUpdateRegistrationWindow,
-	openConfigUpdateRegistrationWindow,
-} from './ConfigUpdate'
+import { notifyPluginConfigFields, type ConfigFieldBinding } from './ConfigUpdate'
+import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
 import {
 	createRootPluginParts,
 	finalizePluginParts,
 	startPluginParts,
-	assignPluginPartConfig,
 	type PluginParts,
 } from './PluginPart'
 import { LATE_INIT_CLEANUP_ERROR } from './symbols'
@@ -38,6 +39,7 @@ type PluginGenerationState = {
 	initActive: boolean
 	optional?: OptionalPluginBindings
 	configs?: PluginConfigs
+	configFields?: ConfigFieldBinding[]
 }
 
 type ConstructionFrame = {
@@ -248,8 +250,28 @@ export function getPluginGenerationContext(plugin: BasePlugin): Context {
 }
 
 /** @internal Project a validated composite config into one Plugin generation and its Parts. */
-export function assignPluginGenerationPartConfig(plugin: BasePlugin, value: unknown): void {
-	assignPluginPartConfig(stateOf(plugin).parts, value)
+export function assignValidatedPluginConfig(
+	plugin: BasePlugin,
+	definition: PluginConfigDefinition,
+	value: unknown,
+): void {
+	const state = stateOf(plugin)
+	if (definition.parts.length === 0) {
+		state.parts.assignConfig(value, definition, undefined)
+		return
+	}
+	// Capture declaration order only after every Part and the owner accepted their fields.
+	const fields: ConfigFieldBinding[] = []
+	state.parts.assignConfig(value, definition.owner, fields)
+	state.configFields = fields
+}
+
+export function notifyPluginConfigGeneration(
+	plugin: BasePlugin,
+	desired: Readonly<Record<string, unknown>>,
+) {
+	const state = stateOf(plugin)
+	return notifyPluginConfigFields(state.ctx, state.configFields, desired)
 }
 
 /** @internal Return the ordinary property keys captured when generation construction completed. */
@@ -286,12 +308,16 @@ export function getPluginLifecycleAdapter<P extends BasePlugin>(
 			try {
 				await startPluginParts(state.parts, signal)
 				if (typeof init === 'function') {
-					openConfigUpdateRegistrationWindow(ctx)
-					const cleanup = await init.call(plugin, signal)
+					openPluginInit(ctx)
+					let cleanup: PluginCleanup
+					try {
+						cleanup = await init.call(plugin, signal)
+					} finally {
+						closePluginInit(ctx)
+					}
 					await adoptCleanup(ctx, cleanup)
 				}
 			} finally {
-				closeConfigUpdateRegistrationWindow(ctx)
 				state.initActive = false
 			}
 		},

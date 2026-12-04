@@ -32,8 +32,7 @@ const start = () =>
 				},
 			],
 			plugins: ruleKeys.map((key) => ({ plugin: rules[key], autoStart: choices[key] })),
-			config: { document: { storage: createConfigStorage } },
-			policy: { document: false },
+			document: { storage: createConfigStorage },
 			// Keep individual switches available so a user can repair a rule that failed on startup.
 			acceptStartup: ({ report, status }) =>
 				report.catalogRevision > 0 &&

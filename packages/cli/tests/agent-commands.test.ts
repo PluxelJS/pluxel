@@ -66,29 +66,28 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 	)
 	const file = join(web, 'task.ts')
 	await writeFile(file, 'export default () => null')
-	for (const args of [['status'], ['instances']]) {
-		const result = await run(web, ['dev', '--root', root, '--profile', 'app', ...args])
-		expect(result.code).toBe(0)
-		const output = JSON.parse(result.stdout)
-		expect(output.ok).toBe(true)
-		const instances = args[0] === 'status' ? output.value.instances : output.value
-		expect(instances.map((item: { instanceId: string }) => item.instanceId)).toEqual([
-			outer.instance.instanceId,
-		])
-		expect(result.stderr).toBe('')
-	}
+	const status = await run(web, ['agent', 'show-dev-status', '--root', root, '--profile', 'app'])
+	expect(status).toMatchObject({ code: 0, stderr: '' })
+	expect(JSON.parse(status.stdout)).toMatchObject({
+		ok: true,
+		value: {
+			workspace: root,
+			root: web,
+			profile: 'app',
+			instances: [{ instanceId: outer.instance.instanceId }],
+		},
+	})
 	for (const args of [
-		['run', file, '--input', '{"count":4}'],
-		['hmr', 'pause'],
+		['agent', 'run-script', file, '--input', '{"count":4}'],
+		['agent', 'control-hmr', 'pause'],
 	]) {
-		const receiptFile = `${args[0]}.receipt`
+		const receiptFile = `${args[1]}.receipt`
 		const result = await run(web, [
-			'dev',
+			...args,
 			'--root',
 			root,
 			'--profile',
 			'app',
-			...args,
 			'--receipt-file',
 			receiptFile,
 		])
@@ -108,10 +107,16 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 			{ stage: 'accepted', receipt: output.value.receipt },
 		])
 		expect(await readFile(join(web, receiptFile), 'utf8')).toBe(output.value.receipt + '\n')
-		const query = args[0] === 'run' ? 'result' : 'cancel'
-		const queried = await run(web, ['script', query, '--receipt-file', receiptFile])
+		const query = args[1] === 'run-script' ? 'get-script-result' : 'cancel-script'
+		const queried = await run(web, ['agent', query, '--receipt-file', receiptFile])
 		expect({ code: queried.code, stderr: queried.stderr }).toEqual({ code: 0, stderr: '' })
 		expect(JSON.parse(queried.stdout)).toEqual({ ok: true, value: output.value })
+		const invalid = await run(web, ['agent', query, output.value.receipt, '--root', root])
+		expect(invalid).toMatchObject({ code: 1, stderr: '' })
+		expect(JSON.parse(invalid.stdout)).toMatchObject({
+			ok: false,
+			error: { code: 'invalid_input', receipt: output.value.receipt },
+		})
 	}
 	const submission = outer.requests.find((request) => request.method === 'submit')
 	expect(submission?.input).toMatchObject({
@@ -122,6 +127,40 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 	expect(inner.requests.some((request) => !['connect', 'describe'].includes(request.method))).toBe(
 		false,
 	)
+	const nearest = await run(web, ['agent', 'run-script', 'task.ts'])
+	expect(nearest.code).toBe(0)
+	expect(JSON.parse(nearest.stdout).value.run.instanceId).toBe(inner.instance.instanceId)
+})
+
+it('shows a bare Vite root and reports the incompatible discovery record through the executable', async () => {
+	const fixture = await createDevFixture()
+	cleanup.push(() => fixture.close())
+	const { root, instance, record } = fixture
+	const status = () => run(root, ['agent', 'show-dev-status'])
+	const ready = await status()
+	expect(ready).toMatchObject({ code: 0, stderr: '' })
+	expect(JSON.parse(ready.stdout)).toMatchObject({
+		ok: true,
+		value: { workspace: root, root, instances: [{ instanceId: instance.instanceId }] },
+	})
+	const previousProtocol = instance.protocol - 1
+	await writeFile(record, JSON.stringify({ ...instance, protocol: previousProtocol }))
+	const incompatible = await status()
+	expect(incompatible).toMatchObject({ code: 1, stderr: '' })
+	expect(JSON.parse(incompatible.stdout)).toMatchObject({
+		ok: false,
+		error: {
+			code: 'protocol_mismatch',
+			context: {
+				root,
+				recordFile: record,
+				expectedProtocol: instance.protocol,
+				actualProtocol: previousProtocol,
+			},
+		},
+	})
+	expect(incompatible.stdout).not.toContain(instance.nonce)
+	expect(incompatible.stdout).not.toContain(instance.socketPath)
 })
 
 it('reports candidate instances as terminal options and requires explicit selection', async () => {
@@ -134,7 +173,20 @@ it('reports candidate instances as terminal options and requires explicit select
 	)
 	const file = join(web, 'task.ts')
 	await writeFile(file, 'export default () => null')
-	const ambiguous = await run(web, ['dev', 'run', file, '--root', root, '--profile', 'app'])
+	const status = await run(web, ['agent', 'show-dev-status', '--root', root, '--profile', 'app'])
+	expect(status).toMatchObject({ code: 0, stderr: '' })
+	const instances = JSON.parse(status.stdout).value.instances as { instanceId: string }[]
+	const ids = instances.map((instance) => instance.instanceId).sort()
+	expect(ids).toEqual([outer.instance.instanceId, another.instance.instanceId].sort())
+	const ambiguous = await run(web, [
+		'agent',
+		'run-script',
+		file,
+		'--root',
+		root,
+		'--profile',
+		'app',
+	])
 	expect({ code: ambiguous.code, stderr: ambiguous.stderr }).toEqual({ code: 1, stderr: '' })
 	const failure = JSON.parse(ambiguous.stdout)
 	expect(failure).toMatchObject({
@@ -143,24 +195,24 @@ it('reports candidate instances as terminal options and requires explicit select
 	})
 	expect(
 		failure.error.candidates.map((item: { instanceId: string }) => item.instanceId).sort(),
-	).toEqual([outer.instance.instanceId, another.instance.instanceId].sort())
+	).toEqual(ids)
 	expect(outer.requests.some(({ method }) => method === 'submit')).toBe(false)
 	expect(another.requests.some(({ method }) => method === 'submit')).toBe(false)
 	const selected = await run(web, [
-		'dev',
-		'run',
+		'agent',
+		'run-script',
 		file,
 		'--root',
 		root,
 		'--profile',
 		'app',
 		'--instance',
-		another.instance.instanceId,
+		instances[0]!.instanceId,
 	])
 	expect(selected.code).toBe(0)
 	expect(JSON.parse(selected.stdout)).toMatchObject({
 		ok: true,
-		value: { run: { instanceId: another.instance.instanceId, state: 'succeeded' } },
+		value: { run: { instanceId: instances[0]!.instanceId, state: 'succeeded' } },
 	})
 })
 
@@ -183,7 +235,7 @@ console.log(JSON.stringify({id:'fixture/docs',status:'running',url:'http://docs.
 		{ mode: 0o700 },
 	)
 	const env = { PATH: `${tools}${delimiter}${process.env.PATH ?? ''}` }
-	const status = await run(root, ['dev', 'status'], env)
+	const status = await run(root, ['agent', 'show-dev-status'], env)
 	expect(status.code).toBe(0)
 	expect(JSON.parse(status.stdout)).toMatchObject({
 		ok: true,
@@ -193,13 +245,31 @@ console.log(JSON.stringify({id:'fixture/docs',status:'running',url:'http://docs.
 			service: { id: 'fixture/docs', status: 'running', url: 'http://docs.test/' },
 		},
 	})
-	for (const args of [['instances'], ['hmr', 'pause']]) {
-		const result = await run(root, ['dev', ...args], env)
+	for (const args of [
+		['show-dev-status', '--instance', 'no-console'],
+		['control-hmr', 'pause'],
+	]) {
+		const result = await run(root, ['agent', ...args], env)
 		expect(result.code).toBe(1)
 		expect(JSON.parse(result.stdout)).toMatchObject({
 			ok: false,
 			error: { code: 'unsupported_scripts' },
 		})
+	}
+	for (const args of [
+		['dev', 'status'],
+		['dev', '--profile', 'docs', 'hmr', 'pause'],
+		['dev', '--', 'instances'],
+		['dev', 'sync', '--help'],
+		['plugins', '.'],
+		['script', 'run', 'task.ts'],
+		['config', 'validate'],
+		['agent', 'dev', 'status'],
+		['agent', 'list-dev-instances'],
+		['agent', 'validate-config', 'surplus'],
+	]) {
+		const invalid = await run(root, args, env)
+		expect({ args, code: invalid.code }).toEqual({ args, code: 1 })
 	}
 	const recordedCalls = await readFile(calls, 'utf8')
 	expect(
@@ -210,6 +280,130 @@ console.log(JSON.stringify({id:'fixture/docs',status:'running',url:'http://docs.
 	).toEqual([['status', 'docs', '--json']])
 })
 
+it('discovers plugin files and node addresses from package and directory arguments together', async () => {
+	const { root, web } = await project()
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - plugins/*\n')
+	for (const name of ['Mail', 'Search']) {
+		const dir = join(root, 'plugins', name)
+		await mkdir(join(dir, 'src'), { recursive: true })
+		await writeFile(
+			join(dir, 'package.json'),
+			JSON.stringify({
+				name: `@fixture/${name.toLowerCase()}`,
+				exports: { '.': './src/index.ts' },
+			}),
+		)
+		await writeFile(
+			join(dir, 'src/index.ts'),
+			`import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class ${name} extends BasePlugin {}
+throw new Error('Author module was evaluated')`,
+		)
+	}
+	const args = [
+		'agent',
+		'find-plugin-sources',
+		'@fixture/mail',
+		'--root',
+		root,
+		'--',
+		'./plugins/Search/src',
+	]
+	const compact = await run(web, args)
+	expect(compact).toMatchObject({
+		code: 0,
+		stderr: '',
+		stdout: [
+			'plugins/Mail/src/index.ts:2:18  plugin  package:@fixture/mail::Mail',
+			'plugins/Search/src/index.ts:2:18  plugin  package:@fixture/search::Search',
+			'',
+		].join('\n'),
+	})
+	const result = await run(web, [...args.slice(0, 2), '--json', ...args.slice(2)])
+	expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' })
+	const { findPlugins } = await import('@pluxel/agent-sdk')
+	expect(JSON.parse(result.stdout)).toEqual(
+		await findPlugins(['@fixture/mail', './plugins/Search/src'], { root }),
+	)
+	expect(JSON.parse(result.stdout)).toMatchObject(
+		['Mail', 'Search'].map((name) => {
+			const definition = {
+				entry: { kind: 'package-root', packageName: `@fixture/${name.toLowerCase()}` },
+				exportName: name,
+			}
+			return {
+				definition,
+				reference: `package:@fixture/${name.toLowerCase()}::${name}`,
+				nodeAddress: { definition, variant: 'default' },
+				declaration: { file: join(root, 'plugins', name, 'src/index.ts'), start: { line: 2 } },
+			}
+		}),
+	)
+	const empty = ['agent', 'find-plugin-sources', './web']
+	expect(await run(root, empty)).toMatchObject({
+		code: 0,
+		stdout: 'No plugin declarations found.\n',
+	})
+	expect(await run(root, [...empty, '--json'])).toMatchObject({ code: 0, stdout: '[]\n' })
+	for (const invalidArgs of [
+		[],
+		['--typo', '.'],
+		['--root'],
+		['.', '--root='],
+		['--app-entry'],
+		['.', '--app-entry='],
+	]) {
+		const failure = await run(root, ['agent', 'find-plugin-sources', ...invalidArgs])
+		expect(failure.code).toBe(1)
+		expect(failure.stdout).toBe('')
+		expect(failure.stderr.trim()).not.toBe('')
+	}
+})
+
+it('shows the selected source root and reports how to choose a nested application', async () => {
+	const { root, web } = await project()
+	await mkdir(join(web, 'src'))
+	const file = join(web, 'src/local.ts')
+	await writeFile(
+		file,
+		"import { BasePlugin, Plugin } from '@pluxel/core'\n@Plugin() export class Local extends BasePlugin {}",
+	)
+	await writeFile(join(root, 'app.ts'), "throw new Error('Author module was evaluated')")
+	const command = ['agent', 'find-plugin-sources']
+	const ambiguous = await run(root, [...command, './web/src'])
+	expect(ambiguous).toMatchObject({ code: 1, stdout: '' })
+	expect(ambiguous.stderr).toContain(file)
+	expect(ambiguous.stderr).toContain(`--root ${web}`)
+	expect(ambiguous.stderr).toContain('--app-entry')
+	const compact = await run(root, [...command, '--root', web, './src'])
+	expect(compact).toMatchObject({
+		code: 0,
+		stderr: '',
+		stdout: `src/local.ts:2:18  plugin  app-root=${web}  source:app/src/local.ts::Local\n`,
+	})
+	const { findPlugins, inspectPlugin } = await import('@pluxel/agent-sdk')
+	const selected = await run(web, [
+		...command,
+		'--root',
+		root,
+		'--app-entry',
+		'app.ts',
+		'--json',
+		'./web/src',
+	])
+	expect(selected).toMatchObject({ code: 0, stderr: '' })
+	const rows = JSON.parse(selected.stdout)
+	expect(rows).toEqual(
+		await findPlugins(['./web/src'], { root, application: { root: '.', entry: 'app.ts' } }),
+	)
+	expect(rows[0]).toMatchObject({
+		reference: 'source:app/web/src/local.ts::Local',
+		context: { root, application: { root, entry: join(root, 'app.ts'), sourceSpaces: [] } },
+	})
+	const report = await inspectPlugin(rows[0])
+	expect(report.data.summary).toEqual(rows[0])
+})
+
 it('renders command discovery and leaf help without loading clients or compilers', async () => {
 	const { root } = await project()
 	const guard = join(root, 'guard.mjs')
@@ -217,18 +411,38 @@ it('renders command discovery and leaf help without loading clients or compilers
 		guard,
 		`import {registerHooks} from 'node:module'
 registerHooks({resolve(specifier, context, next) {
- if(['@pluxel/host','@pluxel/rolldown','@pluxel/services','@pluxel/agent-sdk/client','@pluxel/agent-sdk/internal/client'].some(name=>specifier===name||specifier.startsWith(name+'/'))) throw new Error('Help loaded '+specifier)
+ if(specifier==='@pluxel/agent-sdk'||['@pluxel/host','@pluxel/rolldown','@pluxel/services','@pluxel/agent-sdk/internal/client'].some(name=>specifier===name||specifier.startsWith(name+'/'))) throw new Error('Help loaded '+specifier)
  return next(specifier,context)
 }})
 `,
 	)
+	const agentHelp = await run(root, ['agent', '--help'], {}, ['--import', guard])
+	expect(await run(root, ['agent'], {}, ['--import', guard])).toEqual(agentHelp)
+	expect(agentHelp.stdout).toMatch(/@pluxel\/agent-sdk\b(?!\/)/)
+	expect(agentHelp.stdout).toContain('@pluxel/agent-sdk/host')
+	for (const name of [
+		'find-plugin-sources',
+		'validate-config',
+		'show-effective-config',
+		'show-config-schema',
+		'show-dev-status',
+		'control-hmr',
+		'sync-control',
+		'run-script',
+		'get-script-result',
+		'cancel-script',
+	])
+		expect(agentHelp.stdout).toContain(name)
 	for (const args of [
 		[],
+		['agent', 'find-plugin-sources'],
 		['dev'],
-		['script'],
-		['script', 'run'],
-		['dev', 'status'],
-		['dev', 'hmr'],
+		['agent', 'sync-control'],
+		['agent', 'run-script'],
+		['agent', 'validate-config'],
+		['agent', 'show-config-schema'],
+		['agent', 'show-dev-status'],
+		['agent', 'control-hmr'],
 		['docs'],
 	]) {
 		const result = await run(root, [...args, '--help'], {}, ['--import', guard])

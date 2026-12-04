@@ -12,7 +12,7 @@ it('retains native Vite options and forwards the application config policy to th
 			resolve(root, 'app.mjs'),
 			`export default startup => ({
  plugins: [],
- config: { document: { readOnly: true } },
+ document: { readOnly: true },
  prepare({host}) { startup.bindings.capture(host) }
 })`,
 		)
@@ -88,7 +88,7 @@ const configMode = 'saved-first'
 export default startup => ({
  plugins: [{ plugin: Owner, config: { limit: declaredLimit } }],
  config: { mode: configMode },
- policy: { document: false, execution: { startTimeoutMs: 12345 } },
+ policy: { execution: { startTimeoutMs: 12345 } },
  coreConfig: {
   zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix: startup.bindings.prefix } } },
  },
@@ -111,7 +111,8 @@ const root = ${JSON.stringify(root)};
 let prepared, owner, onPrepared;
 const server = await createServer({root,configFile:false,logLevel:'error',appType:'custom',server:{port:0,host:'127.0.0.1'},plugins:[host({entry:'app.ts',bindings:{prefix:root+'/data',capture(value,address){prepared=value;owner=address;onPrepared?.(value)}}})]});
 await server.listen();
-const read = async () => JSON.parse(await readFile(root+'/data/services/host/config/config.json','utf8')).json;
+const {parseDeploymentDocument} = await import('@pluxel/host/internal');
+const read = async () => parseDeploymentDocument(await readFile(root+'/data/services/host/deployment/pluxel.yaml','utf8'));
 const reload = async (source) => {
  const replaced = new Promise(resolve => { onPrepared = resolve });
  // Chokidar 5 suppresses a second change event for the same path within 50 ms.
@@ -136,11 +137,11 @@ try {
  assert.equal((await prepared.config.get(owner)).config.limit,100);
  const patched = await prepared.config.patch(owner,{set:{editable:true}});
  assert.equal(patched.ok,true);
- assert.deepEqual((await read()).plugins[0].config,{limit:200,editable:true});
+ assert.deepEqual({...(await read()).records[0].config},{limit:200,editable:true});
  source=source.replace("configMode = 'declared-first'","configMode = 'saved-first'");
  await reload(source);
  assert.deepEqual({...((await prepared.config.get(owner)).config)},{limit:200,editable:true});
- assert.deepEqual((await read()).plugins[0].config,{limit:200,editable:true});
+ assert.deepEqual({...(await read()).records[0].config},{limit:200,editable:true});
  console.log('HMR_RAW_CONFIG_PRESERVED');
 } finally {await server.close()}
 `,

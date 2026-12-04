@@ -182,30 +182,28 @@ if (await confirmInUI(prepared.plan)) {
 
 ## 命令系统调用
 
-包管理器注册了标准 Commands 命令：
+包管理插件在自己的节点登记四个成员。本地作业直接用节点地址、成员名和业务输入调用。远程端点按受众决定是否开放这些成员。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
 
 ```ts no-twoslash
+import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
 import { Commands } from '@pluxel/services/commands'
 
-// 直接安装
-const installed = await ctx.service(Commands).execute('package.install', {
-	specs: ['@acme/example-plugin@^2.0.0'],
-})
-if (installed.isErr()) throw new Error(installed.error.message)
-
-// 卸载插件
-const removed = await ctx.service(Commands).execute('package.remove', {
-	specs: ['@acme/example-plugin'],
-})
-if (removed.isErr()) throw new Error(removed.error.message)
+const target = { node: PackageManagerPlugin.nodeAddress(), name: 'package.prepare' }
+const prepared = await ctx
+	.service(Commands)
+	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })
+if (prepared.isErr()) throw new Error(prepared.error.message)
+return prepared.value
 ```
 
-支持的命令列表：
+| 成员                          | 成功交付的值                                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------- |
+| `package.prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `REJECTED`，`reason` 为 `prepare_failed`。 |
+| `package.confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。          |
+| `package.install({ specs })`  | 单步安装的逐项结果。                                                                |
+| `package.remove({ specs })`   | 撤回受管入口的逐项结果。                                                            |
 
-- `package.prepare({ specs })`：生成两阶段安装预览计划。
-- `package.confirm({ planId })`：确认指定计划，返回与 `packages.confirmInstall(planId)` 相同的回执。
-- `package.install({ specs })`：一步完成依赖解析与安装发布。
-- `package.remove({ specs })`：从受管目录中撤回指定插件的包装入口。
+后三个成员交付的回执都有自己的 `ok`、`succeeded` 和 `failed`。收到回执后按项核对是否生效。若确认请求已发出却丢失响应，先通过插件的 `snapshot()` 或 Workbench 查询当前安装与入口状态。计划一旦被消费，重发同一 ID 会得到 `ok: false` 的确认回执，失败项的 `code` 为 `INVALID_PLAN`。
 
 ## 受管目录布局
 

@@ -36,7 +36,7 @@ const INSPECTION_SURFACES = Object.freeze([
 	['Catalog + lifecycle', 'Plugins'],
 	['Providers + S3 buckets', 'Dependencies'],
 	['Report settings', 'Config'],
-	['Commands + telemetry', 'Commands · Logs'],
+	['Report Studio logs', 'Logs'],
 ] as const)
 
 const ENGINE_LABELS: Record<ShowcaseRendererKind, string> = {
@@ -294,8 +294,8 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 						))}
 					</Group>
 					<Text size="xs" c="dimmed" mt="sm">
-						The generated MF2 Bridge renders this view; both showcase commands publish into the
-						unified registry, and Agent adapters only receive explicitly assigned subsets.
+						The Report Studio node publishes showcase.report.generate for rendering reports and
+						showcase.cache.clear for clearing the preview cache.
 					</Text>
 				</Paper>
 			</SimpleGrid>

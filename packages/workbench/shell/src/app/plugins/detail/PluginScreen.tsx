@@ -55,7 +55,9 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 
 	const owner = detail?.address
 	const configState = usePluginConfig(
-		ready && restPath !== PLUGIN_OUTBOUND_HTTP_PATH ? owner : undefined,
+		ready && !search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
+			? owner
+			: undefined,
 	)
 
 	const handleRefetch = useCallback(async () => {

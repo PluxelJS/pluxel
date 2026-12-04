@@ -62,6 +62,51 @@ describe('Core-owned filesystem', () => {
 		for (const { value: timer } of timers.mock.results) expect(cleared).toHaveBeenCalledWith(timer)
 	})
 
+	it('checks large idle documents by stat and still detects an overwrite with identical metadata', async () => {
+		await using host = createCoreTestHost()
+		const fs = requireFs(getCoreTestHostContext(host))
+		const directory = await fs.directory('large-doc')
+		const documents = fs.documents('large-doc')
+		const value = 'a'.repeat(64 * 1024)
+		await documents.put('value', value)
+		const stableStat = await directory.stat('value')
+		const changed = vi.fn()
+		const read = vi.spyOn(directory, 'readFile')
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance', 'Date'] })
+		const stop = documents.subscribe!(changed, { key: 'value' })
+		try {
+			await vi.advanceTimersByTimeAsync(1_000)
+			expect(read).toHaveBeenCalledTimes(1)
+			expect(changed).toHaveBeenCalledTimes(0)
+
+			await directory.writeFile('value', 'b' + value.slice(1))
+			const metadata = vi.spyOn(directory, 'stat').mockResolvedValue(stableStat)
+			await vi.advanceTimersByTimeAsync(800)
+			expect(read).toHaveBeenCalledTimes(1)
+			expect(changed).toHaveBeenCalledTimes(0)
+			// A conditional writer must see the current backing bytes even between observation scans.
+			const current = await documents.getText('value')
+			expect(current?.[0]).toBe('b')
+			await vi.advanceTimersByTimeAsync(500)
+			expect(read).toHaveBeenCalledTimes(3)
+			expect(changed).toHaveBeenCalledTimes(1)
+
+			metadata.mockRestore()
+			await directory.unlink('value')
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(2)
+			await directory.writeFile('value', value)
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(3)
+			await documents.put('value', 'c' + value.slice(1))
+			await vi.advanceTimersByTimeAsync(250)
+			expect(changed).toHaveBeenCalledTimes(3)
+		} finally {
+			stop()
+			vi.useRealTimers()
+		}
+	})
+
 	it('shares a poll per document and releases key subscriptions independently', async () => {
 		await using host = createCoreTestHost()
 		const documents = requireFs(getCoreTestHostContext(host)).documents('services/tinybase/nodes')
@@ -144,9 +189,38 @@ describe('Core-owned filesystem', () => {
 		vi.spyOn(directory, 'rename').mockRejectedValueOnce(failure)
 		await expect(documents.put('value', 'new')).rejects.toBe(failure)
 		expect(await documents.getText('value')).toBe('old')
+		const before = await directory.stat('value')
 		await directory.writeFile('value', 'oversized')
 		await expect(documents.getText('value')).rejects.toThrow('4 UTF-8 bytes')
+		// An external replacement may grow the file between stat and readFile.
+		vi.spyOn(directory, 'stat').mockResolvedValueOnce(before)
+		await expect(documents.getText('value')).rejects.toThrow('4 UTF-8 bytes')
 	})
+
+	it('round-trips UTF-8 bytes including the BOM and refuses lossy document conversions', async () => {
+		await using disk = await createDiskFixture()
+		const config = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: disk.path } } }
+		const text = '\uFEFF文字😀\uFFFD\r\n'
+		const filename = join(disk.path, 'documents', 'value')
+		{
+			await using host = createCoreTestHost({ zenfs: config })
+			const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+			await documents.put('value', text)
+			expect(() => documents.put('value', '\uD800')).toThrow('unpaired')
+			expect(await readFile(filename)).toEqual(Buffer.from(text, 'utf8'))
+		}
+		await using host = createCoreTestHost({ zenfs: config })
+		const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+		expect(await documents.getText('value')).toBe(text)
+
+		const truncated = Buffer.from([0xe4, 0xb8])
+		await writeFile(filename, truncated)
+		await expect(documents.getText('value')).rejects.toThrow('invalid UTF-8 in value')
+		expect(await readFile(filename)).toEqual(truncated)
+		await writeFile(filename, text)
+		expect(await documents.getText('value')).toBe(text)
+	})
+
 	it('rejects malformed declarations and requirements instead of applying truthy defaults', async () => {
 		for (const config of [
 			null,
@@ -298,6 +372,41 @@ describe('Core-owned filesystem', () => {
 			errors: [primary, cleanup],
 		})
 		expect(await directory.readFile('document', 'utf8')).toBe('OLD')
+	})
+
+	it('syncs a native temporary file before rename and its parent after publication', async () => {
+		await using disk = await createDiskFixture()
+		const events: string[] = []
+		const native = {
+			...nativeFs,
+			promises: {
+				...nativeFs.promises,
+				async open(...args: Parameters<typeof nativeFs.promises.open>) {
+					const handle = await nativeFs.promises.open(...args)
+					const sync = handle.sync.bind(handle)
+					handle.sync = () => {
+						const path = String(args[0])
+						events.push(path.includes('.tmp.') ? 'file fsync' : 'directory fsync')
+						return sync()
+					}
+					return handle
+				},
+				async rename(from: nativeFs.PathLike, to: nativeFs.PathLike) {
+					events.push('rename')
+					return nativeFs.promises.rename(from, to)
+				},
+			},
+		}
+		await using host = createCoreTestHost({
+			zenfs: { mounts: { '/': { backend: Passthrough, fs: native, prefix: disk.path } } },
+		})
+		const directory = await requireFs(getCoreTestHostContext(host)).directory('documents')
+		events.length = 0
+		await writeFileAtomic(directory, 'document', 'confirmed', { durable: true })
+		const expected = ['file fsync', 'rename', 'directory fsync']
+		const supported = process.platform === 'win32' ? [expected.slice(0, 2), expected] : [expected]
+		expect(supported).toContainEqual(events)
+		expect(await readFile(join(disk.path, 'documents/document'), 'utf8')).toBe('confirmed')
 	})
 
 	it('requires durability honestly and rejects writes on a readonly native backend', async () => {

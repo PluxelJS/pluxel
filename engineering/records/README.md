@@ -5,6 +5,7 @@
 | 记录                                                           | 保留价值                                                                     | 当前规则                                                                                         |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | [Agent 控制材料工作流对照](agent-control-evaluation/README.md) | 六个独立会话的任务结果、查阅量、token 与受控 HMR 回放                        | [Plugin Control](../PLUGIN_CONTROL.md)                                                           |
+| [Chatbot 新架构设计](chatbot-sdk-design/README.md)             | 平台适配器、跨平台交互、统一身份权限与管理运维设计                           | [Host](../HOST.md)、[Permissions](../../docs/plugins/permissions.md)                             |
 | [Host 部署与制品验收](host-deployment.md)                      | Native/Vite、独立安装、HTTP 与平台能力的已验证范围和剩余缺口                 | [Host](../HOST.md)、[Application Build](../APPLICATION_BUILD.md)                                 |
 | [Typst 原生正文与排版验收](typst-authoring.md)                 | 2026-11-20 的 PDF、旧快照重开与分章热更新采样                                | [Typst 编辑指南](../../docs/plugins/rendering/typst-editor.md)                                   |
 | [官方插件状态盘点](plugin-state-adoption.md)                   | 逐包数据语义、存储所有者、转换范围与回归入口；2026-10-31 至 11-02 的采用记录 | [TinyBase](../TINYBASE.md)、[FS](../FS.md)、[Config](../CONFIG.md)                               |
