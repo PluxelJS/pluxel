@@ -1,13 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { TypstSourceEditor, type TypstSourceEditorProps } from '@pluxel/plugin-typst/tiptap/react'
-import {
-	createTypstSourceProject,
-	type TypstSourceProject,
-} from '@pluxel/plugin-typst/source/browser'
+import { useMounted } from '@mantine/hooks'
+import type { TypstSourceEditorProps } from '@pluxel/plugin-typst/tiptap/react'
 import parserWasm from '@pluxel/plugin-typst/source/parser.wasm?url'
-import { TextSelection } from '@tiptap/pm/state'
 import {
 	ArrowUpRight,
 	FileText,
@@ -19,22 +15,47 @@ import {
 	CircleHelp,
 } from 'lucide-react'
 import { fontFamilies, initialSource } from './document'
+import initialPreviewUrl from '../../../.cache/typst-example/initial.svg?url&no-inline'
 import type { ExampleBlock, ExampleDraft, ThemeVersion } from './protocol'
 import { useTypstRuntime } from './use-runtime'
 import { ExamplePreview } from './preview'
-import '@pluxel/plugin-typst/tiptap/style.css'
 import './style.css'
 
+async function loadEditor() {
+	const [editor, project] = await Promise.all([
+		import('./editor'),
+		import('@pluxel/plugin-typst/source/browser').then(({ createTypstSourceProject }) =>
+			createTypstSourceProject({ files: { 'main.typ': initialSource }, parserWasm }),
+		),
+	])
+	return { ...editor, project }
+}
+
 export function TypstExample() {
+	const mounted = useMounted()
 	const [draft, setDraft] = useState<ExampleDraft>({
 		source: initialSource,
 		revision: 0,
 	})
-	const [project, setProject] = useState<TypstSourceProject>()
+	const [editing, setEditing] = useState<Awaited<ReturnType<typeof loadEditor>>>()
+	const project = editing?.project
 	const [example, setExample] = useState<'typst' | 'hmr'>('typst')
 	const [pane, setPane] = useState<'editor' | 'source'>('editor')
-	const { state, compilation, error, plugins, events, theme, update, restart, stop, replaceTheme } =
-		useTypstRuntime(draft)
+	const {
+		state,
+		compilation,
+		error,
+		plugins,
+		events,
+		theme,
+		update,
+		restart,
+		stop,
+		replaceTheme,
+		font,
+		selectFont,
+	} = useTypstRuntime(draft)
+	const fontInput = useRef<HTMLInputElement>(null)
 	const [selectedBlock, setSelectedBlock] = useState<string>()
 	const [navigation, setNavigation] = useState('')
 	const [validationError, setValidationError] = useState('')
@@ -46,17 +67,20 @@ export function TypstExample() {
 	revision.current = draft.revision
 	const pointer = useRef<{ x: number; y: number } | undefined>(undefined)
 	const previewCurrent =
-		compilation?.revision === draft.revision && compilation.theme === theme && state !== 'updating'
+		compilation?.revision === draft.revision &&
+		compilation.theme === theme &&
+		compilation.font === font &&
+		state !== 'updating'
 
 	useEffect(() => {
 		let active = true
 		let unsubscribe: (() => void) | undefined
-		void createTypstSourceProject({ files: { 'main.typ': initialSource }, parserWasm })
+		void loadEditor()
 			.then((value) => {
 				if (!active) return
-				setProject(value)
-				unsubscribe = value.subscribe(() => {
-					const snapshot = value.snapshot()
+				setEditing(value)
+				unsubscribe = value.project.subscribe(() => {
+					const snapshot = value.project.snapshot()
 					revision.current = snapshot.revision
 					setDraft({ source: snapshot.files['main.typ'] as string, revision: snapshot.revision })
 					setSelectedBlock(undefined)
@@ -100,7 +124,7 @@ export function TypstExample() {
 	function navigateToEditor(block: ExampleBlock) {
 		if (!previewCurrent || !compilation || compilation.revision !== revision.current) return
 		const current = editor.current
-		if (!current) return
+		if (!current || !editing) return
 		setExample('typst')
 		setPane('editor')
 		setSelectedBlock(block.id)
@@ -108,19 +132,14 @@ export function TypstExample() {
 		const snapshotRevision = compilation.revision
 		requestAnimationFrame(() => {
 			if (snapshotRevision !== revision.current || current.isDestroyed) return
-			current.view.dispatch(
-				current.state.tr
-					.setSelection(TextSelection.near(current.state.doc.resolve(block.from)))
-					.setMeta('typst-navigation', true)
-					.scrollIntoView(),
-			)
-			current.view.focus()
+			editing.selectBlock(current.view, block.from)
 		})
 	}
 
 	const stateLabel = {
+		idle: '编辑后自动运行',
 		stopped: '已停止',
-		starting: '正在加载编译器和字体…',
+		starting: font === 'full' ? '正在加载编译器和完整字库…' : '正在启动编译器…',
 		compiling: '正在编译…',
 		updating: '正在热替换插件…',
 		ready: error
@@ -130,15 +149,48 @@ export function TypstExample() {
 				: '等待自动编译…',
 		stopping: '正在释放资源…',
 	}[state]
-	const previewLabel =
-		compilation && (error || validationError || state === 'stopped' || state === 'stopping')
+	const previewLabel = !compilation
+		? '初始示例'
+		: error || validationError || state === 'stopped' || state === 'stopping'
 			? '上次成功结果'
-			: compilation && !previewCurrent
-				? '正在更新 · 保留上次结果'
-				: '点击定位正文块'
+			: previewCurrent
+				? editing
+					? '点击定位正文块'
+					: '排版完成'
+				: '正在更新 · 保留上次结果'
+	const runLabel = state === 'idle' ? '运行示例' : '重新启动'
+	const fontOptions = (
+		<span className="typst-example-font-options">
+			<button type="button" disabled={!mounted} onClick={() => fontInput.current?.click()}>
+				使用本地字体
+			</button>
+			{font !== 'full' && (
+				<button type="button" disabled={!mounted} onClick={() => selectFont('full')}>
+					下载完整文楷（25.6 MB）
+				</button>
+			)}
+			{font !== 'example' && (
+				<button type="button" onClick={() => selectFont('example')}>
+					切回示例字库
+				</button>
+			)}
+		</span>
+	)
 
 	return (
 		<div className="typst-example" data-example={example}>
+			<input
+				hidden
+				ref={fontInput}
+				type="file"
+				accept=".ttf,.otf,.ttc"
+				aria-label="本地排版字体"
+				onChange={(event) => {
+					const file = event.currentTarget.files?.[0]
+					if (file) selectFont(file)
+					event.currentTarget.value = ''
+				}}
+			/>
 			<aside className="typst-example-sidebar">
 				<h1>
 					Examples <span>02</span>
@@ -146,6 +198,7 @@ export function TypstExample() {
 				<nav aria-label="示例列表">
 					<button
 						type="button"
+						disabled={!mounted}
 						aria-current={example === 'typst' ? 'page' : undefined}
 						onClick={() => setExample('typst')}
 					>
@@ -154,8 +207,12 @@ export function TypstExample() {
 					</button>
 					<button
 						type="button"
+						disabled={!mounted}
 						aria-current={example === 'hmr' ? 'page' : undefined}
-						onClick={() => setExample('hmr')}
+						onClick={() => {
+							setExample('hmr')
+							if (state === 'idle') restart()
+						}}
 					>
 						<Workflow aria-hidden="true" />
 						<span>插件热替换</span>
@@ -178,16 +235,17 @@ export function TypstExample() {
 						</span>
 					</div>
 					<div className="typst-example-actions">
-						{state === 'stopped' ? (
+						{state === 'idle' || state === 'stopped' ? (
 							<button
 								type="button"
 								className="typst-example-run"
+								disabled={!mounted}
 								onClick={restart}
-								title="重新启动"
-								aria-label="重新启动"
+								title={runLabel}
+								aria-label={runLabel}
 							>
 								<Play aria-hidden="true" />
-								<span>重新启动</span>
+								<span>{runLabel}</span>
 							</button>
 						) : (
 							<button
@@ -204,6 +262,7 @@ export function TypstExample() {
 						<button
 							type="button"
 							title="恢复示例"
+							disabled={!project}
 							aria-label="恢复示例"
 							onClick={() => {
 								changed({ source: initialSource })
@@ -218,8 +277,9 @@ export function TypstExample() {
 								<CircleHelp aria-hidden="true" />
 							</summary>
 							<div>
-								正文和模板修改后自动排版，点击两边可按正文块对照定位。首次加载 WASM
-								和字体，之后可以离线使用。
+								首次运行会加载
+								WASM。示例用字已内置。排版更多汉字时，可以选用本地字体或下载完整文楷。
+								{fontOptions}
 								<a href="/docs/plugins/rendering/typst#浏览器编译">
 									查看完整说明 <ArrowUpRight aria-hidden="true" />
 								</a>
@@ -239,6 +299,7 @@ export function TypstExample() {
 									type="button"
 									role="tab"
 									id="example-editor-tab"
+									disabled={!mounted}
 									aria-controls="example-editor-panel"
 									aria-selected={pane === 'editor'}
 									onClick={() => setPane('editor')}
@@ -249,6 +310,7 @@ export function TypstExample() {
 									type="button"
 									role="tab"
 									id="example-source-tab"
+									disabled={!mounted}
 									aria-controls="example-source-panel"
 									aria-selected={pane === 'source'}
 									onClick={() => setPane('source')}
@@ -291,9 +353,9 @@ export function TypstExample() {
 									revealRegion(current.view.posAtDOM(selection.anchorNode, selection.anchorOffset))
 								}}
 							>
-								{project && (
-									<TypstSourceEditor
-										project={project}
+								{editing ? (
+									<editing.TypstSourceEditor
+										project={editing.project}
 										path="main.typ"
 										fontFamilies={fontFamilies}
 										editable
@@ -307,6 +369,8 @@ export function TypstExample() {
 											setValidationError(issues.map((issue) => issue.message).join('\n'))
 										}
 									/>
+								) : (
+									<pre className="typst-example-source-preview">{initialSource}</pre>
 								)}
 							</div>
 						</div>
@@ -321,6 +385,7 @@ export function TypstExample() {
 								aria-label="main.typ"
 								spellCheck={false}
 								maxLength={8_000}
+								readOnly={!project}
 								value={draft.source}
 								onChange={(event) => {
 									changed({ source: event.target.value })
@@ -402,25 +467,31 @@ export function TypstExample() {
 						{compilation ? (
 							<ExamplePreview
 								compilation={compilation}
-								navigationEnabled={previewCurrent}
+								fontOptions={
+									font === 'example' && compilation.font === font ? fontOptions : undefined
+								}
+								navigationEnabled={previewCurrent && Boolean(editing)}
 								selectedBlock={selectedBlock}
 								onNavigate={navigateToEditor}
 							/>
 						) : (
-							<div className="typst-example-empty">
-								<span aria-hidden="true">Aa</span>
-								<p>{state === 'stopped' ? '运行已停止，可重新启动。' : stateLabel}</p>
+							<div className="typst-example-initial-preview">
+								<img src={initialPreviewUrl} alt="初始文档的 Typst 排版结果" />
 							</div>
 						)}
 					</section>
 				</div>
 				<p className="typst-example-navigation" aria-live="polite">
-					{compilation && !previewCurrent
-						? '预览为上次结果，更新完成后恢复对照跳转。'
-						: navigation ||
-							(compilation?.blocks.length === 0
-								? '当前源码没有可确认的正文块；可继续编辑源码并查看编译结果。'
-								: '点击正文或预览，双向定位到对应的段落、列表或表格。')}
+					{!compilation
+						? '编辑正文或点击运行，即可实时排版。'
+						: !previewCurrent
+							? '预览为上次结果，更新完成后恢复对照跳转。'
+							: !editing
+								? '编辑器就绪后可点击预览定位正文。'
+								: navigation ||
+									(compilation.blocks.length === 0
+										? '当前源码没有可确认的正文块；可继续编辑源码并查看编译结果。'
+										: '点击正文或预览，双向定位到对应的段落、列表或表格。')}
 				</p>
 				{validationError || error ? (
 					<pre role="alert" className="typst-example-error">

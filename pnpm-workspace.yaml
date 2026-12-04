@@ -79,6 +79,7 @@ catalogs:
     react-server-dom-webpack: ^19.3.1
     readable-stream: 4.8.0
     rolldown: ^1.2.16
+    subset-font: ^2.10.0
     vite-plus: 1.4.0
     wxt: 0.21.5
     unplugin-macros: ^0.23.4
@@ -136,6 +137,8 @@ catalogs:
     # Fumapress generates router declarations against its own Waku release.
     waku: 1.0.0-rc.4
   frontend:
+    '@fontsource-variable/geist': ^5.3.0
+    '@fontsource-variable/jetbrains-mono': ^5.3.0
     '@heroui/react': 3.2.7
     '@heroui/styles': 3.2.7
     '@tailwindcss/node': ^4.3.4
@@ -331,6 +334,7 @@ catalogs:
     '@types/bun': ^1.4.5
     '@types/jsdom': 30.0.0
     '@types/katex': 0.16.8
+    '@types/subset-font': ^2.3.0
     '@types/validate-npm-package-name': ^4.0.2
     '@types/mdast': ^4.0.4
     '@types/mdx': ^2.0.14

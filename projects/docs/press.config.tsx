@@ -142,20 +142,6 @@ const config = defineConfig({
 	loaderOptions: {
 		plugins: [lucideIconsPlugin()],
 	},
-	meta: {
-		root() {
-			return (
-				<>
-					<link rel="preconnect" href="https://fonts.googleapis.com" />
-					<link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-					<link
-						rel="stylesheet"
-						href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&family=JetBrains+Mono:wght@100..800&display=swap"
-					/>
-				</>
-			)
-		},
-	},
 	mode: 'default',
 	preset: 'recommended',
 	renderPage: (props) => <NotebookLayout {...props} />,

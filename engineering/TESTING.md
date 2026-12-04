@@ -81,7 +81,7 @@ docs build/dev 共用 `prepare:docs`，准备 Core/Host/Services/valibot-form/Ty
 
 [`projects/docs/tests/typst.browser.mjs`](../projects/docs/tests/typst.browser.mjs) 由 `vp run pluxel-docs#test:examples --url <Examples URL>` 对已运行 dev/production 页面验收。默认连接已有 Playwright `ws://127.0.0.1:3000`，可用 --ws/PLAYWRIGHT_WS_ENDPOINT 指定，`--artifacts` 保存截图。只释放自己 context/连接；不安装浏览器或关闭共享服务。
 
-Examples 使用同一真实 Host/Typst WASM Worker。浏览器验收覆盖冷启动 WASM 延迟、编辑自动编译、离线页宽/SVG 变化、模板语法恢复、停止/重启、中文、编辑/预览双向定位和旧预览禁跳；主题切换核对 catalog 的 Theme replacement、Report restart、Typst 保留，且正文/undo/redo、Worker 和 WASM/字体请求保持。页面检查入口导航、桌面主编辑区、手机无横向溢出、热替换视图和深色截图，无源码 POST。详细 oracle 由测试脚本维护，Typst `check-wasm` 是较短生命周期回归。
+Examples 首屏展示构建时生成的 Typst 排版结果，编辑、运行或打开热替换演示时启动真实 Host/Typst WASM Worker。浏览器验收检查默认运行零字体下载、缺字提示、本地字体与显式下载的字形，并覆盖首屏资源请求、慢速冷启动、编辑自动编译、离线页宽/SVG 变化、模板语法恢复、停止/重启、中文、编辑/预览双向定位和旧预览禁跳；主题切换核对 catalog 的 Theme replacement、Report restart、Typst 保留，且正文/undo/redo、Worker 和 WASM/字体请求保持。页面检查入口导航、桌面主编辑区、手机无横向溢出、热替换视图和深色截图，无源码 POST。详细 oracle 由测试脚本维护，Typst `check-wasm` 是较短生命周期回归。
 
 Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原生构建由消费仓维护；历史宿主验收见 [Worksplit 记录](records/worksplit-adoption.md)。
 
