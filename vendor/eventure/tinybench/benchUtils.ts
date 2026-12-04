@@ -9,6 +9,15 @@ export type CompletedResult = TaskResultWithStatistics & {
 	state: 'completed' | 'aborted-with-statistics'
 }
 
+type CaptureMode = 'none' | 'native-async' | 'all'
+
+/** Select the matching constructor contract when a benchmark pairs 0.5 and 0.6 artifacts. */
+export function captureOptions(Eventure: { prototype: object }, mode: CaptureMode) {
+	return 'queryListeners' in Eventure.prototype
+		? { captureRejections: mode !== 'none', captureReturnedPromises: mode === 'all' }
+		: { captureRejections: mode }
+}
+
 export const readBenchTime = () => {
 	const value = Number(process.env.BENCH_TIME_MS ?? 1000)
 	if (!Number.isFinite(value) || value <= 0) {
@@ -17,10 +26,10 @@ export const readBenchTime = () => {
 	return value
 }
 
-export const readImportArgs = (scriptName: string) => {
+export const readImportArgs = (task: string) => {
 	const args = process.argv.slice(2)
 	if (args.length > 2) {
-		throw new Error(`Usage: bun ${scriptName} [import | base target]`)
+		throw new Error(`Usage: vp run ${task} [import | base target]`)
 	}
 	return args as [] | [string] | [string, string]
 }

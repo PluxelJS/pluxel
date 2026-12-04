@@ -16,33 +16,20 @@ import { createMemoryStorage } from '../storage/memory'
 
 const facilityFields = new Set(['logtape', 'zenfs', 'tinybase', 'vault', 'events', 'http'])
 const workerFacilityFields = new Set(['tinybase', 'vault', 'events', 'http'])
-const eventFields = new Set([
-	'events',
-	'catchPromiseError',
-	'checkSyncFuncReturnPromise',
-	'errorPolicy',
-])
+const eventFields = new Set(['captureRejections', 'errorPolicy'])
 
 function snapshotEvents(config: EventsServiceConfig | undefined): EventsServiceConfig | undefined {
 	if (config === undefined) return undefined
 	assertCoreConfigObject(config, '[core.events] options', eventFields)
-	const { events, errorPolicy, catchPromiseError, checkSyncFuncReturnPromise } = config
-	if (
-		events !== undefined &&
-		(!Array.isArray(events) ||
-			events.some((event) => !['string', 'number', 'symbol'].includes(typeof event)))
-	)
-		throw new TypeError('[core.events] events must be an array of event keys')
+	const { errorPolicy, captureRejections } = config
 	if (errorPolicy !== undefined && !['silent', 'log', 'throw'].includes(errorPolicy))
 		throw new TypeError('[core.events] errorPolicy must be silent, log or throw')
-	if (catchPromiseError !== undefined && typeof catchPromiseError !== 'boolean')
-		throw new TypeError('[core.events] catchPromiseError must be a boolean')
-	if (checkSyncFuncReturnPromise !== undefined && typeof checkSyncFuncReturnPromise !== 'boolean')
-		throw new TypeError('[core.events] checkSyncFuncReturnPromise must be a boolean')
-	return Object.freeze({
-		...config,
-		...(events === undefined ? {} : { events: Object.freeze([...events]) }),
-	})
+	if (
+		captureRejections !== undefined &&
+		!['none', 'native-async', 'all'].includes(captureRejections)
+	)
+		throw new TypeError('[core.events] captureRejections must be none, native-async or all')
+	return Object.freeze({ ...config })
 }
 
 type CoreStorageFactory = (root: RootContext) => CoreStorage

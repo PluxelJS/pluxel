@@ -19,13 +19,12 @@ export type EventResult<D extends EventDescriptor> = D extends (...args: any[]) 
 
 export type EventListener<D extends EventDescriptor> = (...args: EventArgs<D>) => EventResult<D>
 
-export type UnsubscribeFunction = () => void
 type DisposeSymbol = typeof Symbol extends { readonly dispose: infer S }
 	? S extends symbol
 		? S
 		: symbol
 	: symbol
-export type Unsubscribe = UnsubscribeFunction & {
+export type Unsubscribe = (() => void) & {
 	[K in DisposeSymbol]?: () => void
 }
 
@@ -44,21 +43,10 @@ export interface SubscriptionOptions {
 /** —— 运行时错误策略 —— */
 export type ErrorPolicy = 'silent' | 'log' | 'throw'
 
-/** —— 监听器包裹策略（供 core/listener 与构造参数共享） —— */
-export interface ListenerWrapPolicy {
-	/** 是否捕获/规避异步监听器的 rejection（默认 true） */
-	captureRejections?: boolean
-	/** 是否检查非 async listener 返回的 Promise（默认 false） */
-	captureReturnedPromises?: boolean
-	/** 同步/异步错误处理策略（默认 'log'） */
+/** Options shared by named events and single-event channels. */
+export interface EventureOptions {
+	/** Wrap native async functions by default. Use all for promises returned by ordinary functions. */
+	captureRejections?: 'none' | 'native-async' | 'all'
 	errorPolicy?: ErrorPolicy
-}
-
-/** —— Eventure 构造参数：继承策略类型，附加 logger & 事件预分配 —— */
-export interface EventureOptions<
-	E extends { [K in keyof E]: EventDescriptor } = Record<string | symbol, EventDescriptor>,
-> extends ListenerWrapPolicy {
 	logger?: Logger
-	/** 如果提供，就会在构造时预先为这些事件名分配 listener 数组 */
-	preallocateEvents?: (keyof E)[]
 }

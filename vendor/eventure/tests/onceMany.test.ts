@@ -37,6 +37,31 @@ describe('Eventure once/many', () => {
 			expect(emitter.count('foo')).toBe(0)
 		})
 
+		it('reserves the last invocation across nested emit and an older snapshot', () => {
+			const calls: string[] = []
+			emitter.on('foo', (value) => {
+				if (value === 'outer') emitter.emit('foo', 'inner')
+			})
+			emitter.once('foo', (value) => {
+				calls.push(value)
+				if (value === 'inner') emitter.emit('foo', 'again')
+			})
+			emitter.emit('foo', 'outer')
+			expect(calls).toEqual(['inner'])
+		})
+
+		it('checks the remaining quota after a reentrant predicate', () => {
+			const calls: string[] = []
+			emitter
+				.when('foo', (value) => {
+					if (value === 'outer') emitter.emit('foo', 'inner')
+					return true
+				})
+				.once((value) => calls.push(value))
+			emitter.emit('foo', 'outer')
+			expect(calls).toEqual(['inner'])
+		})
+
 		it('returns an unsubscribe function (manual unsubscribe wins)', () => {
 			const calls: string[] = []
 			const unsub = emitter.once('foo', (m) => calls.push(m))

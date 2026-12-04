@@ -1,4 +1,6 @@
-import { dirname } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import EventEmitter2 from 'eventemitter2'
@@ -7,6 +9,7 @@ import mitt from 'mitt'
 import { Bench, formatNumber } from 'tinybench'
 
 import {
+	captureOptions,
 	readBenchTime,
 	readImportArgs,
 	renderNumber,
@@ -16,8 +19,7 @@ import {
 	resultWithStatistics,
 	writeGitHubMarkdown,
 	type CompletedResult,
-} from './benchUtils'
-import pkg from './package.json'
+} from './benchUtils.ts'
 
 const NAME = 'Eventure'
 const EVENT = 'ping'
@@ -28,7 +30,7 @@ const EXPECTED_COUNT = RUNS * LISTENERS * PAYLOAD.msg.length
 const TIME_MS = readBenchTime()
 const ASYNC_TIME_MS = TIME_MS * 2
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const eventureImports = readImportArgs('./tinybench/onlyEmit.ts')
+const eventureImports = readImportArgs('bench:compare')
 
 type Payload = typeof PAYLOAD
 type Listener = (payload: Payload) => unknown
@@ -36,12 +38,7 @@ type Emitter = {
 	on(event: typeof EVENT, listener: Listener): unknown
 	emit(event: typeof EVENT, payload: Payload): unknown
 }
-type EventureConstructor = new (options?: {
-	captureRejections?: boolean
-	catchPromiseError?: boolean
-	captureReturnedPromises?: boolean
-	checkSyncFuncReturnPromise?: boolean
-}) => Emitter
+type EventureConstructor = new (options?: ReturnType<typeof captureOptions>) => Emitter
 type Candidate = {
 	label: string
 	create: () => Emitter
@@ -54,11 +51,9 @@ const importEventure = async (specifier: string, baseDir?: string) => {
 	return mod.Eventure
 }
 
-const eventureOptions = {
-	captureRejections: false,
-	catchPromiseError: false,
-	captureReturnedPromises: false,
-	checkSyncFuncReturnPromise: false,
+const createCandidate = (label: string, Eventure: EventureConstructor): Candidate => {
+	const options = captureOptions(Eventure, 'none')
+	return { label, create: () => new Eventure(options) }
 }
 
 const eventureCandidates = await (async () => {
@@ -69,27 +64,16 @@ const eventureCandidates = await (async () => {
 			importEventure(targetImport),
 		])
 		return [
-			{
-				label: `${NAME} base`,
-				create: () => new BaselineEventure(eventureOptions),
-			},
-			{
-				label: `${NAME} PR`,
-				create: () => new TargetEventure(eventureOptions),
-			},
-		] satisfies Candidate[]
+			createCandidate(`${NAME} base`, BaselineEventure),
+			createCandidate(`${NAME} PR`, TargetEventure),
+		]
 	}
 
 	const Eventure =
 		eventureImports.length === 1
 			? await importEventure(eventureImports[0])
 			: await importEventure('../dist/index.mjs', __dirname)
-	return [
-		{
-			label: NAME,
-			create: () => new Eventure(eventureOptions),
-		},
-	] satisfies Candidate[]
+	return [createCandidate(NAME, Eventure)]
 })()
 
 const pairedEventureCandidates =
@@ -137,11 +121,18 @@ const candidates =
 let checksum = 0
 
 const title = `${NAME} emit benchmark`
-const referenceVersions = [
-	`EventEmitter3 ${pkg.dependencies.eventemitter3}`,
-	`EventEmitter2 ${pkg.dependencies.eventemitter2}`,
-	`mitt ${pkg.dependencies.mitt}`,
-].join(', ')
+const require = createRequire(import.meta.url)
+const referenceVersions = ['eventemitter3', 'eventemitter2', 'mitt']
+	.map((name) => {
+		const path = require.resolve
+			.paths(name)
+			?.map((dir) => join(dir, name, 'package.json'))
+			.find(existsSync)
+		if (!path) throw new Error(`Missing manifest for benchmark dependency ${name}`)
+		const { version } = JSON.parse(readFileSync(path, 'utf8'))
+		return `${name} ${version}`
+	})
+	.join(', ')
 const toNs = (ms: number) => ms * 1_000_000
 const x100kEmitsPerSecond = (result: CompletedResult) => result.throughput.mean
 const emitsPerSecond = (result: CompletedResult) => x100kEmitsPerSecond(result) * RUNS

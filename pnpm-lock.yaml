@@ -480,6 +480,12 @@ catalogs:
     elysia:
       specifier: 2.0.0-rc.5
       version: 2.0.0-rc.5
+    eventemitter2:
+      specifier: ^6.4.9
+      version: 6.4.9
+    eventemitter3:
+      specifier: ^5.0.4
+      version: 5.0.4
     fdir:
       specifier: ^6.5.0
       version: 6.5.0
@@ -495,6 +501,9 @@ catalogs:
     miniflare:
       specifier: 5.20261117.0-beta
       version: 5.20261117.0-beta
+    mitt:
+      specifier: ^3.0.1
+      version: 3.0.1
     playwright:
       specifier: 1.64.1
       version: 1.64.1
@@ -514,8 +523,8 @@ catalogs:
       specifier: ^7.8.6
       version: 7.8.6
     tinybench:
-      specifier: ^6.2.3
-      version: 6.2.3
+      specifier: ^6.2.5
+      version: 6.2.5
     tsx:
       specifier: ^4.23.15
       version: 4.23.15
@@ -1387,7 +1396,7 @@ importers:
         version: 26.6.6
       tinybench:
         specifier: catalog:dev
-        version: 6.2.3
+        version: 6.2.5
       vite-plus:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
@@ -1487,7 +1496,7 @@ importers:
         version: 1.2.16
       tinybench:
         specifier: catalog:dev
-        version: 6.2.3
+        version: 6.2.5
       tsx:
         specifier: catalog:dev
         version: 4.23.15
@@ -3925,6 +3934,18 @@ importers:
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
+      eventemitter2:
+        specifier: catalog:dev
+        version: 6.4.9
+      eventemitter3:
+        specifier: catalog:dev
+        version: 5.0.4
+      mitt:
+        specifier: catalog:dev
+        version: 3.0.1
+      tinybench:
+        specifier: catalog:dev
+        version: 6.2.5
       typescript:
         specifier: catalog:dev
         version: 7.0.2
@@ -8950,7 +8971,6 @@ packages:
     resolution: {integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==}
     engines: {node: '>=18'}
 
-
   cross-env@10.1.0:
     resolution: {integrity: sha512-GsYosgnACZTADcmEyJctkJIoqAhHjttw7RsFrVoJNXbsWWqaq6Ym+7kZjq6mS45O0jij6vtiReppKQEtqWy6Dw==}
     engines: {node: '>=20'}
@@ -9352,6 +9372,9 @@ packages:
   event-target-shim@5.0.1:
     resolution: {integrity: sha512-i/2XbnSz/uxRCU6+NdVJgKWDTM427+MqYbkQzD321DuCQJUqOuJKIA0IM2+W2xtYHdKOmZ4dR6fExsd4SXL+WQ==}
     engines: {node: '>=6'}
+
+  eventemitter2@6.4.9:
+    resolution: {integrity: sha512-JEPTiaOt9f04oa6NOkc4aH+nVp5I3wEjpHbIPqfgCdD5v5bUzy7xQqwcVO2aDQgOWhI28da57HksMrzK9HlRxg==}
 
   eventemitter3@5.0.4:
     resolution: {integrity: sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==}
@@ -10347,6 +10370,9 @@ packages:
   minizlib@3.1.0:
     resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
     engines: {node: '>= 18'}
+
+  mitt@3.0.1:
+    resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
 
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
@@ -11540,6 +11566,10 @@ packages:
 
   tinybench@6.2.3:
     resolution: {integrity: sha512-Al01C2JIBnO2CXCAPbpAl6sUiOZHeThGtHYNTa51JRw9PyWOCdr+9Ong05R4qg/Sk3+H645E8ov1h2c58ityNw==}
+    engines: {node: '>=20.0.0'}
+
+  tinybench@6.2.5:
+    resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
     engines: {node: '>=20.0.0'}
 
   tinyexec@1.3.1:
@@ -16159,7 +16189,6 @@ snapshots:
 
   cookie@1.1.1: {}
 
-
   cross-env@10.1.0:
     dependencies:
       '@epic-web/invariant': 1.0.0
@@ -16499,6 +16528,8 @@ snapshots:
       '@types/estree': 1.0.10
 
   event-target-shim@5.0.1: {}
+
+  eventemitter2@6.4.9: {}
 
   eventemitter3@5.0.4: {}
 
@@ -17733,6 +17764,8 @@ snapshots:
   minizlib@3.1.0:
     dependencies:
       minipass: 7.1.3
+
+  mitt@3.0.1: {}
 
   mlly@1.8.2:
     dependencies:
@@ -19077,6 +19110,8 @@ snapshots:
       zod: 4.6.7
 
   tinybench@6.2.3: {}
+
+  tinybench@6.2.5: {}
 
   tinyexec@1.3.1: {}
 

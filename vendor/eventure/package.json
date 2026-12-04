@@ -1,6 +1,6 @@
 {
 	"name": "eventure",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"type": "module",
 	"main": "./dist/index.cjs",
 	"module": "./dist/index.mjs",
@@ -15,7 +15,10 @@
 		"./package.json": "./package.json"
 	},
 	"files": [
-		"dist"
+		"dist",
+		"API.md",
+		"CHANGELOG.md",
+		"PERFORMANCE.md"
 	],
 	"keywords": [
 		"event",
@@ -28,12 +31,9 @@
 	},
 	"license": "Apache-2.0",
 	"scripts": {
-		"dev": "bun run --hot ./src/index.ts",
+		"dev": "vp pack --watch",
 		"test": "vp run check-tests",
 		"build": "vp run compile",
-		"bench:onlyEmit": "bun ./tinybench/onlyEmit.ts",
-		"bench:compare": "bun ./tinybench/onlyEmit.ts",
-		"bench:api": "bun ./tinybench/apiRegression.ts",
 		"prepublishOnly": "vp run compile",
 		"lint": "vp lint",
 		"format:check": "vp fmt --check .",
@@ -42,9 +42,13 @@
 	},
 	"devDependencies": {
 		"@types/node": "catalog:types",
+		"eventemitter2": "catalog:dev",
+		"eventemitter3": "catalog:dev",
+		"mitt": "catalog:dev",
+		"tinybench": "catalog:dev",
 		"typescript": "catalog:dev",
-		"vitest": "catalog:test",
-		"vite-plus": "catalog:build"
+		"vite-plus": "catalog:build",
+		"vitest": "catalog:test"
 	},
 	"publishConfig": {
 		"exports": {
