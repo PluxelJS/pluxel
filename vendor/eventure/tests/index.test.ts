@@ -195,24 +195,37 @@ describe('Eventure core', () => {
 		expect(emitter.listeners('syncEvt')).toEqual([])
 	})
 
-	it('keeps core state available to subclasses', () => {
+	it('lets subclasses reorder a snapshot without changing which registration is removed', () => {
 		class InspectableEventure extends Eventure<Events> {
-			public rawCount(event: keyof Events) {
-				return this._readListeners(event).length
+			reversed() {
+				return this.listeners('syncEvt').reverse()
 			}
 		}
 		class InspectableChannel extends EvtChannel<[number]> {
-			public rawCount() {
-				return this._listeners.length
+			readonly subscriptions = new Set<() => void>()
+
+			reversed() {
+				return this.listeners().reverse()
 			}
 		}
 
-		const local = new InspectableEventure({ logger: silentLogger })
-		local.on('syncEvt', () => {})
-		expect(local.rawCount('syncEvt')).toBe(1)
-
+		const events = new InspectableEventure({ logger: silentLogger })
 		const channel = new InspectableChannel({ logger: silentLogger })
-		channel.on(() => {})
-		expect(channel.rawCount()).toBe(1)
+		const first = vi.fn()
+		const second = vi.fn()
+		const offEvent = events.on('syncEvt', first)
+		channel.subscriptions.add(channel.on(first))
+		events.on('syncEvt', second)
+		channel.on(second)
+		expect(events.reversed()).toEqual([second, first])
+		expect(channel.reversed()).toEqual([second, first])
+		offEvent()
+		for (const off of channel.subscriptions) off()
+		events.emit('syncEvt', 1, 'a')
+		channel.emit(2)
+		expect(first).not.toHaveBeenCalled()
+		expect(second.mock.calls).toEqual([[1, 'a'], [2]])
+		expect('_readListeners' in events).toBe(false)
+		expect('_listeners' in channel).toBe(false)
 	})
 })

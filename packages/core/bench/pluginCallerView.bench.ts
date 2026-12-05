@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { BasePlugin, Plugin, type PluginDefinitionAddress } from '@pluxel/core'
 import { consumePluginDefinitionCandidate, requirePluginService } from '@pluxel/core/internal'
 import { createCoreInternalTestContext } from '@pluxel/core/internal/test'
@@ -36,6 +37,16 @@ const consumerDefinition = Object.freeze({
 // oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class CallerViewBenchProvider extends BasePlugin {
 	value = 1
+	readonly events = this.ctx.events.group((channel) => ({
+		changed: channel<readonly [value: number]>(),
+		closed: channel<readonly []>(),
+	}))
+	readonly changed = this.events.changed
+	readonly closed = this.events.closed
+
+	get eventsByGetter() {
+		return { changed: this.changed, closed: this.closed }
+	}
 
 	read(): number {
 		return this.value
@@ -115,6 +126,77 @@ if (uniqueLiveViews !== 1 || viewsPerEdge !== 1) {
 
 let sink = 0
 const bench = new Bench({ time: timeMs, warmupTime: warmupTimeMs })
+const channel = facade.changed
+const events = facade.events
+assert.equal(events.changed, channel)
+let delivered = 0
+channel.on((value) => {
+	delivered += value
+})
+const checkChannel = {
+	beforeEach() {
+		delivered = 0
+	},
+	afterEach() {
+		assert.equal(delivered, syncBatch)
+	},
+}
+bench.add(
+	'provider channel emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) raw.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'injected channel emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) facade.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'cached injected channel emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) channel.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'provider grouped emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) raw.events.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'injected grouped emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) facade.events.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'cached injected group emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) events.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'provider grouping getter emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) raw.eventsByGetter.changed.emit(1)
+	},
+	checkChannel,
+)
+bench.add(
+	'injected grouping getter emit',
+	() => {
+		for (let i = 0; i < syncBatch; i++) facade.eventsByGetter.changed.emit(1)
+	},
+	checkChannel,
+)
 bench.add('raw property read', () => {
 	for (let i = 0; i < syncBatch; i++) sink += raw.value
 })
@@ -151,6 +233,31 @@ try {
 		return (task.result.latency.mean * 1_000) / batch
 	}
 	const rows = [
+		{
+			path: 'named channel emit',
+			raw: latencyUs('provider channel emit', syncBatch),
+			facade: latencyUs('injected channel emit', syncBatch),
+		},
+		{
+			path: 'cached named channel emit',
+			raw: latencyUs('provider channel emit', syncBatch),
+			facade: latencyUs('cached injected channel emit', syncBatch),
+		},
+		{
+			path: 'grouped channel emit',
+			raw: latencyUs('provider grouped emit', syncBatch),
+			facade: latencyUs('injected grouped emit', syncBatch),
+		},
+		{
+			path: 'cached group, member emit',
+			raw: latencyUs('provider grouped emit', syncBatch),
+			facade: latencyUs('cached injected group emit', syncBatch),
+		},
+		{
+			path: 'grouping getter, member emit',
+			raw: latencyUs('provider grouping getter emit', syncBatch),
+			facade: latencyUs('injected grouping getter emit', syncBatch),
+		},
 		{
 			path: 'property read',
 			raw: latencyUs('raw property read', syncBatch),

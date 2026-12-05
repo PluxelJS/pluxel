@@ -487,6 +487,52 @@ const cases: ApiCase[] = [
 		},
 	},
 	{
+		name: 'eventure.emit.mixed-arities',
+		runs: 100_000,
+		expected: 500_000,
+		setup: (candidate) => {
+			const emitter = candidate.createEventure()
+			let count = 0
+			emitter.on('tick', () => count++)
+			emitter.on('message', (data) => (count += data.msg.length))
+			emitter.on('point', (x, y) => (count += x + y))
+			emitter.on('color', (r, g, b) => (count += r + g + b))
+			emitter.on('rect', (x, y, width, height) => (count += x + y + width + height))
+			return {
+				run() {
+					count = 0
+					for (let i = 0; i < 20_000; i++) {
+						emitter.emit('tick')
+						emitter.emit('message', PAYLOAD)
+						emitter.emit('point', 1, 2)
+						emitter.emit('color', 1, 2, 3)
+						emitter.emit('rect', 1, 2, 3, 4)
+					}
+				},
+				value: () => count,
+			}
+		},
+	},
+	{
+		name: 'channel.emit.single-listener',
+		runs: 100_000,
+		expected: 500_000,
+		setup: (candidate) => {
+			const channel = candidate.createChannel()
+			let count = 0
+			channel.on((data) => {
+				count += data.msg.length
+			})
+			return {
+				run() {
+					count = 0
+					for (let i = 0; i < 100_000; i++) channel.emit(PAYLOAD)
+				},
+				value: () => count,
+			}
+		},
+	},
+	{
 		name: 'channel.emit.one-arg',
 		runs: 100_000,
 		expected: 1_000_000,

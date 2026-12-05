@@ -1,7 +1,6 @@
 import {
 	BasePlugin,
 	definePluginRef,
-	EvtChannel,
 	Plugin,
 	PluginPart,
 	type PluginAttachmentContext,
@@ -17,7 +16,8 @@ import { expect, it, vi } from 'vitest'
 
 @Plugin({ forkable: true })
 class Chat extends BasePlugin {
-	readonly messages = new EvtChannel<readonly [string]>(this.ctx)
+	readonly events = this.ctx.events.group((channel) => ({ messages: channel<readonly [string]>() }))
+	readonly messages = this.events.messages
 
 	caller() {
 		return this.ctx.caller
@@ -45,7 +45,7 @@ class ChatRoutes extends PluginPart<Weather> {
 			expect(chat.caller()).toBe(ctx)
 			this.contexts.push(ctx)
 			this.providers.push(chat)
-			chat.messages.on((message) => {
+			chat.events.messages.on((message) => {
 				this.messages.push(message)
 			})
 			return {
@@ -94,6 +94,8 @@ it('changes registrations on provider arrival, replacement and recovery while re
 	host.restart(Chat)
 	await host.commit()
 	const nextChat = host.require(Chat)
+	expect(firstChat.messages.count()).toBe(0)
+	expect(nextChat.messages.count()).toBe(2)
 	nextChat.messages.emit('second')
 	for (const part of [weather.first, weather.second]) {
 		expect(part.cleanups).toBe(1)

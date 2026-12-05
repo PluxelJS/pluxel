@@ -10,10 +10,15 @@ export function normalizeTimes(times: number): number {
 	return times
 }
 
+export function assertGuardPredicate(predicate: unknown): void {
+	if (typeof predicate !== 'function') throw new TypeError('when requires a predicate function')
+}
+
 export function combineGuardPredicate<D extends EventDescriptor>(
 	left: GuardPredicate<D> | undefined,
 	right: GuardPredicate<D>,
 ): GuardPredicate<D> {
+	assertGuardPredicate(right)
 	if (left === undefined) return right
 	return (...args) => {
 		const matched = left(...args)

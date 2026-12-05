@@ -1,5 +1,5 @@
 import { Eventure, EvtChannel, type SubscriptionOptions } from 'eventure'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { silentLogger } from './testUtils'
 
@@ -61,6 +61,35 @@ describe.each(harnesses)('at scope ($name)', ({ create }) => {
 
 		expect(h.emit('x')).toBe(4)
 		expect(calls).toEqual(['A:x', 'B:x', 'C:x', 'D:x'])
+	})
+
+	it('rejects invalid positions before registration without disturbing existing listeners', () => {
+		const existing = vi.fn()
+		h.on(existing)
+		// @ts-expect-error at() accepts a position directly.
+		expect(() => h.at({ at: 0 })).toThrow(/position/)
+		expect(() => h.at(Infinity)).toThrow(/finite number/)
+		expect(() => h.at(() => NaN).on(vi.fn())).toThrow(/finite number/)
+		expect(h.emit('kept')).toBe(1)
+		expect(existing).toHaveBeenCalledWith('kept')
+	})
+
+	it('inserts into the live list after a position resolver changes registrations', () => {
+		const calls: string[] = []
+		const original = h.on(() => calls.push('original'))
+		const off = h
+			.at(({ count }) => {
+				expect(count).toBe(1)
+				original()
+				h.on(() => calls.push('inner first'))
+				h.on(() => calls.push('inner second'))
+				return 2
+			})
+			.on(() => calls.push('outer'))
+		expect(h.emit('change')).toBe(3)
+		expect(calls).toEqual(['inner first', 'inner second', 'outer'])
+		off()
+		expect(h.count()).toBe(2)
 	})
 
 	it('supports front/back and resolver positions', () => {

@@ -5,17 +5,19 @@ import {
 	insertListenerCopy,
 	createWrapHelper,
 	resolveEventureOptions,
+	EMPTY_LISTENERS,
 	ORIGFUNC,
 	onSyncError,
 } from './core/listener'
 import {
 	encodeListenerPosition,
+	subscriptionSignal,
 	normalizeMaxListeners,
 	noopSubscription,
 	POS_BACK,
 	POS_FRONT,
 	type PositionKind,
-	resolveInsertIndex,
+	resolveListenerPosition,
 	type Subscription,
 	type Subscriptions,
 	createSubscription,
@@ -36,7 +38,12 @@ import {
 	fireAsyncFromListeners,
 	fireFromListeners,
 } from './ext/fireShared'
-import { createLimitedListener, type GuardPredicate, normalizeTimes } from './ext/limitSingle'
+import {
+	assertGuardPredicate,
+	createLimitedListener,
+	type GuardPredicate,
+	normalizeTimes,
+} from './ext/limitSingle'
 import { waitForSingle, type WaitForOptions, type WaitForPromise } from './ext/waitForSingle'
 import { runWaterfall, type WaterfallArgs, type WaterfallResult } from './ext/waterfallShared'
 import type { Logger } from './logger'
@@ -60,16 +67,14 @@ type WFKeys<E extends IEventMap<E>> = {
 
 export type { EventurePosition, EventureScope } from './eventureScope'
 
-const EMPTY_LISTENERS: readonly EventListener<any>[] = []
-
 interface ListenerGroup {
-	listeners: ((...args: any[]) => any)[]
+	listeners: readonly ((...args: any[]) => any)[]
 	subscriptions: Subscriptions
 }
 
 export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDescriptor>> {
 	// 事件 → 监听器列表（不可变写入，emit 避免 slice）
-	private _listeners = new Map<keyof E, ListenerGroup>()
+	#listeners = new Map<keyof E, ListenerGroup>()
 
 	protected _maxListeners = 10
 	get maxListeners() {
@@ -95,8 +100,8 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		onSyncError(err, this._errorPolicy, this._logger)
 	}
 
-	protected _readListeners<K extends keyof E>(event: K): EventListener<E[K]>[] {
-		return (this._listeners.get(event)?.listeners ?? EMPTY_LISTENERS) as EventListener<E[K]>[]
+	#readListeners<K extends keyof E>(event: K): readonly EventListener<E[K]>[] {
+		return this.#listeners.get(event)?.listeners ?? EMPTY_LISTENERS
 	}
 
 	protected _insert<K extends keyof E>(
@@ -108,9 +113,8 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 	): Unsubscribe {
 		if (posKind === POS_BACK) return this._append(event, fn, signal)
 		if (signal?.aborted === true) return noopSubscription
-		const count = this._listeners.get(event)?.listeners.length ?? 0
-		const position =
-			posKind === POS_FRONT ? 0 : resolveInsertIndex(count, posValue, { count, event })
+		const count = this.#listeners.get(event)?.listeners.length ?? 0
+		const position = posKind === POS_FRONT ? 0 : resolveListenerPosition(posValue, { count, event })
 		return this.registerListener(event, fn, position, signal)
 	}
 
@@ -129,7 +133,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		signal?: AbortSignal,
 	): Unsubscribe {
 		if (signal?.aborted === true) return noopSubscription
-		const live = this._listeners.get(event)
+		const live = this.#listeners.get(event)
 		const count = live?.listeners.length ?? 0
 		const index = position === undefined ? count : Math.min(position, count)
 		const subscription = createSubscription(this.removeSubscription, event, signal)
@@ -138,7 +142,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 			live.listeners = next
 			live.subscriptions = insertSubscription(live.subscriptions, index, subscription)
 		} else {
-			this._listeners.set(event, { listeners: next, subscriptions: subscription })
+			this.#listeners.set(event, { listeners: next, subscriptions: subscription })
 		}
 
 		const maxListeners = this._maxListeners
@@ -175,13 +179,14 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		}
 
 		// A warning can emit before the registration method hands back its unsubscribe handle.
-		let unsubscribe: Unsubscribe = () => {
+		let unsubscribe = () => {
 			this._offRegistered(event, fn)
 		}
 		const fn = createLimitedListener(wrapped, times, predicate, () => unsubscribe())
 		Object.defineProperty(fn, ORIGFUNC, { value: listener, writable: false })
-		unsubscribe = this._insert(event, fn, posKind, posValue, signal)
-		return unsubscribe
+		const subscription = this._insert(event, fn, posKind, posValue, signal)
+		unsubscribe = subscription
+		return subscription
 	}
 
 	public on<K extends keyof E>(
@@ -189,7 +194,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		listener: EventListener<E[K]>,
 		options?: SubscriptionOptions,
 	): Unsubscribe {
-		return this._append(event, this._wrap(listener), options?.signal)
+		return this._append(event, this._wrap(listener), subscriptionSignal(options))
 	}
 
 	/** 移除单个监听器；返回是否真的移除了一个条目 */
@@ -206,7 +211,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		listener: EventListener<E[K]>,
 		exact: boolean,
 	): boolean {
-		const group = this._listeners.get(event)
+		const group = this.#listeners.get(event)
 		if (!group) return false
 		const prev = group.listeners
 		for (let i = 0; i < prev.length; i++) {
@@ -222,14 +227,14 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 	}
 
 	private readonly removeSubscription = (event: keyof E, subscription: Subscription): void => {
-		const live = this._listeners.get(event)
+		const live = this.#listeners.get(event)
 		if (!live) return
 		const index = locateSubscription(live.subscriptions, subscription)
 		if (index >= 0) this.detachListener(event, live, index)
 	}
 
 	private detachListener(event: keyof E, live: ListenerGroup, index: number): void {
-		if (live.listeners.length === 1) this._listeners.delete(event)
+		if (live.listeners.length === 1) this.#listeners.delete(event)
 		else {
 			live.listeners = copyWithoutIndex(live.listeners, index)
 			live.subscriptions = withoutSubscription(live.subscriptions, index)!
@@ -238,123 +243,67 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 
 	public clear(event?: keyof E): void {
 		if (event === undefined) {
-			const previous = this._listeners
-			this._listeners = new Map()
+			const previous = this.#listeners
+			this.#listeners = new Map()
 			finishAll(previous.values(), (group) => endSubscriptions(group.subscriptions))
 		} else {
-			const previous = this._listeners.get(event)
-			this._listeners.delete(event)
+			const previous = this.#listeners.get(event)
+			this.#listeners.delete(event)
 			if (previous) endSubscriptions(previous.subscriptions)
 		}
 	}
 
-	/** —— emit ——（读取不可变快照，热路径零分配 & 无 slice） */
 	public emit<K extends keyof E>(event: K, ...args: EventArgs<E[K]>): number {
-		const fns: readonly ((...payload: any[]) => unknown)[] | undefined =
-			this._listeners.get(event)?.listeners
-		if (!fns || fns.length === 0) return 0
+		const listeners: readonly ((...payload: any[]) => unknown)[] | undefined =
+			this.#listeners.get(event)?.listeners
+		if (!listeners || listeners.length === 0) return 0
 
-		const len = fns.length
-		switch (args.length) {
-			case 0:
-				for (let i = 0; i < len; i++) {
-					try {
-						const fn = fns[i]!
-						fn()
-					} catch (err) {
-						this._onSyncError(err)
+		const count = listeners.length
+		// Advance before invoking so a handled error resumes at the next listener in this snapshot.
+		let nextIndex = 0
+		do {
+			try {
+				if (args.length === 1) {
+					const arg = args[0]
+					while (nextIndex < count) {
+						const listener = listeners[nextIndex++]!
+						listener(arg)
+					}
+				} else {
+					while (nextIndex < count) {
+						const listener = listeners[nextIndex++]!
+						listener(...args)
 					}
 				}
-				break
-			case 1: {
-				const arg0 = args[0]!
-				for (let i = 0; i < len; i++) {
-					try {
-						const fn = fns[i]!
-						fn(arg0)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
+			} catch (err) {
+				this._onSyncError(err)
 			}
-			case 2: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				for (let i = 0; i < len; i++) {
-					try {
-						const fn = fns[i]!
-						fn(arg0, arg1)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			case 3: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				const arg2 = args[2]!
-				for (let i = 0; i < len; i++) {
-					try {
-						const fn = fns[i]!
-						fn(arg0, arg1, arg2)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			case 4: {
-				const arg0 = args[0]!
-				const arg1 = args[1]!
-				const arg2 = args[2]!
-				const arg3 = args[3]!
-				for (let i = 0; i < len; i++) {
-					try {
-						const fn = fns[i]!
-						fn(arg0, arg1, arg2, arg3)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-				break
-			}
-			default:
-				for (let i = 0; i < len; i++) {
-					try {
-						Reflect.apply(fns[i]!, undefined, args)
-					} catch (err) {
-						this._onSyncError(err)
-					}
-				}
-		}
-		return len
+		} while (nextIndex < count)
+		return count
 	}
 
 	public emitAll<K extends keyof E>(
 		event: K,
 		...args: EventArgs<E[K]>
 	): Promise<Awaited<EventResult<E[K]>>[]> {
-		return emitAllFromListeners(this._listeners.get(event)?.listeners, args)
+		return emitAllFromListeners(this.#listeners.get(event)?.listeners, args)
 	}
 
 	public emitSettled<K extends keyof E>(
 		event: K,
 		...args: EventArgs<E[K]>
 	): Promise<EmitSettledRecord<EventListener<E[K]>, Awaited<EventResult<E[K]>>>[]> {
-		return emitSettledFromListeners(this._listeners.get(event)?.listeners, args)
+		return emitSettledFromListeners(this.#listeners.get(event)?.listeners, args)
 	}
 
-	/** 观测/诊断工具：保持只读快照 */
 	public count(event: keyof E): number {
-		return this._listeners.get(event)?.listeners.length ?? 0
+		return this.#listeners.get(event)?.listeners.length ?? 0
 	}
 	public events(): (keyof E)[] {
-		return Array.from(this._listeners.keys())
+		return Array.from(this.#listeners.keys())
 	}
 	public listeners<K extends keyof E>(event: K): EventListener<E[K]>[] {
-		return this._listeners.get(event)?.listeners.slice() ?? []
+		return this.#listeners.get(event)?.listeners.slice() ?? []
 	}
 
 	public once<K extends keyof E>(
@@ -362,7 +311,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		listener: EventListener<E[K]>,
 		options?: SubscriptionOptions,
 	): Unsubscribe {
-		return this._add(event, listener, 1, POS_BACK, 0, undefined, options?.signal)
+		return this._add(event, listener, 1, POS_BACK, 0, undefined, subscriptionSignal(options))
 	}
 
 	public many<K extends keyof E>(
@@ -372,7 +321,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		options?: SubscriptionOptions,
 	): Unsubscribe {
 		normalizeTimes(times)
-		return this._add(event, listener, times, POS_BACK, 0, undefined, options?.signal)
+		return this._add(event, listener, times, POS_BACK, 0, undefined, subscriptionSignal(options))
 	}
 
 	protected _scope<K extends keyof E>(
@@ -393,6 +342,7 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 	}
 
 	public when<K extends keyof E>(event: K, predicate: GuardPredicate<E[K]>): EventureScope<E, K> {
+		assertGuardPredicate(predicate)
 		return this._scope(event, POS_BACK, 0, predicate)
 	}
 
@@ -414,27 +364,27 @@ export class Eventure<E extends IEventMap<E> = Record<string | symbol, EventDesc
 		event: K,
 		...args: EventArgs<E[K]>
 	): Awaitable<ChainResult<E[K]>> {
-		return runChain<E[K]>(this._readListeners(event), args)
+		return runChain<E[K]>(this.#readListeners(event), args)
 	}
 
 	public fire<K extends keyof E>(
 		event: K,
 		...args: EventArgs<E[K]>
 	): Generator<FireSyncRecord<E[K]>> {
-		return fireFromListeners(this._readListeners(event), args)
+		return fireFromListeners(this.#readListeners(event), args)
 	}
 
 	public fireAsync<K extends keyof E>(
 		event: K,
 		...args: EventArgs<E[K]>
 	): AsyncGenerator<FireAsyncRecord<E[K]>> {
-		return fireAsyncFromListeners(this._readListeners(event), args)
+		return fireAsyncFromListeners(this.#readListeners(event), args)
 	}
 
 	public waterfall<K extends WFKeys<E>>(
 		event: K,
 		...args: WaterfallArgs<E[K]>
 	): WaterfallResult<E[K]> {
-		return runWaterfall<E[K]>(this._readListeners(event), args)
+		return runWaterfall<E[K]>(this.#readListeners(event), args)
 	}
 }

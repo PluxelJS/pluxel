@@ -12,7 +12,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 - **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、用 `optional` 读取初始化所需的可选依赖，用 `attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
 - **[生命周期与清理](./lifecycle.md)**：通过 `init()` 钩子启动后台任务，使用 `ctx.effects.defer()` 登记资源释放回调，确保热重载与退出时无泄漏。
 - **[配置模型](./configuration.md)**：使用 Valibot Schema 统一定义配置类型、默认值、运行时校验与 Workbench 管理表单。
-- **[事件通知](./events.md)**：利用 `ctx.events` 广播或订阅跨插件事件，松耦合串联业务流程。
+- **事件通知**　用 `ctx.events.channel()` 或 `ctx.events.group(...)` 声明提供方的具名通道。宿主范围的通知用 `ctx.events.emit(name, ...)` 广播。 [事件指南](./events.md)
 - **[结构化日志](./logging.md)**：使用 `ctx.logger` 输出携带上下文的结构化日志，方便本地调试与运维排查。
 - **[受管出站 HTTP](./outbound-http.md)**：通过 `ctx.wretch` 或 `ctx.fetch` 请求外部服务，沿用宿主的代理和出站限制。
 - **插件状态与文件**　用 TinyBase 保存节点状态，用 `ctx.fs()` 读写文件。需要跨重启恢复时，在打开资源时请求持久后端。 [TinyBase](./tinybase.md) · [文件系统](./fs.md)

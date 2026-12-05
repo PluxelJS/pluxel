@@ -27,7 +27,7 @@
 
 原 `WFKeys`、`EventureSplit` 和 `EvtChannelSplit` 用于内部参数推导。函数型事件的参数可直接取 `Parameters<D>`，其中 waterfall 描述符的最后一项为终结函数。
 
-扩展命名事件容器的子类可用 `this._readListeners(event)` 读取当前快照。原 `_listeners` 对象已改为私有存储。
+本工作区的子类通过 `count()` 查询注册数，通过 `listeners()` 获取可独立排序的副本。命名事件传入事件名。使用过 `_readListeners` 或 `_listeners` 的子类应迁移到这两个公开入口。
 
 ### 行为变化
 

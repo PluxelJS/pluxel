@@ -94,7 +94,7 @@ function createCoreRuntime(
 		() => new VaultRuntime(root, vaultConfig, () => requireCoreFilesystem(root)),
 	)
 	const http = lazy('outbound HTTP', () => createOutboundHttpRuntime(root, httpConfig))
-	const events = lazy('events', () => createEventsBackend(root, eventsConfig))
+	const getEventsBackend = lazy('events', () => createEventsBackend(root, eventsConfig))
 	const configService = lazy('configuration', () =>
 		config.createConfigService ? config.createConfigService(root) : new ConfigService(root),
 	)
@@ -133,9 +133,7 @@ function createCoreRuntime(
 		get http() {
 			return http()
 		},
-		get events() {
-			return events()
-		},
+		getEventsBackend,
 		get config() {
 			return configService()
 		},

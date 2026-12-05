@@ -110,16 +110,8 @@ export type {
 	RuntimeUpdateCommitSummary,
 } from './plugins'
 
-export {
-	EvtChannel,
-	PASS,
-	chainFrom,
-	fireFrom,
-	fireAsyncFrom,
-	waterfallFrom,
-	type ChainResult,
-} from './services'
-export type { Events, EventsService, EventsServiceConfig, EventsWhenGuard } from './services'
+export { PASS, type ChainResult, type EvtChannel } from './services'
+export type { Events, EventsService, EventsServiceConfig } from './services'
 export type { Cleanup, DisposableLike, Effects, EffectsScope } from './services'
 
 export {

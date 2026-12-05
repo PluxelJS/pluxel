@@ -1,11 +1,7 @@
 import type { Context, RootContext } from './Context'
 import { LoggerService, type ContextLogger } from '../logger/LoggerService'
 import { EffectsService, type EffectsScope } from '../services/effects/EffectsService'
-import {
-	createEventsServiceView,
-	type createEventsBackend,
-	type EventsService,
-} from '../services/events/EventsService'
+import { EventsServiceView, type createEventsBackend } from '../services/events/EventsService'
 import type { ConfigService } from '../services/config/ConfigService'
 import type { PluginService } from '../plugins/runtime/PluginService'
 import type { FsPromises, FsRequirement } from '../fs/service'
@@ -25,7 +21,7 @@ export interface CoreRuntime {
 	readonly tinybase: TinyBaseRuntime
 	readonly vault: VaultRuntime
 	readonly http: OutboundHttpRuntime
-	readonly events: ReturnType<typeof createEventsBackend>
+	readonly getEventsBackend: () => ReturnType<typeof createEventsBackend>
 	readonly logging: RuntimeLogging | undefined
 }
 
@@ -35,7 +31,6 @@ type ContextState = {
 	readonly owner: Context
 	logger?: ContextLogger
 	effects?: EffectsScope
-	events?: EventsService
 	fs?: (requirement?: FsRequirement) => Promise<FsPromises>
 }
 
@@ -72,12 +67,6 @@ const properties: PropertyDescriptorMap = {
 			const state = stateOf(this)
 			return (state.effects ??=
 				state.owner === this ? new EffectsService(this) : state.owner.effects)
-		},
-	},
-	events: {
-		get(this: Context) {
-			const state = stateOf(this)
-			return (state.events ??= createEventsServiceView(requireCoreRuntime(this).events, this))
 		},
 	},
 }
@@ -117,7 +106,7 @@ const pluginProperties: PropertyDescriptorMap = {
 }
 
 const rootFields = Object.entries(properties)
-const pluginFields = [...rootFields, ...Object.entries(pluginProperties)]
+const pluginFields = Object.entries(pluginProperties)
 
 /** Construction-only binding of the fixed Core fields, before a Context is published. */
 export function initializeCoreContext(
@@ -127,9 +116,12 @@ export function initializeCoreContext(
 	values?: OwnerValues,
 ): Context {
 	if (contexts.has(ctx)) throw new TypeError('[core] Context is already initialized')
+	const { getEventsBackend } = requireCoreRuntime(ctx)
 	contexts.set(ctx, { scope, owner, ...values })
-	for (const [key, descriptor] of ctx === ctx.root ? rootFields : pluginFields) {
-		Object.defineProperty(ctx, key, descriptor)
+	for (const [key, descriptor] of rootFields) Object.defineProperty(ctx, key, descriptor)
+	Object.defineProperty(ctx, 'events', { value: new EventsServiceView(ctx, getEventsBackend) })
+	if (ctx !== ctx.root) {
+		for (const [key, descriptor] of pluginFields) Object.defineProperty(ctx, key, descriptor)
 	}
 	return ctx
 }

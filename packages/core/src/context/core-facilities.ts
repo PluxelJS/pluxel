@@ -1,5 +1,6 @@
 import type { CoreFacilitiesConfig, RootContext } from './Context'
 import { resolveLogTapeConfig, type ResolvedLogTapeConfig } from '../logging/config'
+import { assertEventsConfig } from '../services/events/options'
 import type { EventsServiceConfig } from '../services/events/EventsService'
 import { resolveTinyBaseOptions } from '../tinybase/options'
 import type { TinyBaseOptions } from '../tinybase/types'
@@ -16,19 +17,10 @@ import { createMemoryStorage } from '../storage/memory'
 
 const facilityFields = new Set(['logtape', 'zenfs', 'tinybase', 'vault', 'events', 'http'])
 const workerFacilityFields = new Set(['tinybase', 'vault', 'events', 'http'])
-const eventFields = new Set(['captureRejections', 'errorPolicy'])
 
 function snapshotEvents(config: EventsServiceConfig | undefined): EventsServiceConfig | undefined {
 	if (config === undefined) return undefined
-	assertCoreConfigObject(config, '[core.events] options', eventFields)
-	const { errorPolicy, captureRejections } = config
-	if (errorPolicy !== undefined && !['silent', 'log', 'throw'].includes(errorPolicy))
-		throw new TypeError('[core.events] errorPolicy must be silent, log or throw')
-	if (
-		captureRejections !== undefined &&
-		!['none', 'native-async', 'all'].includes(captureRejections)
-	)
-		throw new TypeError('[core.events] captureRejections must be none, native-async or all')
+	assertEventsConfig(config)
 	return Object.freeze({ ...config })
 }
 

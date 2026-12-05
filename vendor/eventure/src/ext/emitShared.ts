@@ -9,7 +9,7 @@ import type {
 } from '../types'
 
 export async function emitAllFromListeners<D extends EventDescriptor>(
-	listeners: EventListener<D>[] | undefined,
+	listeners: readonly EventListener<D>[] | undefined,
 	args: EventArgs<D>,
 ): Promise<Awaited<EventResult<D>>[]> {
 	if (!listeners || listeners.length === 0) return []
@@ -53,7 +53,7 @@ export async function emitAllFromListeners<D extends EventDescriptor>(
 }
 
 export async function emitSettledFromListeners<D extends EventDescriptor>(
-	listeners: EventListener<D>[] | undefined,
+	listeners: readonly EventListener<D>[] | undefined,
 	args: EventArgs<D>,
 ): Promise<EmitSettledRecord<EventListener<D>, Awaited<EventResult<D>>>[]> {
 	if (!listeners || listeners.length === 0) return []

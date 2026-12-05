@@ -57,11 +57,11 @@ events.clear()
 ```
 
 - `on(event, listener, options?)`：尾部注册 listener，返回退订函数。
-- `at(event, position)`：返回带位置的注册 scope，`position` 支持 `'front'`、`'back'`、数字和 `(ctx) => number`。
+- `at(event, position)` 返回带位置的注册 scope。`position` 支持 `'front'`、`'back'`、有限数值和返回有限数值的 `(ctx) => number`。数值会截断为整数，再限制在当前监听列表范围内。
 - `off(event, listener)`：移除一个 listener，返回是否真的移除。
 - `clear(event?)`：清空指定事件；不传事件名时清空全部。
-- 注册尾参统一称为 `options`，类型为 `SubscriptionOptions`，目前只承载 `signal` 这类订阅生命周期控制。
-- 退订函数同时支持 `[Symbol.dispose]`，可配合 `using` 使用。
+- 注册尾参 `options` 是只有可选 `signal` 字段的普通对象。传入其他字段、位置或条件函数会在注册时抛出 `TypeError`。
+- 在支持 `Symbol.dispose` 的环境，退订函数同时是 `Disposable`，可以直接返回给资源所有者或配合 `using` 使用。
 
 ### 限次和条件监听
 
@@ -76,7 +76,7 @@ events.waitFor('message', { timeout: 1000, filter: Boolean })
 
 - `once(event, listener, options?)`：命中一次后自动退订。
 - `many(event, times, listener, options?)`：命中指定次数后自动退订，`times` 必须是正整数。
-- `when(event, predicate)`：返回条件注册 scope，支持 `on`、`once`、`many`，也可以继续 `.at(...)` 组合。
+- `when(event, predicate)` 需要传入条件函数。返回的注册 scope 支持 `on`、`once`、`many`，也可以继续 `.at(...)` 组合。
 - `waitFor(event, options?)`：返回带 `cancel()` 方法的 Promise，resolve 值是事件参数 tuple。
 - `waitFor` 支持 `timeout`、`signal` 和 `filter`；`timeout` 必须是非负有限数，`filter` 抛错时会 reject 并清理监听器。
 

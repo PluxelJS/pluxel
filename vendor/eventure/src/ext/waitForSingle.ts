@@ -8,7 +8,7 @@ type RegisterWaitListener<D extends EventDescriptor> = (
 ) => Unsubscribe
 
 export interface WaitForPromise<D extends EventDescriptor> extends Promise<EventArgs<D>> {
-	cancel: () => void
+	cancel: Unsubscribe
 }
 
 export interface WaitForOptions<D extends EventDescriptor> {

@@ -3,13 +3,7 @@
 // - 你需要用 module-level `definePluginRef<T>()` 表达可选集成
 // - 你需要让可选集成的订阅随任一方退出自动清理，同时保留运行中的 consumer
 
-import {
-	BasePlugin,
-	definePluginRef,
-	EvtChannel,
-	formatPluginNodeReference,
-	Plugin,
-} from '@pluxel/core'
+import { BasePlugin, definePluginRef, formatPluginNodeReference, Plugin } from '@pluxel/core'
 
 export type TickPayload = {
 	from: string
@@ -39,7 +33,7 @@ class PluginLogger {
 
 @Plugin()
 export class PluginOptionalIntegrationProvider extends BasePlugin {
-	readonly channel = new EvtChannel<TickEvent>(this.ctx)
+	readonly channel = this.ctx.events.channel<TickEvent>()
 	private seq = 0
 
 	override init(): () => void {

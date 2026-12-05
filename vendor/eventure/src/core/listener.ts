@@ -3,6 +3,7 @@ import type { ErrorPolicy, EventureOptions } from '../types'
 
 export const ORIGFUNC = Symbol.for('eventure:orig')
 export const CAPTURED_ERROR = Symbol.for('eventure:captured_error')
+export const EMPTY_LISTENERS: readonly never[] = []
 
 export type CapturedError = {
 	readonly [CAPTURED_ERROR]: true
@@ -107,7 +108,7 @@ export function createWrapHelper(options: Required<EventureOptions>) {
 	}
 }
 
-export function appendListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
+export function appendListenerCopy<T>(prev: readonly T[] | undefined, listener: T): T[] {
 	if (!prev || prev.length === 0) return [listener]
 	const len = prev.length
 	const next = new Array<T>(len + 1)
@@ -116,7 +117,7 @@ export function appendListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
 	return next
 }
 
-export function prependListenerCopy<T>(prev: T[] | undefined, listener: T): T[] {
+export function prependListenerCopy<T>(prev: readonly T[] | undefined, listener: T): T[] {
 	if (!prev || prev.length === 0) return [listener]
 	const len = prev.length
 	const next = new Array<T>(len + 1)
@@ -125,7 +126,7 @@ export function prependListenerCopy<T>(prev: T[] | undefined, listener: T): T[] 
 	return next
 }
 
-export function copyWithoutIndex<T>(prev: T[], removeIndex: number): T[] {
+export function copyWithoutIndex<T>(prev: readonly T[], removeIndex: number): T[] {
 	const len = prev.length
 	const next = new Array<T>(len - 1)
 	for (let i = 0, j = 0; i < len; i++) {
@@ -136,7 +137,7 @@ export function copyWithoutIndex<T>(prev: T[], removeIndex: number): T[] {
 }
 
 export function insertListenerCopy<T>(
-	prev: T[] | undefined,
+	prev: readonly T[] | undefined,
 	insertIndex: number,
 	listener: T,
 ): T[] {

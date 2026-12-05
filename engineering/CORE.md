@@ -106,7 +106,7 @@ Part 是 generation-local containment。definition 保留各 occurrence 的 dire
 
 module-private occurrence state 保存 child Context、immediate host、partPath 和 DSL runtime。Context shape 不增加归属字段。Part 的 `ctx/host/parts/plugins/configs` 与 BasePlugin 的组成 DSL 只对 subclass 可见，`BasePlugin.ctx` 保留 public caller/inspection 用途。owner-view 按 Part Context 惰性缓存，scope service 保持 owning Plugin generation backing，root service 保留根访问限制。dependency facade 向 provider 传播 caller scope 和 partPath。Part constructor/init/cleanup 失败归入 owner lifecycle report 并带 partPath；teardown 关闭全部 Part admission，统一 drain generation effects。
 
-固定 dependency 事件使用具名 `EvtChannel` 属性；无需 graph dependency 的广播使用 module-augmented `ctx.events`，订阅绑定 owner effects。Core lifecycle/route invalidation 使用专门内部 subscription。
+固定 dependency 事件使用 Plugin 上的具名 `EvtChannel` 属性。`ctx.events.channel()` 和 `ctx.events.group(define)` 在当前 Context 创建独立通道，订阅归属注入依赖的消费方或当前 attachment，见[事件服务](../packages/core/src/services/events/README.md)。无需 graph dependency 的广播使用 module-augmented `ctx.events.emit(name, ...)`，订阅绑定 owner effects。Core lifecycle/route invalidation 使用专门内部 subscription。
 
 ## 实现入口
 

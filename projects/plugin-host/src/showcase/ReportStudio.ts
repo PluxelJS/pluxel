@@ -11,13 +11,7 @@ import { Type, obj } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
-import {
-	BasePlugin,
-	EvtChannel,
-	formatPluginNodeReference,
-	Plugin,
-	defineServiceRef,
-} from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin, defineServiceRef } from '@pluxel/core'
 import * as f from 'valibot-form'
 import * as v from 'valibot'
 import { RpcTarget } from 'capnweb'
@@ -88,7 +82,7 @@ const StudioConfig = v.object({
 export class ReportStudioPlugin extends BasePlugin {
 	private readonly config = this.configs.use(StudioConfig)
 	/** Emits the artifact after the draft and release writes succeed. */
-	readonly generated = new EvtChannel<readonly [artifact: ShowcaseArtifact]>(this.ctx)
+	readonly generated = this.ctx.events.channel<readonly [artifact: ShowcaseArtifact]>()
 	private cache?: CacheNamespace
 	private limiter?: RateLimiter
 	private markdownRenderer?: MarkdownRenderer

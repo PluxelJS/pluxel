@@ -19,14 +19,8 @@ export type EventResult<D extends EventDescriptor> = D extends (...args: any[]) 
 
 export type EventListener<D extends EventDescriptor> = (...args: EventArgs<D>) => EventResult<D>
 
-type DisposeSymbol = typeof Symbol extends { readonly dispose: infer S }
-	? S extends symbol
-		? S
-		: symbol
-	: symbol
-export type Unsubscribe = (() => void) & {
-	[K in DisposeSymbol]?: () => void
-}
+type DisposeSymbol = typeof Symbol extends { readonly dispose: infer K extends symbol } ? K : never
+export type Unsubscribe = (() => void) & { [K in DisposeSymbol]: () => void }
 
 export type EmitSettledRecord<Fn, Value> =
 	| { fn: Fn; status: 'fulfilled'; value: Value }

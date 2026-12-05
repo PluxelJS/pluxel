@@ -1,4 +1,4 @@
-import type { ListenerPosition, Unsubscribe } from '../types'
+import type { ListenerPosition, SubscriptionOptions, Unsubscribe } from '../types'
 
 const SYMBOL_DISPOSE: symbol | undefined = (Symbol as any).dispose
 
@@ -13,6 +13,35 @@ export type PositionKind =
 	| typeof POS_RESOLVE
 export type EncodedPosition<Ctx> = [PositionKind, number | ((ctx: Ctx) => number)]
 
+export function subscriptionSignal(
+	options: SubscriptionOptions | undefined,
+): AbortSignal | undefined {
+	if (options === undefined) return undefined
+	if (options === null || typeof options !== 'object')
+		throw new TypeError('Subscription options must be an object')
+	const prototype = Object.getPrototypeOf(options)
+	if (prototype !== null && Object.getPrototypeOf(prototype) !== null)
+		throw new TypeError('Subscription options must be a plain object')
+	for (const key of Reflect.ownKeys(options)) {
+		if (key !== 'signal') throw new TypeError(`Unknown subscription option '${String(key)}'`)
+	}
+	const { signal } = options
+	if (
+		signal !== undefined &&
+		(typeof signal?.aborted !== 'boolean' ||
+			typeof signal.addEventListener !== 'function' ||
+			typeof signal.removeEventListener !== 'function')
+	) {
+		throw new TypeError('Subscription signal must be an AbortSignal')
+	}
+	return signal
+}
+
+function finitePosition(value: number): number {
+	if (!Number.isFinite(value)) throw new RangeError('Listener position must be a finite number')
+	return value
+}
+
 export function encodeListenerPosition<Ctx>(position: ListenerPosition<Ctx>): EncodedPosition<Ctx> {
 	switch (position) {
 		case 'front':
@@ -20,18 +49,20 @@ export function encodeListenerPosition<Ctx>(position: ListenerPosition<Ctx>): En
 		case 'back':
 			return [POS_BACK, 0]
 		default:
-			return typeof position === 'function' ? [POS_RESOLVE, position] : [POS_INDEX, position]
+			if (typeof position === 'function') return [POS_RESOLVE, position]
+			if (typeof position !== 'number')
+				throw new TypeError('Listener position must be front, back, a number or a resolver')
+			return [POS_INDEX, finitePosition(position)]
 	}
 }
 
-export function resolveInsertIndex<Ctx>(
-	count: number,
+export function resolveListenerPosition<Ctx>(
 	at: number | ((ctx: Ctx) => number),
-	ctx?: Ctx,
+	ctx: Ctx,
 ): number {
-	const raw = typeof at === 'function' ? at(ctx as Ctx) : at
-	if (typeof raw !== 'number' || !Number.isFinite(raw)) return count
-	return Math.min(count, Math.max(0, Math.trunc(raw)))
+	const raw = typeof at === 'function' ? finitePosition(at(ctx)) : at
+	// Registration clamps this index to the live list after a resolver returns.
+	return Math.max(0, Math.trunc(raw))
 }
 
 export function normalizeMaxListeners(count: number): number {
@@ -41,9 +72,9 @@ export function normalizeMaxListeners(count: number): number {
 	return count
 }
 
-export function attachDispose<T extends Unsubscribe>(unsub: T): T {
+export function attachDispose<T extends () => void>(unsub: T): T & Unsubscribe {
 	if (SYMBOL_DISPOSE) (unsub as any)[SYMBOL_DISPOSE] = unsub
-	return unsub
+	return unsub as T & Unsubscribe
 }
 
 // Both package entry points can observe a handle created by the other.

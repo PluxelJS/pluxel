@@ -1,8 +1,15 @@
 import type { Context } from '../../context/Context'
-import { observeSubscriptionEnd, type EventureOptions, type Unsubscribe } from 'eventure'
+import {
+	observeSubscriptionEnd,
+	type EventDescriptor,
+	type EventureOptions,
+	type EvtChannelScope,
+	type Unsubscribe,
+} from 'eventure'
+import { assertEventsConfig } from './options'
 import type { EventsServiceConfig } from './EventsService'
 
-export function deferEventCleanup(owner: Context, cleanup: Unsubscribe): void {
+export function ownEventSubscription(owner: Context, cleanup: Unsubscribe): Unsubscribe {
 	try {
 		const registration = owner.effects.defer(cleanup)
 		observeSubscriptionEnd(cleanup, () => registration.cancel())
@@ -14,14 +21,36 @@ export function deferEventCleanup(owner: Context, cleanup: Unsubscribe): void {
 		}
 		throw error
 	}
+	return cleanup
 }
 
-export function ownEventWaiter<T extends Promise<unknown> & { cancel(): void }>(
+type EventScope<D extends EventDescriptor, P> = Pick<EvtChannelScope<D>, 'on' | 'once' | 'many'> & {
+	when(predicate: Parameters<EvtChannelScope<D>['when']>[0]): EventScope<D, P>
+	at(position: P): EventScope<D, P>
+}
+
+/** Each registration belongs to the Context that produced the scope, including derived scopes. */
+export function ownEventScope<D extends EventDescriptor, P>(
+	owner: Context,
+	scope: EventScope<D, P>,
+): EventScope<D, P> {
+	const owned: EventScope<D, P> = {
+		on: (listener, options) => ownEventSubscription(owner, scope.on(listener, options)),
+		once: (listener, options) => ownEventSubscription(owner, scope.once(listener, options)),
+		many: (times, listener, options) =>
+			ownEventSubscription(owner, scope.many(times, listener, options)),
+		when: (predicate) => ownEventScope<D, P>(owner, scope.when(predicate)),
+		at: (position) => ownEventScope<D, P>(owner, scope.at(position)),
+	}
+	return Object.freeze(owned)
+}
+
+export function ownEventWaiter<T extends Promise<unknown> & { cancel: Unsubscribe }>(
 	owner: Context,
 	pending: T,
 ): T {
 	try {
-		deferEventCleanup(owner, pending.cancel)
+		ownEventSubscription(owner, pending.cancel)
 	} catch (error) {
 		// The caller receives the ownership failure and never receives the cancelled waiter.
 		void pending.catch(() => {})
@@ -31,6 +60,7 @@ export function ownEventWaiter<T extends Promise<unknown> & { cancel(): void }>(
 }
 
 export function withEventLogger(ctx: Context, config?: EventsServiceConfig): EventureOptions {
+	if (config !== undefined) assertEventsConfig(config)
 	const logger = ctx.logger.with({ service: 'eventure' })
 	return {
 		...config,

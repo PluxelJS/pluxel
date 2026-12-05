@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	EvtChannel,
 	formatPluginNodeReference,
 	Plugin,
 	TinyBaseError,
@@ -74,7 +73,7 @@ export class HostCapabilities extends BasePlugin {
 		this.ctx.logger.with({ operation: 'host-probe' }).info('Checking host capabilities')
 		let eventDeliveries = 0
 		let effectCleanups = 0
-		const channel = new EvtChannel<[string]>(this.ctx)
+		const channel = this.ctx.events.channel<[string]>()
 		const unsubscribe = channel.on((value) => {
 			if (value === owner) eventDeliveries++
 		})

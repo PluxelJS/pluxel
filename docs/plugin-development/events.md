@@ -1,31 +1,96 @@
 ---
-title: 事件：广播与提供方通道
-description: 使用 Core 内建的事件机制在插件间传递异步通知，支持全局广播与强类型通道。
+title: 事件：提供方通道与全局广播
+description: 通过提供方插件的具名 EvtChannel 发布和订阅业务事件，或用 ctx.events 广播宿主范围的通知。
 ---
 
-事件系统常用于插件之间的解耦通知。Pluxel 核心提供了两种事件机制：
-
-1. **全局广播（`ctx.events`）**：适用于松耦合的宿主内事件广播，无需强绑定特定的事件提供方。
-2. **提供方通道（`EvtChannel`）**：适用于特定插件暴露的强类型公开事件，消费方需要依赖该插件。
+业务事件有明确的提供方时，优先将它声明为该插件的具名 `EvtChannel` 属性。像 `billing.invoicePaid` 这样的调用同时给出了发布方和事件名，从属性定义就能看到载荷类型。消费方通过插件依赖取得通道。宿主范围内、无需依赖特定提供方的通知通过 `ctx.events.emit(name, ...)` 广播。
 
 ## 场景选型
 
 | 场景                                                      | 推荐方案                                                     | 机制说明                                               |
 | --------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------ |
+| 特定插件的业务事件（如支付成功、文件导出完成）            | `EvtChannel`                                                 | 挂载在提供方插件上，消费方需声明依赖该插件             |
 | 松耦合状态通知（如用户登出、全局配置重载）                | `ctx.events`                                                 | 全局广播，任意插件均可监听或发布，不建立 DI 边         |
-| 特定插件的生命期事件（如支付成功、文件导出完成）          | `EvtChannel`                                                 | 挂载在提供方插件上，消费方需声明依赖该插件             |
 | 多个插件按顺序尝试处理同一请求                            | `EvtChannel.chain()`                                         | 第一个认领请求的处理器决定结果                         |
 | 开放式动态能力注册与查询（如多平台适配器、模型 Provider） | [中心注册表 + `declare module`](./model.md#registry-pattern) | 扩展向中心插件注册并增广类型，不触发中心与业务联动重启 |
 | 由指定插件处理并返回结果的操作                            | 直接方法调用                                                 | 通过构造函数依赖直接调用对方的方法                     |
 
-## 全局广播（`ctx.events`）
+## 提供方通道（`EvtChannel`）
 
-全局广播适用于没有固定依赖关系的通知。通过扩展 `@pluxel/core` 的 `Events` 接口，可以为事件提供全方位的 TypeScript 类型推导：
+用 `this.ctx.events.channel<T>()` 创建通道，作为提供方插件的直接属性。每次调用都返回独立的 `EvtChannel<T>`，即使载荷类型相同，各自的实例也只通知自己的监听器。消费方通过构造函数注入提供方，从该属性订阅，消费方停止时会自动退订。
 
 ```ts twoslash
 import { BasePlugin, Plugin } from '@pluxel/core'
 
-// 1. 扩展全局事件字典类型
+type Invoice = { id: string }
+declare function recordPayment(invoice: Invoice): Promise<void>
+
+@Plugin({ displayName: 'Billing' })
+export class BillingPlugin extends BasePlugin {
+	readonly invoicePaid = this.ctx.events.channel<readonly [invoice: Invoice]>()
+
+	async pay(invoice: Invoice) {
+		await recordPayment(invoice)
+		this.invoicePaid.emit(invoice)
+	}
+}
+
+@Plugin({ displayName: 'Invoice observer' })
+export class InvoiceObserverPlugin extends BasePlugin {
+	constructor(private readonly billing: BillingPlugin) {
+		super()
+	}
+
+	protected override init() {
+		this.billing.invoicePaid.on((invoice) => {
+			this.ctx.logger.info('Invoice paid', { invoiceId: invoice.id })
+		})
+	}
+}
+```
+
+### 将相关通道放在同一个属性下
+
+一个提供方公开多个相关事件时，用 `this.ctx.events.group(channel => ({ ... }))` 声明这组通道。回调中的 `channel` 已绑定当前 Context，可以直接创建不同载荷的通道。提供方用 `this.events.invoicePaid.emit(...)` 发布，消费方用 `billing.events.invoicePaid.on(...)` 订阅。
+
+```ts twoslash
+import { BasePlugin, Plugin } from '@pluxel/core'
+
+@Plugin()
+export class Billing extends BasePlugin {
+	readonly events = this.ctx.events.group((channel) => ({
+		invoicePaid: channel<readonly [invoiceId: string]>(),
+		invoiceVoided: channel<readonly [invoiceId: string, reason: string]>(),
+	}))
+}
+
+@Plugin()
+export class Audit extends BasePlugin {
+	constructor(private readonly billing: Billing) {
+		super()
+	}
+
+	protected override init() {
+		this.billing.events.invoiceVoided.on((invoiceId, reason) => {
+			this.ctx.logger.info('Invoice voided', { invoiceId, reason })
+		})
+	}
+}
+```
+
+`group` 同步执行一次回调，用返回对象的自有通道字段固定成员。每个字段保留自己的参数和返回类型，回调也可以按协议名循环创建字段。消费方通过注入的依赖读取分组，停止时会自动移除自己的订阅，并取消自己的 `waitFor()`。通过 `attachTo` 注册的监听和等待随当次连接清理。
+
+已有通道可以用 `this.ctx.events.group(() => ({ invoicePaid: this.invoicePaid }))` 组合。分组保留通道身份，同一消费方从直接属性或分组读到同一通道视图。普通对象里的通道仍按原归属订阅。
+
+在一批业务操作中反复使用注入依赖时，可以在循环外取一次 `const channel = billing.invoicePaid` 或 `const events = billing.events`。只用分组中的一个字段时，也可以直接取 `const { invoicePaid } = billing.events`。通过 `attachTo` 接入可替换的提供方时，在每次连接的回调里从当前提供方取得通道。
+
+## 全局广播（`ctx.events`）
+
+全局广播适用于没有固定依赖关系的通知。在 `@pluxel/core` 的 `Events` 接口中声明事件名和参数后，订阅和派发都会检查参数类型。
+
+```ts twoslash
+import { BasePlugin, Plugin } from '@pluxel/core'
+
 declare module '@pluxel/core' {
 	interface Events {
 		'catalog:invalidated': [catalogId: string]
@@ -35,7 +100,6 @@ declare module '@pluxel/core' {
 @Plugin({ displayName: 'Catalog observer' })
 export class CatalogObserverPlugin extends BasePlugin {
 	protected override init() {
-		// 2. 监听全局事件（订阅随插件生命周期自动回收）
 		this.ctx.events.on('catalog:invalidated', (catalogId) => {
 			this.ctx.logger.info('Catalog invalidated', { catalogId })
 		})
@@ -43,7 +107,7 @@ export class CatalogObserverPlugin extends BasePlugin {
 }
 ```
 
-发布事件非常简单：
+同一宿主中的插件可以发布这项通知。
 
 ```ts no-twoslash
 this.ctx.events.emit('catalog:invalidated', 'cat_123')
@@ -51,58 +115,26 @@ this.ctx.events.emit('catalog:invalidated', 'cat_123')
 
 通过 `this.ctx.events.on()` 注册的监听器会自动登记到当前插件的作用域。调用返回的退订函数会立即释放这次订阅。插件停止或热重载时，仍然登记的监听器会自动注销。
 
-## 提供方通道（`EvtChannel`）
-
-当事件是某个特定插件的核心能力时，建议在插件中显式定义 `EvtChannel`。这样消费方必须通过构造函数依赖提供方，依赖关系与事件参数类型都清晰可循：
-
-```ts twoslash
-import { BasePlugin, EvtChannel, Plugin } from '@pluxel/core'
-
-type Invoice = { id: string }
-type InvoicePaidHandler = (invoice: Invoice, signal: AbortSignal) => void | Promise<void>
-
-@Plugin({ displayName: 'Billing' })
-export class BillingPlugin extends BasePlugin {
-	// 1. 提供方公开具名事件通道
-	readonly events = {
-		invoicePaid: new EvtChannel<InvoicePaidHandler>(this.ctx),
-	} as const
-}
-
-declare function projectInvoice(invoice: Invoice, options: { signal: AbortSignal }): Promise<void>
-
-@Plugin({ displayName: 'Invoice projection' })
-export class InvoiceProjectionPlugin extends BasePlugin {
-	// 2. 消费方声明对提供方的必需依赖
-	constructor(private readonly billing: BillingPlugin) {
-		super()
-	}
-
-	protected override init() {
-		// 3. 订阅提供方的事件通道
-		this.billing.events.invoicePaid.on(async (invoice, signal) => {
-			await projectInvoice(invoice, { signal })
-		})
-	}
-}
-```
-
 ## 异步派发与结果等待
 
-通过依赖订阅 `EvtChannel` 时，订阅归消费方。`ctx.events` 和 `EvtChannel` 的有限次监听达到次数后都会释放订阅。`waitFor()` 在结算时释放，订阅方停止时取消未结算的等待。
+`ctx.events` 和 `EvtChannel` 的有限次监听达到次数后都会释放订阅。`waitFor()` 在结算时释放，订阅方停止时取消归它所有的等待。
 
-无论使用 `ctx.events` 还是 `EvtChannel`，都提供了以下三种派发方式：
+发布方根据需要的结果选择派发方式。`ctx.events` 和 `EvtChannel` 使用同一套语义。
 
-- **`emit(...)`**：同步触发并立即返回监听器总数，适合不需要等待异步结果的“发后即忘”广播。
-- **`await emitAll(...)`**：等待所有监听器执行完毕。若任一监听器抛出异常或 Promise reject，将立即向上抛错。
-- **`await emitSettled(...)`**：等待所有监听器执行完毕，并返回类似于 `Promise.allSettled` 的数组结构，方便生产者逐项分析各消费方的执行结果与报错原因。
+- `emit(...)` 同步派发，返回本次快照的监听器数量。发布方可以立即继续自己的工作。
+- `await emitAll(...)` 在全部成功时得到返回值数组。同步抛错会终止后续监听器的调用。已启动的异步监听器可以继续运行，其中一个拒绝就会使本次等待失败。
+- `await emitSettled(...)` 尝试所有监听器并等待结算。即使有监听器失败，外层 `await` 仍会正常完成。需要诊断失败的发布方应读取 `rejected` 记录中的 `fn` 和 `reason`。
 
 `emitAll()` 和 `emitSettled()` 按注册顺序收集结果。`.when(...)` 条件未命中的监听器不占结果位置，实际执行后返回 `undefined` 的监听器保留一个结果。因此结果数组可能短于 `emit()` 返回的快照长度。需要将结果关联到监听器时，使用 `emitSettled()` 记录中的 `fn`。
+
+适配器先发布原始更新、再发布具名消息时，在原始更新结算后发起第二次派发。原始更新的监听器可以在 `await` 之后订阅本条消息，第二阶段应使用当时的监听器快照。
+
+专门通过 `emitSettled()` 派发、由发布方统一报告失败的通道，可以在创建时设置 `captureRejections: 'none'`。`emitSettled()` 会把同步抛错和异步拒绝都放入回执，发布方可以带上消息标识记录一次。
 
 ```ts no-twoslash
 // 在业务操作中等待所有下游监听完成
 
-const outcomes = await this.events.invoicePaid.emitSettled(invoice, signal)
+const outcomes = await this.invoicePaid.emitSettled(invoice)
 
 for (const outcome of outcomes) {
 	if (outcome.status === 'rejected') {
@@ -119,7 +151,7 @@ for (const outcome of outcomes) {
 提供方可以用 `EvtChannel.chain()` 让多个插件依注册顺序尝试处理同一请求。监听器返回 `PASS` 或解析为 `PASS` 时继续尝试，普通返回值（含 `undefined`）则认领请求。抛错或 Promise 拒绝会结束本次派发并把错误传给调用方。
 
 ```ts twoslash
-import { EvtChannel, PASS } from '@pluxel/core'
+import { PASS, type EvtChannel } from '@pluxel/core'
 
 type Preview = (name: string) => string | typeof PASS | Promise<string | typeof PASS>
 declare const previews: EvtChannel<Preview>
@@ -134,7 +166,9 @@ try {
 }
 ```
 
-`chain()` 在所有已调用的监听器同步返回时直接给出结果，遇到 Promise 才异步继续。命中时 `result.fn` 是认领请求的原始监听器。派发开始时取得的快照跨越 `await` 仍然有效，消费方退订影响后续派发。需要在指定的监听器快照上派发时，从 `@pluxel/core` 导入 `chainFrom`，调用 `chainFrom(snapshot, ...args)`。
+`chain()` 在已调用的监听器都同步返回时直接给出结果，遇到 Promise 才异步继续。使用 `await channel.chain(...)` 可以统一处理这两种情况。命中时 `result.fn` 是认领请求的原始监听器。派发开始时取得的快照跨越 `await` 仍然有效，消费方退订影响后续派发。
+
+需要在自行筛选的监听器列表上派发时，显式依赖 Eventure 0.6，从 `eventure` 导入 `chainFrom` 等快照函数。
 
 `once()` 和 `many()` 按回调开始执行的次数计数。若某类请求不应消耗次数，把条件放在 `.when(predicate)`。回调已经执行后返回 `PASS` 会让链继续，这次调用仍占一次。
 
@@ -142,10 +176,12 @@ try {
 
 ## 捕获异步错误
 
-提供方通道的构造选项和 `coreConfig.events` 共用 `captureRejections`。默认的 `'native-async'` 包装原生 async 监听器；普通函数也可能返回 Promise 时可设为 `'all'`，自行处理 rejection 时可设为 `'none'`。原 `catchPromiseError: false` 对应 `'none'`，开启 `checkSyncFuncReturnPromise` 且开启捕获对应 `'all'`。事件名通过 TypeScript module augmentation 声明，升级时删除旧配置中的 `coreConfig.events.events`。
+提供方通过 `channel<T>({ captureRejections, errorPolicy })` 配置单个通道，宿主用 `coreConfig.events` 配置全局广播。两者都默认用 `'native-async'` 包装原生 async 监听器。普通函数也可能返回 Promise 时可设为 `'all'`，自行处理 rejection 时可设为 `'none'`。同步监听器抛错时，`errorPolicy` 可取 `'log'`（默认）、`'throw'` 或 `'silent'`。事件诊断使用创建通道的 Context 的 logger，并附上 `service: 'eventure'`。
 
 ## 订阅的生命周期与注意事项
 
-- **自动回收**：在 `init()` 中调用的 `.on()` 会自动随插件生命周期释放；如果需要中途提前取消监听，可调用 `.on()` 返回的注销函数。
-- **单次等待**：只等待下一次通知可使用 `.once()`；若需要用 Promise 形式等待下一次事件，可调用 `.waitFor()` 并支持传入 `AbortSignal` 控制超时。
+- 使用 `at('front')` 或 `at(index)` 选择插入位置，`when(predicate)` 限定触发条件。例如 `channel.at('front').when(isReady).once(handle, { signal })` 只处理第一次满足条件的通知。广播在 `at` 或 `when` 的首个参数传入事件名。
+- 提前退订时，调用 `.on()` 返回的函数即可移除本次订阅。
+- 当 bot 会话早于提供方插件结束时，在会话的停止逻辑中释放会话资源。提供方可以用 `channel.clear()` 移除专属通道上的全部监听并取消等待，共享通道的订阅方用退订函数或自己的 `signal` 释放本次订阅。
+- 等待一次通知可用 `.once()` 注册监听器，或用 `.waitFor({ timeout, signal })` 取得 Promise。`timeout` 以毫秒为单位，`signal` 用于提前取消等待。
 - **内存事件**：事件通道是进程内的内存通知机制，不包含持久化队列功能。如果应用需要保证消息绝对不丢失或在启动后重放历史消息，应配合数据库或消息代理（如 Redis）设计持久化日志。
