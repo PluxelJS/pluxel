@@ -78,7 +78,7 @@ events.waitFor('message', { timeout: 1000, filter: Boolean })
 - `many(event, times, listener, options?)`：命中指定次数后自动退订，`times` 必须是正整数。
 - `when(event, predicate)` 需要传入条件函数。返回的注册 scope 支持 `on`、`once`、`many`，也可以继续 `.at(...)` 组合。
 - `waitFor(event, options?)`：返回带 `cancel()` 方法的 Promise，resolve 值是事件参数 tuple。
-- `waitFor` 支持 `timeout`、`signal` 和 `filter`；`timeout` 必须是非负有限数，`filter` 抛错时会 reject 并清理监听器。
+- `waitFor` 支持 `timeout`、`signal` 和 `filter`。`timeout` 必须是非负有限数。传入的信号已中止或在等待中中止时，Promise 以原始的 `signal.reason` 拒绝。`filter` 抛错也会拒绝等待并清理监听器。
 
 有限次注册按进入 listener 的次数计。谓词未命中保留次数；命中后在进入回调前占用一次，最后一次同时退订。同步重入、并发派发和较早取得的快照共享这个额度。返回 `PASS`、抛错或异步失败都已使用一次调用。
 

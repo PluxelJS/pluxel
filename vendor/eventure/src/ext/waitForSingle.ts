@@ -13,6 +13,7 @@ export interface WaitForPromise<D extends EventDescriptor> extends Promise<Event
 
 export interface WaitForOptions<D extends EventDescriptor> {
 	timeout?: number
+	/** Aborting the wait rejects it with this signal's reason. */
 	signal?: AbortSignal
 	filter?: (...args: EventArgs<D>) => boolean
 }
@@ -29,7 +30,7 @@ const normalizeRejection = (reason: unknown) =>
 
 const waitForMessage = (
 	label: string | undefined,
-	action: 'timeout' | 'aborted' | 'cancelled',
+	action: 'timeout' | 'cancelled',
 	timeout?: number,
 ) => {
 	const prefix = label === undefined || label.length === 0 ? 'waitFor' : `waitFor '${label}'`
@@ -76,7 +77,7 @@ export function waitForSingle<D extends EventDescriptor>(
 		}
 		observeSubscriptionEnd(off, () => {
 			if (settled) return
-			reject(new Error(waitForMessage(label, signal?.aborted === true ? 'aborted' : 'cancelled')))
+			reject(signal?.aborted ? signal.reason : new Error(waitForMessage(label, 'cancelled')))
 			finish()
 		})
 		if (!settled && timeout !== undefined) {

@@ -90,14 +90,16 @@ it('cancels a waiter when its registration is removed and releases its owner onc
 
 	const controller = new AbortController()
 	const active = channel.waitFor({ signal: controller.signal, timeout: 1000 })
-	controller.abort()
-	await expect(active).rejects.toThrow('aborted')
+	const reason = new Error('account disconnected')
+	controller.abort(reason)
+	await expect(active).rejects.toBe(reason)
 	expect(channel.count()).toBe(0)
 
-	const aborted = channel.waitFor({ signal: AbortSignal.abort() })
+	const signal = AbortSignal.abort()
+	const aborted = channel.waitFor({ signal })
 	const abortedEnded = vi.fn()
 	observeSubscriptionEnd(aborted.cancel, abortedEnded)
-	await expect(aborted).rejects.toThrow('aborted')
+	await expect(aborted).rejects.toBe(signal.reason)
 	expect(abortedEnded).toHaveBeenCalledTimes(1)
 })
 

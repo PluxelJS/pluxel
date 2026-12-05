@@ -68,16 +68,20 @@ describe('Eventure.waitFor', () => {
 	})
 
 	it('rejects and cleans up when filter throws', async () => {
+		const controller = new AbortController()
+		const failure = new Error('bad filter')
 		const p = emitter.waitFor('data', {
 			timeout: 1000,
+			signal: controller.signal,
 			filter: () => {
-				throw new Error('bad filter')
+				throw failure
 			},
 		})
 
 		emitter.emit('data', 1)
+		controller.abort()
 
-		await expect(p).rejects.toThrow('bad filter')
+		await expect(p).rejects.toBe(failure)
 		expect(emitter.count('data')).toBe(0)
 	})
 

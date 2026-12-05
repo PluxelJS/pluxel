@@ -584,6 +584,11 @@ describe('event boundaries', () => {
 				message: expect.stringContaining('cancelled'),
 			})
 			await expect(channel.waitFor({ timeout: 0 })).rejects.toThrow('timeout')
+			const controller = new AbortController()
+			const waiting = channel.waitFor({ signal: controller.signal })
+			controller.abort(null)
+			await expect(waiting).rejects.toBeNull()
+			await expect(ctx.events.waitFor(event, { signal: controller.signal })).rejects.toBeNull()
 			const clearedWaiter = channel.waitFor()
 			channel.clear()
 			await expect(clearedWaiter).rejects.toThrow('cancelled')

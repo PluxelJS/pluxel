@@ -183,5 +183,5 @@ try {
 - 使用 `at('front')` 或 `at(index)` 选择插入位置，`when(predicate)` 限定触发条件。例如 `channel.at('front').when(isReady).once(handle, { signal })` 只处理第一次满足条件的通知。广播在 `at` 或 `when` 的首个参数传入事件名。
 - 提前退订时，调用 `.on()` 返回的函数即可移除本次订阅。
 - 当 bot 会话早于提供方插件结束时，在会话的停止逻辑中释放会话资源。提供方可以用 `channel.clear()` 移除专属通道上的全部监听并取消等待，共享通道的订阅方用退订函数或自己的 `signal` 释放本次订阅。
-- 等待一次通知可用 `.once()` 注册监听器，或用 `.waitFor({ timeout, signal })` 取得 Promise。`timeout` 以毫秒为单位，`signal` 用于提前取消等待。
+- 等待一次通知可用 `.once()` 注册监听器，或用 `.waitFor({ timeout, signal })` 取得 Promise。`timeout` 以毫秒为单位。传入的信号已中止或在等待中中止时，Promise 以原始的 `signal.reason` 拒绝。超时和手动 `cancel()` 各自保留对应的错误。
 - **内存事件**：事件通道是进程内的内存通知机制，不包含持久化队列功能。如果应用需要保证消息绝对不丢失或在启动后重放历史消息，应配合数据库或消息代理（如 Redis）设计持久化日志。
