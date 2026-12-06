@@ -5,6 +5,8 @@ import {
 	type PluginDefinitionAddress,
 } from '../plugins/runtime/identity'
 
+export const PLUGIN_CONTROL_MANIFEST_FORMAT = 4 as const
+
 export type PluginControlDescriptorData = Readonly<{
 	format: 2
 	definition: PluginDefinitionAddress
@@ -12,7 +14,7 @@ export type PluginControlDescriptorData = Readonly<{
 }>
 
 export type PluginControlManifest = Readonly<{
-	format: 3
+	format: typeof PLUGIN_CONTROL_MANIFEST_FORMAT
 	compiler: string
 	snapshot: string
 	definitions: readonly Readonly<{
@@ -248,7 +250,7 @@ export function renderPluginDescriptors(
 	let serviceFactory = '__pluxel_service_reference'
 	while (names.has(serviceFactory) || serviceFactory === factory) serviceFactory += '$'
 	return (
-		`import { ${[descriptors.length > 0 ? `createPluginControlReference as ${factory}` : undefined, services.length > 0 ? `createServiceControlReference as ${serviceFactory}` : undefined].filter(Boolean).join(', ')} } from '@pluxel/host/internal/control-reference';\n` +
+		`import { ${[descriptors.length > 0 ? `createPluginControlReference as ${factory}` : undefined, services.length > 0 ? `createServiceControlReference as ${serviceFactory}` : undefined].filter(Boolean).join(', ')} } from '@pluxel/core/internal/control-reference';\n` +
 		descriptors
 			.map(({ exportName, descriptor }) => {
 				if (!isControlExportName(exportName)) throw new TypeError('Invalid control export name')
@@ -346,14 +348,17 @@ export const isControlFilePath = (value: unknown): value is string =>
 	value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
 
 /** Parse untrusted material metadata before any path is opened or JavaScript is admitted. */
-export function parsePluginControlManifest(value: unknown): PluginControlManifest {
+export function parsePluginControlManifest(value: unknown, source?: string): PluginControlManifest {
 	const item = record(
 		value,
 		['format', 'compiler', 'snapshot', 'definitions', 'services', 'files'],
 		'Control manifest',
 	)
+	if (item.format !== PLUGIN_CONTROL_MANIFEST_FORMAT)
+		throw new TypeError(
+			`Unsupported control manifest format ${String(item.format)}${source ? ` in ${source}` : ''}. Expected ${PLUGIN_CONTROL_MANIFEST_FORMAT}. Please rebuild the control material with the current toolchain.`,
+		)
 	if (
-		item.format !== 3 ||
 		typeof item.compiler !== 'string' ||
 		item.compiler.length > 256 ||
 		!isContract(item.snapshot) ||
@@ -461,7 +466,13 @@ export function parsePluginControlManifest(value: unknown): PluginControlManifes
 		)
 	)
 		throw new TypeError('Control material is incomplete or exceeds its budget')
-	const unsigned = { format: 3 as const, compiler: item.compiler, definitions, services, files }
+	const unsigned = {
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
+		compiler: item.compiler,
+		definitions,
+		services,
+		files,
+	}
 	return Object.freeze({ ...unsigned, snapshot: item.snapshot as string })
 }
 

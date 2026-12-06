@@ -53,8 +53,8 @@ export function pluginDependencyIssues(
 			issues.push({ message: `${field}: expected an object in package.json` })
 	}
 	if (issues.length > 0) return issues
-	const roles = new Map<string, PluginDependencyMode | 'control'>(usages)
-	if (control && !roles.has('@pluxel/host')) roles.set('@pluxel/host', 'control')
+	const roles = new Map(usages)
+	if (control) roles.set('@pluxel/core', 'required')
 	for (const [name, mode] of roles) {
 		const peer = pkg.peerDependencies?.[name]
 		if (typeof peer === 'string' && /^(?:link|file):/.test(peer)) {
@@ -69,14 +69,13 @@ export function pluginDependencyIssues(
 			const range = runtimeRanges.size > 0 ? [...runtimeRanges][0] : pkg.devDependencies?.[name]
 			const reusable = runtimeRanges.size <= 1 && publishableRange(range)
 			issues.push({
-				message: `peerDependencies.${name}: expected a declared ${mode === 'control' ? 'Host' : 'Plugin'} peer, actual ${String(peer ?? '<missing>')}. ${reusable ? `Use ${range}.` : 'Declare a compatible peer range explicitly.'}`,
+				message: `peerDependencies.${name}: expected a declared ${name === '@pluxel/core' ? 'Core' : 'Plugin'} peer, actual ${String(peer ?? '<missing>')}. ${reusable ? `Use ${range}.` : 'Declare a compatible peer range explicitly.'}`,
 				...(reusable && { edit: { path: ['peerDependencies', name], value: range } }),
 			})
 		}
 		const install = pkg.optionalDependencies?.[name] ?? pkg.dependencies?.[name]
 		if (
-			(mode === 'optional' ||
-				(mode === 'control' && pkg.peerDependenciesMeta?.[name]?.optional === true)) &&
+			mode === 'optional' &&
 			typeof install === 'string' &&
 			pkg.devDependencies?.[name] === undefined
 		) {
@@ -99,13 +98,6 @@ export function pluginDependencyIssues(
 			continue
 		}
 		const optional = metadata?.optional
-		if (mode === 'control') {
-			if (optional !== undefined && typeof optional !== 'boolean')
-				issues.push({
-					message: `peerDependenciesMeta.${name}.optional: expected a boolean for the Host peer`,
-				})
-			continue
-		}
 		if (mode === 'optional' ? optional !== true : optional !== undefined && optional !== false) {
 			const path = ['peerDependenciesMeta', name]
 			const removeEntry = mode === 'required' && metadata && Object.keys(metadata).length === 1

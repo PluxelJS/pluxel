@@ -163,7 +163,7 @@ export async function mergeBundledControlMaterials(
 		})),
 	)
 	const unsigned = {
-		format: 3 as const,
+		format: contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: base?.manifest.compiler ?? `typescript@${version}`,
 		definitions,
 		services,
@@ -181,5 +181,12 @@ export async function mergeBundledControlMaterials(
 	}
 	files['manifest.json'] = `${contracts.encodeControlData(manifest)}\n`
 	contracts.verifyPluginControlMaterialSync(manifest, files, contracts.controlSha256)
-	return { format: 3, snapshot: manifest.snapshot, manifest, files, inputs, definitionInputs }
+	return {
+		format: manifest.format,
+		snapshot: manifest.snapshot,
+		manifest,
+		files,
+		inputs,
+		definitionInputs,
+	}
 }

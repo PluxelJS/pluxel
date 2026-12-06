@@ -79,13 +79,12 @@ export declare function Plugin(options?:unknown):ClassDecorator
 					'pluxel-plugin-beta': '^0.5.0',
 				},
 				peerDependencies: {
-					'@pluxel/host': '^1.1.0',
+					'@pluxel/core': '^1.1.0',
 					'pluxel-plugin-alpha': '^1.0.0',
 					'pluxel-plugin-beta': '^0.5.0',
 					'pluxel-plugin-stale': '^9.0.0',
 				},
 				peerDependenciesMeta: {
-					'@pluxel/host': { optional: true },
 					'pluxel-plugin-beta': { optional: true },
 					'pluxel-plugin-stale': { optional: true },
 				},
@@ -211,14 +210,12 @@ export function createWorkbenchBridge(identity, Renderer) {
 				dependencies: {
 					'@mantine/core': '9.7.4',
 					'@mantine/hooks': '9.7.4',
-					'@pluxel/core': '1.0.0',
 					'@pluxel/workbench': '0.1.0',
 					react: '19.3.1',
 					'react-dom': '19.3.1',
 				},
-				peerDependencies: { '@pluxel/host': '^1.1.0', capnweb: '0.12.0' },
-				peerDependenciesMeta: { '@pluxel/host': { optional: true } },
-				devDependencies: { capnweb: '0.12.0' },
+				peerDependencies: { '@pluxel/core': '^1.0.0', capnweb: '0.12.0' },
+				devDependencies: { '@pluxel/host': '1.0.0', capnweb: '0.12.0' },
 				exports: {
 					'.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' },
 				},
@@ -356,8 +353,8 @@ describe('plugin package build', () => {
 			expect(pkg.peerDependencies?.['pluxel-plugin-alpha']).toBe('^1.0.0')
 			expect(pkg.peerDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
 			expect(pkg.peerDependencies?.['pluxel-plugin-stale']).toBe('^9.0.0')
-			expect(pkg.peerDependencies?.['@pluxel/host']).toBe('^1.1.0')
-			expect(pkg.peerDependenciesMeta?.['@pluxel/host']?.optional).toBe(true)
+			expect(pkg.peerDependencies?.['@pluxel/core']).toBe('^1.1.0')
+			expect(pkg.peerDependencies?.['@pluxel/host']).toBeUndefined()
 			expect(pkg.peerDependenciesMeta?.['pluxel-plugin-stale']?.optional).toBe(true)
 			expect(pkg.dependencies?.['pluxel-plugin-alpha']).toBeUndefined()
 			expect(pkg.devDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
@@ -418,7 +415,7 @@ describe('plugin package build', () => {
 			'package.json': JSON.stringify({
 				name: 'control-exports',
 				type: 'module',
-				peerDependencies: { '@pluxel/host': '^1.1.0' },
+				peerDependencies: { '@pluxel/core': '^1.1.0' },
 				exports: { types: './dist/index.d.mts', import: './dist/index.mjs' },
 				publishConfig: { exports: { '.': './dist/index.mjs', './extra': './dist/extra.mjs' } },
 			}),
@@ -444,7 +441,7 @@ describe('plugin package build', () => {
 	it('rejects an author-owned control export without rewriting the package manifest', async () => {
 		const original = JSON.stringify({
 			name: 'author-control',
-			peerDependencies: { '@pluxel/host': '^1.1.0' },
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
 			exports: { '.': './dist/index.mjs', './control': './author.mjs' },
 		})
 		await using fixture = await createFixture({ 'package.json': original })
@@ -459,8 +456,8 @@ describe('plugin package build', () => {
 		'preserves an explicitly declared Host peer with optional=%s',
 		async (optional) => {
 			const declaration = {
-				name: 'control-host-peer',
-				peerDependencies: { '@pluxel/host': '^1.1.0' },
+				name: 'author-host-peer',
+				peerDependencies: { '@pluxel/core': '^1.1.0', '@pluxel/host': '^1.1.0' },
 				peerDependenciesMeta: { '@pluxel/host': { optional } },
 			}
 			await using fixture = await createFixture({ 'package.json': JSON.stringify(declaration) })
@@ -479,17 +476,21 @@ describe('plugin package build', () => {
 	)
 
 	it.each([
-		{ devDependencies: { '@pluxel/host': '^1.1.0' } },
-		{ dependencies: { '@pluxel/host': '^1.1.0' } },
-		{ peerDependencies: { '@pluxel/host': '^1.1.0' }, dependencies: { '@pluxel/host': '^1.1.0' } },
 		{
-			peerDependencies: { '@pluxel/host': '^1.1.0' },
-			optionalDependencies: { '@pluxel/host': '^1.1.0' },
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			peerDependenciesMeta: { '@pluxel/core': { optional: true } },
+		},
+		{ devDependencies: { '@pluxel/core': '^1.1.0' } },
+		{ dependencies: { '@pluxel/core': '^1.1.0' } },
+		{ peerDependencies: { '@pluxel/core': '^1.1.0' }, dependencies: { '@pluxel/core': '^1.1.0' } },
+		{
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			optionalDependencies: { '@pluxel/core': '^1.1.0' },
 		},
 	])(
-		'rejects undeclared or nested Host runtime ownership without writing the package: %j',
+		'rejects undeclared or nested Core runtime ownership without writing the package: %j',
 		async (fields) => {
-			const original = JSON.stringify({ name: 'missing-control-host-peer', ...fields })
+			const original = JSON.stringify({ name: 'missing-control-core-peer', ...fields })
 			await using fixture = await createFixture({ 'package.json': original })
 			const packageJsonPath = resolve(fixture.path, 'package.json')
 			await expect(
@@ -499,12 +500,12 @@ describe('plugin package build', () => {
 		},
 	)
 
-	it('checks Host peer ownership before tsdown writes generated control exports', async () => {
+	it('checks Core peer ownership before tsdown writes generated control exports', async () => {
 		await withBuildFixture('basic', async () => {
 			const runtime = await resolveBuildContext({})
 			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
-			delete pkg.peerDependencies['@pluxel/host']
-			pkg.devDependencies['@pluxel/host'] = '^1.1.0'
+			delete pkg.peerDependencies['@pluxel/core']
+			pkg.devDependencies['@pluxel/core'] = '^1.1.0'
 			const original = JSON.stringify(pkg)
 			await writeFile(runtime.packageJsonPath, original)
 			await expect(
@@ -513,7 +514,7 @@ describe('plugin package build', () => {
 					log: () => {},
 					extraConfig: pluginPackageOverlay(runtime),
 				}),
-			).rejects.toThrow(/peerDependencies\.@pluxel\/host/)
+			).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
 			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)

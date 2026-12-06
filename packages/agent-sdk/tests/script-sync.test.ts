@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { runAgentCommand } from './helpers/agent-command'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderControlCatalog,
@@ -14,7 +15,7 @@ import {
 	verifyPluginControlMaterial,
 	type ControlCatalogEntry,
 	type ControlCatalogServiceEntry,
-} from '@pluxel/host/internal/control-manifest'
+} from '@pluxel/core/internal/control-manifest'
 import {
 	createPluginControlMaterialReader,
 	type PluginControlMaterialsSnapshot,
@@ -112,7 +113,7 @@ async function fixture(
 				: [],
 		),
 		'index.d.mts': [
-			"import type { PluginDescriptor } from '@pluxel/host/internal/agent-types';",
+			"import type { PluginDescriptor } from '@pluxel/core/internal/control-reference';",
 			...plugins.map(
 				({ exportName: name }) =>
 					`declare class ${name}Instance { count: number; add(delta: number): number }
@@ -155,7 +156,7 @@ export declare const ${exportName}: ServiceDefinition<${exportName}Instance, '${
 		})),
 	)
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'script-sync-test',
 		definitions: plugins.map((plugin) => ({
 			...plugin,
@@ -633,7 +634,7 @@ it('publishes verified entry modules atomically and compiles the import found by
 			import { registerHooks } from 'node:module'
 			let listing = true
 			registerHooks({ resolve(specifier, context, next) {
-				if (specifier === '@pluxel/host/internal/control-reference') {
+				if (specifier === '@pluxel/core/internal/control-reference') {
 					throw new Error('Browsing executed a descriptor')
 				}
 				if (listing && (specifier === 'typescript' || specifier.startsWith('typescript/'))) {

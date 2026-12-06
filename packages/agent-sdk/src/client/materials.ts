@@ -17,6 +17,7 @@ import {
 import { dirname, join, resolve, sep } from 'node:path'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	isControlExportName,
 	encodeControlData,
 	parseControlCatalog,
@@ -26,7 +27,7 @@ import {
 	verifyPluginControlMaterial,
 	type ControlCatalogEntry,
 	type PluginControlManifest,
-} from '@pluxel/host/internal/control-manifest'
+} from '@pluxel/core/internal/control-manifest'
 import {
 	ScriptExecutionError,
 	parsePluginControlManifestIndex,
@@ -161,7 +162,7 @@ export async function syncPluginControl(
 		} catch {
 			throw failure('control_contract_mismatch', 'Control manifest is not valid JSON')
 		}
-		const manifest = parsePluginControlManifest(raw)
+		const manifest = parsePluginControlManifest(raw, item.snapshot)
 		if (manifest.snapshot !== item.snapshot)
 			throw failure('control_contract_mismatch', 'Downloaded manifest belongs to another snapshot')
 		total += manifest.files.reduce((sum, file) => sum + file.size, 0)
@@ -315,8 +316,8 @@ export async function syncPluginControl(
 	}
 
 	const unsigned = {
-		format: 3 as const,
-		compiler: '@pluxel/agent-sdk/control-sync/3',
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
+		compiler: `@pluxel/agent-sdk/control-sync/${PLUGIN_CONTROL_MANIFEST_FORMAT}`,
 		definitions: exports.map(({ definition, exportName, module, contracts, source }) => ({
 			definition,
 			exportName,

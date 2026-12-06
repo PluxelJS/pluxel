@@ -19,8 +19,7 @@ it('builds the current project through the CLI bin and preserves its input optio
 			version: '1.0.0',
 			type: 'module',
 			exports: { '.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' } },
-			peerDependencies: { '@pluxel/core': '*', '@pluxel/host': '*' },
-			peerDependenciesMeta: { '@pluxel/host': { optional: true } },
+			peerDependencies: { '@pluxel/core': '*' },
 		}),
 		'tsconfig.json': JSON.stringify({
 			compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' },
@@ -52,7 +51,7 @@ export const inputOverride = __FIXTURE_INPUT__
 	})
 	const packages = resolve(fixture.path, 'node_modules/@pluxel')
 	await mkdir(packages, { recursive: true })
-	for (const name of ['rolldown', 'core', 'host']) {
+	for (const name of ['rolldown', 'core']) {
 		await symlink(
 			dirname(toolchainRequire.resolve(`@pluxel/${name}/package.json`)),
 			resolve(packages, name),
@@ -98,7 +97,7 @@ it('prepares clean types and builds two localized plugin packages in parallel', 
 							'#i18n': './.pluxel/i18n/index.js',
 							'#i18n/messages': './.pluxel/i18n/messages.js',
 						},
-						peerDependencies: { '@pluxel/core': '*', '@pluxel/host': '*' },
+						peerDependencies: { '@pluxel/core': '*' },
 					}),
 					'project.inlang/settings.json': JSON.stringify({
 						baseLocale: 'en',
@@ -145,7 +144,7 @@ export class FixturePlugin extends BasePlugin {
 	)
 	const dependencyRoot = resolve(fixture.path, 'node_modules/@pluxel')
 	await mkdir(dependencyRoot, { recursive: true })
-	for (const name of ['rolldown', 'core', 'host']) {
+	for (const name of ['rolldown', 'core']) {
 		await symlink(
 			dirname(toolchainRequire.resolve(`@pluxel/${name}/package.json`)),
 			resolve(dependencyRoot, name),

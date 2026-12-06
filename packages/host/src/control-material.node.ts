@@ -81,7 +81,7 @@ function readControlMaterialAt(ownerRoot: string, declared: unknown): ServiceCon
 	if (!stat.isFile() || stat.size > controlManifestLimit)
 		throw new TypeError('Plugin control manifest exceeds its byte budget')
 	const manifestText = controlText.decode(readFileSync(manifestFile))
-	const manifest = parsePluginControlManifest(JSON.parse(manifestText))
+	const manifest = parsePluginControlManifest(JSON.parse(manifestText), manifestFile)
 	const directory = dirname(manifestFile)
 	const files: Record<string, string> = Object.create(null)
 	files['manifest.json'] = manifestText

@@ -66,6 +66,7 @@ try {
 	await verifyModulesApplicationDistribution(generatedRoot)
 	await verifyProductionViteApplication(generatedRoot)
 	await verifyViteApplication(generatedRoot)
+	await verifyDocumentedPluginExample(generatedRoot)
 } finally {
 	if (process.env.PLUXEL_KEEP_TEMPLATE_SMOKE) {
 		console.info(`Create smoke workspace kept at ${temporaryRoot}`)
@@ -104,17 +105,22 @@ async function verifyCatalogExample(root: string): Promise<void> {
 async function verifyWorkspaceRepairs(root: string): Promise<void> {
 	const path = join(root, 'plugins/http/package.json')
 	const manifest = JSON.parse(await readFile(path, 'utf8'))
-	const peer = manifest.peerDependencies['@pluxel/host']
-	assert.equal(peer, 'catalog:pluxel')
-	delete manifest.peerDependencies['@pluxel/host']
+	const peer = manifest.peerDependencies['@example/todo-plugin']
+	assert.equal(peer, '*')
+	delete manifest.peerDependencies['@example/todo-plugin']
+	manifest.dependencies['@example/todo-plugin'] = peer
 	const broken = JSON.stringify(manifest, null, '\t') + '\n'
 	await writeFile(path, broken)
-	await assert.rejects(runVpCapture(['run', 'check'], root), /peerDependencies\.@pluxel\/host/)
+	await assert.rejects(
+		runVpCapture(['run', 'check'], root),
+		/peerDependencies\.@example\/todo-plugin/,
+	)
 	assert.equal(await readFile(path, 'utf8'), broken)
 	await runVp(['run', 'fix'], root)
 	const repaired = JSON.parse(await readFile(path, 'utf8'))
-	assert.equal(repaired.peerDependencies['@pluxel/host'], peer)
-	assert.equal(repaired.peerDependenciesMeta['@pluxel/host'].optional, true)
+	assert.equal(repaired.peerDependencies['@example/todo-plugin'], peer)
+	assert.equal(repaired.dependencies['@example/todo-plugin'], undefined)
+	assert.equal(repaired.peerDependencies['@pluxel/host'], undefined)
 }
 
 async function assertGeneratedFrameworkVersions(root: string): Promise<void> {
@@ -191,6 +197,39 @@ async function verifyDocumentedPaths(root: string): Promise<void> {
 			await access(join(root, target))
 		}
 	}
+}
+
+async function verifyDocumentedPluginExample(root: string): Promise<void> {
+	const guide = await readFile(join(root, 'docs/pluxel/development/plugin-package.md'), 'utf8')
+	const section = guide.split('## 声明插件与依赖')[1]?.split('\n## ')[0]
+	const source = section?.match(/^```ts no-twoslash\r?\n([\s\S]*?)\r?\n```/m)?.[1]
+	const peers = section?.match(/^```json\r?\n([\s\S]*?)\r?\n```/m)?.[1]
+	assert.ok(
+		source && peers,
+		'The plugin authoring guide must include its source and peer declarations',
+	)
+	// Resolve the same Todo and Audit packages installed by the generated application.
+	const example = join(root, 'host/guide-example')
+	await mkdir(example)
+	await writeFile(join(example, 'index.ts'), source + '\n')
+	await writeFile(
+		join(example, 'package.json'),
+		JSON.stringify({
+			name: '@example/summary-plugin',
+			type: 'module',
+			exports: { '.': { '@pluxel/hmr': './index.ts', default: './dist/index.mjs' } },
+			...JSON.parse(peers),
+		}),
+	)
+	await writeFile(
+		join(example, 'tsconfig.json'),
+		JSON.stringify({
+			extends: '../../tsconfig.base.json',
+			files: ['index.ts'],
+		}),
+	)
+	await runVp(['exec', 'pluxel', 'lint', '--root', example], root)
+	await runVp(['exec', 'tsc', '--project', join(example, 'tsconfig.json')], root)
 }
 
 async function verifyModulesApplicationDistribution(root: string): Promise<void> {

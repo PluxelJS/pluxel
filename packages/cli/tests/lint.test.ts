@@ -33,12 +33,12 @@ export class Consumer extends BasePlugin {
 		name: 'consumer',
 		type: 'module',
 		exports: { '.': { '@pluxel/hmr': './lib/index.ts', default: './dist/index.mjs' } },
-		dependencies: { '@pluxel/host': '^1.1.0', '@fixture/shared': 'catalog:plugins', lib: '^1.0.0' },
+		dependencies: { '@pluxel/core': '^1.1.0', '@fixture/shared': 'catalog:plugins', lib: '^1.0.0' },
 		optionalDependencies: { '@fixture/optional-install': '~3.1.0' },
 		devDependencies: { '@fixture/extra': '~2.1.0', '@fixture/shared': 'link:../shared' },
 		peerDependencies: { unrelated: '^3.0.0', '@fixture/optional-install': '^3.0.0' },
 		peerDependenciesMeta: {
-			'@pluxel/host': { optional: true },
+			'@pluxel/core': { optional: true },
 			'@fixture/shared': { optional: true, comment: 'keep me' },
 		},
 		pluxel: { artifactRoot: 'output', pluginPackages: { stale: 'required' } },
@@ -88,16 +88,14 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		devDependencies: {
 			...manifest.devDependencies,
 			'@fixture/optional-install': '~3.1.0',
-			'@pluxel/host': '^1.1.0',
 		},
 		peerDependencies: {
 			...manifest.peerDependencies,
-			'@pluxel/host': '^1.1.0',
+			'@pluxel/core': '^1.1.0',
 			'@fixture/shared': 'catalog:plugins',
 			'@fixture/extra': '~2.1.0',
 		},
 		peerDependenciesMeta: {
-			'@pluxel/host': { optional: true },
 			'@fixture/optional-install': { optional: true },
 			'@fixture/extra': { optional: true },
 			'@fixture/shared': { comment: 'keep me' },
@@ -140,13 +138,13 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	}
 }, 60_000)
 
-it('validates Host peers and control export ownership without evaluating the build config', async () => {
+it('validates the required Core peer and control export ownership without evaluating the build config', async () => {
 	const canonical = {
 		name: 'control-example',
 		type: 'module',
 		exports: { '.': { '@pluxel/hmr': './src/plugin.ts', default: './dist/index.mjs' } },
-		peerDependencies: { '@pluxel/host': '^1.1.0' },
-		devDependencies: { '@pluxel/host': '^1.1.0' },
+		peerDependencies: { '@pluxel/core': '^1.1.0' },
+		devDependencies: { '@pluxel/core': '^1.1.0' },
 	}
 	await using tree = await createDiskFixture({
 		'package.json': JSON.stringify(canonical),
@@ -194,12 +192,12 @@ it('validates Host peers and control export ownership without evaluating the bui
 	await writeFile(join(root, 'package.json'), invalidMarker)
 	await expect(lint('--fix')).rejects.toThrow(/pluxel.control must name the generated control/)
 	expect(await read('package.json')).toBe(invalidMarker)
-	const { '@pluxel/host': _peer, ...peers } = canonical.peerDependencies
-	const { '@pluxel/host': _install, ...dev } = canonical.devDependencies
-	const noHost = JSON.stringify({ ...canonical, peerDependencies: peers, devDependencies: dev })
-	await writeFile(join(root, 'package.json'), noHost)
-	await expect(lint('--fix')).rejects.toThrow(/peerDependencies\.@pluxel\/host/)
-	expect(await read('package.json')).toBe(noHost)
+	const { '@pluxel/core': _peer, ...peers } = canonical.peerDependencies
+	const { '@pluxel/core': _install, ...dev } = canonical.devDependencies
+	const noCore = JSON.stringify({ ...canonical, peerDependencies: peers, devDependencies: dev })
+	await writeFile(join(root, 'package.json'), noCore)
+	await expect(lint('--fix')).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
+	expect(await read('package.json')).toBe(noCore)
 }, 60_000)
 
 it('discovers public Plugins across actual workspace members and fixes an unmarked re-export', async () => {
@@ -209,7 +207,7 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 		name: 'provider',
 		type: 'module',
 		exports: { '.': { '@pluxel/hmr': './lib/index.ts', default: './dist/index.mjs' } },
-		devDependencies: { '@pluxel/host': '^1.0.0' },
+		devDependencies: { '@pluxel/core': '^1.0.0' },
 	}
 	await using tree = await createDiskFixture({
 		'package.json': JSON.stringify({ name: 'app', private: true }),
@@ -244,7 +242,7 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 		'@Plugin()',
 	)
 	const fixed = JSON.parse(await readFile(join(tree.path, 'features/enabled/package.json'), 'utf8'))
-	expect(fixed.peerDependencies).toEqual({ '@pluxel/host': '^1.0.0' })
+	expect(fixed.peerDependencies).toEqual({ '@pluxel/core': '^1.0.0' })
 	for (const path of [
 		'lib/unpublished.ts',
 		'features/disabled/lib/index.ts',

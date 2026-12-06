@@ -6,7 +6,7 @@ import { createHost, HostStatePersistenceError, PluginGraphRejectedError } from 
 import { requirePluginHostCoordinator, setHostCatalogProvenance } from '../../src/internal'
 import type { PluginDescriptor } from '../../src/agent'
 import { createScriptScope, ScriptError } from '../../src/agent-runtime'
-import { createPluginControlReference } from '../../src/control-reference'
+import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
 import { PluginControlError } from '../../src/catalog'
 
 const configHash = `sha256:${'a'.repeat(64)}`

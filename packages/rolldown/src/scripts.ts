@@ -54,7 +54,7 @@ function scriptFactory(code: string, program: Program, filename: string) {
 			{ local: fresh('__pluxel_script_shared'), input: '__pluxel_script_better_result' },
 		],
 		[
-			'@pluxel/host/internal/control-reference',
+			'@pluxel/core/internal/control-reference',
 			{ local: fresh('__pluxel_script_control'), input: '__pluxel_script_control' },
 		],
 		[
@@ -270,7 +270,7 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 				return { id: source, external: true }
 			if (
 				importer &&
-				source === '@pluxel/host/internal/control-reference' &&
+				source === '@pluxel/core/internal/control-reference' &&
 				(controls.has(importer) || serviceRefModules.has(importer))
 			)
 				return { id: source, external: true }
@@ -368,7 +368,7 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 				(specifier) =>
 					specifier !== '@pluxel/core/better-result' &&
 					specifier !== '@pluxel/agent-sdk/host' &&
-					specifier !== '@pluxel/host/internal/control-reference',
+					specifier !== '@pluxel/core/internal/control-reference',
 			) ||
 			chunk.dynamicImports.length > 0
 		)

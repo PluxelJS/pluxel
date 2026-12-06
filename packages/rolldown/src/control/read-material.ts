@@ -26,7 +26,7 @@ export async function openControlMaterial(
 	if (!manifestStat.isFile() || manifestStat.size > 4 * 1024 * 1024)
 		throw new TypeError('Control manifest must be a file within its byte budget')
 	const text = await readFile(manifestFile, 'utf8')
-	const manifest = contracts.parsePluginControlManifest(JSON.parse(text))
+	const manifest = contracts.parsePluginControlManifest(JSON.parse(text), manifestFile)
 	const directory = dirname(manifestFile)
 
 	async function readEntry(file: (typeof manifest.files)[number]) {

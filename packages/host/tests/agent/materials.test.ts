@@ -11,6 +11,7 @@ import {
 	type PluginControlMaterialsSnapshot,
 } from '../../src/agent-runtime'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderPluginDescriptors,
@@ -47,7 +48,7 @@ async function snapshot(
 		})),
 	)
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'material-reader-test',
 		definitions: [
 			{ definition, module: 'index.mjs', exportName: 'Counter', contracts, source: 'index.d.mts' },

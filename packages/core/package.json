@@ -62,6 +62,11 @@
 			"import": "./dist/internal/control-manifest.mjs",
 			"require": "./dist/internal/control-manifest.cjs"
 		},
+		"./internal/control-reference": {
+			"@pluxel/source": "./src/internal/control-reference.ts",
+			"import": "./dist/internal/control-reference.mjs",
+			"require": "./dist/internal/control-reference.cjs"
+		},
 		"./internal/plugin-address-evidence": {
 			"@pluxel/source": "./src/internal/plugin-address-evidence.ts",
 			"import": "./dist/internal/plugin-address-evidence.mjs",
@@ -156,6 +161,10 @@
 			"./internal/control-manifest": {
 				"import": "./dist/internal/control-manifest.mjs",
 				"require": "./dist/internal/control-manifest.cjs"
+			},
+			"./internal/control-reference": {
+				"import": "./dist/internal/control-reference.mjs",
+				"require": "./dist/internal/control-reference.cjs"
 			},
 			"./internal/plugin-address-evidence": {
 				"import": "./dist/internal/plugin-address-evidence.mjs",

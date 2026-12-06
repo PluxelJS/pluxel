@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { readControlCatalog } from '../src/control/inspect-catalog'
 import { openControl } from '../src/control/inspection'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderControlCatalog,
@@ -83,7 +84,7 @@ function material(
 		}),
 	}
 	const unsigned: Omit<PluginControlManifest, 'snapshot'> = {
-		format: 3,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'typescript@test',
 		definitions,
 		services,

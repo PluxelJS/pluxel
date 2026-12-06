@@ -334,7 +334,7 @@ async function readControlDefinition(
 	const helper = readIdentifier(reference.callee)
 	const binding = helper ? module.imports.get(helper) : undefined
 	if (
-		binding?.source !== '@pluxel/host/internal/control-reference' ||
+		binding?.source !== '@pluxel/core/internal/control-reference' ||
 		binding.imported !== 'createPluginControlReference' ||
 		binding.namespace
 	)

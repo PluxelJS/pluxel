@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -24,6 +24,7 @@ import {
 	readLoadedPluginControl,
 } from '../../src/control-material.node.ts'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderPluginDescriptors,
@@ -58,7 +59,7 @@ async function material(instance: string) {
 		'index.d.mts': 'export declare const Published: object;\n',
 	}
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		services: [] as const,
 		compiler: 'fixture',
 		definitions: [
@@ -109,7 +110,7 @@ async function publishServiceMaterial(
 			.join(''),
 	}
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'fixture',
 		definitions: [] as const,
 		services,
@@ -162,6 +163,14 @@ it('validates the exact loaded owner and preserves the first constructor control
 		expect(
 			readLoadedPluginControl(installedPackageFacts(module)!, Published.address()),
 		).toMatchObject({ state: 'unavailable', reason: 'analysis_failed' })
+		const manifestPath = resolve(root, 'control/manifest.json')
+		const previous = { ...JSON.parse(await readFile(manifestPath, 'utf8')), format: 3 }
+		await writeFile(manifestPath, JSON.stringify(previous))
+		expect(readLoadedPluginControl(owner, Published.address())).toMatchObject({
+			state: 'unavailable',
+			reason: 'analysis_failed',
+			message: expect.stringContaining(`format 3 in ${manifestPath}`),
+		})
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

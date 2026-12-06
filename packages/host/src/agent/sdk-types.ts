@@ -22,7 +22,7 @@ import type {
 	PluginAddressEvidence,
 	ConfiguredPlugin,
 	SinglePluginConfig,
-} from './control'
+} from '@pluxel/core/internal/control-reference'
 
 /** Explicit input and cooperative cancellation for one script invocation. */
 export type ScriptContext = Readonly<{

@@ -496,7 +496,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			declaration,
 			'// @ts-expect-error optional dependency\n\n// retained comment\n' + body,
 		)
-		await expect(generate()).resolves.toHaveProperty('format', 3)
+		await expect(generate()).resolves.toHaveProperty('format', 4)
 		await writeFile(declaration, ignored)
 		const installed = resolve(directory, 'node_modules/control-test-electron')
 		await mkdir(installed)
@@ -1054,7 +1054,10 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		const counterSource = await readFile(file, 'utf8')
 		await writeFile(
 			file,
-			counterSource.replace(/const CounterConfig = [^\n]+/, 'const CounterConfig = v.string()'),
+			counterSource.replace(
+				/const CounterConfig = [^\n]+/,
+				"const CounterConfig = v.pipe(v.object({}), v.transform(() => 'scalar'))",
+			),
 		)
 		await expect(
 			generatePluginControl({

@@ -95,7 +95,7 @@ export async function lowerScriptServiceRefs(options: {
 		)
 	}
 	output.prepend(
-		`import { createServiceControlRef as ${factory} } from '@pluxel/host/internal/control-reference';\n`,
+		`import { createServiceControlRef as ${factory} } from '@pluxel/core/internal/control-reference';\n`,
 	)
 	return output.toString()
 }

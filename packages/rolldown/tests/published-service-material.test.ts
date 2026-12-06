@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	encodeControlData,
 	parsePluginControlManifest,
 	parseControlCatalog,
@@ -41,7 +42,7 @@ function sealMaterial(
 	definitions: PluginControlManifest['definitions'] = [],
 ): Material {
 	const unsigned: Omit<PluginControlManifest, 'snapshot'> = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'typescript@published-service-fixture',
 		definitions,
 		services,
@@ -344,7 +345,7 @@ it('preserves existing application services and dependency contracts when their 
 	])
 	const merged = await mergeBundledControlMaterials(
 		{
-			format: 3,
+			format: base.manifest.format,
 			snapshot: base.manifest.snapshot,
 			manifest: base.manifest,
 			files: base.files,
@@ -415,7 +416,7 @@ it('carries only proven native Plugin bindings and preserves their contracts acr
 	})
 	const merged = (await mergeBundledControlMaterials(
 		{
-			format: 3,
+			format: base.manifest.format,
 			snapshot: base.manifest.snapshot,
 			manifest: base.manifest,
 			files: base.files,

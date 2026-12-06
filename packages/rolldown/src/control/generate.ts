@@ -41,6 +41,7 @@ import { publicInstanceMembers, readDocumentation } from './public-members'
 
 type CompilerContracts = Pick<
 	typeof import('@pluxel/core/internal/control-manifest'),
+	| 'PLUGIN_CONTROL_MANIFEST_FORMAT'
 	| 'encodeControlData'
 	| 'isControlExportName'
 	| 'renderControlCatalog'
@@ -62,7 +63,7 @@ export type ServiceControlSource = PluginControlSource &
 	Readonly<{ access: 'all' | 'root' | 'owner' }>
 
 export type PluginControlGeneration = Readonly<{
-	format: 3
+	format: PluginControlManifest['format']
 	snapshot: string
 	manifest: PluginControlManifest
 	files: Readonly<Record<string, string>>
@@ -500,7 +501,7 @@ export async function generateControl(options: {
 						`/// <reference path=${JSON.stringify(`./${declarationPaths.get(path)!}`)} />\n`,
 				),
 				...(options.definitions.length > 0
-					? ["import type { PluginDescriptor } from '@pluxel/host/internal/agent-types'\n"]
+					? ["import type { PluginDescriptor } from '@pluxel/core/internal/control-reference'\n"]
 					: []),
 				"import type { ServiceDefinition } from '@pluxel/core'\n",
 				"type __ControlInput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['input']\ntype __ControlOutput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['output']\n",
@@ -745,7 +746,7 @@ export async function generateControl(options: {
 				})),
 			)
 			const unsigned = {
-				format: 3 as const,
+				format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
 				compiler: `typescript@${version}`,
 				definitions: manifestDefinitions,
 				services: manifestServices,
@@ -771,7 +772,7 @@ export async function generateControl(options: {
 				inputs[path] = controlSha256(content)
 			}
 			return Object.freeze({
-				format: 3,
+				format: manifest.format,
 				snapshot: manifest.snapshot,
 				manifest,
 				files: Object.freeze(materials),

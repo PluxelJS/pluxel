@@ -71,7 +71,7 @@ export async function readPackageSourceDefinitions(
 	if (!Object.hasOwn(pluxel, 'control')) return undefined
 	const path = controlManifestFile(packageRoot, (pluxel as { control: unknown }).control)
 	const text = controlText.decode(await readControlBytes(path, controlManifestLimit))
-	const { snapshot, ...manifest } = parsePluginControlManifest(JSON.parse(text))
+	const { snapshot, ...manifest } = parsePluginControlManifest(JSON.parse(text), path)
 	if (
 		`sha256:${createHash('sha256').update(encodeControlData(manifest)).digest('hex')}` !== snapshot
 	)

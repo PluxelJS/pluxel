@@ -518,7 +518,7 @@ export async function lowerServiceModule(options: {
 			(authoring(initializer, '__defineServiceDefinition', ['@pluxel/core/toolchain']) ||
 				authoring(initializer, 'createServiceReference', ['@pluxel/core/internal']) ||
 				authoring(initializer, 'createServiceControlReference', [
-					'@pluxel/host/internal/control-reference',
+					'@pluxel/core/internal/control-reference',
 				]))
 		)
 	}

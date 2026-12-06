@@ -1,12 +1,12 @@
 import { pluginDependencyIssues } from './rules/plugin-deps'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 
-/** Generated address providers use the consuming application's shared Host runtime. */
-export function assertControlHostPeer(pkg: WorkspacePackageJson, packageJsonPath: string): void {
+/** Generated address providers use the consuming application's shared Core identity registry. */
+export function assertControlCorePeer(pkg: WorkspacePackageJson, packageJsonPath: string): void {
 	const issues = pluginDependencyIssues(pkg, new Map(), true)
 	if (issues.length > 0)
 		throw new Error(
-			`[pluxel:build] Invalid generated control dependency declarations in ${packageJsonPath}:\n${issues.map(({ message }) => message).join('\n')}\nRun pluxel lint --fix. Mark the Host peer optional only when non-control runtime entries can run without Host.`,
+			`[pluxel:build] Invalid generated control dependency declarations in ${packageJsonPath}:\n${issues.map(({ message }) => message).join('\n')}\nRun pluxel lint --fix.`,
 		)
 }
 

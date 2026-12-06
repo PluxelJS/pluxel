@@ -221,7 +221,7 @@ it('generates service contracts and executes required and optional upload refere
 		})
 	const material = await generate('all')
 	expect(material.manifest).toMatchObject({
-		format: 3,
+		format: 4,
 		definitions: [],
 		services: [{ definition, access: 'all', contract: expect.stringMatching(/^sha256:/) }],
 	})

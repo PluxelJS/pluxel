@@ -1,7 +1,7 @@
 import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
-import { createPluginControlReference } from '@pluxel/host/internal/control-reference'
+import { createPluginControlReference } from '@pluxel/core/internal/control-reference'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { createTestHost } from '@pluxel/test'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'

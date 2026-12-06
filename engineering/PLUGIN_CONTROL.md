@@ -6,19 +6,19 @@
 
 | 所有者            | 实现                                                                                                                                       | 职责                                                 |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Host              | [`control-manifest.ts`](../packages/host/src/control-manifest.ts)                                                                          | 格式、规范编码、文件验证、标准模板                   |
+| Core              | [`control-manifest.ts`](../packages/core/src/internal/control-manifest.ts)                                                                 | 格式、规范编码、文件验证、标准模板                   |
 | Rolldown          | [`control/`](../packages/rolldown/src/control/index.ts)                                                                                    | semantic facts、固定 TS 输入、声明闭包、配置源码描述 |
 | Host catalog      | [`catalog.ts`](../packages/host/src/catalog.ts)                                                                                            | 随候选接纳不可变材料及 available/unavailable 状态    |
 | Native loader     | [`control-material.node.ts`](../packages/host/src/control-material.node.ts)、[`loaded-modules.ts`](../packages/host/src/loaded-modules.ts) | 绑定实际加载 owner，保留 constructor 第一次记录      |
 | Vite              | [`control.ts`](../packages/host-vite/src/control.ts)                                                                                       | 实际求值输入比对、原更新批次、type-only 失效         |
-| Script SDK        | [`control.ts`](../packages/host/src/agent/control.ts)、[`sdk.ts`](../packages/host/src/agent/sdk.ts)                                       | typed target、事务内检查、同进程成员视图             |
+| Script SDK        | [`sdk-types.ts`](../packages/host/src/agent/sdk-types.ts)、[`sdk.ts`](../packages/host/src/agent/sdk.ts)                                   | typed target、事务内检查、同进程成员视图             |
 | 材料服务 / 客户端 | [Host materials](../packages/host/src/agent/materials.ts)、[client materials](../packages/agent-sdk/src/client/materials.ts)               | committed 快照、分块读取、完整验证、原子安装         |
 
 Core 拥有规范身份和精确地址值的弱证据注册。class/生成入口统一提供 `address()`、`nodeAddress()`、`nodeAddress(forkId)`；SDK 只接收完整 node address。证据不进入 equality、route 或持久化 key。
 
 ## 生成与声明
 
-构建从 emit 后的声明提取公开业务成员名与已有类文档，在材料根写 `catalog.json`，与其他文件一起进入 format 3 清单校验。同步按 `kind` 和完整 definition 区分插件与服务，将选中的定义按实际导出名写入接收端目录。服务行保留访问范围。`openControl` 固定快照，先校验并读取这个目录文件；首次详细查询才读取完整材料并启动可复用的声明检查器。`inspectPlugin` 和 `inspectService` 查询成员和关联类型，`inspectConfig` 读取生成入口的配置输入、输出与按 Part 路径保留的 schema。长配置源码类型单独写入 `config.d.mts`，从原公共入口转导出。公开示例见[按需浏览业务接口](../docs/development/plugin-control.md#按需浏览业务接口)。
+构建从 emit 后的声明提取公开业务成员名与已有类文档，在材料根写 `catalog.json`，与其他文件一起进入 format 4 清单校验。同步按 `kind` 和完整 definition 区分插件与服务，将选中的定义按实际导出名写入接收端目录。服务行保留访问范围。`openControl` 固定快照，先校验并读取这个目录文件；首次详细查询才读取完整材料并启动可复用的声明检查器。`inspectPlugin` 和 `inspectService` 查询成员和关联类型，`inspectConfig` 读取生成入口的配置输入、输出与按 Part 路径保留的 schema。长配置源码类型单独写入 `config.d.mts`，从原公共入口转导出。公开示例见[按需浏览业务接口](../docs/development/plugin-control.md#按需浏览业务接口)。
 
 `createPluginControlPlugin` 接入唯一 `createPluginBuildPipeline`，在 generateBundle pre 阶段从本次 collector 的 sourceDefinitions/sourceContents 生成 `control/` 并登记 watch 依赖。tsdown exports hook 组合 customExports，同时生成开发/发布 `./control`；finalization 维护 `pluxel.control` 和原字段顺序。modules 与 standalone 使用相同格式。Standalone 按实际打包模块确定原生插件定义，从模块所属包读取并验证控制材料，再把原契约摘要与声明闭包写入应用的 `control/`。使用已安装插件 `/control` 编译的脚本可以在搬移后的制品中继续借用同一契约。[权限应用交付回归](../plugins/permissions/tests/host-delivery.test.ts)
 
@@ -42,15 +42,15 @@ JSON 只有被公开类型引用才进入声明；配置引用原文进入源码
 
 Service 与 Plugin definition 共用 canonical entry + exportName 身份规则，服务没有node/fork地址。服务直接以普通/abstract class声明；安装点与 `ctx.service` 的具名导入由semantic pass定位原导出并绑定身份，`defineServiceRef<T>()` 生成指向同一身份的optional引用。包显式提供 `@pluxel/source` 声明入口时，声明证明从该入口读取，不以 Vite 运行时 bundle 的解析结果替代。服务安装集合由固定Context plan拥有，不伪装成Plugin catalog节点。Core 的 logger、effects、events、FS、TinyBase 和日志运行时直接由 Context 提供，不生成 Service 声明或控制材料。
 
-manifest format 3 以 `services` 独立记录服务definition、access和API contract。生成入口导出required `ServiceDefinition<FooInstance, Access>`与原生Instance类型；Script的optional helper只接受已校验入口的FooInstance类型。required/optional引用都在receiver realm构造，由SDK定位当前已安装声明并校验contract，返回原生API的受守卫借用视图。服务构造与业务异常不归并为缺失。
+manifest format 4 以 `services` 独立记录服务definition、access和API contract。生成入口导出required `ServiceDefinition<FooInstance, Access>`与原生Instance类型；Script的optional helper只接受已校验入口的FooInstance类型。required/optional引用都在receiver realm构造，由SDK定位当前已安装声明并校验contract，返回原生API的受守卫借用视图。服务构造与业务异常不归并为缺失。
 
 Host材料装载器将已验证material绑定到实际安装声明；同一Host只提供已安装的服务。材料查询和同步分别返回 `definitions` 与 `services`，共用不可变快照验证、筛选和原子current发布。未安装服务不因材料存在而可用。Service不需要Plugin实例typed evidence；选择owner Context仍捕获该节点的当前running generation与撤回规则。
 
 ## 文件与摘要
 
-format 3 材料包含 index.mjs、index.d.mts、声明闭包和 manifest.json。JavaScript 逐字匹配确定性模板，通过 Host `internal/control-reference` 创建冻结地址提供者；清单为每个 definition 指定 module，导出名在模块内唯一。路径限安全相对路径，文件记录 UTF-8 字节数/SHA-256，snapshot 摘要来自规范编码的 unsigned manifest；原 Plugin 实现不进入材料。
+format 4 材料包含 index.mjs、index.d.mts、声明闭包和 manifest.json。JavaScript 逐字匹配确定性模板，通过 Core [`internal/control-reference`](../packages/core/src/internal/control-reference.ts) 创建冻结地址提供者；清单为每个 definition 指定 module，导出名在模块内唯一。路径限安全相对路径，文件记录 UTF-8 字节数/SHA-256，snapshot 摘要来自规范编码的 unsigned manifest；原 Plugin 实现不进入材料。
 
-公开 `./control` 的包显式声明兼容 Host peer。仅控制入口依赖 Host 时可 optional，其他运行入口依赖则 required；control-exports 在 exports 写回和 finalization 前验证。Host 不进入 dependencies/optionalDependencies，构建不推断版本或修补作者依赖。
+生成的 JS 和 `PluginDescriptor` 类型都引用 Core 的同一叶子入口，Host SDK 共用同一个地址类型标记，接收端绑定本 realm 的地址与服务注册表。插件包的必需 Core peer 在 exports 写回和 finalization 前验证。格式 3 材料由旧 Host 模板生成，格式 4 的读取方要求重建。
 
 每个 definition 分别计算 config/instance 摘要，config null 表示无配置。输入包括格式、编译器版本、strictNullChecks、规范化可达声明；配置还包括 Schema 表达式和本地依赖，因此 validator/default 变化会失配。本地注释、位置和展示空白规范化；未携带的外部声明按原文计算，类型等价改写也可能保守失配。
 

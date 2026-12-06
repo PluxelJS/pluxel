@@ -32,19 +32,12 @@
 		"valibot": "catalog:"
 	},
 	"peerDependencies": {
-		"@pluxel/core": "catalog:",
-		"@pluxel/host": "catalog:"
-	},
-	"peerDependenciesMeta": {
-		"@pluxel/host": {
-			"optional": true
-		}
+		"@pluxel/core": "catalog:"
 	},
 	"devDependencies": {
 		"@pluxel/agent-sdk": "catalog:",
 		"@pluxel/cli": "catalog:",
 		"@pluxel/core": "catalog:",
-		"@pluxel/host": "catalog:",
 		"@pluxel/rolldown": "catalog:",
 		"@pluxel/test": "catalog:",
 		"typescript": "catalog:",

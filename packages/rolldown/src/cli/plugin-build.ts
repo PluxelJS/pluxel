@@ -12,7 +12,7 @@ import { createPluginDependencyMetadataHook } from './plugin-metadata'
 import type { BuildLogger } from './types'
 import type { OutputChunk, Plugin } from 'rolldown'
 import { createPluginControlPlugin } from '../control/plugin'
-import { addControlExport, assertControlHostPeer, controlEntry } from './control-exports'
+import { addControlExport, assertControlCorePeer, controlEntry } from './control-exports'
 import { paraglideBuildPlugin } from '../i18n/bundler'
 
 type TsdownInputOptions = Exclude<
@@ -169,7 +169,7 @@ function pluginControlExportsPlugin(options: PluginPackageOptions): TsdownPlugin
 			config.exports = {
 				...exportsOptions,
 				async customExports(exports, context) {
-					assertControlHostPeer(context.pkg, options.packageMetadata.packageJsonPath)
+					assertControlCorePeer(context.pkg, options.packageMetadata.packageJsonPath)
 					const field = context.isPublish ? 'publishConfig.exports' : 'exports'
 					const original = context.isPublish
 						? context.pkg.publishConfig?.exports
