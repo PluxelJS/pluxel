@@ -12,6 +12,7 @@ import {
 	distributionCommandDefinition,
 	docsCommandDefinition,
 	i18nCommandDefinition,
+	lintCommandDefinition,
 	newCommandDefinition,
 	findPluginSourcesDefinition,
 	publishCommandDefinition,
@@ -54,6 +55,13 @@ const commands = new Map<string, SubCommandable>([
 		lazy(
 			() => import('./commands/build').then((module) => module.buildCommand),
 			buildCommandDefinition,
+		),
+	],
+	[
+		'lint',
+		lazy(
+			() => import('./commands/lint').then((module) => module.lintCommand),
+			lintCommandDefinition,
 		),
 	],
 	[
@@ -134,7 +142,7 @@ async function main() {
 		await cli(argv, rootCommand, {
 			name: pkg.name ?? 'pluxel',
 			version: pkg.version,
-			strict: argv[0] === 'agent' && !isHostAgentCommand(argv),
+			strict: argv[0] === 'lint' || (argv[0] === 'agent' && !isHostAgentCommand(argv)),
 			renderHeader: renderCliHeader,
 			subCommands: commands,
 			onBeforeCommand(ctx) {
@@ -142,6 +150,7 @@ async function main() {
 				const [group, command] = ctx.commandPath
 				const acceptsNoOperands =
 					group === 'dev' ||
+					group === 'lint' ||
 					(group === 'agent' &&
 						!isHostAgentCommand(ctx.commandPath) &&
 						command !== findPluginSourcesDefinition.name)
@@ -155,7 +164,8 @@ async function main() {
 					)
 				if (ctx.validationError && !ctx.values.help && !ctx.values.version) {
 					if (isHostAgentCommand(ctx.commandPath)) throw ctx.validationError
-					if (group === 'agent' || group === 'dev') throw ctx.validationError.errors[0]
+					if (group === 'agent' || group === 'dev' || group === 'lint')
+						throw ctx.validationError.errors[0]
 				}
 			},
 			async onErrorCommand(ctx, error) {

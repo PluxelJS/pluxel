@@ -12,7 +12,7 @@ export default defineConfig({
 				command: 'pluxel workspace doctor && node scripts/check-workspace-governance.mjs',
 				cache: false,
 			},
-			'verify:checks': { command: 'vp check', cache: false },
+			'verify:checks': { command: 'pluxel workspace doctor && vp run check', cache: false },
 			'workspace:build': { command: [], dependsOn: ['@example/host#compile'] },
 			'workspace:test': {
 				command: [],
@@ -26,7 +26,7 @@ export default defineConfig({
 			'workspace:verify': {
 				command: [],
 				cache: false,
-				dependsOn: ['governance:check', 'verify:checks', 'workspace:test', 'workspace:build'],
+				dependsOn: ['verify:checks', 'workspace:test', 'workspace:build'],
 			},
 		},
 	},

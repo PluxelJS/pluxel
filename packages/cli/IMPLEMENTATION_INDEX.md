@@ -10,7 +10,7 @@
 - 部署预检从 `@pluxel/agent-sdk` 调用 `validateDeploymentFile` 或 `deploymentConfigJsonSchema`。配置命令解析环境参数、渲染报告并设置退出码。
 - 运行脚本使用 `@pluxel/agent-sdk` 的 `runScript({ target, file })`。本地目标选择运行中的 Vite 实例，远端目标提供 Management 端点和凭据。
 - 调用已导出的业务命令使用生成包的 Cap’n Web 声明。需要动态解析 argv 时，使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli()`。
-- build / Rolldown plugin：`@pluxel/rolldown/internal/cli`（官方 CLI 协作）、`@pluxel/rolldown/vite`；
+- lint、build / Rolldown plugin：`@pluxel/rolldown/internal/cli`（官方 CLI 协作）、`@pluxel/rolldown/vite`；
 
 ## Command loading
 
@@ -39,7 +39,7 @@ CLI scaffold 只有 Plugin package identity 和 bundled `plugin` template。完�
 
 可选能力：
 
-- `build`、`i18n`、`workspace` → `@pluxel/rolldown`；
+- `lint`、`build`、`i18n`、`workspace` → `@pluxel/rolldown`；
 
 `publish` 直接提交市场 HTTP 通知并输出持久回执，不加载可选 market 包；npm 拥有发布与 provenance，市场拥有收录结果。
 

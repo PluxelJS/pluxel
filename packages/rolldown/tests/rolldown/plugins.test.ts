@@ -68,6 +68,43 @@ describe('configSourcePlugin', () => {
 		)
 	})
 
+	it.each(['v.strictObject({})', 'v.looseObject({})', 'v.pipe(v.object({}))', 'settings.schema()'])(
+		'accepts %s both inline and through a module const',
+		async (schema) => {
+			for (const expression of [schema, 'Schema']) {
+				const result = await transform(`
+					import * as v from 'valibot'
+					import * as core from '@pluxel/core'
+					import * as settings from './settings'
+					const Schema = ${schema}
+					export class Part extends core.PluginPart {
+						cfg = this['configs'].use(${expression})
+					}
+				`)
+				expect(result?.code).toContain('__pluxelSetPluginPartConfig(Part')
+			}
+		},
+	)
+
+	it.each([
+		['init() { this.configs.use(Schema) }', 'instance field'],
+		['constructor() { super(); this.configs.use(Schema) }', 'instance field'],
+		['cfg = () => this.configs.use(Schema)', 'instance field'],
+		['static cfg = this.configs.use(Schema)', 'instance field'],
+		['[field] = this.configs.use(Schema)', 'field name must be static'],
+		['cfg = this.configs.use(Alias)', 'ObjectSchema'],
+	])('rejects an unextractable declaration %s', async (member, message) => {
+		await expect(
+			transform(`
+			import { BasePlugin, Plugin as Mark } from '@pluxel/core'
+			import { string as scalar } from 'valibot'
+			const Schema = scalar()
+			const Alias = Schema
+			@Mark() export class P extends BasePlugin { ${member} }
+		`),
+		).rejects.toThrow(message)
+	})
+
 	it('preserves the existing normalized schema-source transport across modules', async () => {
 		await using fixture = await createFixture({
 			'schema.ts': `
@@ -166,7 +203,7 @@ describe('configSourcePlugin', () => {
 					config = this.configs.use(v.string())
 				}
 			`,
-			message: 'must use a valibot ObjectSchema',
+			message: 'requires an object schema',
 		},
 	])('rejects $name', async ({ code, message }) => {
 		await expect(transform(code)).rejects.toThrow(message)

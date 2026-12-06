@@ -25,7 +25,7 @@ export default defineConfig({
 				},
 			},
 			'check-types': { command: 'tsc --noEmit --pretty false' },
-			'verify:checks': { command: 'vp check', cache: false },
+			'verify:checks': { command: 'vp run check', cache: false },
 			'governance:check': { command: 'pluxel workspace doctor', cache: false },
 			'workspace:verify': {
 				command: [],

@@ -88,8 +88,13 @@ export default defineConfig(() => {
 		},
 		'bench:core:compare': { command: 'scripts/core-bench-compare.sh', cache: false },
 		tegami: { command: 'node scripts/tegami.mts', cache: false },
+		'lint:plugins': {
+			command: 'node packages/cli/bin/pluxel.mjs lint --workspace',
+			dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
+			cache: false,
+		},
 		'verify:checks': {
-			command: 'vp check',
+			command: 'vp run check',
 			// Typed lint consumes package declarations, including generated Plugin exports.
 			dependsOn: ['workspace:build'],
 			cache: false,
@@ -109,7 +114,7 @@ export default defineConfig(() => {
 		'ci:checks': {
 			// Formatting remains repository-wide. Typed lint needs the selected package declarations.
 			command: `vp fmt --check && vp lint --type-aware --type-check ${nativeIgnoreFlags}`,
-			dependsOn: ['ci:build'],
+			dependsOn: ['ci:build', 'lint:plugins'],
 			cache: false,
 		},
 		'ci:smoke': {

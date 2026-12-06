@@ -50,7 +50,7 @@ async function resolveProjectPackageJsonPath(projectRoot: string) {
 	}
 }
 
-async function discoverDefaultTsdownConfig(projectRoot: string) {
+export async function discoverDefaultTsdownConfig(projectRoot: string) {
 	for (const candidate of DEFAULT_TSDOWN_CONFIG_FILES) {
 		const fullPath = resolve(projectRoot, candidate)
 		if (await fileExists(fullPath)) {

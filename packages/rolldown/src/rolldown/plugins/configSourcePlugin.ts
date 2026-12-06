@@ -9,7 +9,9 @@
  */
 import { readFile } from 'node:fs/promises'
 import MagicString from 'magic-string'
-import type { Program } from 'oxc-parser'
+import { visitorKeys, type Program } from 'oxc-parser'
+import { analyzeConfigDeclarations, mayUseConfigs } from '../../config-declarations.ts'
+import type { OxNode } from '../../workspace/oxlint/types.ts'
 import type { TransformPluginContext } from 'rolldown'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { normalizeSchemaSource } from '../utils/configHandler.ts'
@@ -112,7 +114,6 @@ export type ConfigSchemaSourceResolver = {
 	): Promise<ConfigSourceExpression | undefined>
 }
 
-const AUTHORING_PACKAGES = new Set(['@pluxel/core', '@pluxel/core/internal/test'])
 const DEFAULT_METADATA_HELPER_IMPORT_SOURCE = '@pluxel/core/toolchain'
 
 export function configSourcePlugin(options: ConfigSourcePluginOptions = {}): ViteCompatPlugin {
@@ -137,7 +138,7 @@ export function configSourcePlugin(options: ConfigSourcePluginOptions = {}): Vit
 			filter: { id: { include, exclude } },
 			async handler(this: TransformPluginContext, code, rawId) {
 				if (code.includes('// [pluxel-config] Injected definition')) return null
-				if (!/\.configs\.use\s*\(/.test(code)) {
+				if (!mayUseConfigs(code)) {
 					return null
 				}
 				const id = stripQuery(rawId)
@@ -209,93 +210,39 @@ export function extractConfigDeclarationFacts(
 	error: (message: string) => never,
 ): { module: ConfigSchemaModule; declarations: readonly ConfigDeclarationFact[] } {
 	const module = collectConfigSchemaModule(ast, code, id)
-	const imports = module.imports
+	const analysis = analyzeConfigDeclarations(ast as unknown as OxNode, visitorKeys)
+	for (const issue of analysis.issues) {
+		const line = code.slice(0, Number(issue.node.start)).split('\n').length
+		error(`[pluxel-config] ${id}:${line} ${issue.message}`)
+	}
 	const out: ConfigDeclarationFact[] = []
-	for (const statement of ast.body ?? []) {
-		const top = statement as unknown as AstNode
-		const node =
-			top.type === 'ExportNamedDeclaration' || top.type === 'ExportDefaultDeclaration'
-				? (top.declaration as AstNode | undefined)
-				: top
-		if (node?.type !== 'ClassDeclaration') continue
-		const className = readIdentifier(node.id)
-		if (!className) continue
-		const marked = hasPluginMarker(node, imports)
-		const part = extendsPluginPart(node, imports)
-		const declarations: ConfigDeclarationFact[] = []
-		for (const rawMember of arrayOf((node.body as AstNode | undefined)?.body)) {
-			const member = rawMember as AstNode
-			if (member.type !== 'PropertyDefinition') continue
-			const use = configsUse(member.value)
-			if (!use) continue
-			if (!marked && !part) {
-				error(
-					`[pluxel-config] ${id} ${className} declares config but is not a concrete @Plugin or PluginPart`,
-				)
-			}
-			if ((member.key as AstNode | undefined)?.type === 'PrivateIdentifier') {
-				error(`[pluxel-config] ${id} ${className} config field must not use #private syntax`)
-			}
-			const fieldName = propertyName(member.key)
-			if (!fieldName) {
-				error(`[pluxel-config] ${id} ${className} config field name must be static`)
-			}
-			const args = arrayOf(use.arguments)
-			if (args.length !== 1 || (args[0] as AstNode).type === 'SpreadElement') {
-				error(`[pluxel-config] ${id} ${className}.${fieldName} expects configs.use(ObjectSchema)`)
-			}
-			const schema = args[0] as AstNode
-			if (isClearlyNonObjectSchema(schema, imports)) {
-				error(`[pluxel-config] ${id} ${className}.${fieldName} must use a valibot ObjectSchema`)
-			}
-			const start = position(schema.start, error, `${className}.${fieldName} schema start`)
-			const end = position(schema.end, error, `${className}.${fieldName} schema end`)
-			const schemaExpression = code.slice(start, end)
-			if (!schemaExpression.trim()) {
-				error(`[pluxel-config] ${id} ${className}.${fieldName} schema is empty`)
-			}
-			const reference = unwrapStaticExpression(schema)
-			declarations.push({
-				className,
-				fieldName,
-				schemaExpression,
-				field: {
-					start: position(member.start, error, `${className}.${fieldName} field start`),
-					end: position(member.end, error, `${className}.${fieldName} field end`),
-				},
-				schema: {
-					start,
-					end,
-					expression: schema,
-					reference,
-					inline: reference.type !== 'Identifier' && reference.type !== 'MemberExpression',
-				},
-				target: marked ? 'plugin' : 'part',
-			})
+	for (const { className, fieldName, target, member, schema } of analysis.fields) {
+		const start = position(schema.start, error, `${className}.${fieldName} schema start`)
+		const end = position(schema.end, error, `${className}.${fieldName} schema end`)
+		const schemaExpression = code.slice(start, end)
+		if (!schemaExpression.trim()) {
+			error(`[pluxel-config] ${id} ${className}.${fieldName} schema is empty`)
 		}
-		if (declarations.length > 1) {
-			error(
-				`[pluxel-config] ${id} ${className} declares ${declarations.length} configs.use() fields; each Plugin or PluginPart may declare at most one ObjectSchema`,
-			)
-		}
-		out.push(...declarations)
+		const reference = unwrapStaticExpression(schema)
+		out.push({
+			className,
+			fieldName,
+			schemaExpression,
+			field: {
+				start: position(member.start, error, `${className}.${fieldName} field start`),
+				end: position(member.end, error, `${className}.${fieldName} field end`),
+			},
+			schema: {
+				start,
+				end,
+				expression: schema,
+				reference,
+				inline: reference.type !== 'Identifier' && reference.type !== 'MemberExpression',
+			},
+			target,
+		})
 	}
 	return { module, declarations: out }
-}
-
-function extendsPluginPart(
-	node: AstNode,
-	imports: ReadonlyMap<string, ConfigImportBinding>,
-): boolean {
-	const name = readIdentifier(node.superClass)
-	if (!name) return false
-	const binding = imports.get(name)
-	return Boolean(
-		binding &&
-		!binding.namespace &&
-		binding.imported === 'PluginPart' &&
-		AUTHORING_PACKAGES.has(binding.source),
-	)
 }
 
 export function collectConfigSchemaModule(
@@ -806,65 +753,6 @@ function withObjectBinding(
 
 function stripQuery(id: string): string {
 	return id.replace(/[?#].*$/, '')
-}
-
-function hasPluginMarker(
-	node: AstNode,
-	imports: ReadonlyMap<string, ConfigImportBinding>,
-): boolean {
-	for (const rawDecorator of arrayOf(node.decorators)) {
-		const expression = (rawDecorator as AstNode).expression as AstNode | undefined
-		const callee =
-			expression?.type === 'CallExpression' ? (expression.callee as AstNode) : expression
-		if (callee?.type === 'Identifier') {
-			const binding = imports.get(readIdentifier(callee) ?? '')
-			if (
-				binding &&
-				!binding.namespace &&
-				binding.imported === 'Plugin' &&
-				AUTHORING_PACKAGES.has(binding.source)
-			) {
-				return true
-			}
-		}
-		if (callee?.type === 'MemberExpression' && propertyName(callee.property) === 'Plugin') {
-			const binding = imports.get(readIdentifier(callee.object) ?? '')
-			if (binding?.namespace && AUTHORING_PACKAGES.has(binding.source)) return true
-		}
-	}
-	return false
-}
-
-function configsUse(value: unknown): AstNode | undefined {
-	const call = value as AstNode | undefined
-	if (call?.type !== 'CallExpression') return undefined
-	const callee = call.callee as AstNode | undefined
-	if (callee?.type !== 'MemberExpression' || propertyName(callee.property) !== 'use')
-		return undefined
-	const configs = callee.object as AstNode | undefined
-	if (configs?.type !== 'MemberExpression' || propertyName(configs.property) !== 'configs') {
-		return undefined
-	}
-	return (configs.object as AstNode | undefined)?.type === 'ThisExpression' ? call : undefined
-}
-
-function isClearlyNonObjectSchema(
-	schema: AstNode,
-	imports: ReadonlyMap<string, ConfigImportBinding>,
-): boolean {
-	if (schema.type !== 'CallExpression') return false
-	const callee = schema.callee as AstNode | undefined
-	if (callee?.type === 'Identifier') {
-		const binding = imports.get(readIdentifier(callee) ?? '')
-		if (binding?.source !== 'valibot') return false
-		return binding.imported !== 'object' && binding.imported !== 'objectAsync'
-	}
-	if (callee?.type !== 'MemberExpression') return false
-	const object = readIdentifier(callee.object)
-	const binding = object ? imports.get(object) : undefined
-	if (!binding?.namespace || binding.source !== 'valibot') return false
-	const factory = propertyName(callee.property)
-	return factory !== 'object' && factory !== 'objectAsync'
 }
 
 function propertyName(value: unknown): string | undefined {

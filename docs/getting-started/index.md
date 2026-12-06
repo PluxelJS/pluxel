@@ -1,13 +1,11 @@
 ---
 title: 快速开始
-description: 使用 @pluxel/create 创建并运行一个包含 HTTP 接口、业务插件与 Workbench 的完整应用。
+description: 使用 @pluxel/create 创建并运行包含 Todo 插件、HTTP 接口和 Workbench 的应用。
 ---
 
-本教程将引导你使用官方脚手架创建并启动一个完整的 Pluxel 项目。示例项目包含一个 Todo 待办服务、对外开放的 HTTP 接口，以及内置的可视化 Workbench 管理界面。
+准备 Node.js 24+、全局 Vite+ CLI 和 Pitchfork。[工具安装](../development/workspace-toolchain.md#准备-checkout)
 
 ## 创建项目
-
-准备全局 [Vite+](https://viteplus.dev/guide/global-cli)、[Node.js](https://nodejs.org/)（>= 24）和 Pitchfork，安装方式见[工作区工具链](../development/workspace-toolchain.md#准备-checkout)。应用与插件模板的日常命令统一通过 `vp` 执行，Vite+ 按项目声明选择并安装 pnpm：
 
 ```sh
 vp create @pluxel my-app --no-install
@@ -19,49 +17,23 @@ vp run dev
 
 ## 访问与体验应用
 
-启动成功后，开发服务器会打印出两个关键地址：
-
-1. **业务前端页面**：在浏览器中打开打印的 Application 地址（默认端口通常为 `3000` 或通过代理的 `8088`）。页面提供了一个交互式 Todo 演示：尝试添加一条待办事项、标记完成或删除。
-2. **Workbench 管理工作台**：访问应用地址的 `/__pluxel/workbench` 路径。在这里可以直观查看所有已加载插件的运行状态、依赖拓扑，并在图形化界面中修改配置。
-
-这个轻量待办应用已经走通了完整的插件协作链路：前端页面向 `/api/example/todos` 发起请求，HTTP 服务插件将请求派发给业务 Todo 插件，Todo 插件再通过持久化存储（TinyBase）维护数据状态。
+打开终端打印的 Application 地址，添加一条待办事项并标记完成。刷新页面后，Todo 插件从 TinyBase 恢复数据。打开同一地址的 `/__pluxel/workbench` 查看正在运行的插件、依赖和配置。
 
 ## 进行第一次代码修改
 
-打开项目目录下的 `host/web/src/client/main.tsx`，将页面标题修改为你自己的项目名称：
-
-```tsx
-<h1>我的第一个 Pluxel 应用</h1>
-```
-
-保存文件后，浏览器将通过 HMR（模块热替换）实时更新界面。
-
-不同关注点的代码分布如下：
-
-- **前端界面与交互**：位于 `host/web/src/client/` 目录。
-- **HTTP 路由与接口**：位于 `plugins/http/src/index.ts`。
-- **待办业务逻辑与配置 Schema**：位于 `plugins/todo/src/index.ts`。
-- **应用装配与插件启停策略**：位于 `host/src/runtime-state.ts`。
+在 `host/web/src/client/main.tsx` 中把 `<h1>Todo route lab</h1>` 改成自己的标题。保存后在浏览器确认标题已更新。修改业务插件、HTTP 路由或应用装配时，按[示例源码入口](../development/starter-monorepo.md#代码目录与功能映射)定位。
 
 ## 构建与生产部署
 
-运行完整的代码质量检查（包含类型检查、代码格式化、Lint 与测试）：
-
 ```sh
 vp run verify
-```
-
-执行打包并启动生产模式：
-
-```sh
-vp run build
 vp run @example/host#start
 ```
 
-生产打包会静态分析插件清单与依赖拓扑，生成可直接在生产环境部署的轻量运行时产物。
+`verify` 包含静态检查、测试和生产构建。Node 启动器加载 `host/dist/app.mjs`，部署时保留运行依赖。[生产部署](../development/starter-monorepo.md#开发与生产部署)
 
 ## 下一步
 
-- [编写第一个插件](./first-plugin.md)：从零开发一个拥有独立配置与清理机制的插件包。
-- [插件依赖与拓扑](../plugin-development/model.md)：掌握构造函数依赖注入与可选依赖的高级用法。
-- [宿主配置教程](../host/configuration.md)：了解如何自定义环境变量、挂载文件存储与组装生产服务。
+- [编写第一个插件](./first-plugin.md)
+- [插件依赖与拓扑](../plugin-development/model.md)
+- [宿主配置](../host/configuration.md)

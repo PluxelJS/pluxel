@@ -21,8 +21,8 @@
 	"scripts": {
 		"setup": "pluxel workspace setup",
 		"hooks:install": "hk install",
-		"check": "vp check",
-		"fix": "vp check --fix",
+		"check": "pluxel lint && vp check",
+		"fix": "pluxel lint --fix && vp check --fix",
 		"verify": "vp run workspace:verify",
 		"build": "vp run compile",
 		"test": "vp run check-tests",

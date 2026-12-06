@@ -61,7 +61,12 @@ export const pluxelRulePolicy = {
 	'plugin-base-class-requires-plugin-registration': {
 		category: 'correctness',
 		buildCritical: true,
-		remediation: 'diagnostic',
+		remediation: 'fix',
+	},
+	'plugin-optional-type-import': {
+		category: 'correctness',
+		buildCritical: true,
+		remediation: 'fix',
 	},
 	'plugin-no-process-exit': {
 		category: 'correctness',

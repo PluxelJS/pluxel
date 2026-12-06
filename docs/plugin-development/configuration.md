@@ -32,14 +32,11 @@ export class WorkerPlugin extends BasePlugin {
 
 首次运行且无外部配置时，`this.config.concurrency` 会自动采用默认值 `4`。如果传入了非法数值（例如 `0`），配置校验将失败并阻止插件进入运行状态，同时输出具体字段的校验报错。
 
-## 声明规则
+## 配置字段与注入
 
-为了让编译器在构建阶段顺利提取配置结构，定义配置字段时请遵循以下规范：
+`this.configs.use(schema)` 直接初始化 Plugin 或 PluginPart 的一个实例字段。可内联 schema，也可传入具名常量。字段位置、数量和可赋值性由 `pluxel lint` 与构建共同检查。
 
-1. **类顶层字段声明**：`this.configs.use()` 必须声明为插件类（或 `PluginPart` 类）的普通类属性。请勿将其放置在构造函数体内、类方法中或外部辅助函数中。
-2. **使用 TypeScript 属性**：使用常规的 `private`、`protected` 或 `readonly` 关键字，不要使用 JavaScript 原生私有字段（`#config`）。
-3. **顶层输入与输出是普通对象**：定义具名的 `v.object(...)` 或 `v.strictObject(...)`，再传给 `this.configs.use()`。Core 接受符合对象输入和输出约定的 Standard Schema。Workbench 能展开 Valibot 的对象、严格对象及这些对象的交集。
-4. **按值注入**：普通对象和数组深冻结。Date、Map、Set、Uint8Array、Blob、File 按原生类型注入，各运行代和监听器拥有隔离副本。本地对象上的修改仅影响该副本。
+Core 接受输入和输出均为普通对象的 Standard Schema。Workbench 可展开 Valibot 对象、严格对象及其交集。运行时在 `init()` 前注入配置。普通对象与数组深冻结，Date、Map、Set 等按运行代拷贝。
 
 ## 配置文件中的类型
 

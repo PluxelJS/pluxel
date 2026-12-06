@@ -8,7 +8,7 @@ import { requirePluginHostCoordinator } from '../../host/dist/internal.mjs'
 import { createServiceInternalTestHarness } from '../dist/internal/test.mjs'
 import { RuntimeManagementTargetImpl } from '../dist/management/internal/test.mjs'
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Native Node runs no decorator transform; the Plugin marker is registered explicitly below.
+// Register the decorator and definition explicitly for native Node.
 class StatusProvider extends BasePlugin {}
 Plugin({ displayName: 'Provider', forkable: true })(StatusProvider)
 __setPluginDefinition(StatusProvider, {

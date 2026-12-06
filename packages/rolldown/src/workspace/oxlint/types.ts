@@ -83,6 +83,12 @@ export type OxRuleContext = {
 	options: readonly unknown[]
 	sourceCode: {
 		getAncestors(node: OxNode): OxNode[]
+		getDeclaredVariables(node: OxNode): { references: { identifier: OxNode }[] }[]
+		getScope(node: OxNode): {
+			set: ReadonlyMap<string, unknown>
+			through: { identifier: OxNode }[]
+		}
+		getFirstToken(node: OxNode): (OxNode & { range: OxRange }) | null
 		getText(node?: OxNode | null, beforeCount?: number | null, afterCount?: number | null): string
 		visitorKeys: Readonly<Record<string, readonly string[]>>
 	}

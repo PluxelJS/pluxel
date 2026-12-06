@@ -32,18 +32,40 @@ const agentStart = '<!-- pluxel:development -->'
 const agentEnd = '<!-- /pluxel:development -->'
 const instructions = `${agentStart}
 
-按项目 README 或 CI 作业选择依赖来源。[源码工作区指南](docs/pluxel/development/source-workspaces.md)
+按项目 README 或 CI 选择安装来源，归档模式设置 \`PLUXEL_SOURCE_MODE=archive\`。[源码联调与安装](docs/pluxel/development/source-workspaces.md)
 
-- **Git 源码**　在已构建 CLI 的 Pluxel checkout 执行 \`vp run pluxel source install --root /path/to/project\`。
-- **提交的归档**　在干净的应用 checkout 设置 \`PLUXEL_SOURCE_MODE=archive\`，执行 \`vp install --frozen-lockfile\`、\`vp exec pluxel source doctor\` 和 \`vp exec pluxel workspace setup\`。
-- **npm 发行包**　在项目根目录安装依赖，再运行 \`vp exec pluxel workspace setup\`。
+项目任务以本项目 \`package.json\` 的 scripts 为准。插件源码与 peer 用 \`vp exec pluxel lint --root <插件目录>\` 检查，加 \`--fix\` 修复。[插件包](docs/pluxel/development/plugin-package.md#检查与修复)
 
-开发前读 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md)。安装依赖、执行项目任务与工具见[工作区工具链](docs/pluxel/development/workspace-toolchain.md#统一命令入口)。
-
-- 用 \`vp exec pluxel agent find-plugin-sources <包名或目录>\` 定位插件。批量操作见 [Agent SDK](docs/pluxel/development/agent-sdk.md)，应用绑定见[源码查询](docs/pluxel/development/inspection.md)。
-- 插件地址与类型见[插件控制](docs/pluxel/development/plugin-control.md)，脚本提交与回执见[自动化脚本](docs/pluxel/development/scripts.md)，在线操作与 HMR 见[开发控制台](docs/pluxel/development/dev-console.md)。
+查询声明、测试和在线排障按 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md) 选择当前版本的指南。
 
 ${agentEnd}`
+
+/** Locate the only framework-owned region before modifying any workspace file. */
+function managedInstructions(agents: string) {
+	const start = agents.indexOf(agentStart)
+	const end = agents.indexOf(agentEnd)
+	if (start === -1 && end === -1) return undefined
+	if (
+		start < 0 ||
+		end <= start ||
+		start !== agents.lastIndexOf(agentStart) ||
+		end !== agents.lastIndexOf(agentEnd)
+	)
+		throw new Error(
+			'Malformed Pluxel AGENTS block: keep exactly one matching pair of development markers',
+		)
+	return { start, end: end + agentEnd.length }
+}
+
+function updateInstructions(agents: string): string {
+	const block = managedInstructions(agents)
+	const eol = agents.includes('\r\n') ? '\r\n' : '\n'
+	const content = instructions.replaceAll('\n', eol)
+	if (block) return agents.slice(0, block.start) + content + agents.slice(block.end)
+	const separator =
+		!agents || agents.endsWith(eol + eol) ? '' : agents.endsWith(eol) ? eol : eol + eol
+	return agents + separator + content + eol
+}
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
 	const git = Object.values(discoverCliCheckout(moduleUrl))[0]
@@ -174,11 +196,7 @@ export function preflightDevelopmentSetup(
 	const agents = existsSync(resolve(root, 'AGENTS.md'))
 		? readFileSync(resolve(root, 'AGENTS.md'), 'utf8')
 		: ''
-	if (
-		(agents.includes(agentStart) || agents.includes(agentEnd)) &&
-		!new RegExp(`${agentStart}[\\s\\S]*?${agentEnd}`).test(agents)
-	)
-		throw new Error('Malformed Pluxel AGENTS block')
+	managedInstructions(agents)
 }
 function writeAtomic(path: string, text: string) {
 	mkdirSync(dirname(path), { recursive: true })
@@ -259,12 +277,8 @@ export function setupDevelopmentWorkspace(
 		const agents = existsSync(agentPath)
 			? readFileSync(agentPath, 'utf8')
 			: '# Project instructions\n'
-		writeAtomic(
-			agentPath,
-			agents.includes(agentStart)
-				? agents.replace(new RegExp(`${agentStart}[\\s\\S]*?${agentEnd}`), instructions)
-				: `${agents.trimEnd()}\n\n${instructions}\n`,
-		)
+		const updated = updateInstructions(agents)
+		if (updated !== agents) writeAtomic(agentPath, updated)
 		writeAtomic(
 			resolve(root, statePath),
 			JSON.stringify({ version: 1, source, complete: true, checkouts: bindings }, null, 2) + '\n',
@@ -286,7 +300,9 @@ export function diagnoseDevelopmentWorkspace(root: string, source = developmentS
 		assertDevelopmentBinding(root, source, current)
 		if (!current?.complete) return [`Development setup incomplete at ${root}; run ${fix}`]
 		const errors: string[] = []
-		for (const [path, target] of targets(source)) {
+		// In a pnpm workspace, callers of the same CLI release may have different peer
+		// installations. Setup owns the binding. Verify its exact paths and the caller's version.
+		for (const [path, target] of targets(current.source)) {
 			const output = resolve(root, path)
 			readFileSync(
 				resolve(output, path === skillPath ? 'SKILL.md' : 'development/index.md'),
@@ -299,6 +315,10 @@ export function diagnoseDevelopmentWorkspace(root: string, source = developmentS
 			)
 				errors.push(`Development resource mismatch: ${output}; expected ${target}; run ${fix}`)
 		}
+		const agentPath = resolve(root, 'AGENTS.md')
+		const agents = existsSync(agentPath) ? readFileSync(agentPath, 'utf8') : ''
+		if (updateInstructions(agents) !== agents)
+			errors.push(`Managed instructions need refresh in ${agentPath}; run ${fix}`)
 		if (current.source.version !== source.version)
 			errors.push(`Development resources need refresh; run ${fix}`)
 		return errors

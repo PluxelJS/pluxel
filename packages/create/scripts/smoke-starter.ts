@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -58,8 +58,11 @@ try {
 
 	await runVp(['install', '--no-frozen-lockfile'], generatedRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], generatedRoot)
+	await verifyCatalogExample(generatedRoot)
+	await verifyWorkspaceRepairs(generatedRoot)
 	await verifySourceInspection(generatedRoot)
 	await runVp(['run', 'verify'], generatedRoot, { CI: '1' })
+	await verifyDocumentedPaths(generatedRoot)
 	await verifyModulesApplicationDistribution(generatedRoot)
 	await verifyProductionViteApplication(generatedRoot)
 	await verifyViteApplication(generatedRoot)
@@ -69,6 +72,49 @@ try {
 	} else {
 		await rm(temporaryRoot, { recursive: true, force: true })
 	}
+}
+
+async function verifyCatalogExample(root: string): Promise<void> {
+	const workspacePath = join(root, 'pnpm-workspace.yaml')
+	const catalogs = parse(await readFile(workspacePath, 'utf8')).catalogs
+	const http = join(root, 'plugins/http')
+	const manifest = await readFile(join(root, 'package.json'), 'utf8')
+	// An explicit range also exercises the template's grouping rule for this dependency.
+	await runVp(
+		[
+			'exec',
+			'pluxel',
+			'pncat',
+			'add',
+			`valibot@${catalogs.validation.valibot}`,
+			'--yes',
+			'--no-install',
+		],
+		http,
+	)
+	assert.equal(
+		JSON.parse(await readFile(join(http, 'package.json'), 'utf8')).dependencies.valibot,
+		'catalog:validation',
+	)
+	assert.equal(await readFile(join(root, 'package.json'), 'utf8'), manifest)
+	assert.deepEqual(parse(await readFile(workspacePath, 'utf8')).catalogs, catalogs)
+	await runVp(['install', '--no-frozen-lockfile'], root)
+}
+
+async function verifyWorkspaceRepairs(root: string): Promise<void> {
+	const path = join(root, 'plugins/http/package.json')
+	const manifest = JSON.parse(await readFile(path, 'utf8'))
+	const peer = manifest.peerDependencies['@pluxel/host']
+	assert.equal(peer, 'catalog:pluxel')
+	delete manifest.peerDependencies['@pluxel/host']
+	const broken = JSON.stringify(manifest, null, '\t') + '\n'
+	await writeFile(path, broken)
+	await assert.rejects(runVpCapture(['run', 'check'], root), /peerDependencies\.@pluxel\/host/)
+	assert.equal(await readFile(path, 'utf8'), broken)
+	await runVp(['run', 'fix'], root)
+	const repaired = JSON.parse(await readFile(path, 'utf8'))
+	assert.equal(repaired.peerDependencies['@pluxel/host'], peer)
+	assert.equal(repaired.peerDependenciesMeta['@pluxel/host'].optional, true)
 }
 
 async function assertGeneratedFrameworkVersions(root: string): Promise<void> {
@@ -128,6 +174,22 @@ async function verifyDocumentationLink(generated: string): Promise<void> {
 		throw new Error('Created workspace must not copy Pluxel documentation')
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+	}
+}
+
+async function verifyDocumentedPaths(root: string): Promise<void> {
+	const readme = await readFile(join(root, 'README.md'), 'utf8')
+	for (const [, target] of readme.matchAll(/\]\(\.\/([^#)\s]+)/g)) {
+		await access(join(root, target))
+	}
+	// These guides name files in the generated application, including production output.
+	for (const guide of ['getting-started/index.md', 'development/starter-monorepo.md']) {
+		const markdown = await readFile(join(root, 'docs/pluxel', guide), 'utf8')
+		for (const [, target] of markdown.matchAll(
+			/`((?:host|plugins|packages)\/[\w./-]+\.[cm]?[jt]sx?)`/g,
+		)) {
+			await access(join(root, target))
+		}
 	}
 }
 

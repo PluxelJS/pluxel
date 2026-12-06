@@ -15,6 +15,20 @@ export const docsCommandDefinition = {
 	args: docsCommandArgs,
 } as const
 
+export const lintCommandDefinition = {
+	name: 'lint',
+	description: 'Check Plugin source declarations and package peers',
+	args: {
+		root: { type: 'string', default: '.', description: 'Plugin package or workspace directory' },
+		workspace: {
+			type: 'boolean',
+			description: 'Check workspace packages with an @pluxel/hmr source export',
+		},
+		rules: { type: 'boolean', description: 'List installed Plugin source rules and their fixes' },
+		fix: { type: 'boolean', description: 'Apply source and package.json repairs' },
+	},
+} as const
+
 export const findPluginSourcesDefinition = {
 	name: 'find-plugin-sources',
 	description: 'Locate plugin declarations and addresses in packages and directories',

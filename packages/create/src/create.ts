@@ -66,6 +66,7 @@ try {
 	console.info(
 		'      # List plugin files and addresses: vp exec pluxel agent find-plugin-sources ./plugins/todo',
 	)
+	console.info('      vp run check')
 	console.info('      vp run dev')
 	console.info('      # In a Git repository: vp run hooks:install')
 	console.info(

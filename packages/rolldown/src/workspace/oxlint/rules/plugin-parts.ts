@@ -1,6 +1,7 @@
 import { ALLOWED_TOP_LEVEL_CLASS_WRAPPERS } from '../shared/constants.ts'
 import { getNodeField, getStaticPropertyName, isNodeLike, unwrapExpression } from '../shared/ast.ts'
 import { createRule, report } from '../shared/rule.ts'
+import { authoringBinding, findPluginMarker, importsOf } from '../../../plugin-authoring.ts'
 import type { OxNode, OxRule } from '../types.ts'
 
 function decoratorName(node: unknown): string | null {
@@ -27,6 +28,15 @@ function isPluginPartClass(node: OxNode): boolean {
 	return (
 		base?.type === 'MemberExpression' &&
 		getStaticPropertyName(base.property, Boolean(base.computed)) === 'PluginPart'
+	)
+}
+
+function isPartOwner(node: OxNode, program: OxNode): boolean {
+	if (isPluginOwner(node) || isPluginPartClass(node)) return true
+	const imports = importsOf(program)
+	return (
+		Boolean(findPluginMarker(node, imports)) ||
+		Boolean(authoringBinding(getNodeField(node, 'superClass'), 'PluginPart', imports))
 	)
 }
 
@@ -62,7 +72,7 @@ const pluginPartStaticOccurrences = createRule(
 				(ancestor) => ancestor.type === 'ClassDeclaration' || ancestor.type === 'ClassExpression',
 			)
 			const owner = classIndex === -1 ? undefined : ancestors[classIndex]
-			if (!owner || (!isPluginOwner(owner) && !isPluginPartClass(owner))) {
+			if (!owner || !isPartOwner(owner, ancestors[0]!)) {
 				report(context, node, 'owner')
 			}
 			if (

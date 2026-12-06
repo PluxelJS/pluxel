@@ -131,6 +131,7 @@ export const newCommand = define({
 					'Git source development and CI archives: vp exec pluxel docs development/source-workspaces.md',
 				)
 				ctx.log('vp exec pluxel agent find-plugin-sources ./src')
+				ctx.log('vp run check')
 				ctx.log(`vp run check-tests tests/${commandPlan.pluginName}.test.ts`)
 			} else ctx.log('vp run')
 		} finally {

@@ -30,7 +30,7 @@ description: 用 Vite+ 统一安装与执行、hk 执行提交检查、Pitchfork
 | 添加、移除或更新依赖   | `vp add`、`vp remove`、`vp update`                                                    |
 | 执行项目脚本与任务     | `vp run <task>`，例如 `vp run verify`                                                 |
 | 执行项目工具或开发脚本 | `vp exec <command>`，如 `vp exec pluxel agent --help`、`vp exec node dev/inspect.mjs` |
-| 检查、测试与库构建     | `vp check`、`vp test run`、`vp pack`                                                  |
+| 项目检查、测试与库构建 | `vp run check`、`vp test run`、`vp pack`                                              |
 
 Vite+ 根据 `package.json` 的 `packageManager` 选择并安装包管理器版本。本仓库和内置模板使用 pnpm，继续由 `pnpm-workspace.yaml` 与 `pnpm-lock.yaml` 维护 workspace、catalog 和锁定结果。全局 `vp` 将构建、检查和测试交给项目本地的 `vite-plus` 版本。
 
@@ -50,8 +50,8 @@ mise 提供可选的工具安装与版本固定，项目执行使用上面的 `v
 
 常用检查命令：
 
-- 静态检查：`vp check`
-- 自动修复代码格式与可修复 Lint：`vp check --fix`
+- 源码、插件清单与项目静态检查使用 `vp run check`。
+- 显式修复使用 `vp run fix`，随后审阅 diff。仅处理插件契约可用 `vp run pluxel lint --workspace --fix`。
 - 本仓库完整门禁（包含类型、代码规范、测试与全量构建）：`vp run --concurrency-limit=1 workspace:verify`
 
 并发限制应直接传给执行 `workspace:verify` 的任务运行器。外层 `verify` package script 会再启动任务运行器，外层并发参数不会自动传入。

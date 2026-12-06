@@ -1,4 +1,4 @@
-export * from './config'
+export { resolveBuildContext, type BuildCommandArgsShape } from './config'
 export * from './plugin-build'
 export * from './plugin-metadata'
 export * from './types'

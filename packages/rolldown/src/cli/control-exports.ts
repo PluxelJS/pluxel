@@ -1,24 +1,12 @@
+import { pluginDependencyIssues } from './rules/plugin-deps'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 
 /** Generated address providers use the consuming application's shared Host runtime. */
 export function assertControlHostPeer(pkg: WorkspacePackageJson, packageJsonPath: string): void {
-	const name = '@pluxel/host'
-	const failures: string[] = []
-	const peer = pkg.peerDependencies?.[name]
-	if (typeof peer !== 'string' || !peer.trim())
-		failures.push(
-			`peerDependencies.${name}: expected a declared Host peer, actual ${String(peer ?? '<missing>')}`,
-		)
-	for (const field of ['dependencies', 'optionalDependencies'] as const) {
-		const value = pkg[field]?.[name]
-		if (value !== undefined)
-			failures.push(
-				`${field}.${name}: expected absent for the shared Host runtime, actual ${value}`,
-			)
-	}
-	if (failures.length > 0)
+	const issues = pluginDependencyIssues(pkg, new Map(), true)
+	if (issues.length > 0)
 		throw new Error(
-			`[pluxel:build] Invalid generated control dependency declarations in ${packageJsonPath}:\n${failures.join('\n')}\nDeclare @pluxel/host as an author-maintained peer; mark it optional only when non-control runtime entrypoints do not require Host. Then rerun pluxel build.`,
+			`[pluxel:build] Invalid generated control dependency declarations in ${packageJsonPath}:\n${issues.map(({ message }) => message).join('\n')}\nRun pluxel lint --fix. Mark the Host peer optional only when non-control runtime entries can run without Host.`,
 		)
 }
 
@@ -27,6 +15,46 @@ export const controlEntry = (directory: string) => ({
 	import: `${directory}/index.mjs`,
 	default: `${directory}/index.mjs`,
 })
+
+function controlDirectory(manifest: unknown): string | undefined {
+	if (
+		typeof manifest !== 'string' ||
+		!manifest.startsWith('./') ||
+		!manifest.endsWith('/control/manifest.json')
+	)
+		return undefined
+	const segments = manifest.slice(2).split('/')
+	if (segments.some((part) => !part || part === '.' || part === '..' || part.includes('\\')))
+		return undefined
+	return manifest.slice(0, -'/manifest.json'.length)
+}
+
+/** Lint can prove source collisions before the build selects its output directory. */
+export function assertControlExport(
+	value: unknown,
+	marker: unknown,
+	field: string,
+	expected?: ReturnType<typeof controlEntry>,
+) {
+	const previous = controlDirectory(marker)
+	if (marker !== undefined && !previous)
+		throw new Error('pluxel.control must name the generated control/manifest.json')
+	const existing = (value as Record<string, unknown> | undefined)?.['./control']
+	if (existing === undefined) return
+	const target = (existing as { import?: unknown } | null)?.import
+	const directory =
+		typeof target === 'string' && target.endsWith('/index.mjs')
+			? controlDirectory(target.slice(0, -'/index.mjs'.length) + '/manifest.json')
+			: undefined
+	const generated = expected ?? (!previous && directory ? controlEntry(directory) : undefined)
+	for (const allowed of [generated, previous && controlEntry(previous)]) {
+		// Node export conditions are ordered.
+		if (allowed && JSON.stringify(existing) === JSON.stringify(allowed)) return
+	}
+	throw new Error(
+		`${field}['./control'] belongs to the author; choose another export before enabling generated Plugin control materials`,
+	)
+}
 
 /** Own the marked generated subpath, while preserving author root conditions and exports. */
 export function addControlExport(
@@ -42,21 +70,6 @@ export function addControlExport(
 		Object.keys(value).some((key) => key.startsWith('.'))
 	const exports: Record<string, unknown> =
 		value === undefined ? {} : subpaths ? { ...(value as Record<string, unknown>) } : { '.': value }
-	const existing = exports['./control']
-	if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(entry)) {
-		const previousDirectory =
-			typeof marker === 'string' && marker.endsWith('/manifest.json')
-				? marker.slice(0, -'/manifest.json'.length)
-				: undefined
-		if (
-			!previousDirectory ||
-			JSON.stringify(existing) !== JSON.stringify(controlEntry(previousDirectory))
-		)
-			throw new Error(
-				`${field}['./control'] belongs to the author; choose another export before enabling generated Plugin control materials`,
-			)
-	}
-	if (marker !== undefined && (typeof marker !== 'string' || !marker.endsWith('/manifest.json')))
-		throw new Error('pluxel.control must name the generated control/manifest.json')
+	assertControlExport(value, marker, field, entry)
 	return { ...exports, './control': entry }
 }

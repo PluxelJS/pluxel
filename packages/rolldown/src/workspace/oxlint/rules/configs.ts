@@ -1,4 +1,8 @@
-import { ALLOWED_TOP_LEVEL_CLASS_WRAPPERS } from '../shared/constants.ts'
+import {
+	analyzeConfigDeclarations,
+	configUse,
+	mayUseConfigs,
+} from '../../../config-declarations.ts'
 import {
 	getNodeField,
 	getStaticPropertyName,
@@ -8,21 +12,6 @@ import {
 } from '../shared/ast.ts'
 import { createRule, report } from '../shared/rule.ts'
 import type { OxNode, OxRule } from '../types.ts'
-
-function isThisConfigsUseCall(node: unknown): boolean {
-	const expression = unwrapExpression(node)
-	if (!expression || expression.type !== 'CallExpression') return false
-	const callee = unwrapExpression(expression.callee)
-	if (!callee || callee.type !== 'MemberExpression') return false
-	if (getStaticPropertyName(callee.property, Boolean(callee.computed)) !== 'use') return false
-	const target = unwrapExpression(callee.object)
-	if (!target || target.type !== 'MemberExpression') return false
-	const targetObject = getNodeField(target, 'object')
-	return (
-		targetObject?.type === 'ThisExpression' &&
-		getStaticPropertyName(target.property, Boolean(target.computed)) === 'configs'
-	)
-}
 
 function isThisFieldAccess(node: unknown, fieldNames: ReadonlySet<string>): string | null {
 	const expression = unwrapExpression(node)
@@ -39,66 +28,44 @@ function collectConfigUseFields(classBody: OxNode): Map<string, OxNode> {
 	const members = Array.isArray(classBody.body) ? classBody.body : []
 	for (const member of members) {
 		if (!isNodeLike(member) || member.type !== 'PropertyDefinition' || !member.value) continue
-		if (!isThisConfigsUseCall(member.value)) continue
+		if (!configUse(member.value)) continue
 		const fieldName = getStaticPropertyName(member.key, Boolean(member.computed))
 		if (fieldName) fields.set(fieldName, member)
 	}
 	return fields
 }
 
-function getPrivateFieldName(node: OxNode): string | null {
-	if (!isNodeLike(node.key) || node.key.type !== 'PrivateIdentifier') return null
-	return typeof node.key.name === 'string' ? node.key.name : null
+const issuesByProgram = new WeakMap<
+	OxNode,
+	ReturnType<typeof analyzeConfigDeclarations>['issues']
+>()
+
+function declarationRule(
+	description: string,
+	...ids: Array<'topLevel' | 'privateField' | 'nonObject' | 'multiple'>
+) {
+	return createRule(
+		{
+			type: 'problem',
+			docs: { description },
+			messages: Object.fromEntries(ids.map((id) => [id, '{{reason}}'])),
+		},
+		(context) => ({
+			Program(program) {
+				let issues = issuesByProgram.get(program)
+				if (!issues) {
+					issues = mayUseConfigs(context.sourceCode.getText(program))
+						? analyzeConfigDeclarations(program, context.sourceCode.visitorKeys).issues
+						: []
+					issuesByProgram.set(program, issues)
+				}
+				for (const issue of issues)
+					if (ids.includes(issue.id))
+						report(context, issue.node, issue.id, { reason: issue.message })
+			},
+		}),
+	)
 }
-
-const configsUseTopLevelClass = createRule(
-	{
-		type: 'problem',
-		docs: {
-			description: 'Require this.configs.use(...) class fields to stay at module top level',
-		},
-		messages: {
-			topLevel:
-				'`this.configs.use(...)` class fields must stay at module top level so the toolchain can extract metadata.',
-		},
-	},
-	(context) => ({
-		CallExpression(node) {
-			if (!isThisConfigsUseCall(node)) return
-			const ancestors = context.sourceCode.getAncestors(node)
-			const classIndex = ancestors.findLastIndex(
-				(ancestor) => ancestor.type === 'ClassDeclaration' || ancestor.type === 'ClassExpression',
-			)
-			if (classIndex === -1) return
-			const wrappers = ancestors.slice(0, classIndex)
-			if (!wrappers.every((ancestor) => ALLOWED_TOP_LEVEL_CLASS_WRAPPERS.has(ancestor.type))) {
-				report(context, node, 'topLevel')
-			}
-		},
-	}),
-)
-
-const configsUseNoPrivateField = createRule(
-	{
-		type: 'problem',
-		docs: {
-			description:
-				'Disallow this.configs.use(...) on #private fields because runtime injection cannot assign them',
-		},
-		messages: {
-			privateField:
-				'`this.configs.use(...)` is not supported on `#{{field}}`; use a normal field so runtime injection can assign the normalized config value.',
-		},
-	},
-	(context) => ({
-		PropertyDefinition(node) {
-			if (!node.value || !isThisConfigsUseCall(node.value)) return
-			const field = getPrivateFieldName(node)
-			if (!field) return
-			report(context, node, 'privateField', { field })
-		},
-	}),
-)
 
 const configsUseNoEarlyRead = createRule(
 	{
@@ -239,42 +206,20 @@ const configsUseNoRedefault = createRule(
 	}),
 )
 
-const configsUseSingleObjectSchema = createRule(
-	{
-		type: 'problem',
-		docs: { description: 'Require at most one object config schema per Plugin' },
-		messages: {
-			multiple:
-				'Each Plugin may declare at most one `this.configs.use(ObjectSchema)` field; nest related settings in one object schema.',
-			nonObject: '`this.configs.use(...)` must receive an object schema.',
-		},
-	},
-	(context) => ({
-		ClassBody(node) {
-			const fields = collectConfigUseFields(node)
-			if (fields.size > 1) {
-				for (const field of fields.values()) report(context, field, 'multiple')
-			}
-		},
-		CallExpression(node) {
-			if (!isThisConfigsUseCall(node)) return
-			const args = Array.isArray(node.arguments) ? node.arguments : []
-			const schema = unwrapExpression(args[0])
-			if (!schema || schema.type !== 'CallExpression') return
-			const callee = unwrapExpression(schema.callee)
-			if (callee?.type !== 'MemberExpression') return
-			const factory = getStaticPropertyName(callee.property, Boolean(callee.computed))
-			if (factory && factory !== 'object' && factory !== 'objectAsync') {
-				report(context, schema, 'nonObject')
-			}
-		},
-	}),
-)
-
 export const configsRules: Record<string, OxRule> = {
-	'configs-use-top-level-class': configsUseTopLevelClass,
-	'configs-use-no-private-field': configsUseNoPrivateField,
+	'configs-use-top-level-class': declarationRule(
+		'Require extractable Plugin and PluginPart instance fields',
+		'topLevel',
+	),
+	'configs-use-no-private-field': declarationRule(
+		'Require an assignable config field',
+		'privateField',
+	),
 	'configs-use-no-early-read': configsUseNoEarlyRead,
 	'configs-use-no-redefault': configsUseNoRedefault,
-	'configs-use-single-object-schema': configsUseSingleObjectSchema,
+	'configs-use-single-object-schema': declarationRule(
+		'Require at most one object schema per declaration',
+		'multiple',
+		'nonObject',
+	),
 }

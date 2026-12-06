@@ -68,8 +68,6 @@ function runLint(ctx: PluginContext, options: LintGuardPluginOptions): void {
 	}
 
 	const paths = resolveLintPaths(cwd, options.paths)
-	const vitePlusBin = fileURLToPath(import.meta.resolve('vite-plus/bin'))
-
 	const args = [
 		...(options.configPath || basename(configPath) === 'oxlint.build.config.ts'
 			? ['-c', configPath]
@@ -78,21 +76,28 @@ function runLint(ctx: PluginContext, options: LintGuardPluginOptions): void {
 		'--report-unused-disable-directives-severity=error',
 		...paths,
 	]
+	try {
+		runOxlint(cwd, args)
+	} catch (error) {
+		ctx.error(error instanceof Error ? error.message : String(error))
+	}
+}
+
+export function runOxlint(cwd: string, args: string[]): string {
+	const vitePlusBin = fileURLToPath(import.meta.resolve('vite-plus/bin'))
 	const result = spawnSync(process.execPath, [vitePlusBin, 'lint', ...args], {
 		cwd,
 		encoding: 'utf8',
 		env: process.env,
 	})
 
-	if (result.status === 0) return
+	if (result.status === 0) return result.stdout
 
 	const stderr = result.stderr?.trim()
 	const stdout = result.stdout?.trim()
 	const spawnError = result.error?.message?.trim()
 	const detail = [stdout, stderr, spawnError].filter(Boolean).join('\n')
-	ctx.error(
-		detail || `pluxel-lint-guard failed with exit code ${String(result.status ?? 'unknown')}`,
-	)
+	throw new Error(detail || `vp lint failed with exit code ${String(result.status ?? 'unknown')}`)
 }
 
 export function lintGuardPlugin(options: LintGuardPluginOptions = {}): ViteCompatPlugin {

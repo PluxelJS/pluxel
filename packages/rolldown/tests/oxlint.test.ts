@@ -1,9 +1,22 @@
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
-import { describe, it } from 'vitest'
-import { pluxelRules, type OxRule } from '../src/workspace/oxlint/index.ts'
+import { describe, expect, it } from 'vitest'
+import { pluxelRulePolicy, pluxelRules, type OxRule } from '../src/workspace/oxlint/index.ts'
 
 RuleTester.describe = describe
 RuleTester.it = it
+
+it('advertises the remediation supported by every registered source rule', () => {
+	const advertised = Object.fromEntries(
+		Object.entries(pluxelRulePolicy).map(([name, rule]) => [name, rule.remediation]),
+	)
+	const implemented = Object.fromEntries(
+		Object.entries(pluxelRules).map(([name, { meta }]) => [
+			name,
+			meta?.fixable ? 'fix' : meta?.hasSuggestions ? 'suggestion' : 'diagnostic',
+		]),
+	)
+	expect(advertised).toEqual(implemented)
+})
 
 type TestedRule = Parameters<RuleTester['run']>[1]
 type TestedCases = Parameters<RuleTester['run']>[2]
@@ -102,33 +115,23 @@ runRule('log-canonical-error-prop', pluxelRules['log-canonical-error-prop'], {
 
 runRule('configs-use-top-level-class', pluxelRules['configs-use-top-level-class'], {
 	valid: [
-		{
-			filename: '/repo/projects/plugin-host/src/demo/PluginA.ts',
-			code: `
-				class PluginA extends BasePlugin {
-					config = this.configs.use(ConfigSchema)
-				}
-			`,
-		},
-		{
-			filename: '/repo/projects/plugin-host/src/demo/PluginB.ts',
-			code: `
-				const PluginB = class extends BasePlugin {
-					config = this.configs.use(ConfigSchema)
-				}
-			`,
-		},
+		"import { Plugin } from '@pluxel/core'; @Plugin() class P { cfg = this.configs.use(schema) }",
+		"import * as c from '@pluxel/core'; class Part extends c.PluginPart { cfg = this['configs'].use(schema) }",
+		'class Other { init() { return this.configs.use(schema) } }',
 	],
 	invalid: [
+		...[
+			'init() { this.configs.use(schema) }',
+			'constructor() { this.configs.use(schema) }',
+			'static cfg = this.configs.use(schema)',
+			'cfg = () => this.configs.use(schema)',
+			'[key] = this.configs.use(schema)',
+		].map((member) => ({
+			code: `import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { ${member} }`,
+			errors: [{ messageId: 'topLevel' }],
+		})),
 		{
-			filename: '/repo/packages/core/tests/example.test.ts',
-			code: `
-				function makePlugin() {
-					return class extends BasePlugin {
-						config = this.configs.use(ConfigSchema)
-					}
-				}
-			`,
+			code: 'function make() { return class { cfg = this.configs.use(schema) } }',
 			errors: [{ messageId: 'topLevel' }],
 		},
 	],
@@ -333,52 +336,111 @@ runRule('no-direct-logtape-get-logger', pluxelRules['no-direct-logtape-get-logge
 	],
 })
 
+const baseImport = "import { BasePlugin } from '@pluxel/core'"
+const markedImport = "import { BasePlugin, Plugin } from '@pluxel/core'"
+const namespaceImport = "import * as framework from '@pluxel/core'"
+const refImport = "import { definePluginRef as ref } from '@pluxel/core'"
+
 runRule(
 	'plugin-base-class-requires-plugin-registration',
 	pluxelRules['plugin-base-class-requires-plugin-registration'],
 	{
 		valid: [
-			{
-				code: `
-					@Plugin({ displayName: 'Plugin A' })
-					class PluginA extends BasePlugin {}
-				`,
-			},
-			{
-				code: `
-					abstract class PluginBase extends BasePlugin {}
-				`,
-			},
-			{
-				code: `
-					@runtime.Plugin({ displayName: 'Plugin A' })
-					class PluginA extends runtime.BasePlugin {}
-				`,
-			},
+			`${markedImport}\n@Plugin({ displayName: 'A' }) export class A extends BasePlugin {}`,
+			`${baseImport}\nabstract class A extends BasePlugin {}`,
+			`${baseImport}\nexport declare class A extends BasePlugin {}`,
+			`${namespaceImport}\n@framework.Plugin() class A extends framework.BasePlugin {}`,
+			"import { BasePlugin } from 'another-framework'; class A extends BasePlugin {}",
+			"import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; @Mark() class A extends B {}",
 		],
 		invalid: [
 			{
-				code: `
-					class PluginA extends BasePlugin {}
-				`,
+				code: `${baseImport}\nexport class A extends BasePlugin {}`,
+				output: `${markedImport}\n@Plugin()\nexport class A extends BasePlugin {}`,
 				errors: [{ messageId: 'missing' }],
 			},
 			{
-				code: `
-					export class PluginA extends runtime.BasePlugin {}
-				`,
+				code: `${namespaceImport}\nexport class A extends framework.BasePlugin {}`,
+				output: `${namespaceImport}\n@framework.Plugin()\nexport class A extends framework.BasePlugin {}`,
 				errors: [{ messageId: 'missing' }],
 			},
 			{
-				code: `
-					class PluginA extends BasePlugin {}
-					Plugin({ displayName: 'Plugin A' })(PluginA)
-				`,
+				code: "import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; class A extends B {}",
+				output:
+					"import { BasePlugin as B, Plugin as Mark } from '@pluxel/core'; @Mark()\nclass A extends B {}",
+				errors: [{ messageId: 'missing' }],
+			},
+			{
+				code: `${baseImport}\nconst Plugin = 1; export class A extends BasePlugin {}`,
+				output: null,
+				errors: [{ messageId: 'missing' }],
+			},
+			{
+				code: `${markedImport}\nclass A extends BasePlugin {}\nPlugin({ displayName: 'kept' })(A)`,
+				output: null,
 				errors: [{ messageId: 'missing' }],
 			},
 		],
 	},
 )
+
+const optionalImport = "import { Provider as P } from 'providers'"
+const optionalSource = `${refImport}\n${optionalImport}\nconst target = ref<P>()`
+runRule('plugin-optional-type-import', pluxelRules['plugin-optional-type-import'], {
+	valid: [
+		optionalSource.replace(optionalImport, "import type { Provider as P } from 'providers'"),
+		optionalSource.replace("'@pluxel/core'", "'another-framework'"),
+		`${refImport}\nclass P {}; const target = ref<P>()`,
+	],
+	invalid: [
+		{
+			code: optionalSource,
+			output: optionalSource.replace('import { Provider', 'import type { Provider'),
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code:
+				optionalSource +
+				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
+			output:
+				optionalSource.replace('import { Provider', 'import type { Provider') +
+				'; interface Shape extends P {} type Detail = P.Detail; export type { P }; function f(P: number) { return P }',
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code: optionalSource.replace('Provider as P', 'value, Provider as P'),
+			output: optionalSource.replace('Provider as P', 'value, type Provider as P'),
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code: optionalSource.replace('Provider as P', 'type /*keep*/ T, type Provider as P'),
+			output: optionalSource.replace(
+				'import { Provider as P',
+				'import type { /*keep*/ T, Provider as P',
+			),
+			errors: [{ messageId: 'typeOnly' }],
+		},
+		{
+			code: optionalSource + '; new P()',
+			output: null,
+			errors: [{ messageId: 'mixed' }],
+		},
+		{
+			code:
+				optionalSource +
+				`;\n${markedImport}\n@Plugin() class C extends BasePlugin {constructor(readonly p: P) { super() }}`,
+			output: null,
+			errors: [{ messageId: 'mixed' }],
+		},
+		{
+			code:
+				optionalSource +
+				`;\nimport { PluginPart as Part } from '@pluxel/core'; class C extends Part {constructor(readonly p: P) { super() }}`,
+			output: null,
+			errors: [{ messageId: 'mixed' }],
+		},
+	],
+})
 
 runRule(
 	'plugin-constructor-canonical-dependencies',
@@ -604,6 +666,14 @@ runRule('plugin-part-class-contract', pluxelRules['plugin-part-class-contract'],
 
 runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-object-schema'], {
 	valid: [
+		...[
+			'v.strictObject({})',
+			'v.looseObject({})',
+			'v.pipe(v.object({}))',
+			'thirdParty.schema()',
+		].map(
+			(schema) => `import * as v from 'valibot'; class P { cfg = this.configs.use(${schema}) }`,
+		),
 		{
 			code: `
 				class PluginA extends BasePlugin {
@@ -621,6 +691,10 @@ runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-obje
 	],
 	invalid: [
 		{
+			code: "import { string as scalar } from 'valibot'; const a = scalar(); const b = a; class P { cfg = this.configs.use(b) }",
+			errors: [{ messageId: 'nonObject' }],
+		},
+		{
 			code: `
 				class PluginA extends BasePlugin {
 					server = this.configs.use(ServerSchema)
@@ -631,6 +705,7 @@ runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-obje
 		},
 		{
 			code: `
+				import * as v from 'valibot'
 				class PluginA extends BasePlugin {
 					config = this.configs.use(v.string())
 				}

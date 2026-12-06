@@ -1,5 +1,13 @@
 import { resolve } from 'node:path'
 
+/** The Plugin builder publishes this condition for authoring; applications can also expose plain TS. */
+export function hasPluginHmrExport(value: unknown): boolean {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+	return Object.entries(value).some(
+		([key, target]) => key === '@pluxel/hmr' || hasPluginHmrExport(target),
+	)
+}
+
 export function hasPluginSourceEntry(value: unknown): boolean {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
 	return Object.entries(value).some(

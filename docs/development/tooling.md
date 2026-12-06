@@ -10,6 +10,7 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 - **创建脚手架工程**：`vp create @pluxel [directory]`
 - **查阅项目离线文档**：`pluxel docs [path]`
 - **生成新插件包**：`pluxel new --name @scope/plugin [dir]`
+- **插件声明与 peer 检查**　`pluxel lint [--workspace] [--root <目录>] [--fix]`。[检查与修复](./plugin-package.md#检查与修复)
 - **构建插件包**：`pluxel build`
 - **准备词条与生成类型**　`pluxel i18n [--root <package>]`。 [插件国际化](../plugin-development/i18n.md)
 - **数据库迁移维护**：`pluxel database generate/check/rebase`（见 [数据库开发](../plugin-development/database.md)）

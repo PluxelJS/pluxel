@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { declaresConcretePlugin } from '../packages/rolldown/src/plugin-authoring.ts'
 import { parseSync } from 'vite'
 import { parse } from 'yaml'
 
@@ -384,15 +385,6 @@ const workspaceSources = await Promise.all(
 		})),
 )
 for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
-	if (
-		kind === 'package' &&
-		sources.some(({ source }) => /^\s*@Plugin\s*\(/m.test(source)) &&
-		!manifest.exports?.['./plugins']
-	) {
-		errors.push(
-			`${relative(packageRoot)} declares a concrete @Plugin; expose companion Plugins through ./plugins or move the independently distributed Plugin to plugins/`,
-		)
-	}
 	// Parse each source once with the existing Vite toolchain. Generated module text
 	// inside strings/templates is not an actual package dependency.
 	const declaredDependencies =
@@ -400,7 +392,23 @@ for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
 			? new Set(dependencyFields.flatMap((field) => Object.keys(manifest[field] ?? {})))
 			: publishedDependencies.get(manifest.name)
 	for (const { path, source } of sources) {
-		const specifiers = sourceImports(path, source)
+		const parsed = parseSync(path, source)
+		if (parsed.errors.length > 0) {
+			errors.push(
+				`${relative(path)}: source scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
+			)
+			continue
+		}
+		if (
+			kind === 'package' &&
+			!manifest.exports?.['./plugins'] &&
+			declaresConcretePlugin(parsed.program)
+		) {
+			errors.push(
+				`${relative(path)} declares a concrete @Plugin; expose companion Plugins through ./plugins or move the independently distributed Plugin to plugins/`,
+			)
+		}
+		const specifiers = sourceImports(parsed.program)
 		for (const specifier of new Set(specifiers)) {
 			checkServiceCompositionBoundary(manifest.name, path, specifier)
 			const name = packageName(specifier)
@@ -478,16 +486,9 @@ function checkServiceCompositionBoundary(consumerPackage, importer, specifier) {
 	}
 }
 
-function sourceImports(path, source) {
-	const parsed = parseSync(path, source)
-	if (parsed.errors.length > 0) {
-		errors.push(
-			`${relative(path)}: dependency scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
-		)
-		return []
-	}
+function sourceImports(program) {
 	const imports = []
-	const pending = [parsed.program]
+	const pending = [program]
 	while (pending.length > 0) {
 		const node = pending.pop()
 		if (

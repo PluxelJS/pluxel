@@ -88,7 +88,13 @@ package plan 将可信根映为 package entry，其余源码用 native realpath�
 
 provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v3 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
 
-作者维护 peer 范围和 optional 标记；build 验证 required/optional facts 与 peerDependencies 角色一致，不搬移依赖或猜版本。源码移除关系只清理旧生成 mapping，作者 peer 留待审查。多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
+Oxlint、源码 inspection 和配置降级共用 `config-declarations.ts` 判定配置字段、调用位置与可证明的 schema 类型。工作区治理按源码导入绑定识别具体插件，框架库允许 `./plugins` companion，应用模板的共享库将插件放入独立成员。
+
+工作区模式从 `pnpm-workspace.yaml` 成员中选择已声明 `@pluxel/hmr` 插件源码条件的包。包内公开插件及重导出由编译器判定。文件发现先排除嵌套包、依赖、软链接和声明的产物目录，再按 Oxlint 的忽略规则选择待检查源码。
+
+`pluxel lint` 在源码上运行包内置的 Pluxel Oxlint 规则，再用离线 inspection 和构建共用的可达依赖收集器检查 peer。`--fix` 先修源码，再重新分析，用相同的字段诊断修复清单。build 只验证作者字段并写生成事实。源码移除关系只清理旧生成 mapping，作者 peer 留待审查。 [检查与修复](../docs/development/plugin-package.md#检查与修复)
+
+多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 
 交付 owner 决定拓扑：插件包保留 runtime peer/dts/exports，modules 保留包 imports 并导出应用工厂，standalone 添加 runtime closure、residual tracing 和部署装配。共享 source pipeline 只处理声明与编译，装配见 [Application Build](APPLICATION_BUILD.md)。
 

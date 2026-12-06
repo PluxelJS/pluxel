@@ -6,7 +6,7 @@ import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '../../core/d
 import { createHost } from '../dist/index.mjs'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Native Node benchmark explicitly registers the lowered fixture below.
+// Register the decorator and definition explicitly for native Node.
 class DiscoveryProvider extends BasePlugin {}
 Plugin({ forkable: true })(DiscoveryProvider)
 __setPluginDefinition(DiscoveryProvider, {

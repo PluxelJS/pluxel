@@ -9,6 +9,7 @@
 		"directory": "packages/rolldown"
 	},
 	"files": [
+		"plugin-lint.config.mjs",
 		"dist",
 		"!**/*.map"
 	],
@@ -153,6 +154,7 @@
 		"@types/node": "catalog:types",
 		"drizzle-kit": "catalog:backend",
 		"drizzle-orm": "catalog:backend",
+		"jsonc-parser": "catalog:prod",
 		"libpg-query": "catalog:backend",
 		"magic-string": "catalog:prod",
 		"mdast-util-directive": "catalog:prod",
@@ -164,6 +166,7 @@
 		"oxc-parser": "catalog:prod",
 		"oxc-resolver": "catalog:prod",
 		"picomatch": "catalog:prod",
+		"semver": "catalog:prod",
 		"typescript": "catalog:prod",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
@@ -185,6 +188,7 @@
 		"@rolldown/pluginutils": "catalog:build",
 		"@types/mdast": "catalog:types",
 		"@types/picomatch": "catalog:types",
+		"@types/semver": "catalog:types",
 		"fdir": "catalog:dev",
 		"fs-fixture": "catalog:dev",
 		"pathe": "catalog:node",

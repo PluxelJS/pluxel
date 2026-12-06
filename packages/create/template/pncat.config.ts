@@ -32,6 +32,11 @@ export default defineConfig({
 			priority: 30,
 		},
 		{
+			name: 'validation',
+			match: ['valibot'],
+			priority: 34,
+		},
+		{
 			name: 'backend',
 			match: [
 				/^@discordjs\//,
@@ -48,7 +53,6 @@ export default defineConfig({
 				'nanoid',
 				'qrcode',
 				'tinybase',
-				'valibot',
 				'wretch',
 			],
 			priority: 40,
@@ -62,6 +66,7 @@ export default defineConfig({
 				'electron-builder',
 				'sass-embedded',
 				'typescript',
+				'yaml',
 				'vite-plus',
 				'vite',
 			],

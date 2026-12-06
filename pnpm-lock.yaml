@@ -1673,6 +1673,9 @@ importers:
       drizzle-orm:
         specifier: catalog:backend
         version: 0.45.4(@cloudflare/workers-types@5.20261117.1)(@electric-sql/pglite@0.6.0)(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(bun-types@1.4.5)(kysely@0.28.19)(pg@8.23.1)
+      jsonc-parser:
+        specifier: catalog:prod
+        version: 3.3.1
       libpg-query:
         specifier: catalog:backend
         version: 18.2.4
@@ -1706,6 +1709,9 @@ importers:
       picomatch:
         specifier: catalog:prod
         version: 4.0.7
+      semver:
+        specifier: catalog:prod
+        version: 7.8.6
       typescript:
         specifier: catalog:prod
         version: 7.0.2
@@ -1767,6 +1773,9 @@ importers:
       '@types/picomatch':
         specifier: catalog:types
         version: 4.0.3
+      '@types/semver':
+        specifier: catalog:types
+        version: 7.8.0
       fdir:
         specifier: catalog:dev
         version: 6.5.0(picomatch@4.0.7)
@@ -2232,6 +2241,9 @@ importers:
       '@pluxel/plugin-playwright':
         specifier: workspace:*
         version: link:../playwright
+      '@pluxel/rolldown':
+        specifier: workspace:*
+        version: link:../../../packages/rolldown
       '@pluxel/test':
         specifier: workspace:*
         version: link:../../../packages/test

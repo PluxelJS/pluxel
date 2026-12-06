@@ -7,16 +7,16 @@ vp add -D @pluxel/cli
 vp exec pluxel docs development/index.md
 ```
 
-| 任务                   | 命令与指南                                                                                                                        |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 创建 Plugin package    | `pluxel new`；[模板与安装](../../docs/development/tooling.md)                                                                     |
-| 列出插件文件与地址     | `pluxel agent find-plugin-sources <包名或 ./目录>…`；[脚本中的等价查询](../../docs/development/agent-sdk.md#从包名或目录找到插件) |
-| 构建与发布 Plugin      | `pluxel build` / `publish`；[插件包](../../docs/development/plugin-package.md)                                                    |
-| 操作已有 Vite 应用     | `pluxel agent show-dev-status`、`pluxel agent control-hmr`。 [开发控制台](../../docs/development/dev-console.md)                  |
-| 调用导出的业务命令     | `pluxel cmd --contract <package/commands.json> --help`；[参数与认证](../../docs/plugin-development/commands.md#调用已导出的方法)  |
-| 本地与远端 Host 自动化 | `pluxel agent run-script`，查询或取消使用原 receipt。 [目标与回执](../../docs/development/scripts.md)                             |
-| 跨仓库源码联调         | `pluxel source` / `workspace`；[源码工作区](../../docs/development/source-workspaces.md)                                          |
-| 验证发行物             | `pluxel distribution`；[应用交付](../../docs/development/distribution.md)                                                         |
+| 任务                    | 命令与指南                                                                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 创建 Plugin package     | `pluxel new`；[模板与安装](../../docs/development/tooling.md)                                                                     |
+| 列出插件文件与地址      | `pluxel agent find-plugin-sources <包名或 ./目录>…`；[脚本中的等价查询](../../docs/development/agent-sdk.md#从包名或目录找到插件) |
+| 检查、构建与发布 Plugin | `pluxel lint [--workspace] [--fix]`、`pluxel build`、`pluxel publish`。[插件包](../../docs/development/plugin-package.md)         |
+| 操作已有 Vite 应用      | `pluxel agent show-dev-status`、`pluxel agent control-hmr`。 [开发控制台](../../docs/development/dev-console.md)                  |
+| 调用导出的业务命令      | `pluxel cmd --contract <package/commands.json> --help`；[参数与认证](../../docs/plugin-development/commands.md#调用已导出的方法)  |
+| 本地与远端 Host 自动化  | `pluxel agent run-script`，查询或取消使用原 receipt。 [目标与回执](../../docs/development/scripts.md)                             |
+| 跨仓库源码联调          | `pluxel source` / `workspace`；[源码工作区](../../docs/development/source-workspaces.md)                                          |
+| 验证发行物              | `pluxel distribution`；[应用交付](../../docs/development/distribution.md)                                                         |
 
 `vp exec pluxel agent --help` 列出 SDK 的终端操作。 [命令与 SDK 对照](../../docs/development/agent-sdk.md#终端命令)
 

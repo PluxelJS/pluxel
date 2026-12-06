@@ -18,7 +18,7 @@ description: 掌握 Pluxel 插件与应用的开发、代码检查、调试测�
 | 跨仓库联调与 CI                      | [源码工作区管理](./source-workspaces.md)      | 选择上游 Git SHA 或应用归档，完成安装与验证                |
 | 理解官方脚手架项目结构               | [单体仓库脚手架指南](./starter-monorepo.md)   | 了解模板工程的模块划分、依赖管理与常用 package scripts     |
 | CLI 命令系统与编译机制               | [CLI 与构建工具](./tooling.md)                | 了解 Pluxel CLI 的指令设计、Rollup/Vite 插件转换与打包逻辑 |
-| 打包分发独立插件包                   | [插件包发布](./plugin-package.md)             | 配置插件元数据清单、依赖声明与导出规范                     |
+| 检查与发布独立插件包                 | [插件包指南](./plugin-package.md)             | 检查和修复源码与 peer，验证发布产物                        |
 | 生产部署与单体二进制打包             | [应用交付与打包部署](./distribution.md)       | 构建生产运行时发行物、打包原生依赖与静态资产               |
 | 发布插件与体验市场                   | [插件市场](./plugin-market.md)                | GitHub Actions 发布与通知、PNPR 沙箱和目录管理             |
 

@@ -11,6 +11,7 @@ type PackageManifest = {
 
 type OfficialCapabilityModules = {
 	'rolldown-build': typeof import('@pluxel/rolldown/internal/cli')
+	'rolldown-lint': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-i18n': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-database': typeof import('@pluxel/rolldown/database')
 	'rolldown-distribution': typeof import('@pluxel/rolldown/distribution')
@@ -30,6 +31,12 @@ type OfficialCapabilityMetadata = {
 const STARTUP_CWD_SYMBOL = Symbol.for('pluxel.cli.startupCwd')
 
 const OFFICIAL_CAPABILITIES = {
+	'rolldown-lint': {
+		command: 'lint',
+		owner: '@pluxel/rolldown',
+		subpath: './internal/cli',
+		install: 'vp add -D @pluxel/rolldown',
+	},
 	'rolldown-build': {
 		command: 'build',
 		owner: '@pluxel/rolldown',

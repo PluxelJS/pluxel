@@ -1,4 +1,11 @@
 import {
+	constructorTypeName,
+	topLevelClasses,
+	importsOf,
+	findPluginMarker,
+} from '../../../plugin-authoring.ts'
+import { pluginBindingRules } from './plugin-bindings.ts'
+import {
 	getNodeArrayField,
 	getNodeField,
 	getStaticPropertyName,
@@ -54,54 +61,6 @@ function directPluginPart(node: OxNode): boolean {
 	)
 }
 
-function topLevelClasses(program: OxNode): OxNode[] {
-	const out: OxNode[] = []
-	for (const raw of Array.isArray(program.body) ? program.body : []) {
-		if (!isNodeLike(raw)) continue
-		const node =
-			raw.type === 'ExportNamedDeclaration' || raw.type === 'ExportDefaultDeclaration'
-				? getNodeField(raw, 'declaration')
-				: raw
-		if (node?.type === 'ClassDeclaration') out.push(node)
-	}
-	return out
-}
-
-function importSource(node: OxNode): string | null {
-	const source = getNodeField(node, 'source')
-	return source?.type === 'Literal' && typeof source.value === 'string' ? source.value : null
-}
-
-function constructorTypeName(parameter: OxNode): string | null {
-	const value =
-		parameter.type === 'TSParameterProperty' ? getNodeField(parameter, 'parameter') : parameter
-	const annotation = value ? getNodeField(value, 'typeAnnotation') : null
-	const type = annotation ? getNodeField(annotation, 'typeAnnotation') : null
-	if (type?.type !== 'TSTypeReference') return null
-	const typeName = getNodeField(type, 'typeName')
-	return typeName?.type === 'Identifier' && typeof typeName.name === 'string' ? typeName.name : null
-}
-
-const pluginBaseClassRequiresPluginRegistration = createRule(
-	{
-		type: 'problem',
-		docs: { description: 'Require concrete Pluxel Plugin classes to carry the @Plugin marker' },
-		messages: {
-			missing:
-				'`{{name}}` extends a Pluxel plugin base class but is not marked. Add the thin `@Plugin(...)` marker.',
-		},
-	},
-	(context) => ({
-		Program(node) {
-			for (const candidate of topLevelClasses(node)) {
-				if (isAbstract(candidate) || !directPluginBase(candidate) || isPluginClass(candidate))
-					continue
-				report(context, candidate, 'missing', { name: className(candidate) })
-			}
-		},
-	}),
-)
-
 const pluginConstructorCanonicalDependencies = createRule(
 	{
 		type: 'problem',
@@ -118,31 +77,18 @@ const pluginConstructorCanonicalDependencies = createRule(
 	},
 	(context) => ({
 		Program(node) {
+			const imports = importsOf(node)
+			const marked = (candidate: OxNode) =>
+				isPluginClass(candidate) || findPluginMarker(candidate, imports)
 			const localPluginTypes = new Set(
 				topLevelClasses(node)
 					.filter(
 						(candidate) =>
-							isPluginClass(candidate) || (isAbstract(candidate) && directPluginBase(candidate)),
+							marked(candidate) || (isAbstract(candidate) && directPluginBase(candidate)),
 					)
 					.map(className),
 			)
-			const imports = new Map<string, { declaration: OxNode; source: string; typeOnly: boolean }>()
-			for (const raw of Array.isArray(node.body) ? node.body : []) {
-				if (!isNodeLike(raw) || raw.type !== 'ImportDeclaration') continue
-				const source = importSource(raw)
-				if (!source) continue
-				for (const specifier of getNodeArrayField(raw, 'specifiers')) {
-					const local = getNodeField(specifier, 'local')
-					if (local?.type !== 'Identifier' || typeof local.name !== 'string') continue
-					imports.set(local.name, {
-						declaration: raw,
-						source,
-						typeOnly: raw.importKind === 'type' || specifier.importKind === 'type',
-					})
-				}
-			}
-
-			for (const plugin of topLevelClasses(node).filter(isPluginClass)) {
+			for (const plugin of topLevelClasses(node).filter(marked)) {
 				const body = getNodeField(plugin, 'body')
 				for (const member of body ? getNodeArrayField(body, 'body') : []) {
 					if (member.type !== 'MethodDefinition' || member.kind !== 'constructor') continue
@@ -196,7 +142,7 @@ const pluginNoProcessExit = createRule(
 )
 
 export const pluginsRules: Record<string, OxRule> = {
+	...pluginBindingRules,
 	'plugin-no-process-exit': pluginNoProcessExit,
-	'plugin-base-class-requires-plugin-registration': pluginBaseClassRequiresPluginRegistration,
 	'plugin-constructor-canonical-dependencies': pluginConstructorCanonicalDependencies,
 }

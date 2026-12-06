@@ -3,6 +3,7 @@ import { lowerServiceModule, type ServiceSemanticDefinition } from '../../servic
 export type { ServiceSemanticDefinition } from '../../service-semantics'
 import MagicString from 'magic-string'
 import { hasPluginSourceEntry, readSourceExportEntries } from '../../source-exports'
+import { findPluginMarker, authoringBinding, pluginAuthoringPackages } from '../../plugin-authoring'
 import { createReadStream } from 'node:fs'
 import { readFile as readSourceFile, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -305,7 +306,6 @@ type DependencyInventoryNode = Readonly<{
 	readonly forkable?: boolean
 }>
 
-const AUTHORING_PACKAGES = new Set(['@pluxel/core', '@pluxel/core/internal/test'])
 const TOOLCHAIN_PACKAGES = new Set(['@pluxel/core/toolchain'])
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'] as const
 
@@ -1037,6 +1037,7 @@ export type InspectedSemanticOwner = Readonly<{
 
 export type InspectedPluginPackage = Readonly<{
 	packageName: string
+	packageDependencies: ReadonlyMap<string, PluginDependencyMode>
 	rootEntry: string
 	definitions: readonly (PluginSemanticDefinition &
 		Readonly<{ moduleId: string; start: number; end: number }>)[]
@@ -1150,6 +1151,7 @@ async function inspectPluginPackageSource(
 	const packageOwnerCache = new Map<string, Promise<string | undefined>>()
 	const inferredPackagePlans = new Map<string, Promise<PackagePlan | undefined>>()
 	const files = new Map(inspectionReads.getStore()?.files)
+	const inventory = new Map<string, DependencyInventoryNode>()
 	const owners: InspectedSemanticOwner[] = []
 	const definitions: Array<
 		PluginSemanticDefinition & { moduleId: string; start: number; end: number }
@@ -1200,6 +1202,7 @@ async function inspectPluginPackageSource(
 		}
 		const result = await analyzeSemanticModule(lowerOptions)
 		check()
+		for (const node of result.dependencyInventory) inventory.set(node.key, node)
 		for (const definition of result.definitions) {
 			const raw = analysis.classes.get(definition.className)!
 			definitions.push({
@@ -1235,6 +1238,7 @@ async function inspectPluginPackageSource(
 	check()
 	return {
 		packageName: plan?.packageName ?? '',
+		packageDependencies: collectReachablePackageDependencies(inventory, plan?.packageName),
 		rootEntry: plan?.rootEntry ?? options.moduleIds![0]!,
 		definitions,
 		owners,
@@ -1562,7 +1566,7 @@ function collectReachablePackageDependencies(
 	const record = (address: PluginDefinitionAddress, mode: PluginDependencyMode) => {
 		if (address.entry.kind === 'source-entry') return
 		const packageName = address.entry.packageName
-		if (packageName === ownerPackage || AUTHORING_PACKAGES.has(packageName)) return
+		if (packageName === ownerPackage || pluginAuthoringPackages.has(packageName)) return
 		if (mode === 'required' || !dependencies.has(packageName)) {
 			dependencies.set(packageName, mode)
 		}
@@ -1657,8 +1661,12 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 			name,
 			marked: Boolean(marker),
 			abstract: node.abstract === true,
-			basePluginSubclass: extendsBasePlugin(node, imports),
-			pluginPartSubclass: extendsPluginPart(node, imports),
+			basePluginSubclass: Boolean(
+				authoringBinding(node.superClass as AstNode, 'BasePlugin', imports),
+			),
+			pluginPartSubclass: Boolean(
+				authoringBinding(node.superClass as AstNode, 'PluginPart', imports),
+			),
 			...(marker ? { marker } : {}),
 		})
 	}
@@ -1718,7 +1726,11 @@ function analyzeModule(ast: Program): ModuleAnalysis {
 	}
 	const declaredRefCalls = new Set([...refs.values()].map((ref) => ref.call.start))
 	walkAst(ast, (node) => {
-		if (node.type !== 'CallExpression' || !isAuthoringCall(node, 'definePluginRef', imports)) return
+		if (
+			node.type !== 'CallExpression' ||
+			!authoringBinding(node.callee as AstNode, 'definePluginRef', imports)
+		)
+			return
 		if (!declaredRefCalls.has(node.start)) {
 			throw new Error(
 				'[pluxel:plugin-ref] definePluginRef<T>() must be assigned to a non-exported module-level const',
@@ -1771,7 +1783,7 @@ function collectPluginRefs(
 		if (
 			!name ||
 			call?.type !== 'CallExpression' ||
-			!isAuthoringCall(call, 'definePluginRef', imports)
+			!authoringBinding(call.callee as AstNode, 'definePluginRef', imports)
 		) {
 			continue
 		}
@@ -2443,77 +2455,6 @@ async function resolveLocalFile(source: string, importer: string): Promise<strin
 		}
 	}
 	return undefined
-}
-
-function findPluginMarker(node: AstNode, imports: Map<string, ImportBinding>): AstNode | undefined {
-	for (const raw of arrayOf(node.decorators)) {
-		const decorator = raw as AstNode
-		const expression = decorator.expression as AstNode | undefined
-		const callee =
-			expression?.type === 'CallExpression' ? (expression.callee as AstNode) : expression
-		if (callee?.type === 'Identifier') {
-			const binding = imports.get(readIdentifier(callee) ?? '')
-			if (
-				binding &&
-				!binding.namespace &&
-				binding.imported === 'Plugin' &&
-				AUTHORING_PACKAGES.has(binding.source)
-			) {
-				return decorator
-			}
-		}
-		if (callee?.type === 'MemberExpression' && propertyName(callee.property) === 'Plugin') {
-			const binding = imports.get(readIdentifier(callee.object) ?? '')
-			if (binding?.namespace && AUTHORING_PACKAGES.has(binding.source)) return decorator
-		}
-	}
-	return undefined
-}
-
-function isAuthoringCall(
-	call: AstNode,
-	importedName: string,
-	imports: Map<string, ImportBinding>,
-): boolean {
-	const callee = call.callee as AstNode | undefined
-	if (callee?.type === 'Identifier') {
-		const binding = imports.get(readIdentifier(callee) ?? '')
-		return Boolean(
-			binding &&
-			!binding.namespace &&
-			binding.imported === importedName &&
-			AUTHORING_PACKAGES.has(binding.source),
-		)
-	}
-	if (callee?.type !== 'MemberExpression' || propertyName(callee.property) !== importedName) {
-		return false
-	}
-	const binding = imports.get(readIdentifier(callee.object) ?? '')
-	return Boolean(binding?.namespace && AUTHORING_PACKAGES.has(binding.source))
-}
-
-function extendsBasePlugin(node: AstNode, imports: Map<string, ImportBinding>): boolean {
-	const name = readIdentifier(node.superClass)
-	if (!name) return false
-	const binding = imports.get(name)
-	return Boolean(
-		binding &&
-		!binding.namespace &&
-		binding.imported === 'BasePlugin' &&
-		AUTHORING_PACKAGES.has(binding.source),
-	)
-}
-
-function extendsPluginPart(node: AstNode, imports: Map<string, ImportBinding>): boolean {
-	const name = readIdentifier(node.superClass)
-	if (!name) return false
-	const binding = imports.get(name)
-	return Boolean(
-		binding &&
-		!binding.namespace &&
-		binding.imported === 'PluginPart' &&
-		AUTHORING_PACKAGES.has(binding.source),
-	)
 }
 
 function partOccurrences(

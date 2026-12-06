@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, it } from 'vitest'
 import { repositoryPackages, isPublishablePackage } from '../../../scripts/repository-packages.mjs'
@@ -29,6 +30,7 @@ describe('create-pluxel', () => {
 		const result = await run(bin, ['starter', '--no-install'], temporaryRoot)
 		assert.equal(result.code, 0, result.stderr)
 
+		await prepareGovernance(generated)
 		const governance = await run(
 			process.execPath,
 			['scripts/check-workspace-governance.mjs'],
@@ -68,6 +70,48 @@ describe('create-pluxel', () => {
 		}
 	})
 
+	it('checks declaration identity and package ownership in the generated workspace', async () => {
+		const generated = resolve(temporaryRoot, 'declarations')
+		const result = await run(bin, ['declarations', '--no-install'], temporaryRoot)
+		assert.equal(result.code, 0, result.stderr)
+		await prepareGovernance(generated)
+		const src = resolve(generated, 'packages/domain/src')
+		for (const [name, source] of Object.entries({
+			'empty.ts': "import { Plugin } from '@pluxel/core'; @Plugin() class P {}",
+			'alias.ts': "import { Plugin as Mark } from '@pluxel/core'; @Mark() class P {}",
+			'namespace.ts': "import * as c from '@pluxel/core'; @c.Plugin() class P {}",
+			'missing.ts': "import { BasePlugin as Base } from '@pluxel/core'; class P extends Base {}",
+			'foreign.ts': "import { Plugin } from './decorators'; @Plugin({}) class P {}",
+			'text.ts': "export const sample = '@Plugin() class P {}'",
+			'abstract.ts':
+				"import { BasePlugin } from '@pluxel/core'; abstract class P extends BasePlugin {}",
+			'fake.test.ts': "import { Plugin } from '@pluxel/core'; @Plugin() class P {}",
+		}))
+			await writeFile(join(src, name), source)
+		const fake = resolve(src, 'example')
+		await mkdir(fake)
+		await writeFile(join(fake, 'package.json'), '{}')
+		await writeFile(
+			join(fake, 'nested.ts'),
+			"import { Plugin } from '@pluxel/core'; @Plugin() class P {}",
+		)
+		const governance = await run(
+			process.execPath,
+			['scripts/check-workspace-governance.mjs'],
+			generated,
+		)
+		assert.notEqual(governance.code, 0)
+		for (const name of ['empty.ts', 'alias.ts', 'namespace.ts', 'missing.ts'])
+			assert.ok(
+				governance.stderr.includes(`packages/domain/src/${name} declares a concrete @Plugin`),
+				governance.stderr,
+			)
+		assert.doesNotMatch(
+			governance.stderr,
+			/foreign\.ts|text\.ts|abstract\.ts|fake\.test|nested\.ts/,
+		)
+	})
+
 	it('does not overwrite a non-empty destination', async () => {
 		const destination = resolve(temporaryRoot, 'occupied')
 		await mkdir(destination)
@@ -89,6 +133,7 @@ describe('create-pluxel', () => {
 		manifest.dependencies = { nanoid: '^5.1.6' }
 		await writeFile(manifestPath, `${JSON.stringify(manifest, undefined, '\t')}\n`)
 
+		await prepareGovernance(generated)
 		const governance = await run(
 			process.execPath,
 			['scripts/check-workspace-governance.mjs'],
@@ -102,9 +147,21 @@ describe('create-pluxel', () => {
 	})
 })
 
+// Exercise the shipped governance script with the same direct dependencies as an installed starter.
+async function prepareGovernance(root) {
+	const require = createRequire(import.meta.url)
+	await mkdir(resolve(root, 'node_modules/@pluxel'), { recursive: true })
+	for (const [name, target] of [
+		['@pluxel/rolldown', resolve(packageRoot, '../rolldown')],
+		['vite-plus', dirname(require.resolve('vite-plus/package.json'))],
+		['yaml', dirname(require.resolve('yaml/package.json'))],
+	])
+		await symlink(target, resolve(root, 'node_modules', name), 'dir')
+}
+
 async function run(command, args, cwd) {
 	try {
-		return { ...(await execute(command, args, { cwd, timeout: 4_000 })), code: 0 }
+		return { ...(await execute(command, args, { cwd, timeout: 4000 })), code: 0 }
 	} catch (error) {
 		if (typeof error.code !== 'number') throw error
 		return error

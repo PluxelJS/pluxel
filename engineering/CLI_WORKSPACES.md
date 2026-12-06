@@ -6,6 +6,8 @@ CLI 拥有命令加载、项目生成、跨仓库 source overlay 和开发资源
 
 CLI 是静态目录和交互 adapter。可选领域工具从启动 cwd 的依赖图解析官方 owner、验证 optional peer 后 lazy import public subpath；`--root` 是领域输入，不改变解析基准。help/version/completion 不扫描依赖或加载领域主体。owner 保持 external，缺包、版本、subpath、加载失败分开诊断，最后保留 cause。agent 命令从必需直接依赖的 SDK internal/cli 挂载。配置预检调用 SDK 根入口，带应用的校验按显式 `root` 解析该项目的 Host。
 
+`lint` 的包边界由所选根拥有，使用该根安装的 Rolldown。在执行 CLI 自己的框架源码工作区中，根任务委托 CLI 包已声明的开发依赖。
+
 全局发行 launcher 委托最近直接声明 CLI 的项目 executable；Git CLI 固定自身 checkout，已绑定 workspace 拒绝不同 checkout。source 命令在委托前运行，以便建立含本地 CLI 的 overlay。依赖查找止于最近 Git/workspace/lockfile，声明但安装不全则失败；package scripts/CI 固定本地 CLI。
 
 Git launcher 加载 dist 前核对 src/bin/scripts/manifest/构建配置内容指纹，构建成功才写 fingerprint；mtime、缓存恢复和 checkout 搬移不改变判定。已绑定应用的 `source commit` 可在加载 CLI 前持来源锁恢复或编译自己的 CLI。其他入口在缺失或过期时提示重建。npm launcher 无源码指纹。仓库 pluxel/dev scripts 直接运行 launcher，显式 compile，避免在线操作恢复制品触发 HMR。
@@ -60,9 +62,11 @@ source 场景覆盖独立 lockfile/packageManager、checkout 移动、collision/
 
 ## 开发资源接入
 
+脚手架 AGENTS 只保存项目位置和定向测试。setup 维护唯一一对标记内的上游指引，doctor 检查缺失或过期的段落；标记重复或失配时先由作者消除歧义。
+
 CLI workspace/setup.ts 拥有资源来源、`.pluxel/development.json` 状态、docs/skill 链接、精确 ignore 和 AGENTS marker。Git source install 安装前预检占用/来源，安装构建后物化；workspace setup 可独立修复，npm 用相同入口。原文件/未知链接冲突显式失败，不自动移除 Git 跟踪。
 
-source doctor 检查 overlay+资源，workspace doctor 检查资源+治理。Host-vite 在 configureServer 开始为已声明 CLI 或有 source/setup 状态的 workspace 调项目 CLI doctor；临时独立 fixture 不自动接入，生产不加载。开发脚本顺序为 doctor→cache build→Vite。
+source doctor 检查 overlay+资源，workspace doctor 检查资源+治理。发行包以 setup 状态记录的目录核对资源链接，并验证调用 CLI 的版本；pnpm 的同版本 peer 安装副本可以共用这份绑定。Host-vite 在 configureServer 开始为已声明 CLI 或有 source/setup 状态的 workspace 调项目 CLI doctor；临时独立 fixture 不自动接入，生产不加载。开发脚本顺序为 doctor→cache build→Vite。
 
 Host-vite 沿 root 父链到项目边界，取最近显式 source/setup 根；无显式根则用声明触发的项目边界。成员声明只决定最近安装 owner，不能改变 workspace root。安装查找不跨 Git/workspace/lockfile，显式子根错误交 CLI 原样诊断。Host-vite 只定位输入/executable，资源、YAML、成员规则由唯一 doctor 验证。
 
