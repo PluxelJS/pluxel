@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { loadConfigFromFile } from 'vite-plus'
 import { afterAll, beforeAll, describe, it } from 'vitest'
 import { repositoryPackages, isPublishablePackage } from '../../../scripts/repository-packages.mjs'
 import { resolveDevSelection } from '@pluxel/agent-sdk/internal/client'
@@ -51,6 +52,7 @@ describe('create-pluxel', () => {
 		assert.equal(foreground.root, managed.root)
 		assert.equal(foreground.command, 'vp run @example/host#dev:server')
 		assert.match(result.stdout, /vp install/)
+		assert.match(result.stdout, /vp run test/)
 		assert.match(result.stdout, /vp run @example\/todo-plugin#check-tests tests\/plugin\.test\.ts/)
 
 		const generatedWorkspace = await readFile(resolve(generated, 'pnpm-workspace.yaml'), 'utf8')
@@ -123,11 +125,53 @@ describe('create-pluxel', () => {
 		assert.equal(await readFile(marker, 'utf8'), 'Existing project\n')
 	})
 
-	it('rejects external dependency versions outside the named catalogs', async () => {
+	it('discovers new test scripts from declared members and preserves custom scripts', async () => {
+		const generated = resolve(temporaryRoot, 'tests')
+		const result = await run(bin, ['tests', '--no-install'], temporaryRoot)
+		assert.equal(result.code, 0, result.stderr)
+		await prepareGovernance(generated)
+		for (const [name, scripts] of Object.entries({
+			standard: { test: 'vp run check-tests' },
+			custom: { test: 'node --test' },
+			lifecycle: { pretest: 'node prepare.mjs', test: 'vp run check-tests' },
+			excluded: { test: 'node --test' },
+			untested: {},
+		})) {
+			const dir = join(generated, 'packages', name)
+			await mkdir(dir)
+			await writeFile(join(dir, 'package.json'), JSON.stringify({ name, scripts }))
+		}
+		const file = join(generated, 'pnpm-workspace.yaml')
+		const yaml = await readFile(file, 'utf8')
+		await writeFile(
+			file,
+			yaml.replace('packages:\n', "packages:\n  - '.'\n  - '!packages/excluded'\n"),
+		)
+		const loaded = await loadConfigFromFile(
+			{ command: 'build', mode: 'test' },
+			join(generated, 'vite.config.ts'),
+			generated,
+		)
+		const tasks = loaded.config.run.tasks['workspace:test'].dependsOn
+		assert.deepEqual([...tasks].sort(), [
+			'@example/audit-plugin#check-tests',
+			'@example/domain#check-tests',
+			'@example/http-plugin#check-tests',
+			'@example/todo-plugin#check-tests',
+			'custom#test',
+			'lifecycle#test',
+			'standard#check-tests',
+		])
+	})
+
+	it('checks exact workspace membership and external dependency catalogs', async () => {
 		const result = await run(bin, ['unmanaged-catalog', '--no-install'], temporaryRoot)
 		assert.equal(result.code, 0, result.stderr)
 
 		const generated = resolve(temporaryRoot, 'unmanaged-catalog')
+		const file = join(generated, 'pnpm-workspace.yaml')
+		const yaml = await readFile(file, 'utf8')
+		await writeFile(file, yaml.replace('  - host\n', ''))
 		const manifestPath = resolve(generated, 'packages/domain/package.json')
 		const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
 		manifest.dependencies = { nanoid: '^5.1.6' }
@@ -140,6 +184,8 @@ describe('create-pluxel', () => {
 			generated,
 		)
 		assert.notEqual(governance.code, 0)
+		assert.match(governance.stderr, /workspace is missing host\b/)
+		assert.doesNotMatch(governance.stderr, /workspace is missing host\/web/)
 		assert.match(
 			governance.stderr,
 			/packages\/domain\/package\.json: dependencies\.nanoid must be governed by a catalog/,
@@ -154,7 +200,6 @@ async function prepareGovernance(root) {
 	for (const [name, target] of [
 		['@pluxel/rolldown', resolve(packageRoot, '../rolldown')],
 		['vite-plus', dirname(require.resolve('vite-plus/package.json'))],
-		['yaml', dirname(require.resolve('yaml/package.json'))],
 	])
 		await symlink(target, resolve(root, 'node_modules', name), 'dir')
 }

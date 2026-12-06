@@ -1,3 +1,4 @@
+import { workspaceTestTasks } from '@pluxel/rolldown/workspace/starter'
 import { defineConfig } from 'vite-plus'
 import lint from './oxlint.config'
 import fmt from './oxfmt.config'
@@ -16,12 +17,7 @@ export default defineConfig({
 			'workspace:build': { command: [], dependsOn: ['@example/host#compile'] },
 			'workspace:test': {
 				command: [],
-				dependsOn: [
-					'@example/domain#check-tests',
-					'@example/audit-plugin#check-tests',
-					'@example/http-plugin#check-tests',
-					'@example/todo-plugin#check-tests',
-				],
+				dependsOn: await workspaceTestTasks(import.meta.dirname),
 			},
 			'workspace:verify': {
 				command: [],

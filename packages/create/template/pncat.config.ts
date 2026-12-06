@@ -66,7 +66,6 @@ export default defineConfig({
 				'electron-builder',
 				'sass-embedded',
 				'typescript',
-				'yaml',
 				'vite-plus',
 				'vite',
 			],

@@ -26,6 +26,8 @@ description: 定位 Todo 示例的修改入口、管理消费包依赖并验证�
 
 在实际使用依赖的成员目录运行 `vp exec pluxel pncat add <包名>`。例如浏览器组件在 `host/web/` 添加，HTTP 路由的校验库在 `plugins/http/` 添加。`pncat.config.ts` 决定 catalog 分组，`pnpm-workspace.yaml` 保存版本范围，消费包的 `package.json` 引用该分组。
 
+`vp run check` 也会校验工作区目录和共享库的边界。项目另有必需的成员模式时，先写入 `pnpm-workspace.yaml`，再在 `scripts/check-workspace-governance.mjs` 中传给 `checkStarterWorkspace(root, ['packages/message/*'])`。
+
 在工作区根按任务选择维护命令。
 
 | 要做的变更                                       | 命令                                    |

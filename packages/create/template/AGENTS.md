@@ -2,5 +2,5 @@
 
 - 安装与启动见 [README](./README.md)。`host/src/app.ts` 是开发与生产共用的应用工厂，拥有服务、catalog 与部署配置。`host/web/` 包含浏览器界面和控制台脚本。
 - `packages/` 放共享逻辑，`plugins/` 放示例插件。`vp exec node dev/inspect.mjs` 演示查询配置和应用绑定，使用的应用入口为 `{ root: 'host', entry: 'src/app.ts' }`。
-- Todo 插件的定向测试用 `vp run @example/todo-plugin#check-tests tests/plugin.test.ts`。
+- 新插件沿用 Todo 的包脚本和 `pluginConfig()`。`vp run test` 自动收集工作区成员的 `test` 脚本，Todo 定向测试用 `vp run @example/todo-plugin#check-tests tests/plugin.test.ts`。
 - `vp run dev` 使用 Pitchfork 的 `app` 服务，`vp run dev:local` 使用前台 profile `local`。两者默认共用数据目录，并行运行时分别设置 `PLUXEL_DATA_ROOT`。

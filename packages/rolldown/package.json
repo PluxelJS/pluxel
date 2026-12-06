@@ -103,6 +103,10 @@
 			"@pluxel/source": "./src/workspace/info-entry.ts",
 			"default": "./dist/workspace/info.mjs"
 		},
+		"./workspace/starter": {
+			"@pluxel/source": "./src/workspace/starter.ts",
+			"default": "./dist/workspace/starter.mjs"
+		},
 		"./workspace/vite": {
 			"@pluxel/source": "./src/workspace/vite.ts",
 			"default": "./dist/workspace/vite.mjs"
@@ -134,6 +138,7 @@
 			"./workbench/artifact": "./dist/workbench/artifact.mjs",
 			"./workspace/fs": "./dist/workspace/fs.mjs",
 			"./workspace/info": "./dist/workspace/info.mjs",
+			"./workspace/starter": "./dist/workspace/starter.mjs",
 			"./workspace/vite": "./dist/workspace/vite.mjs",
 			"./package.json": "./package.json",
 			"./distribution/schema.json": "./dist/schemas/pluxel-distribution-v1.schema.json"

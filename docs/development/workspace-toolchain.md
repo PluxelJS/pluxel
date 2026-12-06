@@ -45,7 +45,7 @@ mise 提供可选的工具安装与版本固定，项目执行使用上面的 `v
 在 Pluxel 工作区中，`package.json` 的 scripts 提供了开发者和 IDE 的通用入口，而实际的命令调度、依赖关系拓扑与产物缓存则由 Vite Task 统一管理：
 
 - **聚合任务**：根目录下的 `build`、`test`、`verify` 委托执行 `workspace:*` 聚合任务，依据 `pnpm-workspace.yaml` 中的实际成员进行自动拓扑编排。
-- **叶子包标准任务**：各子包的 `build`、`test`、`typecheck` 分别映射到 `compile`、`check-tests`、`check-types`。
+- 各子包的 `build`、`test`、`typecheck` 分别委托给 `compile`、`check-tests`、`check-types`。生成的应用从工作区成员的 `test` 脚本生成测试清单。新插件沿用示例的 `pluginConfig()`，有额外校验时用 `pluginConfig('api:check')` 声明测试前置任务。
 - **缓存策略**：默认启用 `tasks: true` 缓存模式。当源码输入未发生变动时，底层构建与测试会自动复用缓存结果；日常开发服务与集成验收则始终实时执行。
 
 常用检查命令：

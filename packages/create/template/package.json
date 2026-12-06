@@ -21,8 +21,7 @@
 		"@pluxel/rolldown": "catalog:pluxel",
 		"typescript": "catalog:tooling",
 		"vite-plus": "catalog:tooling",
-		"vitest": "catalog:test",
-		"yaml": "catalog:tooling"
+		"vitest": "catalog:test"
 	},
 	"engines": {
 		"node": ">=24",

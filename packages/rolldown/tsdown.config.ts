@@ -49,6 +49,7 @@ export default defineConfig({
 		'vite/workbench-ui': 'src/vite/workbench-ui.ts',
 		'workspace/fs': 'src/workspace/fs-entry.ts',
 		'workspace/info': 'src/workspace/info-entry.ts',
+		'workspace/starter': 'src/workspace/starter.ts',
 		'workspace/vite': 'src/workspace/vite.ts',
 		oxlint: 'src/workspace/oxlint/index.ts',
 	},

@@ -21,3 +21,19 @@ export function buildTask(command: string): Task {
 		cache: { ...checkCache, output: ['dist/**', 'web/dist/**'] },
 	}
 }
+
+export function pluginConfig(...testPrerequisites: string[]): UserConfig {
+	return {
+		run: {
+			tasks: {
+				compile: buildTask('pluxel build'),
+				'check-tests': {
+					command: 'vp test run',
+					dependsOn: ['compile', ...testPrerequisites],
+					cache: checkCache,
+				},
+				'check-types': { command: 'tsc --noEmit --pretty false', cache: checkCache },
+			},
+		},
+	}
+}

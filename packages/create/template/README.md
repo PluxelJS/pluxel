@@ -35,7 +35,7 @@ vp install
 
 ## Check and test
 
-`vp run check` checks the workspace. Use `vp run fix` to apply repairs, review the diff and run `vp install` if dependencies changed. To verify the Todo plugin on its own, run both commands. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
+`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `pluginConfig()`. Use `vp run check` for static checks and `vp run fix` to apply repairs. Review the diff and run `vp install` if dependencies changed. To verify Todo on its own, run both commands. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 
 ```sh
 vp exec pluxel lint --root ./plugins/todo
