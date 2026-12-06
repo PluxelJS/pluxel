@@ -39,6 +39,7 @@ it('loads recipients when unlock becomes observable, masks the new identity, and
 		deploy: { ...vault.deploy, recipients: ['age1existing'] },
 	}
 	const api: RuntimeSecurityClient['vault'] = {
+		scopes: vi.fn(async () => []),
 		unlock: vi.fn(async () => unlocked),
 		metadata: vi.fn(),
 		ensureHostKey: vi.fn(),

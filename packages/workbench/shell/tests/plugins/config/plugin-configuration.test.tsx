@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { EditorView } from '@codemirror/view'
 import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { ConfigResult } from '@pluxel/services/management/client'
@@ -694,6 +695,24 @@ it('blocks close when a user edits again before the earlier save settles', async
 	expect(session.documents.get(id)?.isDirty()).toBe(true)
 })
 
+async function waitYamlEditor(container: ParentNode) {
+	let view: EditorView | null = null
+	await vi.waitFor(() => {
+		const cm = container.querySelector<HTMLElement>('.cm-editor')
+		view = cm ? EditorView.findFromDOM(cm) : null
+		expect(view).not.toBeNull()
+	})
+	return view!
+}
+
+async function editYaml(view: EditorView, value: string) {
+	await act(async () => {
+		view.dispatch({
+			changes: { from: 0, to: view.state.doc.length, insert: value },
+		})
+	})
+}
+
 it('edits rich YAML using the revision and keys of its original saved layer', async () => {
 	const savedInput = { threshold: 12n, oldField: true }
 	const next = { threshold: 9007199254740995n }
@@ -708,13 +727,13 @@ it('edits rich YAML using the revision and keys of its original saved layer', as
 		</MantineProvider>
 	)
 	await render(editor(configSnapshot(savedInput)))
-	const control = container.querySelector('textarea')!
-	await vi.waitFor(() => expect(control.value).toContain('!bigint'))
-	await edit(control, 'threshold: !bigint 9007199254740995')
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('!bigint'))
+	await editYaml(view, 'threshold: !bigint 9007199254740995')
 	await render(
 		editor(configSnapshot({ ...savedInput, concurrent: 'keep' }, { managedRevision: 'external' })),
 	)
-	expect(control.value).toBe('threshold: !bigint 9007199254740995')
+	expect(view.state.doc.toString()).toBe('threshold: !bigint 9007199254740995')
 	await click(container, '保存 YAML')
 	expect(patch).toHaveBeenCalledExactlyOnceWith(
 		owner,
@@ -768,19 +787,19 @@ it('reloads the latest YAML baseline on discard, then restores inheritance expli
 		</MantineProvider>
 	)
 	await render(editor(snapshot))
-	const control = container.querySelector('textarea')!
-	await vi.waitFor(() => expect(control.value).toContain('on-call'))
-	await edit(control, 'destination: local draft')
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+	await editYaml(view, 'destination: local draft')
 	await render(
 		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
 	)
 	await click(container, '放弃草稿并加载最新')
-	await vi.waitFor(() => expect(control.value).toContain('external'))
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('external'))
 	await click(container, '恢复继承')
 	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, undefined, {
 		expectedManagedRevision: 'config:external',
 	})
-	await vi.waitFor(() => expect(control.value.trim()).toBe('{}'))
+	await vi.waitFor(() => expect(view.state.doc.toString().trim()).toBe('{}'))
 })
 
 it('shows a failed adoption reported in a successful retry response', async () => {

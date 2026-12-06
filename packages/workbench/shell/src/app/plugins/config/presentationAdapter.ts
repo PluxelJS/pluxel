@@ -1,9 +1,11 @@
+import { baseLocale, m, type Locale } from '#i18n'
 import type { FieldNode } from 'valibot-form'
 import type { HostConfigSource } from '@pluxel/host'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object' && !Array.isArray(value)
 }
+
 /** Explain the effective source without making shadowed saved inputs uneditable. */
 export function applyConfigSources(
 	fields: readonly FieldNode[],
@@ -11,17 +13,20 @@ export function applyConfigSources(
 	parent: readonly string[] = [],
 	effectiveInput?: Readonly<Record<string, unknown>>,
 	config?: Readonly<Record<string, unknown>>,
+	locale: Locale = baseLocale,
 ): FieldNode[] {
+	const opts = { locale }
+	const sep = locale === 'en' ? '. ' : '。'
 	return fields.map((field) => {
 		const path = field.name ? [...parent, field.name] : parent
 		const source = sources.find((item) => contains(item.path, path))
 		const origin =
 			source?.kind === 'env'
-				? `当前生效值来自环境变量 ${source.name ?? ''}`
+				? m['config.sourceEnv']({ name: source.name ?? '' }, opts)
 				: source?.kind === 'file'
-					? `当前生效值来自文件 ${source.name ?? ''}`
+					? m['config.sourceFile']({ name: source.name ?? '' }, opts)
 					: source?.kind === 'declaration'
-						? '当前生效值来自应用声明'
+						? m['config.sourceDeclaration']({}, opts)
 						: undefined
 		let effective: unknown = effectiveInput
 		for (const segment of path) effective = isRecord(effective) ? effective[segment] : undefined
@@ -32,7 +37,7 @@ export function applyConfigSources(
 		for (const segment of path) output = isRecord(output) ? output[segment] : undefined
 		const inherited =
 			displayScalar && effective !== undefined
-				? `当前有效输入：${formatScalar(effective)}`
+				? m['config.effectiveInputHint']({ value: formatScalar(effective) }, opts)
 				: undefined
 		const presented =
 			displayScalar && effective === undefined && source === undefined
@@ -40,15 +45,15 @@ export function applyConfigSources(
 				: field
 		const target =
 			displayScalar && output !== undefined && presented === field
-				? `目标配置：${formatScalar(output)}`
+				? m['config.targetConfigHint']({ value: formatScalar(output) }, opts)
 				: undefined
-		const hints = [origin, inherited, target].filter(Boolean).join('。')
+		const hints = [origin, inherited, target].filter(Boolean).join(sep)
 		const description = field.meta.description?.trimEnd()
 		const meta = hints
 			? {
 					...field.meta,
 					description: description
-						? `${description}${/[。．.！!？?…]$/u.test(description) ? '' : '。'}${hints}`
+						? `${description}${/[。．.！!？?…]$/u.test(description) ? (locale === 'en' ? ' ' : '') : sep}${hints}`
 						: hints,
 				}
 			: field.meta
@@ -56,7 +61,7 @@ export function applyConfigSources(
 			? {
 					...field,
 					meta,
-					fields: applyConfigSources(field.fields, sources, path, effectiveInput, config),
+					fields: applyConfigSources(field.fields, sources, path, effectiveInput, config, locale),
 				}
 			: { ...presented, meta }
 	})

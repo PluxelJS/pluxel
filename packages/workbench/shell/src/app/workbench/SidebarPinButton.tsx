@@ -1,5 +1,7 @@
+import { m } from '#i18n'
 import { ActionIcon, Tooltip } from '@mantine/core'
 import { IconPin, IconPinnedOff } from '@tabler/icons-react'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 
 export function SidebarPinButton({
 	label,
@@ -10,7 +12,13 @@ export function SidebarPinButton({
 	pinned?: boolean
 	onToggle(): void
 }) {
-	const action = pinned ? '取消侧栏固定' : '固定到侧栏'
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const action = pinned
+		? locale === 'en'
+			? m['nav.unpinFromSidebar']({}, opts)
+			: '取消侧栏固定'
+		: m['nav.pinToSidebar']({}, opts)
 	return (
 		<Tooltip label={action} events={{ hover: true, focus: true, touch: false }}>
 			<ActionIcon

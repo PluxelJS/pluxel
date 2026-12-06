@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { FLAT_VIRTUAL_OVERSCAN, type RowDensity } from '../constants'
 import { iid } from '../controllerModel'
-import { SortableRow, type RowMeta } from './SortableRow'
+import { SortableRow, type PluginQuickAction, type RowMeta } from './SortableRow'
 
 type LinkLikeProps = {
 	to: string
@@ -29,6 +29,8 @@ type FlatPluginListProps = {
 	activeSet: Set<string>
 	focusedId: string | null
 	onSelect: (event: MouseEvent, pluginId: string, mode?: 'click' | 'context' | 'toggle') => void
+	onQuickAction?: (pid: string, action: PluginQuickAction) => void
+	busyIds?: ReadonlySet<string>
 	LinkComp?: ComponentType<LinkLikeProps>
 	getName: (id: string) => string
 	getMeta: (id: string) => RowMeta
@@ -47,6 +49,8 @@ export function FlatPluginList({
 	activeSet,
 	focusedId,
 	onSelect,
+	onQuickAction,
+	busyIds,
 	LinkComp,
 	getName,
 	getMeta,
@@ -135,6 +139,8 @@ export function FlatPluginList({
 								selected={selectedSet.has(item.id)}
 								active={activeSet.has(item.id)}
 								onSelect={onSelect}
+								onQuickAction={onQuickAction}
+								quickBusy={busyIds?.has(item.id)}
 								LinkComp={LinkComp}
 								dragDisabled
 								focused={focusedId === item.id}

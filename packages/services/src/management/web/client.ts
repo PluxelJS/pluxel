@@ -26,6 +26,7 @@ import {
 	type ConfigPatch,
 	type ManagedInputMutationOptions,
 	type ForkMutationOptions,
+	type ConfigPresentationOptions,
 	type ConfigPresentationResult,
 	type ConfigResult,
 	type DeploymentReloadResult,
@@ -87,6 +88,7 @@ import {
 	parseSecurityAuditEvents,
 	parseSecurityOverview,
 	parseVaultMetadata,
+	parseVaultScopeUsages,
 	parseVaultAdminState,
 	parseVaultKeyPair,
 	parseVaultPublicKeyResult,
@@ -152,7 +154,10 @@ export type RuntimeManagementClient = Readonly<{
 		reload(expectedRevision: string): Promise<DeploymentReloadResult>
 	}>
 	config: Readonly<{
-		presentation(owner: PluginNodeAddress): Promise<ConfigPresentationResult>
+		presentation(
+			owner: PluginNodeAddress,
+			options?: ConfigPresentationOptions,
+		): Promise<ConfigPresentationResult>
 		get(owner: PluginNodeAddress): Promise<ConfigResult>
 		follow(
 			owner: PluginNodeAddress,
@@ -316,8 +321,14 @@ export function createRuntimeManagementClient(
 				call((root) => root.reloadDeploymentDto(revision), parseDeploymentReload),
 		}),
 		config: Object.freeze({
-			presentation: (owner) =>
-				call((root) => root.pluginConfigPresentationDto(owner), parseConfigPresentationResult),
+			presentation: (owner, options) =>
+				call(
+					(root) =>
+						options?.locale === undefined
+							? root.pluginConfigPresentationDto(owner)
+							: root.pluginConfigPresentationDto(owner, options.locale),
+					parseConfigPresentationResult,
+				),
 			get: (owner) => call((root) => root.pluginConfigDto(owner), decodeConfigResult),
 			follow: async (owner, observer) => {
 				if (typeof observer !== 'function')
@@ -444,6 +455,7 @@ export function createRuntimeManagementClient(
 			listEvents: (limit) =>
 				call((root) => root.securityEventsDto(limit), parseSecurityAuditEvents),
 			vault: Object.freeze({
+				scopes: () => call((root) => root.vaultScopesDto(), parseVaultScopeUsages),
 				metadata: (scope: VaultMetadataScope, options?: Omit<VaultListOptions, 'signal'>) =>
 					call((root) => root.vaultMetadataDto(scope, options), parseVaultMetadata),
 				unlock: (options?: Pick<VaultUnlockOptions, 'identity'>) =>

@@ -1,5 +1,6 @@
 /** Derived Plugin catalog search, organization, bulk actions, and layout persistence. */
 
+import { m } from '#i18n'
 import { ActionIcon, Box, Group, Skeleton, Stack } from '@mantine/core'
 import { pluginNodeIndexKey } from '@pluxel/core'
 import type { HostAutoStartChoice, HostPolicyResetTarget } from '@pluxel/host'
@@ -16,10 +17,21 @@ import type { JSX } from 'react/jsx-runtime'
 import { PluginOrganizer } from './organizer/PluginOrganizer'
 import type { GroupConfig } from './organizer/types'
 import { EmptyState, ErrorState } from '../../../components'
+import { buildPluginLogsHref } from '../../../workbench/paths'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { RouterLinkAdapter } from '../../router/RouterLinkAdapter'
-import { PLUGIN_SEARCH_EVENT, PLUGIN_SEARCH_KEY } from '../../constants'
-import { setPluginAutoStarts } from '../pluginStatusActions'
+import { useOptionalWorkspaceNavigation } from '../../workbench/context'
+import {
+	PLUGIN_SEARCH_EVENT,
+	PLUGIN_SEARCH_KEY,
+	PLUGIN_STATUS_FILTER_EVENT,
+	PLUGIN_STATUS_FILTER_KEY,
+	statusFilterForPreset,
+	type PluginCatalogFilterPreset,
+} from '../../constants'
+import { describePluginLifecycleOutcome } from '../detail/controls/pluginControlModel'
+import { applyPluginLifecycleCommand, setPluginAutoStarts } from '../pluginStatusActions'
 import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
 import { usePluginOverview } from '../pluginOverview'
 import { readPluginPolicyTarget } from '../pluginOverviewModel'
@@ -46,12 +58,17 @@ import { BulkActionsBar, type BulkAction } from './components/BulkActionsBar'
 import { CatalogHelpModal } from './components/CatalogHelpModal'
 import { SearchBar } from './components/SearchBar'
 import { CatalogHints } from './components/CatalogTooltip'
+import type { PluginQuickAction } from './organizer/components/SortableRow'
 
-const STATUS_FILTER_KEY = 'pluxel:plugin-status-filter'
+const STATUS_FILTER_KEY = PLUGIN_STATUS_FILTER_KEY
 
 class PluginCatalogLayoutPersistenceUnknownError extends Error {}
 
 export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const isEn = locale === 'en'
+	const navigation = useOptionalWorkspaceNavigation()
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
 	const [statusFilter, setStatusFilter] = useState<StatusFilterState>(() => {
@@ -66,6 +83,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				running: parsed.running !== false,
 				stopped: parsed.stopped !== false,
 				unavailable: parsed.unavailable !== false,
+				attentionOnly: parsed.attentionOnly === true,
 			}
 		} catch {
 			return DEFAULT_STATUS_FILTER
@@ -160,10 +178,21 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		return () => window.removeEventListener(PLUGIN_SEARCH_EVENT, handler as EventListener)
 	}, [])
 
+	useEffect(() => {
+		const handler = (event: Event) => {
+			const preset = (event as CustomEvent<PluginCatalogFilterPreset | undefined>).detail
+			if (!preset) return
+			setStatusFilter(statusFilterForPreset(preset))
+		}
+		window.addEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
+		return () => window.removeEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
+	}, [])
+
 	// —— 数据源 —— //
 	const [draftGroups, setDraftGroups] = useState<GroupConfig[] | null>(null)
 	const lastSyncedRef = useRef<GroupConfig[]>([])
 	const [bulkBusy, setBulkBusy] = useState(false)
+	const [quickBusyIds, setQuickBusyIds] = useState<ReadonlySet<string>>(() => new Set())
 	const [layoutSaving, setLayoutSaving] = useState(false)
 	const [organizerResetToken, setOrganizerResetToken] = useState(0)
 
@@ -177,12 +206,14 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				statuses: overviewState.overview?.status?.statuses,
 				sections: overviewState.overview?.sections,
 				summary: overviewState.overview?.status?.summary,
+				locale,
 			})
 		} catch (error) {
 			console.error('[PluginCatalog] Failed to build overview snapshot', error)
 			return EMPTY_OVERVIEW
 		}
 	}, [
+		locale,
 		overviewState.overview?.sections,
 		overviewState.overview?.status?.statuses,
 		overviewState.overview?.status?.summary,
@@ -448,6 +479,65 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		[canChangeAutoStart, management, selectedIds, overview.statuses, statePolicy, queryClient],
 	)
 
+	const handleQuickAction = useCallback(
+		(pid: string, action: PluginQuickAction) => {
+			const status = overview.statuses[pid]
+			if (!status) return
+			const pluginLabel = status.name ?? status.id
+			if (action === 'logs') {
+				const href = buildPluginLogsHref(status.address)
+				const title = m['plugin.logsTabTitle']({ label: pluginLabel }, { locale })
+				if (navigation) {
+					navigation.openTab({ path: href, title })
+				}
+				return
+			}
+			setQuickBusyIds((prev) => {
+				return new Set([...prev, pid])
+			})
+			void (async () => {
+				try {
+					const batch = await applyPluginLifecycleCommand(
+						management,
+						queryClient,
+						status.address,
+						action,
+					)
+					if (batch.ok === false) {
+						const result = batch.results[0]
+						notifyAndRecord({
+							...(batch.status === 'applied-with-issues' &&
+							result?.ok === false &&
+							result.code === 'lifecycle_failed'
+								? describePluginLifecycleOutcome(pluginLabel, action, result, locale)
+								: describePluginControlBatchFailure('lifecycle', batch, () => pluginLabel, locale)),
+							diagnosticText: JSON.stringify({ command: action, batch }, null, 2),
+						})
+						return
+					}
+					notifyAndRecord({
+						...describePluginLifecycleOutcome(pluginLabel, action, batch.results[0]!, locale),
+						diagnosticText: JSON.stringify({ command: action, batch }, null, 2),
+					})
+				} catch (error: unknown) {
+					notifyAndRecord({
+						title: m['plugin.lifecycleFailedTitle']({}, { locale }),
+						message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
+						color: 'red',
+					})
+					await refetchOverview()
+				} finally {
+					setQuickBusyIds((prev) => {
+						const next = new Set(prev)
+						next.delete(pid)
+						return next
+					})
+				}
+			})()
+		},
+		[locale, management, navigation, overview.statuses, queryClient, refetchOverview],
+	)
+
 	const handleBulkAction = useCallback(
 		(action: BulkAction) => {
 			if (action === 'clear') {
@@ -501,7 +591,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	} else if (errorMessage) {
 		content = (
 			<ErrorState
-				title="加载失败"
+				title={m['catalog.loadErrorTitle']({}, opts)}
 				message={errorMessage}
 				onRetry={() => void refetchOverview()}
 				minHeight={160}
@@ -511,18 +601,26 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		content = (
 			<EmptyState
 				icon={<IconPlugConnected size={28} stroke={1.5} />}
-				title="暂无插件"
-				description="安装插件后，这里会显示所有可用的插件列表。"
+				title={m['catalog.emptyTitle']({}, opts)}
+				description={
+					isEn
+						? 'Installed plugins will appear here.'
+						: '安装插件后，这里会显示所有可用的插件列表。'
+				}
 				minHeight={160}
 			/>
 		)
 	} else if ((filterQuery || hasStatusFilter) && !hasAnyMatch) {
-		const emptyTitle = filterQuery ? `没有匹配"${filterQuery}"的结果` : '没有符合筛选条件的插件'
+		const emptyTitle = filterQuery
+			? isEn
+				? `No results matching "${filterQuery}"`
+				: `没有匹配"${filterQuery}"的结果`
+			: m['catalog.emptyFilteredTitle']({}, opts)
 		content = (
 			<EmptyState
 				icon={<IconSearchOff size={28} stroke={1.5} />}
 				title={emptyTitle}
-				description="尝试其他关键词搜索。"
+				description={m['catalog.emptyFilteredDesc']({}, opts)}
 				minHeight={160}
 			/>
 		)
@@ -539,6 +637,8 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				}}
 				selectedIds={selectedIds}
 				onSelectedIdsChange={setSelectedIds}
+				onQuickAction={handleQuickAction}
+				busyIds={quickBusyIds}
 				filterQuery={filterQuery}
 				statusFilter={statusFilter}
 				LinkComponent={RouterLinkAdapter}
@@ -548,17 +648,19 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		)
 	}
 
+	const totalCountLabel = isEn ? `${overview.total} plugins total` : `共 ${overview.total} 个插件`
+
 	return (
 		<CatalogHints>
 			<Stack className="plx-pluginCatalog" w="100%">
 				<div className="plx-pluginCatalog__header">
 					<div className="plx-pluginCatalog__titleLine">
-						<span className="plx-pluginCatalog__title">插件目录</span>
+						<span className="plx-pluginCatalog__title">{isEn ? 'Plugins' : '插件目录'}</span>
 						{overview.total > 0 ? (
 							<span
 								className="plx-pluginCatalog__titleCount"
-								title={`共 ${overview.total} 个插件`}
-								aria-label={`共 ${overview.total} 个插件`}
+								title={totalCountLabel}
+								aria-label={totalCountLabel}
 								aria-live="polite"
 							>
 								{overview.total}
@@ -570,7 +672,9 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 							type="button"
 							className="plx-pluginCatalog__helpButton"
 							onClick={() => setHelpOpened(true)}
-							title="F1 / ? 打开快捷键和搜索语法"
+							title={
+								isEn ? 'F1 / ? Open shortcuts and search syntax' : 'F1 / ? 打开快捷键和搜索语法'
+							}
 						>
 							<IconKeyboard size={13} stroke={1.8} />
 							<span>F1</span>
@@ -584,6 +688,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 						inputRef={inputRef}
 						statusFilter={statusFilter}
 						statusCounts={overview.statusCounts}
+						attentionCount={overview.attentionCount}
 						onToggleStatus={toggleStatusFilter}
 						onResetStatusFilter={resetStatusFilter}
 						hasActiveStatusFilter={hasStatusFilter}

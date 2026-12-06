@@ -1,8 +1,9 @@
 import { metadata, type BaseMetadata, type MetadataAction as ValibotMetadataAction } from 'valibot'
+import type { LocalizedText } from './localizedText'
 import type { Schema } from './schema'
 import { FORM_METADATA_KEY } from './schemaMetadata'
 
-export type BadgeMeta = string | { label: string; color?: string }
+export type BadgeMeta = LocalizedText | { label: LocalizedText; color?: string }
 
 export type FieldLayout = {
 	full?: boolean
@@ -11,20 +12,20 @@ export type FieldLayout = {
 }
 
 export type SectionMeta =
-	| string
+	| LocalizedText
 	| {
 			id?: string
-			title?: string
-			description?: string
+			title?: LocalizedText
+			description?: LocalizedText
 			order?: number
 			columns?: number
 	  }
 
 export interface FormMeta {
-	title?: string
-	description?: string
-	help?: string
-	hint?: string
+	title?: LocalizedText
+	description?: LocalizedText
+	help?: LocalizedText
+	hint?: LocalizedText
 	badge?: BadgeMeta
 	section?: SectionMeta
 	layout?: FieldLayout
@@ -37,34 +38,36 @@ export interface FormMeta {
 
 export interface StringMeta {
 	control?: 'text' | 'textarea' | 'password' | 'code'
-	placeholder?: string
+	placeholder?: LocalizedText
 	rows?: number
 }
 
 export interface NumberMeta {
-	placeholder?: string
+	placeholder?: LocalizedText
 	step?: number
 	format?: Intl.NumberFormatOptions
 }
 
+export interface PicklistEntryMeta {
+	value: string | number
+	label?: LocalizedText
+	description?: LocalizedText
+	group?: LocalizedText
+	disabled?: boolean
+	accentColor?: string
+}
+
 export interface PicklistMeta {
-	entries?: readonly {
-		value: string | number
-		label?: string
-		description?: string
-		group?: string
-		disabled?: boolean
-		accentColor?: string
-	}[]
-	labels?: Partial<Record<string | number, string>>
+	entries?: readonly PicklistEntryMeta[]
+	labels?: Partial<Record<string | number, LocalizedText>>
 	disabled?: readonly (string | number)[]
-	placeholder?: string
+	placeholder?: LocalizedText
 	searchable?: boolean
 	clearable?: boolean
 	max?: number
 	create?: boolean
 	control?: 'select' | 'segmented' | 'radio'
-	emptyLabel?: string
+	emptyLabel?: LocalizedText
 }
 
 export interface ArrayMeta {
@@ -74,10 +77,16 @@ export interface ArrayMeta {
 	addable?: boolean
 	removable?: boolean
 	reorderable?: boolean
-	itemLabel?: string
-	addLabel?: string
-	emptyHint?: string
+	itemLabel?: LocalizedText
+	addLabel?: LocalizedText
+	emptyHint?: LocalizedText
 	defaultItem?: unknown
+}
+
+export interface RecordColumnMeta {
+	label?: LocalizedText
+	placeholder?: LocalizedText
+	width?: number | string
 }
 
 export interface RecordMeta {
@@ -86,18 +95,10 @@ export interface RecordMeta {
 	removable?: boolean
 	reorderable?: boolean
 	editableKey?: boolean
-	key?: {
-		label?: string
-		placeholder?: string
-		width?: number | string
-	}
-	value?: {
-		label?: string
-		placeholder?: string
-		width?: number | string
-	}
-	addLabel?: string
-	emptyHint?: string
+	key?: RecordColumnMeta
+	value?: RecordColumnMeta
+	addLabel?: LocalizedText
+	emptyHint?: LocalizedText
 }
 
 export interface ObjectMeta {
@@ -110,9 +111,9 @@ export interface ObjectMeta {
 
 export interface UnionMeta {
 	control?: 'select' | 'segmented' | 'radio' | 'switch'
-	labels?: Record<string, string>
-	descriptions?: Record<string, string>
-	placeholder?: string
+	labels?: Record<string, LocalizedText>
+	descriptions?: Record<string, LocalizedText>
+	placeholder?: LocalizedText
 	searchable?: boolean
 	expose?: 'auto' | 'always' | 'never'
 	preserve?: boolean
@@ -180,8 +181,8 @@ export function createMetaFactory<TType extends TypedMetaType>(type: TType) {
 type FormMetadataAction<TInput> = ValibotMetadataAction<
 	TInput,
 	Readonly<{
-		title?: string
-		description?: string
+		title?: LocalizedText
+		description?: LocalizedText
 		[FORM_METADATA_KEY]: Omit<FormMeta, 'title' | 'description'>
 	}>
 >

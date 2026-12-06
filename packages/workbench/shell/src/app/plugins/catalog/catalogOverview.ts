@@ -1,3 +1,4 @@
+import { baseLocale, type Locale } from '#i18n'
 import { describePluginControl } from '../detail/controls/pluginControlModel'
 import type { PluginCatalogSection } from '../../../runtime'
 import { formatPluginNodeReference, pluginNodeIndexKey } from '@pluxel/core'
@@ -7,6 +8,7 @@ import {
 	describePluginExecution,
 	describePluginRecentUpdate,
 } from '../pluginExecutionPresentation'
+import { pluginNeedsAttention } from './filterModel'
 import type { GroupConfig, PluginStatuses } from './organizer/types'
 
 export type OverviewSnapshot = {
@@ -14,6 +16,7 @@ export type OverviewSnapshot = {
 	groups: GroupConfig[]
 	total: number
 	statusCounts: StatusCounts
+	attentionCount: number
 }
 
 export type StatusCounts = {
@@ -31,18 +34,23 @@ export const EMPTY_OVERVIEW: OverviewSnapshot = {
 		stopped: 0,
 		unavailable: 0,
 	},
+	attentionCount: 0,
 }
 
-const toStatuses = (entries: readonly (PluginStatusEntry | null | undefined)[] | undefined) => {
+const toStatuses = (
+	entries: readonly (PluginStatusEntry | null | undefined)[] | undefined,
+	locale: Locale = baseLocale,
+) => {
 	const snapshot: PluginStatuses = {}
 	for (const entry of entries ?? []) {
 		const id = entry?.id
 		if (!id) continue
-		const definition = describePluginDefinition(entry.address.definition)
-		const execution = describePluginExecution(entry.execution)
-		const control = describePluginControl(entry)
-		const recentUpdate = describePluginRecentUpdate(entry.recentUpdate)
+		const definition = describePluginDefinition(entry.address.definition, locale)
+		const execution = describePluginExecution(entry.execution, locale)
+		const control = describePluginControl(entry, null, locale)
+		const recentUpdate = describePluginRecentUpdate(entry.recentUpdate, locale)
 		const hasRecentUpdateWarning = recentUpdate.warning
+		const sep = locale === 'en' ? '; ' : '；'
 		snapshot[id] = {
 			failureLabel: control.statusTone === 'red' ? control.statusLabel : undefined,
 			failureDescription: control.statusTone === 'red' ? control.statusDescription : undefined,
@@ -57,7 +65,7 @@ const toStatuses = (entries: readonly (PluginStatusEntry | null | undefined)[] |
 			exportName: definition.exportName,
 			executionLabel: execution.badgeLabel,
 			executionTone: execution.badgeTone,
-			executionDescription: `${execution.currentLabel} · ${execution.artifactLabel}；${execution.updateLabel}`,
+			executionDescription: `${execution.currentLabel} · ${execution.artifactLabel}${sep}${execution.updateLabel}`,
 			executionSearchTerms: execution.searchTerms,
 			recentUpdateSearchTerms: recentUpdate.searchTerms,
 			recentUpdateWarningLabel: hasRecentUpdateWarning ? recentUpdate.label : undefined,
@@ -96,10 +104,12 @@ export const buildOverview = (args: {
 	statuses: readonly (PluginStatusEntry | null | undefined)[] | undefined
 	sections: readonly (PluginCatalogSection | null | undefined)[] | undefined
 	summary?: { total?: number | null } | null
+	locale?: Locale
 }): OverviewSnapshot => {
-	const { statuses, sections, summary } = args
-	const summaryStatuses = toStatuses(statuses)
+	const { statuses, sections, summary, locale = baseLocale } = args
+	const summaryStatuses = toStatuses(statuses, locale)
 	const statusCounts: StatusCounts = { running: 0, stopped: 0, unavailable: 0 }
+	let attentionCount = 0
 	for (const entry of Object.values(summaryStatuses)) {
 		if (entry.availability === 'unavailable') {
 			statusCounts.unavailable += 1
@@ -107,6 +117,9 @@ export const buildOverview = (args: {
 			statusCounts.running += 1
 		} else {
 			statusCounts.stopped += 1
+		}
+		if (pluginNeedsAttention(entry)) {
+			attentionCount += 1
 		}
 	}
 
@@ -118,6 +131,7 @@ export const buildOverview = (args: {
 		groups: toGroups(sections, summaryStatuses),
 		total,
 		statusCounts,
+		attentionCount,
 	}
 }
 

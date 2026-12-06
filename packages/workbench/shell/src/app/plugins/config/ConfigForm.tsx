@@ -1,15 +1,24 @@
-import { Alert, Box, Button, Group, ScrollArea, Text } from '@mantine/core'
+import { m } from '#i18n'
+import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginNodeAddress } from '@pluxel/core'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type FieldNode } from 'valibot-form'
 import type { ConfigPatch, ConfigValidationErrors } from '@pluxel/services/management/client'
 
 import { useRuntimeManagementClient } from '../../../runtime'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { PLUGIN_DETAIL_HOTKEYS } from '../../workbench/shortcuts'
 import { ConfigTabContent } from './ConfigTab'
-import { useConfigForms, type ConfigSectionForm, type ConfigFormState } from './useConfigForms'
-import { ConfigActionDock } from './components/ConfigActionDock'
+import { useConfigForms, type ConfigFormState } from './useConfigForms'
+import { ConfigActionDock, type DirtySectionEntry } from './components/ConfigActionDock'
+import {
+	ConfigSectionRail,
+	ConfigSectionStrip,
+	shouldUseSectionRail,
+	type ConfigSectionNavItem,
+} from './components/ConfigSectionNav'
+import type { ConfigSearchEntry } from './components/FormToc'
 import { editableConfigPaths } from 'valibot-form/web'
 import { type PluginConfigSection, type PluginConfigSnapshot } from './usePluginConfig'
 import { useConfigSave } from './useConfigSave'
@@ -29,6 +38,7 @@ const EMPTY_FORM_STATE: ConfigFormState = {
 	canSubmit: false,
 	submitting: false,
 }
+const EMPTY_ERROR_COUNTS: Readonly<Record<string, number>> = {}
 
 type ConfigFormProps = {
 	owner: PluginNodeAddress
@@ -37,11 +47,15 @@ type ConfigFormProps = {
 	active?: boolean
 	onDirtyChange?: (dirty: boolean) => void
 	sections: readonly PluginConfigSection[]
+	modeControl?: ReactNode
 }
 
 type SectionItem = {
 	key: string
 	label: string
+	shortLabel: string
+	pathLabel?: string
+	description?: string
 	path: readonly string[]
 	fields: readonly FieldNode[]
 	savedValue: Record<string, unknown>
@@ -59,7 +73,10 @@ function ConfigFormInstance({
 	active = true,
 	onDirtyChange,
 	sections,
+	modeControl,
 }: ConfigFormProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const readOnly = snapshot.readonly
 	const [editingRevision, setEditingRevision] = useState(snapshot.managedRevision)
@@ -71,15 +88,30 @@ function ConfigFormInstance({
 	const { mutateAsync: saveConfig, isPending: saving, variables } = useConfigSave({ owner })
 	const savingRef = useRef(false)
 	const saveRevision = useRef(0)
+	const generalLabel = m['config.general']({}, opts)
+
 	const sectionItems = useMemo<SectionItem[]>(
 		() =>
 			sections
 				.filter(({ fields }) => fields.length > 0)
 				.map((section) => {
 					const savedValue = recordAtPath(snapshot.managedInput ?? EMPTY_INPUT, section.path)
-					return {
+					const pathLabel = section.path.length === 0 ? undefined : section.path.join(' / ')
+					const friendlyTitle = section.title?.trim() || undefined
+					const item: {
+						key: string
+						label: string
+						shortLabel: string
+						pathLabel?: string
+						description?: string
+						path: typeof section.path
+						fields: ReturnType<typeof applyConfigSources>
+						savedValue: Record<string, unknown>
+					} = {
 						key: JSON.stringify(section.path),
-						label: sectionLabel(section.path),
+						label: friendlyTitle ?? pathLabel ?? generalLabel,
+						shortLabel:
+							friendlyTitle ?? (section.path.length === 0 ? generalLabel : section.path.at(-1)!),
 						path: section.path,
 						fields: applyConfigSources(
 							section.fields,
@@ -87,16 +119,32 @@ function ConfigFormInstance({
 							section.path,
 							snapshot.effectiveInput,
 							snapshot.ok ? snapshot.config : undefined,
+							locale,
 						),
 						savedValue,
 					}
+					if (pathLabel) item.pathLabel = pathLabel
+					if (section.description) item.description = section.description
+					return item
 				}),
-		[snapshot, sections],
+		[generalLabel, locale, snapshot, sections],
 	)
 	const [activeKey, setActiveKey] = useState(sectionItems[0]?.key ?? '')
+	const [pendingJump, setPendingJump] = useState<{
+		sectionKey: string
+		fieldPath: string
+		fieldName: string
+		label: string
+		nonce: number
+	} | null>(null)
 	const { formStates, forms, states, registerForm } = useConfigForms()
 	const [validationSummary, setValidationSummary] = useState(EMPTY_SUMMARY)
-	const clearSummary = useCallback(() => setValidationSummary(EMPTY_SUMMARY), [])
+	const [sectionErrorCounts, setSectionErrorCounts] =
+		useState<Readonly<Record<string, number>>>(EMPTY_ERROR_COUNTS)
+	const clearSummary = useCallback(() => {
+		setValidationSummary(EMPTY_SUMMARY)
+		setSectionErrorCounts(EMPTY_ERROR_COUNTS)
+	}, [])
 	const showValidation = useCallback(
 		(errors: ConfigValidationErrors, submitted: ReadonlySet<string>) => {
 			const registered = forms.get()
@@ -108,8 +156,12 @@ function ConfigFormInstance({
 					return { key, path, mounted: form && mountedFieldNames(form) }
 				}),
 			)
-			for (const [key, fields] of fieldsBySection)
+			const counts: Record<string, number> = {}
+			for (const [key, fields] of fieldsBySection) {
 				registered[key]?.form.setErrorMap({ onServer: { fields } } as never)
+				counts[key] = Object.keys(fields).length
+			}
+			setSectionErrorCounts(counts)
 			setValidationSummary(summary)
 		},
 		[forms, sections],
@@ -126,7 +178,15 @@ function ConfigFormInstance({
 	}, [activeKey, sectionItems])
 
 	const dirtySections = sectionItems.filter((section) => formStates[section.key]?.dirty)
-	const dirtyLabels = dirtySections.map((section) => section.label)
+	const dirtyEntries = useMemo<DirtySectionEntry[]>(
+		() =>
+			dirtySections.map((section) => ({
+				key: section.key,
+				label: section.label,
+				pathLabel: section.pathLabel,
+			})),
+		[dirtySections],
+	)
 	const newerRevision = snapshot.managedRevision !== editingRevision
 	useEffect(() => {
 		latestRevision.current = snapshot.managedRevision
@@ -151,6 +211,44 @@ function ConfigFormInstance({
 		return Boolean(state?.canSubmit && !state.submitting)
 	})
 
+	const sectionNavItems = useMemo<ConfigSectionNavItem[]>(
+		() =>
+			sectionItems.map((section) => ({
+				key: section.key,
+				path: section.path,
+				label: section.label,
+				shortLabel: section.shortLabel,
+				pathLabel: section.pathLabel,
+				description: section.description,
+				dirty: Boolean(formStates[section.key]?.dirty),
+				errorCount: sectionErrorCounts[section.key] ?? 0,
+				overrideCount: editableConfigPaths(section.fields, section.savedValue).length,
+				fieldCount: countLeafFields(section.fields),
+			})),
+		[formStates, sectionErrorCounts, sectionItems],
+	)
+
+	const searchEntries = useMemo<ConfigSearchEntry[]>(
+		() =>
+			sectionItems.flatMap((section) =>
+				collectSearchEntries(section.fields, section.key, section.label),
+			),
+		[sectionItems],
+	)
+
+	const handleSelectSearchEntry = useCallback((entry: ConfigSearchEntry) => {
+		setActiveKey(entry.sectionKey)
+		setPendingJump((prev) => ({
+			sectionKey: entry.sectionKey,
+			fieldPath: entry.fieldPath,
+			fieldName: entry.fieldName,
+			label: entry.label,
+			nonce: (prev?.nonce ?? 0) + 1,
+		}))
+	}, [])
+
+	const clearPendingJump = useCallback(() => setPendingJump(null), [])
+
 	useEffect(() => {
 		onDirtyChange?.(dirtySections.length > 0)
 	}, [dirtySections.length, onDirtyChange])
@@ -167,13 +265,22 @@ function ConfigFormInstance({
 		void forms.get()[resolvedActiveKey]?.form.handleSubmit()
 	}, [activeState, forms, readOnly, resolvedActiveKey, saving])
 
+	const resetSection = useCallback(
+		(key: string) => {
+			if (saving) return
+			const state = formStates[key]
+			if (state?.submitting) return
+			const bridge = forms.get()[key]
+			if (!bridge) return
+			clearSummary()
+			bridge.reset()
+		},
+		[clearSummary, formStates, forms, saving],
+	)
+
 	const resetCurrent = useCallback(() => {
-		if (activeState.submitting || saving) return
-		const bridge = forms.get()[resolvedActiveKey]
-		if (!bridge || !activeSection) return
-		clearSummary()
-		bridge.reset()
-	}, [activeSection, activeState.submitting, clearSummary, forms, resolvedActiveKey, saving])
+		resetSection(resolvedActiveKey)
+	}, [resetSection, resolvedActiveKey])
 
 	const restoreInheritance = useCallback(async () => {
 		if (readOnly || savingRef.current || activeState.submitting || !activeSection) return
@@ -251,7 +358,6 @@ function ConfigFormInstance({
 				writes.some(({ state }) => !state.canSubmit && !state.isSubmitting)
 			)
 				return
-			// Native submits compete for the synchronous guard; save-all waits for their validation.
 			if (key === undefined && submitted.some(({ state }) => state.isSubmitting)) return
 			const patch = buildCombinedConfigPatch(writes)
 			const unchanged = () =>
@@ -317,8 +423,6 @@ function ConfigFormInstance({
 		return {
 			isWritePending: () => savingRef.current,
 			getState: () => {
-				// Immutable form values and registered form identities are the editing
-				// facts; keep a stable aggregate only while every actual fact is equal.
 				const current = Object.entries(forms.get()).flatMap(([key, { form }]) => [
 					key,
 					form,
@@ -377,6 +481,9 @@ function ConfigFormInstance({
 
 	if (!activeSection) return null
 
+	const hasMultipleSections = sectionItems.length > 1
+	const useRail = hasMultipleSections && shouldUseSectionRail(sectionNavItems)
+
 	return (
 		<Box
 			component="fieldset"
@@ -384,28 +491,29 @@ function ConfigFormInstance({
 			className="plx-pluginWorkbench__configForm"
 			style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
 		>
-			{readOnly ? (
-				<Text size="sm" c="dimmed">
-					当前宿主的配置只读。
-				</Text>
+			{readOnly || !snapshot.ok || snapshot.shadowedPaths.length > 0 ? (
+				<div className="plx-pluginWorkbench__configNotices">
+					{readOnly ? (
+						<Text size="xs" c="dimmed">
+							{m['config.readonlyNotice']({}, opts)}
+						</Text>
+					) : null}
+					{!snapshot.ok ? (
+						<Text size="xs" c="red">
+							{m['config.invalidNotice']({ message: snapshot.message }, opts)}
+						</Text>
+					) : null}
+					{snapshot.shadowedPaths.length > 0 ? (
+						<Text size="xs" c="dimmed">
+							{m['config.shadowedNotice']({}, opts)}
+						</Text>
+					) : null}
+				</div>
 			) : null}
-			{!snapshot.ok ? (
-				<Text size="sm" c="red">
-					当前有效配置未通过校验：{snapshot.message}。请修改保存输入后重新提交。
-				</Text>
-			) : null}
-			{snapshot.shadowedPaths.length > 0 ? (
-				<Text size="sm" c="dimmed">
-					部分保存值被应用声明覆盖；修改这些值不会立即改变当前生效配置。
-				</Text>
-			) : null}
-			<Text size="xs" c="dimmed">
-				表单编辑保存输入。未设置的字段继续继承声明或插件默认值。
-			</Text>
 			<ValidationSummary messages={validationSummary} />
 			{dirtySections.length > 0 && (conflicted || newerRevision) && (
-				<Alert color="yellow" title="保存层修订冲突">
-					<Text size="sm">草稿仍在。重新提交会将已编辑的字段写入最新保存层。</Text>
+				<Alert color="yellow" title={m['config.conflictTitle']({}, opts)} mb="xs">
+					<Text size="sm">{m['config.conflictFormBody']({}, opts)}</Text>
 					<Group gap="xs" mt="xs">
 						<Button
 							size="xs"
@@ -418,14 +526,14 @@ function ConfigFormInstance({
 								setConflicted(false)
 							}}
 						>
-							放弃草稿并加载最新
+							{m['config.discardAndReload']({}, opts)}
 						</Button>
 						<Button
 							size="xs"
 							disabled={!newerRevision || !canSaveAll || saving}
 							onClick={() => void save(undefined, snapshot.managedRevision)}
 						>
-							基于最新修订重新提交
+							{m['config.resubmitLatest']({}, opts)}
 						</Button>
 					</Group>
 				</Alert>
@@ -433,19 +541,16 @@ function ConfigFormInstance({
 			{active ? (
 				<Box className="plx-pluginWorkbench__configToolbar">
 					<ConfigActionDock
-						activeKey={resolvedActiveKey}
 						activeLabel={activeSection.label}
 						activeState={activeState}
-						dirtyLabels={dirtyLabels}
-						hasMultipleSections={sectionItems.length > 1}
+						dirtySections={dirtyEntries}
+						hasMultipleSections={hasMultipleSections}
 						savingScope={saving ? (variables?.all ? 'all' : 'current') : undefined}
 						canSaveAll={canSaveAll}
 						canRestoreInheritance={canRestoreInheritance}
-						sectionOptions={sectionItems.map((section) => ({
-							value: section.key,
-							label: `${section.label}${formStates[section.key]?.dirty ? ' •' : ''}`,
-						}))}
-						onActiveKeyChange={setActiveKey}
+						modeControl={modeControl}
+						onSelectSection={setActiveKey}
+						onResetSection={resetSection}
 						onSubmitCurrent={submitCurrent}
 						onSubmitAll={() => void saveAll()}
 						onResetCurrent={resetCurrent}
@@ -454,78 +559,92 @@ function ConfigFormInstance({
 				</Box>
 			) : null}
 
-			{sectionItems.map((section) => {
-				const isActive = section.key === resolvedActiveKey
-				return (
-					<ConfigSectionPane
-						key={section.key}
-						active={active && isActive}
-						displayName={displayName}
-						isVisible={isActive}
-						saving={saving}
-						onSubmit={save}
-						onDraftChange={clearSummary}
-						registerForm={registerForm}
-						section={section}
+			{hasMultipleSections ? (
+				<ConfigSectionStrip
+					sections={sectionNavItems}
+					activeKey={resolvedActiveKey}
+					onSelect={setActiveKey}
+					compactFallback={useRail}
+				/>
+			) : null}
+
+			<div className="plx-pluginWorkbench__configBody" data-has-rail={useRail ? 'true' : undefined}>
+				{useRail ? (
+					<ConfigSectionRail
+						sections={sectionNavItems}
+						activeKey={resolvedActiveKey}
+						onSelect={setActiveKey}
 					/>
-				)
-			})}
+				) : null}
+
+				<div className="plx-pluginWorkbench__configMain">
+					{sectionItems.map((section) => {
+						const isActive = section.key === resolvedActiveKey
+						const jump = isActive && pendingJump?.sectionKey === section.key ? pendingJump : null
+						return (
+							<div
+								key={section.key}
+								className="plx-pluginWorkbench__configSectionPane"
+								style={{ display: isActive ? 'flex' : 'none' }}
+							>
+								<ConfigTabContent
+									onSubmit={save}
+									onDraftChange={clearSummary}
+									displayName={displayName}
+									fields={section.fields}
+									savedValue={section.savedValue}
+									saving={saving}
+									tabKey={section.key}
+									showToc={active && isActive}
+									registerForm={registerForm}
+									searchEntries={searchEntries}
+									onSelectSearchEntry={handleSelectSearchEntry}
+									pendingFieldJump={jump}
+									onPendingFieldJumpHandled={clearPendingJump}
+								/>
+							</div>
+						)
+					})}
+				</div>
+			</div>
 		</Box>
 	)
 }
 
-function ConfigSectionPane({
-	active,
-	displayName,
-	isVisible,
-	saving,
-	onSubmit,
-	onDraftChange,
-	registerForm,
-	section,
-}: {
-	active: boolean
-	displayName: string
-	isVisible: boolean
-	saving: boolean
-	onSubmit: (key: string) => Promise<void>
-	onDraftChange: () => void
-	registerForm: (key: string, form: ConfigSectionForm) => () => void
-	section: SectionItem
-}) {
-	const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
-	const setViewport = useCallback((node: HTMLDivElement | null) => {
-		if (node) node.dataset.configScrollRoot = 'true'
-		setScrollHost(node)
-	}, [])
-
-	return (
-		<ScrollArea
-			type="auto"
-			scrollbarSize={10}
-			offsetScrollbars
-			className="plx-pluginWorkbench__configScrollArea"
-			style={{ display: isVisible ? 'block' : 'none' }}
-			viewportRef={setViewport}
-		>
-			<ConfigTabContent
-				onSubmit={onSubmit}
-				onDraftChange={onDraftChange}
-				displayName={displayName}
-				fields={section.fields}
-				savedValue={section.savedValue}
-				saving={saving}
-				tabKey={section.key}
-				showToc={active}
-				scrollHost={scrollHost}
-				registerForm={registerForm}
-			/>
-		</ScrollArea>
-	)
+function countLeafFields(fields: readonly FieldNode[]): number {
+	let count = 0
+	for (const field of fields) {
+		if (field.kind === 'object') count += countLeafFields(field.fields)
+		else count += 1
+	}
+	return count
 }
 
-function sectionLabel(path: readonly string[]): string {
-	return path.length === 0 ? '常规' : path.join(' / ')
+function collectSearchEntries(
+	fields: readonly FieldNode[],
+	sectionKey: string,
+	sectionLabelText: string,
+	prefix = '',
+): ConfigSearchEntry[] {
+	const entries: ConfigSearchEntry[] = []
+	for (const field of fields) {
+		const fieldName = field.name ?? field.path
+		const fieldPath = prefix ? (fieldName ? `${prefix}.${fieldName}` : prefix) : fieldName
+		if (fieldPath) {
+			entries.push({
+				sectionKey,
+				sectionLabel: sectionLabelText,
+				fieldPath,
+				fieldName,
+				label: field.meta.label ?? fieldName,
+				description: field.meta.description,
+			})
+		}
+		if (field.kind === 'object') {
+			entries.push(...collectSearchEntries(field.fields, sectionKey, sectionLabelText, fieldPath))
+		}
+	}
+	return entries
 }
 
 function recordAtPath(record: Record<string, unknown>, path: readonly string[]) {

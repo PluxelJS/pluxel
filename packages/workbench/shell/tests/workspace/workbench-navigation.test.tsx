@@ -391,10 +391,12 @@ describe('workspace entry discovery', () => {
 		])
 		expect(sections()[1]!.querySelector('[aria-label="Accounts East · 业务工具"]')).not.toBeNull()
 		expect(
-			[...sections()[1]!.querySelectorAll('.plx-workspace-navigation__link')].map(
-				(link) => link.textContent,
+			[...sections()[1]!.querySelectorAll('.plx-workspace-navigation__link')].map((link) =>
+				link.getAttribute('aria-label'),
 			),
 		).toEqual(['西区账户', '报表'])
+		expect(sections()[1]!.textContent).toContain('Accounts West')
+		expect(sections()[1]!.textContent).toContain('Accounts East')
 		expect(sections()[2]!.textContent).toContain('独立工具')
 		const query = container.querySelector<HTMLInputElement>('[aria-label="查找应用"]')!
 		await click(sections()[0]!.querySelector<HTMLButtonElement>('[aria-expanded]')!)

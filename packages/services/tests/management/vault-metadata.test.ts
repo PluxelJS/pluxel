@@ -84,6 +84,12 @@ it('returns only selected Vault metadata across an authenticated management sock
 			kv,
 			blobs: ['certificate'],
 		})
+		const scopes = await vault.scopes()
+		const wireOwner = { definition: owner.definition, variant: owner.variant }
+		expect(scopes).toEqual([
+			{ owner: wireOwner, namespace, kvCount: 2, blobCount: 1, active: true },
+			{ owner: wireOwner, kvCount: 1, blobCount: 0, active: true },
+		])
 		const replacement = 'new-credential-available-only-to-the-plugin'
 		await expect(
 			vault.provision({

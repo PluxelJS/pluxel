@@ -1,18 +1,29 @@
+import { m } from '#i18n'
 import {
+	ActionIcon,
 	Alert,
 	Button,
 	Group,
 	Modal,
 	ScrollArea,
+	SegmentedControl,
 	Stack,
 	Text,
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
-import { IconArrowUpRight, IconChevronRight, IconSearch } from '@tabler/icons-react'
+import {
+	IconArrowUpRight,
+	IconChevronRight,
+	IconExternalLink,
+	IconPlayerPlay,
+	IconSearch,
+} from '@tabler/icons-react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { useWorkbenchState } from '@worksplit/react'
 import {
 	Fragment,
+	useContext,
 	useDeferredValue,
 	useEffect,
 	useMemo,
@@ -26,11 +37,15 @@ import { buildPluginDetailHref } from '../../workbench/paths'
 import { getWorkbenchDirectoryHref } from '../../workbench/route-directory'
 import { resolveWorkbenchEntryLink } from '../../workbench/entry-link'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
+import { runtimeErrorMessage, useOptionalRuntimeManagementClient } from '../../runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
+import { notifyAndRecord } from '../notifications/notifyBridge'
 import { usePluginOverview } from '../plugins/pluginOverview'
 import { pluginAttention } from '../plugins/pluginOverviewModel'
+import { applyPluginLifecycleCommand } from '../plugins/pluginStatusActions'
 import { useWorkbenchNavigation } from './context'
 
-import { builtinPages } from './navigationItems'
+import { getBuiltinPages } from './navigationItems'
 import { useOptionalWorkspaceSession } from './workspaceContext'
 import type { WorkspaceSession } from './session'
 import { SidebarPinButton } from './SidebarPinButton'
@@ -42,7 +57,7 @@ import {
 	type PageEntry,
 } from './applicationCatalog'
 import {
-	panelRegionLabels,
+	getPanelRegionLabel,
 	panelUnavailable,
 	usePluginPanelDirectory,
 	type PluginPanelDirectoryState,
@@ -96,10 +111,14 @@ type WorkspaceNavigationProps = {
 
 /** Publication categories organize discovery; native TabGroups remain user-owned layout. */
 export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNavigationProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const session = useOptionalWorkspaceSession()
 	const container = useRef<HTMLDivElement>(null)
 	const [query, setQuery] = useState('')
+	const [pubFilter, setPubFilter] = useState<'all' | 'ready' | 'pinned'>('all')
 	const compact = props.mode === 'publications'
+	const isEn = locale === 'en'
 	// Focus the command palette input in the first commit, before mounting its result rows.
 	const resultsReady = useDeferredValue(true, !autofocus)
 	useEffect(() => {
@@ -110,23 +129,42 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 		element.addEventListener('keydown', listener)
 		return () => element.removeEventListener('keydown', listener)
 	}, [])
+	useEffect(() => {
+		if (!compact) return
+		const onGlobalKey = (event: KeyboardEvent) => {
+			if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+			const target = event.target as HTMLElement | null
+			if (
+				target &&
+				(target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+			) {
+				return
+			}
+			const input = container.current?.querySelector<HTMLInputElement>('input[type="search"]')
+			if (!input) return
+			event.preventDefault()
+			input.focus()
+		}
+		window.addEventListener('keydown', onGlobalKey)
+		return () => window.removeEventListener('keydown', onGlobalKey)
+	}, [compact])
 	const results = session ? (
-		<SessionNavigation {...props} session={session} query={query} />
+		<SessionNavigation {...props} session={session} query={query} pubFilter={pubFilter} />
 	) : (
-		<NavigationResults {...props} query={query} />
+		<NavigationResults {...props} query={query} pubFilter={pubFilter} />
 	)
 	return (
 		<div ref={container} className="plx-workspace-navigation" data-compact={compact || undefined}>
 			<div className="plx-workspace-navigation__search">
 				<TextInput
-					aria-label={compact ? '查找应用' : '查找工作区入口'}
+					aria-label={compact ? m['nav.searchApps']({}, opts) : m['nav.searchWorkspace']({}, opts)}
 					type={compact ? 'search' : undefined}
 					placeholder={
 						compact
-							? '查找应用'
+							? m['nav.searchApps']({}, opts)
 							: props.commands?.length
-								? '查找页面、插件入口或命令'
-								: '查找页面或插件入口'
+								? m['nav.searchAllPlaceholder']({}, opts)
+								: m['nav.searchEntriesPlaceholder']({}, opts)
 					}
 					leftSection={<IconSearch size={15} />}
 					value={query}
@@ -145,6 +183,18 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 						}
 					}}
 				/>
+				{compact && (
+					<SegmentedControl
+						size="xs"
+						value={pubFilter}
+						onChange={(next) => setPubFilter(next === 'ready' || next === 'pinned' ? next : 'all')}
+						data={[
+							{ value: 'all', label: isEn ? 'All' : '全部' },
+							{ value: 'ready', label: isEn ? 'Ready' : '可用' },
+							{ value: 'pinned', label: isEn ? 'Pinned' : '已固定' },
+						]}
+					/>
+				)}
 			</div>
 			{resultsReady ? (
 				results
@@ -153,14 +203,17 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 			)}
 			{!compact && (
 				<Text size="xs" c="dimmed">
-					↑↓ 选择，Enter 打开入口或执行命令。
+					{m['nav.paletteHint']({}, opts)}
 				</Text>
 			)}
 		</div>
 	)
 }
 
-type NavigationResultsProps = Omit<WorkspaceNavigationProps, 'autofocus'> & { query: string }
+type NavigationResultsProps = Omit<WorkspaceNavigationProps, 'autofocus'> & {
+	query: string
+	pubFilter?: 'all' | 'ready' | 'pinned'
+}
 
 function SessionNavigation(props: NavigationResultsProps & { session: WorkspaceSession }) {
 	useWorkbenchState(props.session.workbench, (state) => state.revision)
@@ -179,6 +232,7 @@ function ConnectedNavigation({
 }
 function NavigationResults({
 	query,
+	pubFilter = 'all',
 	commands = NO_COMMANDS,
 	onChosen,
 	onShowNavigation,
@@ -188,7 +242,13 @@ function NavigationResults({
 	panels,
 	session,
 }: NavigationResultsProps & { session?: WorkspaceSession; panels?: PluginPanelDirectoryState }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const isEn = locale === 'en'
 	const navigation = useWorkbenchNavigation()
+	const management = useOptionalRuntimeManagementClient()
+	const queryClient = useContext(QueryClientContext)
+	const [startingRoute, setStartingRoute] = useState<string | null>(null)
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const plugins = usePluginOverview()
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
@@ -265,9 +325,9 @@ function NavigationResults({
 		(plugin) => matches(`${plugin.label} ${plugin.route}`),
 	)
 	const pluginGroups = [
-		{ key: 'running', label: '运行中' },
-		{ key: 'stopped', label: '已停止' },
-		{ key: 'unavailable', label: '不可用' },
+		{ key: 'running', label: m['catalog.statusRunning']({}, opts) },
+		{ key: 'stopped', label: m['catalog.statusStopped']({}, opts) },
+		{ key: 'unavailable', label: m['catalog.statusUnavailable']({}, opts) },
 	]
 		.map((group) => ({
 			key: group.key,
@@ -284,6 +344,7 @@ function NavigationResults({
 				),
 		}))
 		.filter((group) => group.entries.length > 0)
+	const builtinPages = useMemo(() => getBuiltinPages(locale), [locale])
 	const visibleBuiltins = (mode === 'all' ? builtinPages : []).filter((page) =>
 		matches(`${page.label} ${page.href} ${page.description}`),
 	)
@@ -298,6 +359,10 @@ function NavigationResults({
 			),
 		[catalogGroups, compact, entries],
 	)
+	const statusByRoute = useMemo(
+		() => new Map((plugins.overview?.status.statuses ?? []).map((entry) => [entry.route, entry])),
+		[plugins.overview?.status.statuses],
+	)
 	const visibleSections = applicationSections
 		.map(({ key, label: sectionLabel, entries: applications }) => ({
 			key,
@@ -305,6 +370,20 @@ function NavigationResults({
 			entries: applications.filter((entry) => {
 				const { label, group } = publicationNavigation(entry)
 				const { placement } = entry
+				if (compact && pubFilter !== 'all') {
+					const ownerRoute = formatPluginNodeRoute(entry.target.node)
+					const ownerStatus = statusByRoute.get(ownerRoute)
+					if (pubFilter === 'ready' && ownerStatus?.lifecycleState !== 'running') return false
+					if (
+						pubFilter === 'pinned' &&
+						!session?.isSidebarShortcut({
+							target: entry.target.node,
+							entryKey: entry.descriptor.key,
+						})
+					) {
+						return false
+					}
+				}
 				return matches(
 					`${sectionLabel ?? ''} ${entry.target.displayName} ${entry.descriptor.key} ${group?.label ?? ''} ${label} ${placement.kind === 'route' ? `${placement.title} ${placement.path}` : ''}`,
 				)
@@ -313,18 +392,18 @@ function NavigationResults({
 		.filter((section) => section.entries.length > 0)
 	const visiblePanels = (panels?.entries ?? []).filter((entry) =>
 		matches(
-			`${entry.placement.label} ${entry.descriptor.key} ${entry.target.displayName} ${panelRegionLabels[entry.placement.region]} 插件扩展`,
+			`${entry.placement.label} ${entry.descriptor.key} ${entry.target.displayName} ${getPanelRegionLabel(entry.placement.region, locale)} 插件扩展 extension`,
 		),
 	)
 	const openPanel = (entry: (typeof visiblePanels)[number]) => {
-		if (!panels || panelUnavailable(entry, panels.running)) return
+		if (!panels || panelUnavailable(entry, panels.running, locale)) return
 		void panels.session
 			.openPanel(entry)
 			.then(() => onChosen?.())
 			.catch((error: unknown) => panels.session.report(error))
 	}
 	const visibleCommands = (mode === 'all' ? commands : []).filter((command) =>
-		matches(`${command.label} ${command.description} ${command.keywords ?? ''} 命令`),
+		matches(`${command.label} ${command.description} ${command.keywords ?? ''} 命令 command`),
 	)
 	const runCommand = (command: WorkspaceCommand) => {
 		if (command.disabled) return
@@ -332,7 +411,7 @@ function NavigationResults({
 		command.run()
 	}
 	const showTool = Boolean(
-		mode === 'all' && onShowNavigation && matches('插件目录 固定工具 navigation'),
+		mode === 'all' && onShowNavigation && matches('插件目录 固定工具 navigation plugins directory'),
 	)
 	const openTool = () => {
 		onShowNavigation?.()
@@ -355,6 +434,41 @@ function NavigationResults({
 			/* Keep malformed paths visibly unavailable for both open and pin. */
 		}
 	}
+	const startOwnerPlugin = async (
+		ownerRoute: string,
+		ownerLabel: string,
+		address: PageEntry['target']['node'],
+	) => {
+		if (!management || !queryClient) return
+		setStartingRoute(ownerRoute)
+		try {
+			await applyPluginLifecycleCommand(management, queryClient, address, 'start')
+			notifyAndRecord({
+				title: isEn ? 'Plugin started' : '插件已启动',
+				message: isEn ? `Started ${ownerLabel}.` : `已启动 ${ownerLabel}。`,
+				color: 'teal',
+			})
+		} catch (error: unknown) {
+			notifyAndRecord({
+				title: isEn ? 'Start failed' : '启动失败',
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
+				color: 'red',
+			})
+		} finally {
+			setStartingRoute(null)
+		}
+	}
+	const openEntryInNewTab = (entry: PageEntry) => {
+		if (entry.placement.kind === 'route' && entry.placement.frame === 'standalone') return
+		const routeTarget = snapshot.routes.find((candidate) => candidate.entry === entry)
+		if (routeTarget?.compiled.segments.some((segment) => Boolean(segment.parameter))) return
+		const href =
+			entry.placement.kind === 'route'
+				? entry.placement.path
+				: `${buildPluginDetailHref(entry.target.node)}?entry=${encodeURIComponent(entry.descriptor.key)}`
+		const { label } = publicationNavigation(entry)
+		navigation.openTab({ path: href, title: label })
+	}
 	const renderPublications = (pages: readonly PageEntry[]) =>
 		[...groupPublicationEntries(pages)].map(([key, group]) => (
 			<NavigationGroup
@@ -370,20 +484,76 @@ function NavigationResults({
 					const { placement } = entry
 					const { label } = publicationNavigation(entry)
 					const ownerRoute = formatPluginNodeRoute(entry.target.node)
+					const ownerStatus = statusByRoute.get(ownerRoute)
+					const ownerAttention = ownerStatus ? pluginAttention(ownerStatus, locale) : null
 					const standalone = placement.kind === 'route' && placement.frame === 'standalone'
+					const parameterized =
+						placement.kind === 'route' &&
+						Boolean(
+							snapshot.routes
+								.find((candidate) => candidate.entry === entry)
+								?.compiled.segments.some((segment) => Boolean(segment.parameter)),
+						)
+					const locationCue = placement.kind === 'route' ? placement.path : entry.descriptor.key
+					const ownerName = entry.target.displayName
+					const showPluginTag = Boolean(compact && session)
+					const metaParts = [
+						!showPluginTag && ownerName && ownerName !== label ? ownerName : null,
+						locationCue && locationCue !== label ? locationCue : null,
+						parameterized ? (isEn ? 'params' : '含参数') : null,
+					].filter(Boolean)
+					const subtitle = metaParts.join(' · ')
+					const canStartOwner = Boolean(
+						compact &&
+						management &&
+						queryClient &&
+						ownerStatus &&
+						ownerStatus.availability === 'available' &&
+						ownerStatus.lifecycleState === 'stopped',
+					)
+					const statusHint = ownerAttention
+						? `${ownerAttention.label}${ownerAttention.message ? `：${ownerAttention.message}` : ''}`
+						: ownerStatus?.lifecycleState === 'running'
+							? isEn
+								? 'Running'
+								: '运行中'
+							: ownerStatus?.lifecycleState === 'stopped'
+								? isEn
+									? 'Owner plugin stopped'
+									: '所属插件未运行'
+								: undefined
 					return (
 						<NavigationItem
 							key={`${ownerRoute}:${entry.descriptor.key}`}
 							label={label}
 							compact={compact}
-							detail={`${label}
-${group.label}
-${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalone ? '\n独立页面' : ''}`}
+							compactSubtitle={subtitle || undefined}
+							detail={[
+								label,
+								group.label,
+								locationCue,
+								statusHint,
+								standalone ? (isEn ? 'Standalone page' : '独立页面') : undefined,
+							]
+								.filter(Boolean)
+								.join('\n')}
 							description={
 								standalone ? '独立页面' : placement.kind === 'tab' ? '插件工作页' : placement.title
 							}
+							statusTone={ownerAttention?.tone ?? ownerStatus?.lifecycleState}
 							active={activePluginRoute === ownerRoute && activeEntryKey === entry.descriptor.key}
 							onOpen={() => openEntry(entry)}
+							onStartOwner={
+								canStartOwner
+									? () => void startOwnerPlugin(ownerRoute, ownerName || label, entry.target.node)
+									: undefined
+							}
+							startingOwner={startingRoute === ownerRoute}
+							onOpenNewTab={
+								compact && session && !standalone && !parameterized
+									? () => openEntryInNewTab(entry)
+									: undefined
+							}
 							pinned={session?.isSidebarShortcut({
 								target: entry.target.node,
 								entryKey: entry.descriptor.key,
@@ -403,22 +573,28 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 					{showTool && (
 						<Stack gap={3}>
 							<Text size="xs" c="dimmed" fw={600}>
-								固定工具
+								{isEn ? 'Pinned tools' : '固定工具'}
 							</Text>
 							<NavigationItem
-								label="插件目录"
-								description="显示或重新打开插件目录"
+								label={isEn ? 'Plugin directory' : '插件目录'}
+								description={
+									isEn ? 'Show or reopen the plugin directory' : '显示或重新打开插件目录'
+								}
 								onOpen={openTool}
 							/>
 						</Stack>
 					)}
 					{panels?.owner && visiblePanels.length > 0 && (
-						<Stack gap={3} component="section" aria-label="当前插件扩展">
+						<Stack
+							gap={3}
+							component="section"
+							aria-label={isEn ? 'Active plugin extensions' : '当前插件扩展'}
+						>
 							<Text size="xs" c="dimmed" fw={600}>
-								当前插件扩展
+								{isEn ? 'Active plugin extensions' : '当前插件扩展'}
 							</Text>
 							{visiblePanels.map((entry) => {
-								const unavailable = panelUnavailable(entry, panels.running)
+								const unavailable = panelUnavailable(entry, panels.running, locale)
 								const opened = panels.session.isPanelOpen(entry)
 								return (
 									<Button
@@ -429,8 +605,10 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 										disabled={!!unavailable}
 										onClick={() => openPanel(entry)}
 									>
-										{entry.placement.label} · {panelRegionLabels[entry.placement.region]} ·{' '}
-										{unavailable ?? (opened ? '已打开' : '打开')}
+										{entry.placement.label} · {getPanelRegionLabel(entry.placement.region, locale)}{' '}
+										·{' '}
+										{unavailable ??
+											(opened ? (isEn ? 'Open' : '已打开') : m['common.open']({}, opts))}
 									</Button>
 								)
 							})}
@@ -439,7 +617,7 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 					{visibleBuiltins.length > 0 && (
 						<Stack gap={3}>
 							<Text size="xs" c="dimmed" fw={600}>
-								工作台
+								{m['notifications.fallbackTitle']({}, opts)}
 							</Text>
 							{visibleBuiltins.map((page) => (
 								<NavigationItem
@@ -452,9 +630,9 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 						</Stack>
 					)}
 					{visibleCommands.length > 0 && (
-						<Stack gap={3} component="section" aria-label="工作区命令">
+						<Stack gap={3} component="section" aria-label={m['nav.groupCommands']({}, opts)}>
 							<Text size="xs" c="dimmed" fw={600}>
-								命令
+								{isEn ? 'Commands' : '命令'}
 							</Text>
 							{visibleCommands.map((command) => (
 								<NavigationItem
@@ -469,23 +647,26 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 						</Stack>
 					)}
 					{mode === 'all' && plugins.error && (
-						<Alert color="red" title="插件列表读取失败">
+						<Alert color="red" title={isEn ? 'Failed to load plugins' : '插件列表读取失败'}>
 							{plugins.error}
 						</Alert>
 					)}
 					{compact && !plugins.hasSnapshot && plugins.error && (
-						<Alert color="yellow" title="插件分组读取失败">
+						<Alert
+							color="yellow"
+							title={isEn ? 'Failed to load plugin groups' : '插件分组读取失败'}
+						>
 							<Group gap="xs">
 								<Text size="xs">{plugins.error}</Text>
 								<Button size="compact-xs" variant="subtle" onClick={() => void plugins.refetch()}>
-									重试
+									{m['common.retry']({}, opts)}
 								</Button>
 							</Group>
 						</Alert>
 					)}
 					{mode === 'all' && plugins.isLoading && (
 						<Text size="xs" role="status" c="dimmed">
-							正在读取插件目录…
+							{isEn ? 'Loading plugin directory…' : '正在读取插件目录…'}
 						</Text>
 					)}
 					{pluginGroups.map((group) => (
@@ -498,7 +679,7 @@ ${placement.kind === 'route' ? placement.path : entry.descriptor.key}${standalon
 							onToggle={() => toggleGroup(group.key)}
 						>
 							{group.entries.map((plugin) => {
-								const attention = pluginAttention(plugin)
+								const attention = pluginAttention(plugin, locale)
 								const status = attention?.label ?? group.label
 								return (
 									<NavigationItem
@@ -521,11 +702,11 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 					))}
 					{snapshot.state === 'loading' && (
 						<Text size="xs" role="status" c="dimmed">
-							正在读取应用入口…
+							{isEn ? 'Loading application entries…' : '正在读取应用入口…'}
 						</Text>
 					)}
 					{snapshot.error && (
-						<Alert color="red" title="应用入口读取失败">
+						<Alert color="red" title={isEn ? 'Failed to load applications' : '应用入口读取失败'}>
 							{snapshot.error.message}
 						</Alert>
 					)}
@@ -553,7 +734,7 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 						visibleCommands.length === 0 &&
 						!showTool && (
 							<Text c="dimmed" size="sm">
-								没有匹配的入口
+								{isEn ? 'No matching entries' : '没有匹配的入口'}
 							</Text>
 						)}
 				</Stack>
@@ -561,16 +742,26 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 			<Modal
 				opened={Boolean(routeEntry)}
 				onClose={() => setRouteEntry(undefined)}
-				title={routeAction === 'pin' ? '固定具体页面到侧栏' : '输入具体页面路径'}
+				title={
+					routeAction === 'pin'
+						? isEn
+							? 'Pin concrete page to sidebar'
+							: '固定具体页面到侧栏'
+						: isEn
+							? 'Enter concrete page path'
+							: '输入具体页面路径'
+				}
 				size="sm"
 				centered
 			>
 				<Stack gap="sm">
 					<Text size="sm" c="dimmed">
-						将路径中的参数替换为实际值。此入口仍使用插件声明的路由和认证。
+						{isEn
+							? 'Replace path parameters with concrete values. This entry still uses the plugin route and authentication.'
+							: '将路径中的参数替换为实际值。此入口仍使用插件声明的路由和认证。'}
 					</Text>
 					<TextInput
-						label="页面路径"
+						label={isEn ? 'Page path' : '页面路径'}
 						description={selectedRoute?.compiled.path}
 						value={routePath}
 						onChange={(event) => setRoutePath(event.currentTarget.value)}
@@ -591,7 +782,11 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 							setRouteEntry(undefined)
 						}}
 					>
-						{routeAction === 'pin' ? '固定到侧栏' : '打开页面'}
+						{routeAction === 'pin'
+							? m['nav.pinToSidebar']({}, opts)
+							: isEn
+								? 'Open page'
+								: '打开页面'}
 					</Button>
 				</Stack>
 			</Modal>
@@ -602,7 +797,11 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 function NavigationItem({
 	label,
 	description,
+	compactSubtitle,
 	onOpen,
+	onStartOwner,
+	startingOwner = false,
+	onOpenNewTab,
 	standalone = false,
 	active = false,
 	compact = false,
@@ -618,7 +817,11 @@ function NavigationItem({
 }: {
 	label: string
 	description: string
+	compactSubtitle?: string
 	onOpen(): void
+	onStartOwner?: () => void
+	startingOwner?: boolean
+	onOpenNewTab?: () => void
 	standalone?: boolean
 	active?: boolean
 	compact?: boolean
@@ -632,6 +835,8 @@ function NavigationItem({
 	shortcut?: string
 	disabled?: boolean
 }) {
+	const locale = useOptionalAppLocale()
+	const isEn = locale === 'en'
 	const title = detail ?? `${label} · ${description}`
 	const pin = onTogglePin && (
 		<SidebarPinButton label={label} pinned={pinned} onToggle={onTogglePin} />
@@ -663,15 +868,32 @@ function NavigationItem({
 				) : undefined
 			}
 		>
-			<span>
-				<Text component="span" size="sm" truncate="end" display="block">
+			<span className="plx-workspace-navigation__textWrap">
+				<Text
+					component="span"
+					size="sm"
+					truncate="end"
+					display="block"
+					fw={compact ? 550 : undefined}
+				>
 					{label}
 				</Text>
-				{!compact && (
+				{compact && compactSubtitle ? (
+					<Text
+						component="span"
+						size="xs"
+						c="dimmed"
+						truncate="end"
+						display="block"
+						className="plx-workspace-navigation__sub"
+					>
+						{compactSubtitle}
+					</Text>
+				) : !compact ? (
 					<Text component="span" size="xs" c="dimmed" truncate="end" display="block">
 						{description}
 					</Text>
-				)}
+				) : null}
 			</span>
 		</Button>
 	)
@@ -679,7 +901,11 @@ function NavigationItem({
 		<Group gap={2} wrap="nowrap" className="plx-workspace-navigation__item">
 			{compact && pin}
 			{configTarget && (
-				<PluginConfigurationButton owner={configTarget.node} label={configTarget.displayName} />
+				<PluginConfigurationButton
+					owner={configTarget.node}
+					label={configTarget.displayName}
+					appearance={compact ? 'tag' : 'icon'}
+				/>
 			)}
 			{compact ? (
 				<Tooltip
@@ -699,6 +925,35 @@ function NavigationItem({
 				<span className="plx-workspace-navigation__attention" data-tone={statusTone}>
 					{attention}
 				</span>
+			)}
+			{onStartOwner && (
+				<Tooltip label={isEn ? 'Start owner plugin' : '启动所属插件'}>
+					<ActionIcon
+						size="sm"
+						variant="light"
+						color="teal"
+						loading={startingOwner}
+						className="plx-workspace-navigation__startOwner"
+						aria-label={isEn ? `Start plugin for ${label}` : `启动 ${label} 所属插件`}
+						onClick={onStartOwner}
+					>
+						<IconPlayerPlay size={13} aria-hidden />
+					</ActionIcon>
+				</Tooltip>
+			)}
+			{onOpenNewTab && (
+				<Tooltip label={isEn ? 'Open in new tab' : '在新标签页打开'}>
+					<ActionIcon
+						size="sm"
+						variant="subtle"
+						color="gray"
+						className="plx-workspace-navigation__newTab"
+						aria-label={isEn ? `Open ${label} in new tab` : `在新标签页打开 ${label}`}
+						onClick={onOpenNewTab}
+					>
+						<IconExternalLink size={14} aria-hidden />
+					</ActionIcon>
+				</Tooltip>
 			)}
 		</Group>
 	)

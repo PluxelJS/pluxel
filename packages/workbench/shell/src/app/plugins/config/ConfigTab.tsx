@@ -1,6 +1,6 @@
-import { Accordion, Box } from '@mantine/core'
+import { Box, ScrollArea } from '@mantine/core'
 import { createAtom, useSelector } from '@tanstack/react-store'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FieldNode } from 'valibot-form'
 import {
 	AutoForm,
@@ -10,7 +10,7 @@ import {
 	useAutoFormCtx,
 } from 'valibot-form/web'
 
-import { FormToc } from './components/FormToc'
+import { FormToc, type ConfigSearchEntry } from './components/FormToc'
 import type { ConfigSectionForm } from './useConfigForms'
 import { makeFieldAnchorPrefix, makeSectionAnchorPrefix } from './configAnchors'
 import { ManagedBooleanField } from './ManagedBooleanField'
@@ -24,11 +24,13 @@ export function ConfigTabContent({
 	saving,
 	showToc = true,
 	tabKey,
-	scrollHost,
-	scrollHostVersion = 0,
 	registerForm,
 	onSubmit,
 	onDraftChange,
+	searchEntries,
+	onSelectSearchEntry,
+	pendingFieldJump,
+	onPendingFieldJumpHandled,
 }: {
 	displayName: string
 	fields: readonly FieldNode[]
@@ -36,16 +38,23 @@ export function ConfigTabContent({
 	saving: boolean
 	showToc?: boolean
 	tabKey: string
-	scrollHost?: HTMLElement | null
-	scrollHostVersion?: number
 	onSubmit: (key: string) => Promise<void>
 	onDraftChange: () => void
 	registerForm: (key: string, form: ConfigSectionForm) => () => void
+	searchEntries?: readonly ConfigSearchEntry[]
+	onSelectSearchEntry?: (entry: ConfigSearchEntry) => void
+	pendingFieldJump?: { fieldPath: string; fieldName: string; label: string; nonce: number } | null
+	onPendingFieldJumpHandled?: () => void
 }) {
 	const initialValue = useMemo(() => savedValue, [savedValue])
 	// Keep reset and React options aligned while the query publishes the saved configuration.
 	// External input changes refresh only clean forms; drafts keep their original baseline.
 	const [baseline, setBaseline] = useState(initialValue)
+	const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
+	const setViewport = useCallback((node: HTMLDivElement | null) => {
+		if (node) node.dataset.configScrollRoot = 'true'
+		setScrollHost(node)
+	}, [])
 	const editableFields = useMemo(
 		() => prepareEditableConfigFields(fields, baseline),
 		[fields, baseline],
@@ -67,8 +76,49 @@ export function ConfigTabContent({
 		[baseline, onDraftChange, onSubmit, tabKey],
 	)
 
+	useEffect(() => {
+		if (!pendingFieldJump || !scrollHost) return
+		const frame = requestAnimationFrame(() => {
+			const anchors = Array.from(scrollHost.querySelectorAll<HTMLElement>('[data-config-anchor]'))
+			const target =
+				anchors.find((el) => {
+					const label = el.getAttribute('data-config-anchor-label')
+					const fieldDomId = el.getAttribute('data-config-anchor-field-id')
+					return (
+						el.id === `${fieldIdPrefix}${pendingFieldJump.fieldPath}` ||
+						fieldDomId?.endsWith(`-${pendingFieldJump.fieldName}`) ||
+						label === pendingFieldJump.label
+					)
+				}) ??
+				scrollHost.querySelector<HTMLElement>(
+					`[name="${CSS.escape ? CSS.escape(pendingFieldJump.fieldPath) : pendingFieldJump.fieldPath}"]`,
+				)
+			if (target) {
+				const scrollMarginTop =
+					Number.parseFloat(getComputedStyle(target).scrollMarginTop || '0') || 0
+				const targetBox = target.getBoundingClientRect()
+				const hostBox = scrollHost.getBoundingClientRect()
+				const top = targetBox.top - hostBox.top + scrollHost.scrollTop - scrollMarginTop
+				scrollHost.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+				target.setAttribute('data-config-anchor-flash', 'true')
+				window.setTimeout(() => {
+					if (target.getAttribute('data-config-anchor-flash') === 'true') {
+						target.removeAttribute('data-config-anchor-flash')
+					}
+				}, 1100)
+			}
+			onPendingFieldJumpHandled?.()
+		})
+		return () => cancelAnimationFrame(frame)
+	}, [fieldIdPrefix, onPendingFieldJumpHandled, pendingFieldJump, scrollHost])
+
 	return (
-		<AutoForm fields={editableFields} formOpts={opts} renderers={configRenderers}>
+		<AutoForm
+			fields={editableFields}
+			formOpts={opts}
+			renderers={configRenderers}
+			formProps={{ className: 'plx-pluginWorkbench__configSectionForm' }}
+		>
 			<RegisterForm
 				fields={fields}
 				tabKey={tabKey}
@@ -78,23 +128,27 @@ export function ConfigTabContent({
 				incomingValue={initialValue}
 			/>
 			{showToc ? (
-				<Accordion mb="md">
-					<Accordion.Item value="outline">
-						<Accordion.Control>配置目录</Accordion.Control>
-						<Accordion.Panel>
-							<FormToc
-								sectionIdPrefix={sectionIdPrefix}
-								fieldIdPrefix={fieldIdPrefix}
-								scrollHost={scrollHost}
-								scrollHostVersion={scrollHostVersion}
-							/>
-						</Accordion.Panel>
-					</Accordion.Item>
-				</Accordion>
+				<FormToc
+					sectionIdPrefix={sectionIdPrefix}
+					fieldIdPrefix={fieldIdPrefix}
+					scrollHost={scrollHost}
+					scrollHostVersion={0}
+					searchEntries={searchEntries}
+					activeSectionKey={tabKey}
+					onSelectSearchEntry={onSelectSearchEntry}
+				/>
 			) : null}
-			<Box>
-				<AutoForm.Fields sectionIdPrefix={sectionIdPrefix} fieldIdPrefix={fieldIdPrefix} />
-			</Box>
+			<ScrollArea
+				type="auto"
+				scrollbarSize={10}
+				offsetScrollbars
+				className="plx-pluginWorkbench__configScrollArea"
+				viewportRef={setViewport}
+			>
+				<Box className="plx-pluginWorkbench__configFieldsContainer">
+					<AutoForm.Fields sectionIdPrefix={sectionIdPrefix} fieldIdPrefix={fieldIdPrefix} />
+				</Box>
+			</ScrollArea>
 		</AutoForm>
 	)
 }

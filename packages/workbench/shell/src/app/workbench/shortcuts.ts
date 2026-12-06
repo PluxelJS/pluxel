@@ -3,6 +3,7 @@ import { formatForDisplay } from '@tanstack/react-hotkeys'
 
 export const WORKBENCH_HOTKEYS = {
 	showNavigation: 'Mod+B',
+	toggleBottomPanel: 'Mod+J',
 	commandPalette: 'Mod+K',
 	focusSearch: 'Mod+P',
 	closeActiveTab: 'Mod+W',
@@ -13,6 +14,7 @@ export const WORKBENCH_HOTKEYS = {
 
 export const WORKBENCH_HOTKEY_LABELS = {
 	showNavigation: formatForDisplay(WORKBENCH_HOTKEYS.showNavigation),
+	toggleBottomPanel: formatForDisplay(WORKBENCH_HOTKEYS.toggleBottomPanel),
 	commandPalette: formatForDisplay(WORKBENCH_HOTKEYS.commandPalette),
 	focusSearch: formatForDisplay(WORKBENCH_HOTKEYS.focusSearch),
 	closeActiveTab: formatForDisplay(WORKBENCH_HOTKEYS.closeActiveTab),
@@ -30,6 +32,10 @@ export function workbenchShortcutItems(locale: Locale = baseLocale) {
 		],
 		['↑ / ↓', m['keyboard.result']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.showNavigation, m['keyboard.sidebar']({}, options)],
+		[
+			WORKBENCH_HOTKEY_LABELS.toggleBottomPanel,
+			locale === 'en' ? 'Toggle bottom console logs' : '切换底部实时日志面板',
+		],
 		[WORKBENCH_HOTKEY_LABELS.closeActiveTab, m['keyboard.closeActive']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.prevTab, m['keyboard.previous']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.nextTab, m['keyboard.next']({}, options)],

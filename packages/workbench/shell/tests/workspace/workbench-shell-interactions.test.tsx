@@ -24,6 +24,7 @@ vi.mock('../../src/workbench/runtime', () => ({
 
 vi.mock('../../src/app/product', () => ({
 	useProduct: () => ({ displayName: 'Fixture Workbench' }),
+	useOptionalRuntimeMeta: () => null,
 }))
 vi.mock('../../src/app/workbench/shell/WorkbenchUpdateStatus', () => ({
 	WorkbenchUpdateStatus: () => <span>运行更新</span>,
@@ -292,12 +293,12 @@ describe('native Shell interaction contracts', () => {
 			notifyAndRecord({ title: '保存结果', message: '配置已保存', color: 'green' }),
 		)
 		const trigger = container.querySelector<HTMLButtonElement>('[aria-label="通知，1 条未读"]')!
-		expect(trigger.textContent).toBe('通知1')
+		expect(trigger.querySelector('.plx-workspace__notifications-badge')?.textContent).toBe('1')
 		await click(trigger)
 		await appear('.mantine-Popover-dropdown')
 		expect(document.querySelector('.mantine-Popover-dropdown')?.textContent).toContain('配置已保存')
 		expect(trigger.getAttribute('aria-label')).toBe('通知，0 条未读')
-		expect(trigger.textContent).toBe('通知')
+		expect(trigger.querySelector('.plx-workspace__notifications-badge')).toBeNull()
 		const clear = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
 			(element) => element.textContent === '清空历史',
 		)!

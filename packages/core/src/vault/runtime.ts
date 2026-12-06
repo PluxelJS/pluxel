@@ -27,6 +27,7 @@ import type {
 	VaultReadOptions,
 	VaultRecordSnapshot,
 	VaultScope,
+	VaultScopeUsage,
 	VaultServiceConfig,
 	VaultStorageApi,
 } from './types'
@@ -41,6 +42,7 @@ export class VaultRuntime {
 	private accessed = false
 	private bindings: readonly VaultBindingRecord[] = []
 	private readonly overlays = new Map<string, Map<string, VaultRecordSnapshot>>()
+	private readonly observedScopes = new Map<string, VaultScope>()
 	private readonly views = new WeakMap<Context, VaultStorageApi>()
 	private readonly listeners = new Set<() => void>()
 	private readonly backend: VaultServiceConfig['backend']
@@ -62,6 +64,7 @@ export class VaultRuntime {
 				this.listeners.clear()
 				this.bindings = []
 				this.overlays.clear()
+				this.observedScopes.clear()
 				this.input = undefined
 			},
 			{ tag: 'Vault', phase: 'shutdown' },
@@ -148,6 +151,7 @@ export class VaultRuntime {
 							)
 								throw new VaultError('INVALID_CONFIG', 'Invalid Vault provisioning operation.')
 							const { owner, namespace, key } = change
+							this.recordScope({ owner, ...(namespace === undefined ? {} : { namespace }) })
 							const storage = this.forScope({ owner, namespace })
 							if (change.kind === 'kv') {
 								const kv = storage.kv()
@@ -198,6 +202,10 @@ export class VaultRuntime {
 		this.bindings = snapshotVaultBindings([...this.bindings, ...records])
 		for (const r of this.bindings) {
 			const id = ownerNamespace(r.owner, r.namespace)
+			this.recordScope({
+				owner: r.owner,
+				...(r.namespace === undefined ? {} : { namespace: r.namespace }),
+			})
 			const index = this.overlays.get(id) ?? new Map()
 			index.set(
 				r.key,
@@ -296,6 +304,75 @@ export class VaultRuntime {
 		})
 	}
 
+	private recordScope(scope: VaultScope): void {
+		const normalized = snapshotVaultScope(scope)
+		const id = ownerNamespace(normalized.owner, normalized.namespace)
+		if (!this.observedScopes.has(id)) this.observedScopes.set(id, normalized)
+	}
+
+	/** @internal Summarize active or non-empty Vault scopes without disclosing key names or secret values. */
+	summarizeScopes(
+		extraOwners: readonly import('../plugins/runtime/identity').PluginNodeAddress[],
+		signal?: AbortSignal,
+	): Promise<readonly VaultScopeUsage[]> {
+		const options = { signal }
+		return runVaultOperation(
+			this.root,
+			async () => {
+				const candidates = new Map<string, { scope: VaultScope; active: boolean }>()
+				for (const [id, scope] of this.observedScopes) {
+					candidates.set(id, { scope, active: true })
+				}
+				for (const owner of extraOwners) {
+					const normalized = snapshotVaultScope({ owner })
+					const id = ownerNamespace(normalized.owner)
+					if (!candidates.has(id)) candidates.set(id, { scope: normalized, active: false })
+				}
+				const service = await this.load()
+				const state = await service.describe()
+				checkVaultSignal(signal)
+				const readable = state.unlocked || state.backend === 'bindings'
+				const results: VaultScopeUsage[] = []
+				for (const [id, { scope, active }] of candidates) {
+					if (!readable) {
+						if (!active) continue
+						const boundCount = this.overlays.get(id)?.size ?? 0
+						results.push(
+							Object.freeze({
+								owner: scope.owner,
+								...(scope.namespace === undefined ? {} : { namespace: scope.namespace }),
+								kvCount: boundCount > 0 ? boundCount : null,
+								blobCount: null,
+								active: true,
+							}),
+						)
+						continue
+					}
+					const { kvCount, blobCount } = await service.countScope(id, signal)
+					if (!active && kvCount === 0 && blobCount === 0) continue
+					results.push(
+						Object.freeze({
+							owner: scope.owner,
+							...(scope.namespace === undefined ? {} : { namespace: scope.namespace }),
+							kvCount,
+							blobCount,
+							active,
+						}),
+					)
+				}
+				results.sort((a, b) => {
+					const totalA = (a.kvCount ?? 0) + (a.blobCount ?? 0)
+					const totalB = (b.kvCount ?? 0) + (b.blobCount ?? 0)
+					if (totalB !== totalA) return totalB - totalA
+					if (a.active !== b.active) return a.active ? -1 : 1
+					return (a.namespace ?? '').localeCompare(b.namespace ?? '')
+				})
+				return Object.freeze(results)
+			},
+			options,
+		)
+	}
+
 	/** @internal Collect present names for one Host inventory scope. */
 	inventory(scope: VaultMetadataScope, signal: AbortSignal) {
 		const options = { signal }
@@ -330,6 +407,14 @@ export class VaultRuntime {
 		}
 		let defaultKv: VaultKvHandle | undefined
 		const kv = (namespaceOptions?: VaultNamespaceOptions): VaultKvHandle => {
+			if (owner.pluginInfo?.nodeAddress) {
+				this.recordScope({
+					owner: owner.pluginInfo.nodeAddress,
+					...(namespaceOptions?.namespace === undefined
+						? {}
+						: { namespace: namespaceOptions.namespace }),
+				})
+			}
 			if (!namespaceOptions && defaultKv) return defaultKv
 			const bound = (id: string, key: string) => {
 				this.accessed = true
@@ -464,6 +549,14 @@ export class VaultRuntime {
 			return view
 		}
 		const blobs = (namespaceOptions?: VaultNamespaceOptions): VaultBlobsHandle => {
+			if (owner.pluginInfo?.nodeAddress) {
+				this.recordScope({
+					owner: owner.pluginInfo.nodeAddress,
+					...(namespaceOptions?.namespace === undefined
+						? {}
+						: { namespace: namespaceOptions.namespace }),
+				})
+			}
 			const id = scope(namespaceOptions)
 			return Object.freeze<VaultBlobsHandle>({
 				list: (options) =>

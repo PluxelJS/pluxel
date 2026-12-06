@@ -272,7 +272,10 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		}
 	}
 
-	async pluginConfigPresentationDto(owner: unknown): Promise<ConfigPresentationResult> {
+	async pluginConfigPresentationDto(
+		owner: unknown,
+		locale?: unknown,
+	): Promise<ConfigPresentationResult> {
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) {
@@ -282,8 +285,27 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 				message: 'Invalid Plugin node address',
 			})
 		}
+		let resolvedLocale: string | undefined
+		if (locale !== undefined) {
+			if (
+				typeof locale !== 'string' ||
+				locale.length === 0 ||
+				locale.length > 35 ||
+				!/^[a-zA-Z0-9_-]+$/.test(locale)
+			) {
+				return checkedDto({
+					ok: false as const,
+					code: 'invalid_input' as const,
+					message: 'Invalid presentation locale tag',
+				})
+			}
+			resolvedLocale = locale
+		}
 		return parseConfigPresentationResult(
-			await pluginConfigPresentation(this.ctx, address, this.#admission),
+			await pluginConfigPresentation(this.ctx, address, {
+				...this.#admission,
+				...(resolvedLocale === undefined ? {} : { locale: resolvedLocale }),
+			}),
 		)
 	}
 
@@ -878,6 +900,13 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	securityEventsDto(limit?: unknown): readonly SecurityAuditEvent[] {
 		this.signal?.throwIfAborted()
 		return checkedDto(Object.freeze(listSecurityEvents(this.ctx, parseSecurityEventLimit(limit))))
+	}
+
+	async vaultScopesDto() {
+		this.signal?.throwIfAborted()
+		const catalog = await readPluginCatalog(this.ctx, this.#admission)
+		const owners = catalog.plugins.map((entry) => entry.address)
+		return checkedDto(await requireVaultHost(this.ctx.root).summarizeScopes(owners, this.signal))
 	}
 
 	async vaultMetadataDto(input: unknown, options?: unknown) {

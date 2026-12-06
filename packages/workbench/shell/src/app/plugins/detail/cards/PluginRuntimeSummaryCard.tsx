@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	ActionIcon,
 	Badge,
@@ -12,6 +13,7 @@ import {
 } from '@mantine/core'
 import { IconAlertTriangle, IconCheck, IconCopy } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import type { PluginStatusEntry } from '../../pluginOverview'
 import { describePluginRuntime } from '../../pluginExecutionPresentation'
 import { describePluginControl } from '../controls/pluginControlModel'
@@ -34,8 +36,14 @@ export function PluginRuntimeSummaryCard({
 	status: PluginStatusEntry
 	description?: string
 }) {
-	const control = describePluginControl(status)
-	const { canonicalReference, definition, execution, recentUpdate } = describePluginRuntime(status)
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const sep = locale === 'en' ? '; ' : '；'
+	const control = describePluginControl(status, null, locale)
+	const { canonicalReference, definition, execution, recentUpdate } = describePluginRuntime(
+		status,
+		locale,
+	)
 	const updateWarning = recentUpdate.warning
 	const diagnostic = JSON.stringify(
 		{
@@ -76,14 +84,14 @@ export function PluginRuntimeSummaryCard({
 				<DataList
 					size="xs"
 					gap={2}
-					labelWidth="2.25em"
+					labelWidth={locale === 'en' ? '3.5em' : '2.25em'}
 					styles={summaryStyles}
-					aria-label="运行摘要"
+					aria-label={m['plugin.summaryAria']({}, opts)}
 				>
-					<SummaryRow label="状态">
+					<SummaryRow label={m['plugin.summaryStatus']({}, opts)}>
 						<Group gap={0}>
 							<Tooltip
-								label={`${control.desiredStateLabel}；${control.sessionIntentLabel}；${control.activationReasonLabel}`}
+								label={`${control.desiredStateLabel}${sep}${control.sessionIntentLabel}${sep}${control.activationReasonLabel}`}
 							>
 								<Badge size="xs" variant="light" color={control.statusTone}>
 									{control.statusLabel}
@@ -91,7 +99,7 @@ export function PluginRuntimeSummaryCard({
 							</Tooltip>
 						</Group>
 					</SummaryRow>
-					<SummaryRow label="来源">
+					<SummaryRow label={m['plugin.summarySource']({}, opts)}>
 						<Group gap={4} wrap="nowrap">
 							<Tooltip label={definition.detailLabel} multiline maw={360}>
 								<Text size="xs" miw={0} truncate="end">
@@ -100,13 +108,19 @@ export function PluginRuntimeSummaryCard({
 							</Tooltip>
 							<CopyButton value={canonicalReference}>
 								{({ copied, copy }) => (
-									<Tooltip label={copied ? '已复制插件引用' : '复制插件引用'}>
+									<Tooltip
+										label={
+											copied
+												? m['plugin.summaryCopiedRef']({}, opts)
+												: m['plugin.summaryCopyRef']({}, opts)
+										}
+									>
 										<ActionIcon
 											size="xs"
 											variant="subtle"
 											color="gray"
 											style={{ flexShrink: 0 }}
-											aria-label="复制插件引用"
+											aria-label={m['plugin.summaryCopyRef']({}, opts)}
 											onClick={copy}
 										>
 											{copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
@@ -140,7 +154,7 @@ export function PluginRuntimeSummaryCard({
 							</Text>
 						))}
 						<Text size="xs" c="dimmed">
-							以上为上次更新记录；是否已恢复请看当前状态。
+							{m['plugin.summaryLastUpdateNote']({}, opts)}
 						</Text>
 					</Stack>
 				) : null}
@@ -156,34 +170,49 @@ export function PluginRuntimeSummaryCard({
 				) : null}
 
 				<details className="plx-pluginWorkbench__diagnostics" key={canonicalReference}>
-					<summary>调试信息</summary>
+					<summary>{m['plugin.summaryDiagnostics']({}, opts)}</summary>
 					<Stack gap="xs" mt="xs" align="flex-start">
-						<DataList size="xs" gap={4} labelWidth="4.25em" styles={diagnosticStyles} w="100%">
-							<SummaryRow label="引用">{canonicalReference}</SummaryRow>
-							<SummaryRow label="执行">
+						<DataList
+							size="xs"
+							gap={4}
+							labelWidth={locale === 'en' ? '5.5em' : '4.25em'}
+							styles={diagnosticStyles}
+							w="100%"
+						>
+							<SummaryRow label={m['plugin.summaryRef']({}, opts)}>{canonicalReference}</SummaryRow>
+							<SummaryRow label={m['plugin.summaryExecution']({}, opts)}>
 								{execution.currentLabel} · {execution.artifactLabel}
 							</SummaryRow>
-							<SummaryRow label="更新">{execution.updateLabel}</SummaryRow>
-							<SummaryRow label="会话">
+							<SummaryRow label={m['plugin.summaryUpdate']({}, opts)}>
+								{execution.updateLabel}
+							</SummaryRow>
+							<SummaryRow label={m['plugin.summarySession']({}, opts)}>
 								{control.sessionIntentLabel} · {control.activationReasonLabel}
 							</SummaryRow>
-							<SummaryRow label="启动">
-								自动启动{status.autoStart ? '已开启' : '已关闭'} · {control.desiredStateLabel}
+							<SummaryRow label={m['plugin.summaryBoot']({}, opts)}>
+								{status.autoStart
+									? m['plugin.summaryAutoStartOn']({}, opts)
+									: m['plugin.summaryAutoStartOff']({}, opts)}{' '}
+								· {control.desiredStateLabel}
 							</SummaryRow>
 							{status.recentUpdate ? (
-								<SummaryRow label="上次更新">
+								<SummaryRow label={m['plugin.summaryLastUpdate']({}, opts)}>
 									{recentUpdate.label}
 									{recentUpdate.meta ? ` · ${recentUpdate.meta}` : ''}
 								</SummaryRow>
 							) : null}
 							{recentUpdate.batchLabel ? (
-								<SummaryRow label="更新批次">{recentUpdate.batchLabel}</SummaryRow>
+								<SummaryRow label={m['plugin.summaryUpdateBatch']({}, opts)}>
+									{recentUpdate.batchLabel}
+								</SummaryRow>
 							) : null}
 						</DataList>
 						<CopyButton value={diagnostic}>
 							{({ copied, copy }) => (
 								<Button size="compact-xs" variant="subtle" onClick={copy}>
-									{copied ? '已复制诊断信息' : '复制诊断信息'}
+									{copied
+										? m['plugin.summaryCopiedDiag']({}, opts)
+										: m['plugin.summaryCopyDiag']({}, opts)}
 								</Button>
 							)}
 						</CopyButton>

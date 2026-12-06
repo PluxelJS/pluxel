@@ -1,8 +1,33 @@
+import { m } from '#i18n'
 import { useState } from 'react'
-import { useRuntimeManagementClient } from '../../../runtime'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
+import {
+	runtimeErrorMessage,
+	useOptionalRuntimeManagementClient,
+	useRuntimeManagementClient,
+} from '../../../runtime'
 import { ConfigYamlEditor } from '../config/ConfigYamlEditor'
-import { Button, Center, Group, Loader, Menu, Text, Stack } from '@mantine/core'
-import { IconChevronDown, IconSettingsOff } from '@tabler/icons-react'
+import {
+	Alert,
+	Button,
+	Center,
+	Group,
+	Loader,
+	Menu,
+	SegmentedControl,
+	Text,
+	Tooltip,
+} from '@mantine/core'
+import {
+	IconAlertTriangle,
+	IconChevronDown,
+	IconKey,
+	IconRotateClockwise,
+	IconSettingsOff,
+	IconTerminal2,
+} from '@tabler/icons-react'
 import { EmptyState, ErrorState } from '../../../components'
 import {
 	useResolvedWorkbenchRoute,
@@ -10,13 +35,23 @@ import {
 	WorkbenchEntryView,
 } from '../../../workbench/runtime'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
+import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { useOptionalWorkbenchDocument, useDocumentPlugin } from '../../workbench/document'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
-import { parsePluginDetailHref, buildPluginDetailHref } from '../../../workbench/paths'
+import {
+	parsePluginDetailHref,
+	buildPluginDetailHref,
+	buildPluginLogsHref,
+} from '../../../workbench/paths'
 import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRenderer'
+import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { type PluginConfigState } from '../config/usePluginConfig'
 import { ConfigForm } from '../config/ConfigForm'
+import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
+import { isBlockingAttention, pluginAttention } from '../pluginOverviewModel'
+import { applyPluginLifecycleCommand } from '../pluginStatusActions'
 import { ActionBar } from './controls/ActionBar'
+import { describePluginLifecycleOutcome } from './controls/pluginControlModel'
 import { usePluginMeta } from './context'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
 import { useWorkspaceSession } from '../../workbench/workspaceContext'
@@ -27,8 +62,78 @@ import { OutboundHttpSettings } from '../../outbound-http/OutboundHttpSettings'
 
 const EMPTY_PARAMS = Object.freeze({})
 
+function OptionalPluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
+	const client = useOptionalRuntimeManagementClient()
+	if (!client) return null
+	return <PluginVaultButton owner={owner} />
+}
+
+function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
+	const locale = useOptionalAppLocale()
+	const isEn = locale === 'en'
+	const client = useOptionalRuntimeManagementClient()
+	const scopesQuery = useQuery({
+		queryKey: ['management', 'security', 'vault', 'scopes'],
+		queryFn: () => client!.security.vault.scopes(),
+		enabled: Boolean(client),
+		staleTime: 30_000,
+	})
+	const ownerKey = pluginNodeIndexKey(owner)
+	const matching = (scopesQuery.data ?? []).filter(
+		(scope) => pluginNodeIndexKey(scope.owner) === ownerKey,
+	)
+	if (matching.length === 0) return null
+
+	let kvTotal = 0
+	let blobTotal = 0
+	let hasCounts = false
+	for (const scope of matching) {
+		if (scope.kvCount !== null) {
+			kvTotal += scope.kvCount
+			hasCounts = true
+		}
+		if (scope.blobCount !== null) {
+			blobTotal += scope.blobCount
+			hasCounts = true
+		}
+	}
+	const ref = formatPluginNodeReference(owner)
+	const summary = hasCounts ? `Vault (${kvTotal + blobTotal})` : isEn ? 'Vault' : 'Vault 凭据'
+	return (
+		<Tooltip
+			label={
+				hasCounts
+					? isEn
+						? `Open Vault credentials (KV ${kvTotal} · Blob ${blobTotal})`
+						: `查看该插件的 Vault 凭据（KV ${kvTotal} · Blob ${blobTotal}）`
+					: isEn
+						? 'Open Vault credentials in Security'
+						: '前往认证与安全查看该插件的 Vault 凭据'
+			}
+		>
+			<Button
+				size="compact-sm"
+				variant="light"
+				color="indigo"
+				component={RouterLinkAdapter}
+				to={`/security?plugin=${encodeURIComponent(ref)}`}
+				leftSection={<IconKey size={13} aria-hidden />}
+			>
+				{summary}
+			</Button>
+		</Tooltip>
+	)
+}
+
 export function RightPane({ config }: { config: PluginConfigState }) {
-	const { owner, pluginLabel, pluginRoute } = usePluginMeta()
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const navigation = useOptionalWorkspaceNavigation()
+	const { owner, pluginLabel, pluginRoute, status } = usePluginMeta()
+	const blockingIssue = (() => {
+		const att = pluginAttention(status, locale)
+		return isBlockingAttention(att) && att?.message ? att : null
+	})()
 	const { entries, snapshot } = useWorkbenchTabs(owner)
 	const pathname = useCurrentPathname()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -52,8 +157,8 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			/>
 		) : (
 			<EmptyState
-				title="入口不可用"
-				description={`未找到入口：${search.entry}。请检查插件权限和发布状态。`}
+				title={m['plugin.entryUnavailableTitle']({}, opts)}
+				description={m['plugin.entryUnavailableDesc']({ entry: search.entry }, opts)}
 			/>
 		)
 	if (!isConfig)
@@ -65,18 +170,52 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				restPath={restPath}
 			/>
 		)
+	const publishedRoutes = (snapshot.routes ?? []).filter(
+		(candidate) =>
+			pluginNodeIndexKey(candidate.entry.target.node) === pluginNodeIndexKey(owner) &&
+			candidate.entry.placement.kind === 'route' &&
+			Boolean(candidate.entry.placement.navigation) &&
+			!candidate.compiled.segments.some((segment) => Boolean(segment.parameter)),
+	)
+	const hasPluginPages = entries.length > 0 || publishedRoutes.length > 0
 	return (
 		<DocumentTabs
 			title={pluginLabel}
-			label="插件设置"
+			label={m['plugin.settingsAriaLabel']({}, opts)}
 			value={outboundHttp ? 'outbound-http' : 'config'}
 			sections={[
-				{ value: 'config', label: '插件配置', to: buildPluginDetailHref(owner) },
-				{ value: 'outbound-http', label: '出站 HTTP', to: buildOutboundHttpNodeHref(owner) },
+				{
+					value: 'config',
+					label: m['config.tabConfig']({}, opts),
+					to: buildPluginDetailHref(owner),
+				},
+				{
+					value: 'outbound-http',
+					label: m['config.tabOutboundHttp']({}, opts),
+					to: buildOutboundHttpNodeHref(owner),
+				},
 			]}
 			actions={
-				<Group gap="sm">
-					{entries.length > 0 && (
+				<Group gap="xs" wrap="wrap">
+					<OptionalPluginVaultButton owner={owner} />
+					{navigation && (
+						<Tooltip label={m['plugin.openLogsTooltip']({}, opts)}>
+							<Button
+								size="compact-sm"
+								variant="default"
+								leftSection={<IconTerminal2 size={14} aria-hidden />}
+								onClick={() =>
+									navigation.openTab({
+										path: buildPluginLogsHref(owner),
+										title: m['plugin.logsTabTitle']({ label: pluginLabel }, opts),
+									})
+								}
+							>
+								{m['plugin.openLogsButton']({}, opts)}
+							</Button>
+						</Tooltip>
+					)}
+					{hasPluginPages && (
 						<Menu position="bottom-end">
 							<Menu.Target>
 								<Button
@@ -84,7 +223,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 									variant="default"
 									rightSection={<IconChevronDown size={14} aria-hidden />}
 								>
-									插件页面
+									{m['config.pluginPages']({}, opts)}
 								</Button>
 							</Menu.Target>
 							<Menu.Dropdown>
@@ -99,6 +238,19 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 											: entry.descriptor.key}
 									</Menu.Item>
 								))}
+								{publishedRoutes.map((route) => {
+									const p = route.entry.placement
+									if (p.kind !== 'route') return null
+									return (
+										<Menu.Item
+											key={route.entry.descriptor.key}
+											component={RouterLinkAdapter}
+											to={p.path}
+										>
+											{p.navigation?.label ?? p.title ?? p.path}
+										</Menu.Item>
+									)
+								})}
 							</Menu.Dropdown>
 						</Menu>
 					)}
@@ -106,6 +258,42 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				</Group>
 			}
 		>
+			{blockingIssue && (
+				<Alert
+					color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
+					variant="light"
+					icon={<IconAlertTriangle size={15} />}
+					py="xs"
+					px="sm"
+					mb="xs"
+					radius="sm"
+				>
+					<Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+						<Text size="xs" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+							<Text span fw={700}>
+								{blockingIssue.label}：
+							</Text>
+							{blockingIssue.message}
+						</Text>
+						{navigation && (
+							<Button
+								size="compact-xs"
+								variant="subtle"
+								color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
+								leftSection={<IconTerminal2 size={12} />}
+								onClick={() =>
+									navigation.openTab({
+										path: `${buildPluginLogsHref(owner)}&level=problems`,
+										title: m['plugin.logsTabTitle']({ label: pluginLabel }, opts),
+									})
+								}
+							>
+								{locale === 'en' ? 'Problem logs' : '查看问题日志'}
+							</Button>
+						)}
+					</Group>
+				</Alert>
+			)}
 			{outboundHttp ? (
 				<OutboundHttpSettings owner={owner} />
 			) : (
@@ -132,12 +320,14 @@ function ConfigContent({
 	displayName: string
 	active: boolean
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const [yaml, setYaml] = useState(false)
 	const [dirty, setDirty] = useState(false)
 	if (config.error)
 		return (
 			<ErrorState
-				title="加载配置失败"
+				title={m['config.loadErrorTitle']({}, opts)}
 				message={config.error.message}
 				onRetry={() => void config.refetch()}
 				minHeight={200}
@@ -147,45 +337,76 @@ function ConfigContent({
 		return (
 			<Center style={{ flex: 1, gap: 8 }}>
 				<Loader size="sm" />
-				<Text c="dimmed">加载配置中…</Text>
+				<Text c="dimmed">{m['config.loading']({}, opts)}</Text>
 			</Center>
 		)
 	if (!config.data?.snapshot)
 		return (
 			<EmptyState
 				icon={<IconSettingsOff size={28} />}
-				title="暂无可配置项"
-				description="该插件未声明可在 Workbench 中编辑的配置。"
+				title={m['config.emptyTitle']({}, opts)}
+				description={m['config.emptyDescription']({}, opts)}
 				minHeight={200}
 			/>
 		)
 	const snapshot = config.data.snapshot
 	const hasForm = config.data.sections.some(({ fields }) => fields.length > 0)
+	const modeControl = hasForm ? (
+		<Tooltip label={m['config.modeSwitchDirtyHint']({}, opts)} disabled={!dirty} withArrow>
+			<div>
+				<SegmentedControl
+					size="xs"
+					value={yaml ? 'yaml' : 'form'}
+					disabled={dirty}
+					onChange={(next) => setYaml(next === 'yaml')}
+					data={[
+						{ label: m['config.modeForm']({}, opts), value: 'form' },
+						{ label: m['config.modeYaml']({}, opts), value: 'yaml' },
+					]}
+					aria-label={m['config.modeAriaLabel']({}, opts)}
+				/>
+			</div>
+		</Tooltip>
+	) : undefined
+	const showRestartNotice = snapshot.ok && snapshot.applyFailure?.code === 'restart_required'
+	const showRetryApply =
+		snapshot.ok &&
+		snapshot.application === 'saved-not-applied' &&
+		snapshot.applyFailure?.code !== 'restart_required'
+
 	return (
-		<Stack gap="xs">
-			<Group gap="xs">
-				{hasForm && (
-					<Button size="xs" variant="subtle" disabled={dirty} onClick={() => setYaml(!yaml)}>
-						{yaml ? '切换到表单' : '编辑 YAML'}
-					</Button>
-				)}
-				{snapshot.ok && snapshot.applyFailure?.code === 'restart_required' && (
-					<Text size="sm" c="orange" role="status">
-						已保存。重启此节点后采用配置。
-					</Text>
-				)}
-				{snapshot.ok &&
-					snapshot.application === 'saved-not-applied' &&
-					snapshot.applyFailure?.code !== 'restart_required' && (
+		<div className="plx-pluginWorkbench__configShell">
+			{showRestartNotice || showRetryApply ? (
+				<Group gap="xs" className="plx-pluginWorkbench__configApplyBanner">
+					{showRestartNotice ? (
+						<>
+							<Text size="xs" c="orange" role="status">
+								{m['config.restartRequired']({}, opts)}
+							</Text>
+							<RestartPluginNowButton
+								owner={owner}
+								displayName={displayName}
+								refetch={config.refetch}
+							/>
+						</>
+					) : null}
+					{showRetryApply ? (
 						<RetryConfigApply
 							owner={owner}
 							revision={snapshot.desiredRevision}
 							refetch={config.refetch}
 						/>
-					)}
-			</Group>
+					) : null}
+				</Group>
+			) : null}
 			{yaml || !hasForm ? (
-				<ConfigYamlEditor owner={owner} snapshot={snapshot} onDirtyChange={setDirty} />
+				<ConfigYamlEditor
+					owner={owner}
+					snapshot={snapshot}
+					sections={config.data.sections}
+					onDirtyChange={setDirty}
+					modeControl={modeControl}
+				/>
 			) : (
 				<ConfigForm
 					owner={owner}
@@ -194,9 +415,71 @@ function ConfigContent({
 					sections={config.data.sections}
 					active={active}
 					onDirtyChange={setDirty}
+					modeControl={modeControl}
 				/>
 			)}
-		</Stack>
+		</div>
+	)
+}
+
+function RestartPluginNowButton({
+	owner,
+	displayName,
+	refetch,
+}: {
+	owner: import('@pluxel/core').PluginNodeAddress
+	displayName: string
+	refetch: PluginConfigState['refetch']
+}) {
+	const locale = useOptionalAppLocale()
+	const isEn = locale === 'en'
+	const management = useRuntimeManagementClient()
+	const queryClient = useQueryClient()
+	const [restarting, setRestarting] = useState(false)
+
+	async function restartNow() {
+		setRestarting(true)
+		try {
+			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, 'restart')
+			if (batch.ok === false) {
+				const result = batch.results[0]
+				notifyAndRecord({
+					...(batch.status === 'applied-with-issues' &&
+					result?.ok === false &&
+					result.code === 'lifecycle_failed'
+						? describePluginLifecycleOutcome(displayName, 'restart', result, locale)
+						: describePluginControlBatchFailure('lifecycle', batch, () => displayName, locale)),
+					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
+				})
+			} else {
+				notifyAndRecord({
+					...describePluginLifecycleOutcome(displayName, 'restart', batch.results[0]!, locale),
+					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
+				})
+			}
+			await refetch()
+		} catch (error: unknown) {
+			notifyAndRecord({
+				title: m['plugin.lifecycleFailedTitle']({}, { locale }),
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
+				color: 'red',
+			})
+		} finally {
+			setRestarting(false)
+		}
+	}
+
+	return (
+		<Button
+			size="compact-xs"
+			variant="light"
+			color="orange"
+			leftSection={<IconRotateClockwise size={13} />}
+			loading={restarting}
+			onClick={() => void restartNow()}
+		>
+			{isEn ? 'Restart now' : '立即重启'}
+		</Button>
 	)
 }
 
@@ -209,6 +492,8 @@ export function RetryConfigApply({
 	revision: number
 	refetch: PluginConfigState['refetch']
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const [retrying, setRetrying] = useState(false)
 	const [failure, setFailure] = useState('')
@@ -219,7 +504,7 @@ export function RetryConfigApply({
 			const result = await management.config.apply(owner, revision)
 			if (result.ok === false) setFailure(result.message)
 			else if (result.application === 'saved-not-applied')
-				setFailure(result.applyFailure?.message ?? '运行代尚未采用已保存配置。')
+				setFailure(result.applyFailure?.message ?? m['config.applyFallbackError']({}, opts))
 			await refetch()
 		} catch (error) {
 			setFailure(error instanceof Error ? error.message : String(error))
@@ -230,7 +515,7 @@ export function RetryConfigApply({
 	return (
 		<>
 			<Button size="xs" variant="light" loading={retrying} onClick={() => void retry()}>
-				重试采用
+				{m['config.retryApply']({}, opts)}
 			</Button>
 			{failure && (
 				<Text size="sm" c="red" role="alert">

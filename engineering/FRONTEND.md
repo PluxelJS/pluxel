@@ -72,7 +72,7 @@ Plugin route 在 match 的 `beforeLoad` 中保存 pathname 到 route context。�
 
 ### 动作与关闭
 
-Worksplit 提供上下文/溢出菜单、键盘操作、popup 关闭和焦点交接。Shell 的 `menus.transform` 添加中文、工具显隐/尺寸、移动目标和在右侧打开副本。布局修改经 `dispatch(Actions...)`，批量关闭经 `close(target)` 一次预检；拒绝保留布局，已成功的业务保存仍有效。
+Worksplit 提供上下文/溢出菜单、键盘操作、popup 关闭和焦点交接。Shell 的 `menus.transform` 按当前语言提供菜单文案、工具显隐/尺寸、移动目标和在右侧打开副本。布局修改经 `dispatch(Actions...)`，批量关闭经 `close(target)` 一次预检；拒绝保留布局，已成功的业务保存仍有效。
 
 `WorkbenchDocumentRoot` 用 `useContent()` 借用 handle，以单一 `useContentController()` 拥有离开、保存、标题和焦点。子 renderer 在 `content.runEffect(({ signal, defer }) => …)` 中获取资源，成功后立即 defer SDK 释放，await 后检查 signal，晚到结果只释放。
 
@@ -100,7 +100,7 @@ Remote 使用 CSS Flex/Grid、Mantine 和容器响应式布局，独立页面通
 
 ### 导航和目录
 
-ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置入口与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。
+ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前 `locale` 解析的内置入口（插件入口实时显示需关注数量角标）与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。
 
 点击插件传来的 entry link 时，`workbench/entry-link.ts` 核对链接中的入口键。文档恢复沿用保存的 URL 与当前路由表；同一节点若在新版本把同一路径分配给另一入口，恢复时显示新路由。
 
@@ -152,7 +152,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置
 
 `DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题和标签栏留在文档顶部，内容在分区面板内滚动。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
 
-配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录在编辑器内按需展开。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
+配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录常驻为滚区上方的粘性横向条，完整目录树与跨分区搜索在浮层中按需展开。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
 
 ## React state correctness
 

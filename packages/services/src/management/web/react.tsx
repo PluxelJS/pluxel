@@ -25,6 +25,10 @@ export function RuntimeManagementClientProvider({
 	)
 }
 
+export function useOptionalRuntimeManagementClient(): RuntimeManagementClient | null {
+	return useContext(RuntimeManagementClientContext)
+}
+
 export function useRuntimeManagementClient(): RuntimeManagementClient {
 	const client = useContext(RuntimeManagementClientContext)
 	if (!client) {

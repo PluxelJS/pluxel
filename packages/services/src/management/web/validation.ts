@@ -216,14 +216,25 @@ export function parseConfigPresentationPlanV3(input: unknown): ConfigPresentatio
 	const sections = plan.sections.map((inputSection, index) => {
 		const label = `plan.sections[${index}]`
 		const section = record(inputSection, label)
-		exact(section, ['path', 'fieldName', 'fields'], label)
+		exact(section, ['path', 'fieldName', 'title', 'description', 'fields'], label)
 		const path = pathSegments(section.path, `${label}.path`, true)
 		const key = JSON.stringify(path)
 		if (paths.has(key)) fail(`${label}.path duplicates a declaration section`)
 		paths.add(key)
 		const fieldName = text(section.fieldName, `${label}.fieldName`)
+		const title = section.title === undefined ? undefined : text(section.title, `${label}.title`)
+		const description =
+			section.description === undefined
+				? undefined
+				: text(section.description, `${label}.description`)
 		try {
-			return Object.freeze({ path, fieldName, fields: parseFormFields(section.fields) })
+			return Object.freeze({
+				path,
+				fieldName,
+				...(title === undefined ? {} : { title }),
+				...(description === undefined ? {} : { description }),
+				fields: parseFormFields(section.fields),
+			})
 		} catch (error) {
 			if (error instanceof TypeError) fail(`${label}.fields: ${error.message}`)
 			throw error

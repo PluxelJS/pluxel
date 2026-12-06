@@ -1,7 +1,9 @@
+import { m } from '#i18n'
 import { Autocomplete, Button, Group, Popover, Stack, Text, TextInput } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useRuntimeManagementClient } from '../../runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys } from '../managementQuery'
 import { type LogsSearch, validateLogsSearch } from '../router/logsSearch'
 
@@ -13,6 +15,8 @@ export function LogFilters({
 	search: LogsSearch
 	onApply(search: LogsSearch): void
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const [opened, setOpened] = useState(false)
 	const [draft, setDraft] = useState(search)
 	const management = useRuntimeManagementClient()
@@ -35,7 +39,7 @@ export function LogFilters({
 						setOpened(!opened)
 					}}
 				>
-					筛选{count ? ` · ${count}` : ''}
+					{count ? m['logs.filterButtonCount']({ count }, opts) : m['logs.filterButton']({}, opts)}
 				</Button>
 			</Popover.Target>
 			<Popover.Dropdown
@@ -50,7 +54,7 @@ export function LogFilters({
 				>
 					<Stack gap="sm">
 						<Autocomplete
-							label="日志流"
+							label={m['logs.streamLabel']({}, opts)}
 							value={draft.stream ?? 'default'}
 							data={[
 								...new Set([
@@ -62,25 +66,25 @@ export function LogFilters({
 						/>
 						{streams.isError && (
 							<Text size="xs" c="red" role="alert">
-								日志流列表读取失败{' '}
+								{m['logs.streamLoadFailed']({}, opts)}{' '}
 								<Button size="compact-xs" variant="subtle" onClick={() => void streams.refetch()}>
-									重试
+									{m['common.retry']({}, opts)}
 								</Button>
 							</Text>
 						)}
 						<TextInput
-							label="显示名称"
+							label={m['logs.displayNameLabel']({}, opts)}
 							value={draft.displayName ?? ''}
 							onChange={(event) => setDraft({ ...draft, displayName: event.currentTarget.value })}
 						/>
 						<TextInput
-							label="上下文"
+							label={m['logs.contextLabel']({}, opts)}
 							value={draft.context ?? ''}
 							onChange={(event) => setDraft({ ...draft, context: event.currentTarget.value })}
 						/>
 						<TextInput
-							label="分类"
-							placeholder="例如 bot.*"
+							label={m['logs.categoryLabel']({}, opts)}
+							placeholder={m['logs.categoryPlaceholder']({}, opts)}
 							value={draft.category ?? ''}
 							onChange={(event) => setDraft({ ...draft, category: event.currentTarget.value })}
 						/>
@@ -93,10 +97,10 @@ export function LogFilters({
 									setOpened(false)
 								}}
 							>
-								清除附加筛选
+								{m['logs.clearExtraFilters']({}, opts)}
 							</Button>
 							<Button size="compact-xs" type="submit">
-								应用筛选
+								{m['logs.applyFilters']({}, opts)}
 							</Button>
 						</Group>
 					</Stack>

@@ -103,7 +103,10 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		input: PluginCatalogLayoutInput,
 	) => Promise<PluginCatalogLayoutMutationResult>
 	pluginStatusDto: (owner: PluginNodeAddress) => Promise<PluginStatusQueryResult>
-	pluginConfigPresentationDto: (owner: PluginNodeAddress) => Promise<ConfigPresentationResult>
+	pluginConfigPresentationDto: (
+		owner: PluginNodeAddress,
+		locale?: string,
+	) => Promise<ConfigPresentationResult>
 	deploymentStatusDto: (owner?: PluginNodeAddress) => HostConfigState
 	previewPendingDeploymentDto: () => Promise<HostPendingDeployment | null>
 	reloadDeploymentDto: (expectedRevision: string) => Promise<DeploymentReloadResult>
@@ -216,6 +219,7 @@ export interface RuntimeManagementTarget extends RpcTarget {
 	securityEventsDto: (
 		limit?: unknown,
 	) => readonly SecurityAuditEvent[] | Promise<readonly SecurityAuditEvent[]>
+	vaultScopesDto: () => Promise<readonly import('@pluxel/core/vault').VaultScopeUsage[]>
 	vaultMetadataDto: (
 		scope: import('@pluxel/core/vault').VaultMetadataScope,
 		options?: Omit<import('@pluxel/core/vault').VaultListOptions, 'signal'>,

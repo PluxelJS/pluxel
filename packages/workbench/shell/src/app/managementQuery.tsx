@@ -14,8 +14,12 @@ export const managementQueryKeys = {
 	pluginConfigs: () => [...managementQueryKeys.all, 'plugins', 'config'] as const,
 	pluginConfigPresentations: () =>
 		[...managementQueryKeys.pluginConfigs(), 'presentation'] as const,
-	pluginConfigPresentation: (owner: PluginNodeAddress) =>
-		[...managementQueryKeys.pluginConfigPresentations(), pluginNodeIndexKey(owner)] as const,
+	pluginConfigPresentation: (owner: PluginNodeAddress, locale?: string) =>
+		[
+			...managementQueryKeys.pluginConfigPresentations(),
+			pluginNodeIndexKey(owner),
+			...(locale ? [locale] : []),
+		] as const,
 	pluginSavedConfigs: () => [...managementQueryKeys.pluginConfigs(), 'saved'] as const,
 	pluginSavedConfig: (owner: PluginNodeAddress) =>
 		[...managementQueryKeys.pluginSavedConfigs(), pluginNodeIndexKey(owner)] as const,

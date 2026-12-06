@@ -7,11 +7,12 @@ import type {
 	VaultMetadata,
 	VaultMetadataScope,
 	VaultProvisionChange,
+	VaultScopeUsage,
 	VaultUnlockOptions,
 } from '@pluxel/core/vault'
 
 export type { AdminAccessOverview } from '../services/admin-access/types'
-export type { VaultAdminState, VaultKeyPair } from '@pluxel/core/vault'
+export type { VaultAdminState, VaultKeyPair, VaultScopeUsage } from '@pluxel/core/vault'
 
 export type SecurityAuditEvent = SecurityEvent
 
@@ -33,6 +34,7 @@ export type RuntimeSecurityClient = Readonly<{
 	readOverview(): Promise<SecurityOverview>
 	listEvents(limit?: number): Promise<readonly SecurityAuditEvent[]>
 	vault: Readonly<{
+		scopes(): Promise<readonly VaultScopeUsage[]>
 		metadata(
 			scope: VaultMetadataScope,
 			options?: Omit<VaultListOptions, 'signal'>,

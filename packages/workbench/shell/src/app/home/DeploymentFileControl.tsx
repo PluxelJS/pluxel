@@ -1,34 +1,54 @@
+import { m } from '#i18n'
 import { Alert, Button, Group, Modal, Stack, Table, Text } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatPluginNodeReference } from '@pluxel/core'
 import { useState } from 'react'
 import { useRuntimeManagementClient } from '../../runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../managementQuery'
 import { refreshPluginReadModels } from '../plugins/pluginReadModels'
 
-export function DeploymentFileControl() {
-	const [opened, setOpened] = useState(false)
+export interface DeploymentFileControlProps {
+	trigger?: 'button' | 'none'
+	opened?: boolean
+	onOpenChange?: (opened: boolean) => void
+}
+
+export function DeploymentFileControl({
+	trigger = 'button',
+	opened: controlledOpened,
+	onOpenChange,
+}: DeploymentFileControlProps = {}) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const [uncontrolledOpened, setUncontrolledOpened] = useState(false)
+	const opened = controlledOpened ?? uncontrolledOpened
+	const setOpened = (next: boolean) => {
+		if (controlledOpened === undefined) setUncontrolledOpened(next)
+		onOpenChange?.(next)
+	}
 	return (
 		<>
-			<Button variant="default" onClick={() => setOpened(true)}>
-				部署文件
-			</Button>
-			<Modal size="lg" opened={opened} onClose={() => setOpened(false)} title="部署文件">
+			{trigger === 'button' ? (
+				<Button size="sm" variant="default" onClick={() => setOpened(true)}>
+					{m['home.deploymentButton']({}, opts)}
+				</Button>
+			) : null}
+			<Modal
+				size="lg"
+				opened={opened}
+				onClose={() => setOpened(false)}
+				title={m['home.deploymentModalTitle']({}, opts)}
+			>
 				{opened && <DeploymentFileReview />}
 			</Modal>
 		</>
 	)
 }
 
-const changeLabel = { added: '新增', changed: '修改', removed: '移除' }
-
-function policyValue(input?: boolean | string | number | null): string {
-	if (input === undefined) return '未声明'
-	if (input === null) return '清除'
-	return String(input)
-}
-
 function DeploymentFileReview() {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const { deployment } = useRuntimeManagementClient()
 	const cache = useQueryClient()
 	const state = useQuery({
@@ -52,6 +72,16 @@ function DeploymentFileReview() {
 			])
 		},
 	})
+	const changeLabel = {
+		added: m['home.deploymentAdded']({}, opts),
+		changed: m['home.deploymentChanged']({}, opts),
+		removed: m['home.deploymentRemoved']({}, opts),
+	}
+	const policyValue = (input?: boolean | string | number | null): string => {
+		if (input === undefined) return m['home.deploymentUndeclared']({}, opts)
+		if (input === null) return m['home.deploymentClear']({}, opts)
+		return String(input)
+	}
 	const result = adoption.data
 	const report =
 		result?.ok && result.value.report.core.status === 'committed'
@@ -82,8 +112,13 @@ function DeploymentFileReview() {
 				</Alert>
 			)}
 			{result?.ok && (
-				<Alert color={issues.length > 0 ? 'yellow' : 'green'} title="已采用部署文件">
-					<Text size="sm">配置变化涉及 {result.value.changedNodes.length} 个节点。</Text>
+				<Alert
+					color={issues.length > 0 ? 'yellow' : 'green'}
+					title={m['home.deploymentAdopted']({}, opts)}
+				>
+					<Text size="sm">
+						{m['home.deploymentChangedNodes']({ count: result.value.changedNodes.length }, opts)}
+					</Text>
 					{issues.length > 0 && (
 						<ul>
 							{issues.map((issue, index) => (
@@ -95,14 +130,16 @@ function DeploymentFileReview() {
 			)}
 			{pending ? (
 				<>
-					<Text fw={600}>待采用的修订 {pending.revision}</Text>
+					<Text fw={600}>
+						{m['home.deploymentPendingRevision']({ revision: pending.revision }, opts)}
+					</Text>
 					<Table.ScrollContainer minWidth={460}>
-						<Table aria-label="策略变更">
+						<Table aria-label={m['home.deploymentChangesAria']({}, opts)}>
 							<Table.Thead>
 								<Table.Tr>
-									<Table.Th>策略项</Table.Th>
-									<Table.Th>当前声明</Table.Th>
-									<Table.Th>待采用</Table.Th>
+									<Table.Th>{m['home.deploymentColItem']({}, opts)}</Table.Th>
+									<Table.Th>{m['home.deploymentColCurrent']({}, opts)}</Table.Th>
+									<Table.Th>{m['home.deploymentColPending']({}, opts)}</Table.Th>
 								</Table.Tr>
 							</Table.Thead>
 							<Table.Tbody>
@@ -123,7 +160,9 @@ function DeploymentFileReview() {
 								return (
 									<li key={reference}>
 										{reference} · {changeLabel[change]}
-										{paths.length > 0 && ' · ' + paths.map((path) => path.join(' / ')).join('、')}
+										{paths.length > 0 &&
+											' · ' +
+												paths.map((path) => path.join(' / ')).join(locale === 'en' ? ', ' : '、')}
 									</li>
 								)
 							})}
@@ -136,8 +175,8 @@ function DeploymentFileReview() {
 				!result?.ok && (
 					<Text size="sm">
 						{state.data?.document.state === 'session'
-							? '当前使用会话配置。'
-							: '没有待采用的部署策略。'}
+							? m['home.deploymentSessionMode']({}, opts)
+							: m['home.deploymentNoPending']({}, opts)}
 					</Text>
 				)
 			)}
@@ -153,7 +192,7 @@ function DeploymentFileReview() {
 						void preview.refetch()
 					}}
 				>
-					刷新预览
+					{m['home.deploymentRefreshPreview']({}, opts)}
 				</Button>
 				{pending && (
 					<Button
@@ -162,7 +201,7 @@ function DeploymentFileReview() {
 						disabled={preview.isFetching}
 						onClick={() => adoption.mutate(pending.revision)}
 					>
-						采用此修订
+						{m['home.deploymentAdoptRevision']({}, opts)}
 					</Button>
 				)}
 			</Group>

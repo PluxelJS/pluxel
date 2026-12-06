@@ -269,7 +269,9 @@ describe('plugin state within native documents', () => {
 		expect(inspector.getParent()!.getId()).toBe('border_right')
 		expect(inspector.isEnableClose()).toBe(false)
 		expect(inspector.isEnableDrag()).toBe(false)
-		expect((initial.getNodeById('border_bottom') as BorderNode).getChildren()).toHaveLength(0)
+		expect(
+			(initial.getNodeById('border_bottom') as BorderNode).getChildren().map((n) => n.getId()),
+		).toEqual(['console-logs'])
 		const first = await openDocument(workspace, `/plugins/${firstRoute}`)
 		const documentContainer = workspace.workbench.getDocument(first)!.containerId!
 		for (const id of ['navigation', 'plugin-inspector']) {

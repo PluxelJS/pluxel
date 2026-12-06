@@ -78,6 +78,7 @@ export function bindWorkbenchManagement(
 			readOverview: method(input.security, 'readOverview'),
 			listEvents: method(input.security, 'listEvents'),
 			vault: Object.freeze({
+				scopes: method(input.security.vault, 'scopes'),
 				metadata: method(input.security.vault, 'metadata'),
 				unlock: method(input.security.vault, 'unlock'),
 				ensureHostKey: method(input.security.vault, 'ensureHostKey'),

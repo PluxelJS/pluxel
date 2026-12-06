@@ -1,8 +1,10 @@
+import { m } from '#i18n'
 import { Alert, Anchor, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import { useQuery } from '@tanstack/react-query'
 import { ErrorState } from '../../components'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys } from '../managementQuery'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
 import { RefreshAction } from '../workbench/RefreshAction'
@@ -10,6 +12,8 @@ import { OutboundHttpEditor } from './OutboundHttpEditor'
 import { buildOutboundHttpActivityHref } from './paths'
 
 export function OutboundHttpSettings({ owner }: { owner: PluginNodeAddress | null }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const query = useQuery({
 		queryKey: managementQueryKeys.outboundHttpScope(owner),
@@ -22,10 +26,12 @@ export function OutboundHttpSettings({ owner }: { owner: PluginNodeAddress | nul
 			<Stack gap="md">
 				<Group gap="sm">
 					<Title order={2} size="h4">
-						{owner ? '节点出站策略' : '宿主出站策略'}
+						{owner
+							? m['outbound.nodePolicyTitle']({}, opts)
+							: m['outbound.hostPolicyTitle']({}, opts)}
 					</Title>
 					<RefreshAction
-						label="刷新出站设置"
+						label={m['outbound.refreshSettings']({}, opts)}
 						loading={query.isFetching}
 						onClick={() => void query.refetch()}
 					/>
@@ -35,14 +41,16 @@ export function OutboundHttpSettings({ owner }: { owner: PluginNodeAddress | nul
 							to={buildOutboundHttpActivityHref(owner)}
 							size="sm"
 						>
-							{snapshot.records === 'summary' ? '本节点联网摘要' : '本节点联网记录'}
+							{snapshot.records === 'summary'
+								? m['outbound.nodeSummaryLink']({}, opts)
+								: m['outbound.nodeRecordsLink']({}, opts)}
 						</Anchor>
 					)}
 				</Group>
 				{snapshot ? (
 					<>
 						{query.isRefetchError && (
-							<Alert color="red" title="刷新出站设置失败">
+							<Alert color="red" title={m['outbound.refreshSettingsFailed']({}, opts)}>
 								{runtimeErrorMessage(query.error)}
 							</Alert>
 						)}
@@ -50,7 +58,7 @@ export function OutboundHttpSettings({ owner }: { owner: PluginNodeAddress | nul
 							<OutboundHttpEditor snapshot={snapshot} />
 						) : (
 							<Text size="sm" c="dimmed">
-								此宿主的出站传输由部署声明决定。
+								{m['outbound.unmanagedSettings']({}, opts)}
 							</Text>
 						)}
 					</>
@@ -58,12 +66,12 @@ export function OutboundHttpSettings({ owner }: { owner: PluginNodeAddress | nul
 					<Group role="status">
 						<Loader size="sm" />
 						<Text size="sm" c="dimmed">
-							正在读取出站设置…
+							{m['outbound.loadingSettings']({}, opts)}
 						</Text>
 					</Group>
 				) : (
 					<ErrorState
-						title="出站设置不可用"
+						title={m['outbound.unavailableSettings']({}, opts)}
 						message={runtimeErrorMessage(query.error)}
 						onRetry={() => void query.refetch()}
 					/>

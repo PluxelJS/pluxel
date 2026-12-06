@@ -1011,6 +1011,33 @@ export class VaultService {
 		}
 	}
 
+	/** Side-effect-free count of present KV records and blobs for one scope without disclosing names or values. */
+	async countScope(
+		id: string,
+		signal?: AbortSignal,
+	): Promise<Readonly<{ kvCount: number; blobCount: number }>> {
+		const bound = this.overlays.get(id)
+		let kvKeys: Iterable<string> = []
+		const existing = this.scopes.get(id)
+		if (existing?.loaded) {
+			kvKeys = Object.keys(existing.state.kv)
+		} else if (this.mount) {
+			const { bytes } = await vaultIo(() => this.mount!.readState(id), signal)
+			if (bytes) {
+				const decoded = await vaultIo(() => this.mount!.decodeState(id, bytes), signal)
+				kvKeys = Object.keys(decoded.kv)
+			}
+		} else if (this.release) {
+			const sealed = this.release.namespaces.get(id)
+			if (sealed) kvKeys = Object.keys(sealed.kv)
+		}
+		const kvCount = new Set([...kvKeys, ...(bound?.keys() ?? [])]).size
+		const blobs = await this.blobNames(id, signal)
+		const blobCount = blobs.length
+		checkVaultSignal(signal)
+		return Object.freeze({ kvCount, blobCount })
+	}
+
 	inventory(id: string, scope: Pick<VaultMetadataScope, 'kv' | 'blobs'>, signal: AbortSignal) {
 		return this.audited(
 			'metadata',

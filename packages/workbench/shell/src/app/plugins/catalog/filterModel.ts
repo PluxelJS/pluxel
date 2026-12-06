@@ -4,12 +4,14 @@ export type StatusFilterState = {
 	running: boolean
 	stopped: boolean
 	unavailable: boolean
+	attentionOnly?: boolean
 }
 
 export const DEFAULT_STATUS_FILTER: StatusFilterState = {
 	running: true,
 	stopped: true,
 	unavailable: true,
+	attentionOnly: false,
 }
 
 type SearchablePluginStatus = {
@@ -23,6 +25,9 @@ type SearchablePluginStatus = {
 	recentUpdateSearchTerms?: readonly string[]
 	availability?: 'available' | 'unavailable'
 	lifecycleState?: 'running' | 'stopped'
+	desiredState?: 'running' | 'stopped'
+	failureLabel?: string
+	recentUpdateWarningLabel?: string
 }
 
 export function hasActiveSearchTokens(tokens: SearchTokens): boolean {
@@ -35,11 +40,21 @@ export function hasActiveSearchTokens(tokens: SearchTokens): boolean {
 }
 
 export function hasActiveStatusFilter(filter: StatusFilterState): boolean {
-	return !filter.running || !filter.stopped || !filter.unavailable
+	return !filter.running || !filter.stopped || !filter.unavailable || Boolean(filter.attentionOnly)
 }
 
 export function matchesGroupSearch(name: string, tokens: SearchTokens): boolean {
 	return tokens.plain.length > 0 && tokens.plain.every((term) => name.toLowerCase().includes(term))
+}
+
+export function pluginNeedsAttention(status: SearchablePluginStatus | undefined): boolean {
+	if (!status) return false
+	return Boolean(
+		status.failureLabel ||
+		status.recentUpdateWarningLabel ||
+		status.availability === 'unavailable' ||
+		(status.desiredState === 'running' && status.lifecycleState !== 'running'),
+	)
 }
 
 export function matchesPluginSearch(
@@ -58,6 +73,8 @@ export function matchesPluginSearch(
 		...(status?.executionSearchTerms ?? []),
 		...(status?.recentUpdateSearchTerms ?? []),
 	].map((field) => field.toLowerCase())
+
+	if (filter.attentionOnly && !pluginNeedsAttention(status)) return false
 
 	const available = status?.availability !== 'unavailable'
 	const running = available && status?.lifecycleState === 'running'

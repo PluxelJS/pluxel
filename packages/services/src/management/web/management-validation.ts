@@ -2274,6 +2274,32 @@ export function parseSecurityAuditEvents(input: unknown): readonly SecurityAudit
 	)
 }
 
+export function parseVaultScopeUsages(
+	input: unknown,
+): readonly import('@pluxel/core/vault').VaultScopeUsage[] {
+	const list = rootArray(input, 'vault scopes')
+	return Object.freeze(
+		list.map((item, index) => {
+			const label = `vault scopes[${index}]`
+			const row = object(item, label)
+			shape(row, ['owner', 'kvCount', 'blobCount', 'active'], ['namespace'], label)
+			const namespace =
+				row.namespace === undefined ? undefined : text(row.namespace, `${label}.namespace`)
+			const kvCount =
+				row.kvCount === null ? null : nonNegativeInteger(row.kvCount, `${label}.kvCount`)
+			const blobCount =
+				row.blobCount === null ? null : nonNegativeInteger(row.blobCount, `${label}.blobCount`)
+			return Object.freeze({
+				owner: nodeAddress(row.owner, `${label}.owner`),
+				...(namespace === undefined ? {} : { namespace }),
+				kvCount,
+				blobCount,
+				active: boolean(row.active, `${label}.active`),
+			})
+		}),
+	)
+}
+
 export function parseVaultMetadata(input: unknown): import('@pluxel/core/vault').VaultMetadata {
 	const scope = rootRecord(input, 'vault metadata')
 	shape(scope, [], ['kv', 'blobs'], 'vault metadata')

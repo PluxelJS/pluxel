@@ -3,7 +3,7 @@ import { requirePluginService } from '@pluxel/core/internal'
 import { createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
 import { expect, test, vi } from 'vitest'
-import { arrayMeta, extractFormFields, numberMeta, picklistMeta } from 'valibot-form'
+import { arrayMeta, extractFormFields, formMeta, numberMeta, picklistMeta } from 'valibot-form'
 import * as v from 'valibot'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
@@ -186,4 +186,53 @@ test('keeps separate occurrences of the same Part isolated across Plugin and RPC
 	expect(requirePluginService(host.ctx).getInstance(owner)).toBe(instance)
 	expect(instance.east.config.labels.description).toBe('east only')
 	expect(instance.west.config.labels.description).toBe('west only')
+})
+
+test('compiles localized section titles and field metadata by requested locale', () => {
+	const LocalizedPartSchema = v.pipe(
+		v.object({
+			mode: v.pipe(
+				v.picklist(['fast', 'safe']),
+				formMeta({ title: { 'zh-CN': '运行模式', en: 'Run Mode' } }),
+				picklistMeta({
+					labels: {
+						fast: { 'zh-CN': '快速', en: 'Fast' },
+						safe: { 'zh-CN': '安全', en: 'Safe' },
+					},
+				}),
+			),
+		}),
+		formMeta({
+			title: { 'zh-CN': '缓存设置', en: 'Cache Settings' },
+			description: { 'zh-CN': '局部缓存参数', en: 'Local cache parameters' },
+		}),
+	)
+
+	const zhPlan = compileConfigPresentationPlanV3(
+		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
+		{ locale: 'zh-CN' },
+	)
+	const enPlan = compileConfigPresentationPlanV3(
+		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
+		{ locale: 'en' },
+	)
+
+	expect(zhPlan.sections[0]).toMatchObject({
+		path: ['cache'],
+		title: '缓存设置',
+		description: '局部缓存参数',
+	})
+	expect(zhPlan.sections[0]?.fields[0]).toMatchObject({
+		meta: { label: '运行模式' },
+		labels: { fast: '快速', safe: '安全' },
+	})
+	expect(enPlan.sections[0]).toMatchObject({
+		path: ['cache'],
+		title: 'Cache Settings',
+		description: 'Local cache parameters',
+	})
+	expect(enPlan.sections[0]?.fields[0]).toMatchObject({
+		meta: { label: 'Run Mode' },
+		labels: { fast: 'Fast', safe: 'Safe' },
+	})
 })

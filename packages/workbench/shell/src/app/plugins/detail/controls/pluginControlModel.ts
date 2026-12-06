@@ -1,3 +1,4 @@
+import { baseLocale, m, type Locale } from '#i18n'
 import { pluginNodeAddressEqual } from '@pluxel/core'
 import type {
 	PluginControlMutationSuccess,
@@ -17,25 +18,39 @@ export type PluginLifecycleOutcomePresentation = Readonly<{
 	diagnosticText?: string
 }>
 
-const ACTIVATION_REASON_LABEL: Record<
-	Exclude<PluginStatusEntry['activationReason'], null>,
-	string
-> = {
-	'auto-start': '自动启动',
-	session: '本次会话',
-	dependency: '依赖协调',
+function activationReasonLabel(
+	reason: Exclude<PluginStatusEntry['activationReason'], null>,
+	locale: Locale,
+): string {
+	const opts = { locale }
+	switch (reason) {
+		case 'auto-start':
+			return m['plugin.activation.autoStart']({}, opts)
+		case 'session':
+			return m['plugin.activation.session']({}, opts)
+		case 'dependency':
+			return m['plugin.activation.dependency']({}, opts)
+	}
 }
 
-const SESSION_INTENT_LABEL: Record<PluginStatusEntry['sessionIntent'], string> = {
-	inherit: '跟随自动启动策略',
-	run: '本次会话保持运行',
-	stop: '本次会话保持停止',
+function sessionIntentLabel(intent: PluginStatusEntry['sessionIntent'], locale: Locale): string {
+	const opts = { locale }
+	switch (intent) {
+		case 'inherit':
+			return m['plugin.activation.sessionInherit']({}, opts)
+		case 'run':
+			return m['plugin.activation.sessionRun']({}, opts)
+		case 'stop':
+			return m['plugin.activation.sessionStop']({}, opts)
+	}
 }
 
 export function describePluginControl(
 	status: PluginStatusEntry,
 	pending: PluginControlPending = null,
+	locale: Locale = baseLocale,
 ) {
+	const opts = { locale }
 	const available = status.availability === 'available'
 	const running = status.lifecycleState === 'running'
 	const wantsRunning = status.desiredState === 'running'
@@ -50,17 +65,17 @@ export function describePluginControl(
 	)
 	const statusLabel = failure
 		? failure.code === 'dependency-blocked'
-			? '依赖阻塞'
+			? m['plugin.status.dependencyBlocked']({}, opts)
 			: failure.code === 'drain-failed'
-				? '停止异常'
-				: '启动失败'
+				? m['plugin.status.drainFailed']({}, opts)
+				: m['plugin.status.startFailed']({}, opts)
 		: !available
-			? '不可用'
+			? m['plugin.status.unavailable']({}, opts)
 			: running
-				? '运行中'
+				? m['plugin.status.running']({}, opts)
 				: wantsRunning
-					? '等待启动'
-					: '已停止'
+					? m['plugin.status.waitingStart']({}, opts)
+					: m['plugin.status.stopped']({}, opts)
 	const statusTone: PluginStatusTone = failure
 		? 'red'
 		: !available
@@ -71,7 +86,11 @@ export function describePluginControl(
 					? 'yellow'
 					: 'gray'
 	const primaryCommand: PluginLifecycleCommand = running ? 'restart' : 'start'
-	const primaryLabel = running ? '重启' : wantsRunning ? '重试启动' : '启动'
+	const primaryLabel = running
+		? m['plugin.restartAction']({}, opts)
+		: wantsRunning
+			? m['plugin.retryStartAction']({}, opts)
+			: m['plugin.startAction']({}, opts)
 	const primaryTone = running ? 'blue' : wantsRunning ? 'orange' : 'green'
 
 	return Object.freeze({
@@ -84,13 +103,20 @@ export function describePluginControl(
 			? failure.message
 			: !available
 				? wantsRunning
-					? '当前 Plugin node 不可用，无法启动；仍可停止以清除本次会话运行意图'
-					: '当前 Plugin node 不可用，无法启动或重启'
+					? m['plugin.activation.unavailableWantsRun']({}, opts)
+					: m['plugin.activation.unavailableStopped']({}, opts)
 				: running
-					? `由${status.activationReason ? ACTIVATION_REASON_LABEL[status.activationReason] : '运行时协调'}激活`
+					? m['plugin.activation.activatedBy'](
+							{
+								reason: status.activationReason
+									? activationReasonLabel(status.activationReason, locale)
+									: m['plugin.activation.runtime']({}, opts),
+							},
+							opts,
+						)
 					: wantsRunning
-						? '运行时仍期望该 Plugin 运行，可重试启动或停止本次会话意图'
-						: '当前会话不要求该 Plugin 运行',
+						? m['plugin.activation.wantsRunHint']({}, opts)
+						: m['plugin.activation.stoppedHint']({}, opts),
 		primaryCommand,
 		primaryLabel,
 		primaryTone,
@@ -98,15 +124,19 @@ export function describePluginControl(
 		canStartOrRestart: available && pending === null,
 		canStop: pending === null && (running || wantsRunning),
 		canChangeAutoStart: available || status.autoStart,
-		autoStartActionLabel: status.autoStart ? '关闭自动启动' : '开启自动启动',
+		autoStartActionLabel: status.autoStart
+			? m['plugin.activation.autoStartOffAction']({}, opts)
+			: m['plugin.activation.autoStartOnAction']({}, opts),
 		autoStartDescription: status.autoStart
-			? '宿主启动时自动请求运行；关闭不会停止当前会话'
-			: '宿主启动时不自动运行；仍可单独启动当前会话',
-		sessionIntentLabel: SESSION_INTENT_LABEL[status.sessionIntent],
-		desiredStateLabel: wantsRunning ? '期望运行' : '期望停止',
+			? m['plugin.activation.autoStartOnDesc']({}, opts)
+			: m['plugin.activation.autoStartOffDesc']({}, opts),
+		sessionIntentLabel: sessionIntentLabel(status.sessionIntent, locale),
+		desiredStateLabel: wantsRunning
+			? m['plugin.activation.desiredRun']({}, opts)
+			: m['plugin.activation.desiredStop']({}, opts),
 		activationReasonLabel: status.activationReason
-			? ACTIVATION_REASON_LABEL[status.activationReason]
-			: '无',
+			? activationReasonLabel(status.activationReason, locale)
+			: m['common.none']({}, opts),
 	})
 }
 
@@ -116,7 +146,9 @@ export function describePluginLifecycleOutcome(
 	result:
 		| PluginControlMutationSuccess
 		| Extract<PluginControlMutationFailure, { code: 'lifecycle_failed' }>,
+	locale: Locale = baseLocale,
 ): PluginLifecycleOutcomePresentation {
+	const opts = { locale }
 	const report = result.report.core
 	const issue =
 		report.status === 'committed'
@@ -131,14 +163,20 @@ export function describePluginLifecycleOutcome(
 			result.report.reconciliation[0]?.message ||
 			result.error
 		const partPath = issue?.error?.partPath
+		const sep = locale === 'en' ? ': ' : '：'
+		const partSuffix = partPath?.length
+			? locale === 'en'
+				? ` (PluginPart: ${partPath.join(' / ')})`
+				: `（PluginPart：${partPath.join(' / ')}）`
+			: ''
 		return Object.freeze({
 			title:
 				command === 'stop'
-					? 'Plugin 停止异常'
+					? m['plugin.outcome.stopError']({}, opts)
 					: command === 'restart'
-						? 'Plugin 重启失败'
-						: 'Plugin 启动失败',
-			message: `${pluginLabel}：${detail}${partPath?.length ? `（PluginPart：${partPath.join(' / ')}）` : ''}`,
+						? m['plugin.outcome.restartFailed']({}, opts)
+						: m['plugin.outcome.startFailed']({}, opts),
+			message: `${pluginLabel}${sep}${detail}${partSuffix}`,
 			color: 'red',
 			diagnosticText: JSON.stringify(
 				{
@@ -156,8 +194,10 @@ export function describePluginLifecycleOutcome(
 	const running = result.control.lifecycleState === 'running'
 	if (running !== expectedRunning) {
 		return Object.freeze({
-			title: '命令已提交，运行状态仍未收敛',
-			message: `${pluginLabel} 当前仍${running ? '在运行' : '未运行'}，请检查协调问题与依赖状态。`,
+			title: m['plugin.outcome.unconvergedTitle']({}, opts),
+			message: running
+				? m['plugin.outcome.unconvergedRunning']({ label: pluginLabel }, opts)
+				: m['plugin.outcome.unconvergedStopped']({ label: pluginLabel }, opts),
 			color: 'yellow',
 		})
 	}
@@ -165,10 +205,10 @@ export function describePluginLifecycleOutcome(
 	return Object.freeze({
 		title:
 			command === 'stop'
-				? 'Plugin 已停止'
+				? m['plugin.outcome.stopped']({}, opts)
 				: command === 'restart'
-					? 'Plugin 已重启'
-					: 'Plugin 已启动',
+					? m['plugin.outcome.restarted']({}, opts)
+					: m['plugin.outcome.started']({}, opts),
 		message: pluginLabel,
 		color: 'green',
 	})

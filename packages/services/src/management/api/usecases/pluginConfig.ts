@@ -83,7 +83,7 @@ function writeNestedField(
 export async function pluginConfigPresentation(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	options?: HostOperationOptions,
+	options?: HostOperationOptions & { readonly locale?: string },
 ): Promise<ConfigPresentationResult> {
 	const lookup = await lookupPluginConfig(ctx, owner, options)
 	if (lookup.ok === false) {
@@ -96,14 +96,19 @@ export async function pluginConfigPresentation(
 	const config = lookup.config
 	return {
 		ok: true,
-		plan: compileConfigPresentationPlanV3([
-			...(config.owner
-				? [{ path: [], fieldName: config.owner.fieldName, schema: config.owner.schema }]
-				: []),
-			...config.parts.flatMap(({ path, declaration }) =>
-				declaration ? [{ path, fieldName: declaration.fieldName, schema: declaration.schema }] : [],
-			),
-		]),
+		plan: compileConfigPresentationPlanV3(
+			[
+				...(config.owner
+					? [{ path: [], fieldName: config.owner.fieldName, schema: config.owner.schema }]
+					: []),
+				...config.parts.flatMap(({ path, declaration }) =>
+					declaration
+						? [{ path, fieldName: declaration.fieldName, schema: declaration.schema }]
+						: [],
+				),
+			],
+			options?.locale ? { locale: options.locale } : undefined,
+		),
 	}
 }
 

@@ -36,6 +36,7 @@ import { createAppRouter, readWorkbenchUiBasePath } from '../router'
 import { WorkbenchDocumentRoot, type WorkbenchDocumentState } from './document'
 import { PluginTool } from './PluginTools'
 import { PluginNavigation } from './PluginNavigation'
+import { ConsoleLogsTool } from './ConsoleLogsTool'
 import { notifyAndRecord } from '../notifications/notifyBridge'
 import { WorkspaceSnapshotStorage, WorkspaceRestoreError, workspaceStorageKey } from './snapshot'
 import { sidebarShortcutId } from '../../workbench/entry-link'
@@ -57,12 +58,19 @@ export const pluginInspectorTab = {
 	name: '插件面板',
 	component: 'pluxel.inspector',
 }
+export const consoleLogsTab = {
+	...navigationTab,
+	id: 'console-logs',
+	name: '实时日志',
+	component: 'pluxel.console-logs',
+}
 
 /** Documents stay in the center; auxiliary tools belong to their declared region. */
 function allowWorkspaceDrop(tabs: readonly TabNode[], target: Node, location: DockLocation) {
 	const regions: Record<string, string> = {
 		navigation: 'border_left',
 		'plugin-inspector': 'border_right',
+		'console-logs': 'border_bottom',
 	}
 	return tabs.every((tab) => {
 		const panel = readPanelIdentity(tab.toJson())
@@ -143,7 +151,11 @@ function validPanelLayout(model: Model) {
 					selected !== undefined &&
 					!ids.has(selected) &&
 					selected !==
-						(side === 'left' ? 'navigation' : side === 'right' ? 'plugin-inspector' : undefined)
+						(side === 'left'
+							? 'navigation'
+							: side === 'right'
+								? 'plugin-inspector'
+								: 'console-logs')
 				)
 					return false
 			}
@@ -175,7 +187,15 @@ const panelLayoutPolicy = {
 		}
 	},
 	allowsDrop(_model: Model, _drag: Node, target: Node, _location: DockLocation, index?: number) {
-		return !(['border_left', 'border_right'].includes(target.getId()) && index === 0)
+		if (['border_left', 'border_right'].includes(target.getId()) && index === 0) return false
+		if (
+			target.getId() === 'border_bottom' &&
+			index === 0 &&
+			target instanceof BorderNode &&
+			target.getChildren()[0]?.getId() === 'console-logs'
+		)
+			return false
+		return true
 	},
 }
 
@@ -219,10 +239,10 @@ export function defaultWorkspaceLayout(
 				type: 'border',
 				location: 'bottom',
 				show: false,
-				size: 240,
+				size: 260,
 				selected: -1,
 				enableDrop: true,
-				children: [],
+				children: [{ ...consoleLogsTab }],
 			},
 		],
 		layout: {
@@ -293,6 +313,7 @@ export class WorkspaceSession {
 				tools: {
 					'pluxel.navigation': { render: () => <PluginNavigation /> },
 					'pluxel.inspector': { render: () => <PluginTool /> },
+					'pluxel.console-logs': { render: () => <ConsoleLogsTool /> },
 				},
 				onIssue: ({ code, error }) => {
 					this.report(new Error(`${code}: ${String(error)}`, { cause: error }))
@@ -389,12 +410,13 @@ export class WorkspaceSession {
 							const archives: Record<string, { tabs: IJsonTabNode[]; selected?: string }> = {
 								...config.panelArchives,
 							}
+							const previousSelectedId = border.getSelectedNode()?.getId()
 							const tabs = border
 								.getChildren()
 								.filter((node) => node instanceof TabNode && readPanelIdentity(node.toJson()))
 								.map((node) => (node as TabNode).toJson())
 							if (config.panelOwner)
-								archives[config.panelOwner] = { tabs, selected: border.getSelectedNode()?.getId() }
+								archives[config.panelOwner] = { tabs, selected: previousSelectedId }
 							const restore = owner ? archives[owner] : undefined
 							if (owner) delete archives[owner]
 							for (const tab of tabs) {
@@ -413,15 +435,18 @@ export class WorkspaceSession {
 							}
 							const expanded = border.getSelected() >= 0
 							const updatedBorder = this.workbench.model.getNodeById(border.getId()) as BorderNode
+							const wasConsoleSelected = side === 'bottom' && previousSelectedId === 'console-logs'
 							const selectedId = restore
 								? restore.selected
-								: expanded
-									? side === 'right'
-										? 'plugin-inspector'
-										: side === 'left'
-											? 'navigation'
-											: undefined
-									: undefined
+								: wasConsoleSelected
+									? 'console-logs'
+									: expanded
+										? side === 'right'
+											? 'plugin-inspector'
+											: side === 'left'
+												? 'navigation'
+												: undefined
+										: undefined
 							this.check(
 								await this.workbench.dispatch(
 									Actions.updateNodeAttributes(updatedBorder.getId(), {
@@ -437,8 +462,19 @@ export class WorkspaceSession {
 								),
 							)
 						}
-						const show = this.panelAvailable(side)
 						const current = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
+						const show =
+							side === 'bottom'
+								? current.getSelected() >= 0 ||
+									(Boolean(owner) &&
+										current
+											.getChildren()
+											.some(
+												(node) =>
+													node instanceof TabNode &&
+													readPanelIdentity(node.toJson())?.owner === owner,
+											))
+								: this.panelAvailable(side)
 						if (current.isShowing() !== show)
 							this.check(
 								await this.workbench.dispatch(
@@ -528,6 +564,12 @@ export class WorkspaceSession {
 		if (side === 'right') return !!owner
 		if (side === 'left' && this.activeWorkspace() === 'plugins') return true
 		const border = this.workbench.model.getNodeById(`border_${side}`)
+		if (
+			side === 'bottom' &&
+			border instanceof BorderNode &&
+			border.getChildren().some((node) => node.getId() === 'console-logs')
+		)
+			return true
 		return (
 			!!owner &&
 			border instanceof BorderNode &&
@@ -567,10 +609,14 @@ export class WorkspaceSession {
 		const container = model.getNodeById(id)
 		if (!(container instanceof BorderNode))
 			throw new Error('保存的布局缺少工具区域，请恢复默认布局。')
+		const nextSelected = container.getSelected() >= 0 ? -1 : 0
 		this.check(
 			await this.workbench.dispatch(
 				Actions.updateNodeAttributes(id, {
-					selected: container.getSelected() >= 0 ? -1 : 0,
+					selected: nextSelected,
+					...(side === 'bottom'
+						? { show: nextSelected >= 0 || container.getChildren().length > 1 }
+						: {}),
 				}),
 			),
 		)

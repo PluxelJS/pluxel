@@ -80,6 +80,12 @@ export default defineConfig(({ mode }) => {
 								priority: 100,
 								entriesAware: true,
 							},
+							{
+								name: 'yaml-editor',
+								test: /[\\/]node_modules[\\/](?:@codemirror|@lezer|yaml)[\\/]/,
+								priority: 100,
+								entriesAware: true,
+							},
 							...createPluxelUiChunkGroups(),
 						],
 					},

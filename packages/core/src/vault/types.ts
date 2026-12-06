@@ -48,6 +48,17 @@ export type VaultMetadata = Readonly<{
 	blobs?: readonly string[]
 }>
 
+/** Read-only usage count for one Vault scope without disclosing key names or secret values. */
+export type VaultScopeUsage = VaultScope &
+	Readonly<{
+		/** Number of KV keys in this scope, or `null` when the Vault is locked. */
+		kvCount: number | null
+		/** Number of blobs in this scope, or `null` when the Vault is locked. */
+		blobCount: number | null
+		/** Whether this scope was accessed via `ctx.vault`, bindings, or provisioning in this process. */
+		active: boolean
+	}>
+
 type VaultReleaseEntry = VaultScope & Readonly<{ key: string }>
 export type VaultReleaseRecord = VaultReleaseEntry &
 	Readonly<

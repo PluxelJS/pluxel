@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { type PluginNodeAddress } from '@pluxel/core'
 import type {
 	ConfigPresentationPlanV3,
@@ -7,6 +7,7 @@ import type {
 	ConfigResultErr,
 } from '@pluxel/services/management/client'
 import { useRuntimeManagementClient, type RuntimeManagementClient } from '../../../runtime'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../../managementQuery'
 
 export type PluginConfigSection = ConfigPresentationPlanV3['sections'][number]
@@ -27,8 +28,9 @@ export type PluginConfigState = {
 async function readPresentation(
 	client: RuntimeManagementClient,
 	owner: PluginNodeAddress,
+	locale?: string,
 ): Promise<readonly PluginConfigSection[]> {
-	const result = await client.config.presentation(owner)
+	const result = await client.config.presentation(owner, locale ? { locale } : undefined)
 	if (!result.ok) {
 		if (result.code === 'presentation_not_found') return []
 		throw new Error(result.message ?? result.code)
@@ -64,13 +66,15 @@ export async function refreshPluginConfig(
 export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginConfigState {
 	const client = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
+	const locale = useOptionalAppLocale()
 	const presentation = useQuery({
 		queryKey: owner
-			? managementQueryKeys.pluginConfigPresentation(owner)
+			? managementQueryKeys.pluginConfigPresentation(owner, locale)
 			: [...managementQueryKeys.pluginConfigPresentations(), 'inactive'],
-		queryFn: () => readPresentation(client, requireOwner(owner)),
+		queryFn: () => readPresentation(client, requireOwner(owner), locale),
 		enabled: owner !== undefined,
 		staleTime: Number.POSITIVE_INFINITY,
+		placeholderData: keepPreviousData,
 	})
 	const saved = useQuery({
 		queryKey: owner
@@ -127,7 +131,10 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		refetch: async () => {
 			if (!owner) return
 			await Promise.all([
-				refetchManagementQuery(queryClient, managementQueryKeys.pluginConfigPresentation(owner)),
+				refetchManagementQuery(
+					queryClient,
+					managementQueryKeys.pluginConfigPresentation(owner, locale),
+				),
 				refreshPluginConfig(queryClient, owner),
 			])
 		},

@@ -1,6 +1,8 @@
+import { m } from '#i18n'
 import { ActionIcon, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
 import type { GroupConfig } from '../types'
 
 export function GroupEditorModal({
@@ -16,21 +18,31 @@ export function GroupEditorModal({
 	onReset?: () => void
 	onSubmit: (groups: GroupConfig[]) => void
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const isEn = locale === 'en'
 	const [draft, setDraft] = useState<GroupConfig[]>([])
 	useEffect(() => {
 		if (opened) setDraft(groups.map((group) => ({ ...group, pluginIds: [...group.pluginIds] })))
 	}, [opened, groups])
 	return (
-		<Modal opened={opened} onClose={onClose} title="编辑插件分组" centered>
+		<Modal
+			opened={opened}
+			onClose={onClose}
+			title={isEn ? 'Edit plugin groups' : '编辑插件分组'}
+			centered
+		>
 			<Stack gap="sm">
 				<Text size="sm" c="dimmed">
-					保存后固定当前分组。删除分组会将成员移回未分组；新插件继续按依赖自动归类。
+					{isEn
+						? 'Saving pins the current grouping. Deleting a group returns its members to Ungrouped; new plugins still auto-group by dependency.'
+						: '保存后固定当前分组。删除分组会将成员移回未分组；新插件继续按依赖自动归类。'}
 				</Text>
 				{draft.map((group) => (
 					<Group key={group.groupId} wrap="nowrap">
 						<TextInput
 							style={{ flex: 1 }}
-							aria-label="分组名称"
+							aria-label={m['nav.menu.renameGroup']({}, opts)}
 							value={group.name}
 							onChange={(event) => {
 								const name = event.currentTarget.value
@@ -44,7 +56,7 @@ export function GroupEditorModal({
 						<ActionIcon
 							variant="subtle"
 							color="red"
-							aria-label={`删除分组 ${group.name}`}
+							aria-label={`${m['catalog.deleteGroup']({}, opts)} ${group.name}`}
 							onClick={() =>
 								setDraft((previous) => previous.filter((item) => item.groupId !== group.groupId))
 							}
@@ -58,20 +70,24 @@ export function GroupEditorModal({
 					onClick={() =>
 						setDraft((previous) => [
 							...previous,
-							{ groupId: `manual:${crypto.randomUUID()}`, name: '新分组', pluginIds: [] },
+							{
+								groupId: `manual:${crypto.randomUUID()}`,
+								name: m['nav.menu.groupDefaultName']({}, opts),
+								pluginIds: [],
+							},
 						])
 					}
 				>
-					新增分组
+					{m['catalog.createGroup']({}, opts)}
 				</Button>
 				{onReset ? (
 					<Button variant="subtle" onClick={onReset}>
-						恢复自动分组
+						{isEn ? 'Restore automatic groups' : '恢复自动分组'}
 					</Button>
 				) : null}
 				<Group justify="flex-end">
 					<Button variant="default" onClick={onClose}>
-						取消
+						{m['actions.cancel']({}, opts)}
 					</Button>
 					<Button
 						disabled={draft.some((group) => !group.name.trim())}
@@ -79,7 +95,7 @@ export function GroupEditorModal({
 							onSubmit(draft.map((group) => Object.assign({}, group, { name: group.name.trim() })))
 						}
 					>
-						保存
+						{m['common.save']({}, opts)}
 					</Button>
 				</Group>
 			</Stack>

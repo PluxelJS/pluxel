@@ -134,11 +134,20 @@
 		"valibot-form": "workspace:^"
 	},
 	"devDependencies": {
+		"@codemirror/autocomplete": "catalog:frontend",
+		"@codemirror/commands": "catalog:frontend",
+		"@codemirror/lang-yaml": "catalog:frontend",
+		"@codemirror/language": "catalog:frontend",
+		"@codemirror/lint": "catalog:frontend",
+		"@codemirror/search": "catalog:frontend",
+		"@codemirror/state": "catalog:frontend",
+		"@codemirror/view": "catalog:frontend",
 		"@dagrejs/dagre": "catalog:prod",
 		"@dnd-kit/core": "catalog:frontend",
 		"@dnd-kit/modifiers": "catalog:frontend",
 		"@dnd-kit/sortable": "catalog:frontend",
 		"@inlang/plugin-message-format": "catalog:dev",
+		"@lezer/highlight": "catalog:frontend",
 		"@mantine/core": "catalog:frontend",
 		"@mantine/hooks": "catalog:frontend",
 		"@mantine/modals": "catalog:frontend",
@@ -175,7 +184,8 @@
 		"typescript": "catalog:dev",
 		"vite": "catalog:build",
 		"vite-plus": "catalog:build",
-		"ws": "catalog:test"
+		"ws": "catalog:test",
+		"yaml": "catalog:prod"
 	},
 	"peerDependencies": {
 		"@mantine/core": "catalog:frontend",

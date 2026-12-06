@@ -1,10 +1,11 @@
+import { baseLocale, type Locale } from '#i18n'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { PluginControlBatchResult } from '@pluxel/services/management/client'
 
 type FailedBatch = Extract<PluginControlBatchResult, { ok: false }>
 type Operation = 'auto-start' | 'lifecycle'
 
-const titles: Record<Operation, Record<FailedBatch['status'], string>> = {
+const titlesZh: Record<Operation, Record<FailedBatch['status'], string>> = {
 	'auto-start': {
 		unknown: '自动启动策略应用结果待核对',
 		'applied-with-issues': '自动启动策略已应用，运行协调存在问题',
@@ -19,12 +20,30 @@ const titles: Record<Operation, Record<FailedBatch['status'], string>> = {
 	},
 }
 
+const titlesEn: Record<Operation, Record<FailedBatch['status'], string>> = {
+	'auto-start': {
+		unknown: 'Auto-start policy update needs verification',
+		'applied-with-issues': 'Auto-start policy applied with reconciliation issues',
+		'partially-applied': 'Auto-start policy partially applied',
+		rejected: 'Auto-start policy update rejected',
+	},
+	lifecycle: {
+		unknown: 'Lifecycle command outcome needs verification',
+		'applied-with-issues': 'Lifecycle command applied with reconciliation issues',
+		'partially-applied': 'Lifecycle command partially applied',
+		rejected: 'Lifecycle command rejected',
+	},
+}
+
 /** Present the validated batch decision; retain its complete receipt for diagnosis. */
 export function describePluginControlBatchFailure(
 	operation: Operation,
 	batch: FailedBatch,
 	labelFor: (address: PluginNodeAddress) => string,
+	locale: Locale = baseLocale,
 ) {
+	const isEn = locale === 'en'
+	const titles = isEn ? titlesEn : titlesZh
 	const message =
 		'code' in batch
 			? batch.error
@@ -32,8 +51,12 @@ export function describePluginControlBatchFailure(
 					.filter((result) => result.ok === false)
 					.map((result) => {
 						const applied =
-							result.code === 'lifecycle_failed' && operation === 'auto-start' ? '策略已应用；' : ''
-						return `${labelFor(result.address)}：${applied}${result.error}`
+							result.code === 'lifecycle_failed' && operation === 'auto-start'
+								? isEn
+									? 'Policy applied; '
+									: '策略已应用；'
+								: ''
+						return `${labelFor(result.address)}${isEn ? ': ' : '：'}${applied}${result.error}`
 					})
 					.join('\n')
 	return {

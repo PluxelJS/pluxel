@@ -193,10 +193,14 @@ describe('home attention panel', () => {
 		expect(section.textContent).toContain('1 个异常 · 1 个等待启动')
 		expect(section.textContent).toContain('已恢复到上一版本')
 		expect(section.textContent).toContain('SyntaxError: boom')
-		expect([...container.querySelectorAll('button')].map((button) => button.textContent)).toContain(
-			'宿主执行参数',
+		const metric = container.querySelector<HTMLAnchorElement>(
+			'.plx-home__metric[data-tone="attention"]',
 		)
-		const metric = container.querySelector('.plx-home__metric[data-tone="attention"]')
 		expect(metric?.textContent).toContain('2')
+		expect(metric?.getAttribute('href')).toBe('/plugins?filter=attention')
+		const runningMetric = container.querySelector<HTMLAnchorElement>(
+			'.plx-home__metric[data-tone="running"]',
+		)
+		expect(runningMetric?.getAttribute('href')).toBe('/plugins?filter=running')
 	})
 })

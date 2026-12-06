@@ -350,7 +350,11 @@ describe('independent native plugin panel tabs', () => {
 		expect(session.isPanelOpen(changed)).toBe(false)
 		await open(session, changed)
 		expect(session.isPanelOpen(changed)).toBe(true)
-		expect(border(session, 'bottom').getChildren()).toHaveLength(0)
+		expect(
+			border(session, 'bottom')
+				.getChildren()
+				.map((n) => n.getId()),
+		).toEqual(['console-logs'])
 		expect(border(session, 'right').getSelectedNode()?.getId()).toBe(panelId(changed))
 		expect(border(session, 'right').getSelectedNode()?.getName()).toBe('New placement')
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:bottom_one`])
@@ -399,7 +403,11 @@ describe('independent native plugin panel tabs', () => {
 		const restored = new WorkspaceSession()
 		sessions.push(restored)
 		expect(restored.workbench.getDocuments()).toHaveLength(0)
-		expect(border(restored, 'bottom').getChildren()).toHaveLength(0)
+		expect(
+			border(restored, 'bottom')
+				.getChildren()
+				.map((n) => n.getId()),
+		).toEqual(['console-logs'])
 	})
 	it('permits panel reordering only in its declared border and rejects stale or foreign entries', async () => {
 		const { session } = await fixture()

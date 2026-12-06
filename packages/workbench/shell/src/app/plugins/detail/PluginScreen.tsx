@@ -1,7 +1,9 @@
+import { m } from '#i18n'
 import { Skeleton, Stack } from '@mantine/core'
 import { IconPuzzle } from '@tabler/icons-react'
 import { memo, useCallback, useMemo, useLayoutEffect } from 'react'
 import { EmptyState, ErrorState } from '../../../components'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { usePluginConfig } from '../config/usePluginConfig'
 import { PluginScopeProvider } from './context'
 import { RightPane } from './RightPane'
@@ -28,6 +30,8 @@ export interface PluginScreenProps {
 }
 
 export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginScreenProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const pathname = useCurrentPathname()
 	const search = usePluginDetailSearch()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -90,8 +94,8 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		return (
 			<EmptyState
 				icon={<IconPuzzle size={28} stroke={1.5} />}
-				title="请选择一个插件"
-				description="从左侧列表选择插件以查看详情。"
+				title={m['plugin.selectPromptTitle']({}, opts)}
+				description={m['plugin.selectPromptDesc']({}, opts)}
 				minHeight="100%"
 			/>
 		)
@@ -101,8 +105,8 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		return (
 			<EmptyState
 				icon={<IconPuzzle size={28} stroke={1.5} />}
-				title="插件不存在"
-				description={`未找到插件：${pluginRoute}`}
+				title={m['plugin.notFoundTitle']({}, opts)}
+				description={m['plugin.notFoundDesc']({ route: pluginRoute }, opts)}
 				minHeight="100%"
 			/>
 		)
@@ -111,8 +115,8 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 	if (error && !ready) {
 		return (
 			<ErrorState
-				title="加载失败"
-				message={error.message || '无法加载插件详情，请重试'}
+				title={m['plugin.loadErrorTitle']({}, opts)}
+				message={error.message || m['plugin.loadErrorFallback']({}, opts)}
 				onRetry={() => void refetch()}
 				minHeight="100%"
 			/>

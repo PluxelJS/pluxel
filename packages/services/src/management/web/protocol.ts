@@ -249,11 +249,17 @@ export type RuntimeJsonValue =
 	| { readonly [key: string]: RuntimeJsonValue }
 export type RuntimeJsonObject = Readonly<{ [key: string]: RuntimeJsonValue }>
 
+export type ConfigPresentationOptions = Readonly<{
+	locale?: string
+}>
+
 export type ConfigPresentationPlanV3 = Readonly<{
 	version: 3
 	sections: readonly Readonly<{
 		path: readonly string[]
 		fieldName: string
+		title?: string
+		description?: string
 		fields: readonly FieldNode[]
 	}>[]
 }>

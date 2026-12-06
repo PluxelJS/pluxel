@@ -26,12 +26,13 @@ import {
 	matchesPluginSearch,
 } from '../filterModel'
 import { parseSearchTokens } from '../searchTokens'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { DroppableContainer } from './components/DroppableContainer'
 import { FlatPluginList } from './components/FlatPluginList'
 import { GroupEditorModal } from './components/GroupEditorModal'
 import { GroupPlacementModal } from './components/GroupPlacementModal'
 import { GroupCard } from './components/GroupCard'
-import { SortableRow, type RowMeta } from './components/SortableRow'
+import { SortableRow, type PluginQuickAction, type RowMeta } from './components/SortableRow'
 import { cid, gid, iid } from './controllerModel'
 import { DENSITY, FILTERED_FLAT_VIRTUALIZE_THRESHOLD, type Density } from './constants'
 import type { GroupConfig, PluginStatuses } from './types'
@@ -65,6 +66,8 @@ type Props = {
 	activeIds?: string[]
 	selectedIds?: string[]
 	onSelectedIdsChange?: (ids: string[]) => void
+	onQuickAction?: (pid: string, action: PluginQuickAction) => void
+	busyIds?: ReadonlySet<string>
 	/** 紧凑度：默认 'compact' */
 	density?: Density
 	/** 上传中/锁定态：禁用拖拽和分组操作 */
@@ -105,11 +108,15 @@ export function PluginOrganizer({
 	activeIds,
 	selectedIds: controlledSelectedIds,
 	onSelectedIdsChange,
+	onQuickAction,
+	busyIds,
 	density = 'compact',
 	locked = false,
 	className,
 	style,
 }: Props) {
+	const locale = useOptionalAppLocale()
+	const isEn = locale === 'en'
 	const dh = DENSITY[density]
 	const effectiveStatusFilter = statusFilter ?? DEFAULT_STATUS_FILTER
 	const searchTokens = useMemo(() => parseSearchTokens(filterQuery), [filterQuery])
@@ -491,15 +498,29 @@ export function PluginOrganizer({
 					<div className="plx-pluginCatalog__sectionHeader">
 						<div className="plx-pluginCatalog__sectionHeading">
 							<Text size="xs" className="plx-pluginCatalog__sectionTitle">
-								{showFlatResults ? '筛选结果' : groups.length > 0 ? '未分组' : '全部插件'}
+								{showFlatResults
+									? isEn
+										? 'Filtered'
+										: '筛选结果'
+									: groups.length > 0
+										? isEn
+											? 'Ungrouped'
+											: '未分组'
+										: isEn
+											? 'All plugins'
+											: '全部插件'}
 							</Text>
 							<Text
 								size="xs"
 								className="plx-pluginCatalog__sectionMetric"
 								title={
 									showFlatResults
-										? `${flatVisibleRunning} 个运行中，共 ${flatVisibleIds.length} 个筛选结果`
-										: `${visibleUngroupedRunning} 个运行中，共 ${visibleUngrouped.length} 个插件`
+										? isEn
+											? `${flatVisibleRunning} running of ${flatVisibleIds.length} results`
+											: `${flatVisibleRunning} 个运行中，共 ${flatVisibleIds.length} 个筛选结果`
+										: isEn
+											? `${visibleUngroupedRunning} running of ${visibleUngrouped.length} plugins`
+											: `${visibleUngroupedRunning} 个运行中，共 ${visibleUngrouped.length} 个插件`
 								}
 							>
 								{showFlatResults
@@ -508,9 +529,9 @@ export function PluginOrganizer({
 							</Text>
 						</div>
 						<Box className="plx-pluginCatalog__sectionActions">
-							<CatalogTooltip label="编辑分组" withinPortal>
+							<CatalogTooltip label={isEn ? 'Edit groups' : '编辑分组'} withinPortal>
 								<ActionIcon
-									aria-label="编辑分组"
+									aria-label={isEn ? 'Edit groups' : '编辑分组'}
 									size="sm"
 									variant="subtle"
 									disabled={locked || isFiltering}
@@ -521,24 +542,32 @@ export function PluginOrganizer({
 							</CatalogTooltip>
 							{selectedCount > 0 ? (
 								<>
-									<CatalogTooltip label="移动到其他分组" withinPortal withArrow>
+									<CatalogTooltip
+										label={isEn ? 'Move to group' : '移动到其他分组'}
+										withinPortal
+										withArrow
+									>
 										<ActionIcon
 											size="sm"
 											variant="light"
 											onClick={() => setPlacementModalOpen(true)}
 											disabled={locked}
-											aria-label="移动到分组"
+											aria-label={isEn ? 'Move to group' : '移动到分组'}
 										>
 											<IconArrowsShuffle size={14} />
 										</ActionIcon>
 									</CatalogTooltip>
-									<CatalogTooltip label="移回未分组" withinPortal withArrow>
+									<CatalogTooltip
+										label={isEn ? 'Move to ungrouped' : '移回未分组'}
+										withinPortal
+										withArrow
+									>
 										<ActionIcon
 											size="sm"
 											variant="light"
 											onClick={() => moveSelectedPlugins('ROOT_UNGROUPED')}
 											disabled={locked}
-											aria-label="移回未分组"
+											aria-label={isEn ? 'Move to ungrouped' : '移回未分组'}
 										>
 											<IconFolderMinus size={14} />
 										</ActionIcon>
@@ -559,12 +588,30 @@ export function PluginOrganizer({
 							activeSet={activeSet}
 							focusedId={focusedId}
 							onSelect={handleRowSelect}
+							onQuickAction={onQuickAction}
+							busyIds={busyIds}
 							LinkComp={LinkComp}
 							getName={getName}
 							getMeta={getMeta}
 							dh={dh}
-							emptyLabel={isFiltering ? '没有匹配的插件。' : '暂无可显示的插件。'}
-							listLabel={isFiltering ? '筛选结果插件' : '平铺插件'}
+							emptyLabel={
+								isFiltering
+									? isEn
+										? 'No matching plugins.'
+										: '没有匹配的插件。'
+									: isEn
+										? 'No plugins to display.'
+										: '暂无可显示的插件。'
+							}
+							listLabel={
+								isFiltering
+									? isEn
+										? 'Filtered plugins'
+										: '筛选结果插件'
+									: isEn
+										? 'Flat plugin list'
+										: '平铺插件'
+							}
 						/>
 					) : (
 						<DroppableContainer
@@ -587,7 +634,15 @@ export function PluginOrganizer({
 									gap={0}
 									align="stretch"
 									role="list"
-									aria-label={groups.length > 0 ? '未分组插件' : '全部插件'}
+									aria-label={
+										groups.length > 0
+											? isEn
+												? 'Ungrouped plugins'
+												: '未分组插件'
+											: isEn
+												? 'All plugins'
+												: '全部插件'
+									}
 								>
 									{ungroupedDisplayOrder.map((id) => (
 										<SortableRow
@@ -600,6 +655,8 @@ export function PluginOrganizer({
 											selected={selectedSet.has(id)}
 											active={activeSet.has(id)}
 											onSelect={handleRowSelect}
+											onQuickAction={onQuickAction}
+											quickBusy={busyIds?.has(id)}
 											LinkComp={LinkComp}
 											dragDisabled={isFiltering || locked}
 											focused={focusedId === id}
@@ -634,10 +691,10 @@ export function PluginOrganizer({
 							<div className="plx-pluginCatalog__sectionHeader">
 								<div className="plx-pluginCatalog__sectionHeading">
 									<Text size="xs" className="plx-pluginCatalog__sectionTitle">
-										插件分类
+										{isEn ? 'Groups' : '插件分类'}
 									</Text>
 									<Text size="xs" className="plx-pluginCatalog__sectionMetric">
-										{visibleGroups.length} 个
+										{isEn ? `${visibleGroups.length}` : `${visibleGroups.length} 个`}
 									</Text>
 								</div>
 							</div>
@@ -654,7 +711,7 @@ export function PluginOrganizer({
 										<Stack gap={2} align="stretch" py={2}>
 											{visibleGroups.length === 0 ? (
 												<Text c="dimmed" size="xs" pl="xs">
-													没有匹配当前筛选的分类。
+													{isEn ? 'No groups match current filter.' : '没有匹配当前筛选的分类。'}
 												</Text>
 											) : (
 												visibleGroups.map((g) => {
@@ -671,6 +728,8 @@ export function PluginOrganizer({
 															selectedSet={selectedSet}
 															activeSet={activeSet}
 															onSelect={handleRowSelect}
+															onQuickAction={onQuickAction}
+															busyIds={busyIds}
 															focusedId={focusedId}
 															LinkComp={LinkComp}
 															sortableId={gid(g.groupId)}

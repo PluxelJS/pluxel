@@ -11,6 +11,7 @@ export {
 	type SecurityOverview,
 	type RuntimeSecurityClient,
 	type VaultAdminState,
+	type VaultScopeUsage,
 } from './web/security'
 export type {
 	LogFilter,

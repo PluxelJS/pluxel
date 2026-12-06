@@ -182,6 +182,7 @@ beforeEach(() => {
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				scopes: vi.fn(async () => []),
 				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey: vi.fn(),
@@ -313,27 +314,21 @@ describe('Plugin host navigation through the authenticated native App', () => {
 		const openCount = vi.mocked(session.openEntry).mock.calls.length
 		const menu = container.querySelector<HTMLButtonElement>('.plx-workspace__workspace-menu')!
 		const appearance = container.querySelector<HTMLButtonElement>('[aria-label="外观"]')!
+		const language = container.querySelector<HTMLButtonElement>('.plx-workspace__language-button')!
 		expect(input.dataset.locale).toBe('zh-CN')
 		expect(menu.textContent).toContain('工作区')
-		expect(container.querySelector('button[aria-label="语言"]')).toBeNull()
+		expect(language).not.toBeNull()
+		expect(
+			language.compareDocumentPosition(appearance) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy()
 		input.value = 'retain this draft'
 
-		await act(async () => appearance.click())
-		const english = await vi.waitFor(() => {
-			const panel = document.getElementById(appearance.getAttribute('aria-controls')!)
-			const choice = panel?.querySelector<HTMLInputElement>('input[type="radio"][value="en"]')
-			expect(choice).toBeDefined()
-			return choice!
-		})
-		const accent = document.querySelector('[aria-label="主题色：靛蓝"]')!
-		expect(accent.compareDocumentPosition(english) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-		await act(async () => english.click())
+		await act(async () => language.click())
 		await vi.waitFor(() => expect(input.dataset.locale).toBe('en'))
 
 		expect(menu.textContent).toContain('Workspace')
 		expect(appearance.getAttribute('aria-label')).toBe('Appearance')
-		expect(accent.getAttribute('aria-label')).toBe('Accent color: Indigo')
-		expect(english.checked).toBe(true)
+		expect(language.textContent).toContain('EN')
 		expect(document.documentElement.lang).toBe('en')
 		expect(JSON.parse(window.localStorage.getItem('pluxel-workbench-locale')!)).toBe('en')
 		expect(host.facade.locale).toBe('en')

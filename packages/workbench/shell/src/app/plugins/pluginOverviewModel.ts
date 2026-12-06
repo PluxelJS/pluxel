@@ -1,3 +1,4 @@
+import { baseLocale, m, type Locale } from '#i18n'
 import type {
 	PluginCatalogSection,
 	PluginCatalogSnapshot,
@@ -90,11 +91,19 @@ export function readPluginPolicyTarget(
 
 export function describePluginPolicyTarget(
 	value: ReturnType<typeof readPluginPolicyTarget>,
+	locale: Locale = baseLocale,
 ): string {
-	if (!value) return '正在读取运行策略'
-	const source = { declared: '宿主声明', saved: '保存输入', default: '默认值' }[value.source]
-	const shadowed = value.shadowed ? ' · 保存值被覆盖' : ''
-	return `${value.mode} · ${source}${shadowed} · ${value.canWrite ? '可修改' : '生效值不可修改'}`
+	const opts = { locale }
+	if (!value) return m['plugin.policy.loading']({}, opts)
+	const source = {
+		declared: m['plugin.policy.sourceDeclared']({}, opts),
+		saved: m['plugin.policy.sourceSaved']({}, opts),
+		default: m['plugin.policy.sourceDefault']({}, opts),
+	}[value.source]
+	const shadowed = value.shadowed ? ` · ${m['plugin.policy.shadowed']({}, opts)}` : ''
+	return `${value.mode} · ${source}${shadowed} · ${
+		value.canWrite ? m['plugin.policy.writable']({}, opts) : m['plugin.policy.readonly']({}, opts)
+	}`
 }
 
 const LIFECYCLE_FAILURES = new Set<string>([
@@ -106,32 +115,59 @@ const LIFECYCLE_FAILURES = new Set<string>([
 ])
 
 export type PluginAttention = Readonly<{
-	tone: 'error' | 'pending'
-	label: '接入异常' | '运行异常' | '依赖阻塞' | '装配问题' | '不可用' | '等待启动'
+	tone: 'error' | 'pending' | 'warning'
+	label: string
 	message: string | null
 }>
+
+/** True when the plugin is blocked, failed, unavailable, or waiting to start (excludes non-blocking diagnostics on healthy running plugins). */
+export function isBlockingAttention(attention: PluginAttention | null): boolean {
+	return attention !== null && attention.tone !== 'warning'
+}
 
 /** Why a Plugin needs an operator's attention, or `null` when its runtime facts agree. */
 export function pluginAttention(
 	plugin: Pick<PluginStatusEntry, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
+	locale: Locale = baseLocale,
 ): PluginAttention | null {
-	const failure = plugin.issues.find((issue) => LIFECYCLE_FAILURES.has(issue.code))
+	const opts = { locale }
+	const issues = plugin.issues ?? []
+	const failure = issues.find((issue) => LIFECYCLE_FAILURES.has(issue.code))
 	if (failure)
 		return {
 			tone: 'error',
-			label: failure.code === 'dependency-blocked' ? '依赖阻塞' : '运行异常',
+			label:
+				failure.code === 'dependency-blocked'
+					? m['plugin.status.dependencyBlocked']({}, opts)
+					: m['plugin.status.runtimeError']({}, opts),
 			message: failure.message,
 		}
-	const attachment = plugin.issues.find(
+	const attachment = issues.find(
 		(issue) =>
 			issue.code === 'attachment-setup-failed' || issue.code === 'attachment-cleanup-failed',
 	)
-	if (attachment) return { tone: 'error', label: '接入异常', message: attachment.message }
+	if (attachment)
+		return {
+			tone: 'error',
+			label: m['plugin.status.attachmentError']({}, opts),
+			message: attachment.message,
+		}
 	if (plugin.availability === 'unavailable')
-		return { tone: 'error', label: '不可用', message: plugin.issues[0]?.message ?? null }
-	if (plugin.issues[0])
-		return { tone: 'error', label: '装配问题', message: plugin.issues[0].message }
+		return {
+			tone: 'error',
+			label: m['plugin.status.unavailable']({}, opts),
+			message: issues[0]?.message ?? null,
+		}
+	if (issues[0])
+		return {
+			tone:
+				plugin.lifecycleState !== 'running' && plugin.desiredState === 'running'
+					? 'error'
+					: 'warning',
+			label: m['plugin.status.assemblyIssue']({}, opts),
+			message: issues[0].message,
+		}
 	if (plugin.desiredState === 'running' && plugin.lifecycleState !== 'running')
-		return { tone: 'pending', label: '等待启动', message: null }
+		return { tone: 'pending', label: m['plugin.status.waitingStart']({}, opts), message: null }
 	return null
 }

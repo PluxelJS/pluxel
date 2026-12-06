@@ -1,3 +1,4 @@
+import { baseLocale, type Locale } from '#i18n'
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
@@ -243,11 +244,13 @@ export function buildPluginGraphVisualModel(
  */
 export function describePluginGraphNode(
 	visual: PluginGraphVisualNode,
+	locale: Locale = baseLocale,
 ): PluginGraphNodePresentation {
+	const isEn = locale === 'en'
 	if (visual.kind === 'absent-provider') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: '提供方缺失',
+			stateLabel: isEn ? 'Provider missing' : '提供方缺失',
 			policyLabel: null,
 			priority: 0,
 		})
@@ -255,7 +258,7 @@ export function describePluginGraphNode(
 	if (visual.kind === 'unresolved-requirement') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: '依赖未解析',
+			stateLabel: isEn ? 'Unresolved' : '依赖未解析',
 			policyLabel: null,
 			priority: 0,
 		})
@@ -265,24 +268,38 @@ export function describePluginGraphNode(
 	if (status.availability !== 'available') {
 		return Object.freeze({
 			state: 'unavailable',
-			stateLabel: '当前不可用',
-			policyLabel: status.autoStart ? '自动启动已开启' : '按需启动',
+			stateLabel: isEn ? 'Unavailable' : '当前不可用',
+			policyLabel: status.autoStart
+				? isEn
+					? 'Auto-start on'
+					: '自动启动已开启'
+				: isEn
+					? 'On demand'
+					: '按需启动',
 			priority: 0,
 		})
 	}
 
 	const policyLabel =
 		status.activationReason === 'dependency'
-			? '由依赖激活'
+			? isEn
+				? 'By dependency'
+				: '由依赖激活'
 			: status.activationReason === 'session'
-				? '本次会话启动'
+				? isEn
+					? 'Session start'
+					: '本次会话启动'
 				: status.activationReason === 'auto-start' || status.autoStart
-					? '自动启动'
-					: '按需启动'
+					? isEn
+						? 'Auto-start'
+						: '自动启动'
+					: isEn
+						? 'On demand'
+						: '按需启动'
 	if (status.lifecycleState === 'running') {
 		return Object.freeze({
 			state: 'running',
-			stateLabel: '运行中',
+			stateLabel: isEn ? 'Running' : '运行中',
 			policyLabel,
 			priority: status.issues.length > 0 ? 0 : 3,
 		})
@@ -290,15 +307,21 @@ export function describePluginGraphNode(
 	if (status.desiredState === 'running') {
 		return Object.freeze({
 			state: 'attention',
-			stateLabel: '等待运行',
+			stateLabel: isEn ? 'Waiting' : '等待运行',
 			policyLabel,
 			priority: 0,
 		})
 	}
 	return Object.freeze({
 		state: 'stopped',
-		stateLabel: '已停止',
-		policyLabel: status.autoStart ? '自动启动已开启' : '按需启动',
+		stateLabel: isEn ? 'Stopped' : '已停止',
+		policyLabel: status.autoStart
+			? isEn
+				? 'Auto-start on'
+				: '自动启动已开启'
+			: isEn
+				? 'On demand'
+				: '按需启动',
 		priority: status.issues.length > 0 ? 0 : 2,
 	})
 }

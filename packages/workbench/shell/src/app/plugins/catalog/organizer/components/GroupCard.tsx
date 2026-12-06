@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import { CatalogTooltip } from '../../components/CatalogTooltip'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { ActionIcon, Box, Collapse, Flex, Group, Stack, Text } from '@mantine/core'
@@ -11,10 +12,11 @@ import {
 	type MouseEvent,
 	type ReactNode,
 } from 'react'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
 import type { GroupConfig } from '../types'
 import type { RowDensity } from '../constants'
 import { DroppableContainer } from './DroppableContainer'
-import { SortableRow, type RowMeta } from './SortableRow'
+import { SortableRow, type PluginQuickAction, type RowMeta } from './SortableRow'
 
 type Props = {
 	g: GroupConfig
@@ -26,6 +28,8 @@ type Props = {
 	activeSet: Set<string>
 	focusedId: string | null
 	onSelect: (e: MouseEvent, id: string, mode?: 'click' | 'context' | 'toggle') => void
+	onQuickAction?: (pid: string, action: PluginQuickAction) => void
+	busyIds?: ReadonlySet<string>
 	LinkComp?: ComponentType<
 		{
 			to: string
@@ -55,6 +59,8 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 		activeSet,
 		focusedId,
 		onSelect,
+		onQuickAction,
+		busyIds,
 		LinkComp,
 		sortableId,
 		droppableId,
@@ -81,7 +87,16 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 		}),
 		[visibleIds, runningSet],
 	)
-	const collapseLabel = isCollapsed ? '展开分组' : '折叠分组'
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const isEn = locale === 'en'
+	const collapseLabel = isCollapsed
+		? m['catalog.expandGroup']({}, opts)
+		: m['catalog.collapseGroup']({}, opts)
+	const unnamedGroup = isEn ? 'Unnamed group' : '未命名分组'
+	const groupStatLabel = isEn
+		? `${stat.running} running / ${stat.total} total`
+		: `运行中 ${stat.running} / 共 ${stat.total} 个插件`
 
 	return (
 		<Box
@@ -94,7 +109,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 				padding: '6px 0 0',
 			}}
 			role="group"
-			aria-label={`分组 ${g.name || '未命名'}`}
+			aria-label={isEn ? `Group ${g.name || 'Unnamed'}` : `分组 ${g.name || '未命名'}`}
 		>
 			<Flex
 				align="center"
@@ -104,7 +119,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 			>
 				<Group gap={4} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
 					<Box style={{ minWidth: 0, flex: 1 }}>
-						<CatalogTooltip label={g.name || '未命名分组'} withinPortal withArrow>
+						<CatalogTooltip label={g.name || unnamedGroup} withinPortal withArrow>
 							<Text
 								fw={600}
 								size="xs"
@@ -115,21 +130,17 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 									color: 'var(--mantine-color-text)',
 								}}
 							>
-								{g.name || '未命名分组'}
+								{g.name || unnamedGroup}
 							</Text>
 						</CatalogTooltip>
 					</Box>
-					<CatalogTooltip
-						label={`运行中 ${stat.running} / 共 ${stat.total} 个插件`}
-						withinPortal
-						withArrow
-					>
+					<CatalogTooltip label={groupStatLabel} withinPortal withArrow>
 						<Text
 							component="span"
 							size="xs"
 							c="dimmed"
 							style={{ flexShrink: 0 }}
-							aria-label={`运行中 ${stat.running} / 共 ${stat.total} 个插件`}
+							aria-label={groupStatLabel}
 						>
 							{stat.total}
 						</Text>
@@ -150,15 +161,14 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 					</CatalogTooltip>
 
 					<CatalogTooltip
-						label={locked ? '云端同步中' : '拖拽分组'}
+						label={locked ? (isEn ? 'Syncing' : '云端同步中') : isEn ? 'Drag group' : '拖拽分组'}
 						withinPortal
-
 						withArrow
 					>
 						<ActionIcon
 							size="xs"
 							variant="subtle"
-							aria-label="拖拽分组"
+							aria-label={isEn ? 'Drag group' : '拖拽分组'}
 							data-drag-handle
 							style={{
 								width: 22,
@@ -187,7 +197,13 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 						items={visibleIds.map((id) => getItemSortableId(id))}
 						strategy={verticalListSortingStrategy}
 					>
-						<Stack gap={0} mt={6} align="stretch" role="list" aria-label="插件列表">
+						<Stack
+							gap={0}
+							mt={6}
+							align="stretch"
+							role="list"
+							aria-label={isEn ? 'Plugin list' : '插件列表'}
+						>
 							{visibleIds.map((id) => (
 								<SortableRow
 									key={id}
@@ -198,6 +214,8 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 									desiredRunning={desiredRunningSet.has(id)}
 									selected={selectedSet.has(id)}
 									active={activeSet.has(id)}
+									onQuickAction={onQuickAction}
+									quickBusy={busyIds?.has(id)}
 									focused={focusedId === id}
 									onSelect={onSelect}
 									LinkComp={LinkComp}

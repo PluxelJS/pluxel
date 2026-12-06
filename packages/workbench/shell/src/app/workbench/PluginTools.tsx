@@ -1,8 +1,10 @@
+import { m } from '#i18n'
 import { Button, Group, Stack, Text, Tabs } from '@mantine/core'
 import { formatPluginNodeRoute, type PluginNodeAddress } from '@pluxel/core'
 import { useWorkbenchState } from '@worksplit/react'
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { EmptyState, ErrorState } from '../../components'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { LogPreview } from '../log_viewer/LogPreview'
 import { PluginScopeProvider } from '../plugins/detail/context'
 import { usePluginDetail } from '../plugins/detail/usePluginDetail'
@@ -16,6 +18,8 @@ import { useWorkbenchNavigation } from './context'
 import { buildPluginLogsHref } from '../../workbench/paths'
 
 export function PluginTool() {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const session = useWorkspaceSession()
 	useSyncExternalStore(session.subscribeContentState, session.getContentRevision)
 	const activeId = useWorkbenchState(session.workbench, (state) => state.activeDocumentId)
@@ -30,7 +34,10 @@ export function PluginTool() {
 	if (!visible || !session.activeWorkspace()) return null
 	if (!owner)
 		return (
-			<EmptyState title="请选择插件" description="打开插件配置或页面后，此处跟随当前活动插件。" />
+			<EmptyState
+				title={m['plugin.inspectorEmptyTitle']({}, opts)}
+				description={m['plugin.inspectorEmptyDesc']({}, opts)}
+			/>
 		)
 	const route = formatPluginNodeRoute(owner)
 	return (
@@ -51,9 +58,12 @@ export function PluginTool() {
 					.catch((error: unknown) => session.report(error))
 			}}
 		>
-			<Tabs.List className="plx-plugin-region__tabs" aria-label="官方插件面板">
-				<Tabs.Tab value="builtin">插件信息</Tabs.Tab>
-				<Tabs.Tab value="logs">最近日志</Tabs.Tab>
+			<Tabs.List
+				className="plx-plugin-region__tabs"
+				aria-label={m['plugin.inspectorTabsAria']({}, opts)}
+			>
+				<Tabs.Tab value="builtin">{m['plugin.tabInfo']({}, opts)}</Tabs.Tab>
+				<Tabs.Tab value="logs">{m['plugin.tabRecentLogs']({}, opts)}</Tabs.Tab>
 			</Tabs.List>
 			<Tabs.Panel value="builtin" className="plx-plugin-region__content">
 				{selected === 'builtin' && <PluginToolContent key={route} pluginRoute={route} />}
@@ -66,14 +76,29 @@ export function PluginTool() {
 }
 
 function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const { detail, statusEntry, dependencyGraph, loading, error, refetch } =
 		usePluginDetail(pluginRoute)
 	if (!detail || !statusEntry) {
 		if (error)
 			return (
-				<ErrorState title="加载插件失败" message={error.message} onRetry={() => void refetch()} />
+				<ErrorState
+					title={m['plugin.inspectorLoadError']({}, opts)}
+					message={error.message}
+					onRetry={() => void refetch()}
+				/>
 			)
-		return <EmptyState title={loading ? '正在加载插件…' : '插件不可用'} description={pluginRoute} />
+		return (
+			<EmptyState
+				title={
+					loading
+						? m['plugin.inspectorLoading']({}, opts)
+						: m['plugin.inspectorUnavailable']({}, opts)
+				}
+				description={pluginRoute}
+			/>
+		)
 	}
 	return (
 		<PluginScopeProvider
@@ -87,7 +112,10 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 				refetch,
 			}}
 		>
-			<section className="plx-plugin-tool plx-plugin-tool--inspector" aria-label="当前插件信息">
+			<section
+				className="plx-plugin-tool plx-plugin-tool--inspector"
+				aria-label={m['plugin.inspectorAria']({}, opts)}
+			>
 				<Group gap="xs" wrap="wrap" className="plx-plugin-tool__heading">
 					<Text size="xs" fw={600} truncate="end" title={pluginRoute} style={{ minWidth: 0 }}>
 						{detail.label}
@@ -104,11 +132,14 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 }
 
 function PluginLogTool({ owner, pluginRoute }: { owner: PluginNodeAddress; pluginRoute: string }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const navigation = useWorkbenchNavigation()
 	const { detail } = usePluginDetail(pluginRoute)
+	const [onlyProblems, setOnlyProblems] = useState(false)
 	const label = detail?.label ?? pluginRoute
 	return (
-		<section className="plx-plugin-tool" aria-label="插件最近日志面板">
+		<section className="plx-plugin-tool" aria-label={m['plugin.inspectorLogAria']({}, opts)}>
 			<Stack
 				gap="xs"
 				p="var(--plx-panel-padding)"
@@ -120,23 +151,38 @@ function PluginLogTool({ owner, pluginRoute }: { owner: PluginNodeAddress; plugi
 					</Text>
 					<LogPolicyPopover owner={owner} />
 				</Group>
-				<Group justify="space-between" gap="xs">
-					<Text size="xs" c="dimmed">
-						最近 10 条
-					</Text>
+				<Group justify="space-between" gap="xs" wrap="wrap">
+					<Group gap={6}>
+						<Text size="xs" c="dimmed">
+							{m['plugin.inspectorRecentCount']({}, opts)}
+						</Text>
+						<Button
+							size="compact-xs"
+							radius="xl"
+							variant={onlyProblems ? 'light' : 'subtle'}
+							color={onlyProblems ? 'red' : 'gray'}
+							aria-pressed={onlyProblems}
+							onClick={() => setOnlyProblems((v) => !v)}
+						>
+							{m['logs.previewOnlyProblems']({}, opts)}
+						</Button>
+					</Group>
 					<Button
 						variant="subtle"
 						size="compact-xs"
 						onClick={() =>
-							navigation.openTab({ path: buildPluginLogsHref(owner), title: `日志 · ${label}` })
+							navigation.openTab({
+								path: buildPluginLogsHref(owner),
+								title: m['plugin.logsTabTitle']({ label }, opts),
+							})
 						}
 					>
-						查看完整插件日志
+						{m['plugin.inspectorViewFullLogs']({}, opts)}
 					</Button>
 				</Group>
 			</Stack>
 			<div className="plx-plugin-tool__scroll" style={{ padding: 'var(--mantine-spacing-xs)' }}>
-				<LogPreview owner={owner} />
+				<LogPreview owner={owner} onlyProblems={onlyProblems} />
 			</div>
 		</section>
 	)
