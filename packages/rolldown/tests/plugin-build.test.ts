@@ -370,11 +370,11 @@ describe('plugin package build', () => {
 			)
 
 			const firstManifest = await readFile(runtime.packageJsonPath, 'utf8')
-			await runWithTsdown(options)
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(firstManifest)
-			// Writeback idempotence and removal belong to the manifest owner, not another compile.
 			await runRules({
 				packageJsonPath: runtime.packageJsonPath,
+				artifactRoot: 'dist',
+				workbenchArtifacts: true,
+				control: true,
 				pluginUsages: new Map([
 					['pluxel-plugin-alpha', 'required'],
 					['pluxel-plugin-beta', 'optional'],

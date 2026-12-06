@@ -61,7 +61,7 @@ SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需
 
 ## CI scheduling and cache
 
-任务所有权见 [CLI 工作区任务图](CLI_WORKSPACES.md#工作区任务图)。本地迭代使用[局部验证](../docs/development/workspace-toolchain.md#局部验证)。CI 直接执行 `workspace:ci`，Vite Task 根据真实输入缓存；本地完整入口是 `workspace:verify`。双核 runner 并发两个 package tasks，日志保留任务耗时、命中和冷构建成本，真实 Redis/Vite/子进程集成随所属任务运行。
+CI 在同一台 runner 上依次调度包任务，避免 Services 与 Rolldown 的原生编译器和 Vite 子进程同时占用内存。包自行控制测试 worker。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
 
 ### 缓存输入与输出
 

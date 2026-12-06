@@ -1,7 +1,8 @@
+import { lstatSync, statSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { declaresConcretePlugin } from '../packages/rolldown/src/plugin-authoring.ts'
-import { parseSync } from 'vite'
+import { parseSync, Visitor } from 'vite'
 import { parse } from 'yaml'
 
 import {
@@ -141,11 +142,12 @@ const workspacePatterns = new Set(workspace.packages)
 for (const pattern of ['packages/*', 'plugins/*', 'plugins/*/*']) {
 	if (!workspacePatterns.has(pattern)) errors.push(`workspace is missing ${pattern}`)
 }
-if ((await isDirectory(resolve(root, 'apps'))) && !workspacePatterns.has('apps/*')) {
-	errors.push('workspace is missing apps/*')
-}
-if (await isDirectory(resolve(root, 'projects'))) {
-	if (!workspacePatterns.has('projects/*')) errors.push('workspace is missing projects/*')
+for (const container of ['apps', 'projects']) {
+	if (
+		lstatSync(resolve(root, container), { throwIfNoEntry: false })?.isDirectory() &&
+		!workspacePatterns.has(`${container}/*`)
+	)
+		errors.push(`workspace is missing ${container}/*`)
 }
 
 const catalogSpecifiers = new Map()
@@ -374,25 +376,23 @@ for (const { packageRoot, manifestPath, directory, kind, manifest } of packageMa
 	}
 }
 
-const workspaceSources = await Promise.all(
-	packageManifests
-		.filter(({ kind }) => kind === 'package' || kind === 'plugin' || kind === 'project')
-		.map(async ({ packageRoot, kind, manifest }) => ({
-			packageRoot,
-			kind,
-			manifest,
-			sources: await sourceContents(resolve(packageRoot, 'src')),
-		})),
-)
-for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
-	// Parse each source once with the existing Vite toolchain. Generated module text
-	// inside strings/templates is not an actual package dependency.
+for (const { packageRoot, kind, manifest } of packageManifests) {
+	if (kind !== 'package' && kind !== 'plugin' && kind !== 'project') continue
+	const sourceRoot = resolve(packageRoot, 'src')
+	if (!statSync(sourceRoot, { throwIfNoEntry: false })) continue
 	const declaredDependencies =
 		kind === 'project'
 			? new Set(dependencyFields.flatMap((field) => Object.keys(manifest[field] ?? {})))
 			: publishedDependencies.get(manifest.name)
-	for (const { path, source } of sources) {
-		const parsed = parseSync(path, source)
+	for (const entry of await readdir(sourceRoot, { recursive: true, withFileTypes: true })) {
+		if (
+			entry.isDirectory() ||
+			!/\.[cm]?[jt]sx?$/.test(entry.name) ||
+			/\.(?:test|spec|typecheck|type-probes)\.[cm]?[jt]sx?$/.test(entry.name)
+		)
+			continue
+		const path = resolve(entry.parentPath, entry.name)
+		const parsed = parseSync(path, await readFile(path, 'utf8'))
 		if (parsed.errors.length > 0) {
 			errors.push(
 				`${relative(path)}: source scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
@@ -408,8 +408,7 @@ for (const { packageRoot, kind, manifest, sources } of workspaceSources) {
 				`${relative(path)} declares a concrete @Plugin; expose companion Plugins through ./plugins or move the independently distributed Plugin to plugins/`,
 			)
 		}
-		const specifiers = sourceImports(parsed.program)
-		for (const specifier of new Set(specifiers)) {
+		for (const specifier of sourceImports(parsed.program)) {
 			checkServiceCompositionBoundary(manifest.name, path, specifier)
 			const name = packageName(specifier)
 			if (name === manifest.name || !workspaceNames.has(name)) continue
@@ -487,75 +486,18 @@ function checkServiceCompositionBoundary(consumerPackage, importer, specifier) {
 }
 
 function sourceImports(program) {
-	const imports = []
-	const pending = [program]
-	while (pending.length > 0) {
-		const node = pending.pop()
-		if (
-			[
-				'ImportDeclaration',
-				'ExportNamedDeclaration',
-				'ExportAllDeclaration',
-				'ImportExpression',
-				'TSImportType',
-			].includes(node.type) &&
-			typeof node.source?.value === 'string'
-		)
-			imports.push(node.source.value)
-		for (const value of Object.values(node)) {
-			if (Array.isArray(value)) {
-				for (const child of value) if (typeof child?.type === 'string') pending.push(child)
-			} else if (typeof value?.type === 'string') pending.push(value)
-		}
+	const imports = new Set()
+	function add({ source }) {
+		if (typeof source?.value === 'string') imports.add(source.value)
 	}
+	new Visitor({
+		ImportDeclaration: add,
+		ExportNamedDeclaration: add,
+		ExportAllDeclaration: add,
+		ImportExpression: add,
+		TSImportType: add,
+	}).visit(program)
 	return imports
-}
-
-async function childDirectories(directory) {
-	try {
-		const entries = await readdir(directory, { withFileTypes: true })
-		return entries
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => resolve(directory, entry.name))
-	} catch (error) {
-		if (error?.code === 'ENOENT') return []
-		throw error
-	}
-}
-
-async function sourceContents(directory) {
-	const entries = await childDirectoriesAndFiles(directory)
-	const fragments = await Promise.all(
-		entries.map(async (entry) => {
-			if (entry.kind === 'directory') return sourceContents(entry.path)
-			if (
-				/\.[cm]?[jt]sx?$/.test(entry.path) &&
-				!/\.(?:test|spec|typecheck|type-probes)\.[cm]?[jt]sx?$/.test(entry.path)
-			) {
-				return [{ path: entry.path, source: await readFile(entry.path, 'utf8') }]
-			}
-			return []
-		}),
-	)
-	return fragments.flat()
-}
-
-async function childDirectoriesAndFiles(directory) {
-	try {
-		const entries = await readdir(directory, { withFileTypes: true })
-		return entries.map((entry) => ({
-			kind: entry.isDirectory() ? 'directory' : 'file',
-			path: resolve(directory, entry.name),
-		}))
-	} catch (error) {
-		if (error?.code === 'ENOENT') return []
-		throw error
-	}
-}
-
-async function isDirectory(path) {
-	const siblings = await childDirectories(resolve(path, '..'))
-	return siblings.includes(path)
 }
 
 async function readOptionalFile(path) {

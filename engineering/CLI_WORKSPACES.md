@@ -84,6 +84,6 @@ pluxel pncat 在 launcher 来源校验后委托内联 CAC parser，临时恢复 
 
 ### 工作区任务图
 
-根 vite.config 声明聚合边，包级配置拥有命令、依赖、input/output，scripts/vite-tasks 只给共用默认。标准 package scripts 委托原生任务；发布依赖可有环，聚合显式使用 package#compile 而不依赖递归包拓扑。vp run build/test/typecheck/verify 为整仓入口，定向用 vp run package#compile，CI 运行 vp run --concurrency-limit=2 `workspace:ci`，实际 graph/cache 负责调度。
+根 `vite.config.ts` 按工作区成员聚合任务。包的 `vite.config.ts` 声明命令、依赖、输入和输出，`scripts/vite-tasks.ts` 提供共用默认值。发布依赖允许成环，构建前置通过 `package#compile` 显式声明。
 
-CI native consumer 集合同时拥有任务选择/typed lint 排除，用短场景替代本地 native/Electron 完整验收，见[GitHub Actions](../docs/development/workspace-toolchain.md#github-actions)。workspace/ci build 在依赖完成后查源码声明污染。cache 位于 `node_modules/.vite/task-cache`，mise、共享任务策略、延迟 pack 为显式 inputs；应用 lazyPlugins 使任务扫描不启动服务或要求暖制品。服务归 Pitchfork，缓存和验证边界见 [Testing](TESTING.md#ci-scheduling-and-cache)。
+CI 从同一个原生包清单生成任务选择与 typed lint 排除项。聚合构建完成后检查源码目录的声明污染。mise 配置、共用任务策略和延迟加载的 pack 配置都是缓存输入。应用用 `lazyPlugins` 避免任务发现启动服务或要求预先构建。命令见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，缓存边界见[工程测试](TESTING.md#ci-scheduling-and-cache)。

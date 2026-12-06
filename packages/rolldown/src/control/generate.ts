@@ -27,7 +27,7 @@ import {
 	type StringLiteral,
 	type VariableDeclaration,
 } from 'typescript/unstable/ast'
-import { parseSync } from 'oxc-parser'
+import { parseSync, Visitor, type Node as OxcNode } from 'oxc-parser'
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { InspectedSemanticOwner } from '../rolldown/plugins/pluginSemanticsPlugin.ts'
 import type { ConfigDeclarationFact } from '../rolldown/plugins/configSourcePlugin.ts'
@@ -1432,44 +1432,24 @@ function declarationReferences(
 		fail(`Cannot read declaration references in ${filename}: ${parsed.errors[0]!.message}`)
 	const references: { specifier: string; start: number; end: number; kind: 'module' | 'path' }[] =
 		[]
-	const visit = (value: unknown): void => {
-		if (!value || typeof value !== 'object') return
-		if (Array.isArray(value)) {
-			for (const node of value) visit(node)
-			return
+	function addModule(source: OxcNode | null) {
+		if (source?.type === 'Literal' && typeof source.value === 'string') {
+			references.push({
+				specifier: source.value,
+				start: source.start,
+				end: source.end,
+				kind: 'module',
+			})
 		}
-		const node = value as Record<string, unknown>
-		const source = [
-			'ImportDeclaration',
-			'ExportNamedDeclaration',
-			'ExportAllDeclaration',
-			'TSImportType',
-		].includes(node.type as string)
-			? node.source
-			: node.type === 'TSExternalModuleReference'
-				? node.expression
-				: node.type === 'TSModuleDeclaration'
-					? node.id
-					: undefined
-		if (source && typeof source === 'object') {
-			const literal = source as Record<string, unknown>
-			if (
-				literal.type === 'Literal' &&
-				typeof literal.value === 'string' &&
-				typeof literal.start === 'number' &&
-				typeof literal.end === 'number'
-			) {
-				references.push({
-					specifier: literal.value,
-					start: literal.start,
-					end: literal.end,
-					kind: 'module',
-				})
-			}
-		}
-		for (const child of Object.values(node)) visit(child)
 	}
-	visit(parsed.program)
+	new Visitor({
+		ImportDeclaration: ({ source }) => addModule(source),
+		ExportNamedDeclaration: ({ source }) => addModule(source),
+		ExportAllDeclaration: ({ source }) => addModule(source),
+		TSImportType: ({ source }) => addModule(source),
+		TSExternalModuleReference: ({ expression }) => addModule(expression),
+		TSModuleDeclaration: ({ id }) => addModule(id),
+	}).visit(parsed.program)
 	for (const match of code.matchAll(
 		/^[\t ]*\/\/\/[\t ]*<reference\b[^>\r\n]*\bpath\s*=\s*(["'])([^"'\r\n]+)\1[^>]*>/dgm,
 	)) {

@@ -43,7 +43,7 @@ async function fixture(
 		name: '@fixture/store',
 		version: '1.0.0',
 		peerDependencies: {
-			'@pluxel/host': '^1.1.0',
+			'@pluxel/core': '^1.1.0',
 			...(options.peer ? { tinybase: options.peer } : {}),
 		},
 		devDependencies: options.dev ? { tinybase: options.dev } : {},

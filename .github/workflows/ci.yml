@@ -101,9 +101,9 @@ jobs:
           PLUXEL_REDIS_TEST_URL: redis://127.0.0.1:6379
         run: |
           set -euo pipefail
-          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM; 2 concurrent package tasks`)'
-          # Explicit task dependencies handle publishing cycles; cache unchanged work.
-          vp run --concurrency-limit=2 -v workspace:ci
+          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM`)'
+          # The Services and Rolldown suites each launch native compilers and Vite processes.
+          vp run --concurrency-limit=1 -v workspace:ci
 
       - name: Capture Vite task execution details
         if: always() && steps.task-verify.outcome != 'skipped'
