@@ -419,9 +419,6 @@ export function toMainReport(input: {
 	}
 }
 
-const regressionScore = (row: ComparisonRow) =>
-	row.reliable ? Math.max(0, row.latencyDeltaPct ?? 0) : 0
-
 const exceedsLatencyTolerance = (
 	row: ComparisonRow,
 	tolerancePct: number,
@@ -453,20 +450,18 @@ const metricSummary = (
 	return parts.join(' · ')
 }
 
-export function renderMarkdown(input: {
-	report: MainReport
-	taskMetadata: Record<string, TaskMetadata>
-	regressionTolerancePct: number
-}) {
-	const { report, taskMetadata, regressionTolerancePct } = input
+export function renderLifecycleReport(report: MainReport, regressionTolerancePct: number) {
+	const { taskMetadata } = report
 	const tracked = report.comparison.filter((row) => row.status === 'measured')
 	const gated = tracked.filter((row) => taskMetadata[row.name]?.regressionGate !== 'diagnostic')
+	const reliableCount = gated.filter((row) => row.reliable).length
 	const increases = gated.filter((row) =>
 		exceedsLatencyTolerance(row, regressionTolerancePct, taskMetadata[row.name]),
 	)
-	const regressions = increases.filter((row) => row.reliable)
+	const regressions = increases
+		.filter((row) => row.reliable)
+		.sort((a, b) => b.latencyDeltaPct! - a.latencyDeltaPct!)
 	const uncertain = increases.filter((row) => !row.reliable)
-	const regressionRows = regressions.slice().sort((a, b) => regressionScore(b) - regressionScore(a))
 	const hotspotRows = report.tasks
 		.slice()
 		.sort((a, b) => b.latencyMeanMs - a.latencyMeanMs)
@@ -480,80 +475,56 @@ export function renderMarkdown(input: {
 			: report.reference.status === 'incompatible'
 				? `incompatible (${report.reference.reason ?? 'unknown reason'})`
 				: 'none'
-	const resultSummary =
-		regressions.length > 0
-			? `${regressions.length} regression(s)`
-			: report.reference.status === 'incompatible'
-				? 'baseline reset (incompatible reference)'
-				: report.reference.status === 'none'
-					? 'baseline pending (no reference)'
-					: 'pass'
+	const worst = regressions[0]
+	let summary = '**No reliable regressions**'
+	if (report.reference.status === 'incompatible') summary = '**Incompatible baseline**'
+	else if (report.reference.status === 'none') summary = '**No baseline for comparison**'
+	else if (gated.length === 0) summary = '**No comparable gate-eligible tasks**'
+	else if (reliableCount === 0) summary = '**No reliable comparisons**'
+	else if (worst) {
+		const count = regressions.length
+		summary = `**${count} reliable regression${count === 1 ? '' : 's'}** · ${count > 1 ? 'largest ' : ''}\`${worst.name}\` ${pctDisplay(worst.latencyDeltaPct)}`
+	}
+	if (uncertain.length > 0) summary += ` · ${uncertain.length} to remeasure`
 
-	const lines = [
-		'# Core plugin lifecycle benchmark',
+	const lines: string[] = []
+	if (increases.length > 0) {
+		lines.push('<details>', '<summary>Core regressions and remeasurement</summary>', '')
+		if (worst) {
+			lines.push(
+				'### Reliable regressions',
+				'',
+				'| Task | Area | Mean Δ | Base ms | Head ms |',
+				'| --- | --- | ---: | ---: | ---: |',
+				...regressions.map(
+					(row) =>
+						`| ${row.name} | ${taskMetadata[row.name]?.area ?? 'unknown'} | ${pctDisplay(row.latencyDeltaPct)} | ${display(row.referenceLatencyMeanMs)} | ${display(row.latencyMeanMs)} |`,
+				),
+				'',
+			)
+		}
+		if (uncertain.length > 0) {
+			lines.push(
+				'### Slowdowns to remeasure',
+				'',
+				`Mean latency crossed both thresholds. At least one revision has a relative margin of error above ${noisyLatencyRmePct}% or lacks an error estimate.`,
+				'',
+				'| Task | Mean Δ | Base ms | Head ms | Base RME | Head RME |',
+				'| --- | ---: | ---: | ---: | ---: | ---: |',
+				...uncertain.map(
+					(row) =>
+						`| ${row.name} | ${pctDisplay(row.latencyDeltaPct)} | ${display(row.referenceLatencyMeanMs)} | ${display(row.latencyMeanMs)} | ${display(row.referenceLatencyRmePct)}% | ${display(taskByName.get(row.name)?.latencyRmePct)}% |`,
+				),
+				'',
+			)
+		}
+		lines.push('</details>', '')
+	}
+	lines.push(
+		'<details>',
+		`<summary>Core measurements and diagnostics (${report.tasks.length} task${report.tasks.length === 1 ? '' : 's'})</summary>`,
 		'',
-		`Runtime: ${report.runtime.name} ${report.runtime.version} · Time: ${report.options.timeMs}ms · Warmup: ${report.options.warmupTimeMs}ms`,
-		`Workload: ${report.workload.id} · Reference: ${referenceSummary}`,
-		`Gate: latency > ${regressionTolerancePct}% and +${minRegressionDeltaMs}ms · RME <= ${noisyLatencyRmePct}% · diagnostic tasks excluded`,
-		`Core lifecycle result: ${resultSummary} · Compared: ${tracked.length} · Gate eligible: ${gated.length} · Reliable: ${gated.filter((row) => row.reliable).length} · New: ${
-			report.comparison.filter((row) => row.status === 'new').length
-		} · Missing: ${report.comparison.filter((row) => row.status === 'missing').length}`,
-		...(noisyCount > 0
-			? [`Noise: ${noisyCount} task(s) over ${noisyLatencyRmePct}% RME; directional only.`]
-			: []),
-		'',
-		'## Signals',
-		'',
-		'Ratio signals describe topology, not the regression gate. A faster denominator can increase a ratio.',
-		'',
-		...(decisionSignals.length > 0
-			? [
-					'| Signal | Now | Ref | Ratio Δ | Numerator Δ | Denominator Δ | Quality | State | Focus |',
-					'| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |',
-					...decisionSignals.map(
-						(signal) =>
-							`| ${signal.name} | ${ratioDisplay(signal.current)} | ${ratioDisplay(
-								signal.reference,
-							)} | ${pctDisplay(signal.deltaPct)} | ${pctDisplay(
-								signal.numeratorDeltaPct,
-							)} | ${pctDisplay(signal.denominatorDeltaPct)} | ${
-								signal.reliable ? 'reliable' : 'directional'
-							} | ${signal.status} | ${signal.focus} |`,
-					),
-				]
-			: ['No complete signal pairs for the selected tasks.']),
-		'',
-		'## Regressions',
-		'',
-		...(regressionRows.length > 0
-			? [
-					'| Task | Area | Lat Δ | Now ms | Ref ms |',
-					'| --- | --- | ---: | ---: | ---: |',
-					...regressionRows.map(
-						(row) =>
-							`| ${row.name} | ${taskMetadata[row.name]?.area ?? 'unknown'} | ${pctDisplay(
-								row.latencyDeltaPct,
-							)} | ${display(row.latencyMeanMs)} | ${display(row.referenceLatencyMeanMs)} |`,
-					),
-				]
-			: ['None.']),
-		'',
-		...(uncertain.length > 0
-			? [
-					'## Slowdowns to remeasure',
-					'',
-					`These mean increases cross both latency thresholds. The relative margin of error exceeds ${noisyLatencyRmePct}% or is unavailable on at least one revision.`,
-					'',
-					'| Task | Mean Δ | Base ms | Head ms | Base RME | Head RME |',
-					'| --- | ---: | ---: | ---: | ---: | ---: |',
-					...uncertain.map(
-						(row) =>
-							`| ${row.name} | ${pctDisplay(row.latencyDeltaPct)} | ${display(row.referenceLatencyMeanMs)} | ${display(row.latencyMeanMs)} | ${display(row.referenceLatencyRmePct)}% | ${display(taskByName.get(row.name)?.latencyRmePct)}% |`,
-					),
-					'',
-				]
-			: []),
-		'## Hotspots',
+		'### Hotspots by mean latency',
 		'',
 		'| Task | Area | Mean ms | p99 ms | Focus |',
 		'| --- | --- | ---: | ---: | --- |',
@@ -566,8 +537,22 @@ export function renderMarkdown(input: {
 				} |`,
 		),
 		'',
-		'<details>',
-		'<summary>All tasks</summary>',
+		'### Topology ratios',
+		'',
+		'A faster denominator can increase a ratio. The regression check uses individual task latencies.',
+		'',
+		...(decisionSignals.length > 0
+			? [
+					'| Signal | Now | Ref | Ratio Δ | Numerator Δ | Denominator Δ | Quality | State | Focus |',
+					'| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |',
+					...decisionSignals.map(
+						(signal) =>
+							`| ${signal.name} | ${ratioDisplay(signal.current)} | ${ratioDisplay(signal.reference)} | ${pctDisplay(signal.deltaPct)} | ${pctDisplay(signal.numeratorDeltaPct)} | ${pctDisplay(signal.denominatorDeltaPct)} | ${signal.reliable ? 'reliable' : 'directional'} | ${signal.status} | ${signal.focus} |`,
+					),
+				]
+			: ['No complete signal pairs for the selected tasks.']),
+		'',
+		'### All tasks',
 		'',
 		'| Task | Area | Ops/s | Mean ms | p99 | RME % | Runs |',
 		'| --- | --- | --- | --- | ---: | ---: | ---: |',
@@ -586,16 +571,21 @@ export function renderMarkdown(input: {
 			} |`
 		}),
 		'',
-		'Scenario:',
+		'### Run conditions',
+		'',
+		`Workload \`${report.workload.id}\` ran on ${report.runtime.name} ${report.runtime.version} with ${report.options.warmupTimeMs} ms warmup and ${report.options.timeMs} ms sampling. Reference is ${referenceSummary}.`,
+		'',
+		`A regression requires mean latency to increase by more than ${regressionTolerancePct}% and at least ${minRegressionDeltaMs} ms, with RME ≤ ${noisyLatencyRmePct}% on both revisions. Diagnostic tasks are excluded.`,
+		'',
+		`${tracked.length} compared · ${gated.length} gate eligible · ${reliableCount} reliable · ${report.comparison.filter((row) => row.status === 'new').length} new · ${report.comparison.filter((row) => row.status === 'missing').length} missing · ${noisyCount} above ${noisyLatencyRmePct}% head RME`,
 		'',
 		'```json',
 		JSON.stringify(report.options.scenario, null, 2),
 		'```',
 		'',
 		'</details>',
-	]
-
-	return `${lines.join('\n')}\n`
+	)
+	return { summary, details: lines.join('\n') }
 }
 
 export function writeReports(input: {

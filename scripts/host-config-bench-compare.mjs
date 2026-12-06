@@ -62,10 +62,12 @@ export function renderHostConfigReport(results) {
 	const findings = []
 	function describeChange(row) {
 		const slower = row.deltaMs > 0
-		const label = slower ? 'increase' : 'decrease'
-		const count = slower ? row.slower : row.faster
-		const paired = `${count}/${row.count} paired rounds ${slower ? 'slower' : 'faster'}`
-		return `Largest median ${label} for ${row.name} / ${row.operation}, **${signed(row.deltaMs, 2)} ms (${signed(row.changePct, 1)}%)** (${paired}${count < row.count ? ', remeasure' : ''}).`
+		const change =
+			Number(row.deltaMs.toFixed(2)) === 0
+				? `<0.01 ms ${slower ? 'slower' : 'faster'}`
+				: `${signed(row.deltaMs, 2)} ms`
+		const mixed = (slower ? row.slower : row.faster) < row.count
+		return `${row.name} / ${row.operation} **${change}**${mixed ? ' (remeasure)' : ''}`
 	}
 	const increase = byIncrease[0]
 	const decrease = byIncrease.at(-1)
@@ -74,21 +76,27 @@ export function renderHostConfigReport(results) {
 	if (findings.length === 0) findings.push('All measured medians are unchanged.')
 
 	const lines = [
-		'**Host config (advisory)** — ' + findings.join(' '),
+		'<details>',
+		`<summary>Host config timings (${rows.length} comparisons)</summary>`,
 		'',
-		'One running plugin on a local filesystem. Scenarios show persisted nodes × entries per node. Wide record uses individually named numeric fields. The other scenarios use arrays of 768-byte strings. Ready includes preparation. The config read follows the save. Each sample opens a copy of the seed document in a new process. Imports, closing and reopening to verify every saved node are outside timing.',
+		'Highlights show the largest increase and decrease in median elapsed time. Slower and faster pairs count rounds where head took longer or less time than base. Mixed directions warrant remeasurement.',
 		'',
-		'| Scenario | Operation | Base median ms | Head median ms | Δ ms | Δ % | Slower pairs |',
-		'| --- | --- | ---: | ---: | ---: | ---: | ---: |',
+		'| Scenario | Operation | Base median ms | Head median ms | Δ ms | Δ % | Slower pairs | Faster pairs |',
+		'| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
 		...rows.map(
 			(row) =>
-				`| ${row.name} (${row.nodes} × ${row.entriesPerNode}) | ${row.operation} | ${row.baseMs.toFixed(2)} | ${row.headMs.toFixed(2)} | ${signed(row.deltaMs, 2)} | ${signed(row.changePct, 1)}% | ${row.slower}/${row.count} |`,
+				`| ${row.name} (${row.nodes} × ${row.entriesPerNode}) | ${row.operation} | ${row.baseMs.toFixed(2)} | ${row.headMs.toFixed(2)} | ${signed(row.deltaMs, 2)} | ${signed(row.changePct, 1)}% | ${row.slower}/${row.count} | ${row.faster}/${row.count} |`,
 		),
 		'',
-		'Each round uses fresh base and head processes in alternating order. Slower pairs count rounds where head took longer. Mixed directions warrant remeasurement. The artifact includes input sizes and every sample.',
+		'### Run conditions',
 		'',
+		'One running plugin on a local filesystem. Scenarios show persisted nodes × entries per node. Wide record uses individually named numeric fields. The other scenarios use arrays of 768-byte strings. Ready includes preparation. The config read follows the save.',
+		'',
+		'Each round opens fresh copies of the seed document in separate base and head processes, alternating the order. Imports, closing and reopening to verify every saved node are outside timing. The artifact includes input sizes and every sample.',
+		'',
+		'</details>',
 	]
-	return lines.join('\n')
+	return { summary: findings.join('<br>'), details: lines.join('\n') }
 }
 
 if (import.meta.main) {
@@ -142,7 +150,8 @@ if (import.meta.main) {
 	} finally {
 		rmSync(work, { recursive: true, force: true })
 	}
-	const markdown = renderHostConfigReport(results)
+	const { summary, details } = renderHostConfigReport(results)
+	const markdown = `# Host config (advisory)\n\n${summary}\n\n${details}\n`
 	writeFileSync(join(resultDir, 'host-config.json'), JSON.stringify(results, null, 2))
 	writeFileSync(join(resultDir, 'host-config.md'), markdown)
 	console.log(markdown)
