@@ -12,14 +12,17 @@ Pluxel 分别管理入口和每次打开的文档。后端 Plugin 在 `init()` �
 
 ## 首个改动选 Vault 管理
 
-`VaultAdminPlugin` 已经发布 `VaultWorkbench.overview`。它的 renderer 通过当前文档借用的 `host.management.security` 访问 Vault，授权和实际操作由服务端处理。内置 `/security` 页读取宿主访问策略、认证提供方和就绪状态。[发布插件](../../packages/services/src/plugins/vault/index.ts) · [Vault renderer](../../packages/services/src/plugins/vault/ui/overview.tsx) · [内置安全页](../../packages/workbench/shell/src/app/security/SecurityScreen.tsx)
+`VaultAdminPlugin` 已经发布 `VaultWorkbench.overview`。它的 renderer 通过当前文档借用的 `host.management.security` 访问 Vault，授权和实际操作由服务端处理。内置 `/security` 页读取宿主访问策略、认证提供方和就绪状态，也提供了 Vault 操作。[发布插件](../../packages/services/src/plugins/vault/index.ts) · [Vault renderer](../../packages/services/src/plugins/vault/ui/overview.tsx) · [内置安全页](../../packages/workbench/shell/src/app/security/SecurityScreen.tsx)
 
-1. 对照两个页面的实际操作，把解锁 Vault、维护部署接收方、配置插件凭据集中到已有的 `overview` View。若某个操作仅在安全页可用，先在 Vault 页验证其成功、拒绝和只读状态，再移除原控件。认证入口和连接失败提示随 Shell 启动。完成认证后，用户即使打不开 Vault 页，也能查看宿主访问状态。
-2. 需要 Web 管理的应用显式装配 `VaultAdminPlugin`，用户从“应用”目录打开或固定 Vault。需要默认直达的部署可在已有的 `initialShortcuts` 中指定 `VaultAdminPlugin.nodeAddress()` 和入口键 `overview`。Shell 用当前发布目录解析节点和入口，沿用用户已经保存的固定项。[Vault 入口定义](../../packages/services/src/plugins/vault/workbench.ts) · [固定常用应用](../../docs/workbench/operations.md#固定常用应用)
+两处表单都调用 `unlock()` 和 `setDeployRecipients()`。直接移除内置表单会丢失一种查找凭据的方式。安全页已经用 `vault.scopes()` 展示使用中或有存储记录的作用域，还能为其他插件预置凭据。插件页目前从插件目录选节点，再按命名空间读取元数据。插件清单和实际使用的作用域是两份不同的数据。[安全页的 Vault 控件](../../packages/workbench/shell/src/app/security/VaultSecuritySection.tsx) · [插件页的凭据面板](../../packages/services/src/plugins/vault/ui/panels.tsx)
+
+1. 先在 `overview` 中用已有的 `host.management.security.vault.scopes()` 列出节点和命名空间。用户可以点选已有作用域，也可以从插件目录选择尚无记录的节点来预置凭据。列举失败应显示错误，成功返回空列表时才显示空状态。两条路径都沿用现有的元数据和写入接口。[View 可借用的管理接口](../../packages/workbench/src/workbench/management.ts)
+2. 验证这两条路径以及解锁、维护部署接收方的成功、拒绝和只读状态后，把 Vault 操作集中到 `overview`，移除安全页内重复的表单。原位置提供通往“应用”目录的入口。认证入口和连接失败提示随 Shell 启动。完成认证后，用户即使打不开 Vault 页，也能查看宿主访问状态。
+3. 需要 Web 管理 Vault 的应用显式装配 `VaultAdminPlugin`。需要默认直达的部署可在已有的 `initialShortcuts` 中指定 `VaultAdminPlugin.nodeAddress()` 和入口键 `overview`。Shell 用当前发布目录解析节点和入口，沿用用户已经保存的固定项。[Vault 入口定义](../../packages/services/src/plugins/vault/workbench.ts) · [固定常用应用](../../docs/workbench/operations.md#固定常用应用)
 
 ### 验收
 
-- 从“应用”目录打开 Vault。列表展示时无需加载 Vault renderer，打开后能读取状态、执行当前身份获准的操作，并看到服务端拒绝的原因。若加载 renderer 失败，用户能看到打开失败，也能回到宿主的访问状态页。
+- 从“应用”目录打开 Vault。浏览目录时无需加载 Vault renderer。进入页面后，能按命名空间找到一条已有记录，也能给尚无记录的插件预置一项测试凭据。用只读后端打开同一页时可以查看元数据，写入控件应体现后端的只读状态。若加载 renderer 失败，用户能看到打开失败，也能回到宿主的访问状态页。
 - 分别打开两份 Vault 文档，关闭其中一份，再从另一份刷新。停用 `VaultAdminPlugin` 后，旧句柄失效，新打开被拒，Management 仍可读取 Vault 状态。重新启用后，从原入口能打开一份新文档。[Vault 插件回归](../../packages/services/tests/vault-plugin.test.ts) · [View 资源释放回归](../../packages/workbench/tests/workbench-federation.test.tsx)
 - 关闭 Workbench、启用 Management，通过已认证的管理会话写入一项测试凭据，再由指定插件从对应的命名空间读回。实施时复用现有的无界面运行和 Management 测试，把新增的浏览器回归集中在“从目录打开、操作、停用后返回安全页”这一条用户路径上。[Management 会话回归](../../packages/services/tests/management/vault-metadata.test.ts)
 
