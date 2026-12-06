@@ -1,12 +1,12 @@
 import { m } from '#i18n'
-import { Badge, DataList, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core'
+import { Badge, Button, DataList, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
 import { ErrorState } from '../../components'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys } from '../managementQuery'
+import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
 import { RefreshAction } from '../workbench/RefreshAction'
-import { VaultSecuritySection } from './VaultSecuritySection'
 
 export function SecurityScreen() {
 	const locale = useOptionalAppLocale()
@@ -81,14 +81,16 @@ export function SecurityScreen() {
 					</DataList>
 				</Stack>
 			</Paper>
-			{overview.data.vault?.state ? (
-				<VaultSecuritySection
-					vault={overview.data.vault.state}
-					api={security.vault}
-					refresh={overview.refetch}
-					fetching={overview.isFetching}
-				/>
-			) : null}
+			<Paper withBorder p="md" radius="md" miw={0}>
+				<Group justify="space-between" gap="sm">
+					<Title order={2} size="h4">
+						Vault
+					</Title>
+					<Button component={RouterLinkAdapter} to="/apps" variant="default">
+						{m['security.openAppDirectory']({}, opts)}
+					</Button>
+				</Group>
+			</Paper>
 		</Stack>
 	)
 }

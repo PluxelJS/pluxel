@@ -20,9 +20,14 @@ import {
 	securityOf,
 	vaultPluginsQuery,
 	vaultScope,
-	type VaultPluginOption,
+	vaultScopesQuery,
 } from './scope.ts'
-import { DeployKeyPanel, ScopedVaultPanel } from './panels.tsx'
+import {
+	DeployKeyPanel,
+	ScopedVaultPanel,
+	VaultReadError,
+	type VaultCredentialQueries,
+} from './panels.tsx'
 import {
 	labelForUnlockSource,
 	labelForVaultState,
@@ -30,21 +35,19 @@ import {
 	resolveVaultLocale,
 } from './model.ts'
 
-const EMPTY_PLUGINS: readonly VaultPluginOption[] = []
-
 export function VaultPanel({
 	vault: observed,
 	api,
 	refresh,
 	fetching = false,
-	plugins = EMPTY_PLUGINS,
+	credentials,
 	locale: rawLocale,
 }: {
 	vault: VaultAdminState
 	api: RuntimeSecurityClient['vault']
 	refresh(): Promise<unknown>
 	fetching?: boolean
-	plugins?: readonly VaultPluginOption[]
+	credentials?: VaultCredentialQueries
 	locale?: string
 }) {
 	const locale = resolveVaultLocale(rawLocale)
@@ -65,7 +68,15 @@ export function VaultPanel({
 	const recipients = draft ?? baseline
 	const canUnlock = !vault.unlocked && vault.backend !== 'bindings'
 
+	function refreshAll() {
+		void refresh().catch((): void => {})
+		if (credentials) {
+			void Promise.allSettled([credentials.scopes.refetch(), credentials.plugins.refetch()])
+		}
+	}
+
 	async function perform(operation: NonNullable<typeof busy>) {
+		if (busy !== null) return
 		setBusy(operation)
 		setMessage(undefined)
 		try {
@@ -73,7 +84,7 @@ export function VaultPanel({
 				setKeyPair(await api.generateDeployKey())
 				return
 			}
-			let state: VaultAdminState
+			let state: VaultAdminState | undefined
 			if (operation === 'unlock') {
 				state = await api.unlock(identity.trim() ? { identity } : undefined)
 				if (!state.unlocked)
@@ -84,35 +95,32 @@ export function VaultPanel({
 								: '请提供可解锁此 Vault 的部署私钥。'),
 					)
 				setIdentity('')
+				setMessage({ text: isEn ? 'Vault unlocked.' : 'Vault 已解锁。' })
 			} else if (operation === 'host-key') {
 				await api.ensureHostKey()
 				setMessage({ text: isEn ? 'Host key ensured.' : '宿主密钥已就绪。' })
-				await refresh()
-				return
 			} else if (operation === 'rotate-data') {
-				await api.rotateDataKey()
+				state = await api.rotateDataKey()
 				setMessage({ text: isEn ? 'Data encryption key rotated.' : '数据加密密钥已轮换。' })
-				await refresh()
-				return
 			} else {
 				if (!vault.writable || !vault.unlocked || draft === null) return
 				state = await api.setDeployRecipients(parseRecipientsDraft(draft))
 				setDraft(null)
 				setMessage({ text: isEn ? 'Deploy recipients saved.' : '部署接收者已保存。' })
 			}
-			setOperationState({ before: observed, state })
-			await refresh()
+			if (state) setOperationState({ before: observed, state })
 		} catch (error) {
 			setMessage({ error: true, text: error instanceof Error ? error.message : String(error) })
-			if (operation !== 'generate') await refresh().catch(() => {})
 		} finally {
+			if (operation === 'unlock') void credentials?.scopes.refetch().catch((): void => {})
+			if (operation !== 'generate') await refresh().catch((): void => {})
 			setBusy(null)
 		}
 	}
 
 	const handleUnlockSubmit = (event: FormEvent) => {
 		event.preventDefault()
-		if (busy === null) void perform('unlock')
+		if (canUnlock) void perform('unlock')
 	}
 
 	return (
@@ -196,7 +204,7 @@ export function VaultPanel({
 								variant="light"
 								loading={fetching}
 								disabled={busy !== null}
-								onClick={() => void refresh()}
+								onClick={refreshAll}
 							>
 								{isEn ? 'Refresh' : '刷新'}
 							</Button>
@@ -229,7 +237,9 @@ export function VaultPanel({
 				</Stack>
 			</Paper>
 
-			{vault.lastError && <Alert color="red">{vault.lastError.message}</Alert>}
+			{vault.lastError && vault.lastError.message !== message?.text && (
+				<Alert color="red">{vault.lastError.message}</Alert>
+			)}
 			{message &&
 				(message.error ? (
 					<Alert color="red" role="alert">
@@ -242,7 +252,9 @@ export function VaultPanel({
 				))}
 
 			<SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
-				<ScopedVaultPanel api={api} vault={vault} plugins={plugins} locale={locale} />
+				{credentials && (
+					<ScopedVaultPanel api={api} vault={vault} queries={credentials} locale={locale} />
+				)}
 				<DeployKeyPanel
 					busy={busy}
 					dirty={draft !== null && parseRecipientsDraft(recipients).join('\n') !== baseline}
@@ -267,42 +279,44 @@ export function VaultPanel({
 function VaultPage() {
 	const { host } = vaultScope.useWorkbench()
 	const query = overviewQuery.useQuery()
-	const pluginsQuery = vaultPluginsQuery.useQuery()
+	const scopes = vaultScopesQuery.useQuery()
+	const plugins = vaultPluginsQuery.useQuery()
 	const locale = resolveVaultLocale(host.locale)
 	const isEn = locale === 'en'
 	if (query.isPending)
 		return (
-			<Group p="lg" gap="xs">
+			<Group p="lg" gap="xs" role="status">
 				<Loader size="sm" />
 				<Text size="sm" c="dimmed">
 					{isEn ? 'Loading Vault status…' : '正在读取 Vault 状态…'}
 				</Text>
 			</Group>
 		)
-	if (!query.data)
-		return (
-			<Stack p="lg">
-				<Alert color="red" title={isEn ? 'Failed to load Vault' : '无法读取 Vault 状态'}>
-					<Stack gap="xs">
-						<Text size="sm">{String(query.error)}</Text>
-						<Group>
-							<Button size="xs" variant="light" color="red" onClick={() => void query.refetch()}>
-								{isEn ? 'Retry' : '重试'}
-							</Button>
-						</Group>
-					</Stack>
-				</Alert>
-			</Stack>
-		)
-	return (
-		<VaultPanel
-			vault={query.data.state}
-			api={securityOf(host).vault}
-			refresh={query.refetch}
-			fetching={query.isFetching}
-			plugins={pluginsQuery.data ?? []}
-			locale={host.locale}
+	const error = query.status === 'error' && (
+		<VaultReadError
+			title={isEn ? 'Failed to load Vault' : '无法读取 Vault 状态'}
+			query={query}
+			locale={locale}
 		/>
+	)
+	if (!query.data) return <Stack p="lg">{error}</Stack>
+
+	return (
+		<>
+			{error && (
+				<Stack px="lg" pt="lg">
+					{error}
+				</Stack>
+			)}
+			<VaultPanel
+				vault={query.data.state}
+				api={securityOf(host).vault}
+				refresh={query.refetch}
+				fetching={query.isFetching || scopes.isFetching || plugins.isFetching}
+				credentials={{ scopes, plugins }}
+				locale={host.locale}
+			/>
+		</>
 	)
 }
 

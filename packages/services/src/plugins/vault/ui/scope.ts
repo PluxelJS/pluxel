@@ -9,10 +9,15 @@ export type VaultPluginOption = Readonly<{
 }>
 
 export const vaultScope = createWorkbenchRenderer(VaultWorkbench.overview)
-export function securityOf(host: WorkbenchHostFacade): RuntimeSecurityClient {
+function managementOf(host: WorkbenchHostFacade) {
 	if (!host.management) throw new Error('This Workbench host does not provide management access')
-	return host.management.security
+	return host.management
 }
+
+export function securityOf(host: WorkbenchHostFacade): RuntimeSecurityClient {
+	return managementOf(host).security
+}
+
 export const overviewQuery = vaultScope.query(({ host }) => ({
 	queryKey: ['vault', 'overview'],
 	queryFn: async () => {
@@ -20,20 +25,20 @@ export const overviewQuery = vaultScope.query(({ host }) => ({
 		return overview.vault
 	},
 }))
+export const vaultScopesQuery = vaultScope.query(({ host }) => ({
+	queryKey: ['vault', 'scopes'],
+	queryFn: () => securityOf(host).vault.scopes(),
+}))
+
 export const vaultPluginsQuery = vaultScope.query(({ host }) => ({
 	queryKey: ['vault', 'plugins'],
 	queryFn: async (): Promise<readonly VaultPluginOption[]> => {
-		if (!host.management) return []
-		try {
-			const snapshot = await host.management.catalog.snapshot()
-			return snapshot.plugins.map((entry) => ({
-				reference: entry.reference,
-				label: entry.label.text,
-				lifecycleState: entry.lifecycleState,
-			}))
-		} catch {
-			return []
-		}
+		const snapshot = await managementOf(host).catalog.snapshot()
+		return snapshot.plugins.map((entry) => ({
+			reference: entry.reference,
+			label: entry.label.text,
+			lifecycleState: entry.lifecycleState,
+		}))
 	},
 	staleTime: 15_000,
 }))

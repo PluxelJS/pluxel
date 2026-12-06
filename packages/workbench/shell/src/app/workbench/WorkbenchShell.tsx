@@ -384,12 +384,9 @@ export function WorkbenchShell() {
 		},
 		{
 			id: 'open-security',
-			label: locale === 'en' ? 'Open Security & Vault' : '打开认证与密钥库',
-			description:
-				locale === 'en'
-					? 'Manage admin access, Vault unlock, and scoped credentials'
-					: '管理访问策略、Vault 解锁状态与插件凭据',
-			keywords: 'security vault secret key auth token 安全 密钥 凭据 认证',
+			label: m['workspace.security']({}, messageOptions),
+			description: m['nav.pages.securityDesc']({}, messageOptions),
+			keywords: 'security auth access policy 安全 认证 访问 策略',
 			run: () => navigation.navigate('/security'),
 		},
 		{

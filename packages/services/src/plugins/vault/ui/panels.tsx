@@ -6,18 +6,21 @@ import {
 	CopyButton,
 	FileInput,
 	Group,
+	Loader,
 	Paper,
 	PasswordInput,
 	SegmentedControl,
 	Select,
 	Stack,
+	Tabs,
 	Text,
 	Textarea,
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
 import { formatPluginNodeReference, parsePluginNodeReference } from '@pluxel/core'
-import type { VaultAdminState, VaultKeyPair } from '@pluxel/core/vault'
+import type { VaultAdminState, VaultKeyPair, VaultScope, VaultScopeUsage } from '@pluxel/core/vault'
+import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
 import { useMemo, useState } from 'react'
 import { VAULT_PROVISION_BYTES, type RuntimeSecurityClient } from '../../../management/web/security'
 import type { VaultUiLocale } from './model.ts'
@@ -194,21 +197,88 @@ function parseRecipientsCount(input: string): number {
 		.filter(Boolean).length
 }
 
+export type VaultCredentialQueries = Readonly<{
+	scopes: WorkbenchQueryResult<readonly VaultScopeUsage[]>
+	plugins: WorkbenchQueryResult<readonly VaultPluginOption[]>
+}>
+
+export function VaultReadError({
+	title,
+	query,
+	locale,
+}: {
+	title: string
+	query: WorkbenchQueryResult<unknown>
+	locale: VaultUiLocale
+}) {
+	return (
+		<Alert color="red" role="alert" title={title}>
+			<Text size="sm">
+				{query.error instanceof Error ? query.error.message : String(query.error)}
+			</Text>
+			<Button
+				mt="xs"
+				size="xs"
+				variant="light"
+				color="red"
+				loading={query.isFetching}
+				onClick={() => void query.refetch().catch((): void => {})}
+			>
+				{locale === 'en' ? 'Retry' : '重试'}
+			</Button>
+		</Alert>
+	)
+}
+
+function ScopeLookupStatus({
+	query,
+	locale,
+	loading,
+	failed,
+	empty,
+}: {
+	query: WorkbenchQueryResult<readonly unknown[]>
+	locale: VaultUiLocale
+	loading: string
+	failed: string
+	empty: string
+}) {
+	if (query.isPending)
+		return (
+			<Group gap="xs" role="status">
+				<Loader size="xs" />
+				<Text size="sm" c="dimmed">
+					{loading}
+				</Text>
+			</Group>
+		)
+	if (query.status === 'error')
+		return <VaultReadError title={failed} query={query} locale={locale} />
+	if (query.data.length > 0) return null
+	return (
+		<Text size="sm" c="dimmed">
+			{empty}
+		</Text>
+	)
+}
+
 const PAGE_SIZE = 25
-const EMPTY_PLUGINS: readonly VaultPluginOption[] = []
+const EMPTY_KEY = { text: '', fromMetadata: false }
 
 export function ScopedVaultPanel({
 	vault,
 	api,
-	plugins = EMPTY_PLUGINS,
-	locale = 'zh-CN',
+	queries,
+	locale,
 }: {
 	vault: VaultAdminState
 	api: RuntimeSecurityClient['vault']
-	plugins?: readonly VaultPluginOption[]
-	locale?: VaultUiLocale
+	queries: VaultCredentialQueries
+	locale: VaultUiLocale
 }) {
 	const isEn = locale === 'en'
+	const [source, setSource] = useState<'existing' | 'provision'>('existing')
+	const [scopeId, setScopeId] = useState<string | null>(null)
 	const [reference, setReference] = useState('')
 	const [manualMode, setManualMode] = useState(false)
 	const [namespace, setNamespace] = useState('')
@@ -218,57 +288,115 @@ export function ScopedVaultPanel({
 	const [pending, setPending] = useState(false)
 	const [confirmDelete, setConfirmDelete] = useState(false)
 	const [message, setMessage] = useState<{ error?: true; text: string }>()
-	const [key, setKey] = useState('')
+	const [metadataError, setMetadataError] = useState<string>()
+	const [keyInput, setKeyInput] = useState(EMPTY_KEY)
+	const key = keyInput.fromMetadata ? keyInput.text : keyInput.text.trim()
 	const [value, setValue] = useState('')
 	const [file, setFile] = useState<File | null>(null)
 	const readable = vault.unlocked || vault.backend === 'bindings'
 	const writable = vault.writable && vault.unlocked
 
+	const scopeOptions = useMemo(
+		() =>
+			(queries.scopes.data ?? []).map(
+				({ owner, namespace: usageNamespace, kvCount, blobCount }) => {
+					const node = formatPluginNodeReference(owner)
+					return {
+						value: JSON.stringify([node, usageNamespace ?? null]),
+						label: `${node} · ${usageNamespace ?? (isEn ? 'Default namespace' : '默认命名空间')}`,
+						scope: usageNamespace === undefined ? { owner } : { owner, namespace: usageNamespace },
+						kvCount,
+						blobCount,
+					}
+				},
+			),
+		[isEn, queries.scopes.data],
+	)
 	const pluginOptions = useMemo(
 		() =>
-			plugins.map((plugin) => ({
-				value: plugin.reference,
-				label: `${plugin.label} (${plugin.lifecycleState === 'running' ? (isEn ? 'running' : '运行中') : isEn ? 'stopped' : '已停止'})`,
-			})),
-		[isEn, plugins],
+			(queries.plugins.data ?? []).map((plugin) => {
+				const state =
+					plugin.lifecycleState === 'running'
+						? isEn
+							? 'running'
+							: '运行中'
+						: isEn
+							? 'stopped'
+							: '已停止'
+				return {
+					value: plugin.reference,
+					label: `${plugin.label} (${state}) · ${plugin.reference}`,
+				}
+			}),
+		[isEn, queries.plugins.data],
 	)
+	const selectedScope = scopeOptions.find((option) => option.value === scopeId)
+	const hasScope = source === 'existing' ? selectedScope !== undefined : reference.trim() !== ''
 
-	function scope(overrideRef?: string) {
+	function selectedAddress(overrideRef?: string): VaultScope | undefined {
+		if (source === 'existing') return selectedScope?.scope
 		const ref = (overrideRef ?? reference).trim()
 		const owner = parsePluginNodeReference(ref)
 		if (formatPluginNodeReference(owner) !== ref)
 			throw new TypeError(
 				isEn ? 'Enter a canonical plugin node reference.' : '请输入规范的插件节点引用。',
 			)
-		return { owner, ...(namespace.trim() ? { namespace: namespace.trim() } : {}) }
+		const name = namespace.trim()
+		return { owner, ...(name ? { namespace: name } : {}) }
 	}
+
 	function clear() {
 		setPage(undefined)
 		setMessage(undefined)
+		setMetadataError(undefined)
 		setConfirmDelete(false)
 		setValue('')
 		setFile(null)
 	}
+
+	function changeScope() {
+		clear()
+		setKeyInput(EMPTY_KEY)
+	}
+
+	async function loadKeys(scope: VaultScope, keyKind: 'kv' | 'blob', after?: string) {
+		try {
+			const result = await api.metadata(
+				{ ...scope, ...(keyKind === 'kv' ? { kv: true } : { blobs: true }) },
+				{ limit: PAGE_SIZE, ...(after === undefined ? {} : { after }) },
+			)
+			setPage(
+				keyKind === 'kv' ? (result.kv ?? []).map((record) => record.key) : (result.blobs ?? []),
+			)
+		} catch (error) {
+			setPage(undefined)
+			setMetadataError(error instanceof Error ? error.message : String(error))
+		}
+	}
+
 	async function perform(
 		action: 'list' | 'set' | 'delete',
-		options?: { after?: string; overrideRef?: string; overrideKind?: 'kv' | 'blob' },
+		options?: {
+			after?: string
+			scope?: VaultScope
+			overrideRef?: string
+			overrideKind?: 'kv' | 'blob'
+		},
 	) {
+		if (pending || (action === 'list' ? !readable : !writable)) return
 		setPending(true)
 		setMessage(undefined)
+		setMetadataError(undefined)
 		setConfirmDelete(false)
 		const targetKind = options?.overrideKind ?? kind
 		try {
-			const selected = scope(options?.overrideRef)
+			const selected = options?.scope ?? selectedAddress(options?.overrideRef)
+			if (!selected) return
 			if (action === 'list') {
-				const result = await api.metadata(
-					{ ...selected, ...(targetKind === 'kv' ? { kv: true } : { blobs: true }) },
-					{ limit: PAGE_SIZE, ...(options?.after === undefined ? {} : { after: options.after }) },
-				)
-				setPage(result.kv?.map((record) => record.key) ?? result.blobs ?? [])
+				await loadKeys(selected, targetKind, options?.after)
 				return
 			}
-			const trimmedKey = key.trim()
-			const destination = { ...selected, key: trimmedKey, kind: targetKind }
+			const destination = { ...selected, key, kind: targetKind }
 			if (action === 'delete') await api.provision({ ...destination, action })
 			else if (targetKind === 'kv') {
 				let payload: unknown
@@ -297,19 +425,14 @@ export function ScopedVaultPanel({
 				text:
 					action === 'delete'
 						? isEn
-							? `Deleted credential "${trimmedKey}".`
-							: `已删除凭据「${trimmedKey}」。`
+							? `Deleted credential "${key}".`
+							: `已删除凭据「${key}」。`
 						: isEn
-							? `Saved credential "${trimmedKey}".`
-							: `已保存凭据「${trimmedKey}」。`,
+							? `Saved credential "${key}".`
+							: `已保存凭据「${key}」。`,
 			})
-			if (readable) {
-				const refreshed = await api.metadata(
-					{ ...selected, ...(targetKind === 'kv' ? { kv: true } : { blobs: true }) },
-					{ limit: PAGE_SIZE },
-				)
-				setPage(refreshed.kv?.map((record) => record.key) ?? refreshed.blobs ?? [])
-			}
+			void queries.scopes.refetch().catch((): void => {})
+			await loadKeys(selected, targetKind)
 		} catch (error) {
 			setMessage({ error: true, text: error instanceof Error ? error.message : String(error) })
 		} finally {
@@ -317,77 +440,146 @@ export function ScopedVaultPanel({
 		}
 	}
 
-	const showPicker = plugins.length > 0 && !manualMode
-
 	return (
 		<Paper withBorder p="md" radius="md" miw={0}>
 			<Stack gap="sm">
-				<Group justify="space-between" gap="xs">
-					<Text fw={700} size="sm">
-						{isEn ? 'Scoped Credentials' : '凭据清单'}
-					</Text>
-					{plugins.length > 0 && (
-						<Button
-							size="compact-xs"
-							variant="subtle"
-							color="gray"
-							onClick={() => setManualMode((v) => !v)}
-						>
-							{manualMode
-								? isEn
-									? 'Pick from plugins'
-									: '从插件列表选择'
-								: isEn
-									? 'Enter raw ref'
-									: '手动输入引用'}
-						</Button>
-					)}
-				</Group>
+				<Text fw={700} size="sm">
+					{isEn ? 'Scoped Credentials' : '凭据清单'}
+				</Text>
 
-				{showPicker ? (
-					<Select
-						label={isEn ? 'Target plugin' : '目标插件'}
-						placeholder={isEn ? 'Search and select a plugin…' : '搜索并选择插件…'}
-						searchable
-						clearable
-						nothingFoundMessage={isEn ? 'No matching plugins' : '未找到匹配插件'}
-						data={pluginOptions}
-						value={reference || null}
-						disabled={pending}
-						onChange={(next) => {
-							const nextRef = next ?? ''
-							setReference(nextRef)
-							clear()
-							if (nextRef && readable) {
-								void perform('list', { overrideRef: nextRef })
-							}
-						}}
-					/>
-				) : (
-					<TextInput
-						label={isEn ? 'Plugin node reference' : '插件节点引用'}
-						placeholder="package:@example/bots::Bot"
-						value={reference}
-						disabled={pending}
-						onChange={(event) => {
-							setReference(event.currentTarget.value)
-							clear()
-						}}
-						styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
-					/>
-				)}
-
-				<TextInput
-					size="xs"
-					label={isEn ? 'Namespace (optional)' : '命名空间（可选）'}
-					placeholder={isEn ? 'Default scope when empty' : '留空使用插件默认命名空间'}
-					value={namespace}
-					disabled={pending}
-					onChange={(event) => {
-						setNamespace(event.currentTarget.value)
-						clear()
+				<Tabs
+					value={source}
+					keepMounted={false}
+					onChange={(next) => {
+						if (pending || (next !== 'existing' && next !== 'provision') || next === source) return
+						setSource(next)
+						changeScope()
+						if (next === 'existing' && selectedScope) {
+							void perform('list', { scope: selectedScope.scope })
+						}
 					}}
-				/>
+				>
+					<Tabs.List>
+						<Tabs.Tab value="existing" disabled={pending}>
+							{isEn ? 'Existing' : '已有'}
+						</Tabs.Tab>
+						<Tabs.Tab value="provision" disabled={pending}>
+							{isEn ? 'Pre-provision' : '预置凭据'}
+						</Tabs.Tab>
+					</Tabs.List>
+					<Tabs.Panel value="existing" pt="sm">
+						<Stack gap="xs">
+							<ScopeLookupStatus
+								query={queries.scopes}
+								locale={locale}
+								loading={isEn ? 'Loading Vault scopes…' : '正在读取 Vault 作用域…'}
+								failed={isEn ? 'Failed to load Vault scopes' : '无法读取 Vault 作用域'}
+								empty={isEn ? 'No Vault scopes reported.' : '当前暂无 Vault 作用域。'}
+							/>
+							{scopeOptions.length > 0 && (
+								<Select
+									label={isEn ? 'Existing scopes' : '已有作用域'}
+									placeholder={
+										isEn ? 'Search plugin nodes or namespaces…' : '搜索插件节点或命名空间…'
+									}
+									searchable
+									clearable
+									nothingFoundMessage={isEn ? 'No matching scopes' : '未找到匹配的作用域'}
+									data={scopeOptions}
+									value={scopeId}
+									disabled={pending}
+									onChange={(next) => {
+										setScopeId(next)
+										changeScope()
+										const option = scopeOptions.find((item) => item.value === next)
+										if (option) void perform('list', { scope: option.scope })
+									}}
+								/>
+							)}
+							{selectedScope && (
+								<Text size="xs" c="dimmed">
+									KV {selectedScope.kvCount ?? '—'} · Blob {selectedScope.blobCount ?? '—'}
+								</Text>
+							)}
+						</Stack>
+					</Tabs.Panel>
+					<Tabs.Panel value="provision" pt="sm">
+						<Stack gap="xs">
+							<ScopeLookupStatus
+								query={queries.plugins}
+								locale={locale}
+								loading={isEn ? 'Loading plugins…' : '正在读取插件目录…'}
+								failed={isEn ? 'Failed to load plugins' : '无法读取插件目录'}
+								empty={isEn ? 'No plugins in the catalog.' : '插件目录暂无节点。'}
+							/>
+							{pluginOptions.length > 0 && (
+								<Group justify="flex-end">
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										disabled={pending}
+										onClick={() => setManualMode((current) => !current)}
+									>
+										{manualMode
+											? isEn
+												? 'Pick from plugins'
+												: '从插件列表选择'
+											: isEn
+												? 'Enter raw ref'
+												: '手动输入引用'}
+									</Button>
+								</Group>
+							)}
+							{pluginOptions.length > 0 && !manualMode ? (
+								<Select
+									label={isEn ? 'Target plugin' : '目标插件'}
+									placeholder={isEn ? 'Search and select a plugin…' : '搜索并选择插件…'}
+									searchable
+									clearable
+									nothingFoundMessage={isEn ? 'No matching plugins' : '未找到匹配插件'}
+									data={pluginOptions}
+									value={reference || null}
+									disabled={pending}
+									onChange={(next) => {
+										setReference(next ?? '')
+										changeScope()
+										if (next) void perform('list', { overrideRef: next })
+									}}
+								/>
+							) : (
+								<TextInput
+									label={isEn ? 'Plugin node reference' : '插件节点引用'}
+									placeholder="package:@example/bots::Bot"
+									value={reference}
+									disabled={pending}
+									onChange={(event) => {
+										setReference(event.currentTarget.value)
+										changeScope()
+									}}
+									styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
+								/>
+							)}
+							<TextInput
+								size="xs"
+								label={isEn ? 'Namespace (optional)' : '命名空间（可选）'}
+								placeholder={isEn ? 'Default scope when empty' : '留空使用插件默认命名空间'}
+								value={namespace}
+								disabled={pending}
+								onChange={(event) => {
+									setNamespace(event.currentTarget.value)
+									changeScope()
+								}}
+							/>
+						</Stack>
+					</Tabs.Panel>
+				</Tabs>
+
+				{hasScope && !readable && (
+					<Text size="xs" c="dimmed">
+						{isEn ? 'Unlock Vault to query credentials.' : '解锁 Vault 后可查询凭据。'}
+					</Text>
+				)}
 
 				<Group gap="xs" wrap="wrap">
 					<SegmentedControl
@@ -402,22 +594,20 @@ export function ScopedVaultPanel({
 						onChange={(next) => {
 							const nextKind = next === 'blob' ? 'blob' : 'kv'
 							setKind(nextKind)
-							clear()
-							if (reference.trim() && readable) {
-								void perform('list', { overrideKind: nextKind })
-							}
+							changeScope()
+							if (hasScope) void perform('list', { overrideKind: nextKind })
 						}}
 					/>
 					<Button
 						size="xs"
 						variant="light"
 						loading={pending}
-						disabled={!readable || !reference.trim() || pending}
+						disabled={!readable || !hasScope || pending}
 						onClick={() => void perform('list')}
 					>
 						{isEn ? 'Query keys' : '查询名称'}
 					</Button>
-					{page?.length === PAGE_SIZE && (
+					{hasScope && page?.length === PAGE_SIZE && (
 						<Button
 							size="xs"
 							variant="default"
@@ -429,7 +619,8 @@ export function ScopedVaultPanel({
 					)}
 				</Group>
 
-				{page &&
+				{hasScope &&
+					page &&
 					(page.length > 0 ? (
 						<Stack gap={4} role="list" aria-label={isEn ? 'Credential keys' : '凭据名称'}>
 							{page.map((name) => {
@@ -451,11 +642,7 @@ export function ScopedVaultPanel({
 										<Text
 											size="xs"
 											ff="monospace"
-											style={{ cursor: 'pointer', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
-											onClick={() => {
-												setKey(name)
-												setConfirmDelete(false)
-											}}
+											style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
 										>
 											{name}
 										</Text>
@@ -465,9 +652,10 @@ export function ScopedVaultPanel({
 													size="xs"
 													variant="subtle"
 													color={selected ? 'blue' : 'gray'}
+													disabled={pending}
 													aria-label={isEn ? `Select ${name}` : `选择 ${name}`}
 													onClick={() => {
-														setKey(name)
+														setKeyInput({ text: name, fromMetadata: true })
 														setConfirmDelete(false)
 													}}
 												>
@@ -485,7 +673,7 @@ export function ScopedVaultPanel({
 						</Text>
 					))}
 
-				{writable && (
+				{hasScope && writable && (
 					<Paper withBorder p="sm" radius="sm">
 						<Stack gap="xs">
 							<Group justify="space-between" gap="xs">
@@ -508,10 +696,10 @@ export function ScopedVaultPanel({
 								size="xs"
 								label={isEn ? 'Credential key' : '凭据名称'}
 								placeholder={isEn ? 'e.g. apiToken' : '例如 apiToken'}
-								value={key}
+								value={keyInput.text}
 								disabled={pending}
 								onChange={(event) => {
-									setKey(event.currentTarget.value)
+									setKeyInput({ text: event.currentTarget.value, fromMetadata: false })
 									setConfirmDelete(false)
 								}}
 								styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
@@ -555,9 +743,7 @@ export function ScopedVaultPanel({
 								<Button
 									size="xs"
 									loading={pending}
-									disabled={
-										!reference.trim() || !key.trim() || pending || (kind === 'kv' ? !value : !file)
-									}
+									disabled={!key || pending || (kind === 'kv' ? !value : !file)}
 									onClick={() => void perform('set')}
 								>
 									{isEn ? 'Save credential' : '写入凭据'}
@@ -567,7 +753,7 @@ export function ScopedVaultPanel({
 										size="xs"
 										variant="light"
 										color="red"
-										disabled={!reference.trim() || !key.trim() || pending}
+										disabled={!key || pending}
 										onClick={() => setConfirmDelete(true)}
 									>
 										{isEn ? 'Delete key' : '删除此名称的凭据'}
@@ -578,9 +764,10 @@ export function ScopedVaultPanel({
 											size="xs"
 											color="red"
 											loading={pending}
+											disabled={pending}
 											onClick={() => void perform('delete')}
 										>
-											{isEn ? `Confirm delete "${key.trim()}"` : `确认删除「${key.trim()}」`}
+											{isEn ? `Confirm delete "${key}"` : `确认删除「${key}」`}
 										</Button>
 										<Button
 											size="xs"
@@ -596,6 +783,16 @@ export function ScopedVaultPanel({
 							</Group>
 						</Stack>
 					</Paper>
+				)}
+
+				{metadataError && (
+					<Alert
+						color="red"
+						role="alert"
+						title={isEn ? 'Failed to load credential keys' : '无法读取凭据名称'}
+					>
+						{metadataError}
+					</Alert>
 				)}
 
 				{message &&

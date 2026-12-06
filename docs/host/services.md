@@ -71,6 +71,31 @@ services: await servicesPreset(startup, {
 - `entryKey`：插件在 Workbench 声明中定义的稳定视图键；
 - 这些入口仅作为用户的初始布局推荐，用户后续可以自由在界面中取消固定或重新调整。
 
+<span id="vault-管理页"></span>
+
+### Vault 管理页
+
+需要在 Workbench 管理凭据的应用，可在 `plugins` 中显式装配 `VaultAdminPlugin`。该插件启动后在应用目录发布 `overview`。部署方可用 `initialShortcuts` 在首次打开 Workbench 时将 Vault 固定到侧栏。已有布局沿用用户保存的固定项。
+
+```ts
+import { defineHostApplication } from '@pluxel/host'
+import { VaultAdminPlugin } from '@pluxel/services/plugins'
+import { servicesPreset } from '@pluxel/services/preset'
+
+export default defineHostApplication(async (startup) => ({
+	plugins: [{ plugin: VaultAdminPlugin, autoStart: true }],
+	services: await servicesPreset(startup, {
+		workbench: {
+			service: {
+				initialShortcuts: [{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' }],
+			},
+		},
+	}),
+}))
+```
+
+[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](configuration.md#部署凭据与-vault-绑定)
+
 ## 无界面应用与定制宿主
 
 纯后台应用设置 `workbench: false`，保留 HTTP、Commands、Node、Worker 和管理能力。交付为 headless 时启用 Workbench 会报告缺少制品。

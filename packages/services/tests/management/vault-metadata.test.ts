@@ -17,7 +17,7 @@ import { management } from '../../src/management/service'
 import { ScriptCliAuthentication, SCRIPT_TEST_PASSWORD } from './fixtures/script-cli-auth'
 import { createManagementTls } from './fixtures/management-tls'
 
-it('returns only selected Vault metadata across an authenticated management socket', async () => {
+it('provisions a plugin credential and returns selected Vault metadata over headless Management', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'pluxel-vault-metadata-'))
 	try {
 		const { address, tls, socket } = await createManagementTls(directory)
@@ -59,8 +59,8 @@ it('returns only selected Vault metadata across an authenticated management sock
 			),
 		).toMatchObject({ kind: 'authenticated' })
 		const authenticated = await session.bootstrap(() => {})
-		if (authenticated.kind === 'authentication-required')
-			throw new Error('Expected authenticated management')
+		if (authenticated.kind !== 'management')
+			throw new Error('Expected a headless authenticated Management session')
 		const { vault } = createRuntimeManagementClient(authenticated.management).security
 		await expect(vault.metadata({ owner })).rejects.toThrow('Runtime control operation failed')
 		await expect(vault.metadata({ owner, namespace: '', kv: true })).rejects.toThrow(

@@ -416,7 +416,7 @@ function HostStatusBadges() {
 			{vaultState && (
 				<Badge
 					component={RouterLinkAdapter}
-					to="/security"
+					to="/apps"
 					size="xs"
 					variant="light"
 					color={vaultState.unlocked ? 'teal' : 'yellow'}

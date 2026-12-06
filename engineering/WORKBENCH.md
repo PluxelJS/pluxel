@@ -54,6 +54,8 @@ Factory 失败由服务端记录原始异常、node/entry 与 `diagnosticId`，�
 
 Shell 服务首次静态请求才加载 packaged manifest，直接创建 packaged handler 则立即校验。后续每次 HTML 导航重新校验当前 manifest，重建产生无效 manifest 时明确失败。
 
+Shell 内置安全页从 Management 读取宿主访问与认证状态，静态入口指向应用目录。Vault 管理页由 `VaultAdminPlugin` 发布为普通 View，按打开文档借用 `host.management.security`。停用该插件时撤回页面和该代已打开的句柄，Management 的宿主状态与 Vault 接口继续由会话提供。[安全页](../packages/workbench/shell/src/app/security/SecurityScreen.tsx) · [Vault 发布](../packages/services/src/plugins/vault/workbench.ts)
+
 ## Session 与打开流程
 
 每个 browser document 只有一条 `/__pluxel/runtime/session` WebSocket。Authentication、ready bootstrap、Management、layout/openEntry、Content push、Plugin API 和 logs follow 共用同一 Cap’n Web object graph；Management 只借用 opaque Workbench target/disposer。

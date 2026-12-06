@@ -40,6 +40,18 @@
 
 这些是选择场景的清单，不要求每次小改都跑全套。改动影响的边界必须有相应证据；未执行的场景直接注明。
 
+## Vault 管理回归
+
+构建 Shell 后，在仓库根执行以下命令。脚本用本机 Chromium 和临时 Vite Host 验证应用目录延迟加载、凭据查找与预置、部署接收者、双文档、插件撤回和恢复、renderer 打开失败、回到安全页，以及只读 Vault 的解锁与元数据。测试凭据写入临时 Host。
+
+```sh
+vp run @pluxel/workbench#compile-lib
+cd projects/plugin-host
+vp exec node dev/workbench-vault.browser.mjs
+```
+
+[Vault 插件回归](../packages/services/tests/vault-plugin.test.ts)验证停用后旧 Workbench 会话失效且新打开被拒。[View 发布回归](../packages/workbench/tests/workbench-publication.test.ts)通过两个已打开的资源验证关闭和停用的释放范围。[Management 会话回归](../packages/services/tests/management/vault-metadata.test.ts)验证无 Workbench 时的认证、凭据写入与插件读回。
+
 ## 独立发行与浏览器边界
 
 [installed-vite smoke](../packages/workbench/tests/installed-vite.smoke.mjs)使用临时 root 中的源码 publisher，检查 Shell HTTP、服务端 View RPC 和会话释放。独立发行的完整路径还需保留实际浏览器证据：安装可发布的 publisher 产物，经官方 Vite Host 打开 Shell/View，读取 RPC，再关闭并确认释放；直连、代理和生产发行入口分别记录结果。
