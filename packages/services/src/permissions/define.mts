@@ -19,10 +19,10 @@ import {
 	pluginDeclarations,
 	scopeDefinitions,
 	type ActionDef,
-	type ActionDescription,
 	type ActionPatternDef,
 	type ActionTableDef,
 	type PermissionName,
+	type PermissionText,
 	type PluginActionTableInput,
 	type PluginOwnerTarget,
 	type PluginPermissionDeclaration,
@@ -39,9 +39,9 @@ import type { Perm } from './token.ts'
 
 export type {
 	ActionDef,
-	ActionDescription,
 	ActionPatternDef,
 	ActionTableDef,
+	PermissionText,
 	PluginActionInput,
 	PluginOwnerTarget,
 	PluginPermissionDeclaration,
@@ -57,11 +57,11 @@ const scopeOptionFields = ['label', 'description'] as const
 const scopeTableEntryFields = ['type', ...scopeOptionFields] as const
 const pluginSpecFields = ['scopes', 'actions'] as const
 
-function requireDescriptionValue(value: unknown, kind: string, target: string): ActionDescription {
+function requirePermissionText(value: unknown, kind: string, target: string): PermissionText {
 	if (typeof value !== 'function' && !isWellFormedText(value)) {
 		throw new TypeError(`${target} requires a non-empty, well-formed ${kind}`)
 	}
-	return value as ActionDescription
+	return value as PermissionText
 }
 
 function buildScopeDef<const Key extends string, Type extends ScopeType>(
@@ -77,9 +77,9 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 	const raw: Record<string, unknown> = { key, type }
 	const { label, description } = options ?? {}
 	const target = `Permission scope ${key}`
-	if (label !== undefined) raw.label = requireDescriptionValue(label, 'label', target)
+	if (label !== undefined) raw.label = requirePermissionText(label, 'label', target)
 	if (description !== undefined) {
-		raw.description = requireDescriptionValue(description, 'description', target)
+		raw.description = requirePermissionText(description, 'description', target)
 	}
 
 	let def!: ScopeDef<ScopeValueFor<Type>, Key>
@@ -207,9 +207,9 @@ function buildActionTable<Actions extends string | number>(
 		if (defaultEffect !== 'allow' && defaultEffect !== 'deny') {
 			throw new TypeError(`Permission action ${action} requires defaultEffect: allow or deny`)
 		}
-		requireDescriptionValue(description, 'description', `Permission action ${action}`)
+		requirePermissionText(description, 'description', `Permission action ${action}`)
 		if (label !== undefined) {
-			requireDescriptionValue(label, 'label', `Permission action ${action}`)
+			requirePermissionText(label, 'label', `Permission action ${action}`)
 		}
 		const normalizedScopes = normalizeActionScopes(action, actionScopes, localScopes)
 		const raw = {

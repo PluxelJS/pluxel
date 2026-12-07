@@ -2,9 +2,9 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { ScopeValue, ScopeValueFor } from './codec'
 import type {
 	ActionDef,
-	ActionDescription,
 	ActionEffect,
 	PermissionName,
+	PermissionText,
 	PluginPermissionDeclaration,
 	ScopeDef,
 	ScopeTypes,
@@ -126,8 +126,8 @@ export declare namespace PermissionEngine {
 		/** Dense Host-root action ordinal, stable across restarts of the same definition and action. */
 		readonly ordinal: number
 		readonly action: string
-		readonly label?: ActionDescription
-		readonly description: ActionDescription
+		readonly label?: PermissionText
+		readonly description: PermissionText
 		readonly defaultEffect: ActionEffect
 		/** Canonical scopeIds (formatScopeId) declared for this action. */
 		readonly scopes?: readonly string[]

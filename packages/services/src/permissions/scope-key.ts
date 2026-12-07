@@ -1,6 +1,6 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { ScopeCodec, ScopeCodecName, ScopeType, ScopeValue } from './codec.ts'
-import { readScopeDefMeta, type ActionDescription, type ScopeDef } from './definition.ts'
+import { readScopeDefMeta, type PermissionText, type ScopeDef } from './definition.ts'
 import { createSelector, MAX_SCOPE_VALUES, readSelector, type ScopeTerm } from './selector.ts'
 import type { Perm } from './token.ts'
 
@@ -17,8 +17,8 @@ interface ScopeIdentity {
 }
 
 export interface ScopeRegistration extends ScopeIdentity {
-	readonly label?: ActionDescription
-	readonly description?: ActionDescription
+	readonly label?: PermissionText
+	readonly description?: PermissionText
 }
 
 export interface ScopeRecord extends ScopeIdentity {

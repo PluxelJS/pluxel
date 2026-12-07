@@ -6,10 +6,10 @@ export { allOf } from './permissions/scope-key'
 export { formatScopeId, parseScopeId } from './permissions/definition'
 export type {
 	ActionDef,
-	ActionDescription,
 	ActionEffect,
 	ActionPatternDef,
 	ActionTableDef,
+	PermissionText,
 	PluginActionInput,
 	PluginActionTableInput,
 	PluginOwnerTarget,

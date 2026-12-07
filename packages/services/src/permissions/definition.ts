@@ -8,7 +8,7 @@ import type { ScopeCodec, ScopeType, ScopeValue, ScopeValueFor } from './codec.t
 import type { Perm } from './token.ts'
 
 export type ActionEffect = 'allow' | 'deny'
-export type ActionDescription = string | ((locale?: string) => string)
+export type PermissionText = string | ((locale?: string) => string)
 
 const namePattern = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 
@@ -108,8 +108,8 @@ export function createOwnerResolver(owner: PluginOwnerTarget): () => ResolvedOwn
 }
 
 export interface ScopeOptions {
-	readonly label?: ActionDescription
-	readonly description?: ActionDescription
+	readonly label?: PermissionText
+	readonly description?: PermissionText
 }
 
 export interface ScopeInput<Type extends ScopeType = ScopeType> extends ScopeOptions {
@@ -123,8 +123,8 @@ export type ScopeTableInput<Scopes extends ScopeTypes = ScopeTypes> = {
 }
 
 export interface PluginActionInput<LocalScopeKey extends string = never> {
-	readonly label?: ActionDescription
-	readonly description: ActionDescription
+	readonly label?: PermissionText
+	readonly description: PermissionText
 	readonly defaultEffect: ActionEffect
 	readonly scopes?: readonly (LocalScopeKey | ScopeDef<any>)[]
 }
@@ -142,8 +142,8 @@ declare const pluginDeclBrand: unique symbol
 export interface ScopeDef<Value extends ScopeValue = ScopeValue, Key extends string = string> {
 	readonly key: Key
 	readonly type: ScopeType
-	readonly label?: ActionDescription
-	readonly description?: ActionDescription
+	readonly label?: PermissionText
+	readonly description?: PermissionText
 	readonly definition: PluginDefinitionAddress | undefined
 	readonly scopeId: string
 	readonly [scopeDefBrand]: (value: Value) => Value
@@ -161,8 +161,8 @@ export type ScopeTableDef<Scopes extends ScopeTypes = ScopeTypes> = {
 
 export interface ActionDef<Action extends string = string> {
 	readonly action: Action
-	readonly label?: ActionDescription
-	readonly description: ActionDescription
+	readonly label?: PermissionText
+	readonly description: PermissionText
 	readonly defaultEffect: ActionEffect
 	readonly scopes?: readonly ScopeDef<any>[]
 	readonly definition: PluginDefinitionAddress

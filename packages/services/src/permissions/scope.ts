@@ -22,7 +22,7 @@ import {
 	formatScopeId,
 	isScopeName,
 	requireScopeDefMeta,
-	type ActionDescription,
+	type PermissionText,
 	type ScopeAddress,
 	type ScopeDef,
 } from './definition.ts'
@@ -49,8 +49,8 @@ export interface ScopeCatalogEntry {
 	readonly key: string
 	readonly ordinal: number
 	readonly codec: Pick<ScopeCodec, 'name' | 'encodeText' | 'decodeText'>
-	readonly label?: ActionDescription
-	readonly description?: ActionDescription
+	readonly label?: PermissionText
+	readonly description?: PermissionText
 }
 
 export interface ScopeCatalogListEntry {
@@ -58,8 +58,8 @@ export interface ScopeCatalogListEntry {
 	readonly definition?: PluginDefinitionAddress
 	readonly key: string
 	readonly codec: ScopeCodecName
-	readonly label?: ActionDescription
-	readonly description?: ActionDescription
+	readonly label?: PermissionText
+	readonly description?: PermissionText
 }
 
 export interface ScopeCatalog {
@@ -131,16 +131,16 @@ class CommittedScopeCatalog implements ScopeCatalog {
 				key: string
 				ordinal: number
 				codec: ScopeCodec
-				label?: ActionDescription
-				description?: ActionDescription
+				label?: PermissionText
+				description?: PermissionText
 			} = { scopeId, key: scope.keyName, ordinal: scope.ordinal, codec: scope.codec }
 			const item: {
 				scopeId: string
 				definition?: PluginDefinitionAddress
 				key: string
 				codec: ScopeCodecName
-				label?: ActionDescription
-				description?: ActionDescription
+				label?: PermissionText
+				description?: PermissionText
 			} = { scopeId, key: scope.keyName, codec: scope.codecName }
 			if (scope.definition !== undefined) {
 				entry.definition = scope.definition

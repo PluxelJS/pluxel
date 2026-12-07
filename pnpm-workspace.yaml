@@ -195,6 +195,7 @@ catalogs:
     '@types/react-dom': ^19.3.0
     react: 19.3.1
     react-dom: 19.3.1
+    mutative: ^2.0.2
     tailwindcss: ^4.3.4
     flexlayout-react: 0.11.1
     shiki: 4.6.0
