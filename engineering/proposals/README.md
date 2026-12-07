@@ -6,7 +6,9 @@
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [插件分发与市场](plugin-distribution/README.md)                       | 自建 registry 能否恢复同一发行的制品，带 provenance 的发行如何收录，安装预检还缺哪些事实，私有目录需要哪些读取权限 |
 | [跨平台 Host](PLATFORM_NEUTRAL_RUNTIME.md)                            | 跨 isolate 的状态写入与恢复、平台服务及远程 Workbench 会话由谁持有                                                 |
-| [Workbench 前端扩展](WORKBENCH_EXTENSIONS.md)                         | Vault 管理如何只用公开接口完成操作，什么需求值得在浏览器启动独立的 Pluxel Host                                     |
+| [插件目标平台声明](PLUGIN_TARGETS.md)                                 | 包级 `pluxel.targets` 声明、构建保守补写与作者覆盖规则，及应用构建、安装预检与市场的读取方式                       |
+| [插件源码准备与统一增量构建](PLUGIN_BUILD_PREPARATION.md)             | i18n、Workbench 和 Node 如何共用源码准备、离线执行与 HMR 接纳边界                                                  |
+| [Workbench 浏览器运行时](workbench-frontend/README.md)                | 浏览器 Pluxel 如何管理插件、Cap’n Web 能力和页面贡献，停用时如何局部撤回                                           |
 | [Agent 执行与控制](AGENT_WORKFLOW.md)                                 | 远端 Vite 如何定位脚本，Cloudflare 如何持有一次执行，离线校验能覆盖哪些输入                                        |
 | [源码工作区归档的跨平台验收](SOURCE_WORKSPACE_CI.md)                  | 原生扩展按哪些平台分别打包，复用旧缓存的独立 runner 是否得到对应产物                                               |
 | [表单适配器与远程校验](schema-form/README.md)                         | 哪些真实调用方需要自有控件、独立源码投影或失焦时的服务端校验                                                       |

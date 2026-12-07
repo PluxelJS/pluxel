@@ -1,5 +1,7 @@
 # Workbench 前端扩展与官方页面重构提案
 
+浏览器 Host 的目标设计和作者接口见 [Workbench 浏览器运行时提案](workbench-frontend/README.md)。这里保留 Vault 管理试点的设计背景。
+
 建议让有独立业务职责的官方页面使用与第三方插件相同的 Workbench 接口，继续由 MF2 交付自定义 React 页面。首个试点是 Vault 管理。用户应当能从应用目录找到 Vault、完成管理操作，并在 Vault 页面插件停用后，仍能从内置安全页了解宿主的访问状态。
 
 ## 从 Cordis 借鉴的设计
@@ -14,8 +16,6 @@ Pluxel 分别管理入口和每次打开的文档。后端 Plugin 在 `init()` �
 
 Vault 管理通过普通 View 发布，Shell 的安全页提供宿主访问状态和应用目录入口。[装配 Vault 管理页](../../docs/host/services.md#vault-管理页) · [Workbench 操作](../../docs/workbench/operations.md#管理-vault) · [测试入口](../WORKBENCH_FLEXLAYOUT_VALIDATION.md#vault-管理回归)
 
-## 何时再引入浏览器端 Host
+## 试点留下的问题
 
-仓库的 WXT 扩展已经用 `@pluxel/host/embedded` 在页面里启停本地规则，页面关闭时释放 Host。如果把每个 View 也登记为浏览器 Plugin，后端撤回入口或认证会话失效时，就得把同一次撤回同步到第二张插件图。是否值得，取决于关闭最后一份相关文档后还有哪些逻辑必须运行。[WXT 页面 Host](../../projects/host-wxt/src/application.ts)
-
-例如，命令面板只需打开已发布页面时，目录中的入口就够了。若独立安装的前端插件需要在没有业务文档时响应快捷键、调用另一前端插件提供的命令，并在提供方停用时撤回注册，这才给浏览器 Host 带来明确的职责。届时可用一组实际插件验证本地依赖和资源回收。服务端继续裁决业务权限和入口可用性。
+仓库的 WXT 扩展已经用 `@pluxel/host/embedded` 在页面里启停本地规则，页面关闭时释放 Host。Vault 试点仍由后端发布界面，浏览器每开一份文档就取得一个 Workbench RPC 句柄。浏览器 Host 提案将页面发布、前端插件依赖和它拥有的能力引用纳入同一个本地生命周期。服务端继续接纳业务调用。[WXT 页面 Host](../../projects/host-wxt/src/application.ts) · [浏览器运行时提案](workbench-frontend/README.md)
