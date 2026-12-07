@@ -100,9 +100,15 @@ Oxlint、源码 inspection 和配置降级共用 `config-declarations.ts` 判定
 
 ### Paraglide
 
-[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)采用工作区固定的 Paraglide 3 与 inlang SDK，沿用 `project.inlang/settings.json` 的 locale、模块和 message-format 路径。编译器检查 inlang 加载诊断，用同一份输入快照编译并生成确定性的 ESM 和声明。并发按包的真实路径合并，内容相同的文件保留时间戳。开发和生产共用 `locale-modules`，减少生成文件数，Rolldown 可裁剪未调用的消息。生成运行时使用 `baseLocale` 策略，关闭 AsyncLocalStorage。
+包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译。Pluxel 统一提供编译选项，让 Host、独立类型检查和 Workbench 使用同一份词条与语言策略。单独运行上游工具时可使用 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)
 
-Rolldown 在构建开始以及解析所属包的 `#i18n` 时准备产物；Vite 开发以首次解析作为准备入口。解析仍由包的 `imports` 声明决定。 `pluxel i18n` 是独立 TypeScript 检查的显式入口。 [插件国际化](../docs/plugin-development/i18n.md)
+| 入口                                | 消息实现与类型                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Vite dev、Vitest、`pluxel i18n`     | 包内 `.pluxel/i18n/` 保存 `locale-modules` 和声明，供 Vite、脚本和独立 TypeScript 检查读取。内容相同的文件保留时间戳。             |
+| Vite build（含 Workbench producer） | 官方 Vite 插件从同一份词条快照生成 `virtual-modules`。每次构建在内存中解析自己的消息实现，IDE 和脚本继续读取包内的实体模块及声明。 |
+| `pluxel build` 的 Rolldown 入口     | 编译器按默认 `message-modules` 输出逐词条 JS，Rolldown 直接从内存打包并裁剪未引用的词条。                                          |
+
+Vite 启动时准备根包，其他包在首次解析其 `#i18n` 导入时准备。包的 `imports` 决定入口。原生 Vite 插件对直接从 `#i18n/messages` 导入的静态词条调用应用逐词条优化。Host 接纳翻译变更后更新生成文件并失效对应模块，Workbench 将翻译输入纳入制品修订。[插件国际化](../docs/plugin-development/i18n.md) · [Host 热更新](HMR.md) · [Paraglide 编译选项](https://paraglidejs.com/en/compiler-options#outputstructure)
 
 ### Vite 与 TypeScript 配置
 

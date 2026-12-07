@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'pathe'
 import type { Plugin } from 'rolldown'
 import {
-	compilePluxelParaglide,
+	compileParaglideForRolldown,
 	isPluxelParaglideImport,
 	PLUXEL_PARAGLIDE_OUTDIR,
 	PLUXEL_PARAGLIDE_SETTINGS,
-	type PluxelParaglideProject,
 } from './paraglide'
+
+const generatedDirectory = `/${PLUXEL_PARAGLIDE_OUTDIR}/`
 
 export function paraglideImportPackageRoot(source: string, importer?: string): string | undefined {
 	if (!isPluxelParaglideImport(source) || !importer) return undefined
@@ -24,7 +25,17 @@ export function paraglideImportPackageRoot(source: string, importer?: string): s
 }
 
 export function isParaglideGeneratedFile(file: string): boolean {
-	return file.replaceAll('\\', '/').includes(`/${PLUXEL_PARAGLIDE_OUTDIR}/`)
+	return file.replaceAll('\\', '/').includes(generatedDirectory)
+}
+
+export function paraglideGeneratedModule(file: string): { root: string; name: string } | undefined {
+	const id = file.replaceAll('\\', '/')
+	const index = id.lastIndexOf(generatedDirectory)
+	if (index < 0 || !isAbsolute(id)) return undefined
+	return {
+		root: resolve(id.slice(0, index + 1)),
+		name: id.slice(index + generatedDirectory.length),
+	}
 }
 
 // Keep the package's imports map authoritative. Detect a deleted project even if an older output
@@ -48,32 +59,52 @@ function targetsGeneratedFiles(target: unknown): boolean {
 }
 
 export function paraglideBuildPlugin(root: string): Plugin {
-	const prepared = new Map<string, Promise<PluxelParaglideProject | undefined>>()
+	const prepared = new Map<string, ReturnType<typeof compileParaglideForRolldown>>()
 	const prepare = (packageRoot: string) => {
 		let result = prepared.get(packageRoot)
 		if (!result) {
-			result = compilePluxelParaglide(packageRoot)
+			result = compileParaglideForRolldown(packageRoot)
 			prepared.set(packageRoot, result)
 		}
 		return result
+	}
+	async function generatedModule(file: string) {
+		const entry = paraglideGeneratedModule(file)
+		if (!entry) return undefined
+		const build = await prepare(entry.root)
+		if (!build || !Object.hasOwn(build.modules, entry.name)) return undefined
+		return { code: build.modules[entry.name]!, watchFiles: build.project.watchFiles }
 	}
 	return {
 		name: 'pluxel:paraglide',
 		async buildStart() {
 			prepared.clear()
-			const project = await prepare(root)
-			if (project) for (const file of project.watchFiles) this.addWatchFile(file)
+			const build = await prepare(root)
+			if (build) for (const file of build.project.watchFiles) this.addWatchFile(file)
 		},
 		resolveId: {
 			order: 'pre',
 			async handler(source, importer) {
+				if (importer && source.startsWith('.') && isParaglideGeneratedFile(importer)) {
+					const id = resolve(dirname(importer), source)
+					if (await generatedModule(id)) return id
+				}
 				const packageRoot = paraglideImportPackageRoot(source, importer)
 				if (packageRoot === undefined) return null
-				const project = await prepare(packageRoot)
-				if (project) {
-					for (const file of project.watchFiles) this.addWatchFile(file)
+				const build = await prepare(packageRoot)
+				if (build) {
+					for (const file of build.project.watchFiles) this.addWatchFile(file)
 				} else await requireParaglideSettingsForImport(packageRoot)
 				return null
+			},
+		},
+		load: {
+			filter: { id: `**/${PLUXEL_PARAGLIDE_OUTDIR}/**/*.js` },
+			async handler(id) {
+				const module = await generatedModule(id)
+				if (!module) return null
+				for (const file of module.watchFiles) this.addWatchFile(file)
+				return module.code
 			},
 		},
 	}

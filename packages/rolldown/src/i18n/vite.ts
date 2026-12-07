@@ -1,5 +1,7 @@
+import { existsSync, realpathSync } from 'node:fs'
 import { normalize, resolve } from 'pathe'
 import type { DevEnvironment, EnvironmentModuleNode, Plugin, ViteDevServer } from 'vite'
+import { paraglideViteBuildPlugin } from './vite-build'
 import {
 	isParaglideGeneratedFile,
 	paraglideImportPackageRoot,
@@ -123,20 +125,23 @@ export function createParaglideViteIntegration(
 		configureServer(value) {
 			server = value
 		},
-		async buildStart() {
-			if (this.environment.mode !== 'build') return
-			const state = register(
-				resolve(options.root ?? this.environment.config.root),
-				this.environment.name,
-			)
-			const project = await (state.prepared ?? prepare(state))
-			if (project) for (const file of project.watchFiles) this.addWatchFile(file)
+		applyToEnvironment(environment) {
+			return environment.config.command === 'build'
+				? paraglideViteBuildPlugin(
+						resolve(options.root ?? environment.config.root),
+						environment.getTopLevelConfig(),
+					)
+				: true
 		},
-		watchChange(file) {
-			if (this.environment.mode === 'build') {
-				for (const state of matchingProjects(this.environment.name, [file])) {
-					state.prepared = undefined
-				}
+		async buildStart() {
+			const root = resolve(options.root ?? this.environment.config.root)
+			if (!existsSync(resolve(root, 'project.inlang'))) return
+			const state = register(normalize(realpathSync.native(root)), this.environment.name)
+			try {
+				await (state.prepared ?? prepare(state))
+			} catch (cause) {
+				// Keep the dev watcher alive so fixing the catalog can complete a cold start.
+				this.warn(cause instanceof Error ? cause : String(cause))
 			}
 		},
 		async resolveId(source, importer) {
@@ -150,8 +155,6 @@ export function createParaglideViteIntegration(
 				if (firstHostUse && state.prepared) await observe(state)
 				const project = await (state.prepared ?? prepare(state))
 				if (!project) await requireParaglideSettingsForImport(root)
-				else if (this.environment.mode === 'build')
-					for (const file of project.watchFiles) this.addWatchFile(file)
 			} catch (error) {
 				const failed = state.failedImporters.get(environment) ?? new Set<string>()
 				failed.add(normalize(importer!.split(/[?#]/, 1)[0]!))

@@ -12,5 +12,4 @@
 | [表单适配器与远程校验](schema-form/README.md)                         | 哪些真实调用方需要自有控件、独立源码投影或失焦时的服务端校验                                                       |
 | [Plugin fork 的取舍](REMOVE_PLUGIN_FORKS.md)                          | 哪些实际部署依赖独立节点，收缩身份后现有持久数据和控制调用如何处理                                                 |
 | [Elysia 外部承载](NATIVE_ELYSIA_APPLICATION.md)                       | 等价路由冲突、包版本准入和外部应用生命周期各需要什么依据                                                           |
-| [插件的 Paraglide i18n 编译工具](I18N_PARAGLIDE.md)                   | 在实际 VS Code Sherlock 扩展中复核普通键和嵌套键的行内预览与编辑                                                   |
 | [权限管理 API 与 Workbench 重构](PERMISSIONS_POLICY_AND_WORKBENCH.md) | 静态 DAG 组继承、统一原子批量变更、目录作用域元数据与主从暂存式 Workbench 编辑器                                   |

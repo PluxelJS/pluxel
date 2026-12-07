@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createFixture } from 'fs-fixture'
 import { rolldown } from 'rolldown'
 import { describe, expect, it } from 'vitest'
+import { paraglideBuildPlugin } from '../../src/i18n/bundler.ts'
 import {
 	compilePluxelParaglide,
 	PLUXEL_PARAGLIDE_OUTDIR,
@@ -206,7 +207,7 @@ describe('package Paraglide compiler', () => {
 	})
 
 	it.each([false, true])(
-		'tree-shakes unused messages in a Rolldown bundle (minify=%s)',
+		'bundles individual messages in Rolldown and keeps the locale files usable by Node (minify=%s)',
 		async (minify) => {
 			await using fixture = await createFixture({
 				'package.json': packageManifest,
@@ -218,10 +219,10 @@ describe('package Paraglide compiler', () => {
 				'entry.ts': `import { m, resolveLocale } from '#i18n'
 				export const text = (requested?: string) => m.used({ name: 'Plugin' }, { locale: resolveLocale(requested) })`,
 			})
-			await compilePluxelParaglide(fixture.path)
 			const bundle = await rolldown({
 				input: resolve(fixture.path, 'entry.ts'),
 				platform: 'neutral',
+				plugins: [paraglideBuildPlugin(fixture.path)],
 			})
 			try {
 				const {
@@ -230,6 +231,15 @@ describe('package Paraglide compiler', () => {
 				expect(entry?.code).toContain('Hello')
 				expect(entry?.code).toContain('Hallo')
 				expect(entry?.code).not.toMatch(/unused_message|unused_?only|node:async_hooks/i)
+				expect(entry?.moduleIds).toContain(
+					resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR, 'messages/used.js'),
+				)
+				expect(
+					runModule(
+						fixture.path,
+						`import { m } from '#i18n'; console.log(JSON.stringify(m.used({ name: 'Dev' }, { locale: 'de' })))`,
+					),
+				).toBe('Hallo Dev')
 			} finally {
 				await bundle.close()
 			}
