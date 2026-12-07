@@ -1,12 +1,17 @@
-import type { ScopeValue } from './codec'
 import type { PluginDefinitionAddress } from '@pluxel/core'
-import type { OperationBody, OperationConfig, ProtectedOperation } from './operation'
+import type { ScopeValue, ScopeValueFor } from './codec'
 import type {
-	ActionDeclaration,
-	ActionDefinition,
-	ActionTable,
-	ScopeDefinition,
+	ActionDef,
+	ActionDescription,
+	ActionEffect,
+	ActionTableDef,
+	ActionTableShape,
+	PluginPermissionDeclaration,
+	ScopeDef,
+	ScopeTableDef,
+	ScopeTableInput,
 } from './definition'
+import type { OperationBody, OperationConfig, ProtectedOperation } from './operation'
 import type { ScopeCatalog } from './scope'
 
 export declare const contextBrand: unique symbol
@@ -22,18 +27,35 @@ export abstract class Perm {
 	abstract protect<F extends OperationBody>(config: OperationConfig<F>): ProtectedOperation<F>
 
 	/** Register actions during construction or init. Handles belong to this generation. */
-	abstract registerActions<const T extends ActionTable>(
-		declaration: ActionDeclaration<T>,
+	abstract registerActions<const T extends ActionTableShape>(
+		declaration: ActionTableDef<T>,
 	): { readonly [K in keyof T]: Perm.Handle<T[K]['action']> }
 
 	/** Register a dimension during initialization, or directly from the Host root. */
-	abstract registerScope<T extends ScopeValue>(definition: ScopeDefinition<T>): Perm.ScopeKey<T>
+	abstract registerScope<T extends ScopeValue, K extends string = string>(
+		definition: ScopeDef<T, K>,
+	): Perm.ScopeKey<T, K>
 
-	/** Resolve true on permission and false on policy denial or withdrawal of this handle. */
-	abstract can(handle: Perm.Handle, context: Perm.Context): Promise<boolean>
+	/** Register a table of Plugin-owned dimensions during construction or init. */
+	abstract registerScopes<const T extends ScopeTableInput>(
+		table: ScopeTableDef<T>,
+	): { readonly [K in keyof T]: Perm.ScopeKey<ScopeValueFor<T[K]['type']>, T[K]['key']> }
+
+	/** Register all scopes and actions from a Plugin permission declaration in one call. */
+	abstract register<const S extends ScopeTableInput, const A extends ActionTableShape>(
+		declaration: PluginPermissionDeclaration<S, A>,
+	): {
+		readonly scopes: {
+			readonly [K in keyof S]: Perm.ScopeKey<ScopeValueFor<S[K]['type']>, S[K]['key']>
+		}
+		readonly actions: { readonly [K in keyof A]: Perm.Handle<A[K]['action']> }
+	}
+
+	/** Resolve true on permission and false on policy denial, withdrawal, or offline target. */
+	abstract can(target: Perm.CheckTarget, context: Perm.Context): Promise<boolean>
 
 	/** Read one policy version for synchronous checks on the same event. */
-	abstract access(context: Perm.Context): Promise<Perm.Access>
+	abstract access(context: Perm.Context): Promise<Perm.Access<Perm.CheckTarget>>
 }
 
 export declare namespace Perm {
@@ -41,28 +63,34 @@ export declare namespace Perm {
 		readonly [contextBrand]: true
 		readonly subjectKey: string
 		readonly signal: AbortSignal | undefined
-		with<Value extends ScopeValue>(key: ScopeKey<Value>, value: NoInfer<Value>): Context
+		with<Value extends ScopeValue>(key: ScopeRef<Value>, value: NoInfer<Value>): Context
 		with(...entries: readonly ScopeEntry[]): Context
-		get<Value extends ScopeValue>(key: ScopeKey<Value>): Value | undefined
+		get<Value extends ScopeValue>(key: ScopeRef<Value>): Value | undefined
 		toScopes(): readonly ScopeResource[]
 		withSignal(signal: AbortSignal): Context
 	}
 
-	export interface ScopeKey<Value extends ScopeValue> {
-		readonly key: string
+	export interface ScopeKey<Value extends ScopeValue, Key extends string = string> {
+		readonly key: Key
+		readonly definition: PluginDefinitionAddress | undefined
+		readonly scopeId: string
 		readonly [keyBrand]: (value: Value) => Value
 		eq(value: Value): ScopeSelector
 		oneOf(values: readonly Value[]): ScopeSelector
+		of(value: Value): ScopeEntry
 	}
 
+	export type ScopeRef<Value extends ScopeValue = ScopeValue> = ScopeKey<Value> | ScopeDef<Value>
+
 	export type ScopeEntry =
-		| readonly [ScopeKey<string>, string]
-		| readonly [ScopeKey<number>, number]
-		| readonly [ScopeKey<bigint>, bigint]
+		| readonly [ScopeRef<string>, string]
+		| readonly [ScopeRef<number>, number]
+		| readonly [ScopeRef<bigint>, bigint]
 
 	export type ScopeSelector = { readonly [selectorBrand]: true }
 
 	export interface ScopeResource {
+		readonly definition?: PluginDefinitionAddress
 		readonly key: string
 		readonly value: string
 	}
@@ -71,10 +99,12 @@ export declare namespace Perm {
 		readonly [handleBrand]: true
 		readonly definition: PluginDefinitionAddress
 		readonly action: A
-		readonly defaultEffect: ActionDefinition['defaultEffect']
+		readonly defaultEffect: ActionEffect
 	}
 
-	export interface Access<in A = Handle> {
+	export type CheckTarget = Handle | ActionDef
+
+	export interface Access<in A = CheckTarget> {
 		readonly subjectKey: string
 		readonly policyRevision: number
 		readonly catalogRevision: number
@@ -101,10 +131,15 @@ export abstract class PermissionEngine {
 }
 
 export declare namespace PermissionEngine {
-	export interface Action extends ActionDefinition {
+	export interface Action {
 		readonly definition: PluginDefinitionAddress
 		/** Dense Host-root action ordinal, stable across restarts of the same definition and action. */
 		readonly ordinal: number
+		readonly action: string
+		readonly description: ActionDescription
+		readonly defaultEffect: ActionEffect
+		/** Canonical scopeIds (formatScopeId) declared for this action. */
+		readonly scopes?: readonly string[]
 	}
 
 	export type Address = Pick<Action, 'definition' | 'action'>
@@ -116,6 +151,7 @@ export declare namespace PermissionEngine {
 
 	export type Scopes = ScopeCatalog
 	export type ScopeSelectorDto = readonly {
+		readonly definition?: PluginDefinitionAddress
 		readonly key: string
 		readonly values: readonly string[]
 	}[]

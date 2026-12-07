@@ -14,39 +14,56 @@ import { assertPluginLifecycleIssue } from '@pluxel/core/internal/test'
 import { defineHostService } from '@pluxel/host'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import {
+	allOf,
 	createContext,
 	definePerm,
+	formatScopeId,
 	Perm,
 	PermissionEngine,
 	permissions,
 } from '@pluxel/services/permissions'
+import { Result } from '@pluxel/core/better-result'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const PermRef = defineServiceRef<Perm>()
-const reportsProject = definePerm.scope('reports.project', String)
-const reportsChannel = definePerm.scope('reports.channel', BigInt)
-const reportActions = definePerm.actions({
-	read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
-	export: { action: 'report.export', description: 'Export reports', defaultEffect: 'deny' },
-})
 const event = createContext('discord:42')
 
 class ReportPart extends PluginPart<ReportFixture> {
 	readonly perm = this.ctx.service(Perm)
-	readonly handles = this.perm.registerActions(reportActions)
+	readonly handles = this.perm.registerActions(ReportFixture.perms.actions)
 }
 
 @Plugin({ forkable: true })
 class ReportFixture extends BasePlugin {
+	static readonly perms = definePerm.plugin(ReportFixture, {
+		scopes: {
+			project: { key: 'reports.project', type: String },
+		},
+		actions: {
+			read: {
+				action: 'report.read',
+				description: 'Read reports',
+				defaultEffect: 'allow',
+				scopes: ['project'],
+			},
+			export: {
+				action: 'report.export',
+				description: 'Export reports',
+				defaultEffect: 'deny',
+				scopes: ['project'],
+			},
+		},
+	})
 	readonly perm = this.ctx.service(Perm)
-	readonly handles = this.perm.registerActions(reportActions)
-	readonly project = this.perm.registerScope(reportsProject)
+	readonly registered = this.perm.register(ReportFixture.perms)
+	readonly handles = this.registered.actions
+	readonly project = this.registered.scopes.project
 	readonly part = this.parts.use(ReportPart)
 
-	async invoke(handle: Perm.Handle, context: Perm.Context) {
+	async invoke(target: Perm.CheckTarget, context: Perm.Context) {
 		return {
 			caller: this.ctx.caller,
-			allowed: await this.ctx.service(Perm).can(handle, context),
+			allowed: await this.ctx.service(Perm).can(target, context),
 		}
 	}
 }
@@ -60,7 +77,8 @@ class ReportsCaller extends BasePlugin {
 
 @Plugin()
 class AuditFixture extends BasePlugin {
-	readonly channel = this.ctx.service(PermRef)?.registerScope(reportsChannel)
+	static readonly channelScope = definePerm.scope(AuditFixture, 'reports.channel', BigInt)
+	readonly channel = this.ctx.service(PermRef)?.registerScope(AuditFixture.channelScope)
 
 	channelId(context: Perm.Context) {
 		return this.channel && context.get(this.channel)
@@ -189,8 +207,12 @@ it('validates every batch handle while short-circuiting policy decisions', async
 	expect(view.canAny([read, exportReport])).toBe(true)
 	expect(evaluated).toEqual([exportReport.action, read.action])
 
-	expect(() => view.canAll([exportReport, foreign])).toThrow(TypeError)
-	expect(() => view.canAny([read, foreign])).toThrow(TypeError)
+	const forged = { ...read } as Perm.Handle
+	expect(() => view.canAll([exportReport, forged])).toThrow(TypeError)
+	expect(() => view.canAny([read, forged])).toThrow(TypeError)
+	// Foreign handle from another fork resolves via catalog and succeeds on reads.
+	expect(view.canAll([read, foreign])).toBe(true)
+	expect(view.canAny([exportReport, foreign])).toBe(true)
 	const missing = Array<Perm.Handle>(1)
 	expect(() => view.canAll(missing)).toThrow(TypeError)
 	expect(() => view.canAny(missing)).toThrow(TypeError)
@@ -352,7 +374,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 	const batch = await perm.access(event)
 	expect(() =>
 		batch.filterAllowed([handles.read], (handle) => {
-			root.registerScope(definePerm.scope('reports.during-filter', String))
+			root.registerScope(definePerm.rootScope('reports.during-filter', String))
 			return handle
 		}),
 	).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
@@ -361,7 +383,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 	const getterBatch = [handles.read]
 	Object.defineProperty(getterBatch, 0, {
 		get() {
-			root.registerScope(definePerm.scope('reports.during-batch-getter', String))
+			root.registerScope(definePerm.rootScope('reports.during-batch-getter', String))
 			return handles.read
 		},
 	})
@@ -389,7 +411,7 @@ it('observes Host changes and NaN cancellation during view binding and freshness
 	await host.commit()
 	const { perm, handles } = host.require(ReportFixture)
 	const root = host.ctx.service(Perm)
-	onFresh = () => root.registerScope(definePerm.scope('reports.at-bind', String))
+	onFresh = () => root.registerScope(definePerm.rootScope('reports.at-bind', String))
 	const view = await perm.access(event)
 	expect(view.isFresh).toBe(true)
 	expect(read).toHaveBeenCalledTimes(2)
@@ -437,7 +459,10 @@ it('shares a generation view with its Part and in a caller view, while forks ret
 		caller: caller.ctx,
 		allowed: true,
 	})
-	await expect(caller.reports.invoke(westReport.handles.export, context)).rejects.toThrow(TypeError)
+	await expect(caller.reports.invoke(westReport.handles.export, context)).resolves.toEqual({
+		caller: caller.ctx,
+		allowed: true,
+	})
 	await expect(westReport.perm.can({ ...handle } as Perm.Handle, context)).rejects.toThrow(
 		TypeError,
 	)
@@ -450,7 +475,8 @@ it('shares a generation view with its Part and in a caller view, while forks ret
 	expect(() => eastView.can(handle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	expect(westView.isFresh).toBe(true)
 	await expect(eastReport.perm.can(handle, context)).resolves.toBe(false)
-	await expect(westReport.perm.can(handle, context)).rejects.toThrow(TypeError)
+	// West is still running ReportFixture, so reading ReportFixture's action via handle resolves via catalog.
+	await expect(westReport.perm.can(handle, context)).resolves.toBe(true)
 	const reason = new Error('cancelled after owner shutdown')
 	await expect(
 		eastReport.perm.can(handle, context.withSignal(AbortSignal.abort(reason))),
@@ -460,31 +486,36 @@ it('shares a generation view with its Part and in a caller view, while forks ret
 	await host.commit()
 	const restarted = host.require(east)
 	expect(restarted.project).toBe(eastReport.project)
-	await expect(restarted.perm.can(handle, context)).rejects.toThrow(TypeError)
+	await expect(restarted.perm.can(handle, context)).resolves.toBe(true)
 	await expect(restarted.perm.can(restarted.handles.export, context)).resolves.toBe(true)
 })
 
 const contestedName = 'permission.fixture.contested'
-const contestedText = definePerm.scope(contestedName, String)
-const contestedInteger = definePerm.scope(contestedName, Number)
-const rootDuringPreparation = definePerm.scope('permission.fixture.during-prepare', String)
-const initFailureScope = definePerm.scope('permission.fixture.init-rejected', String)
-const hookFailureScope = definePerm.scope('permission.fixture.hook-rejected', String)
+const rootDuringPreparation = definePerm.rootScope('permission.fixture.during-prepare', String)
 let initFailureContext: Perm.Context | undefined
 let hookFailureContext: Perm.Context | undefined
 
-@Plugin()
-class TextClaim extends BasePlugin {
+@Plugin({ forkable: true })
+class ContestedClaim extends BasePlugin {
+	static readonly textScope = definePerm.scope(ContestedClaim, contestedName, String)
+	static readonly integerScope = definePerm.scope(ContestedClaim, contestedName, Number)
+	static readonly labelConflictScope = definePerm.scope(ContestedClaim, contestedName, String, {
+		label: 'Different Label',
+	})
+	static readonly actionsDef = definePerm.actions(ContestedClaim, {
+		read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
+		export: { action: 'report.export', description: 'Export reports', defaultEffect: 'deny' },
+	})
 	readonly perm = this.ctx.service(Perm)
-	readonly key = this.perm.registerScope(contestedText)
-	readonly actions = this.perm.registerActions(reportActions)
-}
-
-@Plugin()
-class IntegerClaim extends BasePlugin {
-	readonly perm = this.ctx.service(Perm)
-	readonly key = this.perm.registerScope(contestedInteger)
-	readonly actions = this.perm.registerActions(reportActions)
+	readonly key =
+		this.ctx.pluginInfo.nodeAddress.variant === 'fork' &&
+		this.ctx.pluginInfo.nodeAddress.forkId === 'integer'
+			? this.perm.registerScope(ContestedClaim.integerScope)
+			: this.ctx.pluginInfo.nodeAddress.variant === 'fork' &&
+				  this.ctx.pluginInfo.nodeAddress.forkId === 'label'
+				? this.perm.registerScope(ContestedClaim.labelConflictScope)
+				: this.perm.registerScope(ContestedClaim.textScope)
+	readonly actions = this.perm.registerActions(ContestedClaim.actionsDef)
 }
 
 @Plugin({ forkable: true })
@@ -492,7 +523,7 @@ class ForkPolicy extends BasePlugin {
 	protected override init() {
 		const node = this.ctx.pluginInfo.nodeAddress
 		this.ctx.service(Perm).registerActions(
-			definePerm.actions({
+			definePerm.actions(ForkPolicy, {
 				read: {
 					action: 'fork.read',
 					description: 'Read',
@@ -552,20 +583,38 @@ it('rejects competing fork declarations and publishes a replacement without rewr
 
 @Plugin()
 class InitRejected extends BasePlugin {
+	static readonly perms = definePerm.plugin(InitRejected, {
+		scopes: { initRejected: { key: 'permission.fixture.init-rejected', type: String } },
+		actions: {
+			read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
+		},
+	})
 	protected override init() {
 		const perm = this.ctx.service(Perm)
-		perm.registerActions(reportActions)
-		initFailureContext = event.with(perm.registerScope(initFailureScope), 'rejected')
+		perm.registerActions(InitRejected.perms.actions)
+		initFailureContext = event.with(
+			perm.registerScope(InitRejected.perms.scopes.initRejected),
+			'rejected',
+		)
 		throw new Error('fixture init rejected')
 	}
 }
 
 @Plugin()
 class HookRejected extends BasePlugin {
+	static readonly perms = definePerm.plugin(HookRejected, {
+		scopes: { hookRejected: { key: 'permission.fixture.hook-rejected', type: String } },
+		actions: {
+			read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
+		},
+	})
 	protected override init() {
 		const perm = this.ctx.service(Perm)
-		perm.registerActions(reportActions)
-		hookFailureContext = event.with(perm.registerScope(hookFailureScope), 'rejected')
+		perm.registerActions(HookRejected.perms.actions)
+		hookFailureContext = event.with(
+			perm.registerScope(HookRejected.perms.scopes.hookRejected),
+			'rejected',
+		)
 	}
 }
 
@@ -583,12 +632,7 @@ const vetoHook = defineHostService({
 })
 
 it('commits only surviving actions and scopes and preserves a root registration made after prepare', async () => {
-	const textFirst =
-		comparePluginNodeAddress(TextClaim.nodeAddress(), IntegerClaim.nodeAddress()) < 0
-	const first = textFirst ? TextClaim : IntegerClaim
-	const second = textFirst ? IntegerClaim : TextClaim
 	let rootKey: Perm.ScopeKey<string> | undefined
-	let rootConflict: unknown
 	let duringPrepare: PermissionEngine.Catalog | undefined
 	let engine: EngineFixture | undefined
 	const hook = defineHostService({
@@ -599,17 +643,11 @@ it('commits only surviving actions and scopes and preserves a root registration 
 			prepareCommit({ started }) {
 				if (
 					!started.some(({ pluginInfo }) =>
-						pluginDefinitionAddressEqual(pluginInfo.definitionAddress, first.address()),
+						pluginDefinitionAddressEqual(pluginInfo.definitionAddress, ContestedClaim.address()),
 					)
 				)
 					return
 				const perm = root.service(Perm)
-				try {
-					if (first === TextClaim) perm.registerScope(contestedInteger)
-					else perm.registerScope(contestedText)
-				} catch (error) {
-					rootConflict = error
-				}
 				rootKey = perm.registerScope(rootDuringPreparation)
 				duringPrepare = engine!.slot.catalog
 			},
@@ -622,12 +660,22 @@ it('commits only surviving actions and scopes and preserves a root registration 
 	await host.commit()
 	engine = host.require(EngineFixture)
 	const before = engine.slot.catalog
-	host.add([second, first, HookRejected, InitRejected])
-	for (const candidate of [second, first, HookRejected, InitRejected]) host.start(candidate)
+	const textFork = host.fork(ContestedClaim, 'text')
+	const integerFork = host.fork(ContestedClaim, 'integer')
+	const labelFork = host.fork(ContestedClaim, 'label')
+	const first = comparePluginNodeAddress(textFork, integerFork) < 0 ? textFork : integerFork
+	const second = first === textFork ? integerFork : textFork
+	host.add([HookRejected, InitRejected])
+	for (const candidate of [second, first, labelFork, HookRejected, InitRejected])
+		host.start(candidate)
 	const summary = await host.commitAllowFail()
 	assertPluginLifecycleIssue(summary, second, {
 		kind: 'start-failed',
 		message: /conflicting types/i,
+	})
+	assertPluginLifecycleIssue(summary, labelFork, {
+		kind: 'start-failed',
+		message: /conflicting (?:types|declarations)/i,
 	})
 	assertPluginLifecycleIssue(summary, HookRejected, {
 		kind: 'start-failed',
@@ -638,23 +686,25 @@ it('commits only surviving actions and scopes and preserves a root registration 
 		message: 'fixture init rejected',
 	})
 	expect(host.isRunning(first)).toBe(true)
-	expect(rootConflict).toBeInstanceOf(TypeError)
 	expect(duringPrepare?.catalogRevision).toBe(before.catalogRevision + 1)
-	expect(duringPrepare?.scopes.list().map(({ key }) => key)).toEqual([rootDuringPreparation.key])
+	expect(duringPrepare?.scopes.list().map(({ scopeId }) => scopeId)).toEqual([
+		rootDuringPreparation.scopeId,
+	])
 	const committed = engine.slot.catalog
 	expect(committed.catalogRevision).toBe(before.catalogRevision + 2)
+	const contestedId = formatScopeId(ContestedClaim.address(), contestedName)
 	expect(
 		committed.scopes
 			.list()
-			.map(({ key }) => key)
+			.map(({ scopeId }) => scopeId)
 			.sort(),
-	).toEqual([contestedName, rootDuringPreparation.key].sort())
+	).toEqual([contestedId, rootDuringPreparation.scopeId].sort())
 	const committedActions = [...committed.actions()]
 	expect(
 		committedActions.map(({ definition }) => formatPluginDefinitionReference(definition)),
 	).toEqual([
-		formatPluginDefinitionReference(first.address()),
-		formatPluginDefinitionReference(first.address()),
+		formatPluginDefinitionReference(ContestedClaim.address()),
+		formatPluginDefinitionReference(ContestedClaim.address()),
 	])
 	expect(committedActions.map(({ ordinal }) => ordinal).sort((a, b) => a - b)).toEqual([0, 1])
 	expect(host.ctx.service(Perm).registerScope(rootDuringPreparation)).toBe(rootKey)
@@ -662,60 +712,93 @@ it('commits only surviving actions and scopes and preserves a root registration 
 	expect(() => initFailureContext!.toScopes()).toThrow(TypeError)
 	expect(() => hookFailureContext!.toScopes()).toThrow(TypeError)
 	expect(
-		host.ctx.service(Perm).registerScope(definePerm.scope(hookFailureScope.key, Number)).key,
-	).toBe(hookFailureScope.key)
+		host.ctx
+			.service(Perm)
+			.registerScope(definePerm.rootScope(HookRejected.perms.scopes.hookRejected.key, Number)).key,
+	).toBe(HookRejected.perms.scopes.hookRejected.key)
 })
 
 const HookRejectedRef = definePluginRef<HookRejected>()
 const observedOptionalProvider: boolean[] = []
 
-@Plugin()
+@Plugin({ forkable: true })
 class OptionalClaim extends BasePlugin {
+	static readonly textScope = definePerm.scope(OptionalClaim, contestedName, String)
+	static readonly integerScope = definePerm.scope(OptionalClaim, contestedName, Number)
+	static readonly actionsDef = definePerm.actions(OptionalClaim, {
+		read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
+	})
 	protected override init() {
+		const node = this.ctx.pluginInfo.nodeAddress
+		const perm = this.ctx.service(Perm)
+		if (node.variant === 'fork' && node.forkId === 'anchor') {
+			perm.registerScope(OptionalClaim.textScope)
+			perm.registerActions(OptionalClaim.actionsDef)
+			return
+		}
 		const provider = this.plugins.optional(HookRejectedRef)
 		observedOptionalProvider.push(provider !== undefined)
-		const perm = this.ctx.service(Perm)
-		if (provider) perm.registerScope(contestedText)
-		else perm.registerScope(contestedInteger)
-		perm.registerActions(reportActions)
+		if (provider) perm.registerScope(OptionalClaim.textScope)
+		else perm.registerScope(OptionalClaim.integerScope)
+		perm.registerActions(OptionalClaim.actionsDef)
 	}
 }
 
 it('keeps earlier surviving contributions when an optional consumer returns for a second settlement', async () => {
 	observedOptionalProvider.length = 0
 	await using host = await createServiceInternalTestHarness({ services: [permissions(), vetoHook] })
-	host.add([EngineFixture, HookRejected, TextClaim, OptionalClaim])
-	for (const plugin of [EngineFixture, HookRejected, TextClaim, OptionalClaim]) host.start(plugin)
+	const anchor = host.fork(OptionalClaim, 'anchor')
+	const consumer = host.fork(OptionalClaim, 'consumer')
+	host.add([EngineFixture, HookRejected])
+	for (const plugin of [EngineFixture, HookRejected, anchor, consumer]) host.start(plugin)
 	const summary = await host.commitAllowFail()
 	expect(observedOptionalProvider).toEqual([true, false])
-	assertPluginLifecycleIssue(summary, OptionalClaim, {
+	assertPluginLifecycleIssue(summary, consumer, {
 		kind: 'start-failed',
 		message: /conflicting types/i,
 	})
-	expect(host.isRunning(TextClaim)).toBe(true)
+	expect(host.isRunning(anchor)).toBe(true)
 	const catalog = host.require(EngineFixture).slot.catalog
 	expect(catalog.catalogRevision).toBe(1)
-	expect(catalog.scopes.list()).toEqual([{ key: contestedName, codec: 'stringId' }])
-	expect([...catalog.actions(formatPluginDefinitionReference(OptionalClaim.address()))]).toEqual([])
+	expect(catalog.scopes.list()).toEqual([
+		{
+			scopeId: OptionalClaim.textScope.scopeId,
+			definition: OptionalClaim.address(),
+			key: contestedName,
+			codec: 'stringId',
+		},
+	])
+	expect([
+		...catalog.actions(formatPluginDefinitionReference(OptionalClaim.address())),
+	]).toHaveLength(1)
 })
 
-const preSettlementClaim = definePerm.scope('permission.fixture.root-race', Number)
 let pendingClaim: Perm.Context | undefined
 let pendingClaimRelease: Promise<void>
 
-@Plugin()
+@Plugin({ forkable: true })
 class PendingClaim extends BasePlugin {
+	static readonly numberScope = definePerm.scope(PendingClaim, 'permission.fixture.pending', Number)
+	static readonly stringScope = definePerm.scope(PendingClaim, 'permission.fixture.pending', String)
+	static readonly actionsDef = definePerm.actions(PendingClaim, {
+		read: { action: 'report.read', description: 'Read reports', defaultEffect: 'allow' },
+	})
 	protected override async init() {
 		const perm = this.ctx.service(Perm)
-		const { read } = perm.registerActions(reportActions)
-		const context = event.with(perm.registerScope(preSettlementClaim), 1)
+		const { read } = perm.registerActions(PendingClaim.actionsDef)
+		const node = this.ctx.pluginInfo.nodeAddress
+		if (node.variant === 'fork' && node.forkId === 'a-fork') {
+			perm.registerScope(PendingClaim.stringScope)
+			return
+		}
+		const context = event.with(perm.registerScope(PendingClaim.numberScope), 1)
 		await expect(perm.can(read, context)).rejects.toMatchObject({ code: 'NOT_READY' })
 		pendingClaim = context
 		await pendingClaimRelease
 	}
 }
 
-it('rejects a pending context until commit and releases a losing candidate key after root registration', async () => {
+it('rejects a pending context until commit and releases a losing candidate key after conflict', async () => {
 	const ready = Promise.withResolvers<void>()
 	pendingClaimRelease = ready.promise
 	await using host = await createServiceInternalTestHarness({
@@ -724,24 +807,20 @@ it('rejects a pending context until commit and releases a losing candidate key a
 	host.add(ReportFixture).start(ReportFixture)
 	await host.commit()
 	const reports = host.require(ReportFixture)
-	host.add(PendingClaim).start(PendingClaim)
+	const winner = host.fork(PendingClaim, 'a-fork')
+	const loser = host.fork(PendingClaim, 'b-fork')
+	host.start(winner).start(loser)
 	const commit = host.commitAllowFail()
 	try {
 		await expect.poll(() => pendingClaim).toBeDefined()
 		await expect(reports.perm.can(reports.handles.read, pendingClaim!)).rejects.toMatchObject({
 			code: 'NOT_READY',
 		})
-		const rootKey = host.ctx
-			.service(Perm)
-			.registerScope(definePerm.scope(preSettlementClaim.key, String))
-		await expect(reports.perm.can(reports.handles.read, event.with(rootKey, 'root'))).resolves.toBe(
-			true,
-		)
 	} finally {
 		ready.resolve()
 	}
-	const failed = await commit
-	assertPluginLifecycleIssue(failed, PendingClaim, {
+	const result = await commit
+	assertPluginLifecycleIssue(result, loser, {
 		kind: 'start-failed',
 		message: /conflicting types/i,
 	})
@@ -871,7 +950,7 @@ it('retries resident results when the catalog changes or the selected policy vie
 	const decide = vi.fn(() => {
 		if (registerDuringRead) {
 			registerDuringRead = false
-			rootPerm.registerScope(definePerm.scope('reports.late', String))
+			rootPerm.registerScope(definePerm.rootScope('reports.late', String))
 			return true
 		}
 		return false
@@ -1054,4 +1133,323 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	expect(() => view.can(handle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
 	await expect(reports.perm.can(handle, context)).resolves.toBe(false)
+})
+
+const globalTenantScope = definePerm.rootScope('tenant', String)
+const globalChannelScope = definePerm.rootScope('channel', Number)
+
+@Plugin()
+class DiscordProvider extends BasePlugin {
+	static readonly perms = definePerm.plugin(DiscordProvider, {
+		scopes: {
+			channel: { key: 'channel', type: BigInt, description: 'Discord channel' },
+			guild: { key: 'guild', type: BigInt },
+		},
+		actions: {
+			send: {
+				action: 'message.send',
+				description: 'Send Discord message',
+				defaultEffect: 'allow',
+				scopes: ['channel', 'guild', globalTenantScope],
+			},
+			ban: {
+				action: 'mod.ban',
+				description: 'Ban Discord member',
+				defaultEffect: 'deny',
+				scopes: ['guild'],
+			},
+		},
+	})
+	readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(DiscordProvider.perms)
+}
+
+@Plugin()
+class SlackProvider extends BasePlugin {
+	static readonly perms = definePerm.plugin(SlackProvider, {
+		scopes: {
+			channel: { key: 'channel', type: String, description: 'Slack channel' },
+		},
+		actions: {
+			post: {
+				action: 'message.post',
+				description: 'Post Slack message',
+				defaultEffect: 'deny',
+				scopes: ['channel', DiscordProvider.perms.scopes.guild],
+			},
+		},
+	})
+	readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(SlackProvider.perms)
+}
+
+@Plugin()
+class CrossPluginConsumer extends BasePlugin {
+	static readonly perms = definePerm.plugin(CrossPluginConsumer, {
+		actions: {
+			relay: {
+				action: 'bridge.relay',
+				description: 'Relay messages',
+				defaultEffect: 'allow',
+			},
+		},
+	})
+	readonly perm = this.ctx.service(Perm)
+	readonly registered = this.perm.register(CrossPluginConsumer.perms)
+	readonly guardedRelay = this.perm.protect({
+		action: this.registered.actions.relay,
+		scope: { key: DiscordProvider.perms.scopes.channel, fromInput: 'channelId' },
+		execute: ({ channelId }: { channelId: bigint }) => Result.ok(channelId),
+	})
+}
+
+it('isolates identical local scope keys across plugins and host root with distinct scopeIds and ordinals', async () => {
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	const rootChannel = host.ctx.service(Perm).registerScope(globalChannelScope)
+	host.add([EngineFixture, DiscordProvider, SlackProvider])
+	host.start(EngineFixture).start(DiscordProvider).start(SlackProvider)
+	await host.commit()
+
+	const catalog = host.require(EngineFixture).slot.catalog
+	const discord = host.require(DiscordProvider)
+	const slack = host.require(SlackProvider)
+
+	const discordChannelEntry = catalog.scopes.scope(DiscordProvider.perms.scopes.channel.scopeId)
+	const slackChannelEntry = catalog.scopes.scope(SlackProvider.perms.scopes.channel.scopeId)
+	const rootChannelEntry = catalog.scopes.scope('channel')
+
+	expect(discordChannelEntry).toBeDefined()
+	expect(slackChannelEntry).toBeDefined()
+	expect(rootChannelEntry).toBeDefined()
+	expect(discordChannelEntry!.codec.name).toBe('bigintId')
+	expect(slackChannelEntry!.codec.name).toBe('stringId')
+	expect(rootChannelEntry!.codec.name).toBe('integerId')
+	expect(
+		new Set([discordChannelEntry!.ordinal, slackChannelEntry!.ordinal, rootChannelEntry!.ordinal])
+			.size,
+	).toBe(3)
+	expect(discordChannelEntry!.scopeId).not.toBe(slackChannelEntry!.scopeId)
+	expect(discordChannelEntry!.scopeId).not.toBe(rootChannelEntry!.scopeId)
+
+	// Verify canonical action.scopes includes both local plugin scopes and external scopes.
+	const sendAction = catalog.action(
+		formatPluginDefinitionReference(DiscordProvider.address()),
+		'message.send',
+	)
+	expect(sendAction?.scopes).toEqual([
+		DiscordProvider.perms.scopes.channel.scopeId,
+		DiscordProvider.perms.scopes.guild.scopeId,
+		'tenant',
+	])
+	const postAction = catalog.action(
+		formatPluginDefinitionReference(SlackProvider.address()),
+		'message.post',
+	)
+	expect(postAction?.scopes).toEqual([
+		SlackProvider.perms.scopes.channel.scopeId,
+		DiscordProvider.perms.scopes.guild.scopeId,
+	])
+
+	// All three 'channel' scopes coexist independently in one context and one selector.
+	const ctx = createContext('user:alice', {
+		scopes: [
+			discord.registered.scopes.channel.of(1001n),
+			slack.registered.scopes.channel.of('C-general'),
+			rootChannel.of(42),
+		],
+	})
+	expect(ctx.get(DiscordProvider.perms.scopes.channel)).toBe(1001n)
+	expect(ctx.get(SlackProvider.perms.scopes.channel)).toBe('C-general')
+	expect(ctx.get(globalChannelScope)).toBe(42)
+
+	const values = catalog.scopes.contextValues(ctx)
+	expect(values.get(discordChannelEntry!.ordinal)).toBe(1001n)
+	expect(values.get(slackChannelEntry!.ordinal)).toBe('C-general')
+	expect(values.get(rootChannelEntry!.ordinal)).toBe(42)
+
+	const selector = allOf(
+		DiscordProvider.perms.scopes.channel.eq(1001n),
+		SlackProvider.perms.scopes.channel.eq('C-general'),
+		globalChannelScope.oneOf([42, 99]),
+	)
+	const dto = catalog.scopes.serialize(selector)
+	expect(dto).toHaveLength(3)
+	expect(catalog.scopes.serialize(catalog.scopes.selectorFromDto(dto))).toEqual(dto)
+})
+
+let ownershipProbeErrors: Record<string, unknown> = {}
+
+@Plugin()
+class OwnershipProbe extends BasePlugin {
+	protected override init() {
+		const perm = this.ctx.service(Perm)
+		try {
+			perm.registerScope(globalTenantScope)
+		} catch (error) {
+			ownershipProbeErrors.pluginRegisterRootScope = error
+		}
+		try {
+			perm.registerScope(DiscordProvider.perms.scopes.channel)
+		} catch (error) {
+			ownershipProbeErrors.pluginRegisterForeignScope = error
+		}
+		try {
+			perm.registerScopes(DiscordProvider.perms.scopes)
+		} catch (error) {
+			ownershipProbeErrors.pluginRegisterForeignScopes = error
+		}
+		try {
+			perm.registerActions(DiscordProvider.perms.actions)
+		} catch (error) {
+			ownershipProbeErrors.pluginRegisterForeignActions = error
+		}
+		try {
+			perm.register(DiscordProvider.perms)
+		} catch (error) {
+			ownershipProbeErrors.pluginRegisterForeignDecl = error
+		}
+		try {
+			perm.protect({
+				action: DiscordProvider.perms.actions.send as never,
+				execute: () => Result.ok('no'),
+			})
+		} catch (error) {
+			ownershipProbeErrors.protectWithActionDef = error
+		}
+	}
+}
+
+it('enforces ownership boundaries on scope, action, declaration, and protect registration', async () => {
+	ownershipProbeErrors = {}
+
+	await using host = await createServiceInternalTestHarness({
+		services: [permissions({ mode: 'allow-all' })],
+	})
+	expect(() => host.ctx.service(Perm).registerScope(DiscordProvider.perms.scopes.channel)).toThrow(
+		/Host root cannot register plugin-owned scope/,
+	)
+
+	host.add([DiscordProvider, OwnershipProbe]).start(DiscordProvider).start(OwnershipProbe)
+	await host.commit()
+
+	expect(ownershipProbeErrors.pluginRegisterRootScope).toBeInstanceOf(TypeError)
+	expect(ownershipProbeErrors.pluginRegisterForeignScope).toBeInstanceOf(TypeError)
+	expect(ownershipProbeErrors.pluginRegisterForeignScopes).toBeInstanceOf(TypeError)
+	expect(ownershipProbeErrors.pluginRegisterForeignActions).toBeInstanceOf(TypeError)
+	expect(ownershipProbeErrors.pluginRegisterForeignDecl).toBeInstanceOf(TypeError)
+	expect(ownershipProbeErrors.protectWithActionDef).toBeInstanceOf(TypeError)
+})
+
+it('supports hot-path cross-plugin checks via static ActionDef and foreign Handle and fails closed when provider stops', async () => {
+	let activeCatalog!: PermissionEngine.Catalog
+	const allowedChannel = 1001n
+	const decide = (action: PermissionEngine.Action, context: Perm.Context): boolean => {
+		const entry = activeCatalog.scopes.scope(DiscordProvider.perms.scopes.channel.scopeId)
+		const channelVal = entry
+			? activeCatalog.scopes.contextValues(context).get(entry.ordinal)
+			: undefined
+		if (action.action === 'message.send') return channelVal === allowedChannel
+		if (action.action === 'mod.ban') return context.subjectKey === 'user:admin'
+		if (action.action === 'bridge.relay') return channelVal === allowedChannel
+		return false
+	}
+
+	enginePlan = {
+		allowed: false,
+		cached: {
+			can: (action, context) => decide(action, context),
+			access: (context) => ({
+				policyRevision: 1,
+				expiresAt: null,
+				isFresh: true,
+				can: (action) => decide(action, context),
+			}),
+		},
+		read: async () => {
+			throw new Error('cached path should serve cross-plugin reads')
+		},
+	}
+
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, DiscordProvider, SlackProvider, CrossPluginConsumer])
+	host.start(EngineFixture).start(DiscordProvider).start(CrossPluginConsumer)
+	await host.commit()
+
+	const engine = host.require(EngineFixture)
+	activeCatalog = engine.slot.catalog
+	const discord = host.require(DiscordProvider)
+	const consumer = host.require(CrossPluginConsumer)
+
+	// Consumer builds context using static ScopeDef without registering any scope itself.
+	const okCtx = createContext('user:alice', {
+		scopes: [
+			DiscordProvider.perms.scopes.channel.of(1001n),
+			// Slack is NOT started: its static scope is silently omitted (fail-closed) without crashing.
+			SlackProvider.perms.scopes.channel.of('C-offline'),
+		],
+	})
+	const wrongChannelCtx = createContext('user:alice', {
+		scopes: [DiscordProvider.perms.scopes.channel.of(2002n)],
+	})
+	const adminCtx = createContext('user:admin', {
+		scopes: [DiscordProvider.perms.scopes.channel.of(1001n)],
+	})
+
+	// Unregistered scope selector cannot be serialized against committed catalog.
+	expect(() =>
+		activeCatalog.scopes.serialize(SlackProvider.perms.scopes.channel.eq('C-offline')),
+	).toThrow(/Unknown permission scope/)
+
+	// Cross-plugin perm.can via static ActionDef and foreign Handle.
+	await expect(consumer.perm.can(DiscordProvider.perms.actions.send, okCtx)).resolves.toBe(true)
+	await expect(
+		consumer.perm.can(DiscordProvider.perms.actions.send, wrongChannelCtx),
+	).resolves.toBe(false)
+	await expect(consumer.perm.can(DiscordProvider.perms.actions.ban, okCtx)).resolves.toBe(false)
+	await expect(consumer.perm.can(DiscordProvider.perms.actions.ban, adminCtx)).resolves.toBe(true)
+	await expect(consumer.perm.can(discord.registered.actions.send, okCtx)).resolves.toBe(true)
+	// Offline provider (Slack not started) -> fail-closed false, never throws!
+	await expect(consumer.perm.can(SlackProvider.perms.actions.post, okCtx)).resolves.toBe(false)
+
+	// Cross-plugin Perm.access batch checks.
+	const view = await consumer.perm.access(okCtx)
+	expect(view.can(DiscordProvider.perms.actions.send)).toBe(true)
+	expect(view.can(DiscordProvider.perms.actions.ban)).toBe(false)
+	expect(view.can(SlackProvider.perms.actions.post)).toBe(false)
+	expect(
+		view.checkMany([
+			consumer.registered.actions.relay,
+			DiscordProvider.perms.actions.send,
+			DiscordProvider.perms.actions.ban,
+			SlackProvider.perms.actions.post,
+		]),
+	).toEqual([true, true, false, false])
+	expect(
+		view.filterAllowed(['send', 'ban', 'post'] as const, (item) =>
+			item === 'post' ? SlackProvider.perms.actions.post : DiscordProvider.perms.actions[item],
+		),
+	).toEqual(['send'])
+
+	// Protected operation using static external ScopeDef as scope.key.
+	expect(
+		await consumer.guardedRelay.execute({ channelId: 1001n }, createContext('user:alice')),
+	).toEqual(Result.ok(1001n))
+	expect(
+		await consumer.guardedRelay.execute({ channelId: 2002n }, createContext('user:alice')),
+	).toMatchObject({ status: 'error', error: { code: 'FORBIDDEN' } })
+
+	// Stop DiscordProvider: cross-plugin checks fail closed (false), never throw!
+	host.stop(DiscordProvider)
+	await host.commit()
+	activeCatalog = engine.slot.catalog
+	await expect(consumer.perm.can(DiscordProvider.perms.actions.send, okCtx)).resolves.toBe(false)
+	await expect(consumer.perm.can(discord.registered.actions.send, okCtx)).resolves.toBe(false)
+	const offlineView = await consumer.perm.access(okCtx)
+	expect(offlineView.can(DiscordProvider.perms.actions.send)).toBe(false)
+
+	// Restart DiscordProvider: new catalogRevision resolves cleanly again!
+	host.start(DiscordProvider)
+	await host.commit()
+	activeCatalog = engine.slot.catalog
+	await expect(consumer.perm.can(DiscordProvider.perms.actions.send, okCtx)).resolves.toBe(true)
 })

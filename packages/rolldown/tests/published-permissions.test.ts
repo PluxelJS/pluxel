@@ -49,7 +49,7 @@ await using host = await createHost({
   document: false,
 })
 await host.start()
-const channel = host.ctx.service(Perm).registerScope(definePerm.scope('discord.channel', BigInt))
+const channel = host.ctx.service(Perm).registerScope(definePerm.rootScope('discord.channel', BigInt))
 assert.equal(createContext('discord:42').with(channel, 90071992547409921n).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `
@@ -99,7 +99,7 @@ for (const installed of [true, false]) {
 
 const sources = {
 	token: `export { Perm } from '${permissions}'\n`,
-	scope: `import { definePerm } from '${permissions}'\nexport const channel = definePerm.scope('discord.channel', BigInt)\n`,
+	scope: `import { definePerm } from '${permissions}'\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\n`,
 	context: `import { createContext } from '${permissions}'\nexport const context = createContext('job:nightly')\n`,
 	types: `import type { Perm } from '${permissions}'\nexport const subject = (context: Perm.Context) => context.subjectKey\n`,
 }
@@ -179,11 +179,11 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		for (const name of ['token', 'scope', 'context'] as const)
 			expect(emitted(name)).not.toContain('Expected a protected operation implementation')
 		expect(emitted('token')).toMatch(/Perm/)
-		expect(emitted('token')).not.toMatch(/function (scope|actions|subject)\b/)
-		expect(emitted('scope')).toMatch(/function scope\b/)
-		expect(emitted('scope')).not.toMatch(/function (actions|subject)\b/)
+		expect(emitted('token')).not.toMatch(/function (rootScope|scope|actions|subject|plugin)\b/)
+		expect(emitted('scope')).toMatch(/function rootScope\b/)
+		expect(emitted('scope')).not.toMatch(/function (actions|subject|plugin)\b/)
 		expect(emitted('context')).toMatch(/function createContext\b/)
-		expect(emitted('context')).not.toMatch(/function (scope|actions|subject)\b/)
+		expect(emitted('context')).not.toMatch(/function (rootScope|scope|actions|subject|plugin)\b/)
 		expect(emitted('types')).toContain('context.subjectKey')
 		expect(output.types.flatMap(({ modules }) => modules)).toEqual([join(root, 'types.ts')])
 		expect(output.types.flatMap(({ imports }) => imports)).toEqual([])
@@ -214,7 +214,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import { createContext, definePerm } from '${permissions}'\nexport const channel = definePerm.scope('discord.channel', BigInt)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const actions = definePerm.actions({ export: { action: 'report.export', defaultEffect: 'deny', description: 'Export' } })\nexport const context = createContext('job:nightly')\n`,
+			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const ownedScope = definePerm.scope(ReportPlugin, 'report.project', String)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const actions = definePerm.actions(ReportPlugin, { export: { action: 'report.export', defaultEffect: 'deny', description: 'Export' } })\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { project: { key: 'project', type: String } }, actions: { read: { action: 'report.read', defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const context = createContext('job:nightly')\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.emit.json'),
@@ -235,7 +235,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 			root,
 		)
 		const declarations = await readFile(join(root, 'emitted/declarations.d.ts'), 'utf8')
-		for (const name of ['channel', 'subject', 'actions', 'context']) {
+		for (const name of ['channel', 'ownedScope', 'subject', 'actions', 'perms', 'context']) {
 			expect(declarations).toContain(`export declare const ${name}:`)
 		}
 		expect(declarations).not.toMatch(/node_modules|@pluxel\/services\/dist|permissions\/define/)

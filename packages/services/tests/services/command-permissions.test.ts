@@ -22,10 +22,6 @@ import { newMessagePortRpcSession, type RpcTarget } from 'capnweb'
 import { expect, it, vi } from 'vitest'
 import { lowerTestPlugin } from '../helpers/lowered-plugin'
 
-const projectScope = definePerm.scope('report.project', String)
-const actions = definePerm.actions({
-	read: { action: 'report.read', description: 'Read project reports', defaultEffect: 'deny' },
-})
 const input = obj({ project: Type.String() })
 const output = Type.String()
 interface Groups extends RpcTarget {
@@ -60,12 +56,47 @@ it('admits each call against a live policy and generation, preserving CLI source
 	}
 
 	@Plugin()
+	class Reports extends BasePlugin {
+		static readonly perms = definePerm.plugin(Reports, {
+			scopes: {
+				project: { key: 'report.project', type: String },
+			},
+			actions: {
+				read: {
+					action: 'report.read',
+					description: 'Read project reports',
+					defaultEffect: 'deny',
+					scopes: ['project'],
+				},
+			},
+		})
+		private readonly perm = this.ctx.service(Perm)
+		private readonly registered = this.perm.register(Reports.perms)
+		private readonly generation = ++generation
+		readonly read = this.perm.protect({
+			action: this.registered.actions.read,
+			scope: { key: this.registered.scopes.project, fromInput: 'project' },
+			execute: ({ project }: { project: string }, run) => {
+				reads.push(project)
+				return Result.ok(String(run.cli?.raw ?? this.generation) + '/' + project)
+			},
+		})
+		override init() {
+			return this.ctx.service(Commands).register({
+				name: 'report.read',
+				description: 'Read the project',
+				input,
+				output,
+				operation: this.read,
+			}).dispose
+		}
+	}
+	@Plugin()
 	class Policy extends BasePlugin {
 		override init() {
-			const project = this.ctx.service(Perm).registerScope(projectScope)
 			const snapshot = (caller: Perm.Context): PermissionEngine.View => {
 				const at = revision
-				const resource = caller.get(project)
+				const resource = caller.get(Reports.perms.scopes.project)
 				const grant = grants.get(caller.subjectKey)
 				return {
 					policyRevision: at,
@@ -96,30 +127,6 @@ it('admits each call against a live policy and generation, preserving CLI source
 			})
 		}
 	}
-	@Plugin()
-	class Reports extends BasePlugin {
-		private readonly perm = this.ctx.service(Perm)
-		private readonly project = this.perm.registerScope(projectScope)
-		private readonly action = this.perm.registerActions(actions).read
-		private readonly generation = ++generation
-		readonly read = this.perm.protect({
-			action: this.action,
-			scope: { key: this.project, fromInput: 'project' },
-			execute: ({ project }: { project: string }, run) => {
-				reads.push(project)
-				return Result.ok(String(run.cli?.raw ?? this.generation) + '/' + project)
-			},
-		})
-		override init() {
-			return this.ctx.service(Commands).register({
-				name: 'report.read',
-				description: 'Read the project',
-				input,
-				output,
-				operation: this.read,
-			}).dispose
-		}
-	}
 	lowerTestPlugin(Policy)
 	lowerTestPlugin(Reports)
 	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
@@ -136,7 +143,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 	expect(descriptor.access).toMatchObject({
 		kind: 'permission',
 		action: 'report.read',
-		scope: { key: 'report.project', fromInput: 'project' },
+		scope: { key: Reports.perms.scopes.project.scopeId, fromInput: 'project' },
 	})
 	const router = createArgvRouter<HostCommandCall>()
 	using _mount = router.bind(
@@ -260,16 +267,23 @@ it('rejects malformed resource declarations and publication under another owner'
 	})
 	@Plugin()
 	class Issuer extends BasePlugin {
+		static readonly perms = definePerm.plugin(Issuer, {
+			scopes: {
+				project: { key: 'report.project', type: String },
+			},
+			actions: {
+				read: { action: 'report.read', description: 'Read project reports', defaultEffect: 'deny' },
+			},
+		})
 		private readonly perm = this.ctx.service(Perm)
-		private readonly action = this.perm.registerActions(actions).read
-		private readonly key = this.perm.registerScope(projectScope)
+		private readonly registered = this.perm.register(Issuer.perms)
 		readonly read = this.perm.protect({
-			action: this.action,
-			scope: { key: this.key, fromInput: 'project' },
+			action: this.registered.actions.read,
+			scope: { key: this.registered.scopes.project, fromInput: 'project' },
 			execute: ({ project }: { project: string }) => Result.ok(project),
 		})
 		override init() {
-			const base = { action: this.action, execute: () => Result.ok('ok') }
+			const base = { action: this.registered.actions.read, execute: () => Result.ok('ok') }
 			expect(() => this.perm.protect({ ...base, scopes: [] } as never)).toThrow('scopes')
 			expect(() => this.perm.protect({ ...base, scope: null } as never)).toThrow('scope')
 		}

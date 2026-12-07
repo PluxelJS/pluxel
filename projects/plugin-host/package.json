@@ -28,6 +28,7 @@
 		"@pluxel/plugin-fonts": "workspace:*",
 		"@pluxel/plugin-otel": "workspace:*",
 		"@pluxel/plugin-package-manager": "workspace:*",
+		"@pluxel/plugin-permissions": "workspace:*",
 		"@pluxel/plugin-rates": "workspace:*",
 		"@pluxel/plugin-redis": "workspace:*",
 		"@pluxel/plugin-storage": "workspace:*",

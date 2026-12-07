@@ -16,11 +16,11 @@ import { PermissionEngineError, type Perm } from './token'
 type Resource<I> = {
 	[K in keyof I & string]-?: Pick<I, K> extends Required<Pick<I, K>>
 		? I[K] extends string
-			? { key: Perm.ScopeKey<string>; fromInput: K }
+			? { key: Perm.ScopeRef<string>; fromInput: K }
 			: I[K] extends number
-				? { key: Perm.ScopeKey<number>; fromInput: K }
+				? { key: Perm.ScopeRef<number>; fromInput: K }
 				: I[K] extends bigint
-					? { key: Perm.ScopeKey<bigint>; fromInput: K }
+					? { key: Perm.ScopeRef<bigint>; fromInput: K }
 					: never
 		: never
 }[keyof I & string]
@@ -52,15 +52,15 @@ class ProtectedOperation<F extends OperationBody> extends CommandOperation<
 > {
 	readonly #owner: Context
 	readonly #action: Perm.Handle
-	readonly #resource?: { readonly key: Perm.ScopeKey<ScopeValue>; readonly field: keyof Input<F> }
-	readonly #access: (caller: Perm.Context) => Promise<Perm.Access>
+	readonly #resource?: { readonly key: Perm.ScopeRef<ScopeValue>; readonly field: keyof Input<F> }
+	readonly #access: (caller: Perm.Context) => Promise<Perm.Access<Perm.CheckTarget>>
 	readonly #execute: F
 
 	constructor(
 		issuer: typeof operationIssuer,
 		owner: Context,
 		config: OperationConfig<F>,
-		access: (caller: Perm.Context) => Promise<Perm.Access>,
+		access: (caller: Perm.Context) => Promise<Perm.Access<Perm.CheckTarget>>,
 	) {
 		const { action, scope, execute } = config
 		if (typeof execute !== 'function')
@@ -74,13 +74,15 @@ class ProtectedOperation<F extends OperationBody> extends CommandOperation<
 				kind: 'permission',
 				definition: formatPluginDefinitionReference(action.definition),
 				action: action.action,
-				...(scope && { scope: Object.freeze({ key: scope.key.key, fromInput: scope.fromInput }) }),
+				...(scope && {
+					scope: Object.freeze({ key: scope.key.scopeId, fromInput: scope.fromInput }),
+				}),
 			}),
 		)
 		this.#owner = owner
 		this.#action = action
 		if (scope)
-			this.#resource = { key: scope.key as Perm.ScopeKey<ScopeValue>, field: scope.fromInput }
+			this.#resource = { key: scope.key as Perm.ScopeRef<ScopeValue>, field: scope.fromInput }
 		this.#execute = execute
 		this.#access = access
 		Object.freeze(this)

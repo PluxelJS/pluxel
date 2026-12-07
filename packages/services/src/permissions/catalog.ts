@@ -17,8 +17,24 @@ export function readAddress({
 	return { definition: parsePluginDefinitionAddress(definition), action }
 }
 
+function sameScopes(
+	left: readonly string[] | undefined,
+	right: readonly string[] | undefined,
+): boolean {
+	if (left === right) return true
+	if (!left || !right || left.length !== right.length) return false
+	for (let index = 0; index < left.length; index++) {
+		if (left[index] !== right[index]) return false
+	}
+	return true
+}
+
 export function sameAction(left: PermissionEngine.Action, right: PermissionEngine.Action): boolean {
-	return left.defaultEffect === right.defaultEffect && left.description === right.description
+	return (
+		left.defaultEffect === right.defaultEffect &&
+		left.description === right.description &&
+		sameScopes(left.scopes, right.scopes)
+	)
 }
 
 export function sameActions(left: ActionIndex, right: ActionIndex): boolean {
@@ -39,6 +55,7 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		PluginDefinitionAddress,
 		Map<string, PermissionEngine.Action>
 	>()
+	readonly #resolvedTargets = new WeakMap<object, PermissionEngine.Action | null>()
 
 	constructor(
 		readonly catalogRevision: number,
@@ -58,6 +75,24 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 		definition: PluginDefinitionAddress,
 	): ReadonlyMap<string, PermissionEngine.Action> | undefined {
 		return catalog.#byDefinition.get(definition)
+	}
+
+	static lookupTarget(
+		catalog: PermissionCatalog,
+		target: object,
+	): PermissionEngine.Action | null | undefined {
+		return catalog.#resolvedTargets.get(target)
+	}
+
+	static cacheTarget(
+		catalog: PermissionCatalog,
+		target: object,
+		definitionKey: string,
+		actionName: string,
+	): PermissionEngine.Action | undefined {
+		const resolved = catalog.#index.get(definitionKey)?.get(actionName) ?? null
+		catalog.#resolvedTargets.set(target, resolved)
+		return resolved ?? undefined
 	}
 
 	static resolve(
