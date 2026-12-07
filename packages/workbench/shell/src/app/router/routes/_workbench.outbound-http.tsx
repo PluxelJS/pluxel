@@ -14,7 +14,6 @@ export const Route = createFileRoute('/_workbench/outbound-http')({
 function OutboundHttpRoute() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const search = Route.useSearch()
 	const defaults = useMatch({
 		from: '/_workbench/outbound-http/defaults',
@@ -29,13 +28,13 @@ function OutboundHttpRoute() {
 			sections={[
 				{
 					value: 'activity',
-					label: isEn ? 'Activity' : '联网概览',
+					label: m['outbound.activity']({}, { locale }),
 					to: OUTBOUND_HTTP_PATH,
 					search,
 				},
 				{
 					value: 'defaults',
-					label: isEn ? 'Host Defaults' : '宿主默认设置',
+					label: m['outbound.hostDefaults2']({}, { locale }),
 					to: OUTBOUND_HTTP_DEFAULTS_PATH,
 					search,
 				},

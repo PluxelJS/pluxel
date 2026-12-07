@@ -64,6 +64,7 @@ afterEach(async () => {
 })
 async function workspace() {
 	const session = new WorkspaceSession()
+	const navigate = vi.fn()
 	sessions.push(session)
 	const container = document.body.appendChild(document.createElement('div'))
 	const root = createRoot(container)
@@ -75,7 +76,7 @@ async function workspace() {
 					<ModalsProvider>
 						<NotificationCenterProvider>
 							<WorkspaceSessionProvider value={session}>
-								<WorkbenchNavigationProvider value={{ navigate: () => undefined, openTab }}>
+								<WorkbenchNavigationProvider value={{ navigate, openTab }}>
 									<WorkbenchShell />
 								</WorkbenchNavigationProvider>
 							</WorkspaceSessionProvider>
@@ -85,7 +86,7 @@ async function workspace() {
 			</AppThemeProvider>,
 		),
 	)
-	return { session, container }
+	return { session, container, navigate }
 }
 function tab(container: HTMLElement, id: string) {
 	const element = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((candidate) =>
@@ -165,16 +166,26 @@ describe('native Shell interaction contracts', () => {
 	})
 
 	it('preserves the fixed navigation tool and isolates document keyboard commands from text inputs', async () => {
-		const { session, container } = await workspace()
+		const { session, container, navigate } = await workspace()
 		const plugins = await openDocument(session, '/plugins')
 		await act(async () => {
 			const result = await session.workbench.dispatch(Actions.deleteTab('navigation'))
 			expect(result.status).toBe('denied')
 		})
 		expect(session.workbench.model.getNodeById('navigation')).toBeInstanceOf(TabNode)
-		await click(container.querySelector('.plx-activity [aria-label="插件管理"]')!)
+		const pluginsButton = container.querySelector<HTMLElement>(
+			'.plx-activity [aria-label="插件管理"]',
+		)!
+		const wasVisible = session.isToolVisible('navigation')
+		await click(pluginsButton)
+		expect(session.isToolVisible('navigation')).toBe(!wasVisible)
+		await click(pluginsButton)
+		expect(session.isToolVisible('navigation')).toBe(wasVisible)
 		expect(session.workbench.model.getNodeById('navigation')).toBeInstanceOf(TabNode)
 		const logs = await openDocument(session, '/logs')
+		// From a non-plugin page, clicking Plugins navigates into /plugins rather than no-oping.
+		await click(pluginsButton)
+		expect(navigate).toHaveBeenCalledWith('/plugins')
 		const input = container.querySelector<HTMLInputElement>('[aria-label="日志输入"]')!
 		await act(async () => input.focus())
 		const edit = await pressKey(input, 'w', { ctrlKey: true, code: 'KeyW' })

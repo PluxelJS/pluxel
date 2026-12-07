@@ -114,9 +114,9 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 | --------------- | --------------------------------------------- | ------------------------------- |
 | `border_left`   | `navigation`，默认仅在插件管理展开            | 当前 owner 已打开的 left 面板   |
 | `border_right`  | `plugin-inspector`，内部“插件信息”/“最近日志” | 当前 owner 已打开的 right 面板  |
-| `border_bottom` | 无                                            | 当前 owner 已打开的 bottom 面板 |
+| `border_bottom` | `console-logs`，底部实时日志抽屉              | 当前 owner 已打开的 bottom 面板 |
 
-中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧只有官方目录时隐藏重复原生标签条，有插件面板时显示。
+中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧只有官方目录时隐藏重复原生标签条，由 `ActivityRail` 的插件入口点击展开/收起；有插件左面板时自动显示原生标签切换条。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
 
 `show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
 

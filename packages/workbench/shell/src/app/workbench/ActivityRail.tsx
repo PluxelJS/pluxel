@@ -1,5 +1,9 @@
 import { m } from '#i18n'
-import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand } from '@tabler/icons-react'
+import {
+	IconLayoutSidebarLeftCollapse,
+	IconLayoutSidebarLeftExpand,
+	IconPlugConnectedX,
+} from '@tabler/icons-react'
 import { Tooltip } from '@mantine/core'
 import { useWorkbenchState } from '@worksplit/react'
 import { Fragment, useMemo, useSyncExternalStore } from 'react'
@@ -60,6 +64,9 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 	const pathname = active ? new URL(active.href, location.origin).pathname : ''
 	const base = session.basepath === '/' ? '' : session.basepath
 	const expanded = mode === 'labels'
+	const navigationOpen = useWorkbenchState(session.workbench, () =>
+		session.isToolVisible('navigation'),
+	)
 	useWorkbenchState(session.workbench, (state) => state.revision)
 
 	const railPages = useMemo(() => {
@@ -94,7 +101,10 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 					const props = {
 						className: 'plx-activity__item',
 						'aria-label': label,
-						'aria-current': current ? ('page' as const) : undefined,
+						'aria-current': isPlugins ? undefined : current ? ('page' as const) : undefined,
+						'aria-pressed': isPlugins ? navigationOpen : undefined,
+						'data-panel-open': isPlugins && navigationOpen ? 'true' : undefined,
+						'data-workspace-active': isPlugins && current ? 'true' : undefined,
 					}
 					const content = (
 						<>
@@ -119,13 +129,32 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 									aria-label={m['nav.appsDivider']({}, opts)}
 								/>
 							)}
-							<Tooltip label={label} position="right" disabled={expanded}>
+							<Tooltip
+								label={label}
+								position="right"
+								openDelay={400}
+								closeDelay={0}
+								disabled={expanded}
+							>
 								{isPlugins ? (
-									<button type="button" {...props} onClick={onShowPlugins}>
+									<button
+										type="button"
+										{...props}
+										onClick={(event) => {
+											event.currentTarget.blur()
+											onShowPlugins()
+										}}
+									>
 										{content}
 									</button>
 								) : (
-									<RouterLinkAdapter to={href} {...props}>
+									<RouterLinkAdapter
+										to={href}
+										{...props}
+										onClick={(event) => {
+											event.currentTarget.blur()
+										}}
+									>
 										{content}
 									</RouterLinkAdapter>
 								)}
@@ -136,14 +165,23 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 				{shortcuts.map(({ shortcut, resolved }) => {
 					const href = resolved.href
 					const current = href !== undefined && active?.href === `${base}${href}`
+					const unavailable = Boolean(resolved.unavailable)
 					const props = {
 						className: 'plx-activity__item',
 						'aria-label': resolved.label,
 						'aria-current': current ? ('page' as const) : undefined,
+						'data-unavailable': unavailable || undefined,
 					}
 					const content = (
 						<>
-							<WorkbenchEntryIcon icon={resolved.icon} />
+							<span className="plx-activity__iconWrap">
+								{unavailable && !resolved.icon ? (
+									<IconPlugConnectedX size={20} stroke={1.7} aria-hidden />
+								) : (
+									<WorkbenchEntryIcon icon={resolved.icon} />
+								)}
+								{unavailable && <span className="plx-activity__unavailableDot" aria-hidden />}
+							</span>
 							{expanded && <span>{resolved.label}</span>}
 						</>
 					)
@@ -156,10 +194,18 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 									: resolved.label
 							}
 							position="right"
+							openDelay={400}
+							closeDelay={0}
 							disabled={expanded && !resolved.unavailable}
 						>
 							{href ? (
-								<RouterLinkAdapter to={href} {...props}>
+								<RouterLinkAdapter
+									to={href}
+									{...props}
+									onClick={(event) => {
+										event.currentTarget.blur()
+									}}
+								>
 									{content}
 								</RouterLinkAdapter>
 							) : (
@@ -171,7 +217,13 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 					)
 				})}
 			</div>
-			<Tooltip label={m['nav.showIconsAndLabels']({}, opts)} position="right" disabled={expanded}>
+			<Tooltip
+				label={m['nav.showIconsAndLabels']({}, opts)}
+				position="right"
+				openDelay={400}
+				closeDelay={0}
+				disabled={expanded}
+			>
 				<button
 					type="button"
 					className="plx-activity__item plx-activity__mode"

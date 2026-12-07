@@ -14,11 +14,7 @@ export function SidebarPinButton({
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const action = pinned
-		? locale === 'en'
-			? m['nav.unpinFromSidebar']({}, opts)
-			: '取消侧栏固定'
-		: m['nav.pinToSidebar']({}, opts)
+	const action = pinned ? m['nav.unpinFromSidebar']({}, opts) : m['nav.pinToSidebar']({}, opts)
 	return (
 		<Tooltip label={action} events={{ hover: true, focus: true, touch: false }}>
 			<ActionIcon

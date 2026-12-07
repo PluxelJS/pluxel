@@ -16,7 +16,7 @@ export function applyConfigSources(
 	locale: Locale = baseLocale,
 ): FieldNode[] {
 	const opts = { locale }
-	const sep = locale === 'en' ? '. ' : '。'
+	const sep = m['config.label']({}, { locale })
 	return fields.map((field) => {
 		const path = field.name ? [...parent, field.name] : parent
 		const source = sources.find((item) => contains(item.path, path))

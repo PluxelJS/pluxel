@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m, type Locale } from '#i18n'
 import {
 	ActionIcon,
 	Badge,
@@ -34,23 +34,26 @@ import { useOptionalRuntimeMeta } from '../../product'
 import { useRuntimeUpdates } from '../../runtimeUpdates'
 import { useOptionalWorkspaceNavigation } from '../context'
 
-export const UPDATE_PHASE_LABELS_ZH = {
-	evaluate: '加载候选版本',
-	artifacts: '准备界面产物',
-	inject: '校验插件目录',
-	commit: '提交运行版本',
-	lifecycle: '启动插件与依赖',
-	'application-reload': '重新载入应用',
-} satisfies Record<NonNullable<RuntimeUpdateSnapshot['phase']>, string>
-
-export const UPDATE_PHASE_LABELS_EN = {
-	evaluate: 'Loading candidate revision',
-	artifacts: 'Preparing UI artifacts',
-	inject: 'Validating plugin catalog',
-	commit: 'Committing runtime revision',
-	lifecycle: 'Starting plugins & dependencies',
-	'application-reload': 'Reloading application',
-} satisfies Record<NonNullable<RuntimeUpdateSnapshot['phase']>, string>
+function updatePhaseLabel(
+	phase: NonNullable<RuntimeUpdateSnapshot['phase']>,
+	locale: Locale,
+): string {
+	const opts = { locale }
+	switch (phase) {
+		case 'evaluate':
+			return m['hmr.phaseEvaluate']({}, opts)
+		case 'artifacts':
+			return m['hmr.phaseArtifacts']({}, opts)
+		case 'inject':
+			return m['hmr.phaseInject']({}, opts)
+		case 'commit':
+			return m['hmr.phaseCommit']({}, opts)
+		case 'lifecycle':
+			return m['hmr.phaseLifecycle']({}, opts)
+		case 'application-reload':
+			return m['hmr.phaseApplicationReload']({}, opts)
+	}
+}
 
 export function formatRuntimeUpdateError(
 	snapshot: RuntimeUpdateSnapshot | null,
@@ -86,7 +89,14 @@ function usePendingDeploymentCount(enabled: boolean): number {
 	return count > 0 ? count : 1
 }
 
-function RefreshRuntimeButton({ isEn, onRefreshed }: { isEn: boolean; onRefreshed?: () => void }) {
+function RefreshRuntimeButton({
+	locale,
+	onRefreshed,
+}: {
+	locale: Locale
+	onRefreshed?: () => void
+}) {
+	const opts = { locale }
 	const queryClient = useQueryClient()
 	const [refreshing, setRefreshing] = useState(false)
 	const handleRefresh = async () => {
@@ -102,14 +112,15 @@ function RefreshRuntimeButton({ isEn, onRefreshed }: { isEn: boolean; onRefreshe
 			setRefreshing(false)
 		}
 	}
+	const label = m['hmr.refreshRuntimeSnapshot']({}, opts)
 	return (
-		<Tooltip label={isEn ? 'Refresh runtime snapshot' : '刷新运行态快照'}>
+		<Tooltip label={label}>
 			<ActionIcon
 				size="sm"
 				variant="subtle"
 				color="gray"
 				loading={refreshing}
-				aria-label={isEn ? 'Refresh runtime snapshot' : '刷新运行态快照'}
+				aria-label={label}
 				onClick={() => void handleRefresh()}
 			>
 				<IconRefresh size={14} />
@@ -118,14 +129,14 @@ function RefreshRuntimeButton({ isEn, onRefreshed }: { isEn: boolean; onRefreshe
 	)
 }
 
-function OptionalRefreshButton({ isEn }: { isEn: boolean }) {
+function OptionalRefreshButton({ locale }: { locale: Locale }) {
 	const client = useOptionalRuntimeManagementClient()
 	if (!client) return null
-	return <RefreshRuntimeButton isEn={isEn} />
+	return <RefreshRuntimeButton locale={locale} />
 }
 
 function DiagnosticsCopyButton({
-	isEn,
+	locale,
 	runtimeLabel,
 	mode,
 	platform,
@@ -133,7 +144,7 @@ function DiagnosticsCopyButton({
 	snapshot,
 	error,
 }: {
-	isEn: boolean
+	locale: Locale
 	runtimeLabel: string | null
 	mode?: string
 	platform?: string | null
@@ -141,6 +152,9 @@ function DiagnosticsCopyButton({
 	snapshot: RuntimeUpdateSnapshot | null
 	error: string | null
 }) {
+	const opts = { locale }
+	const copyLabel = m['hmr.copyRuntimeDiagnostics']({}, opts)
+	const copiedLabel = m['hmr.diagnosticsCopied']({}, opts)
 	const lines = [
 		`Runtime: ${runtimeLabel ?? 'unknown'}${mode ? ` (${mode})` : ''}`,
 		...(platform ? [`Platform: ${platform}`] : []),
@@ -160,22 +174,12 @@ function DiagnosticsCopyButton({
 	return (
 		<CopyButton value={lines.join('\n')}>
 			{({ copied, copy }) => (
-				<Tooltip
-					label={
-						copied
-							? isEn
-								? 'Diagnostics copied'
-								: '已复制诊断摘要'
-							: isEn
-								? 'Copy runtime diagnostics'
-								: '复制运行态诊断摘要'
-					}
-				>
+				<Tooltip label={copied ? copiedLabel : copyLabel}>
 					<ActionIcon
 						size="sm"
 						variant="subtle"
 						color={copied ? 'teal' : 'gray'}
-						aria-label={isEn ? 'Copy runtime diagnostics' : '复制运行态诊断摘要'}
+						aria-label={copyLabel}
 						onClick={copy}
 					>
 						{copied ? <IconCheck size={14} /> : <IconClipboardText size={14} />}
@@ -191,7 +195,6 @@ export function WorkbenchUpdateStatus({
 	onOpenDeployment,
 }: WorkbenchUpdateStatusProps = {}) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const opts = { locale }
 	const { snapshot, ready, error } = useRuntimeUpdates()
 	const meta = useOptionalRuntimeMeta()
@@ -229,51 +232,32 @@ export function WorkbenchUpdateStatus({
 	// If in production with no runtime meta and no host controls, hide completely.
 	if (!showHmrSection && !runtimeLabel && !hasDeployment && !hasPolicy) return null
 
-	const phases = isEn ? UPDATE_PHASE_LABELS_EN : UPDATE_PHASE_LABELS_ZH
 	const hasWarning = hmrIssues || pendingDeploymentCount > 0
 	const color = hmrIssues || pendingDeploymentCount > 0 ? 'yellow' : updating ? 'blue' : 'teal'
 	const tone = hasWarning ? 'warning' : updating ? 'info' : 'ok'
 
 	const triggerLabel = hmrIssues
-		? isEn
-			? error
-				? 'HMR offline'
-				: failed
-					? 'HMR failed'
-					: 'HMR issues'
-			: error
-				? 'HMR 离线'
-				: failed
-					? 'HMR 失败'
-					: 'HMR 异常'
+		? error
+			? m['hmr.statusOffline']({}, opts)
+			: failed
+				? m['hmr.statusFailed']({}, opts)
+				: m['hmr.statusIssues']({}, opts)
 		: updating
-			? isEn
-				? snapshot?.phase
-					? phases[snapshot.phase]
-					: 'Updating…'
-				: snapshot?.phase
-					? phases[snapshot.phase]
-					: '热更新中…'
+			? snapshot?.phase
+				? updatePhaseLabel(snapshot.phase, locale)
+				: m['hmr.statusUpdating']({}, opts)
 			: pendingDeploymentCount > 0
-				? isEn
-					? `Pending deploy (${pendingDeploymentCount})`
-					: `部署待应用 (${pendingDeploymentCount})`
+				? m['hmr.pendingDeploy']({ pendingDeploymentCount }, { locale })
 				: isProd
-					? isEn
-						? 'Host'
-						: '宿主'
+					? m['hmr.host']({}, { locale })
 					: snapshot
 						? `HMR #${snapshot.sequence}`
 						: ready
 							? 'HMR'
-							: isEn
-								? 'Host'
-								: '宿主'
+							: m['hmr.host']({}, { locale })
 
 	const copyErrorText = formatRuntimeUpdateError(snapshot, error)
-	const ariaLabel = isEn
-		? `Host & runtime status: ${triggerLabel}`
-		: `宿主与运行态：${triggerLabel}`
+	const ariaLabel = m['hmr.hostRuntimeStatus']({ triggerLabel }, { locale })
 
 	return (
 		<Popover
@@ -311,7 +295,7 @@ export function WorkbenchUpdateStatus({
 					<Group justify="space-between" gap="xs" wrap="nowrap">
 						<Stack gap={2} style={{ minWidth: 0 }}>
 							<Text fw={650} size="sm">
-								{isEn ? 'Host & Runtime' : '宿主与运行态'}
+								{m['hmr.hostRuntime']({}, { locale })}
 							</Text>
 							{runtimeLabel ? (
 								<Group gap={6} wrap="wrap">
@@ -351,9 +335,9 @@ export function WorkbenchUpdateStatus({
 							) : null}
 						</Stack>
 						<Group gap={4} wrap="nowrap">
-							<OptionalRefreshButton isEn={isEn} />
+							<OptionalRefreshButton locale={locale} />
 							<DiagnosticsCopyButton
-								isEn={isEn}
+								locale={locale}
 								runtimeLabel={runtimeLabel}
 								mode={platform?.mode}
 								platform={platform?.platform}
@@ -371,56 +355,42 @@ export function WorkbenchUpdateStatus({
 							<Stack gap={6}>
 								<Group justify="space-between" gap="xs">
 									<Text fw={600} size="xs" c="dimmed" tt="uppercase" lts="0.04em">
-										{isEn ? 'Development HMR' : '开发热更新'}
+										{m['hmr.developmentHmr']({}, { locale })}
 									</Text>
 									{snapshot ? (
 										<Badge size="xs" color={color} variant="light">
-											{isEn ? `Batch #${snapshot.sequence}` : `批次 #${snapshot.sequence}`}
+											{m['hmr.batch']({ sequence: snapshot.sequence }, { locale })}
 										</Badge>
 									) : (
 										<Badge size="xs" color={ready ? 'teal' : 'gray'} variant="light">
-											{ready ? (isEn ? 'Ready' : '就绪') : isEn ? 'Connecting' : '连接中'}
+											{ready ? m['hmr.ready']({}, { locale }) : m['hmr.connecting']({}, { locale })}
 										</Badge>
 									)}
 								</Group>
 								<Text size="xs">
 									{error ??
-										(isEn
-											? failed
-												? 'Startup or recovery failed; no application host is currently running. Fix the error to retry automatically.'
-												: updating
-													? preparing
-														? 'Preparing the new revision while the current version keeps serving.'
-														: 'Switching runtime revision; some services may briefly be unavailable.'
-													: restored
-														? 'Restored service using the previous application definition. Check plugin status for details.'
-														: retained
-															? 'Update was not applied; the previous version continues serving. Fix the error to retry.'
-															: hmrIssues
-																? 'New revision applied with pending plugin issues. Check failing plugins or logs.'
-																: snapshot
-																	? 'Latest batch applied cleanly.'
-																	: 'Connected to update stream; no updates recorded yet.'
-											: failed
-												? '本次启动或补偿失败，当前没有可用的应用宿主。修正错误后会自动重试。'
-												: updating
-													? preparing
-														? '正在准备新版本，当前版本继续提供服务。'
-														: '正在切换运行版本，部分服务可能暂时不可用。'
-													: restored
-														? '已使用上一应用定义重新建立服务，具体可用性请查看插件状态。'
-														: retained
-															? '本次更新未应用，上一版本继续提供服务。修正错误后会自动重试。'
-															: hmrIssues
-																? '新版本已应用，但部分插件存在启动或装配异常。'
-																: snapshot
-																	? '最近批次已顺利应用。'
-																	: '更新通道已连接，暂无热更新记录。')}
+										(failed
+											? m['hmr.descFailed']({}, opts)
+											: updating
+												? preparing
+													? m['hmr.descPreparing']({}, opts)
+													: m['hmr.descSwitching']({}, opts)
+												: restored
+													? m['hmr.descRestored']({}, opts)
+													: retained
+														? m['hmr.descRetained']({}, opts)
+														: hmrIssues
+															? m['hmr.descIssues']({}, opts)
+															: snapshot
+																? m['hmr.descClean']({}, opts)
+																: m['hmr.descConnectedIdle']({}, opts))}
 								</Text>
 								{snapshot ? (
 									<Text size="xs" c="dimmed">
-										{snapshot.phase ? phases[snapshot.phase] : isEn ? 'Completed' : '已完成'} ·{' '}
-										{Math.round(snapshot.durationMs)} ms
+										{snapshot.phase
+											? updatePhaseLabel(snapshot.phase, locale)
+											: m['hmr.completed']({}, { locale })}{' '}
+										· {Math.round(snapshot.durationMs)} ms
 										{snapshot.trigger ? ` · ${snapshot.trigger}` : ''}
 									</Text>
 								) : null}
@@ -467,12 +437,8 @@ export function WorkbenchUpdateStatus({
 														onClick={copy}
 													>
 														{copied
-															? isEn
-																? 'Copied'
-																: '已复制'
-															: isEn
-																? 'Copy error'
-																: '复制错误'}
+															? m['common.copied']({}, { locale })
+															: m['plugin.copyError']({}, { locale })}
 													</Button>
 												)}
 											</CopyButton>
@@ -487,7 +453,7 @@ export function WorkbenchUpdateStatus({
 													navigation.navigate(hmrIssues ? '/logs?level=problems' : '/logs')
 												}}
 											>
-												{isEn ? 'Open logs' : '查看日志'}
+												{m['plugin.openLogs']({}, { locale })}
 											</Button>
 										) : null}
 									</Group>
@@ -502,7 +468,7 @@ export function WorkbenchUpdateStatus({
 							<Divider />
 							<Stack gap={6}>
 								<Text fw={600} size="xs" c="dimmed" tt="uppercase" lts="0.04em">
-									{isEn ? 'Host Maintenance' : '宿主维护'}
+									{m['hmr.hostMaintenance']({}, { locale })}
 								</Text>
 								<Group gap="xs" grow>
 									{hasDeployment && (
@@ -517,9 +483,7 @@ export function WorkbenchUpdateStatus({
 											}}
 										>
 											{pendingDeploymentCount > 0
-												? isEn
-													? `Deploy (${pendingDeploymentCount})`
-													: `部署变更 (${pendingDeploymentCount})`
+												? m['hmr.deploy']({ pendingDeploymentCount }, { locale })
 												: m['home.deploymentButton']({}, opts)}
 										</Button>
 									)}

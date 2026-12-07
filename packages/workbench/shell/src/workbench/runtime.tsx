@@ -145,6 +145,20 @@ export function useWorkbenchTargetSnapshot(target: WorkbenchTargetId) {
 	)
 }
 
+const NOOP_SUBSCRIBE = () => () => {}
+const NULL_SNAPSHOT = () => null
+
+export function useOptionalWorkbenchTargetSnapshot(target: WorkbenchTargetId) {
+	const value = useContext(WorkbenchRuntimeContext)
+	const runtime = value?.runtime
+	useEffect(() => (runtime ? runtime.retain(target) : undefined), [runtime, target])
+	return useSyncExternalStore(
+		runtime ? (listener) => runtime.subscribe(target, listener) : NOOP_SUBSCRIBE,
+		runtime ? () => runtime.getSnapshot(target) : NULL_SNAPSHOT,
+		runtime ? () => runtime.getSnapshot(target) : NULL_SNAPSHOT,
+	)
+}
+
 export function useWorkbenchRouteDirectory() {
 	return useWorkbenchTargetSnapshot(null).directory
 }
@@ -514,8 +528,7 @@ function ReadyFederatedWorkbenchEntryView({
 			} catch (cause) {
 				if (signal.aborted) {
 					// The SDK closes an in-flight View when this effect releases its host.
-					if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED')
-						return
+					if (isExpectedViewCloseError(cause)) return
 					throw cause
 				}
 				setOpening(false)
@@ -555,8 +568,7 @@ function ReadyFederatedWorkbenchEntryView({
 		}
 		void opened.update().catch((cause: unknown) => {
 			if (activation.signal?.aborted) {
-				if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED')
-					return
+				if (isExpectedViewCloseError(cause)) return
 				reportActivationCleanup(cause)
 				return
 			}
@@ -700,6 +712,13 @@ export function WorkbenchContentEntryView({
 			) : null}
 		</WorkbenchErrorBoundary>
 	)
+}
+
+function isExpectedViewCloseError(cause: unknown): boolean {
+	if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED') {
+		return true
+	}
+	return cause instanceof Error && cause.message === 'Workbench View host closed'
 }
 
 function reportActivationCleanup(cause: unknown) {

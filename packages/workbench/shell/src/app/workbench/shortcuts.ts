@@ -32,10 +32,7 @@ export function workbenchShortcutItems(locale: Locale = baseLocale) {
 		],
 		['↑ / ↓', m['keyboard.result']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.showNavigation, m['keyboard.sidebar']({}, options)],
-		[
-			WORKBENCH_HOTKEY_LABELS.toggleBottomPanel,
-			locale === 'en' ? 'Toggle bottom console logs' : '切换底部实时日志面板',
-		],
+		[WORKBENCH_HOTKEY_LABELS.toggleBottomPanel, m['nav.toggleBottomConsoleLogs']({}, { locale })],
 		[WORKBENCH_HOTKEY_LABELS.closeActiveTab, m['keyboard.closeActive']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.prevTab, m['keyboard.previous']({}, options)],
 		[WORKBENCH_HOTKEY_LABELS.nextTab, m['keyboard.next']({}, options)],

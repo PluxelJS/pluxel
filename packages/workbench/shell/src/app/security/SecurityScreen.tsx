@@ -1,8 +1,11 @@
 import { m } from '#i18n'
 import { Badge, Button, DataList, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core'
+import { IconLock, IconLockOpen } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
 import { ErrorState } from '../../components'
+import { resolveVaultEntryHref } from '../../workbench/entry-link'
+import { useOptionalWorkbenchTargetSnapshot } from '../../workbench/runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys } from '../managementQuery'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
@@ -12,9 +15,18 @@ export function SecurityScreen() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const security = useRuntimeManagementClient().security
+	const workbenchSnapshot = useOptionalWorkbenchTargetSnapshot(null)
+	const vaultEntry = resolveVaultEntryHref(workbenchSnapshot)
 	const overview = useQuery({
 		queryKey: managementQueryKeys.securityOverview(),
 		queryFn: () => security.readOverview(),
+	})
+	const vaultState = overview.data?.vault?.enabled ? overview.data.vault.state : null
+	const scopesQuery = useQuery({
+		queryKey: ['management', 'security', 'vault', 'scopes'],
+		queryFn: () => security.vault.scopes(),
+		enabled: Boolean(vaultState),
+		staleTime: 30_000,
 	})
 	if (overview.isPending)
 		return (
@@ -50,6 +62,7 @@ export function SecurityScreen() {
 			),
 		},
 	]
+	const scopeCount = scopesQuery.data?.length
 	return (
 		<Stack gap="md" miw={0}>
 			<Paper withBorder p="md" radius="md" miw={0}>
@@ -82,14 +95,67 @@ export function SecurityScreen() {
 				</Stack>
 			</Paper>
 			<Paper withBorder p="md" radius="md" miw={0}>
-				<Group justify="space-between" gap="sm">
-					<Title order={2} size="h4">
-						Vault
-					</Title>
-					<Button component={RouterLinkAdapter} to="/apps" variant="default">
-						{m['security.openAppDirectory']({}, opts)}
-					</Button>
-				</Group>
+				<Stack gap="sm">
+					<Group justify="space-between" gap="sm" wrap="wrap">
+						<Group gap="xs" wrap="wrap">
+							<Title order={2} size="h4">
+								Vault
+							</Title>
+							{vaultState && (
+								<Badge
+									variant="light"
+									color={vaultState.unlocked ? 'teal' : 'yellow'}
+									leftSection={
+										vaultState.unlocked ? <IconLockOpen size={12} /> : <IconLock size={12} />
+									}
+								>
+									{vaultState.unlocked
+										? m['security.vaultUnlocked']({}, opts)
+										: m['security.vaultLocked']({}, opts)}
+								</Badge>
+							)}
+						</Group>
+						<Button
+							component={RouterLinkAdapter}
+							to={vaultEntry.href}
+							variant={vaultState && !vaultState.unlocked ? 'filled' : 'default'}
+							size="xs"
+						>
+							{vaultEntry.direct
+								? m['security.openVault']({}, opts)
+								: m['security.openAppDirectory']({}, opts)}
+						</Button>
+					</Group>
+					{vaultState && (
+						<DataList
+							orientation="vertical"
+							style={{
+								display: 'grid',
+								gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))',
+								overflowWrap: 'anywhere',
+							}}
+						>
+							<DataList.Item>
+								<DataList.ItemLabel>{m['security.vaultBackend']({}, opts)}</DataList.ItemLabel>
+								<DataList.ItemValue>{vaultState.backend}</DataList.ItemValue>
+							</DataList.Item>
+							<DataList.Item>
+								<DataList.ItemLabel>{m['security.vaultScopes']({}, opts)}</DataList.ItemLabel>
+								<DataList.ItemValue>
+									{typeof scopeCount === 'number' ? scopeCount : '—'}
+								</DataList.ItemValue>
+							</DataList.Item>
+							<DataList.Item>
+								<DataList.ItemLabel>{m['security.vaultStatus']({}, opts)}</DataList.ItemLabel>
+								<DataList.ItemValue>
+									{vaultState.writable
+										? m['security.writable']({}, { locale })
+										: m['security.readOnly']({}, { locale })}
+								</DataList.ItemValue>
+							</DataList.Item>
+						</DataList>
+					)}
+				</Stack>
 			</Paper>
 		</Stack>
 	)

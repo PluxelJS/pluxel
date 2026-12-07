@@ -39,7 +39,6 @@ export function SearchBar({
 }: Props) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const attentionActive = Boolean(statusFilter.attentionOnly)
 
 	const clearBtn = value ? (
@@ -54,11 +53,9 @@ export function SearchBar({
 		</ActionIcon>
 	) : undefined
 
-	const runningAria = isEn ? `${statusCounts.running} running` : `运行中 ${statusCounts.running} 个`
-	const stoppedAria = isEn ? `${statusCounts.stopped} stopped` : `已停止 ${statusCounts.stopped} 个`
-	const unavailableAria = isEn
-		? `${statusCounts.unavailable} unavailable`
-		: `不可用 ${statusCounts.unavailable} 个`
+	const runningAria = m['catalog.runningAria']({ count: statusCounts.running }, opts)
+	const stoppedAria = m['catalog.stoppedAria']({ count: statusCounts.stopped }, opts)
+	const unavailableAria = m['catalog.unavailableAria']({ count: statusCounts.unavailable }, opts)
 
 	return (
 		<Stack gap={5}>
@@ -86,6 +83,7 @@ export function SearchBar({
 					className="plx-pluginCatalog__statusPill"
 					data-tone="running"
 					data-active={statusFilter.running || undefined}
+					data-empty={statusCounts.running === 0 || undefined}
 					onClick={() => onToggleStatus('running')}
 					title={m['catalog.statusRunningHint']({ count: statusCounts.running }, opts)}
 					aria-label={runningAria}
@@ -99,6 +97,7 @@ export function SearchBar({
 					className="plx-pluginCatalog__statusPill"
 					data-tone="stopped"
 					data-active={statusFilter.stopped || undefined}
+					data-empty={statusCounts.stopped === 0 || undefined}
 					onClick={() => onToggleStatus('stopped')}
 					title={m['catalog.statusStoppedHint']({ count: statusCounts.stopped }, opts)}
 					aria-label={stoppedAria}
@@ -112,6 +111,7 @@ export function SearchBar({
 					className="plx-pluginCatalog__statusPill"
 					data-tone="unavailable"
 					data-active={statusFilter.unavailable || undefined}
+					data-empty={statusCounts.unavailable === 0 || undefined}
 					onClick={() => onToggleStatus('unavailable')}
 					title={m['catalog.statusUnavailableHint']({ count: statusCounts.unavailable }, opts)}
 					aria-label={unavailableAria}
@@ -128,6 +128,7 @@ export function SearchBar({
 						className="plx-pluginCatalog__statusPill"
 						data-tone="attention"
 						data-active={attentionActive || undefined}
+						data-has-items={attentionCount > 0 || undefined}
 						onClick={() => onToggleStatus('attentionOnly')}
 						title={m['catalog.statusAttentionHint']({ count: attentionCount }, opts)}
 						aria-label={m['catalog.statusAttentionHint']({ count: attentionCount }, opts)}

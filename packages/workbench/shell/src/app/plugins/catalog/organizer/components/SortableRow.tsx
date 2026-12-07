@@ -91,7 +91,6 @@ const SortableRowComponent = ({
 }: SortableRowProps) => {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const theme = useMantineTheme()
 	const scheme = useComputedColorScheme('light', { getInitialValueInEffect: true })
 	const isDark = scheme === 'dark'
@@ -137,12 +136,8 @@ const SortableRowComponent = ({
 	const nameDescription = name
 	const href = `/plugins/${pid}`
 	const selectAria = selected
-		? isEn
-			? `Deselect ${name}`
-			: `取消选择 ${name}`
-		: isEn
-			? `Select ${name}`
-			: `选择 ${name}`
+		? m['catalog.deselect']({ name }, { locale })
+		: m['catalog.select']({ name }, { locale })
 
 	return (
 		<Box

@@ -149,6 +149,9 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 							? {
 									service: {
 										initialShortcuts: [
+											{ target: ReportStudioPlugin.nodeAddress(), entryKey: 'studio' },
+											{ target: BotWorkspacePlugin.nodeAddress(), entryKey: 'home' },
+											{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' },
 											{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
 											{ target: Permissions.nodeAddress(), entryKey: 'manager' },
 										],

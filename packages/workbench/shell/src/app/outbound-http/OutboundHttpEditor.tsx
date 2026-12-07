@@ -86,7 +86,6 @@ function AppliedValue({
 export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttpSnapshot }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
 	const document = useOptionalWorkbenchDocument()
@@ -291,7 +290,7 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 							/>
 						)}
 						<NumberInput
-							label={isEn ? 'Attempt timeout (ms)' : '单次尝试超时（毫秒）'}
+							label={m['outbound.attemptTimeoutMs']({}, { locale })}
 							styles={appliedFieldStyles}
 							description={
 								<AppliedValue
@@ -299,9 +298,7 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 									source={
 										savedSettings.timeoutMs === undefined
 											? inherits
-											: isEn
-												? 'Minimum across layers'
-												: '采用各层上限的最小值'
+											: m['outbound.minimumAcrossLayers']({}, { locale })
 									}
 								>
 									{describeTimeout(effective.timeoutMs, locale)}
@@ -319,7 +316,7 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 					</Stack>
 					<Stack gap="md" miw={0}>
 						<Select
-							label={isEn ? 'Proxy' : '代理'}
+							label={m['outbound.proxy']({}, { locale })}
 							styles={appliedFieldStyles}
 							description={
 								<AppliedValue
@@ -329,18 +326,16 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 											? savedSettings.proxyUrl === undefined
 												? inherits
 												: savedScope
-											: isEn
-												? 'Locked by host'
-												: '由宿主锁定'
+											: m['outbound.lockedByHost']({}, { locale })
 									}
 								>
-									{effective.proxyUrl ?? (isEn ? 'No managed proxy' : '无受管代理')}
+									{effective.proxyUrl ?? m['outbound.noManagedProxy']({}, { locale })}
 								</AppliedValue>
 							}
 							data={[
 								{ value: 'inherit', label: inherits },
-								{ value: 'direct', label: isEn ? 'No managed proxy' : '无受管代理' },
-								{ value: 'url', label: isEn ? 'Specify proxy URL' : '指定代理地址' },
+								{ value: 'direct', label: m['outbound.noManagedProxy']({}, { locale }) },
+								{ value: 'url', label: m['outbound.specifyProxyUrl']({}, { locale }) },
 							]}
 							value={form.proxy.mode}
 							allowDeselect={false}
@@ -352,10 +347,8 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 						/>
 						{form.proxy.mode === 'url' && (
 							<TextInput
-								label={isEn ? 'Proxy URL' : '代理地址'}
-								description={
-									isEn ? 'Enter a credential-free HTTP(S) origin.' : '填写无凭据的 HTTP(S) origin。'
-								}
+								label={m['outbound.proxyUrl']({}, { locale })}
+								description={m['outbound.enterACredentialFreeHttp']({}, { locale })}
 								placeholder="http://proxy.example.com:8080"
 								value={form.proxy.url}
 								disabled={saving || !limits.allowProxyChanges}
@@ -365,7 +358,7 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 							/>
 						)}
 						<Textarea
-							label={isEn ? 'Default headers' : '默认请求头'}
+							label={m['outbound.defaultHeaders']({}, { locale })}
 							description={
 								<>
 									<AppliedValue prefix={appliedPrefix}>
@@ -384,9 +377,7 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 												))}
 									</AppliedValue>
 									<span style={{ display: 'block' }}>
-										{isEn
-											? 'One Header: Value per line. Explicit plugin headers take precedence.'
-											: '每行填写一个名称和值。插件显式设置的同名头优先。'}
+										{m['outbound.oneHeaderValuePerLine']({}, { locale })}
 									</span>
 								</>
 							}
@@ -412,13 +403,13 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 				<Divider />
 				<Group justify="space-between" gap="sm">
 					<Text size="xs" c="dimmed" style={wrapText}>
-						{isEn ? 'Deployment limits · ' : '部署上限 · '}
+						{m['outbound.deploymentLimits']({}, { locale })}
 						{limits.allowedOrigins === undefined
 							? ''
 							: `${describeOrigins(limits.allowedOrigins, locale)} · `}
-						{isEn ? 'Timeout' : '超时'} {describeTimeout(limits.timeoutMs, locale)} ·{' '}
-						{isEn ? 'Concurrency' : '并发'} {limits.maxConcurrentRequests} ·{' '}
-						{isEn ? 'Queue' : '排队'} {limits.maxQueuedRequests}
+						{m['outbound.timeout']({}, { locale })} {describeTimeout(limits.timeoutMs, locale)} ·{' '}
+						{m['outbound.concurrency']({}, { locale })} {limits.maxConcurrentRequests} ·{' '}
+						{m['outbound.queue']({}, { locale })} {limits.maxQueuedRequests}
 					</Text>
 					<Group gap="xs" ml="auto">
 						<Button
@@ -441,11 +432,11 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 									setFeedback(undefined)
 								}}
 							>
-								{isEn ? 'Discard draft' : '放弃草稿'}
+								{m['outbound.discardDraft']({}, { locale })}
 							</Button>
 						)}
 						<Button type="submit" size="compact-sm" disabled={!draft} loading={saving}>
-							{isEn ? 'Save & apply' : '保存并应用'}
+							{m['outbound.saveApply']({}, { locale })}
 						</Button>
 					</Group>
 				</Group>

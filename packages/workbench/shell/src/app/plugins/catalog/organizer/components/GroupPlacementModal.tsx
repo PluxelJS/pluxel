@@ -27,7 +27,6 @@ export function GroupPlacementModal({
 }: GroupPlacementModalProps) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const [value, setValue] = useState<string | null>(initialValue ?? options[0]?.value ?? null)
 
 	useEffect(() => {
@@ -52,13 +51,11 @@ export function GroupPlacementModal({
 			>
 				<Stack gap="sm">
 					<Text size="sm" c="dimmed">
-						{isEn
-							? `Move ${count} selected plugins to the target group. Selection is preserved for further bulk actions.`
-							: `将当前选中的 ${count} 个插件移动到目标分组。移动后会保持选中状态，便于继续批量操作。`}
+						{m['catalog.moveSelectedPluginsToThe']({ count }, { locale })}
 					</Text>
 					<Select
 						autoFocus
-						label={isEn ? 'Target group' : '目标分组'}
+						label={m['catalog.targetGroup']({}, { locale })}
 						data={options}
 						value={value}
 						onChange={setValue}
@@ -69,7 +66,7 @@ export function GroupPlacementModal({
 							{m['actions.cancel']({}, opts)}
 						</Button>
 						<Button type="submit" disabled={!value}>
-							{isEn ? 'Move' : '移动'}
+							{m['catalog.move']({}, { locale })}
 						</Button>
 					</Group>
 				</Stack>

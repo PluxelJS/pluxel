@@ -20,7 +20,6 @@ export function GroupEditorModal({
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const [draft, setDraft] = useState<GroupConfig[]>([])
 	useEffect(() => {
 		if (opened) setDraft(groups.map((group) => ({ ...group, pluginIds: [...group.pluginIds] })))
@@ -29,14 +28,12 @@ export function GroupEditorModal({
 		<Modal
 			opened={opened}
 			onClose={onClose}
-			title={isEn ? 'Edit plugin groups' : '编辑插件分组'}
+			title={m['catalog.editPluginGroups']({}, { locale })}
 			centered
 		>
 			<Stack gap="sm">
 				<Text size="sm" c="dimmed">
-					{isEn
-						? 'Saving pins the current grouping. Deleting a group returns its members to Ungrouped; new plugins still auto-group by dependency.'
-						: '保存后固定当前分组。删除分组会将成员移回未分组；新插件继续按依赖自动归类。'}
+					{m['catalog.savingPinsTheCurrentGrouping']({}, { locale })}
 				</Text>
 				{draft.map((group) => (
 					<Group key={group.groupId} wrap="nowrap">
@@ -82,7 +79,7 @@ export function GroupEditorModal({
 				</Button>
 				{onReset ? (
 					<Button variant="subtle" onClick={onReset}>
-						{isEn ? 'Restore automatic groups' : '恢复自动分组'}
+						{m['catalog.restoreAutomaticGroups']({}, { locale })}
 					</Button>
 				) : null}
 				<Group justify="flex-end">

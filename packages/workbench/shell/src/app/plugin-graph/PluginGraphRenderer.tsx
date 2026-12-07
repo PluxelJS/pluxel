@@ -1,3 +1,4 @@
+import { m, type Locale } from '#i18n'
 import {
 	IconAlertTriangle,
 	IconArrowsMaximize,
@@ -23,7 +24,6 @@ import {
 	PLUGIN_GRAPH_NODE_WIDTH,
 	layoutPluginGraph,
 } from './pluginGraphLayout'
-import type { Locale } from '#i18n'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import {
 	describePluginGraphNode,
@@ -34,7 +34,7 @@ import {
 } from './pluginGraphModel'
 
 const MIN_ZOOM = 0.2
-const MIN_FIT_ZOOM = 0.72
+const MIN_FIT_ZOOM = 0.55
 const MAX_ZOOM = 2
 const ZOOM_FACTOR = 1.16
 const KEYBOARD_PAN_STEP = 48
@@ -60,7 +60,6 @@ export function PluginGraphRenderer({
 	onSelect: (selection: PluginGraphSelection | null) => void
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const layout = useMemo(() => layoutPluginGraph(model), [model])
 	const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null)
 	const [viewportSize, setViewportSize] = useState<Readonly<{
@@ -343,25 +342,28 @@ export function PluginGraphRenderer({
 			<section className="plx-pluginGraphRelations" aria-labelledby="plugin-graph-relations-title">
 				<div className="plx-pluginGraphRelations__header">
 					<div>
-						<strong id="plugin-graph-relations-title">{isEn ? 'Dependencies' : '依赖关系'}</strong>
+						<strong id="plugin-graph-relations-title">
+							{m['graph.dependencies']({}, { locale })}
+						</strong>
 						<span>
-							{isEn
-								? `Provider → Consumer · ${model.connectedNodes.length} nodes · ${model.edges.length} edges`
-								: `提供方 → 使用方 · ${model.connectedNodes.length} 个节点 · ${model.edges.length} 条关系`}
+							{m['graph.providerConsumerNodesEdges'](
+								{ count: model.connectedNodes.length, count2: model.edges.length },
+								{ locale },
+							)}
 						</span>
 					</div>
 					<div className="plx-pluginGraphHeaderActions">
 						<div
 							className="plx-pluginGraphLegend"
-							aria-label={isEn ? 'Dependency legend' : '依赖关系图例'}
+							aria-label={m['graph.dependencyLegend']({}, { locale })}
 						>
 							<span data-mode="required">
 								<i />
-								{isEn ? 'Required' : '必须依赖'}
+								{m['graph.modeRequired']({}, { locale })}
 							</span>
 							<span data-mode="optional">
 								<i />
-								{isEn ? 'Optional' : '可选集成'}
+								{m['graph.modeOptional']({}, { locale })}
 							</span>
 						</div>
 						{model.isolatedNodes.length > 0 ? (
@@ -381,19 +383,20 @@ export function PluginGraphRenderer({
 							>
 								<IconPlugConnectedX size={15} />
 								<span>
-									{isEn
-										? `Isolated ${model.isolatedNodes.length}`
-										: `独立节点 ${model.isolatedNodes.length}`}
+									{m['graph.isolated']({ count: model.isolatedNodes.length }, { locale })}
 								</span>
 							</button>
 						) : null}
 						{model.edges.length > 0 ? (
-							<div className="plx-pluginGraphZoom" aria-label={isEn ? 'Graph zoom' : '关系图缩放'}>
+							<div
+								className="plx-pluginGraphZoom"
+								aria-label={m['graph.graphZoom']({}, { locale })}
+							>
 								<button
 									type="button"
 									onClick={() => zoomAt(transform.zoom / ZOOM_FACTOR)}
 									disabled={transform.zoom <= MIN_ZOOM}
-									aria-label={isEn ? 'Zoom out' : '缩小关系图'}
+									aria-label={m['graph.zoomOut']({}, { locale })}
 								>
 									<IconZoomOut size={15} />
 								</button>
@@ -402,7 +405,7 @@ export function PluginGraphRenderer({
 									type="button"
 									onClick={() => zoomAt(transform.zoom * ZOOM_FACTOR)}
 									disabled={transform.zoom >= MAX_ZOOM}
-									aria-label={isEn ? 'Zoom in' : '放大关系图'}
+									aria-label={m['graph.zoomIn']({}, { locale })}
 								>
 									<IconZoomIn size={15} />
 								</button>
@@ -410,7 +413,7 @@ export function PluginGraphRenderer({
 									type="button"
 									onClick={() => setViewMode('fit')}
 									data-active={viewMode === 'fit' ? 'true' : 'false'}
-									aria-label={isEn ? 'Fit graph' : '适应关系图'}
+									aria-label={m['graph.fitGraph']({}, { locale })}
 								>
 									<IconArrowsMaximize size={15} />
 								</button>
@@ -421,14 +424,8 @@ export function PluginGraphRenderer({
 
 				{model.edges.length === 0 ? (
 					<div className="plx-pluginGraphRelations__empty" role="status">
-						<strong>
-							{isEn ? 'No dependencies under current filter' : '当前筛选下没有依赖关系'}
-						</strong>
-						<span>
-							{isEn
-								? 'Check isolated nodes or switch to Declared view.'
-								: '可以查看独立节点，或切换到“声明关系”。'}
-						</span>
+						<strong>{m['graph.noDependenciesUnderCurrentFilter']({}, { locale })}</strong>
+						<span>{m['graph.checkIsolatedNodesOrSwitch']({}, { locale })}</span>
 					</div>
 				) : (
 					/* oxlint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- This spatial viewport is an ARIA application with keyboard-equivalent pan and zoom controls. */
@@ -438,11 +435,7 @@ export function PluginGraphRenderer({
 						role="application"
 						tabIndex={0}
 						data-panning={isPanning ? 'true' : 'false'}
-						aria-label={
-							isEn
-								? 'Plugin dependency graph: drag to pan, wheel to zoom, arrow keys to pan, 0 to fit'
-								: 'Plugin 依赖图，可拖动平移、滚轮缩放，方向键平移，0 恢复完整视图'
-						}
+						aria-label={m['graph.pluginDependencyGraphDragTo']({}, { locale })}
 						onPointerDown={handlePointerDown}
 						onPointerMove={handlePointerMove}
 						onPointerUp={finishPointer}
@@ -471,9 +464,14 @@ export function PluginGraphRenderer({
 									>
 										{model.components.length > 1 ? (
 											<span>
-												{isEn
-													? `Group ${index + 1} · ${component.nodeCount} nodes · ${component.edgeCount} edges`
-													: `关系组 ${index + 1} · ${component.nodeCount} 个节点 · ${component.edgeCount} 条关系`}
+												{m['graph.groupNodesEdges'](
+													{
+														value: index + 1,
+														nodeCount: component.nodeCount,
+														edgeCount: component.edgeCount,
+													},
+													{ locale },
+												)}
 											</span>
 										) : null}
 									</div>
@@ -591,21 +589,17 @@ export function PluginGraphRenderer({
 			{unconnectedOpen ? (
 				<aside
 					className="plx-pluginGraphUnconnectedPanel"
-					aria-label={isEn ? 'Isolated plugins in dependency graph' : '依赖图中的独立 Plugin'}
+					aria-label={m['graph.isolatedPluginsInDependencyGraph']({}, { locale })}
 				>
 					<div className="plx-pluginGraphUnconnectedPanel__heading">
 						<div>
-							<strong>{isEn ? 'Isolated Nodes' : '独立节点'}</strong>
-							<span>
-								{isEn
-									? 'No visible edges under current filter; plugins remain active'
-									: '当前筛选下没有可见关系，不代表 Plugin 无效'}
-							</span>
+							<strong>{m['graph.isolatedNodes']({}, { locale })}</strong>
+							<span>{m['graph.noVisibleEdgesUnderCurrent']({}, { locale })}</span>
 						</div>
 						<button
 							type="button"
 							onClick={() => setUnconnectedOpen(false)}
-							aria-label={isEn ? 'Close isolated nodes' : '关闭独立节点列表'}
+							aria-label={m['graph.closeIsolatedNodes']({}, { locale })}
 						>
 							<IconX size={16} />
 						</button>
@@ -616,8 +610,8 @@ export function PluginGraphRenderer({
 							type="search"
 							value={unconnectedQuery}
 							onChange={(event) => setUnconnectedQuery(event.currentTarget.value)}
-							placeholder={isEn ? 'Filter name or reference' : '筛选名称或标准引用'}
-							aria-label={isEn ? 'Filter isolated plugins' : '筛选独立 Plugin'}
+							placeholder={m['graph.filterNameOrReference']({}, { locale })}
+							aria-label={m['graph.filterIsolatedPlugins']({}, { locale })}
 						/>
 					</label>
 					<div className="plx-pluginGraphUnconnectedPanel__list">
@@ -638,7 +632,7 @@ export function PluginGraphRenderer({
 							))
 						) : (
 							<div className="plx-pluginGraphUnconnectedPanel__empty">
-								{isEn ? 'No matching plugins' : '没有匹配的 Plugin'}
+								{m['graph.noMatchingPlugins']({}, { locale })}
 							</div>
 						)}
 					</div>
@@ -668,10 +662,9 @@ function PluginGraphNodeButton({
 	onClear: () => void
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
-	const status = visual.kind === 'plugin' ? visual.node.status : null
-	const hasIssue = Boolean(status?.issues.length)
+	const opts = { locale }
 	const presentation = describePluginGraphNode(visual, locale)
+	const hasIssue = presentation.hasBlockingIssue
 	return (
 		<button
 			ref={register}
@@ -687,11 +680,20 @@ function PluginGraphNodeButton({
 			data-state={presentation.state}
 			data-graph-interactive
 			aria-pressed={selected}
-			aria-label={
-				isEn
-					? `${visual.label}, ${visual.kind === 'plugin' ? 'Plugin node' : 'Placeholder node'}, ${presentation.stateLabel}, ${visual.effective ? 'Effective' : 'Declared only'}`
-					: `${visual.label}，${visual.kind === 'plugin' ? 'Plugin 节点' : '占位节点'}，${presentation.stateLabel}，${visual.effective ? '当前有效图' : '仅声明'}`
-			}
+			aria-label={m['graph.nodeAriaLabel'](
+				{
+					label: visual.label,
+					kind:
+						visual.kind === 'plugin'
+							? m['graph.nodeKindPlugin']({}, opts)
+							: m['graph.nodeKindPlaceholder']({}, opts),
+					state: presentation.stateLabel,
+					scope: visual.effective
+						? m['graph.scopeEffective']({}, opts)
+						: m['graph.scopeDeclaredOnly']({}, opts),
+				},
+				opts,
+			)}
 			onClick={onSelect}
 			onKeyDown={(event) => {
 				if (event.key !== 'Escape') return
@@ -705,7 +707,7 @@ function PluginGraphNodeButton({
 				<span className="plx-pluginGraphNode__icons">
 					{hasIssue ? (
 						<IconAlertTriangle
-							aria-label={isEn ? 'Has reconciliation issues' : '存在协调问题'}
+							aria-label={m['graph.hasReconciliationIssues']({}, { locale })}
 							size={15}
 						/>
 					) : null}
@@ -721,7 +723,9 @@ function PluginGraphNodeButton({
 					{presentation.stateLabel}
 				</span>
 				{visual.kind === 'plugin' && !compact && presentation.policyLabel ? (
-					<span>{visual.effective ? presentation.policyLabel : isEn ? 'Declared' : '仅声明'}</span>
+					<span>
+						{visual.effective ? presentation.policyLabel : m['graph.declared']({}, { locale })}
+					</span>
 				) : null}
 			</span>
 		</button>
@@ -729,9 +733,9 @@ function PluginGraphNodeButton({
 }
 
 function pluginGraphEdgeLabel(edge: PluginGraphVisualEdge, locale: Locale = 'zh-CN'): string {
-	const isEn = locale === 'en'
-	if (edge.edge.resolution.state === 'unresolved') return isEn ? 'Unresolved' : '未解析'
-	return edge.mode === 'required' ? (isEn ? 'Req' : '必须') : isEn ? 'Opt' : '可选'
+	if (edge.edge.resolution.state === 'unresolved')
+		return m['plugin.deps.unresolved']({}, { locale })
+	return edge.mode === 'required' ? m['graph.req']({}, { locale }) : m['graph.opt']({}, { locale })
 }
 
 function pluginGraphEdgeAriaLabel(
@@ -739,12 +743,23 @@ function pluginGraphEdgeAriaLabel(
 	edge: PluginGraphVisualEdge,
 	locale: Locale = 'zh-CN',
 ): string {
-	const isEn = locale === 'en'
+	const opts = { locale }
 	const provider = model.byId.get(edge.source)?.label ?? 'Unknown provider'
 	const consumer = model.byId.get(edge.target)?.label ?? 'Unknown consumer'
-	return isEn
-		? `${provider} to ${consumer}, ${edge.mode === 'required' ? 'required' : 'optional'}, ${edge.effective ? 'effective' : 'declared only'}`
-		: `${provider} 到 ${consumer}，${edge.mode === 'required' ? '必须依赖' : '可选集成'}，${edge.effective ? '当前有效图' : '仅声明'}`
+	return m['graph.edgeAriaLabel'](
+		{
+			provider,
+			consumer,
+			mode:
+				edge.mode === 'required'
+					? m['graph.edgeModeRequired']({}, opts)
+					: m['graph.edgeModeOptional']({}, opts),
+			scope: edge.effective
+				? m['graph.edgeScopeEffective']({}, opts)
+				: m['graph.edgeScopeDeclaredOnly']({}, opts),
+		},
+		opts,
+	)
 }
 
 function handleSelectionKey(

@@ -187,27 +187,20 @@ export function describePluginRecentUpdate(
 	locale: Locale = baseLocale,
 ): PluginRecentUpdatePresentation {
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const batch = describeUpdateBatch(update?.batch ?? null, locale)
 	if (!update) return { ...batch, warning: false, batchLabel: null, details: [] }
 	const scope =
 		update.batch.scope === 'application'
 			? m['plugin.exec.scopeApp']({}, opts)
 			: m['plugin.exec.scopeBatch']({}, opts)
-	const batchLabel = isEn ? `${scope}: ${batch.label}` : `${scope}：${batch.label}`
+	const batchLabel = m['plugin.label2']({ scope, label: batch.label }, { locale })
 	const diagnostic = update.batch.error
 	const diagnosticDetails = diagnostic
 		? [
-				isEn ? `Batch error: ${diagnostic.message}` : `批次错误：${diagnostic.message}`,
-				...(diagnostic.file
-					? [isEn ? `Failed file: ${diagnostic.file}` : `失败文件：${diagnostic.file}`]
-					: []),
+				m['plugin.batchError']({ message: diagnostic.message }, { locale }),
+				...(diagnostic.file ? [m['plugin.failedFile']({ file: diagnostic.file }, { locale })] : []),
 				...(diagnostic.importChain.length > 0
-					? [
-							isEn
-								? `Import chain: ${diagnostic.importChain.join(' → ')}`
-								: `导入链：${diagnostic.importChain.join(' → ')}`,
-						]
+					? [m['plugin.importChain']({ value: diagnostic.importChain.join(' → ') }, { locale })]
 					: []),
 			]
 		: []
@@ -215,25 +208,16 @@ export function describePluginRecentUpdate(
 	const issues = update.lifecycle?.issues ?? []
 	if (issues.length > 0) {
 		const first = issues[0]!
-		const stages = isEn
-			? ({
-					resolve: 'Dependency resolution failed',
-					config: 'Configuration validation failed',
-					start: 'Startup failed',
-					dependency: 'Blocked by dependency',
-					drain: 'Cleanup failed',
-					attachment: 'Optional attachment failed',
-				} as const)
-			: ({
-					resolve: '依赖解析失败',
-					config: '配置校验失败',
-					start: '启动失败',
-					dependency: '被依赖阻塞',
-					drain: '资源清理异常',
-					attachment: '可选接入异常',
-				} as const)
+		const stages = {
+			resolve: m['plugin.exec.stageResolve']({}, opts),
+			config: m['plugin.exec.stageConfig']({}, opts),
+			start: m['plugin.exec.stageStart']({}, opts),
+			dependency: m['plugin.exec.stageDependency']({}, opts),
+			drain: m['plugin.exec.stageDrain']({}, opts),
+			attachment: m['plugin.exec.stageAttachment']({}, opts),
+		} as const
 		return {
-			label: isEn ? `Last update · ${stages[first.phase]}` : `上次更新 · ${stages[first.phase]}`,
+			label: m['plugin.lastUpdate']({ value: stages[first.phase] }, { locale }),
 			tone: 'red',
 			warning: true,
 			batchLabel,
@@ -241,9 +225,15 @@ export function describePluginRecentUpdate(
 			details: [
 				...diagnosticDetails,
 				...issues.map((issue) =>
-					isEn
-						? `${stages[issue.phase]}: ${issue.message}${issue.blockedBy ? ` (dependency: ${issue.blockedBy})` : ''}`
-						: `${stages[issue.phase]}：${issue.message}${issue.blockedBy ? `（依赖：${issue.blockedBy}）` : ''}`,
+					issue.blockedBy
+						? m['plugin.exec.issueDetailBlocked'](
+								{ stage: stages[issue.phase], message: issue.message, blockedBy: issue.blockedBy },
+								opts,
+							)
+						: m['plugin.exec.issueDetail'](
+								{ stage: stages[issue.phase], message: issue.message },
+								opts,
+							),
 				),
 			],
 			searchTerms: [
@@ -275,7 +265,7 @@ function describeUpdateBatch(
 	update: PluginRecentUpdateSnapshot['batch'] | null,
 	locale: Locale,
 ): Omit<PluginRecentUpdatePresentation, 'warning' | 'batchLabel' | 'details'> {
-	const isEn = locale === 'en'
+	const opts = { locale }
 	if (!update) {
 		return {
 			label: m['plugin.exec.noUpdates']({}, { locale }),
@@ -289,7 +279,7 @@ function describeUpdateBatch(
 	switch (update.outcome) {
 		case 'applied':
 			return {
-				label: isEn ? 'Update applied' : '更新已应用',
+				label: m['plugin.updateApplied']({}, { locale }),
 				tone: 'teal',
 				meta: attempt,
 				searchTerms: ['applied', 'success', '更新已应用'],
@@ -297,22 +287,14 @@ function describeUpdateBatch(
 		case 'applied-with-issues': {
 			const lifecycleIssue = update.phase === 'lifecycle'
 			return {
-				label: isEn
-					? lifecycleIssue
-						? 'Batch committed · lifecycle issues'
-						: 'Batch committed · post-commit issues'
-					: lifecycleIssue
-						? '本批更新已提交 · 部分生命周期异常'
-						: '本批更新已提交 · 提交后异常',
+				label: lifecycleIssue
+					? m['plugin.exec.batchCommittedLifecycle']({}, opts)
+					: m['plugin.exec.batchCommittedPostCommit']({}, opts),
 				tone: 'red',
 				meta: `${attempt} · ${
-					isEn
-						? lifecycleIssue
-							? 'lifecycle phase'
-							: 'commit phase'
-						: lifecycleIssue
-							? '生命周期阶段'
-							: '提交阶段'
+					lifecycleIssue
+						? m['plugin.exec.phaseLifecycle']({}, opts)
+						: m['plugin.exec.phaseCommit']({}, opts)
 				}`,
 				searchTerms: [
 					'applied-with-issues',
@@ -324,20 +306,16 @@ function describeUpdateBatch(
 		}
 		case 'failed':
 			return {
-				label: isEn ? 'Application startup failed' : '应用启动失败',
+				label: m['plugin.applicationStartupFailed']({}, { locale }),
 				tone: 'red',
 				meta: attempt,
 				searchTerms: ['failed', 'application-reload', '应用启动失败'],
 			}
 		case 'restored-previous':
 			return {
-				label: isEn
-					? 'App reload failed · restored previous definition'
-					: '应用重载失败 · 已用上一应用定义恢复',
+				label: m['plugin.appReloadFailedRestoredPrevious']({}, { locale }),
 				tone: 'yellow',
-				meta: isEn
-					? `${attempt} · started clean recovery host without reviving old generation`
-					: `${attempt} · 已启动全新补偿宿主，未复活旧运行代`,
+				meta: m['plugin.startedCleanRecoveryHostWithout']({ attempt }, { locale }),
 				searchTerms: [
 					'restored-previous',
 					'application-reload',
@@ -350,7 +328,7 @@ function describeUpdateBatch(
 			}
 		case 'retained-previous':
 			return {
-				label: isEn ? 'Update failed · previous version retained' : '更新失败 · 已保留上一版本',
+				label: m['plugin.updateFailedPreviousVersionRetained']({}, { locale }),
 				tone: 'yellow',
 				meta: `${attempt} · ${failurePhaseLabel(update.phase, locale)}`,
 				searchTerms: ['retained-previous', update.phase, '更新失败', '已保留上一版本'],
@@ -359,14 +337,13 @@ function describeUpdateBatch(
 }
 
 function artifactLabel(kind: PluginExecutionSnapshot['artifact']['kind'], locale: Locale): string {
-	const isEn = locale === 'en'
 	switch (kind) {
 		case 'application-bundle':
-			return isEn ? 'App Bundle' : '应用 Bundle'
+			return m['plugin.appBundle']({}, { locale })
 		case 'source-module':
-			return isEn ? 'Source module' : '源码模块'
+			return m['plugin.sourceModule']({}, { locale })
 		case 'built-module':
-			return isEn ? 'Built module' : '构建模块'
+			return m['plugin.builtModule']({}, { locale })
 		case 'unreported':
 			return m['plugin.exec.unreportedArtifact']({}, { locale })
 	}
@@ -376,16 +353,15 @@ function failurePhaseLabel(
 	phase: Extract<PluginRecentUpdateSnapshot['batch'], { outcome: 'retained-previous' }>['phase'],
 	locale: Locale,
 ): string {
-	const isEn = locale === 'en'
 	switch (phase) {
 		case 'evaluate':
-			return isEn ? 'module evaluation' : '模块求值阶段'
+			return m['plugin.moduleEvaluation']({}, { locale })
 		case 'artifacts':
-			return isEn ? 'UI artifact build' : '界面产物准备阶段'
+			return m['plugin.uiArtifactBuild']({}, { locale })
 		case 'inject':
-			return isEn ? 'injection phase' : '注入阶段'
+			return m['plugin.injectionPhase']({}, { locale })
 		case 'commit':
-			return isEn ? 'commit phase' : '提交阶段'
+			return m['plugin.commitPhase']({}, { locale })
 	}
 }
 

@@ -11,9 +11,7 @@ export function RouteErrorScreen({ error, onRetry }: { error: unknown; onRetry?:
 			? error.message
 			: typeof error === 'string'
 				? error
-				: locale === 'en'
-					? 'Unknown error'
-					: '未知错误'
+				: m['nav.unknownError']({}, { locale })
 	return (
 		<Center style={{ flex: 1 }}>
 			<ErrorState

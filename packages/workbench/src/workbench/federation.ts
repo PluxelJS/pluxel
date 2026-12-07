@@ -136,10 +136,13 @@ export class WorkbenchViewHostHandle implements Disposable {
 			? Object.freeze({
 					params: freezeParams(input.document.params),
 					setDirty: (dirty: boolean) => {
-						this.#assertActive()
 						if (typeof dirty !== 'boolean') {
 							throw new TypeError('[workbench/federation] dirty must be boolean')
 						}
+						// Clearing dirty during React's deferred unmount cleanup is an idempotent no-op
+						// because host disposal already resets dirty to false.
+						if (!this.#active && !dirty) return
+						this.#assertActive()
 						input.document!.setDirty(dirty)
 					},
 					setTitle: (value: WorkbenchDocumentTitle) => {

@@ -65,3 +65,31 @@ export function resolveWorkbenchEntryLink(
 			: url.pathname
 	return { ...display, href: path + url.search + url.hash }
 }
+
+/** Resolve the published Vault workbench route when installed, falling back to `/apps`. */
+export function resolveVaultEntryHref(snapshot: WorkbenchTargetSnapshot | null): {
+	href: string
+	direct: boolean
+} {
+	if (snapshot?.state === 'ready') {
+		const route = snapshot.directory.routes.find(
+			(candidate) =>
+				candidate.entry.placement.kind === 'route' &&
+				candidate.entry.placement.path === '/vault' &&
+				!(
+					'federatedViewUnavailable' in candidate.entry && candidate.entry.federatedViewUnavailable
+				),
+		)
+		if (route && route.entry.placement.kind === 'route') {
+			const href = route.conflict
+				? buildWorkbenchHref(
+						route.entry.target.node,
+						route.entry.placement.path,
+						route.entry.placement.frame,
+					)
+				: route.entry.placement.path
+			return { href, direct: true }
+		}
+	}
+	return { href: '/apps', direct: false }
+}

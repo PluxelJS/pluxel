@@ -153,7 +153,12 @@ export function ConfigActionDock({
 						</Badge>
 					)}
 				</span>
-				<Tooltip label={m['config.infoHint']({}, opts)} withArrow multiline maw={280}>
+				<Tooltip
+					label={`${m['config.infoHint']({}, opts)} (${m['config.shortcutSave']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig }, opts)}${hasMultipleSections ? ` · ${m['config.shortcutSaveAll']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig }, opts)}` : ''})`}
+					withArrow
+					multiline
+					maw={300}
+				>
 					<ActionIcon
 						variant="subtle"
 						color="gray"
@@ -164,12 +169,6 @@ export function ConfigActionDock({
 						<IconInfoCircle size={14} />
 					</ActionIcon>
 				</Tooltip>
-				<Text size="xs" c="dimmed" className="plx-pluginWorkbench__configShortcutHint">
-					{m['config.shortcutSave']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig }, opts)}
-					{hasMultipleSections
-						? ` · ${m['config.shortcutSaveAll']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig }, opts)}`
-						: ''}
-				</Text>
 			</div>
 
 			<Group

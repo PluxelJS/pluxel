@@ -11,7 +11,6 @@ export const Route = createFileRoute('/_workbench/security')({
 function SecurityRoute() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const audit = useMatch({
 		from: '/_workbench/security/audit',
 		shouldThrow: false,
@@ -20,11 +19,11 @@ function SecurityRoute() {
 	return (
 		<DocumentTabs
 			title={m['nav.pages.security']({}, opts)}
-			label={isEn ? 'Security' : '安全中心'}
+			label={m['security.security']({}, { locale })}
 			value={audit ? 'audit' : 'access'}
 			sections={[
-				{ value: 'access', label: isEn ? 'Access & Vault' : '访问与密钥库', to: '/security' },
-				{ value: 'audit', label: isEn ? 'Audit Log' : '审计记录', to: '/security/audit' },
+				{ value: 'access', label: m['security.adminAccessTitle']({}, opts), to: '/security' },
+				{ value: 'audit', label: m['nav.pages.securityAudit']({}, opts), to: '/security/audit' },
 			]}
 		>
 			<Outlet />

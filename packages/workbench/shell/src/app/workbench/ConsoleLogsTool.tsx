@@ -52,7 +52,6 @@ export function ConsoleLogsTool() {
 function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddress }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const navigation = useOptionalWorkspaceNavigation()
 	const { overview } = usePluginOverview()
 	const [scopeMode, setScopeMode] = useState<'all' | 'plugin'>('all')
@@ -109,12 +108,8 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 	}
 
 	const pluginScopeLabel = activeOwnerLabel
-		? isEn
-			? `Plugin: ${activeOwnerLabel}`
-			: `当前: ${activeOwnerLabel}`
-		: isEn
-			? 'Current plugin'
-			: '当前插件'
+		? m['logs.plugin']({ activeOwnerLabel }, { locale })
+		: m['logs.policyPluginHeading']({}, { locale })
 
 	return (
 		<Stack
@@ -134,7 +129,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 					value={effectiveOwner ? 'plugin' : 'all'}
 					onChange={(value) => setScopeMode(value === 'plugin' ? 'plugin' : 'all')}
 					data={[
-						{ value: 'all', label: isEn ? 'All logs' : '全部日志' },
+						{ value: 'all', label: m['logs.allLogs2']({}, { locale }) },
 						{
 							value: 'plugin',
 							label: pluginScopeLabel,
@@ -159,7 +154,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 					w={200}
 					value={query}
 					onChange={(event) => setQuery(event.currentTarget.value)}
-					placeholder={isEn ? 'Filter console…' : '筛选控制台日志…'}
+					placeholder={m['logs.filterConsole']({}, { locale })}
 					leftSection={<IconSearch size={12} />}
 					rightSection={
 						query ? (
@@ -213,12 +208,12 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 						</ActionIcon>
 					</Tooltip>
 					{navigation && (
-						<Tooltip label={isEn ? 'Open in full tab' : '在新标签页打开完整日志'}>
+						<Tooltip label={m['logs.openInFullTab']({}, { locale })}>
 							<ActionIcon
 								size="sm"
 								variant="subtle"
 								color="gray"
-								aria-label={isEn ? 'Open in full tab' : '在新标签页打开完整日志'}
+								aria-label={m['logs.openInFullTab']({}, { locale })}
 								onClick={openFullLogs}
 							>
 								<IconExternalLink size={14} />
@@ -243,6 +238,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 				>
 					<LogList
 						store={filteredView.store}
+						selected={selected ?? undefined}
 						onSelect={(line) =>
 							setSelected((prev) =>
 								prev?.seq === line.seq && prev?.epoch === line.epoch ? null : line,
@@ -263,11 +259,11 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 				</div>
 				{selected && (
 					<ScrollArea
-						w={360}
 						h="100%"
 						p="xs"
 						type="auto"
 						style={{
+							width: 'min(420px, 46%)',
 							flexShrink: 0,
 							borderInlineStart: '1px solid var(--plx-border)',
 							background: 'var(--plx-raised)',
@@ -278,6 +274,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 							onClose={() => setSelected(null)}
 							showName={!effectiveOwner}
 							showCategory={false}
+							compact
 						/>
 					</ScrollArea>
 				)}

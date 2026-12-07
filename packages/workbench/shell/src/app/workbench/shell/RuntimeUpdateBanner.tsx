@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import { ActionIcon, Button, Collapse, CopyButton, Group, Text } from '@mantine/core'
 import {
 	IconAlertTriangle,
@@ -18,7 +19,6 @@ import { formatRuntimeUpdateError } from './WorkbenchUpdateStatus'
 /** Global high-visibility banner surfaced on any route when HMR fails, rolls back, or retains previous revision. */
 export function RuntimeUpdateBanner() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const { snapshot, error } = useRuntimeUpdates()
 	const navigation = useOptionalWorkspaceNavigation()
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null)
@@ -35,24 +35,23 @@ export function RuntimeUpdateBanner() {
 
 	const isSevere = problemSnapshot?.outcome === 'failed' || Boolean(error)
 	const title = error
-		? isEn
-			? 'HMR connection lost'
-			: 'HMR 更新通道不可用'
+		? m['hmr.hmrConnectionLost']({}, { locale })
 		: problemSnapshot!.outcome === 'failed'
-			? isEn
-				? `HMR #${problemSnapshot!.sequence} failed — host stopped`
-				: `HMR #${problemSnapshot!.sequence} 启动失败，应用已停止`
+			? m['hmr.hmrFailedHostStopped']({ sequence: problemSnapshot!.sequence }, { locale })
 			: problemSnapshot!.outcome === 'restored-previous'
-				? isEn
-					? `HMR #${problemSnapshot!.sequence} failed — restored previous revision`
-					: `HMR #${problemSnapshot!.sequence} 失败，已恢复上一版本`
+				? m['hmr.hmrFailedRestoredPreviousRevision'](
+						{ sequence: problemSnapshot!.sequence },
+						{ locale },
+					)
 				: problemSnapshot!.outcome === 'retained-previous'
-					? isEn
-						? `HMR #${problemSnapshot!.sequence} rejected — running previous revision`
-						: `HMR #${problemSnapshot!.sequence} 未生效，仍运行上一版本`
-					: isEn
-						? `HMR #${problemSnapshot!.sequence} applied with plugin startup issues`
-						: `HMR #${problemSnapshot!.sequence} 已应用，部分插件未能启动`
+					? m['hmr.hmrRejectedRunningPreviousRevision'](
+							{ sequence: problemSnapshot!.sequence },
+							{ locale },
+						)
+					: m['hmr.hmrAppliedWithPluginStartup'](
+							{ sequence: problemSnapshot!.sequence },
+							{ locale },
+						)
 
 	const firstLine = (error ?? problemSnapshot?.error?.message ?? '').split('\n')[0]?.trim()
 	const file = problemSnapshot?.error?.file
@@ -85,7 +84,7 @@ export function RuntimeUpdateBanner() {
 							rightSection={expanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
 							onClick={() => setExpanded((value) => !value)}
 						>
-							{expanded ? (isEn ? 'Hide stack' : '收起堆栈') : isEn ? 'Details' : '详情'}
+							{expanded ? m['hmr.hideStack']({}, { locale }) : m['common.details']({}, { locale })}
 						</Button>
 					)}
 					{copyText && (
@@ -97,7 +96,9 @@ export function RuntimeUpdateBanner() {
 									leftSection={copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
 									onClick={copy}
 								>
-									{copied ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy error' : '复制错误'}
+									{copied
+										? m['common.copied']({}, { locale })
+										: m['plugin.copyError']({}, { locale })}
 								</Button>
 							)}
 						</CopyButton>
@@ -109,7 +110,7 @@ export function RuntimeUpdateBanner() {
 							leftSection={<IconPuzzle size={12} />}
 							onClick={() => navigation.navigate('/plugins?filter=attention')}
 						>
-							{isEn ? 'Failing plugins' : '异常插件'}
+							{m['hmr.failingPlugins']({}, { locale })}
 						</Button>
 					)}
 					{navigation && (
@@ -120,14 +121,14 @@ export function RuntimeUpdateBanner() {
 							leftSection={<IconTerminal2 size={12} />}
 							onClick={() => navigation.navigate('/logs?level=problems')}
 						>
-							{isEn ? 'Logs' : '查看日志'}
+							{m['hmr.logs']({}, { locale })}
 						</Button>
 					)}
 					<ActionIcon
 						size="xs"
 						variant="subtle"
 						color="gray"
-						aria-label={isEn ? 'Dismiss HMR notice' : '暂时收起 HMR 提示'}
+						aria-label={m['hmr.dismissHmrNotice']({}, { locale })}
 						onClick={() => setDismissedKey(incidentKey)}
 					>
 						<IconX size={13} />
@@ -146,9 +147,10 @@ export function RuntimeUpdateBanner() {
 						</Text>
 						{problemSnapshot!.error!.importChain.length > 0 && (
 							<Text size="xs" c="dimmed" ff="monospace" mt={6} style={{ overflowWrap: 'anywhere' }}>
-								{isEn
-									? `Import chain: ${problemSnapshot!.error!.importChain.join(' → ')}`
-									: `导入链：${problemSnapshot!.error!.importChain.join(' → ')}`}
+								{m['plugin.importChain'](
+									{ value: problemSnapshot!.error!.importChain.join(' → ') },
+									{ locale },
+								)}
 							</Text>
 						)}
 					</div>

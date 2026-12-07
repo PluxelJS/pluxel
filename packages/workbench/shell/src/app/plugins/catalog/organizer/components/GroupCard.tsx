@@ -89,14 +89,14 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 	)
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const collapseLabel = isCollapsed
 		? m['catalog.expandGroup']({}, opts)
 		: m['catalog.collapseGroup']({}, opts)
-	const unnamedGroup = isEn ? 'Unnamed group' : '未命名分组'
-	const groupStatLabel = isEn
-		? `${stat.running} running / ${stat.total} total`
-		: `运行中 ${stat.running} / 共 ${stat.total} 个插件`
+	const unnamedGroup = m['catalog.unnamedGroup']({}, { locale })
+	const groupStatLabel = m['catalog.runningTotal'](
+		{ running: stat.running, total: stat.total },
+		{ locale },
+	)
 
 	return (
 		<Box
@@ -109,7 +109,10 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 				padding: '6px 0 0',
 			}}
 			role="group"
-			aria-label={isEn ? `Group ${g.name || 'Unnamed'}` : `分组 ${g.name || '未命名'}`}
+			aria-label={m['catalog.groupAriaLabel'](
+				{ name: g.name || m['catalog.unnamed']({}, opts) },
+				opts,
+			)}
 		>
 			<Flex
 				align="center"
@@ -161,14 +164,16 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 					</CatalogTooltip>
 
 					<CatalogTooltip
-						label={locked ? (isEn ? 'Syncing' : '云端同步中') : isEn ? 'Drag group' : '拖拽分组'}
+						label={
+							locked ? m['catalog.syncing']({}, { locale }) : m['catalog.dragGroup']({}, { locale })
+						}
 						withinPortal
 						withArrow
 					>
 						<ActionIcon
 							size="xs"
 							variant="subtle"
-							aria-label={isEn ? 'Drag group' : '拖拽分组'}
+							aria-label={m['catalog.dragGroup']({}, { locale })}
 							data-drag-handle
 							style={{
 								width: 22,
@@ -202,7 +207,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 							mt={6}
 							align="stretch"
 							role="list"
-							aria-label={isEn ? 'Plugin list' : '插件列表'}
+							aria-label={m['catalog.pluginList']({}, { locale })}
 						>
 							{visibleIds.map((id) => (
 								<SortableRow

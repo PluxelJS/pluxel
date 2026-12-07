@@ -19,6 +19,24 @@
 	padding: 8px;
 }
 
+.plx-pluginWorkbench__statusIssues[data-severity='error'] {
+	background: color-mix(in srgb, var(--mantine-color-red-6) 8%, transparent);
+	border-color: color-mix(in srgb, var(--mantine-color-red-6) 36%, var(--plx-border));
+}
+
+.plx-pluginWorkbench__issueBlock {
+	background: color-mix(in srgb, var(--mantine-color-gray-5) 8%, transparent);
+	border: 1px solid var(--plx-border);
+	border-radius: var(--mantine-radius-sm);
+	padding: 8px;
+}
+
+.plx-pluginWorkbench__issueScroll {
+	max-height: 160px;
+	overflow: auto;
+	padding-inline-end: 2px;
+}
+
 .plx-pluginDependencyDetail {
 	display: flex;
 	flex-direction: column;
@@ -38,7 +56,8 @@
 .plx-pluginDependencyDetail__sectionHeader {
 	align-items: center;
 	display: flex;
-	gap: 8px;
+	flex-wrap: wrap;
+	gap: 2px 8px;
 	justify-content: space-between;
 	min-height: 22px;
 	min-width: 0;
@@ -75,6 +94,7 @@
 	border: 1px solid color-mix(in srgb, var(--plx-border) 84%, transparent);
 	border-radius: var(--mantine-radius-md);
 	margin-top: 4px;
+	min-width: 0;
 	overflow: hidden;
 }
 
@@ -441,12 +461,6 @@
 
 .plx-pluginWorkbench__configActionDock .mantine-Badge-root {
 	flex: 0 0 auto;
-}
-
-@container plx-config-form (max-width: 640px) {
-	.plx-pluginWorkbench__configShortcutHint {
-		display: none;
-	}
 }
 
 /* Multi-section navigation: horizontal pills & adaptive wide-screen Part tree rail */

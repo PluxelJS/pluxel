@@ -108,12 +108,25 @@ export const LogRow = memo(function LogRow({
 					{line.level.toUpperCase()}
 				</Text>
 				{showName && line.name && (
-					<Text component="span" size="xs" truncate maw={160}>
+					<Text
+						component="span"
+						size="xs"
+						truncate
+						title={line.name}
+						style={{ maxWidth: 'clamp(140px, 22vw, 280px)' }}
+					>
 						{line.name}
 					</Text>
 				)}
 				{showCategory && line.category?.length ? (
-					<Text component="span" size="xs" c="dimmed" truncate maw={200}>
+					<Text
+						component="span"
+						size="xs"
+						c="dimmed"
+						truncate
+						title={formatCategory(line.category)}
+						style={{ maxWidth: 'clamp(140px, 20vw, 260px)' }}
+					>
 						{formatCategory(line.category)}
 					</Text>
 				) : null}
@@ -145,6 +158,7 @@ export const LogRow = memo(function LogRow({
 		fontFamily: 'var(--mantine-font-family-monospace)',
 		borderBottom: '1px solid var(--mantine-color-default-border)',
 		background: selected ? palette.rowSelectedBg : striped ? palette.listStripe : undefined,
+		boxShadow: selected ? 'inset 2px 0 0 var(--mantine-primary-color-filled)' : undefined,
 		...(preview
 			? { paddingBlock: 'var(--mantine-spacing-xs)' }
 			: wrap

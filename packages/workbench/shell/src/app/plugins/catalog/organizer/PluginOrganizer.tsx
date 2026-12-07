@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import { CatalogTooltip } from '../components/CatalogTooltip'
 /** Plugin catalog layout, selection, filtering and drag-and-drop organization. */
 
@@ -116,7 +117,6 @@ export function PluginOrganizer({
 	style,
 }: Props) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const dh = DENSITY[density]
 	const effectiveStatusFilter = statusFilter ?? DEFAULT_STATUS_FILTER
 	const searchTokens = useMemo(() => parseSearchTokens(filterQuery), [filterQuery])
@@ -144,6 +144,15 @@ export function PluginOrganizer({
 		}
 		return s
 	}, [statuses])
+	const showExecutionIndicators = useMemo(() => {
+		const labels = new Set<string>()
+		for (const status of Object.values(statuses)) {
+			if (status.executionTone === 'yellow') return true
+			if (status.executionLabel) labels.add(status.executionLabel)
+			if (labels.size > 1) return true
+		}
+		return false
+	}, [statuses])
 	const getName = useCallback((id: string) => statuses[id]?.name ?? id, [statuses])
 	const getMeta = useCallback(
 		(id: string): RowMeta => {
@@ -154,15 +163,15 @@ export function PluginOrganizer({
 				definition: status?.definitionLabel,
 				exportName: status?.exportName,
 				reference: status?.reference,
-				executionLabel: status?.executionLabel,
-				executionTone: status?.executionTone,
-				executionDescription: status?.executionDescription,
+				executionLabel: showExecutionIndicators ? status?.executionLabel : undefined,
+				executionTone: showExecutionIndicators ? status?.executionTone : undefined,
+				executionDescription: showExecutionIndicators ? status?.executionDescription : undefined,
 				recentUpdateWarningLabel: status?.recentUpdateWarningLabel,
 				recentUpdateWarningTone: status?.recentUpdateWarningTone,
 				recentUpdateWarningDescription: status?.recentUpdateWarningDescription,
 			}
 		},
-		[statuses],
+		[showExecutionIndicators, statuses],
 	)
 
 	const allIds = useMemo(() => Object.keys(statuses), [statuses])
@@ -499,28 +508,24 @@ export function PluginOrganizer({
 						<div className="plx-pluginCatalog__sectionHeading">
 							<Text size="xs" className="plx-pluginCatalog__sectionTitle">
 								{showFlatResults
-									? isEn
-										? 'Filtered'
-										: '筛选结果'
+									? m['catalog.filtered']({}, { locale })
 									: groups.length > 0
-										? isEn
-											? 'Ungrouped'
-											: '未分组'
-										: isEn
-											? 'All plugins'
-											: '全部插件'}
+										? m['catalog.ungrouped']({}, { locale })
+										: m['catalog.allPlugins']({}, { locale })}
 							</Text>
 							<Text
 								size="xs"
 								className="plx-pluginCatalog__sectionMetric"
 								title={
 									showFlatResults
-										? isEn
-											? `${flatVisibleRunning} running of ${flatVisibleIds.length} results`
-											: `${flatVisibleRunning} 个运行中，共 ${flatVisibleIds.length} 个筛选结果`
-										: isEn
-											? `${visibleUngroupedRunning} running of ${visibleUngrouped.length} plugins`
-											: `${visibleUngroupedRunning} 个运行中，共 ${visibleUngrouped.length} 个插件`
+										? m['catalog.runningOfResults'](
+												{ flatVisibleRunning, count: flatVisibleIds.length },
+												{ locale },
+											)
+										: m['catalog.runningOfPlugins'](
+												{ visibleUngroupedRunning, count: visibleUngrouped.length },
+												{ locale },
+											)
 								}
 							>
 								{showFlatResults
@@ -529,9 +534,9 @@ export function PluginOrganizer({
 							</Text>
 						</div>
 						<Box className="plx-pluginCatalog__sectionActions">
-							<CatalogTooltip label={isEn ? 'Edit groups' : '编辑分组'} withinPortal>
+							<CatalogTooltip label={m['catalog.editGroups']({}, { locale })} withinPortal>
 								<ActionIcon
-									aria-label={isEn ? 'Edit groups' : '编辑分组'}
+									aria-label={m['catalog.editGroups']({}, { locale })}
 									size="sm"
 									variant="subtle"
 									disabled={locked || isFiltering}
@@ -543,7 +548,7 @@ export function PluginOrganizer({
 							{selectedCount > 0 ? (
 								<>
 									<CatalogTooltip
-										label={isEn ? 'Move to group' : '移动到其他分组'}
+										label={m['catalog.moveToGroup']({}, { locale })}
 										withinPortal
 										withArrow
 									>
@@ -552,13 +557,13 @@ export function PluginOrganizer({
 											variant="light"
 											onClick={() => setPlacementModalOpen(true)}
 											disabled={locked}
-											aria-label={isEn ? 'Move to group' : '移动到分组'}
+											aria-label={m['catalog.groupPlacementTitle']({}, { locale })}
 										>
 											<IconArrowsShuffle size={14} />
 										</ActionIcon>
 									</CatalogTooltip>
 									<CatalogTooltip
-										label={isEn ? 'Move to ungrouped' : '移回未分组'}
+										label={m['catalog.moveToUngrouped']({}, { locale })}
 										withinPortal
 										withArrow
 									>
@@ -567,7 +572,7 @@ export function PluginOrganizer({
 											variant="light"
 											onClick={() => moveSelectedPlugins('ROOT_UNGROUPED')}
 											disabled={locked}
-											aria-label={isEn ? 'Move to ungrouped' : '移回未分组'}
+											aria-label={m['catalog.moveToUngrouped']({}, { locale })}
 										>
 											<IconFolderMinus size={14} />
 										</ActionIcon>
@@ -596,21 +601,13 @@ export function PluginOrganizer({
 							dh={dh}
 							emptyLabel={
 								isFiltering
-									? isEn
-										? 'No matching plugins.'
-										: '没有匹配的插件。'
-									: isEn
-										? 'No plugins to display.'
-										: '暂无可显示的插件。'
+									? m['catalog.noMatchingPlugins']({}, { locale })
+									: m['catalog.noPluginsToDisplay']({}, { locale })
 							}
 							listLabel={
 								isFiltering
-									? isEn
-										? 'Filtered plugins'
-										: '筛选结果插件'
-									: isEn
-										? 'Flat plugin list'
-										: '平铺插件'
+									? m['catalog.filteredPlugins']({}, { locale })
+									: m['catalog.flatPluginList']({}, { locale })
 							}
 						/>
 					) : (
@@ -636,12 +633,8 @@ export function PluginOrganizer({
 									role="list"
 									aria-label={
 										groups.length > 0
-											? isEn
-												? 'Ungrouped plugins'
-												: '未分组插件'
-											: isEn
-												? 'All plugins'
-												: '全部插件'
+											? m['catalog.ungroupedPlugins']({}, { locale })
+											: m['catalog.allPlugins']({}, { locale })
 									}
 								>
 									{ungroupedDisplayOrder.map((id) => (
@@ -691,10 +684,10 @@ export function PluginOrganizer({
 							<div className="plx-pluginCatalog__sectionHeader">
 								<div className="plx-pluginCatalog__sectionHeading">
 									<Text size="xs" className="plx-pluginCatalog__sectionTitle">
-										{isEn ? 'Groups' : '插件分类'}
+										{m['catalog.groups']({}, { locale })}
 									</Text>
 									<Text size="xs" className="plx-pluginCatalog__sectionMetric">
-										{isEn ? `${visibleGroups.length}` : `${visibleGroups.length} 个`}
+										{m['home.label']({ count: visibleGroups.length }, { locale })}
 									</Text>
 								</div>
 							</div>
@@ -711,7 +704,7 @@ export function PluginOrganizer({
 										<Stack gap={2} align="stretch" py={2}>
 											{visibleGroups.length === 0 ? (
 												<Text c="dimmed" size="xs" pl="xs">
-													{isEn ? 'No groups match current filter.' : '没有匹配当前筛选的分类。'}
+													{m['catalog.noGroupsMatchCurrentFilter']({}, { locale })}
 												</Text>
 											) : (
 												visibleGroups.map((g) => {

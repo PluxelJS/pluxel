@@ -348,6 +348,26 @@ export function ConfigYamlEditor({
 	}, [dirty, pending, onDirtyChange, workspace])
 
 	const isReadOnly = snapshot.readonly || pending || !baseline
+	const isEmptyInherited = !dirty && !isReadOnly && currentText.trim() === '{}'
+	const hasEffectiveValues =
+		snapshot.effectiveInput !== null &&
+		snapshot.effectiveInput !== undefined &&
+		typeof snapshot.effectiveInput === 'object' &&
+		Object.keys(snapshot.effectiveInput as Record<string, unknown>).length > 0
+
+	const fillFromEffective = useCallback(async () => {
+		if (isReadOnly || !hasEffectiveValues) return
+		try {
+			const { stringifyConfigYaml } = await import('@pluxel/host/config-yaml')
+			const formatted = await stringifyConfigYaml(snapshot.effectiveInput ?? {})
+			if (formatted.trim() && formatted.trim() !== '{}') {
+				setDraft(formatted)
+				setMessage('')
+			}
+		} catch (error) {
+			setMessage(error instanceof Error ? error.message : String(error))
+		}
+	}, [hasEffectiveValues, isReadOnly, snapshot.effectiveInput])
 
 	return (
 		<div className="plx-yamlEditor">
@@ -488,6 +508,36 @@ export function ConfigYamlEditor({
 						</Button>
 					</Group>
 				</Alert>
+			)}
+
+			{isEmptyInherited && (
+				<Group
+					gap="xs"
+					px="xs"
+					py={6}
+					justify="space-between"
+					wrap="wrap"
+					style={{
+						borderBottom: '1px solid var(--plx-border)',
+						background: 'var(--plx-raised)',
+					}}
+				>
+					<Text size="xs" c="dimmed">
+						{m['config.yamlEmptyHint']({}, opts)}
+					</Text>
+					<Group gap={6} wrap="nowrap">
+						{hasEffectiveValues && (
+							<Button size="compact-xs" variant="light" onClick={() => void fillFromEffective()}>
+								{m['config.yamlFillEffective']({}, opts)}
+							</Button>
+						)}
+						{!showEffective && (
+							<Button size="compact-xs" variant="default" onClick={() => setShowEffective(true)}>
+								{m['config.yamlEffectiveToggle']({}, opts)}
+							</Button>
+						)}
+					</Group>
+				</Group>
 			)}
 
 			<div className="plx-yamlEditor__workspace" data-split={showEffective ? 'true' : undefined}>

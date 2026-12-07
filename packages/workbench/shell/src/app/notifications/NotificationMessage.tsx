@@ -25,11 +25,7 @@ export function NotificationMessage({
 						onClick={copy}
 						style={{ alignSelf: 'flex-start' }}
 					>
-						{copied
-							? m['common.copied']({}, opts)
-							: locale === 'en'
-								? 'Copy notification'
-								: '复制通知'}
+						{copied ? m['common.copied']({}, opts) : m['nav.copyNotification']({}, { locale })}
 					</Button>
 				)}
 			</CopyButton>

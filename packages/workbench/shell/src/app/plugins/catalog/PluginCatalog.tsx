@@ -67,7 +67,6 @@ class PluginCatalogLayoutPersistenceUnknownError extends Error {}
 export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const navigation = useOptionalWorkspaceNavigation()
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
@@ -602,19 +601,13 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			<EmptyState
 				icon={<IconPlugConnected size={28} stroke={1.5} />}
 				title={m['catalog.emptyTitle']({}, opts)}
-				description={
-					isEn
-						? 'Installed plugins will appear here.'
-						: '安装插件后，这里会显示所有可用的插件列表。'
-				}
+				description={m['catalog.installedPluginsWillAppearHere']({}, { locale })}
 				minHeight={160}
 			/>
 		)
 	} else if ((filterQuery || hasStatusFilter) && !hasAnyMatch) {
 		const emptyTitle = filterQuery
-			? isEn
-				? `No results matching "${filterQuery}"`
-				: `没有匹配"${filterQuery}"的结果`
+			? m['catalog.noResultsMatching']({ filterQuery }, { locale })
 			: m['catalog.emptyFilteredTitle']({}, opts)
 		content = (
 			<EmptyState
@@ -648,14 +641,14 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		)
 	}
 
-	const totalCountLabel = isEn ? `${overview.total} plugins total` : `共 ${overview.total} 个插件`
+	const totalCountLabel = m['catalog.pluginsTotal']({ total: overview.total }, { locale })
 
 	return (
 		<CatalogHints>
 			<Stack className="plx-pluginCatalog" w="100%">
 				<div className="plx-pluginCatalog__header">
 					<div className="plx-pluginCatalog__titleLine">
-						<span className="plx-pluginCatalog__title">{isEn ? 'Plugins' : '插件目录'}</span>
+						<span className="plx-pluginCatalog__title">{m['catalog.plugins']({}, { locale })}</span>
 						{overview.total > 0 ? (
 							<span
 								className="plx-pluginCatalog__titleCount"
@@ -672,9 +665,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 							type="button"
 							className="plx-pluginCatalog__helpButton"
 							onClick={() => setHelpOpened(true)}
-							title={
-								isEn ? 'F1 / ? Open shortcuts and search syntax' : 'F1 / ? 打开快捷键和搜索语法'
-							}
+							title={m['catalog.f1OpenShortcutsAndSearch']({}, { locale })}
 						>
 							<IconKeyboard size={13} stroke={1.8} />
 							<span>F1</span>

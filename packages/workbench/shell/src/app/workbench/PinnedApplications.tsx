@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	closestCenter,
 	DndContext,
@@ -40,7 +41,6 @@ type ShortcutRow = {
 
 export function PinnedApplications() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const session = useWorkspaceSession()
 	const shortcuts = useWorkbenchState(session.workbench, () => session.sidebarShortcuts())
 	const snapshot = useWorkbenchTargetSnapshot(null)
@@ -78,10 +78,10 @@ export function PinnedApplications() {
 	}
 
 	return (
-		<section className="plx-apps__pinned" aria-label={isEn ? 'Pinned to sidebar' : '已固定到侧栏'}>
+		<section className="plx-apps__pinned" aria-label={m['apps.pinnedToSidebar']({}, { locale })}>
 			<Group justify="space-between" align="center" gap="xs" wrap="nowrap">
 				<Title order={2} size="h4">
-					{isEn ? 'Pinned to sidebar' : '已固定到侧栏'}
+					{m['apps.pinnedToSidebar']({}, { locale })}
 				</Title>
 				{staleRows.length > 0 && (
 					<Button
@@ -91,16 +91,14 @@ export function PinnedApplications() {
 						leftSection={<IconTrash size={12} />}
 						onClick={clearStale}
 					>
-						{isEn ? `Clean stale (${staleRows.length})` : `清理失效 (${staleRows.length})`}
+						{m['apps.cleanStale']({ count: staleRows.length }, { locale })}
 					</Button>
 				)}
 			</Group>
 			<div className="plx-apps__pinned-scroll">
 				{rows.length === 0 ? (
 					<Text size="sm" c="dimmed">
-						{isEn
-							? 'Click the pin icon next to an app to pin it to the sidebar.'
-							: '点击应用名称前的图钉，将应用固定到侧栏。'}
+						{m['apps.clickThePinIconNext']({}, { locale })}
 					</Text>
 				) : (
 					<DndContext
@@ -110,35 +108,34 @@ export function PinnedApplications() {
 						onDragEnd={move}
 						accessibility={{
 							screenReaderInstructions: {
-								draggable: isEn
-									? 'Press Space to pick up or drop, Up/Down arrows to move, Escape to cancel.'
-									: '按空格键提起或放下，用上下方向键移动，按 Esc 取消。',
+								draggable: m['apps.pressSpaceToPickUp']({}, { locale }),
 							},
 							announcements: {
 								onDragStart: ({ active }) =>
-									isEn
-										? `Reordering ${rows.find((row) => row.id === active.id)?.resolved.label ?? ''}`
-										: `开始排序 ${rows.find((row) => row.id === active.id)?.resolved.label ?? ''}`,
+									m['apps.reordering'](
+										{ value: rows.find((row) => row.id === active.id)?.resolved.label ?? '' },
+										{ locale },
+									),
 								onDragOver: ({ over }) =>
 									over
-										? isEn
-											? `Moved to position ${rowIds.indexOf(String(over.id)) + 1}`
-											: `移至第 ${rowIds.indexOf(String(over.id)) + 1} 项`
+										? m['apps.movedToPosition'](
+												{ value: rowIds.indexOf(String(over.id)) + 1 },
+												{ locale },
+											)
 										: undefined,
 								onDragEnd: ({ over }) =>
 									over
-										? isEn
-											? `Placed at position ${rowIds.indexOf(String(over.id)) + 1}`
-											: `已放在第 ${rowIds.indexOf(String(over.id)) + 1} 项`
-										: isEn
-											? 'Reordering cancelled'
-											: '已取消排序',
-								onDragCancel: () => (isEn ? 'Reordering cancelled' : '已取消排序'),
+										? m['apps.placedAtPosition'](
+												{ value: rowIds.indexOf(String(over.id)) + 1 },
+												{ locale },
+											)
+										: m['apps.reorderingCancelled']({}, { locale }),
+								onDragCancel: () => m['apps.reorderingCancelled']({}, { locale }),
 							},
 						}}
 					>
 						<SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-							<Stack role="list" aria-label={isEn ? 'Pinned apps' : '已固定的应用'} gap={0}>
+							<Stack role="list" aria-label={m['apps.pinnedApps']({}, { locale })} gap={0}>
 								{rows.map((row) => (
 									<SortableShortcut
 										key={row.id}
@@ -170,7 +167,6 @@ function SortableShortcut({
 	onRemove(): void
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const navigation = useWorkbenchNavigation()
 	const {
 		attributes,
@@ -216,8 +212,8 @@ function SortableShortcut({
 				{...attributes}
 				{...listeners}
 				disabled={!canReorder}
-				aria-label={isEn ? `Reorder ${label}` : `排序 ${label}`}
-				title={canReorder ? (isEn ? 'Drag to reorder' : '拖动排序') : undefined}
+				aria-label={m['apps.reorder']({ label }, { locale })}
+				title={canReorder ? m['apps.dragToReorder']({}, { locale }) : undefined}
 			>
 				<IconGripVertical size={17} aria-hidden />
 			</ActionIcon>
@@ -259,22 +255,20 @@ function SortableShortcut({
 				)}
 			</Button>
 			{href && (
-				<Tooltip label={isEn ? 'Open in new tab' : '在新标签页打开'}>
+				<Tooltip label={m['apps.openInNewTab']({}, { locale })}>
 					<ActionIcon
 						size="sm"
 						variant="subtle"
 						color="gray"
 						className="plx-apps__pinned-newTab"
-						aria-label={isEn ? `Open ${label} in new tab` : `在新标签页打开 ${label}`}
+						aria-label={m['apps.openInNewTab2']({ label }, { locale })}
 						onClick={() => navigation.openTab({ path: href, title: label })}
 					>
 						<IconExternalLink size={14} aria-hidden />
 					</ActionIcon>
 				</Tooltip>
 			)}
-			{pluginLabel && (
-				<PluginConfigurationButton owner={shortcut.target} label={pluginLabel} appearance="tag" />
-			)}
+			{pluginLabel && <PluginConfigurationButton owner={shortcut.target} label={pluginLabel} />}
 		</Group>
 	)
 }

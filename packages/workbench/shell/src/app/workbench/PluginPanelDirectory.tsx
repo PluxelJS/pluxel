@@ -1,4 +1,4 @@
-import { baseLocale, type Locale } from '#i18n'
+import { m, baseLocale, type Locale } from '#i18n'
 import { Alert, Button, Group, Paper, Stack, Text } from '@mantine/core'
 import { pluginNodeAddressEqual, pluginNodeIndexKey } from '@pluxel/core'
 import type { WorkbenchLayoutEntry } from '@pluxel/workbench/client'
@@ -18,8 +18,10 @@ export function getPanelRegionLabel(
 	region: 'left' | 'right' | 'bottom',
 	locale: Locale = baseLocale,
 ): string {
-	if (locale === 'en') return region === 'left' ? 'Left' : region === 'right' ? 'Right' : 'Bottom'
-	return panelRegionLabels[region]
+	const opts = { locale }
+	if (region === 'left') return m['panel.regionLeft']({}, opts)
+	if (region === 'right') return m['panel.regionRight']({}, opts)
+	return m['panel.regionBottom']({}, opts)
 }
 
 /** Discovery uses the current publication, never cached declarations from a stopped owner. */
@@ -54,16 +56,11 @@ export function panelUnavailable(
 	running: boolean,
 	locale: Locale = baseLocale,
 ): string | undefined {
-	const isEn = locale === 'en'
-	if (!running) return isEn ? 'Plugin stopped' : '插件未运行'
+	if (!running) return m['nav.pluginStopped']({}, { locale })
 	if (!('federatedViewUnavailable' in entry) || !entry.federatedViewUnavailable) return undefined
 	return entry.federatedViewUnavailable.reason === 'building'
-		? isEn
-			? 'Building'
-			: '构建中'
-		: isEn
-			? 'Build failed'
-			: '构建失败'
+		? m['nav.building']({}, { locale })
+		: m['nav.buildFailed']({}, { locale })
 }
 
 export function PluginPanelDirectory() {
@@ -72,36 +69,36 @@ export function PluginPanelDirectory() {
 }
 function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const { owner, snapshot, entries, running } = usePluginPanelDirectory(session)
 	if (!owner || (snapshot.state === 'ready' && !snapshot.error && entries.length === 0)) return null
 	return (
 		<Paper
 			component="section"
-			aria-label={isEn ? 'Plugin extensions' : '插件扩展'}
+			aria-label={m['nav.pluginExtensions']({}, { locale })}
 			withBorder
 			p="xs"
 			bg="var(--plx-raised)"
 		>
 			<Stack gap={4}>
 				<Text component="h2" size="sm" fw={600} m={0}>
-					{isEn ? 'Extensions' : '插件扩展'}
+					{m['nav.extensions']({}, { locale })}
 				</Text>
 				{snapshot.error ? (
-					<Alert color="red" title={isEn ? 'Failed to load extensions' : '扩展读取失败'}>
+					<Alert color="red" title={m['nav.failedToLoadExtensions']({}, { locale })}>
 						{snapshot.error.message}
 					</Alert>
 				) : null}
 				{snapshot.state === 'loading' ? (
 					<Text size="xs" c="dimmed" role="status">
-						{isEn ? 'Loading extensions…' : '正在读取扩展…'}
+						{m['nav.loadingExtensions']({}, { locale })}
 					</Text>
 				) : null}
 				{entries.map((entry) => {
 					const unavailable = panelUnavailable(entry, running, locale)
 					const opened = session.isPanelOpen(entry)
 					const actionLabel =
-						unavailable ?? (opened ? (isEn ? 'Show' : '显示') : isEn ? 'Open' : '打开')
+						unavailable ??
+						(opened ? m['nav.show']({}, { locale }) : m['common.open']({}, { locale }))
 					return (
 						<Group key={entry.descriptor.key} justify="space-between" gap="xs" wrap="nowrap">
 							<Group gap={6} style={{ minWidth: 0, flex: 1 }}>
@@ -110,7 +107,7 @@ function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 								</Text>
 								<Text size="xs" c="dimmed">
 									{getPanelRegionLabel(entry.placement.region, locale)}
-									{opened ? (isEn ? ' · Open' : ' · 已打开') : ''}
+									{opened ? m['nav.open']({}, { locale }) : ''}
 								</Text>
 							</Group>
 							<Button

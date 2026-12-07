@@ -1,38 +1,38 @@
-import { baseLocale, type Locale } from '#i18n'
+import { m, baseLocale, type Locale } from '#i18n'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { PluginControlBatchResult } from '@pluxel/services/management/client'
 
 type FailedBatch = Extract<PluginControlBatchResult, { ok: false }>
 type Operation = 'auto-start' | 'lifecycle'
 
-const titlesZh: Record<Operation, Record<FailedBatch['status'], string>> = {
-	'auto-start': {
-		unknown: '自动启动策略应用结果待核对',
-		'applied-with-issues': '自动启动策略已应用，运行协调存在问题',
-		'partially-applied': '自动启动策略部分应用',
-		rejected: '自动启动策略更新被拒绝',
-	},
-	lifecycle: {
-		unknown: '生命周期命令结果待核对',
-		'applied-with-issues': '生命周期命令已应用，运行协调存在问题',
-		'partially-applied': '生命周期命令部分执行',
-		rejected: '生命周期命令被拒绝',
-	},
-}
-
-const titlesEn: Record<Operation, Record<FailedBatch['status'], string>> = {
-	'auto-start': {
-		unknown: 'Auto-start policy update needs verification',
-		'applied-with-issues': 'Auto-start policy applied with reconciliation issues',
-		'partially-applied': 'Auto-start policy partially applied',
-		rejected: 'Auto-start policy update rejected',
-	},
-	lifecycle: {
-		unknown: 'Lifecycle command outcome needs verification',
-		'applied-with-issues': 'Lifecycle command applied with reconciliation issues',
-		'partially-applied': 'Lifecycle command partially applied',
-		rejected: 'Lifecycle command rejected',
-	},
+function batchFailureTitle(
+	operation: Operation,
+	status: FailedBatch['status'],
+	locale: Locale,
+): string {
+	const opts = { locale }
+	if (operation === 'auto-start') {
+		switch (status) {
+			case 'unknown':
+				return m['plugin.batch.autoStartUnknown']({}, opts)
+			case 'applied-with-issues':
+				return m['plugin.batch.autoStartIssues']({}, opts)
+			case 'partially-applied':
+				return m['plugin.batch.autoStartPartial']({}, opts)
+			case 'rejected':
+				return m['plugin.batch.autoStartRejected']({}, opts)
+		}
+	}
+	switch (status) {
+		case 'unknown':
+			return m['plugin.batch.lifecycleUnknown']({}, opts)
+		case 'applied-with-issues':
+			return m['plugin.batch.lifecycleIssues']({}, opts)
+		case 'partially-applied':
+			return m['plugin.batch.lifecyclePartial']({}, opts)
+		case 'rejected':
+			return m['plugin.batch.lifecycleRejected']({}, opts)
+	}
 }
 
 /** Present the validated batch decision; retain its complete receipt for diagnosis. */
@@ -42,8 +42,7 @@ export function describePluginControlBatchFailure(
 	labelFor: (address: PluginNodeAddress) => string,
 	locale: Locale = baseLocale,
 ) {
-	const isEn = locale === 'en'
-	const titles = isEn ? titlesEn : titlesZh
+	const sep = locale === 'en' ? ': ' : '：'
 	const message =
 		'code' in batch
 			? batch.error
@@ -52,15 +51,13 @@ export function describePluginControlBatchFailure(
 					.map((result) => {
 						const applied =
 							result.code === 'lifecycle_failed' && operation === 'auto-start'
-								? isEn
-									? 'Policy applied; '
-									: '策略已应用；'
+								? m['plugin.policyApplied']({}, { locale })
 								: ''
-						return `${labelFor(result.address)}${isEn ? ': ' : '：'}${applied}${result.error}`
+						return `${labelFor(result.address)}${sep}${applied}${result.error}`
 					})
 					.join('\n')
 	return {
-		title: titles[operation][batch.status],
+		title: batchFailureTitle(operation, batch.status, locale),
 		message,
 		color: batch.status === 'unknown' ? 'yellow' : 'red',
 		autoClose: false as const,

@@ -438,6 +438,7 @@
 		var(--mantine-color-default-border)
 	);
 }
+.plx-pluginGraphNode[data-state='error'],
 .plx-pluginGraphNode[data-state='unavailable'],
 .plx-pluginGraphNode[data-state='missing'] {
 	border-color: color-mix(
@@ -482,7 +483,9 @@
 	border-width: 2px;
 }
 
-.plx-pluginGraphNode[data-has-issue='true'] {
+.plx-pluginGraphNode[data-has-issue='true']:not([data-state='error']):not(
+		[data-state='unavailable']
+	):not([data-state='missing']) {
 	border-color: var(--mantine-color-yellow-6);
 }
 
@@ -558,6 +561,7 @@
 	background: var(--mantine-color-yellow-6);
 }
 
+.plx-pluginGraphNode[data-state='error'] .plx-pluginGraphNode__state i,
 .plx-pluginGraphNode[data-state='unavailable'] .plx-pluginGraphNode__state i,
 .plx-pluginGraphNode[data-state='missing'] .plx-pluginGraphNode__state i {
 	background: var(--mantine-color-red-6);

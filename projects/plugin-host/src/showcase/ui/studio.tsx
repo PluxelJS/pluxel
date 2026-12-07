@@ -18,7 +18,7 @@ import {
 } from '@mantine/core'
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
 import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
 	SHOWCASE_ENGINES,
 	type ShowcaseArtifact,
@@ -69,6 +69,13 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 	const [engine, setEngine] = useState<ShowcaseRendererKind>('echarts')
 	const [error, setError] = useState<string>()
 	const [preview, setPreview] = useState<ShowcaseArtifact>()
+	const [demoDirty, setDemoDirty] = useState(false)
+	const [customTabTitle, setCustomTabTitle] = useState(false)
+
+	useEffect(() => {
+		host.document?.setDirty(demoDirty)
+		return () => host.document?.setDirty(false)
+	}, [host.document, demoDirty])
 	const snapshotQuery = reportStudioSnapshot.useQuery()
 	const generateMutation = generateReport.useMutation()
 	const probeMutation = probeOutbound.useMutation()
@@ -283,6 +290,60 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 							</Group>
 						))}
 					</Stack>
+					<Title order={5} mt="lg">
+						Workbench host &amp; panels demo
+					</Title>
+					<Text size="xs" c="dimmed" mt={4}>
+						Open the right inspector → Extensions to dock this plugin&apos;s left (操作指南), right
+						(渲染状态), and bottom (最近产物) panels into FlexLayout borders.
+					</Text>
+					<Group gap="xs" mt="xs" wrap="wrap">
+						<Button
+							size="compact-xs"
+							variant={demoDirty ? 'filled' : 'default'}
+							color={demoDirty ? 'yellow' : undefined}
+							onClick={() => setDemoDirty((value) => !value)}
+						>
+							{demoDirty ? 'Clear dirty dot' : 'Toggle dirty dot'}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="default"
+							onClick={() => {
+								const next = !customTabTitle
+								setCustomTabTitle(next)
+								host.document?.setTitle({
+									title: next ? 'Architecture Lab · Live' : 'Pluxel Architecture Lab',
+									meta: next ? 'Custom document meta' : undefined,
+								})
+							}}
+						>
+							{customTabTitle ? 'Reset tab title' : 'Update tab title'}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="default"
+							onClick={() => {
+								void host
+									.confirm({
+										title: 'Workbench confirm demo',
+										message: 'Confirm invoking a host notification from a federated View?',
+									})
+									.then((accepted): undefined => {
+										host.notify({
+											title: accepted ? 'Confirmed' : 'Cancelled',
+											message: accepted
+												? 'Host confirm + notify round-trip succeeded.'
+												: 'Confirmation dialog was dismissed.',
+											tone: accepted ? 'success' : 'info',
+										})
+										return undefined
+									})
+							}}
+						>
+							Confirm + notify
+						</Button>
+					</Group>
 					<Title order={5} mt="lg">
 						HTTP + metrics
 					</Title>

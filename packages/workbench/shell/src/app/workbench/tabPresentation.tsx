@@ -48,13 +48,13 @@ export function resolveDocumentTabPresentation(
 	if (nodeId === 'plugin-inspector') {
 		return {
 			icon: <IconInfoCircle size={14} />,
-			title: locale === 'en' ? 'Inspector' : '插件面板',
+			title: m['nav.inspector']({}, { locale }),
 		}
 	}
 	if (nodeId === 'console-logs') {
 		return {
 			icon: <IconTerminal2 size={14} />,
-			title: locale === 'en' ? 'Console Logs' : '实时日志',
+			title: m['nav.consoleLogs']({}, { locale }),
 		}
 	}
 	if (!href) {

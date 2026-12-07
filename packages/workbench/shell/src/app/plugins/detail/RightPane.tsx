@@ -1,7 +1,7 @@
 import { m } from '#i18n'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import {
 	runtimeErrorMessage,
@@ -30,10 +30,12 @@ import {
 } from '@tabler/icons-react'
 import { EmptyState, ErrorState } from '../../../components'
 import {
+	useOptionalWorkbenchTargetSnapshot,
 	useResolvedWorkbenchRoute,
 	useWorkbenchTabs,
 	WorkbenchEntryView,
 } from '../../../workbench/runtime'
+import { resolveVaultEntryHref } from '../../../workbench/entry-link'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { useOptionalWorkbenchDocument, useDocumentPlugin } from '../../workbench/document'
@@ -70,8 +72,9 @@ function OptionalPluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
 
 function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const client = useOptionalRuntimeManagementClient()
+	const workbenchSnapshot = useOptionalWorkbenchTargetSnapshot(null)
+	const vaultEntry = resolveVaultEntryHref(workbenchSnapshot)
 	const scopesQuery = useQuery({
 		queryKey: ['management', 'security', 'vault', 'scopes'],
 		queryFn: () => client!.security.vault.scopes(),
@@ -97,18 +100,13 @@ function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
 			hasCounts = true
 		}
 	}
-	const ref = formatPluginNodeReference(owner)
-	const summary = hasCounts ? `Vault (${kvTotal + blobTotal})` : isEn ? 'Vault' : 'Vault 凭据'
+	const summary = hasCounts ? `Vault (${kvTotal + blobTotal})` : m['plugin.vault']({}, { locale })
 	return (
 		<Tooltip
 			label={
 				hasCounts
-					? isEn
-						? `Open Vault credentials (KV ${kvTotal} · Blob ${blobTotal})`
-						: `查看该插件的 Vault 凭据（KV ${kvTotal} · Blob ${blobTotal}）`
-					: isEn
-						? 'Open Vault credentials in Security'
-						: '前往认证与安全查看该插件的 Vault 凭据'
+					? m['plugin.openVaultCredentialsKvBlob']({ kvTotal, blobTotal }, { locale })
+					: m['plugin.openVaultCredentials']({}, { locale })
 			}
 		>
 			<Button
@@ -116,7 +114,7 @@ function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
 				variant="light"
 				color="indigo"
 				component={RouterLinkAdapter}
-				to={`/security?plugin=${encodeURIComponent(ref)}`}
+				to={vaultEntry.href}
 				leftSection={<IconKey size={13} aria-hidden />}
 			>
 				{summary}
@@ -177,7 +175,28 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			Boolean(candidate.entry.placement.navigation) &&
 			!candidate.compiled.segments.some((segment) => Boolean(segment.parameter)),
 	)
-	const hasPluginPages = entries.length > 0 || publishedRoutes.length > 0
+	const pluginPages = [
+		...entries.map((entry) => ({
+			key: entry.descriptor.key,
+			label:
+				entry.placement.kind === 'tab'
+					? (entry.placement.label ?? entry.descriptor.key)
+					: entry.descriptor.key,
+			to: `${buildPluginDetailHref(owner)}?entry=${encodeURIComponent(entry.descriptor.key)}`,
+		})),
+		...publishedRoutes.flatMap((route) => {
+			const p = route.entry.placement
+			if (p.kind !== 'route') return []
+			return [
+				{
+					key: route.entry.descriptor.key,
+					label: p.navigation?.label ?? p.title ?? p.path,
+					to: p.path,
+				},
+			]
+		}),
+	]
+	const hasPluginPages = pluginPages.length > 0
 	return (
 		<DocumentTabs
 			title={pluginLabel}
@@ -288,7 +307,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 									})
 								}
 							>
-								{locale === 'en' ? 'Problem logs' : '查看问题日志'}
+								{m['plugin.problemLogs']({}, { locale })}
 							</Button>
 						)}
 					</Group>
@@ -303,22 +322,27 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 					owner={owner}
 					displayName={pluginLabel}
 					active={active}
+					pluginPages={pluginPages}
 				/>
 			)}
 		</DocumentTabs>
 	)
 }
 
+const EMPTY_PLUGIN_PAGES: readonly { key: string; label: string; to: string }[] = []
+
 function ConfigContent({
 	config,
 	owner,
 	displayName,
 	active,
+	pluginPages = EMPTY_PLUGIN_PAGES,
 }: {
 	config: PluginConfigState
 	owner: import('@pluxel/core').PluginNodeAddress
 	displayName: string
 	active: boolean
+	pluginPages?: readonly { key: string; label: string; to: string }[]
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
@@ -346,6 +370,23 @@ function ConfigContent({
 				icon={<IconSettingsOff size={28} />}
 				title={m['config.emptyTitle']({}, opts)}
 				description={m['config.emptyDescription']({}, opts)}
+				action={
+					pluginPages.length > 0 ? (
+						<Group gap="xs" justify="center" wrap="wrap">
+							{pluginPages.map((page) => (
+								<Button
+									key={page.key}
+									size="xs"
+									variant="light"
+									component={RouterLinkAdapter}
+									to={page.to}
+								>
+									{m['plugin.open']({ label: page.label }, { locale })}
+								</Button>
+							))}
+						</Group>
+					) : undefined
+				}
 				minHeight={200}
 			/>
 		)
@@ -432,7 +473,6 @@ function RestartPluginNowButton({
 	refetch: PluginConfigState['refetch']
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
 	const [restarting, setRestarting] = useState(false)
@@ -478,7 +518,7 @@ function RestartPluginNowButton({
 			loading={restarting}
 			onClick={() => void restartNow()}
 		>
-			{isEn ? 'Restart now' : '立即重启'}
+			{m['plugin.restartNow']({}, { locale })}
 		</Button>
 	)
 }

@@ -7,7 +7,6 @@ import { useCurrentPathname } from '../useCurrentRoute'
 export function NotFoundScreen({ pathname }: { pathname?: string } = {}) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const routerPathname = useCurrentPathname()
 	const path = pathname ?? routerPathname
 	return (
@@ -18,19 +17,15 @@ export function NotFoundScreen({ pathname }: { pathname?: string } = {}) {
 					description={
 						path
 							? m['nav.routeNotFoundDesc']({ path }, opts)
-							: isEn
-								? 'Route not found'
-								: '未找到路由'
+							: m['nav.routeNotFound']({}, { locale })
 					}
 					minHeight={220}
 				/>
 				<Title order={6} c="dimmed">
-					{isEn ? 'Possible reasons' : '可能的原因'}
+					{m['nav.possibleReasons']({}, { locale })}
 				</Title>
 				<Text size="sm" c="dimmed" ta="center">
-					{isEn
-						? 'The link may have a typo, or the plugin/extension has been unloaded.'
-						: '链接拼写错误，或插件/扩展已卸载。'}
+					{m['nav.theLinkMayHaveA']({}, { locale })}
 				</Text>
 			</Stack>
 		</Center>

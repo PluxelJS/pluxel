@@ -125,6 +125,61 @@ export function isBlockingAttention(attention: PluginAttention | null): boolean 
 	return attention !== null && attention.tone !== 'warning'
 }
 
+export type PluginStatusPresentation = Readonly<{
+	status: 'error' | 'unavailable' | 'running' | 'pending' | 'stopped'
+	label: string
+	attention: PluginAttention | null
+	blocking: boolean
+}>
+
+/** Canonical single-source status projection shared by Home queues, Catalog rows, and Dependency Graph. */
+export function describePluginStatus(
+	plugin: Pick<PluginStatusEntry, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,
+	locale: Locale = baseLocale,
+): PluginStatusPresentation {
+	const opts = { locale }
+	const attention = pluginAttention(plugin, locale)
+	const blocking = isBlockingAttention(attention)
+	if (plugin.availability === 'unavailable') {
+		return Object.freeze({
+			status: 'unavailable',
+			label: m['catalog.statusUnavailable']({}, opts),
+			attention,
+			blocking: true,
+		})
+	}
+	if (attention?.tone === 'error') {
+		return Object.freeze({
+			status: 'error',
+			label: attention.label,
+			attention,
+			blocking: true,
+		})
+	}
+	if (plugin.lifecycleState === 'running') {
+		return Object.freeze({
+			status: 'running',
+			label: m['catalog.statusRunning']({}, opts),
+			attention,
+			blocking: false,
+		})
+	}
+	if (plugin.desiredState === 'running') {
+		return Object.freeze({
+			status: 'pending',
+			label: m['catalog.rowWaiting']({}, opts),
+			attention,
+			blocking: true,
+		})
+	}
+	return Object.freeze({
+		status: 'stopped',
+		label: m['catalog.statusStopped']({}, opts),
+		attention,
+		blocking,
+	})
+}
+
 /** Why a Plugin needs an operator's attention, or `null` when its runtime facts agree. */
 export function pluginAttention(
 	plugin: Pick<PluginStatusEntry, 'issues' | 'availability' | 'desiredState' | 'lifecycleState'>,

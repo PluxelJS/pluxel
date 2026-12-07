@@ -24,7 +24,6 @@ import { describePluginControl, describePluginLifecycleOutcome } from './pluginC
 export function ActionBar({ active = true }: { active?: boolean }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const management = useRuntimeManagementClient()
 	const statePolicy = usePluginOverview().overview?.statePolicy
 	const queryClient = useQueryClient()
@@ -160,7 +159,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 									? item.provider.node.status.label.text
 									: formatPluginNodeReference(item.provider.address)
 							})
-							.join(isEn ? ', ' : '，')}
+							.join(m['plugin.label']({}, { locale }))}
 					</div>
 				</div>
 			),
@@ -226,7 +225,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 
 			<Button.Group
 				className="plx-pluginWorkbench__lifecycleActions"
-				aria-label={isEn ? 'Current session lifecycle controls' : '当前会话生命周期操作'}
+				aria-label={m['plugin.currentSessionLifecycleControls']({}, { locale })}
 			>
 				{presentation.showStop ? (
 					<Button
@@ -238,9 +237,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 						onClick={() => handleLifecycleCommand('stop')}
 					>
 						{lifecyclePending === 'stop'
-							? isEn
-								? 'Stopping…'
-								: '停止中…'
+							? m['plugin.stopping']({}, { locale })
 							: m['plugin.stopAction']({}, opts)}
 					</Button>
 				) : null}
@@ -262,9 +259,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 						onClick={() => handleLifecycleCommand(presentation.primaryCommand)}
 					>
 						{lifecyclePending === presentation.primaryCommand
-							? isEn
-								? 'Working…'
-								: '执行中…'
+							? m['plugin.working']({}, { locale })
 							: presentation.primaryLabel}
 					</Button>
 				</Tooltip>

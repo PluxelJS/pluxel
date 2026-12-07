@@ -175,7 +175,7 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 							<Group justify="space-between" align="center" gap="sm" wrap="wrap">
 								<Group gap="xs" wrap="wrap">
 									<Text size="xs" fw={650} c="dimmed">
-										{locale === 'en' ? 'Host defaults' : '宿主默认策略'}
+										{m['outbound.hostDefaults']({}, { locale })}
 									</Text>
 									<Badge
 										size="xs"
@@ -183,16 +183,15 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 										color={snapshot.effective.proxyUrl ? 'blue' : 'gray'}
 									>
 										{snapshot.effective.proxyUrl
-											? `${locale === 'en' ? 'Proxy' : '代理'}: ${snapshot.effective.proxyUrl}`
-											: locale === 'en'
-												? 'Direct'
-												: '直连'}
+											? `${m['outbound.proxy']({}, { locale })}: ${snapshot.effective.proxyUrl}`
+											: m['outbound.direct']({}, { locale })}
 									</Badge>
 									{typeof snapshot.effective.timeoutMs === 'number' && (
 										<Badge size="xs" variant="light" color="gray">
-											{locale === 'en'
-												? `Timeout ${snapshot.effective.timeoutMs} ms`
-												: `超时 ${snapshot.effective.timeoutMs} ms`}
+											{m['outbound.timeoutMs'](
+												{ timeoutMs: snapshot.effective.timeoutMs },
+												{ locale },
+											)}
 										</Badge>
 									)}
 									<Badge
@@ -207,28 +206,26 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 										}
 									>
 										{snapshot.effective.allowedOrigins === undefined
-											? locale === 'en'
-												? 'All origins allowed'
-												: '未限制目标域名'
+											? m['outbound.allOriginsAllowed']({}, { locale })
 											: snapshot.effective.allowedOrigins.length === 0
-												? locale === 'en'
-													? 'All origins denied'
-													: '禁止全部出站目标'
-												: locale === 'en'
-													? `${snapshot.effective.allowedOrigins.length} allowed origins`
-													: `${snapshot.effective.allowedOrigins.length} 条允许目标`}
+												? m['outbound.allOriginsDenied']({}, { locale })
+												: m['outbound.allowedOrigins'](
+														{ count: snapshot.effective.allowedOrigins.length },
+														{ locale },
+													)}
 									</Badge>
 									{snapshot.effective.headers &&
 										Object.keys(snapshot.effective.headers).length > 0 && (
 											<Badge size="xs" variant="outline" color="gray">
-												{locale === 'en'
-													? `${Object.keys(snapshot.effective.headers).length} default headers`
-													: `${Object.keys(snapshot.effective.headers).length} 项默认请求头`}
+												{m['outbound.defaultHeaders2'](
+													{ count: Object.keys(snapshot.effective.headers).length },
+													{ locale },
+												)}
 											</Badge>
 										)}
 								</Group>
 								<Anchor component={RouterLinkAdapter} to={OUTBOUND_HTTP_DEFAULTS_PATH} size="xs">
-									{locale === 'en' ? 'Edit defaults' : '编辑默认策略'}
+									{m['outbound.editDefaults']({}, { locale })}
 								</Anchor>
 							</Group>
 						</Paper>
@@ -407,7 +404,6 @@ const OutboundActivity = memo(function OutboundActivity({
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const dateTime = useMemo(
 		() => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' }),
 		[locale],
@@ -423,25 +419,21 @@ const OutboundActivity = memo(function OutboundActivity({
 			{totalCount > 0
 				? m['outbound.emptyFilteredActivity']({}, opts)
 				: filtered
-					? isEn
-						? 'No managed outbound requests recorded for this node in the current session.'
-						: '本次宿主运行尚未记录到此节点的受管请求。'
-					: isEn
-						? 'Waiting for requests made via ctx.wretch or ctx.fetch in this session.'
-						: '等待本次运行中经 ctx.wretch 或 ctx.fetch 发出的请求。'}
+					? m['outbound.noManagedOutboundRequestsRecorded']({}, { locale })
+					: m['outbound.waitingForRequestsMadeVia']({}, { locale })}
 		</Text>
 	) : (
 		<Table.ScrollContainer minWidth={640}>
 			<Table verticalSpacing="xs">
 				<Table.Thead>
 					<Table.Tr>
-						<Table.Th>{isEn ? 'Plugin Node' : '插件节点'}</Table.Th>
-						<Table.Th>{isEn ? 'Last Request' : '最近请求'}</Table.Th>
-						<Table.Th>{isEn ? 'Target Origin' : '目标 origin'}</Table.Th>
+						<Table.Th>{m['outbound.pluginNode']({}, { locale })}</Table.Th>
+						<Table.Th>{m['outbound.lastRequest']({}, { locale })}</Table.Th>
+						<Table.Th>{m['outbound.targetOrigin']({}, { locale })}</Table.Th>
 						<Table.Th>{m['outbound.colOutcome']({}, opts)}</Table.Th>
-						<Table.Th>{isEn ? 'OK' : '响应'}</Table.Th>
-						<Table.Th>{isEn ? 'Failed' : '失败'}</Table.Th>
-						<Table.Th>{isEn ? 'Denied' : '拒绝'}</Table.Th>
+						<Table.Th>{m['outbound.ok']({}, { locale })}</Table.Th>
+						<Table.Th>{m['outbound.failed']({}, { locale })}</Table.Th>
+						<Table.Th>{m['outbound.denied']({}, { locale })}</Table.Th>
 					</Table.Tr>
 				</Table.Thead>
 				<Table.Tbody>
@@ -469,12 +461,8 @@ const OutboundActivity = memo(function OutboundActivity({
 												size="xs"
 											>
 												{hasRequestLogs
-													? isEn
-														? 'Logs'
-														: '联网记录'
-													: isEn
-														? 'Summary'
-														: '联网摘要'}
+													? m['outbound.logs']({}, { locale })
+													: m['outbound.summary']({}, { locale })}
 											</Anchor>
 										</Group>
 									)}

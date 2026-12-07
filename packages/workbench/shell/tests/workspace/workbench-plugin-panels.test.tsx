@@ -162,12 +162,6 @@ async function fixture() {
 }
 async function open(session: WorkspaceSession, entry: WorkbenchLayoutEntry) {
 	await act(async () => session.openPanel(entry))
-	console.log(
-		'PANEL_DEBUG',
-		session.workbench.getActiveDocument()?.id,
-		[...session.documents].map(([id, state]) => [id, state.plugin]),
-		session.workbench.model.getBorderSet().toJson(),
-	)
 }
 async function close(session: WorkspaceSession, entry: WorkbenchLayoutEntry) {
 	await act(async () => {

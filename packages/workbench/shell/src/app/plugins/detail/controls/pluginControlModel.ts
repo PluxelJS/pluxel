@@ -165,9 +165,7 @@ export function describePluginLifecycleOutcome(
 		const partPath = issue?.error?.partPath
 		const sep = locale === 'en' ? ': ' : '：'
 		const partSuffix = partPath?.length
-			? locale === 'en'
-				? ` (PluginPart: ${partPath.join(' / ')})`
-				: `（PluginPart：${partPath.join(' / ')}）`
+			? m['plugin.pluginpart']({ value: partPath.join(' / ') }, { locale })
 			: ''
 		return Object.freeze({
 			title:

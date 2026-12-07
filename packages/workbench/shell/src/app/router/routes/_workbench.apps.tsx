@@ -1,4 +1,5 @@
-import { Badge, Group, Text, Title } from '@mantine/core'
+import { m } from '#i18n'
+import { Group, Text, Title } from '@mantine/core'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { createFileRoute } from '@tanstack/react-router'
 import { useWorkbenchState } from '@worksplit/react'
@@ -13,8 +14,7 @@ import { useWorkspaceSession } from '../../workbench/workspaceContext'
 
 function AppsRoute() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
-	const label = isEn ? 'All Applications' : '全部应用'
+	const label = m['apps.allApplications']({}, { locale })
 	const session = useWorkspaceSession()
 	const shortcuts = useWorkbenchState(session.workbench, () => session.sidebarShortcuts())
 	const snapshot = useWorkbenchTargetSnapshot(null)
@@ -47,30 +47,23 @@ function AppsRoute() {
 				<Group justify="space-between" align="center" wrap="wrap" gap="xs">
 					<div>
 						<Title order={1} size="h3">
-							{isEn ? 'Applications' : '应用管理'}
+							{m['apps.applications']({}, { locale })}
 						</Title>
 						<Text size="xs" c="dimmed">
-							{isEn
-								? 'Launch plugin business pages, manage sidebar pins, or open apps side by side.'
-								: '启动插件发布的业务页面、管理侧栏固定入口，或在新标签页并排打开多个应用。'}
+							{m['apps.launchPluginBusinessPagesManage']({}, { locale })}
 						</Text>
 					</div>
-					<Group gap="xs">
-						<Badge variant="light" color="gray" size="sm">
-							{isEn ? `${stats.total} apps` : `共 ${stats.total} 个应用`}
-						</Badge>
-						{stats.total > 0 && (
-							<Badge variant="light" color="teal" size="sm">
-								{isEn ? `${stats.running} ready` : `可用 ${stats.running}`}
-							</Badge>
-						)}
-						<Badge variant="light" color="blue" size="sm">
-							{isEn ? `${stats.pinned} pinned` : `已固定 ${stats.pinned}`}
-						</Badge>
+					<Group gap="xs" wrap="wrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
+						<Text size="xs" c="dimmed">
+							{m['apps.appsReadyPinned'](
+								{ total: stats.total, running: stats.running, pinned: stats.pinned },
+								{ locale },
+							)}
+						</Text>
 						{stats.stalePins > 0 && (
-							<Badge variant="light" color="orange" size="sm">
-								{isEn ? `${stats.stalePins} stale` : `失效固定 ${stats.stalePins}`}
-							</Badge>
+							<Text size="xs" fw={600} c="orange">
+								· {m['apps.stale']({ stalePins: stats.stalePins }, { locale })}
+							</Text>
 						)}
 					</Group>
 				</Group>

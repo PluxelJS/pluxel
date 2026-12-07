@@ -132,6 +132,21 @@ export function WorkbenchShell() {
 			})
 			.catch((error: unknown) => session.report(error))
 	}, [navigation, session])
+	const togglePluginsNavigation = useCallback(() => {
+		if (session.activeWorkspace() !== 'plugins') {
+			navigation.navigate('/plugins')
+			void session.workbench
+				.dispatch(Actions.updateNodeAttributes('border_left', { selected: 0 }))
+				.then((result) => session.check(result))
+				.catch((error: unknown) => session.report(error))
+			return
+		}
+		if (session.isToolVisible('navigation')) {
+			void session.toggleBorder('left').catch((error: unknown) => session.report(error))
+			return
+		}
+		void session.showTool().catch((error: unknown) => session.report(error))
+	}, [navigation, session])
 	const closeActive = useCallback(() => {
 		const id = session.workbench.getActiveDocument()?.id
 		if (id)
@@ -374,11 +389,8 @@ export function WorkbenchShell() {
 		},
 		{
 			id: 'open-attention-plugins',
-			label: locale === 'en' ? 'Show failing plugins' : '查看异常插件',
-			description:
-				locale === 'en'
-					? 'Filter plugin directory to plugins needing attention'
-					: '打开插件目录并筛选需要关注的异常/待启插件',
+			label: m['nav.showFailingPlugins']({}, { locale }),
+			description: m['nav.filterPluginDirectoryToPlugins']({}, { locale }),
 			keywords: 'plugins error broken attention failed 插件 异常 故障',
 			run: () => navigation.navigate('/plugins?filter=attention'),
 		},
@@ -391,11 +403,8 @@ export function WorkbenchShell() {
 		},
 		{
 			id: 'open-apps',
-			label: locale === 'en' ? 'Open Applications' : '打开应用管理',
-			description:
-				locale === 'en'
-					? 'Launch plugin apps and manage sidebar pins'
-					: '浏览插件业务页面并管理侧栏固定入口',
+			label: m['nav.openApplications']({}, { locale }),
+			description: m['nav.launchPluginAppsAndManage']({}, { locale }),
 			keywords: 'apps applications pin shortcut 应用 固定 入口',
 			run: () => navigation.navigate('/apps'),
 		},
@@ -573,7 +582,7 @@ export function WorkbenchShell() {
 				</Alert>
 			)}
 			<div className="plx-workspace__body">
-				<ActivityRail onShowPlugins={showNavigation} />
+				<ActivityRail onShowPlugins={togglePluginsNavigation} />
 				<Workbench
 					className="plx-workspace__layout"
 					instance={session.workbench}
@@ -650,7 +659,7 @@ function LanguageSwitch() {
 	if (locales.length <= 2) {
 		const nextLocale = locales.find((candidate) => candidate !== locale) ?? locale
 		const nextName = m['language.name']({}, { locale: nextLocale })
-		const tooltip = locale === 'en' ? `Switch to ${nextName}` : `切换为 ${nextName}`
+		const tooltip = m['nav.switchTo']({ nextName }, { locale })
 		return (
 			<Tooltip label={tooltip} openDelay={300}>
 				<Button
@@ -662,7 +671,7 @@ function LanguageSwitch() {
 					aria-label={m['common.switchLanguage']({}, opts)}
 					onClick={() => setLocale(nextLocale)}
 				>
-					{locale === 'en' ? 'EN' : '中'}
+					{m['nav.en']({}, { locale })}
 				</Button>
 			</Tooltip>
 		)
@@ -709,7 +718,6 @@ function notificationTone(color?: string): 'error' | 'warning' | 'success' | 'in
 function NotificationHistory() {
 	const center = useNotificationCenter()
 	const { locale } = useAppLocale()
-	const isEn = locale === 'en'
 	const options = { locale }
 	const unreadLabel = m['notifications.unread']({ count: center.unread }, options)
 	const [opened, setOpened] = useState(false)
@@ -775,7 +783,7 @@ function NotificationHistory() {
 								},
 								{
 									value: 'problems',
-									label: `${isEn ? 'Warnings & Errors' : '仅异常'} (${problemItems.length})`,
+									label: `${m['nav.warningsErrors']({}, { locale })} (${problemItems.length})`,
 								},
 							]}
 						/>

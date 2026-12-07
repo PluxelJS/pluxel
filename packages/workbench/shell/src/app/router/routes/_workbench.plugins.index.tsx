@@ -1,3 +1,4 @@
+import { m } from '#i18n'
 import {
 	ActionIcon,
 	Badge,
@@ -55,7 +56,6 @@ function validatePluginsIndexSearch(search: Record<string, unknown>): PluginsInd
 
 function PluginsIndexRoute() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const { filter } = Route.useSearch()
 	const session = useOptionalWorkspaceSession()
 	const management = useOptionalRuntimeManagementClient()
@@ -73,12 +73,8 @@ function PluginsIndexRoute() {
 	if (!management || !queryClient) {
 		return (
 			<EmptyState
-				title={isEn ? 'Select a plugin' : '选择插件'}
-				description={
-					isEn
-						? 'Open a plugin from the left directory to configure it. Supports grouping, drag reordering, multi-select, and status filters.'
-						: '从左侧目录打开插件配置。目录支持分组、拖拽排序和多选；运行状态作为筛选条件保留。'
-				}
+				title={m['plugin.selectAPlugin']({}, { locale })}
+				description={m['plugin.openAPluginFromThe']({}, { locale })}
 				minHeight="100%"
 			/>
 		)
@@ -89,7 +85,6 @@ function PluginsIndexRoute() {
 
 function PluginsOverviewContent() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const session = useOptionalWorkspaceSession()
 	const navigation = useOptionalWorkspaceNavigation()
 	const management = useOptionalRuntimeManagementClient()
@@ -152,15 +147,16 @@ function PluginsOverviewContent() {
 				autoStartStopped.map((p) => ({ address: p.address, command: 'start' as const })),
 			)
 			notifyAndRecord({
-				title: isEn ? 'Start triggered' : '已触发启动',
-				message: isEn
-					? `Requested start for ${autoStartStopped.length} auto-start plugins.`
-					: `已请求启动 ${autoStartStopped.length} 个自启插件。`,
+				title: m['plugin.startTriggered']({}, { locale }),
+				message: m['plugin.requestedStartForAutoStart'](
+					{ count: autoStartStopped.length },
+					{ locale },
+				),
 				color: 'teal',
 			})
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: isEn ? 'Operation failed' : '操作失败',
+				title: m['plugin.operationFailed']({}, { locale }),
 				message: runtimeErrorMessage(error),
 				color: 'red',
 			})
@@ -179,12 +175,8 @@ function PluginsOverviewContent() {
 				title: plugin.label,
 				message:
 					command === 'restart'
-						? isEn
-							? 'Restart requested.'
-							: '已请求重启。'
-						: isEn
-							? 'Start requested.'
-							: '已请求启动。',
+						? m['plugin.restartRequested']({}, { locale })
+						: m['plugin.startRequested']({}, { locale }),
 				color: 'teal',
 			})
 		} catch (error: unknown) {
@@ -206,12 +198,8 @@ function PluginsOverviewContent() {
 	if (!overview.hasSnapshot || statuses.length === 0) {
 		return (
 			<EmptyState
-				title={isEn ? 'Select a plugin' : '选择插件'}
-				description={
-					isEn
-						? 'Open a plugin from the left directory to configure it. Supports grouping, drag reordering, multi-select, and status filters.'
-						: '从左侧目录打开插件配置。目录支持分组、拖拽排序和多选；运行状态作为筛选条件保留。'
-				}
+				title={m['plugin.selectAPlugin']({}, { locale })}
+				description={m['plugin.openAPluginFromThe']({}, { locale })}
 				minHeight="100%"
 			/>
 		)
@@ -223,25 +211,21 @@ function PluginsOverviewContent() {
 				<Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
 					<div>
 						<Title order={2} size="h3">
-							{isEn ? 'Plugin Operations Overview' : '插件总览'}
+							{m['plugin.pluginOperationsOverview']({}, { locale })}
 						</Title>
 						<Text size="xs" c="dimmed" mt={2}>
-							{isEn
-								? 'Pick any plugin from the directory or jump directly to a group or failing plugin below.'
-								: '从左侧目录打开任意插件配置，或直接从下方处理故障插件与按分组定位。'}
+							{m['plugin.pickAnyPluginFromThe']({}, { locale })}
 						</Text>
 					</div>
 					<Group gap="xs" wrap="wrap">
 						<Badge variant="light" color="gray" size="sm">
-							{isEn
-								? `${summary?.total ?? statuses.length} total`
-								: `共 ${summary?.total ?? statuses.length} 个`}
+							{m['plugin.total']({ count: summary?.total ?? statuses.length }, { locale })}
 						</Badge>
 						<Badge variant="light" color="teal" size="sm">
-							{isEn ? `${summary?.running ?? 0} running` : `运行中 ${summary?.running ?? 0}`}
+							{m['plugin.running']({ value: summary?.running ?? 0 }, { locale })}
 						</Badge>
 						<Badge variant="light" color={blocking.length > 0 ? 'red' : 'gray'} size="sm">
-							{isEn ? `${blocking.length} attention` : `异常/待启 ${blocking.length}`}
+							{m['plugin.attention']({ count: blocking.length }, { locale })}
 						</Badge>
 						{management && autoStartStopped.length > 0 && (
 							<Button
@@ -252,9 +236,7 @@ function PluginsOverviewContent() {
 								leftSection={<IconPlayerPlay size={12} />}
 								onClick={() => void startAllAutoStart()}
 							>
-								{isEn
-									? `Start auto-start (${autoStartStopped.length})`
-									: `启动自启未运行 (${autoStartStopped.length})`}
+								{m['plugin.startAutoStart']({ count: autoStartStopped.length }, { locale })}
 							</Button>
 						)}
 					</Group>
@@ -264,7 +246,7 @@ function PluginsOverviewContent() {
 					<Stack gap="xs">
 						<Group justify="space-between" gap="xs">
 							<Text fw={700} size="sm">
-								{isEn ? 'Needs Attention' : '当前需要处理的插件'}
+								{m['plugin.needsAttention']({}, { locale })}
 							</Text>
 							{blocking.length > 0 && (
 								<Button
@@ -275,18 +257,14 @@ function PluginsOverviewContent() {
 										if (session) void session.showTool().catch(() => {})
 									}}
 								>
-									{isEn ? 'Filter directory' : '在左侧仅看异常'}
+									{m['plugin.filterDirectory']({}, { locale })}
 								</Button>
 							)}
 						</Group>
 						{blocking.length === 0 ? (
 							<Group gap="xs" c="teal">
 								<IconCircleCheck size={16} aria-hidden />
-								<Text size="sm">
-									{isEn
-										? 'All plugins match their desired runtime state.'
-										: '所有插件运行状态均与期望一致。'}
-								</Text>
+								<Text size="sm">{m['plugin.allPluginsMatchTheirDesired']({}, { locale })}</Text>
 							</Group>
 						) : (
 							<Stack gap={4}>
@@ -338,12 +316,8 @@ function PluginsOverviewContent() {
 												<Tooltip
 													label={
 														plugin.lifecycleState === 'running'
-															? isEn
-																? 'Restart'
-																: '重启'
-															: isEn
-																? 'Start'
-																: '启动'
+															? m['plugin.restartAction']({}, { locale })
+															: m['plugin.startAction']({}, { locale })
 													}
 												>
 													<ActionIcon
@@ -363,7 +337,7 @@ function PluginsOverviewContent() {
 												</Tooltip>
 											)}
 											{navigation && (
-												<Tooltip label={isEn ? 'Open logs' : '查看日志'}>
+												<Tooltip label={m['plugin.openLogs']({}, { locale })}>
 													<ActionIcon
 														size="xs"
 														variant="subtle"
@@ -372,7 +346,7 @@ function PluginsOverviewContent() {
 														onClick={() =>
 															navigation.openTab({
 																path: `${buildPluginLogsHref(plugin.address)}&level=problems`,
-																title: `${plugin.label} · ${isEn ? 'Logs' : '日志'}`,
+																title: `${plugin.label} · ${m['nav.pages.logs']({}, { locale })}`,
 															})
 														}
 													>
@@ -405,7 +379,7 @@ function PluginsOverviewContent() {
 								<Stack gap={6}>
 									<Group justify="space-between" gap="xs">
 										<Text size="sm" fw={650} truncate>
-											{isEn ? 'Ungrouped' : '未分组'}
+											{m['catalog.ungrouped']({}, { locale })}
 										</Text>
 										<Badge size="xs" variant="light" color="gray">
 											{ungroupedPlugins.filter((p) => p.lifecycleState === 'running').length}/
@@ -479,13 +453,13 @@ function PluginsOverviewContent() {
 						<Group gap={4}>
 							<IconSearch size={13} aria-hidden />
 							<Text size="xs" fw={600} c="dimmed">
-								{isEn ? 'Quick directory search:' : '目录快捷搜索语法：'}
+								{m['plugin.quickDirectorySearch']({}, { locale })}
 							</Text>
 						</Group>
 						{[
-							{ token: '@', desc: isEn ? '@package' : '@包名' },
+							{ token: '@', desc: m['catalog.syntaxPackage']({}, { locale }) },
 							{ token: 'ref:', desc: 'ref:' },
-							{ token: 'exec:', desc: isEn ? 'exec:worker' : 'exec:运行模式' },
+							{ token: 'exec:', desc: m['plugin.execWorker']({}, { locale }) },
 						].map((item) => (
 							<Button
 								key={item.token}

@@ -341,6 +341,27 @@ describe('Workbench Federation activation', () => {
 			'confirm result must be boolean',
 		)
 	})
+
+	it('treats document.setDirty(false) after host close as an idempotent cleanup no-op while still rejecting setDirty(true)', () => {
+		const setDirty = vi.fn()
+		const host = createWorkbenchViewHost({
+			locale: 'en',
+			colorScheme: 'light',
+			notify() {},
+			confirm: async () => true,
+			document: {
+				params: {},
+				setDirty,
+				setTitle() {},
+				reset() {},
+			},
+		})
+		host.facade.document!.setDirty(true)
+		host[Symbol.dispose]()
+		expect(setDirty).toHaveBeenLastCalledWith(false)
+		expect(() => host.facade.document!.setDirty(false)).not.toThrow()
+		expect(() => host.facade.document!.setDirty(true)).toThrow('Workbench View host closed')
+	})
 })
 
 it('borrows management operations only for the opened View lifetime', async () => {

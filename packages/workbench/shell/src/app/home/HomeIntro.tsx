@@ -43,9 +43,16 @@ import {
 	useOptionalRuntimeManagementClient,
 	type RuntimeLogLine,
 } from '../../runtime'
-import { resolveWorkbenchEntryLink, sidebarShortcutId } from '../../workbench/entry-link'
+import {
+	resolveVaultEntryHref,
+	resolveWorkbenchEntryLink,
+	sidebarShortcutId,
+} from '../../workbench/entry-link'
 import { buildPluginLogsHref } from '../../workbench/paths'
-import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
+import {
+	useOptionalWorkbenchTargetSnapshot,
+	useWorkbenchTargetSnapshot,
+} from '../../workbench/runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { formatTime, messageToText, oneLine, stripAnsi } from '../log_viewer/logFormatting'
 import { bucketForLogLevel } from '../log_viewer/logStreamStore'
@@ -58,6 +65,7 @@ import { describePluginLifecycleOutcome } from '../plugins/detail/controls/plugi
 import { describePluginControlBatchFailure } from '../plugins/pluginControlBatchPresentation'
 import { usePluginOverview, type PluginStatusEntry } from '../plugins/pluginOverview'
 import {
+	describePluginStatus,
 	isBlockingAttention,
 	pluginAttention,
 	type PluginAttention,
@@ -77,7 +85,6 @@ type PluxelPlatformSnapshot = RuntimeMeta['platform']
 export function HomeIntro() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const overview = usePluginOverview()
 	const runtimeMeta = useRuntimeMeta()
 	const session = useOptionalWorkspaceSession()
@@ -206,7 +213,7 @@ export function HomeIntro() {
 							variant="default"
 							leftSection={<IconShieldCheck size={14} />}
 						>
-							{isEn ? 'Security & Vault' : '认证与密钥库'}
+							{m['nav.pages.security']({}, opts)}
 						</Button>
 						{session ? (
 							<Button
@@ -215,7 +222,7 @@ export function HomeIntro() {
 								leftSection={<IconTerminal2 size={14} />}
 								onClick={() => void session.toggleTool('console-logs').catch(() => {})}
 							>
-								{isEn ? 'Live Console' : '底部日志'}
+								{m['home.liveConsole']({}, opts)}
 							</Button>
 						) : (
 							<Button
@@ -335,9 +342,7 @@ export function HomeIntro() {
 						plugins={stoppedPlugins}
 						empty={
 							normalizedFilter
-								? isEn
-									? 'No matching stopped plugins'
-									: '没有匹配的未运行插件'
+								? m['home.noMatchingStoppedPlugins']({}, { locale })
 								: m['home.queueEmptyStopped']({}, opts)
 						}
 						loading={loading}
@@ -349,9 +354,7 @@ export function HomeIntro() {
 						plugins={runningPlugins}
 						empty={
 							normalizedFilter
-								? isEn
-									? 'No matching running plugins'
-									: '没有匹配的运行中插件'
+								? m['home.noMatchingRunningPlugins']({}, { locale })
 								: m['home.queueEmptyRunning']({}, opts)
 						}
 						loading={loading}
@@ -373,8 +376,10 @@ function OptionalHostStatusBadges() {
 
 function HostStatusBadges() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
+	const opts = { locale }
 	const client = useOptionalRuntimeManagementClient()
+	const workbenchSnapshot = useOptionalWorkbenchTargetSnapshot(null)
+	const vaultEntry = resolveVaultEntryHref(workbenchSnapshot)
 	const securityQuery = useQuery({
 		queryKey: managementQueryKeys.securityOverview(),
 		queryFn: () => client!.security.readOverview(),
@@ -405,18 +410,12 @@ function HostStatusBadges() {
 				leftSection={<IconShieldCheck size={11} />}
 				style={{ cursor: 'pointer', textDecoration: 'none' }}
 			>
-				{authConfigured
-					? isEn
-						? 'Auth active'
-						: '认证已启用'
-					: isEn
-						? 'Local recovery'
-						: '仅本机恢复'}
+				{authConfigured ? m['home.authActive']({}, opts) : m['home.localRecovery']({}, opts)}
 			</Badge>
 			{vaultState && (
 				<Badge
 					component={RouterLinkAdapter}
-					to="/apps"
+					to={vaultEntry.href}
 					size="xs"
 					variant="light"
 					color={vaultState.unlocked ? 'teal' : 'yellow'}
@@ -424,12 +423,12 @@ function HostStatusBadges() {
 					style={{ cursor: 'pointer', textDecoration: 'none' }}
 				>
 					{vaultState.unlocked
-						? isEn
-							? `Vault unlocked${scopeCount > 0 ? ` · ${scopeCount}` : ''}`
-							: `Vault 已解锁${scopeCount > 0 ? ` · ${scopeCount} 作用域` : ''}`
-						: isEn
-							? `Vault locked${scopeCount > 0 ? ` · ${scopeCount}` : ''}`
-							: `Vault 未解锁${scopeCount > 0 ? ` · ${scopeCount} 作用域` : ''}`}
+						? scopeCount > 0
+							? m['home.vaultUnlockedWithScopes']({ count: scopeCount }, opts)
+							: m['home.vaultUnlocked']({}, opts)
+						: scopeCount > 0
+							? m['home.vaultLockedWithScopes']({ count: scopeCount }, opts)
+							: m['home.vaultLocked']({}, opts)}
 				</Badge>
 			)}
 		</>
@@ -438,7 +437,7 @@ function HostStatusBadges() {
 
 function PinnedAppsQuickStrip() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
+	const opts = { locale }
 	const session = useOptionalWorkspaceSession()
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const shortcuts = useWorkbenchState(session!.workbench, () => session!.sidebarShortcuts())
@@ -456,9 +455,9 @@ function PinnedAppsQuickStrip() {
 	)
 	if (validItems.length === 0) return null
 	return (
-		<div className="plx-home__pinnedStrip" aria-label={isEn ? 'Pinned apps' : '常用应用'}>
+		<div className="plx-home__pinnedStrip" aria-label={m['home.pinnedApps']({}, opts)}>
 			<Text size="xs" fw={650} c="dimmed" style={{ flexShrink: 0 }}>
-				{isEn ? 'Pinned apps' : '常用应用'}
+				{m['home.pinnedApps']({}, opts)}
 			</Text>
 			<Group gap={6} wrap="wrap" style={{ flex: 1, minWidth: 0 }}>
 				{validItems.map(({ id, resolved }) => (
@@ -481,7 +480,7 @@ function PinnedAppsQuickStrip() {
 				className="plx-home__allLink"
 				style={{ flexShrink: 0 }}
 			>
-				{isEn ? 'Manage apps' : '管理应用'}
+				{m['home.manageApps']({}, opts)}
 			</Text>
 		</div>
 	)
@@ -530,7 +529,6 @@ function extractLogDetail(line: RuntimeLogLine): string | null {
 function RecentProblemLogs() {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const session = useOptionalWorkspaceSession()
 	const { store, status } = useLogStream({
 		streamId: 'default',
@@ -582,7 +580,7 @@ function RecentProblemLogs() {
 							color="gray"
 							onClick={() => void session.toggleTool('console-logs').catch(() => {})}
 						>
-							{isEn ? 'Console' : '底栏'}
+							{m['home.console']({}, { locale })}
 						</Button>
 					)}
 					<Text
@@ -682,27 +680,16 @@ function updateProblemTitle(
 	outcome: 'failed' | 'restored-previous' | 'retained-previous' | 'applied-with-issues',
 	locale: Locale,
 ): string {
-	if (locale === 'en') {
-		switch (outcome) {
-			case 'failed':
-				return 'Latest runtime update failed; application stopped on failed revision'
-			case 'restored-previous':
-				return 'Latest runtime update failed; restored previous revision'
-			case 'retained-previous':
-				return 'Latest runtime update did not apply; still running previous revision'
-			case 'applied-with-issues':
-				return 'Latest runtime update applied, but some plugins failed to start'
-		}
-	}
+	const opts = { locale }
 	switch (outcome) {
 		case 'failed':
-			return '最近一次运行更新失败，应用已停止在失败版本'
+			return m['home.updateProblemFailed']({}, opts)
 		case 'restored-previous':
-			return '最近一次运行更新失败，已恢复到上一版本'
+			return m['home.updateProblemRestored']({}, opts)
 		case 'retained-previous':
-			return '最近一次运行更新未生效，仍在运行上一版本'
+			return m['home.updateProblemRetained']({}, opts)
 		case 'applied-with-issues':
-			return '最近一次运行更新已应用，但部分插件未能启动'
+			return m['home.updateProblemAppliedWithIssues']({}, opts)
 	}
 }
 
@@ -726,7 +713,6 @@ function AttentionPanel({
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const session = useOptionalWorkspaceSession()
 	const managementClient = useOptionalRuntimeManagementClient()
 	const queryClient = useContext(QueryClientContext)
@@ -755,10 +741,8 @@ function AttentionPanel({
 			const batch = await applyPluginLifecycleCommands(managementClient, queryClient, commands)
 			if (batch.ok) {
 				notifyAndRecord({
-					title: isEn ? 'Recovery triggered' : '已触发插件恢复',
-					message: isEn
-						? `Applied to ${recoverable.length} plugins.`
-						: `已对 ${recoverable.length} 个异常插件执行启动/重启。`,
+					title: m['home.recoveryTriggered']({}, { locale }),
+					message: m['home.appliedToPlugins']({ count: recoverable.length }, { locale }),
 					color: 'teal',
 				})
 			} else {
@@ -795,7 +779,7 @@ function AttentionPanel({
 			<Group gap="xs" className="plx-home__attentionState" role="status">
 				<Loader size={14} />
 				<Text size="sm" c="dimmed">
-					{isEn ? 'Loading runtime status…' : '正在读取运行状态…'}
+					{m['home.loadingRuntimeStatus']({}, { locale })}
 				</Text>
 			</Group>
 		)
@@ -804,7 +788,7 @@ function AttentionPanel({
 			<Alert
 				color="red"
 				icon={<IconAlertTriangle size={16} />}
-				title={isEn ? 'Unable to read runtime status' : '无法读取运行状态'}
+				title={m['home.unableToReadRuntimeStatus']({}, { locale })}
 			>
 				<Group gap="sm" justify="space-between" wrap="nowrap">
 					<Text size="sm">{error}</Text>
@@ -817,9 +801,7 @@ function AttentionPanel({
 	} else if (pluginCount === 0) {
 		body = (
 			<Text size="sm" c="dimmed" className="plx-home__attentionState">
-				{isEn
-					? 'No plugins registered yet. Issues requiring action will appear here once plugins are added.'
-					: '尚未注册插件。在插件工作台中添加插件后，这里会显示需要处理的问题。'}
+				{m['home.noPluginsRegisteredYetIssues']({}, { locale })}
 			</Text>
 		)
 	} else {
@@ -828,11 +810,7 @@ function AttentionPanel({
 				{visible.length === 0 ? (
 					<Group gap="xs" className="plx-home__attentionState" data-tone="ok">
 						<IconCircleCheck size={16} aria-hidden />
-						<Text size="sm">
-							{isEn
-								? m['home.attentionAllGoodDesc']({ count: pluginCount }, opts)
-								: `${pluginCount} 个插件的运行状态与期望一致，没有需要处理的问题。`}
-						</Text>
+						<Text size="sm">{m['home.attentionAllGoodDesc']({ count: pluginCount }, opts)}</Text>
 					</Group>
 				) : (
 					<>
@@ -853,8 +831,7 @@ function AttentionPanel({
 										{reason.label}
 									</Badge>
 									<span className="plx-home__attentionMessage">
-										{reason.message ??
-											(isEn ? 'Desired running, waiting to start' : '期望运行，正在等待启动')}
+										{reason.message ?? m['home.desiredRunningWaitingToStart']({}, { locale })}
 									</span>
 									<IconArrowRight size={15} aria-hidden="true" />
 								</RouterLinkAdapter>
@@ -869,9 +846,10 @@ function AttentionPanel({
 								to="/plugins?filter=attention"
 								className="plx-home__attentionMore"
 							>
-								{isEn
-									? `${items.length - visible.length} more plugins need attention — open Plugins`
-									: `还有 ${items.length - visible.length} 个插件需要关注，在插件工作台查看`}
+								{m['home.morePluginsNeedAttentionOpen'](
+									{ count: items.length - visible.length },
+									{ locale },
+								)}
 							</Text>
 						) : null}
 					</>
@@ -900,9 +878,7 @@ function AttentionPanel({
 											{group.label}
 										</Badge>
 										<Text size="xs" fw={600} style={{ flexShrink: 0 }}>
-											{isEn
-												? `${group.plugins.length} plugins`
-												: `${group.plugins.length} 个插件受影响`}
+											{m['home.plugins']({ count: group.plugins.length }, { locale })}
 										</Text>
 										<Text size="xs" c="dimmed" truncate style={{ flex: 1, minWidth: 0 }}>
 											{group.message}
@@ -934,7 +910,7 @@ function AttentionPanel({
 		<section aria-labelledby="plx-home-attention-title" className="plx-home__opsColumn">
 			<div className="plx-home__sectionHeader">
 				<div>
-					<Text className="plx-home__sectionKicker">{isEn ? 'Diagnostics' : '诊断'}</Text>
+					<Text className="plx-home__sectionKicker">{m['home.diagnostics']({}, { locale })}</Text>
 					<Title id="plx-home-attention-title" order={2} className="plx-home__sectionTitle">
 						{m['home.attentionTitle']({}, opts)}
 					</Title>
@@ -942,12 +918,10 @@ function AttentionPanel({
 				<Group gap="xs" align="center">
 					{items.length > 0 ? (
 						<Text size="sm" c="dimmed">
-							{errors > 0 ? (isEn ? `${errors} errors` : `${errors} 个异常`) : null}
+							{errors > 0 ? m['home.errors']({ errors }, { locale }) : null}
 							{errors > 0 && items.length > errors ? ' · ' : null}
 							{items.length > errors
-								? isEn
-									? `${items.length - errors} waiting`
-									: `${items.length - errors} 个等待启动`
+								? m['home.waiting']({ errors: items.length - errors }, { locale })
 								: null}
 						</Text>
 					) : null}
@@ -960,13 +934,9 @@ function AttentionPanel({
 							leftSection={<IconRotateClockwise size={12} />}
 							onClick={() => void recoverAll()}
 						>
-							{isEn
-								? recoverable.length === 1
-									? 'Retry'
-									: `Retry all (${recoverable.length})`
-								: recoverable.length === 1
-									? '重试启动'
-									: `一键重试 (${recoverable.length})`}
+							{recoverable.length === 1
+								? m['home.retryOne']({}, opts)
+								: m['home.retryAllCount']({ count: recoverable.length }, opts)}
 						</Button>
 					)}
 				</Group>
@@ -985,11 +955,7 @@ function AttentionPanel({
 								{updateProblem.error.message}
 							</Text>
 						) : (
-							<Text size="xs">
-								{isEn
-									? 'Check the HMR status control in the toolbar for phase details.'
-									: '工具栏中的 HMR 状态提供本次更新的阶段与详情。'}
-							</Text>
+							<Text size="xs">{m['home.checkTheHmrStatusControl']({}, { locale })}</Text>
 						)}
 					</Alert>
 				) : null}
@@ -1002,7 +968,6 @@ function AttentionPanel({
 function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const management = useOptionalRuntimeManagementClient()
 	const navigation = useOptionalWorkspaceNavigation()
 	const queryClient = useContext(QueryClientContext)
@@ -1078,12 +1043,12 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 				</Tooltip>
 			)}
 			{navigation && (
-				<Tooltip label={isEn ? 'Open plugin logs' : '查看插件日志'}>
+				<Tooltip label={m['home.openPluginLogs']({}, { locale })}>
 					<ActionIcon
 						size="xs"
 						variant="subtle"
 						color="gray"
-						aria-label={`${plugin.label}: ${isEn ? 'Open plugin logs' : '查看插件日志'}`}
+						aria-label={`${plugin.label}: ${m['home.openPluginLogs']({}, { locale })}`}
 						onClick={openLogs}
 					>
 						<IconTerminal2 size={13} />
@@ -1110,21 +1075,15 @@ function PluginQueue({
 	defaultLimit?: number
 }) {
 	const locale = useOptionalAppLocale()
-	const opts = { locale }
-	const isEn = locale === 'en'
 	const managementClient = useOptionalRuntimeManagementClient()
 	const [expanded, setExpanded] = useState(false)
 	const hasOverflow = plugins.length > defaultLimit
 	const visiblePlugins = expanded ? plugins : plugins.slice(0, defaultLimit)
 	const hiddenCount = plugins.length - visiblePlugins.length
 	const message = loading
-		? isEn
-			? 'Loading runtime status…'
-			: '正在读取运行状态…'
+		? m['home.loadingRuntimeStatus']({}, { locale })
 		: error
-			? isEn
-				? 'Runtime backend temporarily unavailable'
-				: '运行后端暂时不可用'
+			? m['home.runtimeBackendTemporarilyUnavailable']({}, { locale })
 			: empty
 
 	return (
@@ -1134,44 +1093,30 @@ function PluginQueue({
 					{title}
 				</Text>
 				<Text size="xs" c="dimmed">
-					{isEn ? `${plugins.length}` : `${plugins.length} 个`}
+					{m['home.label']({ count: plugins.length }, { locale })}
 				</Text>
 			</div>
 			<div className="plx-home__queueBody">
 				{visiblePlugins.length > 0 ? (
 					<Stack gap={0}>
-						{visiblePlugins.map((plugin) => (
-							<div key={plugin.route} className="plx-home__attentionItem">
-								<RouterLinkAdapter to={`/plugins/${plugin.route}`} className="plx-home__queueRow">
-									<span
-										className="plx-home__statusDot"
-										data-status={
-											plugin.availability === 'unavailable'
-												? 'unavailable'
-												: plugin.lifecycleState === 'running'
-													? 'running'
-													: plugin.desiredState === 'running'
-														? 'pending'
-														: 'stopped'
-										}
-									/>
-									<span className="plx-home__queueName">{plugin.label}</span>
-									<span className="plx-home__queueStatus">
-										{plugin.availability === 'unavailable'
-											? m['catalog.statusUnavailable']({}, opts)
-											: plugin.lifecycleState === 'running'
-												? m['catalog.statusRunning']({}, opts)
-												: plugin.desiredState === 'running'
-													? m['catalog.rowWaiting']({}, opts)
-													: m['catalog.statusStopped']({}, opts)}
-									</span>
-									<IconArrowRight size={14} aria-hidden="true" />
-								</RouterLinkAdapter>
-								{managementClient && plugin.address ? (
-									<PluginRowQuickActions plugin={plugin} />
-								) : null}
-							</div>
-						))}
+						{visiblePlugins.map((plugin) => {
+							const presentation = describePluginStatus(plugin, locale)
+							return (
+								<div key={plugin.route} className="plx-home__attentionItem">
+									<RouterLinkAdapter to={`/plugins/${plugin.route}`} className="plx-home__queueRow">
+										<span className="plx-home__statusDot" data-status={presentation.status} />
+										<span className="plx-home__queueName">{plugin.label}</span>
+										<span className="plx-home__queueStatus" data-status={presentation.status}>
+											{presentation.label}
+										</span>
+										<IconArrowRight size={14} aria-hidden="true" />
+									</RouterLinkAdapter>
+									{managementClient && plugin.address ? (
+										<PluginRowQuickActions plugin={plugin} />
+									) : null}
+								</div>
+							)
+						})}
 						{hasOverflow && (
 							<button
 								type="button"
@@ -1179,12 +1124,8 @@ function PluginQueue({
 								onClick={() => setExpanded((value) => !value)}
 							>
 								{expanded
-									? isEn
-										? 'Show less'
-										: '收起队列'
-									: isEn
-										? `Show ${hiddenCount} more`
-										: `展开其余 ${hiddenCount} 个`}
+									? m['home.showLess']({}, { locale })
+									: m['home.showMore']({ hiddenCount }, { locale })}
 							</button>
 						)}
 					</Stack>

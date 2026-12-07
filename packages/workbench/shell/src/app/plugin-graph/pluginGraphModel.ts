@@ -1,4 +1,4 @@
-import { baseLocale, type Locale } from '#i18n'
+import { m, baseLocale, type Locale } from '#i18n'
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
@@ -12,6 +12,7 @@ import type {
 	PluginDependencyGraphNode,
 } from '@pluxel/services/management/client'
 import type { PluginDependencyGraphProjection } from '../plugins/pluginDependencyGraphModel'
+import { isBlockingAttention, pluginAttention } from '../plugins/pluginOverviewModel'
 import type { PluginGraphFocus } from './pluginGraphRoute'
 
 export type PluginGraphView = 'effective' | 'declaration'
@@ -94,10 +95,11 @@ export type RebasedPluginGraphSelection = Readonly<{
 }>
 
 export type PluginGraphNodePresentation = Readonly<{
-	state: 'running' | 'attention' | 'stopped' | 'unavailable' | 'missing'
+	state: 'running' | 'attention' | 'error' | 'stopped' | 'unavailable' | 'missing'
 	stateLabel: string
 	policyLabel: string | null
 	priority: number
+	hasBlockingIssue: boolean
 }>
 
 export function pluginGraphPluginNodeId(address: PluginNodeAddress): string {
@@ -238,6 +240,45 @@ export function buildPluginGraphVisualModel(
 	})
 }
 
+export function filterPluginGraphVisualModel(
+	baseModel: PluginGraphVisualModel,
+	keepIds: ReadonlySet<string>,
+): PluginGraphVisualModel {
+	const nodes = baseModel.nodes.filter((n) => keepIds.has(n.id))
+	const edges = baseModel.edges.filter((e) => keepIds.has(e.source) && keepIds.has(e.target))
+	const byId = new Map(nodes.map((n) => [n.id, n] as const))
+	const edgeById = new Map(edges.map((e) => [e.id, e] as const))
+	const incomingById = buildEdgeIndex(edges, (edge) => edge.target)
+	const outgoingById = buildEdgeIndex(edges, (edge) => edge.source)
+	const connectedNodeIds = new Set<string>()
+	for (const edge of edges) {
+		connectedNodeIds.add(edge.source)
+		connectedNodeIds.add(edge.target)
+	}
+	const connectedNodes = Object.freeze(nodes.filter((node) => connectedNodeIds.has(node.id)))
+	const isolatedNodes = Object.freeze(nodes.filter((node) => !connectedNodeIds.has(node.id)))
+	const components = buildConnectedComponents(connectedNodes, edges)
+	const searchTextById = new Map(
+		nodes.map((node) => [node.id, baseModel.searchTextById.get(node.id) ?? ''] as const),
+	)
+	const topologyKey = buildTopologyKey(baseModel.view, baseModel.mode, connectedNodes, edges)
+	return Object.freeze({
+		view: baseModel.view,
+		mode: baseModel.mode,
+		nodes: Object.freeze(nodes),
+		edges: Object.freeze(edges),
+		connectedNodes,
+		isolatedNodes,
+		components,
+		byId,
+		edgeById,
+		incomingById,
+		outgoingById,
+		searchTextById,
+		topologyKey,
+	})
+}
+
 /**
  * Projects the five independent runtime control facts into one primary visual state plus one
  * secondary activation-policy label. In particular, autoStart-off is never treated as disabled.
@@ -246,83 +287,83 @@ export function describePluginGraphNode(
 	visual: PluginGraphVisualNode,
 	locale: Locale = baseLocale,
 ): PluginGraphNodePresentation {
-	const isEn = locale === 'en'
 	if (visual.kind === 'absent-provider') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: isEn ? 'Provider missing' : '提供方缺失',
+			stateLabel: m['graph.providerMissing']({}, { locale }),
 			policyLabel: null,
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 	if (visual.kind === 'unresolved-requirement') {
 		return Object.freeze({
 			state: 'missing',
-			stateLabel: isEn ? 'Unresolved' : '依赖未解析',
+			stateLabel: m['graph.unresolved']({}, { locale }),
 			policyLabel: null,
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 
 	const status = visual.node.status
+	const attention = pluginAttention(status, locale)
+	const hasBlockingIssue = isBlockingAttention(attention)
 	if (status.availability !== 'available') {
 		return Object.freeze({
 			state: 'unavailable',
-			stateLabel: isEn ? 'Unavailable' : '当前不可用',
+			stateLabel: m['graph.unavailable']({}, { locale }),
 			policyLabel: status.autoStart
-				? isEn
-					? 'Auto-start on'
-					: '自动启动已开启'
-				: isEn
-					? 'On demand'
-					: '按需启动',
+				? m['plugin.summaryAutoStartOn']({}, { locale })
+				: m['graph.onDemand']({}, { locale }),
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 
 	const policyLabel =
 		status.activationReason === 'dependency'
-			? isEn
-				? 'By dependency'
-				: '由依赖激活'
+			? m['graph.byDependency']({}, { locale })
 			: status.activationReason === 'session'
-				? isEn
-					? 'Session start'
-					: '本次会话启动'
+				? m['graph.sessionStart']({}, { locale })
 				: status.activationReason === 'auto-start' || status.autoStart
-					? isEn
-						? 'Auto-start'
-						: '自动启动'
-					: isEn
-						? 'On demand'
-						: '按需启动'
+					? m['plugin.autoStart']({}, { locale })
+					: m['graph.onDemand']({}, { locale })
+	if (attention?.tone === 'error') {
+		return Object.freeze({
+			state: 'error',
+			stateLabel: attention.label,
+			policyLabel,
+			priority: 0,
+			hasBlockingIssue: true,
+		})
+	}
 	if (status.lifecycleState === 'running') {
 		return Object.freeze({
 			state: 'running',
-			stateLabel: isEn ? 'Running' : '运行中',
+			stateLabel: m['catalog.statusRunning']({}, { locale }),
 			policyLabel,
-			priority: status.issues.length > 0 ? 0 : 3,
+			priority: hasBlockingIssue ? 0 : 3,
+			hasBlockingIssue,
 		})
 	}
 	if (status.desiredState === 'running') {
 		return Object.freeze({
 			state: 'attention',
-			stateLabel: isEn ? 'Waiting' : '等待运行',
+			stateLabel: m['plugin.deps.waitingRun']({}, { locale }),
 			policyLabel,
 			priority: 0,
+			hasBlockingIssue: true,
 		})
 	}
 	return Object.freeze({
 		state: 'stopped',
-		stateLabel: isEn ? 'Stopped' : '已停止',
+		stateLabel: m['catalog.statusStopped']({}, { locale }),
 		policyLabel: status.autoStart
-			? isEn
-				? 'Auto-start on'
-				: '自动启动已开启'
-			: isEn
-				? 'On demand'
-				: '按需启动',
-		priority: status.issues.length > 0 ? 0 : 2,
+			? m['plugin.summaryAutoStartOn']({}, { locale })
+			: m['graph.onDemand']({}, { locale }),
+		priority: hasBlockingIssue ? 0 : 2,
+		hasBlockingIssue,
 	})
 }
 

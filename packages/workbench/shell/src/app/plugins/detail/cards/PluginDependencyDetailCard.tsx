@@ -132,16 +132,13 @@ function RelationGraphLink({
 	LinkComponent: DetailLinkComponent
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const canonicalEdge = `${formatPluginNodeReference(edge.consumer)} → ${formatPluginDefinitionReference(edge.requirement)}`
 	return (
 		<LinkComponent
 			to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
 			className="plx-pluginDependencyDetail__graphLink"
-			aria-label={isEn ? `Locate ${label} in dependency graph` : `在依赖图中定位 ${label}`}
-			title={
-				isEn ? `Locate in dependency graph\n${canonicalEdge}` : `在依赖图中定位\n${canonicalEdge}`
-			}
+			aria-label={m['plugin.locateInDependencyGraph']({ label }, { locale })}
+			title={m['plugin.locateInDependencyGraph2']({ canonicalEdge }, { locale })}
 		>
 			<IconTopologyStar3 size={14} stroke={1.8} aria-hidden="true" />
 		</LinkComponent>
@@ -280,7 +277,7 @@ function OptionalRelations({
 	const locale = useOptionalAppLocale()
 	return (
 		<RelationSection
-			title={locale === 'en' ? 'Optional integrations' : '可选集成'}
+			title={m['plugin.optionalIntegrations']({}, { locale })}
 			count={detail.optional.length}
 		>
 			{detail.optional.map(({ edge, provider }) => (
@@ -303,18 +300,13 @@ function DependentRow({
 	LinkComponent: DetailLinkComponent
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const status = dependent.consumer.status
 	const badges: RelationBadge[] = [
 		{
 			label:
 				dependent.edge.mode === 'required'
-					? isEn
-						? 'Required'
-						: '必须'
-					: isEn
-						? 'Optional'
-						: '可选',
+					? m['plugin.required']({}, { locale })
+					: m['plugin.optional']({}, { locale }),
 			color: dependent.edge.mode === 'required' ? 'indigo' : 'cyan',
 		},
 	]
@@ -347,26 +339,17 @@ function Dependents({
 	LinkComponent: DetailLinkComponent
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const { effective, inactive } = detail.dependents
 	const summary = [
-		effective.length > 0
-			? isEn
-				? `${effective.length} active`
-				: `${effective.length} 生效`
-			: null,
-		inactive.length > 0
-			? isEn
-				? `${inactive.length} inactive`
-				: `${inactive.length} 未生效`
-			: null,
+		effective.length > 0 ? m['plugin.active']({ count: effective.length }, { locale }) : null,
+		inactive.length > 0 ? m['plugin.inactive']({ count: inactive.length }, { locale }) : null,
 	]
-		.filter((part): part is string => part !== null)
+		.filter((part): part is NonNullable<typeof part> => part !== null)
 		.join(' · ')
 	const dependents = [...effective, ...inactive]
 	return (
 		<RelationSection
-			title={isEn ? 'Dependents' : '被依赖'}
+			title={m['graph.dependents']({}, { locale })}
 			count={dependents.length}
 			summary={summary || undefined}
 		>
@@ -449,7 +432,6 @@ export function PluginDependencyDetailContent({
 
 export function PluginDependencyDetailCard() {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const graph = usePluginDependencyDetail()
 	const controls = usePluginDependencyControls()
 	const providerPolicy = usePluginProviderPolicy(controls.refresh)
@@ -463,23 +445,22 @@ export function PluginDependencyDetailCard() {
 	return (
 		<Paper
 			component="section"
-			aria-label={isEn ? 'Dependencies' : '依赖管理'}
+			aria-label={m['plugin.dependencies']({}, { locale })}
 			withBorder
 			p="xs"
 			bg="var(--plx-raised)"
+			miw={0}
 		>
-			<Stack gap="xs">
+			<Stack gap="xs" miw={0}>
 				<Group gap={6}>
 					<Text component="h2" size="sm" fw={600} m={0}>
-						{isEn ? 'Dependencies' : '依赖管理'}
+						{m['plugin.dependencies']({}, { locale })}
 					</Text>
 					<Tooltip
 						label={
 							loading
 								? m['common.loading']({}, { locale })
-								: isEn
-									? 'Refresh dependencies and candidate providers'
-									: '刷新依赖关系与候选实现'
+								: m['plugin.refreshDependenciesAndCandidateProviders']({}, { locale })
 						}
 						withArrow
 					>
@@ -488,14 +469,14 @@ export function PluginDependencyDetailCard() {
 							variant="subtle"
 							onClick={() => void controls.refresh()}
 							disabled={loading}
-							aria-label={isEn ? 'Refresh dependencies' : '刷新依赖管理'}
+							aria-label={m['plugin.refreshDependencies']({}, { locale })}
 						>
 							{loading ? <Loader size={13} /> : <IconRefresh size={14} />}
 						</ActionIcon>
 					</Tooltip>
 					{graph.isStale ? (
 						<Badge variant="outline" color="yellow" size="xs">
-							{isEn ? 'Stale' : '数据待刷新'}
+							{m['graph.stale']({}, { locale })}
 						</Badge>
 					) : null}
 				</Group>
@@ -511,27 +492,23 @@ export function PluginDependencyDetailCard() {
 					<Group gap="xs" wrap="nowrap">
 						<Loader size="xs" />
 						<Text size="xs" c="dimmed">
-							{isEn ? 'Loading dependencies…' : '加载依赖关系中…'}
+							{m['plugin.loadingDependencies']({}, { locale })}
 						</Text>
 					</Group>
 				) : (
 					<Text size="xs" c={graph.error ? 'red' : 'dimmed'}>
-						{graph.error ?? (isEn ? 'No dependency graph data' : '暂无依赖图数据')}
+						{graph.error ?? m['plugin.noDependencyGraphData']({}, { locale })}
 					</Text>
 				)}
 				{!graph.detail ? <PluginProvidedCapability control={providerPolicy} /> : null}
 				{graph.detail && graph.error ? (
 					<Text size="xs" c="yellow">
-						{isEn
-							? `Refresh failed, showing previous data: ${graph.error}`
-							: `刷新失败，当前显示上一次成功读取的数据：${graph.error}`}
+						{m['plugin.refreshFailedShowingPreviousData']({ error: graph.error }, { locale })}
 					</Text>
 				) : null}
 				{graph.detail && controls.error ? (
 					<Text size="xs" c="yellow">
-						{isEn
-							? `Failed to load providers; relations remain visible: ${controls.error}`
-							: `候选实现读取失败，关系仍可查看：${controls.error}`}
+						{m['plugin.failedToLoadProvidersRelations']({ error: controls.error }, { locale })}
 					</Text>
 				) : null}
 			</Stack>
@@ -632,19 +609,17 @@ function DependencyImplementationControl({
 	}
 
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const overridePolicy = controls.overridePolicy(row.requirement)
 	return (
 		<Stack gap={5}>
 			<Group gap={5} wrap="nowrap" align="flex-end">
 				<Select
 					size="xs"
-					aria-label={
-						isEn
-							? `Select ${row.requirement.exportName} provider for this plugin`
-							: `设置当前插件的 ${row.requirement.exportName} 实现`
-					}
-					label={isEn ? 'Provider' : '依赖实现'}
+					aria-label={m['plugin.selectProviderForThisPlugin'](
+						{ exportName: row.requirement.exportName },
+						{ locale },
+					)}
+					label={m['plugin.provider']({}, { locale })}
 					data={selection.data}
 					value={selection.value}
 					description={describePluginPolicyTarget(overridePolicy, locale)}

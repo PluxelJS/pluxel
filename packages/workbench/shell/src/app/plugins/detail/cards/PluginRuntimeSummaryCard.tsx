@@ -11,8 +11,14 @@ import {
 	Text,
 	Tooltip,
 } from '@mantine/core'
-import { IconAlertTriangle, IconCheck, IconCopy } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import {
+	IconAlertTriangle,
+	IconCheck,
+	IconChevronDown,
+	IconChevronUp,
+	IconCopy,
+} from '@tabler/icons-react'
+import { useState, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import type { PluginStatusEntry } from '../../pluginOverview'
 import { describePluginRuntime } from '../../pluginExecutionPresentation'
@@ -45,6 +51,24 @@ export function PluginRuntimeSummaryCard({
 		locale,
 	)
 	const updateWarning = recentUpdate.warning
+	const [noticesExpanded, setNoticesExpanded] = useState(false)
+	const blockingIssueCodes = new Set([
+		'resolve-failed',
+		'config-failed',
+		'start-failed',
+		'dependency-blocked',
+		'drain-failed',
+		'attachment-setup-failed',
+		'attachment-cleanup-failed',
+	])
+	const blockingIssues = status.issues.filter((issue) => blockingIssueCodes.has(issue.code))
+	const nonBlockingIssues = status.issues.filter((issue) => !blockingIssueCodes.has(issue.code))
+	const hasVerboseNotices = nonBlockingIssues.some(
+		(issue) => issue.message.length > 180 || issue.message.includes('\n'),
+	)
+	const copyableBlockingText = blockingIssues.map((issue) => issue.message).join('\n\n')
+	const copyableNoticeText = nonBlockingIssues.map((issue) => issue.message).join('\n\n')
+	const copyableUpdateText = recentUpdate.details.join('\n')
 	const diagnostic = JSON.stringify(
 		{
 			reference: canonicalReference,
@@ -74,8 +98,8 @@ export function PluginRuntimeSummaryCard({
 	)
 
 	return (
-		<Paper withBorder p="xs" bg="var(--plx-raised)">
-			<Stack gap="xs">
+		<Paper withBorder p="xs" bg="var(--plx-raised)" miw={0}>
+			<Stack gap="xs" miw={0}>
 				{description ? (
 					<Text size="xs" c="dimmed">
 						{description}
@@ -147,26 +171,164 @@ export function PluginRuntimeSummaryCard({
 					</Group>
 				) : null}
 				{recentUpdate.details.length > 0 ? (
-					<Stack gap={4}>
-						{recentUpdate.details.map((detail, index) => (
-							<Text key={index} size="xs">
-								{detail}
+					<div className="plx-pluginWorkbench__issueBlock" data-tone="warning">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Text size="xs" fw={600} c="dimmed">
+								{m['plugin.summaryLastUpdateNote']({}, opts)}
 							</Text>
-						))}
-						<Text size="xs" c="dimmed">
-							{m['plugin.summaryLastUpdateNote']({}, opts)}
-						</Text>
-					</Stack>
+							<CopyButton value={copyableUpdateText}>
+								{({ copied, copy }) => (
+									<Tooltip
+										label={
+											copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })
+										}
+									>
+										<ActionIcon
+											size="xs"
+											variant="subtle"
+											color="gray"
+											aria-label={m['plugin.copyUpdateDetails']({}, { locale })}
+											onClick={copy}
+										>
+											{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+										</ActionIcon>
+									</Tooltip>
+								)}
+							</CopyButton>
+						</Group>
+						<div className="plx-pluginWorkbench__issueScroll">
+							<Stack gap={4}>
+								{recentUpdate.details.map((detail, index) => (
+									<Text
+										key={index}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{detail}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
 				) : null}
 
-				{status.issues.length > 0 ? (
-					<Stack gap={4} className="plx-pluginWorkbench__statusIssues">
-						{status.issues.map((issue) => (
-							<Text key={issue.id} size="xs">
-								{issue.message}
+				{blockingIssues.length > 0 ? (
+					<div className="plx-pluginWorkbench__statusIssues" data-severity="error">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Group gap={5} wrap="nowrap">
+								<IconAlertTriangle size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+								<Text size="xs" fw={650} c="red">
+									{blockingIssues.length > 1
+										? m['plugin.blockingErrorCount']({ count: blockingIssues.length }, opts)
+										: m['plugin.blockingError']({}, opts)}
+								</Text>
+							</Group>
+							<CopyButton value={copyableBlockingText}>
+								{({ copied, copy }) => (
+									<Tooltip
+										label={
+											copied
+												? m['common.copied']({}, { locale })
+												: m['plugin.copyError']({}, { locale })
+										}
+									>
+										<ActionIcon
+											size="xs"
+											variant="subtle"
+											color="gray"
+											aria-label={m['plugin.copyError']({}, { locale })}
+											onClick={copy}
+										>
+											{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+										</ActionIcon>
+									</Tooltip>
+								)}
+							</CopyButton>
+						</Group>
+						<div className="plx-pluginWorkbench__issueScroll">
+							<Stack gap={4}>
+								{blockingIssues.map((issue) => (
+									<Text
+										key={issue.id}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{issue.message}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
+				) : null}
+
+				{nonBlockingIssues.length > 0 ? (
+					<div className="plx-pluginWorkbench__statusIssues">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Text size="xs" fw={600} c="dimmed">
+								{m['plugin.diagnostics']({ count: nonBlockingIssues.length }, { locale })}
 							</Text>
-						))}
-					</Stack>
+							<Group gap={4} wrap="nowrap">
+								{hasVerboseNotices && (
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										rightSection={
+											noticesExpanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />
+										}
+										onClick={() => setNoticesExpanded((v) => !v)}
+									>
+										{noticesExpanded
+											? m['plugin.collapse']({}, { locale })
+											: m['plugin.expand']({}, { locale })}
+									</Button>
+								)}
+								<CopyButton value={copyableNoticeText}>
+									{({ copied, copy }) => (
+										<Tooltip
+											label={
+												copied
+													? m['common.copied']({}, { locale })
+													: m['common.copy']({}, { locale })
+											}
+										>
+											<ActionIcon
+												size="xs"
+												variant="subtle"
+												color="gray"
+												aria-label={m['notifications.copyDiagnostics']({}, { locale })}
+												onClick={copy}
+											>
+												{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
+											</ActionIcon>
+										</Tooltip>
+									)}
+								</CopyButton>
+							</Group>
+						</Group>
+						<div
+							className="plx-pluginWorkbench__issueScroll"
+							style={
+								hasVerboseNotices && !noticesExpanded
+									? { maxHeight: 72 }
+									: noticesExpanded
+										? { maxHeight: 320 }
+										: undefined
+							}
+						>
+							<Stack gap={4}>
+								{nonBlockingIssues.map((issue) => (
+									<Text
+										key={issue.id}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{issue.message}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
 				) : null}
 
 				<details className="plx-pluginWorkbench__diagnostics" key={canonicalReference}>

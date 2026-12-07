@@ -68,6 +68,7 @@ export function installHostPluginDiagnostics(ctx: Context): void {
 				)
 			}
 			root.logger.error('Plugin lifecycle operation failed', {
+				plugin: address,
 				pluginReference: formatPluginNodeReference(address),
 				phase: issue.phase,
 				kind: issue.kind,

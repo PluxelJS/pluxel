@@ -239,7 +239,7 @@ export function defaultWorkspaceLayout(
 				type: 'border',
 				location: 'bottom',
 				show: false,
-				size: 260,
+				size: 280,
 				selected: -1,
 				enableDrop: true,
 				children: [{ ...consoleLogsTab }],

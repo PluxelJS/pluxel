@@ -149,6 +149,13 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 				.tailWindow(10)
 				.some((line) => line.msg.includes('owner started')),
 		).toBe(true)
+		host.ctx.logger.error('Plugin lifecycle operation failed', { plugin: fork })
+		manager.flushStores()
+		const store = manager.stores.getOrCreate('default')
+		const matched = store.range({ epoch: store.meta().epoch, limit: 20, filter: { plugin: fork } })
+		expect(
+			matched.ok && matched.lines.some((line) => line.msg === 'Plugin lifecycle operation failed'),
+		).toBe(true)
 		manager.policy.setPluginLevel(fork, 'debug')
 		await manager.policy.flush()
 		failWrite = true

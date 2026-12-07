@@ -289,17 +289,41 @@
 	color: var(--mantine-color-text);
 }
 
-.plx-pluginCatalog__statusPill[data-tone='unavailable'][data-active='true'],
+.plx-pluginCatalog__statusPill[data-tone='unavailable'][data-active='true'][data-empty='true'] {
+	background: transparent;
+	border-color: color-mix(in srgb, var(--plx-border) 78%, transparent);
+	color: var(--mantine-color-dimmed);
+	opacity: 0.62;
+	font-weight: 500;
+}
+
+.plx-pluginCatalog__statusPill[data-tone='unavailable'][data-active='true']:not(
+		[data-empty='true']
+	),
 .plx-pluginCatalog__statusPill[data-tone='attention'][data-active='true'] {
-	background: color-mix(in srgb, var(--mantine-color-red-6) 14%, transparent);
-	border-color: color-mix(in srgb, var(--mantine-color-red-6) 42%, var(--plx-border));
+	background: color-mix(in srgb, var(--mantine-color-red-6) 16%, transparent);
+	border-color: color-mix(in srgb, var(--mantine-color-red-6) 46%, var(--plx-border));
 	color: var(--mantine-color-red-7);
 }
 
+.plx-pluginCatalog__statusPill[data-tone='attention'][data-has-items='true']:not(
+		[data-active='true']
+	) {
+	background: color-mix(in srgb, var(--mantine-color-red-6) 9%, transparent);
+	border-color: color-mix(in srgb, var(--mantine-color-red-6) 34%, var(--plx-border));
+	color: var(--mantine-color-red-7);
+	opacity: 0.96;
+	font-weight: 600;
+}
+
 [data-mantine-color-scheme='dark']
-	.plx-pluginCatalog__statusPill[data-tone='unavailable'][data-active='true'],
+	.plx-pluginCatalog__statusPill[data-tone='unavailable'][data-active='true']:not(
+		[data-empty='true']
+	),
 [data-mantine-color-scheme='dark']
-	.plx-pluginCatalog__statusPill[data-tone='attention'][data-active='true'] {
+	.plx-pluginCatalog__statusPill[data-tone='attention'][data-active='true'],
+[data-mantine-color-scheme='dark']
+	.plx-pluginCatalog__statusPill[data-tone='attention'][data-has-items='true'] {
 	color: var(--mantine-color-red-3);
 }
 

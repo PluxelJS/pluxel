@@ -15,8 +15,11 @@ import {
 import {
 	IconArrowUpRight,
 	IconChevronRight,
+	IconCommand,
 	IconExternalLink,
 	IconPlayerPlay,
+	IconPlugConnected,
+	IconPuzzle,
 	IconSearch,
 } from '@tabler/icons-react'
 import { QueryClientContext } from '@tanstack/react-query'
@@ -118,7 +121,6 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 	const [query, setQuery] = useState('')
 	const [pubFilter, setPubFilter] = useState<'all' | 'ready' | 'pinned'>('all')
 	const compact = props.mode === 'publications'
-	const isEn = locale === 'en'
 	// Focus the command palette input in the first commit, before mounting its result rows.
 	const resultsReady = useDeferredValue(true, !autofocus)
 	useEffect(() => {
@@ -129,6 +131,36 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 		element.addEventListener('keydown', listener)
 		return () => element.removeEventListener('keydown', listener)
 	}, [])
+	useEffect(() => {
+		if (compact) return
+		const element = container.current
+		if (!element) return
+		const clearPrimary = () => {
+			for (const node of element.querySelectorAll<HTMLElement>('[data-palette-primary]')) {
+				node.removeAttribute('data-palette-primary')
+			}
+		}
+		const syncPrimary = () => {
+			clearPrimary()
+			const activeEl = document.activeElement
+			const input = element.querySelector<HTMLElement>('input')
+			if (!activeEl || activeEl === input || !element.contains(activeEl)) {
+				const first = element.querySelector<HTMLElement>(LINK_SELECTOR)
+				first?.setAttribute('data-palette-primary', 'true')
+			}
+		}
+		const frame = requestAnimationFrame(syncPrimary)
+		const onFocusIn = (event: FocusEvent) => {
+			const input = element.querySelector<HTMLElement>('input')
+			if (event.target === input) syncPrimary()
+			else clearPrimary()
+		}
+		element.addEventListener('focusin', onFocusIn)
+		return () => {
+			cancelAnimationFrame(frame)
+			element.removeEventListener('focusin', onFocusIn)
+		}
+	}, [compact, query, resultsReady])
 	useEffect(() => {
 		if (!compact) return
 		const onGlobalKey = (event: KeyboardEvent) => {
@@ -189,9 +221,9 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 						value={pubFilter}
 						onChange={(next) => setPubFilter(next === 'ready' || next === 'pinned' ? next : 'all')}
 						data={[
-							{ value: 'all', label: isEn ? 'All' : '全部' },
-							{ value: 'ready', label: isEn ? 'Ready' : '可用' },
-							{ value: 'pinned', label: isEn ? 'Pinned' : '已固定' },
+							{ value: 'all', label: m['nav.filterAll']({}, opts) },
+							{ value: 'ready', label: m['nav.filterReady']({}, opts) },
+							{ value: 'pinned', label: m['nav.filterPinned']({}, opts) },
 						]}
 					/>
 				)}
@@ -244,7 +276,6 @@ function NavigationResults({
 }: NavigationResultsProps & { session?: WorkspaceSession; panels?: PluginPanelDirectoryState }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const isEn = locale === 'en'
 	const navigation = useWorkbenchNavigation()
 	const management = useOptionalRuntimeManagementClient()
 	const queryClient = useContext(QueryClientContext)
@@ -444,13 +475,13 @@ function NavigationResults({
 		try {
 			await applyPluginLifecycleCommand(management, queryClient, address, 'start')
 			notifyAndRecord({
-				title: isEn ? 'Plugin started' : '插件已启动',
-				message: isEn ? `Started ${ownerLabel}.` : `已启动 ${ownerLabel}。`,
+				title: m['nav.pluginStarted']({}, { locale }),
+				message: m['nav.started']({ ownerLabel }, { locale }),
 				color: 'teal',
 			})
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: isEn ? 'Start failed' : '启动失败',
+				title: m['plugin.status.startFailed']({}, { locale }),
 				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 				color: 'red',
 			})
@@ -500,7 +531,7 @@ function NavigationResults({
 					const metaParts = [
 						!showPluginTag && ownerName && ownerName !== label ? ownerName : null,
 						locationCue && locationCue !== label ? locationCue : null,
-						parameterized ? (isEn ? 'params' : '含参数') : null,
+						parameterized ? m['nav.params']({}, { locale }) : null,
 					].filter(Boolean)
 					const subtitle = metaParts.join(' · ')
 					const canStartOwner = Boolean(
@@ -514,13 +545,9 @@ function NavigationResults({
 					const statusHint = ownerAttention
 						? `${ownerAttention.label}${ownerAttention.message ? `：${ownerAttention.message}` : ''}`
 						: ownerStatus?.lifecycleState === 'running'
-							? isEn
-								? 'Running'
-								: '运行中'
+							? m['catalog.statusRunning']({}, { locale })
 							: ownerStatus?.lifecycleState === 'stopped'
-								? isEn
-									? 'Owner plugin stopped'
-									: '所属插件未运行'
+								? m['nav.ownerPluginStopped']({}, { locale })
 								: undefined
 					return (
 						<NavigationItem
@@ -533,7 +560,7 @@ function NavigationResults({
 								group.label,
 								locationCue,
 								statusHint,
-								standalone ? (isEn ? 'Standalone page' : '独立页面') : undefined,
+								standalone ? m['nav.standalonePage']({}, { locale }) : undefined,
 							]
 								.filter(Boolean)
 								.join('\n')}
@@ -573,13 +600,12 @@ function NavigationResults({
 					{showTool && (
 						<Stack gap={3}>
 							<Text size="xs" c="dimmed" fw={600}>
-								{isEn ? 'Pinned tools' : '固定工具'}
+								{m['nav.pinnedTools']({}, { locale })}
 							</Text>
 							<NavigationItem
-								label={isEn ? 'Plugin directory' : '插件目录'}
-								description={
-									isEn ? 'Show or reopen the plugin directory' : '显示或重新打开插件目录'
-								}
+								label={m['nav.pluginDirectory']({}, { locale })}
+								description={m['nav.showOrReopenThePlugin']({}, { locale })}
+								icon={<IconPuzzle size={15} stroke={1.7} aria-hidden />}
 								onOpen={openTool}
 							/>
 						</Stack>
@@ -588,10 +614,10 @@ function NavigationResults({
 						<Stack
 							gap={3}
 							component="section"
-							aria-label={isEn ? 'Active plugin extensions' : '当前插件扩展'}
+							aria-label={m['nav.activePluginExtensions']({}, { locale })}
 						>
 							<Text size="xs" c="dimmed" fw={600}>
-								{isEn ? 'Active plugin extensions' : '当前插件扩展'}
+								{m['nav.activePluginExtensions']({}, { locale })}
 							</Text>
 							{visiblePanels.map((entry) => {
 								const unavailable = panelUnavailable(entry, panels.running, locale)
@@ -608,7 +634,7 @@ function NavigationResults({
 										{entry.placement.label} · {getPanelRegionLabel(entry.placement.region, locale)}{' '}
 										·{' '}
 										{unavailable ??
-											(opened ? (isEn ? 'Open' : '已打开') : m['common.open']({}, opts))}
+											(opened ? m['nav.open2']({}, { locale }) : m['common.open']({}, opts))}
 									</Button>
 								)
 							})}
@@ -619,26 +645,31 @@ function NavigationResults({
 							<Text size="xs" c="dimmed" fw={600}>
 								{m['notifications.fallbackTitle']({}, opts)}
 							</Text>
-							{visibleBuiltins.map((page) => (
-								<NavigationItem
-									key={page.href}
-									label={page.label}
-									description={page.description}
-									onOpen={() => open(page.href)}
-								/>
-							))}
+							{visibleBuiltins.map((page) => {
+								const PageIcon = page.icon
+								return (
+									<NavigationItem
+										key={page.href}
+										label={page.label}
+										description={page.description}
+										icon={<PageIcon size={15} stroke={1.7} aria-hidden />}
+										onOpen={() => open(page.href)}
+									/>
+								)
+							})}
 						</Stack>
 					)}
 					{visibleCommands.length > 0 && (
 						<Stack gap={3} component="section" aria-label={m['nav.groupCommands']({}, opts)}>
 							<Text size="xs" c="dimmed" fw={600}>
-								{isEn ? 'Commands' : '命令'}
+								{m['nav.commands']({}, { locale })}
 							</Text>
 							{visibleCommands.map((command) => (
 								<NavigationItem
 									key={command.id}
 									label={command.label}
 									description={command.description}
+									icon={<IconCommand size={15} stroke={1.7} aria-hidden />}
 									shortcut={command.shortcut}
 									disabled={command.disabled}
 									onOpen={() => runCommand(command)}
@@ -647,15 +678,12 @@ function NavigationResults({
 						</Stack>
 					)}
 					{mode === 'all' && plugins.error && (
-						<Alert color="red" title={isEn ? 'Failed to load plugins' : '插件列表读取失败'}>
+						<Alert color="red" title={m['nav.failedToLoadPlugins']({}, { locale })}>
 							{plugins.error}
 						</Alert>
 					)}
 					{compact && !plugins.hasSnapshot && plugins.error && (
-						<Alert
-							color="yellow"
-							title={isEn ? 'Failed to load plugin groups' : '插件分组读取失败'}
-						>
+						<Alert color="yellow" title={m['nav.failedToLoadPluginGroups']({}, { locale })}>
 							<Group gap="xs">
 								<Text size="xs">{plugins.error}</Text>
 								<Button size="compact-xs" variant="subtle" onClick={() => void plugins.refetch()}>
@@ -666,7 +694,7 @@ function NavigationResults({
 					)}
 					{mode === 'all' && plugins.isLoading && (
 						<Text size="xs" role="status" c="dimmed">
-							{isEn ? 'Loading plugin directory…' : '正在读取插件目录…'}
+							{m['nav.loadingPluginDirectory']({}, { locale })}
 						</Text>
 					)}
 					{pluginGroups.map((group) => (
@@ -687,6 +715,11 @@ function NavigationResults({
 										label={plugin.label}
 										description={status}
 										compact={compact}
+										icon={
+											!compact ? (
+												<IconPlugConnected size={15} stroke={1.7} aria-hidden />
+											) : undefined
+										}
 										detail={`${plugin.label}
 ${plugin.route}
 ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
@@ -702,11 +735,11 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 					))}
 					{snapshot.state === 'loading' && (
 						<Text size="xs" role="status" c="dimmed">
-							{isEn ? 'Loading application entries…' : '正在读取应用入口…'}
+							{m['nav.loadingApplicationEntries']({}, { locale })}
 						</Text>
 					)}
 					{snapshot.error && (
-						<Alert color="red" title={isEn ? 'Failed to load applications' : '应用入口读取失败'}>
+						<Alert color="red" title={m['nav.failedToLoadApplications']({}, { locale })}>
 							{snapshot.error.message}
 						</Alert>
 					)}
@@ -734,7 +767,7 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 						visibleCommands.length === 0 &&
 						!showTool && (
 							<Text c="dimmed" size="sm">
-								{isEn ? 'No matching entries' : '没有匹配的入口'}
+								{m['nav.noMatchingEntries']({}, { locale })}
 							</Text>
 						)}
 				</Stack>
@@ -744,24 +777,18 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 				onClose={() => setRouteEntry(undefined)}
 				title={
 					routeAction === 'pin'
-						? isEn
-							? 'Pin concrete page to sidebar'
-							: '固定具体页面到侧栏'
-						: isEn
-							? 'Enter concrete page path'
-							: '输入具体页面路径'
+						? m['nav.pinConcretePageToSidebar']({}, { locale })
+						: m['nav.enterConcretePagePath']({}, { locale })
 				}
 				size="sm"
 				centered
 			>
 				<Stack gap="sm">
 					<Text size="sm" c="dimmed">
-						{isEn
-							? 'Replace path parameters with concrete values. This entry still uses the plugin route and authentication.'
-							: '将路径中的参数替换为实际值。此入口仍使用插件声明的路由和认证。'}
+						{m['nav.replacePathParametersWithConcrete']({}, { locale })}
 					</Text>
 					<TextInput
-						label={isEn ? 'Page path' : '页面路径'}
+						label={m['nav.pagePath']({}, { locale })}
 						description={selectedRoute?.compiled.path}
 						value={routePath}
 						onChange={(event) => setRoutePath(event.currentTarget.value)}
@@ -784,9 +811,7 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 					>
 						{routeAction === 'pin'
 							? m['nav.pinToSidebar']({}, opts)
-							: isEn
-								? 'Open page'
-								: '打开页面'}
+							: m['nav.openPage']({}, { locale })}
 					</Button>
 				</Stack>
 			</Modal>
@@ -798,6 +823,7 @@ function NavigationItem({
 	label,
 	description,
 	compactSubtitle,
+	icon,
 	onOpen,
 	onStartOwner,
 	startingOwner = false,
@@ -818,6 +844,7 @@ function NavigationItem({
 	label: string
 	description: string
 	compactSubtitle?: string
+	icon?: ReactNode
 	onOpen(): void
 	onStartOwner?: () => void
 	startingOwner?: boolean
@@ -836,7 +863,6 @@ function NavigationItem({
 	disabled?: boolean
 }) {
 	const locale = useOptionalAppLocale()
-	const isEn = locale === 'en'
 	const title = detail ?? `${label} · ${description}`
 	const pin = onTogglePin && (
 		<SidebarPinButton label={label} pinned={pinned} onToggle={onTogglePin} />
@@ -852,6 +878,10 @@ function NavigationItem({
 			leftSection={
 				compact && statusTone ? (
 					<span className="plx-workspace-navigation__status" data-tone={statusTone} aria-hidden />
+				) : !compact && icon ? (
+					<span className="plx-workspace-navigation__paletteIcon" aria-hidden>
+						{icon}
+					</span>
 				) : undefined
 			}
 			variant={active ? 'light' : 'subtle'}
@@ -901,11 +931,7 @@ function NavigationItem({
 		<Group gap={2} wrap="nowrap" className="plx-workspace-navigation__item">
 			{compact && pin}
 			{configTarget && (
-				<PluginConfigurationButton
-					owner={configTarget.node}
-					label={configTarget.displayName}
-					appearance={compact ? 'tag' : 'icon'}
-				/>
+				<PluginConfigurationButton owner={configTarget.node} label={configTarget.displayName} />
 			)}
 			{compact ? (
 				<Tooltip
@@ -927,14 +953,14 @@ function NavigationItem({
 				</span>
 			)}
 			{onStartOwner && (
-				<Tooltip label={isEn ? 'Start owner plugin' : '启动所属插件'}>
+				<Tooltip label={m['nav.startOwnerPlugin']({}, { locale })}>
 					<ActionIcon
 						size="sm"
 						variant="light"
 						color="teal"
 						loading={startingOwner}
 						className="plx-workspace-navigation__startOwner"
-						aria-label={isEn ? `Start plugin for ${label}` : `启动 ${label} 所属插件`}
+						aria-label={m['nav.startPluginFor']({ label }, { locale })}
 						onClick={onStartOwner}
 					>
 						<IconPlayerPlay size={13} aria-hidden />
@@ -942,13 +968,13 @@ function NavigationItem({
 				</Tooltip>
 			)}
 			{onOpenNewTab && (
-				<Tooltip label={isEn ? 'Open in new tab' : '在新标签页打开'}>
+				<Tooltip label={m['apps.openInNewTab']({}, { locale })}>
 					<ActionIcon
 						size="sm"
 						variant="subtle"
 						color="gray"
 						className="plx-workspace-navigation__newTab"
-						aria-label={isEn ? `Open ${label} in new tab` : `在新标签页打开 ${label}`}
+						aria-label={m['apps.openInNewTab2']({ label }, { locale })}
 						onClick={onOpenNewTab}
 					>
 						<IconExternalLink size={14} aria-hidden />
