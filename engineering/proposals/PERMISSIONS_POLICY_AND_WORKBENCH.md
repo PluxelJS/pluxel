@@ -62,8 +62,8 @@
 
 纯冷路径元数据扩展，不进入 `ActionSlot` / `ScopeTable` 裁决路径，确保 `descriptions === 0` 基准约束不变：
 
-- `definePerm.scope(key, type, options?)`：支持可选 `{ label?: ActionDescription; description?: ActionDescription }`。
-- `definePerm.actions({ ... })`：条目支持可选 `scopes?: readonly ScopeDefinition<any>[]`，声明动作常用作用域维度。
+- 插件权限声明中的维度支持可选的 `label` 和 `description`。
+- 动作条目可以引用常用作用域维度。当前声明方式见[权限用法](../../docs/plugins/permissions.md#在业务方法中裁决)。
 - `ScopeCatalog.list()` / `PermissionScope` 透传可选 `label`、`description`；`PermissionAction` 透传可选 `scopes?: readonly string[]`。缺省时省略对应字段，保持最小载荷。
 
 ### 三、统一管理 API 与 Workbench RPC（`plugins/permissions`）

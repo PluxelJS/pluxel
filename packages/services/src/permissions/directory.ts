@@ -28,7 +28,7 @@ import {
 	sameActions,
 	type ActionIndex,
 } from './catalog'
-import { isWellFormedText, requireFields, type ScopeValue, type ScopeValueFor } from './codec'
+import { isWellFormedText, requireFields } from './codec'
 import {
 	isSignalAborted,
 	replaceContextSignal,
@@ -36,19 +36,21 @@ import {
 	throwIfSignalAborted,
 } from './context'
 import {
-	assertActionDeclaration,
 	assertPluginDeclaration,
-	assertScopeTableDeclaration,
-	requireScopeDefMeta,
 	type ActionTableDef,
-	type ActionTableShape,
 	type PluginPermissionDeclaration,
 	type ScopeDef,
+	type ScopeOptions,
 	type ScopeTableDef,
-	type ScopeTableInput,
+	type ScopeTypes,
 } from './definition'
 import { ScopeRegistry, type ScopeRegistration } from './scope'
-import { PermissionEngineError, type Perm, type PermissionEngine } from './token'
+import {
+	PermissionEngineError,
+	type Perm,
+	type PermissionEngine,
+	type RegisteredPermissions,
+} from './token'
 import { ProtectedOperationConstructor } from './operation'
 import { operationIssuer } from '../commands/operation'
 
@@ -64,7 +66,8 @@ type Owner = {
 	readonly generation: Generation
 	readonly lifetime: OwnerInvocationLifetime
 	readonly definitionKey: string
-	readonly scopes: Map<string, ScopeRegistration>
+	registered: boolean
+	scopes: ScopeIndex
 	actions: Map<string, ActionRegistration>
 	forwarding?: {
 		readonly providerSignal: AbortSignal
@@ -84,15 +87,15 @@ type ScopeIndex = Map<string, ScopeRegistration>
 type Prepared = {
 	readonly publication: CoreCommitPublication
 	readonly started: readonly Generation[]
-	readonly actionOwners: ReadonlySet<Owner>
+	readonly registeredOwners: ReadonlySet<Owner>
 	readonly actions: ActionIndex
 	readonly newScopes: ScopeIndex
 	readonly newOrdinals: readonly (readonly [string, string, number])[]
 	readonly nextActionOrdinal: number
 	readonly bindings: readonly (readonly [ActionRegistration, PermissionEngine.Action])[]
 	readonly provider?: Provider
-	scopes: ScopeIndex
-	catalog: PermissionCatalog
+	readonly scopes: ScopeIndex
+	readonly catalog: PermissionCatalog
 }
 
 type CrossPluginTarget = { readonly kind: 'cross-plugin'; readonly target: object }
@@ -179,6 +182,26 @@ function actionConflict(definition: string, action: string): TypeError {
 	return new TypeError(`Conflicting declarations for permission ${definition} ${action}`)
 }
 
+function sameScope(left: ScopeRegistration, right: ScopeRegistration): boolean {
+	return (
+		left.key === right.key && left.label === right.label && left.description === right.description
+	)
+}
+
+function validateDefaultTexts({ label, description }: ScopeOptions, target: string): void {
+	for (const [field, text] of Object.entries({ label, description })) {
+		if (typeof text !== 'function') continue
+		try {
+			const resolved = text()
+			if (isWellFormedText(resolved)) continue
+			observeAsyncRead(resolved)
+			throw new TypeError('Expected a non-empty, well-formed string')
+		} catch (cause) {
+			throw new TypeError(`Invalid default ${field} for ${target}`, { cause })
+		}
+	}
+}
+
 function indexActions(
 	index: ActionIndex,
 	owner: Owner,
@@ -195,27 +218,7 @@ function indexActions(
 		if (prior && sameAction(prior, action)) {
 			actions.set(name, prior)
 		} else if (assignOrdinal) {
-			actions.set(
-				name,
-				Object.freeze(
-					action.scopes
-						? {
-								definition: action.definition,
-								ordinal: assignOrdinal(key, name),
-								action: action.action,
-								description: action.description,
-								defaultEffect: action.defaultEffect,
-								scopes: action.scopes,
-							}
-						: {
-								definition: action.definition,
-								ordinal: assignOrdinal(key, name),
-								action: action.action,
-								description: action.description,
-								defaultEffect: action.defaultEffect,
-							},
-				),
-			)
+			actions.set(name, Object.freeze({ ...action, ordinal: assignOrdinal(key, name) }))
 		} else {
 			actions.set(name, action)
 		}
@@ -237,13 +240,10 @@ export class PermissionDirectory {
 	readonly #registry = new ScopeRegistry()
 	readonly #actionOrdinals = new Map<string, Map<string, number>>()
 	#nextActionOrdinal = 0
-	#actionOwners: ReadonlySet<Owner> = new Set()
+	#registeredOwners: ReadonlySet<Owner> = new Set()
 	#actions: ActionIndex = new Map()
 	#scopes: ScopeIndex = new Map()
-	readonly #state: DirectoryState = {
-		catalog: new PermissionCatalog(0, this.#registry.snapshot(this.#scopes), this.#actions),
-		activeProvider: undefined,
-	}
+	readonly #state: DirectoryState
 	#reservation?: Provider
 	#settled?: {
 		readonly operation: CoreGenerationSettlement['operation']
@@ -251,7 +251,21 @@ export class PermissionDirectory {
 	}
 	#prepared?: Prepared
 
-	constructor(private readonly inMemory: InMemoryDecision | undefined) {}
+	constructor(
+		private readonly inMemory: InMemoryDecision | undefined,
+		rootScopes: readonly ScopeDef<any>[],
+	) {
+		for (const definition of rootScopes) {
+			validateDefaultTexts(definition, `permission scope ${definition.scopeId}`)
+			const scope = this.#registry.reserve(definition)
+			this.#registry.commit(scope)
+			this.#scopes.set(scope.scopeId, scope)
+		}
+		this.#state = {
+			catalog: new PermissionCatalog(0, this.#registry.snapshot(this.#scopes), this.#actions),
+			activeProvider: undefined,
+		}
+	}
 
 	perm(ctx: Context): Perm {
 		const owner = ctx.pluginInfo ? this.#owner(ctx as PluginContext) : undefined
@@ -273,9 +287,6 @@ export class PermissionDirectory {
 					(caller) => this.#accessHandle(publisher, caller),
 				)
 			},
-			registerActions: (declaration) => this.#registerActions(owner, declaration),
-			registerScope: (definition) => this.#registerScope(owner, definition),
-			registerScopes: (table) => this.#registerScopes(owner, table),
 			register: (declaration) => this.#register(owner, declaration),
 			can: (target, context) => {
 				try {
@@ -361,6 +372,7 @@ export class PermissionDirectory {
 			generation,
 			lifetime,
 			definitionKey: formatPluginDefinitionReference(ctx.pluginInfo.definitionAddress),
+			registered: false,
 			actions: new Map(),
 			scopes: new Map(),
 		}
@@ -389,251 +401,82 @@ export class PermissionDirectory {
 		return owner
 	}
 
-	#registerActions<const T extends ActionTableShape>(
+	#register<Scopes extends ScopeTypes, Actions extends string | number>(
 		candidate: Owner | undefined,
-		declaration: ActionTableDef<T>,
-	): { readonly [K in keyof T]: Perm.Handle<T[K]['action']> } {
+		declaration: PluginPermissionDeclaration<Scopes, Actions>,
+	): RegisteredPermissions<Scopes, Actions> {
 		const owner = this.#requireOwner(candidate)
 		this.#assertInitializing(owner)
-		const meta = assertActionDeclaration(declaration)
-		const resolved = meta.owner()
-		if (resolved.definitionKey !== owner.definitionKey) {
+		if (owner.registered) {
 			throw new TypeError(
-				`Plugin ${owner.definitionKey} cannot register actions owned by ${resolved.definitionKey}`,
+				`Plugin ${owner.definitionKey} may register permissions only once per generation`,
 			)
 		}
-		const entries = Object.entries(declaration as ActionTableDef)
-		for (const [, { action, description }] of entries) {
-			if (typeof description !== 'function' || owner.actions.has(action)) continue
-			try {
-				if (isWellFormedText(description())) continue
-				throw new TypeError('Description must be a non-empty, well-formed string')
-			} catch (cause) {
+
+		const scopes: ScopeIndex = new Map()
+		owner.registered = true
+		try {
+			const declaredOwner = assertPluginDeclaration(declaration).owner()
+			if (declaredOwner.definitionKey !== owner.definitionKey) {
 				throw new TypeError(
-					`Invalid default description for permission ${owner.definitionKey} ${action}`,
-					{
-						cause,
-					},
+					`Plugin ${owner.definitionKey} cannot register permissions owned by ${declaredOwner.definitionKey}`,
 				)
 			}
-		}
-		const actions = new Map(owner.actions)
-		const handles: [string, Perm.Handle][] = []
-		for (const [member, input] of entries) {
-			const { action, defaultEffect } = input
-			let scopeIds: readonly string[] | undefined
-			if (input.scopes && input.scopes.length > 0) {
-				const unique: string[] = []
-				const seen = new Set<string>()
-				for (const scope of input.scopes) {
-					const id = scope.scopeId
-					if (seen.has(id)) continue
-					seen.add(id)
-					unique.push(id)
-				}
-				scopeIds = Object.freeze(unique)
+
+			const scopeDefs = Object.values(declaration.scopes as ScopeTableDef)
+			const actionDefs = Object.values(declaration.actions as ActionTableDef)
+			for (const scope of scopeDefs) {
+				validateDefaultTexts(scope, `permission scope ${scope.scopeId}`)
 			}
-			let entry = actions.get(action)
-			if (entry) {
-				const candidateAction: PermissionEngine.Action = scopeIds
-					? {
-							definition: entry.action.definition,
-							ordinal: entry.action.ordinal,
-							action,
-							description: input.description,
-							defaultEffect,
-							scopes: scopeIds,
-						}
-					: {
-							definition: entry.action.definition,
-							ordinal: entry.action.ordinal,
-							action,
-							description: input.description,
-							defaultEffect,
-						}
-				if (!sameAction(entry.action, candidateAction)) {
-					throw actionConflict(owner.definitionKey, action)
-				}
-			} else {
-				const definition = owner.generation.ctx.pluginInfo.definitionAddress
-				entry = ActionHandle.register(
+			for (const action of actionDefs) {
+				validateDefaultTexts(action, `permission ${owner.definitionKey} ${action.action}`)
+			}
+			this.#assertInitializing(owner)
+
+			const keys: [string, ScopeRegistration['key']][] = []
+			for (const definition of scopeDefs) {
+				const scope = this.#registry.reserve(definition)
+				scopes.set(scope.scopeId, scope)
+				const existing = this.#scopes.get(scope.scopeId)
+				if (existing && existing.key !== scope.key) throw scopeConflict(existing, scope)
+				keys.push([definition.key, scope.key])
+			}
+
+			const definition = owner.generation.ctx.pluginInfo.definitionAddress
+			const actions = new Map<string, ActionRegistration>()
+			const handles: [string, Perm.Handle][] = []
+			for (const input of actionDefs) {
+				const { action, label, description, defaultEffect } = input
+				const scopeIds =
+					input.scopes && Object.freeze([...new Set(input.scopes.map((scope) => scope.scopeId))])
+				const entry = ActionHandle.register(
 					owner,
-					Object.freeze(
-						scopeIds
-							? {
-									definition,
-									ordinal: -1,
-									action,
-									description: input.description,
-									defaultEffect,
-									scopes: scopeIds,
-								}
-							: {
-									definition,
-									ordinal: -1,
-									action,
-									description: input.description,
-									defaultEffect,
-								},
-					),
+					Object.freeze({
+						definition,
+						ordinal: -1,
+						action,
+						description,
+						defaultEffect,
+						...(label !== undefined && { label }),
+						...(scopeIds !== undefined && { scopes: scopeIds }),
+					}),
 				)
 				actions.set(action, entry)
+				handles.push([action, entry.handle])
 			}
-			handles.push([member, entry.handle])
-		}
-		owner.actions = actions
-		return Object.freeze(Object.fromEntries(handles)) as {
-			readonly [K in keyof T]: Perm.Handle<T[K]['action']>
-		}
-	}
-
-	#registerScope<T extends ScopeValue, K extends string = string>(
-		owner: Owner | undefined,
-		definition: ScopeDef<T, K>,
-	): Perm.ScopeKey<T, K> {
-		const meta = requireScopeDefMeta(definition)
-		if (owner) {
 			this.#assertInitializing(owner)
-			if (!meta.owner) {
-				throw new TypeError(
-					`Plugin ${owner.definitionKey} cannot register Host-root scope ${definition.key}`,
-				)
-			}
-			const resolved = meta.owner()
-			if (resolved.definitionKey !== owner.definitionKey) {
-				throw new TypeError(
-					`Plugin ${owner.definitionKey} cannot register scope ${definition.key} owned by ${resolved.definitionKey}`,
-				)
-			}
-		} else {
-			if (meta.owner) {
-				throw new TypeError(
-					`Host root cannot register plugin-owned scope ${definition.scopeId}; use definePerm.rootScope`,
-				)
-			}
-		}
-		const scope = this.#registry.reserve(definition)
-		let retained = false
-		try {
-			const existing = this.#scopes.get(scope.scopeId)
-			if (existing && existing !== scope) throw scopeConflict(existing, scope)
-			if (owner) {
-				const prior = owner.scopes.get(scope.scopeId)
-				if (prior && prior !== scope) throw scopeConflict(prior, scope)
-				if (!prior) {
-					owner.scopes.set(scope.scopeId, scope)
-					retained = true
-				}
-			} else if (!existing) {
-				this.#registerRootScope(scope)
-			}
-			return scope.key
-		} finally {
-			if (!retained) this.#registry.release(scope)
-		}
-	}
-
-	#registerScopes<const T extends ScopeTableInput>(
-		candidate: Owner | undefined,
-		table: ScopeTableDef<T>,
-	): { readonly [K in keyof T]: Perm.ScopeKey<ScopeValueFor<T[K]['type']>, T[K]['key']> } {
-		const owner = this.#requireOwner(candidate)
-		this.#assertInitializing(owner)
-		const meta = assertScopeTableDeclaration(table)
-		const resolved = meta.owner()
-		if (resolved.definitionKey !== owner.definitionKey) {
-			throw new TypeError(
-				`Plugin ${owner.definitionKey} cannot register scopes owned by ${resolved.definitionKey}`,
-			)
-		}
-		const entries = Object.entries(table as ScopeTableDef)
-		const reserved: [string, ScopeRegistration, boolean][] = []
-		const keys: [string, Perm.ScopeKey<ScopeValue>][] = []
-		const staged = new Map<string, ScopeRegistration>()
-		try {
-			for (const [member, def] of entries) {
-				const scope = this.#registry.reserve(def)
-				let retained = false
-				try {
-					const existing = this.#scopes.get(scope.scopeId)
-					if (existing && existing !== scope) throw scopeConflict(existing, scope)
-					const prior = staged.get(scope.scopeId) ?? owner.scopes.get(scope.scopeId)
-					if (prior && prior !== scope) throw scopeConflict(prior, scope)
-					if (!prior) {
-						staged.set(scope.scopeId, scope)
-						retained = true
-					}
-					reserved.push([member, scope, retained])
-					keys.push([member, scope.key])
-				} catch (error) {
-					if (!retained) this.#registry.release(scope)
-					throw error
-				}
-			}
-			for (const [, scope, retained] of reserved) {
-				if (retained) owner.scopes.set(scope.scopeId, scope)
-				else this.#registry.release(scope)
-			}
+			const registered = Object.freeze({
+				scopes: Object.freeze(Object.fromEntries(keys)),
+				actions: Object.freeze(Object.fromEntries(handles)),
+			})
+			owner.scopes = scopes
+			owner.actions = actions
+			return registered as RegisteredPermissions<Scopes, Actions>
 		} catch (error) {
-			for (const [, scope] of reserved) this.#registry.release(scope)
+			for (const scope of scopes.values()) this.#registry.release(scope)
+			owner.registered = false
 			throw error
 		}
-		return Object.freeze(Object.fromEntries(keys)) as unknown as {
-			readonly [K in keyof T]: Perm.ScopeKey<ScopeValueFor<T[K]['type']>, T[K]['key']>
-		}
-	}
-
-	#register<const S extends ScopeTableInput, const A extends ActionTableShape>(
-		candidate: Owner | undefined,
-		declaration: PluginPermissionDeclaration<S, A>,
-	): {
-		readonly scopes: {
-			readonly [K in keyof S]: Perm.ScopeKey<ScopeValueFor<S[K]['type']>, S[K]['key']>
-		}
-		readonly actions: { readonly [K in keyof A]: Perm.Handle<A[K]['action']> }
-	} {
-		const owner = this.#requireOwner(candidate)
-		this.#assertInitializing(owner)
-		const meta = assertPluginDeclaration(declaration)
-		const resolved = meta.owner()
-		if (resolved.definitionKey !== owner.definitionKey) {
-			throw new TypeError(
-				`Plugin ${owner.definitionKey} cannot register permissions owned by ${resolved.definitionKey}`,
-			)
-		}
-		const previousScopes = new Set(owner.scopes.keys())
-		const scopes = this.#registerScopes(owner, declaration.scopes)
-		try {
-			const actions = this.#registerActions(owner, declaration.actions)
-			return Object.freeze({ scopes, actions })
-		} catch (error) {
-			for (const [scopeId, registration] of owner.scopes) {
-				if (!previousScopes.has(scopeId)) {
-					owner.scopes.delete(scopeId)
-					this.#registry.release(registration)
-				}
-			}
-			throw error
-		}
-	}
-
-	#registerRootScope(scope: ScopeRegistration): void {
-		for (const owner of this.#settled?.owners ?? []) {
-			const reserved = owner.scopes.get(scope.scopeId)
-			if (!owner.lifetime.closed && reserved && reserved !== scope) {
-				throw scopeConflict(reserved, scope)
-			}
-		}
-		const scopes = new Map(this.#scopes).set(scope.scopeId, scope)
-		const catalog = new PermissionCatalog(
-			this.#state.catalog.catalogRevision + 1,
-			this.#registry.snapshot(scopes),
-			this.#actions,
-		)
-		this.#registry.commit(scope)
-		this.#scopes = scopes
-		this.#state.catalog = catalog
-		if (this.#prepared) this.#prepareCatalog(this.#prepared)
 	}
 
 	#settle(settlement: CoreGenerationSettlement): readonly CoreGenerationRejection[] {
@@ -644,14 +487,18 @@ export class PermissionDirectory {
 			const owner = this.#generations.get(ctx)?.owner
 			if (!owner || (owner.actions.size === 0 && owner.scopes.size === 0)) continue
 			candidates.push(owner)
-			if (owner.actions.size > 0) definitions.add(owner.definitionKey)
+			definitions.add(owner.definitionKey)
 		}
 		const scopes: ScopeIndex = new Map()
 		const actions: ActionIndex = new Map()
+		const indexOwner = (owner: Owner) => {
+			if (!definitions.has(owner.definitionKey)) return
+			indexActions(actions, owner)
+			for (const [scopeId, scope] of owner.scopes) scopes.set(scopeId, scope)
+		}
 		if (definitions.size > 0) {
-			for (const owner of this.#actionOwners) {
-				if (definitions.has(owner.definitionKey) && !stopped.has(owner.generation.ctx))
-					indexActions(actions, owner)
+			for (const owner of this.#registeredOwners) {
+				if (!owner.lifetime.closed && !stopped.has(owner.generation.ctx)) indexOwner(owner)
 			}
 		}
 		const accepted = new Set<Owner>()
@@ -660,15 +507,16 @@ export class PermissionDirectory {
 		for (const owner of prior) {
 			if (owner.lifetime.closed || stopped.has(owner.generation.ctx)) continue
 			accepted.add(owner)
-			if (definitions.has(owner.definitionKey)) indexActions(actions, owner)
-			for (const [scopeId, scope] of owner.scopes) scopes.set(scopeId, scope)
+			indexOwner(owner)
 		}
 		const rejected: CoreGenerationRejection[] = []
 		for (const owner of candidates) {
 			try {
 				for (const [scopeId, scope] of owner.scopes) {
-					const existing = scopes.get(scopeId) ?? this.#scopes.get(scopeId)
-					if (existing && existing !== scope) throw scopeConflict(existing, scope)
+					const installed = this.#scopes.get(scopeId)
+					if (installed && installed.key !== scope.key) throw scopeConflict(installed, scope)
+					const active = scopes.get(scopeId)
+					if (active && !sameScope(active, scope)) throw scopeConflict(active, scope)
 				}
 				const definition = actions.get(owner.definitionKey)
 				for (const [name, { action }] of owner.actions) {
@@ -681,8 +529,7 @@ export class PermissionDirectory {
 				continue
 			}
 			accepted.add(owner)
-			indexActions(actions, owner)
-			for (const [scopeId, scope] of owner.scopes) scopes.set(scopeId, scope)
+			indexOwner(owner)
 		}
 		this.#settled = { operation: settlement.operation, owners: accepted }
 		return rejected
@@ -690,32 +537,35 @@ export class PermissionDirectory {
 
 	#prepare(publication: CoreCommitPublication): void {
 		const started = publication.started.map((ctx) => this.#generation(ctx))
-		let actionOwners: Set<Owner> | undefined
+		let registeredOwners: Set<Owner> | undefined
 		const changedDefinitions = new Set<string>()
 		const newScopes: ScopeIndex = new Map()
+		let scopes = this.#scopes
 		for (const ctx of publication.stopped) {
 			const owner = this.#generations.get(ctx)?.owner
-			if (owner && this.#actionOwners.has(owner)) {
-				actionOwners ??= new Set(this.#actionOwners)
-				actionOwners.delete(owner)
-				changedDefinitions.add(owner.definitionKey)
+			if (owner && this.#registeredOwners.has(owner)) {
+				registeredOwners ??= new Set(this.#registeredOwners)
+				registeredOwners.delete(owner)
+				if (owner.actions.size > 0) changedDefinitions.add(owner.definitionKey)
 			}
 		}
 		for (const { owner } of started) {
-			if (!owner) continue
-			if (owner.actions.size > 0) {
-				actionOwners ??= new Set(this.#actionOwners)
-				actionOwners.add(owner)
-				changedDefinitions.add(owner.definitionKey)
-			}
+			if (!owner || (owner.actions.size === 0 && owner.scopes.size === 0)) continue
+			registeredOwners ??= new Set(this.#registeredOwners)
+			registeredOwners.add(owner)
+			if (owner.actions.size > 0) changedDefinitions.add(owner.definitionKey)
 			for (const [scopeId, scope] of owner.scopes) {
-				if (!this.#scopes.has(scopeId)) newScopes.set(scopeId, scope)
+				const previous = scopes.get(scopeId)
+				if (previous && sameScope(previous, scope)) continue
+				if (scopes === this.#scopes) scopes = new Map(scopes)
+				scopes.set(scopeId, scope)
+				if (!previous) newScopes.set(scopeId, scope)
 			}
 		}
 		let actions = this.#actions
 		const newOrdinals: [string, string, number][] = []
 		let nextActionOrdinal = this.#nextActionOrdinal
-		if (actionOwners) {
+		if (registeredOwners && changedDefinitions.size > 0) {
 			const stagedOrdinals = new Map<string, Map<string, number>>()
 			const assignOrdinal = (definitionKey: string, name: string): number => {
 				const existing =
@@ -731,7 +581,8 @@ export class PermissionDirectory {
 				return ordinal
 			}
 			const next: ActionIndex = new Map()
-			for (const owner of actionOwners) {
+			for (const owner of registeredOwners) {
+				if (owner.actions.size === 0) continue
 				const key = owner.definitionKey
 				if (changedDefinitions.has(key)) indexActions(next, owner, this.#actions, assignOrdinal)
 				else if (!next.has(key)) next.set(key, this.#actions.get(key)!)
@@ -751,37 +602,27 @@ export class PermissionDirectory {
 			(reservation === this.#state.activeProvider || started.includes(reservation.owner.generation))
 				? reservation
 				: undefined
-		const prepared: Prepared = {
+		const catalog =
+			actions === this.#actions && scopes === this.#scopes
+				? this.#state.catalog
+				: new PermissionCatalog(
+						this.#state.catalog.catalogRevision + 1,
+						scopes === this.#scopes ? this.#state.catalog.scopes : this.#registry.snapshot(scopes),
+						actions,
+					)
+		this.#prepared = {
 			publication,
 			started,
-			actionOwners: actionOwners ?? this.#actionOwners,
+			registeredOwners: registeredOwners ?? this.#registeredOwners,
 			actions,
 			newScopes,
 			newOrdinals,
 			nextActionOrdinal,
 			bindings,
 			provider,
-			scopes: this.#scopes,
-			catalog: this.#state.catalog,
+			scopes,
+			catalog,
 		}
-		this.#prepareCatalog(prepared)
-		this.#prepared = prepared
-	}
-
-	#prepareCatalog(prepared: Prepared): void {
-		// A root registration between preparation and publication updates both projections.
-		const pending = [...prepared.newScopes].filter(([scopeId]) => !this.#scopes.has(scopeId))
-		prepared.scopes = pending.length > 0 ? new Map([...this.#scopes, ...pending]) : this.#scopes
-		prepared.catalog =
-			prepared.actions === this.#actions && prepared.scopes === this.#scopes
-				? this.#state.catalog
-				: new PermissionCatalog(
-						this.#state.catalog.catalogRevision + 1,
-						prepared.scopes === this.#scopes
-							? this.#state.catalog.scopes
-							: this.#registry.snapshot(prepared.scopes),
-						prepared.actions,
-					)
 	}
 
 	#publish(publication: CoreCommitPublication): undefined {
@@ -798,7 +639,7 @@ export class PermissionDirectory {
 		this.#nextActionOrdinal = prepared.nextActionOrdinal
 		for (const [registration, action] of prepared.bindings) registration.action = action
 		for (const generation of prepared.started) generation.phase = 'committed'
-		this.#actionOwners = prepared.actionOwners
+		this.#registeredOwners = prepared.registeredOwners
 		this.#actions = prepared.actions
 		this.#scopes = prepared.scopes
 		this.#state.catalog = prepared.catalog

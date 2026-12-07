@@ -6,6 +6,7 @@ import {
 	definePerm,
 	formatScopeId,
 	parseScopeId,
+	permissions,
 	type ActionDef,
 	type ActionPatternDef,
 	type Perm,
@@ -19,36 +20,44 @@ declare class ReportPlugin extends BasePlugin {}
 declare class DiscordPlugin extends BasePlugin {}
 
 const tenantScope = definePerm.rootScope('tenant', String)
-const reportProject = definePerm.scope(ReportPlugin, 'report.project', String)
+permissions({ scopes: [tenantScope] })
+
 const discordPerms = definePerm.plugin(DiscordPlugin, {
 	scopes: {
-		channel: { key: 'channel', type: BigInt },
+		channel: { type: BigInt },
 	},
 	actions: {
-		send: {
-			action: 'message.send',
+		'message.send': {
 			description: 'Send message',
 			defaultEffect: 'deny',
 			scopes: ['channel', tenantScope],
 		},
 	},
 })
-const actions = definePerm.actions(ReportPlugin, {
-	exportDetails: {
-		action: 'report.export-details',
-		description: 'Export details',
-		defaultEffect: 'deny',
-		scopes: [reportProject, discordPerms.scopes.channel],
+const reportPerms = definePerm.plugin(ReportPlugin, {
+	scopes: {
+		'report.project': {
+			type: String,
+			label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project'),
+		},
+	},
+	actions: {
+		'report.export-details': {
+			label: (locale) => (locale === 'zh-CN' ? '导出' : 'Export'),
+			description: 'Export details',
+			defaultEffect: 'deny',
+			scopes: ['report.project', discordPerms.scopes.channel],
+		},
 	},
 })
+const reportProject = reportPerms.scopes['report.project']
 
 definePerm.plugin(DiscordPlugin, {
 	scopes: {
-		channel: { key: 'channel', type: BigInt },
+		channel: { type: BigInt },
 	},
 	actions: {
-		bad: {
-			action: 'message.bad',
+		'message.bad': {
 			description: 'Bad',
 			defaultEffect: 'deny',
 			// @ts-expect-error Unknown local scope name is rejected at compile time.
@@ -57,42 +66,38 @@ definePerm.plugin(DiscordPlugin, {
 	},
 })
 
-export async function permissionTypes(perm: Perm) {
-	const project = perm.registerScope(reportProject)
-	const channel = perm.registerScope(discordPerms.scopes.channel)
-	const registered = perm.register(discordPerms)
-	const channelFromPlugin: Perm.ScopeKey<bigint, 'channel'> = registered.scopes.channel
-	const sendHandle: Perm.Handle<'message.send'> = registered.actions.send
-	const sendDef: ActionDef<'message.send'> = discordPerms.actions.send
+export async function permissionTypes(perm: Perm, discord: Perm) {
+	const {
+		actions: handles,
+		scopes: { 'report.project': project },
+	} = perm.register(reportPerms)
+	const registered = discord.register(discordPerms)
+	const channel: Perm.ScopeKey<bigint, 'channel'> = registered.scopes.channel
+	const sendHandle: Perm.Handle<'message.send'> = registered.actions['message.send']
+	const sendDef: ActionDef<'message.send'> = discordPerms.actions['message.send']
 	const modPattern: ActionPatternDef = discordPerms.pattern('message.*')
 	const allPattern: ActionPatternDef = discordPerms.all
-	const standalonePattern: ActionPatternDef = definePerm.pattern(ReportPlugin, 'report.*')
+	const reportPattern: ActionPatternDef = reportPerms.pattern('report.*')
 	const declCheck: PluginPermissionDeclaration = discordPerms
 	const scopeId: string = formatScopeId(ReportPlugin.address(), 'report.project')
 	const parsed: ScopeAddress = parseScopeId(scopeId)
 
-	const entries: readonly Perm.ScopeEntry[] = [
-		[project, 'A'],
-		[channel, 7n],
-		discordPerms.scopes.channel.of(9n),
-		project.of('B'),
-	]
+	const entries: readonly Perm.ScopeEntry[] = [[project, 'A'], channel.of(7n)]
 	const context = createContext('discord:42', { scopes: entries })
-	const handles = perm.registerActions(actions)
-	const action: 'report.export-details' = handles.exportDetails.action
+	const action: 'report.export-details' = handles['report.export-details'].action
 	const value: bigint | undefined = context
 		.with([project, 'A'], [channel, 7n])
 		.get(discordPerms.scopes.channel)
 	const selector: Perm.ScopeSelector = allOf(
 		reportProject.eq('A'),
 		discordPerms.scopes.channel.oneOf([1n, 2n]),
-		project.eq('B'),
+		tenantScope.eq('acme'),
 	)
-	await perm.can(handles.exportDetails, context)
-	await perm.can(actions.exportDetails, context)
-	await perm.can(discordPerms.actions.send, context)
+	await perm.can(handles['report.export-details'], context)
+	await perm.can(reportPerms.actions['report.export-details'], context)
+	await perm.can(discordPerms.actions['message.send'], context)
 	const report = perm.protect({
-		action: handles.exportDetails,
+		action: handles['report.export-details'],
 		scope: { key: reportProject, fromInput: 'project' },
 		execute: ({ project }: { project: string }, run) => {
 			run.signal.throwIfAborted()
@@ -128,17 +133,17 @@ export async function permissionTypes(perm: Perm) {
 	// @ts-expect-error A static ScopeDef's value parameter must remain invariant.
 	const mixedDef: ScopeDef<string | bigint> = discordPerms.scopes.channel
 	// @ts-expect-error An authorized business operation requires context.
-	await perm.can(handles.exportDetails)
+	await perm.can(handles['report.export-details'])
 	perm.protect({
 		// @ts-expect-error Protected operations require an owner-bound handle, not a static ActionDef.
-		action: actions.exportDetails,
+		action: reportPerms.actions['report.export-details'],
 		execute: () => Result.ok('nope'),
 	})
 	const view = await perm.access(context)
-	view.can(handles.exportDetails)
-	view.can(discordPerms.actions.send)
+	view.can(handles['report.export-details'])
+	view.can(discordPerms.actions['message.send'])
 	// @ts-expect-error A business view rejects plain addresses.
-	view.can({ definition: handles.exportDetails.definition, action })
+	view.can({ definition: handles['report.export-details'].definition, action })
 	// @ts-expect-error A business view cannot be widened into an address reader.
 	const byAddress: Perm.Access<PermissionEngine.Address> = view
 	return {
@@ -148,12 +153,12 @@ export async function permissionTypes(perm: Perm) {
 		mixed,
 		mixedDef,
 		byAddress,
-		channelFromPlugin,
+		channel,
 		sendHandle,
 		sendDef,
 		modPattern,
 		allPattern,
-		standalonePattern,
+		reportPattern,
 		declCheck,
 		parsed,
 		selector,

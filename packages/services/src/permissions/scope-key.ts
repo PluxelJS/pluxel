@@ -6,22 +6,25 @@ import type { Perm } from './token.ts'
 
 export { createSelector, MAX_SCOPE_VALUES, readSelector, type ScopeTerm } from './selector.ts'
 
-export interface ScopeRegistration {
+interface ScopeIdentity {
 	readonly scopeId: string
-	readonly definition: PluginDefinitionAddress | undefined
-	readonly keyName: string
 	readonly type: ScopeType
-	readonly codecName: ScopeCodecName
 	readonly key: {
 		readonly key: string
 		readonly definition: PluginDefinitionAddress | undefined
 		readonly scopeId: string
 	}
+}
+
+export interface ScopeRegistration extends ScopeIdentity {
 	readonly label?: ActionDescription
 	readonly description?: ActionDescription
 }
 
-export interface ScopeRecord extends ScopeRegistration {
+export interface ScopeRecord extends ScopeIdentity {
+	readonly definition: PluginDefinitionAddress | undefined
+	readonly keyName: string
+	readonly codecName: ScopeCodecName
 	readonly ordinal: number
 	readonly owner: object
 	readonly codec: ScopeCodec
@@ -72,8 +75,6 @@ export function createScopeRecord(
 	keyName: string,
 	type: ScopeType,
 	codec: ScopeCodec,
-	label?: ActionDescription,
-	description?: ActionDescription,
 ): ScopeRecord {
 	const token = Object.freeze({
 		key: keyName,
@@ -109,8 +110,6 @@ export function createScopeRecord(
 		codecName: codec.name,
 		key: token,
 		reservations: 1,
-		...(label !== undefined ? { label } : {}),
-		...(description !== undefined ? { description } : {}),
 	}
 	keys.set(token, scope)
 	return scope

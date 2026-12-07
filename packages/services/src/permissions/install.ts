@@ -1,13 +1,15 @@
 import type { RootContext } from '@pluxel/core'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import { requireFields, requireRecord, requireText } from './codec'
+import { requireScopeDefMeta, type ScopeDef } from './definition'
 import { PermissionDirectory, type InMemoryDecision } from './directory'
 import { Perm, PermissionEngine } from './token'
 
-type PermissionsOptions =
+type PermissionsOptions = { readonly scopes?: readonly ScopeDef<any>[] } & (
 	| { readonly mode?: 'provider'; readonly superSubjects?: never }
 	| { readonly mode: 'allow-all'; readonly superSubjects?: never }
 	| { readonly mode: 'default-effect'; readonly superSubjects?: readonly string[] }
+)
 
 /** Install one permission directory. The default mode requires an engine provided by a Plugin. */
 export function permissions(options: PermissionsOptions = {}): HostService {
@@ -16,14 +18,14 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	let inMemory: InMemoryDecision | undefined
 	switch (mode) {
 		case 'provider':
-			requireFields(options, ['mode'], 'permission options')
+			requireFields(options, ['mode', 'scopes'], 'permission options')
 			break
 		case 'allow-all':
-			requireFields(options, ['mode'], 'permission options')
+			requireFields(options, ['mode', 'scopes'], 'permission options')
 			inMemory = () => true
 			break
 		case 'default-effect': {
-			requireFields(options, ['mode', 'superSubjects'], 'permission options')
+			requireFields(options, ['mode', 'scopes', 'superSubjects'], 'permission options')
 			const configured = options.superSubjects
 			if (configured !== undefined && !Array.isArray(configured)) {
 				throw new TypeError('Permission superSubjects must be an array')
@@ -38,11 +40,24 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 		default:
 			throw new TypeError('Permission mode must be provider, allow-all, or default-effect')
 	}
+	const scopes = options.scopes === undefined ? [] : options.scopes
+	if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
+	const rootScopes = Array.from(scopes)
+	const scopeIds = new Set<string>()
+	for (const scope of rootScopes) {
+		if (requireScopeDefMeta(scope).owner) {
+			throw new TypeError(`Host permission scope ${scope.key} must use definePerm.rootScope`)
+		}
+		if (scopeIds.has(scope.scopeId)) {
+			throw new TypeError(`Duplicate Host permission scope: ${scope.scopeId}`)
+		}
+		scopeIds.add(scope.scopeId)
+	}
 	const directories = new WeakMap<RootContext, PermissionDirectory>()
 	const directoryFor = (root: RootContext) => {
 		let directory = directories.get(root)
 		if (!directory) {
-			directory = new PermissionDirectory(inMemory)
+			directory = new PermissionDirectory(inMemory, rootScopes)
 			directories.set(root, directory)
 		}
 		return directory

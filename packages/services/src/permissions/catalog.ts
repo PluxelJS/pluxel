@@ -32,6 +32,7 @@ function sameScopes(
 export function sameAction(left: PermissionEngine.Action, right: PermissionEngine.Action): boolean {
 	return (
 		left.defaultEffect === right.defaultEffect &&
+		left.label === right.label &&
 		left.description === right.description &&
 		sameScopes(left.scopes, right.scopes)
 	)

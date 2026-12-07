@@ -40,16 +40,18 @@ const hooks = registerHooks({ load(url, context, next) { files.push(url); return
 const { Perm, createContext, definePerm, permissions } = await import('@pluxel/services/permissions')
 hooks.deregister()
 assert.equal(Object.prototype.toString.call(definePerm), '[object Module]')
+assert.deepEqual(Object.keys(definePerm), ['plugin', 'rootScope', 'subject'])
 assert.equal(definePerm.subject('discord', BigInt).key(42n), 'discord:42')
 assert.equal(createContext('job:nightly').subjectKey, 'job:nightly')
 await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 const { createHost } = await import('@pluxel/host')
+const channel = definePerm.rootScope('discord.channel', BigInt)
 await using host = await createHost({
-  plugins: [], services: [permissions({ mode: 'allow-all' })],
+  plugins: [], services: [permissions({ mode: 'allow-all', scopes: [channel] })],
   document: false,
 })
 await host.start()
-const channel = host.ctx.service(Perm).registerScope(definePerm.rootScope('discord.channel', BigInt))
+assert.deepEqual(Object.keys(host.ctx.service(Perm)).sort(), ['access', 'can', 'protect', 'register'])
 assert.equal(createContext('discord:42').with(channel, 90071992547409921n).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `
@@ -179,11 +181,11 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		for (const name of ['token', 'scope', 'context'] as const)
 			expect(emitted(name)).not.toContain('Expected a protected operation implementation')
 		expect(emitted('token')).toMatch(/Perm/)
-		expect(emitted('token')).not.toMatch(/function (rootScope|scope|actions|subject|plugin)\b/)
+		expect(emitted('token')).not.toMatch(/function (rootScope|subject|plugin)\b/)
 		expect(emitted('scope')).toMatch(/function rootScope\b/)
-		expect(emitted('scope')).not.toMatch(/function (actions|subject|plugin)\b/)
+		expect(emitted('scope')).not.toMatch(/function (subject|plugin)\b/)
 		expect(emitted('context')).toMatch(/function createContext\b/)
-		expect(emitted('context')).not.toMatch(/function (rootScope|scope|actions|subject|plugin)\b/)
+		expect(emitted('context')).not.toMatch(/function (rootScope|subject|plugin)\b/)
 		expect(emitted('types')).toContain('context.subjectKey')
 		expect(output.types.flatMap(({ modules }) => modules)).toEqual([join(root, 'types.ts')])
 		expect(output.types.flatMap(({ imports }) => imports)).toEqual([])
@@ -214,7 +216,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const ownedScope = definePerm.scope(ReportPlugin, 'report.project', String)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const actions = definePerm.actions(ReportPlugin, { export: { action: 'report.export', defaultEffect: 'deny', description: 'Export' } })\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { project: { key: 'project', type: String } }, actions: { read: { action: 'report.read', defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const context = createContext('job:nightly')\n`,
+			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { 'report.project': { type: String } }, actions: { 'report.read': { defaultEffect: 'allow', description: 'Read', scopes: ['report.project'] } } })\nexport const ownedScope = perms.scopes['report.project']\nexport const actions = perms.actions\nexport const context = createContext('job:nightly')\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.emit.json'),

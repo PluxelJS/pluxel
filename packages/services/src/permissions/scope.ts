@@ -8,7 +8,6 @@ import {
 	requireText,
 	type ScopeCodec,
 	type ScopeCodecName,
-	type ScopeType,
 	type ScopeValue,
 } from './codec.ts'
 import {
@@ -85,23 +84,6 @@ function compareScopeId(first: { scopeId: string }, second: { scopeId: string })
 	return first.scopeId < second.scopeId ? -1 : first.scopeId > second.scopeId ? 1 : 0
 }
 
-function sameScopeSpec(
-	left: {
-		readonly type: ScopeType
-		readonly label?: ActionDescription
-		readonly description?: ActionDescription
-	},
-	right: {
-		readonly type: ScopeType
-		readonly label?: ActionDescription
-		readonly description?: ActionDescription
-	},
-): boolean {
-	return (
-		left.type === right.type && left.label === right.label && left.description === right.description
-	)
-}
-
 function resolveDtoScopeAddress(
 	definition: PluginDefinitionAddress | undefined,
 	key: unknown,
@@ -132,12 +114,17 @@ class CommittedScopeCatalog implements ScopeCatalog {
 	readonly #resolvedDefs = new WeakMap<object, ScopeRecord | null>()
 	readonly #resolvedValues = new WeakMap<ScopeValues, ContextValues>()
 
-	constructor(owner: object, scopes: ReadonlyMap<string, ScopeRecord>) {
+	constructor(
+		owner: object,
+		scopes: ReadonlyMap<string, ScopeRecord>,
+		registrations: ReadonlyMap<string, ScopeRegistration>,
+	) {
 		this.#owner = owner
 		this.#scopes = scopes
 		const entries = new Map<string, ScopeCatalogEntry>()
 		const list: ScopeCatalogListEntry[] = []
 		for (const [scopeId, scope] of scopes) {
+			const { label, description } = registrations.get(scopeId)!
 			const entry: {
 				scopeId: string
 				definition?: PluginDefinitionAddress
@@ -159,13 +146,13 @@ class CommittedScopeCatalog implements ScopeCatalog {
 				entry.definition = scope.definition
 				item.definition = scope.definition
 			}
-			if (scope.label !== undefined) {
-				entry.label = scope.label
-				item.label = scope.label
+			if (label !== undefined) {
+				entry.label = label
+				item.label = label
 			}
-			if (scope.description !== undefined) {
-				entry.description = scope.description
-				item.description = scope.description
+			if (description !== undefined) {
+				entry.description = description
+				item.description = description
 			}
 			entries.set(scopeId, Object.freeze(entry))
 			list.push(Object.freeze(item))
@@ -346,7 +333,7 @@ class CommittedScopeCatalog implements ScopeCatalog {
 	}
 }
 
-/** Candidate keys share identity by canonical scopeId and spec until committed or released. */
+/** Candidate keys share identity by canonical scopeId and codec until committed or released. */
 export class ScopeRegistry {
 	readonly #owner = {}
 	readonly #reserved = new Map<string, ScopeRecord[]>()
@@ -363,7 +350,7 @@ export class ScopeRegistry {
 			: definition.key
 		let candidates = this.#reserved.get(scopeId)
 		if (!candidates) this.#reserved.set(scopeId, (candidates = []))
-		let scope = candidates.find((candidate) => sameScopeSpec(candidate, definition))
+		let scope = candidates.find((candidate) => candidate.codec === meta.codec)
 		if (scope) {
 			if (scope.reservations > 0) scope.reservations++
 		} else {
@@ -375,12 +362,18 @@ export class ScopeRegistry {
 				definition.key,
 				definition.type,
 				meta.codec,
-				definition.label,
-				definition.description,
 			)
 			candidates.push(scope)
 		}
-		return scope as unknown as ScopeRegistration & { readonly key: Perm.ScopeKey<Value, Key> }
+		const { key, type } = scope
+		const { label, description } = definition
+		return {
+			scopeId,
+			type,
+			key: key as Perm.ScopeKey<Value, Key>,
+			...(label !== undefined && { label }),
+			...(description !== undefined && { description }),
+		}
 	}
 
 	release(registration: ScopeRegistration): void {
@@ -400,7 +393,7 @@ export class ScopeRegistry {
 		const scopes = new Map<string, ScopeRecord>()
 		for (const [scopeId, registration] of registrations)
 			scopes.set(scopeId, this.assertKey(registration.key))
-		return new CommittedScopeCatalog(this.#owner, scopes)
+		return new CommittedScopeCatalog(this.#owner, scopes, registrations)
 	}
 
 	contextStatus(context: Perm.Context): 'ready' | 'pending' {

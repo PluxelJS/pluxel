@@ -8,9 +8,9 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 ## 权限目录与引擎
 
-`permissions()` 为每个 Host root 安装一个权限目录。业务插件在准备阶段通过 `Perm` 登记动作和维度，Part 和 caller-view 共用所属运行代的登记与句柄。可信入口构造 `Perm.Context`，业务方法用它裁决。[权限用法](../docs/plugins/permissions.md)
+`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度。业务插件在初始化期间一次登记该代的动作与维度，Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识，登记结果保留相同索引。可信入口构造 `Perm.Context`，业务方法用它裁决。[权限用法](../docs/plugins/permissions.md)
 
-目录按 Core 最终提交的 `started`、`stopped` 发布，合并同期成功的 root 维度登记，撤回未接纳候选的键。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。已提交维度与引擎侧动作 `ordinal` 在 root 寿命内稳定，未接纳候选不消耗序号。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+目录按 Core 最终提交的 `started`、`stopped` 发布，撤回未接纳候选的键。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。已提交的维度键、codec 和引擎侧 `ordinal` 在 root 寿命内稳定。插件替换可在提交时更新维度的展示文字，并存的声明必须一致。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
 `provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。官方插件持有 SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
 

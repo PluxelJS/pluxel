@@ -112,54 +112,30 @@ export interface ScopeOptions {
 	readonly description?: ActionDescription
 }
 
-export interface ScopeInput<
-	Key extends string = string,
-	Type extends ScopeType = ScopeType,
-> extends ScopeOptions {
-	readonly key: Key
+export interface ScopeInput<Type extends ScopeType = ScopeType> extends ScopeOptions {
 	readonly type: Type
 }
 
-export type ScopeTableInput = Readonly<Record<string, ScopeInput>>
-
-export interface ActionInput<Action extends string = string> {
-	readonly action: Action
-	readonly description: ActionDescription
-	readonly defaultEffect: ActionEffect
-	readonly scopes?: readonly ScopeDef<any>[]
+export type ScopeTypes = Readonly<Record<string, ScopeType>>
+export type PermissionName<Key extends PropertyKey> = `${Key & (string | number)}`
+export type ScopeTableInput<Scopes extends ScopeTypes = ScopeTypes> = {
+	readonly [Key in keyof Scopes]: ScopeInput<Scopes[Key]>
 }
 
-export type ActionTableInput = Readonly<Record<string, ActionInput>>
-
-export type ActionTableShape = Readonly<
-	Record<
-		string,
-		{
-			readonly action: string
-			readonly description: ActionDescription
-			readonly defaultEffect: ActionEffect
-		}
-	>
->
-
-export interface PluginActionInput<
-	LocalScopeKey extends string = never,
-	Action extends string = string,
-> {
-	readonly action: Action
+export interface PluginActionInput<LocalScopeKey extends string = never> {
+	readonly label?: ActionDescription
 	readonly description: ActionDescription
 	readonly defaultEffect: ActionEffect
 	readonly scopes?: readonly (LocalScopeKey | ScopeDef<any>)[]
 }
 
-export type PluginActionTableInput<Scopes extends ScopeTableInput> = Readonly<
-	Record<string, PluginActionInput<keyof Scopes & string>>
->
+export type PluginActionTableInput<
+	Actions extends string | number = string,
+	LocalScopeKey extends string = string,
+> = Readonly<Record<Actions, PluginActionInput<LocalScopeKey>>>
 
 declare const scopeDefBrand: unique symbol
-declare const scopeTableBrand: unique symbol
 declare const actionDefBrand: unique symbol
-declare const actionTableBrand: unique symbol
 declare const actionPatternBrand: unique symbol
 declare const pluginDeclBrand: unique symbol
 
@@ -176,15 +152,16 @@ export interface ScopeDef<Value extends ScopeValue = ScopeValue, Key extends str
 	of(value: Value): Perm.ScopeEntry
 }
 
-export type ScopeTableDef<Table extends ScopeTableInput = ScopeTableInput> = {
-	readonly [Member in keyof Table]: ScopeDef<
-		ScopeValueFor<Table[Member]['type']>,
-		Table[Member]['key']
+export type ScopeTableDef<Scopes extends ScopeTypes = ScopeTypes> = {
+	readonly [Key in keyof Scopes as PermissionName<Key>]: ScopeDef<
+		ScopeValueFor<Scopes[Key]>,
+		PermissionName<Key>
 	>
-} & { readonly [scopeTableBrand]: true }
+}
 
 export interface ActionDef<Action extends string = string> {
 	readonly action: Action
+	readonly label?: ActionDescription
 	readonly description: ActionDescription
 	readonly defaultEffect: ActionEffect
 	readonly scopes?: readonly ScopeDef<any>[]
@@ -192,9 +169,9 @@ export interface ActionDef<Action extends string = string> {
 	readonly [actionDefBrand]: true
 }
 
-export type ActionTableDef<Table extends ActionTableShape = ActionTableShape> = {
-	readonly [Member in keyof Table]: ActionDef<Table[Member]['action']>
-} & { readonly [actionTableBrand]: true }
+export type ActionTableDef<Actions extends string | number = string> = {
+	readonly [Name in Actions as PermissionName<Name>]: ActionDef<PermissionName<Name>>
+}
 
 export interface ActionPatternDef {
 	readonly definition: PluginDefinitionAddress
@@ -203,8 +180,8 @@ export interface ActionPatternDef {
 }
 
 export interface PluginPermissionDeclaration<
-	Scopes extends ScopeTableInput = ScopeTableInput,
-	Actions extends ActionTableShape = ActionTableShape,
+	Scopes extends ScopeTypes = ScopeTypes,
+	Actions extends string | number = string,
 > {
 	readonly scopes: ScopeTableDef<Scopes>
 	readonly actions: ActionTableDef<Actions>
@@ -229,14 +206,6 @@ export interface ActionDefMeta {
 	readonly action: string
 }
 
-export interface ActionTableMeta {
-	readonly owner: () => ResolvedOwner
-}
-
-export interface ScopeTableMeta {
-	readonly owner: () => ResolvedOwner
-}
-
 export interface ActionPatternMeta {
 	readonly owner: () => ResolvedOwner
 	readonly pattern: string
@@ -247,9 +216,7 @@ export interface PluginDeclarationMeta {
 }
 
 export const scopeDefinitions = /* @__PURE__ */ new WeakMap<object, ScopeDefMeta>()
-export const scopeTableDeclarations = /* @__PURE__ */ new WeakMap<object, ScopeTableMeta>()
 export const actionDefs = /* @__PURE__ */ new WeakMap<object, ActionDefMeta>()
-export const actionDeclarations = /* @__PURE__ */ new WeakMap<object, ActionTableMeta>()
 export const actionPatternDefs = /* @__PURE__ */ new WeakMap<object, ActionPatternMeta>()
 export const pluginDeclarations = /* @__PURE__ */ new WeakMap<object, PluginDeclarationMeta>()
 
@@ -261,9 +228,7 @@ export function readScopeDefMeta(definition: unknown): ScopeDefMeta | undefined 
 export function requireScopeDefMeta(definition: unknown): ScopeDefMeta {
 	const meta = readScopeDefMeta(definition)
 	if (!meta) {
-		throw new TypeError(
-			'Expected a scope declaration from definePerm.scope or definePerm.rootScope',
-		)
+		throw new TypeError('Expected a scope from definePerm.plugin or definePerm.rootScope')
 	}
 	return meta
 }
@@ -272,25 +237,9 @@ export function definitionCodec(definition: unknown): ScopeCodec {
 	return requireScopeDefMeta(definition).codec
 }
 
-export function assertScopeTableDeclaration(input: unknown): ScopeTableMeta {
-	const meta = input && typeof input === 'object' ? scopeTableDeclarations.get(input) : undefined
-	if (!meta) {
-		throw new TypeError('Expected a scope table from definePerm.scopes or definePerm.plugin')
-	}
-	return meta
-}
-
 export function readActionDefMeta(input: unknown): ActionDefMeta | undefined {
 	if (!input || typeof input !== 'object') return undefined
 	return actionDefs.get(input)
-}
-
-export function assertActionDeclaration(input: unknown): ActionTableMeta {
-	const meta = input && typeof input === 'object' ? actionDeclarations.get(input) : undefined
-	if (!meta) {
-		throw new TypeError('Expected an action table from definePerm.actions or definePerm.plugin')
-	}
-	return meta
 }
 
 export function assertPluginDeclaration(input: unknown): PluginDeclarationMeta {

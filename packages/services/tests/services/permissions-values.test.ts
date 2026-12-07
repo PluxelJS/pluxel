@@ -88,45 +88,77 @@ describe('permission values', () => {
 
 		const translate = (locale?: string) => locale ?? 'Export'
 		const table = {
-			export: { action: 'report.export-details', defaultEffect: 'deny', description: translate },
+			'report.export-details': {
+				defaultEffect: 'deny',
+				label: translate,
+				description: 'Export report details',
+			},
 		} as const
-		const declaration = definePerm.actions(lazyOwner, table)
+		const declaration = definePerm.plugin(lazyOwner, {
+			actions: table,
+			scopes: { project: { type: String } },
+		})
+		const exported = declaration.actions['report.export-details']
 		expect(Object.isFrozen(declaration)).toBe(true)
-		expect(Object.isFrozen(declaration.export)).toBe(true)
-		expect(declaration.export.action).toBe('report.export-details')
-		expect(declaration.export.defaultEffect).toBe('deny')
-		expect(declaration.export.description).toBe(translate)
+		expect(Object.isFrozen(declaration.actions)).toBe(true)
+		expect(Object.isFrozen(exported)).toBe(true)
+		expect(exported.action).toBe('report.export-details')
+		expect(exported.defaultEffect).toBe('deny')
+		expect(exported.label).toBe(translate)
+		expect(exported.description).toBe('Export report details')
 
 		// Owner is not resolved until .definition / .scopeId is accessed.
-		const lazyScope = definePerm.scope(lazyOwner, 'project', String)
-		const lazyPattern = definePerm.pattern(lazyOwner, 'report.*')
-		expect(() => declaration.export.definition).toThrow('Plugin not lowered yet')
+		const lazyScope = declaration.scopes.project
+		const lazyPattern = declaration.pattern('report.*')
+		expect(() => exported.definition).toThrow('Plugin not lowered yet')
 		expect(() => lazyScope.scopeId).toThrow('Plugin not lowered yet')
 
 		loweredAddress = reportsDef
-		expect(declaration.export).not.toBe(table.export)
-		expect(declaration.export.definition).toEqual(reportsDef)
+		expect(exported).not.toBe(table['report.export-details'])
+		expect(exported.definition).toEqual(reportsDef)
 		expect(lazyScope.definition).toEqual(reportsDef)
 		expect(lazyScope.scopeId).toBe(formatScopeId(reportsDef, 'project'))
 		expect(lazyPattern.definition).toEqual(reportsDef)
 		expect(lazyPattern.pattern).toBe('report.*')
 
-		expect(() => definePerm.actions(null as never, table)).toThrow(TypeError)
-		expect(() => definePerm.actions({} as never, table)).toThrow(TypeError)
-		expect(() => definePerm.actions(reportsDef, { ...table, duplicate: table.export })).toThrow(
-			/Duplicate/,
-		)
+		expect(() => definePerm.plugin(null as never, { actions: table })).toThrow(TypeError)
+		expect(() => definePerm.plugin({} as never, { actions: table })).toThrow(TypeError)
 		expect(() =>
-			definePerm.actions(reportsDef, { export: { ...table.export, action: 'report..export' } }),
+			definePerm.plugin(reportsDef, {
+				actions: {
+					'report.export-details': {
+						...table['report.export-details'],
+						action: 'report.override',
+					} as never,
+				},
+			}),
+		).toThrow(/Unexpected.*action/)
+		expect(() =>
+			definePerm.plugin(reportsDef, {
+				actions: { 'report..export': table['report.export-details'] },
+			}),
 		).toThrow(/Invalid/)
 		expect(() =>
-			definePerm.actions(reportsDef, { export: { ...table.export, description: '' } }),
+			definePerm.plugin(reportsDef, {
+				actions: {
+					'report.export-details': { ...table['report.export-details'], description: '' },
+				},
+			}),
 		).toThrow(/description/)
 		expect(() =>
-			definePerm.actions(reportsDef, { export: { ...table.export, defaultEffect: undefined! } }),
+			definePerm.plugin(reportsDef, {
+				actions: { 'report.export-details': { ...table['report.export-details'], label: '' } },
+			}),
+		).toThrow(/label/)
+		expect(() =>
+			definePerm.plugin(reportsDef, {
+				actions: {
+					'report.export-details': { ...table['report.export-details'], defaultEffect: undefined! },
+				},
+			}),
 		).toThrow(/effect/i)
-		expect(() => definePerm.pattern(reportsDef, 'report..*')).toThrow(/Invalid/)
-		expect(() => definePerm.pattern(reportsDef, 'report.*.read')).toThrow(/Invalid/)
+		expect(() => declaration.pattern('report..*')).toThrow(/Invalid/)
+		expect(() => declaration.pattern('report.*.read')).toThrow(/Invalid/)
 
 		const tenant = definePerm.rootScope('tenant', String, {
 			label: 'Tenant',
@@ -139,16 +171,14 @@ describe('permission values', () => {
 		const discordPerms = definePerm.plugin(discordDef, {
 			scopes: {
 				guild: {
-					key: 'guild',
 					type: BigInt,
 					label: guildLabel,
 					description: 'Target Discord guild',
 				},
-				channel: { key: 'channel', type: BigInt },
+				channel: { type: BigInt },
 			},
 			actions: {
-				kick: {
-					action: 'mod.kick',
+				'mod.kick': {
 					defaultEffect: 'deny',
 					description: 'Kick member',
 					scopes: ['guild', 'channel', 'guild', tenant],
@@ -157,22 +187,21 @@ describe('permission values', () => {
 		})
 		expect(discordPerms.scopes.guild.scopeId).toBe(formatScopeId(discordDef, 'guild'))
 		expect(discordPerms.scopes.channel.scopeId).toBe(formatScopeId(discordDef, 'channel'))
-		expect(discordPerms.actions.kick.scopes).toEqual([
+		expect(discordPerms.actions['mod.kick'].scopes).toEqual([
 			discordPerms.scopes.guild,
 			discordPerms.scopes.channel,
 			tenant,
 		])
-		expect(Object.isFrozen(discordPerms.actions.kick.scopes)).toBe(true)
+		expect(Object.isFrozen(discordPerms.actions['mod.kick'].scopes)).toBe(true)
 		expect(discordPerms.all.pattern).toBe('*')
 		expect(discordPerms.all.definition).toEqual(discordDef)
 		expect(discordPerms.pattern('mod.*').pattern).toBe('mod.*')
 
 		expect(() =>
 			definePerm.plugin(discordDef, {
-				scopes: { channel: { key: 'channel', type: BigInt } },
+				scopes: { channel: { type: BigInt } },
 				actions: {
-					bad: {
-						action: 'mod.bad',
+					'mod.bad': {
 						defaultEffect: 'deny',
 						description: 'Bad',
 						scopes: ['unknown' as never],
@@ -182,15 +211,16 @@ describe('permission values', () => {
 		).toThrow(/Unknown local scope/)
 
 		expect(() =>
-			definePerm.actions(discordDef, {
-				bad: {
-					action: 'mod.bad',
-					defaultEffect: 'deny',
-					description: 'Bad',
-					scopes: [{ key: 'forged', type: String } as never],
+			definePerm.plugin(discordDef, {
+				actions: {
+					'mod.bad': {
+						defaultEffect: 'deny',
+						description: 'Bad',
+						scopes: [{ key: 'forged', type: String } as never],
+					},
 				},
 			}),
-		).toThrow(/definePerm\.scope/)
+		).toThrow(/definePerm\.plugin/)
 		expect(() => definePerm.rootScope('bad.label', String, { label: '' })).toThrow(/label/)
 		expect(() => definePerm.rootScope('bad.desc', String, { description: '' })).toThrow(
 			/description/,
@@ -199,13 +229,23 @@ describe('permission values', () => {
 			/Unexpected/,
 		)
 		expect(() => definePerm.rootScope('bad:colon', String)).toThrow(TypeError)
-		expect(() => definePerm.scope(discordDef, 'bad#hash', String)).toThrow(TypeError)
 		expect(() =>
-			definePerm.scopes(discordDef, {
-				a: { key: 'channel', type: BigInt },
-				b: { key: 'channel', type: String },
+			definePerm.plugin(discordDef, { scopes: { 'bad#hash': { type: String } } }),
+		).toThrow(TypeError)
+		expect(() =>
+			definePerm.plugin(discordDef, {
+				scopes: { channel: { key: 'other', type: BigInt } as never },
 			}),
-		).toThrow(/Duplicate/)
+		).toThrow(/Unexpected.*key/)
+
+		const numeric = definePerm.plugin(discordDef, {
+			scopes: { 1: { type: Number } },
+			actions: { 1: { description: 'Run action', defaultEffect: 'deny', scopes: ['1'] } },
+		})
+		const numericKey: '1' = numeric.scopes[1].key
+		const numericAction: '1' = numeric.actions[1].action
+		expect([numericKey, numericAction]).toEqual(['1', '1'])
+		expect(numeric.actions[1].scopes).toEqual([numeric.scopes[1]])
 	})
 
 	it('encodes canonical subjects with a typed value after the first colon', () => {
@@ -234,12 +274,20 @@ describe('permission values', () => {
 	it('appends native and static dimensions without changing the original context', () => {
 		const local = hostScopes()
 		const foreign = hostScopes()
-		const guildDef = definePerm.scope(discordDef, 'guild', BigInt)
+		const {
+			scopes: { guild: guildDef, channel: channelDef },
+		} = definePerm.plugin(discordDef, {
+			scopes: {
+				guild: { type: BigInt },
+				channel: { type: Number },
+			},
+		})
 		const localGuild = local.register(guildDef)
 		const foreignGuild = foreign.register(guildDef)
-		const projectDef = definePerm.scope(reportsDef, 'project', String)
+		const projectDef = definePerm.plugin(reportsDef, {
+			scopes: { project: { type: String } },
+		}).scopes.project
 		const project = local.register(projectDef)
-		const channelDef = definePerm.scope(discordDef, 'channel', Number)
 		const channel = local.register(channelDef)
 		const device = local.register(definePerm.rootScope('discord.device', String))
 		const page = local.register(definePerm.rootScope('report.page', Number))
@@ -259,7 +307,9 @@ describe('permission values', () => {
 		])
 
 		// Context built purely with static ScopeDef (via .of() and tuple) works offline and resolves lazily.
-		const slackChannelDef = definePerm.scope(slackDef, 'channel', String)
+		const slackChannelDef = definePerm.plugin(slackDef, {
+			scopes: { channel: { type: String } },
+		}).scopes.channel
 		const staticCtx = createContext('discord:42', {
 			scopes: [channelDef.of(5), slackChannelDef.of('C123')],
 		})
@@ -371,12 +421,21 @@ describe('permission values', () => {
 		const channelLabel = () => {
 			throw new Error('label must stay cold')
 		}
-		const discordChannel = definePerm.scope(discordDef, 'channel', BigInt, {
-			label: channelLabel,
-			description: 'Discord channel ID',
-		})
-		const slackChannel = definePerm.scope(slackDef, 'channel', String)
-		const unregisteredScope = definePerm.scope(reportsDef, 'missing', String)
+		const discordChannel = definePerm.plugin(discordDef, {
+			scopes: {
+				channel: {
+					type: BigInt,
+					label: channelLabel,
+					description: 'Discord channel ID',
+				},
+			},
+		}).scopes.channel
+		const slackChannel = definePerm.plugin(slackDef, {
+			scopes: { channel: { type: String } },
+		}).scopes.channel
+		const unregisteredScope = definePerm.plugin(reportsDef, {
+			scopes: { missing: { type: String } },
+		}).scopes.missing
 		const tenant = definePerm.rootScope('tenant', String)
 
 		const localDiscordChannel = local.register(discordChannel)
@@ -431,8 +490,10 @@ describe('permission values', () => {
 		expect(scopes.serialize(scopes.selectorFromDto(dto))).toEqual(dto)
 
 		// Duplicate detection across registered and static forms for the same scopeId.
-		expect(() => allOf(localDiscordChannel.eq(7n), discordChannel.eq(8n))).toThrow(/Duplicate/)
-		expect(() => allOf(selector, localTenant.eq('acme'))).toThrow(/Duplicate/)
+		expect(() => allOf(localDiscordChannel.eq(7n), discordChannel.eq(8n))).toThrow(
+			/Duplicate scope key/,
+		)
+		expect(() => allOf(selector, localTenant.eq('acme'))).toThrow(/Duplicate scope key/)
 		expect(() => allOf(localTenant.eq('acme'), foreignDiscordChannel.eq(7n))).toThrow(TypeError)
 		expect(() => scopes.serialize(foreignDiscordChannel.eq(7n))).toThrow(TypeError)
 		expect(() => scopes.serialize(unregisteredScope.eq('nope'))).toThrow(/Unknown permission scope/)
@@ -447,7 +508,7 @@ describe('permission values', () => {
 				{ definition: discordDef, key: 'channel', values: ['7'] },
 				{ definition: discordDef, key: 'channel', values: ['8'] },
 			]),
-		).toThrow(/Duplicate/)
+		).toThrow(/Duplicate scope key/)
 		expect(() =>
 			scopes.selectorFromDto([
 				{ definition: discordDef, key: 'channel', values: Array(129).fill('7') },

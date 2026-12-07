@@ -59,14 +59,13 @@ it('admits each call against a live policy and generation, preserving CLI source
 	class Reports extends BasePlugin {
 		static readonly perms = definePerm.plugin(Reports, {
 			scopes: {
-				project: { key: 'report.project', type: String },
+				'report.project': { type: String },
 			},
 			actions: {
-				read: {
-					action: 'report.read',
+				'report.read': {
 					description: 'Read project reports',
 					defaultEffect: 'deny',
-					scopes: ['project'],
+					scopes: ['report.project'],
 				},
 			},
 		})
@@ -74,8 +73,8 @@ it('admits each call against a live policy and generation, preserving CLI source
 		private readonly registered = this.perm.register(Reports.perms)
 		private readonly generation = ++generation
 		readonly read = this.perm.protect({
-			action: this.registered.actions.read,
-			scope: { key: this.registered.scopes.project, fromInput: 'project' },
+			action: this.registered.actions['report.read'],
+			scope: { key: this.registered.scopes['report.project'], fromInput: 'project' },
 			execute: ({ project }: { project: string }, run) => {
 				reads.push(project)
 				return Result.ok(String(run.cli?.raw ?? this.generation) + '/' + project)
@@ -96,7 +95,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 		override init() {
 			const snapshot = (caller: Perm.Context): PermissionEngine.View => {
 				const at = revision
-				const resource = caller.get(Reports.perms.scopes.project)
+				const resource = caller.get(Reports.perms.scopes['report.project'])
 				const grant = grants.get(caller.subjectKey)
 				return {
 					policyRevision: at,
@@ -143,7 +142,7 @@ it('admits each call against a live policy and generation, preserving CLI source
 	expect(descriptor.access).toMatchObject({
 		kind: 'permission',
 		action: 'report.read',
-		scope: { key: Reports.perms.scopes.project.scopeId, fromInput: 'project' },
+		scope: { key: Reports.perms.scopes['report.project'].scopeId, fromInput: 'project' },
 	})
 	const router = createArgvRouter<HostCommandCall>()
 	using _mount = router.bind(
@@ -269,21 +268,24 @@ it('rejects malformed resource declarations and publication under another owner'
 	class Issuer extends BasePlugin {
 		static readonly perms = definePerm.plugin(Issuer, {
 			scopes: {
-				project: { key: 'report.project', type: String },
+				'report.project': { type: String },
 			},
 			actions: {
-				read: { action: 'report.read', description: 'Read project reports', defaultEffect: 'deny' },
+				'report.read': { description: 'Read project reports', defaultEffect: 'deny' },
 			},
 		})
 		private readonly perm = this.ctx.service(Perm)
 		private readonly registered = this.perm.register(Issuer.perms)
 		readonly read = this.perm.protect({
-			action: this.registered.actions.read,
-			scope: { key: this.registered.scopes.project, fromInput: 'project' },
+			action: this.registered.actions['report.read'],
+			scope: { key: this.registered.scopes['report.project'], fromInput: 'project' },
 			execute: ({ project }: { project: string }) => Result.ok(project),
 		})
 		override init() {
-			const base = { action: this.registered.actions.read, execute: () => Result.ok('ok') }
+			const base = {
+				action: this.registered.actions['report.read'],
+				execute: () => Result.ok('ok'),
+			}
 			expect(() => this.perm.protect({ ...base, scopes: [] } as never)).toThrow('scopes')
 			expect(() => this.perm.protect({ ...base, scope: null } as never)).toThrow('scope')
 		}

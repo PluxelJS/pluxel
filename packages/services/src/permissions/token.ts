@@ -4,12 +4,10 @@ import type {
 	ActionDef,
 	ActionDescription,
 	ActionEffect,
-	ActionTableDef,
-	ActionTableShape,
+	PermissionName,
 	PluginPermissionDeclaration,
 	ScopeDef,
-	ScopeTableDef,
-	ScopeTableInput,
+	ScopeTypes,
 } from './definition'
 import type { OperationBody, OperationConfig, ProtectedOperation } from './operation'
 import type { ScopeCatalog } from './scope'
@@ -19,6 +17,18 @@ export declare const handleBrand: unique symbol
 declare const keyBrand: unique symbol
 declare const selectorBrand: unique symbol
 
+export interface RegisteredPermissions<Scopes extends ScopeTypes, Actions extends string | number> {
+	readonly scopes: {
+		readonly [Key in keyof Scopes as PermissionName<Key>]: Perm.ScopeKey<
+			ScopeValueFor<Scopes[Key]>,
+			PermissionName<Key>
+		>
+	}
+	readonly actions: {
+		readonly [Name in Actions as PermissionName<Name>]: Perm.Handle<PermissionName<Name>>
+	}
+}
+
 /** Declared actions and their decisions, owned by one Plugin generation. */
 export abstract class Perm {
 	static readonly access = 'all' as const
@@ -26,30 +36,10 @@ export abstract class Perm {
 	/** Declare an owner-bound business operation. Its action is checked on each invocation. */
 	abstract protect<F extends OperationBody>(config: OperationConfig<F>): ProtectedOperation<F>
 
-	/** Register actions during construction or init. Handles belong to this generation. */
-	abstract registerActions<const T extends ActionTableShape>(
-		declaration: ActionTableDef<T>,
-	): { readonly [K in keyof T]: Perm.Handle<T[K]['action']> }
-
-	/** Register a dimension during initialization, or directly from the Host root. */
-	abstract registerScope<T extends ScopeValue, K extends string = string>(
-		definition: ScopeDef<T, K>,
-	): Perm.ScopeKey<T, K>
-
-	/** Register a table of Plugin-owned dimensions during construction or init. */
-	abstract registerScopes<const T extends ScopeTableInput>(
-		table: ScopeTableDef<T>,
-	): { readonly [K in keyof T]: Perm.ScopeKey<ScopeValueFor<T[K]['type']>, T[K]['key']> }
-
-	/** Register all scopes and actions from a Plugin permission declaration in one call. */
-	abstract register<const S extends ScopeTableInput, const A extends ActionTableShape>(
-		declaration: PluginPermissionDeclaration<S, A>,
-	): {
-		readonly scopes: {
-			readonly [K in keyof S]: Perm.ScopeKey<ScopeValueFor<S[K]['type']>, S[K]['key']>
-		}
-		readonly actions: { readonly [K in keyof A]: Perm.Handle<A[K]['action']> }
-	}
+	/** Register the Plugin's declaration once during construction or init, for this generation. */
+	abstract register<Scopes extends ScopeTypes, Actions extends string | number>(
+		declaration: PluginPermissionDeclaration<Scopes, Actions>,
+	): RegisteredPermissions<Scopes, Actions>
 
 	/** Resolve true on permission and false on policy denial, withdrawal, or offline target. */
 	abstract can(target: Perm.CheckTarget, context: Perm.Context): Promise<boolean>
@@ -136,6 +126,7 @@ export declare namespace PermissionEngine {
 		/** Dense Host-root action ordinal, stable across restarts of the same definition and action. */
 		readonly ordinal: number
 		readonly action: string
+		readonly label?: ActionDescription
 		readonly description: ActionDescription
 		readonly defaultEffect: ActionEffect
 		/** Canonical scopeIds (formatScopeId) declared for this action. */
