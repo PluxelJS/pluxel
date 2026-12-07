@@ -1,6 +1,6 @@
 import { m } from '#i18n'
-import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useContext, useState } from 'react'
+import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import {
@@ -23,6 +23,7 @@ import {
 import {
 	IconAlertTriangle,
 	IconChevronDown,
+	IconExternalLink,
 	IconKey,
 	IconRotateClockwise,
 	IconSettingsOff,
@@ -37,6 +38,7 @@ import {
 } from '../../../workbench/runtime'
 import { resolveVaultEntryHref } from '../../../workbench/entry-link'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
+import { WorkbenchEntryIcon } from '../../workbench/WorkbenchEntryIcon'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { useOptionalWorkbenchDocument, useDocumentPlugin } from '../../workbench/document'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
@@ -66,8 +68,16 @@ const EMPTY_PARAMS = Object.freeze({})
 
 function OptionalPluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
 	const client = useOptionalRuntimeManagementClient()
-	if (!client) return null
+	const queryClient = useContext(QueryClientContext)
+	if (!client || !queryClient) return null
 	return <PluginVaultButton owner={owner} />
+}
+
+function OptionalActionBar({ active }: { active: boolean }) {
+	const client = useOptionalRuntimeManagementClient()
+	const queryClient = useContext(QueryClientContext)
+	if (!client || !queryClient) return null
+	return <ActionBar active={active} />
 }
 
 function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
@@ -145,20 +155,6 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 		? entries.find((candidate) => candidate.descriptor.key === search.entry)
 		: undefined
 	useDocumentPlugin(isConfig ? owner : undefined, selectedEntry?.descriptor.key)
-	if (search.entry)
-		return selectedEntry ? (
-			<WorkbenchEntryView
-				entry={selectedEntry}
-				frame="shell"
-				layoutRevision={snapshot.layout?.revision ?? 0}
-				params={EMPTY_PARAMS}
-			/>
-		) : (
-			<EmptyState
-				title={m['plugin.entryUnavailableTitle']({}, opts)}
-				description={m['plugin.entryUnavailableDesc']({ entry: search.entry }, opts)}
-			/>
-		)
 	if (!isConfig)
 		return (
 			<RouteContent
@@ -168,23 +164,15 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				restPath={restPath}
 			/>
 		)
-	const publishedRoutes = (snapshot.routes ?? []).filter(
-		(candidate) =>
-			pluginNodeIndexKey(candidate.entry.target.node) === pluginNodeIndexKey(owner) &&
-			candidate.entry.placement.kind === 'route' &&
-			Boolean(candidate.entry.placement.navigation) &&
-			!candidate.compiled.segments.some((segment) => Boolean(segment.parameter)),
-	)
-	const pluginPages = [
-		...entries.map((entry) => ({
-			key: entry.descriptor.key,
-			label:
-				entry.placement.kind === 'tab'
-					? (entry.placement.label ?? entry.descriptor.key)
-					: entry.descriptor.key,
-			to: `${buildPluginDetailHref(owner)}?entry=${encodeURIComponent(entry.descriptor.key)}`,
-		})),
-		...publishedRoutes.flatMap((route) => {
+	const publishedRoutes = (snapshot.routes ?? [])
+		.filter(
+			(candidate) =>
+				pluginNodeIndexKey(candidate.entry.target.node) === pluginNodeIndexKey(owner) &&
+				candidate.entry.placement.kind === 'route' &&
+				Boolean(candidate.entry.placement.navigation) &&
+				!candidate.compiled.segments.some((segment) => Boolean(segment.parameter)),
+		)
+		.flatMap((route) => {
 			const p = route.entry.placement
 			if (p.kind !== 'route') return []
 			return [
@@ -194,26 +182,75 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 					to: p.path,
 				},
 			]
-		}),
+		})
+	const detailHref = buildPluginDetailHref(owner)
+	const tabSections = entries.map((entry) => ({
+		value: `entry:${entry.descriptor.key}`,
+		label:
+			entry.placement.kind === 'tab'
+				? (entry.placement.label ?? entry.descriptor.key)
+				: entry.descriptor.key,
+		icon:
+			entry.placement.kind === 'tab' && entry.placement.icon ? (
+				<WorkbenchEntryIcon icon={entry.placement.icon} size={14} />
+			) : undefined,
+		to: detailHref,
+		search: { entry: entry.descriptor.key },
+	}))
+	const missingEntrySection =
+		search.entry && !selectedEntry
+			? [
+					{
+						value: `entry:${search.entry}`,
+						label: search.entry,
+						to: detailHref,
+						search: { entry: search.entry },
+					},
+				]
+			: []
+	const sections = [
+		{
+			value: 'config',
+			label: m['config.tabConfig']({}, opts),
+			to: detailHref,
+		},
+		...tabSections,
+		...missingEntrySection,
+		{
+			value: 'outbound-http',
+			label: m['config.tabOutboundHttp']({}, opts),
+			to: buildOutboundHttpNodeHref(owner),
+		},
 	]
-	const hasPluginPages = pluginPages.length > 0
+	const activeTabValue = search.entry
+		? `entry:${search.entry}`
+		: outboundHttp
+			? 'outbound-http'
+			: 'config'
+	const panelMode =
+		search.entry && selectedEntry
+			? selectedEntry.descriptor.kind === 'content'
+				? 'flush'
+				: 'flush-scroll'
+			: 'padded'
+	const pluginPages = [
+		...entries.map((entry) => ({
+			key: entry.descriptor.key,
+			label:
+				entry.placement.kind === 'tab'
+					? (entry.placement.label ?? entry.descriptor.key)
+					: entry.descriptor.key,
+			to: `${detailHref}?entry=${encodeURIComponent(entry.descriptor.key)}`,
+		})),
+		...publishedRoutes,
+	]
 	return (
 		<DocumentTabs
 			title={pluginLabel}
 			label={m['plugin.settingsAriaLabel']({}, opts)}
-			value={outboundHttp ? 'outbound-http' : 'config'}
-			sections={[
-				{
-					value: 'config',
-					label: m['config.tabConfig']({}, opts),
-					to: buildPluginDetailHref(owner),
-				},
-				{
-					value: 'outbound-http',
-					label: m['config.tabOutboundHttp']({}, opts),
-					to: buildOutboundHttpNodeHref(owner),
-				},
-			]}
+			value={activeTabValue}
+			sections={sections}
+			panelMode={panelMode}
 			actions={
 				<Group gap="xs" wrap="wrap">
 					<OptionalPluginVaultButton owner={owner} />
@@ -234,7 +271,18 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 							</Button>
 						</Tooltip>
 					)}
-					{hasPluginPages && (
+					{publishedRoutes.length === 1 && (
+						<Button
+							size="compact-sm"
+							variant="light"
+							component={RouterLinkAdapter}
+							to={publishedRoutes[0]!.to}
+							rightSection={<IconExternalLink size={13} aria-hidden />}
+						>
+							{m['plugin.openRoutePage']({ label: publishedRoutes[0]!.label }, opts)}
+						</Button>
+					)}
+					{publishedRoutes.length > 1 && (
 						<Menu position="bottom-end">
 							<Menu.Target>
 								<Button
@@ -246,38 +294,19 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 								</Button>
 							</Menu.Target>
 							<Menu.Dropdown>
-								{entries.map((entry) => (
-									<Menu.Item
-										key={entry.descriptor.key}
-										component={RouterLinkAdapter}
-										to={`${buildPluginDetailHref(owner)}?entry=${encodeURIComponent(entry.descriptor.key)}`}
-									>
-										{entry.placement.kind === 'tab'
-											? (entry.placement.label ?? entry.descriptor.key)
-											: entry.descriptor.key}
+								{publishedRoutes.map((route) => (
+									<Menu.Item key={route.key} component={RouterLinkAdapter} to={route.to}>
+										{route.label}
 									</Menu.Item>
 								))}
-								{publishedRoutes.map((route) => {
-									const p = route.entry.placement
-									if (p.kind !== 'route') return null
-									return (
-										<Menu.Item
-											key={route.entry.descriptor.key}
-											component={RouterLinkAdapter}
-											to={p.path}
-										>
-											{p.navigation?.label ?? p.title ?? p.path}
-										</Menu.Item>
-									)
-								})}
 							</Menu.Dropdown>
 						</Menu>
 					)}
-					<ActionBar active={active} />
+					<OptionalActionBar active={active} />
 				</Group>
 			}
 		>
-			{blockingIssue && (
+			{!search.entry && blockingIssue && (
 				<Alert
 					color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
 					variant="light"
@@ -313,7 +342,21 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 					</Group>
 				</Alert>
 			)}
-			{outboundHttp ? (
+			{search.entry ? (
+				selectedEntry ? (
+					<WorkbenchEntryView
+						entry={selectedEntry}
+						frame="shell"
+						layoutRevision={snapshot.layout?.revision ?? 0}
+						params={EMPTY_PARAMS}
+					/>
+				) : (
+					<EmptyState
+						title={m['plugin.entryUnavailableTitle']({}, opts)}
+						description={m['plugin.entryUnavailableDesc']({ entry: search.entry }, opts)}
+					/>
+				)
+			) : outboundHttp ? (
 				<OutboundHttpSettings owner={owner} />
 			) : (
 				<ConfigContent

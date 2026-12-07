@@ -172,6 +172,10 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 						'aria-current': current ? ('page' as const) : undefined,
 						'data-unavailable': unavailable || undefined,
 					}
+					const disambiguatedLabel =
+						resolved.kind === 'tab' && resolved.ownerName && resolved.ownerName !== resolved.label
+							? `${resolved.label} · ${resolved.ownerName}`
+							: resolved.label
 					const content = (
 						<>
 							<span className="plx-activity__iconWrap">
@@ -182,7 +186,7 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 								)}
 								{unavailable && <span className="plx-activity__unavailableDot" aria-hidden />}
 							</span>
-							{expanded && <span>{resolved.label}</span>}
+							{expanded && <span>{disambiguatedLabel}</span>}
 						</>
 					)
 					return (
@@ -190,8 +194,8 @@ export function ActivityRail({ onShowPlugins }: { onShowPlugins: () => void }) {
 							key={sidebarShortcutId(shortcut)}
 							label={
 								resolved.unavailable
-									? `${resolved.label} · ${resolved.unavailable}`
-									: resolved.label
+									? `${disambiguatedLabel} · ${resolved.unavailable}`
+									: disambiguatedLabel
 							}
 							position="right"
 							openDelay={400}

@@ -293,6 +293,15 @@
 	overflow: auto;
 	container-type: inline-size;
 
+	.plx-workbenchContent {
+		height: auto;
+		overflow: visible;
+	}
+
+	.plx-workbenchContent__viewport {
+		overflow: visible;
+	}
+
 	.plx-workbenchContent > .plx-documentOutline {
 		display: none;
 	}

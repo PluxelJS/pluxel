@@ -6,6 +6,7 @@ import { useWorkspaceSession } from './workspaceContext'
 type DocumentSection = {
 	value: string
 	label: string
+	icon?: ReactNode
 	to: string
 	search?: Readonly<Record<string, unknown>>
 }
@@ -16,6 +17,7 @@ export function DocumentTabs({
 	value,
 	sections,
 	actions,
+	panelMode = 'padded',
 	children,
 }: {
 	title: string
@@ -23,6 +25,7 @@ export function DocumentTabs({
 	value: string
 	sections: readonly DocumentSection[]
 	actions?: ReactNode
+	panelMode?: 'padded' | 'flush' | 'flush-scroll'
 	children: ReactNode
 }) {
 	const router = useRouter()
@@ -51,14 +54,19 @@ export function DocumentTabs({
 				</Group>
 				<Tabs.List className="plx-document-tabs__list" aria-label={label}>
 					{sections.map((section) => (
-						<Tabs.Tab key={section.value} value={section.value}>
+						<Tabs.Tab key={section.value} value={section.value} leftSection={section.icon}>
 							{section.label}
 						</Tabs.Tab>
 					))}
 				</Tabs.List>
 			</header>
 			{sections.map((section) => (
-				<Tabs.Panel key={section.value} value={section.value} className="plx-document-tabs__panel">
+				<Tabs.Panel
+					key={section.value}
+					value={section.value}
+					className="plx-document-tabs__panel"
+					data-panel-mode={panelMode !== 'padded' ? panelMode : undefined}
+				>
 					{children}
 				</Tabs.Panel>
 			))}

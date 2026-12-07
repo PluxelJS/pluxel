@@ -26,7 +26,7 @@ export function WorkbenchContentRenderer({
 	plan: WorkbenchContentPlan
 	interaction?: WorkbenchContentInteraction | null
 }) {
-	const hostRef = useRef<HTMLDivElement | null>(null)
+	const viewportRef = useRef<HTMLDivElement | null>(null)
 	const instanceId = useId().replaceAll(/[^A-Za-z0-9_-]/g, '')
 	const anchorId = (anchor: string) => `plx-workbench-content-${instanceId}-${anchor}`
 	const state = useSyncExternalStore(
@@ -44,13 +44,15 @@ export function WorkbenchContentRenderer({
 	)
 
 	return (
-		<div className="plx-workbenchContent" ref={hostRef}>
-			<ContentOutline hostRef={hostRef} />
-			<article className="plx-workbenchContent__document">
-				{plan.document.blocks.map((block, index) =>
-					renderBlock(block, index, anchorId, renderSlot),
-				)}
-			</article>
+		<div className="plx-workbenchContent">
+			<ContentOutline hostRef={viewportRef} />
+			<div className="plx-workbenchContent__viewport" ref={viewportRef}>
+				<article className="plx-workbenchContent__document">
+					{plan.document.blocks.map((block, index) =>
+						renderBlock(block, index, anchorId, renderSlot),
+					)}
+				</article>
+			</div>
 		</div>
 	)
 }

@@ -242,7 +242,9 @@ function SortableShortcut({
 				<Text component="span" size="sm" display="block" truncate="end">
 					{label}
 				</Text>
-				{(unavailable || shortcut.location) && (
+				{(unavailable ||
+					shortcut.location ||
+					(resolved.kind === 'tab' && resolved.ownerName && resolved.ownerName !== label)) && (
 					<Text
 						component="span"
 						size="xs"
@@ -250,7 +252,7 @@ function SortableShortcut({
 						display="block"
 						truncate="end"
 					>
-						{unavailable ?? shortcut.location}
+						{unavailable ?? shortcut.location ?? resolved.ownerName}
 					</Text>
 				)}
 			</Button>

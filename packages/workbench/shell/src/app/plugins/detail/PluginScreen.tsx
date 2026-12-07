@@ -36,7 +36,7 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 	const search = usePluginDetailSearch()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
 	const isConfig = !restPath || restPath === '/config' || restPath === PLUGIN_OUTBOUND_HTTP_PATH
-	useDocumentWorkspace(search.entry || !isConfig ? 'apps' : 'plugins')
+	useDocumentWorkspace(!isConfig ? 'apps' : 'plugins')
 	const {
 		detail,
 		ready,
@@ -53,7 +53,7 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 	const document = useOptionalWorkbenchDocument()
 	const session = useOptionalWorkspaceSession()
 	const titleSync =
-		document && session && detail && !search.entry && isConfig ? (
+		document && session && detail && isConfig ? (
 			<PluginDocumentTitle session={session} pluginRoute={pluginRoute} pluginLabel={pluginLabel} />
 		) : null
 

@@ -54,7 +54,7 @@ export function describePluginControl(
 	const available = status.availability === 'available'
 	const running = status.lifecycleState === 'running'
 	const wantsRunning = status.desiredState === 'running'
-	const failure = status.issues.find((issue) =>
+	const failure = (status.issues ?? []).find((issue) =>
 		[
 			'resolve-failed',
 			'config-failed',

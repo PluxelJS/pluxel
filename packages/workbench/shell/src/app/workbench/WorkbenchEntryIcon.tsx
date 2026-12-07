@@ -40,7 +40,7 @@ const icons = {
 	users: IconUsers,
 } satisfies Record<WorkbenchIcon, typeof IconApps>
 
-export function WorkbenchEntryIcon({ icon }: { icon?: WorkbenchIcon }) {
+export function WorkbenchEntryIcon({ icon, size = 20 }: { icon?: WorkbenchIcon; size?: number }) {
 	const Icon = icon ? icons[icon] : IconApps
-	return <Icon size={20} stroke={1.7} aria-hidden />
+	return <Icon size={size} stroke={1.7} aria-hidden />
 }

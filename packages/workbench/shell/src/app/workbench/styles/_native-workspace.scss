@@ -603,6 +603,14 @@
 	overflow: auto;
 	padding: var(--plx-page-padding);
 }
+.plx-document-tabs > .plx-document-tabs__panel[data-panel-mode='flush'] {
+	overflow: hidden;
+	padding: 0;
+}
+.plx-document-tabs > .plx-document-tabs__panel[data-panel-mode='flush-scroll'] {
+	overflow: auto;
+	padding: 0;
+}
 @container plx-document-tabs (max-height: 360px) {
 	.plx-document-tabs__heading {
 		padding-block: var(--mantine-spacing-xs);
@@ -612,8 +620,15 @@
 	}
 }
 .plx-documentOutline {
+	border-right: 1px solid var(--plx-border);
+	display: flex;
+	flex: 0 0 232px;
+	flex-direction: column;
+	height: 100%;
 	min-height: 0;
 	min-width: 0;
+	overflow: hidden;
+	padding: 14px 12px;
 }
 
 @media (max-width: 450px) {

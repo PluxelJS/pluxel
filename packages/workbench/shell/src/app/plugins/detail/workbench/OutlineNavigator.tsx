@@ -1,6 +1,8 @@
+import { m } from '#i18n'
 import { Badge, Box, Group, Stack, Text, TextInput } from '@mantine/core'
 import { IconSearch } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import {
 	buildOutlineTree,
 	filterOutlineTree,
@@ -32,6 +34,7 @@ export function OutlineNavigator({
 	header?: (state: OutlineNavigatorState) => ReactNode
 	showBranchCount?: boolean
 }) {
+	const locale = useOptionalAppLocale()
 	const [query, setQuery] = useState('')
 	const viewportRef = useRef<HTMLDivElement | null>(null)
 	const items = useMemo(() => buildOutlineTree(anchors), [anchors])
@@ -84,7 +87,7 @@ export function OutlineNavigator({
 				ref={viewportRef}
 				className="plx-pluginWorkbench__outlineScroll"
 				role="navigation"
-				aria-label="内容目录"
+				aria-label={m['content.outlineAriaLabel']({}, { locale })}
 			>
 				{shownItems.length > 0 ? (
 					<Stack gap="xs" className="plx-pluginWorkbench__outlineList">

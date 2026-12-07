@@ -9,7 +9,12 @@ export function sidebarShortcutId(link: WorkbenchEntryLink): string {
 	return JSON.stringify([formatPluginNodeReference(link.target), link.entryKey])
 }
 
-type ResolvedEntryLink = Readonly<{ label: string; icon?: WorkbenchIcon }> &
+type ResolvedEntryLink = Readonly<{
+	label: string
+	icon?: WorkbenchIcon
+	ownerName?: string
+	kind?: 'tab' | 'route'
+}> &
 	(
 		| Readonly<{ href: string; unavailable?: never }>
 		| Readonly<{ unavailable: string; href?: never }>
@@ -36,7 +41,12 @@ export function resolveWorkbenchEntryLink(
 		placement.kind === 'tab'
 			? (placement.label ?? entry.descriptor.key)
 			: (placement.navigation?.label ?? placement.title)
-	const display = { label, ...(placement.icon ? { icon: placement.icon } : {}) }
+	const display = {
+		label,
+		ownerName: entry.target.displayName,
+		kind: placement.kind,
+		...(placement.icon ? { icon: placement.icon } : {}),
+	}
 	if ('federatedViewUnavailable' in entry && entry.federatedViewUnavailable) {
 		return {
 			...display,

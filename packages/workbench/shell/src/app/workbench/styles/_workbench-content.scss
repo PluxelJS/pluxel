@@ -1,11 +1,26 @@
 .plx-workbenchContent {
 	color: var(--mantine-color-text);
+	container-type: inline-size;
 	display: flex;
+	flex: 1;
+	height: 100%;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-workbenchContent__viewport {
 	flex: 1;
 	min-height: 0;
 	min-width: 0;
 	overflow: auto;
 	overscroll-behavior: contain;
+}
+
+@container (max-width: 780px) {
+	.plx-workbenchContent > .plx-documentOutline {
+		display: none;
+	}
 }
 
 .plx-workbenchContent__document {

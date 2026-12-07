@@ -104,7 +104,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 点击插件传来的 entry link 时，`workbench/entry-link.ts` 核对链接中的入口键。文档恢复沿用保存的 URL 与当前路由表；同一节点若在新版本把同一路径分配给另一入口，恢复时显示新路由。
 
-`/apps` 展示 tab 与显式 navigation 的业务 route。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类。固定列读取自己的侧栏顺序。全局查找额外包含其他 route。`/plugins` 使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化。中央索引只提示选择。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。
+`/apps` 默认聚焦显式 navigation 的业务 route 应用，同时通过「插件标签」筛选与全局搜索保留对 `tab` 入口的发现与固定。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类与 owner 消歧。固定列读取自己的侧栏顺序。全局查找额外包含其他 route。`/plugins` 使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化。中央索引只提示选择。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。
 
 命令面板直接出现并聚焦输入框，完整结果按当前查询随后渲染。[打开命令面板](../packages/workbench/shell/src/app/workbench/WorkbenchShell.tsx) · [渲染结果](../packages/workbench/shell/src/app/workbench/WorkspaceNavigation.tsx)
 
@@ -150,9 +150,9 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 文档内编辑和滚动
 
-`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题和标签栏留在文档顶部，内容在分区面板内滚动。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
+`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题、操作栏和标签栏留在文档顶部，内容在分区面板内滚动。插件详情的 `DocumentTabs` 直接承载「插件配置」、该插件声明的全部 `kind: 'tab'` 扩展标签页与「出站 HTTP」，保持插件上下文与操作栏不丢失；单条业务 route 提供直达按钮。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
 
-配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录常驻为滚区上方的粘性横向条，完整目录树与跨分区搜索在浮层中按需展开。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
+配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录常驻为滚区上方的粘性横向条，完整目录树与跨分区搜索在浮层中按需展开；Markdown/Content 文档通过独立的 `.plx-documentOutline` 侧栏与 `.plx-workbenchContent__viewport` 正文滚区分别滚动，并在窄容器（`<= 780px`）自动收起侧栏目录。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
 
 ## React state correctness
 

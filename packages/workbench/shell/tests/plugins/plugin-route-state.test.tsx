@@ -223,7 +223,7 @@ describe('plugin state within native documents', () => {
 		expect(firstInput.value).toBe('first draft')
 	})
 
-	it('opens a published entry as its own URL document and reports a removed entry explicitly', async () => {
+	it('renders a published tab entry directly inside plugin DocumentTabs and reports a removed entry explicitly', async () => {
 		state.details = true
 		const owner = parsePluginDetailHref(`/plugins/${firstRoute}`)!.target
 		state.entries = [
@@ -238,28 +238,31 @@ describe('plugin state within native documents', () => {
 		]
 		const { workspace, content } = await mount()
 		const first = await openDocument(workspace, `/plugins/${firstRoute}`)
-		const input = content(first).querySelector<HTMLInputElement>('[aria-label="配置状态"]')!
-		input.value = 'configuration draft'
-		const button = [...content(first).querySelectorAll('button')].find(
-			(element) => element.textContent === '插件页面',
+		const versionTab = [...content(first).querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+			(element) => element.textContent === 'Version',
 		)!
-		await act(async () => button.click())
-		const link = document.querySelector<HTMLAnchorElement>('a[role="menuitem"]')!
-		expect(link.getAttribute('href')).toBe(`${buildPluginDetailHref(owner)}?entry=version`)
+		expect(versionTab).toBeDefined()
 		await act(async () => {
-			link.click()
-			await vi.waitFor(() => expect(workspace.workbench.getDocuments()).toHaveLength(2))
+			versionTab.click()
+			await vi.waitFor(() =>
+				expect(workspace.workbench.getActiveDocument()!.href).toBe(
+					`${buildPluginDetailHref(owner)}?entry=version`,
+				),
+			)
 		})
 		const entry = workspace.workbench.getActiveDocument()!
-		expect(entry.id).not.toBe(first)
-		expect(entry.href).toBe(`${buildPluginDetailHref(owner)}?entry=version`)
+		expect(entry.id).toBe(first)
 		expect(content(entry.id).querySelector('[aria-label="独立插件页面"]')).not.toBeNull()
-		expect(content(first).querySelector('[aria-label="配置状态"]')).toBe(input)
-		expect(input.value).toBe('configuration draft')
+		expect(content(entry.id).querySelectorAll('[role="tab"]').length).toBeGreaterThanOrEqual(3)
 		state.entries = []
 		await act(async () => state.pages.get(entry.id)!.refresh())
 		expect(content(entry.id).textContent).toContain('入口不可用')
 		expect(content(entry.id).textContent).toContain('version')
+		expect(
+			[...content(entry.id).querySelectorAll<HTMLButtonElement>('[role="tab"]')].some(
+				(element) => element.textContent === '插件配置',
+			),
+		).toBe(true)
 	})
 
 	it('keeps fixed native tool nodes and rejects closing or moving them into documents', async () => {

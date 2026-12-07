@@ -102,9 +102,12 @@ function moveFocus(event: KeyboardEvent, container: HTMLElement) {
 	;(document.activeElement as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest' })
 }
 
+type PublicationFilter = 'apps' | 'tabs' | 'all' | 'ready' | 'pinned'
+
 type WorkspaceNavigationProps = {
 	commands?: readonly WorkspaceCommand[]
 	mode?: 'publications' | 'all'
+	defaultFilter?: 'apps' | 'all'
 	activePluginRoute?: string | null
 	activeEntryKey?: string
 	onChosen?: () => void
@@ -117,10 +120,26 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const session = useOptionalWorkspaceSession()
+	const snapshot = useWorkbenchTargetSnapshot(null)
 	const container = useRef<HTMLDivElement>(null)
 	const [query, setQuery] = useState('')
-	const [pubFilter, setPubFilter] = useState<'all' | 'ready' | 'pinned'>('all')
+	const [pubFilter, setPubFilter] = useState<PublicationFilter>(props.defaultFilter ?? 'all')
 	const compact = props.mode === 'publications'
+	const { hasRouteApps, hasTabEntries } = useMemo(() => {
+		let routes = false
+		let tabs = false
+		for (const entry of snapshot.layout?.entries ?? []) {
+			if (entry.placement.kind === 'tab') tabs = true
+			else if (entry.placement.kind === 'route' && entry.placement.navigation) routes = true
+		}
+		return { hasRouteApps: routes, hasTabEntries: tabs }
+	}, [snapshot.layout])
+	const effectivePubFilter: PublicationFilter =
+		pubFilter === 'apps' && !hasRouteApps
+			? 'all'
+			: pubFilter === 'tabs' && !hasTabEntries
+				? 'all'
+				: pubFilter
 	// Focus the command palette input in the first commit, before mounting its result rows.
 	const resultsReady = useDeferredValue(true, !autofocus)
 	useEffect(() => {
@@ -181,9 +200,9 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 		return () => window.removeEventListener('keydown', onGlobalKey)
 	}, [compact])
 	const results = session ? (
-		<SessionNavigation {...props} session={session} query={query} pubFilter={pubFilter} />
+		<SessionNavigation {...props} session={session} query={query} pubFilter={effectivePubFilter} />
 	) : (
-		<NavigationResults {...props} query={query} pubFilter={pubFilter} />
+		<NavigationResults {...props} query={query} pubFilter={effectivePubFilter} />
 	)
 	return (
 		<div ref={container} className="plx-workspace-navigation" data-compact={compact || undefined}>
@@ -218,13 +237,28 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 				{compact && (
 					<SegmentedControl
 						size="xs"
-						value={pubFilter}
-						onChange={(next) => setPubFilter(next === 'ready' || next === 'pinned' ? next : 'all')}
-						data={[
-							{ value: 'all', label: m['nav.filterAll']({}, opts) },
-							{ value: 'ready', label: m['nav.filterReady']({}, opts) },
-							{ value: 'pinned', label: m['nav.filterPinned']({}, opts) },
-						]}
+						value={effectivePubFilter}
+						onChange={(next) =>
+							setPubFilter(
+								next === 'apps' || next === 'tabs' || next === 'ready' || next === 'pinned'
+									? next
+									: 'all',
+							)
+						}
+						data={
+							hasRouteApps && hasTabEntries
+								? [
+										{ value: 'apps', label: m['nav.filterApps']({}, opts) },
+										{ value: 'tabs', label: m['nav.filterPluginTabs']({}, opts) },
+										{ value: 'all', label: m['nav.filterAll']({}, opts) },
+										{ value: 'pinned', label: m['nav.filterPinned']({}, opts) },
+									]
+								: [
+										{ value: 'all', label: m['nav.filterAll']({}, opts) },
+										{ value: 'ready', label: m['nav.filterReady']({}, opts) },
+										{ value: 'pinned', label: m['nav.filterPinned']({}, opts) },
+									]
+						}
 					/>
 				)}
 			</div>
@@ -244,7 +278,7 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 
 type NavigationResultsProps = Omit<WorkspaceNavigationProps, 'autofocus'> & {
 	query: string
-	pubFilter?: 'all' | 'ready' | 'pinned'
+	pubFilter?: PublicationFilter
 }
 
 function SessionNavigation(props: NavigationResultsProps & { session: WorkspaceSession }) {
@@ -404,6 +438,8 @@ function NavigationResults({
 				if (compact && pubFilter !== 'all') {
 					const ownerRoute = formatPluginNodeRoute(entry.target.node)
 					const ownerStatus = statusByRoute.get(ownerRoute)
+					if (!needle && pubFilter === 'apps' && placement.kind !== 'route') return false
+					if (!needle && pubFilter === 'tabs' && placement.kind !== 'tab') return false
 					if (pubFilter === 'ready' && ownerStatus?.lifecycleState !== 'running') return false
 					if (
 						pubFilter === 'pinned' &&
@@ -527,9 +563,8 @@ function NavigationResults({
 						)
 					const locationCue = placement.kind === 'route' ? placement.path : entry.descriptor.key
 					const ownerName = entry.target.displayName
-					const showPluginTag = Boolean(compact && session)
 					const metaParts = [
-						!showPluginTag && ownerName && ownerName !== label ? ownerName : null,
+						ownerName && ownerName !== label ? ownerName : null,
 						locationCue && locationCue !== label ? locationCue : null,
 						parameterized ? m['nav.params']({}, { locale }) : null,
 					].filter(Boolean)
@@ -565,7 +600,11 @@ function NavigationResults({
 								.filter(Boolean)
 								.join('\n')}
 							description={
-								standalone ? '独立页面' : placement.kind === 'tab' ? '插件工作页' : placement.title
+								standalone
+									? m['nav.standalonePage']({}, opts)
+									: placement.kind === 'tab'
+										? m['nav.pluginWorkTab']({}, opts)
+										: placement.title
 							}
 							statusTone={ownerAttention?.tone ?? ownerStatus?.lifecycleState}
 							active={activePluginRoute === ownerRoute && activeEntryKey === entry.descriptor.key}

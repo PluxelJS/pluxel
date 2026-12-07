@@ -308,7 +308,12 @@ describe('sidebar shortcut resolution against current committed publications', (
 		})
 		expect(
 			resolve({ ...eastAccount, location: '/accounts/alice?view=events#latest' }, [entry]),
-		).toEqual({ label: 'Account', href: '/accounts/alice?view=events#latest' })
+		).toEqual({
+			label: 'Account',
+			ownerName: 'AccountsPlugin',
+			kind: 'route',
+			href: '/accounts/alice?view=events#latest',
+		})
 	})
 
 	it.each([undefined, '/accounts/:id', '/different/alice'])(

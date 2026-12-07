@@ -30,7 +30,11 @@ function AppsRoute() {
 			(overview?.status.statuses ?? []).map((entry) => [entry.route, entry]),
 		)
 		let running = 0
+		let apps = 0
+		let tabs = 0
 		for (const entry of published) {
+			if (entry.placement.kind === 'route') apps++
+			else tabs++
 			const status = statusByRoute.get(formatPluginNodeRoute(entry.target.node))
 			if (status?.lifecycleState === 'running') running++
 		}
@@ -38,7 +42,7 @@ function AppsRoute() {
 		for (const shortcut of shortcuts) {
 			if (resolveWorkbenchEntryLink(shortcut, snapshot).unavailable) stalePins++
 		}
-		return { total: published.length, running, pinned: shortcuts.length, stalePins }
+		return { total: published.length, apps, tabs, running, pinned: shortcuts.length, stalePins }
 	}, [overview?.status.statuses, shortcuts, snapshot])
 
 	return (
@@ -55,10 +59,15 @@ function AppsRoute() {
 					</div>
 					<Group gap="xs" wrap="wrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
 						<Text size="xs" c="dimmed">
-							{m['apps.appsReadyPinned'](
-								{ total: stats.total, running: stats.running, pinned: stats.pinned },
-								{ locale },
-							)}
+							{stats.tabs > 0 && stats.apps > 0
+								? m['apps.summaryWithTabs'](
+										{ apps: stats.apps, tabs: stats.tabs, pinned: stats.pinned },
+										{ locale },
+									)
+								: m['apps.appsReadyPinned'](
+										{ total: stats.total, running: stats.running, pinned: stats.pinned },
+										{ locale },
+									)}
 						</Text>
 						{stats.stalePins > 0 && (
 							<Text size="xs" fw={600} c="orange">
@@ -74,7 +83,7 @@ function AppsRoute() {
 					<Title order={2} size="h4">
 						{label}
 					</Title>
-					<WorkspaceNavigation mode="publications" />
+					<WorkspaceNavigation mode="publications" defaultFilter="apps" />
 				</section>
 			</div>
 		</div>
