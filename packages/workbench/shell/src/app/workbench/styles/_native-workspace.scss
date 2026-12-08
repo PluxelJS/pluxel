@@ -687,7 +687,8 @@
 }
 .plx-plugin-tool .plx-plugin-tool__heading {
 	flex: 0 0 auto;
-	padding: 6px var(--plx-panel-padding);
+	padding: 8px var(--plx-panel-padding);
+	border-bottom: 1px solid var(--plx-border);
 }
 .plx-plugin-tool .plx-plugin-tool__scroll {
 	flex: 1;

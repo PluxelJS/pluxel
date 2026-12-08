@@ -78,17 +78,17 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 				className="plx-plugin-tool plx-plugin-tool--inspector"
 				aria-label={m['plugin.inspectorAria']({}, opts)}
 			>
-				<Group gap="xs" justify="space-between" wrap="nowrap" className="plx-plugin-tool__heading">
+				<Stack gap={6} className="plx-plugin-tool__heading">
 					<Text
-						size="xs"
+						size="sm"
 						fw={600}
 						truncate="end"
-						title={pluginRoute}
-						style={{ minWidth: 0, flex: 1 }}
+						title={`${detail.label} (${pluginRoute})`}
+						style={{ minWidth: 0 }}
 					>
 						{detail.label}
 					</Text>
-					<Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+					<Group gap={6} justify="space-between" wrap="wrap">
 						<LogPolicyPopover owner={detail.address} />
 						<Button
 							size="compact-xs"
@@ -104,11 +104,11 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 							{m['plugin.inspectorOpenConsoleLogs']({}, opts)}
 						</Button>
 					</Group>
-				</Group>
+				</Stack>
 				<Stack gap="xs" p="var(--plx-panel-padding)" className="plx-plugin-tool__scroll">
 					<PluginRuntimeSummaryCard status={statusEntry} description={detail.desc} />
-					<PluginDependencyDetailCard />
 					<PluginPanelDirectory />
+					<PluginDependencyDetailCard />
 				</Stack>
 			</section>
 		</PluginScopeProvider>
