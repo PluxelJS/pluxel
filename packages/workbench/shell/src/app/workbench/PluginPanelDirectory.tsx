@@ -1,6 +1,7 @@
 import { m, baseLocale, type Locale } from '#i18n'
-import { Alert, Button, Group, Paper, Stack, Text } from '@mantine/core'
+import { Alert, Button, Group, Paper, Stack, Text, Tooltip } from '@mantine/core'
 import { pluginNodeAddressEqual, pluginNodeIndexKey } from '@pluxel/core'
+import { IconLayoutBottombar, IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'
 import type { WorkbenchLayoutEntry } from '@pluxel/workbench/client'
 import { useWorkbenchState } from '@worksplit/react'
 import { useSyncExternalStore } from 'react'
@@ -67,6 +68,12 @@ export function PluginPanelDirectory() {
 	const session = useOptionalWorkspaceSession()
 	return session ? <ConnectedDirectory session={session} /> : null
 }
+function regionIcon(region: 'left' | 'right' | 'bottom') {
+	if (region === 'left') return <IconLayoutSidebar size={12} stroke={1.8} aria-hidden />
+	if (region === 'right') return <IconLayoutSidebarRight size={12} stroke={1.8} aria-hidden />
+	return <IconLayoutBottombar size={12} stroke={1.8} aria-hidden />
+}
+
 function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 	const locale = useOptionalAppLocale()
 	const { owner, snapshot, entries, running } = usePluginPanelDirectory(session)
@@ -79,7 +86,7 @@ function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 			p="xs"
 			bg="var(--plx-raised)"
 		>
-			<Stack gap={4}>
+			<Stack gap={6}>
 				<Text component="h2" size="sm" fw={600} m={0}>
 					{m['nav.extensions']({}, { locale })}
 				</Text>
@@ -93,38 +100,61 @@ function ConnectedDirectory({ session }: { session: WorkspaceSession }) {
 						{m['nav.loadingExtensions']({}, { locale })}
 					</Text>
 				) : null}
-				{entries.map((entry) => {
-					const unavailable = panelUnavailable(entry, running, locale)
-					const opened = session.isPanelOpen(entry)
-					const actionLabel =
-						unavailable ??
-						(opened ? m['nav.show']({}, { locale }) : m['common.open']({}, { locale }))
-					return (
-						<Group key={entry.descriptor.key} justify="space-between" gap="xs" wrap="nowrap">
-							<Group gap={6} style={{ minWidth: 0, flex: 1 }}>
-								<Text size="sm" truncate="end" title={entry.placement.label} maw="100%">
-									{entry.placement.label}
-								</Text>
-								<Text size="xs" c="dimmed">
-									{getPanelRegionLabel(entry.placement.region, locale)}
-									{opened ? m['nav.open']({}, { locale }) : ''}
-								</Text>
-							</Group>
-							<Button
-								size="compact-xs"
-								variant="subtle"
-								style={{ flexShrink: 0 }}
-								disabled={!!unavailable}
-								aria-label={`${actionLabel} ${entry.placement.label}`}
-								onClick={() => {
-									void session.openPanel(entry).catch((error: unknown) => session.report(error))
-								}}
-							>
-								{actionLabel}
-							</Button>
-						</Group>
-					)
-				})}
+				{entries.length > 0 ? (
+					<Group gap={6} wrap="wrap">
+						{entries.map((entry) => {
+							const unavailable = panelUnavailable(entry, running, locale)
+							const opened = session.isPanelOpen(entry)
+							const regionLabel = getPanelRegionLabel(entry.placement.region, locale)
+							const openedText = opened ? m['nav.open']({}, { locale }) : ''
+							const actionLabel =
+								unavailable ??
+								(opened ? m['nav.show']({}, { locale }) : m['common.open']({}, { locale }))
+							const tooltipLabel = `${entry.placement.label} (${regionLabel}${openedText}${unavailable ? ` · ${unavailable}` : ''})`
+							return (
+								<Tooltip key={entry.descriptor.key} label={tooltipLabel} openDelay={300}>
+									<span style={{ display: 'inline-flex', maxWidth: '100%' }}>
+										<Button
+											size="compact-xs"
+											radius="sm"
+											variant={opened ? 'light' : 'default'}
+											color={opened ? 'brand' : 'gray'}
+											leftSection={regionIcon(entry.placement.region)}
+											disabled={!!unavailable}
+											aria-pressed={opened}
+											aria-label={`${actionLabel} ${entry.placement.label}`}
+											styles={{
+												root: { maxWidth: '100%', fontWeight: 500 },
+												inner: { gap: 5 },
+											}}
+											onClick={() => {
+												void session
+													.openPanel(entry)
+													.catch((error: unknown) => session.report(error))
+											}}
+										>
+											<span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+												{entry.placement.label}
+											</span>
+											<Text
+												span
+												size="xs"
+												c={opened ? undefined : 'dimmed'}
+												style={{ opacity: 0.72, marginInlineStart: 4, fontSize: 11 }}
+											>
+												{regionLabel}
+												{unavailable ? ` · ${unavailable}` : ''}
+												{opened ? (
+													<span className="mantine-visually-hidden">{openedText}</span>
+												) : null}
+											</Text>
+										</Button>
+									</span>
+								</Tooltip>
+							)
+						})}
+					</Group>
+				) : null}
 			</Stack>
 		</Paper>
 	)
