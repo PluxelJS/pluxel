@@ -230,14 +230,20 @@ export async function createServiceInternalTestHarness(
 				? createPluginCatalogSnapshot(currentCatalog.revision + 1, draftEntries.values())
 				: undefined
 			const coldBoot = firstCommit
+			await configService.prepareDefinitions(
+				[...draftEntries.values()].map(({ candidate }) => candidate.implementation),
+			)
 			for (const { owner, input } of pendingConfig.values()) {
 				const authority = draftEntries.get(pluginDefinitionIndexKey(owner.definition))?.candidate
 					.declaration.config
 				if (!authority) throw new Error('[services/test] Config requires an admitted Plugin schema')
+				const candidate = await configService.prepareConfigEdit(owner, authority, {
+					managed: input,
+				})
 				const validation = await configService.validateEffective(
 					owner,
 					authority,
-					configService.composeConfig(owner, input),
+					candidate.effective,
 				)
 				if (validation.ok === false)
 					throw Object.assign(new Error('[services/test] Config validation failed'), {
@@ -249,7 +255,8 @@ export async function createServiceInternalTestHarness(
 					authority,
 					expectedRevision: configService.getConfigRevision(owner),
 					value: validation.output,
-					managed: input,
+					managed: candidate.managed,
+					candidate,
 				})
 				try {
 					await configService.flush()

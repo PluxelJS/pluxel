@@ -1,5 +1,5 @@
 import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
+import { commands } from '@pluxel/commands/pluxel'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -60,10 +60,10 @@ describe('ReportStudioPlugin', () => {
 				OtelPlugin,
 			])
 			change.config.seed(S3Plugin.nodeAddress(), {
-				buckets: [
-					localStorageConfig('drafts', storageRoot, 'drafts'),
-					localStorageConfig('releases', storageRoot, 'releases'),
-				],
+				buckets: {
+					drafts: localStorageConfig(storageRoot, 'drafts'),
+					releases: localStorageConfig(storageRoot, 'releases'),
+				},
 			})
 			change.config.seed(OtelPlugin.nodeAddress(), {
 				otlp: [],
@@ -250,6 +250,6 @@ describe('ReportStudioPlugin', () => {
 	}, 45_000)
 })
 
-function localStorageConfig(id: string, rootDir: string, bucketName: string) {
-	return { id, backend: { type: 'local' as const, rootDir, bucketName, syncWrites: false } }
+function localStorageConfig(rootDir: string, bucketName: string) {
+	return { backend: { type: 'local' as const, rootDir, bucketName, syncWrites: false } }
 }

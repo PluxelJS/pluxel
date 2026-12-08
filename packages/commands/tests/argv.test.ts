@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { defineCommand, Result } from '../src/index'
 import { createArgvRouter } from '../src/argv'
-import { Type, obj } from '../src/typebox'
+import { Type } from '../src/typebox'
 
 describe('argv routing', () => {
 	it('parses a candidate and executes through the command Result boundary', async () => {
 		const echo = defineCommand({
 			name: 'text.echo',
 			description: 'Return text.',
-			input: obj({ text: Type.String() }),
+			input: Type.Object({ text: Type.String() }),
 			execute({ text }) {
 				return Result.ok(text)
 			},
@@ -40,7 +40,7 @@ describe('argv routing', () => {
 		const echo = defineCommand({
 			name: 'text.echo',
 			description: 'Return text.',
-			input: obj({ text: Type.String() }),
+			input: Type.Object({ text: Type.String() }),
 			execute({ text }) {
 				return Result.ok(text)
 			},
@@ -56,7 +56,7 @@ describe('command defaults and mount overrides', () => {
 	const forecast = defineCommand({
 		name: 'forecast',
 		description: 'Temperature.',
-		input: obj({ city: Type.String() }),
+		input: Type.Object({ city: Type.String() }),
 		cli: { routes: ['weather forecast', 'wx'], positionals: ['city'] },
 		execute: ({ city }) => Result.ok(city),
 	})
@@ -66,7 +66,7 @@ describe('command defaults and mount overrides', () => {
 		const billed = defineCommand({
 			name: 'forecast',
 			description: 'Estimate fees.',
-			input: obj({ amount: Type.Number() }),
+			input: Type.Object({ amount: Type.Number() }),
 			cli: { positionals: ['amount'] },
 			execute: ({ amount }) => Result.ok(amount),
 		})
@@ -94,11 +94,11 @@ describe('command defaults and mount overrides', () => {
 		const definition = defineCommand({
 			name: 'items',
 			description: 'Inspect items.',
-			input: obj({
+			input: Type.Object({
 				city: Type.String(),
 				ids: Type.Array(Type.Number()),
-				rows: Type.Array(obj({ v: Type.Number() })),
-				scope: obj({ team: Type.String() }),
+				rows: Type.Array(Type.Object({ v: Type.Number() })),
+				scope: Type.Object({ team: Type.String() }),
 				enabled: Type.Optional(Type.Boolean()),
 			}),
 			cli: { options: { city: { aliases } } },
@@ -138,7 +138,7 @@ describe('command defaults and mount overrides', () => {
 		using _asJson = router.bind(forecast, { cli: { tail: { key: 'city', mode: 'json' } } })
 		expect(router.resolve('weather forecast "上海"')?.candidate).toEqual({ city: '上海' })
 		expect(() => router.resolve('wx {')).toThrow(
-			expect.objectContaining({ code: 'ARGUMENT_SYNTAX' }),
+			expect.objectContaining({ _tag: 'ArgumentSyntaxError' }),
 		)
 	})
 })
@@ -147,7 +147,7 @@ it('leaves free text untouched after option and positional structure', () => {
 	const command = defineCommand({
 		name: 'note',
 		description: 'Record literal text.',
-		input: obj({
+		input: Type.Object({
 			verbose: Type.Optional(Type.Boolean()),
 			count: Type.Integer(),
 			text: Type.String(),
@@ -158,7 +158,7 @@ it('leaves free text untouched after option and positional structure', () => {
 	const child = defineCommand({
 		name: 'note.read',
 		description: 'Read a note.',
-		input: obj({}),
+		input: Type.Object({}),
 		execute: () => Result.ok(null),
 	})
 	const router = createArgvRouter()
@@ -186,7 +186,7 @@ it('rejects empty numeric values and options accidentally presented as another v
 	const command = defineCommand({
 		name: 'adjust',
 		description: 'Adjust amount.',
-		input: obj({ amount: Type.Number(), count: Type.Optional(Type.Integer()) }),
+		input: Type.Object({ amount: Type.Number(), count: Type.Optional(Type.Integer()) }),
 		execute: (value) => Result.ok(value),
 	})
 	const router = createArgvRouter()
@@ -215,7 +215,7 @@ it('resolves imported object fields, scalar literals without type and a leading 
 	const input = Type.Module({
 		City: Type.Unknown({ enum: ['west', 'east'], default: 'west' }),
 		Text: Type.Unknown({ const: 'literal' }),
-		Input: obj({ _id: Type.Ref('City'), text: Type.Ref('Text') }),
+		Input: Type.Object({ _id: Type.Ref('City'), text: Type.Ref('Text') }),
 	}).Import('Input')
 	const command = defineCommand({
 		name: 'write',

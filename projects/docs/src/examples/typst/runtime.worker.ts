@@ -1,5 +1,5 @@
 import { defineHostApplication } from '@pluxel/host/application'
-import { startHost, type PluginHost } from '@pluxel/host/embedded'
+import { plugin, startHost, type PluginHost } from '@pluxel/host/embedded'
 import { TypstPlugin } from '@pluxel/plugin-typst/wasm'
 import compilerWasmUrl from '@myriaddreamin/typst-ts-web-compiler/wasm?url&no-inline'
 import rendererWasmUrl from '@myriaddreamin/typst-ts-renderer/wasm?url&no-inline'
@@ -35,17 +35,16 @@ async function start(font: ExampleFont) {
 				: [exampleFont, URL.createObjectURL(font)]
 	const application = defineHostApplication(() => ({
 		plugins: [
-			{
-				plugin: TypstPlugin,
+			plugin(TypstPlugin, {
 				startTimeoutMs: startupTimeoutMs,
 				config: {
 					compilerWasmUrl: new URL(compilerWasmUrl, self.location.href).href,
 					rendererWasmUrl: new URL(rendererWasmUrl, self.location.href).href,
 					fontUrls,
 				},
-			},
-			{ plugin: ThemePlugin },
-			{ plugin: ReportPlugin, autoStart: true },
+			}),
+			plugin(ThemePlugin),
+			plugin(ReportPlugin, { autoStart: true }),
 		],
 	}))
 
@@ -53,11 +52,11 @@ async function start(font: ExampleFont) {
 	const status = await host.status()
 	if (status.summary.running !== 3) {
 		throw new Error(
-			status.statuses.flatMap((plugin) => plugin.issues.map((issue) => issue.message)).join('\n') ||
+			status.statuses.flatMap((entry) => entry.issues.map((issue) => issue.message)).join('\n') ||
 				'插件未全部启动。',
 		)
 	}
-	send({ type: 'ready', plugins: status.statuses.map((plugin) => plugin.rootExportName) })
+	send({ type: 'ready', plugins: status.statuses.map((entry) => entry.rootExportName) })
 }
 
 async function replace(theme: ThemeVersion) {
@@ -86,8 +85,8 @@ async function replace(theme: ThemeVersion) {
 		replaced: pluginChanges.replaced.map(({ to }) => to.definition.exportName),
 		restarted: pluginChanges.restarted.map((node) => node.definition.exportName),
 		retained: status.statuses
-			.filter((plugin) => !changed.has(plugin.rootExportName))
-			.map((plugin) => plugin.rootExportName),
+			.filter((entry) => !changed.has(entry.rootExportName))
+			.map((entry) => entry.rootExportName),
 	})
 }
 

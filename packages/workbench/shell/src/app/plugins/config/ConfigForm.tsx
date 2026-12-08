@@ -1,10 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
+import { managementQueryKeys } from '../../managementQuery'
 import { m } from '#i18n'
 import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginNodeAddress } from '@pluxel/core'
 import { createAtom } from '@tanstack/react-store'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { type FieldNode } from 'valibot-form'
+import { fieldContains, type FieldNode } from 'valibot-form'
 import type { ConfigPatch, ConfigValidationErrors } from '@pluxel/services/management/client'
 
 import { useRuntimeManagementClient } from '../../../runtime'
@@ -24,7 +26,7 @@ import {
 	type ConfigSectionNavItem,
 } from './components/ConfigSectionNav'
 import type { ConfigSearchEntry } from './components/FormToc'
-import { editableConfigPaths } from 'valibot-form/web'
+import { editableConfigPaths, hasInvalidSecretDraft } from 'valibot-form/web'
 import { type PluginConfigSection, type PluginConfigSnapshot } from './usePluginConfig'
 import { useConfigSave } from './useConfigSave'
 import {
@@ -84,6 +86,15 @@ function ConfigFormInstance({
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const readOnly = snapshot.readonly
+	const hasSecrets = sections.some(({ fields }) =>
+		fields.some((field) => fieldContains(field, (node) => node.kind === 'secret')),
+	)
+	const security = useQuery({
+		queryKey: managementQueryKeys.securityOverview(),
+		queryFn: () => management.security.readOverview(),
+		enabled: hasSecrets,
+	})
+	const vault = security.data?.vault.state
 	const [editingRevision, setEditingRevision] = useState(snapshot.managedRevision)
 	const [conflicted, setConflicted] = useState(false)
 	const onConflict = useCallback(() => setConflicted(true), [])
@@ -98,7 +109,7 @@ function ConfigFormInstance({
 	const sectionItems = useMemo<SectionItem[]>(
 		() =>
 			sections
-				.filter(({ fields }) => fields.length > 0)
+				.filter(({ fields }) => fields.some(hasVisibleField))
 				.map((section) => {
 					const savedValue = recordAtPath(snapshot.managedInput ?? EMPTY_INPUT, section.path)
 					const pathLabel = section.path.length === 0 ? undefined : section.path.join(' / ')
@@ -368,7 +379,12 @@ function ConfigFormInstance({
 	// Both native section submits and the save-all action enter the same transaction.
 	const save = useCallback(
 		async (key?: string, revision = editingRevision) => {
-			if (readOnly || savingRef.current) return
+			if (
+				readOnly ||
+				savingRef.current ||
+				Object.values(forms.get()).some(({ form }) => hasInvalidSecretDraft(form.state.values))
+			)
+				return
 			const submitted = sectionItems.flatMap((section) => {
 				const bridge = forms.get()[section.key]
 				return bridge
@@ -504,7 +520,15 @@ function ConfigFormInstance({
 		true,
 	)
 
-	if (!activeSection) return null
+	if (!activeSection)
+		return (
+			<Group gap="xs">
+				{modeControl}
+				<Text size="sm" c="dimmed">
+					{m['config.hiddenSections']({}, opts)}
+				</Text>
+			</Group>
+		)
 
 	const hasMultipleSections = sectionItems.length > 1
 	const useRail = hasMultipleSections && shouldUseSectionRail(sectionNavItems)
@@ -534,6 +558,11 @@ function ConfigFormInstance({
 						</Text>
 					) : null}
 				</div>
+			) : null}
+			{hasSecrets && vault?.writable && !vault.unlocked ? (
+				<Alert color="yellow" role="status">
+					{m['config.unlockVault']({}, opts)}
+				</Alert>
 			) : null}
 			<ValidationSummary messages={validationSummary} />
 			{dirtySections.length > 0 && (conflicted || newerRevision) && (
@@ -621,6 +650,28 @@ function ConfigFormInstance({
 									displayName={displayName}
 									fields={section.fields}
 									savedValue={section.savedValue}
+									secretFields={{
+										secrets: snapshot.secrets.flatMap((secret) =>
+											pathStartsWith(secret.path, section.path)
+												? [
+														{
+															...secret,
+															path: secret.path.slice(section.path.length),
+														},
+													]
+												: [],
+										),
+										shadowedPaths: snapshot.shadowedPaths
+											.filter((path) => pathStartsWith(path, section.path))
+											.map((path) => path.slice(section.path.length)),
+										writable:
+											!readOnly &&
+											snapshot.mode !== 'declared-only' &&
+											!!vault?.writable &&
+											vault.unlocked,
+										preferSaved: snapshot.mode === 'saved-first',
+										effectiveInput: recordAtPath(snapshot.effectiveInput, section.path),
+									}}
 									saving={saving}
 									tabKey={section.key}
 									showToc={active && isActive}
@@ -784,15 +835,27 @@ function findFieldNode(
 		if (!next) return undefined
 		matched = next
 		if (index < path.length - 1) {
-			if (next.kind !== 'object') return next
-			currentNodes = next.fields
+			if (next.kind === 'object') currentNodes = next.fields
+			else if (next.kind === 'record' && next.value)
+				currentNodes = [{ ...next.value, name: path[index + 1] }]
+			else if (next.kind === 'union') {
+				const unionNodes: FieldNode[] = []
+				for (const { key, node } of [
+					...next.sharedFields,
+					...next.branches.flatMap(({ fields: branchFields }) => branchFields),
+				]) {
+					unionNodes.push({ ...node, name: key })
+				}
+				currentNodes = unionNodes
+			} else return next
 		}
 	}
 	return matched
 }
 
 function isSensitiveField(node: FieldNode | undefined, path: readonly string[]): boolean {
-	if (node?.kind === 'string' && node.control === 'password') return true
+	if (node?.kind === 'secret' || (node?.kind === 'string' && node.control === 'password'))
+		return true
 	const lastSegment = path.at(-1) ?? ''
 	if (node && node.kind !== 'string') return false
 	return SENSITIVE_FIELD_RE.test(lastSegment)
@@ -805,4 +868,14 @@ function readNestedValue(record: Record<string, unknown>, path: readonly string[
 		current = current[segment]
 	}
 	return current
+}
+
+function pathStartsWith(path: readonly string[], prefix: readonly string[]): boolean {
+	return prefix.length <= path.length && prefix.every((key, index) => key === path[index])
+}
+
+function hasVisibleField(field: FieldNode): boolean {
+	if (field.meta.hidden) return false
+	if (field.kind === 'object') return field.fields.some(hasVisibleField)
+	return true
 }

@@ -156,6 +156,7 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 			effectiveInput: { port: 8080 },
 			sources: [],
 			shadowedPaths: [],
+			secrets: [],
 			managedRevision: 'config:initial',
 			errors: {
 				_root: {

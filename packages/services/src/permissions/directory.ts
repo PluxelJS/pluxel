@@ -10,14 +10,11 @@ import {
 	type OwnerInvocationLifetime,
 } from '@pluxel/core/internal'
 import {
-	ActionHandle,
-	assertCheckTarget,
 	checkProviderViewFresh,
 	observeAsyncRead,
 	PermissionAccess,
 	requireDecision,
-	resolveCrossPluginTarget,
-	type ActionRegistration,
+	resolveActionDefinition,
 	type DirectoryState,
 	type InMemoryDecision,
 } from './access'
@@ -30,6 +27,7 @@ import {
 } from './catalog'
 import { isWellFormedText } from './codec'
 import {
+	assertPermissionContext,
 	isSignalAborted,
 	replaceContextSignal,
 	signalReason,
@@ -37,6 +35,9 @@ import {
 } from './context'
 import {
 	assertPluginDeclaration,
+	readActionDefMeta,
+	scopeIdentity,
+	type ActionDef,
 	type ActionTableDef,
 	type PluginPermissionDeclaration,
 	type ScopeDef,
@@ -44,13 +45,9 @@ import {
 	type ScopeTableDef,
 	type ScopeTypes,
 } from './definition'
-import { ScopeRegistry, type ScopeRegistration } from './scope'
-import {
-	PermissionEngineError,
-	type Perm,
-	type PermissionEngine,
-	type RegisteredPermissions,
-} from './token'
+import { PermissionEngineError } from './errors'
+import { CommittedScopeCatalog, type CommittedScope, type ScopeRegistration } from './scope'
+import type { Perm, PermissionEngine } from './token'
 
 export type { InMemoryDecision } from './access'
 
@@ -66,7 +63,7 @@ type Owner = {
 	readonly definitionKey: string
 	registered: boolean
 	scopes: ScopeIndex
-	actions: Map<string, ActionRegistration>
+	actions: Map<string, PermissionEngine.Action>
 	forwarding?: {
 		readonly providerSignal: AbortSignal
 		readonly signal: AbortSignal
@@ -82,21 +79,20 @@ type Provider = Readonly<{
 }>
 
 type ScopeIndex = Map<string, ScopeRegistration>
+type CommittedScopeIndex = Map<string, CommittedScope>
 type Prepared = {
 	readonly publication: CoreCommitPublication
 	readonly started: readonly Generation[]
 	readonly registeredOwners: ReadonlySet<Owner>
 	readonly actions: ActionIndex
-	readonly newScopes: ScopeIndex
 	readonly newOrdinals: readonly (readonly [string, string, number])[]
 	readonly nextActionOrdinal: number
-	readonly bindings: readonly (readonly [ActionRegistration, PermissionEngine.Action])[]
 	readonly provider?: Provider
-	readonly scopes: ScopeIndex
+	readonly scopes: CommittedScopeIndex
 	readonly catalog: PermissionCatalog
 }
 
-type CrossPluginTarget = { readonly kind: 'cross-plugin'; readonly target: object }
+type ActionDefinitionTarget = { readonly kind: 'definition'; readonly target: ActionDef }
 
 const READ_ATTEMPTS = 3
 const ALLOWED = Promise.resolve(true)
@@ -152,7 +148,7 @@ function normalizeColdReadError(
 	owner: Owner,
 	context: Perm.Context,
 	admissionSignal: AbortSignal,
-	handleRead: boolean,
+	businessRead: boolean,
 ): false {
 	if (
 		context.signal &&
@@ -161,7 +157,7 @@ function normalizeColdReadError(
 	)
 		throw error
 	if (owner.lifetime.closed && Object.is(error, signalReason(owner.lifetime.signal))) {
-		if (handleRead) return false
+		if (businessRead) return false
 		throw notReady()
 	}
 	if (isSignalAborted(admissionSignal) && Object.is(error, signalReason(admissionSignal)))
@@ -169,11 +165,16 @@ function normalizeColdReadError(
 	throw error
 }
 
+function scopeRegistration(definition: ScopeDef<any>): ScopeRegistration {
+	const { label, description } = definition
+	return { scope: scopeIdentity(definition), label, description }
+}
+
 function scopeConflict(existing: ScopeRegistration, incoming: ScopeRegistration): TypeError {
-	if (existing.type !== incoming.type) {
-		return new TypeError(`Conflicting types for permission scope ${incoming.scopeId}`)
+	if (existing.scope.codec.name !== incoming.scope.codec.name) {
+		return new TypeError(`Conflicting types for permission scope ${incoming.scope.scopeId}`)
 	}
-	return new TypeError(`Conflicting declarations for permission scope ${incoming.scopeId}`)
+	return new TypeError(`Conflicting declarations for permission scope ${incoming.scope.scopeId}`)
 }
 
 function actionConflict(definition: string, action: string): TypeError {
@@ -182,7 +183,9 @@ function actionConflict(definition: string, action: string): TypeError {
 
 function sameScope(left: ScopeRegistration, right: ScopeRegistration): boolean {
 	return (
-		left.key === right.key && left.label === right.label && left.description === right.description
+		left.scope.codec.name === right.scope.codec.name &&
+		left.label === right.label &&
+		left.description === right.description
 	)
 }
 
@@ -210,7 +213,7 @@ function indexActions(
 	const key = owner.definitionKey
 	let actions = index.get(key)
 	if (!actions) index.set(key, (actions = new Map()))
-	for (const [name, { action }] of owner.actions) {
+	for (const [name, action] of owner.actions) {
 		if (actions.has(name)) continue
 		const prior = previous?.get(key)?.get(name)
 		if (prior && sameAction(prior, action)) {
@@ -235,12 +238,11 @@ export class PermissionDirectory {
 	}
 
 	readonly #generations = new WeakMap<Context, Generation>()
-	readonly #registry = new ScopeRegistry()
 	readonly #actionOrdinals = new Map<string, Map<string, number>>()
 	#nextActionOrdinal = 0
 	#registeredOwners: ReadonlySet<Owner> = new Set()
 	#actions: ActionIndex = new Map()
-	#scopes: ScopeIndex = new Map()
+	#scopes: CommittedScopeIndex = new Map()
 	readonly #state: DirectoryState
 	#reservation?: Provider
 	#settled?: {
@@ -255,12 +257,13 @@ export class PermissionDirectory {
 	) {
 		for (const definition of rootScopes) {
 			validateDefaultTexts(definition, `permission scope ${definition.scopeId}`)
-			const scope = this.#registry.reserve(definition)
-			this.#registry.commit(scope)
-			this.#scopes.set(scope.scopeId, scope)
+			this.#scopes.set(definition.scopeId, {
+				...scopeRegistration(definition),
+				ordinal: this.#scopes.size,
+			})
 		}
 		this.#state = {
-			catalog: new PermissionCatalog(0, this.#registry.snapshot(this.#scopes), this.#actions),
+			catalog: new PermissionCatalog(0, new CommittedScopeCatalog(this.#scopes), this.#actions),
 			activeProvider: undefined,
 		}
 	}
@@ -278,7 +281,7 @@ export class PermissionDirectory {
 			},
 			access: (context) => {
 				try {
-					return this.#accessHandle(owner, context)
+					return this.#accessAction(owner, context)
 				} catch (error) {
 					return Promise.reject(error)
 				}
@@ -360,7 +363,6 @@ export class PermissionDirectory {
 		lifetime.signal.addEventListener(
 			'abort',
 			() => {
-				for (const scope of owner.scopes.values()) this.#registry.release(scope)
 				owner.scopes.clear()
 				owner.forwarding = undefined
 				if (this.#reservation?.owner === owner) this.#reservation = undefined
@@ -385,7 +387,7 @@ export class PermissionDirectory {
 	#register<Scopes extends ScopeTypes, Actions extends string | number>(
 		candidate: Owner | undefined,
 		declaration: PluginPermissionDeclaration<Scopes, Actions>,
-	): RegisteredPermissions<Scopes, Actions> {
+	): void {
 		const owner = this.#requireOwner(candidate)
 		this.#assertInitializing(owner)
 		if (owner.registered) {
@@ -414,24 +416,24 @@ export class PermissionDirectory {
 			}
 			this.#assertInitializing(owner)
 
-			const keys: [string, ScopeRegistration['key']][] = []
 			for (const definition of scopeDefs) {
-				const scope = this.#registry.reserve(definition)
-				scopes.set(scope.scopeId, scope)
-				const existing = this.#scopes.get(scope.scopeId)
-				if (existing && existing.key !== scope.key) throw scopeConflict(existing, scope)
-				keys.push([definition.key, scope.key])
+				const scope = scopeRegistration(definition)
+				const { scopeId } = scope.scope
+				const existing = this.#scopes.get(scopeId)
+				if (existing && existing.scope.codec.name !== scope.scope.codec.name) {
+					throw scopeConflict(existing, scope)
+				}
+				scopes.set(scopeId, scope)
 			}
 
 			const definition = owner.generation.ctx.pluginInfo.definitionAddress
-			const actions = new Map<string, ActionRegistration>()
-			const handles: [string, Perm.Handle][] = []
+			const actions = new Map<string, PermissionEngine.Action>()
 			for (const input of actionDefs) {
 				const { action, label, description, defaultEffect } = input
 				const scopeIds =
 					input.scopes && Object.freeze([...new Set(input.scopes.map((scope) => scope.scopeId))])
-				const entry = ActionHandle.register(
-					owner,
+				actions.set(
+					action,
 					Object.freeze({
 						definition,
 						ordinal: -1,
@@ -442,19 +444,11 @@ export class PermissionDirectory {
 						...(scopeIds !== undefined && { scopes: scopeIds }),
 					}),
 				)
-				actions.set(action, entry)
-				handles.push([action, entry.handle])
 			}
 			this.#assertInitializing(owner)
-			const registered = Object.freeze({
-				scopes: Object.freeze(Object.fromEntries(keys)),
-				actions: Object.freeze(Object.fromEntries(handles)),
-			})
 			owner.scopes = scopes
 			owner.actions = actions
-			return registered as RegisteredPermissions<Scopes, Actions>
 		} catch (error) {
-			for (const scope of scopes.values()) this.#registry.release(scope)
 			owner.registered = false
 			throw error
 		}
@@ -495,12 +489,14 @@ export class PermissionDirectory {
 			try {
 				for (const [scopeId, scope] of owner.scopes) {
 					const installed = this.#scopes.get(scopeId)
-					if (installed && installed.key !== scope.key) throw scopeConflict(installed, scope)
+					if (installed && installed.scope.codec.name !== scope.scope.codec.name) {
+						throw scopeConflict(installed, scope)
+					}
 					const active = scopes.get(scopeId)
 					if (active && !sameScope(active, scope)) throw scopeConflict(active, scope)
 				}
 				const definition = actions.get(owner.definitionKey)
-				for (const [name, { action }] of owner.actions) {
+				for (const [name, action] of owner.actions) {
 					const existing = definition?.get(name)
 					if (existing && !sameAction(existing, action))
 						throw actionConflict(owner.definitionKey, name)
@@ -520,7 +516,6 @@ export class PermissionDirectory {
 		const started = publication.started.map((ctx) => this.#generation(ctx))
 		let registeredOwners: Set<Owner> | undefined
 		const changedDefinitions = new Set<string>()
-		const newScopes: ScopeIndex = new Map()
 		let scopes = this.#scopes
 		for (const ctx of publication.stopped) {
 			const owner = this.#generations.get(ctx)?.owner
@@ -539,8 +534,7 @@ export class PermissionDirectory {
 				const previous = scopes.get(scopeId)
 				if (previous && sameScope(previous, scope)) continue
 				if (scopes === this.#scopes) scopes = new Map(scopes)
-				scopes.set(scopeId, scope)
-				if (!previous) newScopes.set(scopeId, scope)
+				scopes.set(scopeId, { ...scope, ordinal: previous?.ordinal ?? scopes.size })
 			}
 		}
 		let actions = this.#actions
@@ -570,13 +564,6 @@ export class PermissionDirectory {
 			}
 			if (!sameActions(this.#actions, next)) actions = next
 		}
-		const bindings: [ActionRegistration, PermissionEngine.Action][] = []
-		for (const { owner } of started) {
-			if (!owner) continue
-			for (const [name, registration] of owner.actions) {
-				bindings.push([registration, actions.get(owner.definitionKey)!.get(name)!])
-			}
-		}
 		const reservation = this.#reservation
 		const provider =
 			reservation &&
@@ -588,7 +575,9 @@ export class PermissionDirectory {
 				? this.#state.catalog
 				: new PermissionCatalog(
 						this.#state.catalog.catalogRevision + 1,
-						scopes === this.#scopes ? this.#state.catalog.scopes : this.#registry.snapshot(scopes),
+						scopes === this.#scopes
+							? this.#state.catalog.scopes
+							: new CommittedScopeCatalog(scopes),
 						actions,
 					)
 		this.#prepared = {
@@ -596,10 +585,8 @@ export class PermissionDirectory {
 			started,
 			registeredOwners: registeredOwners ?? this.#registeredOwners,
 			actions,
-			newScopes,
 			newOrdinals,
 			nextActionOrdinal,
-			bindings,
 			provider,
 			scopes,
 			catalog,
@@ -611,14 +598,12 @@ export class PermissionDirectory {
 		if (!prepared || prepared.publication !== publication) {
 			throw new Error('Permission publication was not prepared')
 		}
-		for (const scope of prepared.newScopes.values()) this.#registry.commit(scope)
 		for (const [definitionKey, name, ordinal] of prepared.newOrdinals) {
 			let known = this.#actionOrdinals.get(definitionKey)
 			if (!known) this.#actionOrdinals.set(definitionKey, (known = new Map()))
 			known.set(name, ordinal)
 		}
 		this.#nextActionOrdinal = prepared.nextActionOrdinal
-		for (const [registration, action] of prepared.bindings) registration.action = action
 		for (const generation of prepared.started) generation.phase = 'committed'
 		this.#registeredOwners = prepared.registeredOwners
 		this.#actions = prepared.actions
@@ -630,8 +615,8 @@ export class PermissionDirectory {
 		return undefined
 	}
 
-	#assertCommitted(owner: Owner, scopeStatus: 'ready' | 'pending'): void {
-		if (owner.generation.phase !== 'committed' || scopeStatus === 'pending') throw notReady()
+	#assertCommitted(owner: Owner): void {
+		if (owner.generation.phase !== 'committed') throw notReady()
 	}
 
 	#ownersLive(owner: Owner, provider: Provider): boolean {
@@ -642,40 +627,37 @@ export class PermissionDirectory {
 
 	#canTarget(
 		candidate: Owner | undefined,
-		target: Perm.CheckTarget,
+		target: ActionDef,
 		context: Perm.Context,
 	): Promise<boolean> {
 		const owner = this.#requireOwner(candidate)
-		const own = ActionHandle.readOwn(owner, target)
-		if (own !== undefined) {
-			return this.#canOwnHandle(owner, own, context)
-		}
 		if (typeof target !== 'object' || target === null) {
-			throw new TypeError('Expected a permission handle or action declaration')
+			throw new TypeError('Expected a permission action declaration')
 		}
 		const initialCatalog = this.#state.catalog
 		const cachedTarget = PermissionCatalog.lookupTarget(initialCatalog, target)
-		if (cachedTarget === undefined) {
-			assertCheckTarget(target)
+		if (cachedTarget === undefined && readActionDefMeta(target) === undefined) {
+			throw new TypeError('Expected a permission action declaration')
 		}
-		const scopeStatus = this.#registry.contextStatus(context)
+		assertPermissionContext(context)
 		throwIfSignalAborted(context.signal)
 		if (owner.lifetime.closed) return DENIED
-		this.#assertCommitted(owner, scopeStatus)
+		this.#assertCommitted(owner)
 		const catalog = this.#state.catalog
 		const action =
 			cachedTarget !== undefined && catalog === initialCatalog
 				? (cachedTarget ?? undefined)
-				: resolveCrossPluginTarget(catalog, target)
+				: resolveActionDefinition(catalog, target)
+		if (action === undefined) return DENIED
 		if (this.inMemory) {
-			if (action === undefined) return DENIED
+			catalog.scopes.contextValues(context)
 			return this.inMemory(context.subjectKey, action) ? ALLOWED : DENIED
 		}
 		const provider = this.#state.activeProvider as Provider | undefined
 		if (!provider || provider.lifetime.closed) throw notReady()
 		const cachedCan = provider.cached?.can
 		if (cachedCan) {
-			if (action === undefined) return DENIED
+			catalog.scopes.contextValues(context)
 			const cached = cachedCan(action, context)
 			if (cached !== undefined) {
 				const decision = readCachedDecision(cached)
@@ -685,33 +667,33 @@ export class PermissionDirectory {
 					throw notReady()
 				}
 				if (catalog === this.#state.catalog) return decision ? ALLOWED : DENIED
-				return this.#providerCanCrossRetry(owner, provider, context, target, 1)
+				return this.#providerCanDefinitionRetry(owner, provider, context, target, 1)
 			}
-			return this.#providerCanCold(owner, provider, context, { kind: 'cross-plugin', target }, 0)
+			return this.#providerCanCold(owner, provider, context, { kind: 'definition', target }, 0)
 		}
-		if (action === undefined) return DENIED
-		return this.#providerCanCold(owner, provider, context, { kind: 'cross-plugin', target }, 0)
+		return this.#providerCanCold(owner, provider, context, { kind: 'definition', target }, 0)
 	}
 
-	#providerCanCrossRetry(
+	#providerCanDefinitionRetry(
 		owner: Owner,
 		provider: Provider,
 		context: Perm.Context,
-		target: object,
+		target: ActionDef,
 		startAttempt: number,
 	): Promise<boolean> {
 		const cachedCan = provider.cached!.can!
 		for (let attempt = startAttempt; attempt < READ_ATTEMPTS; attempt++) {
 			const catalog = this.#state.catalog
-			const action = resolveCrossPluginTarget(catalog, target)
+			const action = resolveActionDefinition(catalog, target)
 			if (action === undefined) return DENIED
+			catalog.scopes.contextValues(context)
 			const cached = cachedCan(action, context)
 			if (cached === undefined) {
 				return this.#providerCanCold(
 					owner,
 					provider,
 					context,
-					{ kind: 'cross-plugin', target },
+					{ kind: 'definition', target },
 					attempt,
 				)
 			}
@@ -726,40 +708,6 @@ export class PermissionDirectory {
 		throw policyBusy()
 	}
 
-	#canOwnHandle(
-		owner: Owner,
-		registration: ActionRegistration,
-		context: Perm.Context,
-	): Promise<boolean> {
-		const scopeStatus = this.#registry.contextStatus(context)
-		throwIfSignalAborted(context.signal)
-		if (owner.lifetime.closed) return DENIED
-		this.#assertCommitted(owner, scopeStatus)
-		if (this.inMemory)
-			return this.inMemory(context.subjectKey, registration.action) ? ALLOWED : DENIED
-		const provider = this.#state.activeProvider as Provider | undefined
-		if (!provider || provider.lifetime.closed) throw notReady()
-		const cachedCan = provider.cached?.can
-		if (cachedCan) {
-			for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-				const catalog = this.#state.catalog
-				const cached = cachedCan(registration.action, context)
-				if (cached === undefined) {
-					return this.#providerCanCold(owner, provider, context, registration, attempt)
-				}
-				const decision = readCachedDecision(cached)
-				throwIfSignalAborted(context.signal)
-				if (!this.#ownersLive(owner, provider)) {
-					if (owner.lifetime.closed) return DENIED
-					throw notReady()
-				}
-				if (catalog === this.#state.catalog) return decision ? ALLOWED : DENIED
-			}
-			throw policyBusy()
-		}
-		return this.#providerCanCold(owner, provider, context, registration, 0)
-	}
-
 	#canAddress(
 		provider: Provider,
 		address: PermissionEngine.Address,
@@ -768,13 +716,14 @@ export class PermissionDirectory {
 		const { owner } = provider
 		const catalog = this.#state.catalog
 		const action = PermissionCatalog.resolve(catalog, address)
-		const scopeStatus = this.#registry.contextStatus(context)
+		assertPermissionContext(context)
 		throwIfSignalAborted(context.signal)
 		if (provider !== this.#state.activeProvider || owner.lifetime.closed) throw notReady()
-		this.#assertCommitted(owner, scopeStatus)
+		this.#assertCommitted(owner)
 		if (action === undefined) return DENIED
 		const cachedCan = provider.cached?.can
 		if (cachedCan) {
+			catalog.scopes.contextValues(context)
 			const cached = cachedCan(action, context)
 			if (cached !== undefined) {
 				const decision = readCachedDecision(cached)
@@ -799,6 +748,7 @@ export class PermissionDirectory {
 			const catalog = this.#state.catalog
 			const action = PermissionCatalog.resolve(catalog, target)
 			if (action === undefined) return DENIED
+			catalog.scopes.contextValues(context)
 			const cached = cachedCan(action, context)
 			if (cached === undefined) {
 				return this.#providerCanCold(owner, provider, context, target, attempt)
@@ -815,14 +765,12 @@ export class PermissionDirectory {
 		owner: Owner,
 		provider: Provider,
 		context: Perm.Context,
-		target: ActionRegistration | CrossPluginTarget | PermissionEngine.Address,
+		target: ActionDefinitionTarget | PermissionEngine.Address,
 		startAttempt: number,
 	): Promise<boolean> {
-		const isOwn = 'handle' in target
-		const isCrossPlugin = 'kind' in target
-		const handleRead = isOwn || isCrossPlugin
+		const businessRead = 'kind' in target
 		if (!this.#ownersLive(owner, provider)) {
-			if (handleRead && owner.lifetime.closed) return false
+			if (businessRead && owner.lifetime.closed) return false
 			throw notReady()
 		}
 		const admission = admitOwnerInvocation(provider.owner.generation.ctx)
@@ -830,17 +778,16 @@ export class PermissionDirectory {
 			const request = forwardContext(owner, admission.signal, context)
 			for (let attempt = startAttempt; attempt < READ_ATTEMPTS; attempt++) {
 				const catalog = this.#state.catalog
-				const action = isOwn
-					? target.action
-					: isCrossPlugin
-						? resolveCrossPluginTarget(catalog, target.target)
-						: PermissionCatalog.resolve(catalog, target)
+				const action = businessRead
+					? resolveActionDefinition(catalog, target.target)
+					: PermissionCatalog.resolve(catalog, target)
 				if (action === undefined) return false
 				throwIfSignalAborted(request.signal)
+				catalog.scopes.contextValues(context)
 				const result = await provider.runtime.can(action, request)
 				throwIfSignalAborted(context.signal)
 				if (!this.#ownersLive(owner, provider)) {
-					if (handleRead && owner.lifetime.closed) return false
+					if (businessRead && owner.lifetime.closed) return false
 					throw notReady()
 				}
 				if (catalog !== this.#state.catalog) continue
@@ -848,36 +795,31 @@ export class PermissionDirectory {
 			}
 			throw policyBusy()
 		} catch (error) {
-			return normalizeColdReadError(error, owner, context, admission.signal, handleRead)
+			return normalizeColdReadError(error, owner, context, admission.signal, businessRead)
 		} finally {
 			releaseOwnerInvocation(admission)
 		}
 	}
 
-	#accessHandle(
+	#accessAction(
 		candidate: Owner | undefined,
 		context: Perm.Context,
-	): Promise<Perm.Access<Perm.CheckTarget>> {
+	): Promise<Perm.Access<ActionDef>> {
 		const owner = this.#requireOwner(candidate)
-		const scopeStatus = this.#registry.contextStatus(context)
+		assertPermissionContext(context)
 		throwIfSignalAborted(context.signal)
 		if (owner.lifetime.closed) throw notReady()
-		this.#assertCommitted(owner, scopeStatus)
+		this.#assertCommitted(owner)
 		if (this.inMemory) {
+			const catalog = this.#state.catalog
+			catalog.scopes.contextValues(context)
 			return Promise.resolve(
-				PermissionAccess.forInMemory(
-					this.#state,
-					this.#state.catalog,
-					owner.lifetime,
-					owner,
-					this.inMemory,
-					context,
-				),
+				PermissionAccess.forInMemory(this.#state, catalog, owner.lifetime, this.inMemory, context),
 			)
 		}
 		const provider = this.#state.activeProvider as Provider | undefined
 		if (!provider || provider.lifetime.closed) throw notReady()
-		return this.#providerAccess(owner, provider, context, owner)
+		return this.#providerAccess(owner, provider, context, true)
 	}
 
 	#accessAddress(
@@ -885,26 +827,27 @@ export class PermissionDirectory {
 		context: Perm.Context,
 	): Promise<Perm.Access<PermissionEngine.Address>> {
 		const { owner } = provider
-		const scopeStatus = this.#registry.contextStatus(context)
+		assertPermissionContext(context)
 		throwIfSignalAborted(context.signal)
 		if (provider !== this.#state.activeProvider || owner.lifetime.closed) throw notReady()
-		this.#assertCommitted(owner, scopeStatus)
-		return this.#providerAccess(owner, provider, context, undefined)
+		this.#assertCommitted(owner)
+		return this.#providerAccess(owner, provider, context, false)
 	}
 
 	#providerAccess<A>(
 		owner: Owner,
 		provider: Provider,
 		context: Perm.Context,
-		handleOwner: Owner | undefined,
+		businessTargets: boolean,
 	): Promise<Perm.Access<A>> {
 		const cachedAccess = provider.cached?.access
 		if (cachedAccess) {
 			for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
 				const catalog = this.#state.catalog
+				catalog.scopes.contextValues(context)
 				const cached = cachedAccess(context)
 				if (cached === undefined) {
-					return this.#providerAccessCold(owner, provider, context, handleOwner, attempt)
+					return this.#providerAccessCold(owner, provider, context, businessTargets, attempt)
 				}
 				if (observeAsyncRead(cached)) {
 					throw new TypeError('Cached permission reads must return synchronously')
@@ -917,21 +860,21 @@ export class PermissionDirectory {
 					provider,
 					context,
 					catalog,
-					handleOwner,
+					businessTargets,
 					cached,
 				)
 				if (access) return Promise.resolve(access)
 			}
 			throw policyBusy()
 		}
-		return this.#providerAccessCold(owner, provider, context, handleOwner, 0)
+		return this.#providerAccessCold(owner, provider, context, businessTargets, 0)
 	}
 
 	async #providerAccessCold<A>(
 		owner: Owner,
 		provider: Provider,
 		context: Perm.Context,
-		handleOwner: Owner | undefined,
+		businessTargets: boolean,
 		startAttempt: number,
 	): Promise<Perm.Access<A>> {
 		if (!this.#ownersLive(owner, provider)) throw notReady()
@@ -941,6 +884,7 @@ export class PermissionDirectory {
 			for (let attempt = startAttempt; attempt < READ_ATTEMPTS; attempt++) {
 				const catalog = this.#state.catalog
 				throwIfSignalAborted(request.signal)
+				catalog.scopes.contextValues(context)
 				const result = await provider.runtime.access(request)
 				throwIfSignalAborted(context.signal)
 				if (!this.#ownersLive(owner, provider)) throw notReady()
@@ -950,7 +894,7 @@ export class PermissionDirectory {
 					provider,
 					context,
 					catalog,
-					handleOwner,
+					businessTargets,
 					result,
 				)
 				if (access) return access
@@ -969,7 +913,7 @@ export class PermissionDirectory {
 		provider: Provider,
 		context: Perm.Context,
 		catalog: PermissionCatalog,
-		handleOwner: Owner | undefined,
+		businessTargets: boolean,
 		result: unknown,
 	): PermissionAccess<A> | undefined {
 		if (
@@ -1002,7 +946,7 @@ export class PermissionDirectory {
 			this.#state,
 			catalog,
 			owner.lifetime,
-			handleOwner,
+			businessTargets,
 			provider,
 			view,
 			context,

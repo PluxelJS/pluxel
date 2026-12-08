@@ -1,5 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { BasePlugin, Plugin } from '@pluxel/core'
 
@@ -67,7 +67,7 @@ class ListenerHttpProbe extends BasePlugin {
 it('preserves handled 404 responses before considering application assets', async () => {
 	const publicDir = await mkdtemp(join(tmpdir(), 'pluxel-listener-owned-'))
 	await writeFile(join(publicDir, 'index.html'), '<main>application</main>')
-	const host = await createHost({ plugins: [{ plugin: ListenerHttpProbe }], services: [elysia()] })
+	const host = await createHost({ plugins: [plugin(ListenerHttpProbe)], services: [elysia()] })
 	try {
 		const http = resolveContextService(host.ctx, ElysiaRuntime)
 		http.mountEndpoint({
@@ -117,7 +117,7 @@ it('preserves handled 404 responses before considering application assets', asyn
 it('cancels a handled 404 stream when its client disconnects with public assets enabled', async () => {
 	const publicDir = await mkdtemp(join(tmpdir(), 'pluxel-listener-stream-'))
 	await writeFile(join(publicDir, 'index.html'), '<main>application</main>')
-	const host = await createHost({ plugins: [{ plugin: ListenerHttpProbe }], services: [elysia()] })
+	const host = await createHost({ plugins: [plugin(ListenerHttpProbe)], services: [elysia()] })
 	const cancelled = Promise.withResolvers<unknown>()
 	cancelDocumentStream = cancelled.resolve
 	try {
@@ -148,7 +148,7 @@ it.each([false, true])(
 	'upgrades business sockets with a shell fallback enabled: %s',
 	async (fallback) => {
 		const host = await createHost({
-			plugins: [{ plugin: ListenerSocketProbe }],
+			plugins: [plugin(ListenerSocketProbe)],
 			services: [elysia()],
 		})
 		const fallbackFetch = vi.fn(async () => new Response('shell'))
@@ -197,8 +197,8 @@ it.each([false, true])(
 it('closes its physical listener, stream and WebSocket through the Host lifetime', async () => {
 	const host = await createHost({
 		plugins: [
-			{ plugin: ListenerHttpProbe, autoStart: true },
-			{ plugin: ListenerSocketProbe, autoStart: true },
+			plugin(ListenerHttpProbe, { autoStart: true }),
+			plugin(ListenerSocketProbe, { autoStart: true }),
 		],
 		services: [elysia()],
 	})

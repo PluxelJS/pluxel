@@ -1,8 +1,9 @@
 export { Result } from 'better-result'
 export { defineCommand } from './define'
-export { CommandError } from './types'
 export {
 	AbortedError,
+	ArgumentSyntaxError,
+	CommandConfigError,
 	CommandNotFoundError,
 	CommandRejectedError,
 	ContextRequiredError,
@@ -13,19 +14,18 @@ export {
 	OutputEncodingError,
 	PublicationGoneError,
 	TimeoutError,
+	type ArgumentSyntaxDetails,
+	type ArgumentSyntaxReason,
+	type CommandConfigErrorDetails,
 	type CommandFailure,
 } from './failures'
 export type {
-	ArgumentSyntaxReason,
 	AnyCommand,
 	Command,
 	CommandAnnotations,
 	CommandContext,
 	CommandContextArgs,
 	CommandDescriptor,
-	CommandErrorCode,
-	CommandErrorDetails,
-	CommandErrorKind,
 	CommandJsonValue,
 	CommandRegistration,
 	DefineCommandConfig,

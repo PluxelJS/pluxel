@@ -1,7 +1,5 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { Commands } from '../commands/token'
-import type { CommandTarget } from '../commands/directory'
-import type { HostCommandCall } from '../commands/context'
+import { Commands, type CommandTarget, type HostCommandCall } from '@pluxel/commands/pluxel'
 import { type PluginNodeAddress, type RootContext } from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
 import { pluginConfigPatch } from '@pluxel/host/internal'

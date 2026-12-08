@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { Passthrough } from '@pluxel/core/fs'
@@ -45,11 +45,10 @@ it('keeps saved input sparse and normalizes once across durable Hosts', async ()
 	try {
 		const host = await createHost({
 			plugins: [
-				{
-					plugin: ConfiguredOwner,
+				plugin(ConfiguredOwner, {
 					autoStart: true,
 					config: { text: 'initial', locked: 'declared' },
-				},
+				}),
 			],
 			coreConfig,
 			config: { mode: 'saved-first' },
@@ -74,11 +73,10 @@ it('keeps saved input sparse and normalizes once across durable Hosts', async ()
 		}
 		const reopened = await createHost({
 			plugins: [
-				{
-					plugin: ConfiguredOwner,
+				plugin(ConfiguredOwner, {
 					autoStart: true,
 					config: { text: 'different base', locked: 'declared' },
-				},
+				}),
 			],
 			coreConfig,
 			config: { mode: 'saved-first' },

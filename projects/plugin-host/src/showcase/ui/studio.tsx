@@ -355,8 +355,8 @@ function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) 
 						))}
 					</Group>
 					<Text size="xs" c="dimmed" mt="sm">
-						The Report Studio node publishes showcase.report.generate for rendering reports and
-						showcase.cache.clear for clearing the preview cache.
+						The Report Studio node publishes generate for rendering reports and clearCache for
+						clearing the preview cache.
 					</Text>
 				</Paper>
 			</SimpleGrid>

@@ -3,7 +3,7 @@ import type { AdminAccess } from '@pluxel/services/management/access'
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { expect, it } from 'vitest'
 import { ElysiaApp, elysia } from '../src/elysia'
 import { ElysiaRuntime } from '@pluxel/services/internal'
@@ -26,7 +26,7 @@ class ConflictingRoutes extends BasePlugin {
 
 it('publishes and withdraws business routes through the standalone Host commit without management', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: Routes }, { plugin: ConflictingRoutes }],
+		plugins: [plugin(Routes), plugin(ConflictingRoutes)],
 		services: [elysia()],
 	})
 	try {

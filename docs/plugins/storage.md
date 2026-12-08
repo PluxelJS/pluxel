@@ -9,9 +9,9 @@ description: 通过统一的 s3mini API 在本地存储、远端 S3 和平台实
 
 ## Bucket 目录与生命周期
 
-`buckets` 接受 1–64 个唯一 ID，按配置并行初始化，全部成功后才发布能力；任一项失败会清理已创建的资源。`bucketIds()` 列出当前 ID，`bucket(id)` 选择指定项，省略 ID 时使用 `default`；缺失项抛出 `S3BucketNotFoundError`，不会自动选择其他 bucket。
+`buckets` 是以稳定 ID 为键的 1–64 项对象。各 bucket 独立启动，配置更新只重建变更项。`bucketIds()` 返回期望目录，`bucket(id)` 默认选择 `default`。未知 ID 抛出 `S3BucketNotFoundError`，正在启动或失败的项抛出 `KeyedItemUnavailableError`。
 
-Bucket 共享 owning Plugin 的 generation，配置变更通过普通 Plugin replacement 采用。客户端及缓存方法绑定 provider 与 consumer 的生命周期，任一方停止后旧句柄失效并抛出 `S3NotRunningError`。资源由 provider 关闭；consumer 保存自己选择的 ID，并决定该项不可用时的业务处理。实现与回归见 [S3 provider](https://github.com/PluxelJS/plugins/blob/main/storage/src/s3.ts) 和 [Storage 测试](https://github.com/PluxelJS/plugins/tree/main/storage/tests/)。
+客户端归 provider 管理。provider 或 consumer 停止后，已借用的操作入口失效。切换配置后，下一次访问同一 bucket 的 `client` 取得当前运行项。Workbench 的 S3 buckets 页面显示逐项状态并提供重试。
 
 ## 写入与读取对象
 
@@ -39,123 +39,41 @@ export class AssetsPlugin extends BasePlugin {
 }
 ```
 
-## 本地存储配置（Local Backend）
+## 本地和远端 Bucket
 
-未传入配置时，`S3Plugin` 默认在 `.pluxel/s3` 目录下创建名为 `default` 的本地 bucket：
-
-```ts no-twoslash
-{
-	buckets: [
-		{
-			id: 'default',
-			backend: {
-				type: 'local',
-				rootDir: '.pluxel/s3',
-				bucketName: 'local',
-				syncWrites: true,
-			},
-		},
-	],
-}
-```
-
-显式配置多个本地存储：
+默认配置在 `.pluxel/s3` 下创建 `default` 本地 bucket。显式配置时用 ID 作为键，`backend.type` 选择 `local` 或 `remote`。远端公开资源可以选择 `credentials: { type: 'anonymous' }`。下面的应用同时使用本地和带凭据的远端 bucket。
 
 ```ts no-twoslash
+import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
 import { S3Plugin } from '@pluxel/plugin-storage'
 
-await host.start(S3Plugin.nodeAddress(), {
-	initialConfig: {
-		buckets: [
-			{
-				id: 'assets',
-				backend: {
-					type: 'local',
-					rootDir: '/var/lib/my-app/s3',
-					bucketName: 'assets',
-					syncWrites: true,
-				},
-			},
-		],
-	},
-})
-await host.start(AssetsPlugin.nodeAddress())
-```
-
-本地后端特性：
-
-- 支持基础 CRUD、流式/Range/条件读取、前缀列出（Listing）、分段读取、复制、移动与批量删除。
-- 写入时先写入临时容器并校验长度与 SHA-256 ETag，最后原子重命名为最终对象，防止损坏的对象文件被发布。
-- 对象 Key 采用安全编码拆分为本地文件名，避免路径穿越。
-
-## 远端 S3：匿名访问
-
-针对公开公开资源的 S3 或兼容存储（如 R2、MinIO），可配置 `anonymous` 模式：
-
-```ts no-twoslash
-await host.start(S3Plugin.nodeAddress(), {
-	initialConfig: {
-		buckets: [
-			{
-				id: 'public-assets',
-				backend: {
-					type: 'remote',
-					endpoint: 'https://public-assets.s3.example.com',
-					region: 'auto',
-					credentials: { type: 'anonymous' },
-					requestSizeInBytes: 8 * 1024 * 1024,
-					requestAbortTimeout: 30_000,
-					minPartSize: 8 * 1024 * 1024,
-				},
-			},
-		],
-	},
-})
-```
-
-- `endpoint` 必须是标准的 HTTP(S) URL。
-- `minPartSize` 范围在 5 MiB 至 5 GiB 之间。
-
-## 远端 S3：Vault 凭据存储
-
-启动 S3 插件前，在它引用的 Vault 记录中提供以下形状的凭据。凭据可以来自只读部署绑定、sealed 制品或已配置的可写 Vault。[Vault 后端与部署输入](../plugin-development/vault.md#host-后端与部署输入)
-
-```ts no-twoslash
-import type { S3AccessKeyCredentials } from '@pluxel/plugin-storage'
-
-const credentials = {
-	accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
-	secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
-} satisfies S3AccessKeyCredentials
-```
-
-然后在 S3 配置中通过 Vault 引用：
-
-```ts no-twoslash
-await host.start(S3Plugin.nodeAddress(), {
-	initialConfig: {
-		buckets: [
-			{
-				id: 'assets',
-				backend: {
-					type: 'remote',
-					endpoint: 'https://assets.s3.us-east-1.amazonaws.com',
-					region: 'us-east-1',
-					credentials: {
-						type: 'vault',
-						namespace: 'production-secrets',
-						key: 'assets.s3',
+export default defineHostApplication(() => ({
+	plugins: [
+		plugin(S3Plugin, {
+			autoStart: true,
+			config: {
+				buckets: {
+					local: { backend: { type: 'local', rootDir: '/var/lib/my-app/s3' } },
+					assets: {
+						backend: {
+							type: 'remote',
+							endpoint: 'https://assets.s3.us-east-1.amazonaws.com',
+							region: 'us-east-1',
+							credentials: {
+								type: 'accessKey',
+								accessKeyId: fromEnv('S3_ACCESS_KEY_ID'),
+								secretAccessKey: fromFile('/run/secrets/s3-access-key'),
+							},
+						},
 					},
 				},
 			},
-		],
-	},
-})
+		}),
+	],
+}))
 ```
 
-省略 `namespace` 时默认使用当前 `S3Plugin` 的命名空间；默认 bucket 的 `key` 默认为 `s3.credentials`，其他 bucket 默认为 `s3.<bucket-id>.credentials`。
-
-Workbench 的凭据面板可轮换指定 bucket 的可写记录，后续请求使用新的客户端。通过环境或文件绑定提供的凭据随更新后的部署输入重启生效，sealed 记录随更新后的密文重新部署。
+远端 endpoint 使用无凭据、查询参数或片段的 HTTP(S) URL。两个 access-key 字段分别使用 `secret()`，缺少任一字段时该 bucket 进入错误状态。可在 Workbench 配置页更新可写凭据，并从 S3 buckets 页重试。 [配置凭据](../plugin-development/configuration.md#配置凭据)
 
 ## 本地与远端能力对比
 

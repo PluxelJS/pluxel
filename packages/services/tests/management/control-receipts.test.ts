@@ -1,5 +1,5 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost, type HostDocumentStorage } from '@pluxel/host'
+import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
@@ -24,7 +24,7 @@ const stop = { address, command: 'stop' } as const
 
 async function launch(storage?: HostDocumentStorage) {
 	const host = await createHost({
-		plugins: [{ plugin: Publisher }, { plugin: Subscriber }],
+		plugins: [plugin(Publisher), plugin(Subscriber)],
 		document: storage ? { storage: () => storage } : false,
 		services: [managementAccess(), management()],
 	})
@@ -188,7 +188,7 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 
 it('can start a plugin while its presentation extension fails', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Publisher }],
+		plugins: [plugin(Publisher)],
 		services: [
 			managementAccess(),
 			management({

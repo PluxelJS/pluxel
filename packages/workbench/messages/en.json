@@ -1176,6 +1176,8 @@
 		"pluginPages": "Plugin Pages",
 		"general": "General",
 		"modeForm": "Form",
+		"hiddenSections": "This form has no visible fields. Open Edit YAML or the plugin’s management page.",
+		"unlockVault": "Unlock the Vault to edit saved credentials.",
 		"modeYaml": "YAML",
 		"modeSwitchDirtyHint": "Save or discard unsaved changes before switching editor mode",
 		"modeAriaLabel": "Configuration editor mode",

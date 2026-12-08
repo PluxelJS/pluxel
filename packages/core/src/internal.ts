@@ -12,6 +12,11 @@ export {
 
 export { PluginSlotRegistry } from './plugins/runtime/identity'
 export {
+	isCallContextKey,
+	readCallContextEntry,
+	type CallContextValue,
+} from './internal/call-context'
+export {
 	CorePluginGraphVerificationError,
 	PluginService,
 	type CommittedPluginDependencyAdjacency,
@@ -159,3 +164,16 @@ export {
 } from './plugins/composition/ConfigUpdate'
 
 export { MAX_DOCUMENT_BYTES } from './storage/documents'
+
+export {
+	assertConfigSecretPlacement,
+	configSecretKey,
+	configSchemaIsSecret,
+	hasConfigSecrets,
+	configSecretPath,
+	visitConfigSecrets,
+	type ConfigSecretNode,
+	type HostConfigSecret,
+	type HostInputMode,
+} from './services/config/secret'
+export type { VaultBindingRecord } from './vault/bindings'

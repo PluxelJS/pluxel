@@ -1,7 +1,7 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { expect, it } from 'vitest'
-import { createHost, defineHostService } from '../../src/index'
+import { plugin, createHost, defineHostService } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 let drainArchive: (() => Promise<void>) | undefined
@@ -35,7 +35,7 @@ it('carries startup choices to the next Host while session Stop stays local', as
 	const disk = createDocumentStorage()
 	const address = Archive.nodeAddress()
 	const options = {
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		document: { storage: () => disk },
 		policy: {
 			execution: { startConcurrency: 1 },
@@ -93,7 +93,7 @@ it('carries startup choices to the next Host while session Stop stays local', as
 it('allows saving a shadowed choice but rejects an action that promises to change effective policy', async () => {
 	const address = Archive.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Archive, autoStart: false, policyMode: 'declared-first' }],
+		plugins: [plugin(Archive, { autoStart: false, policyMode: 'declared-first' })],
 		document: false,
 	})
 	await host.start()
@@ -125,10 +125,7 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	const disk = createDocumentStorage()
 	destinations.length = 0
 	await using host = await createHost({
-		plugins: [
-			{ plugin: Reports, autoStart: true },
-			{ plugin: Archive, forks: { regional: {} } },
-		],
+		plugins: [plugin(Reports, { autoStart: true }), plugin(Archive, { forks: { regional: {} } })],
 		document: { storage: () => disk },
 	})
 	await host.start()
@@ -196,11 +193,7 @@ it.each([false, true])(
 		const disk = createDocumentStorage()
 		mailboxUsed.length = 0
 		await using host = await createHost({
-			plugins: [
-				{ plugin: WestMailbox },
-				{ plugin: Digest, autoStart: true },
-				{ plugin: EastMailbox },
-			],
+			plugins: [plugin(WestMailbox), plugin(Digest, { autoStart: true }), plugin(EastMailbox)],
 			document: { storage: () => disk, readOnly },
 		})
 		await host.start()
@@ -215,7 +208,7 @@ it('rechecks a queued startup choice and fork request after their catalog entry 
 	const entered = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		document: false,
 	})
 	const address = Archive.nodeAddress()
@@ -247,7 +240,7 @@ it('protects referenced fork metadata and serializes later overrides behind its 
 	const release = Promise.withResolvers<void>()
 	let cleanups = 0
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }, { plugin: Reports }],
+		plugins: [plugin(Archive), plugin(Reports)],
 		document: false,
 		services: [
 			defineHostService({
@@ -291,7 +284,7 @@ it('rejects a replacement that would invalidate a saved fork and leaves it start
 	const fork = Archive.nodeAddress('existing')
 	const Next = lowerTestReplacement(Archive, class extends Archive {})
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		document: false,
 	})
 	await expect(host.forks.ensure(fork)).resolves.toMatchObject({ ok: true })

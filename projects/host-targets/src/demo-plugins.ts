@@ -1,3 +1,4 @@
+import { plugin } from '@pluxel/host/bindings'
 import { defineHostApplication } from '@pluxel/host/application'
 import type { OutboundFetch } from '@pluxel/core'
 import { demoConfig } from './demo-config'
@@ -15,10 +16,7 @@ export function demoApplication(
 		const { config, coreConfig } = demoConfig(source, env.GREETING_NAME, fetch)
 		return {
 			coreConfig,
-			plugins: [
-				{ plugin: Provider, config },
-				{ plugin: Consumer, autoStart: true },
-			],
+			plugins: [plugin(Provider, { config }), plugin(Consumer, { autoStart: true })],
 		}
 	})
 }

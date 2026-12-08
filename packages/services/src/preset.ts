@@ -6,7 +6,7 @@ import type { ManagementHttpOptions } from './management/http'
 import type { WorkbenchInstallOptions } from '@pluxel/workbench/service'
 import type { WorkbenchShellOptions } from '@pluxel/workbench/http'
 import { elysia } from './elysia'
-import { commands } from './commands'
+import { commands } from '@pluxel/commands/pluxel'
 import { nodeModules, type NodeModuleArtifactHostOptions } from './node'
 import { workers, type WorkersConfig } from './workers'
 

@@ -1,4 +1,4 @@
-import { CommandError, type ArgumentSyntaxReason } from '../types'
+import { ArgumentSyntaxError, type ArgumentSyntaxReason } from '../failures'
 import type { ArgvInput, ArgvToken } from './types'
 
 export class ArgvCursor {
@@ -92,8 +92,8 @@ function syntaxError(
 	input: string,
 	start: number,
 	end: number,
-): CommandError<'ARGUMENT_SYNTAX'> {
-	return new CommandError('ARGUMENT_SYNTAX', 'Invalid command input', {
+): ArgumentSyntaxError {
+	return new ArgumentSyntaxError({
 		message,
 		details: { reason, at: { start, end, raw: input.slice(start, end) } },
 	})

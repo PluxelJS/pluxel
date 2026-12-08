@@ -1,6 +1,12 @@
 import { DeploymentFile } from './deployment-document'
 import { installVaultInventory, type HostVaultInventory } from './vault-inventory'
-import { validateInputBindingCandidates } from './input-binding-contract'
+import {
+	privateVaultInputs,
+	resolveApplicationBindings,
+	validateInputBindingCandidates,
+	type ReadInputFile,
+} from './input-bindings'
+import { captureEnv } from './input-refs'
 import { readHostCatalogProvenance } from './catalog-provenance'
 import { readHostPluginStatusOverview, type HostPluginStatusOverview } from './status'
 import { ensureFork, removeFork, type ForkEnsureResult, type ForkRemoveResult } from './forks'
@@ -15,6 +21,7 @@ import {
 	readHostConfigState,
 	previewPendingDeployment,
 	reloadSavedConfig,
+	refreshUnlockedConfig,
 	type HostPluginConfig,
 } from './config'
 import {
@@ -36,7 +43,6 @@ import {
 	requireConfigService,
 	requirePluginService,
 	requireVaultHost,
-	snapshotVaultBindings,
 } from '@pluxel/core/internal'
 import { planHostServices, prepareHostServices, createHostServiceLifecycle } from './services'
 import {
@@ -140,20 +146,20 @@ export interface PluginHost extends AsyncDisposable {
 export async function createHostFromOptions(
 	options: HostOptions,
 	snapshotFacilities: SnapshotCoreFacilities,
+	readFile?: ReadInputFile,
 ): Promise<PluginHost> {
-	assertDataObject(options, 'createHost options', [...HOST_DECLARATION_FIELDS, 'vaultBindings'])
+	assertDataObject(options, 'createHost options', [...HOST_DECLARATION_FIELDS, 'env'])
 	const declaration = snapshotHostDeclarations(options)
-	if (declaration.bindings.envBindings.length > 0 || declaration.bindings.fileBindings.length > 0)
-		throw new TypeError(
-			'[host] envBindings and fileBindings require an application startup context',
-		)
-	return createResolvedHost({
-		...declaration.options,
-		coreConfig: snapshotFacilities(options.coreConfig),
-		...(options.vaultBindings === undefined
-			? {}
-			: { vaultBindings: snapshotVaultBindings(options.vaultBindings) }),
-	})
+	const bound = await resolveApplicationBindings(
+		{
+			...declaration.options,
+			coreConfig: snapshotFacilities(options.coreConfig),
+		},
+		declaration.bindings,
+		captureEnv(options.env),
+		readFile,
+	)
+	return createResolvedHost(bound)
 }
 
 /** @internal Prepare the already captured declaration and its selected catalog. */
@@ -206,7 +212,8 @@ export async function createResolvedHost(
 			return current.revision === 0 ? catalog(0, fixed, ctx) : current
 		}
 		const observeDeployment = () => reloadSavedConfig(ctx, catalogSnapshot)
-		if (options.vaultBindings?.length) requireVaultHost(ctx).installBindings(options.vaultBindings)
+		const vaultInputs = privateVaultInputs(options.config)
+		if (vaultInputs.length > 0) requireVaultHost(ctx).installBindings(vaultInputs)
 		const vaultInventory =
 			options.vaultInventory &&
 			installVaultInventory(ctx, options.vaultInventory, configStorageOptions)
@@ -215,6 +222,7 @@ export async function createResolvedHost(
 		)
 		await prepareHostServices(ctx, services, fixed, applicationEntry)
 		const store = requireConfigService(ctx) as HostConfigStore
+		refreshUnlockedConfig(ctx, store)
 		await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
 		await store.observe(observeDeployment)
 		return createPreparedHost(options, initialCatalog, ctx, vaultInventory)

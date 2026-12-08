@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process'
 import { readFileSync, realpathSync, existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
 import { version } from 'typescript'
 import {
 	API,
@@ -38,6 +36,7 @@ import type {
 	PluginControlManifest,
 } from '@pluxel/core/internal/control-manifest'
 import { publicInstanceMembers, readDocumentation } from './public-members'
+import { emitNativeDeclarations } from '../typescript/emit-declarations'
 
 type CompilerContracts = Pick<
 	typeof import('@pluxel/core/internal/control-manifest'),
@@ -73,7 +72,6 @@ export type PluginControlGeneration = Readonly<{
 	definitionInputs: Readonly<Record<string, readonly string[]>>
 }>
 
-const exec = promisify(execFile)
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const fail = (message: string): never => {
@@ -1385,19 +1383,8 @@ async function emitDeclarations(options: {
 			},
 		}),
 	)
-	const require = createRequire(import.meta.url)
 	try {
-		await exec(
-			process.execPath,
-			[
-				resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc'),
-				'--project',
-				config,
-				'--pretty',
-				'false',
-			],
-			{ cwd: options.root, signal: options.signal, maxBuffer: 1024 * 1024 },
-		)
+		await emitNativeDeclarations(config, { cwd: options.root, signal: options.signal })
 	} catch (error) {
 		fail(
 			`Native declaration emit failed (${options.names.length} files; ${options.names.filter((file) => file.includes('@types/node')).length} Node declarations; ${options.names.filter((file) => file.includes('esnext.disposable')).length} disposable libraries):\n${String(error.stdout || error.stderr || error.message).slice(0, 6000)}`,

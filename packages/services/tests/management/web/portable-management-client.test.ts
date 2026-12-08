@@ -260,6 +260,7 @@ it('round trips rich configuration and ordinary discriminator keys using the man
 				managedRevision: 'c:1',
 				sources: [],
 				shadowedPaths: [],
+				secrets: [],
 				readonly: false,
 				persistence: { status: 'unchanged' },
 				application: 'deferred',

@@ -7,6 +7,7 @@ import { NumberField } from '../renders/number'
 import { ObjectField } from '../renders/object'
 import { PicklistField } from '../renders/picklist'
 import { RecordField } from '../renders/record'
+import { SecretField } from '../renders/secret'
 import { StringField } from '../renders/string'
 import { UnionField } from '../renders/union'
 import { UnsupportedField } from '../renders/unsupported'
@@ -25,6 +26,7 @@ export function FieldRenderer(props: RendererProps) {
 	const renderers = useContext(ScalarRenderersContext)
 	const control = renderControl(props, renderers)
 	const { node, value, inputProps } = props
+	if (node.kind === 'secret') return control
 	const writable = !inputProps.readOnly && !inputProps.disabled && node.kind !== 'unsupported'
 	const canSetNull = writable && node.nullable && value !== null && !hasProtectedValue(node, value)
 	const empty = writable && value == null ? emptyValue(node) : undefined
@@ -76,6 +78,8 @@ function emptyValue(node: FieldNode): Record<string, never> | never[] | undefine
 function renderControl(props: RendererProps, renderers: ScalarRenderers | undefined) {
 	const { node } = props
 	switch (node.kind) {
+		case 'secret':
+			return <SecretField {...props} node={node} />
 		case 'string': {
 			const Control = renderers?.string ?? webRenderers.string
 			return <Control {...props} node={node} />

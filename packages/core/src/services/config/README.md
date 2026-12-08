@@ -42,7 +42,7 @@ schema 的输入和输出以普通对象为根，支持有限无环值树及原�
 
 ## Runtime adapter
 
-Host adapter 从声明、saved storage 和显式部署 bindings 合成 effective input，用它及定义身份验证缓存。Host 的 `getRawConfig()` 始终返回合成输入，`getValidatedConfig()` 读取已发布的输出。管理查询分别暴露 `managedInput`、`effectiveInput` 和 `config`。管理及插件自写操作把原始保存层写入 pluxel.yaml 的节点 config 块。`envBindings` 的缺失值不产生覆盖，存在的 env 路径只读。完整来源及 merge 契约见 [`engineering/CONFIG.md`](../../../../../engineering/CONFIG.md)。
+Host adapter 从声明、saved storage 和显式部署 bindings 合成 effective input，用它及定义身份验证缓存。Host 的 `getRawConfig()` 始终返回合成输入，`getValidatedConfig()` 读取已发布的输出。管理查询分别暴露 `managedInput`、`effectiveInput` 和 `config`。管理及插件自写操作把原始保存层写入 pluxel.yaml 的节点 config 块。`fromEnv()` 的缺失值不产生覆盖，存在的 env 路径只读。完整来源及 merge 契约见 [`engineering/CONFIG.md`](../../../../../engineering/CONFIG.md)。
 
 ## 测试策略
 

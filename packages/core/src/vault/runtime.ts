@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { PluginNodeAddress } from '../plugins/runtime/identity'
 import type { Context, RootContext } from '../context/Context'
 import type { FsService } from '../fs/service'
 import { isStandardSchemaV1, safeParseStandardSchema } from '../services/config/standardSchema'
@@ -8,16 +9,16 @@ import {
 	snapshotVaultMetadataScope,
 	snapshotVaultScope,
 	validatePrefix,
+	type VaultBindingRecord,
 } from './bindings'
 import { VaultError, vaultIo } from './error'
 import { assertBytes, fileError } from './files'
 import { checkVaultSignal, runVaultOperation } from './operation'
 import { VAULT_IDENTITY_ENV, vaultLimits } from './options'
-import { namespaceFrom, ownerNamespace, validateKey } from './paths'
+import { namespaceFrom, ownerNamespace, validateKey, validatePublicNamespace } from './paths'
 import type { VaultService } from './service'
 import type {
 	VaultAdminApi,
-	VaultBindingRecord,
 	VaultBlobHandle,
 	VaultBlobsHandle,
 	VaultKvHandle,
@@ -33,7 +34,15 @@ import type {
 } from './types'
 import { cloneJson } from './value'
 
+const CONFIG_NAMESPACE = '$config'
 const DIRECTORY = 'services/vault'
+
+type ConfigOverlayRecord = Readonly<{
+	path: readonly string[]
+	source: 'env' | 'file' | 'code'
+	name?: string
+	value: unknown
+}>
 
 /** Owns lazy storage initialization and admits each complete operation through the owner gate. */
 export class VaultRuntime {
@@ -41,6 +50,7 @@ export class VaultRuntime {
 	private input?: Readonly<VaultServiceConfig>
 	private accessed = false
 	private bindings: readonly VaultBindingRecord[] = []
+	private readonly configOverlays = new Map<string, readonly ConfigOverlayRecord[]>()
 	private readonly overlays = new Map<string, Map<string, VaultRecordSnapshot>>()
 	private readonly observedScopes = new Map<string, VaultScope>()
 	private readonly views = new WeakMap<Context, VaultStorageApi>()
@@ -64,6 +74,7 @@ export class VaultRuntime {
 				this.listeners.clear()
 				this.bindings = []
 				this.overlays.clear()
+				this.configOverlays.clear()
 				this.observedScopes.clear()
 				this.input = undefined
 			},
@@ -151,6 +162,7 @@ export class VaultRuntime {
 							)
 								throw new VaultError('INVALID_CONFIG', 'Invalid Vault provisioning operation.')
 							const { owner, namespace, key } = change
+							validatePublicNamespace(namespace)
 							this.recordScope({ owner, ...(namespace === undefined ? {} : { namespace }) })
 							const storage = this.forScope({ owner, namespace })
 							if (change.kind === 'kv') {
@@ -185,6 +197,14 @@ export class VaultRuntime {
 						)
 						if (distinct.size !== selected.length)
 							throw new VaultError('INVALID_CONFIG', 'Vault export scopes must be unique.')
+						const baseScopes = selected.slice()
+						for (const { owner } of baseScopes) {
+							const namespace = CONFIG_NAMESPACE
+							const id = ownerNamespace(owner, namespace)
+							if (distinct.has(id)) continue
+							distinct.add(id)
+							selected.push({ owner, namespace })
+						}
 						const keys = [...recipients]
 						const service = await this.load()
 						return service.exportSealed(selected, keys, options?.signal)
@@ -220,6 +240,26 @@ export class VaultRuntime {
 				}),
 			)
 			this.overlays.set(id, index)
+		}
+	}
+
+	/** Host configuration selects its reserved scope and composes saved and bound layers separately. */
+	config(owner: PluginNodeAddress) {
+		const namespace = CONFIG_NAMESPACE
+		const id = ownerNamespace(owner, namespace)
+		return {
+			saved: this.forScope({ owner, namespace }).kv(),
+			present: () =>
+				runVaultOperation(this.root, async () => {
+					const service = await this.load()
+					return service.hasConfigState(id)
+				}),
+			declared: (fallback: readonly ConfigOverlayRecord[]) => {
+				const records = this.configOverlays.get(id)
+				if (records !== undefined) return records
+				this.configOverlays.set(id, fallback)
+				return fallback
+			},
 		}
 	}
 
@@ -321,6 +361,7 @@ export class VaultRuntime {
 			async () => {
 				const candidates = new Map<string, { scope: VaultScope; active: boolean }>()
 				for (const [id, scope] of this.observedScopes) {
+					if (scope.namespace?.startsWith('$')) continue
 					candidates.set(id, { scope, active: true })
 				}
 				for (const owner of extraOwners) {
@@ -407,6 +448,7 @@ export class VaultRuntime {
 		}
 		let defaultKv: VaultKvHandle | undefined
 		const kv = (namespaceOptions?: VaultNamespaceOptions): VaultKvHandle => {
+			validatePublicNamespace(namespaceOptions?.namespace)
 			if (owner.pluginInfo?.nodeAddress) {
 				this.recordScope({
 					owner: owner.pluginInfo.nodeAddress,
@@ -429,7 +471,11 @@ export class VaultRuntime {
 			): Promise<VaultRecordSnapshot<T>> => {
 				const r = bound(selected, key)
 				return r
-					? Promise.resolve(r as VaultRecordSnapshot<T>)
+					? Promise.resolve(
+							(r.exists && r.value instanceof Uint8Array
+								? Object.freeze({ ...r, value: r.value.slice() })
+								: r) as VaultRecordSnapshot<T>,
+						)
 					: this.use(options, (v) => (handle ??= v.kv(owner, selected)).get<T>(key, options))
 			}
 			const view: VaultKvHandle = Object.freeze<VaultKvHandle>({
@@ -524,7 +570,11 @@ export class VaultRuntime {
 							if (typeof listener !== 'function')
 								throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener.')
 							const r = bound(selected, key)
-							if (r) return Object.freeze({ snapshot: r as never, dispose() {} })
+							if (r)
+								return Object.freeze({
+									snapshot: (await getRecord(key, options)) as never,
+									dispose() {},
+								})
 							return this.use(options, (v) =>
 								(handle ??= v.kv(owner, selected)).watch(key, listener, options),
 							)
@@ -549,6 +599,7 @@ export class VaultRuntime {
 			return view
 		}
 		const blobs = (namespaceOptions?: VaultNamespaceOptions): VaultBlobsHandle => {
+			validatePublicNamespace(namespaceOptions?.namespace)
 			if (owner.pluginInfo?.nodeAddress) {
 				this.recordScope({
 					owner: owner.pluginInfo.nodeAddress,

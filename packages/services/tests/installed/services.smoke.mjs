@@ -19,7 +19,7 @@ const UNSELECTED_SQL_LOAD_PATTERN =
 
 it('does not confuse a pnpm peer suffix with a loaded optional module', () => {
 	const packageUrl =
-		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/services/dist/commands.mjs'
+		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/commands/dist/pluxel.mjs'
 	expect(UNSELECTED_BACKEND_LOAD_PATTERN.test(packageUrl)).toBe(false)
 	expect(BARE_CONSOLE_SERVICE_LOAD_PATTERN.test(packageUrl)).toBe(true)
 	const bareConsoleUrl =
@@ -38,7 +38,7 @@ it('does not confuse a pnpm peer suffix with a loaded optional module', () => {
 	).toBe(true)
 	expect(
 		UNSELECTED_SQL_LOAD_PATTERN.test(
-			'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_drizzle-orm@0.45.4_pg@8.23.1/node_modules/@pluxel/services/dist/commands.mjs',
+			'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_drizzle-orm@0.45.4_pg@8.23.1/node_modules/@pluxel/commands/dist/pluxel.mjs',
 		),
 	).toBe(false)
 	for (const name of [
@@ -598,7 +598,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
 import { requireTinyBaseHost, requireHostDocuments } from '@pluxel/core/internal'
 import { createStore } from 'tinybase/with-schemas'
@@ -626,7 +626,7 @@ __setPluginDefinition(Owner, {
  definition: { entry: { kind: 'package-root', packageName: 'independent-tinybase-consumer' }, exportName: 'Owner' },
 })
 async function open() {
- const host = await createHost({ plugins: [{ plugin: Owner }], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
+ const host = await createHost({ plugins: [plugin(Owner)], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
  const started = await host.startNode(Owner.nodeAddress())
  assert.equal(started.core.status, 'committed')
  assert.equal(started.core.summary.lifecycleReport.ok, true)
@@ -764,7 +764,7 @@ const hooks = registerHooks({ load(url, context, next) {
  assert.equal(/\\/node_modules\\/(?:@zenfs\\/|kerium\\/|utilium\\/|memium\\/)/.test(url), false, 'Filesystem must use its bundled patched implementation')
  return next(url, context)
 } })
-const { createHost } = await import('@pluxel/host')
+const { createHost, fromSecret, plugin } = await import('@pluxel/host')
 const { BasePlugin, Plugin } = await import('@pluxel/core')
 const { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } = await import('@pluxel/core/toolchain')
 const { InMemory, Passthrough, writeFileAtomic } = await import('@pluxel/core/fs')
@@ -783,7 +783,7 @@ for (const type of [First,Second]) {
  Plugin()(type)
  __setPluginDefinition(type,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'independent-service-consumer'},exportName:type.name}})
 }
-const first = await createHost({plugins:[{ plugin: First }, { plugin: Second }]})
+const first = await createHost({plugins:[plugin(First), plugin(Second)]})
 const second = await createHost({plugins:[]})
 assert.equal(first.ctx.logging,undefined)
 assert.equal(second.ctx.logging,undefined)
@@ -875,8 +875,8 @@ const hooks = registerHooks({ load(url, context, next) { loads.push(url); return
 const { VaultError } = await import('@pluxel/core/vault')
 assert.equal(typeof VaultError, 'function')
 assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'credential contract import must not evaluate encryption backend')
-const { Commands, commands } = await import('@pluxel/services/commands')
-const { createHost } = await import('@pluxel/host')
+const { Commands, commands } = await import('@pluxel/commands/pluxel')
+const { createHost, fromSecret, plugin } = await import('@pluxel/host')
 const { Pg, defineDatabase, postgres } = await import('@pluxel/services/pg')
 const { pglite } = await import('@pluxel/services/pg/pglite')
 const { nodePostgres } = await import('@pluxel/services/pg/node-postgres')
@@ -900,8 +900,8 @@ class OwnerService {}
 const core = createCoreContextHost({ services: [installOwnerViewService(OwnerService, { createRoot: () => ({}), createView: (_, owner) => owner.name })] })
 const coreRoot = core.createRoot()
 assert.equal(core.createScope(coreRoot, 'isolated').service(OwnerService), 'isolated')
-const first = await createHost({ plugins: [{ plugin: Credentials }], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
-const second = await createHost({ plugins: [{ plugin: Credentials }], services: [postgres(pglite()), sqlite(libsql({ directory: './data' }))] })
+const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
+const second = await createHost({ plugins: [plugin(Credentials)], services: [postgres(pglite()), sqlite(libsql({ directory: './data' }))] })
 try {
  await first.startNode(Credentials.nodeAddress())
  await second.startNode(Credentials.nodeAddress())
@@ -916,14 +916,13 @@ try {
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'host creation and owner credential access must leave encryption unloaded')
  {
   await using bindings = await createHost({
-   plugins: [{ plugin: Credentials }],
+   plugins: [plugin(Credentials, { vault: { token: fromSecret('deployed') } })],
    coreConfig: { vault: { backend: 'bindings' } },
-   vaultBindings: [{ owner: Credentials.nodeAddress(), key: 'token', value: 'deployed', source: 'env' }],
   })
   await bindings.startNode(Credentials.nodeAddress())
   const view = ownedVaults.get(bindings.ctx)
   const record = await view.kv().get('token')
-  assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'env', false])
+  assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'code', false])
   await assert.rejects(view.kv().set('token', 'changed'), { code: 'READ_ONLY' })
   const blob = view.blobs().open('blob')
   assert.equal(await blob.readBytes(), undefined)
@@ -973,12 +972,12 @@ void nativeConfig; void browserConfig; void legacyConfig
 import type { VaultStorageApi } from '@pluxel/core/vault'
 import { nodeModules, NodeModules } from '@pluxel/services/node'
 import { workers, Workers, defineWorkerTask } from '@pluxel/services/workers'
-import { Commands, commands, type CommandsService } from '@pluxel/services/commands'
+import { Commands, commands } from '@pluxel/commands/pluxel'
 const first = await createHost({ plugins: [], services: [commands()] })
 const second = await createHost({ plugins: [], services: [] })
 
-const commandCatalog: CommandsService = first.ctx.service(Commands)
-const missingCommands: CommandsService = second.ctx.service(Commands)
+const commandCatalog: Commands = first.ctx.service(Commands)
+const missingCommands: Commands = second.ctx.service(Commands)
 // @ts-expect-error The root does not expose a Plugin-owned credential namespace.
 void first.ctx.vault
 class Consumer extends BasePlugin {
@@ -1141,7 +1140,7 @@ const loads = []
 const hook = registerHooks({ load(url, context, next) { loads.push(url); return next(url, context) } })
 const { createHost } = await import('@pluxel/host')
 const [{ elysia }, { commands }, { nodeModules }, { workers }] = await Promise.all([
- import('@pluxel/services/elysia'), import('@pluxel/services/commands'), import('@pluxel/services/node'), import('@pluxel/services/workers'),
+ import('@pluxel/services/elysia'), import('@pluxel/commands/pluxel'), import('@pluxel/services/node'), import('@pluxel/services/workers'),
 ])
 const { ElysiaRuntime } = await import('@pluxel/services/internal')
 const explicitHost = await createHost({ plugins: [], services: [elysia(), commands(), nodeModules(), workers()] })

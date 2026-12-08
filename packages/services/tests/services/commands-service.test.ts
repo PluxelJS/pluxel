@@ -1,42 +1,42 @@
 import { setTimeout as nativeDelay } from 'node:timers/promises'
+import { RpcStub } from 'capnweb'
+import { createCommandEndpoint } from '@pluxel/commands/capnweb'
 import {
 	commands,
 	Commands,
-	defineCommandContext,
-	defineCommands,
+	defineCommandApi,
+	defineCallContext,
+	commandSpec,
+	definePluginCommands,
 	type HostCommandCall,
-	type HostCommandRegistration,
-} from '@pluxel/services/commands'
+} from '@pluxel/commands/pluxel'
 import { createContext, permContext, PermissionEngineError } from '@pluxel/services/permissions'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { defineHostService } from '@pluxel/host'
-import { Result } from '@pluxel/commands'
-import { obj, Type } from '@pluxel/commands/typebox'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
-import { formatPluginNodeReference, parsePluginNodeAddress } from '@pluxel/core'
+import { formatPluginDefinitionReference, parsePluginNodeAddress } from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
 import { lowerTestPlugin } from '../helpers/lowered-plugin'
 
-const valueSpec = {
+const valueSpec = commandSpec({
 	description: 'Read the value owned by the active plugin generation.',
-	input: obj({}),
-	output: obj({ value: Type.String() }),
-}
+	input: Type.Object({}),
+	output: Type.Object({ value: Type.String() }),
+})
 
-describe('CommandsService', () => {
+describe('Commands', () => {
 	it('classifies unreadable trusted context and execution faults as InternalCommandError', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
-		let registration!: { execute(candidate: {}, context?: HostCommandCall): Promise<unknown> }
 		@Plugin()
 		class ValueOwner extends BasePlugin {
 			override init() {
-				registration = this.ctx
-					.service(Commands)
-					.register(valueDefs.read, () => Result.ok({ value: 'ready' }))
+				this.ctx.service(Commands).register(valueDefs.read, () => Result.ok({ value: 'ready' }))
 			}
 		}
-		const valueDefs = defineCommands.plugin(ValueOwner, { read: valueSpec })
+		const valueDefs = definePluginCommands(ValueOwner, { read: valueSpec })
 		lowerTestPlugin(ValueOwner)
 		host.add(ValueOwner).start(ValueOwner)
 		await host.commit()
@@ -46,11 +46,15 @@ describe('CommandsService', () => {
 				throw signalError
 			},
 		})
-		await expect(registration.execute({}, unreadableSignal)).resolves.toMatchObject({
+		await expect(
+			host.ctx.service(Commands).execute(valueDefs.read, {}, unreadableSignal),
+		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'InternalCommandError', cause: signalError },
 		})
-		await expect(registration.execute({}, { signal: {} } as never)).resolves.toMatchObject({
+		await expect(
+			host.ctx.service(Commands).execute(valueDefs.read, {}, { signal: {} } as never),
+		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'InternalCommandError', cause: expect.any(TypeError) },
 		})
@@ -64,7 +68,9 @@ describe('CommandsService', () => {
 				},
 			},
 		)
-		await expect(registration.execute({}, unreadableFields)).resolves.toMatchObject({
+		await expect(
+			host.ctx.service(Commands).execute(valueDefs.read, {}, unreadableFields),
+		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'InternalCommandError', cause: spreadError },
 		})
@@ -77,7 +83,9 @@ describe('CommandsService', () => {
 		})
 		let entered = 0
 		const fault = new Error('unrelated fault')
-		const readerKey = defineCommandContext<{ id: string }>('reports.reader', {
+		const started = Promise.withResolvers<AbortSignal>()
+		const readerKey = defineCallContext<{ id: string; signal?: AbortSignal }>('reports.reader', {
+			signal: (value) => value.signal,
 			validate(value) {
 				if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string')
 					throw new TypeError('Expected a report reader')
@@ -86,27 +94,33 @@ describe('CommandsService', () => {
 		@Plugin()
 		class CallerCommands extends BasePlugin {
 			override init() {
-				this.ctx.service(Commands).register(defs['report.read'], ({ mode }, ctx) => {
+				this.ctx.service(Commands).register(defs.report.read, async ({ mode }, ctx) => {
 					entered++
 					if (mode === 'fault') throw fault
+					if (mode === 'wait') {
+						started.resolve(ctx.signal)
+						await nativeDelay(30_000, undefined, { signal: ctx.signal })
+					}
 					expect(ctx.get(readerKey)).toBe(ctx.reader)
 					return Result.ok(ctx.reader.id)
 				})
 			}
 		}
-		const defs = defineCommands.plugin(CallerCommands, {
-			'report.read': {
-				description: 'Identify the reader',
-				input: obj({ mode: Type.String() }),
-				output: Type.String(),
-				context: { reader: readerKey },
+		const defs = definePluginCommands(CallerCommands, {
+			report: {
+				read: commandSpec({
+					description: 'Identify the reader',
+					input: Type.Object({ mode: Type.String() }),
+					output: Type.String(),
+					context: { reader: readerKey },
+				}),
 			},
 		})
 		lowerTestPlugin(CallerCommands)
 		host.add(CallerCommands).start(CallerCommands)
 		await host.commit()
 		const catalog = host.ctx.service(Commands)
-		const target = { node: CallerCommands.nodeAddress(), name: 'report.read' }
+		const target = { definition: CallerCommands.address(), name: 'report.read' }
 		const reader = { id: 'reader:42' }
 		const call = { context: [readerKey.of(reader)] } as const
 		expect(() => readerKey.of({ id: 42 } as never)).toThrow(TypeError)
@@ -120,14 +134,29 @@ describe('CommandsService', () => {
 			error: { _tag: 'InputValidationError' },
 		})
 		expect(entered).toBe(0)
-		expect(await catalog.execute(defs['report.read'], { mode: 'read' }, call)).toEqual(
+		expect(await catalog.execute(defs.report.read, { mode: 'read' }, call)).toEqual(
 			Result.ok('reader:42'),
 		)
 		const finish = onInvoke.mock.lastCall?.[0]
 		expect(finish).toMatchObject({ phase: 'finish', outcome: 'ok' })
 		expect(finish?.get(readerKey)).toBe(reader)
-		expect(await catalog.execute(defs['report.read'], { mode: 'fault' }, call)).toMatchObject({
+		expect(await catalog.execute(defs.report.read, { mode: 'fault' }, call)).toMatchObject({
 			error: { _tag: 'InternalCommandError', cause: fault },
+		})
+
+		const readerLifetime = new AbortController()
+		const pending = catalog.execute(
+			defs.report.read,
+			{ mode: 'wait' },
+			{
+				context: [readerKey.of({ ...reader, signal: readerLifetime.signal })],
+			},
+		)
+		const signal = await started.promise
+		readerLifetime.abort(fault)
+		expect(signal.reason).toBe(fault)
+		await expect(pending).resolves.toMatchObject({
+			error: { _tag: 'AbortedError', cause: fault },
 		})
 	})
 
@@ -142,7 +171,7 @@ describe('CommandsService', () => {
 			override init() {
 				this.ctx
 					.service(Commands)
-					.register(defs['permission.wait'], async (_input, { signal, caller }) => {
+					.register(defs.permission.wait, async (_input, { signal, caller }) => {
 						entered++
 						handlerSignal = signal
 						expect(caller.signal).toBe(signal)
@@ -152,12 +181,14 @@ describe('CommandsService', () => {
 					})
 			}
 		}
-		const defs = defineCommands.plugin(WaitingCommand, {
-			'permission.wait': {
-				description: 'Hold an admitted call until its permission context is cancelled.',
-				input: obj({}),
-				output: Type.Null(),
-				context: { caller: permContext },
+		const defs = definePluginCommands(WaitingCommand, {
+			permission: {
+				wait: commandSpec({
+					description: 'Hold an admitted call until its permission context is cancelled.',
+					input: Type.Object({}),
+					output: Type.Null(),
+					context: { caller: permContext },
+				}),
 			},
 		})
 
@@ -168,7 +199,7 @@ describe('CommandsService', () => {
 		const directory = host.ctx.service(Commands)
 		const forSignal = (signal?: AbortSignal, run?: HostCommandCall) =>
 			directory.execute(
-				defs['permission.wait'],
+				defs.permission.wait,
 				{},
 				{
 					...run,
@@ -188,10 +219,12 @@ describe('CommandsService', () => {
 		await started.promise
 
 		caller.abort(reason)
-		await expect(pending).resolves.toMatchObject({
+		const cancelled = await pending
+		expect(cancelled).toMatchObject({
 			status: 'error',
-			error: { _tag: 'AbortedError', cause: reason },
+			error: { _tag: 'AbortedError' },
 		})
+		expect(cancelled.isErr() && cancelled.error.cause).toBe(reason)
 		expect(handlerSignal?.reason).toBe(reason)
 		expect(identity.signal.aborted).toBe(false)
 
@@ -227,39 +260,40 @@ describe('CommandsService', () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 
 		const order: string[] = []
-		let captured!: { execute(candidate: {}, context?: HostCommandCall): Promise<unknown> }
 		let started!: () => void
 		const didStart = new Promise<void>((resolve) => (started = resolve))
 
 		@Plugin({ displayName: 'LongCommandOwner' })
 		class LongCommandOwner extends BasePlugin {
 			override init() {
-				captured = this.ctx
-					.service(Commands)
-					.register(defs['owner.long.run'], async (_input, { signal }) => {
-						started()
-						await new Promise<void>((_resolve, reject) => {
-							signal?.addEventListener(
-								'abort',
-								() => {
-									order.push('abort')
-									reject(signal.reason)
-								},
-								{ once: true },
-							)
-						})
-						return Result.ok(null)
+				this.ctx.service(Commands).register(defs.owner.long.run, async (_input, { signal }) => {
+					started()
+					await new Promise<void>((_resolve, reject) => {
+						signal?.addEventListener(
+							'abort',
+							() => {
+								order.push('abort')
+								reject(signal.reason)
+							},
+							{ once: true },
+						)
 					})
+					return Result.ok(null)
+				})
 				return () => {
 					order.push('cleanup')
 				}
 			}
 		}
-		const defs = defineCommands.plugin(LongCommandOwner, {
-			'owner.long.run': {
-				description: 'Run until the owner stops.',
-				input: obj({}),
-				output: Type.Null(),
+		const defs = definePluginCommands(LongCommandOwner, {
+			owner: {
+				long: {
+					run: commandSpec({
+						description: 'Run until the owner stops.',
+						input: Type.Object({}),
+						output: Type.Null(),
+					}),
+				},
 			},
 		})
 
@@ -270,7 +304,7 @@ describe('CommandsService', () => {
 		await host.commit()
 		const pending = host.ctx
 			.service(Commands)
-			.execute({ node: LongCommandOwner.nodeAddress(), name: 'owner.long.run' }, {})
+			.execute({ definition: LongCommandOwner.address(), name: 'owner.long.run' }, {})
 		await didStart
 		host.remove(LongCommandOwner)
 		await host.commit()
@@ -286,11 +320,10 @@ describe('CommandsService', () => {
 				.snapshot()
 				.descriptors.some(({ name }) => name === 'owner.long.run'),
 		).toBe(false)
-		await expect(captured.execute({})).resolves.toMatchObject({
-			status: 'error',
-			error: {
-				_tag: 'PublicationGoneError',
-			},
+		await expect(
+			host.ctx.service(Commands).execute(defs.owner.long.run, {}),
+		).resolves.toMatchObject({
+			error: { _tag: 'CommandNotFoundError' },
 		})
 	})
 
@@ -324,10 +357,12 @@ describe('CommandsService', () => {
 			override init() {
 				this.ctx
 					.service(Commands)
-					.register(defs['owner.observed.get'], () => Result.ok({ value: 'observed' }))
+					.register(defs.owner.observed.get, () => Result.ok({ value: 'observed' }))
 			}
 		}
-		const defs = defineCommands.plugin(ObservedCommandOwner, { 'owner.observed.get': valueSpec })
+		const defs = definePluginCommands(ObservedCommandOwner, {
+			owner: { observed: { get: valueSpec } },
+		})
 
 		lowerTestPlugin(ObservedCommandOwner)
 		host.add(ObservedCommandOwner)
@@ -336,7 +371,10 @@ describe('CommandsService', () => {
 		await host.commit()
 		expect(catalog.snapshot().descriptors.map(({ name }) => name)).toEqual(['owner.observed.get'])
 		await expect(
-			catalog.execute({ node: ObservedCommandOwner.nodeAddress(), name: 'owner.observed.get' }, {}),
+			catalog.execute(
+				{ definition: ObservedCommandOwner.address(), name: 'owner.observed.get' },
+				{},
+			),
 		).resolves.toEqual(Result.ok({ value: 'observed' }))
 		expect(catalog.snapshot().revision).toBe(initial.revision + 1)
 		host.remove(ObservedCommandOwner)
@@ -344,7 +382,10 @@ describe('CommandsService', () => {
 
 		expect(catalog.snapshot().descriptors).toEqual([])
 		await expect(
-			catalog.execute({ node: ObservedCommandOwner.nodeAddress(), name: 'owner.observed.get' }, {}),
+			catalog.execute(
+				{ definition: ObservedCommandOwner.address(), name: 'owner.observed.get' },
+				{},
+			),
 		).resolves.toMatchObject({
 			status: 'error',
 			error: { _tag: 'CommandNotFoundError' },
@@ -369,47 +410,46 @@ describe('CommandsService', () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands(), barrier] })
 		const catalog = host.ctx.service(Commands)
 		const initial = catalog.snapshot()
-		let forecast!: HostCommandRegistration<{}, { value: string }>
-		let withdrawn!: HostCommandRegistration<{}, { value: string }>
+		let withdrawn!: Disposable
 
 		@Plugin()
 		class Forecast extends BasePlugin {
 			override init() {
 				const owned = this.ctx.service(Commands)
-				forecast = owned.register(defs.forecast, () => Result.ok({ value: 'sun' }))
+				owned.register(defs.forecast, () => Result.ok({ value: 'sun' }))
 				withdrawn = owned.register(defs.withdrawn, () => Result.ok({ value: 'rain' }))
 			}
 		}
-		const defs = defineCommands.plugin(Forecast, { forecast: valueSpec, withdrawn: valueSpec })
+		const defs = definePluginCommands(Forecast, { forecast: valueSpec, withdrawn: valueSpec })
 		lowerTestPlugin(Forecast)
 		host.add(Forecast).start(Forecast)
 		const commit = host.commit()
-		const target = { node: Forecast.nodeAddress(), name: 'forecast' }
+		const target = { definition: Forecast.address(), name: 'forecast' }
 		try {
 			await prepared.promise
 			expect(catalog.snapshot()).toBe(initial)
-			expect(await forecast.execute({})).toMatchObject({
-				error: { _tag: 'PublicationGoneError' },
-			})
 			expect(await catalog.execute(target, {})).toMatchObject({
 				error: { _tag: 'CommandNotFoundError' },
 			})
-			withdrawn.dispose()
+			withdrawn[Symbol.dispose]()
 		} finally {
 			publish.resolve()
 			await commit
 		}
 		const snapshot = catalog.snapshot()
-		expect(snapshot).toEqual({ revision: initial.revision + 1, descriptors: [forecast.descriptor] })
+		expect(snapshot).toMatchObject({ revision: initial.revision + 1 })
+		expect(snapshot.descriptors).toHaveLength(1)
 		expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot)
-		expect(forecast.descriptor).toMatchObject({
+		expect(snapshot.descriptors[0]).toMatchObject({
 			name: target.name,
-			node: parsePluginNodeAddress(target.node),
+			definition: target.definition,
 			outputSchema: { type: 'object' },
 		})
-		expect(await forecast.execute({})).toEqual(Result.ok({ value: 'sun' }))
+		expect(await catalog.execute(defs.forecast, {})).toEqual(Result.ok({ value: 'sun' }))
 		expect(await catalog.execute(target, {})).toEqual(Result.ok({ value: 'sun' }))
-		expect(await withdrawn.execute({})).toMatchObject({ error: { _tag: 'PublicationGoneError' } })
+		expect(await catalog.execute(defs.withdrawn, {})).toMatchObject({
+			error: { _tag: 'CommandNotFoundError' },
+		})
 		expect(() =>
 			host
 				.require(Forecast)
@@ -421,21 +461,24 @@ describe('CommandsService', () => {
 		)
 	})
 
-	it('publishes fork-local members with independent admission and rejects duplicates on one node', async () => {
+	it('rejects registrations from non-default nodes and duplicate definitions', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 		const catalog = host.ctx.service(Commands)
+		let rejection: unknown
 		@Plugin({ forkable: true })
 		class RegionalForecast extends BasePlugin {
 			override init() {
-				const node = this.ctx.pluginInfo.nodeAddress
-				this.ctx
-					.service(Commands)
-					.register(regionalDefs.forecast, () =>
-						Result.ok({ value: node.variant === 'fork' ? node.forkId : 'default' }),
-					)
+				try {
+					this.ctx
+						.service(Commands)
+						.register(regionalDefs.forecast, () => Result.ok({ value: 'default' }))
+				} catch (error) {
+					rejection = error
+					throw error
+				}
 			}
 		}
-		const regionalDefs = defineCommands.plugin(RegionalForecast, { forecast: valueSpec })
+		const regionalDefs = definePluginCommands(RegionalForecast, { forecast: valueSpec })
 		@Plugin()
 		class Duplicate extends BasePlugin {
 			override init() {
@@ -444,33 +487,23 @@ describe('CommandsService', () => {
 				owned.register(duplicateDefs.forecast, () => Result.ok({ value: 'duplicate' }))
 			}
 		}
-		const duplicateDefs = defineCommands.plugin(Duplicate, { forecast: valueSpec })
+		const duplicateDefs = definePluginCommands(Duplicate, { forecast: valueSpec })
 		lowerTestPlugin(RegionalForecast)
 		lowerTestPlugin(Duplicate)
-		expect(() => regionalDefs.forecast.on(Duplicate.nodeAddress())).toThrow(
-			expect.objectContaining({ code: 'COMMAND_CONFIG' }),
-		)
 		const east = host.fork(RegionalForecast, 'east')
-		const west = host.fork(RegionalForecast, 'west')
-		host.start(west).start(east)
-		await host.commit()
-		const callFork = (fork: string) =>
-			catalog.execute(regionalDefs.forecast.on(RegionalForecast.nodeAddress(fork)), {})
-		const before = catalog.snapshot()
-		expect(before.descriptors.map(({ name, node }) => [name, node])).toEqual([
-			['forecast', parsePluginNodeAddress(RegionalForecast.nodeAddress('east'))],
-			['forecast', parsePluginNodeAddress(RegionalForecast.nodeAddress('west'))],
-		])
-		expect(await callFork('east')).toEqual(Result.ok({ value: 'east' }))
-		expect(await callFork('west')).toEqual(Result.ok({ value: 'west' }))
-		host.add(Duplicate).start(Duplicate)
+		host.add(Duplicate).start(RegionalForecast).start(east).start(Duplicate)
 		await host.commitAllowFail()
+		expect(rejection).toMatchObject({
+			_tag: 'CommandConfigError',
+			message: expect.stringContaining('default Plugin node'),
+		})
 		expect(host.isRunning(Duplicate)).toBe(false)
-		expect(catalog.snapshot()).toBe(before)
-		host.remove(Duplicate).stop(east)
-		await host.commit()
-		expect(await callFork('east')).toMatchObject({ error: { _tag: 'CommandNotFoundError' } })
-		expect(await callFork('west')).toEqual(Result.ok({ value: 'west' }))
+		expect(
+			catalog.snapshot().descriptors.map(({ definition, name }) => ({ definition, name })),
+		).toEqual([{ definition: RegionalForecast.address(), name: 'forecast' }])
+		expect(await catalog.execute(regionalDefs.forecast, {})).toEqual(
+			Result.ok({ value: 'default' }),
+		)
 	})
 
 	it('detaches valid output and reports invalid wire values after the handler has run', async () => {
@@ -486,17 +519,17 @@ describe('CommandsService', () => {
 				})
 			}
 		}
-		const defs = defineCommands.plugin(Writer, {
-			write: {
+		const defs = definePluginCommands(Writer, {
+			write: commandSpec({
 				description: 'Write and return its receipt.',
-				input: obj({ valid: Type.Boolean() }),
-				output: obj({ value: Type.String() }),
-			},
+				input: Type.Object({ valid: Type.Boolean() }),
+				output: Type.Object({ value: Type.String() }),
+			}),
 		})
 		lowerTestPlugin(Writer)
 		host.add(Writer).start(Writer)
 		await host.commit()
-		const target = { node: Writer.nodeAddress(), name: 'write' }
+		const target = { definition: Writer.address(), name: 'write' }
 		const catalog = host.ctx.service(Commands)
 		const receipt = await catalog.execute(target, { valid: true })
 		result.value = 'changed'
@@ -507,36 +540,52 @@ describe('CommandsService', () => {
 		expect(completed).toBe(2)
 	})
 
-	it('keeps retained registration handles fixed to their original generation', async () => {
+	it('rejects stale definitions after a replacement and isolates their disposers', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 
-		let retained!: {
-			readonly descriptor: { readonly name: string }
-			readonly execute: (candidate: {}, context?: HostCommandCall) => Promise<unknown>
-			readonly dispose: () => void
-		}
+		let retained!: Disposable
 		@Plugin({ displayName: 'CommandOwner' })
 		class CommandOwnerV1 extends BasePlugin {
 			override init() {
 				retained = this.ctx
 					.service(Commands)
-					.register(firstDefs['example.value.get'], () => Result.ok({ value: 'v1' }))
+					.register(
+						{ get: valueSpec },
+						{ get: () => Result.ok({ value: 'v1' }) },
+						{ prefix: 'example.value' },
+					)
 			}
 		}
-		const firstDefs = defineCommands.plugin(CommandOwnerV1, { 'example.value.get': valueSpec })
+		const firstDefs = definePluginCommands(CommandOwnerV1, {
+			example: { value: { get: valueSpec } },
+		})
 
 		@Plugin({ displayName: 'CommandOwner' })
 		class CommandOwnerV2 extends BasePlugin {
 			override init() {
 				this.ctx
 					.service(Commands)
-					.register(secondDefs['example.value.get'], () => Result.ok({ value: 'v2' }))
+					.register(secondDefs.example.value.get, () => Result.ok({ value: 'v2' }))
 			}
 		}
-		const secondDefs = defineCommands.plugin(CommandOwnerV2, { 'example.value.get': valueSpec })
+		const secondDefs = definePluginCommands(CommandOwnerV2, {
+			example: {
+				value: {
+					get: commandSpec({
+						description: valueSpec.description,
+						input: valueSpec.input,
+						output: valueSpec.output,
+					}),
+				},
+			},
+		})
 
 		lowerTestPlugin(CommandOwnerV1, { id: 'command-owner-generation' })
 		lowerTestPlugin(CommandOwnerV2, { id: 'command-owner-generation' })
+		const endpoint = await createCommandEndpoint(
+			defineCommandApi({ owner: { get: firstDefs.example.value.get } }),
+		)
+		using rpc = new RpcStub(endpoint.openSession(host.ctx.service(Commands)))
 		host.add(CommandOwnerV1)
 		host.cfg(CommandOwnerV1).setAutoStart(true)
 		host.start(CommandOwnerV1)
@@ -544,7 +593,7 @@ describe('CommandsService', () => {
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: CommandOwnerV1.nodeAddress(), name: 'example.value.get' }, {}),
+				.execute({ definition: CommandOwnerV1.address(), name: 'example.value.get' }, {}),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {
@@ -552,34 +601,36 @@ describe('CommandsService', () => {
 			},
 		})
 
+		using owner = await rpc.owner
+		await expect(owner.get({})).resolves.toMatchObject({ value: 'v1' })
+
 		host.replace(CommandOwnerV1, CommandOwnerV2)
 		await host.commit()
+		await expect(owner.get({})).rejects.toMatchObject({
+			commandFailure: { _tag: 'PublicationGoneError' },
+		})
 		const catalog = host.ctx.service(Commands)
-		await expect(catalog.execute(firstDefs['example.value.get'], {})).resolves.toMatchObject({
+		await expect(catalog.execute(firstDefs.example.value.get, {})).resolves.toMatchObject({
 			error: { _tag: 'PublicationGoneError' },
 		})
-		await expect(catalog.execute(secondDefs['example.value.get'], {})).resolves.toEqual(
+		await expect(catalog.execute(secondDefs.example.value.get, {})).resolves.toEqual(
 			Result.ok({ value: 'v2' }),
 		)
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: CommandOwnerV1.nodeAddress(), name: 'example.value.get' }, {}),
+				.execute({ definition: CommandOwnerV1.address(), name: 'example.value.get' }, {}),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {
 				value: 'v2',
 			},
 		})
-		await expect(retained.execute({})).resolves.toMatchObject({
-			status: 'error',
-			error: { _tag: 'PublicationGoneError' },
-		})
-		retained.dispose()
+		retained[Symbol.dispose]()
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: CommandOwnerV1.nodeAddress(), name: 'example.value.get' }, {}),
+				.execute({ definition: CommandOwnerV1.address(), name: 'example.value.get' }, {}),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {
@@ -595,17 +646,12 @@ describe('CommandsService', () => {
 				.snapshot()
 				.descriptors.some(({ name }) => name === 'example.value.get'),
 		).toBe(false)
-		await expect(retained.execute({})).resolves.toMatchObject({
-			status: 'error',
-			error: { _tag: 'PublicationGoneError' },
-		})
 	})
 
-	it('manual dispose revokes cached command wrappers without cancelling entered work', async () => {
+	it('manual disposal withdraws a command without cancelling entered work', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 
 		let disposeManual!: () => void
-		let captured!: { execute(candidate: {}, context?: HostCommandCall): Promise<unknown> }
 		let started!: () => void
 		let release!: () => void
 		const didStart = new Promise<void>((resolve) => (started = resolve))
@@ -616,25 +662,28 @@ describe('CommandsService', () => {
 			override init() {
 				const registration = this.ctx
 					.service(Commands)
-					.register(defs['owner.manual.dispose'], async () => {
+					.register(defs.owner.manual.dispose, async () => {
 						started()
 						await gate
 						return Result.ok({ completed: true })
 					})
-				captured = registration
 				disposeManual = () => registration[Symbol.dispose]()
 				this.ctx
 					.service(Commands)
-					.register(defs['owner.manual.sibling'], () => Result.ok({ value: 'live' }))
+					.register(defs.owner.manual.sibling, () => Result.ok({ value: 'live' }))
 			}
 		}
-		const defs = defineCommands.plugin(ManualCommandOwner, {
-			'owner.manual.dispose': {
-				description: 'Run until its manual registration is disposed.',
-				input: obj({}),
-				output: obj({ completed: Type.Boolean() }),
+		const defs = definePluginCommands(ManualCommandOwner, {
+			owner: {
+				manual: {
+					dispose: commandSpec({
+						description: 'Run until its manual registration is disposed.',
+						input: Type.Object({}),
+						output: Type.Object({ completed: Type.Boolean() }),
+					}),
+					sibling: valueSpec,
+				},
 			},
-			'owner.manual.sibling': valueSpec,
 		})
 
 		lowerTestPlugin(ManualCommandOwner)
@@ -642,7 +691,7 @@ describe('CommandsService', () => {
 		host.cfg(ManualCommandOwner).setAutoStart(true)
 		host.start(ManualCommandOwner)
 		await host.commit()
-		const pending = captured.execute({})
+		const pending = host.ctx.service(Commands).execute(defs.owner.manual.dispose, {})
 		await didStart
 
 		disposeManual()
@@ -652,14 +701,10 @@ describe('CommandsService', () => {
 				.snapshot()
 				.descriptors.some(({ name }) => name === 'owner.manual.dispose'),
 		).toBe(false)
-		await expect(captured.execute({})).resolves.toMatchObject({
-			status: 'error',
-			error: { _tag: 'PublicationGoneError' },
-		})
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: ManualCommandOwner.nodeAddress(), name: 'owner.manual.dispose' }, {}),
+				.execute({ definition: ManualCommandOwner.address(), name: 'owner.manual.dispose' }, {}),
 		).resolves.toMatchObject({
 			status: 'error',
 			error: {
@@ -669,7 +714,7 @@ describe('CommandsService', () => {
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: ManualCommandOwner.nodeAddress(), name: 'owner.manual.sibling' }, {}),
+				.execute({ definition: ManualCommandOwner.address(), name: 'owner.manual.sibling' }, {}),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {
@@ -681,10 +726,10 @@ describe('CommandsService', () => {
 		await expect(pending).resolves.toMatchObject({ status: 'ok', value: { completed: true } })
 	})
 
-	it('identifies the fork, member, schema and nested field of an invalid definition', async () => {
+	it('identifies the definition, member, schema and nested field of an invalid definition', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 		let failure: unknown
-		@Plugin({ forkable: true })
+		@Plugin()
 		class Broken extends BasePlugin {
 			override init() {
 				try {
@@ -695,21 +740,20 @@ describe('CommandsService', () => {
 				}
 			}
 		}
-		const defs = defineCommands.plugin(Broken, {
-			forecast: {
+		const defs = definePluginCommands(Broken, {
+			forecast: commandSpec({
 				description: 'Invalid forecast.',
-				input: obj({}),
-				output: obj({ city: Type.String({ customKeyword: true }) }),
-			},
+				input: Type.Object({}),
+				output: Type.Object({ city: Type.String({ customKeyword: true }) }),
+			}),
 		})
 		lowerTestPlugin(Broken)
-		const east = host.fork(Broken, 'east')
-		host.start(east)
+		host.add(Broken).start(Broken)
 		await host.commitAllowFail()
 		expect(failure).toMatchObject({
-			code: 'COMMAND_CONFIG',
+			_tag: 'CommandConfigError',
 			details: {
-				node: formatPluginNodeReference(Broken.nodeAddress('east')),
+				definition: formatPluginDefinitionReference(Broken.address()),
 				command: 'forecast',
 				field: 'output',
 				path: ['properties', 'city', 'customKeyword'],
@@ -725,11 +769,13 @@ describe('CommandsService', () => {
 			override init() {
 				this.ctx
 					.service(Commands)
-					.register(defs['example.value.get'], () => Result.ok({ value: 'broken' }))
+					.register(defs.example.value.get, () => Result.ok({ value: 'broken' }))
 				throw new Error('startup failed')
 			}
 		}
-		const defs = defineCommands.plugin(BrokenCommandOwner, { 'example.value.get': valueSpec })
+		const defs = definePluginCommands(BrokenCommandOwner, {
+			example: { value: { get: valueSpec } },
+		})
 
 		lowerTestPlugin(BrokenCommandOwner)
 		host.add(BrokenCommandOwner)
@@ -746,10 +792,9 @@ describe('CommandsService', () => {
 		).toBe(false)
 	})
 
-	it('rolls back a failed registration batch and returns disposable handles for a successful batch', async () => {
+	it('rolls back a failed registration batch and returns a disposable for a successful batch', async () => {
 		await using host = await createServiceInternalTestHarness({ services: [commands()] })
 		let disposeBatch!: () => void
-		let retained!: HostCommandRegistration<{ count: number }, number>
 		let duplicate: unknown
 		@Plugin()
 		class BatchOwner extends BasePlugin {
@@ -768,23 +813,23 @@ describe('CommandsService', () => {
 					partial: ({ count }) => Result.ok(count + 1),
 					other: () => Result.ok({ value: 'other' }),
 				})
-				retained = batch.partial
+				expect(Reflect.ownKeys(batch)).toEqual([Symbol.dispose])
 				disposeBatch = () => {
 					batch[Symbol.dispose]()
-					batch.dispose()
+					batch[Symbol.dispose]()
 				}
 			}
 		}
-		const conflicting = defineCommands.plugin(BatchOwner, {
+		const conflicting = definePluginCommands(BatchOwner, {
 			partial: valueSpec,
 			existing: valueSpec,
 		})
-		const group = defineCommands.plugin(BatchOwner, {
-			partial: {
+		const group = definePluginCommands(BatchOwner, {
+			partial: commandSpec({
 				description: 'Increment a count.',
-				input: obj({ count: Type.Integer() }),
+				input: Type.Object({ count: Type.Integer() }),
 				output: Type.Integer(),
-			},
+			}),
 			other: valueSpec,
 		})
 		lowerTestPlugin(BatchOwner)
@@ -792,19 +837,22 @@ describe('CommandsService', () => {
 		await host.commit()
 
 		const catalog = host.ctx.service(Commands)
-		expect(duplicate).toMatchObject({ code: 'COMMAND_CONFIG', details: { command: 'existing' } })
+		expect(duplicate).toMatchObject({
+			_tag: 'CommandConfigError',
+			details: { command: 'existing' },
+		})
 		expect(catalog.snapshot().descriptors.map(({ name }) => name)).toEqual([
 			'existing',
 			'other',
 			'partial',
 		])
-		await expect(retained.execute({ count: 1 })).resolves.toEqual(Result.ok(2))
+		await expect(catalog.execute(group.partial, { count: 1 })).resolves.toEqual(Result.ok(2))
 		await expect(catalog.execute(group.other, {})).resolves.toEqual(Result.ok({ value: 'other' }))
 
 		disposeBatch()
 		expect(catalog.snapshot().descriptors.map(({ name }) => name)).toEqual(['existing'])
-		await expect(retained.execute({ count: 1 })).resolves.toMatchObject({
-			error: { _tag: 'PublicationGoneError' },
+		await expect(catalog.execute(group.partial, { count: 1 })).resolves.toMatchObject({
+			error: { _tag: 'CommandNotFoundError' },
 		})
 		await expect(catalog.execute(conflicting.existing, {})).resolves.toEqual(
 			Result.ok({ value: 'first' }),
@@ -819,20 +867,20 @@ describe('CommandsService', () => {
 			override async init() {
 				const commandService = this.ctx.service(Commands)
 				await Promise.resolve()
-				commandService.register(aDefs['owner.a.get'], () => Result.ok({ value: 'a' }))
+				commandService.register(aDefs.owner.a.get, () => Result.ok({ value: 'a' }))
 			}
 		}
-		const aDefs = defineCommands.plugin(CommandOwnerA, { 'owner.a.get': valueSpec })
+		const aDefs = definePluginCommands(CommandOwnerA, { owner: { a: { get: valueSpec } } })
 
 		@Plugin({ displayName: 'CommandOwnerB' })
 		class CommandOwnerB extends BasePlugin {
 			override async init() {
 				const commandService = this.ctx.service(Commands)
 				await Promise.resolve()
-				commandService.register(bDefs['owner.b.get'], () => Result.ok({ value: 'b' }))
+				commandService.register(bDefs.owner.b.get, () => Result.ok({ value: 'b' }))
 			}
 		}
-		const bDefs = defineCommands.plugin(CommandOwnerB, { 'owner.b.get': valueSpec })
+		const bDefs = definePluginCommands(CommandOwnerB, { owner: { b: { get: valueSpec } } })
 
 		lowerTestPlugin(CommandOwnerA)
 		lowerTestPlugin(CommandOwnerB)
@@ -857,7 +905,7 @@ describe('CommandsService', () => {
 		await expect(
 			host.ctx
 				.service(Commands)
-				.execute({ node: CommandOwnerB.nodeAddress(), name: 'owner.b.get' }, {}),
+				.execute({ definition: CommandOwnerB.address(), name: 'owner.b.get' }, {}),
 		).resolves.toMatchObject({
 			status: 'ok',
 			value: {
@@ -979,7 +1027,7 @@ it('keeps empty publications out of the catalog and reports only committed revis
 		}),
 	}
 	const initial = catalog.snapshot()
-	let registration!: HostCommandRegistration<{}, { value: string }>
+	let registration!: Disposable
 	@Plugin()
 	class Volatile extends BasePlugin {
 		override init() {
@@ -988,12 +1036,12 @@ it('keeps empty publications out of the catalog and reports only committed revis
 				.register(defs.value, () => Result.ok({ value: 'present' }))
 		}
 	}
-	const defs = defineCommands.plugin(Volatile, { value: valueSpec })
+	const defs = definePluginCommands(Volatile, { value: valueSpec })
 	lowerTestPlugin(Volatile)
 	host.add(Volatile).start(Volatile)
 	const committing = host.commit()
 	await prepared.promise
-	registration.dispose()
+	registration[Symbol.dispose]()
 	publish.resolve()
 	await committing
 	expect(catalog.snapshot()).toBe(initial)

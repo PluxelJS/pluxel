@@ -1,16 +1,15 @@
 import {
 	JsonTypeBuilder,
 	Kind,
+	PatternStringExact,
 	TransformKind,
-	type ObjectOptions,
-	type TObject,
-	type TProperties,
 	type TSchema,
 } from '@sinclair/typebox'
 import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler'
 import type { ValueError } from '@sinclair/typebox/errors'
 import { Value } from '@sinclair/typebox/value'
 import { deepFreeze } from './internal/freeze'
+import { assertCommandWireSchema } from './wire-schema'
 import {
 	assertJsonValue,
 	cloneJsonValue,
@@ -31,8 +30,12 @@ export const Type: Pick<
 	| 'Any'
 	| 'Array'
 	| 'Boolean'
+	| 'Composite'
 	| 'Enum'
+	| 'Exclude'
+	| 'Extract'
 	| 'Integer'
+	| 'KeyOf'
 	| 'Literal'
 	| 'Module'
 	| 'Null'
@@ -44,6 +47,7 @@ export const Type: Pick<
 	| 'Pick'
 	| 'Readonly'
 	| 'ReadonlyOptional'
+	| 'Record'
 	| 'Recursive'
 	| 'Ref'
 	| 'Required'
@@ -52,25 +56,6 @@ export const Type: Pick<
 	| 'Union'
 	| 'Unknown'
 > = new JsonTypeBuilder()
-/** Build an object schema that rejects undeclared properties. */
-export function obj<P extends TProperties>(
-	properties: P,
-	options?: Omit<ObjectOptions, 'additionalProperties'>,
-): TObject<P> {
-	return Type.Object(properties, {
-		...options,
-		additionalProperties: false,
-	})
-}
-
-/** Build an object schema that accepts undeclared JSON properties. */
-export function openObj<P extends TProperties>(
-	properties: P,
-	options?: Omit<ObjectOptions, 'additionalProperties'>,
-): TObject<P> {
-	return Type.Object(properties, { ...options, additionalProperties: true })
-}
-
 const compiledSchemaCache = new WeakMap<object, CompiledSchema<any>>()
 
 export class SchemaDefaultError extends TypeError {
@@ -137,6 +122,18 @@ function normalizeObject<T>(
 		Object.defineProperty(output, key, descriptor)
 	}
 	const normalized = output as Record<PropertyKey, unknown>
+	const patterns = normalized.patternProperties as Record<string, unknown> | undefined
+	if (
+		normalized[Kind] === 'Record' &&
+		patterns &&
+		Object.hasOwn(patterns, PatternStringExact) &&
+		Object.keys(patterns).length === 1
+	) {
+		normalized[Kind] = 'Object'
+		normalized.properties = {}
+		normalized.additionalProperties = patterns[PatternStringExact]
+		delete normalized.patternProperties
+	}
 	if (
 		normalized[Kind] === 'Object' &&
 		normalized.type === 'object' &&
@@ -349,13 +346,23 @@ export type CompiledSchema<S extends Schema> = {
 	readonly decode: (value: Wire<S>) => Infer<S>
 }
 
-export function compileSchema<S extends Schema>(schema: S): CompiledSchema<S> {
+export function compileSchema<S extends Schema>(
+	schema: S,
+	wire?: { readonly command: string; readonly field: 'input' | 'output' },
+): CompiledSchema<S> {
+	const checkWire = (jsonSchema: Readonly<JsonSchema>) => {
+		if (wire) assertCommandWireSchema(jsonSchema, wire.command, wire.field)
+	}
 	const cached = compiledSchemaCache.get(schema as object) as CompiledSchema<S> | undefined
-	if (cached) return cached
+	if (cached) {
+		checkWire(cached.jsonSchema)
+		return cached
+	}
 	const literalChecks: (() => void)[] = []
 	const normalized = normalizeStrictObjects(schema, literalChecks) as S
 	const jsonSchema = jsonSchemaClone(normalized)
 	normalizeRepeatedSchemaIds(jsonSchema)
+	checkWire(jsonSchema)
 	markStrictJsonSnapshot(deepFreeze(jsonSchema))
 	for (const apply of literalChecks) apply()
 	const references = collectSchemaReferences(normalized)

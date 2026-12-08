@@ -1,3 +1,4 @@
+import { hasConfigSecrets } from '../../services/config/secret'
 import { NO_CONFIG_PARTS } from '../runtime/part-definition'
 import { isPluginInitializing } from './init-window'
 import {
@@ -195,7 +196,10 @@ export async function notifyPluginConfigFields(
 				return Object.freeze({ status: 'restart_required', path: item.field.path })
 		} catch (error) {
 			if (lease.signal.aborted) return Object.freeze({ status: 'generation_changed' })
-			item.field.ctx.logger.error('Plugin config update listener failed', { error })
+			item.field.ctx.logger.error(
+				'Plugin config update listener failed',
+				hasConfigSecrets(item.field.schema) ? undefined : { error },
+			)
 			return Object.freeze({ status: 'listener_failed', path: item.field.path })
 		} finally {
 			lease.dispose()

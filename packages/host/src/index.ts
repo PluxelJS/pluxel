@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import type { PortableApplication } from './application'
 import { startEmbeddedApplication, type HostInputs } from './embedded-application'
 import { snapshotCoreFacilitiesConfig } from '@pluxel/core/host'
@@ -5,7 +6,7 @@ import { createHostFromOptions, type HostOptions, type PluginHost } from './host
 
 /** Prepare a Node Host with ZenFS. Plugin generations start through host.start(). */
 export function createHost(options: HostOptions): Promise<PluginHost> {
-	return createHostFromOptions(options, snapshotCoreFacilitiesConfig)
+	return createHostFromOptions(options, snapshotCoreFacilitiesConfig, readFile)
 }
 
 /** Start and accept an isolated root from reusable declarations. The caller owns its lifetime. */
@@ -13,7 +14,7 @@ export function startHost(
 	application: PortableApplication,
 	input?: HostInputs,
 ): Promise<PluginHost> {
-	return startEmbeddedApplication(application, snapshotCoreFacilitiesConfig, input)
+	return startEmbeddedApplication(application, snapshotCoreFacilitiesConfig, input, readFile)
 }
 
 export type { HostOptions, HostApplication, PluginHost } from './host'
@@ -116,11 +117,17 @@ export type {
 export type { RuntimeUpdateSnapshot } from './execution'
 
 export {
-	envBinding,
-	fileBinding,
+	fromEnv,
+	fromFile,
+	fromSecret,
+	plugin,
 	InputBindingError,
-	type HostEnvironmentBinding,
-	type HostFileBinding,
-	type InputMapping,
-	type VaultInputMapping,
+	type EnvValueRef,
+	type FileValueRef,
+	type SecretValueRef,
+	type HostConfigDeclaration,
+	type ConfigDeclarationInput,
+	type HostPluginNodeOptionsFor,
 } from './bindings'
+
+export type { HostConfigSecret } from '@pluxel/core/internal'

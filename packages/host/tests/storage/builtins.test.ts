@@ -8,7 +8,7 @@ import { requireFs, requireHostDocuments, requireTinyBaseHost } from '@pluxel/co
 import { afterEach, describe, expect, it } from 'vitest'
 import * as v from 'valibot'
 import { requireHostStateStore } from '../../src/install'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 
 @Plugin()
 class Configured extends BasePlugin {
@@ -45,7 +45,7 @@ describe('Host built-in storage without Services', () => {
 		}
 		{
 			await using seed = await createHost({
-				plugins: [{ plugin: Configured }],
+				plugins: [plugin(Configured)],
 				coreConfig: { zenfs: storage },
 			})
 			expect(
@@ -70,7 +70,7 @@ describe('Host built-in storage without Services', () => {
 		const confirmed = await savedDocuments(prefix)
 		{
 			await using reopened = await createHost({
-				plugins: [{ plugin: Configured, config: { value: 'replacement seed' } }],
+				plugins: [plugin(Configured, { config: { value: 'replacement seed' } })],
 				document: { readOnly: true },
 				config: { mode: 'saved-first' },
 				policy: { modes: { autoStart: 'saved-first' } },
@@ -107,11 +107,10 @@ describe('Host built-in storage without Services', () => {
 		const owner = Configured.nodeAddress()
 		const host = await createHost({
 			plugins: [
-				{
-					plugin: Configured,
+				plugin(Configured, {
 					autoStart: true,
 					config: { value: 'readonly seed' },
-				},
+				}),
 			],
 			document: { readOnly: true },
 
@@ -148,11 +147,7 @@ describe('Host built-in storage without Services', () => {
 		const prefix = await temporaryDirectory()
 		const owner = Configured.nodeAddress()
 		const host = await createHost({
-			plugins: [
-				{
-					plugin: Configured,
-				},
-			],
+			plugins: [plugin(Configured)],
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },

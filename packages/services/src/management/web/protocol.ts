@@ -517,6 +517,7 @@ export type EnsureForkResult =
 				| 'revision_conflict'
 				| 'invalid_input'
 				| 'invalid_fork_address'
+				| 'unlock_required'
 				| 'definition_unavailable'
 				| 'not_forkable'
 				| 'consumer_unavailable'
@@ -552,6 +553,7 @@ export type RemoveForkResult =
 					code:
 						| 'invalid_input'
 						| 'invalid_fork_address'
+						| 'unlock_required'
 						| 'graph_rejected'
 						| 'mutation_rejected'
 						| 'policy_shadowed'

@@ -1,8 +1,4 @@
-import {
-	formatPluginDefinitionReference,
-	parsePluginDefinitionAddress,
-	type PluginDefinitionAddress,
-} from '@pluxel/core'
+import { parsePluginDefinitionAddress, type PluginDefinitionAddress } from '@pluxel/core'
 import {
 	requireFields,
 	requireText,
@@ -10,38 +6,16 @@ import {
 	type ScopeCodecName,
 	type ScopeValue,
 } from './codec.ts'
-import {
-	contextValuesForHost,
-	createCommittedContext,
-	createScopeCell,
-	type ContextValues,
-	type DeferredScopeResolver,
-	type ScopeCell,
-} from './context.ts'
+import { createContextFromScopes, readContextScopes } from './context.ts'
 import {
 	formatScopeId,
-	isScopeName,
-	requireScopeDefMeta,
 	type PermissionText,
 	type ScopeAddress,
-	type ScopeDef,
-	type ScopeDefMeta,
+	type ScopeIdentity,
 } from './definition.ts'
-import {
-	createScopeRecord,
-	createSelector,
-	MAX_SCOPE_VALUES,
-	readScopeKey,
-	readSelector,
-	type ScopeRecord,
-	type ScopeRegistration,
-	type ScopeTerm,
-} from './scope-key.ts'
-import { PermissionEngineError, type Perm, type PermissionEngine } from './token.ts'
-
-export type { ScopeValue } from './codec.ts'
-export type { ScopeAddress, ScopeDef } from './definition.ts'
-export type { ScopeRegistration } from './scope-key.ts'
+import { encodeScopeResource, readScopeEntry, type ScopeValueCell } from './scope-entry.ts'
+import { createSelector, MAX_SCOPE_VALUES, readSelector, type ScopeTerm } from './selector.ts'
+import type { Perm, PermissionEngine } from './token.ts'
 
 export interface ScopeCatalogEntry {
 	readonly scopeId: string
@@ -67,13 +41,39 @@ export interface ScopeCatalog {
 	scope(address: string | ScopeAddress): ScopeCatalogEntry | undefined
 	serialize(selector?: Perm.ScopeSelector): PermissionEngine.ScopeSelectorDto
 	selectorFromDto(selector: PermissionEngine.ScopeSelectorDto): Perm.ScopeSelector
-	resource(input: Perm.ScopeResource): Perm.ScopeResource
+	resource(input: Perm.ScopeEntry | Perm.ScopeResource): Perm.ScopeResource
 	contextFromDto(
 		subjectKey: string,
 		scopes?: readonly Perm.ScopeResource[],
 		signal?: AbortSignal,
 	): Perm.Context
 	contextValues(context: Perm.Context): ContextValues
+}
+
+interface ResolvedScopeValue {
+	readonly ordinal: number
+	readonly value: ScopeValue
+}
+
+interface ContextValues {
+	readonly size: number
+	at(index: number): ResolvedScopeValue
+	get(ordinal: number): ScopeValue | undefined
+}
+
+export interface ScopeRegistration {
+	readonly scope: ScopeIdentity
+	readonly label: PermissionText | undefined
+	readonly description: PermissionText | undefined
+}
+
+export interface CommittedScope extends ScopeRegistration {
+	readonly ordinal: number
+}
+
+interface CatalogScope {
+	readonly scope: ScopeIdentity
+	readonly entry: ScopeCatalogEntry
 }
 
 const scopeResourceFields = ['definition', 'key', 'value'] as const
@@ -84,90 +84,72 @@ function compareScopeId(first: { scopeId: string }, second: { scopeId: string })
 	return first.scopeId < second.scopeId ? -1 : first.scopeId > second.scopeId ? 1 : 0
 }
 
-function resolveDtoScopeAddress(
-	definition: PluginDefinitionAddress | undefined,
-	key: unknown,
-): {
-	readonly definition?: PluginDefinitionAddress
-	readonly key: string
-	readonly scopeId: string
-} {
-	if (!isScopeName(key)) {
-		throw new TypeError(`Invalid permission scope key: ${String(key)}`)
+class OrdinalScopeValues implements ContextValues {
+	readonly #values: readonly ResolvedScopeValue[]
+	#byOrdinal: ReadonlyMap<number, ScopeValue> | undefined
+
+	constructor(values: readonly ResolvedScopeValue[]) {
+		this.#values = values
+		Object.freeze(this)
 	}
-	if (definition === undefined) {
-		return { key, scopeId: key }
+
+	static {
+		Object.freeze(this.prototype)
 	}
-	const canonical = parsePluginDefinitionAddress(definition)
-	return {
-		definition: canonical,
-		key,
-		scopeId: `${formatPluginDefinitionReference(canonical)}#${key}`,
+
+	get size(): number {
+		return this.#values.length
+	}
+
+	at(index: number): ResolvedScopeValue {
+		return this.#values[index]!
+	}
+
+	get(ordinal: number): ScopeValue | undefined {
+		const values = this.#values
+		if (values.length > 8) {
+			this.#byOrdinal ??= new Map(values.map((value) => [value.ordinal, value.value]))
+			return this.#byOrdinal.get(ordinal)
+		}
+		for (let index = 0; index < values.length; index++) {
+			const cell = values[index]!
+			if (cell.ordinal === ordinal) return cell.value
+		}
+		return undefined
 	}
 }
 
-class CommittedScopeCatalog implements ScopeCatalog, DeferredScopeResolver {
-	readonly #scopes: ReadonlyMap<string, ScopeRecord>
-	readonly #rootScopes: ReadonlyMap<string, ScopeRecord>
-	readonly #byDefinition = new WeakMap<PluginDefinitionAddress, Map<string, ScopeRecord>>()
-	readonly #entries: ReadonlyMap<string, ScopeCatalogEntry>
-	readonly #list: ReturnType<ScopeCatalog['list']>
-	readonly #owner: object
-	readonly #resolvedDefs = new WeakMap<object, ScopeRecord | null>()
+const emptyValues = /* @__PURE__ */ new OrdinalScopeValues([])
 
-	constructor(
-		owner: object,
-		scopes: ReadonlyMap<string, ScopeRecord>,
-		registrations: ReadonlyMap<string, ScopeRegistration>,
-	) {
-		this.#owner = owner
-		this.#scopes = scopes
-		const rootScopes = new Map<string, ScopeRecord>()
-		const entries = new Map<string, ScopeCatalogEntry>()
+/** A Host's committed scope definitions, with ordinals local to that Host. */
+export class CommittedScopeCatalog implements ScopeCatalog {
+	readonly #scopes = new Map<string, CatalogScope>()
+	readonly #byDefinition = new WeakMap<PluginDefinitionAddress, Map<string, CatalogScope>>()
+	readonly #list: ReturnType<ScopeCatalog['list']>
+	readonly #contextValues = new WeakMap<readonly ScopeValueCell[], ContextValues>()
+
+	constructor(registrations: ReadonlyMap<string, CommittedScope>) {
 		const list: ScopeCatalogListEntry[] = []
-		for (const [scopeId, scope] of scopes) {
-			if (scope.definition === undefined) {
-				rootScopes.set(scope.keyName, scope)
-			} else {
-				let byKey = this.#byDefinition.get(scope.definition)
-				if (!byKey) this.#byDefinition.set(scope.definition, (byKey = new Map()))
-				byKey.set(scope.keyName, scope)
+		for (const [scopeId, registration] of registrations) {
+			const { scope, ordinal, label, description } = registration
+			const { definition, key, codec } = scope
+			const metadata = {
+				scopeId,
+				key,
+				...(definition !== undefined && { definition }),
+				...(label !== undefined && { label }),
+				...(description !== undefined && { description }),
 			}
-			const { label, description } = registrations.get(scopeId)!
-			const entry: {
-				scopeId: string
-				definition?: PluginDefinitionAddress
-				key: string
-				ordinal: number
-				codec: ScopeCodec
-				label?: PermissionText
-				description?: PermissionText
-			} = { scopeId, key: scope.keyName, ordinal: scope.ordinal, codec: scope.codec }
-			const item: {
-				scopeId: string
-				definition?: PluginDefinitionAddress
-				key: string
-				codec: ScopeCodecName
-				label?: PermissionText
-				description?: PermissionText
-			} = { scopeId, key: scope.keyName, codec: scope.codecName }
-			if (scope.definition !== undefined) {
-				entry.definition = scope.definition
-				item.definition = scope.definition
+			const entry = Object.freeze({ ...metadata, ordinal, codec })
+			const record: CatalogScope = { scope, entry }
+			this.#scopes.set(scopeId, record)
+			if (definition !== undefined) {
+				let byKey = this.#byDefinition.get(definition)
+				if (!byKey) this.#byDefinition.set(definition, (byKey = new Map()))
+				byKey.set(key, record)
 			}
-			if (label !== undefined) {
-				entry.label = label
-				item.label = label
-			}
-			if (description !== undefined) {
-				entry.description = description
-				item.description = description
-			}
-			entries.set(scopeId, Object.freeze(entry))
-			list.push(Object.freeze(item))
+			list.push(Object.freeze({ ...metadata, codec: codec.name }))
 		}
-		this.#rootScopes = rootScopes
-		this.#entries = entries
 		this.#list = Object.freeze(list.sort(compareScopeId))
 		Object.freeze(this)
 	}
@@ -181,45 +163,29 @@ class CommittedScopeCatalog implements ScopeCatalog, DeferredScopeResolver {
 	}
 
 	scope(address: string | ScopeAddress): ScopeCatalogEntry | undefined {
-		if (typeof address === 'string') return this.#entries.get(address)
+		if (typeof address === 'string') return this.#scopes.get(address)?.entry
 		if (!address || typeof address !== 'object') return undefined
-		return this.#entries.get(formatScopeId(address.definition, address.key))
+		return this.#lookupScope(address.definition, address.key)?.entry
 	}
 
 	serialize(selector?: Perm.ScopeSelector): PermissionEngine.ScopeSelectorDto {
 		if (selector === undefined) return emptySelector
 		const pairs: [string, PermissionEngine.ScopeSelectorDto[number]][] = []
 		for (const term of readSelector(selector)) {
-			let scope: ScopeRecord
-			if (term.kind === 'record') {
-				scope = term.scope
-				if (this.#scopes.get(scope.scopeId) !== scope || scope.reservations !== -1) {
-					throw new TypeError(
-						`Permission scope ${scope.scopeId} is outside the committed Host catalog`,
-					)
-				}
-			} else {
-				const scopeId = term.definition.scopeId
-				const found = this.#scopes.get(scopeId)
-				if (!found || found.reservations !== -1) {
-					throw new TypeError(`Unknown permission scope: ${scopeId}`)
-				}
-				if (found.codec !== term.codec) {
-					throw new TypeError(`Conflicting codec for permission scope: ${scopeId}`)
-				}
-				scope = found
-			}
+			const { scopeId } = term.scope
+			const registered = this.#resolveScope(term.scope)
+			if (registered === undefined) throw new TypeError(`Unknown permission scope: ${scopeId}`)
+			const { codec, definition, key } = registered.entry
 			const encoded = new Set<string>()
-			for (const value of term.values) encoded.add(scope.codec.encodeText(value))
+			for (const value of term.values) encoded.add(codec.encodeText(value))
 			const values = Object.freeze([...encoded].sort())
-			const dto: PermissionEngine.ScopeSelectorDto[number] =
-				scope.definition !== undefined
-					? Object.freeze({ definition: scope.definition, key: scope.keyName, values })
-					: Object.freeze({ key: scope.keyName, values })
-			pairs.push([scope.scopeId, dto])
+			pairs.push([
+				scopeId,
+				Object.freeze(definition === undefined ? { key, values } : { definition, key, values }),
+			])
 		}
-		pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-		return Object.freeze(pairs.map((pair) => pair[1]))
+		pairs.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+		return Object.freeze(pairs.map(([, term]) => term))
 	}
 
 	selectorFromDto(selector: PermissionEngine.ScopeSelectorDto): Perm.ScopeSelector {
@@ -229,26 +195,34 @@ class CommittedScopeCatalog implements ScopeCatalog, DeferredScopeResolver {
 		for (let index = 0; index < selector.length; index++) {
 			const term: PermissionEngine.ScopeSelectorDto[number] = selector[index]!
 			requireFields(term, scopeTermFields, 'permission selector term')
-			const scope = this.#requireScope(term.definition, term.key, seen)
+			const { scope, entry } = this.#requireScope(term.definition, term.key, seen)
 			const count = term.values?.length ?? 0
 			if (!Array.isArray(term.values) || count < 1 || count > MAX_SCOPE_VALUES) {
 				throw new TypeError(`Permission selector term requires 1 to ${MAX_SCOPE_VALUES} values`)
 			}
 			const decoded = new Set<ScopeValue>()
 			for (let valueIndex = 0; valueIndex < count; valueIndex++) {
-				decoded.add(scope.codec.decodeText(term.values[valueIndex]!))
+				decoded.add(entry.codec.decodeText(term.values[valueIndex]!))
 			}
-			terms.push({ kind: 'record', scope, values: [...decoded] })
+			terms.push({ scope, values: [...decoded] })
 		}
 		return createSelector(terms)
 	}
 
-	resource(input: Perm.ScopeResource): Perm.ScopeResource {
+	resource(input: Perm.ScopeEntry | Perm.ScopeResource): Perm.ScopeResource {
+		const cell = readScopeEntry(input)
+		if (cell !== undefined) {
+			this.#resolveScope(cell.scope)
+			return encodeScopeResource(cell)
+		}
 		requireFields(input, scopeResourceFields, 'permission scope resource')
-		const { definition, key, scopeId } = resolveDtoScopeAddress(input.definition, input.key)
-		const value = requireText(input.value, 'Scope value')
-		this.#scopes.get(scopeId)?.codec.decodeText(value)
-		return Object.freeze(definition !== undefined ? { definition, key, value } : { key, value })
+		const { definition: rawDefinition, key, value: rawValue } = input as Perm.ScopeResource
+		const definition =
+			rawDefinition === undefined ? undefined : parsePluginDefinitionAddress(rawDefinition)
+		const scopeId = formatScopeId(definition, key)
+		const value = requireText(rawValue, 'Scope value')
+		this.#scopes.get(scopeId)?.entry.codec.decodeText(value)
+		return Object.freeze(definition === undefined ? { key, value } : { definition, key, value })
 	}
 
 	contextFromDto(
@@ -256,174 +230,73 @@ class CommittedScopeCatalog implements ScopeCatalog, DeferredScopeResolver {
 		scopes?: readonly Perm.ScopeResource[],
 		signal?: AbortSignal,
 	): Perm.Context {
-		if (scopes === undefined) {
-			return createCommittedContext(
-				subjectKey,
-				this.#owner,
-				undefined,
-				undefined,
-				undefined,
-				signal,
-			)
-		}
-		if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
-		const count = scopes.length
-		if (count === 0) {
-			return createCommittedContext(
-				subjectKey,
-				this.#owner,
-				undefined,
-				undefined,
-				undefined,
-				signal,
-			)
-		}
-		let first: ScopeCell | undefined
-		let second: ScopeCell | undefined
-		let rest: ScopeCell[] | undefined
-		let firstOrdinal = -1
-		const seen = count > 2 ? new Set<number>() : undefined
-		for (let index = 0; index < count; index++) {
-			const input: Perm.ScopeResource = scopes[index]!
-			requireFields(input, scopeResourceFields, 'permission scope resource')
-			const scope = this.#lookupDtoScope(input.definition, input.key)
-			if (seen) {
-				if (seen.has(scope.ordinal)) throw new TypeError(`Duplicate scope key: ${scope.scopeId}`)
-				seen.add(scope.ordinal)
-			} else {
-				if (scope.ordinal === firstOrdinal) {
-					throw new TypeError(`Duplicate scope key: ${scope.scopeId}`)
-				}
-				firstOrdinal = scope.ordinal
+		const values: ScopeValueCell[] = []
+		if (scopes !== undefined) {
+			if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
+			const seen = new Set<string>()
+			for (let index = 0; index < scopes.length; index++) {
+				const input: Perm.ScopeResource = scopes[index]!
+				requireFields(input, scopeResourceFields, 'permission scope resource')
+				const { scope, entry } = this.#requireScope(input.definition, input.key, seen)
+				values.push({ scope, value: entry.codec.decodeText(input.value) })
 			}
-			const cell = createScopeCell(scope, scope.codec.decodeText(input.value))
-			if (index === 0) first = cell
-			else if (index === 1) second = cell
-			else (rest ??= []).push(cell)
 		}
-		return createCommittedContext(subjectKey, this.#owner, first, second, rest, signal)
+		return createContextFromScopes(subjectKey, values, signal)
 	}
 
 	contextValues(context: Perm.Context): ContextValues {
-		const values = contextValuesForHost(context, this.#owner)
-		if (values.status() === 'pending') {
-			throw new PermissionEngineError('NOT_READY', 'Permission context includes a pending scope')
+		const values = readContextScopes(context)
+		if (values.length === 0) return emptyValues
+		const cached = this.#contextValues.get(values)
+		if (cached !== undefined) return cached
+		const resolved: ResolvedScopeValue[] = []
+		for (const cell of values) {
+			const scope = this.#resolveScope(cell.scope)
+			if (scope !== undefined) {
+				resolved.push(Object.freeze({ ordinal: scope.entry.ordinal, value: cell.value }))
+			}
 		}
-		if (!values.hasDeferred) return values
-		return values.resolveForCatalog(this, this.#owner)
+		const result = resolved.length === 0 ? emptyValues : new OrdinalScopeValues(resolved)
+		this.#contextValues.set(values, result)
+		return result
 	}
 
-	resolveDef(def: ScopeDef<ScopeValue>, meta: ScopeDefMeta): ScopeRecord | null {
-		if (meta.lastCatalog === this) return meta.lastRecord as ScopeRecord | null
-		let record = this.#resolvedDefs.get(def)
-		if (record === undefined) {
-			const found = this.#scopes.get(meta.scopeId())
-			record = found && found.reservations === -1 && found.codec === meta.codec ? found : null
-			this.#resolvedDefs.set(def, record)
+	#resolveScope(scope: ScopeIdentity): CatalogScope | undefined {
+		const result = this.#scopes.get(scope.scopeId)
+		if (result !== undefined && result.scope.codec.name !== scope.codec.name) {
+			throw new TypeError(`Conflicting codec for permission scope: ${scope.scopeId}`)
 		}
-		meta.lastCatalog = this
-		meta.lastRecord = record
-		return record
+		return result
 	}
 
-	#lookupDtoScope(definition: PluginDefinitionAddress | undefined, key: unknown): ScopeRecord {
+	#lookupScope(
+		definition: PluginDefinitionAddress | undefined,
+		key: string,
+	): CatalogScope | undefined {
 		if (typeof key === 'string') {
 			const fast =
 				definition === undefined
-					? this.#rootScopes.get(key)
-					: typeof definition === 'object' && definition !== null
+					? this.#scopes.get(key)
+					: definition !== null && typeof definition === 'object'
 						? this.#byDefinition.get(definition)?.get(key)
 						: undefined
-			if (fast !== undefined) return fast
+			// A root key cannot contain the separator for a Plugin-owned dimension.
+			if (fast !== undefined && fast.scope.definition === definition) return fast
 		}
-		const { scopeId } = resolveDtoScopeAddress(definition, key)
-		const scope = this.#scopes.get(scopeId)
-		if (!scope) throw new TypeError(`Unknown permission scope key: ${scopeId}`)
-		return scope
+		return this.#scopes.get(formatScopeId(definition, key))
 	}
 
 	#requireScope(
 		definition: PluginDefinitionAddress | undefined,
-		key: unknown,
+		key: string,
 		seen: Set<string>,
-	): ScopeRecord {
-		const scope = this.#lookupDtoScope(definition, key)
-		if (seen.has(scope.scopeId)) throw new TypeError(`Duplicate scope key: ${scope.scopeId}`)
-		seen.add(scope.scopeId)
-		return scope
-	}
-}
-
-/** Candidate keys share identity by canonical scopeId and codec until committed or released. */
-export class ScopeRegistry {
-	readonly #owner = {}
-	readonly #reserved = new Map<string, ScopeRecord[]>()
-	#nextOrdinal = 0
-
-	reserve<Value extends ScopeValue, Key extends string = string>(
-		definition: ScopeDef<Value, Key>,
-	): ScopeRegistration & { readonly key: Perm.ScopeKey<Value, Key> } {
-		const meta = requireScopeDefMeta(definition)
-		const resolvedOwner = meta.owner?.()
-		const defAddress = resolvedOwner?.definition
-		const scopeId = resolvedOwner
-			? `${resolvedOwner.definitionKey}#${definition.key}`
-			: definition.key
-		let candidates = this.#reserved.get(scopeId)
-		if (!candidates) this.#reserved.set(scopeId, (candidates = []))
-		let scope = candidates.find((candidate) => candidate.codec === meta.codec)
-		if (scope) {
-			if (scope.reservations > 0) scope.reservations++
-		} else {
-			scope = createScopeRecord(
-				this.#owner,
-				this.#nextOrdinal++,
-				scopeId,
-				defAddress,
-				definition.key,
-				definition.type,
-				meta.codec,
-			)
-			candidates.push(scope)
-		}
-		const { key, type } = scope
-		const { label, description } = definition
-		return {
-			scopeId,
-			type,
-			key: key as Perm.ScopeKey<Value, Key>,
-			...(label !== undefined && { label }),
-			...(description !== undefined && { description }),
-		}
-	}
-
-	release(registration: ScopeRegistration): void {
-		const scope = this.assertKey(registration.key)
-		if (scope.reservations === -1 || --scope.reservations !== 0) return
-		const candidates = this.#reserved.get(scope.scopeId)!
-		const index = candidates.indexOf(scope)
-		if (index !== -1) candidates.splice(index, 1)
-		if (candidates.length === 0) this.#reserved.delete(scope.scopeId)
-	}
-
-	commit(registration: ScopeRegistration): void {
-		this.assertKey(registration.key).reservations = -1
-	}
-
-	snapshot(registrations: ReadonlyMap<string, ScopeRegistration>): ScopeCatalog {
-		const scopes = new Map<string, ScopeRecord>()
-		for (const [scopeId, registration] of registrations)
-			scopes.set(scopeId, this.assertKey(registration.key))
-		return new CommittedScopeCatalog(this.#owner, scopes, registrations)
-	}
-
-	contextStatus(context: Perm.Context): 'ready' | 'pending' {
-		return contextValuesForHost(context, this.#owner).status()
-	}
-
-	assertKey(key: unknown): ScopeRecord {
-		const scope = readScopeKey(key)
-		if (scope.owner !== this.#owner) throw new TypeError('Permission scope belongs to another Host')
-		return scope
+	): CatalogScope {
+		const record = this.#lookupScope(definition, key)
+		if (!record)
+			throw new TypeError(`Unknown permission scope key: ${formatScopeId(definition, key)}`)
+		const { scopeId } = record.entry
+		if (seen.has(scopeId)) throw new TypeError(`Duplicate scope key: ${scopeId}`)
+		seen.add(scopeId)
+		return record
 	}
 }

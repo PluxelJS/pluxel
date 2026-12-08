@@ -139,14 +139,14 @@ it.each([
 				root,
 				'app.ts',
 				`
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 ${selected ? "import { VaultAdminPlugin } from '@pluxel/services/plugins'" : ''}
 export default defineHostApplication(async startup => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
   name: 'services-selection',
-  plugins: ${selected ? '[{ plugin: VaultAdminPlugin, autoStart: true }]' : '[]'},
+  plugins: ${selected ? '[plugin(VaultAdminPlugin, { autoStart: true })]' : '[]'},
   services: await servicesPreset(startup),
   coreConfig: { vault: { backend: 'bindings' } },
   prepare: ({ host }) => { globalThis.__selectionHost = host },
@@ -231,11 +231,11 @@ export class UnselectedPlugin extends BasePlugin {
 			root,
 			'app.ts',
 			`
-import { defineHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { SelectedPlugin } from './owners.ts'
 export default defineHostApplication(() => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
- return { plugins: [{ plugin: SelectedPlugin, autoStart: true }], prepare: ({ host }) => { globalThis.__selectionHost = host } }
+ return { plugins: [plugin(SelectedPlugin, {  autoStart: true })], prepare: ({ host }) => { globalThis.__selectionHost = host } }
 })
 `,
 		)

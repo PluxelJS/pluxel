@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { defineHostApplication, type HostApplicationFactory } from '@pluxel/host'
+import { plugin, defineHostApplication, type HostApplicationFactory } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { prepareDatabase } from './database.js'
@@ -8,8 +8,8 @@ import { PdfHttpPlugin, QueryHttpPlugin } from './plugins.js'
 export default defineHostApplication<HostApplicationFactory>((startup) => ({
 	name: 'headless-documents',
 	plugins: [
-		{ plugin: QueryHttpPlugin, autoStart: true, config: { fail: startup.env.FAIL_QUERY === '1' } },
-		{ plugin: PdfHttpPlugin, autoStart: true },
+		plugin(QueryHttpPlugin, { autoStart: true, config: { fail: startup.env.FAIL_QUERY === '1' } }),
+		plugin(PdfHttpPlugin, { autoStart: true }),
 	],
 	services: [elysia()],
 	async prepare({ host }) {

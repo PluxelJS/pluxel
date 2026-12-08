@@ -9,7 +9,7 @@ import {
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
 } from '@pluxel/core/toolchain'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import * as v from 'valibot'
 
 const [mode, prefix, nodes, entries, shape = 'array'] = process.argv.slice(2)
@@ -66,11 +66,10 @@ const [target, ...peers] = records
 const updated = { ...target.config, label: 'bench-updated' }
 const options = {
 	plugins: [
-		{
-			plugin: Configured,
+		plugin(Configured, {
 			autoStart: true,
 			forks: Object.fromEntries(peers.map(({ owner }) => [owner.forkId, { autoStart: false }])),
-		},
+		}),
 	],
 	coreConfig: {
 		zenfs: { mounts: { '/': { backend: Passthrough, fs, prefix } }, durableMounts: ['/'] },

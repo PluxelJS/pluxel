@@ -1,4 +1,4 @@
-export { Type, obj, openObj } from './schema'
+export { Type } from './schema'
 // Give published declarations a name for the schema types returned by this entry.
 export type {
 	Static,
@@ -8,9 +8,13 @@ export type {
 	TAnySchema,
 	TArray,
 	TBoolean,
+	TComposite,
 	TEnum,
+	TExclude,
+	TExtract,
 	TImport,
 	TInteger,
+	TKeyOf,
 	TLiteral,
 	TModule,
 	TNull,
@@ -23,6 +27,7 @@ export type {
 	TProperties,
 	TReadonly,
 	TReadonlyOptional,
+	TRecord,
 	TRecursive,
 	TRef,
 	TRequired,

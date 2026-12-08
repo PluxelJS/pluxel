@@ -2,7 +2,7 @@ import { afterAll, test } from 'vitest'
 import { Runtime } from '@sinclair/parsebox'
 import { createArgvRouter } from '../src/argv'
 import { defineCommand, Result } from '../src/index'
-import { Type, obj } from '../src/typebox'
+import { Type } from '../src/typebox'
 
 const options = { time: 500, warmupTime: 100, iterations: 10, warmupIterations: 5 }
 let benchmarkSink: unknown
@@ -15,7 +15,7 @@ afterAll(() => {
 	void benchmarkSink
 })
 
-const inputSchema = obj({
+const inputSchema = Type.Object({
 	id: Type.String(),
 	count: Type.Integer(),
 	verbose: Type.Optional(Type.Boolean({ default: false })),
@@ -44,7 +44,7 @@ const smallPayload = largePayload.slice(0, 1)
 const bulk = defineCommand({
 	name: 'item.bulk.inspect',
 	description: 'Inspect a benchmark payload.',
-	input: obj({ items: Type.Array(Type.Unknown()) }),
+	input: Type.Object({ items: Type.Array(Type.Unknown()) }),
 	execute: ({ items }) => Result.ok({ items }),
 })
 
@@ -74,7 +74,7 @@ const querySchema = Type.Transform(Type.String())
 const searchPlayers = defineCommand({
 	name: 'players.search',
 	description: 'Search benchmark players with a shared DSL.',
-	input: obj({
+	input: Type.Object({
 		query: querySchema,
 		limit: Type.Optional(Type.Integer({ default: 100 })),
 	}),
@@ -101,7 +101,7 @@ test('command definition', async ({ bench }) => {
 				defineCommand({
 					name: 'item.fresh',
 					description: 'Define one command with fresh schemas.',
-					input: obj({ value: Type.Integer() }),
+					input: Type.Object({ value: Type.Integer() }),
 					execute: ({ value }) => Result.ok({ value }),
 				}),
 			)

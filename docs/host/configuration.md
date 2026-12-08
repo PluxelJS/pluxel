@@ -67,7 +67,7 @@ Vault 是 Core 内建能力，通过 `coreConfig.vault` 配置。应用按所用
 import * as nativeFs from 'node:fs'
 import { resolve } from 'node:path'
 import { Passthrough } from '@pluxel/core/fs'
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
@@ -81,7 +81,7 @@ export default defineHostApplication(async (startup) => {
 
 	return {
 		name: 'my-app',
-		plugins: [{ plugin: TodoPlugin, autoStart: true, config: { maxItems: 100 } }],
+		plugins: [plugin(TodoPlugin, { autoStart: true, config: { maxItems: 100 } })],
 		coreConfig: {
 			logtape: {},
 			vault: { backend: 'encrypted', deployIdentity: startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY },
@@ -122,13 +122,12 @@ export default defineHostApplication(async (startup) => {
 按定义选择一次实现，默认节点的 `config`、`autoStart`、`configMode`、`policyMode`、`startTimeoutMs`、绑定和 `dependencyOverrides` 均写在同一项。允许 fork 的插件通过 `forks` 表声明额外节点。
 
 ```ts no-twoslash
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { QueuePlugin } from './queue'
 
 export default defineHostApplication(() => ({
 	plugins: [
-		{
-			plugin: QueuePlugin,
+		plugin(QueuePlugin, {
 			autoStart: true,
 			config: { queue: 'main' },
 			forks: {
@@ -136,7 +135,7 @@ export default defineHostApplication(() => ({
 				standby: {},
 				future: { deploy: false, config: { queue: 'future' } },
 			},
-		},
+		}),
 	],
 }))
 ```
@@ -263,67 +262,45 @@ process.once('SIGINT', shutdown)
 
 <span id="绑定部署环境与-json-文件"></span>
 
-## 绑定部署环境与 JSON 文件
+## 声明配置与凭据
 
-将绑定写在目标插件或 fork 下。普通配置引用插件 `configs.use()` 使用的同一个 Valibot schema。下面的托管 Node 应用从 JSON 文件取配置，再用部署环境里的 `WORKER_ENDPOINT` 覆盖对应字段。
+在应用工厂用 `plugin(PluginClass, options?)` 声明固定节点。插件通过 `declare static readonly [CONFIG_SCHEMA]: typeof Config` 提供类型推导，宿主直接使用同一个 `configs.use()` 的输入契约。
 
 ```ts no-twoslash
-import { defineHostApplication, envBinding, fileBinding } from '@pluxel/host'
-import { WorkerPlugin, WorkerConfig } from './WorkerPlugin'
+import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
+import { WorkerPlugin } from './WorkerPlugin'
 
 export default defineHostApplication(() => ({
 	plugins: [
-		{
-			plugin: WorkerPlugin,
+		plugin(WorkerPlugin, {
 			autoStart: true,
-			fileBindings: [fileBinding({ config: { schema: WorkerConfig, path: 'worker.json' } })],
-			envBindings: [
-				envBinding({
-					config: { schema: WorkerConfig, mapping: { endpoint: 'WORKER_ENDPOINT' } },
-				}),
+			config: [
+				fromFile('worker.json', { optional: true }),
+				{
+					endpoint: fromEnv('WORKER_ENDPOINT', { optional: true }),
+					token: fromFile('/run/secrets/worker-token'),
+				},
 			],
-		},
+			vault: { sessionSigningKey: fromEnv('SESSION_SIGNING_KEY') },
+		}),
 	],
 }))
 ```
 
-托管 Node 加载器相对应用根目录读取 `fileBindings`。三个平台的直接启动入口都支持 `envBindings`，共享应用从 `@pluxel/host/bindings` 导入 `envBinding`。Node 和嵌入式宿主将部署变量传给 `startHost` 的 `env`，Cloudflare 则在事件中传给 `worker.run`。
+`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。文本文件默认去除末尾一个换行。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `INVALID_INPUT`。
 
-普通配置依次合并代码输入、托管 Node 读取的文件输入和显式映射的环境输入。未提供某个环境变量时保留此前的配置，数组整项替换。合并结果再按节点模式与保存值组合。 [配置优先级](#保存配置和运行策略)
+`createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `fromSecret()`；Node 另提供 `fromFile()`。
 
 <span id="可选管理页面与服务配套插件"></span>
 <span id="部署凭据"></span>
 
-### 部署凭据与 Vault 绑定
+### 配置凭据与 Vault
 
-邮件插件导出 `MailVault`（例如 `v.object({ token: v.string() })`），应用将它的 `token` 记录映射到部署变量 `MAIL_API_TOKEN`。
+配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `LITERAL_SECRET_IN_CONFIG`，部署 YAML 中的凭据键触发 `SECRET_IN_PLAINTEXT_CONFIG`。
 
-```ts
-import { defineHostApplication } from '@pluxel/host/application'
-import { envBinding } from '@pluxel/host/bindings'
-import { MailPlugin, MailVault } from './mail'
+节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可以用 `fromSecret(value)` 注入已取得的值。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
 
-export default defineHostApplication(() => ({
-	coreConfig: { vault: { backend: 'bindings' } },
-	plugins: [
-		{
-			plugin: MailPlugin,
-			autoStart: true,
-			envBindings: [
-				envBinding({ vault: { schema: MailVault, mapping: { token: 'MAIL_API_TOKEN' } } }),
-			],
-		},
-	],
-}))
-```
-
-交付 modules 应用时，将插件类放在工厂导入的独立模块中。同文件导出插件类和默认工厂可能使 control 声明生成器无法解析推导出的 schema 类型。
-
-服务端部署提供实际的 `MAIL_API_TOKEN`。直接启动 Node Host 时将它放进 `startHost(application, { env })` 的 `env`。Cloudflare 把它配置为 Secret，再在事件处理函数中将 `{ MAIL_API_TOKEN: env.MAIL_API_TOKEN }` 传给 `worker.run` 的 `env`。插件用 `await this.ctx.vault.kv().get('token')` 读取记录。浏览器只能接收可以交付给终端用户的值。 [Worker 事件入口](#cloudflare-worker-host) · [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
-
-每条 Vault 记录映射的所有变量都必须提供。Host 在创建根时检查所有声明，包括尚未启用自动启动的插件和 fork。缺失来源会抛出 `InputBindingError`，错误码为 `MISSING_INPUT`。解码或 schema 校验失败时，错误码为 `INVALID_INPUT`。从 `@pluxel/host/bindings` 导入该错误类型即可区分这两种情况。
-
-默认读取部署绑定。选择 `sealed` 可用一个内嵌 age 密文提供 KV 和证书。插件需要自行写入并跨重启保存凭据时，Node 或嵌入式宿主应选择加密后端和持久挂载。 [Vault 后端与部署输入](../plugin-development/vault.md#host-后端与部署输入)
+[配置凭据的编辑、优先级与离线校验](../plugin-development/configuration.md#配置凭据) · [Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
 
 #### 离线 Vault 运维
 
@@ -456,7 +433,7 @@ vp exec pluxel agent show-config-schema --application ./dist/app.mjs --node 'pac
 
 `validate-config` 默认输出 JSON。无效结果退出码为 1，`--strict` 也将未验证结果视为失败。`--no-env` 关闭进程环境继承，`--env-file` 提供显式覆盖。`show-effective-config` 输出所选节点的合并输入、来源与被遮盖路径，富类型沿用 Management 的 JSON 编码。`show-config-schema` 为可表达的 Valibot 或 Standard JSON Schema 输入生成 Draft 2020-12 文档。遇到无法投影的配置时，命令会给出错误。
 
-预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文档结构有效时，整文件预检覆盖每个含 `config` 的已保存节点。未部署的 fork 保留输入并返回 `unverified`，原因为 `Fork is not deployed`。已停用且只含策略的 fork 由策略报告覆盖。在 `nodes` 中按地址核对本次修改的节点，即可区分已验证、无效和仍待验证的改动。诊断给出阶段、原因及可定位的节点、字段和行列，缺少应用或绑定时也会给出未验证原因。
+预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文档结构有效时，整文件预检覆盖每个含 `config` 的已保存节点。未部署的 fork 保留输入并返回 `unverified`，原因为 `Fork is not deployed`。预检也会检查未部署 fork 的配置，发现凭据键即报告 `SECRET_IN_PLAINTEXT_CONFIG`。已停用且只含策略的 fork 由策略报告覆盖。在 `nodes` 中按地址核对本次修改的节点，即可区分已验证、无效和仍待验证的改动。诊断给出阶段、原因及可定位的节点、字段和行列，缺少应用或绑定时也会给出未验证原因。
 
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
 
@@ -566,13 +543,13 @@ export default defineHostApplication(() => ({
 ```ts
 import { env } from 'cloudflare:workers'
 import { formatPluginNodeReference } from '@pluxel/core'
-import { defineHostApplication } from '@pluxel/host/application'
+import { defineHostApplication, plugin } from '@pluxel/host/application'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { NotesPlugin } from './notes-plugin'
 
 export default defineHostApplication(() => ({
-	plugins: [{ plugin: NotesPlugin, autoStart: true }],
+	plugins: [plugin(NotesPlugin, { autoStart: true })],
 	services: [sqlite(d1({ [formatPluginNodeReference(NotesPlugin.nodeAddress())]: env.NOTES_DB }))],
 }))
 ```
@@ -616,7 +593,7 @@ D1 始终启用外键。生成的迁移若依赖 `PRAGMA foreign_keys=OFF` 重�
 
 在现有 Node 程序中，从 `@pluxel/host` 导入 `startHost`。用 `await using host = await startHost(application, { env })` 启动已声明的应用，作用域结束时释放 Host。启动等待 `prepare`、插件启动验收和 `launch` 完成。默认验收要求预期运行的节点都已就绪，失败时关闭 Host 并抛出含 report 和 status 的 `HostApplicationStartupError`。框架仓库中的 `projects/host-targets/src/node-main.ts` 展示了从启动到调用插件的完整入口。
 
-工厂读取冻结的部署变量 `env` 并为这次启动返回完整的 `coreConfig`。第二个参数可传 `env` 和已解析的 `vaultBindings`。节点的 `envBindings` 在创建 Host 时解析，同一 owner、namespace 和 key 有多个来源时启动失败。需要在插件启动前接入诊断时，使用工厂声明的 `prepare({ host })`。底层装配工具也可通过 `createHost(options)` 准备根，再执行 `host.start()`。[部署输入](#绑定部署环境与-json-文件) · [生产启动判定](#生产启动判定)
+工厂读取冻结的部署变量 `env` 并为这次启动返回完整的 `coreConfig`。第二个参数接收 `env`。Host 在创建根时解析每个节点声明的输入来源。需要在插件启动前接入诊断时，使用工厂声明的 `prepare({ host })`。底层装配工具也可通过 `createHost(options)` 准备根，再执行 `host.start()`。[部署输入](#绑定部署环境与-json-文件) · [生产启动判定](#生产启动判定)
 
 ---
 

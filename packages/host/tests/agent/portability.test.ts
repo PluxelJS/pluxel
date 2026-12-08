@@ -6,7 +6,7 @@ import { compileScript } from '@pluxel/rolldown/scripts'
 import { Miniflare, Response as WorkerResponse } from 'miniflare'
 import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { createScriptScope, snapshotJson } from '../../src/agent-runtime'
 import type { ScriptPluginConfig } from '../../src/agent'
 import { createWorkspace, hostPackage } from '../support/workspace'
@@ -85,11 +85,7 @@ it('loads the compiled factory in real workerd and bridges ordinary SDK calls to
 	await using workspace = await createWorkspace('agent-workerd', ['core', 'host'])
 	const { root: directory } = workspace
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: WorkerCounter,
-			},
-		],
+		plugins: [plugin(WorkerCounter)],
 		document: false,
 	})
 	await host.start()

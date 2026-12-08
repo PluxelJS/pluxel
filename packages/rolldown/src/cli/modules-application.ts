@@ -9,7 +9,7 @@ import { cp, mkdir } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { Plugin } from 'rolldown'
 import type { UserConfig } from 'vite-plus/pack'
-import { createPluginBuildPipeline } from './plugin-build'
+import { createPluginBuildPipeline, type PluginBuildPipelineOptions } from './plugin-build'
 import { validateWorkbenchCapnwebPeer } from './workbench-peer'
 import { staticConfigEnvironmentDeclarationPlugin } from '../rolldown/plugins/staticConfigEnvironmentPlugin'
 import {
@@ -28,6 +28,7 @@ export async function createModulesApplicationConfig(options: {
 	minify?: boolean
 	sourcemap?: boolean
 	lint?: boolean
+	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 }): Promise<UserConfig> {
 	const root = resolve(options.cwd ?? process.cwd())
 	const entry = resolve(root, options.entry)
@@ -35,6 +36,7 @@ export async function createModulesApplicationConfig(options: {
 	const pipeline = createPluginBuildPipeline({
 		root,
 		lint: options.lint,
+		commandSdk: options.commandSdk,
 		artifactBuildDir: relative(root, outDir),
 		workbench:
 			options.variant === 'headless'

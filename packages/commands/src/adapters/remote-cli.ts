@@ -12,64 +12,39 @@ import type { ArgvMountOptions } from '../argv/types'
 import { compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { cloneJsonValue } from '../internal/json'
-import { assertCommandWireSchema } from '../wire-schema'
-import { assertRpcMethodName } from './export'
-import { commandAnnotations } from '../internal/annotations'
-import { assertRequiredContexts } from '../internal/required-contexts'
 import { InputValidationError } from '../failures'
 import { compileWireSchema } from '../schema'
-import { rejected } from './capnweb'
-import { readCommandManifest, type CommandManifestEntry } from './manifest'
+import { rejected } from './failure'
+import {
+	assertCommandPath,
+	checkCommandEntries,
+	readCommandManifest,
+	type CommandManifestEntry,
+} from './manifest'
 
-type Member = {
-	readonly group: string
-	readonly method: string
+export type CommandShortcut = Pick<ArgvMountOptions<any>, 'description' | 'cli'> & {
+	readonly path: readonly string[]
+	readonly route: string
 }
 
-export type CommandShortcut = Member &
-	Pick<ArgvMountOptions<any>, 'description' | 'cli'> & {
-		readonly route: string
-	}
-
 type Mounted = { member: CommandManifestEntry; layout: CompiledLayout }
-type Group = Map<string, Mounted>
-type DynamicApi = RpcTarget & Record<string, DynamicGroup>
-type DynamicGroup = RpcTarget & Record<string, (input: unknown) => Promise<unknown>>
 type DiscoveryApi = RpcTarget & { describeCommands(): Promise<unknown> }
 
-function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Group> {
-	const snapshot = cloneJsonValue(members) as readonly CommandManifestEntry[]
+function mountMembers(members: readonly CommandManifestEntry[]) {
+	const snapshot = deepFreeze(cloneJsonValue(members) as readonly CommandManifestEntry[])
 	if (!Array.isArray(snapshot)) throw new TypeError('Expected a command manifest array')
-	const groups = new Map<string, Group>()
-	for (const member of snapshot as readonly CommandManifestEntry[]) {
-		checkFields('manifest', 'member', member, [
-			'group',
-			'method',
-			'description',
-			'inputSchema',
-			'outputSchema',
-			'cli',
-			'annotations',
-			'requiredContexts',
-			'contractHash',
-		])
-		const { group, method } = member
-		assertRpcMethodName(group, 'group')
-		assertRpcMethodName(method, group)
-		const label = group + '.' + method
-		assertCommandWireSchema(member.inputSchema, label, 'input')
-		assertCommandWireSchema(member.outputSchema, label, 'output')
-		if (member.annotations !== undefined) commandAnnotations(member.annotations)
-		assertRequiredContexts(member.requiredContexts, label)
-		if (member.cli !== undefined)
-			checkFields(label, 'cli', member.cli, ['routes', 'options', 'positionals', 'tail'])
-		const layout = compileMount({ ...member, name: method }, undefined, [group, method])
-		let methods = groups.get(group)
-		if (!methods) groups.set(group, (methods = new Map()))
-		if (methods.has(method)) throw new TypeError(`Duplicate command member ${label}`)
-		methods.set(method, { member, layout })
+	checkCommandEntries(snapshot)
+	const index = new Map<string, Mounted>()
+	const firstWords = new Set<string>()
+	let maxDepth = 0
+	for (const member of snapshot) {
+		const { path } = member
+		const layout = compileMount({ ...member, name: path.at(-1)! }, undefined, path)
+		index.set(JSON.stringify(path), { member, layout })
+		firstWords.add(path[0]!)
+		maxDepth = Math.max(maxDepth, path.length)
 	}
-	return groups
+	return { index, firstWords, maxDepth }
 }
 
 type JsonRequest = Request | { url: string; signal?: AbortSignal }
@@ -114,7 +89,7 @@ export async function discoverCommandManifest(
 }
 
 function mountShortcuts(
-	groups: Map<string, Group>,
+	members: Map<string, Mounted>,
 	reserved: Set<string>,
 	shortcuts: readonly CommandShortcut[],
 	updatingMembers: boolean,
@@ -123,31 +98,27 @@ function mountShortcuts(
 	const routes = new Set<string>()
 	const index = new Map<string, Mounted>()
 	const diagnostics: { route: string; message: string }[] = []
-	const groupNames = new Set(reserved)
+	const firstWords = new Set(reserved)
 	for (const shortcut of shortcuts) {
-		checkFields('shortcut', 'shortcut', shortcut, [
-			'route',
-			'group',
-			'method',
-			'description',
-			'cli',
-		])
-		assertRpcMethodName(shortcut.group, 'shortcut group')
-		assertRpcMethodName(shortcut.method, 'shortcut method')
-		groupNames.add(shortcut.group)
+		checkFields('shortcut', 'shortcut', shortcut, ['route', 'path', 'description', 'cli'])
+		assertCommandPath(shortcut.path)
+		firstWords.add(shortcut.path[0]!)
 	}
 	let maxWords = 0
-	for (const { route, group, method, ...overrides } of shortcuts) {
+	for (const { route, path, ...overrides } of shortcuts) {
+		const method = path.at(-1)!
 		normalizeRoutes(method, [route])
 		if (routes.has(route)) throw new TypeError(`Duplicate shortcut "${route}"`)
 		routes.add(route)
 		const words = route.split(' ')
 		try {
-			if (groupNames.has(words[0]!))
-				throw new TypeError(`Shortcut "${route}" conflicts with public group "${words[0]}"`)
-			const mounted = groups.get(group)?.get(method)
+			if (firstWords.has(words[0]!))
+				throw new TypeError(
+					`Shortcut "${route}" conflicts with public command prefix "${words[0]}"`,
+				)
+			const mounted = members.get(JSON.stringify(path))
 			if (!mounted) {
-				diagnostics.push({ route, message: `Member ${group}.${method} is unavailable` })
+				diagnostics.push({ route, message: `Member ${path.join('.')} is unavailable` })
 				continue
 			}
 			const { member } = mounted
@@ -175,15 +146,21 @@ export function createRemoteCommandCli(
 	const maxTextLength = options?.maxTextLength ?? 16 * 1024
 	if (!Number.isSafeInteger(maxTextLength) || maxTextLength <= 0)
 		throw new TypeError('Expected a positive maxTextLength')
-	let groups = mountMembers(members)
+	let canonical = mountMembers(members)
 	const validators = new WeakMap<CommandManifestEntry, ReturnType<typeof compileWireSchema>>()
-	let reserved = new Set(groups.keys())
+	let reserved = new Set(canonical.firstWords)
 	let shortcuts = cloneJsonValue(initialShortcuts) as readonly CommandShortcut[]
-	let mounted = mountShortcuts(groups, reserved, shortcuts, false)
+	let mounted = mountShortcuts(canonical.index, reserved, shortcuts, false)
 	function match(argv: readonly string[]): Mounted | undefined {
 		const first = argv[0]
 		if (first === undefined) return undefined
-		if (reserved.has(first)) return groups.get(first)?.get(argv[1]!)
+		if (reserved.has(first)) {
+			for (let count = 1; count <= Math.min(argv.length, canonical.maxDepth); count++) {
+				const entry = canonical.index.get(JSON.stringify(argv.slice(0, count)))
+				if (entry) return entry
+			}
+			return undefined
+		}
 		for (let count = Math.min(argv.length, mounted.maxWords); count > 0; count--) {
 			const words = argv.slice(0, count)
 			// A single argv token containing a space must not match two shortcut words.
@@ -197,16 +174,16 @@ export function createRemoteCommandCli(
 		/** Install a replacement configuration atomically. Missing members stay pending. */
 		setShortcuts(next: readonly CommandShortcut[]) {
 			const config = cloneJsonValue(next) as readonly CommandShortcut[]
-			const result = mountShortcuts(groups, reserved, config, false)
+			const result = mountShortcuts(canonical.index, reserved, config, false)
 			shortcuts = config
 			mounted = result
 		},
-		/** Revalidate shortcuts against a replacement contract. Retain group names while offline. */
+		/** Revalidate shortcuts against a replacement contract. Retain command prefixes while offline. */
 		updateMembers(next: readonly CommandManifestEntry[]) {
-			const nextGroups = mountMembers(next)
-			const names = new Set([...reserved, ...nextGroups.keys()])
-			const result = mountShortcuts(nextGroups, names, shortcuts, true)
-			groups = nextGroups
+			const nextMembers = mountMembers(next)
+			const names = new Set([...reserved, ...nextMembers.firstWords])
+			const result = mountShortcuts(nextMembers.index, names, shortcuts, true)
+			canonical = nextMembers
 			reserved = names
 			mounted = result
 		},
@@ -214,9 +191,7 @@ export function createRemoteCommandCli(
 			return mounted.diagnostics
 		},
 		list(prefix: readonly string[] = []) {
-			const entries: Mounted[] = []
-			for (const group of groups.values()) entries.push(...group.values())
-			entries.push(...mounted.index.values())
+			const entries = [...canonical.index.values(), ...mounted.index.values()]
 			return entries
 				.filter(({ layout }) => prefix.every((word, i) => layout.tokenizedRoutes[0]?.[i] === word))
 				.map(({ layout }) => layout.descriptor)
@@ -226,7 +201,7 @@ export function createRemoteCommandCli(
 			const entry = match(argv)
 			if (!entry) return undefined
 			const { layout, member } = entry
-			const { group, method } = member
+			const { path } = member
 			const cursor = new ArgvCursor(argv)
 			cursor.position = layout.tokenizedRoutes[0]!.length
 			if (structured && cursor.rest !== undefined)
@@ -237,8 +212,7 @@ export function createRemoteCommandCli(
 				})
 			const candidate = structured ? structured.input : parseCandidate(layout, cursor)
 			return {
-				group,
-				method,
+				path,
 				candidate,
 				annotations: member.annotations,
 				async invoke(connection: JsonRequest): Promise<unknown> {
@@ -257,8 +231,12 @@ export function createRemoteCommandCli(
 								}),
 							)
 					}
-					return useTransport<DynamicApi, unknown>(connection, async (api) => {
-						const output = await api[group]![method]!(candidate)
+					return useTransport<RpcTarget, unknown>(connection, async (api) => {
+						const target = path.reduce<unknown>(
+							(value, key) => (value as Record<string, unknown>)[key],
+							api,
+						)
+						const output = await (target as (input: unknown) => Promise<unknown>)(candidate)
 						// Cap’n Web may include a disposer on composite return values.
 						return cloneJsonValue(output, { ignoreSymbols: true })
 					})

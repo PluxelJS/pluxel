@@ -11,6 +11,7 @@ import {
 	editableConfigPaths,
 	type ScalarRendererProps,
 	type ScalarRenderers,
+	type SecretFieldOptions,
 	webRenderers,
 } from '../web'
 import { AutoForm, useAutoFormCtx } from '../web/components/AutoForm'
@@ -71,6 +72,7 @@ async function mount(
 	onSubmit?: (formApi: AnyFormApi) => void,
 	onChange?: () => void,
 	renderers?: ScalarRenderers,
+	secretFields?: SecretFieldOptions,
 ) {
 	const schema = v.object({
 		database: v.object({ host: v.string(), user: v.string() }),
@@ -83,6 +85,7 @@ async function mount(
 				<AutoForm
 					fields={fields ?? extractFormFields(schema)}
 					renderers={renderers}
+					secretFields={secretFields}
 					formOpts={{
 						defaultValues,
 						listeners: { onChange },
@@ -1139,4 +1142,39 @@ it('preserves null collection seeds and uses only raw numeric input constraints'
 	await clickButton('Save')
 	expect(submitted).toHaveBeenCalledWith({ multiplier: 1, ports: [null] })
 	expect(v.parse(schema, submitted.mock.lastCall![0])).toEqual({ multiplier: 10, ports: [null] })
+})
+
+it('keeps, replaces, and clears an inherited variant credential with a sparse patch', async () => {
+	const token = Object.defineProperty(v.string(), Symbol.for('@pluxel/core/secret'), {
+		value: true,
+	})
+	const fields = extractFormFields(
+		v.object({
+			providers: v.record(
+				v.string(),
+				v.variant('kind', [
+					v.object({ kind: v.literal('local') }),
+					v.object({ kind: v.literal('remote'), token: v.optional(token) }),
+				]),
+			),
+		}),
+	)
+	const effectiveInput = { providers: { ops: { kind: 'remote' } } }
+	await mount({}, fields, undefined, undefined, undefined, {
+		writable: true,
+		effectiveInput,
+		secrets: [{ path: ['providers', 'ops', 'token'], source: 'saved', readonly: false }],
+	})
+	const password = container.querySelector<HTMLInputElement>('input[type="password"]')!
+	expect(password.value).toBe('')
+	const patch = () => buildEditableConfigPatch(fields, ctx.form.state.values, {}, effectiveInput)
+	expect(patch()).toEqual({})
+	await editElement(password, 'replacement')
+	expect(patch()).toEqual({ set: { providers: { ops: { token: 'replacement' } } } })
+	await editElement(password, '')
+	expect(patch()).toEqual({})
+	await clickButton('清除')
+	expect(patch()).toEqual({ remove: [['providers', 'ops', 'token']] })
+	await clickButton('撤销')
+	expect(patch()).toEqual({})
 })

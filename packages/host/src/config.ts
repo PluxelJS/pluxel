@@ -1,9 +1,16 @@
+import { VaultError } from '@pluxel/core/vault'
+import {
+	assertNoPlaintextSecrets,
+	type ConfigInputCandidate,
+	type ConfigInputEdit,
+} from './config-secrets'
 import { DeploymentEditError, DeploymentRevisionConflict } from './document-storage'
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 	parsePluginNodeAddress,
 	pluginNodeAddressEqual,
+	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CommitSummary,
 	type Context,
@@ -23,6 +30,8 @@ import {
 	prepareConfigValue,
 	type PluginConfigAccess,
 	type PluginConfigOperation,
+	type HostConfigSecret,
+	hasConfigSecrets,
 } from '@pluxel/core/internal'
 import {
 	ConfigValidationError,
@@ -74,6 +83,7 @@ export type HostConfigInputSnapshot = Readonly<{
 	effectiveInput: Readonly<Record<string, unknown>>
 	sources: readonly HostConfigSource[]
 	shadowedPaths: readonly (readonly string[])[]
+	secrets: readonly HostConfigSecret[]
 	managedRevision: string
 }>
 type ConfigValueResult<O extends object = Readonly<Record<string, unknown>>> =
@@ -103,7 +113,12 @@ export type HostPluginConfigResultErr =
 			}>)
 	| Readonly<{
 			ok: false
-			code: 'invalid_input' | 'node_unavailable' | 'config_not_found' | 'mutation_rejected'
+			code:
+				| 'invalid_input'
+				| 'node_unavailable'
+				| 'config_not_found'
+				| 'mutation_rejected'
+				| 'unlock_required'
 			state: 'unchanged'
 			message: string
 	  }>
@@ -436,32 +451,50 @@ function inputSnapshot(
 	store: HostConfigStore,
 	owner: PluginNodeAddress,
 	managed = store.getManagedInput(owner),
+	candidate?: ConfigInputCandidate,
 ): HostConfigInputSnapshot {
+	const credentials = store.secretViews(owner, candidate)
 	return Object.freeze({
 		readonly: store.isReadonly,
 		mode: store.getMode(owner),
 		managedInput: managed,
 		effectiveInput: snapshotConfigInput(store.composeConfig(owner, managed)),
 		sources: store.getConfigSources(owner, managed),
-		shadowedPaths: store.getShadowedPaths(owner, managed),
+		shadowedPaths: Object.freeze([
+			...store.getShadowedPaths(owner, managed),
+			...credentials.shadowedPaths,
+		]),
+		secrets: credentials.secrets,
 		managedRevision: store.managedRevisionFor(owner),
 	})
 }
+
 function snapshot(
 	store: HostConfigStore,
 	owner: PluginNodeAddress,
 	output: Readonly<Record<string, unknown>>,
 	managed = store.getManagedInput(owner),
+	candidate?: ConfigInputCandidate,
+	ownerLocal = false,
 ): ConfigValueResult {
 	return Object.freeze({
-		...inputSnapshot(store, owner, managed),
-		config: immutableConfigRecord(output),
+		...inputSnapshot(store, owner, managed, candidate),
+		config: immutableConfigRecord(ownerLocal ? output : store.redactOutput(owner, output, managed)),
 	})
 }
+
+function needsUnlock(error: unknown): error is VaultError {
+	return error instanceof VaultError && error.code === 'MISSING_IDENTITY'
+}
+
 function failure(error: unknown): HostPluginConfigResultErr {
 	return {
 		ok: false,
-		code: error instanceof ConfigMutationRejectedError ? 'mutation_rejected' : 'invalid_input',
+		code: needsUnlock(error)
+			? 'unlock_required'
+			: error instanceof ConfigMutationRejectedError
+				? 'mutation_rejected'
+				: 'invalid_input',
 		state: 'unchanged',
 		message: errorText(error),
 	}
@@ -471,6 +504,7 @@ export async function pluginConfigGet(
 	owner: PluginNodeAddress,
 	options?: HostOperationOptions,
 	expectedControl?: string | null | PluginConstructor,
+	ownerLocal = false,
 ): Promise<HostPluginConfigResult> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
@@ -486,8 +520,35 @@ export async function pluginConfigGet(
 			if (lookup.ok === false) return lookup
 			let output: Readonly<Record<string, unknown>>
 			try {
-				output = await store.ensureValidated(owner, lookup.config)
+				const candidate = await store.resolveConfigInput(
+					owner,
+					lookup.config,
+					undefined,
+					!ownerLocal,
+				)
+				if (candidate.layers.unavailable) {
+					if (ownerLocal)
+						return failure(
+							new VaultError(
+								'MISSING_IDENTITY',
+								'Unlock the Vault to read saved configuration credentials.',
+							),
+						)
+					const validation = await store.validateEffective(
+						owner,
+						lookup.config,
+						candidate.effective,
+					)
+					if (validation.ok === false)
+						throw new ConfigValidationError('Validation failed.', validation.errors)
+					output = validation.output
+				} else {
+					output = await store.ensureValidated(owner, lookup.config, {
+						effective: candidate.effective,
+					})
+				}
 			} catch (error) {
+				if (needsUnlock(error)) return failure(error)
 				if (error instanceof ConfigValidationError)
 					return {
 						ok: false,
@@ -502,7 +563,7 @@ export async function pluginConfigGet(
 			return {
 				ok: true,
 				persistence: { status: 'unchanged' },
-				...snapshot(store, owner, output),
+				...snapshot(store, owner, output, undefined, undefined, ownerLocal),
 				...configApplicationState(ctx, owner),
 			}
 		},
@@ -533,18 +594,32 @@ export async function pluginConfigValidate(
 				expectedControl,
 			)
 			if (lookup.ok === false) return lookup
-			let managed: Readonly<Record<string, unknown>> | null
+			let candidate: ConfigInputCandidate
 			try {
-				managed = changeConfigInput(store.getManagedInput(owner), change)
+				candidate = await store.prepareConfigEdit(
+					owner,
+					lookup.config,
+					{
+						managed: changeConfigInput(store.getManagedInput(owner), change),
+						remove: change.remove,
+					},
+					false,
+				)
 			} catch (error) {
-				if (error instanceof TypeError) return failure(error)
+				if (error instanceof ConfigValidationError)
+					return {
+						ok: false,
+						code: 'validation_failed',
+						state: 'unchanged',
+						message: error.message,
+						errors: error.errors,
+						...inputSnapshot(store, owner),
+					}
+				if (error instanceof TypeError || needsUnlock(error)) return failure(error)
 				throw error
 			}
-			const validation = await store.validateEffective(
-				owner,
-				lookup.config,
-				store.composeConfig(owner, managed),
-			)
+			const { managed, effective } = candidate
+			const validation = await store.validateEffective(owner, lookup.config, effective)
 			if (validation.ok === false)
 				return {
 					ok: false,
@@ -552,12 +627,12 @@ export async function pluginConfigValidate(
 					state: 'unchanged',
 					message: 'Validation failed.',
 					errors: validation.errors,
-					...inputSnapshot(store, owner, managed),
+					...inputSnapshot(store, owner, managed, candidate),
 				}
 			return {
 				ok: true,
 				persistence: { status: 'unchanged' },
-				...snapshot(store, owner, validation.output, managed),
+				...snapshot(store, owner, validation.output, managed, candidate),
 				...configApplicationState(ctx, owner),
 			}
 		},
@@ -626,9 +701,7 @@ async function mutatePluginConfig(
 	ctx: Context,
 	owner: PluginNodeAddress,
 	reason: string,
-	build: (
-		current: Readonly<Record<string, unknown>> | null,
-	) => Readonly<Record<string, unknown>> | null,
+	build: (current: Readonly<Record<string, unknown>> | null) => ConfigInputEdit,
 	options?: HostOperationOptions,
 	expectedControl?: string | null | PluginConstructor,
 	source: ConfigAdoptionSource = 'management',
@@ -650,17 +723,34 @@ async function mutatePluginConfig(
 				expectedControl,
 			)
 			if (lookup.ok === false) return lookup
-			let managed: Readonly<Record<string, unknown>> | null
+			let candidate: ConfigInputCandidate
 			try {
 				store.assertManagedMutation()
-				managed = build(store.getManagedInput(owner))
-				await prepareConfigValue(managed)
+				candidate = await store.prepareConfigEdit(
+					owner,
+					lookup.config,
+					build(store.getManagedInput(owner)),
+				)
+				await prepareConfigValue(candidate.managed)
 			} catch (error) {
-				if (error instanceof TypeError || error instanceof ConfigMutationRejectedError)
+				if (error instanceof ConfigValidationError)
+					return {
+						ok: false,
+						code: 'validation_failed',
+						state: 'unchanged',
+						message: error.message,
+						errors: error.errors,
+						...inputSnapshot(store, owner),
+					}
+				if (
+					error instanceof TypeError ||
+					error instanceof ConfigMutationRejectedError ||
+					needsUnlock(error)
+				)
 					return failure(error)
 				throw error
 			}
-			const effective = store.composeConfig(owner, managed)
+			const { managed, effective } = candidate
 			const validation = await store.validateEffective(owner, lookup.config, effective)
 			if (validation.ok === false)
 				return {
@@ -669,7 +759,7 @@ async function mutatePluginConfig(
 					state: 'unchanged',
 					message: 'Validation failed.',
 					errors: validation.errors,
-					...inputSnapshot(store, owner, managed),
+					...inputSnapshot(store, owner, managed, candidate),
 				}
 			options?.signal?.throwIfAborted()
 			const staged = store.stageManagedConfig({
@@ -678,6 +768,7 @@ async function mutatePluginConfig(
 				expectedRevision: store.getConfigRevision(owner),
 				value: validation.output,
 				managed,
+				candidate,
 			})
 			try {
 				await store.flush()
@@ -699,7 +790,7 @@ async function mutatePluginConfig(
 						managedRevision: store.managedRevisionFor(owner),
 					}
 				}
-				if (error instanceof DeploymentEditError) return failure(error)
+				if (error instanceof DeploymentEditError || needsUnlock(error)) return failure(error)
 				return {
 					ok: false,
 					code: 'persistence_failed',
@@ -726,7 +817,7 @@ async function mutatePluginConfig(
 				persistence: staged.changed
 					? { status: 'confirmed', retention: store.retention }
 					: { status: 'unchanged' },
-				...snapshot(store, owner, output),
+				...snapshot(store, owner, output, undefined, undefined, source === 'plugin'),
 				...configApplicationState(ctx, owner),
 				...applied,
 			}
@@ -801,25 +892,47 @@ async function reloadSavedConfigExclusive(
 				entry.owner,
 			]),
 		)
+		const configured = new Set(owners.keys())
+		for (const { address, candidate } of catalog.entries) {
+			const config = candidate.declaration.config
+			if (!config || !hasConfigSecrets(config.schema)) continue
+			const owner = parsePluginNodeAddress({ definition: address, variant: 'default' })
+			owners.set(pluginNodeIndexKey(owner), owner)
+			for (const fork of state.forks) {
+				if (pluginDefinitionIndexKey(fork.definition) === pluginDefinitionIndexKey(address))
+					owners.set(pluginNodeIndexKey(fork), fork)
+			}
+		}
 		const validated: Parameters<HostConfigStore['acceptExternal']>[1][number][] = []
+		const collect: Array<() => Promise<void>> = []
 		for (const owner of owners.values()) {
 			const lookup = configLookup(catalog, state, owner, undefined, forks)
 			const managed = recordIndex.get(pluginNodeIndexKey(owner)) ?? null
 			if (lookup.ok === false) {
+				const schema = pluginCatalogEntry(catalog, owner.definition)?.candidate.declaration.config
+					?.schema
+				if (schema && managed) {
+					assertNoPlaintextSecrets(schema, managed, managed)
+					assertNoPlaintextSecrets(schema, managed, store.composeConfig(owner, managed))
+				}
 				if (lookup.code === 'config_not_found' && managed !== null) {
 					const ref = formatPluginNodeReference(owner)
 					throw new Error(`${ref}: ${lookup.message}`)
 				}
 				continue
 			}
-			const effective = store.composeConfig(owner, managed)
-			const previous = store.composeConfig(owner)
-			await Promise.all([prepareConfigValue(previous), prepareConfigValue(effective)])
-			if (
-				configValueEqual(previous, effective) &&
-				store.tryGetValidatedConfig(owner, lookup.config)
+			const hasDocumentInput = configured.has(pluginNodeIndexKey(owner))
+			const candidate = await store.resolveConfigInput(
+				owner,
+				lookup.config,
+				managed,
+				mode === 'initial' || !hasDocumentInput,
 			)
-				continue
+			if (candidate.layers.unavailable) continue
+			const { effective } = candidate
+			collect.push(() => store.collectConfigOrphans(owner, lookup.config, managed))
+			if (!hasDocumentInput) continue
+			if (store.matchesValidatedInput(owner, lookup.config, effective)) continue
 			const result = await store.validateEffective(owner, lookup.config, effective)
 			if (result.ok === false) {
 				if (mode === 'initial' && store.isolateInvalidStartup) {
@@ -869,6 +982,8 @@ async function reloadSavedConfigExclusive(
 			updates = store.acceptExternal(document, validated)
 			report = session.report()
 		}
+		for (const cleanup of collect) await cleanup()
+
 		const applications: HostConfigReloadResult['applications'][number][] = []
 		for (const update of updates) {
 			const applied = await applyDesiredConfig(
@@ -913,7 +1028,7 @@ export async function pluginConfigPatch(
 		ctx,
 		owner,
 		'plugin-config-patch',
-		(current) => changeConfigInput(current, change),
+		(current) => ({ managed: changeConfigInput(current, change), remove: change.remove }),
 		options,
 		expectedControl,
 	)
@@ -1010,7 +1125,8 @@ export async function accessOwnPluginConfig(
 				code: 'host_busy',
 				message: 'The Host is coordinating another operation. Reread after completion.',
 			}
-		if (operation.kind === 'get') result = await pluginConfigGet(ctx, owner, options)
+		if (operation.kind === 'get')
+			result = await pluginConfigGet(ctx, owner, options, undefined, true)
 		else {
 			let set: Readonly<Record<string, unknown>> | undefined
 			let paths: readonly (readonly string[])[] | undefined
@@ -1051,16 +1167,18 @@ export async function accessOwnPluginConfig(
 				operation.kind === 'reset' ? 'plugin-config-reset' : 'plugin-config-patch',
 				(current) => {
 					const all = operation.kind === 'reset' && paths === undefined
+					const reset = all ? { path: owningPath, exclude: scope.childKeys } : undefined
 					if (all && owningPath.length === 0 && Object.keys(scope.childKeys).length === 0)
-						return null
+						return { managed: null, reset }
 					const relative = all
 						? Object.keys(ownConfigSlice(scope, current) ?? {}).map((key) => [key])
 						: paths
-					if (!compositeSet && !relative?.length) return current
-					return changeConfigInput(current, {
-						set: compositeSet,
-						remove: relative?.map((path) => owningPath.concat(path)),
-					})
+					const remove = relative?.map((path) => owningPath.concat(path))
+					return {
+						managed: changeConfigInput(current, { set: compositeSet, remove }),
+						remove,
+						reset,
+					}
 				},
 				options,
 				undefined,
@@ -1101,6 +1219,16 @@ export async function accessOwnPluginConfig(
 		config: ownConfigSlice(scope, result.config) ?? Object.freeze({}),
 		managedInput: ownConfigSlice(scope, result.managedInput),
 		managedRevision: result.managedRevision,
+		mode: result.mode,
+		readonly: result.readonly,
+		shadowedPaths: result.shadowedPaths
+			.filter((path) => pathBelongsTo(scope, path))
+			.map((path) => path.slice(scope.path.length)),
+		secrets: result.secrets.flatMap((secret) =>
+			pathBelongsTo(scope, secret.path)
+				? [{ ...secret, path: secret.path.slice(scope.path.length) }]
+				: [],
+		),
 		desiredRevision: result.desiredRevision,
 		appliedRevision: result.appliedRevision,
 		application: result.application,
@@ -1149,9 +1277,12 @@ export async function pluginConfigReset(
 		owner,
 		'plugin-config-reset',
 		(current) => {
-			if (paths === undefined) return null
+			if (paths === undefined) return { managed: null, reset: { path: [] } }
 			assertConfigPaths(paths)
-			return paths.length === 0 ? current : changeConfigInput(current, { remove: paths })
+			return {
+				managed: paths.length === 0 ? current : changeConfigInput(current, { remove: paths }),
+				remove: paths,
+			}
 		},
 		options,
 		expectedControl,
@@ -1160,4 +1291,35 @@ export async function pluginConfigReset(
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
+}
+
+export function refreshUnlockedConfig(ctx: Context, store: HostConfigStore): void {
+	store.observeVaultUnlock((nodes) => {
+		const coordinator = requirePluginHostCoordinator(ctx)
+		void coordinator
+			.runExclusive('config-vault-unlock', async (session) => {
+				for (const { owner } of nodes) {
+					const lookup = configLookup(
+						coordinator.catalogSnapshot(),
+						session.runtimeStateSnapshot(),
+						owner,
+					)
+					if (!lookup.ok) continue
+					const previous = store.getConfigRevision(owner)
+					try {
+						const output = await store.ensureValidated(owner, lookup.config)
+						const revision = store.getConfigRevision(owner)
+						if (previous !== revision)
+							await applyDesiredConfig(ctx, owner, session, output, revision, 'file')
+					} catch (error) {
+						if (!(error instanceof ConfigValidationError)) throw error
+					}
+					store.notifyConfig(owner, true)
+				}
+			})
+			.catch(() => {
+				if (!coordinator.isDisposed)
+					ctx.logger.error('Could not refresh configuration after Vault unlock.')
+			})
+	})
 }

@@ -1,11 +1,8 @@
 import type { Program } from 'oxc-parser'
-import {
-	parsePluginDefinitionAddress,
-	pluginDefinitionIndexKey,
-	type PluginDefinitionAddress,
-} from '@pluxel/core'
+import { parsePluginDefinitionAddress, type PluginDefinitionAddress } from '@pluxel/core'
 import { validateVaultKey } from '@pluxel/core/internal'
-import type { RawInputProjectionFailureKind } from 'valibot-form'
+import { projectRawInput, type RawInputProjectionFailureKind, type Schema } from 'valibot-form'
+import * as v from 'valibot'
 import {
 	collectConfigSchemaModule,
 	type ConfigSchemaSourceResolver,
@@ -25,24 +22,22 @@ import {
 } from './staticConfigEnvironmentExample.ts'
 import { projectStaticConfigInput } from './staticConfigEnvironmentSchema.ts'
 
-type DeclarationErrorCode = 'invalid_declaration' | 'unsupported_expression' | 'unresolved_symbol'
+type DeclarationErrorCode =
+	| 'invalid_declaration'
+	| 'unsupported_expression'
+	| 'unresolved_symbol'
+	| 'LITERAL_SECRET_IN_CONFIG'
 
 type DeclarationError<Code = DeclarationErrorCode> = (
 	message: string,
 	detail?: {
-		code: Code
+		code?: Code
 		node?: AstNode
 		file?: string
 	},
 ) => never
 
-const ENVIRONMENT_NAME = /^[A-Z_][A-Z0-9_]*$/
-
-export type MappingLeaf = Readonly<{
-	environmentName: string
-	node: AstNode
-	path: readonly string[]
-}>
+const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export type { StaticConfigEnvironmentTarget } from './staticConfigEnvironmentExample.ts'
 export { renderStaticConfigEnvironmentExample } from './staticConfigEnvironmentExample.ts'
@@ -92,101 +87,100 @@ export async function parseStaticRuntimeDeclaration(
 	const name = readLiteralString(fields.get('name')?.value)
 	const catalog: ConfigSourceSymbol[] = []
 	const targets: StaticConfigEnvironmentTarget[] = []
-	const seenTargets = new Set<string>()
-	const configPaths = new Map<string, readonly (readonly string[])[]>()
 	const owners = new Map<AstNode, ApplicationNodeOwner>()
 	const seenDefinitions = new Map<string, string>()
 	for (const node of nodes) {
-		const bindings = node.fields.get('envBindings')?.value
-		const isFixedDefinition =
-			options.requireStaticPlugins && node.role === 'plugins' && node.forkId === undefined
-		if (!bindings && !isFixedDefinition) continue
+		const { module, forkId } = node
+		const file = module.id
+		const fixed = options.requireStaticPlugins && node.role === 'plugins' && forkId === undefined
+		const inputs = await readApplicationInputs(node, sourceResolver, error)
+		if (!fixed && inputs.length === 0) continue
 		const owner =
 			owners.get(node.selector) ?? (await resolveApplicationNodeOwner(node, sourceResolver, error))
 		owners.set(node.selector, owner)
-		const ownerKey =
-			owner.kind === 'literal'
-				? pluginDefinitionIndexKey(owner.definition)
-				: sourceSymbolKey(owner.symbol)
-		if (isFixedDefinition && owner.kind === 'symbol') {
-			const previous = seenDefinitions.get(ownerKey)
+		if (fixed && owner.kind === 'symbol') {
+			const key = sourceSymbolKey(owner.symbol)
+			const previous = seenDefinitions.get(key)
 			if (previous)
 				error(
-					`[static-application] ${node.module.id} ${node.label} repeats the Plugin declaration in ${previous}`,
+					`[static-application] ${file} ${node.label} repeats the Plugin declaration in ${previous}`,
 					{
 						code: 'invalid_declaration',
 						node: node.selector,
-						file: node.module.id,
+						file,
 					},
 				)
-			seenDefinitions.set(ownerKey, node.label)
+			seenDefinitions.set(key, node.label)
 			catalog.push(owner.symbol)
 		}
-		if (!bindings) continue
-		for (const [index, binding] of readApplicationBindingArray(node, 'env', error).entries()) {
-			const label = `${node.label}.envBindings[${index}]`
-			const { module, forkId } = node
-			const file = module.id
-			const pluginName = owner.name
-			const bindingFields = readApplicationBinding(binding, 'env', label, module, error)
-			const namespace = readBindingNamespace(bindingFields, label, file, error)
-			for (const kind of ['config', 'vault'] as const) {
-				const descriptor = bindingFields.get(kind)?.value
-				if (!descriptor) continue
-				const { schemaExpression, source: mapping } = readBindingDescriptor(
-					unwrapExpression(descriptor),
-					'env',
-					kind,
-					file,
-					error,
-				)
-				if (kind === 'vault' && mapping.type !== 'ObjectExpression')
-					error(`[static-application] ${file} vault mapping must declare record keys directly`)
-				const leaves = parseDirectMapping(mapping, [], `${label}.${kind}.mapping`, file, error)
-				const schemaName = readIdentifier(schemaExpression) ?? `${pluginName}.${kind}`
-				if (kind === 'config')
-					registerConfigBindingPaths(
-						configPaths,
-						JSON.stringify([ownerKey, forkId ?? null]),
-						leaves.map((leaf) => leaf.path),
-						pluginName,
-						file,
-						error,
-					)
-				for (const targetKey of kind === 'vault'
-					? [...new Set(leaves.map((leaf) => leaf.path[0]!))]
-					: []) {
-					checkVaultKey(targetKey, `${label}.vault.mapping record key`, file, mapping, error)
-					const identity = JSON.stringify([ownerKey, forkId ?? null, namespace ?? '', targetKey])
-					registerBindingTarget(seenTargets, identity, pluginName, file, error)
-				}
-				for (const leaf of leaves) {
-					const projection = await projectStaticConfigInput(
-						sourceResolver,
-						{ module, node: schemaExpression },
-						{ path: leaf.path, vault: kind === 'vault' },
-					)
-					if (projection.ok === false) {
-						const { origin } = projection
-						return error(
-							`[static-application] ${sourceRange(module, leaf.node)} ${label}.${kind}.mapping cannot bind ${leaf.environmentName} to ${pluginName} schema ${schemaName} path ${JSON.stringify(leaf.path)} [${projection.kind}] at ${sourceRange(origin.module, origin.node)}: ${projection.reason}`,
-							{ code: projection.kind, node: origin.node, file: origin.module.id },
-						)
-					}
-					targets.push(
-						Object.freeze({
-							environmentName: leaf.environmentName,
-							pluginName,
-							...(forkId === undefined ? {} : { forkId }),
-							schemaName,
-							kind,
-							...(kind === 'vault' && namespace ? { namespace } : {}),
-							path: leaf.path,
-							projection,
-						}),
-					)
+		for (const input of inputs) {
+			const { path, kind } = input
+			if (kind === 'vault') {
+				try {
+					validateVaultKey(path[0]!)
+				} catch {
+					error(`[static-application] ${file} invalid Vault key`, { node: input.node, file })
 				}
 			}
+			const configDecl =
+				kind === 'config' && owner.kind !== 'literal'
+					? await sourceResolver.configDeclaration(owner.symbol, path, module)
+					: undefined
+			const at = configPathLabel(path)
+			if (input.source === 'literal' || input.source === 'code') {
+				if (kind === 'vault') continue
+				if (!configDecl) continue
+				const projection = await projectStaticConfigInput(sourceResolver, configDecl, {
+					path: configDecl.path,
+					inspectSecret: true,
+				})
+				if (projection.ok && projection.secret && input.source === 'literal')
+					error(`LITERAL_SECRET_IN_CONFIG at ${at}`, {
+						code: 'LITERAL_SECRET_IN_CONFIG',
+						node: input.node,
+						file,
+					})
+				if (projection.ok && !projection.secret && input.source === 'code')
+					error(`[static-application] fromSecret() requires a secret() path at ${at}`, {
+						node: input.node,
+						file,
+					})
+				continue
+			}
+			if (kind === 'config' && !configDecl && path.length > 0 && owner.kind !== 'literal')
+				error(`[static-application] ${file} ${node.label} cannot resolve configs.use() at ${at}`, {
+					node: input.node,
+					file,
+				})
+			const projection =
+				configDecl && path.length > 0
+					? await projectStaticConfigInput(sourceResolver, configDecl, { path: configDecl.path })
+					: projectRawInput((input.format === 'json' ? v.unknown() : v.string()) as Schema)
+			if (projection.ok === false && input.format !== 'binary') {
+				const origin = 'origin' in projection ? projection.origin : { module, node: input.node }
+				error(
+					`[static-application] ${sourceRange(module, input.node)} cannot bind ${input.name} at ${at} [${projection.kind}] at ${sourceRange(origin.module, origin.node)}: ${projection.reason}`,
+					{
+						code: projection.kind,
+						node: origin.node,
+						file: origin.module.id,
+					},
+				)
+			}
+			if (input.source !== 'env' || projection.ok === false) continue
+			const transport =
+				input.format === 'text' ? 'string' : input.format === 'json' ? 'json' : projection.transport
+			targets.push(
+				Object.freeze({
+					environmentName: input.name!,
+					pluginName: owner.name,
+					...(forkId === undefined ? {} : { forkId }),
+					schemaName: configDecl ? (readIdentifier(configDecl.node) ?? owner.name) : owner.name,
+					kind,
+					path,
+					projection: { ...projection, transport },
+				}),
+			)
 		}
 	}
 	assertCompatibleFanout(targets, id, error)
@@ -204,7 +198,7 @@ export async function parseStaticRuntimeDeclaration(
 
 type ObjectFields = ReturnType<typeof directObjectProperties>
 type SchemaModule = ReturnType<typeof collectConfigSchemaModule>
-type ApplicationNode = Readonly<{
+export type ApplicationNode = Readonly<{
 	role: 'plugins' | 'pluginNodes'
 	module: SchemaModule
 	label: string
@@ -253,17 +247,25 @@ export async function readApplicationNodes({
 				const label = `${role}[${index}]`
 				const item = raw ? unwrapExpression(raw as AstNode) : array.node
 				try {
-					if (item.type !== 'ObjectExpression')
-						error(`[static-application] ${file} ${label} must be a direct declaration object`, {
-							code: 'unsupported_expression',
-							node: item,
-							file,
-						})
-					const entryFields = directObjectProperties(item, label, file, error)
-					const key = role === 'plugins' ? 'plugin' : 'definition'
-					const selector = entryFields.get(key)?.value
+					let entryFields: ObjectFields
+					let selector: AstNode | undefined
+					if (role === 'plugins') {
+						if (item.type !== 'CallExpression' || hostHelper(array.module, item) !== 'plugin')
+							error(`[static-application] ${file} ${label} must use plugin()`, {
+								code: 'unsupported_expression',
+								node: item,
+								file,
+							})
+						const args = directCallArguments(item, 'plugin', file, error)
+						selector = args[0]
+						const options = args[1] && unwrapExpression(args[1])
+						entryFields = options ? directObjectProperties(options, label, file, error) : new Map()
+					} else {
+						entryFields = directObjectProperties(item, label, file, error)
+						selector = entryFields.get('definition')?.value
+					}
 					if (!selector)
-						error(`[static-application] ${file} ${label} must provide ${key}`, {
+						error(`[static-application] ${file} ${label} requires a Plugin selector`, {
 							code: 'invalid_declaration',
 							node: item,
 							file,
@@ -297,12 +299,10 @@ export async function readApplicationNodes({
 										file,
 									},
 								)
-							nodes.push({
-								...node,
-								label: forkLabel,
-								forkId,
-								fields: directObjectProperties(fork, forkLabel, file, error),
-							})
+							const forkFields = directObjectProperties(fork, forkLabel, file, error)
+							const inherited = entryFields.get('config')
+							if (!forkFields.has('config') && inherited) forkFields.set('config', inherited)
+							nodes.push({ ...node, label: forkLabel, forkId, fields: forkFields })
 						} catch (failure) {
 							if (!recover) throw failure
 							recover(failure, file, fork)
@@ -390,179 +390,139 @@ export async function resolveApplicationNodeOwner(
 	return { name, kind: node.role === 'plugins' ? 'symbol' : 'reference', symbol }
 }
 
-export function readApplicationBindingArray(
+const HOST_ENTRIES = new Set([
+	'@pluxel/host',
+	'@pluxel/host/bindings',
+	'@pluxel/host/application',
+	'@pluxel/host/embedded',
+	'@pluxel/host/cloudflare',
+])
+
+function hostHelper(module: SchemaModule, call: AstNode): string | undefined {
+	const callee = call.callee as AstNode
+	const name = readIdentifier(callee)
+	const binding = name && module.imports.get(name)
+	if (binding && HOST_ENTRIES.has(binding.source) && !binding.namespace) return binding.imported
+	if (callee?.type === 'MemberExpression' && !callee.computed) {
+		const receiver = readIdentifier(callee.object)
+		const namespace = receiver && module.imports.get(receiver)
+		if (namespace && namespace.namespace && HOST_ENTRIES.has(namespace.source))
+			return readIdentifier(callee.property)
+	}
+	return undefined
+}
+
+type ApplicationInput = Readonly<{
+	kind: 'config' | 'vault'
+	path: readonly string[]
+	source: 'env' | 'file' | 'code' | 'literal'
+	node: AstNode
+	name?: string
+	format?: 'json' | 'text' | 'binary'
+}>
+function configPathLabel(path: readonly string[]): string {
+	return path.length > 0 ? path.join('.') : '<config>'
+}
+
+/** Read explicit input sources and literal paths in the same declaration inspected by the Host. */
+export async function readApplicationInputs(
 	node: ApplicationNode,
-	kind: 'env' | 'file',
+	resolver: ConfigSchemaSourceResolver,
 	error: DeclarationError,
-): readonly (AstNode | null)[] {
-	const label = `${node.label}.${kind}Bindings`
-	const raw = node.fields.get(`${kind}Bindings`)?.value
-	if (!raw) return []
-	const expression = unwrapExpression(raw)
-	if (expression.type !== 'ArrayExpression')
-		error(`[static-application] ${node.module.id} ${label} must be a direct array literal`, {
-			code: 'unsupported_expression',
-			node: expression,
-			file: node.module.id,
-		})
-	return arrayOf(expression.elements) as (AstNode | null)[]
-}
-
-/** Config bindings in one input layer may compose disjoint raw input paths. */
-export function registerConfigBindingPaths(
-	seen: Map<string, readonly (readonly string[])[]>,
-	identity: string,
-	paths: readonly (readonly string[])[],
-	pluginName: string,
-	id: string,
-	error: DeclarationError,
-): void {
-	const previous = seen.get(identity) ?? []
-	for (const path of paths)
-		if (
-			previous.some((other) =>
-				path
-					.slice(0, Math.min(path.length, other.length))
-					.every((key, index) => key === other[index]),
-			)
-		)
-			error(`[static-application] ${id} duplicate environment target for Plugin ${pluginName}`, {
-				code: 'invalid_declaration',
-			})
-	seen.set(identity, [...previous, ...paths])
-}
-
-/** Vault bindings own complete records. */
-function registerBindingTarget(
-	seen: Set<string>,
-	identity: string,
-	pluginName: string,
-	id: string,
-	error: DeclarationError,
-): void {
-	if (seen.has(identity))
-		error(`[static-application] ${id} duplicate environment target for Plugin ${pluginName}`, {
-			code: 'invalid_declaration',
-		})
-	seen.add(identity)
-}
-
-export function readBindingNamespace(
-	bindingFields: ObjectFields,
-	label: string,
-	id: string,
-	error: DeclarationError,
-) {
-	const expression = bindingFields.get('vault')?.value
-	const vault = expression && unwrapExpression(expression)
-	const namespaceNode =
-		vault?.type === 'ObjectExpression'
-			? directObjectProperties(vault, 'vault binding', id, error).get('namespace')?.value
-			: undefined
-	const namespace = namespaceNode ? readLiteralString(namespaceNode) : undefined
-	if (namespaceNode) {
-		if (namespace === undefined)
-			error(`[static-application] ${id} ${label} namespace must be a literal string`, {
-				code: 'unsupported_expression',
-				node: namespaceNode,
-			})
-		checkVaultKey(namespace, `${label}.vault.namespace`, id, namespaceNode, error)
+	recover?: (error: unknown, node: AstNode) => void,
+): Promise<ApplicationInput[]> {
+	const found: ApplicationInput[] = []
+	const active = new Set<AstNode>()
+	async function visit(
+		kind: 'config' | 'vault',
+		path: readonly string[],
+		ref: { node: AstNode; module: SchemaModule },
+	) {
+		const resolved = await resolver.resolveValue(ref)
+		const source = resolved?.kind === 'expression' ? resolved : ref
+		const expression = unwrapExpression(source.node)
+		const file = source.module.id
+		if (active.has(expression)) return
+		active.add(expression)
+		try {
+			const helper =
+				expression.type === 'CallExpression' ? hostHelper(source.module, expression) : undefined
+			const options: Record<string, 'env' | 'file' | 'code'> = {
+				fromEnv: 'env',
+				fromFile: 'file',
+				fromSecret: 'code',
+			}
+			const selected = helper && options[helper]
+			if (selected) {
+				const args = directCallArguments(expression, helper, file, error)
+				const name = readLiteralString(args[0])
+				if (
+					selected !== 'code' &&
+					(name === undefined ||
+						!name ||
+						name.includes('\0') ||
+						(selected === 'env' && !ENVIRONMENT_NAME.test(name)))
+				)
+					error(`[static-application] ${file} ${helper}() requires a literal input name`, {
+						code: 'unsupported_expression',
+						node: expression,
+						file,
+					})
+				const settings = args[1] && unwrapExpression(args[1])
+				const format =
+					settings && settings.type === 'ObjectExpression'
+						? readLiteralString(
+								directObjectProperties(settings, helper, file, error).get('format')?.value,
+							)
+						: undefined
+				found.push({
+					kind,
+					path,
+					source: selected,
+					node: ref.node,
+					name,
+					...(format === 'json' || format === 'binary' || format === 'text' ? { format } : {}),
+				})
+				return
+			}
+			if (kind === 'vault' && path.length > 0)
+				error(
+					`[static-application] ${file} vault record ${path[0]} requires an explicit input source`,
+					{ node: expression, file },
+				)
+			if (expression.type === 'ObjectExpression') {
+				if (kind === 'config' && path.length > 0)
+					found.push({ kind, path, source: 'literal', node: ref.node })
+				for (const member of arrayOf(expression.properties) as AstNode[]) {
+					if (member.type === 'SpreadElement') {
+						await visit(kind, path, { module: source.module, node: member.argument as AstNode })
+						continue
+					}
+					const name = directPropertyName(member.key)
+					if (name !== undefined && member.type === 'Property')
+						await visit(kind, [...path, name], {
+							module: source.module,
+							node: member.value as AstNode,
+						})
+				}
+			} else if (path.length === 0 && expression.type === 'ArrayExpression') {
+				for (const layer of arrayOf(expression.elements) as AstNode[])
+					if (layer) await visit(kind, path, { module: source.module, node: layer })
+			} else if (kind === 'config' && path.length > 0) {
+				found.push({ kind, path, source: 'literal', node: ref.node })
+			}
+		} catch (failure) {
+			if (!recover) throw failure
+			recover(failure, ref.node)
+		} finally {
+			active.delete(expression)
+		}
 	}
-	if (!bindingFields.has('config') && !bindingFields.has('vault'))
-		error(`[static-application] ${id} ${label} must select config or vault`, {
-			code: 'invalid_declaration',
-		})
-	return namespace
-}
-
-function checkVaultKey(
-	key: string,
-	label: string,
-	file: string,
-	node: AstNode,
-	error: DeclarationError,
-) {
-	try {
-		validateVaultKey(key)
-	} catch {
-		error(`[static-application] ${file} ${label} must be a valid Vault key`, {
-			code: 'invalid_declaration',
-			node,
-			file,
-		})
+	for (const kind of ['config', 'vault'] as const) {
+		const value = node.fields.get(kind)?.value
+		if (value) await visit(kind, [], { module: node.module, node: value })
 	}
-}
-
-export function readBindingDescriptor(
-	node: AstNode,
-	transport: 'env' | 'file',
-	kind: 'config' | 'vault',
-	id: string,
-	error: DeclarationError,
-) {
-	const sourceKey = transport === 'env' ? 'mapping' : kind === 'config' ? 'path' : 'paths'
-	if (node.type !== 'ObjectExpression')
-		error(
-			`[static-application] ${id} ${kind} binding must declare schema and ${sourceKey} in a direct object literal`,
-			{ code: 'unsupported_expression', node },
-		)
-	const fields = directObjectProperties(node, `${kind} binding`, id, error)
-	for (const key of fields.keys())
-		if (!['schema', sourceKey, ...(kind === 'vault' ? ['namespace'] : [])].includes(key))
-			error(`[static-application] ${id} unknown ${kind} binding field ${key}`, {
-				code: 'invalid_declaration',
-				node: fields.get(key),
-			})
-	const schemaExpression = fields.get('schema')?.value
-	const source = fields.get(sourceKey)?.value
-	if (!schemaExpression || !source)
-		error(`[static-application] ${id} ${kind} binding requires schema and ${sourceKey}`, {
-			code: 'invalid_declaration',
-			node,
-		})
-	return { schemaExpression: unwrapExpression(schemaExpression), source: unwrapExpression(source) }
-}
-
-/** Parse one binding in the declaring node's own lexical scope. */
-export function readApplicationBinding(
-	raw: AstNode | null,
-	kind: 'env' | 'file',
-	label: string,
-	module: SchemaModule,
-	error: DeclarationError,
-): ObjectFields {
-	const binding = raw ? unwrapExpression(raw) : undefined
-	const id = module.id
-	const helper = `${kind}Binding`
-	const helperName = binding?.type === 'CallExpression' ? readIdentifier(binding.callee) : undefined
-	const helperImport = helperName ? module.imports.get(helperName) : undefined
-	if (
-		!binding ||
-		!helperImport ||
-		!['@pluxel/host/bindings', '@pluxel/host'].includes(helperImport.source) ||
-		helperImport.imported !== helper ||
-		helperImport.namespace
-	)
-		error(
-			`[static-application] ${id} ${label} must call ${helper} imported directly from @pluxel/host/bindings or @pluxel/host`,
-			{ code: 'unsupported_expression', node: binding, file: id },
-		)
-	const args = directCallArguments(binding, helper, id, error)
-	const inputs = args[0] && unwrapExpression(args[0])
-	if (args.length !== 1 || inputs?.type !== 'ObjectExpression')
-		error(`[static-application] ${id} ${helper} requires a single direct input object`, {
-			code: 'unsupported_expression',
-			node: binding,
-			file: id,
-		})
-	const fields = directObjectProperties(inputs, label, id, error)
-	for (const key of fields.keys())
-		if (!['config', 'vault'].includes(key))
-			error(`[static-application] ${id} unknown ${label} field ${key}`, {
-				code: 'invalid_declaration',
-				node: fields.get(key),
-			})
-	return fields
+	return found
 }
 
 /** Shared source-only application shape; neither consumer executes the factory. */
@@ -773,49 +733,6 @@ function collectFactoryReturns(node: AstNode): AstNode[] {
 	})
 }
 
-export function parseDirectMapping(
-	node: AstNode | undefined,
-	path: readonly string[],
-	label: string,
-	id: string,
-	error: DeclarationError,
-	recover?: (error: unknown, node: AstNode) => void,
-): MappingLeaf[] {
-	const environmentName = readLiteralString(node)
-	if (environmentName !== undefined) {
-		if (!ENVIRONMENT_NAME.test(environmentName)) {
-			error(
-				`[static-application] ${id} ${label} at ${formatPath(path)} environment name must match [A-Z_][A-Z0-9_]*`,
-				{ code: 'invalid_declaration', node },
-			)
-		}
-
-		return [Object.freeze({ environmentName, node: node!, path: Object.freeze([...path]) })]
-	}
-	if (node?.type !== 'ObjectExpression') {
-		error(
-			`[static-application] ${id} ${label} at ${formatPath(path)} must be a direct environment name string or object literal`,
-			{ code: 'unsupported_expression', node },
-		)
-	}
-	const properties = directObjectProperties(node, label, id, error)
-	if (properties.size === 0) {
-		error(
-			`[static-application] ${id} ${label} at ${formatPath(path)} must contain at least one binding`,
-			{ code: 'invalid_declaration', node },
-		)
-	}
-	return [...properties].flatMap(([key, property]) => {
-		try {
-			return parseDirectMapping(property.value, [...path, key], label, id, error, recover)
-		} catch (failure) {
-			if (!recover) throw failure
-			recover(failure, property.value)
-			return []
-		}
-	})
-}
-
 export function directObjectProperties(
 	node: AstNode,
 	label: string,
@@ -898,10 +815,6 @@ function assertCompatibleFanout(
 
 function arrayOf(value: unknown): unknown[] {
 	return Array.isArray(value) ? value : []
-}
-
-function formatPath(path: readonly string[]): string {
-	return path.length === 0 ? '<root>' : path.join('.')
 }
 
 function sourceSymbolKey(symbol: ConfigSourceSymbol): string {

@@ -18,6 +18,7 @@ import {
 	isScopeName,
 	pluginDeclarations,
 	scopeDefinitions,
+	scopeIdentity,
 	type ActionDef,
 	type ActionPatternDef,
 	type ActionTableDef,
@@ -34,6 +35,7 @@ import {
 	type ScopeTypes,
 	type SubjectDefinition,
 } from './definition.ts'
+import { createScopeEntry } from './scope-entry.ts'
 import { createSelector, MAX_SCOPE_VALUES } from './selector.ts'
 import type { Perm } from './token.ts'
 
@@ -79,14 +81,7 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 
 	let def!: ScopeDef<ScopeValueFor<Type>, Key>
 	raw.eq = (value: ScopeValue): Perm.ScopeSelector =>
-		createSelector([
-			{
-				kind: 'definition',
-				definition: def as unknown as ScopeDef<ScopeValue>,
-				codec,
-				values: [codec.normalize(value)],
-			},
-		])
+		createSelector([{ scope: scopeIdentity(def), values: [codec.normalize(value)] }])
 	raw.oneOf = (values: readonly ScopeValue[]): Perm.ScopeSelector => {
 		if (!Array.isArray(values) || values.length === 0 || values.length > MAX_SCOPE_VALUES) {
 			throw new TypeError(`oneOf requires 1 to ${MAX_SCOPE_VALUES} values`)
@@ -94,22 +89,12 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 		const normalized = new Set<ScopeValue>()
 		const count = values.length
 		for (let index = 0; index < count; index++) normalized.add(codec.normalize(values[index]))
-		return createSelector([
-			{
-				kind: 'definition',
-				definition: def as unknown as ScopeDef<ScopeValue>,
-				codec,
-				values: [...normalized],
-			},
-		])
+		return createSelector([{ scope: scopeIdentity(def), values: [...normalized] }])
 	}
-	raw.of = (value: ScopeValue): Perm.ScopeEntry =>
-		[def, codec.normalize(value)] as unknown as Perm.ScopeEntry
+	raw.of = (value: ScopeValue): Perm.ScopeEntry => createScopeEntry(def, value)
 
-	let getScopeId: () => string
 	if (resolveOwner) {
 		let cachedScopeId: string | undefined
-		getScopeId = () => (cachedScopeId ??= `${resolveOwner().definitionKey}#${key}`)
 		Object.defineProperties(raw, {
 			definition: {
 				enumerable: true,
@@ -117,11 +102,10 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 			},
 			scopeId: {
 				enumerable: true,
-				get: getScopeId,
+				get: () => (cachedScopeId ??= `${resolveOwner().definitionKey}#${key}`),
 			},
 		})
 	} else {
-		getScopeId = () => key
 		Object.defineProperties(raw, {
 			definition: {
 				enumerable: true,
@@ -135,7 +119,7 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 	}
 
 	def = Object.freeze(raw) as unknown as ScopeDef<ScopeValueFor<Type>, Key>
-	scopeDefinitions.set(def, { codec, owner: resolveOwner, scopeId: getScopeId })
+	scopeDefinitions.set(def, { codec, owner: resolveOwner })
 	return def
 }
 

@@ -3,7 +3,7 @@ import { equal } from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { BasePlugin, Plugin } from '../../core/dist/index.mjs'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '../../core/dist/toolchain.mjs'
-import { createHost } from '../dist/index.mjs'
+import { createHost, plugin } from '../dist/index.mjs'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 
 // Register the decorator and definition explicitly for native Node.
@@ -21,12 +21,11 @@ __setPluginDefinition(DiscoveryProvider, {
 for (const forkCount of [1_000, 10_000]) {
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: DiscoveryProvider,
+			plugin(DiscoveryProvider, {
 				forks: Object.fromEntries(
 					Array.from({ length: forkCount }, (_, index) => [`fork-${index}`, {}]),
 				),
-			},
+			}),
 		],
 		document: false,
 	})

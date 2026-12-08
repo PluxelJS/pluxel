@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { defineCommand, Result, type Command } from '../src/index'
 import { snapshotCommand } from '../src/snapshot'
-import { obj } from '../src/typebox'
+import { Type } from '../src/typebox'
 
 const defined = () =>
 	defineCommand({
 		name: 'snapshot.read',
 		description: 'Read a value.',
-		input: obj({}),
+		input: Type.Object({}),
 		execute: () => Result.ok('defined'),
 	})
 
@@ -43,7 +43,7 @@ describe('command snapshots', () => {
 		},
 	])('rejects malformed command structure before publication: %j', (change) => {
 		expect(() => snapshotCommand({ ...defined(), ...change } as unknown as Command)).toThrow(
-			expect.objectContaining({ code: 'COMMAND_CONFIG' }),
+			expect.objectContaining({ _tag: 'CommandConfigError' }),
 		)
 	})
 })

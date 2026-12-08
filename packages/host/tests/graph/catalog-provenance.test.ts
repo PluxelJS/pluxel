@@ -1,7 +1,7 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/test/unsafe'
 import { expect, it, onTestFinished } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin as declarePlugin, createHost } from '../../src/index'
 import { readHostCatalogProvenance, setHostCatalogProvenance } from '../../src/catalog-provenance'
 import type { PluginCatalogProvenance } from '../../src/catalog'
 import { readPluginSourceImpact } from '../../src/sources'
@@ -37,11 +37,7 @@ it('snapshots route execution facts only with accepted catalogs and releases the
 		},
 	}
 	const host = await createHost({
-		plugins: [
-			{
-				plugin: Original,
-			},
-		],
+		plugins: [declarePlugin(Original)],
 	})
 	try {
 		const input = new Map([[Original, source]])
@@ -92,9 +88,9 @@ async function sourceImpactFixture() {
 		})
 	const host = await createHost({
 		plugins: [
-			{ plugin: Provider, forks: { east: {} } },
-			{ plugin: Required, autoStart: true },
-			{ plugin: Optional, autoStart: true },
+			declarePlugin(Provider, { forks: { east: {} } }),
+			declarePlugin(Required, { autoStart: true }),
+			declarePlugin(Optional, { autoStart: true }),
 		],
 	})
 	onTestFinished(() => host.close())

@@ -1,5 +1,5 @@
 import { BasePlugin, definePluginRef, parsePluginNodeAddress, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
@@ -47,7 +47,7 @@ const start = { address: consumer, command: 'start' } as const
 
 it('shows declared edges before startup and effective edges only for the active graph', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: LocalJournal }, { plugin: ReceiptWriter }, { plugin: Checkout }],
+		plugins: [plugin(LocalJournal), plugin(ReceiptWriter), plugin(Checkout)],
 		document: false,
 		services: [managementAccess(), management()],
 	})
@@ -111,10 +111,10 @@ it('shows declared edges before startup and effective edges only for the active 
 it('rejects a dependency cycle and keeps both the saved policy and the committed graph', async () => {
 	await using host = await createHost({
 		plugins: [
-			{ plugin: LocalJournal },
-			{ plugin: ReceiptWriter },
-			{ plugin: Checkout },
-			{ plugin: RecursiveJournal },
+			plugin(LocalJournal),
+			plugin(ReceiptWriter),
+			plugin(Checkout),
+			plugin(RecursiveJournal),
 		],
 		document: false,
 		services: [managementAccess(), management()],

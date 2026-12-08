@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, vi } from 'vitest'
-import { createHost, type HostStartupContext } from '@pluxel/host'
+import { plugin, createHost, type HostStartupContext } from '@pluxel/host'
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 
 import { getContextRuntimeLogging } from '@pluxel/core/logging/internal'
@@ -136,7 +136,7 @@ export default (value) => ({ value, workerData })`,
 			},
 		)
 		await using host = await createHost({
-			plugins: [{ plugin: PresetWorkerProbe, autoStart: true, startTimeoutMs: 10_000 }],
+			plugins: [plugin(PresetWorkerProbe, { autoStart: true, startTimeoutMs: 10_000 })],
 			services,
 		})
 		const report = await host.start()

@@ -4,7 +4,7 @@ import * as v from 'valibot'
 import { extractFormFields, formMeta } from 'valibot-form'
 import { buildEditableConfigPatch, editableConfigPaths } from 'valibot-form/web'
 import { beforeEach, expect, it } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { startHostApplication } from '../../src/application-start'
 import { createDocumentStorage } from '../support/document-storage'
 
@@ -58,11 +58,10 @@ it('validates before saving, then applies only the winning edit to its addressed
 	const west = Board.nodeAddress('west')
 	const options = {
 		plugins: [
-			{
-				plugin: Board,
+			plugin(Board, {
 				config: { title: 'Shared' },
 				forks: { east: { autoStart: true }, west: { autoStart: true } },
-			},
+			}),
 		],
 		document: { storage: () => disk },
 		config: { mode: 'saved-first' as const },
@@ -140,7 +139,7 @@ it('validates before saving, then applies only the winning edit to its addressed
 it('distinguishes a stopped node, a failed live adoption, and the next generation reading the saved value', async () => {
 	const node = Board.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Board }],
+		plugins: [plugin(Board)],
 		document: false,
 	})
 	await host.start()
@@ -176,7 +175,7 @@ it('keeps the live configuration when storage may have committed without acknowl
 	const node = Board.nodeAddress()
 	let loseAcknowledgement = false
 	const options = {
-		plugins: [{ plugin: Board, autoStart: true }],
+		plugins: [plugin(Board, { autoStart: true })],
 		document: {
 			storage: () => ({
 				...disk,
@@ -214,7 +213,7 @@ it('retains shadowed raw input and reports it when new deployment priority requi
 	const disk = createDocumentStorage()
 	const node = Board.nodeAddress()
 	const options = {
-		plugins: [{ plugin: Board, config: { title: 'Deploy title' } }],
+		plugins: [plugin(Board, { config: { title: 'Deploy title' } })],
 		document: false as const,
 	}
 	await using host = await createHost({ ...options, document: { storage: () => disk } })
@@ -241,7 +240,7 @@ it('retains shadowed raw input and reports it when new deployment priority requi
 it('replaces a configuration branch in one save and restores its default on reset', async () => {
 	const node = Board.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Board }],
+		plugins: [plugin(Board)],
 		document: false,
 	})
 	await host.config.patch(node, { set: { title: 'Temporarily managed' } })
@@ -326,7 +325,7 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 	}
 	const sibling = { ...preserved, sibling: false }
 	await using host = await createHost({
-		plugins: [{ plugin: SparseBoard }],
+		plugins: [plugin(SparseBoard)],
 		document: false,
 	})
 	await expect(host.config.patch(owner, { set: sibling })).resolves.toMatchObject({ ok: true })
@@ -421,7 +420,7 @@ it('round-trips sparse editor patches and scoped inheritance through Host readba
 
 it('preserves protected values in untagged object unions during saves and scoped restores', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: SparseBoard }],
+		plugins: [plugin(SparseBoard)],
 		document: false,
 	})
 	const owner = SparseBoard.nodeAddress()
@@ -458,7 +457,7 @@ it('preserves protected values in untagged object unions during saves and scoped
 
 it('treats array order as a saved change and record key order as presentation', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: SparseBoard }],
+		plugins: [plugin(SparseBoard)],
 		document: false,
 	})
 	const owner = SparseBoard.nodeAddress()
@@ -495,7 +494,7 @@ it('settles a save already writing to storage and cancels the edit still waiting
 	}
 	const node = Board.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Board, autoStart: true }],
+		plugins: [plugin(Board, { autoStart: true })],
 		document: { storage: () => storage },
 	})
 	await host.start()
@@ -526,7 +525,7 @@ it('checks conditional and readonly resets even with no paths', async () => {
 	const disk = createDocumentStorage()
 	const owner = Board.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Board }],
+		plugins: [plugin(Board)],
 		document: { storage: () => disk },
 	})
 	const before = await host.config.get(owner)
@@ -545,7 +544,7 @@ it('checks conditional and readonly resets even with no paths', async () => {
 		state: 'unchanged',
 	})
 	await using readonly = await createHost({
-		plugins: [{ plugin: Board }],
+		plugins: [plugin(Board)],
 		document: { storage: () => disk, readOnly: true },
 	})
 	await expect(readonly.config.reset(owner, [])).resolves.toMatchObject({
@@ -560,7 +559,7 @@ it('preserves separate node baselines and refreshes the losing node from a compe
 	const node = Board.nodeAddress()
 	const peer = Board.nodeAddress('peer')
 	await using host = await createHost({
-		plugins: [{ plugin: Board, forks: { peer: {} } }],
+		plugins: [plugin(Board, { forks: { peer: {} } })],
 		document: { storage: () => disk },
 		config: { mode: 'saved-first' },
 	})
@@ -601,7 +600,7 @@ it('rejects unserializable input before calling the configured storage writer', 
 	const disk = createDocumentStorage()
 	const owner = Board.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Board }],
+		plugins: [plugin(Board)],
 		document: { storage: () => disk },
 	})
 	const equivalent = [new Set([1, 2]), new Set([2, 1])]
@@ -640,8 +639,8 @@ it('isolates an invalid saved config and allows management repair before startin
 	await disk.put('pluxel.yaml', `version: 1\npluginNodes:\n  '${ref}': { config: { title: 23 } }\n`)
 	await using host = await createHost({
 		plugins: [
-			{ plugin: Board, autoStart: true, forks: { healthy: { autoStart: true } } },
-			{ plugin: BoardView, autoStart: true },
+			plugin(Board, { autoStart: true, forks: { healthy: { autoStart: true } } }),
+			plugin(BoardView, { autoStart: true }),
 		],
 		config: { startupValidation: 'isolate' },
 		document: { storage: () => disk },

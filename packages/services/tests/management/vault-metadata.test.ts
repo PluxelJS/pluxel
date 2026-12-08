@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { plugin as declarePlugin, createHost, fromSecret } from '@pluxel/host'
 import { elysia } from '@pluxel/services/elysia'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { createRuntimeManagementClient } from '@pluxel/services/management/client'
@@ -26,15 +26,14 @@ it('provisions a plugin credential and returns selected Vault metadata over head
 		const secret = 'present-value-never-on-the-wire'
 		const blobSecret = 'blob-value-never-on-the-wire'
 		await using host = await createHost({
-			plugins: [{ plugin: ScriptCliAuthentication }],
+			plugins: [
+				declarePlugin(ScriptCliAuthentication, {
+					vault: { 'other-namespace-name': fromSecret(secret) },
+				}),
+			],
 			services: [elysia(), managementAccess(), management(), managementHttp()],
 			document: false,
 			coreConfig: { vault: { backend: 'encrypted' } },
-			vaultBindings: [
-				{ owner, namespace, key: 'missing-token', source: 'env', value: undefined },
-				{ owner, namespace, key: 'token', source: 'env', value: secret },
-				{ owner, key: 'other-namespace-name', source: 'env', value: secret },
-			],
 		})
 		await host.start()
 		await host.startNode(owner)
@@ -71,11 +70,9 @@ it('provisions a plugin credential and returns selected Vault metadata over head
 			unlocked: false,
 		})
 		const plugin = requirePluginService(host.ctx).getInstance(owner)!
+		await plugin.ctx.vault.kv({ namespace }).set('token', secret)
 		await plugin.ctx.vault.blobs({ namespace }).open('certificate').writeText(blobSecret)
-		const kv = [
-			{ key: 'missing-token', exists: false, revision: 1, source: 'env', writable: false },
-			{ key: 'token', exists: true, revision: 1, source: 'env', writable: false },
-		]
+		const kv = [{ key: 'token', exists: true, revision: 1, source: 'kv', writable: true }]
 		expect(await vault.metadata({ owner, namespace, kv: true })).toEqual({ kv })
 		expect(await vault.metadata({ owner, namespace, blobs: true })).toEqual({
 			blobs: ['certificate'],
@@ -87,7 +84,7 @@ it('provisions a plugin credential and returns selected Vault metadata over head
 		const scopes = await vault.scopes()
 		const wireOwner = { definition: owner.definition, variant: owner.variant }
 		expect(scopes).toEqual([
-			{ owner: wireOwner, namespace, kvCount: 2, blobCount: 1, active: true },
+			{ owner: wireOwner, namespace, kvCount: 1, blobCount: 1, active: true },
 			{ owner: wireOwner, kvCount: 1, blobCount: 0, active: true },
 		])
 		const replacement = 'new-credential-available-only-to-the-plugin'
@@ -123,7 +120,7 @@ it('provisions a plugin credential and returns selected Vault metadata over head
 			exists: false,
 		})
 		const wire = received.join('\n')
-		expect(wire).toContain('missing-token')
+		expect(wire).toContain('token')
 		expect(wire).toContain('certificate')
 		for (const undisclosed of [secret, blobSecret, replacement, 'other-namespace-name'])
 			expect(wire).not.toContain(undisclosed)

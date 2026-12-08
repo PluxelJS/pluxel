@@ -6,7 +6,7 @@ import { Passthrough } from '@pluxel/core/fs'
 import { MAX_DOCUMENT_BYTES } from '@pluxel/core/internal'
 import * as v from 'valibot'
 import { expect, test } from 'vitest'
-import { createHost } from '../src/index'
+import { plugin, createHost } from '../src/index'
 import { createDocumentStorage } from '../tests/support/document-storage'
 
 @Plugin({ forkable: true })
@@ -54,7 +54,7 @@ test('measure complete deployment preparation, startup and an acknowledged edit'
 	const baselineRss = process.memoryUsage.rss()
 	const start = performance.now()
 	await using host = await createHost({
-		plugins: [{ plugin: Bot }],
+		plugins: [plugin(Bot)],
 		...(prefix
 			? {
 					coreConfig: {

@@ -9,7 +9,7 @@ import {
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
 import { createPluginCatalogSnapshot } from '../../src/catalog'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
 import {
 	captureScriptPluginListOptions,
@@ -274,12 +274,11 @@ class Discoverable extends BasePlugin {}
 it('captures caller-owned filters before admission and rejects the original invalid query asynchronously', async () => {
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: Discoverable,
+			plugin(Discoverable, {
 				forks: {
 					east: {},
 				},
-			},
+			}),
 		],
 		document: false,
 	})
@@ -315,12 +314,11 @@ it('captures caller-owned filters before admission and rejects the original inva
 it('paginates across script scopes on one real Host and feeds discovered addresses directly to selection', async () => {
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: Discoverable,
+			plugin(Discoverable, {
 				forks: {
 					east: {},
 				},
-			},
+			}),
 		],
 		document: false,
 	})

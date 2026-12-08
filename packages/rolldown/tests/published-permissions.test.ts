@@ -14,7 +14,7 @@ const workspace = fileURLToPath(new URL('../../../', import.meta.url))
 const execFile = promisify(execFileCallback)
 const permissions = '@pluxel/services/permissions'
 const unwanted =
-	/plugin-permissions|@pluxel[+/]commands|@pluxel\/services\/commands|\/dist\/commands\.mjs|drizzle|sqlite|libsql|workbench|@mantine|(?:^|\/)react(?:-dom)?(?:\/|$)/i
+	/plugin-permissions|@pluxel[+/]commands|drizzle|sqlite|libsql|workbench|@mantine|(?:^|\/)react(?:-dom)?(?:\/|$)/i
 
 async function run(file: string, args: string[], cwd: string): Promise<string> {
 	try {
@@ -37,16 +37,20 @@ import { registerHooks } from 'node:module'
 assert.throws(() => import.meta.resolve('@pluxel/commands'), { code: 'ERR_MODULE_NOT_FOUND' })
 const files = []
 const hooks = registerHooks({ load(url, context, next) { files.push(url); return next(url, context) } })
-const { Perm, createContext, definePerm, permissions, permContext } = await import('@pluxel/services/permissions')
+const { Perm, createContext, definePerm, ForbiddenError, permissions, permContext } = await import('@pluxel/services/permissions')
 hooks.deregister()
 assert.equal(Object.prototype.toString.call(definePerm), '[object Module]')
 assert.deepEqual(Object.keys(definePerm), ['plugin', 'rootScope', 'subject'])
 assert.equal(definePerm.subject('discord', BigInt).key(42n), 'discord:42')
+const denied = new ForbiddenError({ message: 'Denied' })
+assert.equal(denied._tag, 'ForbiddenError')
+assert.ok(ForbiddenError.is(denied))
 assert.equal(createContext('job:nightly').subjectKey, 'job:nightly')
 assert.equal(permContext.name, 'permissions.context')
 assert.ok(Object.isFrozen(permContext.of(createContext('job:nightly'))))
 assert.throws(() => permContext.of({subjectKey: 'job:nightly'}), TypeError)
 await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
+
 const { createHost } = await import('@pluxel/host')
 const channel = definePerm.rootScope('discord.channel', BigInt)
 await using host = await createHost({
@@ -55,7 +59,7 @@ await using host = await createHost({
 })
 await host.start()
 assert.deepEqual(Object.keys(host.ctx.service(Perm)).sort(), ['access', 'can', 'register'])
-assert.equal(createContext('discord:42').with(channel, 90071992547409921n).get(channel), 90071992547409921n)
+assert.equal(createContext('discord:42', { scopes: [channel.of(90071992547409921n)] }).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `
 
@@ -219,7 +223,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { 'report.project': { type: String } }, actions: { 'report.read': { defaultEffect: 'allow', description: 'Read', scopes: ['report.project'] } } })\nexport const ownedScope = perms.scopes['report.project']\nexport const actions = perms.actions\nexport const context = createContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
+			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.emit.json'),

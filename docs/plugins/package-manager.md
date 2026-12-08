@@ -14,7 +14,7 @@ description: 连接插件市场，或直接通过受控 pnpm 环境安装与更�
 ```ts no-twoslash
 import { resolve } from 'node:path'
 import * as nativeFs from 'node:fs'
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Passthrough } from '@pluxel/core/fs'
 import { resolveHostEnv } from '@pluxel/host/environment'
@@ -32,8 +32,7 @@ export default defineHostApplication(async (startup) => {
 	return {
 		name: 'managed-plugins',
 		plugins: [
-			{
-				plugin: PackageManagerPlugin,
+			plugin(PackageManagerPlugin, {
 				autoStart: true,
 				config: {
 					rootDir: managedPackagesRoot,
@@ -41,7 +40,7 @@ export default defineHostApplication(async (startup) => {
 					allowBuilds: [],
 					minimumReleaseAgeMinutes: 1_440,
 				},
-			},
+			}),
 		],
 		sources: [{ directory: resolve(managedPackagesRoot, 'entries'), include: ['*.mjs'] }],
 		services: await servicesPreset(startup),
@@ -68,19 +67,16 @@ export default defineHostApplication(async (startup) => {
 | `markets`                  | `Array<{ id, url }>` (`[]`)          | 远程插件市场连接端点列表                                           |
 | `npmMirrors`               | `string[]`（默认包含 npmmirror）     | 安装公共 npm 的已检查发行时，允许 pnpm 使用的镜像地址              |
 
-在包管理器节点的 `envBindings` 中加入：
+把部署变量放在包管理器节点的配置字段上。
 
 ```ts no-twoslash
-import { envBinding } from '@pluxel/host'
-import { PackageManagerConfig } from '@pluxel/plugin-package-manager'
+import { fromEnv, plugin } from '@pluxel/host'
+import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
 
-envBinding({
+plugin(PackageManagerPlugin, {
 	config: {
-		schema: PackageManagerConfig,
-		mapping: {
-			minimumReleaseAgeMinutes: 'PLUGIN_MINIMUM_RELEASE_AGE',
-			ignoreScripts: 'PLUGIN_IGNORE_SCRIPTS',
-		},
+		rootDir: fromEnv('MANAGED_ROOT'),
+		minimumReleaseAgeMinutes: fromEnv('MINIMUM_RELEASE_AGE', { optional: true }),
 	},
 })
 ```
@@ -182,13 +178,13 @@ if (await confirmInUI(prepared.plan)) {
 
 ## 命令系统调用
 
-包管理插件在自己的节点登记四个成员。本地作业直接用节点地址、成员名和业务输入调用。远程端点按受众决定是否开放这些成员。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
+包管理插件在自己的节点登记四个成员。本地作业直接用插件定义地址、成员名和业务输入调用。远程端点按受众决定是否开放这些成员。下面的作业只生成计划，将审阅所需的数据返回调用方。[Host 命令目录](../plugin-development/commands.md#在-host-发布业务命令)
 
 ```ts no-twoslash
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager/control'
-import { Commands } from '@pluxel/services/commands'
+import { Commands } from '@pluxel/commands/control'
 
-const target = { node: PackageManagerPlugin.nodeAddress(), name: 'package.prepare' }
+const target = { definition: PackageManagerPlugin.address(), name: 'prepare' }
 const prepared = await ctx
 	.service(Commands)
 	.execute(target, { specs: ['@acme/example-plugin@^2.0.0'] })
@@ -196,12 +192,12 @@ if (prepared.isErr()) throw new Error(prepared.error.message)
 return prepared.value
 ```
 
-| 成员                          | 成功交付的值                                                                                    |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| `package.prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `CommandRejectedError`，`reason` 为 `prepare_failed`。 |
-| `package.confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。                      |
-| `package.install({ specs })`  | 单步安装的逐项结果。                                                                            |
-| `package.remove({ specs })`   | 撤回受管入口的逐项结果。                                                                        |
+| 成员                  | 成功交付的值                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `CommandRejectedError`，`reason` 为 `prepare_failed`。 |
+| `confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。                      |
+| `install({ specs })`  | 单步安装的逐项结果。                                                                            |
+| `remove({ specs })`   | 撤回受管入口的逐项结果。                                                                        |
 
 后三个成员交付的回执都有自己的 `ok`、`succeeded` 和 `failed`。收到回执后按项核对是否生效。若确认请求已发出却丢失响应，先通过插件的 `snapshot()` 或 Workbench 查询当前安装与入口状态。计划一旦被消费，重发同一 ID 会得到 `ok: false` 的确认回执，失败项的 `code` 为 `INVALID_PLAN`。
 

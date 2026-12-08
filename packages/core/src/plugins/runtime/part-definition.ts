@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { assertConfigSecretPlacement } from '../../services/config/secret'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
 import {
 	assertLoweringConstructor,
@@ -156,6 +157,7 @@ export function __setPluginPartConfig(
 	if (!isStandardSchemaV1(payload.schema)) {
 		invalidPluginDeclaration('[pluxel/core] PluginPart config must implement Standard Schema v1')
 	}
+	assertConfigSecretPlacement(payload.schema)
 	const source = payload.source
 	if (source !== undefined && typeof source !== 'string') {
 		invalidPluginDeclaration('[pluxel/core] PluginPart config source must be a string')

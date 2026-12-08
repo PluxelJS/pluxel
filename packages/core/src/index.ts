@@ -6,6 +6,11 @@ export type {
 	RootContext,
 } from './context/Context'
 export type { CoreExecutionConfig } from './context/plugin-execution'
+export {
+	defineCallContext,
+	type CallContextKey,
+	type CallContextEntry,
+} from './internal/call-context'
 export type { ContextLogger } from './logger/LoggerService'
 export { TinyBaseError } from './tinybase/error'
 export type {
@@ -122,3 +127,19 @@ export {
 
 export { defineServiceRef } from './services/definition'
 export type { ServiceDefinitionAddress } from './services/definition'
+
+export {
+	CONFIG_SCHEMA,
+	secret,
+	type SecretInput,
+	type SecretSchema,
+} from './services/config/secret'
+export {
+	createKeyedReconciler,
+	KeyedItemUnavailableError,
+	type KeyedItemContext,
+	type KeyedReconciler,
+	type KeyedReconcilerOptions,
+	type ReconciledItemStatus,
+	type ReconcileReport,
+} from './plugins/keyed-reconciler'

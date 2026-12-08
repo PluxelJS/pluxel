@@ -13,7 +13,8 @@ import {
 	permContext,
 	type ScopeDef,
 } from '../../src/permissions'
-import { ScopeRegistry, type ScopeRegistration, type ScopeValue } from '../../src/permissions/scope'
+import { scopeIdentity } from '../../src/permissions/definition'
+import { CommittedScopeCatalog } from '../../src/permissions/scope'
 
 const reportsDef = parsePluginDefinitionAddress({
 	entry: { kind: 'package-root', packageName: '@fixture/reports' },
@@ -27,21 +28,6 @@ const slackDef = parsePluginDefinitionAddress({
 	entry: { kind: 'package-root', packageName: '@fixture/slack' },
 	exportName: 'SlackPlugin',
 })
-
-function hostScopes() {
-	const registry = new ScopeRegistry()
-	const byId = new Map<string, ScopeRegistration>()
-	return {
-		registry,
-		register<T extends ScopeValue, K extends string = string>(declaration: ScopeDef<T, K>) {
-			const scope = registry.reserve(declaration)
-			registry.commit(scope)
-			byId.set(scope.scopeId, scope)
-			return scope.key
-		},
-		catalog: () => registry.snapshot(byId),
-	}
-}
 
 describe('permission values', () => {
 	it('formats and parses canonical scope ids bijectively', () => {
@@ -271,96 +257,73 @@ describe('permission values', () => {
 		expect(() => integer.key(3.5)).toThrow(TypeError)
 	})
 
-	it('appends native and static dimensions without changing the original context', () => {
-		const local = hostScopes()
-		const foreign = hostScopes()
-		const {
-			scopes: { guild: guildDef, channel: channelDef },
-		} = definePerm.plugin(discordDef, {
-			scopes: {
-				guild: { type: BigInt },
-				channel: { type: Number },
-			},
-		})
-		const localGuild = local.register(guildDef)
-		const foreignGuild = foreign.register(guildDef)
-		const projectDef = definePerm.plugin(reportsDef, {
+	it('normalizes scope entries and keeps context data independent from a Host', () => {
+		const { guild, channel } = definePerm.plugin(discordDef, {
+			scopes: { guild: { type: BigInt }, channel: { type: Number } },
+		}).scopes
+		const project = definePerm.plugin(reportsDef, {
 			scopes: { project: { type: String } },
 		}).scopes.project
-		const project = local.register(projectDef)
-		const channel = local.register(channelDef)
-		const device = local.register(definePerm.rootScope('discord.device', String))
-		const page = local.register(definePerm.rootScope('report.page', Number))
-		const origin = createContext('discord:42')
-		const context = origin.with([localGuild, 90071992547409921n], [channel, -0]).with(project, 'A')
-		expect(context.subjectKey).toBe('discord:42')
+		const otherProject = definePerm.plugin(reportsDef, {
+			scopes: { project: { type: String } },
+		}).scopes.project
+		const incompatible = definePerm.plugin(discordDef, {
+			scopes: { channel: { type: String } },
+		}).scopes.channel
+
+		const original = createContext('discord:42')
+		const guildEntry = guild.of(90071992547409921n)
+		const context = original.with(guildEntry, channel.of(-0)).with(project, 'A')
 		expect(context.with(channel, 0)).toBe(context)
-		expect(context.with(channelDef, 0)).toBe(context)
+		expect(context.with(otherProject.of('A'))).toBe(context)
+		expect(context.get(otherProject)).toBe('A')
 		expect(context.get(channel)).toBe(0)
-		expect(context.get(channelDef)).toBe(0)
-		expect(context.get(localGuild)).toBe(90071992547409921n)
-		expect(context.get(guildDef)).toBe(90071992547409921n)
+		expect(context.get(guild)).toBe(90071992547409921n)
 		expect(context.toScopes()).toEqual([
 			{ definition: discordDef, key: 'channel', value: '0' },
 			{ definition: discordDef, key: 'guild', value: '90071992547409921' },
 			{ definition: reportsDef, key: 'project', value: 'A' },
 		])
-
-		// Context built purely with static ScopeDef (via .of() and tuple) works offline and resolves lazily.
-		const slackChannelDef = definePerm.plugin(slackDef, {
-			scopes: { channel: { type: String } },
-		}).scopes.channel
-		const staticCtx = createContext('discord:42', {
-			scopes: [channelDef.of(5), slackChannelDef.of('C123')],
-		})
-		expect(staticCtx.get(channelDef)).toBe(5)
-		expect(staticCtx.get(channel)).toBe(5)
-		expect(staticCtx.get(slackChannelDef)).toBe('C123')
-		expect(staticCtx.toScopes()).toEqual([
-			{ definition: discordDef, key: 'channel', value: '5' },
-			{ definition: slackDef, key: 'channel', value: 'C123' },
-		])
-		// Catalog resolves committed static scopes and omits unregistered ones (fail-closed).
-		const catalog = local.catalog()
-		const resolved = catalog.contextValues(staticCtx)
-		expect(resolved.get(catalog.scope(channelDef.scopeId)!.ordinal)).toBe(5)
-		expect(resolved.size).toBe(1)
-		expect(catalog.contextValues(staticCtx)).toBe(resolved)
-
-		// Promoting a static scope to a registered key with same value succeeds; conflicting value throws.
-		expect(staticCtx.with(channel, 5).get(channel)).toBe(5)
-		expect(() => staticCtx.with(channel, 6)).toThrow(/Conflicting value/)
-		expect(() => context.with(channelDef, 1)).toThrow(/Conflicting value/)
-
-		const extended = context.with([device, 'mobile'], [page, 2])
-		expect(extended.get(project)).toBe('A')
-		expect(extended.get(device)).toBe('mobile')
-		expect(extended.get(page)).toBe(2)
-		expect(context.get(device)).toBeUndefined()
-		expect(context.get(page)).toBeUndefined()
+		expect(original.toScopes()).toEqual([])
+		expect(Object.isFrozen(guildEntry)).toBe(true)
 		expect(Object.isFrozen(context)).toBe(true)
 		expect(Object.isFrozen(context.toScopes()[0])).toBe(true)
-		expect(origin.with(foreignGuild, 9n).get(foreignGuild)).toBe(9n)
-		expect(origin.toScopes()).toEqual([])
-		expect(() => context.with(channel, 1)).toThrow(/Conflicting value/)
-		expect(() => context.with(foreignGuild, 9n)).toThrow(TypeError)
-		expect(() => context.get(foreignGuild)).toThrow(TypeError)
-		expect(() => foreign.registry.contextStatus(context)).toThrow(TypeError)
-		expect(() =>
-			createContext('discord:42', {
-				scopes: [
-					[localGuild, 1n],
-					[localGuild, 2n],
-				],
-			}),
-		).toThrow(TypeError)
-		expect(() => context.get({ ...project })).toThrow(TypeError)
+
+		const left = scopeCatalog(channel, guild)
+		const right = scopeCatalog(guild, channel, project)
+		const leftValues = left.contextValues(context)
+		const rightValues = right.contextValues(context)
+		expect(leftValues.size).toBe(2)
+		expect(rightValues.size).toBe(3)
+		expect(leftValues.get(0)).toBe(0)
+		expect(rightValues.get(0)).toBe(90071992547409921n)
+		expect(rightValues.get(2)).toBe('A')
+		expect(left.contextValues(context)).toBe(leftValues)
+		expect(right.contextValues(context)).toBe(rightValues)
+		expect(scopeCatalog(project).contextValues(context).size).toBe(1)
+		expect(() => scopeCatalog(incompatible).contextValues(context)).toThrow(/Conflicting codec/)
+		expect(() => context.get(incompatible)).toThrow(/Conflicting codec/)
+		expect(() => context.with(incompatible, '0')).toThrow(/Conflicting value/)
+		expect(() => context.with(otherProject, 'B')).toThrow(/Conflicting value/)
+		expect(() => createContext('discord:42', { scopes: [guild.of(1n), guild.of(2n)] })).toThrow(
+			/Conflicting value/,
+		)
+	})
+
+	it('rejects forged entries, tuples, contexts and invalid values or options', () => {
+		const guild = definePerm.rootScope('guild', BigInt)
+		const context = createContext('discord:42')
+		expect(() => guild.of('7' as never)).toThrow(/bigint/)
+		expect(() => context.with(guild, '7' as never)).toThrow(/bigint/)
+		expect(() => context.with([guild, 7n] as never)).toThrow(/scope\.of/)
+		expect(() => context.with({ ...guild.of(7n) })).toThrow(/scope\.of/)
+		expect(() => createContext('discord:42', { scopes: [[guild, 7n] as never] })).toThrow(
+			/scope\.of/,
+		)
+		expect(() => context.get({ ...guild })).toThrow(TypeError)
 		expect(Object.isFrozen(permContext.of(context))).toBe(true)
 		expect(() => permContext.of({ ...context })).toThrow(TypeError)
 		expect(() => createContext('before\0after')).toThrow(TypeError)
-		expect(() =>
-			createContext('discord:42', Object.defineProperty({}, 'subject', { value: 'other' })),
-		).toThrow(/Unexpected permission context option: subject/)
 		const extra = { scopes: [] as const, [Symbol('identity')]: 'other' }
 		expect(() => createContext('discord:42', extra)).toThrow(/Unexpected permission context option/)
 		const forgedSignal = Object.defineProperty(Object.create(AbortSignal.prototype), 'aborted', {
@@ -370,15 +333,19 @@ describe('permission values', () => {
 		expect(() => context.withSignal(forgedSignal)).toThrow(TypeError)
 	})
 
-	it('keeps the first cancellation reason while sharing unchanged dimensions', () => {
-		const local = hostScopes()
-		const key = local.register(definePerm.rootScope('project', String))
+	it('keeps the first cancellation reason and reuses resolved scope values', () => {
+		const project = definePerm.rootScope('project', String)
+		const catalog = scopeCatalog(project)
 		const incoming = new AbortController()
 		const deadline = new AbortController()
 		const reason = { source: 'deadline' }
-		const context = createContext('discord:42', { scopes: [[key, 'A']], signal: incoming.signal })
+		const context = createContext('discord:42', {
+			scopes: [project.of('A')],
+			signal: incoming.signal,
+		})
 		const merged = context.withSignal(deadline.signal)
-		expect(merged.get(key)).toBe('A')
+		expect(merged.get(project)).toBe('A')
+		expect(catalog.contextValues(merged)).toBe(catalog.contextValues(context))
 		expect(merged.withSignal(merged.signal!)).toBe(merged)
 		deadline.abort(reason)
 		incoming.abort('upstream')
@@ -387,63 +354,19 @@ describe('permission values', () => {
 		expect(createContext('discord:42', { signal: incoming.signal }).signal?.reason).toBe('upstream')
 	})
 
-	it('expires only abandoned candidate keys and keeps published keys stable', () => {
-		const registry = new ScopeRegistry()
-		const declaration = definePerm.rootScope('project', String)
-		const candidate = registry.reserve(declaration)
-		const peer = registry.reserve(declaration)
-		expect(peer.key).toBe(candidate.key)
-		const context = createContext('discord:42', { scopes: [[candidate.key, 'A']] })
-		expect(registry.contextStatus(context)).toBe('pending')
-		const before = registry.snapshot(new Map())
-		const after = registry.snapshot(new Map([[candidate.scopeId, candidate]]))
-		registry.release(candidate)
-		expect(registry.contextStatus(context)).toBe('pending')
-		registry.commit(peer)
-		expect(registry.contextStatus(context)).toBe('ready')
-		expect(before.scope('project')).toBeUndefined()
-		expect(after.scope('project')?.codec.name).toBe('stringId')
-		registry.release(peer)
-		expect(registry.reserve(declaration).key).toBe(candidate.key)
-		const pending = registry.reserve(definePerm.rootScope('waiting', BigInt))
-		const lost = registry.reserve(definePerm.rootScope('lost', String))
-		const invalid = context.with([pending.key, 1n], [lost.key, 'B'])
-		registry.release(lost)
-		const replacement = registry.reserve(definePerm.rootScope('lost', String))
-		expect(replacement.key).not.toBe(lost.key)
-		expect(() => registry.contextStatus(invalid)).toThrow(/Revoked/)
-		expect(() => invalid.toScopes()).toThrow(/Revoked/)
-		expect(() => createContext('discord:42').with(lost.key, 'B')).toThrow(/Revoked/)
-	})
-
-	it('round-trips canonical management selectors and context DTOs for both root and plugin scopes', () => {
-		const local = hostScopes()
-		const foreign = hostScopes()
+	it('round-trips canonical management selectors and context DTOs across different catalogs', () => {
 		const channelLabel = () => {
 			throw new Error('label must stay cold')
 		}
 		const discordChannel = definePerm.plugin(discordDef, {
-			scopes: {
-				channel: {
-					type: BigInt,
-					label: channelLabel,
-					description: 'Discord channel ID',
-				},
-			},
+			scopes: { channel: { type: BigInt, label: channelLabel, description: 'Discord channel ID' } },
 		}).scopes.channel
 		const slackChannel = definePerm.plugin(slackDef, {
 			scopes: { channel: { type: String } },
 		}).scopes.channel
-		const unregisteredScope = definePerm.plugin(reportsDef, {
-			scopes: { missing: { type: String } },
-		}).scopes.missing
 		const tenant = definePerm.rootScope('tenant', String)
-
-		const localDiscordChannel = local.register(discordChannel)
-		const foreignDiscordChannel = foreign.register(discordChannel)
-		const localSlackChannel = local.register(slackChannel)
-		const localTenant = local.register(tenant)
-		const scopes = local.catalog()
+		const scopes = scopeCatalog(discordChannel, slackChannel, tenant)
+		const otherCatalog = scopeCatalog(tenant, discordChannel, slackChannel)
 
 		expect(scopes.list()).toEqual([
 			{
@@ -454,19 +377,9 @@ describe('permission values', () => {
 				label: channelLabel,
 				description: 'Discord channel ID',
 			},
-			{
-				scopeId: slackChannel.scopeId,
-				definition: slackDef,
-				key: 'channel',
-				codec: 'stringId',
-			},
-			{
-				scopeId: 'tenant',
-				key: 'tenant',
-				codec: 'stringId',
-			},
+			{ scopeId: slackChannel.scopeId, definition: slackDef, key: 'channel', codec: 'stringId' },
+			{ scopeId: 'tenant', key: 'tenant', codec: 'stringId' },
 		])
-		expect(scopes.scope(discordChannel.scopeId)?.label).toBe(channelLabel)
 		expect(scopes.scope({ definition: discordDef, key: 'channel' })?.description).toBe(
 			'Discord channel ID',
 		)
@@ -476,9 +389,8 @@ describe('permission values', () => {
 			scopes.scope(slackChannel.scopeId)!.ordinal,
 		)
 
-		// Offline static selectors work identically to registered selectors and serialize cleanly.
 		const selector = allOf(
-			localTenant.eq('acme'),
+			tenant.eq('acme'),
 			discordChannel.oneOf([10n, 7n, 10n]),
 			slackChannel.eq('C99'),
 		)
@@ -488,32 +400,16 @@ describe('permission values', () => {
 			{ key: 'tenant', values: ['acme'] },
 		]
 		expect(scopes.serialize(selector)).toEqual(dto)
-		expect(scopes.serialize(scopes.selectorFromDto(dto))).toEqual(dto)
-
-		// Duplicate detection across registered and static forms for the same scopeId.
-		expect(() => allOf(localDiscordChannel.eq(7n), discordChannel.eq(8n))).toThrow(
-			/Duplicate scope key/,
-		)
-		expect(() => allOf(selector, localTenant.eq('acme'))).toThrow(/Duplicate scope key/)
-		expect(() => allOf(localTenant.eq('acme'), foreignDiscordChannel.eq(7n))).toThrow(TypeError)
-		expect(() => scopes.serialize(foreignDiscordChannel.eq(7n))).toThrow(TypeError)
-		expect(() => scopes.serialize(unregisteredScope.eq('nope'))).toThrow(/Unknown permission scope/)
-		expect(() => discordChannel.eq('bad' as never)).toThrow(TypeError)
+		expect(otherCatalog.serialize(scopes.selectorFromDto(dto))).toEqual(dto)
+		expect(() => allOf(selector, tenant.eq('acme'))).toThrow(/Duplicate scope key/)
+		expect(() => scopeCatalog(tenant).serialize(selector)).toThrow(/Unknown permission scope/)
 		expect(() => discordChannel.oneOf([])).toThrow(TypeError)
-
 		expect(() =>
 			scopes.selectorFromDto([{ definition: discordDef, key: 'channel', values: ['07'] }]),
 		).toThrow(TypeError)
+		expect(() => scopes.selectorFromDto([dto[0]!, dto[0]!])).toThrow(/Duplicate scope key/)
 		expect(() =>
-			scopes.selectorFromDto([
-				{ definition: discordDef, key: 'channel', values: ['7'] },
-				{ definition: discordDef, key: 'channel', values: ['8'] },
-			]),
-		).toThrow(/Duplicate scope key/)
-		expect(() =>
-			scopes.selectorFromDto([
-				{ definition: discordDef, key: 'channel', values: Array(129).fill('7') },
-			]),
+			scopes.selectorFromDto([{ key: 'tenant', values: Array(129).fill('acme') }]),
 		).toThrow(TypeError)
 
 		const wire = [
@@ -522,96 +418,52 @@ describe('permission values', () => {
 			{ key: 'tenant', value: 'acme' },
 		]
 		const context = scopes.contextFromDto('discord:42', wire)
-		expect(context.get(localDiscordChannel)).toBe(7n)
-		expect(context.get(localSlackChannel)).toBe('C99')
-		expect(context.get(localTenant)).toBe('acme')
+		expect(context.get(discordChannel)).toBe(7n)
+		expect(context.get(slackChannel)).toBe('C99')
+		expect(context.get(tenant)).toBe('acme')
 		expect(context.toScopes()).toEqual(wire)
-		expect(scopes.contextValues(context).get(scopes.scope(discordChannel.scopeId)!.ordinal)).toBe(
-			7n,
-		)
-		expect(scopes.contextValues(context).get(scopes.scope(slackChannel.scopeId)!.ordinal)).toBe(
-			'C99',
-		)
+		expect(otherCatalog.contextValues(context).get(1)).toBe(7n)
+		expect(otherCatalog.contextValues(context).get(2)).toBe('C99')
+		expect(scopes.resource(discordChannel.of(7n))).toEqual(wire[0])
 		expect(() => scopes.contextFromDto('discord:42', [wire[0]!, wire[0]!])).toThrow(/Duplicate/)
 
-		// Plain non-canonical definition copies resolve identically and still trigger duplicate checks.
-		const plainDiscordDef = {
-			entry: { kind: 'package-root' as const, packageName: '@fixture/discord' },
-			exportName: 'DiscordPlugin',
-		}
-		const fromPlain = scopes.contextFromDto('discord:42', [
-			{ definition: plainDiscordDef, key: 'channel', value: '7' },
-			{ key: 'tenant', value: 'acme' },
-		])
-		expect(fromPlain.get(localDiscordChannel)).toBe(7n)
-		expect(fromPlain.get(localTenant)).toBe('acme')
-		expect(() =>
-			scopes.contextFromDto('discord:42', [
-				{ definition: discordDef, key: 'channel', value: '7' },
-				{ definition: plainDiscordDef, key: 'channel', value: '8' },
-			]),
-		).toThrow(/Duplicate/)
+		const copiedResource = { ...wire[0]!, definition: { ...discordDef } }
+		expect(scopes.contextFromDto('discord:42', [copiedResource]).get(discordChannel)).toBe(7n)
+		expect(() => scopes.contextFromDto('discord:42', [wire[0]!, copiedResource])).toThrow(
+			/Duplicate/,
+		)
 	})
 
-	it('promotes inline and overflow deferred static scopes and refreshes across catalogs', () => {
-		const host = hostScopes()
-		const tenantDef = definePerm.rootScope('tenant', String)
-		const channelDef = definePerm.plugin(discordDef, {
-			scopes: { channel: { type: BigInt } },
-		}).scopes.channel
-		const roomDef = definePerm.plugin(slackDef, {
-			scopes: { room: { type: String } },
-		}).scopes.room
-		const projectDef = definePerm.plugin(reportsDef, {
-			scopes: { project: { type: Number } },
-		}).scopes.project
-
-		const tenantKey = host.register(tenantDef)
-		const channelKey = host.register(channelDef)
-		const roomKey = host.register(roomDef)
-		const initialCatalog = host.catalog()
-
-		// 4 deferred scopes exercise #deferredFirst, #deferredSecond, and #deferredRest.
-		const ctx = createContext('discord:42', {
-			scopes: [tenantDef.of('acme'), channelDef.of(7n), roomDef.of('R1'), projectDef.of(9)],
+	it('refreshes ordinal lookups when an additional scope commits', () => {
+		const dimensions = Array.from({ length: 12 }, (_, index) =>
+			definePerm.rootScope(`zone.${index}`, Number),
+		)
+		const moving = dimensions.at(-1)!
+		const context = createContext('discord:42', {
+			scopes: dimensions.map((scope, index) => scope.of(index)),
 		})
-		expect(ctx.get(tenantDef)).toBe('acme')
-		expect(ctx.get(channelDef)).toBe(7n)
-		expect(ctx.get(roomDef)).toBe('R1')
-		expect(ctx.get(projectDef)).toBe(9)
-		expect(ctx.get(tenantKey)).toBe('acme')
-		expect(ctx.get(channelKey)).toBe(7n)
-		expect(ctx.get(roomKey)).toBe('R1')
-
-		// Promote first, second, and overflow deferred scopes independently and verify none are dropped.
-		const promoteFirst = ctx.with(tenantKey, 'acme')
-		expect(promoteFirst.toScopes()).toEqual(ctx.toScopes())
-		expect(promoteFirst.get(channelDef)).toBe(7n)
-		expect(promoteFirst.get(roomDef)).toBe('R1')
-		expect(promoteFirst.get(projectDef)).toBe(9)
-
-		const promoteSecond = ctx.with(channelKey, 7n)
-		expect(promoteSecond.toScopes()).toEqual(ctx.toScopes())
-		expect(promoteSecond.get(tenantDef)).toBe('acme')
-		expect(promoteSecond.get(roomDef)).toBe('R1')
-		expect(promoteSecond.get(projectDef)).toBe(9)
-
-		const promoteRest = ctx.with(roomKey, 'R1')
-		expect(promoteRest.toScopes()).toEqual(ctx.toScopes())
-		expect(promoteRest.get(tenantDef)).toBe('acme')
-		expect(promoteRest.get(channelDef)).toBe(7n)
-		expect(promoteRest.get(projectDef)).toBe(9)
-
-		// Resolve against initial catalog (project offline), then against updated catalog (project online).
-		const before = initialCatalog.contextValues(ctx)
-		expect(before.size).toBe(3)
-		expect(initialCatalog.contextValues(ctx)).toBe(before)
-
-		host.register(projectDef)
-		const nextCatalog = host.catalog()
-		const after = nextCatalog.contextValues(ctx)
-		expect(after.size).toBe(4)
-		expect(after.get(nextCatalog.scope(projectDef.scopeId)!.ordinal)).toBe(9)
-		expect(nextCatalog.contextValues(ctx)).toBe(after)
+		const before = scopeCatalog(...dimensions.slice(0, -1))
+		const after = scopeCatalog(...dimensions)
+		expect(before.contextValues(context).size).toBe(11)
+		expect(before.contextValues(context).get(11)).toBeUndefined()
+		expect(after.contextValues(context).size).toBe(12)
+		expect(after.contextValues(context).get(11)).toBe(11)
+		expect(context.with(moving, 11)).toBe(context)
 	})
 })
+
+function scopeCatalog(...scopes: readonly ScopeDef<any>[]) {
+	return new CommittedScopeCatalog(
+		new Map(
+			scopes.map((scope, ordinal) => [
+				scope.scopeId,
+				{
+					scope: scopeIdentity(scope),
+					ordinal,
+					label: scope.label,
+					description: scope.description,
+				},
+			]),
+		),
+	)
+}

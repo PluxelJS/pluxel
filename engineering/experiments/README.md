@@ -4,7 +4,6 @@
 
 | 实验                                                 | 问题                                                                |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
-| [tsgo Plugin inputs](tsgo-plugin-inputs/README.md)   | protected DSL、生成配置输入类型和 LSP 提示能否正确关联              |
 | [tsgo Content Mapper](tsgo-content-mapper/README.md) | 非标准源码输入在语言服务中的映射与诊断边界                          |
 | [Elysia declarations](elysia-declarations/README.md) | 独立安装下的泛型声明兼容性与最小复现                                |
 | [Command 的 Cap’n Web 调用链](command-pipeline.mjs)  | 能否一次 POST 串起三个命令，以及在同一 WebSocket 上按结果决定下一步 |

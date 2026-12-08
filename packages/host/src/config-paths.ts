@@ -93,3 +93,33 @@ export function removeConfigPaths(
 	}
 	return changed
 }
+
+export function configValueAt(value: unknown, path: readonly string[]): unknown {
+	for (const key of path) value = isConfigObject(value) ? value[key] : undefined
+	return value
+}
+
+export function setConfigPath(
+	value: Record<string, unknown>,
+	path: readonly string[],
+	input: unknown,
+): void {
+	for (const key of path.slice(0, -1)) {
+		const next = value[key]
+		value[key] = isConfigObject(next) ? { ...next } : Object.create(null)
+		value = value[key] as Record<string, unknown>
+	}
+	value[path.at(-1)!] = input
+}
+
+/** Remove the atomic value while retaining its containing configuration entry. */
+export function omitConfigPath(value: Record<string, unknown>, path: readonly string[]): void {
+	for (const key of path.slice(0, -1)) {
+		const child = value[key]
+		if (!isConfigObject(child)) return
+		const copy = { ...child }
+		value[key] = copy
+		value = copy
+	}
+	delete value[path.at(-1)!]
+}

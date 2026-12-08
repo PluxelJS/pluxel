@@ -1,6 +1,6 @@
 import { formatPluginNodeReference, BasePlugin, Plugin } from '@pluxel/core'
 import { createPluginLogPolicyStore } from '@pluxel/core/logging'
-import { createHost, type HostDocumentStorage } from '@pluxel/host'
+import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
@@ -26,7 +26,7 @@ const start = { address: fork, command: 'start' } as const
 
 it('keeps a running fork in place when its configuration document is read-only', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		services: [managementAccess(), management()],
 		document: {
 			readOnly: true,
@@ -72,7 +72,7 @@ it.each(['configuration', 'log policy'] as const)(
 			},
 		}
 		await using host = await createHost({
-			plugins: [{ plugin: Archive }],
+			plugins: [plugin(Archive)],
 			services: [managementAccess(), management()],
 			document: metadata === 'configuration' ? { storage: () => storage } : undefined,
 			coreConfig:
@@ -164,7 +164,7 @@ it('rejects a configuration write queued during removal before the same fork is 
 		},
 	}
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		services: [managementAccess(), management()],
 		document: { storage: () => storage },
 	})
@@ -198,7 +198,7 @@ class FailingDrain extends BasePlugin {
 
 it('returns a removed fork with its drain issue still present in the receipt', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: FailingDrain }],
+		plugins: [plugin(FailingDrain)],
 		services: [managementAccess(), management()],
 	})
 	await host.start()
@@ -225,7 +225,7 @@ it('returns a removed fork with its drain issue still present in the receipt', a
 
 it('validates initial fork configuration over RPC before persisting its policy', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
+		plugins: [plugin(Archive)],
 		services: [managementAccess(), management()],
 	})
 	await host.start()

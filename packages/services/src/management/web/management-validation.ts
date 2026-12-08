@@ -770,6 +770,7 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
+			'unlock_required',
 			'definition_unavailable',
 			'not_forkable',
 			'consumer_unavailable',
@@ -1623,6 +1624,7 @@ const CONFIG_VALUE_FIELDS = [
 	'sources',
 	'shadowedPaths',
 	'managedRevision',
+	'secrets',
 ] as const
 const INPUT_MODES = ['declared-only', 'declared-first', 'saved-first'] as const
 
@@ -1644,6 +1646,30 @@ function configValue(value: Record<string, unknown>) {
 function configRecord(input: unknown, label: string): RuntimeJsonObject {
 	return parseConfigPortableData(object(input, label), label) as RuntimeJsonObject
 }
+function configSecrets(input: unknown): readonly import('@pluxel/host').HostConfigSecret[] {
+	const paths = new Set<string>()
+	return Object.freeze(
+		array(input, 'config result.secrets').map((entry) => {
+			const value = object(entry, 'config credential')
+			shape(value, ['path', 'source', 'readonly'], ['name'], 'config credential')
+			const path = parseConfigFieldPathSegments(value.path, 'config credential path')
+			const key = JSON.stringify(path)
+			if (paths.has(key)) fail('config result.secrets contains duplicate paths')
+			paths.add(key)
+			return Object.freeze({
+				path,
+				source: literal(
+					value.source,
+					['env', 'file', 'sealed', 'code', 'saved'],
+					'credential source',
+				),
+				...(value.name === undefined ? {} : { name: text(value.name, 'credential source name') }),
+				readonly: boolean(value.readonly, 'config credential.readonly'),
+			})
+		}),
+	)
+}
+
 function configInput(value: Record<string, unknown>) {
 	const managedRevision = text(value.managedRevision, 'config result.managedRevision')
 	if (!managedRevision) fail('config result.managedRevision must not be empty')
@@ -1656,6 +1682,7 @@ function configInput(value: Record<string, unknown>) {
 				: configRecord(value.managedInput, 'config result.managedInput'),
 		effectiveInput: configRecord(value.effectiveInput, 'config result.effectiveInput'),
 		sources: configSources(value.sources),
+		secrets: configSecrets(value.secrets),
 		shadowedPaths: Object.freeze(
 			array(value.shadowedPaths, 'config result.shadowedPaths').map((path) =>
 				parseConfigFieldPathSegments(path, 'shadowed path'),
@@ -1748,6 +1775,7 @@ function configFailure(value: Record<string, unknown>): ConfigResult {
 			'node_unavailable',
 			'config_not_found',
 			'mutation_rejected',
+			'unlock_required',
 			'revision_conflict',
 			'persistence_failed',
 		],
@@ -1965,6 +1993,7 @@ function removeForkFailure(value: Record<string, unknown>): RemoveForkResult {
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
+			'unlock_required',
 			'graph_rejected',
 			'fork_referenced',
 			'mutation_rejected',
@@ -2315,7 +2344,7 @@ export function parseVaultMetadata(input: unknown): import('@pluxel/core/vault')
 							revision: nonNegativeInteger(row.revision, 'revision'),
 							writable: boolean(row.writable, 'writable'),
 							exists: boolean(row.exists, 'exists'),
-							source: literal(row.source, ['kv', 'env', 'file'], 'source'),
+							source: literal(row.source, ['kv', 'env', 'file', 'code'], 'source'),
 						})
 					}),
 				)

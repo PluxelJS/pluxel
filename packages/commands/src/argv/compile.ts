@@ -1,12 +1,8 @@
 import { cloneJsonValue } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
 import { schemaReferences, type JsonSchema } from '../schema-references'
-import {
-	CommandError,
-	type AnyCommand,
-	type CommandDescriptor,
-	type CommandContext,
-} from '../types'
+import { CommandConfigError } from '../failures'
+import type { AnyCommand, CommandDescriptor, CommandContext } from '../types'
 import type {
 	ArgvBinding,
 	ArgvCommandDescriptor,
@@ -40,7 +36,7 @@ const parameterNamePattern = /^[a-z0-9][a-z0-9_-]*$/i
 export function compileMount<I>(
 	command: CommandDescriptor,
 	overrides?: ArgvMountOptions<I>,
-	absolutePath?: readonly [string, string],
+	absolutePath?: readonly string[],
 ): CompiledLayout {
 	const mount = overrides === undefined ? {} : (cloneJsonValue(overrides) as ArgvMountOptions<I>)
 	checkFields(command.name, 'overrides', mount, ['routes', 'description', 'cli'])
@@ -65,7 +61,7 @@ export function compileLayout<I>(
 	command: CommandDescriptor,
 	binding: ArgvBinding<I>,
 	description = command.description,
-	absolutePath?: readonly [string, string],
+	absolutePath?: readonly string[],
 ): CompiledLayout {
 	checkFields(command.name, 'cli', binding, ['routes', 'options', 'positionals', 'tail'])
 	if (typeof description !== 'string' || !description.trim() || description.length > 4000)
@@ -442,8 +438,8 @@ export function configError(
 	command: string,
 	field?: string,
 	reason?: string,
-): CommandError<'COMMAND_CONFIG'> {
-	return new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+): CommandConfigError {
+	return new CommandConfigError({
 		message,
 		details: { command, ...(field ? { field } : {}), ...(reason ? { reason } : {}) },
 	})

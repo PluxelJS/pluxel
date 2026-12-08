@@ -245,16 +245,16 @@ export async function renderSnapshots(
 		requests.push({ root, sourceRevision: stagedSnapshot.diskRevision })
 	}
 	await writeFile(join(job, 'requests.json'), json(requests))
-	const { createHost } = await import('@pluxel/host')
+	const { createHost, plugin } = await import('@pluxel/host')
 	const { FontsPlugin } = await import('@pluxel/plugin-fonts')
 	const { TypstPlugin } = await import('@pluxel/plugin-typst')
 	const { nodeModules } = await import('@pluxel/services/node')
 	const { ReportRenderPlugin } = await import('./index.ts')
 	const host = await createHost({
 		plugins: [
-			{ plugin: FontsPlugin, config: { files: fonts, maxFontBytes: 64 * 1024 * 1024 } },
-			{ plugin: TypstPlugin },
-			{ plugin: ReportRenderPlugin, autoStart: true, config: { job, entry } },
+			plugin(FontsPlugin, { config: { files: fonts, maxFontBytes: 64 * 1024 * 1024 } }),
+			plugin(TypstPlugin),
+			plugin(ReportRenderPlugin, { autoStart: true, config: { job, entry } }),
 		],
 		services: [
 			nodeModules({

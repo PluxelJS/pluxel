@@ -1,4 +1,4 @@
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { elysia, createElysiaHandler } from '@pluxel/services/elysia'
 import { describe, expect, it } from 'vitest'
 import { HttpPlugin } from '@example/http-plugin'
@@ -8,8 +8,8 @@ describe('HttpPlugin', () => {
 	it('exposes a validated Todo API backed by a required Plugin dependency', async () => {
 		const host = await createHost({
 			plugins: [
-				{ plugin: HttpPlugin },
-				{ plugin: TodoPlugin, config: { maxItems: 2, seedTitle: 'First task' } },
+				plugin(HttpPlugin),
+				plugin(TodoPlugin, { config: { maxItems: 2, seedTitle: 'First task' } }),
 			],
 			services: [elysia()],
 		})

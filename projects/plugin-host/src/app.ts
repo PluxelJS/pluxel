@@ -1,5 +1,5 @@
 import * as nativeFs from 'node:fs'
-import { defineHostApplication, type HostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication, type HostApplication } from '@pluxel/host'
 import { resolveHostEnv } from '@pluxel/host/environment'
 import { servicesPreset } from '@pluxel/services/preset'
 import { permissions } from '@pluxel/services/permissions'
@@ -60,41 +60,38 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 	return {
 		name: 'pluxel-architecture-lab',
 		plugins: [
-			{ plugin: BotWorkspacePlugin, autoStart: true },
-			{ plugin: TelegramBotPlugin, autoStart: true },
-			{ plugin: DiscordBotPlugin, autoStart: true },
-			{ plugin: WeComBotPlugin, autoStart: true },
-			{ plugin: PackageManagerPlugin, autoStart: true, config: { rootDir: managedPackagesRoot } },
-			{ plugin: Permissions, autoStart: true },
-			{ plugin: ModerationDemoPlugin, autoStart: true },
-			{ plugin: ReportPermissionsShowcasePlugin, autoStart: true },
-			{ plugin: BillingDemoPlugin, autoStart: true },
-			{ plugin: DeployOpsDemoPlugin, autoStart: true },
-			{ plugin: BotAutomationDemoPlugin, autoStart: true },
-			{ plugin: KnowledgeBaseDemoPlugin, autoStart: true },
-			{ plugin: SecurityAdminDemoPlugin, autoStart: true },
-			{ plugin: PermissionsShowcasePlugin, autoStart: true },
-			{ plugin: AuthPlugin, autoStart: true },
-			{ plugin: VaultAdminPlugin, autoStart: true },
-			{ plugin: MemoryCacheBackendPlugin, autoStart: true },
-			{ plugin: CachePlugin, autoStart: true },
-			{
-				plugin: OtelPlugin,
+			plugin(BotWorkspacePlugin, { autoStart: true }),
+			plugin(TelegramBotPlugin, { autoStart: true }),
+			plugin(DiscordBotPlugin, { autoStart: true }),
+			plugin(WeComBotPlugin, { autoStart: true }),
+			plugin(PackageManagerPlugin, { autoStart: true, config: { rootDir: managedPackagesRoot } }),
+			plugin(Permissions, { autoStart: true }),
+			plugin(ModerationDemoPlugin, { autoStart: true }),
+			plugin(ReportPermissionsShowcasePlugin, { autoStart: true }),
+			plugin(BillingDemoPlugin, { autoStart: true }),
+			plugin(DeployOpsDemoPlugin, { autoStart: true }),
+			plugin(BotAutomationDemoPlugin, { autoStart: true }),
+			plugin(KnowledgeBaseDemoPlugin, { autoStart: true }),
+			plugin(SecurityAdminDemoPlugin, { autoStart: true }),
+			plugin(PermissionsShowcasePlugin, { autoStart: true }),
+			plugin(AuthPlugin, { autoStart: true }),
+			plugin(VaultAdminPlugin, { autoStart: true }),
+			plugin(MemoryCacheBackendPlugin, { autoStart: true }),
+			plugin(CachePlugin, { autoStart: true }),
+			plugin(OtelPlugin, {
 				autoStart: true,
 				config: { otlp: [], prometheus: { path: '/showcase/metrics' } },
-			},
-			{ plugin: MemoryRatesBackendPlugin, autoStart: true },
-			{ plugin: RatesPlugin, autoStart: true },
-			{ plugin: RedisPlugin },
-			{ plugin: RedisCacheBackendPlugin },
-			{ plugin: RedisRatesBackendPlugin },
-			{
-				plugin: S3Plugin,
+			}),
+			plugin(MemoryRatesBackendPlugin, { autoStart: true }),
+			plugin(RatesPlugin, { autoStart: true }),
+			plugin(RedisPlugin),
+			plugin(RedisCacheBackendPlugin),
+			plugin(RedisRatesBackendPlugin),
+			plugin(S3Plugin, {
 				autoStart: true,
 				config: {
-					buckets: [
-						{
-							id: 'drafts',
+					buckets: {
+						drafts: {
 							backend: {
 								type: 'local',
 								rootDir: localStorageRoot,
@@ -102,8 +99,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 								syncWrites: true,
 							},
 						},
-						{
-							id: 'releases',
+						releases: {
 							backend: {
 								type: 'local',
 								rootDir: localStorageRoot,
@@ -111,18 +107,17 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 								syncWrites: true,
 							},
 						},
-					],
+					},
 				},
-			},
-			{ plugin: FontsPlugin, autoStart: true },
-			{ plugin: CanvasPlugin, autoStart: true },
-			{ plugin: EChartsPlugin, autoStart: true },
-			{ plugin: TakumiPlugin, autoStart: true },
-			{ plugin: TakumiMarkdownPlugin, autoStart: true },
-			{ plugin: TypstPlugin, autoStart: true },
-			{ plugin: ReportStudioPlugin, autoStart: true },
-			{
-				plugin: ConfigPartsShowcasePlugin,
+			}),
+			plugin(FontsPlugin, { autoStart: true }),
+			plugin(CanvasPlugin, { autoStart: true }),
+			plugin(EChartsPlugin, { autoStart: true }),
+			plugin(TakumiPlugin, { autoStart: true }),
+			plugin(TakumiMarkdownPlugin, { autoStart: true }),
+			plugin(TypstPlugin, { autoStart: true }),
+			plugin(ReportStudioPlugin, { autoStart: true }),
+			plugin(ConfigPartsShowcasePlugin, {
 				autoStart: true,
 				config: {
 					cache: { ttlSeconds: 120 },
@@ -130,7 +125,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 						webhook: { endpoint: 'https://hooks.pluxel.local/v1/events' },
 					},
 				},
-			},
+			}),
 		],
 		sources: [
 			{

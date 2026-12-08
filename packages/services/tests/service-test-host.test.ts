@@ -1,3 +1,4 @@
+import { fromSecret, plugin } from '@pluxel/host'
 import { parseDeploymentDocument } from '@pluxel/host/internal'
 import { ElysiaApp, elysia } from '@pluxel/services/elysia'
 import { pluginDefinitionIndexKey, parsePluginNodeAddress, BasePlugin, Plugin } from '@pluxel/core'
@@ -73,13 +74,8 @@ describe('service test host', () => {
 	it('injects read-only Vault records through the public test host with Plugin node isolation', async () => {
 		await using host = await createTestHost({
 			coreConfig: { vault: { backend: 'bindings' } },
-			vaultBindings: [
-				{
-					owner: ForkableFixture.nodeAddress(),
-					key: 'primary',
-					value: { token: 'test-token' },
-					source: 'env',
-				},
+			plugins: [
+				plugin(ForkableFixture, { vault: { primary: fromSecret({ token: 'test-token' }) } }),
 			],
 		})
 		const [owner, fork] = await host.start([
@@ -89,7 +85,7 @@ describe('service test host', () => {
 		expect(await owner.ctx.vault.kv().get('primary')).toMatchObject({
 			exists: true,
 			value: { token: 'test-token' },
-			source: 'env',
+			source: 'code',
 			writable: false,
 		})
 		expect(await fork.ctx.vault.kv().get('primary')).toMatchObject({ exists: false })

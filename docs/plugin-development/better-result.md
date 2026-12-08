@@ -67,29 +67,7 @@ async function registerAccount(input: AccountInput) {
 
 ## Command 指令中的使用
 
-命令处理函数返回 `Result`。通用业务拒绝可用 `@pluxel/commands` 的 `CommandRejectedError`，并给出稳定的 `reason`。
-
-```ts no-twoslash
-import { CommandRejectedError, defineCommand, Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
-
-export const readNoteCommand = defineCommand({
-	name: 'notes.read',
-	description: '读取指定笔记的内容',
-	input: obj({ id: Type.String() }),
-	execute({ id }) {
-		if (id !== 'demo') {
-			return Result.err(
-				new CommandRejectedError({
-					reason: 'not_found',
-					message: `找不到笔记 ${id}`,
-				}),
-			)
-		}
-		return Result.ok({ id, title: '示例笔记' })
-	},
-})
-```
+命令处理函数用 `@pluxel/core/better-result` 的 `Result` 返回结果。通用业务拒绝可用 `@pluxel/commands/pluxel` 的 `CommandRejectedError`，并给出稳定的 `reason`。在 `commandSpec(...)` 的 `errors` 中声明领域错误，调用方可用错误类的 `.is()` 或 `_tag` 分支。
 
 Host 命令可以在静态定义中用 `errors: [ProjectNotFound]` 声明领域错误类。像报表导出一样，处理函数可直接返回业务方法的 Result，进程内调用方取得原错误实例。[报表定义与执行](../plugins/permissions.md#在业务方法中裁决)
 

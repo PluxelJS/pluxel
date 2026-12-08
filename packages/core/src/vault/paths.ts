@@ -28,10 +28,16 @@ export function ownerNamespace(
 	return name === undefined ? base : `${base}~${encodeURIComponent(name)}`
 }
 
+export function validatePublicNamespace(name: string | undefined): void {
+	if (name === undefined) return
+	validateKey(name)
+	if (name.startsWith('$')) throw new VaultError('INVALID_CONFIG', 'Vault namespace is reserved.')
+}
+
 export function namespaceFrom(ctx: PluxelContext, options?: VaultNamespaceOptions): string {
 	const address = ctx.pluginInfo?.nodeAddress
 	const name = options?.namespace
-	if (name !== undefined) validateKey(name)
+	validatePublicNamespace(name)
 	if (!address) return name === undefined ? 'default' : 'host~' + encodeURIComponent(name)
 	let base = ownerNamespaces.get(ctx)
 	if (base === undefined) {

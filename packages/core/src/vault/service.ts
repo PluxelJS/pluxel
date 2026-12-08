@@ -240,6 +240,11 @@ export class VaultService {
 		return this.ready
 	}
 
+	async hasConfigState(id: string): Promise<boolean> {
+		if (this.mount) return vaultIo(() => this.mount!.hasState(id))
+		return this.backend === 'sealed' && (!this.opened || this.release?.namespaces.has(id) === true)
+	}
+
 	async describe(): Promise<VaultAdminState> {
 		this.assertOpen()
 		const info = await this.mount?.inspect()
@@ -550,7 +555,10 @@ export class VaultService {
 
 	private snapshot(id: string, state: NamespaceState, key: string): VaultRecordSnapshot {
 		const bound = this.overlays.get(id)?.get(key)
-		if (bound) return bound
+		if (bound)
+			return bound.exists && bound.value instanceof Uint8Array
+				? Object.freeze({ ...bound, value: bound.value.slice() })
+				: bound
 		return Object.freeze({
 			key,
 			revision: state.revisions[key] ?? 0,

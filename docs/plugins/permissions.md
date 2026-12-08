@@ -12,10 +12,9 @@ description: 声明业务动作，从可信入口传递身份，在读取或修�
 ```ts
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
-import { definePerm, Perm, permContext } from '@pluxel/services/permissions'
-import { Commands, defineCommands } from '@pluxel/services/commands'
-import { ForbiddenError } from '@pluxel/commands'
-import { obj, Type } from '@pluxel/commands/typebox'
+import { definePerm, ForbiddenError, Perm, permContext } from '@pluxel/services/permissions'
+import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Type } from '@pluxel/commands/typebox'
 import { ReportStore } from './report-store'
 
 export class ProjectNotFound extends TaggedError('ProjectNotFound')<{
@@ -25,8 +24,21 @@ export class ProjectNotFound extends TaggedError('ProjectNotFound')<{
 
 @Plugin()
 export class Reports extends BasePlugin {
+	static readonly perms = definePerm.plugin(Reports, {
+		scopes: {
+			project: { type: String, label: '报表项目' },
+		},
+		actions: {
+			export: {
+				label: '导出明细',
+				description: '导出报表明细',
+				defaultEffect: 'deny',
+				scopes: ['project'],
+			},
+		},
+	})
+
 	private readonly perm = this.ctx.service(Perm)
-	private readonly perms = this.perm.register(reportPerms)
 
 	constructor(private readonly store: ReportStore) {
 		super()
@@ -34,8 +46,8 @@ export class Reports extends BasePlugin {
 
 	async exportDetails(project: string, caller: Perm.Context) {
 		const allowed = await this.perm.can(
-			this.perms.actions['report.export-details'],
-			caller.with(this.perms.scopes.project, project),
+			Reports.perms.actions.export,
+			caller.with(Reports.perms.scopes.project, project),
 		)
 		if (!allowed) return Result.err(new ForbiddenError({ message: '无权导出此项目' }))
 
@@ -47,44 +59,29 @@ export class Reports extends BasePlugin {
 	}
 
 	protected override init() {
-		return this.ctx
+		this.perm.register(Reports.perms)
+		this.ctx
 			.service(Commands)
-			.register(reportCommands['report.export'], ({ project }, ctx) =>
+			.register(reportCommands.export, ({ project }, ctx) =>
 				this.exportDetails(project, ctx.caller),
 			)
 	}
 }
 
-export const reportPerms = definePerm.plugin(Reports, {
-	scopes: {
-		project: {
-			type: String,
-			label: '报表项目',
-			description: '按项目隔离导出与查看权限',
-		},
-	},
-	actions: {
-		'report.export-details': {
-			label: '导出明细',
-			description: '导出报表明细',
-			defaultEffect: 'deny',
-			scopes: ['project'],
-		},
-	},
-})
-
-export const reportCommands = defineCommands.plugin(Reports, {
-	'report.export': {
+export const reportCommands = definePluginCommands(Reports, {
+	export: commandSpec({
 		description: '导出一个项目的明细',
-		input: obj({ project: Type.String() }),
+		input: Type.Object({ project: Type.String() }),
 		output: Type.Array(Type.String()),
 		context: { caller: permContext },
 		errors: [ProjectNotFound],
-	},
+	}),
 })
 ```
 
-用 `scopes` 和 `actions` 的属性名声明持久化标识。属性名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。`perm.register(pluginDecl)` 在字段初始化或 `init()` 中一次登记本代声明，返回按同名属性索引的句柄，可以传给需要它们的 Part。登记由 Host 在该代提交时发布。准备失败时收回本代登记，并存的同定义 fork 须使用一致的声明。
+用 `scopes` 和 `actions` 的属性名声明持久化标识。新声明优先采用 `project`、`export` 这类节点内短名。属性名由小写字母、数字、`_` 和 `-` 组成，可用 `.` 分段。类内可用 `static readonly perms` 就近声明。使用模块变量时，把 `definePerm.plugin(Reports, …)` 放在类初始化之后。
+
+`perm.register(declaration)` 在字段初始化或 `init()` 中一次登记本代声明，返回值为 `void`。Host 在该代提交时发布登记。准备失败时收回本代登记，并存的同定义 fork 须使用一致的声明。
 
 动作按 `(definition, action)` 标识，插件维度按 `(definition, key)` 标识。`scopeId` 的文本形式为 `"<pluginDefRef>#<key>"`。两个插件各自声明的 `channel` 可以同时用于一个策略。动作的可选 `scopes` 可以引用本插件的维度名和其他插件导出的静态 `ScopeDef`，供 Workbench 推荐维度。
 
@@ -94,7 +91,7 @@ export const reportCommands = defineCommands.plugin(Reports, {
 
 ## 从可信入口传入身份
 
-适配器在本代初始化时登记 `discordPerms`。通过 `attachTo` 接入运行中的插件时，可以传递返回的 `scopes.channel`，接入的有效期由双方的生命周期管理。下面在事件处理函数中依据已验证的用户和频道构造 `caller`。作业入口从自身配置读取 `subjectKey` 和资源维度。
+适配器在本代初始化时登记 `discordPerms`。消费方可以导入静态 `discordChannel`，或通过 `attachTo` 接入运行中的插件。接入的有效期由双方的生命周期管理。下面在事件处理函数中依据已验证的用户和频道构造 `caller`。作业入口从自身配置读取 `subjectKey` 和资源维度。
 
 ```ts
 import { createContext, definePerm } from '@pluxel/services/permissions'
@@ -107,7 +104,6 @@ const discordPerms = definePerm.plugin(DiscordAdapter, {
 export const discordChannel = discordPerms.scopes.channel
 export const discordSubject = definePerm.subject('discord', BigInt)
 
-// 既可用已注册的 ScopeKey，也可直接用静态 ScopeDef（.of() 带类型校验）
 const caller = createContext(discordSubject.key(verifiedEvent.userId), {
 	scopes: [discordChannel.of(verifiedEvent.channelId)],
 	signal: verifiedEvent.signal,
@@ -124,11 +120,7 @@ import { permContext } from '@pluxel/services/permissions'
 import { ProjectNotFound, reportCommands } from './reports'
 
 const context = [permContext.of(caller)] as const
-const res = await directory.execute(
-	reportCommands['report.export'],
-	{ project: projectId },
-	{ context },
-)
+const res = await directory.execute(reportCommands.export, { project: projectId }, { context })
 if (res.isErr()) {
 	if (ProjectNotFound.is(res.error)) return verifiedEvent.reply(`项目 ${res.error.project} 不存在`)
 	return verifiedEvent.reply(res.error.message)
@@ -138,25 +130,27 @@ return verifiedEvent.replyFile(res.value)
 
 `subjectKey` 和字符串值须非空、良构且无 NUL。`definePerm.subject` 以不带 `:` 的前缀生成规范键，例如 `'discord:42'`，`.parse()` 在前缀或编码不匹配时返回 `undefined`。`String`、安全整数 `Number` 及 `BigInt` 都可用作维度。数值的 wire 值用规范十进制文本，`-0` 归一为 `0`。
 
-`context.with(scopeRef, value)` 或 `context.with(scopeRef.of(value), ...)` 返回追加维度后的上下文，`scopeRef` 同时接受已注册 `Perm.ScopeKey` 与静态 `ScopeDef`。同维度同规范值幂等，异值、假键和跨 Host 键抛 `TypeError`。`get(scopeRef)` 保持值类型，`toScopes()` 在传输或审计时生成按 `scopeId` 排序的 `{ definition?, key, value: string }` 列表。`withSignal(signal)` 合并取消并传播原始原因。
+`createContext(subjectKey, { scopes: [scope.of(value)] })` 用静态 `ScopeDef` 构造作用域条目。`context.with(scope, value)` 追加一个维度，`context.with(scope.of(value), ...)` 追加多个维度。重复添加同一维度与规范值会复用原上下文，冲突值和伪造条目抛 `TypeError`。`get(scope)` 返回该维度的原生类型或 `undefined`，匹配到同名但类型不同的维度时抛 `TypeError`。`toScopes()` 生成按 `scopeId` 排序的 `{ definition?, key, value: string }` 列表，供传输或审计。`withSignal(signal)` 合并取消并传播原始原因。
+
+同一上下文可用于采用对应维度的多个 Host。每个 Host 只投影自己的目录中已登记的维度，并拒绝与登记类型冲突的维度。
 
 ## 装配与裁决状态
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { Permissions } from '@pluxel/plugin-permissions'
 import { permissions } from '@pluxel/services/permissions'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Reports } from './reports'
-import { commands } from '@pluxel/services/commands'
+import { commands } from '@pluxel/commands/pluxel'
 import { ReportStore } from './report-store'
 
 export default defineHostApplication(() => ({
 	plugins: [
-		{ plugin: Permissions, autoStart: true },
-		{ plugin: ReportStore, autoStart: true },
-		{ plugin: Reports, autoStart: true },
+		plugin(Permissions, { autoStart: true }),
+		plugin(ReportStore, { autoStart: true }),
+		plugin(Reports, { autoStart: true }),
 	],
 	services: [sqlite(libsql({ directory: './data/sqlite' })), permissions(), commands()],
 }))
@@ -165,7 +159,7 @@ export default defineHostApplication(() => ({
 | 安装                                                     | 合法且已提交的动作                                                     |
 | -------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `permissions()` 或 `{ mode: 'provider' }`                | 采用已提交且已就绪的引擎。缺席、撤回及恢复期间报告 `NOT_READY`。       |
-| `permissions({ mode: 'allow-all' })`                     | 显式放行，仍校验身份、句柄、取消及代际。                               |
+| `permissions({ mode: 'allow-all' })`                     | 显式放行，仍校验身份、动作定义、取消及代际。                           |
 | `permissions({ mode: 'default-effect', superSubjects })` | 用声明的默认效果裁决，显式超级主体可放行。`superSubjects` 省略时为空。 |
 
 应用在装配期通过 `permissions({ scopes: [definePerm.rootScope('tenant', String)] })` 登记跨插件共享的全局维度。各方用同一个静态定义构造情境和选择器，应使用与策略中已有维度一致的键和类型。
@@ -174,13 +168,13 @@ export default defineHostApplication(() => ({
 
 自定义策略提供方实现 `PermissionEngine.Runtime` 的 `can` 和 `access`，还可提供同步的 `cached.can` 或 `cached.access`。[引擎接纳与缓存读取](https://github.com/PluxelJS/pluxel/blob/main/engineering/HOST.md#权限目录与引擎)
 
-`await perm.can(target, context)` 返回当前是否放行。`target` 既可以是本插件注册的 `Perm.Handle`（零查表热路径），也可以是通过 `import` 或 `attachTo` 传入的跨插件静态 `ActionDef`（按 `catalogRevision` 在 `WeakMap` 缓存，目标插件未启动时返回 `false`）。本代已撤回的真句柄返回 `false`，伪造值或错误 Host 的上下文抛 `TypeError`。插件代际提交前或引擎暂不可用时抛 `PermissionEngineError`，其 `code` 为 `NOT_READY`。过载和多次跨越版本分别报告 `OVERLOADED`、`POLICY_BUSY`。
+`await perm.can(action, context)` 用静态 `ActionDef` 检查已提交的动作。调用者运行代结束或目标动作离线时返回 `false`，重启后同一个定义会解析到当前登记。伪造的动作、上下文和已登记维度的类型冲突抛 `TypeError`。代际提交前或引擎暂不可用时，`PermissionEngineError.reason` 为 `NOT_READY`。过载和多次跨越版本分别报告 `OVERLOADED` 和 `POLICY_BUSY`。
 
-业务方法可按产品契约处理拒绝，例如报表方法返回 `ForbiddenError`。通过 `permContext` 调用时，Host 将已合成的取消信号传给权限检查，并将未处理的 `PermissionEngineError` 映射为 `DependencyError`。直接调用方法可按 `PermissionEngineError` 或取消原因处理。
+业务方法可按产品契约处理拒绝，例如报表方法返回由 `@pluxel/services/permissions` 提供的 `ForbiddenError`。通过 `permContext` 调用时，Host 将已合成的取消信号传给权限检查，并将未处理的 `PermissionEngineError` 映射为 `DependencyError`。直接调用方法可用 `PermissionEngineError.is(error)` 判别引擎错误，或处理原始取消原因。
 
-在同一主体和资源范围内检查多个动作，先取 `const access = await perm.access(context)`。后续判断同步复用同一策略和目录版本。`access.can(handle)` 检查一个动作，`access.canAll(handles)` 要求全部允许，`access.canAny(handles)` 要求至少一个允许。后二者对空数组分别返回 `true` 和 `false`。`access.checkMany(handles)` 按输入顺序返回各动作的布尔值，`access.filterAllowed(items, item => item.handle)` 保留获准的原始项。动作数组有缺项或含其他运行代的句柄时抛 `TypeError`。
+在同一主体和资源范围内检查多个动作，先取 `const access = await perm.access(context)`。后续判断同步复用同一策略和目录版本。`access.can(action)` 检查一个动作，`access.canAll(actions)` 要求全部允许，`access.canAny(actions)` 要求至少一个允许。后二者对空数组分别返回 `true` 和 `false`。`access.checkMany(actions)` 按输入顺序返回各动作的布尔值，`access.filterAllowed(items, item => item.action)` 保留获准的原始项。动作数组缺项或包含伪造值时抛 `TypeError`。
 
-视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或所属插件运行代变更，或到达截止时间，都会使判定抛出 `STALE_VIEW`。需要继续时，用当前上下文重新获取视图。`expiresAt: null` 表示没有截止时间。事件取消时传播原始原因。
+视图公开 `subjectKey`、`policyRevision`、`catalogRevision`、`expiresAt` 和 `isFresh`。策略、目录、引擎或所属插件运行代变更，或到达截止时间，都会使判定抛出 `reason: 'STALE_VIEW'` 的引擎错误。需要继续时，用当前上下文重新获取视图。`expiresAt: null` 表示没有截止时间。事件取消时传播原始原因。
 
 ## 策略顺序与角色继承
 
@@ -190,7 +184,7 @@ export default defineHostApplication(() => ({
 
 ## 管理规则和解释结果
 
-官方 `Permissions` 实例的 `can(target, context)`、`explain(target, context)`、`batchExplain(targets, context)`、`access(context)`、`effectivePermissions(context, options?)` 和 `subjectRoleSummary(context, options?)` 统一接受原生 `Perm.Context` 或 `{ subjectKey, scopes?, signal? }` 作为身份入参；`target` 接受静态动作定义、`Perm.Handle` 或 `{ definition, action }`。就绪的实例对格式合法但未登记的地址返回拒绝。管理视图的类型为 `Perm.Access<PermissionAddress>`，五个判断方法与业务视图相同。
+官方 `Permissions` 实例的 `can(target, context)`、`explain(target, context)`、`batchExplain(targets, context)`、`access(context)`、`effectivePermissions(context, options?)` 和 `subjectRoleSummary(context, options?)` 统一接受原生 `Perm.Context` 或 `{ subjectKey, scopes?, signal? }` 作为身份入参；`target` 接受静态动作定义或 `{ definition, action }`。就绪的实例对格式合法但未登记的地址返回拒绝。管理视图的类型为 `Perm.Access<PermissionAddress>`，五个判断方法与业务视图相同。
 
 Vite 项目脚本在 Host 进程内从 `/control` 借用官方实例。下面的脚本按当前版本授予频道 7 的导出权限，再把判定及其策略修订号一起返回。视图留在本次执行中，脚本结果和 Workbench RPC 只传输数据。
 
@@ -198,12 +192,12 @@ Vite 项目脚本在 Host 进程内从 `/control` 借用官方实例。下面的
 import type { Script } from '@pluxel/agent-sdk/host'
 import { Permissions } from '@pluxel/plugin-permissions/control'
 import { discordChannel } from './discord-perms'
-import { reportPerms } from './reports'
+import { Reports } from './reports'
 
 export default (async (sdk, { signal }) => {
 	const { instance } = await sdk.plugin(Permissions.nodeAddress()).instance()
 	const subjectKey = 'discord:42'
-	const target = reportPerms.actions['report.export-details']
+	const target = Reports.perms.actions.export
 	const { policyRevision } = await instance.status()
 	const saved = await instance.setGrant({
 		expectedRevision: policyRevision,
@@ -215,7 +209,7 @@ export default (async (sdk, { signal }) => {
 	if (saved.isErr()) return { saved: false as const, error: saved.error }
 	const access = await instance.access({
 		subjectKey,
-		scopes: [discordChannel.of(7n), reportPerms.scopes.project.of('A')],
+		scopes: [discordChannel.of(7n), Reports.perms.scopes.project.of('A')],
 		signal,
 	})
 	return {
@@ -226,9 +220,9 @@ export default (async (sdk, { signal }) => {
 }) satisfies Script
 ```
 
-`selector` 接受 `ScopeDef` 或 `ScopeKey` 构造的选择器，例如 `allOf(discordChannel.eq(7n), reportPerms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
+`selector` 接受 由静态 `ScopeDef` 构造的选择器，例如 `allOf(discordChannel.eq(7n), Reports.perms.scopes.project.eq('A'))`。跨进程使用 `{ definition?, key, values }[]`。省略或 `[]` 表示全局，每维最多 128 个值，保存时按规范文本去重排序。
 
-用 `target` 指定授权对象。本地可传单个动作 `reportPerms.actions['report.export-details']`、已注册的 `Perm.Handle`、前缀模式 `reportPerms.pattern('report.*')` 或插件下所有动作 `reportPerms.all`；Workbench RPC 使用 `target: { definition, pattern }`。按资源查看或清理策略时，本地可传 `{ scope: scopeDef.of(value) }`、直接传 `context.toScopes()` 返回的 `{ definition?, key, value }`，或跨进程传 `{ scopeId, value }`（`value` 使用该维度的规范文本）。
+用 `target` 指定授权对象。本地可传单个动作 `Reports.perms.actions.export`、前缀模式 `Reports.perms.pattern('report.*')` 或插件下所有动作 `Reports.perms.all`；Workbench RPC 使用 `target: { definition, pattern }`。按资源查看或清理策略时，本地可传 `{ scope: scopeDef.of(value) }`、直接传 `context.toScopes()` 返回的 `{ definition?, key, value }`，或跨进程传 `{ scopeId, value }`（`value` 使用该维度的规范文本）。
 
 `status()` 提供 `enforce`、`policyRevision` 和 `catalogRevision`。写入时携带 `expectedRevision`（以及可选 `signal` 用于取消排队等待；原子 SQLite 批次一旦开始则完成并返回真实回执），用 `applyChanges` 在单次原子批次内组合多条编辑：
 
@@ -238,15 +232,15 @@ export default (async (sdk, { signal }) => {
 
 `applyChanges` 返回 `policyRevision` 以及新建角色的 `createdRoles`（`ref -> roleId` 映射）。`REVISION_CONFLICT` 带当前版本，`INVALID_POLICY` 提供字段位置。`COMMIT_UNKNOWN` 后先等恢复再读取事实。`setGrant` 默认要求 pattern 匹配当前动作，`allowInactive: true` 可显式预置离线动作。`pruneExpired()` 省略版本时在串行写入内取当前版本。
 
-聚合读取与查询接口适合管理台和巡检脚本，并均支持可选 `signal` 取消排队或读取。`getWorkspaceOverview({ locale?, signal? })` 一次返回状态、角色概览（含 `grantCount / memberCount / parentIds`）和已注册维度。`listActions({ definition?, query?, locale?, cursor?, limit? })` 支持 1–500 条分页（默认 50），`definition` 与 `listGrants`、`effectivePermissions` 一样本地可直接传插件类、静态声明 `reportPerms` 或 `PluginDefinitionAddress`。`getOwnerPolicy({ owner, signal? })` 返回指定角色或主体的直接规则、展开后的继承规则（含来源角色 `fromRoleId`）和成员绑定。`listPolicySubjects({ query?, roleId?, cursor?, signal? })` 按索引分页列出已有策略的主体。`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。`subjectRoleSummary(context, { outranks? })` 返回该情境的有效角色（继承激活的角色带 `inheritedFromRoleId`）和最高等级，传入 `outranks` 还可比较另一主体上下文或 `{ rank }`。分页修订变化后从首页重新读取。
+聚合读取与查询接口适合管理台和巡检脚本，并均支持可选 `signal` 取消排队或读取。`getWorkspaceOverview({ locale?, signal? })` 一次返回状态、角色概览（含 `grantCount / memberCount / parentIds`）和已注册维度。`listActions({ definition?, query?, locale?, cursor?, limit? })` 支持 1–500 条分页（默认 50），`definition` 与 `listGrants`、`effectivePermissions` 一样本地可直接传插件类、静态声明 `Reports.perms` 或 `PluginDefinitionAddress`。`getOwnerPolicy({ owner, signal? })` 返回指定角色或主体的直接规则、展开后的继承规则（含来源角色 `fromRoleId`）和成员绑定。`listPolicySubjects({ query?, roleId?, cursor?, signal? })` 按索引分页列出已有策略的主体。`listGrants` 和 `listSubjectRoles` 返回规范 selector。当前可解析的 selector 可传回编辑接口，含离线维度的规则仍可按 `grantId` 或 `membershipId` 撤销。`subjectRoleSummary(context, { outranks? })` 返回该情境的有效角色（继承激活的角色带 `inheritedFromRoleId`）和最高等级，传入 `outranks` 还可比较另一主体上下文或 `{ rank }`。分页修订变化后从首页重新读取。
 
 `explain` 返回的 `allowed` 是实际结果，`decision` 给出真实策略的裁决和原因。`decision.until` 是胜出拒绝的期限，`expiresAt` 是本次动作解释下次可能变化的时间。`effectivePermissions` 在动作说明生成后复核事件与快照，期间取消会传播原始原因，目录、策略或期限失效会抛 `STALE_VIEW`。
 
-`PermissionsConfig.enforce` 默认为 `true`。设为 `false` 时启用预演，业务句柄和管理地址对当前有效动作都报告放行。`explain().decision`、`effectivePermissions` 和角色摘要仍报告真实策略。Workbench 使用已认证会话，按 `workbench.readers` 和 `workbench.writers` 的 `{ provider, subject }` 匹配权限，并按界面语言读取动作说明。省略 `workbench` 时使用 Host 已认证会话，显式 `{}` 拒绝所有会话。
+`PermissionsConfig.enforce` 默认为 `true`。设为 `false` 时启用预演，静态动作定义和管理地址对当前有效动作都报告放行。`explain().decision`、`effectivePermissions` 和角色摘要仍报告真实策略。Workbench 使用已认证会话，按 `workbench.readers` 和 `workbench.writers` 的 `{ provider, subject }` 匹配权限，并按界面语言读取动作说明。省略 `workbench` 时使用 Host 已认证会话，显式 `{}` 拒绝所有会话。
 
 ### 在权限工作台编排策略与选择候选
 
-目录插件可以在 `init()` 通过 `permissions.registerCandidates({ subjects?, scopes? })` 把人、账号或资源按能力路由接入权限页。`subjects` 仅在主体搜索时调用，返回 `{ items: [{ subjectKey, label, description? }], hint? }`；`scopes` 用 `scopeCandidates(scopeRef, handler)` 绑定到具体 `ScopeDef` 或 `ScopeKey`，仅在对应 `scopeId` 搜索时调用，且 `items` 的 `value` 直接使用该维度的原生类型（如 `bigint` / `number` / `string`），由权限插件按注册 codec 校验并编码后附带 `scopeId` 回传。每个处理函数接收查询以及管理会话的 `{ principal, signal }`，Workbench 以可选 `locale` 指定展示语言，查询含 `action` 或已选 `scopes` 时可据此筛选并返回 `hint`。会话结束或注销时会取消来源调用，迟到结果会丢弃。登记随调用插件停止撤回，返回的句柄既可直接调用注销，也支持 `using`（`Symbol.dispose`）。
+目录插件可以在 `init()` 通过 `permissions.registerCandidates({ subjects?, scopes? })` 把人、账号或资源按能力路由接入权限页。`subjects` 仅在主体搜索时调用，返回 `{ items: [{ subjectKey, label, description? }], hint? }`；`scopes` 用 `scopeCandidates(scope, handler)` 绑定到静态 `ScopeDef`，仅在对应 `scopeId` 搜索时调用，且 `items` 的 `value` 直接使用该维度的原生类型（如 `bigint` / `number` / `string`），由权限插件按注册 codec 校验并编码后附带 `scopeId` 回传。每个处理函数接收查询以及管理会话的 `{ principal, signal }`，Workbench 以可选 `locale` 指定展示语言，查询含 `action` 或已选 `scopes` 时可据此筛选并返回 `hint`。会话结束或注销时会取消来源调用，迟到结果会丢弃。登记随调用插件停止撤回，返回的句柄既可直接调用注销，也支持 `using`（`Symbol.dispose`）。
 
 权限页采用主从暂存编辑器布局，并面向大规模插件、角色与主体做了渐进式披露：
 

@@ -1,9 +1,16 @@
+import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyEdits, modify } from 'jsonc-parser'
+import {
+	assertConfigDeclarationContracts,
+	createConfigSchemaSourceResolver,
+	extractConfigDeclarationFacts,
+} from '../rolldown/plugins/configSourcePlugin'
+import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
 import { inspectPluginPackage } from '../rolldown/plugins/pluginSemanticsPlugin'
 import { runOxlint } from '../rolldown/plugins/lintGuardPlugin'
 import { hasPluginHmrExport, readSourceExportEntries } from '../source-exports'
@@ -173,6 +180,38 @@ export async function lintPluginPackage(
 	if (sources.length === 0) throw new Error(`${packageJsonPath}: no Plugin source files to lint`)
 	lintSources(root, config, sources, fix, log)
 
+	const resolver = createConfigSchemaSourceResolver({
+		async resolve(source, importer) {
+			if (!importer) return null
+			let id: string | undefined
+			if (source.startsWith('.')) {
+				const base = resolve(dirname(importer), source)
+				const stem = base.replace(/\.[cm]?js$/, '')
+				id = [
+					base,
+					...['.ts', '.mts', '.tsx', '.js', '.mjs'].map((ext) => stem + ext),
+					join(base, 'index.ts'),
+				].find((path) => existsSync(path) && statSync(path).isFile())
+			} else {
+				try {
+					id = createRequire(importer).resolve(source)
+				} catch {
+					return null
+				}
+			}
+			return id ? { id, external: false, moduleSideEffects: null, meta: {} } : null
+		},
+	})
+	for (const file of sources) {
+		const code = await readFile(file, 'utf8')
+		if (!code.includes('configs') && !code.includes('CONFIG_SCHEMA')) continue
+		const ast = parseStandaloneWithLang(code, file)
+		if (!ast) throw new TypeError(`${file}: cannot parse configuration declarations.`)
+		const { module, declarations } = extractConfigDeclarationFacts(ast, code, file, (message) => {
+			throw new TypeError(message)
+		})
+		await assertConfigDeclarationContracts(module, declarations, resolver)
+	}
 	const semantic = await inspectPluginPackage({ packageJsonPath })
 	if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
 		throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)

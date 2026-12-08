@@ -11,7 +11,7 @@ import nodeAdapter from 'crossws/adapters/node'
 import { getWebSocketHooks, setWebSocketHooks } from 'crossws'
 import { newWebSocketRpcSession } from 'capnweb'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 
 import { expect, it, vi } from 'vitest'
 import { requirePluginHostCoordinator } from '@pluxel/host/internal'
@@ -35,7 +35,7 @@ class ManagedWorker extends BasePlugin {}
 
 it('serves a real authenticated socket for a Core Host and leaves it alive when the endpoint closes', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: ManagedWorker }],
+		plugins: [plugin(ManagedWorker)],
 		services: [managementAccess(), management()],
 	})
 	await host.start()
@@ -172,7 +172,7 @@ it.each([undefined, 'http://bot-new-omni.localhost:1355', 'https://bot-new-omni.
 	'mounts management with public origin %s and withdraws it on Host close',
 	async (publicOrigin) => {
 		const host = await createHost({
-			plugins: [{ plugin: ManagedWorker }],
+			plugins: [plugin(ManagedWorker)],
 			services: [elysia(), managementAccess(), management(), managementHttp()],
 		})
 		await host.start()

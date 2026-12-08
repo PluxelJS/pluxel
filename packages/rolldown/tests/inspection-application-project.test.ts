@@ -28,16 +28,13 @@ const manifest = JSON.stringify({
 })
 function application(source: string, name: string, mapping = `{ endpoint: '${name}' }`) {
 	return `
-import { defineHostApplication, envBinding, fileBinding } from '@pluxel/host'
+import { defineHostApplication, fromEnv, fromFile, plugin } from '@pluxel/host'
 import { MailPlugin, Schema } from '${source}'
 throw new Error('ENTRY_MUST_NOT_EXECUTE')
 export default defineHostApplication(() => ({
-  plugins: [{
-    plugin: MailPlugin,
-    config: computeConfig(),
-    envBindings: [envBinding({ config: { schema: Schema, mapping: ${mapping} } })],
-    fileBindings: [fileBinding({ config: { schema: Schema, path: './private/config.json' } })],
-  }],
+  plugins: [plugin(MailPlugin, {
+    config: [computeConfig(), ${mapping.replaceAll(/:\s*([^,}]+)/g, (_, value) => `: fromEnv(${value.trim()})`)}, fromFile('./private/config.json')],
+  })],
   services: prepareServices(),
 }))
 `
@@ -176,7 +173,7 @@ describe('application-aware public Plugin inspection', () => {
 			expect(inputs.bindings[0]!.schema.declaration?.file).toBe(
 				fixture.getPath('installed/mail/src/index.ts'),
 			)
-			expect(selectedText(application('@fixture/mail', name), inputs.config!)).toBe(
+			expect(selectedText(application('@fixture/mail', name), inputs.config!)).toContain(
 				'computeConfig()',
 			)
 			expect(available(result.data.sections.config).declarations).toHaveLength(2)
@@ -399,7 +396,7 @@ describe('application-aware public Plugin inspection', () => {
 				(gap) =>
 					gap.code === 'unsupported_expression' &&
 					gap.location &&
-					selectedText(code, gap.location) === 'computeName()',
+					selectedText(code, gap.location).includes('computeName()'),
 			),
 		).toBe(true)
 	})

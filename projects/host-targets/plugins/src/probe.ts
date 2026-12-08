@@ -1,8 +1,8 @@
 import type { ScriptSdk } from '@pluxel/agent-sdk/host'
 import type { PortableApplication } from '@pluxel/host/application'
-import { envBinding } from '@pluxel/host/bindings'
+import { fromEnv, plugin } from '@pluxel/host/bindings'
 import { Consumer, Provider } from './index'
-import { HostCapabilities, ProbeVault } from './capabilities'
+import { HostCapabilities } from './capabilities'
 
 export { HostCapabilities }
 
@@ -14,15 +14,12 @@ export function probePlugins(
 	sourceUrl: string,
 ): NonNullable<Awaited<ReturnType<PortableApplication>>['plugins']> {
 	return [
-		{ plugin: Provider, config: { source: sourceUrl } },
-		{ plugin: Consumer, autoStart: true },
-		{
-			plugin: HostCapabilities,
+		plugin(Provider, { config: { source: sourceUrl } }),
+		plugin(Consumer, { autoStart: true }),
+		plugin(HostCapabilities, {
 			autoStart: true,
-			envBindings: [
-				envBinding({ vault: { schema: ProbeVault, mapping: { probe: 'HOST_PROBE' } } }),
-			],
-		},
+			vault: { probe: fromEnv('HOST_PROBE') },
+		}),
 	]
 }
 

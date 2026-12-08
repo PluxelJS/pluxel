@@ -6,7 +6,7 @@ import {
 } from '@pluxel/core/internal'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 
 const target = v.object({ target: v.optional(v.string(), 'initial') })
 const changes: string[] = []
@@ -50,7 +50,7 @@ class Pipeline extends BasePlugin {
 }
 
 it('notifies the part before the owner and retries from the last confirmed configuration', async () => {
-	await using host = await createHost({ plugins: [{ plugin: Pipeline, autoStart: true }] })
+	await using host = await createHost({ plugins: [plugin(Pipeline, { autoStart: true })] })
 	await host.start()
 	const node = Pipeline.nodeAddress()
 	const before = await host.config.get(node)
@@ -106,7 +106,7 @@ class StaticPipeline extends BasePlugin {
 }
 
 it('checks all changed declarations for listeners before notifying any of them', async () => {
-	await using host = await createHost({ plugins: [{ plugin: StaticPipeline, autoStart: true }] })
+	await using host = await createHost({ plugins: [plugin(StaticPipeline, { autoStart: true })] })
 	await host.start()
 	const node = StaticPipeline.nodeAddress()
 	const output = await host.config.patch(node, {
@@ -159,10 +159,7 @@ class Receiver extends BasePlugin {
 
 it('binds listener registration to the exact config field and its own init window', async () => {
 	await using host = await createHost({
-		plugins: [
-			{ plugin: Sender, autoStart: true },
-			{ plugin: Receiver, autoStart: true },
-		],
+		plugins: [plugin(Sender, { autoStart: true }), plugin(Receiver, { autoStart: true })],
 		policy: { execution: { startConcurrency: 2 } },
 	})
 	const started = await host.start()
@@ -188,7 +185,7 @@ class Stream extends BasePlugin {
 }
 
 it('discards an update acknowledgement when its listener’s generation has been withdrawn', async () => {
-	await using host = await createHost({ plugins: [{ plugin: Stream, autoStart: true }] })
+	await using host = await createHost({ plugins: [plugin(Stream, { autoStart: true })] })
 	await host.start()
 	const node = Stream.nodeAddress()
 	const registry = requirePluginService(host.ctx)
@@ -269,7 +266,7 @@ class RichOwner extends BasePlugin {
 }
 
 it('rejects the first managed config read after the generation stops', async () => {
-	await using host = await createHost({ document: false, plugins: [{ plugin: RichOwner }] })
+	await using host = await createHost({ document: false, plugins: [plugin(RichOwner)] })
 	const node = RichOwner.nodeAddress()
 	await host.startNode(node)
 	const instance = requirePluginService(host.ctx).getInstance(node) as RichOwner
@@ -280,7 +277,7 @@ it('rejects the first managed config read after the generation stops', async () 
 it('conditionally persists the owner slice, isolates rich values, and retries a failed revision', async () => {
 	await using host = await createHost({
 		document: false,
-		plugins: [{ plugin: RichOwner, autoStart: true }],
+		plugins: [plugin(RichOwner, { autoStart: true })],
 	})
 	await host.start()
 	const node = RichOwner.nodeAddress()
@@ -363,7 +360,7 @@ class Composite extends BasePlugin {
 }
 it('rejects non-record transform outputs at the exact Part before publishing a composite', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Composite, autoStart: true }],
+		plugins: [plugin(Composite, { autoStart: true })],
 		document: false,
 	})
 	await host.start()
@@ -409,7 +406,7 @@ it('injects and edits a Part field that shares a name with a configless child Pa
 	const node = LocalOwner.nodeAddress()
 	await using host = await createHost({
 		document: false,
-		plugins: [{ plugin: LocalOwner, autoStart: true }],
+		plugins: [plugin(LocalOwner, { autoStart: true })],
 	})
 	await host.start()
 	const current = () => (requirePluginService(host.ctx).getInstance(node) as LocalOwner).settings
@@ -466,7 +463,7 @@ class MirroredSettings extends BasePlugin {
 it('keeps nested occurrences of a configless group isolated through an update and restart', async () => {
 	await using host = await createHost({
 		document: false,
-		plugins: [{ plugin: MirroredSettings, autoStart: true }],
+		plugins: [plugin(MirroredSettings, { autoStart: true })],
 	})
 	await host.start()
 	const node = MirroredSettings.nodeAddress()
@@ -515,7 +512,7 @@ it('retains both fork bindings when a schema returns a field already published b
 	await using host = await createHost({
 		document: false,
 		plugins: [
-			{ plugin: PresetReader, forks: { source: { autoStart: true }, copy: { autoStart: true } } },
+			plugin(PresetReader, { forks: { source: { autoStart: true }, copy: { autoStart: true } } }),
 		],
 	})
 	await host.start()

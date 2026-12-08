@@ -1,7 +1,7 @@
 import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { createHost, defineHostService, HostStatePersistenceError } from '../../src/index'
+import { plugin, createHost, defineHostService, HostStatePersistenceError } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin({ forkable: true })
@@ -83,7 +83,7 @@ describe('Host public policy management', () => {
 		)
 		let prepared = false
 		const options = {
-			plugins: [{ plugin: Delayed, autoStart: true }],
+			plugins: [plugin(Delayed, { autoStart: true })],
 			document: { storage: () => storage },
 			policy: {
 				execution: { startTimeoutMs: 5 },
@@ -128,7 +128,7 @@ describe('Host public policy management', () => {
 	})
 
 	it('validates mixed graph columns atomically and preserves running intent when autoStart changes', async () => {
-		await using host = await createHost({ plugins: [{ plugin: Managed }] })
+		await using host = await createHost({ plugins: [plugin(Managed)] })
 		const node = Managed.nodeAddress(),
 			fork = Managed.nodeAddress('tenant')
 		await host.startNode(node)
@@ -224,10 +224,7 @@ it('persists independent choices and restores missing records in one revision', 
 		}),
 	)
 	const options = {
-		plugins: [
-			{ plugin: Managed, autoStart: false, policyMode: 'declared-only' },
-			{ plugin: Delayed },
-		],
+		plugins: [plugin(Managed, { autoStart: false, policyMode: 'declared-only' }), plugin(Delayed)],
 		document: { storage: () => storage },
 		policy: { mode: 'saved-first' },
 	} as const
@@ -302,27 +299,25 @@ it('selects a concrete generation timeout per node and per Host before resource 
 	const overridden = parsePluginNodeAddress(TimedFork.nodeAddress('overridden'))
 	const delayedNode = parsePluginNodeAddress(Delayed.nodeAddress())
 	const plugins = [
-		{
-			plugin: TimedFork,
+		plugin(TimedFork, {
 			autoStart: true,
 			startTimeoutMs: 500,
 			forks: {
 				inherited: { autoStart: true },
 				overridden: { autoStart: true, startTimeoutMs: 500 },
 			},
-		},
-		{ plugin: Delayed, autoStart: true },
+		}),
+		plugin(Delayed, { autoStart: true }),
 	] as const
 	await using first = await createHost({ plugins, policy: { execution: { startTimeoutMs: 15 } } })
 	await using second = await createHost({
 		plugins: [
-			{
-				plugin: TimedFork,
+			plugin(TimedFork, {
 				autoStart: true,
 				startTimeoutMs: 20,
 				forks: { overridden: { autoStart: true, startTimeoutMs: 500 } },
-			},
-			{ plugin: Delayed, autoStart: true },
+			}),
+			plugin(Delayed, { autoStart: true }),
 		],
 	})
 	await Promise.all([first.start(), second.start()])
@@ -364,7 +359,7 @@ it('selects a concrete generation timeout per node and per Host before resource 
 	const prepare = vi.fn()
 	await expect(
 		createHost({
-			plugins: [{ plugin: TimedFork, startTimeoutMs: 2_147_483_648 }],
+			plugins: [plugin(TimedFork, { startTimeoutMs: 2_147_483_648 })],
 			services: [defineHostService({ name: 'TimeoutProbe', provides: [], prepare })],
 		}),
 	).rejects.toThrow('plugins[0].startTimeoutMs')
@@ -386,13 +381,12 @@ it('persists a cleared consumer override and restores the declared provider on r
 	const original = parsePluginNodeAddress(Managed.nodeAddress())
 	const options = {
 		plugins: [
-			{ plugin: Managed, forks: { east: {} } },
-			{
-				plugin: ManagedConsumer,
+			plugin(Managed, { forks: { east: {} } }),
+			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',
 				dependencyOverrides: [{ requirementAddress, providerAddress: fork }],
-			},
+			}),
 		],
 		document: { storage: () => storage },
 	} as const

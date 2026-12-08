@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
 import { requirePluginService } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { setHostCatalogProvenance } from '@pluxel/host/internal'
 import { generatePluginControl } from '@pluxel/rolldown/control'
 import { createRuntimeManagementClient } from '@pluxel/services/management/client'
@@ -77,7 +77,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 	})
 	const makeHost = async (scripts: boolean) => {
 		const host = await createHost({
-			plugins: [{ plugin: ScriptCliAuthentication }, { plugin: ScriptCounter }],
+			plugins: [plugin(ScriptCliAuthentication), plugin(ScriptCounter)],
 			services: await servicesPreset(
 				{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
 				{ workbench: false, managementHttp: { scripts } },

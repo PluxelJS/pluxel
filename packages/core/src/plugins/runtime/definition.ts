@@ -1,6 +1,10 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { createPluginNodeAddressEvidence } from '../../internal/plugin-address-evidence'
 import { immutableConfigRecord } from '../../services/config/immutable'
+import {
+	assertConfigSecretPlacement,
+	registerConfigSecretMembers,
+} from '../../services/config/secret'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
 import { consumePluginMarker, getPluginMarker } from '../decorators/marker'
 import type { PluginConstructor, PluginToken } from '../types'
@@ -257,6 +261,7 @@ export function __setPluginConfig(
 	if (!isStandardSchemaV1(payload.schema)) {
 		invalidPluginDeclaration('[pluxel/core] Plugin config must implement Standard Schema v1')
 	}
+	assertConfigSecretPlacement(payload.schema)
 	const source = payload.source
 	if (source !== undefined && typeof source !== 'string') {
 		invalidPluginDeclaration('[pluxel/core] Plugin config source must be a string')
@@ -495,9 +500,19 @@ function createPluginConfigDefinition(
 	}
 	visit(root)
 	const source = configNodeSource(root)
+	const schema =
+		root.children.length === 0 && root.own ? root.own.schema : createConfigTreeSchema(root)
+	if (schema !== root.own?.schema) {
+		registerConfigSecretMembers(schema, [
+			...(root.own ? [{ path: [], schema: root.own.schema }] : []),
+			...declarations.flatMap(({ path, declaration }) =>
+				declaration ? [{ path, schema: declaration.schema }] : [],
+			),
+		])
+	}
 	return Object.freeze({
 		fieldName: root.own?.fieldName ?? 'config',
-		schema: root.children.length === 0 && root.own ? root.own.schema : createConfigTreeSchema(root),
+		schema,
 		...(source === undefined ? {} : { source }),
 		...(root.own === undefined ? {} : { owner: root.own }),
 		parts: Object.freeze(declarations.map((item) => Object.freeze(item))),

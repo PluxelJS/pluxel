@@ -59,7 +59,7 @@ const { fetch } = host.http
 const { execute } = host.commands
 const { patch } = host.config
 void fetch(new URL('/probe', host.http.origin))
-const target = { node: FirstPlugin.nodeAddress(), name: 'probe' }
+const target = { definition: FirstPlugin.address(), name: 'probe' }
 void execute(target, {})
 void execute(target, {}, { context: [permContext.of(createContext('user:reader'))] })
 void patch(FirstPlugin.nodeAddress(), {})

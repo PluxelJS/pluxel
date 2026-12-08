@@ -8,7 +8,7 @@ import {
 	type ReadableLogRecord,
 } from '@opentelemetry/sdk-logs'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost, defineHostService } from '@pluxel/host'
+import { plugin, createHost, defineHostService } from '@pluxel/host'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { expect, it, vi } from 'vitest'
@@ -85,7 +85,7 @@ it.each([
 		const sink = getOpenTelemetrySink({ loggerProvider: provider })
 		try {
 			const host = await createHost({
-				plugins: [{ plugin: RemoteLoggedOwner }],
+				plugins: [plugin(RemoteLoggedOwner)],
 				coreConfig: { logtape: plan(sink) },
 				services: [],
 			})

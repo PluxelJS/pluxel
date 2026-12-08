@@ -14,10 +14,6 @@
 	],
 	"type": "module",
 	"exports": {
-		"./commands": {
-			"@pluxel/source": "./src/commands.ts",
-			"default": "./dist/commands.mjs"
-		},
 		"./elysia": {
 			"@pluxel/source": "./src/elysia.ts",
 			"default": "./dist/elysia.mjs"
@@ -155,7 +151,6 @@
 	},
 	"publishConfig": {
 		"exports": {
-			"./commands": "./dist/commands.mjs",
 			"./elysia": "./dist/elysia.mjs",
 			"./elysia/node": "./dist/elysia/node.mjs",
 			"./elysia/vite": "./dist/elysia/vite.mjs",

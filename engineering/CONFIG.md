@@ -77,9 +77,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 每次启动重新执行 `HostApplicationFactory(startup)`。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
 
-`envBinding(inputs)` 和 `fileBinding(inputs)` 显式选取 config/Vault 输入。Host 从条目所在节点取得 canonical owner。config schema 与 `configs.use()` 的 metadata 为同一个对象，helper 从 schema input 推导 mapping/key。Vault 根 schema 定义 KV key 到记录的 shape。
-
-Node 的应用加载器、直接启动入口、浏览器与 Cloudflare 均从根的不可变 `startup.env` 解析节点映射。托管 Node 向同一解析器提供相对 `startup.root` 的文件读取，缺少这个入口的宿主在启动时拒绝文件映射。来源 metadata 只含路径、kind/name、readonly，不含值。声明按 `节点.config → fileBindings.config → envBindings.config` 合成，后者覆盖同路径。
+每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`fromSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，动态地址在实现接纳后读取 schema。Rolldown 静态定位同一份 `configs.use()`，并校验 `CONFIG_SCHEMA` 的类型引用。
 
 每个 node mode 按 `节点.configMode → config.mode → declared-first` 选择：
 
@@ -89,7 +87,7 @@ Node 的应用加载器、直接启动入口、浏览器与 Cloudflare 均从根
 | saved-first    | 保存输入优先，声明补缺 |
 | declared-only  | 只用声明               |
 
-fork 省略代码 `config` 时以默认节点的代码数据为起点，显式空对象从空输入开始。其他节点字段、保存值和校验结果分别归属各自节点。按地址声明可以先于实现接纳，Host 保留输入并投影 unavailable。Part 归入所在节点的聚合输入。
+fork 省略 `config` 时沿用默认节点的声明层，显式空对象从空输入开始。其他节点字段、保存值和校验结果分别归属各自节点。按地址声明可以先于实现接纳，Host 保留输入并投影 unavailable。Part 归入所在节点的聚合输入。
 
 原始来源先通过可移植数据树校验；普通对象递归合并，数组、Map、Set、日期及二进制字段整项替换。只有最终 effective input 执行完整 schema。被遮盖值仅验证结构，在取消遮盖或 definition 改变时重新验证。env/file 不建立管理写锁，mode、权限、文档 readOnly 独立。来源证明保存在内部 WeakMap，与 shadowedPaths 在同一协调查询投影。
 
@@ -97,7 +95,11 @@ fork 省略代码 `config` 时以默认节点的代码数据为起点，显式�
 
 Host 按节点选择自动启动与 fork 可用性，按 consumer 和 requirement 选择 provider override。保存输入分别用 `false` 或 `null` 表达禁用或清除。原始 `patch` 按键写入，`reset` 删除目标，批量撤销可同时写入先前记录并删除原先缺失的键。有效策略再投影为协调器所需的启动根、可用 fork 和依赖覆盖，并核验 fork 引用。应用的 provider defaults 整项选择，execution 独立选择各字段。节点级 `policyMode` 优先于 `policy.modes[field]` 和 `policy.mode`。原始策略编辑可以保存被遮盖值。要求实际生效的命令在副作用前报告 `policy_shadowed`。已保存但待切换的执行参数以 `requires-host-recreation` 报告。
 
-Host 在 Plugin admission 前通过 Core 的内部注入边界安装已校验的 Vault 部署记录。动态 candidate 接纳前验证 config metadata 和已声明路径，失败保留 catalog。Vault 根 schema 是 Host 固定部署输入，只在首次解析校验；Plugin replacement 不重跑 transform。更改 Vault schema/来源需重建 Host，私有 KV 业务校验仍归 Plugin。命名子空间使用 vault.namespace。
+## 配置凭据
+
+`secret()` 在类型输入打品牌，校验输出沿用原类型。Core 注册校验与插件 lint 共同检查位置、默认值和嵌套。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
+
+协调队列先校验候选、条件修订和写入权限。纯凭据变更使用一次 Vault batch。混合变更先保存新凭据，再确认原子 YAML 写入，随后清理失效路径。YAML 失败时回滚已写入的凭据。Vault 变化推进同一节点的 managed revision，并由正常配置采用流程通知当前运行代。外部文档可独立重载普通输入，分支切换和记录删除后清理对应孤儿。
 
 ## 外部保存配置
 

@@ -133,7 +133,7 @@ Commands 等由应用安装的服务通过 `service(...)` 读取。直接导入�
 ```ts
 import type { Script } from '@pluxel/agent-sdk/host'
 import { defineServiceRef } from '@pluxel/core'
-import { Commands, type CommandsInstance } from '@pluxel/services/control'
+import { Commands, type CommandsInstance } from '@pluxel/commands/control'
 
 const CommandsRef = defineServiceRef<CommandsInstance>()
 

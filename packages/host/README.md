@@ -3,10 +3,10 @@
 组合 Plugin catalog、运行意图、配置与显式服务。`services` 省略时只有 Core 能力；官方组合见[Host 服务](../../docs/host/services.md)。
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { MyPlugin } from './plugin.js'
 
-export default defineHostApplication(() => ({ plugins: [{ plugin: MyPlugin, autoStart: true }] }))
+export default defineHostApplication(() => ({ plugins: [plugin(MyPlugin, { autoStart: true })] }))
 ```
 
 用 `startNode`、`stopNode` 控制本次运行，用 `host.config` 读取和修改节点配置。 [内置插件启停示例](../../docs/host/fixed-plugins.md) · [Host 配置](../../docs/host/configuration.md)

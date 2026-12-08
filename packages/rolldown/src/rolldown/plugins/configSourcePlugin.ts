@@ -1,3 +1,4 @@
+import { verifyStaticSecretPlacement } from './staticConfigEnvironmentSchema.ts'
 /**
  * Extracts the single Plugin config declaration before TypeScript class fields are lowered.
  *
@@ -91,7 +92,7 @@ export type ConfigSourceExpression = {
 	}[]
 }
 
-type SchemaFactoryPackage = 'valibot' | 'valibot-form'
+type SchemaFactoryPackage = 'valibot' | 'valibot-form' | '@pluxel/core'
 
 export type ConfigSourceValue =
 	| ({ readonly kind: 'expression' } & ConfigSourceExpression)
@@ -104,6 +105,11 @@ type SourceValueResolution = (ConfigSourceValue & { exportBinding?: string }) | 
 export type ConfigSchemaSourceResolver = {
 	render(module: ConfigSchemaModule, expression: AstNode): Promise<string>
 	resolveValue(ref: ConfigSourceExpression): Promise<ConfigSourceValue | undefined>
+	configDeclaration(
+		symbol: ConfigSourceSymbol,
+		path: readonly string[],
+		local?: ConfigSchemaModule,
+	): Promise<(ConfigSourceExpression & { path: readonly string[] }) | undefined>
 	resolveSymbol(
 		module: ConfigSchemaModule,
 		expression: AstNode,
@@ -189,6 +195,7 @@ export async function extractConfigDeclarations(
 	error: (message: string) => never,
 ): Promise<ConfigDeclaration[]> {
 	const { module, declarations } = extractConfigDeclarationFacts(ast, code, id, error)
+	await assertConfigDeclarationContracts(module, declarations, sourceResolver)
 	const out: ConfigDeclaration[] = []
 	for (const declaration of declarations) {
 		out.push({
@@ -200,6 +207,65 @@ export async function extractConfigDeclarations(
 		})
 	}
 	return out
+}
+
+export async function assertConfigDeclarationContracts(
+	module: ConfigSchemaModule,
+	facts: readonly ConfigDeclarationFact[],
+	resolver: ConfigSchemaSourceResolver,
+): Promise<void> {
+	for (const [name, declaration] of module.classes) {
+		const members = (declaration.body as AstNode).body as AstNode[]
+		for (const member of members) {
+			if (member.type !== 'PropertyDefinition' || !member.computed) continue
+			const key = member.key as AstNode
+			const direct = readIdentifier(key)
+			const imported = direct && module.imports.get(direct)
+			const namespace = key.type === 'MemberExpression' && readIdentifier(key.object)
+			const nsImport = namespace && module.imports.get(namespace)
+			if (
+				!(
+					imported &&
+					imported.source === '@pluxel/core' &&
+					imported.imported === 'CONFIG_SCHEMA'
+				) &&
+				!(
+					nsImport &&
+					nsImport.source === '@pluxel/core' &&
+					nsImport.namespace &&
+					readIdentifier(key.property) === 'CONFIG_SCHEMA'
+				)
+			)
+				continue
+			const config = facts.find((fact) => fact.className === name && fact.target === 'plugin')
+			const annotation = (member.typeAnnotation as AstNode | undefined)?.typeAnnotation as
+				| AstNode
+				| undefined
+			const reference =
+				annotation?.type === 'TSTypeQuery' ? (annotation.exprName as AstNode) : undefined
+			if (!config || !reference || !member.static || !member.declare || !member.readonly)
+				throw new TypeError(
+					`${module.id}: ${name} must declare static readonly [CONFIG_SCHEMA] with typeof its configs.use() schema.`,
+				)
+			const [left, right] = await Promise.all([
+				resolver.resolveValue({ module, node: reference }),
+				resolver.resolveValue({ module, node: config.schema.reference }),
+			])
+			const same =
+				left?.kind === 'expression' &&
+				right?.kind === 'expression' &&
+				left.module.id === right.module.id &&
+				left.node.start === right.node.start &&
+				left.node.end === right.node.end
+			const source = (node: AstNode) => module.code.slice(Number(node.start), Number(node.end))
+			if (!same && source(reference) !== source(config.schema.reference))
+				throw new TypeError(
+					`${module.id}: ${name} [CONFIG_SCHEMA] must reference the schema passed to configs.use().`,
+				)
+		}
+	}
+	for (const config of facts)
+		await verifyStaticSecretPlacement(resolver, { module, node: config.schema.reference })
 }
 
 /** Validate declaration shape and retain source facts without rendering or evaluating schemas. */
@@ -468,6 +534,8 @@ export function createConfigSchemaSourceResolver(
 		imported: string | undefined,
 		seen: ReadonlySet<string>,
 	): Promise<SourceValueResolution> => {
+		if (source === '@pluxel/core' && (imported === 'secret' || imported === undefined))
+			return { kind: 'package', source, imported }
 		if (source === 'valibot' || source === 'valibot-form') {
 			if (imported !== undefined) {
 				const namespace =
@@ -632,6 +700,7 @@ export function createConfigSchemaSourceResolver(
 
 		const binding = module.imports.get(name)
 		if (!binding) return name
+		if (binding.source === '@pluxel/core' && binding.imported === 'secret') return 'secret'
 		if (binding.source === 'valibot') {
 			return binding.namespace ? 'v' : `v.${binding.imported}`
 		}
@@ -711,7 +780,53 @@ export function createConfigSchemaSourceResolver(
 		return source
 	}
 
+	async function configDeclaration(
+		symbol: ConfigSourceSymbol,
+		path: readonly string[],
+		local?: ConfigSchemaModule,
+		seen = new Set<string>(),
+	): Promise<(ConfigSourceExpression & { path: readonly string[] }) | undefined> {
+		const key = symbolKey(symbol)
+		if (seen.has(key)) return undefined
+		seen.add(key)
+		const module = local?.id === symbol.moduleId ? local : await loadModule(symbol.moduleId)
+		const type = module?.classes.get(symbol.local)
+		if (!module || !type) return undefined
+		const body = (type.body as AstNode).body as AstNode[]
+		const part = body.find((member) => {
+			if (propertyName(member.key) !== path[0]) return false
+			const value = member.value as AstNode | undefined
+			if (value?.type !== 'CallExpression') return false
+			const callee = value.callee as AstNode
+			const owner = callee.object as AstNode | undefined
+			return (
+				callee.type === 'MemberExpression' &&
+				propertyName(callee.property) === 'use' &&
+				owner?.type === 'MemberExpression' &&
+				propertyName(owner.property) === 'parts' &&
+				(owner.object as AstNode)?.type === 'ThisExpression'
+			)
+		})
+		if (part) {
+			const target = ((part.value as AstNode).arguments as AstNode[])[0]
+			const name = readIdentifier(target)
+			const selected = name && (await symbols.local(module, name))
+			return selected ? configDeclaration(selected, path.slice(1), module, seen) : undefined
+		}
+		const { declarations } = extractConfigDeclarationFacts(
+			module.ast,
+			module.code,
+			module.id,
+			(message) => {
+				throw new Error(message)
+			},
+		)
+		const declaration = declarations.find((entry) => entry.className === symbol.local)
+		return declaration && { module, node: declaration.schema.reference, path }
+	}
+
 	return {
+		configDeclaration,
 		async resolveValue({ module, node }) {
 			return (await resolveValueExpression(module, node, new Set())) ?? undefined
 		},

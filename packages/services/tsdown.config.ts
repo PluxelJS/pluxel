@@ -58,7 +58,6 @@ export default defineConfig({
 		'elysia/node': './src/elysia-node.ts',
 		node: './src/node.ts',
 		workers: './src/workers.ts',
-		commands: './src/commands.ts',
 		permissions: './src/permissions.ts',
 		'permissions/define': './src/permissions/define.mts',
 	},

@@ -1,18 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import { Type as UpstreamType } from '@sinclair/typebox'
-import { TaggedError } from 'better-result'
-import { CommandRejectedError, InternalCommandError, Result } from '../src/index'
-import { definePublishedCommand, assertCommandWireSchema } from '../src/internal'
-import { Type, obj } from '../src/typebox'
+import { TaggedError, type AnyTaggedError } from 'better-result'
+import {
+	CommandRejectedError,
+	DependencyError,
+	ForbiddenError,
+	InternalCommandError,
+	Result,
+} from '../src/index'
+import { preparePublishedCommand } from '../src/define'
+import { assertCommandWireSchema } from '../src/wire-schema'
+import type {
+	CommandContext,
+	ObjectSchema,
+	PublishedCommandConfig,
+	Schema,
+	Wire,
+} from '../src/types'
+import { Type } from '../src/typebox'
+
+function bindTestCommand<
+	I extends ObjectSchema,
+	O extends Schema,
+	E extends AnyTaggedError = never,
+>(config: PublishedCommandConfig<I, O, CommandContext, E>) {
+	const { execute, ...definition } = config
+	const { descriptor, invoke } = preparePublishedCommand<I, O, CommandContext, E>(definition)
+	return {
+		name: descriptor.name,
+		descriptor,
+		execute: (input: Wire<I>) => invoke(input, {}, execute),
+	}
+}
 
 describe('published command wire contract', () => {
 	it('checks and copies the encoded output before resolving, preserving typed readonly handler data', async () => {
 		const stored: readonly string[] = ['上海']
-		const command = definePublishedCommand({
+		const command = bindTestCommand({
 			name: 'forecast',
 			description: 'Forecast.',
-			input: obj({ city: Type.String() }),
-			output: obj({ cities: Type.Array(Type.String()) }),
+			input: Type.Object({ city: Type.String() }),
+			output: Type.Object({ cities: Type.Array(Type.String()) }),
 			cli: { positionals: ['city'] },
 			execute: () => Result.ok({ cities: stored }),
 		})
@@ -26,13 +54,13 @@ describe('published command wire contract', () => {
 		expect(command.descriptor.cli).toEqual({ positionals: ['city'] })
 	})
 	it('executes named and pointer references with detached defaults and opaque examples', async () => {
-		const input = obj({
+		const input = Type.Object({
 			named: Type.String({ $id: 'City', default: '上海' }),
 			referenced: Type.Ref('City'),
 			pointed: Type.Ref('#/properties/named'),
 			metadata: Type.Optional(Type.Unknown({ examples: [{ $ref: 'not a schema' }] })),
 		})
-		const command = definePublishedCommand({
+		const command = bindTestCommand({
 			name: 'refs',
 			description: 'References.',
 			input,
@@ -45,10 +73,10 @@ describe('published command wire contract', () => {
 		expect(invalid.isErr()).toBe(true)
 	})
 	it('enforces scalar enum and const options from the wire schema on both sides', async () => {
-		const command = definePublishedCommand({
+		const command = bindTestCommand({
 			name: 'enum',
 			description: 'Enum.',
-			input: obj({ kind: Type.String({ enum: ['first', 'second'] }) }),
+			input: Type.Object({ kind: Type.String({ enum: ['first', 'second'] }) }),
 			output: Type.String({ const: 'first' }),
 			execute: ({ kind }) => Result.ok(kind),
 		})
@@ -75,16 +103,16 @@ describe('published command wire contract', () => {
 		]) {
 			expect(() => assertCommandWireSchema(bad, 'contract', 'output')).toThrow(
 				expect.objectContaining({
-					code: 'COMMAND_CONFIG',
+					_tag: 'CommandConfigError',
 					details: { command: 'contract', field: 'output', path: expect.any(Array) },
 				}),
 			)
 		}
 		expect(() =>
-			definePublishedCommand({
+			bindTestCommand({
 				name: 'cycle',
 				description: 'Cycle.',
-				input: obj({}),
+				input: Type.Object({}),
 				output: Type.Ref('#'),
 				execute: () => Result.ok(null),
 			}),
@@ -94,12 +122,12 @@ describe('published command wire contract', () => {
 	})
 	it('runs recursive object and array wire contracts', async () => {
 		const output = Type.Recursive((self) =>
-			Type.Union([Type.String(), obj({ child: self }), Type.Array(self)]),
+			Type.Union([Type.String(), Type.Object({ child: self }), Type.Array(self)]),
 		)
-		const operation = definePublishedCommand({
+		const operation = bindTestCommand({
 			name: 'tree',
 			description: 'Tree.',
-			input: obj({}),
+			input: Type.Object({}),
 			output,
 			execute: () => Result.ok({ child: [{ child: 'leaf' }] }),
 		})
@@ -108,11 +136,11 @@ describe('published command wire contract', () => {
 	})
 
 	it('diagnoses invalid encoded values at the command and field', async () => {
-		const command = definePublishedCommand({
+		const command = bindTestCommand({
 			name: 'write',
 			description: 'Write.',
-			input: obj({}),
-			output: obj({ count: Type.Number() }),
+			input: Type.Object({}),
+			output: Type.Object({ count: Type.Number() }),
 			// @ts-expect-error output schema fixes the handler result.
 			execute: () => Result.ok({ count: 'one' }),
 		})
@@ -134,20 +162,20 @@ describe('published command wire contract', () => {
 			'unresolved schema reference',
 		)
 		expect(() =>
-			definePublishedCommand({
+			bindTestCommand({
 				name: 'write',
 				description: 'Write.',
-				input: obj({}),
+				input: Type.Object({}),
 				output: UpstreamType.Tuple([Type.String()]),
 				execute: () => Result.ok(['a'] as const),
 			}),
-		).toThrow(expect.objectContaining({ code: 'COMMAND_CONFIG' }))
+		).toThrow(expect.objectContaining({ _tag: 'CommandConfigError' }))
 	})
 })
 
 it('executes imported object inputs and reuses recursive schemas with one embedded ID', async () => {
-	const imported = Type.Module({ Input: obj({ text: Type.String() }) }).Import('Input')
-	const echo = definePublishedCommand({
+	const imported = Type.Module({ Input: Type.Object({ text: Type.String() }) }).Import('Input')
+	const echo = bindTestCommand({
 		name: 'echo',
 		description: 'Echo imported text.',
 		input: imported,
@@ -157,11 +185,14 @@ it('executes imported object inputs and reuses recursive schemas with one embedd
 	const echoed = await echo.execute({ text: 'imported' })
 	expect(echoed.unwrap()).toBe('imported')
 
-	const tree = Type.Recursive((self) => obj({ text: Type.String(), child: Type.Optional(self) }), {
-		$id: 'Tree',
-	})
-	const input = obj({ before: tree, after: tree })
-	const command = definePublishedCommand({
+	const tree = Type.Recursive(
+		(self) => Type.Object({ text: Type.String(), child: Type.Optional(self) }),
+		{
+			$id: 'Tree',
+		},
+	)
+	const input = Type.Object({ before: tree, after: tree })
+	const command = bindTestCommand({
 		name: 'compare',
 		description: 'Compare trees.',
 		input,
@@ -190,10 +221,10 @@ it('preserves declared domain failures and carries ordinary rejection details', 
 		message: 'Could not process the request',
 		details: { runId: 'run-1' },
 	})
-	const command = definePublishedCommand({
+	const command = bindTestCommand({
 		name: 'reject',
 		description: 'Return details when rejected.',
-		input: obj({ missing: Type.Boolean() }),
+		input: Type.Object({ missing: Type.Boolean() }),
 		output: Type.Null(),
 		errors: [ProjectNotFound],
 		execute: (input) => Result.err(input.missing ? missing : refused),
@@ -202,14 +233,54 @@ it('preserves declared domain failures and carries ordinary rejection details', 
 	const refusedResult = await command.execute({ missing: false })
 	expect(missingResult.isErr() && missingResult.error).toBe(missing)
 	expect(refusedResult.isErr() && refusedResult.error).toBe(refused)
-	const undeclared = definePublishedCommand({
+	const undeclared = bindTestCommand({
 		name: 'reject.undeclared',
 		description: 'Return an undeclared domain failure.',
-		input: obj({}),
+		input: Type.Object({}),
 		output: Type.Null(),
 		// @ts-expect-error Domain failures must be declared.
 		execute: () => Result.err(missing),
 	})
 	const invalid = await undeclared.execute({})
 	expect(invalid.isErr() && invalid.error).toBeInstanceOf(InternalCommandError)
+})
+
+it('validates dictionary values using a normalized additionalProperties schema', async () => {
+	const dictionary = Type.Record(Type.String(), Type.Integer())
+	const operation = bindTestCommand({
+		name: 'counts',
+		description: 'Return counts.',
+		input: Type.Composite([
+			Type.Object({ counts: dictionary }),
+			Type.Object({ ready: Type.Boolean() }),
+		]),
+		output: dictionary,
+		execute: ({ counts }) => Result.ok(counts),
+	})
+	expect(operation.descriptor.outputSchema).toEqual({
+		type: 'object',
+		properties: {},
+		additionalProperties: { type: 'integer' },
+	})
+	const executed = await operation.execute({ counts: { 'north\neast': 3 }, ready: true })
+	expect(executed.unwrap()).toEqual({ 'north\neast': 3 })
+	expect(await operation.execute({ counts: { invalid: 1.2 }, ready: false })).toMatchObject({
+		error: { _tag: 'InputValidationError' },
+	})
+	expect(await operation.execute({ counts: {}, ready: false, extra: true } as never)).toMatchObject(
+		{
+			error: { _tag: 'InputValidationError' },
+		},
+	)
+})
+
+it('recognizes equivalent tagged retryable failures with an explicit undefined', () => {
+	for (const [type, tag] of [
+		[ForbiddenError, 'ForbiddenError'],
+		[DependencyError, 'DependencyError'],
+	] as const) {
+		class Failure extends TaggedError(tag)<{ message: string; retryable?: boolean | undefined }> {}
+		expect(type.is(new Failure({ message: 'Unavailable', retryable: undefined }))).toBe(true)
+		expect(type.is(new Failure({ message: 'Unavailable', retryable: 'yes' as never }))).toBe(false)
+	}
 })

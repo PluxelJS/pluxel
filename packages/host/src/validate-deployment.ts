@@ -7,7 +7,11 @@ import {
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 } from '@pluxel/core'
-import { consumePluginDefinitionCandidate } from '@pluxel/core/internal'
+import {
+	consumePluginDefinitionCandidate,
+	configSecretKey,
+	visitConfigSecrets,
+} from '@pluxel/core/internal'
 import { encodeConfigRecord } from '@pluxel/core/internal/config-values'
 import { validateConfigRecord } from '@pluxel/core/services'
 import { toJsonSchema } from '@valibot/to-json-schema'
@@ -26,8 +30,14 @@ import {
 	type DeploymentDocument,
 } from './deployment-document'
 import { readDeploymentText } from './deployment-text'
-import { validateInputBindingCandidates } from './input-binding-contract'
-import type { UnverifiedVaultInput } from './input-bindings'
+import {
+	declaredNodeInputs,
+	resolvedConfigOptions,
+	validateInputBindingCandidates,
+	type UnverifiedVaultInput,
+} from './input-bindings'
+import { assertNoPlaintextSecrets, composeConfigSecrets, noConfigSecrets } from './config-secrets'
+import { configHasPath } from './config-paths'
 import {
 	validateHostPolicyChange,
 	HostStateMutationRejectedError,
@@ -43,6 +53,7 @@ import { assertPolicyGraphReferences, resolveHostPolicyValues } from './state-st
 type SourcePath = readonly (string | number)[]
 type ValidationIssue = Readonly<{
 	stage: 'schema' | 'policy'
+	code?: 'SECRET_IN_PLAINTEXT_CONFIG'
 	path: SourcePath
 	message: string
 	line?: number
@@ -91,7 +102,8 @@ export type DeploymentValidationReport = Readonly<{
 		  }
 	policy: PolicyValidation
 	nodes: readonly NodeValidation[]
-	vaultBindings: readonly VaultValidation[]
+	unverifiedVault: readonly VaultValidation[]
+	unverifiedSecrets: readonly { node: string; path: readonly string[] }[]
 }>
 
 const noPolicy: HostStateSnapshot = {
@@ -132,7 +144,10 @@ async function withApplication<T>(
 			0,
 			[...plugins].map((plugin) => ({ candidate: consumePluginDefinitionCandidate(plugin) })),
 		)
-		return await fn({ application, catalog })
+		return await fn({
+			application: { ...application, config: resolvedConfigOptions(application.config) },
+			catalog,
+		})
 	} finally {
 		loader.close()
 	}
@@ -180,7 +195,8 @@ async function validateDeployment(
 			},
 			policy: { status: 'unverified', reason: 'Document is invalid' } satisfies PolicyValidation,
 			nodes: [] as NodeValidation[],
-			vaultBindings: [] as VaultValidation[],
+			unverifiedVault: [] as VaultValidation[],
+			unverifiedSecrets: [] as { node: string; path: readonly string[] }[],
 		}
 	}
 	const structure = { status: 'valid' as const }
@@ -196,7 +212,8 @@ async function validateDeployment(
 			status: 'unverified',
 			reason,
 		})),
-		vaultBindings: [] as VaultValidation[],
+		unverifiedVault: [] as VaultValidation[],
+		unverifiedSecrets: [] as { node: string; path: readonly string[] }[],
 	})
 	if (!options.application)
 		return unverified('Application schemas and deployment bindings were not supplied')
@@ -211,6 +228,7 @@ async function validateDeployment(
 					application.config.records.map((record) => [pluginNodeIndexKey(record.owner), record]),
 				)
 				const nodes: NodeValidation[] = []
+				const unverifiedSecrets: { node: string; path: readonly string[] }[] = []
 				const owners = selectedOwner
 					? [selectedOwner]
 					: [
@@ -231,20 +249,22 @@ async function validateDeployment(
 				for (const owner of owners) {
 					const key = pluginNodeIndexKey(owner)
 					const node = formatPluginNodeReference(owner)
-					if (owner.variant === 'fork' && !activeForks.has(key)) {
-						if (selectedOwner || saved.has(key))
-							nodes.push({ node, status: 'unverified', reason: 'Fork is not deployed' })
-						continue
-					}
+					const inactive = owner.variant === 'fork' && !activeForks.has(key)
+					if (inactive && !selectedOwner && !saved.has(key)) continue
 					const definition = catalog.byDefinition.get(pluginDefinitionIndexKey(owner.definition))
 					if (!definition) {
-						nodes.push({ node, status: 'unverified', reason: 'Plugin definition unavailable' })
+						nodes.push({
+							node,
+							status: 'unverified',
+							reason: inactive ? 'Fork is not deployed' : 'Plugin definition unavailable',
+						})
 						continue
 					}
 					const config = saved.get(key)
 					const schema = definition.candidate.declaration.config?.schema
 					if (!schema) {
-						if (config !== undefined)
+						if (inactive) nodes.push({ node, status: 'unverified', reason: 'Fork is not deployed' })
+						else if (config !== undefined)
 							nodes.push({
 								node,
 								status: 'invalid',
@@ -265,6 +285,37 @@ async function validateDeployment(
 					const mode = declaration?.mode ?? application.config.mode
 					const input = composeConfigInput(declaration?.config, config, mode)
 					let effective: EffectiveConfig | undefined
+					try {
+						if (config) {
+							assertNoPlaintextSecrets(schema, config, config)
+							assertNoPlaintextSecrets(schema, config, input)
+						}
+					} catch (error) {
+						if (
+							!(error instanceof InputBindingError) ||
+							error.code !== 'SECRET_IN_PLAINTEXT_CONFIG'
+						)
+							throw error
+						const path = error.path ?? []
+						nodes.push({
+							node,
+							status: 'invalid',
+							issues: [
+								{
+									stage: 'schema',
+									code: error.code,
+									path,
+									message: error.message,
+									...document.locate(['pluginNodes', node, 'config', ...path]),
+								},
+							],
+						})
+						continue
+					}
+					if (inactive) {
+						nodes.push({ node, status: 'unverified', reason: 'Fork is not deployed' })
+						continue
+					}
 					if (options.includeEffective) {
 						const sources = describeConfigSources({
 							owner,
@@ -283,36 +334,55 @@ async function validateDeployment(
 							shadowedPaths: shadowedConfigPaths(config ?? null, declaration?.config, mode),
 						}
 					}
-					const result = await validateConfigRecord(schema, input)
+					const { effective: full } = composeConfigSecrets(schema, input, mode, {
+						...noConfigSecrets,
+						declared: declaredNodeInputs(application.config, owner)?.secrets ?? [],
+					})
+					const result = await validateConfigRecord(schema, full)
 					const details = effective ? { effective } : {}
-					if (result.ok === true) {
-						nodes.push({ node, status: 'valid', ...details })
-					} else {
-						const issues: ValidationIssue[] = []
+					const missing = new Map<string, readonly string[]>()
+					let hasSecrets = false
+					visitConfigSecrets(schema, full, ({ path, present }) => {
+						hasSecrets = true
+						if (!present && (path.length === 1 || configHasPath(full, path.slice(0, -1))))
+							missing.set(configSecretKey(path), path)
+					})
+					const issues: ValidationIssue[] = []
+					if (result.ok === false) {
 						for (const issue of Object.values(result.errors).flatMap((fields) =>
 							Object.values(fields).flat(),
 						)) {
+							const secretKey = configSecretKey(issue.path.map(String))
+							const path = missing.get(secretKey)
+							if (path) {
+								unverifiedSecrets.push({ node, path })
+								missing.delete(secretKey)
+								continue
+							}
 							issues.push({
 								stage: 'schema',
 								path: issue.path,
-								message: issue.message,
+								message: hasSecrets
+									? 'Value does not satisfy the configuration schema.'
+									: issue.message,
 								...document.locate(['pluginNodes', node, 'config', ...issue.path]),
 							})
 						}
-						nodes.push({ node, status: 'invalid', issues, ...details })
 					}
+					if (issues.length > 0) nodes.push({ node, status: 'invalid', issues, ...details })
+					else nodes.push({ node, status: 'valid', ...details })
 				}
 				return {
 					file,
 					document: structure,
 					policy,
 					nodes,
-					vaultBindings: (application.unverifiedVault ?? []).map(
-						({ owner, key, namespace, source, reason }) => ({
+					unverifiedSecrets,
+					unverifiedVault: (application.unverifiedVault ?? []).map(
+						({ owner, key, source, reason }) => ({
 							node: formatPluginNodeReference(owner),
 							status: 'unverified' as const,
 							key,
-							namespace,
 							source,
 							reason,
 						}),

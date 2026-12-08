@@ -1,3 +1,5 @@
+import { secret } from '@pluxel/core'
+import { assertConfigSecretPlacement, configSchemaIsSecret } from '@pluxel/core/internal'
 import * as v from 'valibot'
 import * as f from 'valibot-form'
 import {
@@ -118,14 +120,13 @@ const CALLBACK_FACTORIES = new Set([
 	'transform',
 	'transformAsync',
 ])
-const CLOSED_VAULT_KEYS = new Set(['literal', 'picklist', 'enum', 'enum_'])
 const MAX_STATIC_DEPTH = 128
 
 type Factory = Extract<ConfigSourceValue, { kind: 'package' }> & { imported: string }
 
 type ProjectionRequest = Readonly<{
 	path: readonly string[]
-	vault?: boolean
+	inspectSecret?: boolean
 }>
 
 type ProjectionFailure = Readonly<{
@@ -154,28 +155,33 @@ export async function projectStaticConfigInput(
 	resolver: ConfigSchemaSourceResolver,
 	ref: ConfigSourceExpression,
 	request: ProjectionRequest,
-): Promise<RawInputProjection | ProjectionFailure> {
+): Promise<(RawInputProjection & { secret?: true }) | ProjectionFailure> {
 	const reader = new StaticSchemaReader(resolver)
 	let origin = ref
 	try {
 		origin = await reader.resolveExpression(ref)
 		const schema = await reader.readSchema(origin, request)
-		const path = request.path
-		let target = schema
-		let targetPath = path
-		if (request.vault) {
-			const key = path[0]!
-			const member = vaultRecordMember(schema, key)
-			if (!member) throw new ProjectionError(origin, missingVaultKey(key), 'path_not_found')
-			target = member
-			targetPath = path.slice(1)
+		let credential = false
+		const inspect = (node: Schema) => {
+			credential ||= configSchemaIsSecret(node)
 		}
-		const result = projectRawInput(target, targetPath, {
+		const result = projectRawInput(schema, request.path, {
 			onFailureSchema(node) {
 				origin = reader.origins.get(node) ?? origin
+				inspect(node)
 			},
+			onTargetSchema: inspect,
 		})
-		return result.ok === false ? { ...result, origin } : result
+		if (credential && request.inspectSecret) {
+			return { ...projectRawInput(v.string()), secret: true } as RawInputProjection & {
+				secret: true
+			}
+		}
+		return result.ok === false
+			? { ...result, origin }
+			: credential
+				? { ...result, secret: true }
+				: result
 	} catch (cause) {
 		if (cause instanceof ProjectionError)
 			return { ok: false, kind: cause.kind, origin: cause.origin, reason: cause.message }
@@ -197,7 +203,7 @@ class StaticSchemaReader {
 		)
 	}
 
-	async readSchema(ref: ConfigSourceExpression, request: ProjectionRequest): Promise<Schema> {
+	async readSchema(ref: ConfigSourceExpression, request?: ProjectionRequest): Promise<Schema> {
 		const value = await this.read(ref, 0, request)
 		if (isSchema(value)) return value
 		throw new ProjectionError(ref, 'expression did not produce a Valibot schema')
@@ -295,10 +301,15 @@ class StaticSchemaReader {
 		const factory = await this.resolveFactory(callee)
 		if (!factory) throw new ProjectionError(callee, unresolvedFactory(callee))
 		const { source, imported: name } = factory
-		const available = source === 'valibot' ? VALIBOT_ITEM_FACTORIES : FORM_META_FACTORIES
+		const available =
+			source === 'valibot'
+				? VALIBOT_ITEM_FACTORIES
+				: source === 'valibot-form'
+					? FORM_META_FACTORIES
+					: new Set(['secret'])
 		if (!available.has(name))
 			throw new ProjectionError(callee, `${source}.${name} is not an allowed inert schema factory`)
-		const namespace = source === 'valibot' ? v : f
+		const namespace = source === 'valibot' ? v : source === 'valibot-form' ? f : { secret }
 		const construct = (namespace as Record<string, unknown>)[name]
 		if (typeof construct !== 'function')
 			throw new ProjectionError(callee, `unknown schema factory ${source}.${name}`)
@@ -313,7 +324,8 @@ class StaticSchemaReader {
 		let value: unknown
 		try {
 			value = Reflect.apply(construct, namespace, values)
-		} catch {
+		} catch (error) {
+			if (source === '@pluxel/core') throw error
 			throw new ProjectionError(ref, `invalid arguments to ${source}.${name}`)
 		}
 		if (!isValibotItem(value))
@@ -348,7 +360,12 @@ class StaticSchemaReader {
 		if (name === 'formMeta' || name === 'metadata')
 			return [await this.readProperties(refAt(0), ['title', 'description'], depth)]
 		if (CALLBACK_FACTORIES.has(name)) return [neverExecute]
-		if (WRAPPER_FACTORIES.has(name)) return [await read(0, request)]
+		if (name === 'secret') {
+			if (request?.path.length) return [v.unknown()]
+			return [request?.inspectSecret ? v.unknown() : await read(0, request)]
+		}
+		if (WRAPPER_FACTORIES.has(name))
+			return request ? [await read(0, request)] : [await read(0), await read(1)]
 		if (name === 'pipe' || name === 'pipeAsync') {
 			const root = await read(0, request)
 			const items = [root]
@@ -362,13 +379,17 @@ class StaticSchemaReader {
 			const entries: Record<string, unknown> = Object.create(null)
 			if (key !== undefined) {
 				const child = await this.findProperty(refAt(0), key, depth)
-				if (child) entries[key] = await this.read(child, depth + 1, { path: request.path.slice(1) })
+				if (child)
+					entries[key] = await this.read(child, depth + 1, {
+						...request,
+						path: request.path.slice(1),
+					})
 			}
 			if (name.startsWith('objectWithRest'))
 				return [
 					entries,
-					key !== undefined && !request.vault && !Object.hasOwn(entries, key)
-						? await read(1, { path: request.path.slice(1) })
+					key !== undefined && !Object.hasOwn(entries, key)
+						? await read(1, { ...request, path: request.path.slice(1) })
 						: v.unknown(),
 				]
 			return [entries]
@@ -381,12 +402,7 @@ class StaticSchemaReader {
 			return isVariant ? [await read(0), options] : [options]
 		}
 		if (request && (name === 'record' || name === 'recordAsync')) {
-			if (request.vault) {
-				await this.checkVaultKey(refAt(0), request.path[0]!, depth)
-				const path = request.path.slice(1)
-				return [v.string(), await read(1, { path })]
-			}
-			return [v.string(), request.path.length > 0 ? v.unknown() : await read(1, { path: [] })]
+			return [v.string(), await read(1, { ...request, path: request.path.slice(1) })]
 		}
 		if (request && (name === 'array' || name === 'arrayAsync'))
 			return [request.path.length > 0 ? v.unknown() : await read(0, { path: [] })]
@@ -433,9 +449,13 @@ class StaticSchemaReader {
 		const write = await findObjectMutation(object, key, async (callee) => {
 			const factory = await this.resolveFactory(callee)
 			if (!factory) return false
-			return (factory.source === 'valibot' ? VALIBOT_ITEM_FACTORIES : FORM_META_FACTORIES).has(
-				factory.imported,
-			)
+			return (
+				factory.source === 'valibot'
+					? VALIBOT_ITEM_FACTORIES
+					: factory.source === 'valibot-form'
+						? FORM_META_FACTORIES
+						: new Set(['secret'])
+			).has(factory.imported)
 		})
 		if (write)
 			throw new ProjectionError(write, `this use may change schema property ${JSON.stringify(key)}`)
@@ -467,29 +487,6 @@ class StaticSchemaReader {
 		}
 		return undefined
 	}
-
-	private async checkVaultKey(
-		ref: ConfigSourceExpression,
-		key: string,
-		depth: number,
-	): Promise<void> {
-		const value = await this.resolver.resolveValue(ref)
-		if (value?.kind !== 'expression' || value.node.type !== 'CallExpression') return
-		const factory = await this.resolveFactory({ ...value, node: value.node.callee as AstNode })
-		// Open, checked, fallback, and opaque key schemas belong to Host validation.
-		if (factory?.source !== 'valibot' || !CLOSED_VAULT_KEYS.has(factory.imported)) return
-		let schema: unknown
-		try {
-			schema = await this.read(value, depth + 1, { path: [] })
-		} catch (cause) {
-			if (!(cause instanceof ProjectionError)) throw cause
-			return
-		}
-		if (!isSchema(schema)) return
-		const projection = projectRawInput(schema)
-		if (projection.ok && projection.choices && !projection.choices.includes(key))
-			throw new ProjectionError(value, missingVaultKey(key), 'path_not_found')
-	}
 }
 
 function unresolvedFactory({ module, node }: ConfigSourceExpression): string {
@@ -497,10 +494,6 @@ function unresolvedFactory({ module, node }: ConfigSourceExpression): string {
 		node.type === 'MemberExpression' ? readIdentifier(node.object) : readIdentifier(node)
 	const source = owner === undefined ? undefined : module.imports.get(owner)?.source
 	return `cannot resolve ${owner ?? 'the call'}${source ? ` from ${source}` : ''} to a Valibot or valibot-form factory import`
-}
-
-function missingVaultKey(key: string): string {
-	return `Vault binding key ${JSON.stringify(key)} is not declared by the Vault binding schema`
 }
 
 function propertyKey(node: AstNode): string | undefined {
@@ -535,20 +528,104 @@ function isValibotItem(value: unknown): value is { kind: string } {
 	)
 }
 
-function vaultRecordMember(schema: Schema, key: string): Schema | undefined {
-	let root = schema as SchemaShape
-	const seen = new Set<Schema>()
-	while (!seen.has(root)) {
-		seen.add(root)
-		const input = root.pipe?.[0] ?? root.wrapped
-		if (!isSchema(input) || input === root) break
-		root = input
-	}
-	if (root.type === 'record' && isSchema(root.value)) return root.value
-	const entry = root.entries && Object.hasOwn(root.entries, key) ? root.entries[key] : undefined
-	return isSchema(entry) ? entry : undefined
-}
-
 function nodes(value: unknown): AstNode[] {
 	return Array.isArray(value) ? value : []
+}
+
+type Position = Readonly<{ root: boolean; positional: boolean; inside: boolean }>
+
+/** Validate secret placement from schema declarations without evaluating author code. */
+export async function verifyStaticSecretPlacement(
+	resolver: ConfigSchemaSourceResolver,
+	ref: ConfigSourceExpression,
+): Promise<void> {
+	const checked = new Set<string>()
+	async function check(reference: ConfigSourceExpression, position: Position): Promise<boolean> {
+		const resolved = await resolver.resolveValue(reference)
+		if (resolved?.kind !== 'expression') return false
+		const node = resolved.node
+		const identity = JSON.stringify([resolved.module.id, node.start, node.end, position])
+		if (checked.has(identity)) return false
+		checked.add(identity)
+		const child = (childNode: AstNode, next: Position) =>
+			check({ module: resolved.module, node: childNode }, next)
+		const problem = (message: string): never => {
+			throw new TypeError(`${resolved.module.id}: ${message}`)
+		}
+		if (node.type === 'ObjectExpression') {
+			const results = await Promise.all(
+				nodes(node.properties).flatMap((property) => {
+					const value = (property.value ?? property.argument) as AstNode | undefined
+					return value ? [child(value, { ...position, root: false })] : []
+				}),
+			)
+			return results.includes(true)
+		}
+		if (node.type === 'ArrayExpression') {
+			const results = await Promise.all(nodes(node.elements).map((item) => child(item, position)))
+			return results.includes(true)
+		}
+		if (node.type !== 'CallExpression') return false
+		const factory = await resolver.resolveValue({ ...resolved, node: node.callee as AstNode })
+		if (factory?.kind !== 'package') return false
+		const args = nodes(node.arguments)
+		const name = factory.imported ?? ''
+		if (factory.source === '@pluxel/core' && name === 'secret') {
+			if (position.inside) problem('secret() cannot contain another secret().')
+			if (position.positional) problem('secret() is not allowed under array or tuple schemas.')
+			if (position.root) problem('secret() is not allowed at the config root.')
+			if (args[0]) await child(args[0], { ...position, inside: true })
+			return true
+		}
+		if (factory.source !== 'valibot') return false
+		const first = args[0]
+		if (!first) return false
+		if (/^(array|.*tuple)/i.test(name))
+			return child(first, { ...position, positional: true, root: false })
+		if (name === 'record' || name === 'recordAsync')
+			return args[1] ? child(args[1], { ...position, root: false }) : false
+		if (OBJECT_FACTORIES.has(name)) return child(first, { ...position, root: false })
+		if (OPTION_FACTORIES.has(name)) {
+			const options = name.startsWith('variant') ? args[1] : first
+			return options ? child(options, position) : false
+		}
+		if (name === 'lazy' || name === 'lazyAsync') {
+			const body = first.body as AstNode | undefined
+			if (body?.type === 'BlockStatement') {
+				const returns = nodes(body.body).filter(
+					(item) => item.type === 'ReturnStatement' && item.argument,
+				)
+				const results = await Promise.all(
+					returns.map((item) => child(item.argument as AstNode, position)),
+				)
+				return results.includes(true)
+			}
+			return body ? child(body, position) : false
+		}
+		if (WRAPPER_FACTORIES.has(name) || name.startsWith('pipe')) {
+			const inner = await child(first, position)
+			const value = args[1]
+			const mayDefault = /^(optional|exactOptional|undefinedable|nullish|nullable|fallback)/.test(
+				name,
+			)
+			if (
+				mayDefault &&
+				value &&
+				readIdentifier(value) !== 'undefined' &&
+				(position.inside ||
+					(inner && value.type !== 'ObjectExpression' && value.type !== 'ArrayExpression'))
+			)
+				problem('secret() cannot have a non-undefined default.')
+			return inner
+		}
+		return false
+	}
+	const found = await check(ref, { root: true, positional: false, inside: false })
+	if (!found) return
+	const reader = new StaticSchemaReader(resolver)
+	const schema = await reader.readSchema(ref).catch((error: unknown): undefined => {
+		if (!(error instanceof ProjectionError)) throw error
+		return undefined
+	})
+	if (schema) assertConfigSecretPlacement(schema)
 }

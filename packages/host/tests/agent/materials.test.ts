@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '../../src'
+import { plugin, createHost } from '../../src'
 import { setHostCatalogProvenance } from '../../src/internal'
 import {
 	createPluginControlMaterialReader,
@@ -79,11 +79,7 @@ it('reads the committed candidate material and ignores uncommitted route provena
 	const material = source.materials[0]
 	const contracts = material.manifest.definitions[0].contracts
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: MaterialPlugin,
-			},
-		],
+		plugins: [plugin(MaterialPlugin)],
 		document: false,
 	})
 	setHostCatalogProvenance(

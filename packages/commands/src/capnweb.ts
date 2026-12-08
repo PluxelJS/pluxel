@@ -1,13 +1,18 @@
 export {
 	commandDigestHeader,
-	compileCommandExports,
+	createCommandEndpoint,
+	type CapnwebApi,
+	type CapnwebCommandErrors,
+	type CommandEndpoint,
+	type CommandEndpointMember,
+	type CommandSessionOptions,
+} from './adapters/capnweb'
+export {
 	readCommandFailure,
 	sanitizeCommandRpcError,
 	type CapnwebCommandFailure,
-	type CommandExportPublication,
-	type CommandSessionOptions,
-} from './adapters/capnweb'
-export type { CommandExports, ExportedCommand } from './types'
+	type CommandMethodFailure,
+} from './adapters/failure'
 export {
 	createCommandManifest,
 	diffCommandExports,

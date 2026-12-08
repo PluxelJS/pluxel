@@ -2,11 +2,13 @@ import {
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type Context,
+	type PluginConstructor,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
 	ConfigService,
 	ConfigValidationError,
+	groupConfigIssues,
 	validateConfigRecord,
 	type PluginConfigRecordSnapshot,
 } from '@pluxel/core/services'
@@ -16,6 +18,9 @@ import {
 	prepareConfigValue,
 	configValueEqual,
 	pluginNodePhysicalKey,
+	hasConfigSecrets,
+	requireVaultHost,
+	type HostConfigSecret,
 } from '@pluxel/core/internal'
 import {
 	DEPLOYMENT_FILENAME,
@@ -23,6 +28,7 @@ import {
 	type DeploymentDocument,
 	type DeploymentObservation,
 } from './deployment-document'
+import { VaultError } from '@pluxel/core/vault'
 import { ConfigMutationRejectedError } from './mutation'
 import {
 	composeConfigInput,
@@ -40,6 +46,23 @@ import {
 import type { HostInputMode } from './input-mode'
 import type { HostPersistenceRetention } from './persistence'
 
+import { declaredNodeInputs, validateInputBindingCandidates } from './input-bindings'
+import {
+	assertNoPlaintextSecrets,
+	composeConfigSecrets,
+	collectConfigSecretOrphans,
+	configSecretChangeExists,
+	noConfigSecrets,
+	persistConfigSecrets,
+	readConfigSecrets,
+	redactConfig,
+	requireWritableConfigVault,
+	splitConfigEdit,
+	type ConfigInputCandidate,
+	type ConfigInputEdit,
+	type ConfigSecretLayers,
+} from './config-secrets'
+
 export type HostConfigSource = Readonly<{
 	owner: PluginNodeAddress
 	path: readonly string[]
@@ -53,6 +76,8 @@ export type ManagedConfigTransaction = Readonly<{
 	managed: Readonly<Record<string, unknown>> | null
 	effective: Readonly<Record<string, unknown>>
 	changed: boolean
+	yamlChanged: boolean
+	candidate?: ConfigInputCandidate
 	desiredChanged: boolean
 }>
 
@@ -91,6 +116,11 @@ export class HostConfigStore extends ConfigService {
 	private managedSequence = 0
 	private readonly managedRevisions = new Map<string, number>()
 	private readonly validatedInputs = new Map<string, Readonly<Record<string, unknown>>>()
+	private readonly secretLayers = new Map<string, ConfigSecretLayers>()
+	private readonly secretAuthorities = new Map<
+		string,
+		{ owner: PluginNodeAddress; authority: Validation['authority'] }
+	>()
 	private readonly rejectedStartup = new Set<string>()
 	private pending?: ManagedConfigTransaction
 	private saving?: Promise<void>
@@ -203,7 +233,11 @@ export class HostConfigStore extends ConfigService {
 		return this.declaredRecords.get(pluginNodeIndexKey(owner))?.mode ?? this.options.mode
 	}
 	getDeclaredConfig(owner: PluginNodeAddress): Record<string, unknown> {
-		return mergeRecord(undefined, this.declaredRecords.get(pluginNodeIndexKey(owner))?.config)
+		return mergeRecord(
+			undefined,
+			declaredNodeInputs(this.options, owner)?.config ??
+				this.declaredRecords.get(pluginNodeIndexKey(owner))?.config,
+		)
 	}
 	getManagedRecords(): readonly PluginConfigRecordSnapshot[] {
 		return this.managed.map(({ owner, config }) => ({ owner, config: exposeConfigRecord(config) }))
@@ -220,7 +254,7 @@ export class HostConfigStore extends ConfigService {
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): Record<string, unknown> {
 		return composeConfigInput(
-			this.declaredRecords.get(pluginNodeIndexKey(owner))?.config,
+			this.getDeclaredConfig(owner),
 			managed ?? undefined,
 			this.getMode(owner),
 		)
@@ -233,6 +267,133 @@ export class HostConfigStore extends ConfigService {
 	getRawInput(owner: PluginNodeAddress): Readonly<Record<string, unknown>> {
 		return snapshotConfigInput(this.composeConfig(owner))
 	}
+	prepareDefinitions(plugins: readonly PluginConstructor[]): Promise<void> {
+		return validateInputBindingCandidates(plugins, { config: this.options })
+	}
+
+	async resolveConfigInput(
+		owner: PluginNodeAddress,
+		authority: Validation['authority'],
+		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
+		snapshot = false,
+	) {
+		const plain = this.composeConfig(owner, managed)
+		if (managed) {
+			assertNoPlaintextSecrets(authority.schema, managed, managed)
+			assertNoPlaintextSecrets(authority.schema, managed, plain)
+		}
+		const key = pluginNodeIndexKey(owner)
+		const layers = await readConfigSecrets(
+			this.ctx,
+			owner,
+			authority.schema,
+			this.getMode(owner),
+			plain,
+			declaredNodeInputs(this.options, owner)?.secrets ?? [],
+		)
+		if (layers !== noConfigSecrets) {
+			this.secretLayers.set(key, layers)
+			this.secretAuthorities.set(key, { owner, authority })
+		}
+		if (layers.unavailable && !snapshot)
+			throw new VaultError(
+				'MISSING_IDENTITY',
+				'Unlock the Vault to read saved configuration credentials.',
+			)
+		return { ...composeConfigSecrets(authority.schema, plain, this.getMode(owner), layers), layers }
+	}
+
+	secretViews(
+		owner: PluginNodeAddress,
+		options?: ConfigInputCandidate,
+	): {
+		secrets: readonly HostConfigSecret[]
+		shadowedPaths: readonly (readonly string[])[]
+	} {
+		const key = pluginNodeIndexKey(owner)
+		const authority = this.secretAuthorities.get(key)?.authority
+		if (!authority) return { secrets: [], shadowedPaths: [] }
+		const { secrets, shadowedPaths } = composeConfigSecrets(
+			authority.schema,
+			options?.plain ?? this.composeConfig(owner),
+			this.getMode(owner),
+			options?.layers ?? this.secretLayers.get(key) ?? noConfigSecrets,
+		)
+		return {
+			secrets: Object.freeze(
+				secrets.map((secret) =>
+					Object.freeze({
+						...secret,
+						path: Object.freeze([...secret.path]),
+						readonly: this.isReadonly || secret.readonly,
+					}),
+				),
+			),
+			shadowedPaths,
+		}
+	}
+
+	redactOutput(
+		owner: PluginNodeAddress,
+		output: Readonly<Record<string, unknown>>,
+		managed?: Readonly<Record<string, unknown>> | null,
+	) {
+		const authority = this.secretAuthorities.get(pluginNodeIndexKey(owner))?.authority
+		return authority
+			? redactConfig(authority.schema, output, this.composeConfig(owner, managed))
+			: output
+	}
+
+	async prepareConfigEdit(
+		owner: PluginNodeAddress,
+		authority: Validation['authority'],
+		edited: ConfigInputEdit,
+		write = true,
+	): Promise<ConfigInputCandidate> {
+		const current = this.getManagedInput(owner)
+		const { layers } = await this.resolveConfigInput(owner, authority, current, !write)
+		const result = await splitConfigEdit({
+			schema: authority.schema,
+			declared: this.getDeclaredConfig(owner),
+			mode: this.getMode(owner),
+			current,
+			edited,
+			layers,
+		})
+		if (write && configSecretChangeExists(result.change)) {
+			requireWritableConfigVault(layers, this.getMode(owner))
+		}
+		return result
+	}
+
+	observeVaultUnlock(
+		refresh: (
+			nodes: readonly { owner: PluginNodeAddress; authority: Validation['authority'] }[],
+		) => void,
+	) {
+		const vault = requireVaultHost(this.ctx.root)
+		this.ctx.effects.defer(
+			vault.admin.onUnlock(() => {
+				if (this.disposed) return
+				const locked = [...this.secretAuthorities].flatMap(([key, node]) =>
+					this.secretLayers.get(key)?.unavailable ? [node] : [],
+				)
+				if (locked.length > 0) refresh(locked)
+			}),
+		)
+	}
+
+	matchesValidatedInput(
+		owner: PluginNodeAddress,
+		authority: Validation['authority'],
+		effective: Readonly<Record<string, unknown>>,
+	) {
+		return (
+			!!this.tryGetValidatedConfig(owner, authority) &&
+			configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective)
+		)
+	}
+
 	/** Cache against effective input AND immutable definition facts, never schema output as input. */
 	async validateEffective(
 		owner: PluginNodeAddress,
@@ -243,15 +404,31 @@ export class HostConfigStore extends ConfigService {
 		const cached = this.tryGetValidatedConfig(owner, authority)
 		if (cached && configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective))
 			return { ok: true as const, output: cached }
-		return validateConfigRecord(authority.schema, effective)
+		const result = await validateConfigRecord(authority.schema, effective)
+		if (result.ok === true || !hasConfigSecrets(authority.schema)) return result
+		return {
+			ok: false as const,
+			errors: groupConfigIssues(
+				Object.values(result.errors)
+					.flatMap((fields) => Object.values(fields).flat())
+					.map(({ path }) => ({
+						path,
+						message: 'Value does not satisfy the configuration schema.',
+					})),
+			),
+		}
 	}
 	override async ensureValidated(
 		owner: PluginNodeAddress,
 		authority: Validation['authority'],
-		_options: { missingObjectDefault?: unknown } = {},
+		options: { missingObjectDefault?: unknown; effective?: Readonly<Record<string, unknown>> } = {},
 	): Promise<Readonly<Record<string, unknown>>> {
 		await this.ready
-		const effective = this.composeConfig(owner)
+		let effective = options.effective
+		if (effective === undefined) {
+			const resolved = await this.resolveConfigInput(owner, authority)
+			effective = resolved.effective
+		}
 		const result = await this.validateEffective(owner, authority, effective)
 		if (result.ok === false)
 			throw new ConfigValidationError('Plugin config validation failed.', result.errors)
@@ -294,7 +471,8 @@ export class HostConfigStore extends ConfigService {
 			declared: this.getDeclaredConfig(owner),
 			managed,
 			mode: this.getMode(owner),
-			bindings: configProvenance(this.options).sources,
+			bindings:
+				declaredNodeInputs(this.options, owner)?.sources ?? configProvenance(this.options).sources,
 			readonly: this.isReadonly,
 			savedKind: this.documents.storage ? 'saved' : 'memory',
 			effective: this.composeConfig(owner, managed),
@@ -304,11 +482,7 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 	): readonly (readonly string[])[] {
-		return shadowedConfigPaths(
-			managed,
-			this.declaredRecords.get(pluginNodeIndexKey(owner))?.config,
-			this.getMode(owner),
-		)
+		return shadowedConfigPaths(managed, this.getDeclaredConfig(owner), this.getMode(owner))
 	}
 	assertManagedMutation(): void {
 		const action = 'config mutation'
@@ -324,12 +498,17 @@ export class HostConfigStore extends ConfigService {
 			)
 	}
 	stageManagedConfig(
-		input: Validation & { managed: Readonly<Record<string, unknown>> | null },
+		input: Validation & {
+			managed: Readonly<Record<string, unknown>> | null
+			candidate?: ConfigInputCandidate
+		},
 	): ManagedConfigTransaction {
 		this.assertManagedMutation()
 		if (this.pending) throw new Error('[HostConfigStore] Another raw config transaction is pending')
 		const managed = input.managed === null ? null : snapshotConfigInput(input.managed)
-		const effective = snapshotConfigInput(this.composeConfig(input.owner, managed))
+		const effective = snapshotConfigInput(
+			input.candidate?.effective ?? this.composeConfig(input.owner, managed),
+		)
 		const current = this.getManagedInput(input.owner)
 		const transaction = Object.freeze({
 			validation: {
@@ -340,7 +519,11 @@ export class HostConfigStore extends ConfigService {
 			},
 			managed,
 			effective,
-			changed: !configValueEqual(current, managed),
+			yamlChanged: !configValueEqual(current, managed),
+			changed:
+				!configValueEqual(current, managed) ||
+				(input.candidate !== undefined && configSecretChangeExists(input.candidate.change)),
+			candidate: input.candidate,
 			desiredChanged:
 				!this.tryGetValidatedConfig(input.owner, input.authority) ||
 				!configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(input.owner)), effective),
@@ -354,11 +537,17 @@ export class HostConfigStore extends ConfigService {
 		const output = transaction.desiredChanged
 			? this.publish(transaction.validation, transaction.effective)
 			: this.getValidatedConfig(transaction.validation.owner, transaction.validation.authority)
-		if (transaction.changed) {
+		if (transaction.yamlChanged) {
 			this.setManaged(
 				replaceManaged(this.managed, transaction.validation.owner, transaction.managed),
 				true,
 			)
+		}
+		if (transaction.candidate) {
+			const key = pluginNodeIndexKey(transaction.validation.owner)
+			this.secretLayers.set(key, transaction.candidate.layers)
+			if (configSecretChangeExists(transaction.candidate.change))
+				this.managedRevisions.set(key, ++this.managedSequence)
 		}
 		this.pending = undefined
 		return output
@@ -368,9 +557,89 @@ export class HostConfigStore extends ConfigService {
 	}
 	override async flush(): Promise<void> {
 		if (this.saving) await this.saving
-		if (!this.pending?.changed || !this.documents.storage) return
-		await this.write(this.pending.validation.owner, this.pending.managed)
+		const pending = this.pending
+		if (!pending?.changed) return
+		const {
+			validation: { owner },
+			managed,
+			candidate,
+			yamlChanged,
+		} = pending
+		if (candidate) {
+			await persistConfigSecrets(
+				this.ctx,
+				owner,
+				candidate.change,
+				() => this.write(owner, managed),
+				yamlChanged,
+			)
+		} else if (yamlChanged) {
+			await this.write(owner, managed)
+		}
 	}
+	async collectConfigOrphans(
+		owner: PluginNodeAddress,
+		authority: Validation['authority'],
+		managed: Readonly<Record<string, unknown>> | null,
+	) {
+		const key = pluginNodeIndexKey(owner)
+		const layers = this.secretLayers.get(key)
+		if (!layers?.writable || layers.saved.size === 0) return
+		const change = collectConfigSecretOrphans(
+			authority.schema,
+			this.composeConfig(owner, managed),
+			layers,
+		)
+		if (!configSecretChangeExists(change)) return
+		await persistConfigSecrets(this.ctx, owner, change, async (): Promise<void> => undefined, false)
+		this.secretLayers.set(key, { ...layers, saved: change.after })
+		this.managedRevisions.set(key, ++this.managedSequence)
+		this.notifyConfig(owner)
+	}
+
+	async flushForkConfig<T>(
+		transaction: ManagedConfigTransaction,
+		commit: () => Promise<T>,
+	): Promise<T> {
+		if (!transaction.candidate) return commit()
+		let result!: T
+		await persistConfigSecrets(
+			this.ctx,
+			transaction.validation.owner,
+			transaction.candidate.change,
+			async () => {
+				result = await commit()
+			},
+			true,
+		)
+		return result
+	}
+
+	async checkForkSecretRemoval(owner: PluginNodeAddress) {
+		const layers = await readConfigSecrets(this.ctx, owner, undefined, 'saved-first', {}, [])
+		if (layers.unavailable || layers.saved.size > 0)
+			requireWritableConfigVault(layers, 'saved-first')
+		return layers
+	}
+
+	async removeForkSecrets<T>(owner: PluginNodeAddress, commit: () => Promise<T>): Promise<T> {
+		const { saved } = await this.checkForkSecretRemoval(owner)
+		if (saved.size === 0) return commit()
+		let result!: T
+		await persistConfigSecrets(
+			this.ctx,
+			owner,
+			{ before: saved, after: new Map() },
+			async () => {
+				result = await commit()
+			},
+			true,
+		)
+		this.managedRevisions.set(pluginNodeIndexKey(owner), ++this.managedSequence)
+		this.notifyConfig(owner)
+		return result
+	}
+
 	private async write(
 		owner: PluginNodeAddress,
 		config: Readonly<Record<string, unknown>> | null,
@@ -391,6 +660,8 @@ export class HostConfigStore extends ConfigService {
 		try {
 			super.deleteConfig(owner)
 			this.validatedInputs.delete(pluginNodeIndexKey(owner))
+			this.secretLayers.delete(pluginNodeIndexKey(owner))
+			this.secretAuthorities.delete(pluginNodeIndexKey(owner))
 			this.notifyConfig(owner)
 		} finally {
 			this.internalMutation = false

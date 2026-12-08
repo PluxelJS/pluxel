@@ -1,4 +1,4 @@
-import { CommandError } from '../types'
+import { ArgumentSyntaxError, type ArgumentSyntaxDetails } from '../failures'
 import { closestSuggestions, suggestionSuffix, type SuggestionCandidate } from './suggest'
 import type { CompiledLayout, CompiledParameter } from './compile'
 import type { ArgvTailConfig, ArgvToken } from './types'
@@ -175,7 +175,7 @@ function parseJson(raw: string, parameter: string): unknown {
 	try {
 		return JSON.parse(raw)
 	} catch (error) {
-		throw new CommandError('ARGUMENT_SYNTAX', 'Invalid command input', {
+		throw new ArgumentSyntaxError({
 			message: `Invalid JSON for "${parameter}"`,
 			details: { reason: 'invalid_json', parameter },
 			cause: error,
@@ -199,7 +199,7 @@ function unknownParameter(
 	entry: CompiledLayout,
 	token: ArgvToken,
 	name: string,
-): CommandError<'ARGUMENT_SYNTAX'> {
+): ArgumentSyntaxError {
 	const candidates: SuggestionCandidate[] = []
 	for (const parameter of new Set(entry.optionAliases.values())) {
 		for (const optionName of parameter.optionNames) {
@@ -221,10 +221,7 @@ function unknownParameter(
 	})
 }
 
-function invalidChoice(
-	parameter: CompiledParameter,
-	actual: string,
-): CommandError<'ARGUMENT_SYNTAX'> {
+function invalidChoice(parameter: CompiledParameter, actual: string): ArgumentSyntaxError {
 	const allowedValues = parameter.choices!
 	const suggestions = closestSuggestions(
 		allowedValues.map((value) => ({ compare: actual, display: value })),
@@ -243,7 +240,7 @@ function invalidChoice(
 function invalidValue(
 	parameter: CompiledParameter,
 	expected: 'number' | 'integer' | 'boolean',
-): CommandError<'ARGUMENT_SYNTAX'> {
+): ArgumentSyntaxError {
 	return syntaxError(`Expected ${expected} for "${parameter.name}"`, {
 		reason: `invalid_${expected}`,
 		parameter: parameter.name,
@@ -252,10 +249,10 @@ function invalidValue(
 
 export function syntaxError(
 	message: string,
-	details: NonNullable<import('../types').CommandErrorDetails<'ARGUMENT_SYNTAX'>>,
+	details: ArgumentSyntaxDetails,
 	cause?: unknown,
-): CommandError<'ARGUMENT_SYNTAX'> {
-	return new CommandError('ARGUMENT_SYNTAX', 'Invalid command input', {
+): ArgumentSyntaxError {
+	return new ArgumentSyntaxError({
 		message,
 		details,
 		...(cause !== undefined ? { cause } : {}),

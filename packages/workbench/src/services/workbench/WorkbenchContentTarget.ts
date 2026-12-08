@@ -64,7 +64,8 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 		}
 		this.binding = binding
 		if (binding.subscribe) {
-			const subscription = binding.subscribe(this.#changed)
+			const result = binding.subscribe(this.#changed)
+			const subscription = typeof result === 'function' ? { [Symbol.dispose]: result } : result
 			if (!subscription || typeof subscription[Symbol.dispose] !== 'function') {
 				throw new TypeError('[workbench] Content subscribe must return a Disposable')
 			}

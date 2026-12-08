@@ -122,17 +122,17 @@ export type ScopeTableInput<Scopes extends ScopeTypes = ScopeTypes> = {
 	readonly [Key in keyof Scopes]: ScopeInput<Scopes[Key]>
 }
 
-export interface PluginActionInput<LocalScopeKey extends string = never> {
+export interface PluginActionInput<LocalScopeName extends string = never> {
 	readonly label?: PermissionText
 	readonly description: PermissionText
 	readonly defaultEffect: ActionEffect
-	readonly scopes?: readonly (LocalScopeKey | ScopeDef<any>)[]
+	readonly scopes?: readonly (LocalScopeName | ScopeDef<any>)[]
 }
 
 export type PluginActionTableInput<
 	Actions extends string | number = string,
-	LocalScopeKey extends string = string,
-> = Readonly<Record<Actions, PluginActionInput<LocalScopeKey>>>
+	LocalScopeName extends string = string,
+> = Readonly<Record<Actions, PluginActionInput<LocalScopeName>>>
 
 declare const scopeDefBrand: unique symbol
 declare const actionDefBrand: unique symbol
@@ -196,12 +196,17 @@ export interface SubjectDefinition<Value extends ScopeValue> {
 	parse(text: string): Value | undefined
 }
 
+export interface ScopeIdentity {
+	readonly scopeId: string
+	readonly definition: PluginDefinitionAddress | undefined
+	readonly key: string
+	readonly codec: ScopeCodec
+}
+
 export interface ScopeDefMeta {
 	readonly codec: ScopeCodec
 	readonly owner: (() => ResolvedOwner) | undefined
-	readonly scopeId: () => string
-	lastCatalog?: object
-	lastRecord?: unknown
+	identity?: ScopeIdentity
 }
 
 export interface ActionDefMeta {
@@ -238,6 +243,18 @@ export function requireScopeDefMeta(definition: unknown): ScopeDefMeta {
 
 export function definitionCodec(definition: unknown): ScopeCodec {
 	return requireScopeDefMeta(definition).codec
+}
+
+export function scopeIdentity(
+	scope: ScopeDef<any>,
+	meta = requireScopeDefMeta(scope),
+): ScopeIdentity {
+	return (meta.identity ??= Object.freeze({
+		scopeId: scope.scopeId,
+		definition: scope.definition,
+		key: scope.key,
+		codec: meta.codec,
+	}))
 }
 
 export function readActionDefMeta(input: unknown): ActionDefMeta | undefined {

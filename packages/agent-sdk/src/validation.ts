@@ -97,7 +97,8 @@ function validationStatus(report: HostValidationReport): DeploymentValidationRep
 	if (
 		report.policy.status === 'unverified' ||
 		report.nodes.some((node) => node.status === 'unverified') ||
-		report.vaultBindings.length > 0
+		report.unverifiedVault.length > 0 ||
+		report.unverifiedSecrets.length > 0
 	)
 		return 'unverified'
 	return 'valid'

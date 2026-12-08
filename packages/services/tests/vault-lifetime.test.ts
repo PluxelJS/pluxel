@@ -1,6 +1,6 @@
 import { requireFs, requireVaultHost, enterOwnerInvocation } from '@pluxel/core/internal'
 import { BasePlugin, Plugin, type Context } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as nativeFs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -40,7 +40,7 @@ it.each(['root', 'owner'] as const)(
 	'drains a first credential read admitted before immediate %s closure',
 	async (scope) => {
 		const host = await createHost({
-			plugins: [{ plugin: VaultOwner }],
+			plugins: [plugin(VaultOwner)],
 			coreConfig: { vault: { backend: 'bindings' } },
 		})
 		try {
@@ -60,7 +60,7 @@ it.each(['root', 'owner'] as const)(
 
 it('releases the owner cleanup when a Vault watch is disposed', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: VaultOwner }],
+		plugins: [plugin(VaultOwner)],
 		coreConfig: { vault: { backend: 'bindings' } },
 	})
 	await host.startNode(VaultOwner.nodeAddress())
@@ -75,7 +75,7 @@ it('releases the owner cleanup when a Vault watch is disposed', async () => {
 
 it('drains an accepted transaction before generation stop and rejects retained KV and blob handles', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: VaultOwner }],
+		plugins: [plugin(VaultOwner)],
 		services: [],
 		coreConfig: { vault: { backend: 'encrypted' } },
 	})

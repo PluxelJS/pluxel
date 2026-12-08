@@ -6,6 +6,7 @@ import {
 	defineHostApplication,
 	defineHostService,
 	installOwnerViewService,
+	plugin,
 } from '@pluxel/host/application'
 import {
 	inspectHost,
@@ -25,7 +26,7 @@ const application = defineHostApplication(() => ({
 			fetch: async () => Response.json({ source: expectedSource }),
 		},
 	},
-	plugins: [...probePlugins(sourceUrl), { plugin: DesktopInfo, autoStart: true }],
+	plugins: [...probePlugins(sourceUrl), plugin(DesktopInfo, { autoStart: true })],
 	services: [
 		defineHostService({
 			name: 'DesktopApp',

@@ -7,7 +7,6 @@ import {
 	type PluginConfigChange,
 } from '@pluxel/core'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { assertConfigPaths, removeConfigPaths } from './config-paths'
 import { parseHostInputMode, type HostInputMode } from './input-mode'
 
@@ -33,18 +32,12 @@ export type ConfigDeclarationSource = Readonly<{
 	kind: 'file' | 'env'
 	name: string
 }>
-export type ConfigBindingProof = Readonly<{
-	owner: PluginNodeAddress
-	schema: StandardSchemaV1
-	paths: readonly (readonly string[])[]
-}>
 type ConfigProvenance = Readonly<{
 	sources: readonly ConfigDeclarationSource[]
-	bindings: readonly ConfigBindingProof[]
 }>
 const provenance = new WeakMap<object, ConfigProvenance>()
 export function configProvenance(options: object): ConfigProvenance {
-	return provenance.get(options) ?? { sources: [], bindings: [] }
+	return provenance.get(options) ?? { sources: [] }
 }
 export function attachConfigProvenance(options: object, facts: ConfigProvenance): void {
 	provenance.set(options, facts)

@@ -1,5 +1,5 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
@@ -45,13 +45,12 @@ const conflict = { ok: false, code: 'revision_conflict', state: 'unchanged' }
 function application() {
 	return createHost({
 		plugins: [
-			{ plugin: LocalQueue },
-			{ plugin: BackupQueue },
-			{ plugin: Reporter },
-			{
-				plugin: Dispatcher,
+			plugin(LocalQueue),
+			plugin(BackupQueue),
+			plugin(Reporter),
+			plugin(Dispatcher, {
 				forks: { canary: { configMode: 'saved-first', config: { endpoint: 'offline' } } },
-			},
+			}),
 		],
 		services: [managementAccess(), management()],
 		policy: {

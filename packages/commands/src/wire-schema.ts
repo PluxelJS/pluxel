@@ -1,6 +1,6 @@
-import { assertJsonValue, cloneJsonValue, JsonValueError } from './internal/json'
-import { CommandError } from './types'
-import { normalizeRepeatedSchemaIds, schemaPointer } from './schema-references'
+import { assertJsonValue } from './internal/json'
+import { CommandConfigError } from './failures'
+import { schemaPointer } from './schema-references'
 
 const wireTypes = new Set(['string', 'integer', 'number', 'boolean', 'object', 'array', 'null'])
 const stringKeywords = new Set([
@@ -68,25 +68,6 @@ function literalFits(value: unknown, type: unknown): boolean {
 	)
 }
 
-export function assertPublishedTypeBoxSchema(
-	schema: unknown,
-	command: string,
-	field: 'input' | 'output',
-): void {
-	let json: unknown
-	try {
-		json = cloneJsonValue(schema, { ignoreSymbols: true })
-		if (record(json)) normalizeRepeatedSchemaIds(json)
-	} catch (error) {
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
-			message: `Command "${command}" ${field} schema could not be read: ${error}`,
-			details: { command, field, ...(error instanceof JsonValueError ? { path: error.path } : {}) },
-			cause: error,
-		})
-	}
-	assertCommandWireSchema(json, command, field)
-}
-
 /** Check the published JSON schema vocabulary and every embedded reference without evaluating plugin code. */
 export function assertCommandWireSchema(
 	schema: unknown,
@@ -99,7 +80,7 @@ export function assertCommandWireSchema(
 	const visiting = new Set<JsonSchema>()
 	const comparisons = new Map<JsonSchema, Set<JsonSchema>>()
 	const fail = (path: (string | number)[], reason: string): never => {
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+		throw new CommandConfigError({
 			message: `Command "${command}" ${field} schema at ${JSON.stringify(path)}: ${reason}`,
 			details: { command, field, path },
 		})
@@ -107,7 +88,7 @@ export function assertCommandWireSchema(
 	try {
 		assertJsonValue(schema)
 	} catch (cause) {
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+		throw new CommandConfigError({
 			message: `Command "${command}" ${field} schema must be JSON: ${cause}`,
 			details: { command, field },
 			cause,

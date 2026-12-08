@@ -5,6 +5,37 @@ description: 使用 Valibot Schema 统一定义插件配置的类型推导、默
 
 配置项用于管理随部署环境或用户意图动态调整的参数（例如服务地址、请求超时、并发上限等）。用 Valibot 声明输入、默认值和转换，Host 在启动或配置变更时运行同一份 schema。Workbench 根据可展示的输入字段生成表单，也可直接编辑 YAML。
 
+## 配置凭据
+
+用 `secret()` 标记一个凭据输入。它保留 schema 的校验和输出类型。插件通过正常的 `configs.use()` 注入和 `configs.onUpdate()` 收到原始凭据对应的已校验输出。
+
+```ts no-twoslash
+import { BasePlugin, CONFIG_SCHEMA, Plugin, secret } from '@pluxel/core'
+import * as v from 'valibot'
+
+const Config = v.object({
+	bots: v.record(
+		v.string(),
+		v.object({
+			enabled: v.optional(v.boolean(), true),
+			token: v.optional(secret(v.pipe(v.string(), v.minLength(1)))),
+		}),
+	),
+})
+
+@Plugin()
+export class BotsPlugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof Config
+	private readonly config = this.configs.use(Config)
+}
+```
+
+有凭据的集合使用具有稳定键的 `v.record()`。凭据字段可选时，插件可以独立报告该条目缺凭据。整个插件依赖的凭据可设为必填。每个 `secret()` 对应一个原子值，支持多字段 JSON 对象整项替换。根、数组和 tuple 下禁止使用 `secret()`，凭据内部禁止再次标记，默认值只能是 `undefined`。
+
+管理查询的 `secrets` 列出已配置的路径、来源和只读状态。配置表单留空保留当前值，输入新值进行替换，清除删除保存层的值。API 使用同一 `patch({ set, remove })` 结构，例如 `remove: [['bots', 'support', 'token']]`。`saved-first` 下清除后恢复原有部署绑定。Vault 锁定时由全局 Vault 状态给出解锁操作。
+
+保存的凭据进入 Vault，YAML 只存普通字段。离线校验仍核验普通配置，并用 `unverifiedSecrets` 列出无法验证的必填凭据。 [宿主声明与外部来源](../host/configuration.md#绑定部署环境与-json-文件)
+
 ## 先添加一个有默认值的字段
 
 在插件类中使用 `this.configs.use()` 传入 Valibot Schema：

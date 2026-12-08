@@ -1,141 +1,47 @@
-import type { PluginConstructor } from '@pluxel/core'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { CONFIG_SCHEMA, secret, type PluginConstructor } from '@pluxel/core'
 import * as v from 'valibot'
 import { defineHostApplication } from './node-application'
-import { envBinding, fileBinding } from './bindings'
+import { fromEnv, fromFile, fromSecret, plugin } from './bindings'
 
-const config = v.object({
+const schema = v.object({
 	enabled: v.optional(v.boolean(), false),
 	nested: v.object({ count: v.number() }),
-	values: v.array(v.string()),
-	dynamic: v.record(v.string(), v.string()),
-	transformed: v.pipe(
-		v.object({ raw: v.string() }),
-		v.transform((value) => value.raw.length),
-	),
+	bots: v.record(v.string(), v.object({ token: v.optional(secret(v.string())) })),
+	credentials: secret(v.object({ id: v.string(), key: v.string() })),
+	backend: v.variant('type', [
+		v.object({ type: v.literal('local'), path: v.string() }),
+		v.object({ type: v.literal('remote'), password: secret(v.string()) }),
+	]),
 })
-const vault = v.object({ credentials: v.object({ token: v.string(), expires: v.number() }) })
-declare const Plugin: PluginConstructor
-declare const nonValibotSchema: StandardSchemaV1
-
-envBinding({
-	config: {
-		// @ts-expect-error Host input projection requires a Valibot schema.
-		schema: nonValibotSchema,
-		mapping: 'CONFIG',
-	},
-})
-fileBinding({
-	config: {
-		// @ts-expect-error File bindings also require a Valibot schema.
-		schema: nonValibotSchema,
-		path: 'config.json',
-	},
-})
+declare const Worker: PluginConstructor & { readonly [CONFIG_SCHEMA]: typeof schema }
 
 defineHostApplication(() => ({
 	plugins: [
-		{
-			plugin: Plugin,
-			envBindings: [
-				envBinding({
-					config: {
-						schema: config,
-						mapping: {
-							nested: { count: 'COUNT' },
-							values: 'VALUES',
-							dynamic: 'DYNAMIC',
-							transformed: { raw: 'RAW' },
-						},
-					},
-					vault: { schema: vault, mapping: { credentials: { token: 'TOKEN', expires: 'EXPIRY' } } },
-				}),
+		plugin(Worker, {
+			config: [
+				fromFile('config.json'),
+				{
+					enabled: fromEnv('ENABLED'),
+					nested: { count: 2 },
+					bots: { support: { token: fromSecret('fixture') } },
+					credentials: fromSecret({ id: 'id', key: 'key' }),
+					backend: { type: 'remote', password: fromFile('password') },
+				},
 			],
-			fileBindings: [
-				fileBinding({
-					config: { schema: config, path: 'config.json' },
-					vault: { schema: vault, paths: { credentials: 'credential.json' } },
-				}),
-			],
-		},
+			forks: { europe: { config: { bots: { ops: { token: fromEnv('BOT') } } } } },
+		}),
 	],
 }))
 
-envBinding({
-	config: {
-		schema: config,
-		mapping: {
-			// @ts-expect-error Unknown config key.
-			typo: 'VALUE',
-		},
-	},
-})
-envBinding({
-	config: {
-		schema: config,
-		mapping: {
-			// @ts-expect-error Arrays must be transported as JSON.
-			values: { 0: 'FIRST' },
-		},
-	},
-})
-envBinding({
-	config: {
-		schema: config,
-		mapping: {
-			// @ts-expect-error Dynamic records must be transported as JSON below the Vault root.
-			dynamic: { arbitrary: 'VALUE' },
-		},
-	},
-})
-envBinding({
-	config: {
-		schema: config,
-		mapping: {
-			transformed: {
-				// @ts-expect-error Mapping follows input fields, not output.
-				length: 'LENGTH',
-			},
-		},
-	},
-})
-envBinding({
-	vault: {
-		schema: vault,
-		mapping: {
-			credentials: {
-				// @ts-expect-error Unknown credential field.
-				wrong: 'TOKEN',
-			},
-		},
-	},
-})
-envBinding({
-	vault: {
-		schema: vault,
-		mapping: {
-			// @ts-expect-error Unknown record key.
-			other: 'TOKEN',
-		},
-	},
-})
-fileBinding({
-	vault: {
-		schema: vault,
-		paths: {
-			// @ts-expect-error Unknown file record key.
-			other: 'credential.json',
-		},
-	},
-})
-envBinding({
-	vault: {
-		schema: v.record(v.string(), v.object({ token: v.string() })),
-		mapping: { account: { token: 'TOKEN' } },
-	},
-})
-
-// @ts-expect-error Deployment references use a full node address, not an implementation.
-envBinding(Plugin, { config: { schema: config, mapping: 'CONFIG' } })
-// @ts-expect-error File inputs use the same node address selection.
-fileBinding(Plugin, { config: { schema: config, path: 'config.json' } })
+// @ts-expect-error Unknown config field.
+plugin(Worker, { config: { typo: 1 } })
+// @ts-expect-error Literal credential.
+plugin(Worker, { config: { bots: { support: { token: 'literal' } } } })
+// @ts-expect-error Forks enforce the same contract.
+plugin(Worker, { forks: { europe: { config: { credentials: { id: 'id', key: 'key' } } } } })
+// @ts-expect-error An atomic credential cannot be bound piecemeal.
+plugin(Worker, { config: { credentials: { id: fromEnv('ID'), key: fromEnv('KEY') } } })
+// @ts-expect-error The inner input type is checked.
+plugin(Worker, { config: { bots: { support: { token: fromSecret(1) } } } })
+// @ts-expect-error Bare node objects are not declarations.
+defineHostApplication(() => ({ plugins: [{ plugin: Worker }] }))

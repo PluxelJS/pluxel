@@ -23,6 +23,7 @@ import {
 } from './deployment-document'
 import { readDeploymentText } from './deployment-text'
 import { DeploymentRevisionConflict } from './document-storage'
+import type { DeploymentValidationOptions } from './validate-deployment'
 
 export type { DeploymentRevisionConflict } from './document-storage'
 export type { DeploymentDocumentError } from './deployment-document'
@@ -53,6 +54,9 @@ export type DeploymentFileSnapshot = Readonly<{
 
 export type DeploymentConfigPatch = PluginConfigChange<SavedInput> &
 	Readonly<{ node: string | PluginNodeAddress }>
+
+export type DeploymentConfigDraftOptions = Pick<DeploymentValidationOptions, 'root' | 'env'> &
+	Readonly<{ application: string }>
 
 export type DeploymentConfigDraft = Readonly<{
 	file: string
@@ -141,7 +145,9 @@ export async function readDeploymentFile(file: string): Promise<DeploymentFileSn
 export async function patchDeploymentConfig(
 	snapshot: DeploymentFileSnapshot,
 	changes: readonly DeploymentConfigPatch[],
+	options?: DeploymentConfigDraftOptions,
 ): Promise<DeploymentConfigDraft> {
+	const validation = options && { ...options, env: options.env && { ...options.env } }
 	const document = documents.get(snapshot)
 	if (!document) throw new TypeError('Expected a snapshot returned by readDeploymentFile')
 	if (!Array.isArray(changes)) throw new TypeError('Deployment config patches must be an array')
@@ -177,6 +183,23 @@ export async function patchDeploymentConfig(
 			const onlyNode = changed.size === 1 ? changed.keys().next().value : undefined
 			const edited = await document.edit(next, onlyNode)
 			text = edited.text
+		}
+	}
+	if (validation) {
+		const [{ validateDeploymentText }, { InputBindingError }] = await Promise.all([
+			import('./validate-deployment'),
+			import('./bindings'),
+		])
+		const report = await validateDeploymentText({ ...validation, file: snapshot.file, text })
+		for (const node of report.nodes) {
+			if (node.status !== 'invalid') continue
+			const issue = node.issues.find(({ code }) => code === 'SECRET_IN_PLAINTEXT_CONFIG')
+			if (issue)
+				throw new InputBindingError(
+					'SECRET_IN_PLAINTEXT_CONFIG',
+					issue.message,
+					issue.path.map(String),
+				)
 		}
 	}
 	let preview: string | undefined

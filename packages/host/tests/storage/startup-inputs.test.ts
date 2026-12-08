@@ -1,7 +1,7 @@
 import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requireConfigService } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { mergeRecord, snapshotHostConfig } from '../../src/config-records'
 import { canonicalHostPolicyInput, snapshotHostPolicy } from '../../src/policy-input'
 import { createDocumentStorage } from '../support/document-storage'
@@ -37,7 +37,7 @@ it('refuses saved startup intent referring to a fork excluded by the selected de
 	)
 	await expect(
 		createHost({
-			plugins: [{ plugin: Tenant }],
+			plugins: [plugin(Tenant)],
 			document: { storage: () => disk },
 			policy: { modes: { forks: 'declared-only' } },
 		}),
@@ -105,7 +105,7 @@ it('preserves configuration mode entries and merges saved values without merging
 })
 
 it('requires Host transaction admission for direct configuration mutations', async () => {
-	await using host = await createHost({ plugins: [{ plugin: Tenant }] })
+	await using host = await createHost({ plugins: [plugin(Tenant)] })
 	const config = requireConfigService(host.ctx)
 	expect(() => config.patchConfig(Tenant.nodeAddress(), { injected: true })).toThrow('host.config')
 })
@@ -117,7 +117,9 @@ it('rejects malformed application options before acquiring services', async () =
 		'unsupported "service"',
 	)
 	await expect(
-		createHost({ plugins: [{ plugin: Tenant.nodeAddress() }], services } as never),
-	).rejects.toThrow('must be a Plugin constructor')
+		Promise.resolve().then(() =>
+			createHost({ plugins: [plugin(Tenant.nodeAddress() as never)], services } as never),
+		),
+	).rejects.toThrow('requires a Plugin constructor')
 	expect(prepares).not.toHaveBeenCalled()
 })

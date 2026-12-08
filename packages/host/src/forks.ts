@@ -1,3 +1,5 @@
+import { ConfigValidationError } from '@pluxel/core/services'
+import { VaultError } from '@pluxel/core/vault'
 import { snapshotConfigInput } from './config-records'
 import { pluginCatalogEntry } from './catalog'
 import { removeHostNodeMetadata } from './services'
@@ -63,6 +65,7 @@ export type ForkEnsureResult =
 				| 'policy_shadowed'
 				| 'definition_unavailable'
 				| 'not_forkable'
+				| 'unlock_required'
 				| 'consumer_unavailable'
 				| 'provider_unavailable'
 				| 'requirement_not_found'
@@ -79,7 +82,12 @@ export type ForkEnsureResult =
 	  }
 
 export type ForkRemoveResult =
-	| { ok: false; code: 'mutation_rejected'; state: 'unchanged'; message: string }
+	| {
+			ok: false
+			code: 'mutation_rejected' | 'unlock_required'
+			state: 'unchanged'
+			message: string
+	  }
 	| {
 			ok: true
 			status: 'removed' | 'removed-with-lifecycle-issues'
@@ -199,12 +207,17 @@ export async function ensureFork(
 					const existing = listForkIds(session.runtimeStateSnapshot(), node.definition).includes(
 						node.forkId,
 					)
+					const candidate = await store.prepareConfigEdit(node, authority, { managed })
 					if (existing) {
 						const saved = store.getManagedInput(node)
 						await Promise.all([prepareConfigValue(managed), prepareConfigValue(saved)])
 						if (
-							!(saved === null && Object.keys(managed).length === 0) &&
-							!configValueEqual(saved, managed)
+							(!(saved === null && Object.keys(managed).length === 0) &&
+								!configValueEqual(saved, candidate.managed)) ||
+							!configValueEqual(
+								Object.fromEntries(candidate.change.before),
+								Object.fromEntries(candidate.change.after),
+							)
 						)
 							return {
 								ok: false,
@@ -214,11 +227,7 @@ export async function ensureFork(
 							}
 						report = await update()
 					} else {
-						const result = await store.validateEffective(
-							node,
-							authority,
-							store.composeConfig(node, managed),
-						)
+						const result = await store.validateEffective(node, authority, candidate.effective)
 						if (result.ok === false)
 							return {
 								ok: false,
@@ -230,18 +239,21 @@ export async function ensureFork(
 						const transaction = store.stageManagedConfig({
 							owner: node,
 							authority,
-							managed,
+							managed: candidate.managed,
+							candidate,
 							value: result.output,
 							expectedRevision: store.getConfigRevision(node),
 						})
 						try {
-							report = await requireHostStateStore(ctx).withInitialForkConfig(
-								{ owner: node, config: managed },
-								() =>
-									update(() => {
-										store.confirmManagedConfig(transaction)
-										store.notifyConfig(node)
-									}),
+							report = await store.flushForkConfig(transaction, () =>
+								requireHostStateStore(ctx).withInitialForkConfig(
+									{ owner: node, config: candidate.managed ?? {} },
+									() =>
+										update(() => {
+											store.confirmManagedConfig(transaction)
+											store.notifyConfig(node)
+										}),
+								),
 							)
 						} finally {
 							store.discardManagedConfig(transaction)
@@ -289,8 +301,10 @@ export async function removeFork(
 				if (conflict) return conflict
 				const state = session.runtimeStateSnapshot()
 				if (!listForkIds(state, node.definition).includes(node.forkId)) {
+					await store.removeForkSecrets(node, async (): Promise<void> => undefined)
 					return { ok: true, status: 'already-absent', node }
 				}
+				await store.checkForkSecretRemoval(node)
 				// Reject readonly metadata before stopping a generation.
 				store.assertManagedMutation()
 				phase = 'stop'
@@ -319,13 +333,15 @@ export async function removeFork(
 					throw new ForkMetadataPersistenceError('outbound-http', error)
 				}
 				phase = 'remove'
-				const finalReport = await requireHostStateStore(ctx).withRemovedForkConfig(node, () =>
-					session.update({
-						statePatch: removalPatch,
-						reason: 'fork-remove-metadata',
-						mode: 'live',
-						onGraphCommitted: () => store.confirmConfigRemoval(node),
-					}),
+				const finalReport = await store.removeForkSecrets(node, () =>
+					requireHostStateStore(ctx).withRemovedForkConfig(node, () =>
+						session.update({
+							statePatch: removalPatch,
+							reason: 'fork-remove-metadata',
+							mode: 'live',
+							onGraphCommitted: () => store.confirmConfigRemoval(node),
+						}),
+					),
 				)
 				const report = combineRemovalReports(stopReport, finalReport)
 				return {
@@ -338,6 +354,8 @@ export async function removeFork(
 			options,
 		)
 	} catch (error) {
+		if (error instanceof VaultError && error.code === 'MISSING_IDENTITY')
+			return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
 		return removeFailure(
 			error,
 			node,
@@ -361,6 +379,17 @@ function invalidFork(message: string): ForkEnsureResult & ForkRemoveResult {
 }
 
 function forkMutationFailure(error: unknown): ForkEnsureResult {
+	if (error instanceof VaultError && error.code === 'MISSING_IDENTITY')
+		return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
+	if (error instanceof ConfigValidationError)
+		return {
+			ok: false,
+			code: 'invalid_config',
+			state: 'unchanged',
+			message: error.message,
+			errors: error.errors,
+		}
+
 	if (error instanceof DeploymentEditError)
 		return { ok: false, code: 'invalid_config', state: 'unchanged', message: error.message }
 	if (error instanceof ConfigMutationRejectedError)

@@ -1,4 +1,4 @@
-import { createHost } from '@pluxel/host/embedded'
+import { plugin, createHost } from '@pluxel/host/embedded'
 import { Provider } from './provider'
 import { Consumer } from './consumer'
 import { trace } from './trace'
@@ -9,13 +9,10 @@ export async function run() {
 	const consumer = Consumer.nodeAddress()
 	const host = await createHost({
 		plugins: [
-			{
-				plugin: Provider,
-			},
-			{
-				plugin: Consumer,
+			plugin(Provider),
+			plugin(Consumer, {
 				autoStart: true,
-			},
+			}),
 		],
 		coreConfig: {
 			zenfs: {},

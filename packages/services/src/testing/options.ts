@@ -9,7 +9,8 @@ export type ServiceTestHostOptions = Pick<
 	| 'config'
 	| 'pluginNodes'
 	| 'document'
-	| 'vaultBindings'
+	| 'plugins'
+	| 'env'
 	| 'vaultInventory'
 > &
 	Readonly<{

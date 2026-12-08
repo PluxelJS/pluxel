@@ -1,6 +1,6 @@
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
 import { expect, test, vi } from 'vitest'
 import { arrayMeta, extractFormFields, formMeta, numberMeta, picklistMeta } from 'valibot-form'
@@ -44,7 +44,7 @@ class ConnectionPair extends BasePlugin {
 
 test('transports each original Part-only declaration and preserves typed issue paths', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: ConnectionPair }],
+		plugins: [plugin(ConnectionPair)],
 		services: [managementAccess(), management()],
 		document: false,
 	})
@@ -146,7 +146,7 @@ test('keeps an empty section and shows opaque declarations and seeds as read-onl
 
 test('keeps separate occurrences of the same Part isolated across Plugin and RPC writes', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: ConnectionPair, autoStart: true }],
+		plugins: [plugin(ConnectionPair, { autoStart: true })],
 		services: [managementAccess(), management()],
 		document: false,
 	})

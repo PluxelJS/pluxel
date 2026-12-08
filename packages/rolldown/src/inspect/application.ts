@@ -8,19 +8,13 @@ import {
 import {
 	parseStandaloneWithLang,
 	readIdentifier,
-	readLiteralString,
 	type AstNode,
 } from '../rolldown/plugins/pluginUtils.ts'
 import {
 	readApplicationDeclaration,
-	readApplicationBinding,
-	readApplicationBindingArray,
+	readApplicationInputs,
 	readApplicationNodes,
 	resolveApplicationNodeOwner,
-	readBindingDescriptor,
-	readBindingNamespace,
-	registerConfigBindingPaths,
-	parseDirectMapping,
 	unwrapExpression,
 } from '../rolldown/plugins/staticConfigEnvironment.ts'
 import type {
@@ -69,12 +63,9 @@ export async function inspectApplicationInputs(options: {
 			...(position ? { location: loc(position, source) } : {}),
 		}
 	}
-	const fail = (message: string): never => {
-		throw new DeclarationGap('invalid_declaration', message)
-	}
 	const unsupported = (
 		message: string,
-		detail?: { code: string; node?: AstNode; file?: string },
+		detail?: { code?: string; node?: AstNode; file?: string },
 	): never => {
 		throw new DeclarationGap(
 			detail?.code ?? 'unsupported_expression',
@@ -130,7 +121,6 @@ export async function inspectApplicationInputs(options: {
 		return value
 	}
 	const bindings: InspectionConfigBinding[] = []
-	const seen = new Map<string, readonly (readonly string[])[]>()
 	const nodes = await checked(
 		readApplicationNodes({
 			...declaration,
@@ -142,7 +132,7 @@ export async function inspectApplicationInputs(options: {
 		}),
 	)
 	let config: InspectionSourceLocation | null = null
-	const matches = new Map<AstNode, string | null>()
+	const matches = new Map<AstNode, Awaited<ReturnType<typeof resolveApplicationNodeOwner>> | null>()
 	const definitionKey = pluginDefinitionIndexKey(definition)
 	const sameDefinition = (address: PluginDefinitionAddress): boolean =>
 		pluginDefinitionIndexKey(address) === definitionKey
@@ -151,8 +141,8 @@ export async function inspectApplicationInputs(options: {
 		const { fields, module } = node
 		const file = module.id
 		const declared = node.forkId === undefined ? fields.get('config')?.value : undefined
-		if (!declared && !fields.has('envBindings') && !fields.has('fileBindings')) continue
-		let owner: { name: string }
+		if (!fields.has('config')) continue
+		let owner: Awaited<ReturnType<typeof resolveApplicationNodeOwner>>
 		try {
 			if (!matches.has(node.selector)) {
 				const candidate = await checked(resolveApplicationNodeOwner(node, resolver, unsupported))
@@ -165,11 +155,11 @@ export async function inspectApplicationInputs(options: {
 							: undefined
 					selected = control ? sameDefinition(control) : await matchesPlugin(candidate.symbol)
 				}
-				matches.set(node.selector, selected ? candidate.name : null)
+				matches.set(node.selector, selected ? candidate : null)
 			}
-			const name = matches.get(node.selector)
-			if (!name) continue
-			owner = { name }
+			const match = matches.get(node.selector)
+			if (!match) continue
+			owner = match
 		} catch (failure) {
 			if (failure instanceof DeclarationGap) {
 				gaps.push(diagnostic(failure, node.selector, file))
@@ -187,125 +177,59 @@ export async function inspectApplicationInputs(options: {
 			continue
 		}
 		if (declared) config = loc(declared, file)
-		for (const kind of ['env', 'file'] as const) {
-			let array: readonly (AstNode | null)[]
-			try {
-				array = readApplicationBindingArray(node, kind, unsupported)
-			} catch (failure) {
-				gaps.push(diagnostic(failure, fields.get(`${kind}Bindings`)?.value, file))
+		const inputs = await checked(
+			readApplicationInputs(node, resolver, unsupported, (failure, expression) =>
+				gaps.push(diagnostic(failure, expression, file)),
+			),
+		)
+		for (const input of inputs) {
+			if (input.kind !== 'config' || (input.source !== 'env' && input.source !== 'file')) continue
+			const schemaRef =
+				owner.kind !== 'literal'
+					? await checked(resolver.configDeclaration(owner.symbol, input.path, module))
+					: undefined
+			if (!schemaRef) {
+				gaps.push(
+					diagnostic(
+						new DeclarationGap('unresolved_symbol', 'Cannot locate configs.use() for input.'),
+						input.node,
+						file,
+					),
+				)
 				continue
 			}
-			for (const [index, binding] of array.entries()) {
-				const label = `${node.label}.${kind}Bindings[${index}]`
-				let bindingFields: ReturnType<typeof readApplicationBinding>
-				try {
-					bindingFields = readApplicationBinding(binding, kind, label, module, unsupported)
-				} catch (failure) {
-					gaps.push(diagnostic(failure, binding ?? fields.get(`${kind}Bindings`)?.value, file))
-					continue
-				}
-				const descriptor = bindingFields.get('config')?.value
-				if (!descriptor) continue
-				try {
-					readBindingNamespace(bindingFields, label, file, unsupported)
-					const { schemaExpression, source } = readBindingDescriptor(
-						unwrapExpression(descriptor),
-						kind,
-						'config',
-						file,
-						unsupported,
+			const { node: expression, module: schemaModule } = schemaRef
+			const unwrapped = unwrapExpression(expression)
+			const symbol = await checked(resolver.resolveSymbol(schemaModule, unwrapped))
+			let schemaLocation: InspectionSourceLocation | null = symbol
+				? null
+				: loc(expression, schemaModule.id)
+			if (symbol) {
+				const schemaCode = await read(symbol.moduleId)
+				const schemaAst = parseStandaloneWithLang(schemaCode, symbol.moduleId, { cache: false })
+				const target =
+					schemaAst &&
+					collectConfigSchemaModule(schemaAst, schemaCode, symbol.moduleId).declarations.get(
+						symbol.local,
 					)
-					const unwrapped = unwrapExpression(schemaExpression)
-					const inline = !['Identifier', 'MemberExpression'].includes(String(unwrapped.type))
-					const schemaSymbol = await checked(resolver.resolveSymbol(module, unwrapped))
-					let schemaDeclaration: InspectionSourceLocation | null = inline
-						? loc(schemaExpression, file)
-						: null
-					if (schemaSymbol) {
-						const schemaCode = await read(schemaSymbol.moduleId)
-						const schemaAst = parseStandaloneWithLang(schemaCode, schemaSymbol.moduleId, {
-							cache: false,
-						})
-						const schemaNode = schemaAst
-							? collectConfigSchemaModule(
-									schemaAst,
-									schemaCode,
-									schemaSymbol.moduleId,
-								).declarations.get(schemaSymbol.local)
-							: undefined
-						if (schemaNode)
-							schemaDeclaration = location(
-								schemaSymbol.moduleId,
-								Number(schemaNode.start),
-								Number(schemaNode.end),
-							)
-					}
-					if (!schemaDeclaration)
-						gaps.push(
-							diagnostic(
-								new DeclarationGap(
-									'unresolved_symbol',
-									'Cannot locate binding schema declaration.',
-								),
-								schemaExpression,
-								file,
-							),
-						)
-					const schema = {
-						expression: module.code.slice(
-							Number(schemaExpression.start),
-							Number(schemaExpression.end),
-						),
-						usage: loc(schemaExpression, file),
-						declaration: schemaDeclaration,
-						symbol: schemaSymbol?.local ?? null,
-					}
-					if (kind === 'env') {
-						const leaves = parseDirectMapping(
-							source,
-							[],
-							'config mapping',
-							file,
-							unsupported,
-							(failure, expression) => gaps.push(diagnostic(failure, expression, file)),
-						)
-						registerConfigBindingPaths(
-							seen,
-							JSON.stringify([kind, node.forkId ?? null]),
-							leaves.map((leaf) => leaf.path),
-							owner.name,
-							file,
-							unsupported,
-						)
-						for (const leaf of leaves)
-							bindings.push({
-								...(node.forkId === undefined ? {} : { forkId: node.forkId }),
-								configPath: leaf.path,
-								declaration: loc(binding!, file),
-								schema,
-								source: { kind, name: leaf.environmentName, usage: loc(leaf.node, file) },
-							})
-					} else {
-						const path = readLiteralString(source)
-						if (path === undefined)
-							unsupported('Config file path must be a literal string.', {
-								code: 'unsupported_expression',
-								node: source,
-							})
-						if (!path || path.includes('\0'))
-							fail('Config file path must be nonempty and contain no null character.')
-						bindings.push({
-							...(node.forkId === undefined ? {} : { forkId: node.forkId }),
-							configPath: [],
-							declaration: loc(binding!, file),
-							schema,
-							source: { kind, path, usage: loc(source, file) },
-						})
-					}
-				} catch (failure) {
-					gaps.push(diagnostic(failure, descriptor, file))
-				}
+				if (target) schemaLocation = loc(target, symbol.moduleId)
 			}
+			const usage = loc(input.node, file)
+			bindings.push({
+				...(node.forkId === undefined ? {} : { forkId: node.forkId }),
+				configPath: input.path,
+				declaration: usage,
+				schema: {
+					expression: schemaModule.code.slice(Number(expression.start), Number(expression.end)),
+					usage: loc(expression, schemaModule.id),
+					declaration: schemaLocation,
+					symbol: symbol?.local ?? null,
+				},
+				source:
+					input.source === 'env'
+						? { kind: 'env', name: input.name!, usage }
+						: { kind: 'file', path: input.name!, usage },
+			})
 		}
 	}
 

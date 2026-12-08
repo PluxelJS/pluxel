@@ -1,7 +1,7 @@
 import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { OUTBOUND_HTTP_LOG_STREAM_ID, type RuntimeLogEvent } from '@pluxel/core/logging/protocol'
-import { createHost } from '@pluxel/host'
+import { plugin as declarePlugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it, vi } from 'vitest'
 import { managementAccess } from '../../src/management/access'
@@ -21,7 +21,7 @@ it('controls an addressed Wretch caller through Management and removes settings 
 		return new Response(request.headers.get('accept-language'))
 	})
 	await using host = await createHost({
-		plugins: [{ plugin: OutboundWorker }],
+		plugins: [declarePlugin(OutboundWorker)],
 		coreConfig: {
 			http: { fetch: transport, allowedOrigins: ['https://outbound.test'] },
 		},
@@ -138,7 +138,7 @@ it('projects unmanaged status and rejects management writes across RPC', async (
 
 it('batches live outbound records in sequence order', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: OutboundWorker }],
+		plugins: [declarePlugin(OutboundWorker)],
 		coreConfig: { http: { fetch: async () => new Response(null, { status: 204 }) } },
 	})
 	const owner = OutboundWorker.nodeAddress()

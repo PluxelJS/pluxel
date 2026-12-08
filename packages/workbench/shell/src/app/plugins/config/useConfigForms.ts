@@ -1,7 +1,7 @@
 import { createAtom, shallow, useSelector } from '@tanstack/react-store'
 import type { ConfigPatch } from '@pluxel/services/management/client'
 import { useState } from 'react'
-import type { useAutoFormCtx } from 'valibot-form/web'
+import { hasInvalidSecretDraft, type useAutoFormCtx } from 'valibot-form/web'
 
 export type ConfigFormState = {
 	dirty: boolean
@@ -35,10 +35,11 @@ function createConfigForms() {
 		() =>
 			Object.fromEntries(
 				Object.entries(forms.get()).map(([key, { form, changes }]) => {
-					const { canSubmit, isSubmitting: submitting } = form.store.get()
+					const { canSubmit, values, isSubmitting: submitting } = form.store.get()
 					const patch = changes.get()
-					const dirty = Boolean(patch.set || patch.remove?.length)
-					return [key, { dirty, canSubmit, submitting }]
+					const invalidSecret = hasInvalidSecretDraft(values)
+					const dirty = Boolean(patch.set || patch.remove?.length) || invalidSecret
+					return [key, { dirty, canSubmit: canSubmit && !invalidSecret, submitting }]
 				}),
 			),
 		{

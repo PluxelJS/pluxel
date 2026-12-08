@@ -48,3 +48,6 @@ export type { HostPolicy, HostPolicyResult } from './policy-management'
 export type { HostInputMode } from './input-mode'
 export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
 export type { HostDocumentStorage, HostDocumentOptions } from './document-storage'
+
+export { defineHostApplication } from './application'
+export { fromEnv, fromSecret, plugin, InputBindingError } from './bindings'

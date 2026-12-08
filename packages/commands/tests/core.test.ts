@@ -1,14 +1,14 @@
 import { setTimeout as nativeDelay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { CommandRejectedError, defineCommand, Result, type CommandContext } from '../src/index'
-import { Type, obj } from '../src/typebox'
+import { Type } from '../src/typebox'
 
 describe('command execution', () => {
 	it('uses four fields, validates wire input, and keeps one Result layer', async () => {
 		const config = {
 			name: 'text.echo',
 			description: 'Return the text.',
-			input: obj({ text: Type.String() }),
+			input: Type.Object({ text: Type.String() }),
 			execute: ({ text }: { text: string }) => Result.ok(text),
 		}
 		const command = defineCommand(config)
@@ -34,7 +34,10 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'number.double',
 			description: 'Double the number.',
-			input: obj({ number: numericInput, scale: Type.Optional(Type.Number({ default: 2 })) }),
+			input: Type.Object({
+				number: numericInput,
+				scale: Type.Optional(Type.Number({ default: 2 })),
+			}),
 			execute({ number, scale }) {
 				return Result.ok(number * (scale ?? 1))
 			},
@@ -49,7 +52,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'parse.safe',
 			description: 'Parse input.',
-			input: obj({
+			input: Type.Object({
 				value: Type.Transform(Type.String())
 					.Decode(() => {
 						throw new Error(secret)
@@ -74,7 +77,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'context.safe',
 			description: 'Read context.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				return Result.ok('called')
 			},
@@ -93,7 +96,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'receipt.issue',
 			description: 'Return a receipt.',
-			input: obj({}),
+			input: Type.Object({}),
 			async execute(_input, context) {
 				await new Promise((resolve) => setTimeout(resolve, 5))
 				controller.abort()
@@ -106,7 +109,7 @@ describe('command execution', () => {
 		const rejected = defineCommand({
 			name: 'receipt.reject',
 			description: 'Reject a request.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				return Result.err(
 					new CommandRejectedError({
@@ -129,7 +132,7 @@ describe('command execution', () => {
 		const broken = defineCommand({
 			name: 'broken',
 			description: 'Throw an error.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				throw new Error('boom')
 			},
@@ -142,7 +145,7 @@ describe('command execution', () => {
 		const invalid = defineCommand({
 			name: 'invalid',
 			description: 'Return invalid data.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				return 1 as never
 			},
@@ -152,7 +155,7 @@ describe('command execution', () => {
 		const contradictory = defineCommand({
 			name: 'contradictory',
 			description: 'Return a contradictory Result shape.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				return { status: 'ok', value: 'value', isOk: () => false, isErr: () => true } as never
 			},
@@ -178,7 +181,7 @@ describe('command execution', () => {
 			const command = defineCommand({
 				name: 'wait.deadline',
 				description: 'Wait until cancelled.',
-				input: obj({}),
+				input: Type.Object({}),
 				async execute(_input, context) {
 					await new Promise<void>((resolve) => {
 						context.signal!.addEventListener('abort', () => resolve(), { once: true })
@@ -204,7 +207,7 @@ describe('command execution', () => {
 		const inner = defineCommand({
 			name: 'wait.innerDeadline',
 			description: 'Wait for the inherited deadline.',
-			input: obj({}),
+			input: Type.Object({}),
 			async execute(_input, context) {
 				await new Promise<void>((resolve) =>
 					context.signal!.addEventListener('abort', () => resolve(), { once: true }),
@@ -215,7 +218,7 @@ describe('command execution', () => {
 		const outer = defineCommand({
 			name: 'wait.outerDeadline',
 			description: 'Pass a composed signal to another Command.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute(_input, context) {
 				const bridge = AbortSignal.any([context.signal!, new AbortController().signal])
 				return inner.execute({}, { signal: bridge })
@@ -234,7 +237,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'wait.distantDeadline',
 			description: 'Observe a distant deadline.',
-			input: obj({}),
+			input: Type.Object({}),
 			async execute(_input, context) {
 				await new Promise((resolve) => setTimeout(resolve, 10))
 				return Result.ok(context.signal?.aborted)
@@ -249,7 +252,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'failure.invalid',
 			description: 'Return a malformed failure.',
-			input: obj({}),
+			input: Type.Object({}),
 			execute() {
 				return Result.err({
 					_tag: 'CommandRejectedError',
@@ -274,7 +277,7 @@ describe('command execution', () => {
 			defineCommand({
 				name: 'example.valid',
 				description: 'Validate an example.',
-				input: obj({ text }, { examples: [{ text: 'hello' }] }),
+				input: Type.Object({ text }, { examples: [{ text: 'hello' }] }),
 				execute() {
 					return Result.ok()
 				},
@@ -285,7 +288,7 @@ describe('command execution', () => {
 			defineCommand({
 				name: 'example.invalid',
 				description: 'Reject an invalid example.',
-				input: obj({ text }, { examples: [{ text: 42 }] }),
+				input: Type.Object({ text }, { examples: [{ text: 42 }] }),
 				execute() {
 					return Result.ok()
 				},
@@ -300,7 +303,7 @@ describe('command execution', () => {
 		const command = defineCommand({
 			name: 'note.read',
 			description: 'Read a note.',
-			input: obj({ id: Type.String() }),
+			input: Type.Object({ id: Type.String() }),
 			execute({ id }, context: NoteContext) {
 				return Result.ok(`${context.actorId}:${id}`)
 			},
@@ -316,7 +319,7 @@ it('classifies real Node AbortError wrappers and native timeout signals', async 
 	const command = defineCommand({
 		name: 'wait.native',
 		description: 'Wait with the native timers API.',
-		input: obj({}),
+		input: Type.Object({}),
 		async execute(_input, { signal }) {
 			await nativeDelay(30_000, undefined, { signal })
 			return Result.ok(null)

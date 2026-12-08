@@ -4,7 +4,7 @@ import {
 	defineHostService,
 	installScopeService,
 } from '@pluxel/host/application'
-import { startHost } from '@pluxel/host/embedded'
+import { plugin, startHost } from '@pluxel/host/embedded'
 import {
 	inspectHost,
 	probeEnvironment,
@@ -23,7 +23,7 @@ export async function run(signal: AbortSignal) {
 	const application = defineHostApplication(() => ({
 		plugins: [
 			...probePlugins(sourceUrl),
-			...(installed ? [{ plugin: installed.plugin.DeviceLanguage, autoStart: true }] : []),
+			...(installed ? [plugin(installed.plugin.DeviceLanguage, { autoStart: true })] : []),
 		],
 		services: installed
 			? [

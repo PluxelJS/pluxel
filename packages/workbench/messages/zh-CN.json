@@ -1167,6 +1167,8 @@
 		"pluginPages": "插件页面",
 		"general": "常规",
 		"modeForm": "表单",
+		"hiddenSections": "表单没有可见字段。请打开「编辑 YAML」或插件专属管理页。",
+		"unlockVault": "解锁 Vault 后可编辑保存的凭据。",
 		"modeYaml": "YAML",
 		"modeSwitchDirtyHint": "存在未保存修改，请先保存或撤销后再切换模式",
 		"modeAriaLabel": "配置编辑模式",

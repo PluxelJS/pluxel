@@ -1400,6 +1400,9 @@ importers:
         specifier: catalog:prod
         version: 3.0.1
     devDependencies:
+      '@pluxel/core':
+        specifier: workspace:*
+        version: link:../core
       '@pluxel/test':
         specifier: workspace:*
         version: link:../test

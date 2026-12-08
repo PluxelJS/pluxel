@@ -21,6 +21,8 @@ import {
 	Perm,
 	PermissionEngine,
 	permissions,
+	type ActionDef,
+	ForbiddenError,
 	type PluginOwnerTarget,
 } from '@pluxel/services/permissions'
 import { Result, TaggedError } from '@pluxel/core/better-result'
@@ -32,7 +34,6 @@ const event = createContext('discord:42')
 
 class ReportPart extends PluginPart<ReportFixture> {
 	readonly perm = this.ctx.service(Perm)
-	readonly handles = this.host.handles
 }
 
 @Plugin({ forkable: true })
@@ -55,12 +56,14 @@ class ReportFixture extends BasePlugin {
 		},
 	})
 	readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(ReportFixture.perms)
-	readonly handles = this.registered.actions
-	readonly project = this.registered.scopes['reports.project']
+	readonly project = ReportFixture.perms.scopes['reports.project']
 	readonly part = this.parts.use(ReportPart)
 
-	async invoke(target: Perm.CheckTarget, context: Perm.Context) {
+	protected override init() {
+		this.perm.register(ReportFixture.perms)
+	}
+
+	async invoke(target: ActionDef, context: Perm.Context) {
 		return {
 			caller: this.ctx.caller,
 			allowed: await this.ctx.service(Perm).can(target, context),
@@ -80,12 +83,12 @@ class AuditFixture extends BasePlugin {
 	static readonly perms = definePerm.plugin(AuditFixture, {
 		scopes: { 'reports.channel': { type: BigInt } },
 	})
-	readonly channel = this.ctx.service(PermRef)?.register(AuditFixture.perms).scopes[
-		'reports.channel'
-	]
+	protected override init() {
+		this.ctx.service(PermRef)?.register(AuditFixture.perms)
+	}
 
 	channelId(context: Perm.Context) {
-		return this.channel && context.get(this.channel)
+		return context.get(AuditFixture.perms.scopes['reports.channel'])
 	}
 }
 
@@ -169,32 +172,50 @@ it.each([
 	const report = host.require(ReportFixture)
 	const audit = host.require(AuditFixture)
 	expect(() => report.ctx.service(PermissionEngine)).toThrow(ContextServiceMissingError)
-	const context = event.with([report.project, 'A'], [audit.channel!, 7n])
+	const context = event.with(
+		report.project.of('A'),
+		AuditFixture.perms.scopes['reports.channel'].of(7n),
+	)
 	expect(audit.channelId(context)).toBe(7n)
-	await expect(report.perm.can(report.handles['report.export'], context)).resolves.toBe(allowed)
 	await expect(
-		report.perm.can(report.handles['report.export'], createContext('job:administrator')),
+		report.perm.can(ReportFixture.perms.actions['report.export'], context),
+	).resolves.toBe(allowed)
+	await expect(
+		report.perm.can(
+			ReportFixture.perms.actions['report.export'],
+			createContext('job:administrator'),
+		),
 	).resolves.toBe(true)
 	const view = await report.perm.access(context)
 	expect(view.subjectKey).toBe('discord:42')
 	expect(view.expiresAt).toBeNull()
-	expect(view.checkMany([report.handles['report.read'], report.handles['report.export']])).toEqual([
-		true,
-		allowed,
-	])
-	expect(view.canAll([report.handles['report.read'], report.handles['report.export']])).toBe(
-		allowed,
-	)
-	expect(view.canAny([report.handles['report.read'], report.handles['report.export']])).toBe(true)
+	expect(
+		view.checkMany([
+			ReportFixture.perms.actions['report.read'],
+			ReportFixture.perms.actions['report.export'],
+		]),
+	).toEqual([true, allowed])
+	expect(
+		view.canAll([
+			ReportFixture.perms.actions['report.read'],
+			ReportFixture.perms.actions['report.export'],
+		]),
+	).toBe(allowed)
+	expect(
+		view.canAny([
+			ReportFixture.perms.actions['report.read'],
+			ReportFixture.perms.actions['report.export'],
+		]),
+	).toBe(true)
 	expect(
 		view.filterAllowed(
 			['report.read', 'report.export'] as const,
-			(action) => report.handles[action],
+			(action) => ReportFixture.perms.actions[action],
 		),
 	).toEqual(allowed ? ['report.read', 'report.export'] : ['report.read'])
 })
 
-it('validates every batch handle while short-circuiting policy decisions', async () => {
+it('validates every batch action while short-circuiting policy decisions', async () => {
 	const evaluated: string[] = []
 	enginePlan = {
 		allowed: true,
@@ -209,8 +230,7 @@ it('validates every batch handle while short-circuiting policy decisions', async
 	host.add(EngineFixture).start(EngineFixture).start(east).start(west)
 	await host.commit()
 	const report = host.require(east)
-	const { 'report.read': read, 'report.export': exportReport } = report.handles
-	const foreign = host.require(west).handles['report.read']
+	const { 'report.read': read, 'report.export': exportReport } = ReportFixture.perms.actions
 	const view = await report.perm.access(event)
 
 	expect(view.canAll([])).toBe(true)
@@ -219,20 +239,17 @@ it('validates every batch handle while short-circuiting policy decisions', async
 	expect(view.canAny([read, exportReport])).toBe(true)
 	expect(evaluated).toEqual([exportReport.action, read.action])
 
-	const forged = { ...read } as Perm.Handle
+	const forged = { ...read } as ActionDef
 	expect(() => view.canAll([exportReport, forged])).toThrow(TypeError)
 	expect(() => view.canAny([read, forged])).toThrow(TypeError)
-	// Foreign handle from another fork resolves via catalog and succeeds on reads.
-	expect(view.canAll([read, foreign])).toBe(true)
-	expect(view.canAny([exportReport, foreign])).toBe(true)
-	const missing = Array<Perm.Handle>(1)
+	const missing = Array<ActionDef>(1)
 	expect(() => view.canAll(missing)).toThrow(TypeError)
 	expect(() => view.canAny(missing)).toThrow(TypeError)
 	expect(() => view.checkMany(missing)).toThrow(TypeError)
-	const inherited = Array<Perm.Handle>(1)
+	const inherited = Array<ActionDef>(1)
 	Object.setPrototypeOf(inherited, [read])
 	expect(() => view.checkMany(inherited)).toThrow('Missing permission action at index 0')
-	const own = Array<Perm.Handle>(1)
+	const own = Array<ActionDef>(1)
 	Object.defineProperty(own, 0, { value: read, enumerable: false })
 	expect(view.checkMany(own)).toEqual([true])
 	const changing = [read, exportReport]
@@ -263,7 +280,7 @@ it('distinguishes denial, invalid decisions and provider errors in single and sn
 	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
 	await host.commit()
 	const report = host.require(ReportFixture)
-	const handle = report.handles['report.read']
+	const handle = ReportFixture.perms.actions['report.read']
 	const view = await report.perm.access(event)
 	await expect(report.perm.can(handle, event)).resolves.toBe(false)
 	expect(view.can(handle)).toBe(false)
@@ -299,7 +316,7 @@ it('rejects malformed provider metadata and enforces the published expiry', asyn
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 	for (const invalid of [
 		{ policyRevision: undefined },
 		{ policyRevision: -1 },
@@ -333,8 +350,8 @@ it('rejects malformed provider metadata and enforces the published expiry', asyn
 	expect(view.expiresAt).toBe(now + 1)
 	now++
 	expect(view.isFresh).toBe(false)
-	expect(() => view.can(handles['report.read'])).toThrow(
-		expect.objectContaining({ code: 'STALE_VIEW' }),
+	expect(() => view.can(ReportFixture.perms.actions['report.read'])).toThrow(
+		expect.objectContaining({ reason: 'STALE_VIEW' }),
 	)
 })
 
@@ -361,55 +378,55 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 
 	const controller = new AbortController()
 	const reason = new Error('cancelled before check')
 	const cancelled = await perm.access(event.withSignal(controller.signal))
-	expect(cancelled.can(handles['report.read'])).toBe(true)
+	expect(cancelled.can(ReportFixture.perms.actions['report.read'])).toBe(true)
 	controller.abort(reason)
 	expect(cancelled.isFresh).toBe(false)
-	expect(() => cancelled.can(handles['report.read'])).toThrow(reason)
+	expect(() => cancelled.can(ReportFixture.perms.actions['report.read'])).toThrow(reason)
 	expect(decide).toHaveBeenCalledTimes(1)
 
 	const view = await perm.access(event)
-	expect(view.can(handles['report.read'])).toBe(true)
+	expect(view.can(ReportFixture.perms.actions['report.read'])).toBe(true)
 	fresh = false
 	expect(view.isFresh).toBe(false)
-	expect(() => view.can(handles['report.read'])).toThrow(
-		expect.objectContaining({ code: 'STALE_VIEW' }),
+	expect(() => view.can(ReportFixture.perms.actions['report.read'])).toThrow(
+		expect.objectContaining({ reason: 'STALE_VIEW' }),
 	)
 	expect(decide).toHaveBeenCalledTimes(2)
 
 	fresh = true
 	const timed = await perm.access(event)
-	expect(timed.can(handles['report.read'])).toBe(true)
+	expect(timed.can(ReportFixture.perms.actions['report.read'])).toBe(true)
 	now = 101
 	expect(timed.isFresh).toBe(false)
-	expect(() => timed.can(handles['report.read'])).toThrow(
-		expect.objectContaining({ code: 'STALE_VIEW' }),
+	expect(() => timed.can(ReportFixture.perms.actions['report.read'])).toThrow(
+		expect.objectContaining({ reason: 'STALE_VIEW' }),
 	)
 	expect(decide).toHaveBeenCalledTimes(3)
 
 	now = 100
 	const batch = await perm.access(event)
 	expect(() =>
-		batch.filterAllowed([handles['report.read']], (handle) => {
+		batch.filterAllowed([ReportFixture.perms.actions['report.read']], (handle) => {
 			policyRevision++
 			return handle
 		}),
-	).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 
 	const getterView = await perm.access(event)
-	const getterBatch = [handles['report.read']]
+	const getterBatch = [ReportFixture.perms.actions['report.read']]
 	Object.defineProperty(getterBatch, 0, {
 		get() {
 			policyRevision++
-			return handles['report.read']
+			return ReportFixture.perms.actions['report.read']
 		},
 	})
 	expect(() => getterView.checkMany(getterBatch)).toThrow(
-		expect.objectContaining({ code: 'STALE_VIEW' }),
+		expect.objectContaining({ reason: 'STALE_VIEW' }),
 	)
 })
 
@@ -434,7 +451,7 @@ it('observes policy changes and NaN cancellation during view binding and freshne
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([EngineFixture, ReportFixture]).start(EngineFixture).start(ReportFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 	onFresh = () => {
 		policyRevision++
 	}
@@ -450,7 +467,7 @@ it('observes policy changes and NaN cancellation during view binding and freshne
 	expect(cancellable.isFresh).toBe(false)
 	let caught: unknown
 	try {
-		cancellable.can(handles['report.read'])
+		cancellable.can(ReportFixture.perms.actions['report.read'])
 	} catch (error) {
 		caught = error
 	}
@@ -462,7 +479,7 @@ it('observes policy changes and NaN cancellation during view binding and freshne
 	await expect(perm.access(event.withSignal(duringBinding.signal))).rejects.toBe(reason)
 })
 
-it('shares a generation view with its Part and in a caller view, while forks retain distinct handles', async () => {
+it('shares a generation view with its Part and in a caller view, while forks share one action definition', async () => {
 	await using host = await createServiceInternalTestHarness({
 		services: [permissions({ mode: 'allow-all' })],
 	})
@@ -474,49 +491,36 @@ it('shares a generation view with its Part and in a caller view, while forks ret
 	const eastReport = host.require(east)
 	const westReport = host.require(west)
 	const caller = host.require(ReportsCaller)
-	const handle = eastReport.handles['report.export']
+	const action = ReportFixture.perms.actions['report.export']
 	const context = event.with(eastReport.project, 'A')
 	expect(eastReport.part.perm).toBe(eastReport.perm)
-	expect(eastReport.part.handles['report.export']).toBe(handle)
-	expect(westReport.handles['report.export']).not.toBe(handle)
-	expect(westReport.handles['report.export'].definition).toEqual(handle.definition)
 	expect(westReport.project).toBe(eastReport.project)
-	await expect(eastReport.part.perm.can(handle, context)).resolves.toBe(true)
-	await expect(caller.reports.invoke(handle, context)).resolves.toEqual({
+	await expect(eastReport.part.perm.can(action, context)).resolves.toBe(true)
+	await expect(caller.reports.invoke(action, context)).resolves.toEqual({
 		caller: caller.ctx,
 		allowed: true,
 	})
-	await expect(
-		caller.reports.invoke(westReport.handles['report.export'], context),
-	).resolves.toEqual({
-		caller: caller.ctx,
-		allowed: true,
-	})
-	await expect(westReport.perm.can({ ...handle } as Perm.Handle, context)).rejects.toThrow(
-		TypeError,
-	)
+	await expect(westReport.perm.can({ ...action } as ActionDef, context)).rejects.toThrow(TypeError)
 	const eastView = await eastReport.perm.access(context)
 	const westView = await westReport.perm.access(context)
 
 	host.stop(east)
 	await host.commit()
 	expect(eastView.isFresh).toBe(false)
-	expect(() => eastView.can(handle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	expect(() => eastView.can(action)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	expect(westView.isFresh).toBe(true)
-	await expect(eastReport.perm.can(handle, context)).resolves.toBe(false)
-	// West is still running ReportFixture, so reading ReportFixture's action via handle resolves via catalog.
-	await expect(westReport.perm.can(handle, context)).resolves.toBe(true)
+	await expect(eastReport.perm.can(action, context)).resolves.toBe(false)
+	await expect(westReport.perm.can(action, context)).resolves.toBe(true)
 	const reason = new Error('cancelled after owner shutdown')
 	await expect(
-		eastReport.perm.can(handle, context.withSignal(AbortSignal.abort(reason))),
+		eastReport.perm.can(action, context.withSignal(AbortSignal.abort(reason))),
 	).rejects.toBe(reason)
 
 	host.start(east)
 	await host.commit()
 	const restarted = host.require(east)
 	expect(restarted.project).toBe(eastReport.project)
-	await expect(restarted.perm.can(handle, context)).resolves.toBe(true)
-	await expect(restarted.perm.can(restarted.handles['report.export'], context)).resolves.toBe(true)
+	await expect(restarted.perm.can(action, context)).resolves.toBe(true)
 })
 
 const contestedName = 'permission.fixture.contested'
@@ -564,9 +568,7 @@ it('rejects a second permission declaration in a Part of the same generation', a
 	await host.commit()
 
 	const { registered, part } = host.require(SingleRegistration)
-	expect(Object.isFrozen(registered)).toBe(true)
-	expect(Object.isFrozen(registered.actions)).toBe(true)
-	expect(Object.isFrozen(registered.scopes)).toBe(true)
+	expect(registered).toBeUndefined()
 	expect(part.failure).toBeInstanceOf(TypeError)
 	expect((part.failure as Error).message).toMatch(/already|once/i)
 	const catalog = host.require(EngineFixture).slot.catalog
@@ -637,22 +639,26 @@ function defineDisplayedProject(owner: PluginOwnerTarget, label: (locale?: strin
 
 @Plugin()
 class ProjectDisplay extends BasePlugin {
-	readonly project = this.ctx
-		.service(Perm)
-		.register(
-			defineDisplayedProject(ProjectDisplay, (locale) => (locale === 'zh-CN' ? '项目' : 'Project')),
-		).scopes.project
+	static readonly perms = defineDisplayedProject(ProjectDisplay, (locale) =>
+		locale === 'zh-CN' ? '项目' : 'Project',
+	)
+	readonly project = ProjectDisplay.perms.scopes.project
+
+	protected override init() {
+		this.ctx.service(Perm).register(ProjectDisplay.perms)
+	}
 }
 
-it('replaces a committed scope label while retaining the key, ordinal, and existing selectors', async () => {
+it('replaces a committed scope label while retaining its scopeId, ordinal, and existing selectors', async () => {
 	class UpdatedProjectDisplay extends BasePlugin {
-		readonly project = this.ctx
-			.service(Perm)
-			.register(
-				defineDisplayedProject(UpdatedProjectDisplay, (locale) =>
-					locale === 'zh-CN' ? '报表项目' : 'Report project',
-				),
-			).scopes.project
+		static readonly perms = defineDisplayedProject(UpdatedProjectDisplay, (locale) =>
+			locale === 'zh-CN' ? '报表项目' : 'Report project',
+		)
+		readonly project = UpdatedProjectDisplay.perms.scopes.project
+
+		protected override init() {
+			this.ctx.service(Perm).register(UpdatedProjectDisplay.perms)
+		}
 	}
 	lowerTestReplacement(ProjectDisplay, UpdatedProjectDisplay)
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
@@ -668,7 +674,7 @@ it('replaces a committed scope label while retaining the key, ordinal, and exist
 	await host.commit()
 	const next = slot.catalog
 	const nextScope = next.scopes.scope(original.scopeId)!
-	expect(host.require(ProjectDisplay).project).toBe(original)
+	expect(host.require(ProjectDisplay).project.scopeId).toBe(original.scopeId)
 	expect(next.catalogRevision).toBe(previous.catalogRevision + 1)
 	expect(nextScope.ordinal).toBe(previousScope.ordinal)
 	expect(nextScope.codec).toBe(previousScope.codec)
@@ -735,7 +741,7 @@ it('rejects competing fork declarations and publishes a replacement without rewr
 	const report = before.action(reports, 'report.read')
 	expect(original?.defaultEffect).toBe('allow')
 	expect(report).toBeDefined()
-	expect('ordinal' in host.require(ReportFixture).handles['report.read']).toBe(false)
+	expect('ordinal' in ReportFixture.perms.actions['report.read']).toBe(false)
 	expect(Number.isInteger(original?.ordinal)).toBe(true)
 	expect(Number.isInteger(report?.ordinal)).toBe(true)
 	expect(original!.ordinal).toBeGreaterThanOrEqual(0)
@@ -778,8 +784,11 @@ class InitRejected extends BasePlugin {
 	})
 	protected override init() {
 		const perm = this.ctx.service(Perm)
-		const { scopes } = perm.register(InitRejected.perms)
-		initFailureContext = event.with(scopes['permission.fixture.init-rejected'], 'rejected')
+		perm.register(InitRejected.perms)
+		initFailureContext = event.with(
+			InitRejected.perms.scopes['permission.fixture.init-rejected'],
+			'rejected',
+		)
 		throw new Error('fixture init rejected')
 	}
 }
@@ -794,8 +803,11 @@ class HookRejected extends BasePlugin {
 	})
 	protected override init() {
 		const perm = this.ctx.service(Perm)
-		const { scopes } = perm.register(HookRejected.perms)
-		hookFailureContext = event.with(scopes['permission.fixture.hook-rejected'], 'rejected')
+		perm.register(HookRejected.perms)
+		hookFailureContext = event.with(
+			HookRejected.perms.scopes['permission.fixture.hook-rejected'],
+			'rejected',
+		)
 	}
 }
 
@@ -888,8 +900,22 @@ it('publishes root scopes from assembly and commits only surviving plugin action
 	])
 	expect(committedActions.map(({ ordinal }) => ordinal).sort((a, b) => a - b)).toEqual([0, 1])
 	expect(committed.scopes.scope(configuredRootScope.scopeId)?.ordinal).toBe(rootScope.ordinal)
-	expect(() => initFailureContext!.toScopes()).toThrow(TypeError)
-	expect(() => hookFailureContext!.toScopes()).toThrow(TypeError)
+	expect(initFailureContext!.toScopes()).toEqual([
+		{
+			definition: InitRejected.address(),
+			key: 'permission.fixture.init-rejected',
+			value: 'rejected',
+		},
+	])
+	expect(committed.scopes.contextValues(initFailureContext!).size).toBe(0)
+	expect(hookFailureContext!.toScopes()).toEqual([
+		{
+			definition: HookRejected.address(),
+			key: 'permission.fixture.hook-rejected',
+			value: 'rejected',
+		},
+	])
+	expect(committed.scopes.contextValues(hookFailureContext!).size).toBe(0)
 })
 
 const HookRejectedRef = definePluginRef<HookRejected>()
@@ -968,17 +994,19 @@ class PendingClaim extends BasePlugin {
 			perm.register(PendingClaim.text)
 			return
 		}
-		const { actions, scopes } = perm.register(PendingClaim.number)
-		const context = event.with(scopes['permission.fixture.pending'], 1)
-		await expect(perm.can(actions['report.read'], context)).rejects.toMatchObject({
-			code: 'NOT_READY',
+		perm.register(PendingClaim.number)
+		const context = event.with(PendingClaim.number.scopes['permission.fixture.pending'], 1)
+		await expect(
+			perm.can(PendingClaim.number.actions['report.read'], context),
+		).rejects.toMatchObject({
+			reason: 'NOT_READY',
 		})
 		pendingClaim = context
 		await pendingClaimRelease
 	}
 }
 
-it('rejects a pending context until commit and releases a losing candidate key after conflict', async () => {
+it('uses the committed catalog for a context built during another generation’s init', async () => {
 	const ready = Promise.withResolvers<void>()
 	pendingClaimRelease = ready.promise
 	await using host = await createServiceInternalTestHarness({
@@ -994,10 +1022,8 @@ it('rejects a pending context until commit and releases a losing candidate key a
 	try {
 		await expect.poll(() => pendingClaim).toBeDefined()
 		await expect(
-			reports.perm.can(reports.handles['report.read'], pendingClaim!),
-		).rejects.toMatchObject({
-			code: 'NOT_READY',
-		})
+			reports.perm.can(ReportFixture.perms.actions['report.read'], pendingClaim!),
+		).resolves.toBe(true)
 	} finally {
 		ready.resolve()
 	}
@@ -1006,9 +1032,9 @@ it('rejects a pending context until commit and releases a losing candidate key a
 		kind: 'start-failed',
 		message: /conflicting types/i,
 	})
-	await expect(reports.perm.can(reports.handles['report.read'], pendingClaim!)).rejects.toThrow(
-		TypeError,
-	)
+	await expect(
+		reports.perm.can(ReportFixture.perms.actions['report.read'], pendingClaim!),
+	).rejects.toThrow(/Conflicting codec/)
 })
 
 it('keeps cancellations independent when callers reuse scoped events', async () => {
@@ -1030,13 +1056,15 @@ it('keeps cancellations independent when callers reuse scoped events', async () 
 	const incoming = scoped.withSignal(first.signal)
 	const peer = scoped.withSignal(other.signal)
 	for (const context of [incoming, peer, incoming])
-		expect(await report.perm.can(report.handles['report.read'], context)).toBe(true)
+		expect(await report.perm.can(ReportFixture.perms.actions['report.read'], context)).toBe(true)
 	const reason = new Error('first event stopped')
 	first.abort(reason)
 	expect(observed.map((signal) => signal.aborted)).toEqual([true, false, true])
 	expect(observed[0]!.reason).toBe(reason)
-	await expect(report.perm.can(report.handles['report.read'], incoming)).rejects.toBe(reason)
-	expect(await report.perm.can(report.handles['report.read'], peer)).toBe(true)
+	await expect(report.perm.can(ReportFixture.perms.actions['report.read'], incoming)).rejects.toBe(
+		reason,
+	)
+	expect(await report.perm.can(ReportFixture.perms.actions['report.read'], peer)).toBe(true)
 })
 
 it('uses resident decisions and views directly and rejects cancellation before or during reads', async () => {
@@ -1056,15 +1084,15 @@ it('uses resident decisions and views directly and rejects cancellation before o
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 
-	expect(await perm.can(handles['report.read'], context)).toBe(false)
+	expect(await perm.can(ReportFixture.perms.actions['report.read'], context)).toBe(false)
 	expect(decide.mock.calls[0]![1]).toBe(context)
 	decide.mockReturnValue(true)
-	expect(await perm.can(handles['report.read'], context)).toBe(true)
+	expect(await perm.can(ReportFixture.perms.actions['report.read'], context)).toBe(true)
 	const bound = await perm.access(context)
 	expect(access.mock.calls[0]![0]).toBe(context)
-	expect(bound.can(handles['report.read'])).toBe(false)
+	expect(bound.can(ReportFixture.perms.actions['report.read'])).toBe(false)
 
 	const duringRead = new AbortController()
 	const inFlightReason = new Error('cancelled during synchronous read')
@@ -1072,15 +1100,15 @@ it('uses resident decisions and views directly and rejects cancellation before o
 		duringRead.abort(inFlightReason)
 		return true
 	})
-	await expect(perm.can(handles['report.read'], event.withSignal(duringRead.signal))).rejects.toBe(
-		inFlightReason,
-	)
+	await expect(
+		perm.can(ReportFixture.perms.actions['report.read'], event.withSignal(duringRead.signal)),
+	).rejects.toBe(inFlightReason)
 
 	const reason = new Error('cancelled before check')
 	controller.abort(reason)
 	expect(bound.isFresh).toBe(false)
-	expect(() => bound.can(handles['report.read'])).toThrow(reason)
-	await expect(perm.can(handles['report.read'], context)).rejects.toBe(reason)
+	expect(() => bound.can(ReportFixture.perms.actions['report.read'])).toThrow(reason)
+	await expect(perm.can(ReportFixture.perms.actions['report.read'], context)).rejects.toBe(reason)
 	await expect(perm.access(context)).rejects.toBe(reason)
 	expect(read).not.toHaveBeenCalled()
 	expect(view).not.toHaveBeenCalled()
@@ -1096,10 +1124,10 @@ it('forwards a cache miss with the live composite signal and rejects asynchronou
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
-	expect(await perm.can(handles['report.read'], context)).toBe(true)
+	const { perm } = host.require(ReportFixture)
+	expect(await perm.can(ReportFixture.perms.actions['report.read'], context)).toBe(true)
 	const fallback = await perm.access(context)
-	expect(fallback.can(handles['report.read'])).toBe(true)
+	expect(fallback.can(ReportFixture.perms.actions['report.read'])).toBe(true)
 	const forwarded = read.mock.calls[0]![0].signal!
 	expect(forwarded).toBeInstanceOf(AbortSignal)
 	expect(forwarded).not.toBe(controller.signal)
@@ -1110,12 +1138,14 @@ it('forwards a cache miss with the live composite signal and rejects asynchronou
 	) as () => Promise<never>
 	// @ts-expect-error A provider from another realm can also violate the synchronous read contract.
 	access.mockImplementation(foreignRejection)
-	await expect(perm.can(handles['report.read'], context)).rejects.toThrow(TypeError)
+	await expect(perm.can(ReportFixture.perms.actions['report.read'], context)).rejects.toThrow(
+		TypeError,
+	)
 	await expect(perm.access(context)).rejects.toThrow(TypeError)
 	expect(read).toHaveBeenCalledTimes(1)
 	decide.mockReturnValue(undefined)
 	const other = new AbortController()
-	await perm.can(handles['report.read'], event.withSignal(other.signal))
+	await perm.can(ReportFixture.perms.actions['report.read'], event.withSignal(other.signal))
 	const providerFirst = read.mock.calls[1]![0].signal!
 	const reason = new Error('caller stopped')
 	controller.abort(reason)
@@ -1150,9 +1180,9 @@ it('retries a decision across a catalog commit and rebinds a stale resident poli
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 
-	const decision = perm.can(handles['report.read'], event)
+	const decision = perm.can(ReportFixture.perms.actions['report.read'], event)
 	try {
 		await entered.promise
 		host.add(AuditFixture).start(AuditFixture)
@@ -1167,7 +1197,7 @@ it('retries a decision across a catalog commit and rebinds a stale resident poli
 	expect(rebound.policyRevision).toBe(2)
 	expect(access).toHaveBeenCalledTimes(2)
 	access.mockReturnValue(stale)
-	await expect(perm.access(event)).rejects.toMatchObject({ code: 'POLICY_BUSY' })
+	await expect(perm.access(event)).rejects.toMatchObject({ reason: 'POLICY_BUSY' })
 })
 
 it('denies offline addresses without binding a view and preserves NaN cancellation on cold reads', async () => {
@@ -1196,7 +1226,7 @@ it('denies offline addresses without binding a view and preserves NaN cancellati
 	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
 	host.add([ReportFixture, EngineFixture]).start(ReportFixture).start(EngineFixture)
 	await host.commit()
-	const { perm, handles } = host.require(ReportFixture)
+	const { perm } = host.require(ReportFixture)
 
 	expect(
 		await decisions.can({ definition: ReportFixture.address(), action: 'report.offline' }, event),
@@ -1213,7 +1243,10 @@ it('denies offline addresses without binding a view and preserves NaN cancellati
 	expect(await pendingMutable).toBe(true)
 
 	const nanController = new AbortController()
-	const pendingNan = perm.can(handles['report.read'], event.withSignal(nanController.signal))
+	const pendingNan = perm.can(
+		ReportFixture.perms.actions['report.read'],
+		event.withSignal(nanController.signal),
+	)
 	nanController.abort(Number.NaN)
 	const caughtNan = await pendingNan.then(
 		(): unknown => undefined,
@@ -1227,9 +1260,9 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	host.add(ReportFixture).start(ReportFixture)
 	await host.commit()
 	const reports = host.require(ReportFixture)
-	const handle = reports.handles['report.export']
+	const handle = ReportFixture.perms.actions['report.export']
 	const context = event.with(reports.project, 'A')
-	await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ code: 'NOT_READY' })
+	await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
 	enginePlan = {
 		allowed: true,
 		provide() {
@@ -1272,9 +1305,9 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	const decisions = await provided.promise
 	const address = { definition: handle.definition, action: handle.action }
 	try {
-		await expect(decisions.access(context)).rejects.toMatchObject({ code: 'NOT_READY' })
-		await expect(decisions.can(address, context)).rejects.toMatchObject({ code: 'NOT_READY' })
-		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+		await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
 	} finally {
 		ready.resolve()
 		await start
@@ -1307,21 +1340,21 @@ it('admits the engine after commit, releases failed reservations, and drains the
 		await expect.poll(() => readSignal?.aborted).toBe(true)
 		expect(lifecycle).toEqual([])
 		expect(view.isFresh).toBe(false)
-		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ code: 'NOT_READY' })
+		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
 	} finally {
 		release.resolve()
 		await restart
 	}
 	expect(lifecycle).toEqual(['old read settled', 'old engine stopped', 'new engine provided'])
-	await expect(pending).resolves.toMatchObject({ error: { code: 'NOT_READY' } })
+	await expect(pending).resolves.toMatchObject({ error: { reason: 'NOT_READY' } })
 	const newView = await reports.perm.access(context)
 	expect(newView.policyRevision).toBe(view.policyRevision)
 	expect(newView.catalogRevision).toBe(view.catalogRevision)
 	expect(newView.can(handle)).toBe(false)
-	await expect(decisions.can(address, context)).rejects.toMatchObject({ code: 'NOT_READY' })
-	await expect(decisions.access(context)).rejects.toMatchObject({ code: 'NOT_READY' })
-	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
-	expect(() => view.can(handle)).toThrow(expect.objectContaining({ code: 'STALE_VIEW' }))
+	await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+	await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	expect(() => view.can(handle)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
 	await expect(reports.perm.can(handle, context)).resolves.toBe(false)
 })
 
@@ -1349,7 +1382,9 @@ class DiscordProvider extends BasePlugin {
 		},
 	})
 	readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(DiscordProvider.perms)
+	protected override init() {
+		this.perm.register(DiscordProvider.perms)
+	}
 }
 
 @Plugin()
@@ -1367,7 +1402,9 @@ class SlackProvider extends BasePlugin {
 		},
 	})
 	readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(SlackProvider.perms)
+	protected override init() {
+		this.perm.register(SlackProvider.perms)
+	}
 }
 
 class RelayDenied extends TaggedError('RelayDenied')<{ readonly message: string }> {}
@@ -1383,10 +1420,12 @@ class CrossPluginConsumer extends BasePlugin {
 		},
 	})
 	readonly perm = this.ctx.service(Perm)
-	readonly registered = this.perm.register(CrossPluginConsumer.perms)
+	protected override init() {
+		this.perm.register(CrossPluginConsumer.perms)
+	}
 	async relay(channelId: bigint, caller: Perm.Context) {
 		const scoped = caller.with(DiscordProvider.perms.scopes.channel, channelId)
-		const allowed = await this.perm.can(this.registered.actions['bridge.relay'], scoped)
+		const allowed = await this.perm.can(CrossPluginConsumer.perms.actions['bridge.relay'], scoped)
 		if (!allowed) return Result.err(new RelayDenied({ message: 'Permission denied' }))
 		return Result.ok(channelId)
 	}
@@ -1401,8 +1440,6 @@ it('isolates identical local scope keys across plugins and host root with distin
 	await host.commit()
 
 	const catalog = host.require(EngineFixture).slot.catalog
-	const discord = host.require(DiscordProvider)
-	const slack = host.require(SlackProvider)
 
 	const discordChannelEntry = catalog.scopes.scope(DiscordProvider.perms.scopes.channel.scopeId)
 	const slackChannelEntry = catalog.scopes.scope(SlackProvider.perms.scopes.channel.scopeId)
@@ -1443,8 +1480,8 @@ it('isolates identical local scope keys across plugins and host root with distin
 	// All three 'channel' scopes coexist independently in one context and one selector.
 	const ctx = createContext('user:alice', {
 		scopes: [
-			discord.registered.scopes.channel.of(1001n),
-			slack.registered.scopes.channel.of('C-general'),
+			DiscordProvider.perms.scopes.channel.of(1001n),
+			SlackProvider.perms.scopes.channel.of('C-general'),
 			globalChannelScope.of(42),
 		],
 	})
@@ -1506,7 +1543,7 @@ it('enforces permission declaration ownership', async () => {
 	expect(ownershipProbeErrors.pluginRegisterForeignDecl).toBeInstanceOf(TypeError)
 })
 
-it('supports hot-path cross-plugin checks via static ActionDef and foreign Handle and fails closed when provider stops', async () => {
+it('resolves cross-plugin static actions against the current provider catalog', async () => {
 	let activeCatalog!: PermissionEngine.Catalog
 	const allowedChannel = 1001n
 	const decide = (action: PermissionEngine.Action, context: Perm.Context): boolean => {
@@ -1543,7 +1580,6 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 
 	const engine = host.require(EngineFixture)
 	activeCatalog = engine.slot.catalog
-	const discord = host.require(DiscordProvider)
 	const consumer = host.require(CrossPluginConsumer)
 
 	// Consumer builds context using static ScopeDef without registering any scope itself.
@@ -1566,7 +1602,7 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 		activeCatalog.scopes.serialize(SlackProvider.perms.scopes.channel.eq('C-offline')),
 	).toThrow(/Unknown permission scope/)
 
-	// Cross-plugin perm.can via static ActionDef and foreign Handle.
+	// Cross-plugin checks resolve committed actions.
 	await expect(
 		consumer.perm.can(DiscordProvider.perms.actions['message.send'], okCtx),
 	).resolves.toBe(true)
@@ -1577,9 +1613,6 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 		false,
 	)
 	await expect(consumer.perm.can(DiscordProvider.perms.actions['mod.ban'], adminCtx)).resolves.toBe(
-		true,
-	)
-	await expect(consumer.perm.can(discord.registered.actions['message.send'], okCtx)).resolves.toBe(
 		true,
 	)
 	// Offline provider (Slack not started) -> fail-closed false, never throws!
@@ -1594,7 +1627,7 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 	expect(view.can(SlackProvider.perms.actions['message.post'])).toBe(false)
 	expect(
 		view.checkMany([
-			consumer.registered.actions['bridge.relay'],
+			CrossPluginConsumer.perms.actions['bridge.relay'],
 			DiscordProvider.perms.actions['message.send'],
 			DiscordProvider.perms.actions['mod.ban'],
 			SlackProvider.perms.actions['message.post'],
@@ -1621,17 +1654,51 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 	await expect(
 		consumer.perm.can(DiscordProvider.perms.actions['message.send'], okCtx),
 	).resolves.toBe(false)
-	await expect(consumer.perm.can(discord.registered.actions['message.send'], okCtx)).resolves.toBe(
-		false,
-	)
 	const offlineView = await consumer.perm.access(okCtx)
 	expect(offlineView.can(DiscordProvider.perms.actions['message.send'])).toBe(false)
 
-	// Restart DiscordProvider: new catalogRevision resolves cleanly again!
 	host.start(DiscordProvider)
 	await host.commit()
 	activeCatalog = engine.slot.catalog
 	await expect(
 		consumer.perm.can(DiscordProvider.perms.actions['message.send'], okCtx),
 	).resolves.toBe(true)
+})
+
+it('discards a pending decision after its target leaves the committed catalog', async () => {
+	const started = Promise.withResolvers<void>()
+	const decision = Promise.withResolvers<boolean>()
+	enginePlan = {
+		allowed: true,
+		read: () => {
+			started.resolve()
+			return decision.promise
+		},
+	}
+	await using host = await createServiceInternalTestHarness({ services: [permissions()] })
+	host.add([EngineFixture, ReportFixture, CrossPluginConsumer])
+	host.start(EngineFixture).start(ReportFixture).start(CrossPluginConsumer)
+	await host.commit()
+	const consumer = host.require(CrossPluginConsumer)
+	const action = ReportFixture.perms.actions['report.read']
+	const pending = consumer.perm.can(action, event)
+	try {
+		await started.promise
+		host.stop(ReportFixture)
+		await host.commit()
+	} finally {
+		decision.resolve(true)
+	}
+	await expect(pending).resolves.toBe(false)
+	host.start(ReportFixture)
+	await host.commit()
+	await expect(consumer.perm.can(action, event)).resolves.toBe(true)
+})
+
+it('recognizes a tagged permission denial with an undefined retryable field', () => {
+	class Denied extends TaggedError('ForbiddenError')<{
+		message: string
+		retryable: boolean | undefined
+	}> {}
+	expect(ForbiddenError.is(new Denied({ message: 'Denied', retryable: undefined }))).toBe(true)
 })

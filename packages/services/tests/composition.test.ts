@@ -2,8 +2,8 @@ import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { execFileSync } from 'node:child_process'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { installOwnerViewService } from '@pluxel/core/host'
-import { createHost, defineHostService } from '@pluxel/host'
-import { Commands } from '@pluxel/services/commands'
+import { plugin, createHost, defineHostService } from '@pluxel/host'
+import { Commands } from '@pluxel/commands/pluxel'
 import { createElysiaHandler, ElysiaApp } from '@pluxel/services/elysia'
 import { servicesPreset } from '@pluxel/services/preset'
 import { expect, it } from 'vitest'
@@ -62,7 +62,7 @@ it('runs a custom service and Script governance with the Workbench disabled', as
 		{ workbench: false },
 	)
 	await using host = await createHost({
-		plugins: [{ plugin: Greeter, autoStart: true }],
+		plugins: [plugin(Greeter, { autoStart: true })],
 		services: [greeting, ...services.toReversed()],
 	})
 	await host.start()

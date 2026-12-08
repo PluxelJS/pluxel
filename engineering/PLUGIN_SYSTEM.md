@@ -74,7 +74,7 @@ Constructor dependency facade 固定 provider generation 和 caller Context。Pa
 | 拓扑与寿命     | 挂在 Context 上，随 Core root 建立与排空                                      | 在 DI 图外；创建 root 前固定集合，先于全部 Plugin `prepare()`、后于全部 Plugin 释放       | 在 DI 图内；有 `definition → node → generation`，支持独立启停、重启、动态加载与 HMR            |
 | 变更与故障半径 | 部署期 `coreConfig` 决定，改配置须重建 Host                                   | 准备失败阻塞整个 Host 启动；替换实现或改配置须重建 Host                                   | 启动失败仅阻塞依赖它的下游闭包；热更与重启只级联影响下游                                       |
 | 平台绑定与特权 | 由 Core/Host 装配注入基础后端，面向全部宿主                                   | 在装配阶段取得平台载体和 Host 生命周期权限，如 D1、Node listener 和 Worker 池             | 消费宿主提供的服务与设施。Plugin Context 也能取得 `ctx.root`，专属 Host 能力须在装配时另行授予 |
-| 插件生态能力   | 自身即为底座能力                                                              | 无 `configs.use()`、无 plugin-owned 数据库句柄、无独立 Workbench 发布节点                 | 直接使用 `configs.use()`、`envBindings`、托管 `Sqlite`/`Pg`、`WorkbenchRef` 发布管理页         |
+| 插件生态能力   | 自身即为底座能力                                                              | 无 `configs.use()`、无 plugin-owned 数据库句柄、无独立 Workbench 发布节点                 | 直接使用 `configs.use()`、`fromEnv()`、托管 `Sqlite`/`Pg`、`WorkbenchRef` 发布管理页           |
 | 多实例与多态   | 单一 Core 设施                                                                | 同一个 Service token 在一个 Host root 内全局唯一（重复安装报 `DUPLICATE_SERVICE`）        | 支持 `forkable` 多节点隔离，以及 `abstract class` + `providerDefaults` / `dependencyOverrides` |
 | 典型代表       | `ctx.logger`、`ctx.fs`、`ctx.tinybase`、`ctx.vault`、`ctx.wretch`/`ctx.fetch` | `Elysia`、`Pg`、`Sqlite`、`Commands`、`NodeModules`、`Workers`、`Management`、`Workbench` | `Cache`、`Rates`、`Redis`、`Storage`、`Auth`、`Permissions`、`Fonts`、`PackageManager`         |
 

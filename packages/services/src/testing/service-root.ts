@@ -23,7 +23,8 @@ export async function createServiceTestApplication(
 				'pluginNodes',
 				'document',
 				'vaultInventory',
-				'vaultBindings',
+				'plugins',
+				'env',
 				'services',
 				'management',
 				'workbench',
@@ -42,7 +43,7 @@ export async function createServiceTestApplication(
 	if (selectedServices === undefined) {
 		const [{ elysia }, { commands }, { nodeModules }, { workers }] = await Promise.all([
 			import('../elysia'),
-			import('../commands'),
+			import('@pluxel/commands/pluxel'),
 			import('../node'),
 			import('../workers'),
 		])
@@ -102,7 +103,8 @@ export async function createServiceTestApplication(
 		}),
 	)
 	return createHost({
-		plugins: [],
+		plugins: options.plugins,
+		env: options.env,
 		services,
 		name: options.name ?? 'test',
 		coreConfig: {
@@ -114,6 +116,5 @@ export async function createServiceTestApplication(
 		document: options.document,
 		vaultInventory: options.vaultInventory,
 		pluginNodes: options.pluginNodes,
-		vaultBindings: options.vaultBindings,
 	})
 }

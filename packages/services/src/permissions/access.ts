@@ -1,17 +1,12 @@
-import { formatPluginDefinitionReference, type PluginDefinitionAddress } from '@pluxel/core'
+import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { OwnerInvocationLifetime } from '@pluxel/core/internal'
 import { PermissionCatalog } from './catalog'
 import { isSignalAborted, signalReason } from './context'
-import { isActionName, readActionDefMeta } from './definition'
-import { PermissionEngineError, type handleBrand, type Perm, type PermissionEngine } from './token'
+import { isActionName, readActionDefMeta, type ActionDef } from './definition'
+import { PermissionEngineError } from './errors'
+import type { Perm, PermissionEngine } from './token'
 
 export type InMemoryDecision = (subjectKey: string, action: PermissionEngine.Action) => boolean
-
-export type ActionRegistration = {
-	readonly owner: object
-	readonly handle: Perm.Handle
-	action: PermissionEngine.Action
-}
 
 export interface DirectoryProviderState {
 	readonly lifetime: OwnerInvocationLifetime
@@ -22,84 +17,17 @@ export interface DirectoryState {
 	activeProvider: DirectoryProviderState | undefined
 }
 
-export class ActionHandle implements Perm.Handle {
-	declare readonly [handleBrand]: true
-	readonly #registration: ActionRegistration
-	readonly definition: Perm.Handle['definition']
-	readonly action: string
-	readonly defaultEffect: Perm.Handle['defaultEffect']
-
-	private constructor(owner: object, descriptor: PermissionEngine.Action) {
-		this.definition = descriptor.definition
-		this.action = descriptor.action
-		this.defaultEffect = descriptor.defaultEffect
-		this.#registration = { owner, handle: this, action: descriptor }
-		// Keep the public handle a frozen plain record with an unforgeable private registration.
-		Object.setPrototypeOf(this, Object.prototype)
-		Object.freeze(this)
-	}
-
-	static register(owner: object, action: PermissionEngine.Action): ActionRegistration {
-		return new ActionHandle(owner, action).#registration
-	}
-
-	static readOwn(owner: object, target: unknown): ActionRegistration | undefined {
-		if (typeof target === 'object' && target !== null && #registration in target) {
-			const registration = (target as ActionHandle).#registration
-			if (registration.owner === owner) return registration
-		}
-		return undefined
-	}
-
-	static readAny(target: unknown): ActionRegistration | undefined {
-		if (typeof target === 'object' && target !== null && #registration in target) {
-			return (target as ActionHandle).#registration
-		}
-		return undefined
-	}
-}
-
-export function assertCheckTarget(target: unknown): asserts target is Perm.CheckTarget {
-	if (typeof target !== 'object' || target === null) {
-		throw new TypeError('Expected a permission handle or action declaration')
-	}
-	if (ActionHandle.readAny(target) !== undefined || readActionDefMeta(target) !== undefined) return
-	throw new TypeError('Expected a permission handle or action declaration')
-}
-
-export function resolveCrossPluginTarget(
+export function resolveActionDefinition(
 	catalog: PermissionCatalog,
-	target: object,
+	target: ActionDef,
 ): PermissionEngine.Action | undefined {
+	if (typeof target !== 'object' || target === null)
+		throw new TypeError('Expected a permission action declaration')
 	const cached = PermissionCatalog.lookupTarget(catalog, target)
 	if (cached !== undefined) return cached ?? undefined
 	const meta = readActionDefMeta(target)
-	if (meta !== undefined) {
-		return PermissionCatalog.cacheTarget(catalog, target, meta.owner().definitionKey, meta.action)
-	}
-	const foreign = ActionHandle.readAny(target)
-	if (foreign !== undefined) {
-		return PermissionCatalog.cacheTarget(
-			catalog,
-			target,
-			formatPluginDefinitionReference(foreign.action.definition),
-			foreign.action.action,
-		)
-	}
-	throw new TypeError('Expected a permission handle or action declaration')
-}
-
-export function resolveCheckTarget(
-	owner: object,
-	catalog: PermissionCatalog,
-	target: Perm.CheckTarget,
-): PermissionEngine.Action | undefined {
-	if (typeof target !== 'object' || target === null) {
-		throw new TypeError('Expected a permission handle or action declaration')
-	}
-	const own = ActionHandle.readOwn(owner, target)
-	if (own !== undefined) return own.action
-	return resolveCrossPluginTarget(catalog, target)
+	if (!meta) throw new TypeError('Expected a permission action declaration')
+	return PermissionCatalog.cacheTarget(catalog, target, meta.owner().definitionKey, meta.action)
 }
 
 export function observeAsyncRead(value: unknown): boolean {
@@ -165,7 +93,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 	readonly #state: DirectoryState
 	readonly #catalog: PermissionCatalog
 	readonly #ownerLifetime: OwnerInvocationLifetime
-	readonly #handleOwner: object | undefined
+	readonly #businessTargets: boolean
 	readonly #provider: DirectoryProviderState | undefined
 	readonly #view: PermissionEngine.View | undefined
 	readonly #inMemory: InMemoryDecision | undefined
@@ -176,7 +104,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		state: DirectoryState,
 		catalog: PermissionCatalog,
 		ownerLifetime: OwnerInvocationLifetime,
-		handleOwner: object | undefined,
+		businessTargets: boolean,
 		provider: DirectoryProviderState | undefined,
 		view: PermissionEngine.View | undefined,
 		inMemory: InMemoryDecision | undefined,
@@ -188,7 +116,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		this.#state = state
 		this.#catalog = catalog
 		this.#ownerLifetime = ownerLifetime
-		this.#handleOwner = handleOwner
+		this.#businessTargets = businessTargets
 		this.#provider = provider
 		this.#view = view
 		this.#inMemory = inMemory
@@ -201,15 +129,14 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		state: DirectoryState,
 		catalog: PermissionCatalog,
 		ownerLifetime: OwnerInvocationLifetime,
-		handleOwner: object,
 		inMemory: InMemoryDecision,
 		context: Perm.Context,
-	): PermissionAccess<Perm.CheckTarget> {
-		return new PermissionAccess<Perm.CheckTarget>(
+	): PermissionAccess<ActionDef> {
+		return new PermissionAccess<ActionDef>(
 			state,
 			catalog,
 			ownerLifetime,
-			handleOwner,
+			true,
 			undefined,
 			undefined,
 			inMemory,
@@ -224,7 +151,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		state: DirectoryState,
 		catalog: PermissionCatalog,
 		ownerLifetime: OwnerInvocationLifetime,
-		handleOwner: object | undefined,
+		businessTargets: boolean,
 		provider: DirectoryProviderState,
 		view: PermissionEngine.View,
 		context: Perm.Context,
@@ -235,7 +162,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 			state,
 			catalog,
 			ownerLifetime,
-			handleOwner,
+			businessTargets,
 			provider,
 			view,
 			undefined,
@@ -253,8 +180,8 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 	}
 
 	can(target: A): boolean {
-		const action = this.#handleOwner
-			? resolveCheckTarget(this.#handleOwner, this.#catalog, target as Perm.CheckTarget)
+		const action = this.#businessTargets
+			? resolveActionDefinition(this.#catalog, target as ActionDef)
 			: PermissionCatalog.resolve(this.#catalog, target as PermissionEngine.Address)
 		this.#assertFresh()
 		if (action === undefined) return false
@@ -275,22 +202,22 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		const count = targets.length
 		const result = Array<boolean>(count)
 		const denseProto = Object.getPrototypeOf(targets) === Array.prototype
-		const handleOwner = this.#handleOwner
+		const businessTargets = this.#businessTargets
 		const view = this.#view
 		const catalog = this.#catalog
-		if (handleOwner) {
+		if (businessTargets) {
 			if (view) {
 				for (let i = 0; i < count; i++) {
-					const target = readBatchTarget(targets, i, denseProto) as Perm.CheckTarget
-					const action = resolveCheckTarget(handleOwner, catalog, target)
+					const target = readBatchTarget(targets, i, denseProto) as ActionDef
+					const action = resolveActionDefinition(catalog, target)
 					result[i] = action !== undefined && requireDecision(view.can(action))
 				}
 			} else {
 				const inMemory = this.#inMemory!
 				const subjectKey = this.subjectKey
 				for (let i = 0; i < count; i++) {
-					const target = readBatchTarget(targets, i, denseProto) as Perm.CheckTarget
-					const action = resolveCheckTarget(handleOwner, catalog, target)
+					const target = readBatchTarget(targets, i, denseProto) as ActionDef
+					const action = resolveActionDefinition(catalog, target)
 					result[i] = action !== undefined && inMemory(subjectKey, action)
 				}
 			}
@@ -320,14 +247,14 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		if (typeof permissionOf !== 'function') throw new TypeError('permissionOf must be a function')
 		const result: T[] = []
 		const count = items.length
-		const handleOwner = this.#handleOwner
+		const businessTargets = this.#businessTargets
 		const catalog = this.#catalog
 		for (let i = 0; i < count; i++) {
 			if (!(i in items)) continue
 			const item = items[i]!
 			const target = permissionOf(item)
-			const action = handleOwner
-				? resolveCheckTarget(handleOwner, catalog, target as Perm.CheckTarget)
+			const action = businessTargets
+				? resolveActionDefinition(catalog, target as ActionDef)
 				: PermissionCatalog.resolve(catalog, target as PermissionEngine.Address)
 			this.#assertFresh()
 			if (action !== undefined && this.#evaluate(action)) result.push(item)
@@ -342,12 +269,12 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		const count = targets.length
 		const denseProto = Object.getPrototypeOf(targets) === Array.prototype
 		let found = false
-		const handleOwner = this.#handleOwner
+		const businessTargets = this.#businessTargets
 		const catalog = this.#catalog
-		if (handleOwner) {
+		if (businessTargets) {
 			for (let i = 0; i < count; i++) {
-				const target = readBatchTarget(targets, i, denseProto) as Perm.CheckTarget
-				const action = resolveCheckTarget(handleOwner, catalog, target)
+				const target = readBatchTarget(targets, i, denseProto) as ActionDef
+				const action = resolveActionDefinition(catalog, target)
 				if (!found && (action !== undefined && this.#evaluate(action)) === decision) found = true
 			}
 		} else {

@@ -29,7 +29,9 @@ function formatConfigReport(result: DeploymentValidationReport): string {
 		if (node.status === 'invalid') lines.push(...node.issues.map(issue))
 		if (node.status === 'unverified') lines.push(node.reason)
 	}
-	for (const vault of result.vaultBindings)
+	for (const secret of result.unverifiedSecrets)
+		lines.push(`  unverified secret ${secret.node} ${secret.path.join('.')}`)
+	for (const vault of result.unverifiedVault)
 		lines.push(`${vault.node} — Vault ${vault.source} binding unverified (${vault.reason})`)
 	return lines.join('\n')
 }

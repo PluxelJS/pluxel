@@ -2,6 +2,7 @@ import { createResolvedHost } from '../../src/host'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
+	plugin,
 	createHost,
 	defineHostApplication,
 	HostApplicationStartupError,
@@ -28,14 +29,12 @@ describe('production application startup', () => {
 		const application = await resolveHostApplication(
 			defineHostApplication(() => ({
 				plugins: [
-					{
-						plugin: Healthy,
+					plugin(Healthy, {
 						autoStart: true,
-					},
-					{
-						plugin: Failing,
+					}),
+					plugin(Failing, {
 						autoStart: true,
-					},
+					}),
 				],
 				prepare({ host }) {
 					host.ctx.effects.defer(close)
@@ -64,14 +63,12 @@ describe('production application startup', () => {
 		const application = await resolveHostApplication(
 			defineHostApplication(() => ({
 				plugins: [
-					{
-						plugin: Healthy,
+					plugin(Healthy, {
 						autoStart: true,
-					},
-					{
-						plugin: Failing,
+					}),
+					plugin(Failing, {
 						autoStart: true,
-					},
+					}),
 				],
 				prepare({ host }) {
 					order.push('prepare')
@@ -106,13 +103,10 @@ describe('production application startup', () => {
 		const application = await resolveHostApplication(
 			defineHostApplication(() => ({
 				plugins: [
-					{
-						plugin: Healthy,
+					plugin(Healthy, {
 						autoStart: true,
-					},
-					{
-						plugin: Failing,
-					},
+					}),
+					plugin(Failing),
 				],
 				launch,
 			})),
@@ -129,11 +123,7 @@ describe('production application startup', () => {
 		const launch = vi.fn()
 		const application = await resolveHostApplication(
 			defineHostApplication(() => ({
-				plugins: [
-					{
-						plugin: Healthy,
-					},
-				],
+				plugins: [plugin(Healthy)],
 				launch,
 				pluginNodes: [
 					{

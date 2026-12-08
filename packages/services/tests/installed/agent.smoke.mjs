@@ -523,7 +523,7 @@ console.log('INSTALLED_AGENT_SDK_NODE_OK')
 const application = `
 import {readFile} from 'node:fs/promises'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import {defineHostApplication,defineHostService,type HostApplication} from '@pluxel/host'
+import {defineHostApplication,defineHostService,plugin,type HostApplication} from '@pluxel/host'
 import {installRootService,installOwnerViewService} from '@pluxel/core/host'
 import {elysia,ElysiaApp} from '@pluxel/services/elysia'
 import {listenElysia} from '@pluxel/services/elysia/node'
@@ -557,7 +557,7 @@ function applicationServices(){return defineHostService({name:'installed-agent-s
  }})
 ]})}
 export default defineHostApplication((startup):HostApplication=>({
- plugins:[{ plugin: ScriptCliAuthentication, autoStart: true }, { plugin: Counter, autoStart: true }],
+ plugins:[plugin(ScriptCliAuthentication, { autoStart: true }), plugin(Counter, { autoStart: true })],
  services:[applicationServices(),elysia(),managementAccess(),management(),managementHttp({scripts:true})],
  coreConfig:{vault:{backend:'bindings'},logtape:({createRuntimeLogSink})=>({sinks:{history:createRuntimeLogSink({windowLines:100})},loggers:[{category:['pluxel'],lowestLevel:'trace',sinks:['history']},{category:['logtape','meta'],lowestLevel:'fatal',sinks:[]}]})},
  document: false,

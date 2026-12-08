@@ -28,11 +28,11 @@ const patterns = [
 
 const hosts = [
 	{
-		code: `import { defineHostApplication } from '@pluxel/host'
+		code: `import { plugin, defineHostApplication } from '@pluxel/host'
 import { OrdersPlugin } from '@app/orders'
 
 export default defineHostApplication(() => ({
-  plugins: [{ plugin: OrdersPlugin, autoStart: true }],
+  plugins: [plugin(OrdersPlugin, {  autoStart: true })],
 }))`,
 		description: '在 plugins 中声明随应用发布的插件。用 autoStart 选择主动启动的节点。',
 		href: '/docs/host/fixed-plugins',

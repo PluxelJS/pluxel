@@ -3,7 +3,7 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { validateConfigRecord } from '@pluxel/core/services'
 import { parseConfigYaml, stringifyConfigYaml } from '../../src/config-yaml'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { dumpDeploymentYaml, loadDeploymentYaml } from '../../src/deployment-yaml'
 import { deploymentEntryRanges } from '../../src/deployment-edit'
 import {
@@ -350,7 +350,7 @@ it('validates and saves fork configuration with deployment intent in one commit'
 		},
 	}
 	await using host = await createHost({
-		plugins: [{ plugin: Deployed }],
+		plugins: [plugin(Deployed)],
 		document: { storage: () => store },
 	})
 	const node = Deployed.nodeAddress('tenant')
@@ -395,7 +395,7 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		`version: 1\npluginNodes:\n  '${ref}':\n    config: { id: !bigint 1 }\n`,
 	)
 	await using host = await createHost({
-		plugins: [{ plugin: Deployed }],
+		plugins: [plugin(Deployed)],
 		document: { storage: () => storage },
 	})
 	const before = await host.config.get(node)

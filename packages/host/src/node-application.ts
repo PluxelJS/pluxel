@@ -158,7 +158,7 @@ async function evaluateHostApplication(
 		resolved,
 		bindings,
 		startup.env,
-		(path) => readFile(resolve(startup.root, path), 'utf8'),
+		(path) => readFile(resolve(startup.root, path)),
 		unverifiedVault,
 	)
 	return Object.freeze({
@@ -168,7 +168,9 @@ async function evaluateHostApplication(
 		prepare,
 		acceptStartup,
 		launch,
-		...(unverifiedVault ? { unverifiedVault: Object.freeze(unverifiedVault) } : {}),
+		get unverifiedVault() {
+			return unverifiedVault && Object.freeze([...unverifiedVault])
+		},
 	})
 }
 /**

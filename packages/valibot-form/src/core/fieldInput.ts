@@ -38,6 +38,7 @@ function matchesInput(node: FieldNode, value: unknown): boolean {
 			)
 		case 'union':
 			return matchingUnionBranches(node, value).length > 0
+		case 'secret':
 		case 'unsupported':
 			return true
 	}

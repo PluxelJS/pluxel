@@ -1,16 +1,16 @@
 # @pluxel/commands
 
-Define a command once and mount it wherever a program accepts argv. A plugin publishes Host business commands through the [Commands service](../../docs/plugin-development/commands.md).
+Define a command once and mount it wherever a program accepts argv. Plugins use `@pluxel/commands/pluxel` for Host commands. It provides `commandSpec`, `definePluginCommands`, and the `Commands` service. Agent scripts borrow it through `@pluxel/commands/control`. [Plugin commands](../../docs/plugin-development/commands.md)
 
 ```ts
 import { defineCommand, Result } from '@pluxel/commands'
 import { createArgvRouter } from '@pluxel/commands/argv'
-import { Type, obj } from '@pluxel/commands/typebox'
+import { Type } from '@pluxel/commands/typebox'
 
 const echo = defineCommand({
 	name: 'echo',
 	description: 'Return the input text.',
-	input: obj({ text: Type.String() }),
+	input: Type.Object({ text: Type.String() }),
 	cli: { tail: { mode: 'text', key: 'text' } },
 	execute: ({ text }) => Result.ok(text),
 })
@@ -26,7 +26,7 @@ console.log(res.value)
 
 ## Calling a command
 
-`echo.execute({ text: 'hello' })` accepts typed wire input. The kernel clones strict JSON, applies schema defaults, validates the object and decodes TypeBox transforms before calling the handler. Object fields are closed by default. Use `openObj()` for additional properties and `Type.Optional()` for optional fields. Omit optional fields to use defaults. JSON inputs and outputs reject explicit `undefined` values. Parsebox grammars can live in a string codec. [Text grammar example](../../docs/plugin-development/commands.md#用-parsebox-解析文本语法)
+`echo.execute({ text: 'hello' })` accepts typed wire input. The kernel clones strict JSON, applies schema defaults, validates the object and decodes TypeBox transforms before calling the handler. Object fields are closed by default. Set `additionalProperties: true` to allow extra fields and `Type.Optional()` for optional fields. Omit optional fields to use defaults. JSON inputs and outputs reject explicit `undefined` values.
 
 A standalone handler's successful result determines its output type. Host business commands additionally declare an output schema. Their successful values are checked and copied as JSON inside the plugin's execution scope. Handlers return Better Result. `InputValidationError` carries `issues`, `CommandRejectedError` carries `reason` and optional JSON `details`, and `OutputEncodingError` reports invalid published output. Branch with a failure class's `.is()` or its `_tag`. The execution boundary awaits it and preserves a valid result even when the caller cancels after work has started. Pass `signal` and an absolute `deadlineMs` in the call context to enable cooperative cancellation.
 
@@ -39,10 +39,46 @@ Omit `cli` to use the command name as its route and derive long options from the
 - `positionals` lists fields in input order or gives their display names and formats.
 - `tail: { mode: 'text' | 'json', key, placeholder? }` consumes the remaining input.
 
-A mount can replace `routes`, `description` or the whole parameter layout in `cli`. An omitted layout inherits the definition. Passing `cli: {}` restores generated flags. Same-name commands coexist under distinct routes. `router.list()` reports the compiled help for active mounts. `router.resolve()` chooses the longest matching route and returns the command with its parsed input. For input already decoded by a carrier, `router.commandAt(route)` looks up an exact route. Unmatched input returns `undefined`. Malformed syntax throws `CommandError` with `ARGUMENT_SYNTAX`. Disposing a binding withdraws only its routes.
+A mount can replace `routes`, `description` or the whole parameter layout in `cli`. An omitted layout inherits the definition. Passing `cli: {}` restores generated flags. Same-name commands coexist under distinct routes. `router.list()` reports the compiled help for active mounts. `router.resolve()` chooses the longest matching route and returns the command with its parsed input. For input already decoded by a carrier, `router.commandAt(route)` looks up an exact route. Unmatched input returns `undefined`. Malformed syntax throws `ArgumentSyntaxError` with a structured `details.reason`. Disposing a binding withdraws only its routes.
+
+## Parsing text with Parsebox
+
+A string input can decode a small text grammar such as `level >= 3` with `Type.Transform()` and `@sinclair/parsebox`.
+
+```ts no-twoslash
+import { Runtime } from '@sinclair/parsebox'
+import { defineCommand, Result } from '@pluxel/commands'
+import { Type } from '@pluxel/commands/typebox'
+
+const filterGrammar = new Runtime.Module({
+	Filter: Runtime.Tuple(
+		[Runtime.Const('level'), Runtime.Const('>='), Runtime.Integer()],
+		([, , threshold]) => Number(threshold),
+	),
+})
+
+const filter = Type.Transform(Type.String())
+	.Decode((source) => {
+		const parsed = filterGrammar.Parse('Filter', source.endsWith('\n') ? source : `${source}\n`)
+		if (parsed.length !== 2 || parsed[1].trim()) throw new Error('Invalid filter syntax')
+		return { threshold: parsed[0] }
+	})
+	.Encode((value) => `level >= ${value.threshold}`)
+
+export const searchPlayers = defineCommand({
+	name: 'players.search',
+	description: 'Filter players by level.',
+	input: Type.Object({ filter }),
+	execute({ filter }) {
+		return Result.ok({ minLevel: filter.threshold })
+	},
+})
+```
+
+Invalid text returns `InputValidationError`.
 
 ## Calling an exported command from a CLI
 
-Select static definitions or members of a Host snapshot and pass the selection to `writeCommandPackage()` from `@pluxel/commands/sdk`. The generated package publishes the v3 `./commands.json` manifest and method digests alongside its Cap’n Web declarations. `requiredContexts` names the trusted context dependencies supplied by the server. The remote failure DTO uses `_tag` and safe public fields. Use `vp exec pluxel cmd --contract @my-app/commands/commands.json --help` to inspect available methods offline. Supply the business endpoint and any request headers when invoking a method. [CLI examples](../../docs/plugin-development/commands.md#调用已导出的方法)
+The application composes a public command tree with `defineCommandApi()`. The same contract drives `createCommandEndpoint()`, the `CapnwebApi` and `CapnwebCommandErrors` types, and the SDK build outputs `commands.d.mts` and `commands.json`. Use `vp exec pluxel cmd --contract ./dist/commands.json --help` to inspect the manifest offline. Provide the endpoint and credentials when invoking a method. Each segment of the manifest entry’s `path` is a separate argv token. [Static API and CLI examples](../../docs/plugin-development/commands.md#定义静态业务-api)
 
 In a CLI integration, `createRemoteCommandCli(members, shortcuts?)` from `@pluxel/commands/capnweb` compiles the entries in `manifest.commands`. `list(prefix?)` returns help, and `resolve(argv)` captures a member and its parsed input. Call `await match.invoke(request)` with an authenticated `Request`. Input validation happens before sending. `setShortcuts(next)` replaces resolved shortcut decisions atomically. `updateMembers(next)` rechecks them after a contract change. Read `diagnostics` for unavailable members or incompatible layouts.

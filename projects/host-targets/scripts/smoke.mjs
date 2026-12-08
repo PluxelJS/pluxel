@@ -244,8 +244,8 @@ try {
 			const configFile = join(fixture.path, 'src/demo-plugins.ts')
 			const config = await readFile(configFile, 'utf8')
 			const configured = config.replace(
-				'{ plugin: Provider, config }',
-				"{ plugin: Provider, config: { ...config, name: 'App reload' } }",
+				'plugin(Provider, { config })',
+				"plugin(Provider, { config: { ...config, name: 'App reload' } })",
 			)
 			assert.notEqual(configured, config)
 			await editPlugin(configFile, configured)

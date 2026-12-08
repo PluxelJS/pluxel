@@ -4,7 +4,9 @@ import {
 	createContext,
 	definePerm,
 	formatScopeId,
+	ForbiddenError,
 	parseScopeId,
+	PermissionEngineError,
 	permissions,
 	permContext,
 	type ActionDef,
@@ -23,132 +25,101 @@ const tenantScope = definePerm.rootScope('tenant', String)
 permissions({ scopes: [tenantScope] })
 
 const discordPerms = definePerm.plugin(DiscordPlugin, {
-	scopes: {
-		channel: { type: BigInt },
-	},
+	scopes: { channel: { type: BigInt } },
 	actions: {
-		'message.send': {
-			description: 'Send message',
-			defaultEffect: 'deny',
-			scopes: ['channel', tenantScope],
-		},
+		send: { description: 'Send message', defaultEffect: 'deny', scopes: ['channel', tenantScope] },
 	},
 })
 const reportPerms = definePerm.plugin(ReportPlugin, {
 	scopes: {
-		'report.project': {
-			type: String,
-			label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project'),
-		},
+		project: { type: String, label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project') },
 	},
 	actions: {
-		'report.export-details': {
+		export: {
 			label: (locale) => (locale === 'zh-CN' ? '导出' : 'Export'),
 			description: 'Export details',
 			defaultEffect: 'deny',
-			scopes: ['report.project', discordPerms.scopes.channel],
+			scopes: ['project', discordPerms.scopes.channel],
 		},
 	},
 })
-const reportProject = reportPerms.scopes['report.project']
 
 definePerm.plugin(DiscordPlugin, {
-	scopes: {
-		channel: { type: BigInt },
-	},
+	scopes: { channel: { type: BigInt } },
 	actions: {
-		'message.bad': {
+		bad: {
 			description: 'Bad',
 			defaultEffect: 'deny',
-			// @ts-expect-error Unknown local scope name is rejected at compile time.
+			// @ts-expect-error Action scopes reference an existing local name.
 			scopes: ['missing'],
 		},
 	},
 })
 
 export async function permissionTypes(perm: Perm, discord: Perm) {
-	const {
-		actions: handles,
-		scopes: { 'report.project': project },
-	} = perm.register(reportPerms)
-	const registered = discord.register(discordPerms)
-	const channel: Perm.ScopeKey<bigint, 'channel'> = registered.scopes.channel
-	const sendHandle: Perm.Handle<'message.send'> = registered.actions['message.send']
-	const sendDef: ActionDef<'message.send'> = discordPerms.actions['message.send']
-	const modPattern: ActionPatternDef = discordPerms.pattern('message.*')
+	const denied: 'ForbiddenError' = new ForbiddenError({ message: 'Denied' })._tag
+	const unavailable = new PermissionEngineError('NOT_READY', 'Policy is unavailable')
+	const registered: void = perm.register(reportPerms)
+	discord.register(discordPerms)
+	const channel: ScopeDef<bigint, 'channel'> = discordPerms.scopes.channel
+	const project = reportPerms.scopes.project
+	const sendDef: ActionDef<'send'> = discordPerms.actions.send
+	const pattern: ActionPatternDef = discordPerms.pattern('message.*')
 	const allPattern: ActionPatternDef = discordPerms.all
-	const reportPattern: ActionPatternDef = reportPerms.pattern('report.*')
 	const declCheck: PluginPermissionDeclaration = discordPerms
-	const scopeId: string = formatScopeId(ReportPlugin.address(), 'report.project')
+	const scopeId: string = formatScopeId(ReportPlugin.address(), 'project')
 	const parsed: ScopeAddress = parseScopeId(scopeId)
 
-	const entries: readonly Perm.ScopeEntry[] = [[project, 'A'], channel.of(7n)]
+	const entries: readonly Perm.ScopeEntry[] = [project.of('A'), channel.of(7n)]
 	const context = createContext('discord:42', { scopes: entries })
-	const action: 'report.export-details' = handles['report.export-details'].action
-	const value: bigint | undefined = context
-		.with([project, 'A'], [channel, 7n])
-		.get(discordPerms.scopes.channel)
+	const action: 'export' = reportPerms.actions.export.action
+	const value: bigint | undefined = context.with(project.of('A'), channel.of(7n)).get(channel)
 	const selector: Perm.ScopeSelector = allOf(
-		reportProject.eq('A'),
-		discordPerms.scopes.channel.oneOf([1n, 2n]),
+		project.eq('A'),
+		channel.oneOf([1n, 2n]),
 		tenantScope.eq('acme'),
 	)
-	await perm.can(handles['report.export-details'], context)
-	await perm.can(reportPerms.actions['report.export-details'], context)
-	await perm.can(discordPerms.actions['message.send'], context)
-	const scoped = context.with(reportProject.of('A'), discordPerms.scopes.channel.of(7n))
-	await perm.can(handles['report.export-details'], scoped)
-	const entry = permContext.of(scoped)
-	// @ts-expect-error Only a native context serves as a permission entry.
+	await perm.can(reportPerms.actions.export, context)
+	await perm.can(discordPerms.actions.send, context)
+
+	const entry = permContext.of(context)
+	// @ts-expect-error A permission entry requires a native context.
 	permContext.of({ subjectKey: 'discord:42' })
 
-	createContext('discord:42', {
-		scopes: [
-			[project, 'A'],
-			// @ts-expect-error A bigint key requires a bigint event value.
-			[channel, '7'],
-		],
-	})
-	createContext('discord:42', {
-		scopes: [
-			// @ts-expect-error A static bigint scope requires a bigint event value.
-			[discordPerms.scopes.channel, '7'],
-		],
-	})
-	// @ts-expect-error A static bigint scope .of() requires a bigint value.
-	discordPerms.scopes.channel.of('7')
-	// @ts-expect-error A bigint key requires a bigint event value.
+	// @ts-expect-error A scope entry is created with scope.of, never a tuple.
+	createContext('discord:42', { scopes: [[channel, 7n]] })
+	// @ts-expect-error A scope entry is opaque.
+	createContext('discord:42', { scopes: [{}] })
+	// @ts-expect-error A bigint scope accepts bigint native values.
+	channel.of('7')
+	// @ts-expect-error A bigint scope accepts bigint native values.
 	context.with(channel, '7')
-	// @ts-expect-error A static bigint scope requires a bigint event value.
-	context.with(discordPerms.scopes.channel, '7')
-	// @ts-expect-error A bigint key requires a bigint event value in a batch as well.
-	context.with([project, 'A'], [channel, '7'])
-	// @ts-expect-error A key's value parameter must remain invariant.
-	const mixed: Perm.ScopeKey<string | bigint> = channel
-	// @ts-expect-error A static ScopeDef's value parameter must remain invariant.
-	const mixedDef: ScopeDef<string | bigint> = discordPerms.scopes.channel
-	// @ts-expect-error An authorized business operation requires context.
-	await perm.can(handles['report.export-details'])
+	// @ts-expect-error An appended scope entry cannot be a tuple.
+	context.with([project, 'A'], [channel, 7n])
+	// @ts-expect-error A ScopeDef's value parameter remains invariant.
+	const mixedDef: ScopeDef<string | bigint> = channel
+	// @ts-expect-error An authorized operation requires context.
+	await perm.can(reportPerms.actions.export)
 	const view = await perm.access(context)
-	view.can(handles['report.export-details'])
-	view.can(discordPerms.actions['message.send'])
+	view.can(reportPerms.actions.export)
+	view.can(discordPerms.actions.send)
 	// @ts-expect-error A business view rejects plain addresses.
-	view.can({ definition: handles['report.export-details'].definition, action })
+	view.can({ definition: reportPerms.actions.export.definition, action })
 	// @ts-expect-error A business view cannot be widened into an address reader.
 	const byAddress: Perm.Access<PermissionEngine.Address> = view
 	return {
+		denied,
+		unavailable,
 		action,
 		value,
 		entry,
-		mixed,
 		mixedDef,
 		byAddress,
 		channel,
-		sendHandle,
+
 		sendDef,
-		modPattern,
+		pattern,
 		allPattern,
-		reportPattern,
 		declCheck,
 		parsed,
 		selector,

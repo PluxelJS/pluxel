@@ -1,3 +1,6 @@
+import { SecretFields } from '../internal/secretDraft'
+import { readPath } from '../internal/fieldPath'
+import { isRecord } from '../../../core/fieldInput'
 import {
 	ActionIcon,
 	Button,
@@ -13,7 +16,12 @@ import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-r
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { FormResetVersion } from '../internal/formContext'
 import { DEFAULT_TEXTS } from '../../../core/constants'
-import type { FieldNode, PicklistFieldNode, RecordFieldNode } from '../../../core/fields'
+import {
+	fieldContains,
+	type FieldNode,
+	type PicklistFieldNode,
+	type RecordFieldNode,
+} from '../../../core/fields'
 import { FieldChrome } from '../chrome/FieldChrome'
 import { useFieldRenderer } from '../internal/fieldRendererContext'
 import { cleanProps } from '../../utils/propHelpers'
@@ -43,6 +51,8 @@ function resolvePicklistDefault(meta?: PicklistFieldNode | null): unknown {
 function resolveDefaultValueForNode(node?: FieldNode | null): unknown {
 	if (!node) return ''
 	switch (node.kind) {
+		case 'secret':
+			return undefined
 		case 'string':
 			return ''
 		case 'number':
@@ -109,7 +119,17 @@ function RecordFieldEditor(props: RendererProps) {
 
 	const rowIdRef = useRef(0)
 	const recordValue = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-	const keys = Object.keys(recordValue)
+	const inherited = useContext(SecretFields)?.effectiveInput
+	const inheritedRecord =
+		info.value && fieldContains(info.value, (field) => field.kind === 'secret')
+			? readPath(inherited, path)
+			: undefined
+	const keys = [
+		...new Set([
+			...Object.keys(recordValue),
+			...Object.keys(isRecord(inheritedRecord) ? inheritedRecord : {}),
+		]),
+	]
 	// Rows own identity/order only; field values always come from the form store.
 	const [rowState, setRows] = useState<RecordRow[]>(() =>
 		keys.map((key) => ({ id: `row_${rowIdRef.current++}`, key })),
@@ -209,7 +229,8 @@ function RecordFieldEditor(props: RendererProps) {
 
 	const handleKeyChange = (index: number, nextKey: string) => {
 		const current = rows[index]
-		if (!current || isLocked || nextKey === current.key) return
+		if (!current || isLocked || !Object.hasOwn(recordValue, current.key) || nextKey === current.key)
+			return
 		if (existingKeySet.has(nextKey)) return
 		const next = rows.map((row, idx) => (idx === index ? { ...row, key: nextKey } : row))
 		commitRows(
@@ -224,7 +245,7 @@ function RecordFieldEditor(props: RendererProps) {
 	}
 
 	const handleRemove = (index: number) => {
-		if (!canRemove || isLocked) return
+		if (!canRemove || isLocked || !Object.hasOwn(recordValue, rows[index]?.key ?? '')) return
 		if (rows.length <= minItems) return
 		const nextValues = { ...recordValue }
 		delete nextValues[rows[index]!.key]
@@ -380,7 +401,7 @@ function RecordFieldEditor(props: RendererProps) {
 					</ActionIcon>
 				</>
 			) : null}
-			{canRemove ? (
+			{canRemove && Object.hasOwn(recordValue, rows[idx]!.key) ? (
 				<ActionIcon
 					variant="subtle"
 					color="red"

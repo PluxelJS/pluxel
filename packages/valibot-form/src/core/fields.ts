@@ -26,6 +26,7 @@ import { collectObjectEntries, type ObjectEntry } from './utils/objectEntries'
 
 export type FieldKind =
 	| 'string'
+	| 'secret'
 	| 'number'
 	| 'boolean'
 	| 'picklist'
@@ -69,6 +70,14 @@ export interface StringFieldNode extends FieldNodeBase {
 	readonly control: NonNullable<StringMeta['control']>
 	readonly placeholder?: string
 	readonly rows?: number
+	readonly minLength?: number
+	readonly maxLength?: number
+	readonly format?: string
+}
+
+export interface SecretFieldNode extends FieldNodeBase {
+	readonly kind: 'secret'
+	readonly valueKind: 'string' | 'json' | 'binary'
 	readonly minLength?: number
 	readonly maxLength?: number
 	readonly format?: string
@@ -189,6 +198,7 @@ export interface UnsupportedFieldNode extends FieldNodeBase {
 
 export type FieldNode =
 	| StringFieldNode
+	| SecretFieldNode
 	| NumberFieldNode
 	| BooleanFieldNode
 	| PicklistFieldNode
@@ -553,6 +563,18 @@ function extractUnionNode(
 	}
 }
 
+const SECRET_SCHEMA = Symbol.for('@pluxel/core/secret')
+
+function secretFieldSchema(schema: Schema): boolean {
+	const node = schema as SchemaRecord & { [SECRET_SCHEMA]?: true }
+	const root = pipeRoot(node)
+	return (
+		node[SECRET_SCHEMA] === true ||
+		(root !== node && secretFieldSchema(root)) ||
+		(isSchema(node.wrapped) && secretFieldSchema(node.wrapped))
+	)
+}
+
 export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 	const input = inputSchema(schema)
 	const base = fieldBase(schema, ctx)
@@ -562,6 +584,20 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 	const presentation =
 		input.type === 'literal' ? { ...base, meta: { ...base.meta, readOnly: true } } : base
 	const validations = () => collectRawValidationActions(schema).actions
+
+	if (secretFieldSchema(schema)) {
+		const binary =
+			kind === 'blob' ||
+			kind === 'file' ||
+			kind === 'bytes' ||
+			(kind === 'instance' && (input as { class?: unknown }).class === Uint8Array)
+		return {
+			...base,
+			kind: 'secret',
+			valueKind: kind === 'string' ? 'string' : binary ? 'binary' : 'json',
+			...(kind === 'string' ? stringConstraints(validations()) : {}),
+		}
+	}
 
 	switch (kind) {
 		case 'string':
@@ -690,4 +726,23 @@ export function extractFormFields(
 	return entries.map((entry) =>
 		extractObjectEntry(entry, childContext(entry.name, '', 0, options?.locale)),
 	)
+}
+
+/** Walk the presentation tree without opening the contents of atomic fields. */
+export function fieldContains(node: FieldNode, predicate: (field: FieldNode) => boolean): boolean {
+	if (predicate(node)) return true
+	switch (node.kind) {
+		case 'object':
+			return node.fields.some((field) => fieldContains(field, predicate))
+		case 'record':
+			return !!node.value && fieldContains(node.value, predicate)
+		case 'array':
+			return !!node.item && fieldContains(node.item, predicate)
+		case 'union':
+			return [...node.sharedFields, ...node.branches.flatMap((branch) => branch.fields)].some(
+				({ node: field }) => fieldContains(field, predicate),
+			)
+		default:
+			return false
+	}
 }

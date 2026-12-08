@@ -1,10 +1,10 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { createScriptScope, type Script } from '@pluxel/agent-sdk/host'
 import { elysia, ElysiaApp } from '@pluxel/services/elysia'
 import { ElysiaRuntime } from '@pluxel/services/internal'
-import { Commands, commands } from '@pluxel/services/commands'
-import { Result } from '@pluxel/commands'
+import { Commands, commands } from '@pluxel/commands/pluxel'
+import { Result } from '@pluxel/core/better-result'
 import { expect, it, vi } from 'vitest'
 
 @Plugin()
@@ -15,7 +15,7 @@ class Health extends BasePlugin {
 }
 
 it('uses installed service declarations through the portable SDK', async () => {
-	const host = await createHost({ plugins: [{ plugin: Health }], services: [elysia(), commands()] })
+	const host = await createHost({ plugins: [plugin(Health)], services: [elysia(), commands()] })
 	const controller = new AbortController()
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx, signal: controller.signal })
@@ -63,7 +63,7 @@ it('passes run cancellation explicitly to a borrowed service', async () => {
 		const script: Script = (sdk, run) =>
 			sdk.ctx
 				.service(Commands)
-				.execute({ node: Health.nodeAddress(), name: 'pending' }, {}, { signal: run.signal })
+				.execute({ definition: Health.address(), name: 'pending' }, {}, { signal: run.signal })
 		const pending = script(scope.sdk, { id: 'test', input: undefined, signal: controller.signal })
 		expect(await entered.promise).toBe(controller.signal)
 		controller.abort()

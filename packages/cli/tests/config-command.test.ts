@@ -31,7 +31,7 @@ it('preflights the YAML file and the supplied built application without starting
 			`
 import {Plugin,BasePlugin} from '@pluxel/core'
 import * as v from 'valibot'
-import {envBinding} from '@pluxel/host'
+import {plugin, fromEnv} from '@pluxel/host'
 import {__setPluginDefinition,__setPluginConfig,PLUGIN_LOWERING_ABI_VERSION} from '@pluxel/core/toolchain'
 const schema={'~standard':{version:1,vendor:'test',validate(input){return typeof input.count === 'bigint'?{value:input}:{issues:[{message:'Expected bigint',path:['count']}]}}}}
 export class Bot extends BasePlugin {init(){throw new Error('unexpected startup')}}
@@ -46,8 +46,8 @@ export default (startup) => {
 	if (!startup.validateOnly) throw new Error('expected declaration-only mode')
 	return {
 		plugins:[
-			{plugin:Bot,envBindings:[envBinding({vault:{schema:v.object({token:v.string()}),mapping:{token:'PLUXEL_TEST_VAULT_TOKEN'}}})]},
-			{plugin:Chart},
+			plugin(Bot, {vault:{token:fromEnv('PLUXEL_TEST_VAULT_TOKEN')}}),
+			plugin(Chart),
 		],
 		prepare(){throw new Error('unexpected preparation')},
 	}
@@ -107,7 +107,8 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 			status: 'unverified',
 			policy: { status: 'valid' },
 			nodes: [{ node: 'package:offline-test::Bot', status: 'valid' }, { status: 'valid' }],
-			vaultBindings: [{ node: 'package:offline-test::Bot', source: 'env', status: 'unverified' }],
+			unverifiedSecrets: [],
+			unverifiedVault: [{ node: 'package:offline-test::Bot', source: 'env', status: 'unverified' }],
 		})
 		await expect(
 			validate('--application', 'app.mjs', '--no-env', '--strict'),
@@ -118,7 +119,7 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 		await writeFile(join(root, 'test.env'), 'PLUXEL_TEST_VAULT_TOKEN=synthetic-fixture\n')
 		const withBindings = ['--application', 'app.mjs', '--no-env', '--env-file', 'test.env']
 		const strict = await validate(...withBindings, '--strict')
-		expect(JSON.parse(strict.stdout).vaultBindings).toEqual([])
+		expect(JSON.parse(strict.stdout).unverifiedVault).toEqual([])
 		expect(strict.stdout).not.toContain('synthetic-fixture')
 		const effective = await config(
 			'show-effective-config',
@@ -153,7 +154,8 @@ console.log(JSON.stringify({ structural, saved, draft }))`,
 		expect(report).toMatchObject({
 			status: 'unverified',
 			policy: { status: 'valid' },
-			vaultBindings: [],
+			unverifiedSecrets: [],
+			unverifiedVault: [],
 		})
 		expect(report.nodes).toContainEqual({
 			node: fork,

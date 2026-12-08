@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,11 +8,28 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { nodeHttpBatchRpcResponse, RpcTarget } from 'capnweb'
-import { writeCommandPackage } from '@pluxel/commands/sdk'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { createCommandManifest } from '@pluxel/commands/sdk'
+import { Type } from '@pluxel/commands/typebox'
+import { defineCommandApi, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { expect, it } from 'vitest'
 
 const exec = promisify(execFile)
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
+
+@Plugin()
+export class NotesPlugin extends BasePlugin {}
+const noteCommands = definePluginCommands(NotesPlugin, {
+	read: commandSpec({
+		description: 'Read note',
+		input: Type.Object({ id: Type.String() }),
+		output: Type.String(),
+	}),
+})
+const appApi = defineCommandApi({
+	admin: { notes: noteCommands },
+	read: noteCommands.read,
+})
 
 it('reads the generated package from the calling project and invokes the shown shortcut through the CLI executable', async ({
 	signal,
@@ -25,9 +42,14 @@ it('reads the generated package from the calling project and invokes the shown s
 			return input.id
 		}
 	}
-	class Api extends RpcTarget {
+	class Admin extends RpcTarget {
 		get notes() {
 			return new Notes()
+		}
+	}
+	class Api extends Notes {
+		get admin() {
+			return new Admin()
 		}
 	}
 	const server = createServer((req, res) => {
@@ -40,28 +62,20 @@ it('reads the generated package from the calling project and invokes the shown s
 	server.listen(0, '127.0.0.1')
 	await once(server, 'listening')
 	try {
-		await writeCommandPackage(
-			{
-				notes: {
-					read: {
-						node: { name: 'private-node' },
-						name: 'internal.read',
-						description: 'Read note',
-						inputSchema: {
-							type: 'object',
-							properties: { id: { type: 'string' } },
-							required: ['id'],
-						},
-						outputSchema: { type: 'string' },
-					},
-				},
-			},
-			{ out: join(cwd, 'node_modules', 'notes-contract'), name: 'notes-contract' },
+		const directory = join(cwd, 'node_modules/notes-contract')
+		await mkdir(directory, { recursive: true })
+		await writeFile(
+			join(directory, 'package.json'),
+			JSON.stringify({ name: 'notes-contract', exports: { './commands.json': './commands.json' } }),
+		)
+		await writeFile(
+			join(directory, 'commands.json'),
+			JSON.stringify(await createCommandManifest(appApi)),
 		)
 		await writeFile(
 			join(cwd, 'shortcuts.json'),
 			JSON.stringify([
-				{ route: 'note', group: 'notes', method: 'read', cli: { positionals: ['id'] } },
+				{ route: 'note', path: ['admin', 'notes', 'read'], cli: { positionals: ['id'] } },
 			]),
 		)
 		await writeFile(
@@ -80,7 +94,8 @@ it('reads the generated package from the calling project and invokes the shown s
 		const catalog = await run([...base, '--help'])
 		const shortcut = await run([...base, '--help', 'note'])
 		expect(root.stdout).toMatch(/\bcmd\b/)
-		expect(catalog.stdout).toContain('notes read --id <string>')
+		expect(catalog.stdout).toContain('admin notes read --id <string>')
+		expect(catalog.stdout).toContain('read --id <string>')
 		expect(shortcut.stdout).toContain('note <id>')
 		const endpoint = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 		const { stdout, stderr } = await run([
@@ -106,20 +121,21 @@ it('reads the generated package from the calling project and invokes the shown s
 		}
 		const envRun = (args: string[]) =>
 			exec(process.execPath, [bin, 'cmd', ...args], { cwd, env: environment, signal })
-		const localHelp = await envRun(['notes', 'read', '--help'])
-		expect(localHelp.stdout).toContain('notes read --id')
+		const localHelp = await envRun(['admin', 'notes', 'read', '--help'])
+		expect(localHelp.stdout).toContain('admin notes read --id')
 		await writeFile(join(cwd, 'input.json'), JSON.stringify({ id: 'from-file' }))
 		const fromFile = await envRun([
 			'--headers',
 			'headers.json',
 			'--input-file',
 			'input.json',
+			'admin',
 			'notes',
 			'read',
 		])
 		expect(fromFile.stdout).toBe('"from-file"\n')
 		await expect(
-			envRun(['--json', '--headers', 'headers.json', 'notes', 'read']),
+			envRun(['--json', '--headers', 'headers.json', 'admin', 'notes', 'read']),
 		).rejects.toMatchObject({
 			code: 1,
 			stderr: expect.stringContaining('"_tag":"InputValidationError"'),
@@ -128,6 +144,7 @@ it('reads the generated package from the calling project and invokes the shown s
 		const malformed = await envRun([
 			'--headers',
 			'bad-headers.json',
+			'admin',
 			'notes',
 			'read',
 			'--id=two',
@@ -139,12 +156,14 @@ it('reads the generated package from the calling project and invokes the shown s
 			JSON.stringify({ authorization: 'x'.repeat(16 * 1024) }),
 		)
 		await expect(
-			envRun(['--headers', 'large-headers.json', 'notes', 'read', '--id=two']),
+			envRun(['--headers', 'large-headers.json', 'admin', 'notes', 'read', '--id=two']),
 		).rejects.toMatchObject({
 			code: 1,
 			stderr: expect.stringContaining('16 KiB'),
 		})
-		expect(calls).toEqual([{ id: 'one' }, { id: 'from-file' }])
+		const rootCall = await envRun(['--headers', 'headers.json', 'read', '--id=weekly'])
+		expect(rootCall.stdout).toBe('"weekly"\n')
+		expect(calls).toEqual([{ id: 'one' }, { id: 'from-file' }, { id: 'weekly' }])
 	} finally {
 		await server[Symbol.asyncDispose]()
 		await rm(cwd, { recursive: true, force: true })

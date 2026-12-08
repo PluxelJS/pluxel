@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { createScriptScope } from '@pluxel/host/internal/agent/host'
 import { elysia } from '@pluxel/services/elysia'
 import { listenElysia } from '@pluxel/services/elysia/node'
@@ -41,7 +41,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			[key, `version: 1\npluginNodes:\n  '${reference}':\n    config:\n      count: 1\n`],
 		])
 		await using host = await createHost({
-			plugins: [{ plugin: ScriptCliAuthentication }, { plugin: Attachments }],
+			plugins: [plugin(ScriptCliAuthentication), plugin(Attachments)],
 			services: [elysia(), managementAccess(), management(), managementHttp()],
 			document: {
 				storage: () => ({

@@ -18,6 +18,7 @@ import { alignToCss, resolveFieldSpan } from './internal/layout'
 import { BoundField } from './internal/BoundField'
 import { FieldRenderer } from './internal/FieldRenderer'
 import { FieldRendererProvider } from './internal/fieldRendererContext'
+import { SecretFields, type SecretFieldOptions } from './internal/secretDraft'
 import type { ScalarRenderers } from './renders/types'
 
 export { useAutoFormCtx, type AutoFormOptions } from './internal/formContext'
@@ -31,6 +32,7 @@ type AutoFormSharedProps = {
 	formProps?: Omit<React.ComponentPropsWithoutRef<'form'>, 'onSubmit'>
 	/** Replace scalar controls within this form, including scalar rows. */
 	renderers?: ScalarRenderers
+	secretFields?: SecretFieldOptions
 }
 
 export type AutoFormSchemaProps<S extends ObjectLikeSchema> = AutoFormSharedProps & {
@@ -69,6 +71,7 @@ export function AutoForm<
 	resetKey,
 	formProps,
 	renderers,
+	secretFields,
 }: AutoFormProps<S, TValues>) {
 	const defaultValues = useMemo(
 		() =>
@@ -126,7 +129,7 @@ export function AutoForm<
 						renderValue={renderFieldValue}
 						renderers={renderers}
 					>
-						{children}
+						<SecretFields.Provider value={secretFields}>{children}</SecretFields.Provider>
 					</FieldRendererProvider>
 				</FormResetVersion.Provider>
 			</AutoFormCtx.Provider>

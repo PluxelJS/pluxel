@@ -35,7 +35,7 @@ const file = join(root, 'snapshot.ts')
 await writeFile(
 	file,
 	`import type { Script } from '@pluxel/agent-sdk/host'
-import { Commands } from '@pluxel/services/control'
+import { Commands } from '@pluxel/commands/control'
 export default ((sdk) => sdk.ctx.service(Commands).snapshot()) satisfies Script
 `,
 )
@@ -55,7 +55,7 @@ const localCheckFile = join(root, 'forecast.ts')
 await writeFile(
 	localCheckFile,
 	`import type { Script } from '@pluxel/agent-sdk/host'
-import { Commands } from '@pluxel/services/control'
+import { Commands } from '@pluxel/commands/control'
 import { createContext, permContext } from '@pluxel/services/permissions'
 export default (async ({ ctx }, { signal }) => {
 ${exerciseForecast}
@@ -68,9 +68,9 @@ await writeFile(
 	forecastFile,
 	`import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition } from '@pluxel/core/toolchain'
-import { Result } from '@pluxel/commands'
-import { obj, Type } from '@pluxel/commands/typebox'
-import { Commands, defineCommands } from '@pluxel/services/commands'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
+import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { permContext } from '@pluxel/services/permissions'
 export class Weather extends BasePlugin {
 	init() {
@@ -84,20 +84,20 @@ Plugin()(Weather)
 __setPluginDefinition(Weather, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kind: 'plugin',
 	definition: { entry: { kind: 'source-entry', sourceSpace: 'weather-test', path: 'weather.mjs' }, exportName: 'Weather' },
 })
-const weatherCommands = defineCommands.plugin(Weather, {
-	forecast: {
-		description: 'Forecast a city.', input: obj({ city: Type.String() }), output: Type.Number(),
+const weatherCommands = definePluginCommands(Weather, {
+	forecast: commandSpec({
+		description: 'Forecast a city.', input: Type.Object({ city: Type.String() }), output: Type.Number(),
 		cli: { positionals: ['city'] }, context: { caller: permContext },
-	},
+	}),
 })`,
 )
 await writeFile(
 	join(root, 'app.ts'),
-	`import { defineHostApplication } from '@pluxel/host'
-import { commands } from '@pluxel/services/commands'
+	`import { defineHostApplication, plugin } from '@pluxel/host'
+import { commands } from '@pluxel/commands/pluxel'
 import { Weather } from './weather.mjs'
 export default defineHostApplication(({ bindings }) => ({
-	services: [commands()], plugins: bindings.weather ? [{ plugin: Weather, autoStart: true }] : [],
+	services: [commands()], plugins: bindings.weather ? [plugin(Weather, { autoStart: true })] : [],
 	document: false
 }))`,
 )
@@ -139,7 +139,7 @@ const weather = await local(first)
 assert.equal(weather.run.state, 'succeeded', JSON.stringify(weather.run))
 assert.equal(weather.run.instanceId, first.instanceId)
 assert.deepEqual(
-	weather.run.value.descriptors.map(({ name, node }) => [name, node.definition.exportName]),
+	weather.run.value.descriptors.map(({ name, definition }) => [name, definition.exportName]),
 	[['forecast', 'Weather']],
 )
 assert.deepEqual(weather.run.value.descriptors[0].requiredContexts, ['permissions.context'])
@@ -157,14 +157,14 @@ assert.deepEqual(await getScriptResult(weather.receipt), weather)
 
 await writeFile(
 	join(root, 'deployed.mjs'),
-	`import { defineHostApplication } from '@pluxel/host'
+	`import { defineHostApplication, plugin } from '@pluxel/host'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
-import { Commands } from '@pluxel/services/commands'
+import { Commands } from '@pluxel/commands/pluxel'
 import { createContext, permContext } from '@pluxel/services/permissions'
 import { Weather } from './weather.mjs'
 export default defineHostApplication(async startup => ({
-	plugins: [{ plugin: Weather, autoStart: true }],
+	plugins: [plugin(Weather, { autoStart: true })],
 	services: await servicesPreset(startup, { workbench: false, managementHttp: { scripts: true } }),
 	document: false,
 	async launch({ host }) {

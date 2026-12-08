@@ -244,7 +244,7 @@ export class Owner extends BasePlugin {
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import { defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [{plugin:Owner}] }))`,
+			`import { plugin, defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [plugin(Owner)] }))`,
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
@@ -346,13 +346,13 @@ const task=defineWorkerTask<number,{value:number,url:string}>(import.meta.url,'.
 		}
 		await writeFile(
 			resolve(application, 'src/app.ts'),
-			`import {defineHostApplication} from '@pluxel/host';
+			`import {plugin, defineHostApplication} from '@pluxel/host';
 
 import {servicesPreset} from '@pluxel/services/preset';
 import {External} from 'fixture-worker-owner';
 import {Local} from './local';
 export default defineHostApplication(async startup=>({
- plugins:[{plugin:External,autoStart:true},{plugin:Local,autoStart:true}],
+ plugins:[plugin(External, {autoStart:true}),plugin(Local, {autoStart:true})],
  services:await servicesPreset(startup,{workbench:false}),
  coreConfig:{vault:{backend:'bindings'}},document: false,
 }))`,
@@ -465,7 +465,7 @@ it('preserves public and private identities, named product, minified artifacts a
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import {defineHostApplication} from '@pluxel/host';  import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {Public} from './public'; import {Feature} from './feature'; import {Private} from './private'; export const product={title:'Modules probe'}; export default defineHostApplication(()=>({plugins:[{plugin:Public},{plugin:Feature},{plugin:Private,autoStart:true}],services:[elysia(), commands(), nodeModules(), workers()],document: false,prepare({host,startup}){startup.bindings.capture?.(host)}}))`,
+			`import {plugin, defineHostApplication} from '@pluxel/host';  import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {Public} from './public'; import {Feature} from './feature'; import {Private} from './private'; export const product={title:'Modules probe'}; export default defineHostApplication(()=>({plugins:[plugin(Public),plugin(Feature),plugin(Private, {autoStart:true})],services:[elysia(), commands(), nodeModules(), workers()],document: false,prepare({host,startup}){startup.bindings.capture?.(host)}}))`,
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),

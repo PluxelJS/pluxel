@@ -32,7 +32,7 @@ const publishedDependencyFields = ['dependencies', 'optionalDependencies', 'peer
 const foundationDependencies = new Map([
 	['@pluxel/context', new Set()],
 	['@pluxel/core', new Set()],
-	['@pluxel/commands', new Set()],
+	['@pluxel/commands', new Set(['@pluxel/core'])],
 	['@pluxel/host', new Set(['@pluxel/core', 'valibot-form'])],
 	['@pluxel/host-vite', new Set(['@pluxel/core', '@pluxel/host', '@pluxel/rolldown'])],
 ])

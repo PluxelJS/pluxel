@@ -72,7 +72,7 @@ it('能够启动插件并调用其方法', async () => {
 - `coreConfig.http.fetch`：替换 `ctx.wretch` 和 `ctx.fetch` 共享的最终传输，保留宿主策略。 [出站请求测试](./outbound-http.md#在测试中替换传输)
 - `workbench`：设为 `true` 时启用 Workbench 测试环境驱动。
 - `policy` / `config`：传入自定义的初始策略或插件初始配置。
-- `vaultBindings`：使用与 Host 相同的部署记录格式，向指定插件注入只读凭据；后端通过 `coreConfig.vault` 选择。
+- `plugins` 和 `env`：使用生产 Host 的节点声明和显式部署变量。用 `fromSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
 
 ## 按需挂载测试服务
 
@@ -98,7 +98,7 @@ expect(await response.json()).toEqual({ ok: true })
 
 ```ts no-twoslash
 import { createTestHost } from '@pluxel/test'
-import { commands } from '@pluxel/services/commands'
+import { commands } from '@pluxel/commands/pluxel'
 import { createContext, permContext, permissions } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
 import { Reports, reportCommands } from './reports'
@@ -110,40 +110,32 @@ it('拒绝没有导出权限的主体', async () => {
 	})
 	await host.start(Reports.nodeAddress(), { catalog: [ReportStore] })
 	const context = [permContext.of(createContext('user:reader'))] as const
-	const res = await host.commands.execute(
-		reportCommands['report.export'],
-		{ project: 'A' },
-		{ context },
-	)
+	const res = await host.commands.execute(reportCommands.export, { project: 'A' }, { context })
 	expect(res).toMatchObject({ status: 'error', error: { _tag: 'ForbiddenError' } })
 })
 ```
 
-可用动态 `{ node, name }` 目标模拟 RPC 派发，断言缺少所需上下文时返回 `ContextRequiredError`。测试停启、撤回及变更策略时，同步检查目录快照、命令结果和业务副作用。[Host 命令登记与调用](./commands.md#在-host-发布业务命令)
+可用动态 `{ definition, name }` 目标模拟 RPC 派发，断言缺少所需上下文时返回 `ContextRequiredError`。测试停启、撤回及变更策略时，同步检查目录快照、命令结果和业务副作用。[Host 命令登记与调用](./commands.md#在-host-发布业务命令)
 
 ### 测试单项服务与凭据
 
 ```ts no-twoslash
+import { fromSecret, plugin } from '@pluxel/host'
 import { createTestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
 import { CredentialsPlugin } from './credentials-plugin'
 
 await using host = await createTestHost({
-	services: [elysia(), commands()],
 	coreConfig: { vault: { backend: 'bindings' } },
-	vaultBindings: [
-		{
-			owner: CredentialsPlugin.nodeAddress(),
-			key: 'primary',
-			value: { token: 'test-token' },
-			source: 'env',
-		},
+	plugins: [
+		plugin(CredentialsPlugin, {
+			config: { token: fromSecret('test-token') },
+		}),
 	],
 })
+await host.start(CredentialsPlugin.nodeAddress())
 ```
 
-插件通过 `ctx.vault` 访问自己的凭据空间。`bindings` 后端只读，没有绑定的记录返回 `exists: false`；需要验证加密持久化或解锁状态时，选择加密后端并通过相应管理操作建立测试前置状态，见 [Vault](./vault.md)。
+示例假设插件用 `secret()` 声明 `token`。独立业务记录使用同一个节点声明的 `vault`。验证保存或解锁时选择加密后端。 [Vault](./vault.md)
 
 ## 测试宿主核心 API
 

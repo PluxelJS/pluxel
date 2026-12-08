@@ -152,6 +152,7 @@ function invalidConfig(message: string): Extract<ConfigResult, { code: 'validati
 		effectiveInput: snapshot.effectiveInput,
 		sources: [],
 		shadowedPaths: [],
+		secrets: [],
 		managedRevision: snapshot.managedRevision,
 		errors: { _root: { destination: [{ path: ['destination'], message }] } },
 	}
@@ -502,6 +503,7 @@ it('shows inherited, shadowed off, and inherited again for a managed boolean', a
 		{
 			...origin,
 			shadowedPaths: [['ignoreScripts']],
+			secrets: [],
 		},
 	)
 	const inherited = savedConfig(managed, { ...origin, managedRevision: 'config:inherited' })
@@ -766,7 +768,7 @@ it('edits rich YAML using the revision and keys of its original saved layer', as
 		owner,
 		{
 			set: next,
-			remove: [['threshold'], ['oldField']],
+			remove: [['oldField']],
 		},
 		{ expectedManagedRevision: 'config:initial' },
 	)

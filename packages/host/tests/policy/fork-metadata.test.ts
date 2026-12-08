@@ -2,7 +2,7 @@ import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import * as v from 'valibot'
 import { installRootService } from '@pluxel/core/host'
 import { expect, it } from 'vitest'
-import { createHost, defineHostService } from '../../src/index'
+import { plugin, createHost, defineHostService } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 import { parseDeploymentDocument } from '../../src/deployment-document'
 
@@ -14,11 +14,7 @@ export abstract class Metadata {}
 it('rejects non-fork and malformed addresses without creating nodes or deleting metadata', async () => {
 	let metadataRemovals = 0
 	const host = await createHost({
-		plugins: [
-			{
-				plugin: ForkOwner,
-			},
-		],
+		plugins: [plugin(ForkOwner)],
 		services: [
 			defineHostService({
 				name: 'Metadata',
@@ -56,11 +52,7 @@ it('retains a stopped fork after service metadata cleanup fails and retries befo
 	let fail = true
 	let attempts = 0
 	const host = await createHost({
-		plugins: [
-			{
-				plugin: ForkOwner,
-			},
-		],
+		plugins: [plugin(ForkOwner)],
 		services: [
 			defineHostService({
 				name: 'Metadata',
@@ -100,12 +92,11 @@ it('rejects declared fork policy writes before stopping or deleting metadata', a
 	let metadataRemovals = 0
 	const host = await createHost({
 		plugins: [
-			{
-				plugin: ForkOwner,
+			plugin(ForkOwner, {
 				forks: {
 					tenant: {},
 				},
-			},
+			}),
 		],
 		document: false,
 		services: [
@@ -149,7 +140,7 @@ it('deletes fork intent and config in one write after cleanup and preserves both
 	let cleanup: 'fail' | 'compete' | 'complete' = 'fail'
 	let writes = 0
 	await using host = await createHost({
-		plugins: [{ plugin: ConfiguredFork }],
+		plugins: [plugin(ConfiguredFork)],
 		document: {
 			storage: () => ({
 				...disk,

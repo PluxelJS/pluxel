@@ -22,7 +22,7 @@ manifest 声明 `artifactRoot`、Node/Workbench 能力和 modules 版本；`plux
 
 standalone 由 pluxel() 在普通 tsdown entry/output 上生成 platform bootstrap。bootstrap 加载应用、装配 Host、绑定 provenance 后调用共享 `startHostApplication`，导出 host/ctx/start/stop 和应用显式 named exports。保留名冲突（含 alias/export *）在启动时检查 namespace，并在读取 deployment/求值工厂前拒绝。HTTP fetch/address/publicDir 由应用选择；prepare/start/close 逻辑仍归 Host。
 
-freezer 从 `@pluxel/host/application` 或 Node 根入口识别同一声明，接受直接默认导出的 `defineHostApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `{ plugin: Constructor, … }` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
+freezer 从 `@pluxel/host/application` 或 Node 根入口识别同一声明，接受直接默认导出的 `defineHostApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `plugin(Constructor, options?)` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
 
 跨平台应用从 `@pluxel/host/application` 导入 `installRootService`、`installScopeService` 和 `installOwnerViewService`。三者直接导出同一份服务安装实现。语义编译器在安装调用处为服务声明绑定身份，应用工厂只负责选择安装项。 [服务语义编译](../packages/rolldown/src/service-semantics.ts)
 
@@ -36,17 +36,13 @@ HTTP 真正进入闭包才配置 Elysia：从 Services HTTP 的 manifest 读取 
 
 ### 环境绑定与无求值投影
 
-模板解析器沿 `plugins`、`pluginNodes` 和每项的 `forks` 取得节点身份，读取节点的直接 `envBindings` 数组。共享工厂从 `@pluxel/host/bindings` 导入 `envBinding`，Node 根入口也导出同一函数。每项绑定由它所在的默认节点或 fork 决定地址。地址预置项可用结构化地址字面量或直接的控制引用 `Plugin.address()`，绑定随实际实现接纳核验。config 与 vault 各自提供 schema 和 mapping，mapping 是环境名字符串或对象字面量树。Vault 以完整 record 为单位，每条 record 可映射一个 JSON 变量或多个字段。构建时复用 Core 的 Vault 键与 namespace 校验，按声明的 schema 检查映射路径。需要执行用户验证函数的规则在启动时检查。
+模板解析器沿 `plugin(...)` 和地址声明的 `pluginNodes` 读取节点及 fork 中 `config`、`vault` 的显式来源。config 的形状来自插件和 Part 的 `configs.use()`，按动态 record 键定位 `fromEnv()` 或 `fromFile()` 的目标，凭据以整个节点为单位。私有 Vault 的变量和文件默认为文本，JSON 由调用点选择。
 
-两个应用构建格式始终在发行根目录生成 `.env.example`，内含标准 Host 变量的注释示例。存在插件映射时追加变量名、输入类型和 schema 描述，插件变量的占位值留空。节点声明、fork 表和 mapping 使用可静态读取的结构，无法确定的表达式和非 portable 环境名会报告源码位置。环境变量、文件和凭据由 Host 启动时读取、解码和校验。优先级与注入规则见 [Config](CONFIG.md)。
-
-projector 复用 config source resolver，将显式 schema 还原成封闭 Valibot DSL，再调用 valibot-form 的 raw-input projector。它不执行工厂、模块副作用、validation/transform/default getter；不能安全还原/推导 transport 则失败。
+两个应用构建格式生成 `.env.example`。插件项包含变量名、输入类型和 schema 描述，值留空。静态投影读取源表达式及惯用的 Valibot 结构，默认值、转换与业务校验由实际 Host 执行。 [配置与保存](CONFIG.md)
 
 共享 exact-source parse 缓存以 id/language/完整 bytes 为键，最多 256 个 AST；原始与 lowered source 可各自命中，错误 recovery AST 不缓存。pass 各自维护 semantics，不能修改共享 AST，也不复用其他版本或第三方 parser 的结果。
 
 发布收尾前写入模板，插件变量按 UTF-8 字节排序去重，同一变量的多个用途合并为注释。文件编码为 UTF-8，换行使用 LF。该路径保留为 generated asset，已有 assembly input 冲突则失败；文件随普通 inventory 交付，不生成/加载 `.env`。
-
-使用 `envBinding` 的 modules 应用若在默认工厂所在文件同时导出 Plugin 类，TypeScript 推导的工厂声明可能包含 `import("valibot-form").Schema`，随后的 control 声明生成会报告 `Cannot resolve emitted declaration import`。将 Plugin 放入独立模块并由工厂导入，可继续交付同一绑定。声明依赖解析见 [control 生成器](../packages/rolldown/src/control/generate.ts)。
 
 ### Bundle 闭包与 residual packages
 

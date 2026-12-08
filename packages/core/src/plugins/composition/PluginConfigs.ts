@@ -1,3 +1,4 @@
+import type { HostConfigSecret, HostInputMode, SecretInput } from '../../services/config/secret'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Context } from '../../context/Context'
 import {
@@ -31,17 +32,20 @@ export type ConfigSnapshot<T> = T extends
 			? { readonly [K in keyof T]: ConfigSnapshot<T[K]> }
 			: T
 
-export type ConfigInputPatch<T> = T extends
-	| Date
-	| ReadonlyMap<unknown, unknown>
-	| ReadonlySet<unknown>
-	| Blob
-	| Uint8Array
-	| readonly unknown[]
-	? T
-	: T extends object
-		? { readonly [K in keyof T]?: ConfigInputPatch<T[K]> }
-		: T
+export type ConfigInputPatch<T> =
+	T extends SecretInput<infer Input>
+		? Input
+		: T extends
+					| Date
+					| ReadonlyMap<unknown, unknown>
+					| ReadonlySet<unknown>
+					| Blob
+					| Uint8Array
+					| readonly unknown[]
+			? T
+			: T extends object
+				? { readonly [K in keyof T]?: ConfigInputPatch<T[K]> }
+				: T
 export type PluginConfigChange<T = Record<string, unknown>> = Readonly<{
 	set?: ConfigInputPatch<T> & object
 	remove?: readonly (readonly string[])[]
@@ -60,6 +64,10 @@ export type PluginOwnConfigResult<T> =
 			config: ConfigSnapshot<T>
 			managedInput: Readonly<Record<string, unknown>> | null
 			managedRevision: string
+			mode: HostInputMode
+			readonly: boolean
+			shadowedPaths: readonly (readonly string[])[]
+			secrets: readonly HostConfigSecret[]
 			desiredRevision: number
 			appliedRevision: number | null
 			application: 'applied' | 'deferred' | 'saved-not-applied'
@@ -90,6 +98,7 @@ export type PluginOwnConfigResult<T> =
 				| 'persistence_failed'
 				| 'generation_changed'
 				| 'host_busy'
+				| 'unlock_required'
 			message: string
 	  }>
 /** One persisted desired config notification for the declaration owned by this Plugin/Part. */

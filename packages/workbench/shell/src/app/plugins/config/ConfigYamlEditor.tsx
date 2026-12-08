@@ -1,3 +1,4 @@
+import type { FieldNode } from 'valibot-form'
 import { m } from '#i18n'
 import {
 	ActionIcon,
@@ -42,7 +43,7 @@ import {
 
 const LazyYamlCodeEditor = lazy(() => import('./YamlCodeEditor'))
 
-type Baseline = { text: string; revision: string; keys: readonly string[] }
+type Baseline = { text: string; revision: string; input: Readonly<Record<string, unknown>> }
 type ValidationStatus = 'idle' | 'checking' | 'valid' | 'invalid'
 
 const YAML_TAG_SNIPPETS = [
@@ -60,7 +61,7 @@ async function readBaseline(snapshot: PluginConfigSnapshot): Promise<Baseline> {
 	return {
 		text: await stringifyConfigYaml(input),
 		revision: snapshot.managedRevision,
-		keys: Object.keys(input),
+		input,
 	}
 }
 
@@ -169,6 +170,12 @@ export function ConfigYamlEditor({
 					return
 				}
 
+				const secretErrors = yamlCredentialDiagnostics(currentText, syntax.value, sections)
+				if (secretErrors.length > 0) {
+					setDiagnostics(secretErrors)
+					setValidationStatus('invalid')
+					return
+				}
 				const validateFn = management.config?.validate
 				if (typeof validateFn !== 'function') {
 					setDiagnostics([])
@@ -179,14 +186,9 @@ export function ConfigYamlEditor({
 				serverTimer = setTimeout(() => {
 					void (async () => {
 						try {
-							const result = await validateFn(
-								owner,
-								{
-									set: syntax.value,
-									remove: baseline.keys.map((key) => [key]),
-								},
-								{ expectedManagedRevision: baseline.revision },
-							)
+							const result = await validateFn(owner, yamlPatch(baseline.input, syntax.value), {
+								expectedManagedRevision: baseline.revision,
+							})
 							if (validationSeq.current !== seq) return
 							if (result.ok === false && result.code === 'validation_failed') {
 								setDiagnostics(mapSchemaErrorsToYamlDiagnostics(currentText, result.errors))
@@ -215,7 +217,7 @@ export function ConfigYamlEditor({
 			clearTimeout(syntaxTimer)
 			if (serverTimer) clearTimeout(serverTimer)
 		}
-	}, [baseline, currentText, dirty, management.config, owner])
+	}, [baseline, currentText, dirty, management.config, owner, sections])
 
 	const formatYaml = useCallback(async () => {
 		if (!baseline || snapshot.readonly || pending) return
@@ -259,13 +261,16 @@ export function ConfigYamlEditor({
 					setMessage(syntax.diagnostics.map((d) => `L${d.line}: ${d.message}`).join('\n'))
 					return
 				}
-				const keys = latest ? Object.keys(snapshot.managedInput ?? {}) : baseline.keys
+				const secretErrors = yamlCredentialDiagnostics(draft!, syntax.value, sections)
+				if (secretErrors.length > 0) {
+					setDiagnostics(secretErrors)
+					setValidationStatus('invalid')
+					setMessage(secretErrors[0]?.message ?? 'Invalid configuration credential')
+					return
+				}
+				const previous = latest ? (snapshot.managedInput ?? {}) : baseline.input
 				submitted = true
-				result = await management.config.patch(
-					owner,
-					{ set: syntax.value, remove: keys.map((key) => [key]) },
-					options,
-				)
+				result = await management.config.patch(owner, yamlPatch(previous, syntax.value), options)
 			}
 			if (result.ok === false) {
 				if (result.code === 'revision_conflict') setConflicted(true)
@@ -625,4 +630,77 @@ export function ConfigYamlEditor({
 			)}
 		</div>
 	)
+}
+
+function yamlRecord(input: unknown): input is Readonly<Record<string, unknown>> {
+	return (
+		!!input &&
+		typeof input === 'object' &&
+		[null, Object.prototype].includes(Object.getPrototypeOf(input))
+	)
+}
+
+function yamlPatch(
+	previous: Readonly<Record<string, unknown>>,
+	set: Readonly<Record<string, unknown>>,
+) {
+	const remove: string[][] = []
+	function walk(
+		current: Readonly<Record<string, unknown>>,
+		next: Readonly<Record<string, unknown>>,
+		path: readonly string[],
+	) {
+		for (const [key, value] of Object.entries(current)) {
+			const at = [...path, key]
+			if (!Object.hasOwn(next, key)) remove.push(at)
+			else if (yamlRecord(value) && yamlRecord(next[key])) walk(value, next[key], at)
+		}
+	}
+	walk(previous, set, [])
+	return { set, remove }
+}
+
+function yamlCredentialDiagnostics(
+	text: string,
+	input: Readonly<Record<string, unknown>>,
+	sections: readonly PluginConfigSection[],
+) {
+	const errors: Array<{ path: string[]; message: string }> = []
+	function visit(node: FieldNode, value: unknown, path: string[]) {
+		if (node.kind === 'secret') {
+			errors.push({ path, message: 'SECRET_IN_PLAINTEXT_CONFIG' })
+			return
+		}
+		if (!yamlRecord(value)) return
+		if (node.kind === 'object') fields(node.fields, value, path)
+		else if (node.kind === 'record' && node.value) {
+			for (const [key, item] of Object.entries(value)) visit(node.value, item, [...path, key])
+		} else if (node.kind === 'union') {
+			for (const field of [
+				...node.sharedFields,
+				...node.branches.flatMap((branch) => branch.fields),
+			]) {
+				if (Object.hasOwn(value, field.key))
+					visit(field.node, value[field.key], [...path, field.key])
+			}
+		}
+	}
+	function fields(
+		nodes: readonly FieldNode[],
+		value: Readonly<Record<string, unknown>>,
+		path: readonly string[],
+	) {
+		for (const node of nodes) {
+			if (node.name !== undefined && Object.hasOwn(value, node.name))
+				visit(node, value[node.name], [...path, node.name])
+		}
+	}
+	for (const section of sections) {
+		let value: unknown = input
+		for (const key of section.path) value = yamlRecord(value) ? value[key] : undefined
+		if (yamlRecord(value)) fields(section.fields, value, section.path)
+	}
+	return errors.length > 0
+		? mapSchemaErrorsToYamlDiagnostics(text, { _root: { _root: errors } })
+		: []
 }

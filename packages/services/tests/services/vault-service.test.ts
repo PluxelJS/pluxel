@@ -6,7 +6,7 @@ import * as nativeFs from 'node:fs'
 import { mkdtemp, readFile, rename as renameOnDisk, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHost } from '@pluxel/host'
+import { plugin as declarePlugin, createHost, fromSecret } from '@pluxel/host'
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import {
 	generateDeployKey,
@@ -104,7 +104,7 @@ describe('Vault structured records', () => {
 	it('creates and exposes owner credentials lazily without generating keys during management reads', async () => {
 		const backend = await diskConfig()
 		const host = await createHost({
-			plugins: [{ plugin: Owner }],
+			plugins: [declarePlugin(Owner)],
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
 		})
 		try {
@@ -461,7 +461,7 @@ describe('Vault structured records', () => {
 
 	it('serves bindings without Fs, disk, encryption keys or writable fallback', async () => {
 		const host = await createHost({
-			plugins: [{ plugin: Owner }, { plugin: OtherOwner }],
+			plugins: [declarePlugin(Owner), declarePlugin(OtherOwner)],
 			coreConfig: { vault: { backend: 'bindings' } },
 		})
 		try {
@@ -513,16 +513,8 @@ describe('Vault structured records', () => {
 			true,
 		)
 		const host = await createHost({
-			plugins: [],
+			plugins: [declarePlugin(Owner, { vault: { primary: fromSecret({ token: 'deployment' }) } })],
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
-			vaultBindings: [
-				{
-					owner,
-					key: 'primary',
-					value: { token: 'deployment' },
-					source: 'file',
-				},
-			],
 		})
 		try {
 			const kv = requireVaultHost(host.ctx).forScope({ owner }).kv()
@@ -555,7 +547,7 @@ describe('Vault structured records', () => {
 
 	it('watches new keys and deletions in a prefix and never leaks another owner namespace', async () => {
 		const host = await createHost({
-			plugins: [{ plugin: Owner }, { plugin: OtherOwner }],
+			plugins: [declarePlugin(Owner), declarePlugin(OtherOwner)],
 			services: [],
 			coreConfig: { vault: { backend: 'encrypted' } },
 		})
@@ -718,7 +710,7 @@ describe('Vault release and scope persistence', () => {
 	it('opens one age release for concurrent KV and blob reads, and discloses only selected metadata', async () => {
 		const { privateKey, ciphertext } = await sealFixture()
 		await using host = await createHost({
-			plugins: [{ plugin: Owner }],
+			plugins: [declarePlugin(Owner)],
 			coreConfig: { vault: { backend: 'sealed', ciphertext, deployIdentity: privateKey } },
 		})
 		ciphertext.fill(0)
@@ -916,33 +908,20 @@ describe('Vault release and scope persistence', () => {
 	it('resolves exact bindings without opening the encrypted backend', async () => {
 		const backend = await diskConfig()
 		await using host = await createHost({
-			plugins: [{ plugin: Owner }],
+			plugins: [declarePlugin(Owner, { vault: { primary: fromSecret('bound') } })],
 			coreConfig: { zenfs: backend, vault: { backend: 'encrypted' } },
-			vaultBindings: [
-				{ owner, key: 'primary', source: 'env', value: 'bound' },
-				{ owner, key: 'absent', source: 'env', value: undefined },
-			],
 		})
 		await host.startNode(owner)
 		const kv = owners.get('one')!.kv()
 		const dir = await requireFs(host.ctx).directory('services/vault')
 		const reads = vi.spyOn(dir, 'readFile'),
 			writes = vi.spyOn(dir, 'rename')
-		expect(await kv.get('primary')).toMatchObject({ exists: true, source: 'env' })
-		const watched = await kv.watch('absent', () => {})
-		expect(watched.snapshot).toMatchObject({
-			exists: false,
-			source: 'env',
-		})
-		await expect(kv.delete('absent')).rejects.toMatchObject({ code: 'READ_ONLY' })
+		expect(await kv.get('primary')).toMatchObject({ exists: true, source: 'code' })
 		expect(reads).not.toHaveBeenCalled()
 		expect(writes).not.toHaveBeenCalled()
 		expect(await kv.keys()).toEqual(['primary'])
 		const metadata = await requireVaultHost(host.ctx).admin.metadata({ owner, kv: true })
-		expect(metadata.kv?.map((r) => [r.key, r.exists])).toEqual([
-			['absent', false],
-			['primary', true],
-		])
+		expect(metadata.kv?.map((r) => [r.key, r.exists])).toEqual([['primary', true]])
 	})
 
 	it('reads the last committed view while a transaction awaits and writes another scope independently', async () => {
@@ -989,7 +968,7 @@ describe('Vault release and scope persistence', () => {
 		const backend = await diskConfig()
 		const open = () =>
 			createHost({
-				plugins: [{ plugin: Owner }],
+				plugins: [declarePlugin(Owner)],
 				coreConfig: {
 					zenfs: backend,
 					vault: { backend: 'encrypted', seed: ciphertext, deployIdentity: privateKey },

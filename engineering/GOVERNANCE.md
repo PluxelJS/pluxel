@@ -14,6 +14,8 @@ Commands <- Services
 
 箭头从消费者指向提供者，描述具体模块职责。Services 的 `/preset`、`/vite` 选择官方组合与可选 Workbench；Workbench 消费 Services 的管理、HTTP 等叶子入口。Services 叶子与 Workbench 都不反向加载组合入口。Host-vite 拥有 Vite 执行和更新协议，服务选择归应用。
 
+Commands 的独立入口只加载命令内核与对应协议。`@pluxel/commands/pluxel` 通过可选 Core peer 接入安装、可信调用上下文和代际发布。服务控制材料来自同包的 `./control`。[Commands 集成](COMMANDS.md)
+
 包级 Services ↔ Workbench 引用需按入口求值、可选依赖加载和资源所有权检查。发布包之间允许不同方向的叶子引用；拆包应有独立职责。必须保持 Context 无 Core/Host/IO/lifecycle、Core host-free、config persistence 归 Host。Host `/sources` 是纯声明，Native 与 Host-vite 消费同一来源契约和 Core lifecycle。
 
 Rolldown 是 build-time tooling，消费 Core lowering ABI 与 federation contract；Host-vite 使用其编译实现，CLI 按命令加载。CLI 负责编排，库 API 由原领域包直接提供。

@@ -114,7 +114,7 @@ export type VaultRecordSnapshot<T = unknown> = Readonly<
 		key: string
 		/** Stored record revision; external replacement or explicit compaction can decrease it. */
 		revision: number
-		source: 'kv' | 'env' | 'file'
+		source: 'kv' | 'env' | 'file' | 'code'
 		writable: boolean
 	} & ({ exists: true; value: T } | { exists: false; value: undefined })
 >
@@ -212,12 +212,3 @@ export type VaultAdminApi = {
 	verify(options?: VaultOperationOptions): Promise<{ namespaces: number; blobs: number }>
 	compact(options?: VaultOperationOptions): Promise<{ removedTombstones: number }>
 }
-
-/** Validated deployment records injected by Host before Plugin admission. */
-export type VaultBindingRecord = Readonly<{
-	owner: PluginNodeAddress
-	namespace?: string
-	key: string
-	value: unknown
-	source: 'env' | 'file'
-}>

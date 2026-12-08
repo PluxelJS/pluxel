@@ -1,6 +1,13 @@
-import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
+import {
+	BasePlugin,
+	CONFIG_SCHEMA,
+	createKeyedReconciler,
+	Plugin,
+	formatPluginNodeReference,
+	secret,
+} from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { createHost, fromEnv, fromSecret, plugin } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
@@ -8,67 +15,61 @@ import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
 import { createHostManagementTarget, management } from '../../src/management/service'
 
-const schema = v.object({
-	bots: v.record(v.string(), v.object({ enabled: v.boolean(), tokenKey: v.string() })),
-})
+const bot = v.object({ enabled: v.boolean(), token: v.optional(secret(v.string())) })
+const schema = v.object({ bots: v.record(v.string(), bot) })
 
 @Plugin()
 class Bots extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof schema
 	readonly config = this.configs.use(schema)
-	readonly connections = new Map<string, { token: string }>()
-	adoptions = 0
-	private intent: v.InferOutput<typeof schema>['bots'] = {}
-	private tokens = new Map<string, string>()
+	readonly connections = createKeyedReconciler<v.InferOutput<typeof bot>, { token: string }>(
+		this.ctx,
+		{
+			name: 'bots',
+			async run(_id, spec) {
+				if (!spec.enabled) return { state: 'disabled' }
+				if (!spec.token)
+					return { state: 'error', code: 'MISSING_CREDENTIAL', message: 'Configure a token.' }
+				return { state: 'ready', handle: { token: spec.token } }
+			},
+		},
+	)
 
 	async init() {
-		const watch = await this.ctx.vault.kv().watchPrefix<string>('token-', (entry) => {
-			if (entry.value === undefined) this.tokens.delete(entry.key)
-			else this.tokens.set(entry.key, entry.value)
-			for (const [id, bot] of Object.entries(this.intent)) {
-				if (bot.tokenKey === entry.key) this.connect(id)
-			}
-		})
-		for (const entry of watch.snapshots) {
-			if (entry.value !== undefined) this.tokens.set(entry.key, entry.value)
-		}
-		this.intent = this.config.bots
-		for (const id of Object.keys(this.intent)) this.connect(id)
-		this.configs.onUpdate(this.config, ({ desired }) => {
-			this.adoptions++
-			this.intent = desired.bots
-			for (const id of new Set([...this.connections.keys(), ...Object.keys(this.intent)]))
-				this.connect(id)
-			if (Object.entries(this.intent).some(([id, bot]) => bot.enabled && !this.connections.has(id)))
-				throw new Error('A configured bot is waiting for its credential')
+		await this.connections.reconcile(this.config.bots)
+		this.configs.onUpdate(this.config, async ({ desired }) => {
+			await this.connections.reconcile(desired.bots)
 		})
 	}
 
-	private connect(id: string) {
-		const bot = this.intent[id]
-		const token = bot?.enabled ? this.tokens.get(bot.tokenKey) : undefined
-		if (!token) this.connections.delete(id)
-		else if (this.connections.get(id)?.token !== token) this.connections.set(id, { token })
-	}
-
-	enableSales(expectedManagedRevision: string) {
+	rotateSales(expectedManagedRevision: string) {
 		return this.configs.patch(
 			schema,
-			{ set: { bots: { ...this.intent, sales: { enabled: true, tokenKey: 'token-sales' } } } },
+			{
+				set: { bots: { sales: { token: 'rotated-sales-token' } } },
+			},
 			{ expectedManagedRevision },
 		)
 	}
-
-	installSalesToken() {
-		return this.ctx.vault.kv().set('token-sales', 'secret-sales')
-	}
 }
 
-it('keeps healthy bot connections through offline, remote and plugin edits, missing credentials and retry', async () => {
+it('keeps healthy bot connections across remote credential edits, plugin rotation and offline removal', async () => {
 	const owner = Bots.nodeAddress()
-	let yaml = `version: 1\npluginNodes:\n  '${formatPluginNodeReference(owner)}':\n    autoStart: true\n    config:\n      bots:\n        support: { enabled: true, tokenKey: token-support } # keep connected\n        sales: { enabled: true, tokenKey: token-sales }\n`
+	let yaml = `version: 1\npluginNodes:\n  '${formatPluginNodeReference(owner)}':\n    autoStart: true\n    config:\n      bots:\n        support: { enabled: true } # keep connected\n        sales: { enabled: true }\n`
 	const otherDocuments = new Map<string, string>()
 	await using host = await createHost({
-		plugins: [{ plugin: Bots }],
+		plugins: [
+			plugin(Bots, {
+				configMode: 'saved-first',
+				config: {
+					bots: {
+						support: { enabled: true, token: fromEnv('SUPPORT') },
+						ops: { enabled: false, token: fromSecret('test-ops-token') },
+					},
+				},
+			}),
+		],
+		env: { SUPPORT: 'test-support-token' },
 		services: [managementAccess(), management()],
 		document: {
 			storage: () => ({
@@ -81,55 +82,66 @@ it('keeps healthy bot connections through offline, remote and plugin edits, miss
 			}),
 		},
 		coreConfig: { vault: { backend: 'encrypted' } },
-		vaultBindings: [{ owner, key: 'token-support', source: 'env', value: 'secret-support' }],
 		vaultInventory: [{ owner, kv: true }],
 	})
 	await host.start()
-	const instance = requirePluginService(host.ctx).getInstance(owner) as Bots
-	const support = instance.connections.get('support')
-	expect(support).toBeDefined()
-	expect(instance.connections.has('sales')).toBe(false)
+	const instance = requirePluginService(host.ctx).getInstance(Bots)!
+	const support = instance.connections.require('support')
+	expect(instance.connections.status('sales')).toMatchObject({
+		state: 'error',
+		code: 'MISSING_CREDENTIAL',
+	})
+
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const operator = createRuntimeManagementClient(remote)
 	const initial = await operator.config.get(owner)
+	expect(initial).toMatchObject({
+		ok: true,
+		secrets: expect.arrayContaining([
+			{ path: ['bots', 'support', 'token'], source: 'env', name: 'SUPPORT', readonly: true },
+			{ path: ['bots', 'ops', 'token'], source: 'code', readonly: true },
+		]),
+	})
 	if (initial.ok === false) throw new Error(initial.message)
-	const disabled = await operator.config.patch(
+	const originalYaml = yaml
+	const receipt = await operator.config.patch(
 		owner,
-		{
-			set: {
-				bots: { ...instance.config.bots, sales: { enabled: false, tokenKey: 'token-sales' } },
-			},
-		},
+		{ set: { bots: { sales: { token: 'test-sales-token' } } } },
 		{ expectedManagedRevision: initial.managedRevision },
 	)
-	if (disabled.ok === false) throw new Error(disabled.message)
-	expect(disabled.application).toBe('applied')
-	const waiting = await instance.enableSales(disabled.managedRevision)
-	expect(waiting).toMatchObject({ ok: true, application: 'saved-not-applied' })
-	if (waiting.ok === false) throw new Error(waiting.code)
-	expect(await operator.config.get(owner)).toMatchObject({
-		desiredRevision: waiting.desiredRevision,
-		application: 'saved-not-applied',
-	})
-
-	await instance.installSalesToken()
-	await expect.poll(() => instance.connections.has('sales')).toBe(true)
-	const sales = instance.connections.get('sales')
-	expect(await operator.config.apply(owner, waiting.desiredRevision)).toMatchObject({
+	expect(receipt).toMatchObject({
 		ok: true,
 		application: 'applied',
+		secrets: expect.arrayContaining([
+			{ path: ['bots', 'sales', 'token'], source: 'saved', readonly: false },
+		]),
 	})
-	expect(instance.connections.get('sales')).toBe(sales)
-	const notifications = instance.adoptions
+	if (receipt.ok === false) throw new Error(receipt.message)
+	expect(receipt.managedRevision).not.toBe(initial.managedRevision)
+	const rotated = await instance.rotateSales(receipt.managedRevision)
+	expect(rotated).toMatchObject({
+		ok: true,
+		application: 'applied',
+		config: { bots: { sales: { token: 'rotated-sales-token' } } },
+	})
+	expect(instance.connections.require('sales').token).toBe('rotated-sales-token')
+	expect(instance.connections.require('support')).toBe(support)
+	expect(yaml).toBe(originalYaml)
+	expect(JSON.stringify(await operator.config.get(owner))).not.toMatch(
+		/test-(sales|support|ops)-token|rotated-sales-token/,
+	)
 	await host.vaultInventory!.refresh()
-	expect(instance.adoptions).toBe(notifications)
-	expect(otherDocuments.get('vault-inventory.json')).toContain('token-sales')
-	expect(yaml).not.toContain('secret-')
-	expect(yaml).toContain('# keep connected')
+	expect(otherDocuments.get('vault-inventory.json')).not.toContain('token')
 
-	yaml = yaml.replace('sales: { enabled: true', 'sales: { enabled: false')
+	yaml = yaml.replace('        sales: { enabled: true }\n', '')
 	await host.config.reload()
-	expect(instance.connections.has('sales')).toBe(false)
-	expect(instance.connections.get('support')).toBe(support)
-	expect(requirePluginService(host.ctx).getInstance(owner)).toBe(instance)
+	expect(instance.connections.status('sales')).toBeUndefined()
+	expect(instance.connections.require('support')).toBe(support)
+	await expect(
+		operator.config.patch(owner, { set: { bots: { sales: { enabled: true } } } }),
+	).resolves.toMatchObject({ ok: true, application: 'applied' })
+	expect(instance.connections.status('sales')).toMatchObject({
+		state: 'error',
+		code: 'MISSING_CREDENTIAL',
+	})
 })

@@ -96,7 +96,7 @@ The same application Plugin also registers:
 
 - HTTP: `GET /showcase/status`, `POST /showcase/generate/:engine/:title`,
   `GET /showcase/artifacts/:id`;
-- The Report Studio node publishes `showcase.report.generate` for `{ title, engine }` and `showcase.cache.clear` for `{}`. Generation returns artifact metadata. Clearing the cache returns `null`. To invoke either through the Host directory, pass `{ node: ReportStudioPlugin.nodeAddress(), name }` and the input. [Host business commands](../../docs/plugin-development/commands.md#在-host-发布业务命令)
+- The Report Studio node publishes `generate` for `{ title, engine }` and `clearCache` for `{}`. Generation returns artifact metadata. Clearing the cache returns `null`. To invoke either through the Host directory, pass `{ definition: ReportStudioPlugin.address(), name }` and the input. [Host business commands](../../docs/plugin-development/commands.md#在-host-发布业务命令)
 - Workbench: one view with an engine selector, status/artifact panels and observer. Open **出站 HTTP**
   in the plugin details to edit its outbound settings. **受管出站 HTTP** in the sidebar shows activity.
 - one object config for admission, preview caching, output prefixes and outbound HTTP.

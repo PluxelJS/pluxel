@@ -233,6 +233,8 @@ function PortableValue({
 	if (!field) return <GenericPortableValue depth={depth} locale={locale} value={value} />
 
 	switch (field.kind) {
+		case 'secret':
+			return <span className="plx-workbenchContent__empty">••••</span>
 		case 'string': {
 			if (typeof value !== 'string') {
 				return <GenericPortableValue depth={depth} locale={locale} value={value} />

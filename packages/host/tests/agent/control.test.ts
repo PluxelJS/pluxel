@@ -2,7 +2,7 @@ import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } fr
 import { CorePluginGraphVerificationError, requirePluginService } from '@pluxel/core/internal'
 import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
-import { createHost, HostStatePersistenceError, PluginGraphRejectedError } from '../../src'
+import { plugin, createHost, HostStatePersistenceError, PluginGraphRejectedError } from '../../src'
 import { requirePluginHostCoordinator, setHostCatalogProvenance } from '../../src/internal'
 import type { PluginDescriptor } from '../../src/agent'
 import { createScriptScope, ScriptError } from '../../src/agent-runtime'
@@ -90,7 +90,7 @@ async function setup() {
 	await using resources = new AsyncDisposableStack()
 	const host = resources.use(
 		await createHost({
-			plugins: [{ plugin: Counter }],
+			plugins: [plugin(Counter)],
 			document: false,
 		}),
 	)
@@ -147,7 +147,7 @@ it('borrows a plugin and captures script revisions without projecting the Core g
 it('captures immutable targets and applies extracted operations to one deployed fork', async () => {
 	await using fixture = await setup()
 	const { host, scope } = fixture
-	const { plugin } = scope.sdk
+	const { plugin: selectPlugin } = scope.sdk
 	const before = await scope.sdk.plugins.list()
 	const descriptorData = {
 		format: 2 as const,
@@ -161,14 +161,14 @@ it('captures immutable targets and applies extracted operations to one deployed 
 		descriptorData,
 	) as unknown as typeof CounterDescriptor
 	const { nodeAddress } = descriptor
-	const selected = plugin(nodeAddress('east'))
+	const selected = selectPlugin(nodeAddress('east'))
 	const { config, status, start, stop, instance } = selected
-	const west = plugin(nodeAddress('west'))
+	const west = selectPlugin(nodeAddress('west'))
 	const dynamicAddress = {
 		...parsePluginNodeAddress(Counter.nodeAddress()),
 		definition: { ...Counter.address() },
 	}
-	const dynamic = plugin(dynamicAddress)
+	const dynamic = selectPlugin(dynamicAddress)
 	descriptorData.definition.exportName = 'Changed'
 	if (descriptorData.definition.entry.kind === 'source-entry')
 		descriptorData.definition.entry.path = 'changed.ts'
@@ -213,8 +213,8 @@ it('captures immutable targets and applies extracted operations to one deployed 
 it('refreshes a current generation through the same ref and closes cached selectors and methods with their scope', async () => {
 	await using fixture = await setup()
 	const { scope } = fixture
-	const { plugin } = scope.sdk
-	const ref = plugin(CounterDescriptor.nodeAddress())
+	const { plugin: selectPlugin } = scope.sdk
+	const ref = selectPlugin(CounterDescriptor.nodeAddress())
 	const { status, restart, instance, config } = ref
 	const { get, patch } = config
 	const { instance: first } = await instance()
@@ -225,7 +225,7 @@ it('refreshes a current generation through the same ref and closes cached select
 	expect(Object.is(current, first)).toBe(false)
 	expect(current.add(1)).toBe(3)
 	await scope.dispose()
-	expect(() => plugin(CounterDescriptor.nodeAddress())).toThrow(/closing or closed/)
+	expect(() => selectPlugin(CounterDescriptor.nodeAddress())).toThrow(/closing or closed/)
 	const calls: (() => Promise<unknown>)[] = [
 		status,
 		restart,
@@ -253,8 +253,8 @@ it('drains an admitted expected failure without reporting a second cleanup rejec
 
 it('classifies a pre-aborted mutation before its error details and leaves Host state unchanged', async () => {
 	await using fixture = await setup()
-	const { plugin, policy } = fixture.scope.sdk
-	const { get, patch, reset } = plugin(CounterDescriptor.nodeAddress()).config
+	const { plugin: selectPlugin, policy } = fixture.scope.sdk
+	const { get, patch, reset } = selectPlugin(CounterDescriptor.nodeAddress()).config
 	const before = await get()
 	const policyBefore = await policy.get()
 	const signal = AbortSignal.abort(
@@ -388,21 +388,21 @@ it('retains a known Core graph rejection cause in the lifecycle error without re
 
 it('checks config and instance contracts independently after address type erasure and reselection', async () => {
 	await using fixture = await setup()
-	const { plugin } = fixture.scope.sdk
+	const { plugin: selectPlugin } = fixture.scope.sdk
 	const sourceAddress: PluginNodeAddress = Counter.nodeAddress()
 	const controlAddress: PluginNodeAddress = CounterDescriptor.nodeAddress()
 	for (const address of [sourceAddress, controlAddress])
-		expect(await plugin(address).config.get()).toMatchObject({ config: { count: 2 } })
+		expect(await selectPlugin(address).config.get()).toMatchObject({ config: { count: 2 } })
 
-	const wrongInstance = plugin(counterControl({ instance: wrongHash }).nodeAddress())
+	const wrongInstance = selectPlugin(counterControl({ instance: wrongHash }).nodeAddress())
 	expect(await wrongInstance.config.get()).toMatchObject({ config: { count: 2 } })
 	await expect(wrongInstance.instance()).rejects.toMatchObject({
 		details: { code: 'control_contract_mismatch' },
 	})
 
-	const wrongConfig = plugin(counterControl({ config: wrongHash }).nodeAddress())
+	const wrongConfig = selectPlugin(counterControl({ config: wrongHash }).nodeAddress())
 	const erasedAddress: PluginNodeAddress = wrongConfig.address
-	const reselected = plugin(plugin(erasedAddress).address)
+	const reselected = selectPlugin(selectPlugin(erasedAddress).address)
 	await expect(reselected.config.get()).rejects.toMatchObject({
 		details: { code: 'control_contract_mismatch' },
 	})
@@ -412,7 +412,7 @@ it('checks config and instance contracts independently after address type erasur
 	expect(await wrongConfig.status()).toMatchObject({ lifecycleState: 'running' })
 	const { instance } = await wrongConfig.instance()
 	expect(instance.count).toBe(2)
-	expect(await plugin(controlAddress).config.get()).toMatchObject({ config: { count: 2 } })
+	expect(await selectPlugin(controlAddress).config.get()).toMatchObject({ config: { count: 2 } })
 })
 
 it('reports committed control preparation failures through ordinary SDK status issues without disabling the Plugin', async () => {

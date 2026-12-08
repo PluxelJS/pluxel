@@ -4,7 +4,7 @@ import { createDiskFixture } from '@pluxel/test/fixtures'
 import { requireFs, requirePluginService, requireVaultHost } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
 import * as v from 'valibot'
-import { createHost } from '../../src/index'
+import { plugin as declarePlugin, createHost, fromSecret } from '../../src/index'
 import { parseDeploymentDocument } from '../../src/deployment-document'
 import { VAULT_INVENTORY_FILENAME as INVENTORY } from '../../src/vault-inventory'
 import { createDocumentStorage } from '../support/document-storage'
@@ -25,11 +25,7 @@ it('publishes only present authorized names and preserves the raw deployment and
 	storage.documents.set('pluxel.yaml', initial)
 	await using host = await createHost({
 		document: { storage: () => storage },
-		plugins: [{ plugin: Bot }],
-		vaultBindings: [
-			{ owner, key: 'missing', source: 'env', value: undefined },
-			{ owner, key: 'active', source: 'env', value: 'test-secret' },
-		],
+		plugins: [declarePlugin(Bot, { vault: { active: fromSecret('test-secret') } })],
 		vaultInventory: [{ owner, kv: true }],
 	})
 	await host.start()
@@ -139,9 +135,8 @@ it('publishes independently of pending policy or invalid deployment text', async
 	const initial = `version: 1\npluginNodes:\n  '${reference}':\n    config:\n      enabled: false # offline intent\n`
 	await storage.put(key, initial)
 	await using host = await createHost({
-		plugins: [{ plugin: Bot }],
+		plugins: [declarePlugin(Bot, { vault: { active: fromSecret('secret') } })],
 		document: { storage: () => storage },
-		vaultBindings: [{ owner, key: 'active', source: 'env', value: 'secret' }],
 		vaultInventory: [{ owner, kv: true }],
 	})
 	const inventory = host.vaultInventory!
@@ -201,7 +196,7 @@ it('waits for a new observation when refresh is requested after an in-flight enu
 		await put(key, text)
 	}
 	await using host = await createHost({
-		plugins: [{ plugin: Bot, autoStart: true, config: { enabled: true } }],
+		plugins: [declarePlugin(Bot, { autoStart: true, config: { enabled: true } })],
 		document: { storage: () => storage },
 		coreConfig: { vault: { backend: 'encrypted' } },
 		vaultInventory: [{ owner, namespace: 'work', kv: true }],
@@ -247,7 +242,7 @@ it('keeps the entire last published inventory if the second authorized namespace
 	const storage = createDocumentStorage()
 	const owner = Bot.nodeAddress()
 	const options = {
-		plugins: [{ plugin: Bot, autoStart: true, config: { enabled: true } }],
+		plugins: [declarePlugin(Bot, { autoStart: true, config: { enabled: true } })],
 		document: { storage: () => storage },
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: disk.fs, prefix: disk.path } } },

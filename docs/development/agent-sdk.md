@@ -85,10 +85,14 @@ const redis = plugins.find((plugin) => plugin.exportName === 'RedisCacheBackendP
 const rates = plugins.find((plugin) => plugin.exportName === 'MemoryRatesBackendPlugin')
 if (!redis?.nodeAddress || !rates?.nodeAddress) throw new Error('Expected both backend plugins')
 const file = await readDeploymentFile(path)
-const draft = await patchDeploymentConfig(file, [
-	{ node: redis.nodeAddress, set: { scanCount: 500 } },
-	{ node: rates.nodeAddress, remove: [['maxIdentities']] },
-])
+const draft = await patchDeploymentConfig(
+	file,
+	[
+		{ node: redis.nodeAddress, set: { scanCount: 500 } },
+		{ node: rates.nodeAddress, remove: [['maxIdentities']] },
+	],
+	{ root, application },
+)
 console.log(draft.diff)
 const report = await validateDeploymentFile({
 	root,
@@ -103,7 +107,7 @@ if (report.status !== 'valid') {
 await writeDeploymentFile(draft)
 ```
 
-`patchDeploymentConfig` 在内存构造候选文本。`set` 递归合并对象，数组等值整项替换，`remove` 按字段路径删除保存值。要批量改 fork，先用 `nodesFor(definition)` 筛选 `address.variant === 'fork'` 和所需 `forkId`，把选中的 `address` 直接传给 `node`。首个覆盖可以写入尚未有配置块的节点。配置编辑只涉及节点的 `config`，部署 fork 的策略见[宿主配置](../host/configuration.md#离线部署文件与在线采用)。
+`patchDeploymentConfig` 在内存构造候选文本。第三参提供 `{ root, application, env? }` 时，草稿会在返回前拒绝凭据路径中的 YAML 明文。`set` 递归合并对象，数组等值整项替换，`remove` 按字段路径删除保存值。要批量改 fork，先用 `nodesFor(definition)` 筛选 `address.variant === 'fork'` 和所需 `forkId`，把选中的 `address` 直接传给 `node`。首个覆盖可以写入尚未有配置块的节点。配置编辑只涉及节点的 `config`，部署 fork 的策略见[宿主配置](../host/configuration.md#离线部署文件与在线采用)。
 
 `validateDeploymentFile({ root, file: draft.file, text: draft.text })` 可以只检查候选 YAML 和部署结构，此时有效文档的总体结果为 `unverified`，`report.document.status` 为 `valid`。显式提供 `application` 时，由 `root` 项目的 Host 装入受信任的预编译应用并执行 schema。Node 函数通过 `env` 接受需要的环境输入。
 

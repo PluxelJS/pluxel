@@ -7,7 +7,7 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
 import { PLUGIN_LOWERING_ABI_VERSION, __setPluginDefinition } from '@pluxel/core/toolchain'
 import { sealVault } from '@pluxel/core/vault'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 
 // oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Plain Node runs the benchmark against installed exports. The plugin is explicitly registered below.
 class Credentials extends BasePlugin {}
@@ -29,7 +29,7 @@ if (process.argv[2] === '--measure') {
 	const ciphertext = Uint8Array.fromBase64(base64)
 	const host = await createHost({
 		document: false,
-		plugins: [{ plugin: Credentials, autoStart: true }],
+		plugins: [plugin(Credentials, { autoStart: true })],
 		coreConfig: { vault: { backend: 'sealed', ciphertext, deployIdentity } },
 	})
 	try {

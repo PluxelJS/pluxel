@@ -1,9 +1,8 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
-import type { ScopeValue, ScopeValueFor } from './codec'
+import type { ScopeValue } from './codec'
 import type {
 	ActionDef,
 	ActionEffect,
-	PermissionName,
 	PermissionText,
 	PluginPermissionDeclaration,
 	ScopeDef,
@@ -12,36 +11,23 @@ import type {
 import type { ScopeCatalog } from './scope'
 
 export declare const contextBrand: unique symbol
-export declare const handleBrand: unique symbol
-declare const keyBrand: unique symbol
+declare const scopeEntryBrand: unique symbol
 declare const selectorBrand: unique symbol
-
-export interface RegisteredPermissions<Scopes extends ScopeTypes, Actions extends string | number> {
-	readonly scopes: {
-		readonly [Key in keyof Scopes as PermissionName<Key>]: Perm.ScopeKey<
-			ScopeValueFor<Scopes[Key]>,
-			PermissionName<Key>
-		>
-	}
-	readonly actions: {
-		readonly [Name in Actions as PermissionName<Name>]: Perm.Handle<PermissionName<Name>>
-	}
-}
 
 /** Declared actions and their decisions, owned by one Plugin generation. */
 export abstract class Perm {
 	static readonly access = 'all' as const
 
-	/** Register the Plugin's declaration once during construction or init, for this generation. */
+	/** Register the declaration once during construction or init. */
 	abstract register<Scopes extends ScopeTypes, Actions extends string | number>(
 		declaration: PluginPermissionDeclaration<Scopes, Actions>,
-	): RegisteredPermissions<Scopes, Actions>
+	): void
 
 	/** Resolve true on permission and false on policy denial, withdrawal, or offline target. */
-	abstract can(target: Perm.CheckTarget, context: Perm.Context): Promise<boolean>
+	abstract can(target: ActionDef, context: Perm.Context): Promise<boolean>
 
 	/** Read one policy version for synchronous checks on the same event. */
-	abstract access(context: Perm.Context): Promise<Perm.Access<Perm.CheckTarget>>
+	abstract access(context: Perm.Context): Promise<Perm.Access<ActionDef>>
 }
 
 export declare namespace Perm {
@@ -49,29 +35,15 @@ export declare namespace Perm {
 		readonly [contextBrand]: true
 		readonly subjectKey: string
 		readonly signal: AbortSignal | undefined
-		with<Value extends ScopeValue>(key: ScopeRef<Value>, value: NoInfer<Value>): Context
+		with<Value extends ScopeValue>(scope: ScopeDef<Value>, value: NoInfer<Value>): Context
 		with(...entries: readonly ScopeEntry[]): Context
-		get<Value extends ScopeValue>(key: ScopeRef<Value>): Value | undefined
+		get<Value extends ScopeValue>(scope: ScopeDef<Value>): Value | undefined
 		toScopes(): readonly ScopeResource[]
 		withSignal(signal: AbortSignal): Context
 	}
 
-	export interface ScopeKey<Value extends ScopeValue, Key extends string = string> {
-		readonly key: Key
-		readonly definition: PluginDefinitionAddress | undefined
-		readonly scopeId: string
-		readonly [keyBrand]: (value: Value) => Value
-		eq(value: Value): ScopeSelector
-		oneOf(values: readonly Value[]): ScopeSelector
-		of(value: Value): ScopeEntry
-	}
-
-	export type ScopeRef<Value extends ScopeValue = ScopeValue> = ScopeKey<Value> | ScopeDef<Value>
-
-	export type ScopeEntry =
-		| readonly [ScopeRef<string>, string]
-		| readonly [ScopeRef<number>, number]
-		| readonly [ScopeRef<bigint>, bigint]
+	/** A normalized scope value constructed by ScopeDef.of. */
+	export type ScopeEntry = { readonly [scopeEntryBrand]: true }
 
 	export type ScopeSelector = { readonly [selectorBrand]: true }
 
@@ -81,16 +53,7 @@ export declare namespace Perm {
 		readonly value: string
 	}
 
-	export interface Handle<A extends string = string> {
-		readonly [handleBrand]: true
-		readonly definition: PluginDefinitionAddress
-		readonly action: A
-		readonly defaultEffect: ActionEffect
-	}
-
-	export type CheckTarget = Handle | ActionDef
-
-	export interface Access<in A = CheckTarget> {
+	export interface Access<in A = ActionDef> {
 		readonly subjectKey: string
 		readonly policyRevision: number
 		readonly catalogRevision: number
@@ -173,16 +136,5 @@ export declare namespace PermissionEngine {
 		readonly isFresh: boolean
 		/** Pure synchronous decision lookup against this policy snapshot. */
 		can(action: Action): boolean
-	}
-}
-
-/** Stable failure classification for service and provider reads. */
-export class PermissionEngineError extends Error {
-	constructor(
-		readonly code: 'STALE_VIEW' | 'OVERLOADED' | 'POLICY_BUSY' | 'NOT_READY',
-		message: string,
-	) {
-		super(message)
-		this.name = 'PermissionEngineError'
 	}
 }

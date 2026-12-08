@@ -62,8 +62,8 @@ describe('static Vite runtime', () => {
 		await fixture.writeFile(
 			'pluxel.static.ts',
 			[
-				"import { defineHostApplication, envBinding } from '@pluxel/host'",
-				"import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';",
+				"import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'",
+				"import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';",
 				"import { Passthrough } from '@pluxel/core/fs'",
 				"import * as nativeFs from 'node:fs'",
 				"import { ConfiguredPlugin, ConfiguredPluginConfig, PartOwner, PartProvider, runtimePlugins, ViteStatic } from '@fixture/vite-static'",
@@ -71,12 +71,10 @@ describe('static Vite runtime', () => {
 				'    return {',
 				"  name: 'static-vite-smoke',",
 				'  plugins: [',
-				'    { plugin: ConfiguredPlugin, autoStart: true, envBindings: [',
-				"      envBinding({ config: { schema: ConfiguredPluginConfig, mapping: { label: 'VITE_STATIC_LABEL' } } }),",
-				'    ] },',
-				'    ...runtimePlugins.filter((plugin) => plugin !== ConfiguredPlugin).map((plugin) =>',
-				'      plugin === ViteStatic ? { plugin, autoStart: true, forks: { east: { autoStart: true }, west: { autoStart: true } } }',
-				'        : { plugin, autoStart: plugin === PartProvider || plugin === PartOwner ? true : undefined }),',
+				"    plugin(ConfiguredPlugin, { autoStart: true, config: { label: fromEnv('VITE_STATIC_LABEL', { optional: true }) } }),",
+				'    ...runtimePlugins.filter((target) => target !== ConfiguredPlugin).map((target) =>',
+				'      target === ViteStatic ? plugin(target, { autoStart: true, forks: { east: { autoStart: true }, west: { autoStart: true } } })',
+				'        : plugin(target, { autoStart: target === PartProvider || target === PartOwner ? true : undefined })),',
 				'  ],',
 
 				'      services: [elysia(), commands(), nodeModules(), workers()],',

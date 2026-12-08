@@ -1,6 +1,8 @@
+import { SecretFields } from '../internal/secretDraft'
+import { readPath } from '../internal/fieldPath'
 import { Card, Radio, Select, Stack, Switch, Text } from '@mantine/core'
 import { useContext, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import type { UnionBranch, UnionFieldNode } from '../../../core/fields'
+import { fieldContains, type UnionBranch, type UnionFieldNode } from '../../../core/fields'
 import { cleanProps } from '../../utils/propHelpers'
 import { FormResetVersion } from '../internal/formContext'
 import { UnionSelectionContext } from '../internal/unionSelectionContext'
@@ -108,7 +110,14 @@ function UnionEditor(props: RendererProps<UnionFieldNode>) {
 	const renderValue = useValueRenderer()
 	const initializeParentUnion = useContext(UnionSelectionContext)
 	const { branches, discriminator, sharedFields, labels, descriptions } = node
-	const candidates = useMemo(() => matchingUnionBranches(node, value), [node, value])
+	const inherited = useContext(SecretFields)?.effectiveInput
+	const current =
+		node.discriminator &&
+		fieldContains(node, (field) => field.kind === 'secret') &&
+		(!isRecord(value) || !Object.hasOwn(value, node.discriminator))
+			? readPath(inherited, path)
+			: value
+	const candidates = useMemo(() => matchingUnionBranches(node, current), [node, current])
 	const matchingIndex = candidates.length === 1 ? branches.indexOf(candidates[0]!) : -1
 	const truthyBranchIndex = branches.findIndex((branch) => truthySet.has(branch.discriminatorValue))
 	const falsyBranchIndex = branches.findIndex((branch) => !truthySet.has(branch.discriminatorValue))

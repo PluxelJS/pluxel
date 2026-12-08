@@ -24,7 +24,11 @@ import {
 } from '../workbench/deployment-assembly'
 import { assembleNodeModuleDeploymentArtifacts } from '../plugin-artifact/deployment-assembly'
 import { NODE_MODULE_SOURCE_ARTIFACT_KEYS } from '../plugin-artifact/pluginArtifactBuildPlugin'
-import { createPluginBuildPipeline, type PluginBuildPipeline } from './plugin-build'
+import {
+	createPluginBuildPipeline,
+	type PluginBuildPipeline,
+	type PluginBuildPipelineOptions,
+} from './plugin-build'
 import { staticElysiaSingletonPlugin } from './elysia-singleton'
 import { staticFrameworkSingletonPlugin } from './framework-singletons'
 import { staticTinybasePlugin, staticWorkbenchCapnwebPlugin } from './static-workbench-capnweb'
@@ -45,6 +49,7 @@ export type StaticApplicationBuildOptions = {
 	/** Keep mappings and source paths without embedding full source text. @default false */
 	sourcemapExcludeSources?: boolean
 	lint?: boolean
+	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 }
 
 export type StaticApplicationResidualDependencies = {
@@ -121,6 +126,7 @@ export function createStaticApplicationConfig(
 		{
 			root: cwd,
 			lint: options.lint,
+			commandSdk: options.commandSdk,
 			artifactBuildDir: buildDir,
 			workbench: variant === 'workbench' ? { buildDir, minify: options.minify ?? true } : false,
 			node: {

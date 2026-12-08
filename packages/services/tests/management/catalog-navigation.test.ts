@@ -1,5 +1,5 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
@@ -22,7 +22,7 @@ class ScheduledReports extends BasePlugin {}
 
 it('groups stopped plugins by their declared dependencies and restores that layout after customization', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Documents }, { plugin: Reports }, { plugin: ScheduledReports }],
+		plugins: [plugin(Documents), plugin(Reports), plugin(ScheduledReports)],
 		services: [managementAccess(), management()],
 		document: false,
 	})

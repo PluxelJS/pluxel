@@ -78,12 +78,12 @@ services: await servicesPreset(startup, {
 需要在 Workbench 管理凭据的应用，可在 `plugins` 中显式装配 `VaultAdminPlugin`。该插件启动后在应用目录发布 `overview`。部署方可用 `initialShortcuts` 在首次打开 Workbench 时将 Vault 固定到侧栏。已有布局沿用用户保存的固定项。
 
 ```ts
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { servicesPreset } from '@pluxel/services/preset'
 
 export default defineHostApplication(async (startup) => ({
-	plugins: [{ plugin: VaultAdminPlugin, autoStart: true }],
+	plugins: [plugin(VaultAdminPlugin, { autoStart: true })],
 	services: await servicesPreset(startup, {
 		workbench: {
 			service: {
@@ -109,7 +109,7 @@ export default defineHostApplication(async (startup) => ({
 }))
 ```
 
-定制宿主与隔离测试直接组合所需的单项安装器，例如 `services: [elysia(), commands()]`，分别从 `@pluxel/services/elysia` 和 `@pluxel/services/commands` 导入。需要 Node 制品或 Worker 时再选择 `nodeModules()` 与 `workers()`；Worker 依赖 Node modules。Vault 是 Core 内建能力，其后端与部署配置见[凭据指南](../plugin-development/vault.md)。
+定制宿主与隔离测试直接组合所需的单项安装器，例如 `services: [elysia(), commands()]`，分别从 `@pluxel/services/elysia` 和 `@pluxel/commands/pluxel` 导入。需要 Node 制品或 Worker 时再选择 `nodeModules()` 与 `workers()`；Worker 依赖 Node modules。Vault 是 Core 内建能力，其后端与部署配置见[凭据指南](../plugin-development/vault.md)。
 
 ## 自定义服务扩展
 
@@ -199,12 +199,12 @@ export class OptionalWorkbenchPlugin extends BasePlugin {
 
 在消费方代码里，`ctx.service(Service)` 与构造函数注入插件看起来很像，但两者的生命周期与治理边界不同：
 
-| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                         |
-| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                       |
-| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `configs.use()`、`envBindings`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
-| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `forkable` 多实例隔离、抽象插件令牌与按消费者覆盖实现                           |
+| 对比项       | 自定义 Host Service                                                                       | Plugin                                                                             |
+| ------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 生命周期     | 绑定整个 Host 根；在插件启动前 `prepare()`，在所有插件停完后关闭，不支持独立启停或 HMR    | 位于 Core 依赖图内；支持独立启停、重启、动态加载与开发期 HMR                       |
+| 故障影响     | 准备失败导致整个 Host 启动失败                                                            | 启动失败仅阻塞依赖它的下游插件，不影响无关节点                                     |
+| 生态能力     | 通过安装器代码参数配置；无独立 Valibot 配置表单、托管数据库 owner 视图或 Workbench 发布页 | 直接使用 `configs.use()`、`fromEnv()`、托管 `Sqlite`/`Pg` 与 `WorkbenchRef` 管理页 |
+| 多实例与替换 | 同一个服务声明在单个 Host 内全局唯一                                                      | 支持 `forkable` 多实例隔离、抽象插件令牌与按消费者覆盖实现                         |
 
 **优先写成自定义服务**的场景：
 

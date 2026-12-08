@@ -1,6 +1,6 @@
 import { BasePlugin, definePluginRef, Plugin, type PluginNodeAddress } from '@pluxel/core'
 import { describe, expect, it, vi } from 'vitest'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { projectPluginApplyReport, type PluginApplyReportSnapshot } from '../../src/apply-report'
 import {
 	parsePluginApplyReportSnapshot,
@@ -68,7 +68,7 @@ describe('Host report protocol and completion', () => {
 	it('retains a failed attachment on a running consumer until its pair changes', async () => {
 		accepted = false
 		await using host = await createHost({
-			plugins: [{ plugin: ChatCenter }, { plugin: WeatherRoutes }, { plugin: FailingProvider }],
+			plugins: [plugin(ChatCenter), plugin(WeatherRoutes), plugin(FailingProvider)],
 			document: false,
 		})
 		await host.startNode(WeatherRoutes.nodeAddress())
@@ -108,17 +108,7 @@ describe('Host report protocol and completion', () => {
 
 	it('roundtrips actual provider failure, blocked consumer and drain reports', async () => {
 		await using host = await createHost({
-			plugins: [
-				{
-					plugin: FailingProvider,
-				},
-				{
-					plugin: BlockedConsumer,
-				},
-				{
-					plugin: FailingDrain,
-				},
-			],
+			plugins: [plugin(FailingProvider), plugin(BlockedConsumer), plugin(FailingDrain)],
 			document: false,
 		})
 		const failed = projectPluginApplyReport(

@@ -35,9 +35,9 @@ describe('tsdown application plugin', () => {
 		expect(plugins[0]).toBe(before)
 		expect(plugins.at(-1)).toBe(after)
 		expect(plugins).not.toContain(plugin)
-		const generated = plugins[1] as { name: string }[]
+		const generated = plugins[1] as Array<{ name: string } | undefined>
 		expect(
-			generated.filter((entry) => entry.name === 'pluxel-static-application-entry'),
+			generated.filter((entry) => entry?.name === 'pluxel-static-application-entry'),
 		).toHaveLength(1)
 	})
 
@@ -119,13 +119,13 @@ export class Notes extends BasePlugin {
     console.log('SQLITE_ROW=' + row.id)
   }
 }`,
-		'app.ts': `import { defineHostApplication } from '@pluxel/host'
+		'app.ts': `import { plugin, defineHostApplication } from '@pluxel/host'
 import { sqlite } from '@pluxel/services/sqlite'
 import { libsql } from '@pluxel/services/sqlite/libsql'
 import { Notes } from './notes'
 export default defineHostApplication(() => ({
   services: [sqlite(libsql({ directory: './data' }))],
-  plugins: [{ plugin: Notes, autoStart: true }],
+  plugins: [plugin(Notes, {  autoStart: true })],
 }))`,
 		'drizzle/0000_notes.sql': 'CREATE TABLE notes (id INTEGER PRIMARY KEY)',
 		'drizzle/pluxel-migrations.json': JSON.stringify({ lineage: 'main' }),
@@ -334,7 +334,7 @@ it('delivers an application-owned fetch export after launch without opening a li
 			join(root, 'app.ts'),
 			`
 import { BasePlugin, Plugin } from '@pluxel/core';
-import { defineHostApplication } from '@pluxel/host';
+import { plugin, defineHostApplication } from '@pluxel/host';
 import { ElysiaApp, elysia, createElysiaHandler } from '@pluxel/services/elysia';
 import { t } from 'elysia';
 @Plugin()
@@ -352,7 +352,7 @@ export function fetch(request: Request): Promise<Response> {
 }
 export const endpointName = 'echo';
 export default defineHostApplication(() => ({
- plugins:[{plugin:Echo,autoStart:true}], services:[elysia()],
+ plugins:[plugin(Echo, {autoStart:true})], services:[elysia()],
  launch({host}) { handler=createElysiaHandler(host); }
 }));`,
 		)

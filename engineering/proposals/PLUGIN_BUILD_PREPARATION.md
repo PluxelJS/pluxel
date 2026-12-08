@@ -1,114 +1,153 @@
-# 插件源码准备与统一增量构建
+# 插件源码准备与制品增量更新
 
-前一版把 i18n 当成一个 CLI 命令，把 Workbench 和 Node 当成另外两条构建线，边界不够清楚。这里收敛为一条源码准备流水线。它同时服务 Vite dev、Rolldown 包构建、Host HMR、Agent 脚本和离线执行。
+Pluxel 插件在开发、构建与测试中跨越三个有序阶段：**清单契约（Manifest）→ 图前源码准备（Pre-Graph）→ 图后派生制品（Post-Graph）**。本提案明确三者的结构边界、数据流与接纳协议，解决纯 worker 包 i18n 冷构建失败、Node 制品 watcher 绕过 HMR `pause` 门禁以及 `#i18n` 映射漂移三个具体问题，同时避免为单一源码生成器引入过度泛化的 Provider 注册框架。
 
-`pluxelI18n` 是 `@pluxel/rolldown` 中的源码准备提供者。当前实现由 `pluxelParaglideVitePlugin`、`paraglideBuildPlugin` 和包级编译函数分担，后续应由同一个准备协议连接它们。CLI 只负责选择包根和调用通用入口，不拥有导入修复或生成物规则。
+## 核心架构：三层有序流水线，而非通用 Provider 总线
 
-## 统一的准备协议
+```text
+[层 0：清单契约]  package.json#imports（作者拥有；dev/build 只读校验，lint --fix 显式写回）
+                         │
+                         ▼
+[层 1：图前准备]  project.inlang + 词条 JSON ──(ensureParaglideForImport)──▶ .pluxel/i18n/* + fingerprint
+                         │                                                   （无运行时状态，目录 stage 原子替换）
+                         ▼
+[层 2：模块图]    TS/JS + #i18n* 解析 ──(Vite / Rolldown / OXC)────────────▶ PluginDefinition + plans / declarations
+                         │
+                         ▼
+[层 3：图后制品]  Workbench / Node 编译器（消费 plans + i18n fingerprint）──▶ 内容寻址制品候选
+                         │                                                   （开发期经 HostViteAttachment 接入）
+                         ▼
+[接纳边界]        Host candidate commit / rollback ◀───────────────────────── 同步原子切换可见状态
+```
 
-准备工作分为四个阶段。
+### 为什么不把 i18n、Workbench 和 Node 抽象为同一套 Provider 协议
 
-1. 从源码包、声明和实际导入发现准备输入
-2. 按输入指纹生成一个可丢弃的源码和制品候选
-3. 在 Host 或构建提交点原子接纳候选，失败时回滚
-4. 暴露候选的源码输入、生成文件、制品摘要和失效范围
+| 维度           | 图前源码准备（i18n）                                                                              | 图后派生制品（Workbench / Node）                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **依赖方向**   | 必须在 OXC / TS / Vite / Rolldown 解析源码图**之前**完成，否则 `#i18n*` 无法解析                  | 必须在源码图解析和 semantic lowering **之后**执行，消费其产出的 `WorkbenchFederationProducerPlan` 或 `NodeModuleDeclaration` |
+| **上下文依赖** | 仅依赖规范化 `packageRoot`、词条输入与 `package.json#imports`                                     | Workbench 依赖 `applicationRoot` 的 Shell peers 兼容签名；Node 依赖入口声明与原生依赖 owner chain                            |
+| **落盘与回滚** | 写入包内可重建缓存 `.pluxel/i18n/*`；目录 stage + rename 失败即不覆盖旧文件，天然 last-known-good | 写入内容寻址缓存或 `dist/`；通过 `prepareCandidate → commit / rollback` 与运行中 catalog 原子切换                            |
+| **离线触发**   | 可脱离应用独立运行（`pluxel i18n --root <包>`），供独立 `tsc` 检查或冷启动预热                    | 完整交付由 `pluxel build` 按真实声明选择；脱离应用的裸 `--root` 无法为 Workbench 预热有效开发缓存                            |
 
-提供者按包根和输入指纹去重。新候选取代尚未接纳的旧候选，已接纳的运行时状态继续由各自的 last-known-good 事实持有。准备可以并行，接纳和提交仍沿用现有的有界批次与 owner 顺序。
+因此，**不引入通用 Provider 发现协议，也不新增通用 `pluxel prepare` 命令**。系统保留两处已有且职责正交的扩展点：图前的单原语 i18n 准备守卫，以及图后的 `HostViteAttachment`（开发）与 `pluginArtifactBuildPlugin`（构建）。
 
-每个提供者都应能被 Vite、Rolldown 和离线 runner 调用。提供者不启动业务插件，不求值 Host 生命周期，也不把生成文件的存在当成运行时状态。Host 只负责接纳候选、发布 Workbench 修订、加载 Node 模块和调度 worker。
+## 层 0 与层 1：i18n 清单所有权与统一解析前守卫
 
-## 各适配器的职责
+### 1. 统一解析前守卫 `ensureParaglideForImport`
 
-| 入口            | 调用准备的时点                            | 负责的结果                               |
-| --------------- | ----------------------------------------- | ---------------------------------------- |
-| Vite dev        | `buildStart`、首次解析导入和 HMR 批次准备 | 生成源码、更新依赖 watcher、准备私有候选 |
-| Rolldown 包构建 | 解析源码图之前                            | 生成源码、语义图、Workbench 和 Node 制品 |
-| 通用离线 runner | 明确给定包根时                            | 执行所有能从包根发现的准备提供者         |
-| Host            | 候选接纳点                                | 同步提交或回滚已经准备好的候选           |
+当前 Vite dev（[vite.ts](../../packages/rolldown/src/i18n/vite.ts)）、Vite build（[vite-build.ts](../../packages/rolldown/src/i18n/vite-build.ts)）、Rolldown 包构建（[bundler.ts](../../packages/rolldown/src/i18n/bundler.ts)）和 Workbench 语义分析（[semantic-lowering.ts](../../packages/rolldown/src/workbench/semantic-lowering.ts)）各自重复组合 `paraglideImportPackageRoot → compilePluxelParaglide → requireParaglideSettingsForImport`，而 Node 编译器（[node-module.ts](../../packages/rolldown/src/plugin-artifact/node-module.ts)）遗漏了这条链路。
 
-CLI 不为 Workbench、Node 和 `imports` 各增加一个命令。需要离线预热时提供一个通用的 `pluxel prepare --root <包>`，它不接受功能专用开关，而是运行包能发现的提供者。现有 `pluxel i18n` 可以保留为易用入口，但它也必须调用同一个 runner，普通生成行为就包含导入修复，不再另设 `--fix`。完整的交付仍由 `pluxel build` 负责。
+在 `@pluxel/rolldown` 收敛为单一图前守卫原语：
 
-## `pluxelI18n` 的完整职责
+```ts
+type ParaglidePreparationGuard = (
+	specifier: string,
+	importer: string | undefined,
+	options?: { cache?: Map<string, Promise<CompiledPluxelParaglideProject | undefined>> },
+) => Promise<CompiledPluxelParaglideProject | undefined>
+```
 
-`pluxelI18n` 同时拥有词条编译、生成入口、导入修复、输入观察和指纹计算。导入修复是它的准备结果，不是 CLI 的后处理步骤。
+职责与不变量：
 
-### 生成和导入入口
+- 非 `#i18n` / `#i18n/*` 或无本地 `importer` 时直接返回 `undefined`，零额外 I/O。
+- 定位 `importer` 所属包根（`realpath` 规范化），校验 `package.json#imports` 是否具备所需入口，然后按包根 + 输入指纹单飞（single-flight）调用 `prepareParaglidePackage`。
+- `fingerprint` 同时覆盖 `project.inlang/settings.json`、词条 JSON、编译器版本与 `package.json` 中 `#i18n*` 的 `imports` 切片，确保映射或词条任一变化都精确失效。
+- 写盘沿用 [paraglide.ts](../../packages/rolldown/src/i18n/paraglide.ts) 的目录 stage + 原子替换，不引入多余的事务包装；编译失败不覆盖已有 `.pluxel/i18n`。
+- `pluxel i18n` CLI 继续作为显式离线入口调用同一 `compilePluxelParaglide`，不承担修改 `package.json` 的职责。
 
-包内默认入口保持一份 `m` 实现。
+### 2. 包内导入约定
 
 | 包内导入         | 默认目标                     | 主要用途                                                         |
 | ---------------- | ---------------------------- | ---------------------------------------------------------------- |
-| `#i18n/messages` | `./.pluxel/i18n/messages.js` | `m` 和具名消息函数                                               |
-| `#i18n`          | `./.pluxel/i18n/index.js`    | `resolveLocale`、`baseLocale`、`locales`、`isLocale` 和 `Locale` |
+| `#i18n/messages` | `./.pluxel/i18n/messages.js` | `m` 与具名消息函数                                               |
+| `#i18n`          | `./.pluxel/i18n/index.js`    | `resolveLocale`、`baseLocale`、`locales`、`isLocale` 与 `Locale` |
 
-代码约定从 `#i18n/messages` 导入 `m`。现有根入口仍可重导出它，移除重导出前先迁移 Workbench Shell、权限插件等已知调用方。
+新代码统一从 `#i18n/messages` 导入 `m`。根入口 `#i18n` 暂保留 `m` 重导出，待 Workbench Shell、权限插件等已知调用方迁移完成后统一移除。TypeScript 继续经插件模板的 `moduleResolution: "bundler"` 解析 `package.json#imports`，不引入 `tsconfig.paths`。
 
-### 导入修复的范围
+### 3. `package.json#imports` 的读写边界（只读校验 + `lint --fix` 写回）
 
-提供者只修改源码工作区中能够证明属于当前包的 `package.json`。它不写入 `node_modules` 或已安装发行包，也不把每个包都预先塞入两个键。
+沿用仓库在[工程原则](../DESIGN_PRINCIPLES.md#首要目标契约可读行为可观测修复可审查)和 [plugin-deps.ts](../../packages/rolldown/src/cli/rules/plugin-deps.ts#L6-L13) 确立的所有权纪律：**`package.json#imports` 是作者拥有的源码声明，不是运行时或构建期隐式维护的副产物**。
 
-准备时按以下顺序处理。
+- **只读路径（Vite dev、`resolveId`、`pluxel build`、`pluxel i18n`、`pluxel lint`）**：绝不写回 `package.json`。若包内存在 `project.inlang/settings.json` 或代码导入 `#i18n*`，但 `imports` 缺失对应键、指向失效的 `.pluxel/i18n` 路径或存在归属冲突，直接抛出带包路径与缺失键名的诊断错误，并指引运行 `pluxel lint --fix`。
+- **显式写回路径（`pluxel lint --fix` 与脚手架模板）**：作为唯一自动修改入口，使用 [plugin-lint.ts](../../packages/rolldown/src/cli/plugin-lint.ts) 已有的 `jsonc-parser` 增量编辑 + `compare-and-rename` 原子写回：
+  1. 仅作用于源码工作区内可证明归属当前包的 `package.json`，不触碰 `node_modules` 或发行包。
+  2. 完整解析 `imports`（含精确键、条件对象、通配键与显式 `null` 屏蔽），仅补齐缺失默认键。
+  3. 仅允许刷新已经指向 `./.pluxel/i18n/*` 的工具链受管目标；作者自定义转发、条件对象或通配映射保持原值不动。
+  4. 对显式 `null` 屏蔽或冲突映射报错，不静默覆盖作者配置。
 
-1. 从实际 importer、包声明和生成器输出收集需要的内部入口
-2. 读取完整的 `imports` 对象，包括精确键、条件对象、通配键和显式屏蔽值
-3. 只为缺失的生成入口补默认目标
-4. 对已经指向 `.pluxel/i18n` 的工具链生成目标允许刷新，对自定义转发和条件保持原值
-5. 对无法证明归属的目标、显式屏蔽或冲突映射报告诊断，不静默覆盖作者配置
-6. 以比较并原子替换的方式写回，保留其他字段、换行和并发写入
+去掉 dev/build 自动写回后，天然消除了只读 CI 脏树、多包并行写冲突以及 watcher 自触发循环与并发合并复杂度。
 
-导入映射和生成文件属于同一准备输入。新增、删除或改变其中任一项都会进入同一 watch 集合和缓存指纹。这样首个 `#i18n` 导入、独立 TypeScript 检查、Node 冷构建和 Vite 虚拟消息模块使用同一份输入。TypeScript 继续通过插件模板已有的 `moduleResolution: "bundler"` 读取包内映射，不增加 `paths`。
+## 层 3：补齐 Node 制品的冷构建与 i18n 指纹联动
 
-缺失默认映射的写回是可审查、幂等的工具链维护动作。它在比较后原子更新 `package.json`，不因为后续 Host 候选失败而伪造回滚。准备协调器会把这类由自身产生的 manifest 事件标记为已处理，避免 watcher 自己触发循环，同时重新读取并合并并发作者修改。
+Workbench（[PluginArtifactCompiler.ts](../../packages/workbench/src/development/PluginArtifactCompiler.ts)）已具备完整的 semantic plan 消费、i18n 指纹参与缓存键以及 `prepareCandidate` / `commitPrepared` 协议。Node 制品链路需按同等标准补齐三项：
 
-## Workbench 和 Node 的准备
+1. **冷构建前调用统一守卫**：在 [node-module.ts](../../packages/rolldown/src/plugin-artifact/node-module.ts#L211-L227) 的 `analyzeNodeModuleSourceGraph` 循环内，调用 `resolveWithOxc` 之前先执行 `ensureParaglideForImport(item.specifier, file, paraglideCache)`，并记录参与的所有 `CompiledPluxelParaglideProject`。由此，仅在 worker 中使用词条的干净包可直接冷构建，并在 `NodeModuleSourceAnalysis` 中同步返回参与的 i18n 项目集合。
+2. **i18n 指纹进入缓存键与观察集**：[NodeArtifactCompiler](../../packages/services/src/development/node-compiler.ts) 从源码图分析结果读取参与的 `CompiledPluxelParaglideProject`：
+   - 将每个参与包的 `packageRoot + fingerprint` 按字典序写入 `computeNodeSourceHash`，使仅修改词条即可产出新的内容寻址 `.mjs`；
+   - 跳过对 `.pluxel/i18n` 生成文件的直接监听，改为追踪权威的 `watchFiles` / `watchRoots`（`project.inlang/settings.json` 与词条 JSON）。
+3. **两阶段候选与旧 worker 保持**：将 `NodeArtifactCompiler` 的单次编译拆分为“准备不可变 `.mjs` 产物候选（含校验）”与“同步切换 `activeUrl` 并触发订阅更新”。编译中或编译失败时运行中的 worker 继续使用旧 URL，词条或源码修复后由同一路径恢复。
 
-Workbench 和 Node 不需要为制品增加 `package.json#imports`。它们使用声明位置和可达源码图定位入口，但仍属于同一个准备协议。
+## HMR 批次与 `HostViteAttachment` 统一接纳
 
-Workbench 提供者从 `workbench.define` 的 definition、entry key 和 renderer 或 Content 源码图生成 producer 或 Content 候选。Node 提供者从 `defineNodeModule` 或 `defineWorkerTask` 的声明、入口和可达依赖生成独立 ESM 候选。两者都把实际参与的 i18n 指纹放进修订和缓存键。
+### 1. 收编 Node 私有 watcher 到现有 `HostViteAttachment` 协议
 
-独立 Node builder 必须在 OXC 或其他源码图解析器解析 `#i18n/messages` 之前准备 importer 所属包。只由 worker 使用词条的干净包也必须能够冷构建。只改变词条时，Node watcher 应重新准备并生成新制品，保持正在运行的 worker 使用旧 URL，直到新候选接纳。
+当前 [node.ts](../../packages/services/src/development/node.ts#L36-L71) 的 `nodeArtifacts()` 已经接入了 [HostViteAttachment](../../packages/host-vite/src/attachments.ts#L25-L31)，但存在明显缺口：
 
-`pluxel build` 继续使用真实的 Workbench 和 Node 声明选择制品。通用 `prepare` 只预热提供者要求的源码和候选，不替代完整交付构建。
+- `prepareCandidate` 只处理了已打包制品（`readLoadedNodeArtifacts`），未覆盖源码编译的 Node 制品；
+- 未实现 `tracks(file)`；
+- `NodeArtifactCompiler` 仍在内部自建独立 `chokidar` watcher 并在回调中直接重建与调用 `onUpdate`，**完全绕过了 [driver.ts](../../packages/host-vite/src/driver.ts) 的 `pause` / `apply` 与 Agent 门禁**。
 
-## HMR 与 Agent 的两阶段处理
+收敛方案（复用现有 `HostViteAttachment`，不造第二套协调层）：
 
-当前 HMR driver 的 `pause` 会关闭自动接纳、等待已经排队的当前操作，然后继续收集 pending。它不会等待未来所有保存。缺口在于 pending 期间没有独立的源码准备阶段，生成词条和依赖制品可能仍停留在旧版本。
+- 当 `NodeArtifactCompiler` 由 `nodeArtifacts()` 挂载到 `host-vite` 时，以 `watch: false`（外部驱动模式）运行，关闭私有 `chokidar` 直通路径；独立非 Vite 宿主与隔离测试仍保留原有可选 `watch` 开关。
+- `nodeArtifacts()` 向 `host-vite` 暴露 `tracks(file)`（覆盖已登记 Node 入口的可达源码图及其关联的 i18n `watchFiles`）与受控的批次刷新入口，将新增/变化的 Node 依赖路径注册到 `host-vite` 的统一文件观察器。
+- [host-vite.ts](../../packages/host-vite/src/host-vite.ts#L129-L133) 的 `updateArtifacts` 从只传 `batch.changes[0]?.file` 升级为接收完整 `batch`（`changes` + `full`），确保 `pause` 期间积累的多文件变更在 `apply` 时一次完整处理（含 Workbench Content 与 Node 制品）。
 
-目标流水线如下。
+### 2. 维持单阶段有限批次，不在 `pause` 期间后台预编译
+
+[driver.ts](../../packages/host-vite/src/driver.ts) 保持单阶段有限批次状态机：
 
 ```text
-watch → 合并有限批次 → prepare 候选 → admit/commit
-                         ↑ pause 期间继续
+watch 事件 ──▶ 合并有限批次（pending） ──▶ auto flush / 显式 apply
+                                             ├─ 1. 图前准备：受影响包的 i18n（ensureParaglide）
+                                             ├─ 2. 失效与求值：Vite module graph + semantic pass（仅当含 source 变更或 full）
+                                             ├─ 3. 图后准备：HostViteAttachment.prepareCandidate / artifact 候选构建
+                                             └─ 4. 原子接纳：同步 commit 或 rollback（失败保留上一已接纳态）
 ```
 
-- `pause` 只暂停运行时接纳。它允许 i18n、语义图、Workbench 和 Node 在私有候选中准备最新有限批次
-- `apply` 等待当前候选完成，只提交这一份快照并继续保持暂停。准备期间新来的修改进入下一批
-- `resume` 提交一份当前候选后恢复自动接纳
-- 新候选准备失败时保留上一个已接纳状态，失败批次等待修复或显式重试，不做无界定时重试
-- `close` 取消未接纳的准备任务，排空已经开始的工作
+**不采用“`pause` 期间后台预编译语义图和制品”方案**，理由明确：
 
-Agent 脚本在执行前检查已接纳修订、源码摘要和准备状态。准备尚未完成或候选尚未提交时返回 `hmr_pending`，不会读取旧的生成文件继续执行。这样 Agent 修改词条、依赖或插件源码后，先由同一准备流水线生成最新输入，再由 `apply` 接纳插件代码。
+- `pause` 用于连续编辑多文件，中间保存态通常语法、类型或词条不完整，后台反复触发编译会制造无效报错日志、CPU 争用与缓存抖动；
+- semantic lowering 运行在 Vite module runner 求值路径上，无法脱离 module graph 独立构造“私有语义候选”。
 
-准备阶段可以写入物理 `.pluxel/i18n`，也可以写入内容寻址的 Workbench 和 Node 缓存。它不能改变当前 Host catalog、运行中的 producer 或 worker。提交仍由 Host candidate 的 `commit` 和 `rollback` 管理。
+各控制动作与门禁语义：
 
-## 现有实现的收敛方向
+| 动作 / 检查                                                                           | 确定行为                                                                                                                                                    |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `control-hmr pause`                                                                   | 关闭自动接纳，等待已在执行中的单个批次结束；随后仅低成本累计 `pending`（涵盖源码、词条与 Node 制品依赖），不触发编译或 worker 热更新                        |
+| `control-hmr apply`                                                                   | 冻结当前 `pending` 快照，按 1→4 顺序完整执行并提交后保持 `paused`；执行期间新到来的保存进入下一批 `pending`                                                 |
+| `control-hmr resume`                                                                  | 执行一次当前 `pending` 快照并恢复 `auto` 自动接纳                                                                                                           |
+| 批次失败                                                                              | 保留上一个已接纳的 Host catalog、Workbench 制品与 worker URL；失败批次留回 `pending`，等待新编辑或显式 `apply`，不做无界定时重试                            |
+| `close`                                                                               | 拒绝新操作、排空进行中的批次并释放所有附件                                                                                                                  |
+| Agent 脚本执行（[attachment.ts](../../packages/host-vite/src/console/attachment.ts)） | `driver.assertApplied()` 同时覆盖源码、i18n 词条与 Node 制品变更；任何未接纳的 pending 或在途批次一律返回 `hmr_pending`，防止读取旧生成文件或旧 worker 制品 |
 
-| 现有部分                                           | 收敛方向                                                                    |
-| -------------------------------------------------- | --------------------------------------------------------------------------- |
-| `createParaglideViteIntegration.prepare`           | 作为 i18n 提供者的准备实现，供 Host 批次和离线 runner 复用                  |
-| `PluginArtifactCompiler.prepareWorkbenchArtifacts` | 作为 Workbench 候选准备实现，保留现有提交和回滚语义                         |
-| `NodeArtifactCompiler`                             | 增加可复用的私有准备结果，让源码图、i18n 指纹和 artifact cache 一起进入候选 |
-| `createHostViteDriver`                             | 将观察、准备和接纳分开，暂停时继续准备并暴露 prepared revision              |
-| `attachProjectScripts`                             | 以已接纳 revision 作为执行门槛，继续保留现有 source hash 检查               |
-| `plugin-metadata`                                  | 继续在包构建成功后回写交付清单，不承担源码解析前的导入修复                  |
+## 现有实现的收敛映射
 
-相关实现见 [Paraglide 编译器](../../packages/rolldown/src/i18n/paraglide.ts)、[Vite i18n 集成](../../packages/rolldown/src/i18n/vite.ts)、[Workbench 编译器](../../packages/workbench/src/development/PluginArtifactCompiler.ts)、[Node 编译器](../../packages/services/src/development/node-compiler.ts)、[HMR driver](../../packages/host-vite/src/driver.ts) 和 [Agent 脚本门禁](../../packages/host-vite/src/console/attachment.ts)。
+| 模块                                                                                                                                                                                                       | 修改点                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [paraglide.ts](../../packages/rolldown/src/i18n/paraglide.ts) / [bundler.ts](../../packages/rolldown/src/i18n/bundler.ts)                                                                                  | 将 `package.json#imports` 切片纳入指纹；抽取共享只读守卫 `ensureParaglideForImport`                                                                  |
+| [vite.ts](../../packages/rolldown/src/i18n/vite.ts) / [vite-build.ts](../../packages/rolldown/src/i18n/vite-build.ts) / [semantic-lowering.ts](../../packages/rolldown/src/workbench/semantic-lowering.ts) | 统一复用 `ensureParaglideForImport`，缺失 `imports` 映射时只读报错并指向 `pluxel lint --fix`                                                         |
+| [plugin-lint.ts](../../packages/rolldown/src/cli/plugin-lint.ts)                                                                                                                                           | 新增 `#i18n` / `#i18n/messages` 映射校验规则，并在 `--fix` 中按 `jsonc-parser` + compare-and-rename 安全写回                                         |
+| [node-module.ts](../../packages/rolldown/src/plugin-artifact/node-module.ts)                                                                                                                               | OXC 解析前调用 `ensureParaglideForImport`，并在分析结果中返回参与的 i18n 项目集合                                                                    |
+| [node-compiler.ts](../../packages/services/src/development/node-compiler.ts) / [node.ts](../../packages/services/src/development/node.ts)                                                                  | 将 i18n 指纹与观察文件纳入 Node 缓存与追踪；`nodeArtifacts()` 实现 `tracks` 与外部驱动批次刷新，接入 `HostViteAttachment` 时关闭私有 `chokidar` 直通 |
+| [host-vite.ts](../../packages/host-vite/src/host-vite.ts) / [driver.ts](../../packages/host-vite/src/driver.ts)                                                                                            | `updateArtifacts` 接受完整 `HostViteBatch`；统一调度 i18n 图前准备与附件图后刷新                                                                     |
+| [attachment.ts](../../packages/host-vite/src/console/attachment.ts)                                                                                                                                        | 复用统一的 `driver.assertApplied()` 门禁，无需新增第二套准备修订状态                                                                                 |
 
 ## 验收
 
-- Vite dev、Rolldown 包构建和通用离线 runner 对同一个包生成相同的 i18n 文件、声明和 `imports` 映射
-- 已有自定义转发、条件、通配映射和无关清单字段保持不变，重复执行、并发执行和写入冲突都可恢复
-- 只在 renderer、只在 worker 以及同时使用两者的插件都能冷准备。Node 解析词条前不会遇到缺失生成文件
-- `pause` 后连续修改词条和插件源码仍会准备最新候选。`apply` 只接纳有限快照，Agent 不会执行旧生成代码
-- Workbench producer、Content 和 Node worker 在候选失败时保留上一个已接纳制品，词条修复后可由同一批次恢复
-- 离线准备和完整 `pluxel build` 都不启动业务插件。Host 只在接纳阶段发布和执行制品
+- Vite dev、Rolldown 包构建、Node 独立编译器和 `pluxel i18n` 对同一个包生成一致的 `.pluxel/i18n/*` 与 `fingerprint`，且在 dev 与 build 过程中均不修改 `package.json`。
+- `pluxel lint` 在包存在 `project.inlang/settings.json` 或 `#i18n*` 导入但 `imports` 缺失或冲突时报错且不写盘；`pluxel lint --fix` 仅补齐缺失默认键、刷新指向 `./.pluxel/i18n/*` 的受管目标，保留自定义转发、条件映射、通配键与无关字段，对显式 `null` 屏蔽报错不覆盖。
+- 仅在 renderer、仅在 worker 以及同时使用两者的干净插件包均可冷构建；Node 源码分析解析 `#i18n/messages` 前不会因生成文件缺失报错。
+- 仅修改词条时，Node 制品计算新内容哈希并重建；重建中与编译失败时运行中 worker 保持旧 URL，词条修复后可在同一批次恢复。
+- `control-hmr pause` 后连续修改普通源码、词条与 worker 文件均不触发后台编译或 worker 热替换；`apply` 前执行 Agent 脚本返回 `hmr_pending`；`apply` 一次完成图前 i18n 准备、模块求值与图后制品提交并保持暂停。
+- `pluxel i18n`、`pluxel lint` 与 `pluxel build` 均不启动业务插件；Host 仅在接纳阶段发布并执行制品。

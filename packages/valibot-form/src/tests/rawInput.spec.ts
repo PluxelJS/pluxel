@@ -284,7 +284,11 @@ describe('projectRawInput', () => {
 			ok: false,
 			kind: 'ambiguous_path',
 		})
-		expect(projectRawInput(schema, ['record', 'nested'])).toMatchObject({
+		expect(projectRawInput(schema, ['record', 'ops', 'nested'])).toMatchObject({
+			ok: true,
+			transport: 'string',
+		})
+		expect(projectRawInput(schema, ['record', 'ops', 'missing'])).toMatchObject({
 			ok: false,
 			kind: 'path_not_found',
 		})

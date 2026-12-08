@@ -30,6 +30,7 @@ import {
 	renderPluginDescriptors,
 	type ServiceControlManifestEntry,
 } from '../../src/control-manifest'
+import { plugin } from '@pluxel/host/bindings'
 import type { HostApplicationFactory } from '../../src'
 
 @Plugin()
@@ -183,7 +184,7 @@ it('binds standalone materials to the generated factory module without a package
 		await writeFile(module, 'export {}\n')
 		const instance = `sha256:${'3'.repeat(64)}`
 		await publish(root, instance)
-		const factory: HostApplicationFactory = () => ({ plugins: [{ plugin: Published }] })
+		const factory: HostApplicationFactory = () => ({ plugins: [plugin(Published)] })
 		recordLoadedHostApplication(factory, pathToFileURL(module).href, {
 			controlManifest: './control/manifest.json',
 		})

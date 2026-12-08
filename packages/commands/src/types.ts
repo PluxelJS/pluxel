@@ -1,6 +1,6 @@
 import type { ArgvBinding } from './argv/types'
 import type { AnyTaggedError, Result as BetterResult } from 'better-result'
-import type { Static, StaticDecode, TObject, TSchema } from '@sinclair/typebox'
+import type { Static, StaticDecode, TObject, TRecord, TSchema, TString } from '@sinclair/typebox'
 import type { CommandErrorClass, CommandFailure } from './failures'
 
 export type Schema = TSchema
@@ -9,7 +9,10 @@ export type Infer<S extends Schema> = StaticDecode<S>
 /** JSON value accepted and returned by public command boundaries. */
 export type Wire<S extends Schema> = Static<S>
 /** Direct object schemas and self-contained references to an object schema. */
-export type ObjectSchema = TObject | (TSchema & { readonly $ref: string })
+export type ObjectSchema =
+	| TObject
+	| TRecord<TString, TSchema>
+	| (TSchema & { readonly $ref: string })
 
 export type ValidationIssue = {
 	/** Path segments from the command root to the invalid value. Omitted for command-wide issues. */
@@ -37,77 +40,6 @@ export function issue(
 	}
 }
 
-export type CommandErrorCode = 'COMMAND_CONFIG' | 'ARGUMENT_SYNTAX'
-
-export type CommandErrorKind = 'expected' | 'fault'
-
-export type ArgumentSyntaxReason =
-	| 'input_too_long'
-	| 'dangling_escape'
-	| 'unterminated_quote'
-	| 'duplicate_parameter'
-	| 'missing_value'
-	| 'unexpected_positional'
-	| 'unknown_parameter'
-	| 'invalid_number'
-	| 'invalid_integer'
-	| 'invalid_boolean'
-	| 'invalid_choice'
-	| 'invalid_json'
-
-type CommandErrorDetailsByCode = {
-	COMMAND_CONFIG?: {
-		/** Canonical source node reference for a Host publication. */
-		node?: string
-		command?: string
-		field?: string
-		reason?: string
-		/** Schema location for configuration failures that apply below a top-level field. */
-		path?: Array<string | number>
-	}
-	ARGUMENT_SYNTAX?: {
-		reason?: ArgumentSyntaxReason
-		parameter?: string
-		at?: { start?: number; end?: number; raw?: string }
-		/** Canonical argv spellings that are close to the rejected input. */
-		suggestions?: readonly string[]
-		/** Closed string values accepted by the parameter. */
-		allowedValues?: readonly string[]
-	}
-}
-
-export type CommandErrorDetails<C extends CommandErrorCode = CommandErrorCode> =
-	C extends keyof CommandErrorDetailsByCode
-		? NonNullable<CommandErrorDetailsByCode[C]> | undefined
-		: Record<string, unknown> | undefined
-
-export class CommandError<C extends CommandErrorCode = CommandErrorCode> extends Error {
-	readonly code: C
-	readonly kind: CommandErrorKind
-	readonly publicMessage: string
-	readonly details?: CommandErrorDetails<C>
-
-	constructor(
-		code: C,
-		publicMessage: string,
-		options?: {
-			message?: string
-			details?: CommandErrorDetails<C>
-			cause?: unknown
-		},
-	) {
-		super(
-			options?.message ?? publicMessage,
-			options?.cause !== undefined ? { cause: options.cause } : undefined,
-		)
-		this.name = 'CommandError'
-		this.code = code
-		this.kind = code === 'COMMAND_CONFIG' ? 'fault' : 'expected'
-		this.publicMessage = publicMessage
-		this.details = options?.details
-	}
-}
-
 /**
  * Per-invocation data record passed through command carriers.
  *
@@ -118,7 +50,6 @@ export interface CommandContext {
 	readonly signal?: AbortSignal
 	/** Absolute Unix timestamp. */
 	readonly deadlineMs?: number
-	readonly meta?: Readonly<Record<string, unknown>>
 }
 
 export type CommandContextArgs<Ctx extends CommandContext> = CommandContext extends Ctx
@@ -158,15 +89,6 @@ export type PublishedCommandDescriptor = CommandDescriptor & {
 	/** Canonical names of the trusted contexts required by the server. */
 	readonly requiredContexts?: readonly string[]
 }
-
-export type ExportedCommand<Node = unknown> = PublishedCommandDescriptor & {
-	readonly node: Node
-}
-
-/** Resolved public groups and methods. The deployment supplies its own selection and naming. */
-export type CommandExports<Node = unknown> = Readonly<
-	Record<string, Readonly<Record<string, ExportedCommand<Node>>>>
->
 
 export type ReadonlyWire<T> = T extends readonly (infer Item)[]
 	? number extends T['length']

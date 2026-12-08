@@ -14,6 +14,7 @@ import type { OutputChunk, Plugin } from 'rolldown'
 import { createPluginControlPlugin } from '../control/plugin'
 import { addControlExport, assertControlCorePeer, controlEntry } from './control-exports'
 import { paraglideBuildPlugin } from '../i18n/bundler'
+import { createCommandSdkPlugin, type CommandSdkOptions } from '../commands/sdk'
 
 type TsdownInputOptions = Exclude<
 	NonNullable<InlineConfig['inputOptions']>,
@@ -25,6 +26,7 @@ export type PluginBuildPipelineOptions = {
 	root: string
 	lint?: boolean
 	artifactBuildDir?: string
+	commandSdk?: CommandSdkOptions
 	node?: {
 		minify?: boolean
 		/** @internal Standalone deployment root owning traced native dependencies. */
@@ -87,6 +89,9 @@ function createPipeline(
 			Macros(),
 			options.lint === false ? undefined : lintGuardPlugin({ cwd: options.root }),
 			configSourcePlugin(),
+			options.commandSdk === undefined
+				? undefined
+				: createCommandSdkPlugin({ ...options.commandSdk, root: options.root }),
 			createPluginControlPlugin({
 				root: options.root,
 				semantics,

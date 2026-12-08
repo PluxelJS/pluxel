@@ -36,7 +36,6 @@ import {
 	type ProviderDefaultInput,
 	type RawPluginConfig,
 } from '@pluxel/core/internal/test'
-import { validateConfigRecord } from '@pluxel/core/services'
 import {
 	removeFork,
 	createPluginCatalogSnapshot,
@@ -194,7 +193,7 @@ type PreparedSeed = Readonly<{
 	address: PluginNodeAddress
 	authority: NonNullable<ConcretePluginDefinitionCandidate['declaration']['config']>
 	value: Readonly<Record<string, unknown>>
-	managed: Readonly<Record<string, unknown>>
+	candidate: Awaited<ReturnType<HostConfigStore['prepareConfigEdit']>>
 }>
 
 type RawCommit = Readonly<{
@@ -566,6 +565,9 @@ async function createServiceHostWorld(
 
 		return coordinator.runExclusive('service-test', async (session) => {
 			const catalog = buildCatalog(plan, coordinator)
+			await configService.prepareDefinitions(
+				[...catalog.entries.values()].map(({ candidate }) => candidate.implementation),
+			)
 			validatePlan(plan, catalog.entries, pluginService, stateStore)
 			if (
 				options.rejectRunningStartCatalogChange &&
@@ -589,7 +591,8 @@ async function createServiceHostWorld(
 					authority: seed.authority,
 					expectedRevision: configService.getConfigRevision(seed.address),
 					value: seed.value,
-					managed: seed.managed,
+					managed: seed.candidate.managed,
+					candidate: seed.candidate,
 				})
 				try {
 					await configService.flush()
@@ -1017,10 +1020,15 @@ async function prepareSeeds(
 			throw new Error('[pluxel/test] initialConfig/config.seed requires a Plugin config schema')
 		}
 		let normalized: Readonly<Record<string, unknown>> | undefined
+		let preparedInput: PreparedSeed['candidate'] | undefined
 		for (const value of seed.values) {
-			const validation = await validateConfigRecord(
-				authority.schema,
-				configService.composeConfig(resolved.address, value),
+			preparedInput = await configService.prepareConfigEdit(resolved.address, authority, {
+				managed: value,
+			})
+			const validation = await configService.validateEffective(
+				resolved.address,
+				authority,
+				preparedInput.effective,
 			)
 			if (validation.ok === false) {
 				throw Object.assign(new Error('[pluxel/test] initial Plugin config validation failed'), {
@@ -1039,7 +1047,7 @@ async function prepareSeeds(
 				address: resolved.address,
 				authority,
 				value: normalized!,
-				managed: seed.values.at(-1)!,
+				candidate: preparedInput!,
 			}),
 		)
 	}

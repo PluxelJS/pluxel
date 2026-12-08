@@ -600,6 +600,10 @@ function readNode(input: unknown, path: string, depth: number): void {
 			}
 			required = { ...baseRequired, control: metadata.string.control }
 			break
+		case 'secret':
+			optional = { minLength: number, maxLength: number, format: string }
+			required = { ...baseRequired, valueKind: oneOf('string', 'json', 'binary') }
+			break
 		case 'number':
 			optional = { ...metadata.number, literal: number, min: number, max: number, integer: boolean }
 			break

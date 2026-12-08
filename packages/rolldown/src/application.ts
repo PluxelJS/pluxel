@@ -1,4 +1,5 @@
 import { createModulesApplicationConfig } from './cli/modules-application'
+import type { CommandSdkOptions } from './commands/sdk'
 import type { TsdownPlugin, TsdownPluginOption, UserConfig } from 'vite-plus/pack'
 import {
 	createStaticApplicationConfig,
@@ -7,12 +8,16 @@ import {
 } from './cli/static-application'
 
 export type PluxelApplicationBuildOptions =
-	| (Pick<StaticApplicationBuildOptions, 'variant' | 'residualDependencies' | 'lint'> &
+	| (Pick<
+			StaticApplicationBuildOptions,
+			'variant' | 'residualDependencies' | 'lint' | 'commandSdk'
+	  > &
 			Readonly<{ delivery?: 'standalone' }>)
 	| Readonly<{
 			delivery: 'modules'
 			variant?: 'headless' | 'workbench'
 			lint?: boolean
+			commandSdk?: CommandSdkOptions
 			residualDependencies?: never
 	  }>
 
@@ -25,7 +30,7 @@ export function pluxel(options: PluxelApplicationBuildOptions = {}): TsdownPlugi
 	)
 		throw new TypeError('[pluxel:application] delivery must be standalone or modules')
 	for (const key of Object.keys(options))
-		if (!['delivery', 'variant', 'residualDependencies', 'lint'].includes(key))
+		if (!['delivery', 'variant', 'residualDependencies', 'lint', 'commandSdk'].includes(key))
 			throw new TypeError(`[pluxel:application] unsupported ${key}`)
 	if (
 		options.variant !== undefined &&

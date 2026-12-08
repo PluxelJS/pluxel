@@ -1,6 +1,6 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { expect, it, vi } from 'vitest'
-import { startHost } from '../../src/index'
+import { plugin, startHost } from '../../src/index'
 import { startHost as startEmbeddedHost } from '../../src/embedded'
 import { createWorkerHost } from '../../src/cloudflare'
 import { defineHostApplication } from '../../src/application'
@@ -21,7 +21,7 @@ class Failing extends BasePlugin {
 it('closes an unready root and reports the committed failing node', async () => {
 	const close = vi.fn()
 	const application = defineHostApplication(() => ({
-		plugins: [{ plugin: Failing, autoStart: true }],
+		plugins: [plugin(Failing, { autoStart: true })],
 		services: [
 			{
 				name: 'resource',
@@ -66,7 +66,7 @@ it.each([startHost, startEmbeddedHost])(
 			expect(Object.isFrozen(env)).toBe(true)
 			const enabled = env.FEATURE === 'on'
 			return {
-				plugins: enabled ? [{ plugin: Feature, autoStart: true }] : [],
+				plugins: enabled ? [plugin(Feature, { autoStart: true })] : [],
 				services: enabled
 					? [
 							{
@@ -101,7 +101,9 @@ it('rejects misplaced facilities before evaluating an application or admitting a
 	const inputs = { coreConfig: {} } as never
 	for (const start of [startHost, startEmbeddedHost])
 		await expect(start(application, inputs)).rejects.toThrow('unsupported "coreConfig"')
-	expect(() => createWorkerHost(application, inputs)).toThrow('unsupported "coreConfig"')
+	expect(() => Reflect.apply(createWorkerHost, undefined, [application, inputs])).toThrow(
+		'one application factory',
+	)
 	expect(application).not.toHaveBeenCalled()
 })
 
@@ -188,7 +190,7 @@ it('publishes cold edits, blocks admission during warm edits, and reopens after 
 	const select = vi.fn(({ env }: { env: Readonly<Record<string, string | undefined>> }) =>
 		env.FEATURE === '1' ? [Feature] : [],
 	)
-	const start = vi.fn(() => ({ plugins: implementation ? [{ plugin: implementation }] : [] }))
+	const start = vi.fn(() => ({ plugins: implementation ? [plugin(implementation)] : [] }))
 	await using worker = createWorkerHost(defineHostApplication(start))
 	expect(await worker.updateCatalog(select, { onGraphCommitted: published })).toBeUndefined()
 	expect(start).not.toHaveBeenCalled()

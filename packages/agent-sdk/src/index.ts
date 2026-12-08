@@ -8,6 +8,7 @@ export * from './validation'
 import { resolve } from 'node:path'
 import type {
 	DeploymentConfigDraft,
+	DeploymentConfigDraftOptions,
 	DeploymentConfigPatch,
 	DeploymentFileSnapshot,
 } from '@pluxel/host/internal/deployment-file'
@@ -34,9 +35,10 @@ export async function readDeploymentFile(file: string): Promise<DeploymentFileSn
 export async function patchDeploymentConfig(
 	snapshot: DeploymentFileSnapshot,
 	changes: readonly DeploymentConfigPatch[],
+	options?: DeploymentConfigDraftOptions,
 ): Promise<DeploymentConfigDraft> {
 	const owner = files ?? (await import('@pluxel/host/internal/deployment-file'))
-	return owner.patchDeploymentConfig(snapshot, changes)
+	return owner.patchDeploymentConfig(snapshot, changes, options)
 }
 
 /** Commit the draft to its original file if its baseline is still current. */

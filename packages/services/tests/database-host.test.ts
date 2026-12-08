@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import {
 	Pg,
 	defineDatabase,
@@ -85,7 +85,7 @@ it.each(['owned', 'borrowed'] as const)(
 		const options = { extensions: { probe: { name: 'probe', setup } } }
 		const borrowedClient = ownership === 'borrowed' ? await PGlite.create(options) : undefined
 		const host = await createHost({
-			plugins: [{ plugin: Owner }],
+			plugins: [plugin(Owner)],
 			services: [postgres(pglite(borrowedClient ?? options))],
 		})
 		const entered = Promise.withResolvers<void>()
@@ -153,7 +153,7 @@ it('requires a Drizzle release before either service opens a database', async ()
 
 it('queries declared tables and relations in each owner read and transaction callback', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: Owner }, { plugin: DeferredOwner }],
+		plugins: [plugin(Owner), plugin(DeferredOwner)],
 		services: [postgres(pglite())],
 	})
 	try {
@@ -190,7 +190,7 @@ it.each(['driver', 'metadata'] as const)(
 		const client = stage === 'metadata' ? await PGlite.create() : undefined
 		if (client) vi.spyOn(client, 'query').mockRejectedValueOnce(failure)
 		const host = await createHost({
-			plugins: [{ plugin: DeferredOwner }],
+			plugins: [plugin(DeferredOwner)],
 			services: [postgres(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
 		})
 		try {

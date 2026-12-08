@@ -1,5 +1,5 @@
 import { defineHostApplication, installOwnerViewService } from '@pluxel/host/application'
-import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { plugin as declarePlugin, createWorkerHost } from '@pluxel/host/cloudflare'
 import { closeOnHotReload } from '@pluxel/host-vite/hmr'
 import { MarketDeployment } from './deployment'
 import { MarketPlugin } from './market-plugin'
@@ -8,7 +8,7 @@ export let market = MarketPlugin
 
 const application = defineHostApplication(({ env }) => ({
 	name: 'Plugin Market',
-	plugins: [{ plugin: market, autoStart: true }],
+	plugins: [declarePlugin(market, { autoStart: true })],
 	services: [
 		{
 			name: 'Market deployment',

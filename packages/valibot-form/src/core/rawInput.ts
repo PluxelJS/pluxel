@@ -211,6 +211,10 @@ function resolvePath(schema: Schema, path: readonly string[], offset = 0): PathR
 		}
 	}
 
+	if (current.type === 'record' && isSchema(current.value)) {
+		return resolvePath(current.value, path, offset + 1)
+	}
+
 	if (current.type === 'intersect') {
 		const matches = (current.options ?? [])
 			.filter(isSchema)
@@ -237,7 +241,8 @@ function resolvePath(schema: Schema, path: readonly string[], offset = 0): PathR
 		const options = (current.options ?? [])
 			.filter(isSchema)
 			.filter((option) => current.type === 'variant' || !isPathAbsenceOnly(option))
-		const results = options.map((option) => resolvePath(option, path, offset))
+		let results = options.map((option) => resolvePath(option, path, offset))
+		if (current.type === 'variant') results = results.filter((result) => result.ok)
 		if (results.length === 0 || results.some((result) => !result.ok)) {
 			return {
 				ok: false,
@@ -684,7 +689,10 @@ function freezeProjection(projection: RawInputProjection): RawInputProjection {
 export function projectRawInput(
 	schema: Schema,
 	path: readonly string[] = [],
-	options?: { readonly onFailureSchema?: (schema: Schema) => void },
+	options?: {
+		readonly onFailureSchema?: (failedSchema: Schema) => void
+		readonly onTargetSchema?: (targetSchema: Schema) => void
+	},
 ): RawInputProjectionResult {
 	const snapshotPath = [...path]
 	if (!isSchema(schema)) {
@@ -709,6 +717,7 @@ export function projectRawInput(
 		})
 	}
 
+	for (const targetSchema of target.schemas) options?.onTargetSchema?.(targetSchema)
 	const analyzed = target.schemas.map((targetSchema) => ({
 		schema: targetSchema,
 		result: analyzeShape(targetSchema),

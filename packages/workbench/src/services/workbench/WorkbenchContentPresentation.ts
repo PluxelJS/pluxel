@@ -25,7 +25,7 @@ export type WorkbenchContentContract = Readonly<{
 
 export type WorkbenchContentRuntimeBinding = Readonly<{
 	load?: () => unknown | Promise<unknown>
-	subscribe?: (changed: () => void) => Disposable
+	subscribe?: (changed: () => void) => Disposable | (() => void)
 	actions?: ReadonlyMap<string, WorkbenchContentActionHandler>
 }>
 

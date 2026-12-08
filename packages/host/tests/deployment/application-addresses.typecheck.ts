@@ -1,6 +1,7 @@
 import { expectTypeOf } from 'vitest'
 import { BasePlugin, type PluginDefinitionAddress } from '@pluxel/core'
 import {
+	plugin,
 	defineHostApplication,
 	type HostPluginDeclaration,
 	type HostPluginNodesDeclaration,
@@ -12,7 +13,7 @@ declare const generated: PluginDescriptor<{ workers?: number }, { workers: numbe
 declare const discovered: PluginDefinitionAddress
 
 defineHostApplication(() => ({
-	plugins: [{ plugin: Worker, autoStart: true, config: { workers: 2 } }],
+	plugins: [plugin(Worker, { autoStart: true, config: { workers: 2 } })],
 }))
 defineHostApplication(() => ({
 	sources: [{ directory: './plugins', include: ['*.mjs'] }],
@@ -47,7 +48,7 @@ import { startHost } from '@pluxel/host/embedded'
 import { createWorkerHost } from '@pluxel/host/cloudflare'
 
 const shared = definePortableApplication(({ env }) => ({
-	plugins: env.WORKERS === '1' ? [{ plugin: Worker }] : [],
+	plugins: env.WORKERS === '1' ? [plugin(Worker)] : [],
 }))
 void startHost(shared, { env: { WORKERS: '1' } })
 const worker = createWorkerHost(shared)

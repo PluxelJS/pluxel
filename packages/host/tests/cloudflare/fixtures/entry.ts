@@ -1,7 +1,6 @@
 import { defineHostApplication } from '@pluxel/host/application'
-import { envBinding, InputBindingError } from '@pluxel/host/bindings'
+import { plugin, fromEnv, InputBindingError } from '@pluxel/host/bindings'
 import { createWorkerHost } from '@pluxel/host/cloudflare'
-import * as v from 'valibot'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
 
@@ -21,15 +20,10 @@ async function barrier(path: string) {
 
 const application = defineHostApplication(() => ({
 	plugins: [
-		{
-			plugin: RequestProvider,
-			envBindings: [
-				envBinding({
-					vault: { schema: v.object({ probe: v.string() }), mapping: { probe: 'HOST_PROBE' } },
-				}),
-			],
-		},
-		{ plugin: RequestConsumer, autoStart: true },
+		plugin(RequestProvider, {
+			vault: { probe: fromEnv('HOST_PROBE') },
+		}),
+		plugin(RequestConsumer, { autoStart: true }),
 	],
 	services: [
 		{

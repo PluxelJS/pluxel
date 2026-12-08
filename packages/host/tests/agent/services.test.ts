@@ -16,7 +16,7 @@ import {
 } from '@pluxel/core/internal'
 import { __defineServiceRef } from '@pluxel/core/toolchain'
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
-import { createHost, defineHostService } from '../../src'
+import { plugin as declarePlugin, createHost, defineHostService } from '../../src'
 import { createScriptScope } from '../../src/agent-runtime'
 
 @Plugin()
@@ -173,11 +173,7 @@ it('resolves verified required descriptors and optional refs by canonical identi
 it('borrows the current owner through an untyped node and rejects retained contexts after restart', async () => {
 	let serial = 0
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 		services: [
 			defineHostService({
 				name: 'owner',
@@ -286,11 +282,7 @@ it('requires accepted owner service work to settle before queued Host operations
 		finish = resolve
 	})
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 		services: [
 			defineHostService({
 				name: 'async-owner',
@@ -324,11 +316,7 @@ it('requires accepted owner service work to settle before queued Host operations
 
 it('borrows Core built-ins directly and projects instance and owner Contexts onto the run', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -377,11 +365,7 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 it('withdraws retained Vault KV, namespace, blob and subscription capabilities when their script closes', async () => {
 	await using host = await createHost({
 		coreConfig: { vault: { backend: 'encrypted' } },
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -438,11 +422,7 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 it('guards Vault transaction callbacks and retained transaction methods with the borrowing run', async () => {
 	await using host = await createHost({
 		coreConfig: { vault: { backend: 'encrypted' } },
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -480,11 +460,7 @@ it('guards Vault transaction callbacks and retained transaction methods with the
 it('rejects a queued Vault batch callback after its borrowing run closes', async () => {
 	await using host = await createHost({
 		coreConfig: { vault: { backend: 'encrypted' } },
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -514,11 +490,7 @@ it('rejects a queued Vault batch callback after its borrowing run closes', async
 it('drains a Vault watch callback before releasing its script subscription', async () => {
 	await using host = await createHost({
 		coreConfig: { vault: { backend: 'encrypted' } },
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -558,7 +530,7 @@ it('borrows managed Fetch and native Wretch for both the plugin generation and s
 		['/unawaited', unawaitedEntered],
 	])
 	await using host = await createHost({
-		plugins: [{ plugin: ServiceOwner }],
+		plugins: [declarePlugin(ServiceOwner)],
 		coreConfig: {
 			http: {
 				async fetch(input, init) {
@@ -618,11 +590,7 @@ it('borrows managed Fetch and native Wretch for both the plugin generation and s
 
 it('owns script effects in child scopes and leaves the borrowed root and generation running', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })

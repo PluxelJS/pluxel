@@ -167,56 +167,61 @@ const BILLING_ACCOUNT_CANDIDATES: readonly PermissionTypedScopeCandidate<number>
 
 @Plugin({ displayName: 'Moderation & Audit' })
 export class ModerationDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(moderationPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(moderationPerms)
+	}
 }
 
 @Plugin({ displayName: 'Reports & Analytics' })
 export class ReportPermissionsShowcasePlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(reportPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(reportPerms)
+	}
 }
 
 @Plugin({ displayName: 'Billing & Finance' })
 export class BillingDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(billingPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(billingPerms)
+	}
 }
 
 @Plugin({ displayName: 'Deploy & Cloud Ops' })
 export class DeployOpsDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(opsPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(opsPerms)
+	}
 }
 
 @Plugin({ displayName: 'Bot & Automation' })
 export class BotAutomationDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(botPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(botPerms)
+	}
 }
 
 @Plugin({ displayName: 'Knowledge Base' })
 export class KnowledgeBaseDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(knowledgePerms)
+	protected override init() {
+		this.ctx.service(Perm).register(knowledgePerms)
+	}
 }
 
 @Plugin({ displayName: 'Security & Identity' })
 export class SecurityAdminDemoPlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(securityPerms)
+	protected override init() {
+		this.ctx.service(Perm).register(securityPerms)
+	}
 }
 
 @Plugin({ displayName: 'Community Chat' })
 export class PermissionsShowcasePlugin extends BasePlugin {
-	private readonly perm = this.ctx.service(Perm)
-	private readonly _perms = this.perm.register(chatPerms)
-
 	constructor(private readonly permissions: Permissions) {
 		super()
 	}
 
 	protected override init(): void {
+		this.ctx.service(Perm).register(chatPerms)
 		const filterPool =
 			<V extends ScopeValue>(pool: readonly PermissionTypedScopeCandidate<V>[]) =>
 			(query: { readonly query: string; readonly limit: number }) => {

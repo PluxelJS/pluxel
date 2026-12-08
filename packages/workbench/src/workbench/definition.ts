@@ -240,7 +240,7 @@ export type WorkbenchContentBinding<Slots extends WorkbenchContentSlotMap> = ([
 	: Readonly<{
 			load(): WorkbenchContentDataValues<Slots> | Promise<WorkbenchContentDataValues<Slots>>
 			/** Subscribe before the first load; this open owns and releases the returned subscription. */
-			subscribe?(changed: () => void): Disposable
+			subscribe?(changed: () => void): Disposable | (() => void)
 		}>) &
 	([WorkbenchContentActionKey<Slots>] extends [never]
 		? Readonly<{ actions?: never }>

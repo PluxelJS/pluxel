@@ -8,6 +8,8 @@ import {
 	AutoForm,
 	buildEditableConfigPatch,
 	editableConfigPaths,
+	hasInvalidSecretDraft,
+	type SecretFieldOptions,
 	prepareEditableConfigFields,
 	type AutoFormOptions,
 	useAutoFormCtx,
@@ -26,6 +28,7 @@ const EMPTY_FIELDS: readonly FieldNode[] = []
 
 export function ConfigTabContent({
 	displayName,
+	secretFields,
 	fields,
 	savedValue,
 	saving,
@@ -42,6 +45,7 @@ export function ConfigTabContent({
 	onPendingFieldJumpHandled,
 }: {
 	displayName: string
+	secretFields?: SecretFieldOptions
 	fields: readonly FieldNode[]
 	savedValue: Record<string, unknown>
 	saving: boolean
@@ -75,8 +79,16 @@ export function ConfigTabContent({
 		[fields, baseline],
 	)
 	const savedOverridePaths = useMemo(
-		() => (overridesOnly ? editableConfigPaths(fields, baseline) : EMPTY_PATHS),
-		[baseline, fields, overridesOnly],
+		() =>
+			overridesOnly
+				? [
+						...editableConfigPaths(fields, baseline),
+						...(secretFields?.secrets
+							.filter(({ source }) => source === 'saved')
+							.map(({ path }) => path) ?? []),
+					]
+				: EMPTY_PATHS,
+		[baseline, fields, overridesOnly, secretFields?.secrets],
 	)
 	const dirtyPaths = useMemo(() => {
 		if (!overridesOnly) return EMPTY_PATHS
@@ -110,7 +122,7 @@ export function ConfigTabContent({
 					// Field bindings clear their own errors; a summary can depend on any field.
 					onChange: onDraftChange,
 				},
-				onSubmit: () => onSubmit(tabKey),
+				onSubmit: ({ value }) => (hasInvalidSecretDraft(value) ? undefined : onSubmit(tabKey)),
 			}) satisfies AutoFormOptions<Record<string, unknown>>,
 		[baseline, onDraftChange, onSubmit, tabKey],
 	)
@@ -156,6 +168,7 @@ export function ConfigTabContent({
 			fields={displayedFields}
 			formOpts={opts}
 			renderers={configRenderers}
+			secretFields={secretFields}
 			formProps={{ className: 'plx-pluginWorkbench__configSectionForm' }}
 		>
 			<RegisterForm
@@ -165,6 +178,7 @@ export function ConfigTabContent({
 				saving={saving}
 				setBaseline={setBaseline}
 				incomingValue={initialValue}
+				effectiveInput={secretFields?.effectiveInput}
 				overridesOnly={overridesOnly}
 				changesRef={changesRef}
 				onDirtyPathSignatureChange={setDirtyPathSignature}
@@ -217,6 +231,7 @@ function RegisterForm({
 	fields,
 	setBaseline,
 	incomingValue,
+	effectiveInput,
 	saving,
 	tabKey,
 	registerForm,
@@ -230,6 +245,7 @@ function RegisterForm({
 	registerForm: (key: string, form: ConfigSectionForm) => () => void
 	setBaseline: (values: Record<string, unknown>) => void
 	incomingValue: Record<string, unknown>
+	effectiveInput?: Readonly<Record<string, unknown>>
 	overridesOnly: boolean
 	changesRef: React.MutableRefObject<{ get(): ConfigPatch } | null>
 	onDirtyPathSignatureChange: (signature: string) => void
@@ -240,12 +256,16 @@ function RegisterForm({
 		() =>
 			createAtom(() => {
 				const { values, isDirty } = form.store.get()
-				return isDirty ? buildEditableConfigPatch(fields, values, defaultValues) : {}
+				return isDirty
+					? buildEditableConfigPatch(fields, values, defaultValues, effectiveInput)
+					: {}
 			}),
-		[defaultValues, fields, form],
+		[defaultValues, effectiveInput, fields, form],
 	)
 	changesRef.current = changes
-	const dirty = useSelector(changes, (patch) => Boolean(patch.set || patch.remove?.length))
+	const invalidSecret = useSelector(form.store, ({ values }) => hasInvalidSecretDraft(values))
+	const dirty =
+		useSelector(changes, (patch) => Boolean(patch.set || patch.remove?.length)) || invalidSecret
 	const dirtyPathSignature = useSelector(changes, (patch) =>
 		overridesOnly
 			? collectPatchPaths(patch)

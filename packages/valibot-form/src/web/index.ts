@@ -11,3 +11,9 @@ export {
 	editableConfigPaths,
 	prepareEditableConfigFields,
 } from './configPatch'
+
+export {
+	hasInvalidSecretDraft,
+	type SecretFieldOptions,
+	type SecretFieldSource,
+} from './components/internal/secretDraft'

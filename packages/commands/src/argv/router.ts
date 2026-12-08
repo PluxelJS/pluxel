@@ -1,6 +1,7 @@
 import { deepFreeze } from '../internal/freeze'
 import { compareStrings } from '../internal/compare'
-import { CommandError, type Command, type CommandContext, type Registration } from '../types'
+import { CommandConfigError } from '../failures'
+import { type Command, type CommandContext, type Registration } from '../types'
 import { compileMount, configError, type CompiledEntry } from './compile'
 import { snapshotCommand } from '../snapshot'
 import { ArgvCursor } from './tokenize'
@@ -32,7 +33,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		this.caseInsensitive = options?.caseInsensitive !== false
 		const maxTextLength = options?.maxTextLength ?? 16 * 1024
 		if (!Number.isSafeInteger(maxTextLength) || maxTextLength <= 0) {
-			throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+			throw new CommandConfigError({
 				message: 'argv maxTextLength must be a positive safe integer',
 				details: { field: 'maxTextLength', reason: 'invalid_limit' },
 			})

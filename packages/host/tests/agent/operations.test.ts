@@ -3,7 +3,7 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import type { Script } from '../../src/agent'
 import { createScriptScope, ScriptError, scriptFailure } from '../../src/agent-runtime'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin({ forkable: true })
@@ -30,7 +30,7 @@ it('edits one running fork from a script and leaves the accepted change visible 
 	const east = Queue.nodeAddress('east')
 	const west = Queue.nodeAddress('west')
 	await using host = await createHost({
-		plugins: [{ plugin: Queue, forks: { east: { autoStart: true }, west: { autoStart: true } } }],
+		plugins: [plugin(Queue, { forks: { east: { autoStart: true }, west: { autoStart: true } } })],
 		document: false,
 	})
 	await host.start()
@@ -64,7 +64,7 @@ it('edits one running fork from a script and leaves the accepted change visible 
 })
 
 it('lets a script distinguish saved-but-unapplied config from a failed restart', async () => {
-	await using host = await createHost({ plugins: [{ plugin: Queue, autoStart: true }] })
+	await using host = await createHost({ plugins: [plugin(Queue, { autoStart: true })] })
 	await host.start()
 	await using run = createScriptScope({ ctx: host.ctx })
 	const queue = run.sdk.plugin(Queue.nodeAddress())
@@ -95,7 +95,7 @@ it('lets a script distinguish saved-but-unapplied config from a failed restart',
 it('preserves unknown persistence in a portable script failure and reads the last confirmed input', async () => {
 	const storage = createDocumentStorage()
 	await using host = await createHost({
-		plugins: [{ plugin: Queue, autoStart: true }],
+		plugins: [plugin(Queue, { autoStart: true })],
 		document: { storage: () => storage },
 	})
 	await host.start()
@@ -116,7 +116,7 @@ it('preserves unknown persistence in a portable script failure and reads the las
 
 it('follows a queue start from a cursor, then reports a retention gap and releases cancelled waiters', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Queue }],
+		plugins: [plugin(Queue)],
 		coreConfig: {
 			logtape: ({ createRuntimeLogSink }) => ({
 				sinks: { history: createRuntimeLogSink({ windowLines: 2 }) },

@@ -108,7 +108,7 @@ Management 的 plugins.control-materials 与 Vite target 沿原连接读材料�
 | 编码、预期/未知失败、取消排空                         | [`agent/runtime.test.ts`](../packages/host/tests/agent/runtime.test.ts)、[`agent/operations.test.ts`](../packages/host/tests/agent/operations.test.ts)                                 |
 | 正式安装与生成项目交付                                | [`smoke-starter.ts`](../packages/create/scripts/smoke-starter.ts)                                                                                                                      |
 
-严格 dist 声明消费、负例和 LSP 补全的独立证据见 [tsgo 实验](experiments/tsgo-plugin-inputs/README.md)。交付验收关注真实声明、领域报告、共享 namespace、原源码定位、独立认证、实际采用、原 receipt 和资源释放；一次运行计数由 Git 历史保存。
+节点声明与凭据输入类型的负例见 [Host 类型检查](../packages/host/src/bindings.typecheck.ts)。交付验收关注真实声明、领域报告、共享 namespace、原源码定位、独立认证、实际采用、原 receipt 和资源释放；一次运行计数由 Git 历史保存。
 
 ### 已知限制
 

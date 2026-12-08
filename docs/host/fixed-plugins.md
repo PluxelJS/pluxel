@@ -23,7 +23,7 @@ vp run @pluxel-example/host-wxt#dev
 
 ## 把开关接到自己的应用
 
-在应用工厂的 `plugins` 中写入随包导入的插件类和初始启动选择，例如 `{ plugin: TrackingParameters, autoStart: true }`。规则在 `init()` 中向 `LinkCleaner` 注册清理函数，并返回撤销注册的函数。Host 停止该节点时执行清理，其他规则继续处理链接。见示例的 `src/tracking.ts`。
+在应用工厂的 `plugins` 中写入随包导入的插件类和初始启动选择，例如 `plugin(TrackingParameters, { autoStart: true })`。规则在 `init()` 中向 `LinkCleaner` 注册清理函数，并返回撤销注册的函数。Host 停止该节点时执行清理，其他规则继续处理链接。见示例的 `src/tracking.ts`。
 
 净链把每条规则的开关保存在 `browser.storage.local`。新页面启动 Host 时以该选择作为 `autoStart`。已打开的页面收到变更后，用 `TrackingParameters.nodeAddress()` 取得节点地址，调用 `host.startNode(node)` 或 `host.stopNode(node)` 同步本页的运行状态。开关显示已保存的选择，旁边的状态来自 `host.status()`。某条规则启动失败时，重开设置仍能查看原因、单独关闭它，继续使用其余规则。关闭页面时释放 Host。
 

@@ -39,7 +39,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 为了保持打包体积最小化，部分复杂能力包采用了按需子路径导出：
 
 - **`@pluxel/services`**：
-  - `@pluxel/services/commands` 提供 Host 命令目录，按插件节点与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
+  - `@pluxel/commands/pluxel` 提供 Host 命令目录，按插件定义与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
   - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `postgres(driver)` 安装器。
   - `@pluxel/services/sqlite` 提供 SQLite schema 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。[数据库装配](../host/configuration.md#数据库服务后端选择)

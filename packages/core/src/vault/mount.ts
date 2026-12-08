@@ -532,6 +532,10 @@ export class VaultMount {
 		return false
 	}
 
+	async hasState(scope: string): Promise<boolean> {
+		return !!(await optionalFile(() => this.fs.stat(ROOT + '/' + namespaceFile(scope))))
+	}
+
 	async readState(scope: string, fingerprint?: string): Promise<StateRead> {
 		const path = ROOT + '/' + namespaceFile(scope)
 		let stat = await optionalFile(() => this.fs.stat(path))

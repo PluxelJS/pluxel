@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { getContextLoggerRootId } from '@pluxel/core/host'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
 import { expect, it } from 'vitest'
 import type { Config, LogRecord } from '@logtape/logtape'
@@ -110,7 +110,7 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 	let failWrite = false
 	const writes: PluginLogPolicySnapshot[] = []
 	const host = await createHost({
-		plugins: [{ plugin: LoggedOwner }],
+		plugins: [plugin(LoggedOwner)],
 		coreConfig: {
 			logtape: {
 				input: plan,

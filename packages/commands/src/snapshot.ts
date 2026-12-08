@@ -1,7 +1,8 @@
 import { deepFreeze } from './internal/freeze'
 import { cloneJsonValue, isStrictJsonSnapshot, markStrictJsonSnapshot } from './internal/json'
 import { schemaReferences } from './schema-references'
-import { CommandError, type Command, type CommandContext, type CommandDescriptor } from './types'
+import { CommandConfigError } from './failures'
+import { type Command, type CommandContext, type CommandDescriptor } from './types'
 
 /**
  * Capture a command's descriptor and execute function without publishing it.
@@ -42,7 +43,7 @@ export function snapshotCommand<I, O, Ctx extends CommandContext>(
 			execute: invoke,
 		})
 	} catch (cause) {
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', { cause })
+		throw new CommandConfigError({ message: 'Invalid command configuration', cause })
 	}
 }
 

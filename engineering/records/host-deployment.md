@@ -87,7 +87,7 @@ Workbench 446 项通过。全套检查另外暴露 `workbench-editor-grid.test.t
 本轮保留普通 `.ts` 和 `this.configs.use(schema)`，应用通过 `envBinding` / `fileBinding` 显式导入 schema。插件不再声明两个 static schema 字段。Config 在启动时核对同一 schema 对象，HMR 继续检查候选 metadata；Vault 根 schema 是本次 Host 的部署输入契约，保留记录 key 和整记录校验，不随 Plugin 热替换重复执行 transform。
 
 - 官方 Content Mapper 实验固定验证 7.0.2 与 7.1.0-dev.20260922.1：前者不支持，后者拒绝内建 `.ts` / `.tsx`；自定义扩展名的 CLI、LSP 和声明消费者路径可运行，但没有用于生产。复现见 `engineering/experiments/tsgo-content-mapper/README.md`。
-- 生产公开声明消费者只加载 Core/Host `dist`、不使用 source condition 或 paths，在 TypeScript 7.0.2 的 `strict`、`skipLibCheck: false` 下通过 10 个负例检查。真实 LSP 验证 config/Vault 根字段、嵌套输入字段、file record key 的补全，以及错误 key 的 TS2353。复现见 `engineering/experiments/tsgo-plugin-inputs/check-production.mjs`。
+- 生产公开声明消费者只加载 Core/Host `dist`、不使用 source condition 或 paths，在 TypeScript 7.0.2 的 `strict`、`skipLibCheck: false` 下通过 10 个负例检查。真实 LSP 验证 config/Vault 根字段、嵌套输入字段、file record key 的补全，以及错误 key 的 TS2353。当时的复现脚本随对应 Git 修订保存。
 - Host 124 项测试、Rolldown 365 项测试、Host-vite 54 项测试、Services 的真实 Vite 启动/HMR 测试通过；对应 Host、Rolldown、Host-vite、Services 类型检查通过。Host 与 Rolldown 独立构建通过。
 - Auth 46 项、S3 16 项测试及两个包的构建/类型检查通过；S3 覆盖 bindings-only 后端的实际签名请求。Chatbot 343 项测试、17 包及根项目类型检查和静态构建通过；Omni 19 项类型/构建任务、16 项测试任务通过；Rhythm 37 项类型检查、11 项生产构建/制品/启动检查通过；Backend 26 项类型检查及本轮涉及的四个连接器测试通过。各应用的 `.env.example` 继续从显式 schema 提取约束。
 - 根仓库治理、lint 与 format 检查通过；源码扫描确认框架、官方插件和四个 local-projects 均没有两个 static schema 声明残留。没有修改 TypeScript 版本、要求编译器插件或改变插件文件扩展名。

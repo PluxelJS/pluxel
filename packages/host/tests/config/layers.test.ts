@@ -6,12 +6,21 @@ import {
 	BasePlugin,
 	Plugin,
 	PluginPart,
+	secret,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { requirePluginService } from '@pluxel/core/internal'
 import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
-import { createHost, envBinding, fileBinding, resolveHostApplication } from '../../src/index'
+import {
+	plugin,
+	createHost,
+	fromEnv,
+	fromFile,
+	fromSecret,
+	resolveHostApplication,
+} from '../../src/index'
 import { createResolvedHost } from '../../src/host'
 import { shadowedConfigPaths } from '../../src/config-store'
 import { createDocumentStorage } from '../support/document-storage'
@@ -92,26 +101,18 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 		const resolved = await resolveHostApplication(
 			() => ({
 				plugins: [
-					{
-						plugin: DeploymentOwner,
+					plugin(DeploymentOwner, {
 						forks: {
 							deployment: {
-								config: { value: 'code', codeOnly: 'from-code' },
+								config: [
+									{ value: 'code', codeOnly: 'from-code' },
+									fromFile('deployment.json'),
+									{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
+								],
 								configMode: 'saved-first',
-								fileBindings: [
-									fileBinding({ config: { schema: DeploymentConfig, path: 'deployment.json' } }),
-								],
-								envBindings: [
-									envBinding({
-										config: {
-											schema: DeploymentConfig,
-											mapping: { value: 'VALUE', envOnly: 'ENV_ONLY' },
-										},
-									}),
-								],
 							},
 						},
-					},
+					}),
 				],
 				document: { storage: () => storage },
 			}),
@@ -150,11 +151,18 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 	}
 })
 
-const PartConfig = v.object({ value: v.string(), retained: v.optional(v.number()) })
+const PartConfig = v.object({
+	value: v.string(),
+	retained: v.optional(v.number()),
+	token: v.optional(secret(v.string())),
+})
 const RootConfig = v.object({ title: v.optional(v.string(), 'schema-default') })
 
 class ConfiguredPart extends PluginPart<PartOwner> {
 	readonly config = this.configs.use(PartConfig)
+	getConfig() {
+		return this.configs.get(this.config)
+	}
 }
 
 @Plugin({ forkable: true })
@@ -181,8 +189,7 @@ it('selects and validates Part subtrees within each default or fork owner record
 	)
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: PartOwner,
+			plugin(PartOwner, {
 				config: { part: { value: 'declared-default' } },
 				forks: {
 					tenant: {
@@ -190,7 +197,7 @@ it('selects and validates Part subtrees within each default or fork owner record
 						configMode: 'saved-first',
 					},
 				},
-			},
+			}),
 		],
 		document: { storage: () => storage },
 	})
@@ -308,7 +315,7 @@ export default ({bindings}) => ({
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {formatPluginNodeReference} from '@pluxel/core';
-const {runHostApplication,createHost}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
+const {runHostApplication,createHost,plugin}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const {requirePluginService}=await import('@pluxel/core/internal');
 const root=${JSON.stringify(root)},nodes=${JSON.stringify(nodes)};
 const document=JSON.stringify({version:1,pluginNodes:Object.fromEntries(Object.values(nodes).map(owner=>[formatPluginNodeReference(owner),{config:{value:'saved-'+(owner.variant==='fork'?owner.forkId:owner.definition.exportName)}}]))});
@@ -336,7 +343,7 @@ try {
  const policy=await host.policy.get();assert.equal(policy.ok,true);assert.deepEqual(policy.managedInput,{});assert.deepEqual(policy.effective.forks,[nodes.east]);
  assert.equal(writes,0,'loading and reading must not seed managed records');
  const {Later}=await import(root+'/package/index.mjs');
- await assert.rejects(createHost({plugins:[{plugin:Later}],pluginNodes:[{definition:nodes.later.definition}]}),
+ await assert.rejects(createHost({plugins:[plugin(Later)],pluginNodes:[{definition:nodes.later.definition}]}),
   error=>error.message.includes('pluginNodes[0] duplicates plugins[0]'));
  await assert.rejects(createHost({pluginNodes:[{definition:Later,config:{value:'constructor'}}]}),/must be a Plugin definition address/);
  console.log('CONFIG_LAYERS_NATIVE_OK');
@@ -346,3 +353,91 @@ try {
 	)
 	expect(result.stdout.trim()).toBe('CONFIG_LAYERS_NATIVE_OK')
 }, 30000)
+
+it('reports unverified credentials and rejects plaintext before returning an offline draft', async () => {
+	await using workspace = await createWorkspace('config-credentials-preflight')
+	const { root } = workspace
+	const owner = packageNode('Credentials')
+	const ref = formatPluginNodeReference(owner)
+	await writeFile(
+		join(root, 'app.mjs'),
+		`import { BasePlugin, Plugin, secret } from '@pluxel/core';
+import { __setPluginDefinition, __setPluginConfig } from '@pluxel/core/toolchain';
+import { plugin } from '@pluxel/host';
+import * as v from 'valibot';
+const schema = v.object({ count: v.number(), token: secret(v.string()) });
+class Credentials extends BasePlugin { config = this.configs.use(schema) }
+Plugin()(Credentials);
+__setPluginConfig(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},fieldName:'config',schema});
+__setPluginDefinition(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify(owner.definition)}});
+export default () => ({ plugins: [plugin(Credentials)] });
+`,
+	)
+	const result = await runNodeModule(
+		`
+import assert from 'node:assert/strict';
+import { readDeploymentFile, patchDeploymentConfig, writeDeploymentFile } from '@pluxel/host/internal/deployment-file';
+import { validateDeploymentText } from '@pluxel/host/internal/validate-deployment';
+const root = ${JSON.stringify(root)}, node = ${JSON.stringify(ref)};
+const options = { root, application:'app.mjs' };
+const file = await readDeploymentFile(root + '/pluxel.yaml');
+const draft = await patchDeploymentConfig(file, [{node, set:{count:2}}], options);
+const report = await validateDeploymentText({...options,file:file.file,text:draft.text});
+assert.deepEqual(report.nodes, [{node,status:'valid'}]);
+assert.deepEqual(report.unverifiedSecrets,[{node,path:['token']}]);
+await writeDeploymentFile(draft);
+await assert.rejects(
+ patchDeploymentConfig(file,[{node,set:{count:2,token:'literal-secret'}}],options),
+ error => error.code === 'SECRET_IN_PLAINTEXT_CONFIG' && !error.message.includes('literal-secret')
+);
+const ordinaryError = await validateDeploymentText({...options,file:file.file,text:draft.text.replace('count: 2','count: invalid')});
+assert.equal(ordinaryError.nodes[0].status,'invalid');
+const fork = node + '#fork=inactive';
+const plaintext = await validateDeploymentText({...options,file:file.file,text:JSON.stringify({
+ version:1,pluginNodes:{[fork]:{config:{count:1,token:'literal-secret'}}}
+})});
+assert.equal(plaintext.nodes.find(entry=>entry.node===fork).issues[0].code,'SECRET_IN_PLAINTEXT_CONFIG');
+assert.doesNotMatch(JSON.stringify(plaintext),/literal-secret/);
+console.log('PREFLIGHT_OK');
+`,
+	)
+	expect(result.stdout.trim()).toBe('PREFLIGHT_OK')
+})
+
+it('projects Part credential paths relative to the current occurrence and fork', async () => {
+	await using host = await createHost({
+		document: false,
+		plugins: [
+			plugin(PartOwner, {
+				autoStart: true,
+				config: { part: { value: 'default', token: fromSecret('default-credential') } },
+				forks: {
+					tenant: {
+						autoStart: true,
+						config: { part: { value: 'tenant', token: fromSecret('fork-credential') } },
+					},
+				},
+			}),
+		],
+	})
+	await host.start()
+	const service = requirePluginService(host.ctx)
+	for (const [forkId, token] of [
+		[undefined, 'default-credential'],
+		['tenant', 'fork-credential'],
+	] as const) {
+		const node = PartOwner.nodeAddress(forkId)
+		const instance = service.getInstance(node) as PartOwner
+		const snapshot = await host.config.get(node)
+		expect(snapshot).toMatchObject({
+			ok: true,
+			secrets: [{ path: ['part', 'token'], source: 'code', readonly: true }],
+		})
+		expect(JSON.stringify(snapshot)).not.toContain(token)
+		await expect(instance.part.getConfig()).resolves.toMatchObject({
+			ok: true,
+			config: { token },
+			secrets: [{ path: ['token'], source: 'code', readonly: true }],
+		})
+	}
+})

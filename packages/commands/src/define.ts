@@ -1,12 +1,12 @@
 import { Result, type AnyTaggedError, type Result as BetterResult } from 'better-result'
 import { compileCommand, compileCommandSchema } from './compile'
-import { assertPublishedTypeBoxSchema } from './wire-schema'
 import { deepFreeze } from './internal/freeze'
 import type { CompiledSchema, JsonValidator } from './schema'
 import { normalizeRequiredContexts } from './internal/required-contexts'
 import { isCommandFailureData, isCommandResult } from './internal/result'
 import { abortSignalFailure, isSignalAborted, isSignalError, signalReason } from './internal/signal'
 import {
+	CommandConfigError,
 	InputValidationError,
 	InternalCommandError,
 	OutputEncodingError,
@@ -15,13 +15,11 @@ import {
 	type CommandFailure,
 } from './failures'
 import {
-	CommandError,
 	type Command,
 	type CommandContext,
 	type CommandContextArgs,
 	type CommandDescriptor,
 	type Schema,
-	type PublishedCommandDescriptor,
 	type PublishedCommandConfig,
 	type DefineCommandConfig,
 	type Infer,
@@ -107,20 +105,6 @@ export function defineCommand<
 	return executable(compiled.descriptor, invoke, execute)
 }
 
-/** Compile one generation's business member and validate its detached JSON output inside execute. */
-export function definePublishedCommand<
-	SIn extends ObjectSchema,
-	SOut extends Schema,
-	Ctx extends CommandContext = CommandContext,
-	E extends AnyTaggedError = never,
->(
-	config: PublishedCommandConfig<SIn, SOut, Ctx, E>,
-): Command<Wire<SIn>, Wire<SOut>, Ctx, E> & { readonly descriptor: PublishedCommandDescriptor } {
-	const { execute, ...definition } = config
-	const { descriptor, invoke } = preparePublishedCommand<SIn, SOut, Ctx, E>(definition)
-	return executable(descriptor, invoke, execute)
-}
-
 /** Compile one wire boundary. Each invocation supplies its own implementation and call context. */
 export function preparePublishedCommand<
 	SIn extends ObjectSchema,
@@ -130,27 +114,13 @@ export function preparePublishedCommand<
 >(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>) {
 	const { output, requiredContexts, errors, ...definition } = config
 	if (!output)
-		throw new CommandError('COMMAND_CONFIG', 'Published commands require an output schema', {
+		throw new CommandConfigError({
+			message: 'Published commands require an output schema',
 			details: { command: config.name, field: 'output' },
 		})
-	assertPublishedTypeBoxSchema(config.input, config.name, 'input')
-	assertPublishedTypeBoxSchema(output, config.name, 'output')
-	const compiled = compileCommand(definition)
-	const plan = compileCommandSchema(output, config.name, 'output')
+	const compiled = compileCommand(definition, true)
+	const plan = compileCommandSchema(output, config.name, 'output', true)
 	const contexts = normalizeRequiredContexts(requiredContexts, config.name)
-	if (
-		errors !== undefined &&
-		(!Array.isArray(errors) ||
-			[...errors].some(
-				(error) =>
-					typeof error !== 'function' ||
-					!(error.prototype instanceof Error) ||
-					typeof error.prototype.toJSON !== 'function',
-			))
-	)
-		throw new CommandError('COMMAND_CONFIG', 'Expected tagged error classes', {
-			details: { command: config.name, field: 'errors' },
-		})
 	const descriptor = deepFreeze({
 		...compiled.descriptor,
 		outputSchema: plan.jsonSchema,
@@ -188,7 +158,7 @@ function executable<
 	handler: Handler<I, C>,
 ): Command<Wire<I>, O, C, E> & { readonly descriptor: D } {
 	if (typeof handler !== 'function')
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+		throw new CommandConfigError({
 			message: 'Command execute must be a function',
 			details: { field: 'execute' },
 		})

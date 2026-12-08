@@ -1,8 +1,8 @@
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
-import { parsePluginNodeAddress } from '../plugins/runtime/identity'
+import { parsePluginNodeAddress, type PluginNodeAddress } from '../plugins/runtime/identity'
 import { VaultError } from './error'
-import { validateKey } from './paths'
-import type { VaultBindingRecord, VaultListOptions, VaultMetadataScope, VaultScope } from './types'
+import { validateKey, validatePublicNamespace } from './paths'
+import type { VaultListOptions, VaultMetadataScope, VaultScope } from './types'
 import { cloneJson, freezeJson } from './value'
 
 function fields(input: unknown, allowed: readonly string[], label: string): void {
@@ -62,8 +62,8 @@ export function snapshotVaultBindings(
 			}
 			validateKey(record.key)
 			if (record.namespace !== undefined) validateKey(record.namespace)
-			if (record.source !== 'env' && record.source !== 'file')
-				throw new TypeError('[core.vault] binding source must be env or file')
+			if (record.source !== 'env' && record.source !== 'file' && record.source !== 'code')
+				throw new TypeError('[core.vault] binding source must be env, file or code')
 			const owner = parsePluginNodeAddress(record.owner)
 			const identity = JSON.stringify([
 				pluginNodePhysicalKey(owner),
@@ -76,7 +76,12 @@ export function snapshotVaultBindings(
 			return Object.freeze({
 				...record,
 				owner,
-				value: record.value === undefined ? undefined : freezeJson(cloneJson(record.value)),
+				value:
+					record.value instanceof Uint8Array
+						? record.value.slice()
+						: record.value === undefined
+							? undefined
+							: freezeJson(cloneJson(record.value)),
 			})
 		}),
 	)
@@ -85,6 +90,7 @@ export function snapshotVaultBindings(
 /** Snapshot the exact owner and name categories the caller may enumerate. */
 export function snapshotVaultMetadataScope(scope: VaultMetadataScope): VaultMetadataScope {
 	fields(scope, ['owner', 'namespace', 'kv', 'blobs'], 'metadata scope')
+	validatePublicNamespace(scope.namespace)
 	const { kv, blobs } = scope
 	if (
 		(kv !== undefined && typeof kv !== 'boolean') ||
@@ -120,3 +126,12 @@ export function snapshotVaultList(options: VaultListOptions = {}): VaultListOpti
 		throw new VaultError('INVALID_CONFIG', 'Vault list limit must be between 1 and 1000.')
 	return { ...options }
 }
+
+/** Validated deployment records injected by Host before Plugin admission. */
+export type VaultBindingRecord = Readonly<{
+	owner: PluginNodeAddress
+	namespace?: string
+	key: string
+	value: unknown
+	source: 'env' | 'file' | 'code'
+}>

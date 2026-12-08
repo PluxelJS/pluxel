@@ -1,4 +1,4 @@
-import { createHost } from '@pluxel/host/embedded'
+import { plugin, createHost } from '@pluxel/host/embedded'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { requireFs, requireHostDocuments } from '@pluxel/core/internal'
@@ -45,7 +45,7 @@ for (const type of [First, Second, OutboundBrowserClient]) {
 
 export async function outboundHttp() {
 	const host = await createHost({
-		plugins: [{ plugin: OutboundBrowserClient }],
+		plugins: [plugin(OutboundBrowserClient)],
 		coreConfig: { http: { allowedOrigins: ['https://installed-fs.test'] } },
 	})
 	try {
@@ -91,7 +91,7 @@ export async function persisted() {
 		let missingOtherOwner
 		for (let round = 0; round < 3; round++) {
 			host = await createHost({
-				plugins: [{ plugin: First }, { plugin: Second }],
+				plugins: [plugin(First), plugin(Second)],
 				coreConfig: {
 					zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 				},
@@ -124,7 +124,7 @@ export async function persisted() {
 			views.clear()
 		}
 		host = await createHost({
-			plugins: [{ plugin: First }, { plugin: Second }],
+			plugins: [plugin(First), plugin(Second)],
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: IndexedDB, storeName } },

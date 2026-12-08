@@ -2,7 +2,7 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { requireTinyBaseHost } from '@pluxel/core/internal'
 import { writeFileAtomic } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
-import { createHost, type HostOptions, type PluginHost } from '@pluxel/host/embedded'
+import { plugin, createHost, type HostOptions, type PluginHost } from '@pluxel/host/embedded'
 import * as v from 'valibot'
 
 let running: Awaited<ReturnType<Owner['openStorage']>>
@@ -26,7 +26,7 @@ export async function run() {
 	const storeName = 'pluxel-built-in-' + crypto.randomUUID()
 	const owner = Owner.nodeAddress()
 	const options = {
-		plugins: [{ plugin: Owner }],
+		plugins: [plugin(Owner)],
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 		},

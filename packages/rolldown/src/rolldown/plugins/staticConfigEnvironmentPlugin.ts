@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
-import type { Plugin } from 'rolldown'
+import { dirname, isAbsolute, resolve } from 'node:path'
+import type { Plugin, TransformPluginContext } from 'rolldown'
+import { resolveWithOxc } from '../../resolver/oxc'
 import { createConfigSchemaSourceResolver } from './configSourcePlugin.ts'
 import {
 	parseStaticRuntimeDeclaration,
@@ -30,12 +31,27 @@ export function staticConfigEnvironmentDeclarationPlugin(
 			})
 			const ast = parseStandaloneWithLang(code, entry)
 			if (!ast) this.error(`[static-application] failed to parse entry: ${entry}`)
+			// Modules builds keep package imports external, so fall back to filesystem resolution when
+			// inspecting external Plugin declarations and config bindings.
+			const resolverContext: Pick<TransformPluginContext, 'resolve'> = {
+				resolve: async (source, importer, resolveOptions) => {
+					const resolved = await this.resolve(source, importer, resolveOptions)
+					if (resolved && !resolved.external && isAbsolute(resolved.id)) return resolved
+					if (!importer) return resolved
+					const fallback = resolveWithOxc(dirname(importer), source, {
+						conditionNames: ['node', 'import', 'module', 'production', 'default'],
+					})
+					return fallback
+						? { id: fallback.path, external: false, moduleSideEffects: null, meta: {} }
+						: resolved
+				},
+			}
 			const facts = await parseStaticRuntimeDeclaration({
 				requireStaticPlugins: options.requireStaticPlugins ?? true,
 				ast,
 				code,
 				id: entry,
-				sourceResolver: createConfigSchemaSourceResolver(this, (file) => {
+				sourceResolver: createConfigSchemaSourceResolver(resolverContext, (file) => {
 					if (isAbsolute(file)) this.addWatchFile(file)
 					return readFile(file, 'utf8')
 				}),

@@ -8,13 +8,13 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 ## 权限目录与引擎
 
-`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度。业务插件在初始化期间一次登记该代的动作与维度，Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识，登记结果保留相同索引。可信入口构造 `Perm.Context`，业务方法用它裁决。[权限用法](../docs/plugins/permissions.md)
+`permissions({ scopes })` 在 Host 装配时安装权限目录和全局维度。业务插件在初始化期间一次登记该代的动作与维度，Part 和 caller-view 使用同一运行代的 `Perm`。登记和目录以声明表的属性名作为所属插件下的稳定标识。`Perm.register` 将静态动作与范围声明登记到当前代。可信入口用静态维度定义构造 `Perm.Context`，业务方法用它裁决。上下文保存规范维度与原生值，各提交目录按 `scopeId` 和类型投影自己的维度序号，并复用共享作用域值的查表结果。[权限用法](../docs/plugins/permissions.md)
 
-目录按 Core 最终提交的 `started`、`stopped` 发布，撤回未接纳候选的键。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。已提交的维度键、codec 和引擎侧 `ordinal` 在 root 寿命内稳定。插件替换可在提交时更新维度的展示文字，并存的声明必须一致。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
+目录按 Core 最终提交的 `started`、`stopped` 发布，撤回未接纳候选的登记。冲突检查限于候选涉及的定义，发布只重建贡献方有变化的动作分组。公开目录变化时，每次提交递增一次 `catalogRevision`。维度序号在提交时分配，已提交的维度类型和序号在 root 寿命内稳定。插件替换可在提交时更新维度的展示文字，并存的声明必须一致。动作在 owner 开始停止时关闭接纳，最后一个贡献方停止后下线。[目录实现](../packages/services/src/permissions/directory.ts) · [Core 提交钩子](CORE_LIFECYCLE_SEMANTICS.md#transition-边界)
 
 `provider` 模式安装仅 owner 可用的 `PermissionEngine`。提供方调用 `slot.provide(runtime)` 预留插槽，激活策略后随运行代提交。返回的 `PermissionEngine.Decisions` 可在本代引擎活动时按地址裁决。停止引擎会取消并排空本代在途读取。官方插件持有 SQLite 策略、写入恢复、解释和 Workbench 管理。[策略提供方](../plugins/permissions/DESIGN.md)
 
-业务句柄和管理地址使用同一条读取路径。引擎实现 `can` 和 `access`，也可通过 `cached.can` 或 `cached.access` 在原始上下文中同步裁决。`false` 表示拒绝，`undefined` 才回到常规异步读取并合并调用方、消费插件和提供方的取消信号。同步缓存命中在复核取消、运行代和目录后直接交付结果，无需额外微任务或排空租约；未注册的合法管理地址直接返回 `false`。同步接口返回非法值会抛 `TypeError`，误返 Promise 的拒绝由 Host 接收。[引擎契约](../packages/services/src/permissions/token.ts)
+业务检查以静态动作定义解析当前目录。管理入口还可用结构化地址查询。调用者运行代撤回或目标动作离线时，业务检查返回拒绝，静态定义会在目标重新提交后解析到最新登记。引擎实现 `can` 和 `access`，也可通过 `cached.can` 或 `cached.access` 在原始上下文中同步裁决。`false` 表示拒绝，`undefined` 才回到常规异步读取并合并调用方、消费插件和提供方的取消信号。同步缓存命中在复核取消、运行代和目录后直接交付结果，无需额外微任务或排空租约；未注册的合法管理地址直接返回 `false`。同步接口返回非法值会抛 `TypeError`，误返 Promise 的拒绝由 Host 接收。[引擎契约](../packages/services/src/permissions/token.ts)
 
 `Perm.Access<A>` 在绑定时捕获策略修订号和截止时间。`PermissionEngine.View` 的 `isFresh` 和 `can` 必须是无副作用同步读取；Host 在单次 `can` 入口和批量首尾及用户回调后校验取消、运行代、目录、策略新鲜度与截止时间，并逐项校验批量动作。[视图实现](../packages/services/src/permissions/access.ts) · [服务回归](../packages/services/tests/services/permissions-service.test.ts)
 
@@ -40,7 +40,7 @@ Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 
 
 service access 区分 `all`、真实 Plugin/Part `owner` 和真实 `root`。`ctx.service(Service)` 保留 missing/access/construction 错误。`ctx.root` 是受信任代码可持有的真实根引用；内部 graph/config/storage authority 留在 framework 入口，Core 固定能力通过 Context 属性提供，见 [Core](CORE.md#context-service-kernel)。
 
-`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management 及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Pg 单独安装，见 [Pg](DATABASE.md)。未选择的服务不创建 backend、watcher、compiler、route 或状态。
+`servicesPreset(startup, options)` 是唯一官方应用组合，安装 HTTP、Commands、Node artifacts、Workers、Management 及可选 Workbench。`workbench: false` 保留管理能力；定制宿主与隔离测试直接组合单项安装器。Core 的 `coreConfig.logtape`、`coreConfig.zenfs` 和 `coreConfig.vault` 分别选择日志、文件与凭据配置。Commands 由 `@pluxel/commands/pluxel` 安装，目录发布接入 Core 提交阶段。[Commands 集成](COMMANDS.md) · [Pg 独立安装](DATABASE.md)未选择的服务不创建 backend、watcher、compiler、route 或状态。
 
 部署清单决定 Node 制品 owner：standalone 使用应用固定目录；modules 保留已加载模块 owner，Node 服务按各 owner inventory 读取，不能用应用目录覆盖外部 worker。详见[官方默认组合](../docs/host/services.md#官方服务预设servicespreset)。
 
@@ -136,6 +136,6 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 
 ## Vault 记录与宿主输入
 
-插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装作用域固定的 env/file 只读绑定。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
+插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装由 `plugin(..., { config, vault })` 声明的 env、file 和 code 输入。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
 
-根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。配置文件的公开范围和写回授权归 Host。事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。
+根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

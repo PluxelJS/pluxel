@@ -3,7 +3,7 @@ import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as v from 'valibot'
-import { createHost, defineHostService } from '../../src/index'
+import { plugin, createHost, defineHostService } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 const applied: string[] = []
@@ -23,7 +23,7 @@ it('reloads shared config files into running Hosts without rewriting external co
 	await using fixture = await createDiskFixture({})
 	const owner = FileConfigured.nodeAddress()
 	const options = {
-		plugins: [{ plugin: FileConfigured, config: { value: 'base' } }],
+		plugins: [plugin(FileConfigured, { config: { value: 'base' } })],
 		config: { mode: 'saved-first' },
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: fixture.fs, prefix: fixture.path } } },
@@ -126,7 +126,7 @@ it('applies shared file updates in a Host with a readonly filesystem and config 
 	const storage = {
 		mounts: { '/': { backend: Passthrough, fs: fixture.fs, prefix: fixture.path } },
 	}
-	const options = { plugins: [{ plugin: FileConfigured }] } as const
+	const options = { plugins: [plugin(FileConfigured)] } as const
 	await using writer = await createHost({ ...options, coreConfig: { zenfs: storage } })
 	await using reader = await createHost({
 		...options,
@@ -162,7 +162,7 @@ it('picks up the last external write between initial read and watcher attachment
 		},
 	}
 	await using host = await createHost({
-		plugins: [{ plugin: FileConfigured }],
+		plugins: [plugin(FileConfigured)],
 		document: { storage: () => storage },
 
 		services: [

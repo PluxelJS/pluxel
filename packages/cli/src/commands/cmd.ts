@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { isAbsolute, resolve } from 'node:path'
-import { CommandError } from '@pluxel/commands'
+import { ArgumentSyntaxError, CommandConfigError } from '@pluxel/commands'
 import {
 	commandDigestHeader,
 	createRemoteCommandCli,
@@ -13,8 +13,8 @@ import { readPackageJSON } from 'pkg-types'
 import type { ArgvCommandDescriptor } from '@pluxel/commands/argv'
 
 const usage = [
-	'pluxel cmd --contract <file or package/commands.json> --endpoint <url> [options] <group> <method> [arguments]',
-	'pluxel cmd --discover --endpoint <url> [options] [group] [method]',
+	'pluxel cmd --contract <file or package/commands.json> --endpoint <url> [options] <path...> [arguments]',
+	'pluxel cmd --discover --endpoint <url> [options] [path...]',
 	'pluxel cmd --contract <file or package/commands.json> [options] [route] --help',
 	'',
 	'--shortcuts <file>   JSON array of resolved shortcut routes',
@@ -281,16 +281,19 @@ export async function runCommandCli(argv: readonly string[]): Promise<void> {
 		const message = error instanceof Error ? error.message : 'Command failed'
 		const failure =
 			readCommandFailure(error) ??
-			(error instanceof Error && error.name === 'TimeoutError'
-				? { _tag: 'TimeoutError', message }
+			(ArgumentSyntaxError.is(error) || CommandConfigError.is(error)
+				? { _tag: error._tag, message, ...(error.details ? { details: error.details } : {}) }
 				: {
-						code: error instanceof CommandError ? error.code : 'COMMAND_CLI',
+						_tag:
+							error instanceof Error && error.name === 'TimeoutError'
+								? 'TimeoutError'
+								: 'CommandCliError',
 						message,
-						...(error instanceof CommandError && error.details ? { details: error.details } : {}),
 					})
-		const kind = '_tag' in failure ? failure._tag : failure.code
 		process.stderr.write(
-			flags.has('--json') ? JSON.stringify(failure) + '\n' : `${kind} ${failure.message}\n`,
+			flags.has('--json')
+				? JSON.stringify(failure) + '\n'
+				: failure._tag + ' ' + failure.message + '\n',
 		)
 		process.exitCode = 1
 	}

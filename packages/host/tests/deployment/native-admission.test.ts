@@ -42,7 +42,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		)
 		await writeFile(
 			resolve(root, 'conflict-app.mjs'),
-			"import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[{plugin:Native0}],sources:[{file:'conflict/wrapper.mjs'}],document: false})",
+			"import {plugin} from '@pluxel/host';import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[plugin(Native0)],sources:[{file:'conflict/wrapper.mjs'}],document: false})",
 		)
 		const hostEntry = JSON.stringify(new URL('dist/index.mjs', hostPackage).href)
 		const internalEntry = JSON.stringify(new URL('dist/internal.mjs', hostPackage).href)

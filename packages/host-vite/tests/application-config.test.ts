@@ -86,7 +86,7 @@ import { Owner } from './owner.ts'
 const declaredLimit = 200
 const configMode = 'saved-first'
 export default startup => ({
- plugins: [{ plugin: Owner, config: { limit: declaredLimit } }],
+ plugins: [plugin(Owner, { config: { limit: declaredLimit } })],
  config: { mode: configMode },
  policy: { execution: { startTimeoutMs: 12345 } },
  coreConfig: {

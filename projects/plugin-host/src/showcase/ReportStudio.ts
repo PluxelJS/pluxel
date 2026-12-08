@@ -1,13 +1,13 @@
 import type { Workbench } from '@pluxel/workbench'
 import { assertWorkbenchDto, createWorkbenchWatch } from '@pluxel/workbench/server'
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands, defineCommands } from '@pluxel/services/commands'
+import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Cache, type CacheNamespace, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
 import { FontsPlugin, type PortableFontsSnapshot } from '@pluxel/plugin-fonts'
-import { Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
 import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { Otel } from '@pluxel/plugin-otel'
 import { Rates, type RateDecision, type RateLimiter } from '@pluxel/plugin-rates'
@@ -136,9 +136,8 @@ export class ReportStudioPlugin extends BasePlugin {
 		this.renderDuration = meter.createHistogram('showcase.report.duration', { unit: 'ms' })
 
 		this.ctx.service(Commands).register(reportStudioCommands, {
-			'showcase.report.generate': async (request) =>
-				Result.ok(pickCommandArtifact(await this.generate(request))),
-			'showcase.cache.clear': async () => {
+			generate: async (request) => Result.ok(pickCommandArtifact(await this.generate(request))),
+			clearCache: async () => {
 				await this.clearCache()
 				return Result.ok(null)
 			},
@@ -461,26 +460,26 @@ $$
 	}
 }
 
-export const reportStudioCommands = defineCommands.plugin(ReportStudioPlugin, {
-	'showcase.report.generate': {
+export const reportStudioCommands = definePluginCommands(ReportStudioPlugin, {
+	generate: commandSpec({
 		description: 'Render, cache and publish one Report Studio preview.',
-		input: obj({
+		input: Type.Object({
 			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
 			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
 		}),
-		output: obj({
+		output: Type.Object({
 			id: Type.String(),
 			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
 			byteLength: Type.Integer(),
 			objectKey: Type.String(),
 			cacheHit: Type.Boolean(),
 		}),
-	},
-	'showcase.cache.clear': {
+	}),
+	clearCache: commandSpec({
 		description: 'Clear the Report Studio caller-owned preview cache.',
-		input: obj({}),
+		input: Type.Object({}),
 		output: Type.Null(),
-	},
+	}),
 })
 
 class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
