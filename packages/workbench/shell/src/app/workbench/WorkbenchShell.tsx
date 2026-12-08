@@ -250,7 +250,7 @@ export function WorkbenchShell() {
 			{ hotkey: WORKBENCH_HOTKEYS.maximize, callback: maximize },
 		],
 		{
-			target: root,
+			target: document,
 			ignoreInputs: true,
 			preventDefault: true,
 			enabled: !searchOpen && !helpOpen && !pending,
@@ -359,6 +359,13 @@ export function WorkbenchShell() {
 		return borderVisible(side)
 			? m['layout.hide'](input, messageOptions)
 			: m['layout.show'](input, messageOptions)
+	}
+	const layoutTooltipLabel = (side: keyof typeof sideLabels) => {
+		if (!session.panelAvailable(side)) {
+			if (side === 'left') return m['layout.leftUnavailableHint']({}, messageOptions)
+			if (side === 'right') return m['layout.rightUnavailableHint']({}, messageOptions)
+		}
+		return layoutActionLabel(side)
 	}
 	const commands: WorkspaceCommand[] = [
 		...(['left', 'right', 'bottom'] as const).map((side): WorkspaceCommand => ({
@@ -579,21 +586,26 @@ export function WorkbenchShell() {
 							['right', IconLayoutSidebarRight],
 							['bottom', IconLayoutBottombar],
 						] as const
-					).map(([side, Icon]) => (
-						<Tooltip key={side} label={layoutActionLabel(side)}>
-							<ActionIcon
-								size="sm"
-								variant={borderVisible(side) ? 'light' : 'subtle'}
-								color={borderVisible(side) ? 'brand' : 'gray'}
-								aria-label={sideLabels[side]}
-								aria-pressed={borderVisible(side)}
-								disabled={!session.panelAvailable(side)}
-								onClick={() => toggleBorder(side)}
-							>
-								<Icon size={17} />
-							</ActionIcon>
-						</Tooltip>
-					))}
+					).map(([side, Icon]) => {
+						const available = session.panelAvailable(side)
+						return (
+							<Tooltip key={side} label={layoutTooltipLabel(side)}>
+								<span style={{ display: 'inline-flex' }}>
+									<ActionIcon
+										size="sm"
+										variant={borderVisible(side) ? 'light' : 'subtle'}
+										color={borderVisible(side) ? 'brand' : 'gray'}
+										aria-label={sideLabels[side]}
+										aria-pressed={borderVisible(side)}
+										disabled={!available}
+										onClick={() => toggleBorder(side)}
+									>
+										<Icon size={17} />
+									</ActionIcon>
+								</span>
+							</Tooltip>
+						)
+					})}
 				</Group>
 				<Group gap="xs" wrap="nowrap" ml="auto" className="plx-workspace__utilities">
 					<WorkbenchUpdateStatus

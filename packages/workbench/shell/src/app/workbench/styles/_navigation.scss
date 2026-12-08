@@ -4,6 +4,7 @@
 	flex-direction: column;
 	height: 100%;
 	min-height: 0;
+	overflow: hidden;
 }
 .plx-apps__header {
 	flex: 0 0 auto;
@@ -14,9 +15,11 @@
 .plx-apps__columns {
 	display: grid;
 	grid-template-columns: clamp(14rem, 30%, 21rem) minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
 	gap: 16px;
 	flex: 1;
 	min-height: 0;
+	overflow: hidden;
 	padding: var(--plx-page-padding);
 }
 .plx-apps__columns > section {
@@ -31,6 +34,7 @@
 	padding-inline-end: 16px;
 }
 .plx-apps__pinned-scroll {
+	flex: 1;
 	overflow: auto;
 	min-height: 0;
 }
@@ -56,6 +60,20 @@
 }
 .plx-apps__catalog .plx-workspace-navigation {
 	flex: 1;
+	height: auto;
+	min-height: 0;
+}
+.plx-apps__catalog .plx-workspace-navigation__search {
+	flex: 0 0 auto;
+	flex-wrap: wrap;
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: var(--mantine-color-body);
+	padding-block: 2px;
+}
+.plx-apps__catalog .plx-workspace-navigation__search > .mantine-TextInput-root {
+	min-width: 160px;
 }
 .plx-apps__pinned-newTab,
 .plx-workspace-navigation__newTab {

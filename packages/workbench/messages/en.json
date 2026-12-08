@@ -74,7 +74,10 @@
 		"maximize": "Maximize or restore active group",
 		"reset": "Restore default layout",
 		"resetMenu": "Restore default layout (close documents and reload)",
-		"resetHint": "Layout · Closes documents and reloads"
+		"resetHint": "Layout · Closes documents and reloads",
+		"leftUnavailableHint": "Left plugin catalog is available in the Plugins workspace",
+		"rightUnavailableHint": "Right inspector is available when viewing a plugin",
+		"collapseBottomPanel": "Collapse console panel"
 	},
 	"appearance": {
 		"label": "Appearance",
@@ -782,7 +785,22 @@
 		"opsBatchStop": "Stop selected",
 		"opsClearSelection": "Clear",
 		"opsNoMatches": "No plugins match the current filters.",
-		"opsBatchDone": "Requested {action} for {count} plugins"
+		"opsBatchDone": "Requested {action} for {count} plugins",
+		"opsSortAsc": "Sort ascending",
+		"opsSortDesc": "Sort descending",
+		"opsSortDefault": "Default (attention first)",
+		"opsFilterColumn": "Filter {column}",
+		"opsAutoStartAll": "All auto-start",
+		"opsAutoStartOn": "Enabled",
+		"opsAutoStartOff": "Disabled",
+		"opsPolicyAll": "All policy sources",
+		"opsPolicySaved": "Saved override",
+		"opsPolicyHost": "Host declaration",
+		"opsPolicyDefault": "Default",
+		"opsSourceAll": "All source kinds",
+		"opsExecAll": "All execution modes",
+		"opsClearFilters": "Clear filters",
+		"opsShowingCount": "Showing {visible} of {total}"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",

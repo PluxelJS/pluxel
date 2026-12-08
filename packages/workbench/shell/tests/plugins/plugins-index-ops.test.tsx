@@ -4,18 +4,20 @@ import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type {
 	PluginControlBatchResult,
+	PluginStatePolicy,
 	PluginStatusSnapshot,
 	RuntimeManagementClient,
 } from '@pluxel/services/management/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, forwardRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createManagementQueryClient, managementQueryKeys } from '../../src/app/managementQuery'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PluginCatalogFilterPreset } from '../../src/app/constants'
+import { createManagementQueryClient, managementQueryKeys } from '../../src/app/managementQuery'
 import { buildPluginOverview } from '../../src/app/plugins/pluginOverviewModel'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
 import { buildPluginLogsHref } from '../../src/workbench/paths'
+import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 import {
 	appliedControl,
 	controlCatalog,
@@ -23,7 +25,6 @@ import {
 	controlStatus,
 	rejectedControl,
 } from '../fixtures/plugin-controls'
-import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 
 const mocks = vi.hoisted(() => ({
 	notifyAndRecord: vi.fn(),
@@ -46,6 +47,8 @@ vi.mock('../../src/app/router/RouterLinkAdapter', () => ({
 
 const { PluginsOperationsView, mapPresetToOpsFilter } =
 	await import('../../src/app/router/routes/_workbench.plugins.index')
+const { default: classes } =
+	await import('../../src/app/router/routes/_workbench.plugins.index.module.css')
 
 function makePlugin(
 	exportName: string,
@@ -91,22 +94,56 @@ beforeAll(() => {
 	prepareNativeWorkbenchDom()
 })
 
+beforeEach(() => {
+	vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+		this: HTMLElement,
+	) {
+		if (this.dataset.hiddenRect === 'true') {
+			return {
+				length: 0,
+				item: () => null,
+				[Symbol.iterator]: function* () {},
+			} as DOMRectList
+		}
+		const rect = new DOMRect(0, 0, 200, 40)
+		return {
+			0: rect,
+			length: 1,
+			item: (index: number) => (index === 0 ? rect : null),
+			[Symbol.iterator]: function* () {
+				yield rect
+			},
+		} as DOMRectList
+	})
+})
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of roots.splice(0)) root.unmount()
 	})
 	document.body.replaceChildren()
 	mocks.notifyAndRecord.mockReset()
+	vi.restoreAllMocks()
 })
 
 async function renderView(options: {
 	plugins: PluginStatusSnapshot[]
 	initialFilter?: PluginCatalogFilterPreset
+	policySelections?: PluginStatePolicy['selections']
 	applyLifecycleCommands?: (
 		commands: readonly { address: PluginNodeAddress; command: 'start' | 'stop' | 'restart' }[],
 	) => Promise<PluginControlBatchResult>
 }) {
-	const catalog = controlCatalog(options.plugins)
+	const baseCatalog = controlCatalog(options.plugins)
+	const catalog = options.policySelections
+		? {
+				...baseCatalog,
+				statePolicy: {
+					...baseCatalog.statePolicy,
+					selections: options.policySelections,
+				},
+			}
+		: baseCatalog
 	const applyLifecycleCommands = vi.fn(
 		options.applyLifecycleCommands ??
 			(async (commands) => ({
@@ -153,6 +190,31 @@ function bodyRows(container: HTMLElement): HTMLTableRowElement[] {
 	return [...container.querySelectorAll<HTMLTableRowElement>('tbody tr')]
 }
 
+function rowNames(container: HTMLElement): string[] {
+	return bodyRows(container).map((row) => row.querySelector('a')?.textContent ?? '')
+}
+
+async function openColumnFilter(container: HTMLElement, columnName: string) {
+	const trigger = container.querySelector<HTMLButtonElement>(
+		`button[aria-label="筛选${columnName}"]`,
+	)!
+	expect(trigger).not.toBeNull()
+	await act(async () => {
+		trigger.click()
+	})
+	return trigger
+}
+
+async function clickPopoverOption(label: string) {
+	const option = [
+		...document.body.querySelectorAll<HTMLButtonElement>(`.${classes.filterOption}`),
+	].find((button) => button.textContent?.includes(label))!
+	expect(option).toBeDefined()
+	await act(async () => {
+		option.click()
+	})
+}
+
 describe('PluginsOperationsView (/plugins operations table)', () => {
 	it('maps catalog filter presets cleanly into table status filters', () => {
 		expect(mapPresetToOpsFilter(undefined)).toBe('all')
@@ -163,7 +225,103 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		expect(mapPresetToOpsFilter('unavailable')).toBe('attention')
 	})
 
-	it('renders plugin rows with detail links, status/attention info, logs href, and filters by status and search', async () => {
+	it('uses a pinned header/toolbar layout with an internal scrollable table container (no outer ScrollArea)', async () => {
+		const alpha = makePlugin('AlphaPlugin', { lifecycleState: 'running' })
+		const { container } = await renderView({ plugins: [alpha] })
+
+		const page = container.querySelector<HTMLElement>(`.${classes.page}`)!
+		expect(page).not.toBeNull()
+		expect(page.dataset.plxHotkeyScope).toBe('plugins-ops')
+		expect(container.querySelector('.mantine-ScrollArea-root')).toBeNull()
+
+		const header = page.querySelector<HTMLElement>(`.${classes.header}`)
+		const toolbar = page.querySelector<HTMLElement>(`.${classes.toolbar}`)
+		const surface = page.querySelector<HTMLElement>(`.${classes.tableSurface}`)
+		const scroll = surface?.querySelector<HTMLElement>(`.${classes.tableScroll}`)
+		const table = scroll?.querySelector('table')
+
+		expect(header?.parentElement).toBe(page)
+		expect(toolbar?.parentElement).toBe(page)
+		expect(surface?.parentElement).toBe(page)
+		expect(scroll).not.toBeNull()
+		expect(table).not.toBeNull()
+		expect(table?.classList.contains(classes.table)).toBe(true)
+	})
+
+	it('sorts rows with attention-first default order and cycles plugin column sort asc -> desc -> default', async () => {
+		const zeta = makePlugin('ZetaPlugin', {
+			lifecycleState: 'running',
+			desiredState: 'running',
+		})
+		const alpha = makePlugin('AlphaPlugin', {
+			lifecycleState: 'stopped',
+			desiredState: 'stopped',
+			autoStart: false,
+		})
+		const middle = makePlugin('MiddlePlugin', {
+			lifecycleState: 'running',
+			desiredState: 'running',
+		})
+		const broken = makePlugin('BrokenPlugin', {
+			lifecycleState: 'stopped',
+			desiredState: 'running',
+			issues: [{ id: '1', code: 'start-failed', message: 'crash' }] as never,
+		})
+
+		const { container } = await renderView({ plugins: [zeta, alpha, middle, broken] })
+
+		// Default order: attention first, then running alphabetically, then stopped alphabetically
+		expect(rowNames(container)).toEqual([
+			'BrokenPlugin',
+			'MiddlePlugin',
+			'ZetaPlugin',
+			'AlphaPlugin',
+		])
+
+		const pluginSortBtn = [
+			...container.querySelectorAll<HTMLButtonElement>(`.${classes.thSortBtn}`),
+		].find((button) => button.textContent?.includes('插件'))!
+		const pluginTh = pluginSortBtn.closest('th')!
+		expect(pluginTh.getAttribute('aria-sort')).toBe('none')
+
+		// Ascending
+		await act(async () => {
+			pluginSortBtn.click()
+		})
+		expect(pluginTh.getAttribute('aria-sort')).toBe('ascending')
+		expect(rowNames(container)).toEqual([
+			'AlphaPlugin',
+			'BrokenPlugin',
+			'MiddlePlugin',
+			'ZetaPlugin',
+		])
+
+		// Descending
+		await act(async () => {
+			pluginSortBtn.click()
+		})
+		expect(pluginTh.getAttribute('aria-sort')).toBe('descending')
+		expect(rowNames(container)).toEqual([
+			'ZetaPlugin',
+			'MiddlePlugin',
+			'BrokenPlugin',
+			'AlphaPlugin',
+		])
+
+		// Back to default (attention first)
+		await act(async () => {
+			pluginSortBtn.click()
+		})
+		expect(pluginTh.getAttribute('aria-sort')).toBe('none')
+		expect(rowNames(container)).toEqual([
+			'BrokenPlugin',
+			'MiddlePlugin',
+			'ZetaPlugin',
+			'AlphaPlugin',
+		])
+	})
+
+	it('filters via Status, Auto-start/Policy, and Source/Execution column popovers, active filter chips, and Clear filters', async () => {
 		const alpha = makePlugin('AlphaPlugin', {
 			packageName: '@acme/alpha',
 			lifecycleState: 'running',
@@ -181,6 +339,12 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 			lifecycleState: 'stopped',
 			desiredState: 'stopped',
 			autoStart: false,
+			execution: {
+				kind: 'native',
+				origin: 'fixed',
+				artifact: { kind: 'built-module' },
+				update: { kind: 'next-start' },
+			},
 		})
 		const broken = makePlugin('BrokenPlugin', {
 			packageName: '@acme/broken',
@@ -190,54 +354,112 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 			issues: [{ id: '1', code: 'start-failed', message: 'port 8080 in use' }] as never,
 		})
 
-		const { container } = await renderView({ plugins: [alpha, beta, broken] })
+		const { container } = await renderView({
+			plugins: [alpha, beta, broken],
+			policySelections: [
+				{
+					target: { field: 'autoStart', node: alpha.address },
+					mode: 'declared-first',
+					source: 'saved',
+					shadowed: false,
+				},
+				{
+					target: { field: 'autoStart', node: beta.address },
+					mode: 'declared-first',
+					source: 'declared',
+					shadowed: false,
+				},
+			],
+		})
 
 		expect(bodyRows(container)).toHaveLength(3)
-		// Detail link & logs link for AlphaPlugin
+		expect(container.textContent).toContain('显示 3 / 3')
+
+		// Detail link, logs link, and blocking attention reason
 		const alphaLink = container.querySelector<HTMLAnchorElement>(
 			`a[href="/plugins/${alpha.route}"]`,
 		)
 		expect(alphaLink?.textContent).toBe('AlphaPlugin')
-		const logsLink = container.querySelector<HTMLAnchorElement>(
-			`a[href="${buildPluginLogsHref(alpha.address)}"]`,
-		)
-		expect(logsLink).not.toBeNull()
-		// Blocking attention reason appears in BrokenPlugin row
+		expect(
+			container.querySelector<HTMLAnchorElement>(`a[href="${buildPluginLogsHref(alpha.address)}"]`),
+		).not.toBeNull()
 		expect(container.textContent).toContain('port 8080 in use')
 
-		// Filter via SegmentedControl: Running
-		const runningRadio = container.querySelector<HTMLInputElement>(
-			'input[type="radio"][value="running"]',
+		// Status column popover -> Running
+		const statusTrigger = await openColumnFilter(container, '状态')
+		await clickPopoverOption('运行中')
+		expect(rowNames(container)).toEqual(['AlphaPlugin'])
+		expect(statusTrigger.dataset.active).toBe('true')
+		expect(container.textContent).toContain('显示 1 / 3')
+		expect(container.querySelector(`.${classes.activeFiltersBar}`)?.textContent).toContain(
+			'状态: 运行中',
+		)
+
+		// Remove Status chip via ×
+		const removeChipBtn = container.querySelector<HTMLButtonElement>(`.${classes.chipRemove}`)!
+		await act(async () => {
+			removeChipBtn.click()
+		})
+		expect(bodyRows(container)).toHaveLength(3)
+		expect(statusTrigger.dataset.active).toBeUndefined()
+
+		// Quick Attention pill toggle
+		const attentionPill = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+			(button) => button.textContent?.includes('需关注') && button.getAttribute('aria-pressed'),
 		)!
 		await act(async () => {
-			runningRadio.click()
+			attentionPill.click()
 		})
-		expect(bodyRows(container)).toHaveLength(1)
-		expect(bodyRows(container)[0]!.textContent).toContain('AlphaPlugin')
+		expect(rowNames(container)).toEqual(['BrokenPlugin'])
+		expect(attentionPill.getAttribute('aria-pressed')).toBe('true')
+		await act(async () => {
+			attentionPill.click()
+		})
+		expect(bodyRows(container)).toHaveLength(3)
 
-		// Filter via SegmentedControl: Attention
-		const attentionRadio = container.querySelector<HTMLInputElement>(
-			'input[type="radio"][value="attention"]',
+		// Auto-start column popover -> Enabled + Saved override
+		const autoStartTrigger = await openColumnFilter(container, '自动启动')
+		await clickPopoverOption('已开启')
+		expect(rowNames(container)).toEqual(['BrokenPlugin', 'AlphaPlugin'])
+		await clickPopoverOption('已保存覆写')
+		expect(rowNames(container)).toEqual(['AlphaPlugin'])
+		expect(autoStartTrigger.dataset.active).toBe('true')
+
+		// Close auto-start popover & click Clear filters
+		await act(async () => {
+			autoStartTrigger.click()
+		})
+		const clearFiltersBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+			b.textContent?.includes('清除筛选'),
 		)!
 		await act(async () => {
-			attentionRadio.click()
+			clearFiltersBtn.click()
 		})
-		expect(bodyRows(container)).toHaveLength(1)
-		expect(bodyRows(container)[0]!.textContent).toContain('BrokenPlugin')
+		expect(bodyRows(container)).toHaveLength(3)
+		expect(container.querySelector(`.${classes.activeFiltersBar}`)).toBeNull()
 
-		// Reset to All and filter by search query matching source path
-		const allRadio = container.querySelector<HTMLInputElement>('input[type="radio"][value="all"]')!
+		// Source column popover -> Source entry + Execution mode (下次启动)
+		const sourceTrigger = await openColumnFilter(container, '来源')
+		await clickPopoverOption('源码')
+		expect(rowNames(container)).toEqual(['BetaPlugin'])
+		await clickPopoverOption('全部来源类型')
+		await clickPopoverOption('定义 HMR')
+		expect(rowNames(container)).toEqual(['AlphaPlugin'])
+		expect(sourceTrigger.dataset.active).toBe('true')
+
+		// Clear filters, then search by source path & empty state & input clear
+		const clearFiltersBtn2 = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+			(b) => b.textContent?.includes('清除筛选'),
+		)!
 		await act(async () => {
-			allRadio.click()
+			clearFiltersBtn2.click()
 		})
 		const searchInput = container.querySelector<HTMLInputElement>('input[placeholder]')!
 		await act(async () => {
 			setInputValue(searchInput, 'src/beta.ts')
 		})
-		expect(bodyRows(container)).toHaveLength(1)
-		expect(bodyRows(container)[0]!.textContent).toContain('BetaPlugin')
+		expect(rowNames(container)).toEqual(['BetaPlugin'])
 
-		// Non-matching search shows empty row, then clear button restores all rows
 		await act(async () => {
 			setInputValue(searchInput, 'does-not-exist')
 		})
@@ -245,14 +467,13 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		expect(container.textContent).toContain('没有匹配的插件')
 
 		const clearBtn = container.querySelector<HTMLButtonElement>('button.plx-inputClear')!
-		expect(clearBtn).not.toBeNull()
 		await act(async () => {
 			clearBtn.click()
 		})
 		expect(bodyRows(container)).toHaveLength(3)
 	})
 
-	it('syncs initialFilter from URL search preset into the active table filter', async () => {
+	it('syncs initialFilter from URL search preset into the active Status column filter', async () => {
 		const healthy = makePlugin('HealthyPlugin', { lifecycleState: 'running' })
 		const failing = makePlugin('FailingPlugin', {
 			lifecycleState: 'stopped',
@@ -265,12 +486,79 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 			initialFilter: 'attention',
 		})
 
-		const attentionRadio = container.querySelector<HTMLInputElement>(
-			'input[type="radio"][value="attention"]',
+		const statusTrigger = container.querySelector<HTMLButtonElement>(
+			'button[aria-label="筛选状态"]',
 		)!
-		expect(attentionRadio.checked).toBe(true)
-		expect(bodyRows(container)).toHaveLength(1)
-		expect(bodyRows(container)[0]!.textContent).toContain('FailingPlugin')
+		expect(statusTrigger.dataset.active).toBe('true')
+		expect(container.querySelector(`.${classes.activeFiltersBar}`)?.textContent).toContain(
+			'状态: 需关注',
+		)
+		expect(rowNames(container)).toEqual(['FailingPlugin'])
+	})
+
+	it('scopes `/` and `Escape` hotkeys via data-plx-hotkey-scope without stealing focus from other panes', async () => {
+		const alpha = makePlugin('AlphaPlugin', { lifecycleState: 'running' })
+		const beta = makePlugin('BetaPlugin', {
+			lifecycleState: 'stopped',
+			desiredState: 'stopped',
+			autoStart: false,
+		})
+
+		const { container } = await renderView({ plugins: [alpha, beta] })
+		const searchInput = container.querySelector<HTMLInputElement>('input[placeholder]')!
+
+		// Focus inside another hotkey scope -> `/` must NOT steal focus
+		const otherScope = document.createElement('div')
+		otherScope.dataset.plxHotkeyScope = 'log-viewer'
+		const otherButton = document.createElement('button')
+		otherScope.appendChild(otherButton)
+		document.body.appendChild(otherScope)
+		otherButton.focus()
+
+		await act(async () => {
+			otherButton.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+		})
+		expect(document.activeElement).toBe(otherButton)
+
+		// Focus inside plugins-ops scope -> `/` focuses search input
+		const page = container.querySelector<HTMLElement>(`.${classes.page}`)!
+		page.tabIndex = -1
+		page.focus()
+		await act(async () => {
+			page.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+		})
+		expect(document.activeElement).toBe(searchInput)
+
+		// Set search, apply a column filter, and select a row -> Escape clears selection first, then search & filters
+		await act(async () => {
+			setInputValue(searchInput, 'Alpha')
+		})
+		await openColumnFilter(container, '状态')
+		await clickPopoverOption('运行中')
+		const rowCheckbox = container.querySelector<HTMLInputElement>(
+			`tbody input[type="checkbox"][aria-label="${alpha.displayName}"]`,
+		)!
+		await act(async () => {
+			rowCheckbox.click()
+		})
+		expect(container.textContent).toContain('已选 1 项')
+		expect(rowNames(container)).toEqual(['AlphaPlugin'])
+
+		// First Escape clears selection only
+		await act(async () => {
+			page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+		})
+		expect(container.textContent).not.toContain('已选 1 项')
+		expect(searchInput.value).toBe('Alpha')
+		expect(rowNames(container)).toEqual(['AlphaPlugin'])
+
+		// Second Escape clears search and active column filters
+		await act(async () => {
+			page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+		})
+		expect(searchInput.value).toBe('')
+		expect(container.querySelector(`.${classes.activeFiltersBar}`)).toBeNull()
+		expect(bodyRows(container)).toHaveLength(2)
 	})
 
 	it('supports multi-select, select-all visible, and executes batch start/restart/stop commands', async () => {

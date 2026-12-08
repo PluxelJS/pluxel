@@ -428,4 +428,68 @@ describe('native Shell interaction contracts', () => {
 			})
 		}
 	})
+
+	it('toggles border_bottom via Mod+J even when document.body has focus', async () => {
+		const { session } = await workspace()
+		await openDocument(session, '/logs')
+		const bottomBorder = () =>
+			session.workbench.model.getNodeById('border_bottom') as BorderNode | undefined
+		expect(bottomBorder()?.isShowing()).toBe(true)
+		expect(bottomBorder()?.getSelected()).toBe(-1)
+
+		// Blur active element so focus falls back to document.body.
+		await act(async () => {
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+		})
+		expect(document.activeElement).toBe(document.body)
+
+		const openEvent = await pressKey(document.body, 'j', { ctrlKey: true, code: 'KeyJ' })
+		expect(openEvent.defaultPrevented).toBe(true)
+		await act(async () => {
+			await vi.waitUntil(() => (bottomBorder()?.getSelected() ?? -1) >= 0)
+		})
+		expect(bottomBorder()?.isShowing()).toBe(true)
+		expect(bottomBorder()?.getSelectedNode()?.getId()).toBe('console-logs')
+
+		const closeEvent = await pressKey(document.body, 'j', { ctrlKey: true, code: 'KeyJ' })
+		expect(closeEvent.defaultPrevented).toBe(true)
+		await act(async () => {
+			await vi.waitUntil(() => bottomBorder()?.getSelected() === -1)
+		})
+		expect(bottomBorder()?.isShowing()).toBe(true)
+	})
+
+	it('shows unavailable reason tooltips when left or right layout controls are disabled', async () => {
+		const { session, container } = await workspace()
+		await openDocument(session, '/logs')
+		const leftToggle = container.querySelector<HTMLButtonElement>('[aria-label="左侧导航"]')!
+		const rightToggle = container.querySelector<HTMLButtonElement>('[aria-label="右侧面板"]')!
+		expect(leftToggle.disabled).toBe(true)
+		expect(rightToggle.disabled).toBe(true)
+
+		const leftWrapper = leftToggle.parentElement!
+		await act(async () => {
+			leftWrapper.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+			leftWrapper.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
+		})
+		await appear('[role="tooltip"]')
+		expect(document.body.textContent).toContain('左侧插件目录仅在插件工作区可用')
+
+		await act(async () => {
+			leftWrapper.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+			leftWrapper.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))
+		})
+
+		const rightWrapper = rightToggle.parentElement!
+		await act(async () => {
+			rightWrapper.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+			rightWrapper.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
+		})
+		await act(async () => {
+			await vi.waitUntil(() =>
+				document.body.textContent?.includes('右侧面板仅在打开插件页面时可用'),
+			)
+		})
+		expect(document.body.textContent).toContain('右侧面板仅在打开插件页面时可用')
+	})
 })

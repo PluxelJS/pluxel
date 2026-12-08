@@ -91,6 +91,7 @@ function validPanelLayout(model: Model) {
 		for (const [side, id] of [
 			['left', 'navigation'],
 			['right', 'plugin-inspector'],
+			['bottom', 'console-logs'],
 		] as const) {
 			const border = model.getNodeById(`border_${side}`)
 			if (!(border instanceof BorderNode) || border.getChildren()[0]?.getId() !== id) return false
@@ -238,7 +239,7 @@ export function defaultWorkspaceLayout(
 			{
 				type: 'border',
 				location: 'bottom',
-				show: false,
+				show: true,
 				size: 280,
 				selected: -1,
 				enableDrop: true,
@@ -463,18 +464,7 @@ export class WorkspaceSession {
 							)
 						}
 						const current = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
-						const show =
-							side === 'bottom'
-								? current.getSelected() >= 0 ||
-									(Boolean(owner) &&
-										current
-											.getChildren()
-											.some(
-												(node) =>
-													node instanceof TabNode &&
-													readPanelIdentity(node.toJson())?.owner === owner,
-											))
-								: this.panelAvailable(side)
+						const show = this.panelAvailable(side)
 						if (current.isShowing() !== show)
 							this.check(
 								await this.workbench.dispatch(
@@ -601,6 +591,7 @@ export class WorkspaceSession {
 				}),
 			),
 		)
+		await this.syncWorkspacePanels()
 	}
 	async toggleBorder(side: 'left' | 'right' | 'bottom') {
 		if (!this.panelAvailable(side)) return
@@ -614,9 +605,7 @@ export class WorkspaceSession {
 			await this.workbench.dispatch(
 				Actions.updateNodeAttributes(id, {
 					selected: nextSelected,
-					...(side === 'bottom'
-						? { show: nextSelected >= 0 || container.getChildren().length > 1 }
-						: {}),
+					...(side === 'bottom' ? { show: true } : {}),
 				}),
 			),
 		)

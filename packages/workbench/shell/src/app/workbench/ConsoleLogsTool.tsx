@@ -18,6 +18,7 @@ import {
 } from '@pluxel/core'
 import {
 	IconAlertTriangle,
+	IconChevronDown,
 	IconExternalLink,
 	IconPlayerPause,
 	IconPlayerPlay,
@@ -57,6 +58,7 @@ export function ConsoleLogsTool() {
 function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddress }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
+	const session = useWorkspaceSession()
 	const navigation = useOptionalWorkspaceNavigation()
 	const { overview } = usePluginOverview()
 	const [scopeMode, setScopeMode] = useState<'all' | 'plugin'>('all')
@@ -122,14 +124,23 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 		<Stack
 			gap={0}
 			h="100%"
-			style={{ minHeight: 0, minWidth: 0, background: 'var(--mantine-color-body)' }}
+			style={{
+				minHeight: 0,
+				minWidth: 0,
+				overflow: 'hidden',
+				background: 'var(--mantine-color-body)',
+			}}
 		>
 			<Group
 				gap="xs"
 				px="xs"
 				py={4}
 				wrap="wrap"
-				style={{ borderBottom: '1px solid var(--plx-border)', background: 'var(--plx-raised)' }}
+				style={{
+					flexShrink: 0,
+					borderBottom: '1px solid var(--plx-border)',
+					background: 'var(--plx-raised)',
+				}}
 			>
 				<SegmentedControl
 					size="xs"
@@ -165,14 +176,14 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 					leftSection={<IconSearch size={12} />}
 					rightSection={
 						query ? (
-							<ActionIcon
-								size="xs"
-								variant="subtle"
+							<button
+								type="button"
+								className="plx-inputClear"
 								aria-label={m['common.clear']({}, opts)}
 								onClick={() => setQuery('')}
 							>
-								<IconX size={11} />
-							</ActionIcon>
+								<IconX size={12} />
+							</button>
 						) : undefined
 					}
 				/>
@@ -227,10 +238,23 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 							</ActionIcon>
 						</Tooltip>
 					)}
+					<Tooltip label={m['layout.collapseBottomPanel']({}, opts)}>
+						<ActionIcon
+							size="sm"
+							variant="subtle"
+							color="gray"
+							aria-label={m['layout.collapseBottomPanel']({}, opts)}
+							onClick={() =>
+								void session.toggleBorder('bottom').catch((cause: unknown) => session.report(cause))
+							}
+						>
+							<IconChevronDown size={14} />
+						</ActionIcon>
+					</Tooltip>
 				</Group>
 			</Group>
 			{error && (
-				<Group px="xs" py={4} gap="xs">
+				<Group px="xs" py={4} gap="xs" style={{ flexShrink: 0 }}>
 					<Text size="xs" c="red">
 						{error}
 					</Text>
@@ -239,9 +263,17 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 					</Button>
 				</Group>
 			)}
-			<div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
+			<div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
 				<div
-					style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}
+					style={{
+						flex: 1,
+						minHeight: 0,
+						minWidth: 0,
+						overflow: 'hidden',
+						position: 'relative',
+						display: 'flex',
+						flexDirection: 'column',
+					}}
 				>
 					<LogList
 						store={filteredView.store}

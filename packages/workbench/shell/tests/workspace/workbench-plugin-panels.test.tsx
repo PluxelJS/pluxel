@@ -296,7 +296,8 @@ describe('independent native plugin panel tabs', () => {
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:bottom_one`])
 		await setOwner(session, id)
 		expect(renderedKeys(container)).toEqual([])
-		expect(border(session, 'bottom').isShowing()).toBe(false)
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
 	})
 	it('restores open native tabs from snapshots but never invents closed tabs', async () => {
 		const { session } = await fixture()
@@ -321,7 +322,8 @@ describe('independent native plugin panel tabs', () => {
 		const freshId = await openDocument(fresh, '/logs')
 		await setOwner(fresh, freshId, east)
 		expect(fresh.isPanelOpen(kept)).toBe(false)
-		expect(border(fresh, 'bottom').isShowing()).toBe(false)
+		expect(border(fresh, 'bottom').isShowing()).toBe(true)
+		expect(border(fresh, 'bottom').getSelected()).toBe(-1)
 	})
 	it('explicitly reopens a changed declaration in its new region and refreshes its title', async () => {
 		const { session, container } = await fixture()
@@ -403,15 +405,53 @@ describe('independent native plugin panel tabs', () => {
 				.map((n) => n.getId()),
 		).toEqual(['console-logs'])
 	})
+	it('rejects snapshots missing console-logs in border_bottom and toggles bottom console while preserving the native strip', async () => {
+		const { session } = await fixture()
+		const broken = structuredClone(session.workbench.createSnapshot())
+		const bottom = broken.layout.borders!.find((item) => item.location === 'bottom')!
+		bottom.children = []
+		expect(() => new WorkspaceSession({ snapshot: broken })).toThrow('工作区布局无法恢复')
+
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+
+		await act(async () => session.toggleBorder('bottom'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+
+		await act(async () => session.toggleBorder('bottom'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+
+		await act(async () => session.toggleTool('console-logs'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+
+		await act(async () => session.toggleTool('console-logs'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+	})
 	it('permits panel reordering only in its declared border and rejects stale or foreign entries', async () => {
 		const { session } = await fixture()
 		const entry = panel('one', 'bottom')
+		const second = panel('two', 'bottom')
 		await open(session, entry)
+		await open(session, second)
+		expect(
+			session.workbench.canDispatch(
+				Actions.moveNode(panelId(second), 'border_bottom', DockLocation.CENTER, 1),
+			),
+		).toBe(true)
 		expect(
 			session.workbench.canDispatch(
 				Actions.moveNode(panelId(entry), 'border_bottom', DockLocation.CENTER, 0),
 			),
-		).toBe(true)
+		).toBe(false)
 		expect(
 			session.workbench.canDispatch(
 				Actions.moveNode(panelId(entry), 'border_right', DockLocation.CENTER, 0),

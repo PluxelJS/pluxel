@@ -5,8 +5,7 @@ import {
 	Button,
 	Checkbox,
 	Group,
-	ScrollArea,
-	SegmentedControl,
+	Popover,
 	Table,
 	Text,
 	TextInput,
@@ -14,6 +13,12 @@ import {
 	Tooltip,
 } from '@mantine/core'
 import {
+	IconArrowDown,
+	IconArrowsSort,
+	IconArrowUp,
+	IconCheck,
+	IconFilter,
+	IconFilterFilled,
 	IconPlayerPlay,
 	IconPlayerStop,
 	IconRotateClockwise,
@@ -24,7 +29,15 @@ import {
 import { pluginNodeIndexKey } from '@pluxel/core'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useContext, useEffect, useMemo, useState } from 'react'
+import {
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react'
 import { EmptyState } from '../../../components'
 import { runtimeErrorMessage, useOptionalRuntimeManagementClient } from '../../../runtime'
 import { buildPluginLogsHref } from '../../../workbench/paths'
@@ -54,6 +67,7 @@ import {
 } from '../../plugins/pluginStatusActions'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { useDocumentWorkspace } from '../../workbench/document'
+import { isActiveHotkeyScope } from '../../workbench/hotkeyScope'
 import { useOptionalWorkspaceSession } from '../../workbench/workspaceContext'
 import { RouterLinkAdapter } from '../RouterLinkAdapter'
 import classes from './_workbench.plugins.index.module.css'
@@ -63,6 +77,14 @@ type PluginsIndexSearch = {
 }
 
 export type OpsStatusFilter = 'all' | 'running' | 'stopped' | 'attention'
+export type OpsAutoStartFilter = 'all' | 'on' | 'off'
+export type OpsPolicyFilter = 'all' | 'saved' | 'declared' | 'default'
+export type OpsSortKey = 'default' | 'plugin' | 'status' | 'autoStart' | 'source'
+export type OpsSortDir = 'asc' | 'desc'
+
+type SortableColumnKey = Exclude<OpsSortKey, 'default'>
+type FilterPopoverKey = 'status' | 'autoStart' | 'source'
+type PolicySourceValue = 'declared' | 'saved' | 'default'
 
 function validatePluginsIndexSearch(search: Record<string, unknown>): PluginsIndexSearch {
 	return isPluginCatalogFilterPreset(search.filter) ? { filter: search.filter } : {}
@@ -83,6 +105,16 @@ export function mapPresetToOpsFilter(filter?: PluginCatalogFilterPreset): OpsSta
 	}
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false
+	if (target.isContentEditable) return true
+	if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true
+	if (target instanceof HTMLInputElement) {
+		return !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(target.type)
+	}
+	return Boolean(target.closest('[contenteditable="true"], [role="textbox"]'))
+}
+
 function statusBadgeColor(status: PluginStatusPresentation['status']): string {
 	switch (status) {
 		case 'running':
@@ -97,8 +129,34 @@ function statusBadgeColor(status: PluginStatusPresentation['status']): string {
 	}
 }
 
+function statusSortRank(status: PluginStatusPresentation['status']): number {
+	switch (status) {
+		case 'error':
+			return 0
+		case 'unavailable':
+			return 1
+		case 'pending':
+			return 2
+		case 'running':
+			return 3
+		case 'stopped':
+			return 4
+	}
+}
+
+function policySortRank(source: PolicySourceValue): number {
+	switch (source) {
+		case 'saved':
+			return 0
+		case 'declared':
+			return 1
+		case 'default':
+			return 2
+	}
+}
+
 function autoStartSourceLabel(
-	source: 'declared' | 'saved' | 'default' | undefined,
+	source: PolicySourceValue | undefined,
 	locale: Locale,
 ): string | null {
 	const opts = { locale }
@@ -114,6 +172,30 @@ function autoStartSourceLabel(
 	}
 }
 
+function policyFilterLabel(filter: Exclude<OpsPolicyFilter, 'all'>, locale: Locale): string {
+	const opts = { locale }
+	switch (filter) {
+		case 'saved':
+			return m['plugin.opsPolicySaved']({}, opts)
+		case 'declared':
+			return m['plugin.opsPolicyHost']({}, opts)
+		case 'default':
+			return m['plugin.opsPolicyDefault']({}, opts)
+	}
+}
+
+function statusFilterLabel(filter: Exclude<OpsStatusFilter, 'all'>, locale: Locale): string {
+	const opts = { locale }
+	switch (filter) {
+		case 'running':
+			return m['plugin.opsStatusRunning']({}, opts)
+		case 'stopped':
+			return m['plugin.opsStatusStopped']({}, opts)
+		case 'attention':
+			return m['plugin.opsStatusAttention']({}, opts)
+	}
+}
+
 function batchActionLabel(command: PluginLifecycleCommand, locale: Locale): string {
 	const opts = { locale }
 	switch (command) {
@@ -124,6 +206,130 @@ function batchActionLabel(command: PluginLifecycleCommand, locale: Locale): stri
 		case 'stop':
 			return m['plugin.stopAction']({}, opts)
 	}
+}
+
+function FilterOptionButton({
+	label,
+	count,
+	active,
+	onClick,
+}: {
+	label: string
+	count?: number
+	active: boolean
+	onClick: () => void
+}) {
+	return (
+		<button
+			type="button"
+			className={classes.filterOption}
+			data-active={active ? 'true' : undefined}
+			aria-pressed={active}
+			onClick={onClick}
+		>
+			<span className={classes.filterOptionLeft}>
+				<span className={classes.filterCheck} aria-hidden>
+					{active ? <IconCheck size={12} /> : null}
+				</span>
+				<span>{label}</span>
+			</span>
+			{count !== undefined ? <span className={classes.filterOptionCount}>{count}</span> : null}
+		</button>
+	)
+}
+
+function ColumnHeaderCell({
+	columnKey,
+	label,
+	sortKey,
+	sortDir,
+	onToggleSort,
+	locale,
+	filter,
+}: {
+	columnKey: SortableColumnKey
+	label: string
+	sortKey: OpsSortKey
+	sortDir: OpsSortDir
+	onToggleSort: (column: SortableColumnKey) => void
+	locale: Locale
+	filter?: ReactNode
+}) {
+	const opts = { locale }
+	const isSorted = sortKey === columnKey
+	const ariaSort = isSorted ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+	const nextSortLabel = !isSorted
+		? m['plugin.opsSortAsc']({}, opts)
+		: sortDir === 'asc'
+			? m['plugin.opsSortDesc']({}, opts)
+			: m['plugin.opsSortDefault']({}, opts)
+	const SortIcon = !isSorted ? IconArrowsSort : sortDir === 'asc' ? IconArrowUp : IconArrowDown
+
+	return (
+		<Table.Th aria-sort={ariaSort}>
+			<div className={classes.thInner}>
+				<Tooltip label={`${label} · ${nextSortLabel}`} openDelay={350}>
+					<button
+						type="button"
+						className={classes.thSortBtn}
+						data-active={isSorted ? 'true' : undefined}
+						aria-label={`${label}: ${nextSortLabel}`}
+						onClick={() => onToggleSort(columnKey)}
+					>
+						<span>{label}</span>
+						<SortIcon size={12} className={classes.sortIcon} aria-hidden />
+					</button>
+				</Tooltip>
+				{filter}
+			</div>
+		</Table.Th>
+	)
+}
+
+function ColumnFilterPopover({
+	columnLabel,
+	active,
+	opened,
+	onChange,
+	locale,
+	children,
+}: {
+	columnLabel: string
+	active: boolean
+	opened: boolean
+	onChange: (next: boolean) => void
+	locale: Locale
+	children: ReactNode
+}) {
+	const filterAriaLabel = m['plugin.opsFilterColumn']({ column: columnLabel }, { locale })
+	return (
+		<Popover
+			opened={opened}
+			onChange={onChange}
+			position="bottom-start"
+			offset={6}
+			shadow="md"
+			withinPortal
+		>
+			<Popover.Target>
+				<ActionIcon
+					size="xs"
+					variant={active ? 'light' : 'subtle'}
+					color={active ? 'brand' : 'gray'}
+					className={classes.thFilterBtn}
+					data-active={active ? 'true' : undefined}
+					aria-label={filterAriaLabel}
+					aria-expanded={opened}
+					onClick={() => onChange(!opened)}
+				>
+					{active ? <IconFilterFilled size={12} /> : <IconFilter size={12} />}
+				</ActionIcon>
+			</Popover.Target>
+			<Popover.Dropdown p={6}>
+				<div className={classes.filterPopover}>{children}</div>
+			</Popover.Dropdown>
+		</Popover>
+	)
 }
 
 function PluginsIndexRoute() {
@@ -167,10 +373,24 @@ export function PluginsOperationsView({
 	const queryClient = useContext(QueryClientContext)
 	const overview = usePluginOverview()
 
+	const rootRef = useRef<HTMLDivElement>(null)
+	const searchInputRef = useRef<HTMLInputElement>(null)
+
 	const [search, setSearch] = useState('')
 	const [statusFilter, setStatusFilter] = useState<OpsStatusFilter>(() =>
 		mapPresetToOpsFilter(initialFilter),
 	)
+	const [autoStartFilter, setAutoStartFilter] = useState<OpsAutoStartFilter>('all')
+	const [policyFilter, setPolicyFilter] = useState<OpsPolicyFilter>('all')
+	const [sourceKindFilter, setSourceKindFilter] = useState<string>('all')
+	const [execModeFilter, setExecModeFilter] = useState<string>('all')
+	const [sort, setSort] = useState<{ key: OpsSortKey; dir: OpsSortDir }>({
+		key: 'default',
+		dir: 'asc',
+	})
+	const sortKey = sort.key
+	const sortDir = sort.dir
+	const [openFilterPopover, setOpenFilterPopover] = useState<FilterPopoverKey | null>(null)
 	const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
 	const [busyRoute, setBusyRoute] = useState<string | null>(null)
 	const [batchBusy, setBatchBusy] = useState(false)
@@ -179,6 +399,62 @@ export function PluginsOperationsView({
 		if (!initialFilter) return
 		setStatusFilter(mapPresetToOpsFilter(initialFilter))
 	}, [initialFilter])
+
+	const clearColumnFilters = useCallback(() => {
+		setStatusFilter('all')
+		setAutoStartFilter('all')
+		setPolicyFilter('all')
+		setSourceKindFilter('all')
+		setExecModeFilter('all')
+	}, [])
+
+	const hasActiveColumnFilters =
+		statusFilter !== 'all' ||
+		autoStartFilter !== 'all' ||
+		policyFilter !== 'all' ||
+		sourceKindFilter !== 'all' ||
+		execModeFilter !== 'all'
+
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			const root = rootRef.current
+			if (!root || !isActiveHotkeyScope(root, event.target)) return
+			if (
+				event.key === '/' &&
+				!event.ctrlKey &&
+				!event.metaKey &&
+				!event.altKey &&
+				!isEditableTarget(event.target)
+			) {
+				event.preventDefault()
+				searchInputRef.current?.focus()
+				searchInputRef.current?.select()
+				return
+			}
+			if (event.key === 'Escape') {
+				if (openFilterPopover !== null) {
+					event.preventDefault()
+					setOpenFilterPopover(null)
+					return
+				}
+				if (selectedRoutes.size > 0) {
+					event.preventDefault()
+					setSelectedRoutes(new Set())
+					return
+				}
+				if (search || hasActiveColumnFilters) {
+					event.preventDefault()
+					setSearch('')
+					clearColumnFilters()
+					if (document.activeElement === searchInputRef.current) {
+						searchInputRef.current?.blur()
+					}
+				}
+			}
+		}
+		window.addEventListener('keydown', onKeyDown)
+		return () => window.removeEventListener('keydown', onKeyDown)
+	}, [clearColumnFilters, hasActiveColumnFilters, openFilterPopover, search, selectedRoutes.size])
 
 	const statuses = useMemo(
 		() => overview.overview?.status.statuses ?? [],
@@ -196,6 +472,7 @@ export function PluginsOperationsView({
 					field: 'autoStart',
 					node: plugin.address,
 				})
+				const autoStartPolicySource: PolicySourceValue = autoStartPolicy?.source ?? 'default'
 				const haystack = [
 					plugin.label,
 					plugin.route,
@@ -207,7 +484,15 @@ export function PluginsOperationsView({
 				]
 					.join(' ')
 					.toLowerCase()
-				return { plugin, presentation, definition, execution, autoStartPolicy, haystack }
+				return {
+					plugin,
+					presentation,
+					definition,
+					execution,
+					autoStartPolicy,
+					autoStartPolicySource,
+					haystack,
+				}
 			}),
 		[locale, statePolicy, statuses],
 	)
@@ -216,26 +501,119 @@ export function PluginsOperationsView({
 		let running = 0
 		let stopped = 0
 		let attention = 0
+		let autoStartOn = 0
+		let autoStartOff = 0
+		let policySaved = 0
+		let policyDeclared = 0
+		let policyDefault = 0
+		const sourceKinds = new Map<string, number>()
+		const execModes = new Map<string, number>()
+
 		for (const row of rows) {
 			if (row.plugin.lifecycleState === 'running') running += 1
 			if (row.plugin.lifecycleState === 'stopped') stopped += 1
 			if (row.presentation.blocking) attention += 1
+			if (row.plugin.autoStart) autoStartOn += 1
+			else autoStartOff += 1
+			if (row.autoStartPolicySource === 'saved') policySaved += 1
+			else if (row.autoStartPolicySource === 'declared') policyDeclared += 1
+			else policyDefault += 1
+			sourceKinds.set(
+				row.definition.kindLabel,
+				(sourceKinds.get(row.definition.kindLabel) ?? 0) + 1,
+			)
+			execModes.set(row.execution.badgeLabel, (execModes.get(row.execution.badgeLabel) ?? 0) + 1)
 		}
-		return { all: rows.length, running, stopped, attention }
+		return {
+			all: rows.length,
+			running,
+			stopped,
+			attention,
+			autoStartOn,
+			autoStartOff,
+			policySaved,
+			policyDeclared,
+			policyDefault,
+			sourceKinds: [...sourceKinds.entries()],
+			execModes: [...execModes.entries()],
+		}
 	}, [rows])
 
 	const normalizedSearch = search.trim().toLowerCase()
-	const filteredRows = useMemo(
-		() =>
-			rows.filter((row) => {
-				if (statusFilter === 'running' && row.plugin.lifecycleState !== 'running') return false
-				if (statusFilter === 'stopped' && row.plugin.lifecycleState !== 'stopped') return false
-				if (statusFilter === 'attention' && !row.presentation.blocking) return false
-				if (normalizedSearch && !row.haystack.includes(normalizedSearch)) return false
-				return true
-			}),
-		[normalizedSearch, rows, statusFilter],
-	)
+	const filteredRows = useMemo(() => {
+		const matched = rows.filter((row) => {
+			if (statusFilter === 'running' && row.plugin.lifecycleState !== 'running') return false
+			if (statusFilter === 'stopped' && row.plugin.lifecycleState !== 'stopped') return false
+			if (statusFilter === 'attention' && !row.presentation.blocking) return false
+			if (autoStartFilter === 'on' && !row.plugin.autoStart) return false
+			if (autoStartFilter === 'off' && row.plugin.autoStart) return false
+			if (policyFilter !== 'all' && row.autoStartPolicySource !== policyFilter) return false
+			if (sourceKindFilter !== 'all' && row.definition.kindLabel !== sourceKindFilter) return false
+			if (execModeFilter !== 'all' && row.execution.badgeLabel !== execModeFilter) return false
+			if (normalizedSearch && !row.haystack.includes(normalizedSearch)) return false
+			return true
+		})
+
+		const direction = sortDir === 'asc' ? 1 : -1
+		return [...matched].sort((a, b) => {
+			const compareName = () =>
+				a.plugin.label.localeCompare(b.plugin.label, locale, { sensitivity: 'base' }) ||
+				a.plugin.route.localeCompare(b.plugin.route)
+			switch (sortKey) {
+				case 'default': {
+					const blockingDiff = (a.presentation.blocking ? 0 : 1) - (b.presentation.blocking ? 0 : 1)
+					if (blockingDiff !== 0) return blockingDiff
+					const statusDiff =
+						statusSortRank(a.presentation.status) - statusSortRank(b.presentation.status)
+					if (statusDiff !== 0) return statusDiff
+					return compareName()
+				}
+				case 'plugin':
+					return compareName() * direction
+				case 'status': {
+					const statusDiff =
+						statusSortRank(a.presentation.status) - statusSortRank(b.presentation.status)
+					return (statusDiff !== 0 ? statusDiff : compareName()) * direction
+				}
+				case 'autoStart': {
+					const enabledDiff = (a.plugin.autoStart ? 0 : 1) - (b.plugin.autoStart ? 0 : 1)
+					if (enabledDiff !== 0) return enabledDiff * direction
+					const policyDiff =
+						policySortRank(a.autoStartPolicySource) - policySortRank(b.autoStartPolicySource)
+					return (policyDiff !== 0 ? policyDiff : compareName()) * direction
+				}
+				case 'source': {
+					const kindDiff = a.definition.kindLabel.localeCompare(b.definition.kindLabel, locale, {
+						sensitivity: 'base',
+					})
+					if (kindDiff !== 0) return kindDiff * direction
+					const execDiff = a.execution.badgeLabel.localeCompare(b.execution.badgeLabel, locale, {
+						sensitivity: 'base',
+					})
+					return (execDiff !== 0 ? execDiff : compareName()) * direction
+				}
+			}
+		})
+	}, [
+		autoStartFilter,
+		execModeFilter,
+		locale,
+		normalizedSearch,
+		policyFilter,
+		rows,
+		sortDir,
+		sortKey,
+		sourceKindFilter,
+		statusFilter,
+	])
+
+	const toggleSort = useCallback((column: SortableColumnKey) => {
+		setSort((current) => {
+			if (current.key !== column) return { key: column, dir: 'asc' }
+			if (current.dir === 'asc') return { key: column, dir: 'desc' }
+			return { key: 'default', dir: 'asc' }
+		})
+	}, [])
 
 	const autoStartStopped = useMemo(
 		() =>
@@ -430,18 +808,113 @@ export function PluginsOperationsView({
 		(plugin) => plugin.availability === 'available',
 	).length
 
+	const activeFilterChips: { key: string; label: string; onRemove: () => void }[] = []
+	if (statusFilter !== 'all') {
+		activeFilterChips.push({
+			key: 'status',
+			label: `${m['plugin.opsColStatus']({}, opts)}: ${statusFilterLabel(statusFilter, locale)}`,
+			onRemove: () => setStatusFilter('all'),
+		})
+	}
+	if (autoStartFilter !== 'all') {
+		activeFilterChips.push({
+			key: 'autoStart',
+			label: `${m['plugin.opsColAutoStart']({}, opts)}: ${
+				autoStartFilter === 'on'
+					? m['plugin.opsAutoStartOn']({}, opts)
+					: m['plugin.opsAutoStartOff']({}, opts)
+			}`,
+			onRemove: () => setAutoStartFilter('all'),
+		})
+	}
+	if (policyFilter !== 'all') {
+		activeFilterChips.push({
+			key: 'policy',
+			label: policyFilterLabel(policyFilter, locale),
+			onRemove: () => setPolicyFilter('all'),
+		})
+	}
+	if (sourceKindFilter !== 'all') {
+		activeFilterChips.push({
+			key: 'sourceKind',
+			label: `${m['plugin.opsColSource']({}, opts)}: ${sourceKindFilter}`,
+			onRemove: () => setSourceKindFilter('all'),
+		})
+	}
+	if (execModeFilter !== 'all') {
+		activeFilterChips.push({
+			key: 'execMode',
+			label: execModeFilter,
+			onRemove: () => setExecModeFilter('all'),
+		})
+	}
+
+	const statusColumnLabel = m['plugin.opsColStatus']({}, opts)
+	const autoStartColumnLabel = m['plugin.opsColAutoStart']({}, opts)
+	const sourceColumnLabel = m['plugin.opsColSource']({}, opts)
+
 	return (
-		<ScrollArea h="100%" type="auto">
-			<div className={classes.page}>
-				<div className={classes.header}>
-					<div>
-						<Title order={2} size="h3">
-							{m['plugin.opsViewTitle']({}, opts)}
-						</Title>
-						<Text size="xs" c="dimmed" mt={2}>
-							{m['plugin.opsViewSubtitle']({}, opts)}
-						</Text>
-					</div>
+		<div ref={rootRef} className={classes.page} data-plx-hotkey-scope="plugins-ops">
+			<div className={classes.header}>
+				<div>
+					<Title order={2} size="h3">
+						{m['plugin.opsViewTitle']({}, opts)}
+					</Title>
+					<Text size="xs" c="dimmed" mt={2}>
+						{m['plugin.opsViewSubtitle']({}, opts)}
+					</Text>
+				</div>
+			</div>
+
+			<div className={classes.toolbar}>
+				<div className={classes.toolbarLeft}>
+					<TextInput
+						ref={searchInputRef}
+						size="xs"
+						className={classes.searchInput}
+						value={search}
+						onChange={(event) => setSearch(event.currentTarget.value)}
+						placeholder={m['plugin.opsSearchPlaceholder']({}, opts)}
+						aria-label={m['plugin.opsSearchPlaceholder']({}, opts)}
+						leftSection={<IconSearch size={13} />}
+						rightSection={
+							search ? (
+								<button
+									type="button"
+									className="plx-inputClear"
+									aria-label={m['common.clear']({}, opts)}
+									onClick={() => setSearch('')}
+								>
+									<IconX size={12} />
+								</button>
+							) : undefined
+						}
+					/>
+					{counts.attention > 0 && (
+						<Button
+							size="compact-xs"
+							variant={statusFilter === 'attention' ? 'filled' : 'light'}
+							color="red"
+							aria-pressed={statusFilter === 'attention'}
+							onClick={() =>
+								setStatusFilter((current) => (current === 'attention' ? 'all' : 'attention'))
+							}
+						>
+							<span className={classes.filterLabel}>
+								<span>{m['plugin.opsStatusAttention']({}, opts)}</span>
+								<span className={classes.filterCount}>{counts.attention}</span>
+							</span>
+						</Button>
+					)}
+				</div>
+
+				<div className={classes.toolbarRight}>
+					<span className={classes.showingCount}>
+						{m['plugin.opsShowingCount'](
+							{ visible: filteredRows.length, total: statuses.length },
+							opts,
+						)}
+					</span>
 					{management && autoStartStopped.length > 0 && (
 						<Button
 							size="compact-xs"
@@ -455,339 +928,469 @@ export function PluginsOperationsView({
 						</Button>
 					)}
 				</div>
+			</div>
 
-				<div className={classes.toolbar}>
-					<div className={classes.toolbarLeft}>
-						<TextInput
-							size="xs"
-							className={classes.searchInput}
-							value={search}
-							onChange={(event) => setSearch(event.currentTarget.value)}
-							placeholder={m['plugin.opsSearchPlaceholder']({}, opts)}
-							aria-label={m['plugin.opsSearchPlaceholder']({}, opts)}
-							leftSection={<IconSearch size={13} />}
-							rightSection={
-								search ? (
-									<button
-										type="button"
-										className="plx-inputClear"
-										aria-label={m['common.clear']({}, opts)}
-										onClick={() => setSearch('')}
-									>
-										<IconX size={12} />
-									</button>
-								) : undefined
-							}
-						/>
-						<SegmentedControl
-							size="xs"
-							value={statusFilter}
-							onChange={(value) => setStatusFilter(value as OpsStatusFilter)}
-							data={[
-								{
-									value: 'all',
-									label: (
-										<span className={classes.filterLabel}>
-											<span>{m['plugin.opsStatusAll']({}, opts)}</span>
-											<span className={classes.filterCount}>{counts.all}</span>
-										</span>
-									),
-								},
-								{
-									value: 'running',
-									label: (
-										<span className={classes.filterLabel}>
-											<span>{m['plugin.opsStatusRunning']({}, opts)}</span>
-											<span className={classes.filterCount}>{counts.running}</span>
-										</span>
-									),
-								},
-								{
-									value: 'stopped',
-									label: (
-										<span className={classes.filterLabel}>
-											<span>{m['plugin.opsStatusStopped']({}, opts)}</span>
-											<span className={classes.filterCount}>{counts.stopped}</span>
-										</span>
-									),
-								},
-								{
-									value: 'attention',
-									label: (
-										<span className={classes.filterLabel}>
-											<span>{m['plugin.opsStatusAttention']({}, opts)}</span>
-											<span className={classes.filterCount}>{counts.attention}</span>
-										</span>
-									),
-								},
-							]}
-						/>
-					</div>
+			{activeFilterChips.length > 0 && (
+				<div className={classes.activeFiltersBar}>
+					{activeFilterChips.map((chip) => (
+						<span key={chip.key} className={classes.filterChip}>
+							<span>{chip.label}</span>
+							<button
+								type="button"
+								className={classes.chipRemove}
+								aria-label={`${m['common.clear']({}, opts)}: ${chip.label}`}
+								onClick={chip.onRemove}
+							>
+								<IconX size={11} />
+							</button>
+						</span>
+					))}
+					<Button size="compact-xs" variant="subtle" color="gray" onClick={clearColumnFilters}>
+						{m['plugin.opsClearFilters']({}, opts)}
+					</Button>
 				</div>
+			)}
 
-				{selectedPlugins.length > 0 && (
-					<div
-						className={classes.batchBar}
-						role="region"
-						aria-label={m['plugin.opsViewTitle']({}, opts)}
-					>
-						<Text size="xs" fw={650}>
-							{m['plugin.opsSelectedCount']({ count: selectedPlugins.length }, opts)}
-						</Text>
-						<Group gap="xs" wrap="wrap">
-							<Button
-								size="compact-xs"
-								variant="light"
-								color="teal"
-								loading={batchBusy}
-								disabled={!management || availableSelectedCount === 0}
-								leftSection={<IconPlayerPlay size={12} />}
-								onClick={() => void runBatchCommand('start')}
-							>
-								{m['plugin.opsBatchStart']({}, opts)}
-							</Button>
-							<Button
-								size="compact-xs"
-								variant="light"
-								color="blue"
-								loading={batchBusy}
-								disabled={!management || availableSelectedCount === 0}
-								leftSection={<IconRotateClockwise size={12} />}
-								onClick={() => void runBatchCommand('restart')}
-							>
-								{m['plugin.opsBatchRestart']({}, opts)}
-							</Button>
-							<Button
-								size="compact-xs"
-								variant="light"
-								color="red"
-								loading={batchBusy}
-								disabled={!management}
-								leftSection={<IconPlayerStop size={12} />}
-								onClick={() => void runBatchCommand('stop')}
-							>
-								{m['plugin.opsBatchStop']({}, opts)}
-							</Button>
-							<Button
-								size="compact-xs"
-								variant="subtle"
-								color="gray"
-								disabled={batchBusy}
-								onClick={() => setSelectedRoutes(new Set())}
-							>
-								{m['plugin.opsClearSelection']({}, opts)}
-							</Button>
-						</Group>
-					</div>
-				)}
-
-				<div className={classes.tableSurface}>
-					<Table.ScrollContainer minWidth={840}>
-						<Table
-							className={classes.table}
-							highlightOnHover
-							verticalSpacing={7}
-							horizontalSpacing="sm"
+			{selectedPlugins.length > 0 && (
+				<div
+					className={classes.batchBar}
+					role="region"
+					aria-label={m['plugin.opsViewTitle']({}, opts)}
+				>
+					<Text size="xs" fw={650}>
+						{m['plugin.opsSelectedCount']({ count: selectedPlugins.length }, opts)}
+					</Text>
+					<Group gap="xs" wrap="wrap">
+						<Button
+							size="compact-xs"
+							variant="light"
+							color="teal"
+							loading={batchBusy}
+							disabled={!management || availableSelectedCount === 0}
+							leftSection={<IconPlayerPlay size={12} />}
+							onClick={() => void runBatchCommand('start')}
 						>
-							<Table.Thead>
-								<Table.Tr>
-									<Table.Th className={classes.checkboxCol}>
-										<Checkbox
-											size="xs"
-											checked={allVisibleSelected}
-											indeterminate={someVisibleSelected}
-											disabled={filteredRows.length === 0}
-											aria-label={m['plugin.opsStatusAll']({}, opts)}
-											onChange={toggleAllVisible}
-										/>
-									</Table.Th>
-									<Table.Th>{m['plugin.opsColPlugin']({}, opts)}</Table.Th>
-									<Table.Th>{m['plugin.opsColStatus']({}, opts)}</Table.Th>
-									<Table.Th>{m['plugin.opsColAutoStart']({}, opts)}</Table.Th>
-									<Table.Th>{m['plugin.opsColSource']({}, opts)}</Table.Th>
-									<Table.Th className={classes.actionsCol}>
-										{m['plugin.opsColActions']({}, opts)}
-									</Table.Th>
-								</Table.Tr>
-							</Table.Thead>
-							<Table.Tbody>
-								{filteredRows.length === 0 ? (
-									<Table.Tr>
-										<Table.Td colSpan={6} className={classes.emptyCell}>
-											{m['plugin.opsNoMatches']({}, opts)}
-										</Table.Td>
-									</Table.Tr>
-								) : (
-									filteredRows.map(
-										({ plugin, presentation, definition, execution, autoStartPolicy }) => {
-											const isSelected = selectedRoutes.has(plugin.route)
-											const isRunning = plugin.lifecycleState === 'running'
-											const canControl = Boolean(management && plugin.availability === 'available')
-											const sourceHint = autoStartSourceLabel(autoStartPolicy?.source, locale)
-											const logsHref = buildPluginLogsHref(plugin.address)
-											const subtext =
-												definition.compactLabel && definition.compactLabel !== plugin.label
-													? definition.compactLabel
-													: plugin.route
+							{m['plugin.opsBatchStart']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="light"
+							color="blue"
+							loading={batchBusy}
+							disabled={!management || availableSelectedCount === 0}
+							leftSection={<IconRotateClockwise size={12} />}
+							onClick={() => void runBatchCommand('restart')}
+						>
+							{m['plugin.opsBatchRestart']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="light"
+							color="red"
+							loading={batchBusy}
+							disabled={!management}
+							leftSection={<IconPlayerStop size={12} />}
+							onClick={() => void runBatchCommand('stop')}
+						>
+							{m['plugin.opsBatchStop']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="subtle"
+							color="gray"
+							disabled={batchBusy}
+							onClick={() => setSelectedRoutes(new Set())}
+						>
+							{m['plugin.opsClearSelection']({}, opts)}
+						</Button>
+					</Group>
+				</div>
+			)}
 
-											return (
-												<Table.Tr
-													key={plugin.route}
-													className={classes.row}
-													data-selected={isSelected ? 'true' : undefined}
-												>
-													<Table.Td className={classes.checkboxCol}>
-														<Checkbox
-															size="xs"
-															checked={isSelected}
-															aria-label={plugin.label}
-															onChange={() => toggleRow(plugin.route)}
+			<div className={classes.tableSurface}>
+				<div className={classes.tableScroll}>
+					<Table
+						className={classes.table}
+						highlightOnHover
+						verticalSpacing={7}
+						horizontalSpacing="sm"
+					>
+						<Table.Thead>
+							<Table.Tr>
+								<Table.Th className={classes.checkboxCol}>
+									<Checkbox
+										size="xs"
+										checked={allVisibleSelected}
+										indeterminate={someVisibleSelected}
+										disabled={filteredRows.length === 0}
+										aria-label={m['plugin.opsStatusAll']({}, opts)}
+										onChange={toggleAllVisible}
+									/>
+								</Table.Th>
+								<ColumnHeaderCell
+									columnKey="plugin"
+									label={m['plugin.opsColPlugin']({}, opts)}
+									sortKey={sortKey}
+									sortDir={sortDir}
+									onToggleSort={toggleSort}
+									locale={locale}
+								/>
+								<ColumnHeaderCell
+									columnKey="status"
+									label={statusColumnLabel}
+									sortKey={sortKey}
+									sortDir={sortDir}
+									onToggleSort={toggleSort}
+									locale={locale}
+									filter={
+										<ColumnFilterPopover
+											columnLabel={statusColumnLabel}
+											active={statusFilter !== 'all'}
+											opened={openFilterPopover === 'status'}
+											onChange={(next) => setOpenFilterPopover(next ? 'status' : null)}
+											locale={locale}
+										>
+											<div className={classes.filterSection}>
+												<FilterOptionButton
+													label={m['plugin.opsStatusAll']({}, opts)}
+													count={counts.all}
+													active={statusFilter === 'all'}
+													onClick={() => {
+														setStatusFilter('all')
+														setOpenFilterPopover(null)
+													}}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsStatusRunning']({}, opts)}
+													count={counts.running}
+													active={statusFilter === 'running'}
+													onClick={() => {
+														setStatusFilter('running')
+														setOpenFilterPopover(null)
+													}}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsStatusStopped']({}, opts)}
+													count={counts.stopped}
+													active={statusFilter === 'stopped'}
+													onClick={() => {
+														setStatusFilter('stopped')
+														setOpenFilterPopover(null)
+													}}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsStatusAttention']({}, opts)}
+													count={counts.attention}
+													active={statusFilter === 'attention'}
+													onClick={() => {
+														setStatusFilter('attention')
+														setOpenFilterPopover(null)
+													}}
+												/>
+											</div>
+										</ColumnFilterPopover>
+									}
+								/>
+								<ColumnHeaderCell
+									columnKey="autoStart"
+									label={autoStartColumnLabel}
+									sortKey={sortKey}
+									sortDir={sortDir}
+									onToggleSort={toggleSort}
+									locale={locale}
+									filter={
+										<ColumnFilterPopover
+											columnLabel={autoStartColumnLabel}
+											active={autoStartFilter !== 'all' || policyFilter !== 'all'}
+											opened={openFilterPopover === 'autoStart'}
+											onChange={(next) => setOpenFilterPopover(next ? 'autoStart' : null)}
+											locale={locale}
+										>
+											<div className={classes.filterSection}>
+												<FilterOptionButton
+													label={m['plugin.opsAutoStartAll']({}, opts)}
+													count={counts.all}
+													active={autoStartFilter === 'all'}
+													onClick={() => setAutoStartFilter('all')}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsAutoStartOn']({}, opts)}
+													count={counts.autoStartOn}
+													active={autoStartFilter === 'on'}
+													onClick={() => setAutoStartFilter('on')}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsAutoStartOff']({}, opts)}
+													count={counts.autoStartOff}
+													active={autoStartFilter === 'off'}
+													onClick={() => setAutoStartFilter('off')}
+												/>
+											</div>
+											<div className={classes.filterDivider} />
+											<div className={classes.filterSection}>
+												<FilterOptionButton
+													label={m['plugin.opsPolicyAll']({}, opts)}
+													count={counts.all}
+													active={policyFilter === 'all'}
+													onClick={() => setPolicyFilter('all')}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsPolicySaved']({}, opts)}
+													count={counts.policySaved}
+													active={policyFilter === 'saved'}
+													onClick={() => setPolicyFilter('saved')}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsPolicyHost']({}, opts)}
+													count={counts.policyDeclared}
+													active={policyFilter === 'declared'}
+													onClick={() => setPolicyFilter('declared')}
+												/>
+												<FilterOptionButton
+													label={m['plugin.opsPolicyDefault']({}, opts)}
+													count={counts.policyDefault}
+													active={policyFilter === 'default'}
+													onClick={() => setPolicyFilter('default')}
+												/>
+											</div>
+										</ColumnFilterPopover>
+									}
+								/>
+								<ColumnHeaderCell
+									columnKey="source"
+									label={sourceColumnLabel}
+									sortKey={sortKey}
+									sortDir={sortDir}
+									onToggleSort={toggleSort}
+									locale={locale}
+									filter={
+										<ColumnFilterPopover
+											columnLabel={sourceColumnLabel}
+											active={sourceKindFilter !== 'all' || execModeFilter !== 'all'}
+											opened={openFilterPopover === 'source'}
+											onChange={(next) => setOpenFilterPopover(next ? 'source' : null)}
+											locale={locale}
+										>
+											<div className={classes.filterSection}>
+												<FilterOptionButton
+													label={m['plugin.opsSourceAll']({}, opts)}
+													count={counts.all}
+													active={sourceKindFilter === 'all'}
+													onClick={() => setSourceKindFilter('all')}
+												/>
+												{counts.sourceKinds.map(([kindLabel, count]) => (
+													<FilterOptionButton
+														key={kindLabel}
+														label={kindLabel}
+														count={count}
+														active={sourceKindFilter === kindLabel}
+														onClick={() => setSourceKindFilter(kindLabel)}
+													/>
+												))}
+											</div>
+											<div className={classes.filterDivider} />
+											<div className={classes.filterSection}>
+												<FilterOptionButton
+													label={m['plugin.opsExecAll']({}, opts)}
+													count={counts.all}
+													active={execModeFilter === 'all'}
+													onClick={() => setExecModeFilter('all')}
+												/>
+												{counts.execModes.map(([badgeLabel, count]) => (
+													<FilterOptionButton
+														key={badgeLabel}
+														label={badgeLabel}
+														count={count}
+														active={execModeFilter === badgeLabel}
+														onClick={() => setExecModeFilter(badgeLabel)}
+													/>
+												))}
+											</div>
+										</ColumnFilterPopover>
+									}
+								/>
+								<Table.Th className={classes.actionsCol}>
+									{m['plugin.opsColActions']({}, opts)}
+								</Table.Th>
+							</Table.Tr>
+						</Table.Thead>
+						<Table.Tbody>
+							{filteredRows.length === 0 ? (
+								<Table.Tr>
+									<Table.Td colSpan={6} className={classes.emptyCell}>
+										{m['plugin.opsNoMatches']({}, opts)}
+									</Table.Td>
+								</Table.Tr>
+							) : (
+								filteredRows.map(
+									({ plugin, presentation, definition, execution, autoStartPolicy }) => {
+										const isSelected = selectedRoutes.has(plugin.route)
+										const isRunning = plugin.lifecycleState === 'running'
+										const canControl = Boolean(management && plugin.availability === 'available')
+										const sourceHint = autoStartSourceLabel(autoStartPolicy?.source, locale)
+										const logsHref = buildPluginLogsHref(plugin.address)
+										const subtext =
+											definition.compactLabel && definition.compactLabel !== plugin.label
+												? definition.compactLabel
+												: plugin.route
+
+										return (
+											<Table.Tr
+												key={plugin.route}
+												className={classes.row}
+												data-selected={isSelected ? 'true' : undefined}
+											>
+												<Table.Td className={classes.checkboxCol}>
+													<Checkbox
+														size="xs"
+														checked={isSelected}
+														aria-label={plugin.label}
+														onChange={() => toggleRow(plugin.route)}
+													/>
+												</Table.Td>
+												<Table.Td>
+													<div className={classes.pluginCell}>
+														<span
+															className={classes.statusDot}
+															data-status={presentation.status}
+															aria-hidden
 														/>
-													</Table.Td>
-													<Table.Td>
-														<div className={classes.pluginCell}>
-															<span
-																className={classes.statusDot}
-																data-status={presentation.status}
-																aria-hidden
-															/>
-															<div className={classes.pluginMeta}>
-																<RouterLinkAdapter
-																	to={`/plugins/${plugin.route}`}
-																	className={classes.pluginLink}
-																>
-																	{plugin.label}
-																</RouterLinkAdapter>
-																<span className={classes.pluginSubtext} title={plugin.route}>
-																	{subtext}
-																</span>
-															</div>
+														<div className={classes.pluginMeta}>
+															<RouterLinkAdapter
+																to={`/plugins/${plugin.route}`}
+																className={classes.pluginLink}
+															>
+																{plugin.label}
+															</RouterLinkAdapter>
+															<span className={classes.pluginSubtext} title={plugin.route}>
+																{subtext}
+															</span>
 														</div>
-													</Table.Td>
-													<Table.Td>
-														<div className={classes.statusCell}>
-															<div>
-																<Badge
-																	size="xs"
-																	variant="light"
-																	color={statusBadgeColor(presentation.status)}
-																>
-																	{presentation.label}
-																</Badge>
-															</div>
-															{presentation.blocking && presentation.attention?.message && (
-																<span
-																	className={classes.attentionReason}
-																	data-tone={presentation.attention.tone}
-																	title={presentation.attention.message}
-																>
-																	{presentation.attention.message}
-																</span>
-															)}
-														</div>
-													</Table.Td>
-													<Table.Td className={classes.metaCol}>
-														<div className={classes.metaStack}>
+													</div>
+												</Table.Td>
+												<Table.Td>
+													<div className={classes.statusCell}>
+														<div>
 															<Badge
 																size="xs"
-																variant={plugin.autoStart ? 'light' : 'outline'}
-																color={plugin.autoStart ? 'blue' : 'gray'}
+																variant="light"
+																color={statusBadgeColor(presentation.status)}
+															>
+																{presentation.label}
+															</Badge>
+														</div>
+														{presentation.blocking && presentation.attention?.message && (
+															<span
+																className={classes.attentionReason}
+																data-tone={presentation.attention.tone}
+																title={presentation.attention.message}
+															>
+																{presentation.attention.message}
+															</span>
+														)}
+													</div>
+												</Table.Td>
+												<Table.Td className={classes.metaCol}>
+													<div className={classes.metaStack}>
+														<Badge
+															size="xs"
+															variant={plugin.autoStart ? 'light' : 'outline'}
+															color={plugin.autoStart ? 'blue' : 'gray'}
+															className={classes.metaBadge}
+														>
+															{plugin.autoStart
+																? m['plugin.summaryAutoStartOn']({}, opts)
+																: m['plugin.summaryAutoStartOff']({}, opts)}
+														</Badge>
+														{sourceHint && (
+															<span className={classes.metaSubtext}>{sourceHint}</span>
+														)}
+													</div>
+												</Table.Td>
+												<Table.Td className={classes.metaCol}>
+													<div className={classes.metaStack}>
+														{plugin.execution.kind !== 'unreported' ? (
+															<Badge
+																size="xs"
+																variant="light"
+																color={execution.badgeTone}
 																className={classes.metaBadge}
 															>
-																{plugin.autoStart
-																	? m['plugin.summaryAutoStartOn']({}, opts)
-																	: m['plugin.summaryAutoStartOff']({}, opts)}
+																{execution.badgeLabel}
 															</Badge>
-															{sourceHint && (
-																<span className={classes.metaSubtext}>{sourceHint}</span>
-															)}
-														</div>
-													</Table.Td>
-													<Table.Td className={classes.metaCol}>
-														<div className={classes.metaStack}>
-															{plugin.execution.kind !== 'unreported' ? (
-																<Badge
-																	size="xs"
-																	variant="light"
-																	color={execution.badgeTone}
-																	className={classes.metaBadge}
-																>
-																	{execution.badgeLabel}
-																</Badge>
-															) : null}
-															<span className={classes.metaSubtext}>{definition.kindLabel}</span>
-														</div>
-													</Table.Td>
-													<Table.Td className={classes.actionsCol}>
-														<div className={classes.actionsGroup}>
-															<Tooltip
-																label={
-																	isRunning
-																		? m['plugin.restartAction']({}, opts)
-																		: m['plugin.startAction']({}, opts)
-																}
+														) : null}
+														<span className={classes.metaSubtext}>{definition.kindLabel}</span>
+													</div>
+												</Table.Td>
+												<Table.Td className={classes.actionsCol}>
+													<div className={classes.actionsGroup}>
+														<Tooltip
+															label={
+																isRunning
+																	? m['plugin.restartAction']({}, opts)
+																	: m['plugin.startAction']({}, opts)
+															}
+														>
+															<ActionIcon
+																size="sm"
+																variant="subtle"
+																color={isRunning ? 'blue' : 'teal'}
+																disabled={!canControl || batchBusy}
+																loading={busyRoute === plugin.route}
+																aria-label={`${plugin.label}: ${isRunning ? m['plugin.restartAction']({}, opts) : m['plugin.startAction']({}, opts)}`}
+																onClick={() => void runOne(plugin)}
 															>
+																{isRunning ? (
+																	<IconRotateClockwise size={14} />
+																) : (
+																	<IconPlayerPlay size={14} />
+																)}
+															</ActionIcon>
+														</Tooltip>
+														<Tooltip label={m['plugin.openLogs']({}, opts)}>
+															{navigation ? (
 																<ActionIcon
 																	size="sm"
 																	variant="subtle"
-																	color={isRunning ? 'blue' : 'teal'}
-																	disabled={!canControl || batchBusy}
-																	loading={busyRoute === plugin.route}
-																	aria-label={`${plugin.label}: ${isRunning ? m['plugin.restartAction']({}, opts) : m['plugin.startAction']({}, opts)}`}
-																	onClick={() => void runOne(plugin)}
+																	color="gray"
+																	aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
+																	onClick={() =>
+																		navigation.openTab({
+																			path: logsHref,
+																			title: m['plugin.logsTabTitle'](
+																				{ label: plugin.label },
+																				opts,
+																			),
+																		})
+																	}
 																>
-																	{isRunning ? (
-																		<IconRotateClockwise size={14} />
-																	) : (
-																		<IconPlayerPlay size={14} />
-																	)}
+																	<IconTerminal2 size={14} />
 																</ActionIcon>
-															</Tooltip>
-															<Tooltip label={m['plugin.openLogs']({}, opts)}>
-																{navigation ? (
-																	<ActionIcon
-																		size="sm"
-																		variant="subtle"
-																		color="gray"
-																		aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
-																		onClick={() =>
-																			navigation.openTab({
-																				path: logsHref,
-																				title: m['plugin.logsTabTitle'](
-																					{ label: plugin.label },
-																					opts,
-																				),
-																			})
-																		}
-																	>
-																		<IconTerminal2 size={14} />
-																	</ActionIcon>
-																) : (
-																	<ActionIcon
-																		component={RouterLinkAdapter}
-																		to={logsHref}
-																		size="sm"
-																		variant="subtle"
-																		color="gray"
-																		aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
-																	>
-																		<IconTerminal2 size={14} />
-																	</ActionIcon>
-																)}
-															</Tooltip>
-														</div>
-													</Table.Td>
-												</Table.Tr>
-											)
-										},
-									)
-								)}
-							</Table.Tbody>
-						</Table>
-					</Table.ScrollContainer>
+															) : (
+																<ActionIcon
+																	component={RouterLinkAdapter}
+																	to={logsHref}
+																	size="sm"
+																	variant="subtle"
+																	color="gray"
+																	aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
+																>
+																	<IconTerminal2 size={14} />
+																</ActionIcon>
+															)}
+														</Tooltip>
+													</div>
+												</Table.Td>
+											</Table.Tr>
+										)
+									},
+								)
+							)}
+						</Table.Tbody>
+					</Table>
 				</div>
 			</div>
-		</ScrollArea>
+		</div>
 	)
 }
 

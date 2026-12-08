@@ -65,7 +65,10 @@
 		"maximize": "最大化或还原活动容器",
 		"reset": "恢复默认布局",
 		"resetMenu": "恢复默认布局（关闭文档并重新载入）",
-		"resetHint": "布局 · 关闭文档并重新载入"
+		"resetHint": "布局 · 关闭文档并重新载入",
+		"leftUnavailableHint": "左侧插件目录仅在插件工作区可用",
+		"rightUnavailableHint": "右侧面板仅在打开插件页面时可用",
+		"collapseBottomPanel": "收起底部控制台"
 	},
 	"appearance": {
 		"label": "外观",
@@ -773,7 +776,22 @@
 		"opsBatchStop": "批量停止",
 		"opsClearSelection": "清空选择",
 		"opsNoMatches": "没有匹配的插件。",
-		"opsBatchDone": "已对 {count} 个插件发送{action}指令"
+		"opsBatchDone": "已对 {count} 个插件发送{action}指令",
+		"opsSortAsc": "升序",
+		"opsSortDesc": "降序",
+		"opsSortDefault": "默认（异常优先）",
+		"opsFilterColumn": "筛选{column}",
+		"opsAutoStartAll": "全部自启状态",
+		"opsAutoStartOn": "已开启",
+		"opsAutoStartOff": "已关闭",
+		"opsPolicyAll": "全部策略来源",
+		"opsPolicySaved": "已保存覆写",
+		"opsPolicyHost": "宿主声明",
+		"opsPolicyDefault": "默认值",
+		"opsSourceAll": "全部来源类型",
+		"opsExecAll": "全部执行方式",
+		"opsClearFilters": "清除筛选",
+		"opsShowingCount": "显示 {visible} / {total}"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",

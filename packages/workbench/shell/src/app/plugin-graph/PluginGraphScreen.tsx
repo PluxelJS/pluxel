@@ -190,8 +190,14 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	return (
 		<div className="plx-pluginGraphPage">
 			<Box className="plx-pluginGraphToolbar">
-				<Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-					<Stack gap={4}>
+				<Group
+					className="plx-pluginGraphToolbar__row"
+					justify="space-between"
+					align="center"
+					wrap="wrap"
+					gap="xs"
+				>
+					<Stack gap={2} className="plx-pluginGraphToolbar__heading">
 						<Group gap="xs" wrap="wrap">
 							<Text fw={650}>{m['nav.pages.pluginGraph']({}, opts)}</Text>
 							<Badge variant="light" color="gray">
@@ -261,7 +267,73 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 							{m['graph.edgesPointFromProviderTo']({}, { locale })}
 						</Text>
 					</Stack>
-					<Group gap="xs" wrap="wrap">
+					<Group className="plx-pluginGraphToolbar__controls" gap="xs" wrap="wrap" align="center">
+						<Box className="plx-pluginGraphSearch">
+							<TextInput
+								size="xs"
+								value={search}
+								onChange={(event) => setSearch(event.currentTarget.value)}
+								leftSection={<IconSearch size={14} />}
+								rightSection={
+									search ? (
+										<ActionIcon
+											size="xs"
+											variant="subtle"
+											aria-label={m['graph.clearSearch']({}, opts)}
+											onClick={() => setSearch('')}
+										>
+											<IconX size={13} />
+										</ActionIcon>
+									) : undefined
+								}
+								placeholder={m['graph.searchPlaceholder']({}, opts)}
+								aria-label={m['graph.searchAria']({}, opts)}
+								onKeyDown={(event) => {
+									if (searchResults.length === 0) return
+									if (event.key === 'ArrowDown') {
+										event.preventDefault()
+										setSearchActiveIdx((prev) => (prev + 1) % searchResults.length)
+									} else if (event.key === 'ArrowUp') {
+										event.preventDefault()
+										setSearchActiveIdx(
+											(prev) => (prev - 1 + searchResults.length) % searchResults.length,
+										)
+									} else if (event.key === 'Enter') {
+										event.preventDefault()
+										const chosen = searchResults[searchActiveIdx] ?? searchResults[0]
+										if (chosen) {
+											setManualSelectionKey({ kind: 'node', id: chosen.id })
+											setSearch('')
+										}
+									} else if (event.key === 'Escape') {
+										event.preventDefault()
+										setSearch('')
+									}
+								}}
+							/>
+							{searchResults.length > 0 ? (
+								<Paper withBorder shadow="md" className="plx-pluginGraphSearch__results">
+									{searchResults.map((node, idx) => (
+										<Button
+											key={node.id}
+											variant={idx === searchActiveIdx ? 'light' : 'subtle'}
+											color={idx === searchActiveIdx ? undefined : 'gray'}
+											fullWidth
+											justify="space-between"
+											onClick={() => {
+												setManualSelectionKey({ kind: 'node', id: node.id })
+												setSearch('')
+											}}
+										>
+											<span>{node.label}</span>
+											<Text component="span" size="xs" c="dimmed" truncate>
+												{node.reference}
+											</Text>
+										</Button>
+									))}
+								</Paper>
+							) : null}
+						</Box>
 						<SegmentedControl
 							size="xs"
 							aria-label={m['graph.dependencyGraphView']({}, { locale })}
@@ -300,71 +372,6 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 						</Tooltip>
 					</Group>
 				</Group>
-				<Box className="plx-pluginGraphSearch">
-					<TextInput
-						value={search}
-						onChange={(event) => setSearch(event.currentTarget.value)}
-						leftSection={<IconSearch size={15} />}
-						rightSection={
-							search ? (
-								<ActionIcon
-									size="xs"
-									variant="subtle"
-									aria-label={m['graph.clearSearch']({}, opts)}
-									onClick={() => setSearch('')}
-								>
-									<IconX size={13} />
-								</ActionIcon>
-							) : undefined
-						}
-						placeholder={m['graph.searchPlaceholder']({}, opts)}
-						aria-label={m['graph.searchAria']({}, opts)}
-						onKeyDown={(event) => {
-							if (searchResults.length === 0) return
-							if (event.key === 'ArrowDown') {
-								event.preventDefault()
-								setSearchActiveIdx((prev) => (prev + 1) % searchResults.length)
-							} else if (event.key === 'ArrowUp') {
-								event.preventDefault()
-								setSearchActiveIdx(
-									(prev) => (prev - 1 + searchResults.length) % searchResults.length,
-								)
-							} else if (event.key === 'Enter') {
-								event.preventDefault()
-								const chosen = searchResults[searchActiveIdx] ?? searchResults[0]
-								if (chosen) {
-									setManualSelectionKey({ kind: 'node', id: chosen.id })
-									setSearch('')
-								}
-							} else if (event.key === 'Escape') {
-								event.preventDefault()
-								setSearch('')
-							}
-						}}
-					/>
-					{searchResults.length > 0 ? (
-						<Paper withBorder shadow="md" className="plx-pluginGraphSearch__results">
-							{searchResults.map((node, idx) => (
-								<Button
-									key={node.id}
-									variant={idx === searchActiveIdx ? 'light' : 'subtle'}
-									color={idx === searchActiveIdx ? undefined : 'gray'}
-									fullWidth
-									justify="space-between"
-									onClick={() => {
-										setManualSelectionKey({ kind: 'node', id: node.id })
-										setSearch('')
-									}}
-								>
-									<span>{node.label}</span>
-									<Text component="span" size="xs" c="dimmed" truncate>
-										{node.reference}
-									</Text>
-								</Button>
-							))}
-						</Paper>
-					) : null}
-				</Box>
 			</Box>
 
 			{graphState.error ? (
