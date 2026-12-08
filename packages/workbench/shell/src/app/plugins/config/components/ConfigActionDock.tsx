@@ -1,12 +1,22 @@
 import { m } from '#i18n'
-import { ActionIcon, Badge, Button, Group, Popover, Stack, Text, Tooltip } from '@mantine/core'
+import {
+	ActionIcon,
+	Badge,
+	Button,
+	Group,
+	Menu,
+	Popover,
+	Stack,
+	Text,
+	Tooltip,
+} from '@mantine/core'
 import {
 	IconArrowBackUp,
 	IconArrowRight,
 	IconChevronDown,
 	IconDeviceFloppy,
+	IconDots,
 	IconFilter,
-	IconInfoCircle,
 	IconRestore,
 } from '@tabler/icons-react'
 import { createAtom, useSelector, type ReadonlyAtom } from '@tanstack/react-store'
@@ -151,73 +161,44 @@ export function ConfigActionDock({
 						</Badge>
 					)}
 				</span>
-				<Tooltip
-					label={`${m['config.infoHint']({}, opts)} (${m['config.shortcutSave']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig }, opts)}${hasMultipleSections ? ` · ${m['config.shortcutSaveAll']({ key: PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig }, opts)}` : ''})`}
-					withArrow
-					multiline
-					maw={300}
-				>
-					<ActionIcon
-						variant="subtle"
-						color="gray"
-						size="xs"
-						aria-label={m['config.infoAriaLabel']({}, opts)}
-						className="plx-pluginWorkbench__configInfoBtn"
-					>
-						<IconInfoCircle size={13} />
-					</ActionIcon>
-				</Tooltip>
 			</div>
 
 			<Group
-				gap={4}
+				gap={6}
 				wrap="wrap"
 				justify="flex-end"
 				className="plx-pluginWorkbench__configActionButtons"
 			>
-				<Button
-					type="button"
-					size="compact-xs"
-					variant="default"
-					onClick={onResetCurrent}
-					disabled={!activeState.dirty || activeState.submitting || saving}
-				>
-					{m['config.undo']({}, opts)}
-				</Button>
-				<Button
-					type="button"
-					size="compact-xs"
-					variant="subtle"
-					leftSection={<IconRestore size={13} />}
-					onClick={onRestoreInheritance}
-					disabled={!canRestoreInheritance || activeState.submitting || saving}
-				>
-					{m['config.restoreInheritance']({}, opts)}
-				</Button>
-				<Button
-					type="button"
-					size="compact-xs"
-					leftSection={<IconDeviceFloppy size={13} />}
-					onClick={onSubmitCurrent}
-					loading={activeState.submitting}
-					disabled={!activeState.dirty || !activeState.canSubmit || saving}
-					title={`${m['config.save']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig})`}
-				>
-					{m['config.save']({}, opts)}
-				</Button>
-				{hasMultipleSections ? (
+				{activeState.dirty ? (
 					<Button
 						type="button"
 						size="compact-xs"
-						variant="light"
-						onClick={onSubmitAll}
-						loading={savingScope === 'all'}
-						disabled={dirtyCount === 0 || saving || !canSaveAll}
-						title={`${m['config.saveAll']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig})`}
+						variant="default"
+						onClick={onResetCurrent}
+						disabled={activeState.submitting || saving}
 					>
-						{m['config.saveAll']({}, opts)}
+						{m['config.undo']({}, opts)}
 					</Button>
 				) : null}
+				<Button
+					type="button"
+					size="compact-xs"
+					variant={dirtyCount > 0 ? 'filled' : 'default'}
+					leftSection={<IconDeviceFloppy size={13} />}
+					onClick={hasMultipleSections ? onSubmitAll : onSubmitCurrent}
+					loading={savingScope === 'all' || activeState.submitting}
+					disabled={
+						saving ||
+						(hasMultipleSections
+							? dirtyCount === 0 || !canSaveAll
+							: !activeState.dirty || !activeState.canSubmit)
+					}
+					title={`${m['config.save']({}, opts)} (${PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig})`}
+				>
+					{hasMultipleSections && dirtyCount > 1
+						? `${m['config.save']({}, opts)} (${dirtyCount})`
+						: m['config.save']({}, opts)}
+				</Button>
 				{onToggleOverridesOnly ? (
 					<Tooltip label={m['config.filterOverridesOnlyTooltip']({}, opts)} withArrow>
 						<Button
@@ -235,6 +216,30 @@ export function ConfigActionDock({
 				{modeControl ? (
 					<div className="plx-pluginWorkbench__configModeControl">{modeControl}</div>
 				) : null}
+				<Menu position="bottom-end" shadow="md">
+					<Menu.Target>
+						<Tooltip label={m['plugin.moreActions']({}, opts)} openDelay={300}>
+							<ActionIcon
+								type="button"
+								size="sm"
+								variant="subtle"
+								color="gray"
+								aria-label={m['plugin.moreActions']({}, opts)}
+							>
+								<IconDots size={15} />
+							</ActionIcon>
+						</Tooltip>
+					</Menu.Target>
+					<Menu.Dropdown>
+						<Menu.Item
+							leftSection={<IconRestore size={14} />}
+							disabled={!canRestoreInheritance || activeState.submitting || saving}
+							onClick={onRestoreInheritance}
+						>
+							{m['config.restoreInheritance']({}, opts)}
+						</Menu.Item>
+					</Menu.Dropdown>
+				</Menu>
 			</Group>
 		</div>
 	)

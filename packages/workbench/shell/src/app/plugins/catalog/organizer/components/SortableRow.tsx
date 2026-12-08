@@ -12,12 +12,10 @@ import {
 } from '@mantine/core'
 import {
 	IconAlertTriangle,
-	IconCheck,
 	IconGripVertical,
 	IconPlayerPlay,
 	IconPlayerStop,
 	IconRotateClockwise,
-	IconSquare,
 	IconTerminal2,
 } from '@tabler/icons-react'
 import type { UniqueIdentifier } from '@dnd-kit/core'
@@ -135,9 +133,6 @@ const SortableRowComponent = ({
 	const recentUpdateWarningLabel = meta?.recentUpdateWarningLabel?.trim() ?? ''
 	const nameDescription = name
 	const href = `/plugins/${pid}`
-	const selectAria = selected
-		? m['catalog.deselect']({ name }, { locale })
-		: m['catalog.select']({ name }, { locale })
 
 	return (
 		<Box
@@ -203,24 +198,6 @@ const SortableRowComponent = ({
 				disabled={dragDisabled}
 			>
 				<IconGripVertical size={handleIconSize} />
-			</ActionIcon>
-
-			<ActionIcon
-				variant="transparent"
-				size={18}
-				title={selected ? m['catalog.unselectRow']({}, opts) : m['catalog.selectRow']({}, opts)}
-				aria-label={selectAria}
-				className="plx-pluginCatalog__rowSelector"
-				data-row-selector="true"
-				aria-pressed={selected}
-				data-selected={selected || undefined}
-				onClick={(event) => {
-					event.preventDefault()
-					event.stopPropagation()
-					onSelect(event, pid, 'toggle')
-				}}
-			>
-				{selected ? <IconCheck size={11} stroke={2.2} /> : <IconSquare size={11} />}
 			</ActionIcon>
 
 			<Box style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>

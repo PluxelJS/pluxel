@@ -87,14 +87,7 @@
 .plx-workspace-navigation__item:focus-within .plx-workspace-navigation__newTab {
 	opacity: 1;
 }
-.plx-apps__pinned [role='listitem'] > .plx-apps__pinned-link {
-	order: 4;
-}
-.plx-apps__pinned [role='listitem'] > .plx-apps__pinned-newTab {
-	order: 3;
-}
 .plx-apps__pinned [role='listitem'] > .plx-apps__pluginConfigBtn {
-	order: 5;
 	flex-shrink: 0;
 }
 @container plx-apps (min-width: 820px) {
@@ -108,7 +101,7 @@
 .plx-apps__catalog .plx-workspace-navigation__item {
 	border: 1px solid color-mix(in srgb, var(--plx-border) 78%, transparent);
 	border-radius: var(--mantine-radius-sm);
-	padding: 2px 8px 2px 4px;
+	padding: 2px 6px 2px 4px;
 	background: var(--plx-raised);
 	height: auto;
 	min-height: 44px;
@@ -116,29 +109,13 @@
 .plx-apps__catalog .plx-workspace-navigation__item:hover {
 	border-color: var(--plx-selected-border);
 }
-/* All leading action controls stay on the left; clickable app card in the middle; plugin tag on the right. */
-.plx-apps__catalog
-	.plx-workspace-navigation__item
-	> button:not(.plx-workspace-navigation__link):not(.plx-workspace-navigation__startOwner):not(
-		.plx-workspace-navigation__newTab
-	):not(.plx-apps__pluginConfigBtn) {
-	order: 1;
-}
-.plx-apps__catalog .plx-workspace-navigation__item > .plx-workspace-navigation__newTab {
-	order: 2;
-}
-.plx-apps__catalog .plx-workspace-navigation__item > .plx-workspace-navigation__startOwner {
-	order: 3;
-}
 .plx-apps__catalog .plx-workspace-navigation__item > .plx-workspace-navigation__link {
-	order: 4;
 	flex: 1;
 	min-width: 0;
 	height: auto;
 	padding: 5px 6px;
 }
 .plx-apps__catalog .plx-workspace-navigation__item > .plx-apps__pluginConfigBtn {
-	order: 5;
 	flex-shrink: 0;
 }
 

@@ -16,7 +16,7 @@ import {
 	IconCheck,
 	IconColumns2,
 	IconDeviceFloppy,
-	IconInfoCircle,
+	IconDots,
 	IconRestore,
 	IconTag,
 	IconWand,
@@ -26,8 +26,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import type { PluginNodeAddress } from '@pluxel/core'
 import { useRuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
-import { useOptionalWorkbenchDocument } from '../../workbench/document'
-import { useOptionalWorkspaceSession } from '../../workbench/workspaceContext'
+import { useWorkbenchEditor } from '../../workbench/useWorkbenchEditor'
 import {
 	commitPluginConfig,
 	refreshPluginConfig,
@@ -84,8 +83,6 @@ export function ConfigYamlEditor({
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const cache = useQueryClient()
-	const document = useOptionalWorkbenchDocument()
-	const workspace = useOptionalWorkspaceSession()
 	const editorRef = useRef<YamlCodeEditorHandle | null>(null)
 	const [baseline, setBaseline] = useState<Baseline>()
 	const [draft, setDraft] = useState<string>()
@@ -293,8 +290,7 @@ export function ConfigYamlEditor({
 			submittedSnapshot.current = snapshot
 			commitPluginConfig(cache, owner, result)
 			setBaseline(await readBaseline(result))
-			state.current.dirty = false
-			state.current.token++
+			tokenRef.current.token++
 			setDraft(undefined)
 			setConflicted(false)
 			setDiagnostics([])
@@ -323,29 +319,22 @@ export function ConfigYamlEditor({
 		setMessage('')
 	}
 
-	const state = useRef({ dirty, draft, baseline, pending, token: 0, save })
-	const last = state.current
-	const changed = draft !== last.draft || pending !== last.pending || baseline !== last.baseline
-	state.current = { dirty, draft, baseline, pending, token: last.token + Number(changed), save }
-	useEffect(() => {
-		if (!document) return
-		const editor = {
-			getState: () => ({
-				hasUnsavedChanges: state.current.dirty,
-				token: String(state.current.token),
-			}),
-			isWritePending: () => guard.current,
-			save: () => state.current.save(),
-		}
-		document.state.editor = editor
-		return () => {
-			if (document.state.editor === editor) document.state.editor = undefined
-		}
-	}, [document])
+	const tokenRef = useRef({ draft, baseline, pending, token: 0 })
+	const prev = tokenRef.current
+	const changed = draft !== prev.draft || pending !== prev.pending || baseline !== prev.baseline
+	const nextToken = prev.token + Number(changed)
+	tokenRef.current = { draft, baseline, pending, token: nextToken }
+
+	useWorkbenchEditor({
+		dirty,
+		pending,
+		token: String(nextToken),
+		save: () => save(),
+	})
+
 	useEffect(() => {
 		onDirtyChange(dirty || pending)
-		workspace?.notifyContentState()
-	}, [dirty, pending, onDirtyChange, workspace])
+	}, [dirty, pending, onDirtyChange])
 
 	const isReadOnly = snapshot.readonly || pending || !baseline
 	const isEmptyInherited = !dirty && !isReadOnly && currentText.trim() === '{}'
@@ -374,15 +363,16 @@ export function ConfigYamlEditor({
 			<div className="plx-pluginWorkbench__configToolbar">
 				<div className="plx-pluginWorkbench__configActionDock">
 					<div className="plx-pluginWorkbench__configActionSummary">
-						<Badge variant="light" color={dirty ? 'yellow' : 'green'}>
+						<Badge size="sm" variant="light" color={dirty ? 'yellow' : 'green'}>
 							{dirty ? m['config.unsaved']({}, opts) : m['config.saved']({}, opts)}
 						</Badge>
 						{validationStatus === 'checking' ? (
-							<Badge variant="light" color="blue" leftSection={<Loader size={10} />}>
+							<Badge size="sm" variant="light" color="blue" leftSection={<Loader size={10} />}>
 								{m['config.yamlChecking']({}, opts)}
 							</Badge>
 						) : validationStatus === 'invalid' && diagnostics.length > 0 ? (
 							<Badge
+								size="sm"
 								variant="light"
 								color="red"
 								leftSection={<IconAlertCircle size={12} aria-hidden />}
@@ -390,21 +380,15 @@ export function ConfigYamlEditor({
 								{m['config.yamlErrorCount']({ count: diagnostics.length }, opts)}
 							</Badge>
 						) : validationStatus === 'valid' ? (
-							<Badge variant="light" color="teal" leftSection={<IconCheck size={12} aria-hidden />}>
+							<Badge
+								size="sm"
+								variant="light"
+								color="teal"
+								leftSection={<IconCheck size={12} aria-hidden />}
+							>
 								{m['config.yamlValid']({}, opts)}
 							</Badge>
 						) : null}
-						<Tooltip label={m['config.yamlInfoHint']({}, opts)} withArrow multiline maw={340}>
-							<ActionIcon
-								variant="subtle"
-								color="gray"
-								size="xs"
-								aria-label={m['config.yamlInfoAria']({}, opts)}
-								className="plx-pluginWorkbench__configInfoBtn"
-							>
-								<IconInfoCircle size={14} />
-							</ActionIcon>
-						</Tooltip>
 					</div>
 
 					<Group
@@ -413,33 +397,74 @@ export function ConfigYamlEditor({
 						justify="flex-end"
 						className="plx-pluginWorkbench__configActionButtons"
 					>
-						<Tooltip label={m['config.yamlFormatTooltip']({}, opts)} withArrow>
-							<Button
-								size="xs"
-								variant="subtle"
-								leftSection={<IconWand size={14} />}
-								disabled={isReadOnly}
-								onClick={() => void formatYaml()}
-							>
-								{m['config.yamlFormat']({}, opts)}
+						{dirty ? (
+							<Button size="compact-xs" variant="default" disabled={pending} onClick={discard}>
+								{m['config.undoDraft']({}, opts)}
 							</Button>
-						</Tooltip>
-						<Menu position="bottom-end" width={250}>
+						) : null}
+						<Button
+							size="compact-xs"
+							variant={dirty ? 'filled' : 'default'}
+							leftSection={<IconDeviceFloppy size={13} />}
+							loading={pending}
+							disabled={!dirty || snapshot.readonly}
+							onClick={() => void save()}
+						>
+							{m['config.saveYaml']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant={showEffective ? 'light' : 'default'}
+							leftSection={<IconColumns2 size={13} />}
+							onClick={() => setShowEffective((open) => !open)}
+						>
+							{m['config.yamlEffectiveToggle']({}, opts)}
+						</Button>
+						{modeControl ? (
+							<div className="plx-pluginWorkbench__configModeControl">{modeControl}</div>
+						) : null}
+						<Menu position="bottom-end" width={250} shadow="md">
 							<Menu.Target>
-								<Button
-									size="xs"
-									variant="subtle"
-									leftSection={<IconTag size={14} />}
-									disabled={isReadOnly}
-								>
-									{m['config.yamlTags']({}, opts)}
-								</Button>
+								<Tooltip label={m['plugin.moreActions']({}, opts)} openDelay={300}>
+									<ActionIcon
+										type="button"
+										size="sm"
+										variant="subtle"
+										color="gray"
+										aria-label={m['plugin.moreActions']({}, opts)}
+									>
+										<IconDots size={15} />
+									</ActionIcon>
+								</Tooltip>
 							</Menu.Target>
 							<Menu.Dropdown>
+								<Menu.Item
+									leftSection={<IconWand size={14} />}
+									disabled={isReadOnly}
+									onClick={() => void formatYaml()}
+								>
+									{m['config.yamlFormat']({}, opts)}
+								</Menu.Item>
+								<Menu.Item
+									leftSection={<IconRestore size={14} />}
+									disabled={
+										!baseline ||
+										dirty ||
+										pending ||
+										snapshot.readonly ||
+										snapshot.managedInput === null
+									}
+									onClick={() => void save('inherit')}
+								>
+									{m['config.restoreInheritance']({}, opts)}
+								</Menu.Item>
+								<Menu.Divider />
 								<Menu.Label>{m['config.yamlTagsMenuLabel']({}, opts)}</Menu.Label>
 								{YAML_TAG_SNIPPETS.map((item) => (
 									<Menu.Item
 										key={item.label}
+										leftSection={<IconTag size={13} />}
+										disabled={isReadOnly}
 										onClick={() => editorRef.current?.insertSnippet(item.snippet)}
 									>
 										<Text size="xs" ff="monospace">
@@ -449,40 +474,6 @@ export function ConfigYamlEditor({
 								))}
 							</Menu.Dropdown>
 						</Menu>
-						<Button
-							size="xs"
-							variant={showEffective ? 'light' : 'subtle'}
-							leftSection={<IconColumns2 size={14} />}
-							onClick={() => setShowEffective((open) => !open)}
-						>
-							{m['config.yamlEffectiveToggle']({}, opts)}
-						</Button>
-						<Button size="xs" variant="default" disabled={!dirty || pending} onClick={discard}>
-							{m['config.undoDraft']({}, opts)}
-						</Button>
-						<Button
-							size="xs"
-							variant="subtle"
-							leftSection={<IconRestore size={14} />}
-							disabled={
-								!baseline || dirty || pending || snapshot.readonly || snapshot.managedInput === null
-							}
-							onClick={() => void save('inherit')}
-						>
-							{m['config.restoreInheritance']({}, opts)}
-						</Button>
-						<Button
-							size="xs"
-							leftSection={<IconDeviceFloppy size={14} />}
-							loading={pending}
-							disabled={!dirty || snapshot.readonly}
-							onClick={() => void save()}
-						>
-							{m['config.saveYaml']({}, opts)}
-						</Button>
-						{modeControl ? (
-							<div className="plx-pluginWorkbench__configModeControl">{modeControl}</div>
-						) : null}
 					</Group>
 				</div>
 			</div>

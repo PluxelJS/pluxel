@@ -5,8 +5,8 @@ import {
 	Alert,
 	Badge,
 	Button,
+	Divider,
 	Group,
-	Menu,
 	Modal,
 	Popover,
 	ScrollArea,
@@ -21,14 +21,14 @@ import { openConfirmModal } from '@mantine/modals'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import {
 	IconBell,
-	IconCheck,
-	IconCopyPlus,
-	IconDots,
-	IconLanguage,
+	IconKeyboard,
+	IconLayoutBottombar,
 	IconLayoutSidebarLeftExpand,
 	IconLayoutSidebarRight,
-	IconLayoutBottombar,
+	IconRefreshAlert,
 	IconSearch,
+	IconSettings,
+	IconTrash,
 	IconX,
 } from '@tabler/icons-react'
 import { Actions, BorderNode, type ILayoutApi } from 'flexlayout-react'
@@ -79,7 +79,6 @@ export function WorkbenchShell() {
 	const managementClient = useOptionalRuntimeManagementClient()
 	const { locale, setLocale } = useAppLocale()
 	const messageOptions = { locale }
-	const duplicateTabLabel = m['workspace.duplicateTab']({}, messageOptions)
 	const previewLabel = m['workspace.preview']({}, messageOptions)
 	const unsavedLabel = m['workspace.unsaved']({}, messageOptions)
 	const closeAllLabel = m['workspace.closeAll']({}, messageOptions)
@@ -262,29 +261,6 @@ export function WorkbenchShell() {
 					locale,
 				)
 				values.leading = presentation.icon
-				if (document && node.getId() === activeDocumentId)
-					values.buttons.push(
-						<ActionIcon
-							key="new-document"
-							className="plx-workspace__after-tab"
-							size="xs"
-							variant="subtle"
-							aria-label={duplicateTabLabel}
-							title={duplicateTabLabel}
-							onPointerDown={(event) => event.stopPropagation()}
-							onMouseDown={(event) => event.stopPropagation()}
-							onClick={(event) => {
-								event.stopPropagation()
-								navigation.openTab({
-									path: document.href,
-									title: document.title,
-									afterDocumentId: document.id,
-								})
-							}}
-						>
-							<IconCopyPlus size={14} />
-						</ActionIcon>,
-					)
 				const dirty = session.documents.get(node.getId())?.isDirty()
 				values.content = (
 					<span className="plx-workspace__tab-label" title={document?.href}>
@@ -306,16 +282,7 @@ export function WorkbenchShell() {
 				)
 			},
 		}),
-		[
-			menu.native,
-			session,
-			activeDocumentId,
-			navigation,
-			duplicateTabLabel,
-			previewLabel,
-			unsavedLabel,
-			locale,
-		],
+		[menu.native, session, previewLabel, unsavedLabel, locale],
 	)
 	const closeDocuments = () =>
 		openConfirmModal({
@@ -502,105 +469,71 @@ export function WorkbenchShell() {
 					<Text fw={650} size="sm" className="plx-workspace__brand" truncate="end">
 						{product?.displayName ?? 'Pluxel'}
 					</Text>
+				</Group>
+				<div className="plx-workspace__center">
 					<Button
 						variant="default"
 						size="compact-sm"
-						leftSection={<IconSearch size={15} />}
+						leftSection={<IconSearch size={15} stroke={1.8} />}
 						onClick={showSearch}
 						aria-label={m['palette.open']({}, messageOptions)}
 						className="plx-workspace__search-button"
 					>
 						<span className="plx-workspace__search-label">
-							{m['palette.prompt']({}, messageOptions)}{' '}
+							<span className="plx-workspace__search-text">
+								{m['palette.prompt']({}, messageOptions)}
+							</span>
 							<kbd>{WORKBENCH_HOTKEY_LABELS.commandPalette}</kbd>
 						</span>
 					</Button>
-					<Menu position="bottom-start" shadow="md" width={265}>
-						<Menu.Target>
-							<Button
-								size="compact-sm"
-								variant="subtle"
-								color="gray"
-								rightSection={<IconDots size={16} />}
-								disabled={pending}
-								className="plx-workspace__workspace-menu"
-							>
-								{m['workspace.title']({}, messageOptions)}
-							</Button>
-						</Menu.Target>
-						<Menu.Dropdown>
-							<Menu.Label>{m['workspace.documentCount']({ count }, messageOptions)}</Menu.Label>
-							<Menu.Item onClick={showNavigation}>
-								{m['workspace.showPlugins']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item onClick={() => navigation.navigate('/apps')}>
-								{m['workspace.showApps']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item
-								disabled={!count}
-								onClick={closeActive}
-								rightSection={<kbd>{WORKBENCH_HOTKEY_LABELS.closeActiveTab}</kbd>}
-							>
-								{closeActiveLabel}
-							</Menu.Item>
-							<Menu.Item
-								disabled={!activeGroup || activeGroup.startsWith('border_')}
-								onClick={maximize}
-							>
-								{maximizeLabel}
-							</Menu.Item>
-							<Menu.Item onClick={() => setHelpOpen(true)}>{keyboardLabel}</Menu.Item>
-							<Menu.Divider />
-							<Menu.Item color="red" disabled={!count} onClick={closeDocuments}>
-								{m['workspace.closeAllMenu']({}, messageOptions)}
-							</Menu.Item>
-							<Menu.Item onClick={resetLayout}>
-								{m['layout.resetMenu']({}, messageOptions)}
-							</Menu.Item>
-						</Menu.Dropdown>
-					</Menu>
-				</Group>
-				<Group
-					gap="xs"
-					wrap="nowrap"
-					className="plx-workspace__layout-controls"
-					aria-label={m['layout.controls']({}, messageOptions)}
-				>
-					{(
-						[
-							['left', IconLayoutSidebarLeftExpand],
-							['right', IconLayoutSidebarRight],
-							['bottom', IconLayoutBottombar],
-						] as const
-					).map(([side, Icon]) => {
-						const available = session.panelAvailable(side)
-						return (
-							<Tooltip key={side} label={layoutTooltipLabel(side)}>
-								<span style={{ display: 'inline-flex' }}>
-									<ActionIcon
-										size="sm"
-										variant={borderVisible(side) ? 'light' : 'subtle'}
-										color={borderVisible(side) ? 'brand' : 'gray'}
-										aria-label={sideLabels[side]}
-										aria-pressed={borderVisible(side)}
-										disabled={!available}
-										onClick={() => toggleBorder(side)}
-									>
-										<Icon size={17} />
-									</ActionIcon>
-								</span>
-							</Tooltip>
-						)
-					})}
-				</Group>
-				<Group gap="xs" wrap="nowrap" ml="auto" className="plx-workspace__utilities">
+				</div>
+				<Group gap="xs" wrap="nowrap" className="plx-workspace__utilities">
 					<WorkbenchUpdateStatus
 						onOpenPolicy={() => setPolicyOpen(true)}
 						onOpenDeployment={() => setDeploymentOpen(true)}
 					/>
 					<NotificationHistory />
-					<LanguageSwitch />
-					<ThemeCustomizer compact />
+					<Group
+						gap={2}
+						wrap="nowrap"
+						className="plx-workspace__layout-controls"
+						aria-label={m['layout.controls']({}, messageOptions)}
+					>
+						{(
+							[
+								['left', IconLayoutSidebarLeftExpand],
+								['bottom', IconLayoutBottombar],
+								['right', IconLayoutSidebarRight],
+							] as const
+						).map(([side, Icon]) => {
+							const available = session.panelAvailable(side)
+							const active = borderVisible(side)
+							return (
+								<Tooltip key={side} label={layoutTooltipLabel(side)}>
+									<span style={{ display: 'inline-flex' }}>
+										<ActionIcon
+											size={26}
+											variant={active ? 'light' : 'subtle'}
+											color={active ? 'brand' : 'gray'}
+											aria-label={sideLabels[side]}
+											aria-pressed={active}
+											disabled={!available}
+											onClick={() => toggleBorder(side)}
+										>
+											<Icon size={17} />
+										</ActionIcon>
+									</span>
+								</Tooltip>
+							)
+						})}
+					</Group>
+					<WorkspaceSettingsPopover
+						count={count}
+						pending={pending}
+						onOpenHelp={() => setHelpOpen(true)}
+						onCloseAll={closeDocuments}
+						onResetLayout={resetLayout}
+					/>
 				</Group>
 			</header>
 			<RuntimeUpdateBanner />
@@ -733,56 +666,120 @@ export function WorkbenchShell() {
 	)
 }
 
-function LanguageSwitch() {
+function WorkspaceSettingsPopover({
+	count,
+	pending,
+	onOpenHelp,
+	onCloseAll,
+	onResetLayout,
+}: {
+	count: number
+	pending: boolean
+	onOpenHelp: () => void
+	onCloseAll: () => void
+	onResetLayout: () => void
+}) {
 	const { locale, setLocale } = useAppLocale()
 	const opts = { locale }
-	if (locales.length <= 2) {
-		const nextLocale = locales.find((candidate) => candidate !== locale) ?? locale
-		const nextName = m['language.name']({}, { locale: nextLocale })
-		const tooltip = m['nav.switchTo']({ nextName }, { locale })
-		return (
-			<Tooltip label={tooltip} openDelay={300}>
-				<Button
-					variant="subtle"
-					color="gray"
-					size="compact-xs"
-					className="plx-workspace__language-button"
-					leftSection={<IconLanguage size={15} stroke={1.8} aria-hidden />}
-					aria-label={m['common.switchLanguage']({}, opts)}
-					onClick={() => setLocale(nextLocale)}
-				>
-					{m['nav.en']({}, { locale })}
-				</Button>
-			</Tooltip>
-		)
-	}
+	const [opened, setOpened] = useState(false)
+	const settingsLabel = m['workspace.settings']({}, opts)
+
 	return (
-		<Menu position="bottom-end" shadow="md" width={160}>
-			<Tooltip label={m['language.label']({}, opts)} openDelay={300}>
-				<Menu.Target>
+		<Popover
+			opened={opened}
+			onChange={setOpened}
+			position="bottom-end"
+			width={300}
+			shadow="md"
+			trapFocus
+		>
+			<Tooltip label={settingsLabel} openDelay={300} disabled={opened}>
+				<Popover.Target>
 					<ActionIcon
-						variant="subtle"
-						color="gray"
-						size="sm"
-						aria-label={m['language.label']({}, opts)}
+						size={28}
+						variant={opened ? 'light' : 'subtle'}
+						color={opened ? 'brand' : 'gray'}
+						aria-label={settingsLabel}
+						aria-expanded={opened}
+						onClick={() => setOpened((value) => !value)}
 					>
-						<IconLanguage size={16} stroke={1.8} />
+						<IconSettings size={18} stroke={1.8} />
 					</ActionIcon>
-				</Menu.Target>
+				</Popover.Target>
 			</Tooltip>
-			<Menu.Dropdown>
-				<Menu.Label>{m['language.label']({}, opts)}</Menu.Label>
-				{locales.map((choice) => (
-					<Menu.Item
-						key={choice}
-						rightSection={choice === locale ? <IconCheck size={13} /> : null}
-						onClick={() => setLocale(choice)}
-					>
-						<span lang={choice}>{m['language.name']({}, { locale: choice })}</span>
-					</Menu.Item>
-				))}
-			</Menu.Dropdown>
-		</Menu>
+			<Popover.Dropdown p="sm" style={{ maxWidth: 'calc(100vw - 16px)' }}>
+				<Stack gap="sm">
+					<Text fw={650} size="sm">
+						{settingsLabel}
+					</Text>
+					<ThemeCustomizer embedded />
+					<Divider />
+					<Stack gap={6}>
+						<Text size="xs" c="dimmed">
+							{m['language.label']({}, opts)}
+						</Text>
+						<SegmentedControl
+							fullWidth
+							size="xs"
+							aria-label={m['language.label']({}, opts)}
+							value={locale}
+							onChange={(next) => setLocale(next as (typeof locales)[number])}
+							data={locales.map((choice) => ({
+								value: choice,
+								label: m['language.name']({}, { locale: choice }),
+							}))}
+						/>
+					</Stack>
+					<Divider />
+					<Stack gap={4}>
+						<Text size="xs" c="dimmed">
+							{m['workspace.title']({}, opts)} · {m['workspace.documentCount']({ count }, opts)}
+						</Text>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="gray"
+							justify="flex-start"
+							leftSection={<IconKeyboard size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onOpenHelp()
+							}}
+						>
+							{m['keyboard.label']({}, opts)}
+						</Button>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="red"
+							justify="flex-start"
+							disabled={!count || pending}
+							leftSection={<IconTrash size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onCloseAll()
+							}}
+						>
+							{m['workspace.closeAll']({}, opts)}
+						</Button>
+						<Button
+							size="compact-sm"
+							variant="subtle"
+							color="gray"
+							justify="flex-start"
+							disabled={pending}
+							leftSection={<IconRefreshAlert size={14} />}
+							onClick={() => {
+								setOpened(false)
+								onResetLayout()
+							}}
+						>
+							{m['layout.reset']({}, opts)}
+						</Button>
+					</Stack>
+				</Stack>
+			</Popover.Dropdown>
+		</Popover>
 	)
 }
 
@@ -811,6 +808,25 @@ function NotificationHistory() {
 			}),
 		[center.items],
 	)
+	const unreadTone = useMemo<'error' | 'warning' | 'info' | null>(() => {
+		if (center.unread <= 0) return null
+		let tone: 'error' | 'warning' | 'info' = 'info'
+		for (const item of center.items) {
+			if (item.read) continue
+			const itemTone = notificationTone(item.color)
+			if (itemTone === 'error') return 'error'
+			if (itemTone === 'warning') tone = 'warning'
+		}
+		return tone
+	}, [center.items, center.unread])
+	const buttonColor =
+		unreadTone === 'error'
+			? 'red'
+			: unreadTone === 'warning'
+				? 'yellow'
+				: unreadTone === 'info' || opened
+					? 'brand'
+					: 'gray'
 	const visibleItems = filter === 'problems' ? problemItems : center.items
 	return (
 		<Popover opened={opened} onChange={setOpened} position="bottom-end" width={376} shadow="md">
@@ -818,18 +834,23 @@ function NotificationHistory() {
 				<Popover.Target>
 					<ActionIcon
 						className="plx-workspace__notifications-button"
-						variant="subtle"
-						color="gray"
-						size="sm"
+						variant={opened || unreadTone ? 'light' : 'subtle'}
+						color={buttonColor}
+						size={28}
 						aria-label={unreadLabel}
+						aria-expanded={opened}
 						onClick={() => {
 							setOpened((value) => !value)
 							center.markAllRead()
 						}}
 					>
-						<IconBell size={17} aria-hidden="true" />
+						<IconBell size={18} stroke={1.8} aria-hidden="true" />
 						{center.unread > 0 && (
-							<span className="plx-workspace__notifications-badge" aria-hidden="true">
+							<span
+								className="plx-workspace__notifications-badge"
+								data-tone={unreadTone ?? 'info'}
+								aria-hidden="true"
+							>
 								{center.unread > 99 ? '99+' : center.unread}
 							</span>
 						)}

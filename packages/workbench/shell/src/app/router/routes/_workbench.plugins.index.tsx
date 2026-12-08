@@ -4,8 +4,10 @@ import {
 	Badge,
 	Button,
 	Checkbox,
+	CloseButton,
 	Group,
 	Popover,
+	SegmentedControl,
 	Switch,
 	Table,
 	Text,
@@ -42,14 +44,10 @@ import {
 import { EmptyState } from '../../../components'
 import { runtimeErrorMessage, useOptionalRuntimeManagementClient } from '../../../runtime'
 import { buildPluginLogsHref } from '../../../workbench/paths'
-import {
-	dispatchPluginCatalogFilter,
-	isPluginCatalogFilterPreset,
-	type PluginCatalogFilterPreset,
-} from '../../constants'
+import { isPluginCatalogFilterPreset, type PluginCatalogFilterPreset } from '../../constants'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
+import { openLogsTab } from '../../log_viewer/openLogs'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
-import { describePluginLifecycleOutcome } from '../../plugins/detail/controls/pluginControlModel'
 import { describePluginControlBatchFailure } from '../../plugins/pluginControlBatchPresentation'
 import {
 	describePluginDefinition,
@@ -62,20 +60,20 @@ import {
 	type PluginStatusPresentation,
 } from '../../plugins/pluginOverviewModel'
 import {
-	applyPluginLifecycleCommand,
 	applyPluginLifecycleCommands,
 	setPluginAutoStarts,
 	type PluginLifecycleCommand,
 } from '../../plugins/pluginStatusActions'
+import { executePluginLifecycleCommand } from '../../plugins/usePluginLifecycle'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
 import { useDocumentWorkspace } from '../../workbench/document'
 import { isActiveHotkeyScope } from '../../workbench/hotkeyScope'
-import { useOptionalWorkspaceSession } from '../../workbench/workspaceContext'
 import { RouterLinkAdapter } from '../RouterLinkAdapter'
 import classes from './_workbench.plugins.index.module.css'
 
 type PluginsIndexSearch = {
 	filter?: PluginCatalogFilterPreset
+	autoStart?: 'on' | 'off'
 }
 
 export type OpsStatusFilter = 'all' | 'running' | 'stopped' | 'attention'
@@ -89,7 +87,10 @@ type FilterPopoverKey = 'status' | 'autoStart' | 'source'
 type PolicySourceValue = 'declared' | 'saved' | 'default'
 
 function validatePluginsIndexSearch(search: Record<string, unknown>): PluginsIndexSearch {
-	return isPluginCatalogFilterPreset(search.filter) ? { filter: search.filter } : {}
+	const result: PluginsIndexSearch = {}
+	if (isPluginCatalogFilterPreset(search.filter)) result.filter = search.filter
+	if (search.autoStart === 'on' || search.autoStart === 'off') result.autoStart = search.autoStart
+	return result
 }
 
 export function mapPresetToOpsFilter(filter?: PluginCatalogFilterPreset): OpsStatusFilter {
@@ -336,19 +337,10 @@ function ColumnFilterPopover({
 
 function PluginsIndexRoute() {
 	const locale = useOptionalAppLocale()
-	const { filter } = Route.useSearch()
-	const session = useOptionalWorkspaceSession()
+	const { filter, autoStart } = Route.useSearch()
 	const management = useOptionalRuntimeManagementClient()
 	const queryClient = useContext(QueryClientContext)
 	useDocumentWorkspace('plugins')
-
-	useEffect(() => {
-		if (!filter) return
-		dispatchPluginCatalogFilter(filter)
-		if (session) {
-			void session.showTool().catch(() => {})
-		}
-	}, [filter, session])
 
 	if (!management || !queryClient) {
 		return (
@@ -360,13 +352,15 @@ function PluginsIndexRoute() {
 		)
 	}
 
-	return <PluginsOperationsView initialFilter={filter} />
+	return <PluginsOperationsView initialFilter={filter} initialAutoStart={autoStart} />
 }
 
 export function PluginsOperationsView({
 	initialFilter,
+	initialAutoStart,
 }: {
 	initialFilter?: PluginCatalogFilterPreset
+	initialAutoStart?: 'on' | 'off'
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
@@ -382,7 +376,9 @@ export function PluginsOperationsView({
 	const [statusFilter, setStatusFilter] = useState<OpsStatusFilter>(() =>
 		mapPresetToOpsFilter(initialFilter),
 	)
-	const [autoStartFilter, setAutoStartFilter] = useState<OpsAutoStartFilter>('all')
+	const [autoStartFilter, setAutoStartFilter] = useState<OpsAutoStartFilter>(
+		() => initialAutoStart ?? 'all',
+	)
 	const [policyFilter, setPolicyFilter] = useState<OpsPolicyFilter>('all')
 	const [sourceKindFilter, setSourceKindFilter] = useState<string>('all')
 	const [execModeFilter, setExecModeFilter] = useState<string>('all')
@@ -403,7 +399,13 @@ export function PluginsOperationsView({
 		setStatusFilter(mapPresetToOpsFilter(initialFilter))
 	}, [initialFilter])
 
+	useEffect(() => {
+		if (!initialAutoStart) return
+		setAutoStartFilter(initialAutoStart)
+	}, [initialAutoStart])
+
 	const clearColumnFilters = useCallback(() => {
+		setSearch('')
 		setStatusFilter('all')
 		setAutoStartFilter('all')
 		setPolicyFilter('all')
@@ -856,51 +858,17 @@ export function PluginsOperationsView({
 		}
 	}
 
-	const runOne = async (plugin: PluginStatusEntry) => {
+	const runOne = async (plugin: PluginStatusEntry, command: PluginLifecycleCommand) => {
 		if (!management || !queryClient) return
 		setBusyRoute(plugin.route)
 		try {
-			const command: PluginLifecycleCommand =
-				plugin.lifecycleState === 'running' ? 'restart' : 'start'
-			const batch = await applyPluginLifecycleCommand(
+			await executePluginLifecycleCommand({
 				management,
 				queryClient,
-				plugin.address,
+				owner: plugin.address,
+				label: plugin.label,
 				command,
-			)
-			if (batch.ok) {
-				const result = batch.results[0]
-				notifyAndRecord(
-					result
-						? {
-								...describePluginLifecycleOutcome(plugin.label, command, result, locale),
-								diagnosticText: JSON.stringify({ command, batch }, null, 2),
-							}
-						: {
-								title: plugin.label,
-								message:
-									command === 'restart'
-										? m['plugin.restartRequested']({}, opts)
-										: m['plugin.startRequested']({}, opts),
-								color: 'teal',
-							},
-				)
-			} else {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(plugin.label, command, result, locale)
-						: describePluginControlBatchFailure('lifecycle', batch, () => plugin.label, locale)),
-					diagnosticText: JSON.stringify({ command, batch }, null, 2),
-				})
-			}
-		} catch (error: unknown) {
-			notifyAndRecord({
-				title: plugin.label,
-				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
-				color: 'red',
+				locale,
 			})
 		} finally {
 			setBusyRoute(null)
@@ -981,6 +949,31 @@ export function PluginsOperationsView({
 
 			<div className={classes.toolbar}>
 				<div className={classes.toolbarLeft}>
+					<SegmentedControl
+						size="xs"
+						aria-label={statusColumnLabel}
+						value={statusFilter}
+						onChange={(value) => setStatusFilter(value as OpsStatusFilter)}
+						data={[
+							{ value: 'all', label: `${m['common.all']({}, opts)} (${counts.all})` },
+							{
+								value: 'running',
+								label: `${m['plugin.opsStatusRunning']({}, opts)} (${counts.running})`,
+							},
+							{
+								value: 'stopped',
+								label: `${m['plugin.opsStatusStopped']({}, opts)} (${counts.stopped})`,
+							},
+							...(counts.attention > 0 || statusFilter === 'attention'
+								? [
+										{
+											value: 'attention',
+											label: `${m['plugin.opsStatusAttention']({}, opts)} (${counts.attention})`,
+										},
+									]
+								: []),
+						]}
+					/>
 					<TextInput
 						ref={searchInputRef}
 						size="xs"
@@ -992,33 +985,14 @@ export function PluginsOperationsView({
 						leftSection={<IconSearch size={13} />}
 						rightSection={
 							search ? (
-								<button
-									type="button"
-									className="plx-inputClear"
+								<CloseButton
+									size="xs"
 									aria-label={m['common.clear']({}, opts)}
 									onClick={() => setSearch('')}
-								>
-									<IconX size={12} />
-								</button>
+								/>
 							) : undefined
 						}
 					/>
-					{counts.attention > 0 && (
-						<Button
-							size="compact-xs"
-							variant={statusFilter === 'attention' ? 'filled' : 'light'}
-							color="red"
-							aria-pressed={statusFilter === 'attention'}
-							onClick={() =>
-								setStatusFilter((current) => (current === 'attention' ? 'all' : 'attention'))
-							}
-						>
-							<span className={classes.filterLabel}>
-								<span>{m['plugin.opsStatusAttention']({}, opts)}</span>
-								<span className={classes.filterCount}>{counts.attention}</span>
-							</span>
-						</Button>
-					)}
 				</div>
 
 				<div className={classes.toolbarRight}>
@@ -1493,7 +1467,7 @@ export function PluginsOperationsView({
 																disabled={!canControl || batchBusy}
 																loading={busyRoute === plugin.route}
 																aria-label={`${plugin.label}: ${isRunning ? m['plugin.restartAction']({}, opts) : m['plugin.startAction']({}, opts)}`}
-																onClick={() => void runOne(plugin)}
+																onClick={() => void runOne(plugin, isRunning ? 'restart' : 'start')}
 															>
 																{isRunning ? (
 																	<IconRotateClockwise size={14} />
@@ -1502,6 +1476,20 @@ export function PluginsOperationsView({
 																)}
 															</ActionIcon>
 														</Tooltip>
+														{(isRunning || plugin.desiredState === 'running') && (
+															<Tooltip label={m['plugin.stopAction']({}, opts)}>
+																<ActionIcon
+																	size="sm"
+																	variant="subtle"
+																	color="red"
+																	disabled={!canControl || batchBusy}
+																	aria-label={`${plugin.label}: ${m['plugin.stopAction']({}, opts)}`}
+																	onClick={() => void runOne(plugin, 'stop')}
+																>
+																	<IconPlayerStop size={14} />
+																</ActionIcon>
+															</Tooltip>
+														)}
 														<Tooltip label={m['plugin.openLogs']({}, opts)}>
 															{navigation ? (
 																<ActionIcon
@@ -1510,12 +1498,10 @@ export function PluginsOperationsView({
 																	color="gray"
 																	aria-label={`${plugin.label}: ${m['plugin.openLogs']({}, opts)}`}
 																	onClick={() =>
-																		navigation.openTab({
-																			path: logsHref,
-																			title: m['plugin.logsTabTitle'](
-																				{ label: plugin.label },
-																				opts,
-																			),
+																		openLogsTab(navigation, {
+																			plugin: plugin.address,
+																			pluginLabel: plugin.label,
+																			locale,
 																		})
 																	}
 																>

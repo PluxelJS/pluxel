@@ -441,6 +441,26 @@ describe('independent native plugin panel tabs', () => {
 		expect(border(session, 'bottom').getSelected()).toBe(-1)
 		expect(session.isToolVisible('console-logs')).toBe(false)
 	})
+	it('keeps bottom console logs open when switching back to a previously visited plugin whose archive had bottom closed', async () => {
+		const { session, id } = await fixture()
+		// Visit west while bottom console is closed -> archives west with selected: undefined.
+		await setOwner(session, id, west)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		// Switch to east and open bottom console.
+		await setOwner(session, id, east)
+		await act(async () => session.openConsoleLogs())
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		// Switch back to west -> bottom console must stay open instead of collapsing from west's archive.
+		await setOwner(session, id, west)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+		// Switch to non-plugin page (owner undefined) -> stays open for global live logs.
+		await setOwner(session, id, undefined)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		// Switch back to east -> still stays open.
+		await setOwner(session, id, east)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+	})
 	it('permits panel reordering only in its declared border and rejects stale or foreign entries', async () => {
 		const { session } = await fixture()
 		const entry = panel('one', 'bottom')

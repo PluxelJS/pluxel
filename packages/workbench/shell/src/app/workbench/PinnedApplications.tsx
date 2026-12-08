@@ -217,7 +217,6 @@ function SortableShortcut({
 			>
 				<IconGripVertical size={17} aria-hidden />
 			</ActionIcon>
-			<SidebarPinButton label={label} pinned onToggle={onRemove} />
 			<Button
 				variant="subtle"
 				justify="start"
@@ -256,6 +255,7 @@ function SortableShortcut({
 					</Text>
 				)}
 			</Button>
+			<SidebarPinButton label={label} pinned onToggle={onRemove} />
 			{href && (
 				<Tooltip label={m['apps.openInNewTab']({}, { locale })}>
 					<ActionIcon

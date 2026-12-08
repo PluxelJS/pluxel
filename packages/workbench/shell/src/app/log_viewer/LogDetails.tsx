@@ -1,6 +1,5 @@
 import { m, type Locale } from '#i18n'
 import {
-	ActionIcon,
 	Badge,
 	Button,
 	CloseButton,
@@ -11,7 +10,6 @@ import {
 	Text,
 	Tooltip,
 } from '@mantine/core'
-import { IconCheck, IconCopy } from '@tabler/icons-react'
 import type { RuntimeLogLine } from '../../runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import type { LogsSearch } from '../router/logsSearch'
@@ -166,22 +164,12 @@ export function LogDetails({
 						</Text>{' '}
 						· {new Date(line.ts).toLocaleTimeString(locale)} · #{line.seq}
 					</Text>
-					<Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
+					<Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
 						<CopyButton value={formatLineForCopy(line, { showName, showCategory })}>
 							{({ copied, copy }) => (
-								<Tooltip
-									label={copied ? m['logs.copiedText']({}, opts) : m['logs.copyText']({}, opts)}
-								>
-									<ActionIcon
-										size="xs"
-										variant="subtle"
-										color="gray"
-										aria-label={m['logs.copyText']({}, opts)}
-										onClick={copy}
-									>
-										{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-									</ActionIcon>
-								</Tooltip>
+								<Button size="compact-xs" variant="subtle" px={6} onClick={copy}>
+									{copied ? m['common.copied']({}, opts) : m['common.copy']({}, opts)}
+								</Button>
 							)}
 						</CopyButton>
 						<CopyButton value={serializeLogValue(line)}>

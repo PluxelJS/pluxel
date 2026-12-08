@@ -1,6 +1,5 @@
 import { m } from '#i18n'
-import { ActionIcon, Badge, Group, Paper } from '@mantine/core'
-import { IconBan, IconPower, IconX } from '@tabler/icons-react'
+import { Badge, Button, Group, Paper } from '@mantine/core'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 
 export type BulkAction = 'auto-start-on' | 'auto-start-off' | 'clear'
@@ -21,36 +20,39 @@ export function BulkActionsBar({ count, busy, canChangeAutoStart, onAction }: Pr
 				{m['catalog.selectedCount']({ count }, opts)}
 			</Badge>
 			<Group gap={4} wrap="nowrap">
-				<ActionIcon
-					size="sm"
-					variant="subtle"
-					disabled={busy || !canChangeAutoStart}
-					onClick={() => onAction('auto-start-off')}
-					title={m['catalog.bulkAutoStartOffTitle']({}, opts)}
-					aria-label={m['catalog.bulkAutoStartOff']({}, opts)}
-				>
-					<IconBan size={14} />
-				</ActionIcon>
-				<ActionIcon
-					size="sm"
-					variant="subtle"
+				<Button
+					size="compact-xs"
+					variant="light"
+					color="teal"
 					disabled={busy || !canChangeAutoStart}
 					onClick={() => onAction('auto-start-on')}
 					title={m['catalog.bulkAutoStartOnTitle']({}, opts)}
 					aria-label={m['catalog.bulkAutoStartOn']({}, opts)}
 				>
-					<IconPower size={14} />
-				</ActionIcon>
-				<ActionIcon
-					size="sm"
+					{m['catalog.bulkAutoStartOn']({}, opts)}
+				</Button>
+				<Button
+					size="compact-xs"
 					variant="subtle"
+					color="gray"
+					disabled={busy || !canChangeAutoStart}
+					onClick={() => onAction('auto-start-off')}
+					title={m['catalog.bulkAutoStartOffTitle']({}, opts)}
+					aria-label={m['catalog.bulkAutoStartOff']({}, opts)}
+				>
+					{m['catalog.bulkAutoStartOff']({}, opts)}
+				</Button>
+				<Button
+					size="compact-xs"
+					variant="subtle"
+					color="gray"
 					disabled={busy}
 					onClick={() => onAction('clear')}
 					title={m['catalog.clearSelection']({}, opts)}
 					aria-label={m['catalog.clearSelection']({}, opts)}
 				>
-					<IconX size={14} />
-				</ActionIcon>
+					{m['actions.cancel']({}, opts)}
+				</Button>
 			</Group>
 		</Paper>
 	)

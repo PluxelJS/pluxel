@@ -58,9 +58,10 @@ export function ColorSchemeToggle({
 
 export interface ThemeCustomizerProps {
 	compact?: boolean
+	embedded?: boolean
 }
 
-export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
+export function ThemeCustomizer({ compact = false, embedded = false }: ThemeCustomizerProps) {
 	const { locale } = useAppLocale()
 	const options = { locale }
 	const appearanceLabel = m['appearance.label']({}, options)
@@ -140,6 +141,15 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 			</ScrollArea.Autosize>
 		</Box>
 	)
+
+	if (embedded) {
+		return (
+			<Stack gap="sm">
+				{schemeControl}
+				{accentPicker}
+			</Stack>
+		)
+	}
 
 	if (compact) {
 		return (

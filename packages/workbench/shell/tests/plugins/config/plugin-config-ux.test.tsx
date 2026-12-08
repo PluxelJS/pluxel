@@ -133,7 +133,7 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 		).find((el) => el.textContent?.includes('重试窗口'))
 		expect(matchBtn).toBeDefined()
 		expect(matchBtn?.textContent).toContain('sync / shardB')
-		expect(document.querySelector('.plx-inputClear')).not.toBeNull()
+		expect(document.querySelector('[aria-label="清空搜索"]')).not.toBeNull()
 		expect(document.querySelector('.plx-configTocBar__clearBtn')).toBeNull()
 
 		// Clicking cross-section search result activates the target Part section.

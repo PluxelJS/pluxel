@@ -6,6 +6,7 @@ import {
 	Box,
 	Button,
 	Center,
+	CloseButton,
 	Group,
 	Loader,
 	Paper,
@@ -18,7 +19,6 @@ import {
 import {
 	IconAlertTriangle,
 	IconArrowRight,
-	IconRefresh,
 	IconSearch,
 	IconTerminal2,
 	IconX,
@@ -29,6 +29,7 @@ import { EmptyState, ErrorState } from '../../components'
 import { buildPluginLogsHref } from '../../workbench/paths'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
+import { RefreshAction } from '../workbench/RefreshAction'
 import { usePluginDependencyGraph } from '../plugins/pluginDependencyGraph'
 import {
 	buildPluginGraphVisualModel,
@@ -276,14 +277,11 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 								leftSection={<IconSearch size={14} />}
 								rightSection={
 									search ? (
-										<ActionIcon
+										<CloseButton
 											size="xs"
-											variant="subtle"
 											aria-label={m['graph.clearSearch']({}, opts)}
 											onClick={() => setSearch('')}
-										>
-											<IconX size={13} />
-										</ActionIcon>
+										/>
 									) : undefined
 								}
 								placeholder={m['graph.searchPlaceholder']({}, opts)}
@@ -354,22 +352,11 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 								setManualSelectionKey(undefined)
 							}}
 						/>
-						<Tooltip
-							label={
-								graphState.isLoading
-									? m['graph.refreshing']({}, { locale })
-									: m['graph.refresh']({}, opts)
-							}
-						>
-							<ActionIcon
-								variant="default"
-								onClick={() => void graphState.refetch()}
-								disabled={graphState.isLoading}
-								aria-label={m['graph.refresh']({}, opts)}
-							>
-								{graphState.isLoading ? <Loader size={14} /> : <IconRefresh size={16} />}
-							</ActionIcon>
-						</Tooltip>
+						<RefreshAction
+							label={m['graph.refresh']({}, opts)}
+							loading={graphState.isLoading}
+							onClick={() => void graphState.refetch()}
+						/>
 					</Group>
 				</Group>
 			</Box>

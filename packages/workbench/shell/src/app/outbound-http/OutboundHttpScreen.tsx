@@ -8,20 +8,17 @@ import {
 	Group,
 	Loader,
 	Paper,
-	SegmentedControl,
 	Stack,
 	Table,
 	Text,
-	TextInput,
 	Title,
 } from '@mantine/core'
 import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
 import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging/protocol'
 import type { OutboundHttpActivity } from '@pluxel/services/management/protocol'
-import { IconSearch, IconX } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ErrorState } from '../../components'
+import { ErrorState, TableFilterBar } from '../../components'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { LogRow } from '../log_viewer/LogRow'
@@ -48,6 +45,7 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 	const { overview } = usePluginOverview()
 	const [search, setSearch] = useState('')
 	const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'issues'>('all')
+	const [retrySignal, setRetrySignal] = useState(0)
 	const labels = useMemo(() => {
 		const nodes = (overview?.status.statuses ?? []).map(({ address, label }) => ({
 			address,
@@ -73,34 +71,7 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 	const snapshot = query.data
 	const records = snapshot?.managed ? snapshot.records : undefined
 	const hasRequestLogs = records === 'requests'
-	const logs = useLogStream({
-		streamId: OUTBOUND_HTTP_LOG_STREAM_ID,
-		filter: { plugin: owner },
-		capacity: 12,
-		historyLimit: 12,
-		enabled: hasRequestLogs,
-	})
-	const version = useSyncExternalStore(
-		logs.store.subscribe,
-		logs.store.getVersion,
-		logs.store.getVersion,
-	)
-	const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 	const { refetch } = query
-	useEffect(() => {
-		if (!hasRequestLogs || !logs.meta || refreshTimer.current !== undefined) return
-		refreshTimer.current = setTimeout(() => {
-			refreshTimer.current = undefined
-			void refetch()
-		}, 500)
-	}, [hasRequestLogs, version, logs.meta, refetch])
-	useEffect(
-		() => () => {
-			clearTimeout(refreshTimer.current)
-			refreshTimer.current = undefined
-		},
-		[hasRequestLogs],
-	)
 	const ownerKey = owner ? pluginNodeIndexKey(owner) : undefined
 	const scopedActivity = useMemo(() => {
 		const items = snapshot?.managed ? snapshot.activity : []
@@ -135,7 +106,7 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 			loading={query.isFetching}
 			onClick={() => {
 				void refetch()
-				if (hasRequestLogs && logs.error) logs.retry()
+				if (hasRequestLogs) setRetrySignal((n) => n + 1)
 			}}
 		/>
 	)
@@ -260,37 +231,18 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 												{refresh}
 											</Group>
 											{scopedActivity.length > 0 && (
-												<Group gap="xs" wrap="wrap">
-													<SegmentedControl
-														size="xs"
-														value={outcomeFilter}
-														onChange={(v) => setOutcomeFilter(v as 'all' | 'issues')}
-														data={[
-															{ value: 'all', label: m['outbound.filterAll']({}, opts) },
-															{ value: 'issues', label: m['outbound.filterIssues']({}, opts) },
-														]}
-													/>
-													<TextInput
-														size="xs"
-														w={180}
-														value={search}
-														onChange={(e) => setSearch(e.currentTarget.value)}
-														placeholder={m['outbound.filterSearchPlaceholder']({}, opts)}
-														leftSection={<IconSearch size={13} />}
-														rightSection={
-															search ? (
-																<button
-																	type="button"
-																	className="plx-inputClear"
-																	aria-label={m['common.clear']({}, opts)}
-																	onClick={() => setSearch('')}
-																>
-																	<IconX size={12} />
-																</button>
-															) : undefined
-														}
-													/>
-												</Group>
+												<TableFilterBar
+													filterValue={outcomeFilter}
+													onFilterChange={setOutcomeFilter}
+													filterOptions={[
+														{ value: 'all', label: m['outbound.filterAll']({}, opts) },
+														{ value: 'issues', label: m['outbound.filterIssues']({}, opts) },
+													]}
+													searchValue={search}
+													onSearchChange={setSearch}
+													searchPlaceholder={m['outbound.filterSearchPlaceholder']({}, opts)}
+													searchWidth={180}
+												/>
 											)}
 										</Group>
 										<OutboundActivity
@@ -305,7 +257,11 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 							</Grid.Col>
 							{hasRequestLogs && (
 								<Grid.Col span={{ base: 12, lg: 5 }}>
-									<RecentOutboundRequests logs={logs} owner={owner} />
+									<RecentOutboundRequests
+										owner={owner}
+										retrySignal={retrySignal}
+										onActivityUpdate={() => void refetch()}
+									/>
 								</Grid.Col>
 							)}
 						</Grid>
@@ -330,14 +286,51 @@ export function OutboundHttpScreen({ owner }: { owner?: PluginNodeAddress }) {
 }
 
 function RecentOutboundRequests({
-	logs,
 	owner,
+	retrySignal,
+	onActivityUpdate,
 }: {
-	logs: ReturnType<typeof useLogStream>
 	owner?: PluginNodeAddress
+	retrySignal: number
+	onActivityUpdate: () => void
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
+	const logs = useLogStream({
+		streamId: OUTBOUND_HTTP_LOG_STREAM_ID,
+		filter: { plugin: owner },
+		capacity: 12,
+		historyLimit: 12,
+	})
+	const retryRef = useRef(logs.retry)
+	retryRef.current = logs.retry
+	const hasErrorRef = useRef(Boolean(logs.error))
+	hasErrorRef.current = Boolean(logs.error)
+	useEffect(() => {
+		if (retrySignal > 0 && hasErrorRef.current) retryRef.current()
+	}, [retrySignal])
+	const version = useSyncExternalStore(
+		logs.store.subscribe,
+		logs.store.getVersion,
+		logs.store.getVersion,
+	)
+	const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+	const onActivityUpdateRef = useRef(onActivityUpdate)
+	onActivityUpdateRef.current = onActivityUpdate
+	useEffect(() => {
+		if (!logs.meta || refreshTimer.current !== undefined) return
+		refreshTimer.current = setTimeout(() => {
+			refreshTimer.current = undefined
+			onActivityUpdateRef.current()
+		}, 500)
+	}, [version, logs.meta])
+	useEffect(
+		() => () => {
+			clearTimeout(refreshTimer.current)
+			refreshTimer.current = undefined
+		},
+		[],
+	)
 	return (
 		<Paper withBorder p="md" component="section" aria-label={m['outbound.recentTitle']({}, opts)}>
 			<Stack gap="xs">

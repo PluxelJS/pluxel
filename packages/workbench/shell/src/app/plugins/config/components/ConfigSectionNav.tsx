@@ -1,5 +1,5 @@
 import { m } from '#i18n'
-import { Badge, Box, Popover, Text, TextInput, Tooltip } from '@mantine/core'
+import { Badge, Box, Group, Popover, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconChevronDown, IconFolder, IconSearch } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
@@ -445,24 +445,30 @@ function SectionStatusIndicators({ section }: { section: ConfigSectionNavItem })
 			</Tooltip>
 		)
 	}
-	if (section.dirty) {
+	if (section.dirty || section.overrideCount > 0) {
 		return (
-			<Tooltip label={m['config.dirtyTooltip']({}, opts)} withArrow>
-				<span
-					className="plx-configSectionNav__dot plx-configSectionNav__dot--dirty"
-					aria-label={m['config.dirtyLabel']({}, opts)}
-				/>
-			</Tooltip>
-		)
-	}
-	if (section.overrideCount > 0) {
-		return (
-			<Tooltip
-				label={m['config.overrideTooltip']({ count: section.overrideCount }, opts)}
-				withArrow
-			>
-				<span className="plx-configSectionRail__count">{section.overrideCount}</span>
-			</Tooltip>
+			<Group gap={4} wrap="nowrap">
+				{section.dirty ? (
+					<Tooltip label={m['config.dirtyTooltip']({}, opts)} withArrow>
+						<Badge
+							size="xs"
+							color="yellow"
+							variant="light"
+							aria-label={m['config.dirtyLabel']({}, opts)}
+						>
+							{m['config.dirtyLabel']({}, opts)}
+						</Badge>
+					</Tooltip>
+				) : null}
+				{section.overrideCount > 0 ? (
+					<Tooltip
+						label={m['config.overrideTooltip']({ count: section.overrideCount }, opts)}
+						withArrow
+					>
+						<span className="plx-configSectionRail__count">{section.overrideCount}</span>
+					</Tooltip>
+				) : null}
+			</Group>
 		)
 	}
 	return null

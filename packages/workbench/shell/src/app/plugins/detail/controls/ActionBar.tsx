@@ -9,17 +9,14 @@ import { formatPluginDefinitionReference, formatPluginNodeReference } from '@plu
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { notifyAndRecord } from '../../../notifications/notifyBridge'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../../../runtime'
-import {
-	applyPluginLifecycleCommand,
-	setPluginAutoStart,
-	type PluginLifecycleCommand,
-} from '../../pluginStatusActions'
+import { setPluginAutoStart, type PluginLifecycleCommand } from '../../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../../usePluginLifecycle'
 import { usePluginScope } from '../context'
 import { usePluginOverview } from '../../pluginOverview'
 import { describePluginPolicyTarget, readPluginPolicyTarget } from '../../pluginOverviewModel'
 import { describePluginControlBatchFailure } from '../../pluginControlBatchPresentation'
 import { PLUGIN_DETAIL_HOTKEYS, PLUGIN_DETAIL_HOTKEY_LABELS } from '../../../workbench/shortcuts'
-import { describePluginControl, describePluginLifecycleOutcome } from './pluginControlModel'
+import { describePluginControl } from './pluginControlModel'
 
 export function ActionBar({ active = true }: { active?: boolean }) {
 	const locale = useOptionalAppLocale()
@@ -82,30 +79,15 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 		lifecyclePendingRef.current = true
 		setLifecyclePending(command)
 		try {
-			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, command)
-			if (batch.ok === false) {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(pluginLabel, command, result, locale)
-						: describePluginControlBatchFailure('lifecycle', batch, () => pluginLabel, locale)),
-					diagnosticText: JSON.stringify({ command, batch }, null, 2),
-				})
-				return
-			}
-			notifyAndRecord({
-				...describePluginLifecycleOutcome(pluginLabel, command, batch.results[0]!, locale),
-				diagnosticText: JSON.stringify({ command, batch }, null, 2),
+			await executePluginLifecycleCommand({
+				management,
+				queryClient,
+				owner,
+				label: pluginLabel,
+				command,
+				locale,
+				onErrorRefetch: refetch,
 			})
-		} catch (error: unknown) {
-			notifyAndRecord({
-				title: m['plugin.lifecycleFailedTitle']({}, opts),
-				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
-				color: 'red',
-			})
-			await refetch()
 		} finally {
 			lifecyclePendingRef.current = false
 			setLifecyclePending(null)

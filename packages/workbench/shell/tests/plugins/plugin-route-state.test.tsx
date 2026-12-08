@@ -343,7 +343,6 @@ describe('plugin state within native documents', () => {
 		const bottom = () => workspace.workbench.model.getNodeById('border_bottom') as BorderNode
 		expect(info()).toBeUndefined()
 		expect(bottom().getSelected()).toBe(-1)
-		expect(workspace.getConsoleScopeRequest()).toBeNull()
 		await act(async () => workspace.toggleBorder('right'))
 		const inspector = content('plugin-inspector')
 		expect(inspector.querySelector('[role="tablist"]')).toBeNull()
@@ -358,9 +357,8 @@ describe('plugin state within native documents', () => {
 		})
 		expect(bottom().isShowing()).toBe(true)
 		expect(bottom().getSelectedNode()?.getId()).toBe('console-logs')
-		expect(workspace.getConsoleScopeRequest()).toMatchObject({ scope: 'plugin' })
-		expect(workspace.getConsoleScopeRequest()!.nonce).toBeGreaterThan(0)
 		const other = await openDocument(workspace, `/plugins/${secondRoute}`)
+		expect(bottom().getSelectedNode()?.getId()).toBe('console-logs')
 		expect(info()).toBe(secondRoute)
 		await act(async () => {
 			workspace.workbench.activate('plugin-inspector')

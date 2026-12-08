@@ -96,9 +96,7 @@ function PluginToolContent({ pluginRoute }: { pluginRoute: string }) {
 							color="gray"
 							leftSection={<IconTerminal2 size={12} />}
 							onClick={() =>
-								void session
-									.openConsoleLogs('plugin')
-									.catch((cause: unknown) => session.report(cause))
+								void session.openConsoleLogs().catch((cause: unknown) => session.report(cause))
 							}
 						>
 							{m['plugin.inspectorOpenConsoleLogs']({}, opts)}

@@ -264,8 +264,6 @@ export class WorkspaceSession {
 	readonly storage: WorkspaceSnapshotStorage
 	private readonly contentListeners = new Set<() => void>()
 	private contentRevision = 0
-	private consoleScopeRequest: { scope: 'all' | 'plugin'; nonce: number } | null = null
-	getConsoleScopeRequest = () => this.consoleScopeRequest
 	subscribeContentState = (listener: () => void) => {
 		this.contentListeners.add(listener)
 		return () => {
@@ -414,12 +412,16 @@ export class WorkspaceSession {
 								...config.panelArchives,
 							}
 							const previousSelectedId = border.getSelectedNode()?.getId()
+							const wasConsoleSelected = side === 'bottom' && previousSelectedId === 'console-logs'
 							const tabs = border
 								.getChildren()
 								.filter((node) => node instanceof TabNode && readPanelIdentity(node.toJson()))
 								.map((node) => (node as TabNode).toJson())
 							if (config.panelOwner)
-								archives[config.panelOwner] = { tabs, selected: previousSelectedId }
+								archives[config.panelOwner] = {
+									tabs,
+									selected: wasConsoleSelected ? undefined : previousSelectedId,
+								}
 							const restore = owner ? archives[owner] : undefined
 							if (owner) delete archives[owner]
 							for (const tab of tabs) {
@@ -438,11 +440,10 @@ export class WorkspaceSession {
 							}
 							const expanded = border.getSelected() >= 0
 							const updatedBorder = this.workbench.model.getNodeById(border.getId()) as BorderNode
-							const wasConsoleSelected = side === 'bottom' && previousSelectedId === 'console-logs'
-							const selectedId = restore
-								? restore.selected
-								: wasConsoleSelected
-									? 'console-logs'
+							const selectedId = wasConsoleSelected
+								? 'console-logs'
+								: restore
+									? restore.selected
 									: expanded
 										? side === 'right'
 											? 'plugin-inspector'
@@ -609,14 +610,7 @@ export class WorkspaceSession {
 		)
 		await this.syncWorkspacePanels()
 	}
-	async openConsoleLogs(scope?: 'all' | 'plugin'): Promise<void> {
-		if (scope) {
-			this.consoleScopeRequest = {
-				scope,
-				nonce: (this.consoleScopeRequest?.nonce ?? 0) + 1,
-			}
-			this.notifyContentState()
-		}
+	async openConsoleLogs(): Promise<void> {
 		const border = this.workbench.model.getNodeById('border_bottom')
 		if (!(border instanceof BorderNode)) return
 		const index = border.getChildren().findIndex((child) => child.getId() === 'console-logs')

@@ -118,9 +118,38 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 				align="center"
 				gap={2}
 				justify="space-between"
-				style={{ minWidth: 0, paddingInline: '10px 4px' }}
+				style={{ minWidth: 0, paddingInline: '6px 4px' }}
 			>
-				<Group gap={4} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+				<button
+					type="button"
+					onClick={toggleCollapse}
+					aria-expanded={!isCollapsed}
+					aria-label={`${collapseLabel} ${g.name || unnamedGroup}`}
+					style={{
+						display: 'flex',
+						alignItems: 'center',
+						gap: 4,
+						flex: 1,
+						minWidth: 0,
+						padding: '2px 4px',
+						border: 0,
+						background: 'transparent',
+						cursor: 'pointer',
+						textAlign: 'left',
+						color: 'inherit',
+						borderRadius: 'var(--mantine-radius-xs)',
+					}}
+				>
+					<span
+						aria-hidden
+						style={{
+							display: 'inline-flex',
+							flexShrink: 0,
+							color: 'var(--mantine-color-dimmed)',
+						}}
+					>
+						{isCollapsed ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
+					</span>
 					<Box style={{ minWidth: 0, flex: 1 }}>
 						<CatalogTooltip label={g.name || unnamedGroup} withinPortal withArrow>
 							<Text
@@ -148,21 +177,9 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 							{stat.total}
 						</Text>
 					</CatalogTooltip>
-				</Group>
+				</button>
 
 				<Group gap={2} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-					<CatalogTooltip label={collapseLabel} withinPortal withArrow>
-						<ActionIcon
-							size="xs"
-							variant="subtle"
-							aria-label={collapseLabel}
-							onClick={toggleCollapse}
-							style={{ flexShrink: 0 }}
-						>
-							{isCollapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-						</ActionIcon>
-					</CatalogTooltip>
-
 					<CatalogTooltip
 						label={
 							locked ? m['catalog.syncing']({}, { locale }) : m['catalog.dragGroup']({}, { locale })
@@ -186,7 +203,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 							{...attributes}
 							disabled={locked}
 						>
-							<IconGripVertical size={16} />
+							<IconGripVertical size={15} />
 						</ActionIcon>
 					</CatalogTooltip>
 				</Group>

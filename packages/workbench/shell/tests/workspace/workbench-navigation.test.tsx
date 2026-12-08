@@ -331,7 +331,7 @@ describe('workspace entry discovery', () => {
 		expect(heading.getAttribute('aria-expanded')).toBe('true')
 		expect(group.querySelector<HTMLElement>('.plx-workspace-navigation__rows')!.hidden).toBe(false)
 		const current = button('报表')
-		expect(current.getAttribute('title')).toContain('Accounts East · 业务工具')
+		expect(current.getAttribute('title')).toBeNull()
 		expect(current.getAttribute('aria-label')).toBe('报表')
 		await input(query, '')
 		expect(heading.getAttribute('aria-expanded')).toBe('false')

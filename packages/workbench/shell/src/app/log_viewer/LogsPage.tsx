@@ -5,6 +5,7 @@ import {
 	Box,
 	Button,
 	Checkbox,
+	CloseButton,
 	CopyButton,
 	Group,
 	Menu,
@@ -22,12 +23,10 @@ import {
 	IconCheck,
 	IconCopy,
 	IconDownload,
-	IconFilterOff,
 	IconInfoCircle,
 	IconLetterCase,
 	IconRegex,
 	IconSearch,
-	IconTextWrap,
 	IconX,
 } from '@tabler/icons-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -99,7 +98,6 @@ function LogDocument({ search }: { search: LogsSearch }) {
 	})
 	const version = useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion)
 	const [follow, setFollow] = useState(true)
-	const [pausedVersion, setPausedVersion] = useState(version)
 	const [selected, setSelected] = useState<RuntimeLogLine>()
 	useEffect(() => setSelected(undefined), [meta?.bootId, meta?.epoch])
 	const [showName, setShowName] = useState(!owner)
@@ -136,10 +134,6 @@ function LogDocument({ search }: { search: LogsSearch }) {
 		hasLevelFilter(levels) || (compiledSearch.active && !compiledSearch.error)
 	const problemsOnly = isProblemsOnlyFilter(levels)
 
-	const changeFollow = (value: boolean) => {
-		setFollow(value)
-		setPausedVersion(version)
-	}
 	const apply = (next: LogsSearch) => navigation.navigate(buildLogsHref(next))
 
 	const toggleLevel = (bucket: LogLevelBucket) => {
@@ -195,10 +189,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 			) {
 				if (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement) return
 				event.preventDefault()
-				setFollow((current) => {
-					setPausedVersion(version)
-					return !current
-				})
+				setFollow((current) => !current)
 				return
 			}
 			if (event.key === 'Escape') {
@@ -215,7 +206,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 		}
 		window.addEventListener('keydown', onKeyDown)
 		return () => window.removeEventListener('keydown', onKeyDown)
-	}, [query, selected, version])
+	}, [query, selected])
 
 	const statusText =
 		status === 'loading'
@@ -285,9 +276,28 @@ function LogDocument({ search }: { search: LogsSearch }) {
 					{label}
 				</Text>
 				{owner && !outboundHttp && <LogPolicyPopover owner={owner} />}
-				<Text size="xs" c={error ? 'red' : 'dimmed'} role="status">
-					{statusText} · {countText}
-				</Text>
+				<Group gap={6} wrap="nowrap" role="status">
+					<span
+						aria-hidden
+						style={{
+							width: 7,
+							height: 7,
+							borderRadius: 999,
+							background: error
+								? 'var(--mantine-color-red-6)'
+								: status === 'loading'
+									? 'var(--mantine-color-yellow-6)'
+									: follow
+										? 'var(--mantine-color-teal-6)'
+										: 'var(--mantine-color-dimmed)',
+							display: 'inline-block',
+							flexShrink: 0,
+						}}
+					/>
+					<Text size="xs" c={error ? 'red' : 'dimmed'}>
+						{statusText} · {countText}
+					</Text>
+				</Group>
 				<Group gap="xs" wrap="wrap" ml="auto">
 					{outboundHttp && (
 						<>
@@ -309,29 +319,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 							</Anchor>
 						</>
 					)}
-					<Button
-						size="compact-xs"
-						variant={follow ? 'default' : 'light'}
-						onClick={() => changeFollow(!follow)}
-					>
-						{follow
-							? m['logs.pauseFollow']({}, opts)
-							: version !== pausedVersion
-								? m['logs.resumeFollowNew']({}, opts)
-								: m['logs.resumeFollow']({}, opts)}
-					</Button>
 					<LogFilters search={search} onApply={apply} />
-					<Tooltip label={m['logs.wordWrap']({}, opts)}>
-						<ActionIcon
-							size="sm"
-							variant={wrap ? 'light' : 'default'}
-							aria-label={m['logs.wordWrap']({}, opts)}
-							aria-pressed={wrap}
-							onClick={() => setWrap((current) => !current)}
-						>
-							<IconTextWrap size={14} />
-						</ActionIcon>
-					</Tooltip>
 					<Menu closeOnItemClick={false} position="bottom-end">
 						<Menu.Target>
 							<Button size="compact-xs" variant="default">
@@ -363,53 +351,41 @@ function LogDocument({ search }: { search: LogsSearch }) {
 									{option.label}
 								</Menu.Item>
 							))}
-						</Menu.Dropdown>
-					</Menu>
-					<CopyButton
-						value={
-							filteredView.store.length > 0
-								? formatStoreLogsForExport(filteredView.store, { showName, showCategory })
-								: ''
-						}
-					>
-						{({ copied, copy }) => (
-							<Tooltip
-								label={
-									copied
-										? m['logs.copiedVisible']({ count: filteredView.store.length }, opts)
-										: m['logs.copyVisible']({}, opts)
+							<Menu.Divider />
+							<CopyButton
+								value={
+									filteredView.store.length > 0
+										? formatStoreLogsForExport(filteredView.store, { showName, showCategory })
+										: ''
 								}
 							>
-								<ActionIcon
-									size="sm"
-									variant="default"
-									disabled={filteredView.store.length === 0}
-									aria-label={m['logs.copyVisible']({}, opts)}
-									onClick={copy}
-								>
-									{copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-								</ActionIcon>
-							</Tooltip>
-						)}
-					</CopyButton>
-					<Tooltip label={m['logs.exportVisible']({}, opts)}>
-						<ActionIcon
-							size="sm"
-							variant="default"
-							disabled={filteredView.store.length === 0}
-							aria-label={m['logs.exportVisible']({}, opts)}
-							onClick={handleExport}
-						>
-							<IconDownload size={14} />
-						</ActionIcon>
-					</Tooltip>
+								{({ copied, copy }) => (
+									<Menu.Item
+										disabled={filteredView.store.length === 0}
+										leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+										onClick={copy}
+									>
+										{copied
+											? m['logs.copiedVisible']({ count: filteredView.store.length }, opts)
+											: m['logs.copyVisible']({}, opts)}
+									</Menu.Item>
+								)}
+							</CopyButton>
+							<Menu.Item
+								disabled={filteredView.store.length === 0}
+								leftSection={<IconDownload size={14} />}
+								onClick={handleExport}
+							>
+								{m['logs.exportVisible']({}, opts)}
+							</Menu.Item>
+						</Menu.Dropdown>
+					</Menu>
 					<Button
 						size="compact-xs"
 						variant="subtle"
 						onClick={() => {
 							clear()
 							setSelected(undefined)
-							setPausedVersion(store.getVersion())
 						}}
 					>
 						{m['logs.clearDisplay']({}, opts)}
@@ -479,14 +455,11 @@ function LogDocument({ search }: { search: LogsSearch }) {
 						rightSection={
 							<Group gap={2} wrap="nowrap">
 								{query && (
-									<ActionIcon
+									<CloseButton
 										size="xs"
-										variant="subtle"
 										aria-label={m['common.clear']({}, opts)}
 										onClick={() => setQuery('')}
-									>
-										<IconX size={12} />
-									</ActionIcon>
+									/>
 								)}
 								<Tooltip label={m['logs.caseToggle']({}, opts)}>
 									<ActionIcon
@@ -515,16 +488,9 @@ function LogDocument({ search }: { search: LogsSearch }) {
 						style={{ flex: 1, minWidth: 0 }}
 					/>
 					{localFilterActive && (
-						<Tooltip label={m['logs.resetLocalFilters']({}, opts)}>
-							<ActionIcon
-								size="sm"
-								variant="subtle"
-								aria-label={m['logs.resetLocalFilters']({}, opts)}
-								onClick={resetLocalFilters}
-							>
-								<IconFilterOff size={14} />
-							</ActionIcon>
-						</Tooltip>
+						<Button size="compact-xs" variant="subtle" color="gray" onClick={resetLocalFilters}>
+							{m['common.reset']({}, opts)}
+						</Button>
 					)}
 				</Group>
 			</Group>
@@ -615,7 +581,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 					)
 				}
 				follow={follow}
-				onFollowChange={changeFollow}
+				onFollowChange={setFollow}
 				showName={showName}
 				showCategory={showCategory}
 				ansi={ansi}

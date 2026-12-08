@@ -1,35 +1,19 @@
 import { m } from '#i18n'
 import {
-	ActionIcon,
 	Button,
+	CloseButton,
 	Group,
 	ScrollArea,
-	SegmentedControl,
 	Stack,
 	Text,
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
-import {
-	formatPluginNodeReference,
-	formatPluginNodeRoute,
-	pluginNodeIndexKey,
-	type PluginNodeAddress,
-} from '@pluxel/core'
-import {
-	IconAlertTriangle,
-	IconChevronDown,
-	IconExternalLink,
-	IconPlayerPause,
-	IconPlayerPlay,
-	IconSearch,
-	IconTrash,
-	IconX,
-} from '@tabler/icons-react'
+import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import { IconAlertTriangle, IconExternalLink, IconSearch } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useOptionalRuntimeManagementClient, type RuntimeLogLine } from '../../runtime'
-import { buildLogsHref } from '../router/logsSearch'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { LogDetails } from '../log_viewer/LogDetails'
 import {
@@ -39,6 +23,7 @@ import {
 	createFilteredLogStore,
 } from '../log_viewer/logFilter'
 import { LogList } from '../log_viewer/LogList'
+import { openLogsTab } from '../log_viewer/openLogs'
 import { useLogStream } from '../log_viewer/useLogStream'
 import { usePluginOverview } from '../plugins/pluginOverview'
 import { useOptionalWorkspaceNavigation } from './context'
@@ -58,26 +43,22 @@ export function ConsoleLogsTool() {
 function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddress }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const session = useWorkspaceSession()
 	const navigation = useOptionalWorkspaceNavigation()
 	const { overview } = usePluginOverview()
-	const scopeRequest = useSyncExternalStore(
-		session.subscribeContentState,
-		session.getConsoleScopeRequest,
-	)
-	const [scopeMode, setScopeMode] = useState<'all' | 'plugin'>(() => scopeRequest?.scope ?? 'all')
-	const lastHandledNonceRef = useRef(scopeRequest?.nonce ?? 0)
-	useEffect(() => {
-		if (!scopeRequest || scopeRequest.nonce === lastHandledNonceRef.current) return
-		lastHandledNonceRef.current = scopeRequest.nonce
-		setScopeMode(scopeRequest.scope)
-	}, [scopeRequest])
-	const effectiveOwner = scopeMode === 'plugin' && activeOwner ? activeOwner : undefined
+	const ownerKey = activeOwner ? formatPluginNodeReference(activeOwner) : '__global__'
+
 	const [problemsOnly, setProblemsOnly] = useState(false)
 	const [follow, setFollow] = useState(true)
 	const [query, setQuery] = useState('')
 	const [selected, setSelected] = useState<RuntimeLogLine | null>(null)
 	const deferredQuery = useDeferredValue(query)
+
+	// Switching plugins resets per-plugin ephemeral state while keeping the problems filter sticky.
+	useEffect(() => {
+		setSelected(null)
+		setQuery('')
+		setFollow(true)
+	}, [ownerKey])
 
 	const activeOwnerLabel = useMemo(() => {
 		if (!activeOwner) return null
@@ -90,11 +71,12 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 
 	const { store, status, error, clear, retry } = useLogStream({
 		streamId: 'default',
-		filter: effectiveOwner ? { plugin: effectiveOwner } : {},
+		filter: activeOwner ? { plugin: activeOwner } : {},
 		capacity: 2000,
 		historyLimit: 300,
 	})
 	const version = useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion)
+
 	const compiledSearch = useMemo(
 		() => compileLogSearch(deferredQuery, { regex: false, caseSensitive: false }),
 		[deferredQuery],
@@ -108,27 +90,37 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 	const counts = store.getLevelCounts?.() ?? { error: 0, warning: 0, info: 0, debug: 0 }
 	const problemCount = counts.error + counts.warning
 
-	const openFullLogs = () => {
+	const openAllLogs = () => {
 		if (!navigation) return
-		const path = buildLogsHref({
-			plugin: effectiveOwner ? formatPluginNodeReference(effectiveOwner) : undefined,
-			level: problemsOnly ? 'problems' : undefined,
-			q: query.trim() || undefined,
-		})
-		navigation.openTab({
-			path,
-			title: effectiveOwner
-				? m['plugin.logsTabTitle'](
-						{ label: activeOwnerLabel ?? formatPluginNodeRoute(effectiveOwner) },
-						opts,
-					)
-				: m['nav.pages.logs']({}, opts),
+		openLogsTab(navigation, {
+			problemsOnly,
+			query,
+			locale,
 		})
 	}
 
-	const pluginScopeLabel = activeOwnerLabel
-		? m['logs.plugin']({ activeOwnerLabel }, { locale })
-		: m['logs.policyPluginHeading']({}, { locale })
+	const openScopedLogs = () => {
+		if (!navigation) return
+		openLogsTab(navigation, {
+			plugin: activeOwner,
+			pluginLabel: activeOwnerLabel ?? undefined,
+			problemsOnly,
+			query,
+			locale,
+		})
+	}
+
+	const scopeTagLabel = activeOwnerLabel ?? m['logs.globalLive']({}, opts)
+	const scopeTagTooltip = activeOwnerLabel
+		? m['logs.openPluginLogsTabHint']({ label: activeOwnerLabel }, opts)
+		: m['logs.openAllLogsTabHint']({}, opts)
+	const statusDotColor = error
+		? 'var(--mantine-color-red-6)'
+		: status === 'loading'
+			? 'var(--mantine-color-yellow-6)'
+			: follow
+				? 'var(--mantine-color-teal-6)'
+				: 'var(--mantine-color-dimmed)'
 
 	return (
 		<Stack
@@ -144,7 +136,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 			<Group
 				gap="xs"
 				px="xs"
-				py={4}
+				py={5}
 				wrap="wrap"
 				style={{
 					flexShrink: 0,
@@ -152,19 +144,35 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 					background: 'var(--plx-raised)',
 				}}
 			>
-				<SegmentedControl
-					size="xs"
-					value={effectiveOwner ? 'plugin' : 'all'}
-					onChange={(value) => setScopeMode(value === 'plugin' ? 'plugin' : 'all')}
-					data={[
-						{ value: 'all', label: m['logs.allLogs2']({}, { locale }) },
-						{
-							value: 'plugin',
-							label: pluginScopeLabel,
-							disabled: !activeOwner,
-						},
-					]}
-				/>
+				<Tooltip label={scopeTagTooltip} openDelay={300} disabled={!navigation}>
+					<Button
+						size="compact-xs"
+						radius="xl"
+						variant={activeOwner ? 'light' : 'default'}
+						color={error ? 'red' : activeOwner ? 'brand' : 'gray'}
+						disabled={!navigation}
+						onClick={openScopedLogs}
+						leftSection={
+							<span
+								aria-hidden
+								style={{
+									width: 7,
+									height: 7,
+									borderRadius: 999,
+									background: statusDotColor,
+									display: 'inline-block',
+									flexShrink: 0,
+								}}
+							/>
+						}
+						styles={{
+							root: { maxWidth: 240 },
+							label: { overflow: 'hidden', textOverflow: 'ellipsis' },
+						}}
+					>
+						{scopeTagLabel}
+					</Button>
+				</Tooltip>
 				<Button
 					size="compact-xs"
 					radius="xl"
@@ -179,88 +187,45 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 				</Button>
 				<TextInput
 					size="xs"
-					w={200}
+					w={220}
 					value={query}
 					onChange={(event) => setQuery(event.currentTarget.value)}
-					placeholder={m['logs.filterConsole']({}, { locale })}
+					placeholder={m['logs.filterConsole']({}, opts)}
 					leftSection={<IconSearch size={12} />}
 					rightSection={
 						query ? (
-							<button
-								type="button"
-								className="plx-inputClear"
+							<CloseButton
+								size="xs"
 								aria-label={m['common.clear']({}, opts)}
 								onClick={() => setQuery('')}
-							>
-								<IconX size={12} />
-							</button>
+							/>
 						) : undefined
 					}
 				/>
-				<Text size="xs" c={error ? 'red' : 'dimmed'}>
-					{status === 'loading'
-						? m['logs.statusLoading']({}, opts)
-						: follow
-							? m['logs.statusLive']({}, opts)
-							: m['logs.statusPaused']({}, opts)}{' '}
-					· {filteredView.store.length}
-				</Text>
-				<Group gap={4} ml="auto" wrap="nowrap">
-					<Tooltip
-						label={follow ? m['logs.pauseFollow']({}, opts) : m['logs.resumeFollow']({}, opts)}
+				<Group gap={6} ml="auto" wrap="nowrap">
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						color="gray"
+						onClick={() => {
+							setSelected(null)
+							clear()
+						}}
 					>
-						<ActionIcon
-							size="sm"
-							variant={follow ? 'subtle' : 'light'}
-							color={follow ? 'gray' : 'blue'}
-							aria-label={
-								follow ? m['logs.pauseFollow']({}, opts) : m['logs.resumeFollow']({}, opts)
-							}
-							onClick={() => setFollow((value) => !value)}
-						>
-							{follow ? <IconPlayerPause size={14} /> : <IconPlayerPlay size={14} />}
-						</ActionIcon>
-					</Tooltip>
-					<Tooltip label={m['logs.clearDisplay']({}, opts)}>
-						<ActionIcon
-							size="sm"
-							variant="subtle"
-							color="gray"
-							aria-label={m['logs.clearDisplay']({}, opts)}
-							onClick={() => {
-								setSelected(null)
-								clear()
-							}}
-						>
-							<IconTrash size={14} />
-						</ActionIcon>
-					</Tooltip>
+						{m['common.clear']({}, opts)}
+					</Button>
 					{navigation && (
-						<Tooltip label={m['logs.openInFullTab']({}, { locale })}>
-							<ActionIcon
-								size="sm"
-								variant="subtle"
-								color="gray"
-								aria-label={m['logs.openInFullTab']({}, { locale })}
-								onClick={openFullLogs}
+						<Tooltip label={m['logs.openAllLogsTabHint']({}, opts)} openDelay={300}>
+							<Button
+								size="compact-xs"
+								variant="default"
+								leftSection={<IconExternalLink size={12} />}
+								onClick={openAllLogs}
 							>
-								<IconExternalLink size={14} />
-							</ActionIcon>
+								{m['logs.allLogs']({}, opts)}
+							</Button>
 						</Tooltip>
 					)}
-					<Tooltip label={m['layout.collapseBottomPanel']({}, opts)}>
-						<ActionIcon
-							size="sm"
-							variant="subtle"
-							color="gray"
-							aria-label={m['layout.collapseBottomPanel']({}, opts)}
-							onClick={() =>
-								void session.toggleBorder('bottom').catch((cause: unknown) => session.report(cause))
-							}
-						>
-							<IconChevronDown size={14} />
-						</ActionIcon>
-					</Tooltip>
 				</Group>
 			</Group>
 			{error && (
@@ -295,7 +260,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 						}
 						follow={follow}
 						onFollowChange={setFollow}
-						showName={!effectiveOwner}
+						showName={!activeOwner}
 						showCategory={false}
 						ansi
 						highlight={compiledSearch.highlight}
@@ -321,7 +286,7 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 						<LogDetails
 							line={selected}
 							onClose={() => setSelected(null)}
-							showName={!effectiveOwner}
+							showName={!activeOwner}
 							showCategory={false}
 							compact
 						/>

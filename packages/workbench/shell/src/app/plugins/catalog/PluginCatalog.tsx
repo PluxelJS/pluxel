@@ -5,20 +5,15 @@ import { ActionIcon, Box, Group, Skeleton, Stack } from '@mantine/core'
 import { pluginNodeIndexKey } from '@pluxel/core'
 import type { HostAutoStartChoice, HostPolicyResetTarget } from '@pluxel/host'
 import { pluginApplyReportOutcome } from '@pluxel/host/internal/protocol'
-import {
-	IconCornerUpLeft,
-	IconKeyboard,
-	IconPlugConnected,
-	IconSearchOff,
-} from '@tabler/icons-react'
+import { IconCornerUpLeft, IconPlugConnected, IconSearchOff } from '@tabler/icons-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { JSX } from 'react/jsx-runtime'
 import { PluginOrganizer } from './organizer/PluginOrganizer'
 import type { GroupConfig } from './organizer/types'
 import { EmptyState, ErrorState } from '../../../components'
-import { buildPluginLogsHref } from '../../../workbench/paths'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
+import { openLogsTab } from '../../log_viewer/openLogs'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { RouterLinkAdapter } from '../../router/RouterLinkAdapter'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
@@ -31,8 +26,8 @@ import {
 	statusFilterForPreset,
 	type PluginCatalogFilterPreset,
 } from '../../constants'
-import { describePluginLifecycleOutcome } from '../detail/controls/pluginControlModel'
-import { applyPluginLifecycleCommand, setPluginAutoStarts } from '../pluginStatusActions'
+import { setPluginAutoStarts } from '../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
 import { usePluginOverview } from '../pluginOverview'
 import { readPluginPolicyTarget } from '../pluginOverviewModel'
@@ -487,10 +482,12 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			if (!status) return
 			const pluginLabel = status.name ?? status.id
 			if (action === 'logs') {
-				const href = buildPluginLogsHref(status.address)
-				const title = m['plugin.logsTabTitle']({ label: pluginLabel }, { locale })
 				if (navigation) {
-					navigation.openTab({ path: href, title })
+					openLogsTab(navigation, {
+						plugin: status.address,
+						pluginLabel,
+						locale,
+					})
 				}
 				return
 			}
@@ -499,35 +496,15 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			})
 			void (async () => {
 				try {
-					const batch = await applyPluginLifecycleCommand(
+					await executePluginLifecycleCommand({
 						management,
 						queryClient,
-						status.address,
-						action,
-					)
-					if (batch.ok === false) {
-						const result = batch.results[0]
-						notifyAndRecord({
-							...(batch.status === 'applied-with-issues' &&
-							result?.ok === false &&
-							result.code === 'lifecycle_failed'
-								? describePluginLifecycleOutcome(pluginLabel, action, result, locale)
-								: describePluginControlBatchFailure('lifecycle', batch, () => pluginLabel, locale)),
-							diagnosticText: JSON.stringify({ command: action, batch }, null, 2),
-						})
-						return
-					}
-					notifyAndRecord({
-						...describePluginLifecycleOutcome(pluginLabel, action, batch.results[0]!, locale),
-						diagnosticText: JSON.stringify({ command: action, batch }, null, 2),
+						owner: status.address,
+						label: pluginLabel,
+						command: action,
+						locale,
+						onErrorRefetch: refetchOverview,
 					})
-				} catch (error: unknown) {
-					notifyAndRecord({
-						title: m['plugin.lifecycleFailedTitle']({}, { locale }),
-						message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
-						color: 'red',
-					})
-					await refetchOverview()
 				} finally {
 					setQuickBusyIds((prev) => {
 						const next = new Set(prev)
@@ -667,17 +644,6 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 								{overview.total}
 							</span>
 						) : null}
-					</div>
-					<div className="plx-pluginCatalog__headerActions">
-						<button
-							type="button"
-							className="plx-pluginCatalog__helpButton"
-							onClick={() => setHelpOpened(true)}
-							title={m['catalog.f1OpenShortcutsAndSearch']({}, { locale })}
-						>
-							<IconKeyboard size={13} stroke={1.8} />
-							<span>F1</span>
-						</button>
 					</div>
 				</div>
 				<div className="plx-pluginCatalog__toolbar">

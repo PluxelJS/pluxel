@@ -416,17 +416,17 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		expect(bodyRows(container)).toHaveLength(3)
 		expect(statusTrigger.dataset.active).toBeUndefined()
 
-		// Quick Attention pill toggle
-		const attentionPill = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-			(button) => button.textContent?.includes('需关注') && button.getAttribute('aria-pressed'),
+		// Quick Attention segmented filter toggle
+		const attentionRadio = container.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="attention"]',
 		)!
 		await act(async () => {
-			attentionPill.click()
+			attentionRadio.click()
 		})
 		expect(rowNames(container)).toEqual(['BrokenPlugin'])
-		expect(attentionPill.getAttribute('aria-pressed')).toBe('true')
+		const allRadio = container.querySelector<HTMLInputElement>('input[type="radio"][value="all"]')!
 		await act(async () => {
-			attentionPill.click()
+			allRadio.click()
 		})
 		expect(bodyRows(container)).toHaveLength(3)
 
@@ -479,7 +479,7 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		expect(bodyRows(container)).toHaveLength(1)
 		expect(container.textContent).toContain('没有匹配的插件')
 
-		const clearBtn = container.querySelector<HTMLButtonElement>('button.plx-inputClear')!
+		const clearBtn = container.querySelector<HTMLButtonElement>('button[aria-label="清空"]')!
 		await act(async () => {
 			clearBtn.click()
 		})

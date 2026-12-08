@@ -1,9 +1,10 @@
 import {
 	ActionIcon,
 	Badge,
-	Box,
+	Button,
 	Group,
 	Loader,
+	Modal,
 	Paper,
 	Select,
 	Stack,
@@ -20,8 +21,8 @@ import {
 	pluginDefinitionAddressEqual,
 	pluginNodeIndexKey,
 } from '@pluxel/core'
-import { IconPlus, IconRefresh, IconTopologyStar3, IconTrash } from '@tabler/icons-react'
-import { type ElementType, type ReactNode } from 'react'
+import { IconPlus, IconTopologyStar3, IconTrash } from '@tabler/icons-react'
+import { useState, type ElementType, type ReactNode } from 'react'
 import {
 	type PluginDependencyGraphEdge,
 	type PluginDependencyGraphNode,
@@ -33,6 +34,7 @@ import {
 } from '../../pluginDependencyGraphSelectors'
 import { usePluginDependencyDetail } from '../context'
 import { RouterLinkAdapter } from '../../../router/RouterLinkAdapter'
+import { RefreshAction } from '../../../workbench/RefreshAction'
 import { buildPluginGraphEdgeHref } from '../../../plugin-graph/pluginGraphRoute'
 import {
 	buildConsumerOverrideSelection,
@@ -134,14 +136,18 @@ function RelationGraphLink({
 	const locale = useOptionalAppLocale()
 	const canonicalEdge = `${formatPluginNodeReference(edge.consumer)} → ${formatPluginDefinitionReference(edge.requirement)}`
 	return (
-		<LinkComponent
-			to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
-			className="plx-pluginDependencyDetail__graphLink"
-			aria-label={m['plugin.locateInDependencyGraph']({ label }, { locale })}
-			title={m['plugin.locateInDependencyGraph2']({ canonicalEdge }, { locale })}
+		<Tooltip
+			label={m['plugin.locateInDependencyGraph2']({ canonicalEdge }, { locale })}
+			openDelay={300}
 		>
-			<IconTopologyStar3 size={14} stroke={1.8} aria-hidden="true" />
-		</LinkComponent>
+			<LinkComponent
+				to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
+				className="plx-pluginDependencyDetail__graphLink"
+				aria-label={m['plugin.locateInDependencyGraph']({ label }, { locale })}
+			>
+				<IconTopologyStar3 size={14} stroke={1.8} aria-hidden="true" />
+			</LinkComponent>
+		</Tooltip>
 	)
 }
 
@@ -456,24 +462,14 @@ export function PluginDependencyDetailCard() {
 					<Text component="h2" size="sm" fw={600} m={0}>
 						{m['plugin.dependencies']({}, { locale })}
 					</Text>
-					<Tooltip
-						label={
-							loading
-								? m['common.loading']({}, { locale })
-								: m['plugin.refreshDependenciesAndCandidateProviders']({}, { locale })
-						}
-						withArrow
-					>
-						<ActionIcon
-							size="sm"
-							variant="subtle"
-							onClick={() => void controls.refresh()}
-							disabled={loading}
-							aria-label={m['plugin.refreshDependencies']({}, { locale })}
-						>
-							{loading ? <Loader size={13} /> : <IconRefresh size={14} />}
-						</ActionIcon>
-					</Tooltip>
+					<RefreshAction
+						size="sm"
+						variant="subtle"
+						iconSize={14}
+						loading={loading}
+						label={m['plugin.refreshDependencies']({}, { locale })}
+						onClick={() => void controls.refresh()}
+					/>
 					{graph.isStale ? (
 						<Badge variant="outline" color="yellow" size="xs">
 							{m['graph.stale']({}, { locale })}
@@ -525,6 +521,8 @@ function DependencyImplementationControl({
 	row: import('../../../../runtime').PluginConsumerRequirementState
 	controls: DependencyControls
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const consumerOverridePending = controls.isConsumerOverridePending(row.requirement)
 	const createPending = controls.isCreateForkPending(row.requirement)
 	const selection = buildConsumerOverrideSelection(row)
@@ -535,80 +533,66 @@ function DependencyImplementationControl({
 			address: Extract<typeof option.address, { variant: 'fork' }>
 		} => option.address.variant === 'fork',
 	)
+	const baseOption =
+		row.options.find((option) => option.address.variant === 'default') ?? row.options[0]
 
-	const createFork = () => {
-		const base =
-			row.options.find((option) => option.address.variant === 'default') ?? row.options[0]
-		if (!base) return
-		let forkId = ''
-		let configText = ''
-		openConfirmModal({
-			title: '创建并选择 Fork',
-			children: (
-				<Box>
-					<Text size="sm" c="dimmed">
-						从 {base.displayName} 创建当前依赖专用的独立实例；选择后由依赖关系按需启动。
-					</Text>
-					<TextInput
-						autoFocus
-						mt="sm"
-						label="forkId"
-						placeholder="例如：worker-1"
-						onChange={(event) => {
-							forkId = event.currentTarget.value
-						}}
-						styles={{ input: { fontFamily: 'var(--mantine-font-monospace)' } }}
-					/>
-					<Textarea
-						mt="sm"
-						label="初始配置（YAML，可选）"
-						autosize
-						minRows={2}
-						onChange={(event) => {
-							configText = event.currentTarget.value
-						}}
-					/>
-				</Box>
-			),
-			labels: { confirm: '创建并选择', cancel: '取消' },
-			onConfirm: () => {
-				void (async () => {
-					try {
-						const normalized = forkId.trim()
-						if (!normalized) throw new Error('forkId 不能为空')
-						let config: Readonly<Record<string, unknown>> | undefined
-						if (configText.trim()) {
-							const { parseConfigYaml } = await import('@pluxel/host/config-yaml')
-							config = parseConfigYaml(configText)
-						}
-						const result = await controls.createFork(
-							base.address,
-							normalized,
-							row.requirement,
-							config,
-						)
-						if (result.ok === false) throw new Error(result.error || result.code || '创建失败')
-						const deferred = result.status === 'deferred'
-						notifyAndRecord({
-							title: 'Fork 已创建并选择',
-							message: deferred
-								? `${base.displayName} / ${normalized}；当前未运行，将由依赖关系按需启动。`
-								: `${base.displayName} / ${normalized}`,
-							color: 'green',
-						})
-					} catch (error) {
-						notifyAndRecord({
-							title: '创建 Fork 失败',
-							message: runtimeErrorMessage(error, '操作失败'),
-							color: 'red',
-						})
-					}
-				})()
-			},
-		})
+	const [forkModalOpen, setForkModalOpen] = useState(false)
+	const [forkId, setForkId] = useState('')
+	const [configText, setConfigText] = useState('')
+	const [forkError, setForkError] = useState<string | null>(null)
+	const [submittingFork, setSubmittingFork] = useState(false)
+
+	const openCreateForkModal = () => {
+		if (!baseOption) return
+		setForkId('')
+		setConfigText('')
+		setForkError(null)
+		setForkModalOpen(true)
 	}
 
-	const locale = useOptionalAppLocale()
+	const submitCreateFork = async () => {
+		if (!baseOption || submittingFork) return
+		const normalized = forkId.trim()
+		if (!normalized) {
+			setForkError(m['plugin.forkIdRequired']({}, opts))
+			return
+		}
+		setSubmittingFork(true)
+		setForkError(null)
+		try {
+			let config: Readonly<Record<string, unknown>> | undefined
+			if (configText.trim()) {
+				const { parseConfigYaml } = await import('@pluxel/host/config-yaml')
+				config = parseConfigYaml(configText)
+			}
+			const result = await controls.createFork(
+				baseOption.address,
+				normalized,
+				row.requirement,
+				config,
+			)
+			if (result.ok === false) {
+				throw new Error(result.error || result.code || m['common.operationFailed']({}, opts))
+			}
+			const deferred = result.status === 'deferred'
+			setForkModalOpen(false)
+			notifyAndRecord({
+				title: m['plugin.forkCreatedTitle']({}, opts),
+				message: deferred
+					? m['plugin.forkCreatedDeferred'](
+							{ base: baseOption.displayName, forkId: normalized },
+							opts,
+						)
+					: `${baseOption.displayName} / ${normalized}`,
+				color: 'green',
+			})
+		} catch (error) {
+			setForkError(runtimeErrorMessage(error, m['common.operationFailed']({}, opts)))
+		} finally {
+			setSubmittingFork(false)
+		}
+	}
+
 	const overridePolicy = controls.overridePolicy(row.requirement)
 	return (
 		<Stack gap={5}>
@@ -617,9 +601,9 @@ function DependencyImplementationControl({
 					size="xs"
 					aria-label={m['plugin.selectProviderForThisPlugin'](
 						{ exportName: row.requirement.exportName },
-						{ locale },
+						opts,
 					)}
-					label={m['plugin.provider']({}, { locale })}
+					label={m['plugin.provider']({}, opts)}
 					data={selection.data}
 					value={selection.value}
 					description={describePluginPolicyTarget(overridePolicy, locale)}
@@ -633,7 +617,7 @@ function DependencyImplementationControl({
 					allowDeselect={false}
 					comboboxProps={{ withinPortal: true }}
 					style={{ flex: 1, minWidth: 0 }}
-					nothingFoundMessage={m['common.noOptions']({}, { locale })}
+					nothingFoundMessage={m['common.noOptions']({}, opts)}
 					onChange={(value) => {
 						if (!value) return
 						const provider = selection.providerFor(value)
@@ -641,9 +625,12 @@ function DependencyImplementationControl({
 						void (async () => {
 							try {
 								const result = await controls.setConsumerOverride(row.requirement, provider)
-								if (result.ok === false) throw new Error(result.error || result.code || '操作失败')
+								if (result.ok === false)
+									throw new Error(
+										result.error || result.code || m['common.operationFailed']({}, opts),
+									)
 								notifyAndRecord({
-									title: '当前插件的依赖实现已更新',
+									title: m['plugin.providerUpdatedTitle']({}, opts),
 									message: provider
 										? providerAddressDisplayName(provider, row.options)
 										: selection.data[0].label,
@@ -651,15 +638,15 @@ function DependencyImplementationControl({
 								})
 							} catch (error) {
 								notifyAndRecord({
-									title: '更新依赖实现失败',
-									message: runtimeErrorMessage(error, '操作失败'),
+									title: m['plugin.providerUpdateFailedTitle']({}, opts),
+									message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 									color: 'red',
 								})
 							}
 						})()
 					}}
 				/>
-				<Tooltip label="从现有实现创建 Fork" withArrow>
+				<Tooltip label={m['plugin.forkCreateTooltip']({}, opts)} withArrow>
 					<ActionIcon
 						size="sm"
 						variant="light"
@@ -669,42 +656,123 @@ function DependencyImplementationControl({
 							row.options.length === 0 ||
 							!overridePolicy?.canWrite
 						}
-						onClick={createFork}
-						aria-label={`为 ${row.requirement.exportName} 创建 Fork`}
+						onClick={openCreateForkModal}
+						aria-label={m['plugin.forkCreateAria'](
+							{ exportName: row.requirement.exportName },
+							opts,
+						)}
 					>
 						{createPending ? <Loader size={12} /> : <IconPlus size={14} />}
 					</ActionIcon>
 				</Tooltip>
 			</Group>
 
+			{baseOption ? (
+				<Modal
+					opened={forkModalOpen}
+					onClose={() => {
+						if (!submittingFork) setForkModalOpen(false)
+					}}
+					title={m['plugin.forkCreateTitle']({}, opts)}
+					centered
+				>
+					<form
+						onSubmit={(event) => {
+							event.preventDefault()
+							void submitCreateFork()
+						}}
+					>
+						<Stack gap="sm">
+							<Text size="sm" c="dimmed">
+								{m['plugin.forkCreateDesc']({ base: baseOption.displayName }, opts)}
+							</Text>
+							<TextInput
+								autoFocus
+								label="forkId"
+								placeholder={m['plugin.forkIdPlaceholder']({}, opts)}
+								value={forkId}
+								error={forkError && !forkId.trim() ? forkError : undefined}
+								onChange={(event) => {
+									setForkId(event.currentTarget.value)
+									if (forkError) setForkError(null)
+								}}
+								styles={{ input: { fontFamily: 'var(--mantine-font-monospace)' } }}
+							/>
+							<Textarea
+								label={m['plugin.forkInitialConfigLabel']({}, opts)}
+								autosize
+								minRows={2}
+								value={configText}
+								onChange={(event) => {
+									setConfigText(event.currentTarget.value)
+									if (forkError) setForkError(null)
+								}}
+							/>
+							{forkError && forkId.trim() ? (
+								<Text size="xs" c="red" role="alert">
+									{forkError}
+								</Text>
+							) : null}
+							<Group justify="flex-end" gap="xs">
+								<Button
+									type="button"
+									size="xs"
+									variant="default"
+									disabled={submittingFork}
+									onClick={() => setForkModalOpen(false)}
+								>
+									{m['actions.cancel']({}, opts)}
+								</Button>
+								<Button type="submit" size="xs" loading={submittingFork}>
+									{m['plugin.forkCreateConfirm']({}, opts)}
+								</Button>
+							</Group>
+						</Stack>
+					</form>
+				</Modal>
+			) : null}
+
 			{forkOptions.length > 0 ? (
 				<Group gap={5} wrap="wrap">
 					{forkOptions.map((option) => {
 						const removePending = controls.isRemoveForkPending(option.address)
+						const policySummary = describePluginPolicyTarget(
+							controls.forkPolicy(option.address),
+							locale,
+						)
 						return (
 							<Group key={pluginNodeIndexKey(option.address)} gap={3} wrap="nowrap">
 								<Badge variant="outline" color="gray" radius="sm" size="xs">
 									{option.address.forkId}
 								</Badge>
 								<Tooltip
-									label={`删除此 Fork · ${describePluginPolicyTarget(controls.forkPolicy(option.address))}`}
+									label={m['plugin.forkDeleteTooltip']({ policy: policySummary }, opts)}
 									withArrow
 								>
 									<ActionIcon
 										size="xs"
 										variant="subtle"
 										color="red"
+										aria-label={m['plugin.forkDeleteTitle']({}, opts)}
 										disabled={removePending || !controls.canRemoveFork(option.address)}
 										onClick={() => {
 											openConfirmModal({
-												title: '删除 Fork',
+												title: m['plugin.forkDeleteTitle']({}, opts),
 												children: (
 													<Text size="sm" title={formatPluginNodeReference(option.address)}>
-														将删除 {option.displayName} / {option.address.forkId}{' '}
-														的运行时意图、配置与日志覆盖； 业务数据不会被清理。
+														{m['plugin.forkDeleteBody'](
+															{
+																displayName: option.displayName,
+																forkId: option.address.forkId,
+															},
+															opts,
+														)}
 													</Text>
 												),
-												labels: { confirm: '删除', cancel: '取消' },
+												labels: {
+													confirm: m['common.delete']({}, opts),
+													cancel: m['actions.cancel']({}, opts),
+												},
 												confirmProps: { color: 'red' },
 												onConfirm: () => {
 													void (async () => {
@@ -713,17 +781,20 @@ function DependencyImplementationControl({
 															if (result.ok === false) {
 																const detail =
 																	result.code === 'fork_referenced'
-																		? `仍被 ${result.references.length} 个依赖覆盖引用，请先清除引用。`
+																		? m['plugin.forkDeleteReferenced'](
+																				{ count: result.references.length },
+																				opts,
+																			)
 																		: result.error
 																throw new Error(detail)
 															}
 															notifyAndRecord({
 																title:
 																	result.status === 'already-absent'
-																		? 'Fork 已不存在'
+																		? m['plugin.forkDeletedAbsent']({}, opts)
 																		: result.status === 'removed-with-lifecycle-issues'
-																			? 'Fork 已删除，但停止阶段存在问题'
-																			: 'Fork 已删除',
+																			? m['plugin.forkDeletedWithIssues']({}, opts)
+																			: m['plugin.forkDeleted']({}, opts),
 																message: `${option.displayName} / ${option.address.forkId}`,
 																color:
 																	result.status === 'removed-with-lifecycle-issues'
@@ -732,8 +803,11 @@ function DependencyImplementationControl({
 															})
 														} catch (error) {
 															notifyAndRecord({
-																title: '删除 Fork 失败',
-																message: runtimeErrorMessage(error, '操作失败'),
+																title: m['plugin.forkDeleteFailed']({}, opts),
+																message: runtimeErrorMessage(
+																	error,
+																	m['common.operationFailed']({}, opts),
+																),
 																color: 'red',
 															})
 														}

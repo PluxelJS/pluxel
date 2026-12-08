@@ -73,8 +73,11 @@ export function SecurityScreen() {
 						</Title>
 						<RefreshAction
 							label={m['security.refreshAccess']({}, opts)}
-							loading={overview.isFetching}
-							onClick={() => void overview.refetch()}
+							loading={overview.isFetching || scopesQuery.isFetching}
+							onClick={() => {
+								void overview.refetch()
+								if (vaultState) void scopesQuery.refetch()
+							}}
 						/>
 					</Group>
 					<DataList
@@ -99,9 +102,9 @@ export function SecurityScreen() {
 					<Group justify="space-between" gap="sm" wrap="wrap">
 						<Group gap="xs" wrap="wrap">
 							<Title order={2} size="h4">
-								Vault
+								{m['plugin.vault']({}, opts)}
 							</Title>
-							{vaultState && (
+							{vaultState ? (
 								<Badge
 									variant="light"
 									color={vaultState.unlocked ? 'teal' : 'yellow'}
@@ -112,6 +115,10 @@ export function SecurityScreen() {
 									{vaultState.unlocked
 										? m['security.vaultUnlocked']({}, opts)
 										: m['security.vaultLocked']({}, opts)}
+								</Badge>
+							) : (
+								<Badge variant="light" color="gray">
+									{unconfigured}
 								</Badge>
 							)}
 						</Group>

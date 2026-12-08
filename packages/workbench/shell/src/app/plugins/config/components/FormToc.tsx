@@ -1,6 +1,6 @@
 import { m } from '#i18n'
-import { Badge, Box, Group, Popover, Stack, Text, TextInput } from '@mantine/core'
-import { IconListSearch, IconSearch, IconX } from '@tabler/icons-react'
+import { Badge, Box, CloseButton, Group, Popover, Stack, Text, TextInput } from '@mantine/core'
+import { IconListSearch, IconSearch } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAutoFormCtx } from 'valibot-form/web'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
@@ -406,14 +406,11 @@ export function FormToc({
 							leftSection={<IconSearch size={14} />}
 							rightSection={
 								query ? (
-									<button
-										type="button"
-										className="plx-inputClear"
+									<CloseButton
+										size="xs"
 										aria-label={m['config.clearSearch']({}, opts)}
 										onClick={() => setQuery('')}
-									>
-										<IconX size={12} />
-									</button>
+									/>
 								) : null
 							}
 							autoFocus

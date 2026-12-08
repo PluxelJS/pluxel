@@ -20,12 +20,11 @@ import type {
 	OutboundHttpSnapshot,
 } from '@pluxel/services/management/protocol'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../runtime'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../managementQuery'
-import { useOptionalWorkbenchDocument } from '../workbench/document'
-import { useOptionalWorkspaceSession } from '../workbench/workspaceContext'
+import { useWorkbenchEditor } from '../workbench/useWorkbenchEditor'
 import {
 	outboundHttpFormValues,
 	readOutboundHttpForm,
@@ -88,8 +87,6 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
-	const document = useOptionalWorkbenchDocument()
-	const workspace = useOptionalWorkspaceSession()
 	const { owner, settings: savedSettings, effective, limits } = snapshot
 	const queryKey = managementQueryKeys.outboundHttpScope(owner)
 	const queryFamily = managementQueryKeys.outboundHttp()
@@ -197,31 +194,12 @@ export function OutboundHttpEditor({ snapshot }: { snapshot: ManagedOutboundHttp
 			revision.current++
 		}
 	}
-	const saveRef = useRef(save)
-	saveRef.current = save
-	const editor = useMemo(
-		() => ({
-			isWritePending: () => pending.current,
-			getState: () => ({
-				hasUnsavedChanges: draftRef.current !== undefined,
-				token: revision.current,
-			}),
-			save: () => saveRef.current(),
-		}),
-		[],
-	)
-	useEffect(() => {
-		if (!document) return
-		document.state.editor = editor
-		workspace?.notifyContentState()
-		return () => {
-			if (document.state.editor === editor) document.state.editor = undefined
-			workspace?.notifyContentState()
-		}
-	}, [document, editor, workspace])
-	useEffect(() => {
-		workspace?.notifyContentState()
-	}, [draft, mutation.isPending, workspace])
+	useWorkbenchEditor({
+		dirty: draft !== undefined,
+		pending: mutation.isPending,
+		token: revision.current,
+		save: () => save(),
+	})
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault()

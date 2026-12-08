@@ -488,7 +488,7 @@ function ConfigFormInstance({
 						PLUGIN_DETAIL_HOTKEYS.saveCurrentConfig,
 						(event: KeyboardEvent) => {
 							event.preventDefault()
-							submitCurrent()
+							void saveAll()
 						},
 					],
 					[

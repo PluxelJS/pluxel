@@ -157,6 +157,33 @@ function invalidConfig(message: string): Extract<ConfigResult, { code: 'validati
 	}
 }
 
+function saveButton(container: HTMLElement) {
+	const control = [...container.querySelectorAll<HTMLButtonElement>('button')].find((node) => {
+		const text = node.textContent?.trim() ?? ''
+		return text === '保存' || /^保存 \(\d+\)$/.test(text)
+	})
+	if (!control) throw new Error('Missing 保存 control')
+	return control
+}
+
+async function clickSave(container: HTMLElement) {
+	await act(async () => saveButton(container).click())
+}
+
+async function clickMoreMenuItem(container: HTMLElement, label: string) {
+	const trigger = container.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')
+	if (!trigger) throw new Error('Missing 更多操作 trigger')
+	await act(async () => trigger.click())
+	const item = await vi.waitFor(() => {
+		const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+			(node) => node.textContent?.trim() === label,
+		)
+		if (!found) throw new Error(`Missing menuitem ${label}`)
+		return found
+	})
+	await act(async () => item.click())
+}
+
 it('submits only editable changes to the selected fork and keeps input while the operator corrects a rejected field', async () => {
 	const patch = vi
 		.fn<RuntimeManagementClient['config']['patch']>()
@@ -171,13 +198,13 @@ it('submits only editable changes to the selected fork and keeps input while the
 	expect(destination.value).toBe('on-call')
 	await edit(destination, 'spelling-error')
 	await act(async () => urgent.click())
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(container.textContent).toContain('Unknown destination')
 	expect(destination.value).toBe('spelling-error')
 	expect(urgent.checked).toBe(true)
 
 	await edit(destination, 'dispatch')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{
@@ -185,7 +212,7 @@ it('submits only editable changes to the selected fork and keeps input while the
 		},
 		{ expectedManagedRevision: 'config:initial' },
 	)
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('keeps a dirty section until its own native submit can use the preceding write revision', async () => {
@@ -237,14 +264,14 @@ it('does not apply validation errors from a submitted value after the operator h
 	const { container, render } = surface({ patch })
 	await render(showConfig(snapshot, true))
 	await edit(input(container), 'mistake')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledOnce()
 	await edit(input(container), 'corrected')
 	await act(async () => pending.resolve(invalidConfig('Earlier validation failure')))
 	expect(container.textContent).not.toContain('Earlier validation failure')
 	expect(input(container).value).toBe('corrected')
-	await vi.waitFor(() => expect(button(container, '全部保存').disabled).toBe(false))
-	await click(container, '全部保存')
+	await vi.waitFor(() => expect(saveButton(container).disabled).toBe(false))
+	await clickSave(container)
 	expect(patch).toHaveBeenNthCalledWith(
 		2,
 		owner,
@@ -354,18 +381,18 @@ it('adopts an external value when its draft is reverted while another section ke
 	await render(showConfig(external, true))
 	await edit(input(container), initial.destination)
 	expect(input(container).value).toBe('external')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(false)
 	expect(container.textContent).toContain('待保存 1')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledExactlyOnceWith(
 		owner,
 		{ set: { delivery: { urgent: true } } },
 		{ expectedManagedRevision: snapshot.managedRevision },
 	)
 	await act(async () => managedRadio(container, 'urgent', 'off').click())
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 	await edit(input(container), 'next')
-	await click(container, '保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{ set: { destination: 'next' } },
@@ -446,12 +473,12 @@ it('restores inheritance for visible settings without copying the effective valu
 	)
 	const { container, render } = surface({ reset })
 	await render(showConfig(snapshot))
-	await click(container, '恢复继承')
+	await clickMoreMenuItem(container, '恢复继承')
 	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['destination']], {
 		expectedManagedRevision: 'config:initial',
 	})
 	expect(input(container).value).toBe('')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('shows inherited, shadowed off, and inherited again for a managed boolean', async () => {
@@ -554,7 +581,7 @@ it.each([null, {}])(
 			</MantineProvider>,
 		)
 		expect(container.textContent).toContain('无法编辑的子项')
-		await click(container, '恢复继承')
+		await clickMoreMenuItem(container, '恢复继承')
 		expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['feature', 'opts']], {
 			expectedManagedRevision: 'config:initial',
 		})
@@ -601,7 +628,7 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 	)
 	await edit(east!, 'edited east')
 	await edit(west!, 'edited west')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(east!.getAttribute('aria-invalid')).not.toBe('true')
 	expect(west!.getAttribute('aria-invalid')).toBe('true')
 	expect(container.textContent?.match(/West host is invalid/g)).toHaveLength(1)
@@ -795,7 +822,7 @@ it('reloads the latest YAML baseline on discard, then restores inheritance expli
 	)
 	await click(container, '放弃草稿并加载最新')
 	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('external'))
-	await click(container, '恢复继承')
+	await clickMoreMenuItem(container, '恢复继承')
 	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, undefined, {
 		expectedManagedRevision: 'config:external',
 	})

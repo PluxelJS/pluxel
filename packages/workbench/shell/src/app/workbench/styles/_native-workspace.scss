@@ -78,9 +78,9 @@
 .plx-workspace__toolbar {
 	background: var(--plx-canvas);
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+	grid-template-columns: minmax(0, 1fr) minmax(240px, 420px) minmax(0, 1fr);
 	align-items: center;
-	gap: 6px;
+	gap: 12px;
 	padding-inline: 12px;
 	min-height: 44px;
 	flex: 0 0 auto;
@@ -90,34 +90,67 @@
 	flex: 0 1 auto;
 	max-width: 240px;
 	min-width: 0;
-	padding-inline: 4px 16px;
+	padding-inline: 4px 8px;
 }
-/* The search entry reads as a command field: muted label, shortcut on the trailing edge.
-   It and the brand give way first; the workspace menu button never shrinks. */
-.plx-workspace__search-button {
-	color: var(--mantine-color-dimmed);
-	flex: 0 1 220px;
-	font-weight: 400;
+.plx-workspace__center {
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	min-width: 0;
+	width: 100%;
 }
-.plx-workspace__primary > .plx-workspace__workspace-menu {
-	flex: none;
+/* Centered Command Center bar: crisp border, subtle raised surface, shortcut pinned right. */
+.plx-workspace__search-button {
+	width: 100%;
+	max-width: 420px;
+	height: 30px;
+	padding-inline: 10px;
+	background: var(--plx-raised);
+	border-color: var(--plx-border);
+	color: var(--mantine-color-dimmed);
+	font-weight: 450;
+	min-width: 0;
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
+}
+.plx-workspace__search-button:hover {
+	background: var(--plx-hover-bg);
+	border-color: color-mix(in srgb, var(--mantine-primary-color-filled) 38%, var(--plx-border));
+	color: var(--mantine-color-text);
 }
 .plx-workspace__search-button .mantine-Button-inner {
 	justify-content: flex-start;
+	width: 100%;
+}
+.plx-workspace__search-button .mantine-Button-label {
+	flex: 1;
+	min-width: 0;
 }
 .plx-workspace__search-label {
 	display: inline-flex;
 	align-items: center;
 	gap: 10px;
+	width: 100%;
+	min-width: 0;
+}
+.plx-workspace__search-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .plx-workspace__toolbar kbd {
-	border: 1px solid var(--mantine-color-default-border);
+	margin-inline-start: auto;
+	flex-shrink: 0;
+	border: 1px solid var(--plx-border);
 	border-radius: var(--mantine-radius-xs);
+	background: var(--plx-canvas);
 	color: var(--mantine-color-dimmed);
 	font: inherit;
 	font-size: var(--mantine-font-size-xs);
-	padding: 0 4px;
+	line-height: 1.3;
+	padding: 0 5px;
 }
 .plx-workspace__layout {
 	flex: 1;
@@ -174,21 +207,27 @@
 }
 .plx-workspace__notifications-badge {
 	position: absolute;
-	top: -4px;
-	right: -5px;
-	min-width: 15px;
-	height: 15px;
-	padding: 0 3px;
+	top: -3px;
+	right: -4px;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
 	border-radius: 999px;
 	background: var(--mantine-primary-color-filled);
 	color: #fff;
-	font-size: 9.5px;
+	font-size: 10px;
 	font-weight: 700;
-	line-height: 15px;
+	line-height: 16px;
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 	box-shadow: 0 0 0 1.5px var(--plx-canvas);
 	pointer-events: none;
+}
+.plx-workspace__notifications-badge[data-tone='error'] {
+	background: var(--mantine-color-red-6);
+}
+.plx-workspace__notifications-badge[data-tone='warning'] {
+	background: var(--mantine-color-yellow-7);
 }
 
 /* Global high-priority HMR fault banner */
@@ -294,13 +333,6 @@
 	animation: plx-hostStatus-spin 1s linear infinite;
 	flex-shrink: 0;
 }
-.plx-workspace__language-button {
-	padding-inline: 7px;
-	font-weight: 550;
-}
-.plx-workspace__language-button .mantine-Button-section[data-position='left'] {
-	margin-inline-end: 4px;
-}
 @keyframes plx-hostStatus-spin {
 	from {
 		transform: rotate(0deg);
@@ -320,12 +352,6 @@
 	}
 	.plx-hostStatus__trigger {
 		padding: 0 7px;
-	}
-	.plx-workspace__language-button .mantine-Button-label {
-		display: none;
-	}
-	.plx-workspace__language-button .mantine-Button-section[data-position='left'] {
-		margin-inline-end: 0;
 	}
 	.plx-updateBanner__file,
 	.plx-updateBanner__summary {
@@ -376,25 +402,6 @@
 	padding-block: 5px;
 	padding-inline: 10px 6px;
 	margin-inline-end: 2px;
-}
-/*
- * The duplicate-tab control sits after the active tab in reserved space:
- * 8px gap + 24px control + 8px gap. It never overlaps the tab's background or close button.
- */
-.plx-workspace .flexlayout__tab_button:has(.plx-workspace__after-tab) {
-	position: relative;
-	margin-inline-end: 40px;
-	overflow: visible;
-}
-.plx-workspace .plx-workspace__after-tab {
-	position: absolute;
-	inset-inline-end: -32px;
-	top: 50%;
-	transform: translateY(-50%);
-	width: 24px;
-	min-width: 24px;
-	height: 24px;
-	min-height: 24px;
 }
 /* Selected tab in an inactive tabset keeps a neutral fill; the focused tabset lifts it onto the surface. */
 .plx-workspace .flexlayout__tabset-selected .flexlayout__tab_button--selected {
@@ -632,49 +639,31 @@
 }
 
 @media (max-width: 450px) {
-	.plx-workspace__toolbar {
-		grid-template-columns: minmax(0, 1fr) auto auto;
-	}
 	.plx-workspace__brand {
 		max-width: 70px;
 	}
 	.plx-workspace__utilities {
-		gap: 0;
+		gap: 4px;
 	}
 	.plx-workspace__search-button {
-		padding-inline: 4px;
-	}
-}
-
-@media (max-width: 400px) {
-	.plx-workspace__toolbar {
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-areas:
-			'primary utilities'
-			'layout layout';
-		padding-block: 4px;
-		row-gap: 2px;
-	}
-	.plx-workspace__primary {
-		grid-area: primary;
-	}
-	.plx-workspace__utilities {
-		grid-area: utilities;
-	}
-	.plx-workspace__layout-controls {
-		grid-area: layout;
+		padding-inline: 6px;
 	}
 }
 
 .plx-workspace__primary {
+	justify-self: start;
 	min-width: 0;
 	overflow: hidden;
 }
 .plx-workspace__layout-controls {
-	justify-self: center;
+	padding: 2px;
+	border-radius: var(--mantine-radius-sm);
+	border: 1px solid var(--plx-border);
+	background: var(--plx-raised);
 }
 .plx-workspace__utilities {
 	justify-self: end;
+	flex: 0 0 auto;
 	min-width: 0;
 }
 .plx-plugin-tool {
@@ -702,20 +691,30 @@
 	min-width: 0;
 }
 @media (max-width: 1100px) {
+	.plx-workspace__toolbar {
+		grid-template-columns: minmax(0, auto) minmax(180px, 320px) minmax(0, 1fr);
+		gap: 8px;
+	}
 	.plx-workspace__search-button kbd {
 		display: none;
 	}
 }
 @media (max-width: 900px) {
 	.plx-workspace__toolbar {
-		gap: 4px;
+		display: flex;
+		justify-content: space-between;
+		gap: 6px;
 		padding-inline: 8px;
 	}
 	.plx-workspace__brand {
-		max-width: 100px;
+		max-width: 110px;
+	}
+	.plx-workspace__center {
+		flex: 1 1 160px;
+		justify-content: flex-start;
 	}
 	.plx-workspace__search-button {
-		flex: 0 1 160px;
+		max-width: 220px;
 	}
 	.plx-workspace .flexlayout__layout {
 		inset: 0 4px 4px 0;
@@ -744,17 +743,26 @@
 	.plx-workspace__brand {
 		display: none;
 	}
+	.plx-workspace__center {
+		flex: 0 0 auto;
+		width: auto;
+	}
 	.plx-workspace__search-label {
 		display: none;
 	}
 	.plx-workspace__search-button {
+		width: 30px;
+		padding-inline: 0;
 		min-width: 0;
+	}
+	.plx-workspace__search-button .mantine-Button-inner {
+		justify-content: center;
 	}
 	.plx-workspace__search-button .mantine-Button-section {
 		margin: 0;
 	}
 	.plx-workspace__primary {
-		gap: 0;
+		display: none;
 	}
 }
 

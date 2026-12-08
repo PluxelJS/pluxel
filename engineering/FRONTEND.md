@@ -110,11 +110,11 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 区域与可见性
 
-| 区域            | 官方工具                                                       | 插件扩展                                                                                |
-| --------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `border_left`   | `navigation`（默认收起，由 `ActivityRail` 或 `Ctrl/⌘+B` 展开） | 当前 owner 已打开的 left 面板（经顶部水平 `LeftPanelHeader` 切换/关闭，不再出现双竖栏） |
-| `border_right`  | `plugin-inspector`（插件信息、依赖与扩展面板目录）             | 当前 owner 已打开的 right 面板                                                          |
-| `border_bottom` | `console-logs`（常驻底条的实时日志抽屉，支持全部/当前插件）    | 当前 owner 已打开的 bottom 面板                                                         |
+| 区域            | 官方工具                                                                             | 插件扩展                                                                                |
+| --------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `border_left`   | `navigation`（默认收起，由 `ActivityRail` 或 `Ctrl/⌘+B` 展开）                       | 当前 owner 已打开的 left 面板（经顶部水平 `LeftPanelHeader` 切换/关闭，不再出现双竖栏） |
+| `border_right`  | `plugin-inspector`（插件信息、依赖与扩展面板目录）                                   | 当前 owner 已打开的 right 面板                                                          |
+| `border_bottom` | `console-logs`（常驻底条的实时日志抽屉，默认自动追踪当前插件，非插件页显示全局实时） | 当前 owner 已打开的 bottom 面板                                                         |
 
 中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧始终隐藏 FlexLayout 原生竖向边条（由 `ActivityRail` 作为唯一左竖栏）；有左侧插件面板时由抽屉顶部水平 `LeftPanelHeader` 负责切换、关闭和收起，并在业务应用页隔离 `navigation` 避免串入。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
 
@@ -126,13 +126,13 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 `PluginPanelDirectory.tsx` 统一发现、排序和投影当前 owner 的面板，官方扩展列表和 `WorkspaceNavigation` 共用 `WorkspaceSession.openPanel(entry)`。面板按需打开，canonical owner + descriptor key 确定 identity，重复打开聚焦已有节点。停止插件的入口不可打开，已保存但撤回声明的节点标不可用且可关闭。
 
-`panelTabs.tsx` 定义 identity、原生节点和 activation，`session.tsx` 协调打开、放置与 owner 切换。活动布局由 Model 拥有，非活动 owner 的未关闭布局保存在 Border config archive。切换时卸载旧 activation、保存其布局并恢复新 owner；关闭会移除保存项。Snapshot 只保存 owner、entry key、region 和 UI 属性，恢复时重新匹配当前 committed declaration。
+`panelTabs.tsx` 定义 identity、原生节点和 activation，`session.tsx` 协调打开、放置与 owner 切换。活动布局由 Model 拥有，非活动 owner 的未关闭布局保存在 Border config archive（仅归档插件声明的扩展面板，不覆盖全局常驻的 `console-logs` 展开状态）。切换时卸载旧 activation、保存其布局并恢复新 owner；关闭会移除保存项。Snapshot 只保存 owner、entry key、region 和 UI 属性，恢复时重新匹配当前 committed declaration。
 
 面板沿用 `WorkbenchEntryView` activation，不创建文档 Router/history，也不取得中央文档的 `host.document` 或 bot/会话参数。隐藏、切换、关闭或 owner 变化释放 Bridge、opened handle 和 observer，再次显示 fresh open；业务实体输入和草稿归中央文档。
 
 ### 日志读取与展示
 
-右侧官方 `plugin-inspector` 专注呈现插件运行摘要、依赖与扩展面板，并在标题栏提供日志策略与一键打开底部实时日志（自动切换为当前插件范围）入口。底部 `ConsoleLogsTool` 常驻底条，打开完整 `/logs` 时通过 `LogsSearch.q` 延续当前检索词；完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
+右侧官方 `plugin-inspector` 专注呈现插件运行摘要、依赖与扩展面板，并在标题栏提供日志策略与一键展开底部实时日志入口。底部 `ConsoleLogsTool` 常驻底条并默认自动追踪当前活跃插件（无插件上下文时显示全局实时），切插件自动切流并重置选中的日志详情与检索词；向上滚离底部自动停追并在列表底端浮现可点「回到最新」Tag（带新增行数），点一下即回底恢复追踪；看全部日志通过右上角入口优先打开独立 `/logs` 标签页（点击插件名 Tag 亦可将该插件拆为独立 `/logs?plugin=…` 标签页），`router/logsSearch.ts` 拒绝非法引用。
 
 `app/log_viewer/` 按以下所有者拆分：
 

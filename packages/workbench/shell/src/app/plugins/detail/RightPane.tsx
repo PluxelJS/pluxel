@@ -40,13 +40,10 @@ import { resolveVaultEntryHref } from '../../../workbench/entry-link'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
 import { WorkbenchEntryIcon } from '../../workbench/WorkbenchEntryIcon'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
-import { useOptionalWorkbenchDocument, useDocumentPlugin } from '../../workbench/document'
+import { useOptionalWorkbenchDocument } from '../../workbench/document'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
-import {
-	parsePluginDetailHref,
-	buildPluginDetailHref,
-	buildPluginLogsHref,
-} from '../../../workbench/paths'
+import { parsePluginDetailHref, buildPluginDetailHref } from '../../../workbench/paths'
+import { openConsoleLogsDrawer, openLogsTab } from '../../log_viewer/openLogs'
 import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRenderer'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { type PluginConfigState } from '../config/usePluginConfig'
@@ -154,7 +151,6 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	const selectedEntry = search.entry
 		? entries.find((candidate) => candidate.descriptor.key === search.entry)
 		: undefined
-	useDocumentPlugin(isConfig ? owner : undefined, selectedEntry?.descriptor.key)
 	if (!isConfig)
 		return (
 			<RouteContent
@@ -254,23 +250,16 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			actions={
 				<Group gap={6} wrap="wrap">
 					<OptionalPluginVaultButton owner={owner} />
-					{navigation && (
-						<Tooltip label={m['plugin.openLogsTooltip']({}, opts)}>
-							<Button
-								size="compact-sm"
-								variant="default"
-								leftSection={<IconTerminal2 size={14} aria-hidden />}
-								onClick={() =>
-									navigation.openTab({
-										path: buildPluginLogsHref(owner),
-										title: m['plugin.logsTabTitle']({ label: pluginLabel }, opts),
-									})
-								}
-							>
-								{m['plugin.openLogsButton']({}, opts)}
-							</Button>
-						</Tooltip>
-					)}
+					<Tooltip label={m['plugin.inspectorOpenConsoleLogs']({}, opts)}>
+						<Button
+							size="compact-sm"
+							variant="default"
+							leftSection={<IconTerminal2 size={14} aria-hidden />}
+							onClick={() => openConsoleLogsDrawer(session)}
+						>
+							{m['plugin.openLogsButton']({}, opts)}
+						</Button>
+					</Tooltip>
 					{publishedRoutes.length === 1 && (
 						<Button
 							size="compact-sm"
@@ -330,9 +319,11 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 								color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
 								leftSection={<IconTerminal2 size={12} />}
 								onClick={() =>
-									navigation.openTab({
-										path: `${buildPluginLogsHref(owner)}&level=problems`,
-										title: m['plugin.logsTabTitle']({ label: pluginLabel }, opts),
+									openLogsTab(navigation, {
+										plugin: owner,
+										pluginLabel,
+										problemsOnly: true,
+										locale,
 									})
 								}
 							>

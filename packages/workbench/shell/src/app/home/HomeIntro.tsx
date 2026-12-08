@@ -8,9 +8,7 @@ import {
 	Loader,
 	SimpleGrid,
 	Skeleton,
-	Stack,
 	Text,
-	TextInput,
 	Title,
 	Tooltip,
 } from '@mantine/core'
@@ -28,11 +26,9 @@ import {
 	IconPlayerPlay,
 	IconPlugConnected,
 	IconRotateClockwise,
-	IconSearch,
 	IconShieldCheck,
 	IconTerminal2,
 	IconTopologyStar3,
-	IconX,
 } from '@tabler/icons-react'
 import { QueryClientContext, useQuery } from '@tanstack/react-query'
 import { useWorkbenchState } from '@worksplit/react'
@@ -48,7 +44,6 @@ import {
 	resolveWorkbenchEntryLink,
 	sidebarShortcutId,
 } from '../../workbench/entry-link'
-import { buildPluginLogsHref } from '../../workbench/paths'
 import {
 	useOptionalWorkbenchTargetSnapshot,
 	useWorkbenchTargetSnapshot,
@@ -56,24 +51,21 @@ import {
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { formatTime, messageToText, oneLine, stripAnsi } from '../log_viewer/logFormatting'
 import { bucketForLogLevel } from '../log_viewer/logStreamStore'
+import { openLogsTab } from '../log_viewer/openLogs'
 import { useLogStream } from '../log_viewer/useLogStream'
 import { managementQueryKeys } from '../managementQuery'
 import { notifyAndRecord } from '../notifications/notifyBridge'
 import { buildLogsHref } from '../router/logsSearch'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
-import { describePluginLifecycleOutcome } from '../plugins/detail/controls/pluginControlModel'
 import { describePluginControlBatchFailure } from '../plugins/pluginControlBatchPresentation'
 import { usePluginOverview, type PluginStatusEntry } from '../plugins/pluginOverview'
 import {
-	describePluginStatus,
 	isBlockingAttention,
 	pluginAttention,
 	type PluginAttention,
 } from '../plugins/pluginOverviewModel'
-import {
-	applyPluginLifecycleCommand,
-	applyPluginLifecycleCommands,
-} from '../plugins/pluginStatusActions'
+import { applyPluginLifecycleCommands } from '../plugins/pluginStatusActions'
+import { executePluginLifecycleCommand } from '../plugins/usePluginLifecycle'
 import { useRuntimeMeta } from '../product'
 import { useRuntimeUpdates } from '../runtimeUpdates'
 import { useOptionalWorkspaceNavigation } from '../workbench/context'
@@ -94,20 +86,6 @@ export function HomeIntro() {
 		() => overview.overview?.status.statuses ?? [],
 		[overview.overview?.status.statuses],
 	)
-	const [queueFilter, setQueueFilter] = useState('')
-	const normalizedFilter = queueFilter.trim().toLowerCase()
-
-	const filteredStatuses = useMemo(() => {
-		if (!normalizedFilter) return statuses
-		return statuses.filter(
-			(plugin) =>
-				plugin.label.toLowerCase().includes(normalizedFilter) ||
-				plugin.route.toLowerCase().includes(normalizedFilter),
-		)
-	}, [normalizedFilter, statuses])
-
-	const runningPlugins = filteredStatuses.filter((plugin) => plugin.lifecycleState === 'running')
-	const stoppedPlugins = filteredStatuses.filter((plugin) => plugin.lifecycleState === 'stopped')
 
 	const { blockingAttention, diagnosticGroups } = useMemo(() => {
 		const blocking: AttentionItem[] = []
@@ -164,7 +142,7 @@ export function HomeIntro() {
 			label: m['home.metricAutoStart']({}, opts),
 			value: summary?.autoStart,
 			tone: 'auto-start',
-			to: '/plugins?filter=all',
+			to: '/plugins?autoStart=on',
 		},
 	]
 
@@ -209,32 +187,12 @@ export function HomeIntro() {
 						<Button
 							size="xs"
 							component={RouterLinkAdapter}
-							to="/security"
+							to="/logs"
 							variant="default"
-							leftSection={<IconShieldCheck size={14} />}
+							leftSection={<IconTerminal2 size={14} />}
 						>
-							{m['nav.pages.security']({}, opts)}
+							{m['home.openLogs']({}, opts)}
 						</Button>
-						{session ? (
-							<Button
-								size="xs"
-								variant="default"
-								leftSection={<IconTerminal2 size={14} />}
-								onClick={() => void session.toggleTool('console-logs').catch(() => {})}
-							>
-								{m['home.liveConsole']({}, opts)}
-							</Button>
-						) : (
-							<Button
-								size="xs"
-								component={RouterLinkAdapter}
-								to="/logs"
-								variant="default"
-								leftSection={<IconTerminal2 size={14} />}
-							>
-								{m['home.openLogs']({}, opts)}
-							</Button>
-						)}
 						<Button
 							size="xs"
 							component={RouterLinkAdapter}
@@ -293,76 +251,6 @@ export function HomeIntro() {
 				/>
 				<OptionalRecentProblemLogs />
 			</SimpleGrid>
-
-			<section aria-labelledby="plx-home-queue-title">
-				<div className="plx-home__sectionHeader">
-					<div>
-						<Text className="plx-home__sectionKicker">{m['home.queuesKicker']({}, opts)}</Text>
-						<Title id="plx-home-queue-title" order={2} className="plx-home__sectionTitle">
-							{m['home.queuesTitle']({}, opts)}
-						</Title>
-					</div>
-					<Group gap="sm" wrap="wrap">
-						{statuses.length > 6 && (
-							<TextInput
-								size="xs"
-								value={queueFilter}
-								onChange={(event) => setQueueFilter(event.currentTarget.value)}
-								placeholder={m['home.queueFilterPlaceholder']({}, opts)}
-								leftSection={<IconSearch size={13} />}
-								rightSection={
-									queueFilter ? (
-										<button
-											type="button"
-											className="plx-inputClear"
-											aria-label={m['common.clear']({}, opts)}
-											onClick={() => setQueueFilter('')}
-										>
-											<IconX size={12} />
-										</button>
-									) : undefined
-								}
-								w={200}
-							/>
-						)}
-						<Text
-							component={RouterLinkAdapter}
-							to="/plugins"
-							size="sm"
-							className="plx-home__allLink"
-						>
-							{m['home.viewAllPlugins']({}, opts)}
-						</Text>
-					</Group>
-				</div>
-
-				<SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" className="plx-home__pluginQueues">
-					<PluginQueue
-						title={m['home.queueStopped']({}, opts)}
-						plugins={stoppedPlugins}
-						empty={
-							normalizedFilter
-								? m['home.noMatchingStoppedPlugins']({}, { locale })
-								: m['home.queueEmptyStopped']({}, opts)
-						}
-						loading={loading}
-						error={overview.hasSnapshot ? undefined : overview.error}
-						defaultLimit={8}
-					/>
-					<PluginQueue
-						title={m['home.queueRunning']({}, opts)}
-						plugins={runningPlugins}
-						empty={
-							normalizedFilter
-								? m['home.noMatchingRunningPlugins']({}, { locale })
-								: m['home.queueEmptyRunning']({}, opts)
-						}
-						loading={loading}
-						error={overview.hasSnapshot ? undefined : overview.error}
-						defaultLimit={6}
-					/>
-				</SimpleGrid>
-			</section>
 		</main>
 	)
 }
@@ -984,33 +872,13 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 	const runLifecycle = async () => {
 		setBusy(true)
 		try {
-			const batch = await applyPluginLifecycleCommand(
+			await executePluginLifecycleCommand({
 				management,
 				queryClient,
-				plugin.address,
+				owner: plugin.address,
+				label: plugin.label,
 				command,
-			)
-			if (batch.ok === false) {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(plugin.label, command, result, locale)
-						: describePluginControlBatchFailure('lifecycle', batch, () => plugin.label, locale)),
-					diagnosticText: JSON.stringify({ command, batch }, null, 2),
-				})
-			} else {
-				notifyAndRecord({
-					...describePluginLifecycleOutcome(plugin.label, command, batch.results[0]!, locale),
-					diagnosticText: JSON.stringify({ command, batch }, null, 2),
-				})
-			}
-		} catch (error: unknown) {
-			notifyAndRecord({
-				title: m['plugin.lifecycleFailedTitle']({}, opts),
-				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
-				color: 'red',
+				locale,
 			})
 		} finally {
 			setBusy(false)
@@ -1019,10 +887,11 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 
 	const openLogs = () => {
 		if (!navigation) return
-		const base = buildPluginLogsHref(plugin.address)
-		navigation.openTab({
-			path: `${base}${base.includes('?') ? '&' : '?'}level=problems`,
-			title: m['plugin.logsTabTitle']({ label: plugin.label }, opts),
+		openLogsTab(navigation, {
+			plugin: plugin.address,
+			pluginLabel: plugin.label,
+			problemsOnly: true,
+			locale,
 		})
 	}
 
@@ -1031,108 +900,30 @@ function PluginRowQuickActions({ plugin }: { plugin: PluginStatusEntry }) {
 			{canControl && (
 				<Tooltip label={actionLabel}>
 					<ActionIcon
-						size="xs"
+						size="sm"
 						variant="subtle"
 						color={isRunning ? 'blue' : 'teal'}
 						loading={busy}
 						aria-label={`${plugin.label}: ${actionLabel}`}
 						onClick={() => void runLifecycle()}
 					>
-						{isRunning ? <IconRotateClockwise size={13} /> : <IconPlayerPlay size={13} />}
+						{isRunning ? <IconRotateClockwise size={14} /> : <IconPlayerPlay size={14} />}
 					</ActionIcon>
 				</Tooltip>
 			)}
 			{navigation && (
 				<Tooltip label={m['home.openPluginLogs']({}, { locale })}>
 					<ActionIcon
-						size="xs"
+						size="sm"
 						variant="subtle"
 						color="gray"
 						aria-label={`${plugin.label}: ${m['home.openPluginLogs']({}, { locale })}`}
 						onClick={openLogs}
 					>
-						<IconTerminal2 size={13} />
+						<IconTerminal2 size={14} />
 					</ActionIcon>
 				</Tooltip>
 			)}
-		</div>
-	)
-}
-
-function PluginQueue({
-	empty,
-	error,
-	loading,
-	plugins,
-	title,
-	defaultLimit = 8,
-}: {
-	empty: string
-	error?: string
-	loading: boolean
-	plugins: readonly PluginStatusEntry[]
-	title: string
-	defaultLimit?: number
-}) {
-	const locale = useOptionalAppLocale()
-	const managementClient = useOptionalRuntimeManagementClient()
-	const [expanded, setExpanded] = useState(false)
-	const hasOverflow = plugins.length > defaultLimit
-	const visiblePlugins = expanded ? plugins : plugins.slice(0, defaultLimit)
-	const hiddenCount = plugins.length - visiblePlugins.length
-	const message = loading
-		? m['home.loadingRuntimeStatus']({}, { locale })
-		: error
-			? m['home.runtimeBackendTemporarilyUnavailable']({}, { locale })
-			: empty
-
-	return (
-		<div className="plx-home__queue">
-			<div className="plx-home__queueHeader">
-				<Text fw={700} size="sm">
-					{title}
-				</Text>
-				<Text size="xs" c="dimmed">
-					{m['home.label']({ count: plugins.length }, { locale })}
-				</Text>
-			</div>
-			<div className="plx-home__queueBody">
-				{visiblePlugins.length > 0 ? (
-					<Stack gap={0}>
-						{visiblePlugins.map((plugin) => {
-							const presentation = describePluginStatus(plugin, locale)
-							return (
-								<div key={plugin.route} className="plx-home__attentionItem">
-									<RouterLinkAdapter to={`/plugins/${plugin.route}`} className="plx-home__queueRow">
-										<span className="plx-home__statusDot" data-status={presentation.status} />
-										<span className="plx-home__queueName">{plugin.label}</span>
-										<span className="plx-home__queueStatus" data-status={presentation.status}>
-											{presentation.label}
-										</span>
-										<IconArrowRight size={14} aria-hidden="true" />
-									</RouterLinkAdapter>
-									{managementClient && plugin.address ? (
-										<PluginRowQuickActions plugin={plugin} />
-									) : null}
-								</div>
-							)
-						})}
-						{hasOverflow && (
-							<button
-								type="button"
-								className="plx-home__queueToggle"
-								onClick={() => setExpanded((value) => !value)}
-							>
-								{expanded
-									? m['home.showLess']({}, { locale })
-									: m['home.showMore']({ hiddenCount }, { locale })}
-							</button>
-						)}
-					</Stack>
-				) : (
-					<Text className="plx-home__queueEmpty">{message}</Text>
-				)}
-			</div>
 		</div>
 	)
 }

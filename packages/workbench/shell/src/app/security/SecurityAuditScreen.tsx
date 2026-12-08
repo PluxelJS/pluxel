@@ -1,17 +1,5 @@
 import { m } from '#i18n'
-import {
-	Badge,
-	Group,
-	Loader,
-	Paper,
-	SegmentedControl,
-	Stack,
-	Table,
-	Text,
-	TextInput,
-	Title,
-} from '@mantine/core'
-import { IconSearch, IconX } from '@tabler/icons-react'
+import { Alert, Badge, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import {
@@ -19,7 +7,7 @@ import {
 	runtimeErrorMessage,
 	useRuntimeManagementClient,
 } from '../../runtime'
-import { EmptyState, ErrorState } from '../../components'
+import { EmptyState, ErrorState, TableFilterBar } from '../../components'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys } from '../managementQuery'
 import { RefreshAction } from '../workbench/RefreshAction'
@@ -41,6 +29,7 @@ export function SecurityAuditScreen() {
 	const security = useRuntimeManagementClient().security
 	const [search, setSearch] = useState('')
 	const [statusFilter, setStatusFilter] = useState<'all' | 'failure' | 'success'>('all')
+	const [expandedId, setExpandedId] = useState<string | null>(null)
 	const eventTimeFormatter = useMemo(
 		() => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }),
 		[locale],
@@ -78,7 +67,7 @@ export function SecurityAuditScreen() {
 		)
 	}
 
-	if (error) {
+	if (error && !query.data) {
 		return (
 			<ErrorState
 				title={m['security.auditLoadFailed']({}, opts)}
@@ -89,6 +78,11 @@ export function SecurityAuditScreen() {
 	}
 
 	const failures = events.filter((event) => event.status === 'failure').length
+	const statusLabel = (status: SecurityAuditEvent['status']) => {
+		if (status === 'success') return m['security.auditFilterSuccess']({}, opts)
+		if (status === 'failure') return m['security.auditFilterFailure']({}, opts)
+		return status
+	}
 
 	return (
 		<Stack gap="md" miw={0}>
@@ -112,40 +106,27 @@ export function SecurityAuditScreen() {
 					</Group>
 				</Group>
 				{events.length > 0 && (
-					<Group gap="xs" wrap="wrap">
-						<SegmentedControl
-							size="xs"
-							value={statusFilter}
-							onChange={(v) => setStatusFilter(v as 'all' | 'failure' | 'success')}
-							data={[
-								{ value: 'all', label: m['security.auditFilterAll']({}, opts) },
-								{ value: 'failure', label: m['security.auditFilterFailure']({}, opts) },
-								{ value: 'success', label: m['security.auditFilterSuccess']({}, opts) },
-							]}
-						/>
-						<TextInput
-							size="xs"
-							w={220}
-							value={search}
-							onChange={(e) => setSearch(e.currentTarget.value)}
-							placeholder={m['security.auditSearchPlaceholder']({}, opts)}
-							leftSection={<IconSearch size={13} />}
-							rightSection={
-								search ? (
-									<button
-										type="button"
-										className="plx-inputClear"
-										aria-label={m['common.clear']({}, opts)}
-										onClick={() => setSearch('')}
-									>
-										<IconX size={12} />
-									</button>
-								) : undefined
-							}
-						/>
-					</Group>
+					<TableFilterBar
+						filterValue={statusFilter}
+						onFilterChange={setStatusFilter}
+						filterOptions={[
+							{ value: 'all', label: m['security.auditFilterAll']({}, opts) },
+							{ value: 'failure', label: m['security.auditFilterFailure']({}, opts) },
+							{ value: 'success', label: m['security.auditFilterSuccess']({}, opts) },
+						]}
+						searchValue={search}
+						onSearchChange={setSearch}
+						searchPlaceholder={m['security.auditSearchPlaceholder']({}, opts)}
+						searchWidth={220}
+					/>
 				)}
 			</Group>
+
+			{error ? (
+				<Alert color="red" title={m['security.auditLoadFailed']({}, opts)}>
+					{error}
+				</Alert>
+			) : null}
 
 			<Paper withBorder p="sm">
 				{visibleEvents.length === 0 ? (
@@ -171,23 +152,39 @@ export function SecurityAuditScreen() {
 								</Table.Tr>
 							</Table.Thead>
 							<Table.Tbody>
-								{visibleEvents.map((event) => (
-									<Table.Tr key={event.id}>
-										<Table.Td>{eventTimeFormatter.format(new Date(event.at))}</Table.Td>
-										<Table.Td>{event.area}</Table.Td>
-										<Table.Td>{event.action}</Table.Td>
-										<Table.Td>
-											<Badge size="sm" color={toneForEventStatus(event.status)}>
-												{event.status}
-											</Badge>
-										</Table.Td>
-										<Table.Td>
-											<Text size="sm" lineClamp={2}>
-												{event.message ?? event.reason ?? '-'}
-											</Text>
-										</Table.Td>
-									</Table.Tr>
-								))}
+								{visibleEvents.map((event) => {
+									const expanded = expandedId === event.id
+									const detailText = event.message ?? event.reason ?? '-'
+									return (
+										<Table.Tr
+											key={event.id}
+											onClick={() => setExpandedId(expanded ? null : event.id)}
+											style={{ cursor: 'pointer' }}
+										>
+											<Table.Td>{eventTimeFormatter.format(new Date(event.at))}</Table.Td>
+											<Table.Td>{event.area}</Table.Td>
+											<Table.Td>{event.action}</Table.Td>
+											<Table.Td>
+												<Badge size="sm" color={toneForEventStatus(event.status)}>
+													{statusLabel(event.status)}
+												</Badge>
+											</Table.Td>
+											<Table.Td>
+												<Text
+													size="sm"
+													lineClamp={expanded ? undefined : 2}
+													style={
+														expanded
+															? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
+															: undefined
+													}
+												>
+													{detailText}
+												</Text>
+											</Table.Td>
+										</Table.Tr>
+									)
+								})}
 							</Table.Tbody>
 						</Table>
 					</Table.ScrollContainer>

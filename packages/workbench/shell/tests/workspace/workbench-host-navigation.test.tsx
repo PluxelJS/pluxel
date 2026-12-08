@@ -312,23 +312,20 @@ describe('Plugin host navigation through the authenticated native App', () => {
 		const input = container.querySelector<HTMLInputElement>('[aria-label="manager draft"]')!
 		const active = workspace.workbench.getActiveDocument()!
 		const openCount = vi.mocked(session.openEntry).mock.calls.length
-		const menu = container.querySelector<HTMLButtonElement>('.plx-workspace__workspace-menu')!
-		const appearance = container.querySelector<HTMLButtonElement>('[aria-label="外观"]')!
-		const language = container.querySelector<HTMLButtonElement>('.plx-workspace__language-button')!
+		const settingsButton = container.querySelector<HTMLButtonElement>('[aria-label="设置"]')!
 		expect(input.dataset.locale).toBe('zh-CN')
-		expect(menu.textContent).toContain('工作区')
-		expect(language).not.toBeNull()
-		expect(
-			language.compareDocumentPosition(appearance) & Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy()
+		expect(settingsButton).not.toBeNull()
 		input.value = 'retain this draft'
 
-		await act(async () => language.click())
+		await act(async () => settingsButton.click())
+		const englishInput = document.body.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="en"]',
+		)!
+		expect(englishInput).not.toBeNull()
+		await act(async () => englishInput.click())
 		await vi.waitFor(() => expect(input.dataset.locale).toBe('en'))
 
-		expect(menu.textContent).toContain('Workspace')
-		expect(appearance.getAttribute('aria-label')).toBe('Appearance')
-		expect(language.textContent).toContain('EN')
+		expect(settingsButton.getAttribute('aria-label')).toBe('Settings')
 		expect(document.documentElement.lang).toBe('en')
 		expect(JSON.parse(window.localStorage.getItem('pluxel-workbench-locale')!)).toBe('en')
 		expect(host.facade.locale).toBe('en')

@@ -18,7 +18,7 @@ import {
 	IconChevronUp,
 	IconCopy,
 } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import type { PluginStatusEntry } from '../../pluginOverview'
 import { describePluginRuntime } from '../../pluginExecutionPresentation'
@@ -34,6 +34,16 @@ const summaryStyles = {
 	item: { ...diagnosticStyles.item, alignItems: 'center' },
 	itemValue: { flex: 1, minWidth: 0 },
 } as const
+
+const BLOCKING_ISSUE_CODES = new Set([
+	'resolve-failed',
+	'config-failed',
+	'start-failed',
+	'dependency-blocked',
+	'drain-failed',
+	'attachment-setup-failed',
+	'attachment-cleanup-failed',
+])
 
 export function PluginRuntimeSummaryCard({
 	status,
@@ -52,17 +62,11 @@ export function PluginRuntimeSummaryCard({
 	)
 	const updateWarning = recentUpdate.warning
 	const [noticesExpanded, setNoticesExpanded] = useState(false)
-	const blockingIssueCodes = new Set([
-		'resolve-failed',
-		'config-failed',
-		'start-failed',
-		'dependency-blocked',
-		'drain-failed',
-		'attachment-setup-failed',
-		'attachment-cleanup-failed',
-	])
-	const blockingIssues = status.issues.filter((issue) => blockingIssueCodes.has(issue.code))
-	const nonBlockingIssues = status.issues.filter((issue) => !blockingIssueCodes.has(issue.code))
+	useEffect(() => {
+		setNoticesExpanded(false)
+	}, [canonicalReference])
+	const blockingIssues = status.issues.filter((issue) => BLOCKING_ISSUE_CODES.has(issue.code))
+	const nonBlockingIssues = status.issues.filter((issue) => !BLOCKING_ISSUE_CODES.has(issue.code))
 	const hasVerboseNotices = nonBlockingIssues.some(
 		(issue) => issue.message.length > 180 || issue.message.includes('\n'),
 	)
@@ -178,21 +182,15 @@ export function PluginRuntimeSummaryCard({
 							</Text>
 							<CopyButton value={copyableUpdateText}>
 								{({ copied, copy }) => (
-									<Tooltip
-										label={
-											copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })
-										}
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										aria-label={m['plugin.copyUpdateDetails']({}, { locale })}
+										onClick={copy}
 									>
-										<ActionIcon
-											size="xs"
-											variant="subtle"
-											color="gray"
-											aria-label={m['plugin.copyUpdateDetails']({}, { locale })}
-											onClick={copy}
-										>
-											{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-										</ActionIcon>
-									</Tooltip>
+										{copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })}
+									</Button>
 								)}
 							</CopyButton>
 						</Group>
@@ -225,23 +223,15 @@ export function PluginRuntimeSummaryCard({
 							</Group>
 							<CopyButton value={copyableBlockingText}>
 								{({ copied, copy }) => (
-									<Tooltip
-										label={
-											copied
-												? m['common.copied']({}, { locale })
-												: m['plugin.copyError']({}, { locale })
-										}
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										aria-label={m['plugin.copyError']({}, { locale })}
+										onClick={copy}
 									>
-										<ActionIcon
-											size="xs"
-											variant="subtle"
-											color="gray"
-											aria-label={m['plugin.copyError']({}, { locale })}
-											onClick={copy}
-										>
-											{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-										</ActionIcon>
-									</Tooltip>
+										{copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })}
+									</Button>
 								)}
 							</CopyButton>
 						</Group>
@@ -285,23 +275,17 @@ export function PluginRuntimeSummaryCard({
 								)}
 								<CopyButton value={copyableNoticeText}>
 									{({ copied, copy }) => (
-										<Tooltip
-											label={
-												copied
-													? m['common.copied']({}, { locale })
-													: m['common.copy']({}, { locale })
-											}
+										<Button
+											size="compact-xs"
+											variant="subtle"
+											color="gray"
+											aria-label={m['notifications.copyDiagnostics']({}, { locale })}
+											onClick={copy}
 										>
-											<ActionIcon
-												size="xs"
-												variant="subtle"
-												color="gray"
-												aria-label={m['notifications.copyDiagnostics']({}, { locale })}
-												onClick={copy}
-											>
-												{copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
-											</ActionIcon>
-										</Tooltip>
+											{copied
+												? m['common.copied']({}, { locale })
+												: m['common.copy']({}, { locale })}
+										</Button>
 									)}
 								</CopyButton>
 							</Group>

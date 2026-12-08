@@ -188,58 +188,6 @@
 	outline: 2px solid transparent;
 }
 
-.plx-pluginPanel {
-	background: var(--plx-raised);
-	border-radius: var(--mantine-radius-md);
-	box-shadow: none;
-}
-
-.plx-pluginPanel {
-	border: 1px solid var(--plx-border);
-}
-
-.plx-pluginPanel__stack {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	gap: var(--plx-plugin-panel-gap, 8px);
-	min-height: 0;
-}
-
-.plx-pluginPanel__header {
-	align-items: flex-start;
-	display: flex;
-	gap: 12px;
-	justify-content: space-between;
-	min-width: 0;
-}
-
-.plx-pluginPanel__heading {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	min-width: 0;
-}
-
-.plx-pluginPanel__title {
-	font-size: var(--mantine-font-size-lg);
-	font-weight: 600;
-	line-height: 1.2;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.plx-pluginPanel__description {
-	color: var(--mantine-color-dimmed);
-	font-size: var(--mantine-font-size-md);
-	line-height: 1.35;
-}
-
-.plx-pluginPanel__aside {
-	flex: 0 0 auto;
-}
-
 /* Compact DocumentTabs chrome & config shell, toolbar, section nav, horizontal TOC & YAML editor */
 
 .plx-document-tabs--compact .plx-document-tabs__heading {

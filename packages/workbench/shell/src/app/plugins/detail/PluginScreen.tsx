@@ -10,7 +10,11 @@ import { RightPane } from './RightPane'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
 import { parsePluginDetailHref } from '../../../workbench/paths'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
-import { useDocumentWorkspace, useOptionalWorkbenchDocument } from '../../workbench/document'
+import {
+	useDocumentPlugin,
+	useDocumentWorkspace,
+	useOptionalWorkbenchDocument,
+} from '../../workbench/document'
 import { useOptionalWorkspaceSession } from '../../workbench/workspaceContext'
 import { usePluginDetail } from './usePluginDetail'
 import { PLUGIN_OUTBOUND_HTTP_PATH } from '../../outbound-http/paths'
@@ -34,7 +38,8 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 	const opts = { locale }
 	const pathname = useCurrentPathname()
 	const search = usePluginDetailSearch()
-	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
+	const parsedDetail = useMemo(() => parsePluginDetailHref(pathname), [pathname])
+	const restPath = parsedDetail?.path ?? ''
 	const isConfig = !restPath || restPath === '/config' || restPath === PLUGIN_OUTBOUND_HTTP_PATH
 	useDocumentWorkspace(!isConfig ? 'apps' : 'plugins')
 	const {
@@ -58,6 +63,8 @@ export const PluginScreen = memo(function PluginScreen({ pluginRoute }: PluginSc
 		) : null
 
 	const owner = detail?.address
+	const stableOwner = owner ?? parsedDetail?.target
+	useDocumentPlugin(stableOwner, isConfig ? search.entry : undefined)
 	const configState = usePluginConfig(
 		ready && !search.entry && isConfig && restPath !== PLUGIN_OUTBOUND_HTTP_PATH
 			? owner

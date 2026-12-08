@@ -1,6 +1,5 @@
 import { baseLocale, m, type Locale } from '#i18n'
 import { readPanelIdentity } from './panelTabs'
-import { NumberInput } from '@mantine/core'
 import { IconDots, IconLayoutColumns, IconPin, IconX } from '@tabler/icons-react'
 import {
 	Actions,
@@ -62,8 +61,19 @@ function buildNativeLabels(locale: Locale): Partial<Record<I18nLabel, string>> {
 	}
 }
 
+const nativeLabelsCache = new Map<Locale, Partial<Record<I18nLabel, string>>>()
+
+function getNativeLabels(locale: Locale): Partial<Record<I18nLabel, string>> {
+	let cached = nativeLabelsCache.get(locale)
+	if (!cached) {
+		cached = buildNativeLabels(locale)
+		nativeLabelsCache.set(locale, cached)
+	}
+	return cached
+}
+
 export function nativeLabel(key: string, locale: Locale = baseLocale): string {
-	const labels = buildNativeLabels(locale)
+	const labels = getNativeLabels(locale)
 	return labels[key as I18nLabel] ?? I18nLabelDefaults[key] ?? key
 }
 
@@ -71,7 +81,7 @@ export function nativeLabel(key: string, locale: Locale = baseLocale): string {
 export function useNativeMenus(session: WorkspaceSession, locale: Locale = baseLocale) {
 	return useMemo(() => {
 		const opts = { locale }
-		const labels = buildNativeLabels(locale)
+		const labels = getNativeLabels(locale)
 		const translate = (key: string) => labels[key as I18nLabel] ?? I18nLabelDefaults[key] ?? key
 		return {
 			native: {
@@ -111,18 +121,17 @@ export function useNativeMenus(session: WorkspaceSession, locale: Locale = baseL
 					})
 					if (node instanceof TabNode) {
 						const panel = readPanelIdentity(node.toJson())
-						if (panel || node.getId() === 'navigation' || node.getId() === 'plugin-inspector')
+						const id = node.getId()
+						if (panel || id === 'navigation' || id === 'plugin-inspector' || id === 'console-logs')
 							return [
 								...items.filter((item) => item.type !== 'divider' && item.key === 'close'),
 								{
 									key: 'toggle-tool',
-									label: session.isToolVisible(node.getId())
+									label: session.isToolVisible(id)
 										? m['nav.menu.hidePanel']({}, opts)
 										: m['nav.menu.showPanel']({}, opts),
 									onSelect: () => {
-										void session
-											.toggleTool(node.getId())
-											.catch((error: unknown) => session.report(error))
+										void session.toggleTool(id).catch((error: unknown) => session.report(error))
 									},
 								},
 							]
@@ -159,22 +168,6 @@ export function useNativeMenus(session: WorkspaceSession, locale: Locale = baseL
 									}),
 								),
 							)
-						items.push({
-							key: 'border-size',
-							content: (
-								<NumberInput
-									label={m['nav.menu.borderSize']({}, opts)}
-									size="xs"
-									min={Math.max(100, node.getMinSize())}
-									max={Math.min(1200, node.getMaxSize())}
-									defaultValue={node.getSize()}
-									onChange={(size) => {
-										if (typeof size === 'number')
-											dispatch(Actions.adjustBorderSplit(node.getId(), size))
-									}}
-								/>
-							),
-						})
 						return items
 					}
 					const parent = node.getParent()

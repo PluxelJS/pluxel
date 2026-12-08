@@ -117,7 +117,7 @@ async function pressKey(element: HTMLElement, key: string, options: KeyboardEven
 }
 
 describe('native Shell interaction contracts', () => {
-	it('duplicates the active document with the plus button and leaves search separate', async () => {
+	it('keeps active tabs clean without inline duplicate icons and opens command search cleanly', async () => {
 		const { session, container } = await workspace()
 		const first = await openDocument(session, '/logs')
 		const second = await openDocument(session, '/security')
@@ -132,15 +132,7 @@ describe('native Shell interaction contracts', () => {
 			)
 			session.workbench.activate(first)
 		})
-		expect(container.querySelectorAll('[aria-label="复制当前标签页"]')).toHaveLength(1)
-		expect(tab(container, first).querySelector('[aria-label="复制当前标签页"]')).not.toBeNull()
-		expect(tab(container, second).querySelector('[aria-label="复制当前标签页"]')).toBeNull()
-		await click(container.querySelector('[aria-label="复制当前标签页"]')!)
-		expect(openTab).toHaveBeenCalledWith({
-			path: session.workbench.getDocument(first)!.href,
-			title: session.workbench.getDocument(first)!.title,
-			afterDocumentId: first,
-		})
+		expect(container.querySelectorAll('[aria-label="复制当前标签页"]')).toHaveLength(0)
 		expect(document.querySelector('[role="dialog"]')).toBeNull()
 		await click(container.querySelector('[aria-label="打开命令面板"]')!)
 		await appear('[aria-label="入口搜索"]')
@@ -295,12 +287,12 @@ describe('native Shell interaction contracts', () => {
 		expect(document.activeElement?.getAttribute('aria-label')).toBe('入口搜索')
 	})
 
-	it('changes light/dark/system and accent settings through the retained Mantine Provider while native documents keep their DOM', async () => {
+	it('changes light/dark/system and accent settings through the unified settings popover while native documents keep their DOM', async () => {
 		const { session, container } = await workspace()
 		const logs = await openDocument(session, '/logs')
 		const input = container.querySelector<HTMLInputElement>('[aria-label="日志输入"]')!
 		input.value = 'theme should retain me'
-		await click(container.querySelector('[aria-label="外观"]')!)
+		await click(container.querySelector('[aria-label="设置"]')!)
 		await appear('.mantine-Popover-dropdown')
 		const scheme = document.querySelector<HTMLInputElement>('input[value="dark"]')!
 		await click(scheme)
@@ -365,16 +357,16 @@ describe('native Shell interaction contracts', () => {
 		expect(trigger.getAttribute('aria-expanded')).toBe('false')
 	})
 
-	it('displays unified contextual shortcut sections in the keyboard help modal', async () => {
+	it('displays unified contextual shortcut sections in the keyboard help modal via settings popover', async () => {
 		const { container } = await workspace()
-		await click(container.querySelector<HTMLButtonElement>('.plx-workspace__workspace-menu')!)
-		await appear('.mantine-Menu-dropdown')
-		const helpItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-			(item) => item.textContent?.includes('键盘操作'),
+		await click(container.querySelector<HTMLButtonElement>('[aria-label="设置"]')!)
+		await appear('.mantine-Popover-dropdown')
+		const helpItem = [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+			item.textContent?.includes('键盘操作'),
 		)!
 		await click(helpItem)
-		await appear('[role="dialog"]')
-		const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? ''
+		await appear('.mantine-Modal-content')
+		const dialogText = document.querySelector('.mantine-Modal-content')?.textContent ?? ''
 		expect(dialogText).toContain('工作区')
 		expect(dialogText).toContain('插件目录')
 		expect(dialogText).toContain('插件配置与详情')
