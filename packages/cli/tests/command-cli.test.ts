@@ -122,7 +122,7 @@ it('reads the generated package from the calling project and invokes the shown s
 			envRun(['--json', '--headers', 'headers.json', 'notes', 'read']),
 		).rejects.toMatchObject({
 			code: 1,
-			stderr: expect.stringContaining('"code":"INPUT_VALIDATION"'),
+			stderr: expect.stringContaining('"_tag":"InputValidationError"'),
 		})
 		await writeFile(join(cwd, 'bad-headers.json'), '{"authorization":"private-token-data"')
 		const malformed = await envRun([

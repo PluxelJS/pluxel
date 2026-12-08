@@ -23,7 +23,7 @@ import {
 	permissions,
 	type PluginOwnerTarget,
 } from '@pluxel/services/permissions'
-import { Result } from '@pluxel/core/better-result'
+import { Result, TaggedError } from '@pluxel/core/better-result'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -1370,6 +1370,8 @@ class SlackProvider extends BasePlugin {
 	readonly registered = this.perm.register(SlackProvider.perms)
 }
 
+class RelayDenied extends TaggedError('RelayDenied')<{ readonly message: string }> {}
+
 @Plugin()
 class CrossPluginConsumer extends BasePlugin {
 	static readonly perms = definePerm.plugin(CrossPluginConsumer, {
@@ -1382,11 +1384,12 @@ class CrossPluginConsumer extends BasePlugin {
 	})
 	readonly perm = this.ctx.service(Perm)
 	readonly registered = this.perm.register(CrossPluginConsumer.perms)
-	readonly guardedRelay = this.perm.protect({
-		action: this.registered.actions['bridge.relay'],
-		scope: { key: DiscordProvider.perms.scopes.channel, fromInput: 'channelId' },
-		execute: ({ channelId }: { channelId: bigint }) => Result.ok(channelId),
-	})
+	async relay(channelId: bigint, caller: Perm.Context) {
+		const scoped = caller.with(DiscordProvider.perms.scopes.channel, channelId)
+		const allowed = await this.perm.can(this.registered.actions['bridge.relay'], scoped)
+		if (!allowed) return Result.err(new RelayDenied({ message: 'Permission denied' }))
+		return Result.ok(channelId)
+	}
 }
 
 it('isolates identical local scope keys across plugins and host root with distinct scopeIds and ordinals', async () => {
@@ -1480,18 +1483,10 @@ class OwnershipProbe extends BasePlugin {
 		} catch (error) {
 			ownershipProbeErrors.pluginRegisterForeignDecl = error
 		}
-		try {
-			perm.protect({
-				action: DiscordProvider.perms.actions['message.send'] as never,
-				execute: () => Result.ok('no'),
-			})
-		} catch (error) {
-			ownershipProbeErrors.protectWithActionDef = error
-		}
 	}
 }
 
-it('enforces declaration and protected operation ownership boundaries', async () => {
+it('enforces permission declaration ownership', async () => {
 	ownershipProbeErrors = {}
 
 	await expect(async () => {
@@ -1509,7 +1504,6 @@ it('enforces declaration and protected operation ownership boundaries', async ()
 
 	expect(ownershipProbeErrors.pluginRegisterRootScope).toBeInstanceOf(TypeError)
 	expect(ownershipProbeErrors.pluginRegisterForeignDecl).toBeInstanceOf(TypeError)
-	expect(ownershipProbeErrors.protectWithActionDef).toBeInstanceOf(TypeError)
 })
 
 it('supports hot-path cross-plugin checks via static ActionDef and foreign Handle and fails closed when provider stops', async () => {
@@ -1614,13 +1608,11 @@ it('supports hot-path cross-plugin checks via static ActionDef and foreign Handl
 		),
 	).toEqual(['message.send'])
 
-	// Protected operation using static external ScopeDef as scope.key.
-	expect(
-		await consumer.guardedRelay.execute({ channelId: 1001n }, createContext('user:alice')),
-	).toEqual(Result.ok(1001n))
-	expect(
-		await consumer.guardedRelay.execute({ channelId: 2002n }, createContext('user:alice')),
-	).toMatchObject({ status: 'error', error: { code: 'FORBIDDEN' } })
+	expect(await consumer.relay(1001n, createContext('user:alice'))).toEqual(Result.ok(1001n))
+	expect(await consumer.relay(2002n, createContext('user:alice'))).toMatchObject({
+		status: 'error',
+		error: { _tag: 'RelayDenied' },
+	})
 
 	// Stop DiscordProvider: cross-plugin checks fail closed (false), never throw!
 	host.stop(DiscordProvider)

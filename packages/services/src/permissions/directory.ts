@@ -28,7 +28,7 @@ import {
 	sameActions,
 	type ActionIndex,
 } from './catalog'
-import { isWellFormedText, requireFields } from './codec'
+import { isWellFormedText } from './codec'
 import {
 	isSignalAborted,
 	replaceContextSignal,
@@ -51,8 +51,6 @@ import {
 	type PermissionEngine,
 	type RegisteredPermissions,
 } from './token'
-import { ProtectedOperationConstructor } from './operation'
-import { operationIssuer } from '../commands/operation'
 
 export type { InMemoryDecision } from './access'
 
@@ -270,23 +268,6 @@ export class PermissionDirectory {
 	perm(ctx: Context): Perm {
 		const owner = ctx.pluginInfo ? this.#owner(ctx as PluginContext) : undefined
 		return Object.freeze<Perm>({
-			protect: (config) => {
-				const publisher = this.#requireOwner(owner)
-				this.#assertInitializing(publisher)
-				requireFields(config, ['action', 'scope', 'execute'], 'Protected operation')
-				const { action, scope, execute } = config
-				if (scope !== undefined)
-					requireFields(scope, ['key', 'fromInput'], 'Protected operation scope')
-				const resource = scope && { ...scope }
-				ActionHandle.read(publisher, action)
-				if (resource) this.#registry.assertScopeRef(resource.key)
-				return new ProtectedOperationConstructor(
-					operationIssuer,
-					publisher.generation.ctx,
-					{ action, scope: resource, execute },
-					(caller) => this.#accessHandle(publisher, caller),
-				)
-			},
 			register: (declaration) => this.#register(owner, declaration),
 			can: (target, context) => {
 				try {
@@ -669,13 +650,24 @@ export class PermissionDirectory {
 		if (own !== undefined) {
 			return this.#canOwnHandle(owner, own, context)
 		}
-		assertCheckTarget(target)
+		if (typeof target !== 'object' || target === null) {
+			throw new TypeError('Expected a permission handle or action declaration')
+		}
+		const initialCatalog = this.#state.catalog
+		const cachedTarget = PermissionCatalog.lookupTarget(initialCatalog, target)
+		if (cachedTarget === undefined) {
+			assertCheckTarget(target)
+		}
 		const scopeStatus = this.#registry.contextStatus(context)
 		throwIfSignalAborted(context.signal)
 		if (owner.lifetime.closed) return DENIED
 		this.#assertCommitted(owner, scopeStatus)
+		const catalog = this.#state.catalog
+		const action =
+			cachedTarget !== undefined && catalog === initialCatalog
+				? (cachedTarget ?? undefined)
+				: resolveCrossPluginTarget(catalog, target)
 		if (this.inMemory) {
-			const action = resolveCrossPluginTarget(this.#state.catalog, target)
 			if (action === undefined) return DENIED
 			return this.inMemory(context.subjectKey, action) ? ALLOWED : DENIED
 		}
@@ -683,20 +675,9 @@ export class PermissionDirectory {
 		if (!provider || provider.lifetime.closed) throw notReady()
 		const cachedCan = provider.cached?.can
 		if (cachedCan) {
-			for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-				const catalog = this.#state.catalog
-				const action = resolveCrossPluginTarget(catalog, target)
-				if (action === undefined) return DENIED
-				const cached = cachedCan(action, context)
-				if (cached === undefined) {
-					return this.#providerCanCold(
-						owner,
-						provider,
-						context,
-						{ kind: 'cross-plugin', target },
-						attempt,
-					)
-				}
+			if (action === undefined) return DENIED
+			const cached = cachedCan(action, context)
+			if (cached !== undefined) {
 				const decision = readCachedDecision(cached)
 				throwIfSignalAborted(context.signal)
 				if (!this.#ownersLive(owner, provider)) {
@@ -704,11 +685,45 @@ export class PermissionDirectory {
 					throw notReady()
 				}
 				if (catalog === this.#state.catalog) return decision ? ALLOWED : DENIED
+				return this.#providerCanCrossRetry(owner, provider, context, target, 1)
 			}
-			throw policyBusy()
+			return this.#providerCanCold(owner, provider, context, { kind: 'cross-plugin', target }, 0)
 		}
-		if (resolveCrossPluginTarget(this.#state.catalog, target) === undefined) return DENIED
+		if (action === undefined) return DENIED
 		return this.#providerCanCold(owner, provider, context, { kind: 'cross-plugin', target }, 0)
+	}
+
+	#providerCanCrossRetry(
+		owner: Owner,
+		provider: Provider,
+		context: Perm.Context,
+		target: object,
+		startAttempt: number,
+	): Promise<boolean> {
+		const cachedCan = provider.cached!.can!
+		for (let attempt = startAttempt; attempt < READ_ATTEMPTS; attempt++) {
+			const catalog = this.#state.catalog
+			const action = resolveCrossPluginTarget(catalog, target)
+			if (action === undefined) return DENIED
+			const cached = cachedCan(action, context)
+			if (cached === undefined) {
+				return this.#providerCanCold(
+					owner,
+					provider,
+					context,
+					{ kind: 'cross-plugin', target },
+					attempt,
+				)
+			}
+			const decision = readCachedDecision(cached)
+			throwIfSignalAborted(context.signal)
+			if (!this.#ownersLive(owner, provider)) {
+				if (owner.lifetime.closed) return DENIED
+				throw notReady()
+			}
+			if (catalog === this.#state.catalog) return decision ? ALLOWED : DENIED
+		}
+		throw policyBusy()
 	}
 
 	#canOwnHandle(

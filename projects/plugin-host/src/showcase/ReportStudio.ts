@@ -1,7 +1,7 @@
 import type { Workbench } from '@pluxel/workbench'
 import { assertWorkbenchDto, createWorkbenchWatch } from '@pluxel/workbench/server'
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands } from '@pluxel/services/commands'
+import { Commands, defineCommands } from '@pluxel/services/commands'
 import { Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Cache, type CacheNamespace, type CacheStats } from '@pluxel/plugin-cache'
 import { CanvasPlugin } from '@pluxel/plugin-canvas'
@@ -135,32 +135,10 @@ export class ReportStudioPlugin extends BasePlugin {
 		this.renderCounter = meter.createCounter('showcase.report.generated', { unit: '{report}' })
 		this.renderDuration = meter.createHistogram('showcase.report.duration', { unit: 'ms' })
 
-		const commandCatalog = this.ctx.service(Commands)
-		commandCatalog.register({
-			name: 'showcase.report.generate',
-			description: 'Render, cache and publish one Report Studio preview.',
-			input: obj({
-				title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
-				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-			}),
-			output: obj({
-				id: Type.String(),
-				engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
-				byteLength: Type.Integer(),
-				objectKey: Type.String(),
-				cacheHit: Type.Boolean(),
-			}),
-			execute: async (request) => {
-				const artifact = await this.generate(request)
-				return Result.ok(pickCommandArtifact(artifact))
-			},
-		})
-		commandCatalog.register({
-			name: 'showcase.cache.clear',
-			description: 'Clear the Report Studio caller-owned preview cache.',
-			input: obj({}),
-			output: Type.Null(),
-			execute: async () => {
+		this.ctx.service(Commands).register(reportStudioCommands, {
+			'showcase.report.generate': async (request) =>
+				Result.ok(pickCommandArtifact(await this.generate(request))),
+			'showcase.cache.clear': async () => {
 				await this.clearCache()
 				return Result.ok(null)
 			},
@@ -482,6 +460,28 @@ $$
 		for (const listener of listeners) listener(this.revision)
 	}
 }
+
+export const reportStudioCommands = defineCommands.plugin(ReportStudioPlugin, {
+	'showcase.report.generate': {
+		description: 'Render, cache and publish one Report Studio preview.',
+		input: obj({
+			title: Type.String({ minLength: 1, maxLength: MAX_TITLE_LENGTH }),
+			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+		}),
+		output: obj({
+			id: Type.String(),
+			engine: Type.Union(SHOWCASE_ENGINES.map((engine) => Type.Literal(engine))),
+			byteLength: Type.Integer(),
+			objectKey: Type.String(),
+			cacheHit: Type.Boolean(),
+		}),
+	},
+	'showcase.cache.clear': {
+		description: 'Clear the Report Studio caller-owned preview cache.',
+		input: obj({}),
+		output: Type.Null(),
+	},
+})
 
 class ReportStudioTarget extends RpcTarget implements ReportStudioApi {
 	constructor(

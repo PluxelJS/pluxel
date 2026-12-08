@@ -925,8 +925,9 @@ try {
   const record = await view.kv().get('token')
   assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'env', false])
   await assert.rejects(view.kv().set('token', 'changed'), { code: 'READ_ONLY' })
-  await assert.rejects(view.blobs().open('blob').readBytes(), { code: 'READ_ONLY' })
-  await view.flush()
+  const blob = view.blobs().open('blob')
+  assert.equal(await blob.readBytes(), undefined)
+  await assert.rejects(blob.writeText('changed'), { code: 'READ_ONLY' })
  }
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'reading and closing deployment bindings must leave age unloaded')
  await owned.kv().set('token', 'private')

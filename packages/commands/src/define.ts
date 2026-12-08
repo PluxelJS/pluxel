@@ -1,10 +1,19 @@
-import { Result, type Result as BetterResult } from 'better-result'
+import { Result, type AnyTaggedError, type Result as BetterResult } from 'better-result'
 import { compileCommand, compileCommandSchema } from './compile'
 import { assertPublishedTypeBoxSchema } from './wire-schema'
 import { deepFreeze } from './internal/freeze'
 import type { CompiledSchema, JsonValidator } from './schema'
-import { isCommandResult } from './internal/result'
+import { normalizeRequiredContexts } from './internal/required-contexts'
+import { isCommandFailureData, isCommandResult } from './internal/result'
 import { abortSignalFailure, isSignalAborted, isSignalError, signalReason } from './internal/signal'
+import {
+	InputValidationError,
+	InternalCommandError,
+	OutputEncodingError,
+	TimeoutError,
+	type CommandErrorClass,
+	type CommandFailure,
+} from './failures'
 import {
 	CommandError,
 	type Command,
@@ -14,8 +23,6 @@ import {
 	type Schema,
 	type PublishedCommandDescriptor,
 	type PublishedCommandConfig,
-	type CommandFailure,
-	type CommandJsonValue,
 	type DefineCommandConfig,
 	type Infer,
 	type ObjectSchema,
@@ -25,34 +32,22 @@ import {
 
 const maxTimerDelayMs = 2_147_483_647
 
-function failure(code: CommandFailure['code'], message: string, cause?: unknown): CommandFailure {
-	return { code, message, ...(cause === undefined ? {} : { cause }) } as CommandFailure
-}
-
-function inputFailure(issues: readonly ValidationIssue[], cause?: unknown): CommandFailure {
-	return {
-		code: 'INPUT_VALIDATION',
+function inputFailure(issues: readonly ValidationIssue[], cause?: unknown): InputValidationError {
+	return new InputValidationError({
 		message: 'Invalid command input',
 		issues: issues.map(({ path, code, message }) => ({
 			...(path ? { path } : {}),
 			...(code ? { code } : {}),
 			message,
 		})),
-		...(cause === undefined ? {} : { cause }),
-	}
+		cause,
+	})
 }
 
 function cancellation(context: CommandContext): CommandFailure | undefined {
-	if (context.signal && isSignalAborted(context.signal)) {
-		const code = abortSignalFailure(context.signal)
-		return failure(
-			code,
-			code === 'TIMEOUT' ? 'Command timed out' : 'Command cancelled',
-			signalReason(context.signal),
-		)
-	}
+	if (context.signal && isSignalAborted(context.signal)) return abortSignalFailure(context.signal)
 	if (context.deadlineMs !== undefined && Date.now() >= context.deadlineMs) {
-		return failure('TIMEOUT', 'Command timed out')
+		return new TimeoutError({ message: 'Command timed out' })
 	}
 	return undefined
 }
@@ -68,7 +63,7 @@ function invocationContext<Ctx extends CommandContext>(
 		return {
 			context,
 			cleanup: () => {},
-			error: failure('INTERNAL', 'Invalid command context deadline'),
+			error: new InternalCommandError({ message: 'Invalid command context deadline' }),
 		}
 	}
 	const existing = cancellation(context)
@@ -117,11 +112,12 @@ export function definePublishedCommand<
 	SIn extends ObjectSchema,
 	SOut extends Schema,
 	Ctx extends CommandContext = CommandContext,
+	E extends AnyTaggedError = never,
 >(
-	config: PublishedCommandConfig<SIn, SOut, Ctx>,
-): Command<Wire<SIn>, Wire<SOut>, Ctx> & { readonly descriptor: PublishedCommandDescriptor } {
+	config: PublishedCommandConfig<SIn, SOut, Ctx, E>,
+): Command<Wire<SIn>, Wire<SOut>, Ctx, E> & { readonly descriptor: PublishedCommandDescriptor } {
 	const { execute, ...definition } = config
-	const { descriptor, invoke } = preparePublishedCommand<SIn, SOut, Ctx>(definition)
+	const { descriptor, invoke } = preparePublishedCommand<SIn, SOut, Ctx, E>(definition)
 	return executable(descriptor, invoke, execute)
 }
 
@@ -130,31 +126,43 @@ export function preparePublishedCommand<
 	SIn extends ObjectSchema,
 	SOut extends Schema,
 	Ctx extends CommandContext,
->(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx>, 'execute'>) {
-	const { output, rejectionDetails, ...definition } = config
+	E extends AnyTaggedError = never,
+>(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>) {
+	const { output, requiredContexts, errors, ...definition } = config
 	if (!output)
 		throw new CommandError('COMMAND_CONFIG', 'Published commands require an output schema', {
 			details: { command: config.name, field: 'output' },
 		})
 	assertPublishedTypeBoxSchema(config.input, config.name, 'input')
 	assertPublishedTypeBoxSchema(output, config.name, 'output')
-	if (rejectionDetails) assertPublishedTypeBoxSchema(rejectionDetails, config.name, 'output')
 	const compiled = compileCommand(definition)
 	const plan = compileCommandSchema(output, config.name, 'output')
-	const rejection =
-		rejectionDetails && compileCommandSchema(rejectionDetails, config.name, 'output')
+	const contexts = normalizeRequiredContexts(requiredContexts, config.name)
+	if (
+		errors !== undefined &&
+		(!Array.isArray(errors) ||
+			[...errors].some(
+				(error) =>
+					typeof error !== 'function' ||
+					!(error.prototype instanceof Error) ||
+					typeof error.prototype.toJSON !== 'function',
+			))
+	)
+		throw new CommandError('COMMAND_CONFIG', 'Expected tagged error classes', {
+			details: { command: config.name, field: 'errors' },
+		})
 	const descriptor = deepFreeze({
 		...compiled.descriptor,
 		outputSchema: plan.jsonSchema,
-		...(rejection ? { rejectionDetailsSchema: rejection.jsonSchema } : {}),
+		...(contexts ? { requiredContexts: contexts } : {}),
 	})
 	return {
 		descriptor,
-		invoke: compileExecution<SIn, Wire<SOut>, Ctx>(
+		invoke: compileExecution<SIn, Wire<SOut>, Ctx, E>(
 			descriptor.name,
 			compiled.input,
 			plan.validateOutput,
-			rejection?.validateOutput,
+			errors && [...errors],
 		),
 	}
 }
@@ -169,15 +177,16 @@ function executable<
 	O,
 	C extends CommandContext,
 	D extends CommandDescriptor,
+	E extends AnyTaggedError,
 >(
 	descriptor: D,
 	invoke: (
 		candidate: Wire<I>,
 		context: C,
 		handler: Handler<I, C>,
-	) => Promise<BetterResult<O, CommandFailure>>,
+	) => Promise<BetterResult<O, CommandFailure | E>>,
 	handler: Handler<I, C>,
-): Command<Wire<I>, O, C> & { readonly descriptor: D } {
+): Command<Wire<I>, O, C, E> & { readonly descriptor: D } {
 	if (typeof handler !== 'function')
 		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
 			message: 'Command execute must be a function',
@@ -191,22 +200,29 @@ function executable<
 	})
 }
 
-function compileExecution<SIn extends ObjectSchema, O, Ctx extends CommandContext>(
+function compileExecution<
+	SIn extends ObjectSchema,
+	O,
+	Ctx extends CommandContext,
+	E extends AnyTaggedError = never,
+>(
 	name: string,
 	input: CompiledSchema<SIn>,
 	validateOutput?: JsonValidator<O>,
-	validateRejection?: JsonValidator<unknown>,
+	errors?: readonly CommandErrorClass<E>[],
 ) {
 	return async (
 		candidate: Wire<SIn>,
 		context: Ctx,
 		implementation: Handler<SIn, Ctx>,
-	): Promise<BetterResult<O, CommandFailure>> => {
+	): Promise<BetterResult<O, CommandFailure | E>> => {
 		let call: ReturnType<typeof invocationContext<Ctx>>
 		try {
 			call = invocationContext(context)
 		} catch (error) {
-			return Result.err(failure('INTERNAL', 'Invalid command context', error))
+			return Result.err(
+				new InternalCommandError({ message: 'Invalid command context', cause: error }),
+			)
 		}
 		if (call.error) return Result.err(call.error)
 		try {
@@ -239,37 +255,40 @@ function compileExecution<SIn extends ObjectSchema, O, Ctx extends CommandContex
 				if (isSignalError(call.context.signal, error)) {
 					return Result.err(cancellation(call.context)!)
 				}
-				return Result.err(failure('INTERNAL', 'Command failed', error))
+				return Result.err(new InternalCommandError({ message: 'Command failed', cause: error }))
 			}
 			if (!isCommandResult(output))
-				return Result.err(failure('INTERNAL', 'Command returned an invalid Result', output))
-			if (
-				validateOutput &&
-				output.isErr() &&
-				output.error.code === 'REJECTED' &&
-				output.error.details !== undefined
-			) {
-				const checked = validateRejection?.(output.error.details)
-				if (!checked?.ok)
-					return Result.err(
-						failure('OUTPUT_ENCODING', 'Command returned invalid rejection details'),
-					)
-				return Result.err({ ...output.error, details: checked.value as CommandJsonValue })
+				return Result.err(
+					new InternalCommandError({
+						message: 'Command returned an invalid Result',
+						cause: output,
+					}),
+				)
+			if (output.isErr()) {
+				const { error } = output
+				if (isCommandFailureData(error) || errors?.some((type) => error instanceof type))
+					return output as BetterResult<O, CommandFailure | E>
+				return Result.err(
+					new InternalCommandError({
+						message: 'Command returned an undeclared failure',
+						cause: error,
+					}),
+				)
 			}
-			if (validateOutput && output.isOk()) {
+			if (validateOutput) {
 				const checked = validateOutput(output.value)
 				if (checked.ok !== true)
 					return Result.err(
-						failure('OUTPUT_ENCODING', 'Command returned an invalid output', {
-							command: name,
-							issues: checked.issues,
+						new OutputEncodingError({
+							message: 'Command returned an invalid output',
+							cause: { command: name, issues: checked.issues },
 						}),
 					)
 				return Result.ok(checked.value)
 			}
-			return output as BetterResult<O, CommandFailure>
+			return output as BetterResult<O, CommandFailure | E>
 		} catch (error) {
-			return Result.err(failure('INTERNAL', 'Command failed', error))
+			return Result.err(new InternalCommandError({ message: 'Command failed', cause: error }))
 		} finally {
 			call.cleanup()
 		}

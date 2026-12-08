@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { writeCommandPackage } from '../src/sdk'
+import { readCommandManifest, writeCommandPackage } from '../src/sdk'
 
 const require = createRequire(import.meta.url)
 const exec = promisify(execFile)
@@ -45,12 +45,7 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 			weather: {
 				'weekly.forecast': {
 					...descriptor,
-					access: {
-						kind: 'permission' as const,
-						definition: '@example/weather',
-						action: 'weather.forecast',
-						scope: { key: 'weather.city', fromInput: 'city' },
-					},
+					requiredContexts: ['weather.region', 'request.origin'],
 				},
 				save: {
 					...descriptor,
@@ -71,6 +66,10 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 		expect(await readFile(join(out, 'package.json'), 'utf8')).toEqual(pkg)
 		const data = await readFile(join(out, JSON.parse(pkg).exports['./commands.json']), 'utf8')
 		expect(data).not.toContain('private-deployment')
+		const manifest = await readCommandManifest(JSON.parse(data))
+		expect(manifest.commands.find(({ method }) => method === 'weekly.forecast')).toMatchObject({
+			requiredContexts: ['request.origin', 'weather.region'],
+		})
 		await expect(
 			writeCommandPackage({ weather: { dup: descriptor } }, { out, name: 'app-commands' }),
 		).rejects.toThrow(/weather.dup/)
@@ -88,9 +87,7 @@ it('rebuilds an installable native RPC declaration offline and keeps the prior c
 		// Checking the emitted declarations as a source file keeps strict checking of our own types
 		// while skipLibCheck allows the browser consumer to omit Cap’n Web’s optional Node types.
 		const generated = await readFile(join(out, JSON.parse(pkg).types), 'utf8')
-		expect(generated).toContain(
-			'Requires weather.forecast (@example/weather) with weather.city from input.city.',
-		)
+		expect(generated).toContain('/** Requires context: request.origin, weather.region */')
 		await writeFile(join(root, 'generated.mts'), generated)
 		await writeFile(
 			join(root, 'consumer.mts'),

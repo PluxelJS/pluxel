@@ -34,7 +34,7 @@ export default defineHostApplication(async (startup) => ({
 
 应用在 `services` 中按需安装托管数据库。`postgres(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
 
-使用 `@pluxel/services/permissions` 的业务插件由应用显式安装 `permissions()`。受保护操作可以由业务代码直接调用。需要发布为命令时再安装 `@pluxel/commands` 并装配 `commands()`。需要持久策略时也装配官方 `Permissions` 节点和 `sqlite(driver)`。Node modules 模式通过 `serviceSharedPackages` 共享应用安装的服务运行时。Standalone 构建采用应用可解析的同一份 `@pluxel/services`。两种部署的原生权限值都能跨插件传递。[权限装配与裁决](../plugins/permissions.md#装配与裁决状态)
+使用 `@pluxel/services/permissions` 的业务插件由应用显式安装 `permissions()`。业务方法使用可信的 `Perm.Context` 裁决，可直接调用。需要发布为命令时再安装 `@pluxel/commands` 并装配 `commands()`，由可信入口注入 `permContext`。需要持久策略时也装配官方 `Permissions` 节点和 `sqlite(driver)`。Node modules 模式通过 `serviceSharedPackages` 共享应用安装的服务运行时。Standalone 构建采用应用可解析的同一份 `@pluxel/services`。两种部署的原生权限值都能跨插件传递。[权限装配与裁决](../plugins/permissions.md#装配与裁决状态)
 
 ### 服务选项
 
@@ -94,7 +94,7 @@ export default defineHostApplication(async (startup) => ({
 }))
 ```
 
-[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](configuration.md#部署凭据与-vault-绑定)
+[Vault 页面操作](../workbench/operations.md#管理-vault) · [凭据后端与 Management 操作](./configuration.md#部署凭据与-vault-绑定)
 
 ## 无界面应用与定制宿主
 

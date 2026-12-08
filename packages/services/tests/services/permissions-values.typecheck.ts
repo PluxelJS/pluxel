@@ -1,5 +1,4 @@
 import type { BasePlugin } from '@pluxel/core'
-import { Result } from '@pluxel/core/better-result'
 import {
 	allOf,
 	createContext,
@@ -7,6 +6,7 @@ import {
 	formatScopeId,
 	parseScopeId,
 	permissions,
+	permContext,
 	type ActionDef,
 	type ActionPatternDef,
 	type Perm,
@@ -96,16 +96,11 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 	await perm.can(handles['report.export-details'], context)
 	await perm.can(reportPerms.actions['report.export-details'], context)
 	await perm.can(discordPerms.actions['message.send'], context)
-	const report = perm.protect({
-		action: handles['report.export-details'],
-		scope: { key: reportProject, fromInput: 'project' },
-		execute: ({ project }: { project: string }, run) => {
-			run.signal.throwIfAborted()
-			return Result.ok(project)
-		},
-	})
-	const direct: Result<string, { readonly code: 'FORBIDDEN'; readonly message: string }> =
-		await report.execute({ project: 'A' }, context)
+	const scoped = context.with(reportProject.of('A'), discordPerms.scopes.channel.of(7n))
+	await perm.can(handles['report.export-details'], scoped)
+	const entry = permContext.of(scoped)
+	// @ts-expect-error Only a native context serves as a permission entry.
+	permContext.of({ subjectKey: 'discord:42' })
 
 	createContext('discord:42', {
 		scopes: [
@@ -134,11 +129,6 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 	const mixedDef: ScopeDef<string | bigint> = discordPerms.scopes.channel
 	// @ts-expect-error An authorized business operation requires context.
 	await perm.can(handles['report.export-details'])
-	perm.protect({
-		// @ts-expect-error Protected operations require an owner-bound handle, not a static ActionDef.
-		action: reportPerms.actions['report.export-details'],
-		execute: () => Result.ok('nope'),
-	})
 	const view = await perm.access(context)
 	view.can(handles['report.export-details'])
 	view.can(discordPerms.actions['message.send'])
@@ -149,7 +139,7 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 	return {
 		action,
 		value,
-		direct,
+		entry,
 		mixed,
 		mixedDef,
 		byAddress,

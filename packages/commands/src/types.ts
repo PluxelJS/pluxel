@@ -1,6 +1,7 @@
 import type { ArgvBinding } from './argv/types'
-import type { Result as BetterResult } from 'better-result'
+import type { AnyTaggedError, Result as BetterResult } from 'better-result'
 import type { Static, StaticDecode, TObject, TSchema } from '@sinclair/typebox'
+import type { CommandErrorClass, CommandFailure } from './failures'
 
 export type Schema = TSchema
 /** Value seen by validators and the command implementation after local codecs run. */
@@ -144,31 +145,6 @@ export type CommandAnnotations = {
 	readonly tags?: readonly string[]
 }
 
-export type CommandFailure = {
-	readonly message: string
-	readonly cause?: unknown
-} & (
-	| {
-			readonly code: 'INPUT_VALIDATION'
-			readonly issues: readonly {
-				readonly path?: readonly (string | number)[]
-				readonly code?: string
-				readonly message: string
-			}[]
-	  }
-	| { readonly code: 'REJECTED'; readonly reason: string; readonly details?: CommandJsonValue }
-	| { readonly code: 'FORBIDDEN' | 'TIMEOUT' | 'DEPENDENCY'; readonly retryable?: boolean }
-	| { readonly code: 'PUBLICATION_GONE'; readonly expectedDigest?: string }
-	| {
-			readonly code:
-				| 'COMMAND_NOT_FOUND'
-				| 'CALLER_REQUIRED'
-				| 'ABORTED'
-				| 'INTERNAL'
-				| 'OUTPUT_ENCODING'
-	  }
-)
-
 export type CommandDescriptor = {
 	readonly name: string
 	readonly description: string
@@ -178,18 +154,19 @@ export type CommandDescriptor = {
 }
 
 export type PublishedCommandDescriptor = CommandDescriptor & {
-	readonly access?:
-		| { readonly kind: 'plain' }
-		| { readonly kind: 'caller' }
-		| {
-				readonly kind: 'permission'
-				readonly definition: string
-				readonly action: string
-				readonly scope?: { readonly key: string; readonly fromInput: string }
-		  }
 	readonly outputSchema: Readonly<Record<string, unknown>>
-	readonly rejectionDetailsSchema?: Readonly<Record<string, unknown>>
+	/** Canonical names of the trusted contexts required by the server. */
+	readonly requiredContexts?: readonly string[]
 }
+
+export type ExportedCommand<Node = unknown> = PublishedCommandDescriptor & {
+	readonly node: Node
+}
+
+/** Resolved public groups and methods. The deployment supplies its own selection and naming. */
+export type CommandExports<Node = unknown> = Readonly<
+	Record<string, Readonly<Record<string, ExportedCommand<Node>>>>
+>
 
 export type ReadonlyWire<T> = T extends readonly (infer Item)[]
 	? number extends T['length']
@@ -203,16 +180,18 @@ export type PublishedCommandConfig<
 	SIn extends ObjectSchema,
 	SOut extends Schema,
 	Ctx extends CommandContext = CommandContext,
-> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx> & {
+	E extends AnyTaggedError = never,
+> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx, NoInfer<E>> & {
 	readonly output: SOut
-	/** Wire schema for optional public REJECTED details. */
-	readonly rejectionDetails?: Schema
+	readonly requiredContexts?: readonly string[]
+	readonly errors?: readonly CommandErrorClass<E>[]
 }
 
 export type DefineCommandConfig<
 	SIn extends ObjectSchema,
 	O,
 	Ctx extends CommandContext = CommandContext,
+	E extends AnyTaggedError = never,
 > = {
 	readonly name: string
 	readonly description: string
@@ -222,12 +201,17 @@ export type DefineCommandConfig<
 	readonly execute: (
 		input: Infer<SIn>,
 		context: Ctx,
-	) => BetterResult<O, CommandFailure> | Promise<BetterResult<O, CommandFailure>>
+	) => BetterResult<O, CommandFailure | E> | Promise<BetterResult<O, CommandFailure | E>>
 }
 
 declare const commandInputType: unique symbol
 
-export interface Command<I = unknown, O = unknown, Ctx extends CommandContext = CommandContext> {
+export interface Command<
+	I = unknown,
+	O = unknown,
+	Ctx extends CommandContext = CommandContext,
+	E extends AnyTaggedError = never,
+> {
 	readonly name: string
 	readonly descriptor: CommandDescriptor
 	/** @internal Keeps input invariant for argv bindings. */
@@ -235,7 +219,7 @@ export interface Command<I = unknown, O = unknown, Ctx extends CommandContext = 
 	readonly execute: (
 		candidate: I,
 		...context: CommandContextArgs<Ctx>
-	) => Promise<BetterResult<O, CommandFailure>>
+	) => Promise<BetterResult<O, CommandFailure | E>>
 }
 
 export type AnyCommand<Ctx extends CommandContext = CommandContext> = Command<any, unknown, Ctx>

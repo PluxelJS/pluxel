@@ -1,21 +1,26 @@
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
-import { Result } from '@pluxel/commands'
+import { TaggedError } from '@pluxel/core/better-result'
+import { ForbiddenError, Result, type Wire } from '@pluxel/commands'
 import { createArgvRouter } from '@pluxel/commands/argv'
 import { compileCommandExports, readCommandFailure } from '@pluxel/commands/capnweb'
 import { obj, Type } from '@pluxel/commands/typebox'
 import {
 	Commands,
 	commands,
+	defineCommands,
+	defineCommandContext,
 	selectCommandExports,
+	type CommandInvocationEvent,
 	type HostCommandCall,
 } from '@pluxel/services/commands'
 import {
-	bindCommandCaller,
 	createContext,
 	definePerm,
 	Perm,
 	PermissionEngine,
+	PermissionEngineError,
 	permissions,
+	permContext,
 } from '@pluxel/services/permissions'
 import { createTestHost } from '@pluxel/test'
 import { newMessagePortRpcSession, type RpcTarget } from 'capnweb'
@@ -32,9 +37,10 @@ interface ReportsGroup extends RpcTarget {
 }
 
 it('admits each call against a live policy and generation, preserving CLI source across the asynchronous check', async () => {
-	const onInvoke = vi.fn()
+	const onInvoke = vi.fn<(event: CommandInvocationEvent) => void>()
+	const tenant = definePerm.rootScope('request.tenant', String)
 	await using host = await createTestHost({
-		services: [commands({ onInvoke }), permissions()],
+		services: [commands({ onInvoke }), permissions({ scopes: [tenant] })],
 	})
 	let revision = 0
 	let afterDecision: (() => void) | undefined
@@ -65,31 +71,41 @@ it('admits each call against a live policy and generation, preserving CLI source
 				'report.read': {
 					description: 'Read project reports',
 					defaultEffect: 'deny',
-					scopes: ['report.project'],
+					scopes: ['report.project', tenant],
 				},
 			},
 		})
 		private readonly perm = this.ctx.service(Perm)
 		private readonly registered = this.perm.register(Reports.perms)
 		private readonly generation = ++generation
-		readonly read = this.perm.protect({
-			action: this.registered.actions['report.read'],
-			scope: { key: this.registered.scopes['report.project'], fromInput: 'project' },
-			execute: ({ project }: { project: string }, run) => {
-				reads.push(project)
-				return Result.ok(String(run.cli?.raw ?? this.generation) + '/' + project)
-			},
-		})
+		async read(project: string, caller: Perm.Context, cliSource?: string | readonly string[]) {
+			const scoped = caller.with(this.registered.scopes['report.project'], project)
+			const view = await this.perm.access(scoped)
+			const allowed = view.can(this.registered.actions['report.read'])
+			caller.signal?.throwIfAborted()
+			if (!view.isFresh)
+				throw new PermissionEngineError('STALE_VIEW', 'Permission changed during admission')
+			if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
+			reads.push(project)
+			return Result.ok(String(cliSource ?? this.generation) + '/' + project)
+		}
 		override init() {
-			return this.ctx.service(Commands).register({
-				name: 'report.read',
-				description: 'Read the project',
-				input,
-				output,
-				operation: this.read,
-			}).dispose
+			return this.ctx
+				.service(Commands)
+				.register(reportCommands['report.read'], ({ project }, ctx) =>
+					this.read(project, ctx.caller, ctx.cli?.raw),
+				).dispose
 		}
 	}
+	const reportCommands = defineCommands.plugin(Reports, {
+		'report.read': {
+			description: 'Read the project',
+			input,
+			output,
+			context: { caller: permContext },
+		},
+	})
+	const readReport = reportCommands['report.read']
 	@Plugin()
 	class Policy extends BasePlugin {
 		override init() {
@@ -104,7 +120,10 @@ it('admits each call against a live policy and generation, preserving CLI source
 						return revision === at
 					},
 					can: (action) => {
-						const allowed = action.action === 'report.read' && resource === grant
+						const allowed =
+							action.action === 'report.read' &&
+							resource === grant &&
+							caller.get(tenant) === 'north'
 						afterDecision?.()
 						return allowed
 					},
@@ -131,22 +150,31 @@ it('admits each call against a live policy and generation, preserving CLI source
 	const [, reports] = await host.start([Policy.nodeAddress(), Reports.nodeAddress()] as const)
 	const catalog = host.commands
 	const target = { node: Reports.nodeAddress(), name: 'report.read' }
-	const alice = bindCommandCaller(catalog, createContext('user:alice'))
-	const bob = bindCommandCaller(catalog, createContext('user:bob'))
-	expect(checks).toEqual([])
+	const alice = createContext('user:alice', { scopes: [tenant.of('north')] })
+	const bob = createContext('user:bob', { scopes: [tenant.of('north')] })
+	const aliceEntries = [permContext.of(alice)] as const
+	const bobEntries = [permContext.of(bob)] as const
+	const invokeAsAlice = (candidate: { project: string }, call?: HostCommandCall) =>
+		catalog.execute(readReport, candidate, { ...call, context: aliceEntries })
 	expect(await catalog.execute(target, { project: 'A' })).toMatchObject({
-		error: { code: 'CALLER_REQUIRED' },
+		error: { _tag: 'ContextRequiredError', missing: ['permissions.context'] },
 	})
+	const otherKey = defineCommandContext<Perm.Context>(permContext.name)
+	expect(
+		await catalog.execute(target, { project: 'A' }, { context: [otherKey.of(alice)] }),
+	).toMatchObject({ error: { _tag: 'ContextRequiredError' } })
+	expect(checks).toEqual([])
 	expect(reads).toEqual([])
 	const descriptor = catalog.snapshot().descriptors.find((d) => d.name === target.name)!
-	expect(descriptor.access).toMatchObject({
-		kind: 'permission',
-		action: 'report.read',
-		scope: { key: Reports.perms.scopes['report.project'].scopeId, fromInput: 'project' },
-	})
+	expect(descriptor.requiredContexts).toEqual([permContext.name])
 	const router = createArgvRouter<HostCommandCall>()
 	using _mount = router.bind(
-		{ name: target.name, descriptor, execute: (data, run) => alice(target, data, run) },
+		{
+			name: target.name,
+			descriptor,
+			execute: (data: Wire<typeof input>, run) =>
+				catalog.execute(readReport, data, { ...run, context: aliceEntries }),
+		},
 		{ routes: ['report'] },
 	)
 	const match = router.resolve('report --project A')!
@@ -155,23 +183,38 @@ it('admits each call against a live policy and generation, preserving CLI source
 		cli: { raw: match.raw, route: match.route },
 	})
 	await wait.entered.promise
-	expect(await bob(target, { project: 'B' })).toMatchObject({ status: 'ok', value: '1/B' })
-	expect(await bob(target, { project: 'A' })).toMatchObject({ error: { code: 'FORBIDDEN' } })
+	expect(
+		await catalog.execute(readReport, { project: 'B' }, { context: bobEntries }),
+	).toMatchObject({
+		status: 'ok',
+		value: '1/B',
+	})
+	expect(
+		await catalog.execute(readReport, { project: 'A' }, { context: bobEntries }),
+	).toMatchObject({
+		error: { _tag: 'ForbiddenError' },
+	})
 	wait.release.resolve()
 	expect(await first).toMatchObject({ status: 'ok', value: 'report --project A/A' })
-	expect(onInvoke).toHaveBeenCalledWith(
-		expect.objectContaining({ phase: 'finish', subjectKey: 'user:alice', outcome: 'ok' }),
+	const finished = onInvoke.mock.calls.find(
+		([event]) =>
+			event.phase === 'finish' && event.get(permContext) === alice && event.outcome === 'ok',
 	)
+	expect(finished?.[0].get(permContext)).toBe(alice)
 
 	const selection = () =>
 		selectCommandExports(catalog.snapshot(), [
 			{ node: target.node, group: 'reports', members: { read: target.name } },
 		])
 	const publication = await compileCommandExports(selection(), { discovery: true })
-	expect(publication.manifest.commands[0].access).toEqual(descriptor.access)
+	expect(publication.manifest.commands[0]?.requiredContexts).toEqual(descriptor.requiredContexts)
 	const { port1, port2 } = new MessageChannel()
 	try {
-		using root = publication.openSession(alice, { current: selection })
+		using root = publication.openSession(
+			({ node, name }, candidate, run) =>
+				catalog.execute({ node, name }, candidate, { ...run, context: aliceEntries }),
+			{ current: selection },
+		)
 		using _server = newMessagePortRpcSession(port1, root)
 		using rpc = newMessagePortRpcSession<Groups>(port2)
 		using retained = await rpc.reports
@@ -182,14 +225,16 @@ it('admits each call against a live policy and generation, preserving CLI source
 		const revoking = pauseNextCheck()
 		const pending = retained.read({ project: 'A' }).then(
 			(value) => value,
-			(error) => readCommandFailure(error)?.code,
+			(error) => readCommandFailure(error)?._tag,
 		)
 		await revoking.entered.promise
 		grants.delete('user:alice')
 		revision++
 		revoking.release.resolve()
-		expect(await pending).toBe('FORBIDDEN')
-		expect(await alice(target, { project: 'A' })).toMatchObject({ error: { code: 'FORBIDDEN' } })
+		expect(await pending).toBe('ForbiddenError')
+		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
+			error: { _tag: 'ForbiddenError' },
+		})
 		expect(reads).toHaveLength(count)
 		grants.set('user:alice', 'A')
 		revision++
@@ -198,42 +243,61 @@ it('admits each call against a live policy and generation, preserving CLI source
 			revision++
 			afterDecision = undefined
 		}
-		expect(await alice(target, { project: 'A' })).toMatchObject({ error: { code: 'DEPENDENCY' } })
+		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
+			error: { _tag: 'DependencyError', cause: { code: 'STALE_VIEW' } },
+		})
 		expect(reads).toHaveLength(count)
 
 		const cancelling = pauseNextCheck()
 		const abort = new AbortController()
-		const cancelled = alice(target, { project: 'A' }, { signal: abort.signal })
+		const cancelled = invokeAsAlice({ project: 'A' }, { signal: abort.signal })
 		await cancelling.entered.promise
 		abort.abort()
 		cancelling.release.resolve()
-		expect(await cancelled).toMatchObject({ error: { code: 'ABORTED' } })
+		expect(await cancelled).toMatchObject({ error: { _tag: 'AbortedError' } })
 		expect(reads).toHaveLength(count)
 
-		const timing = pauseNextCheck()
-		const deadlineMs = Date.now() + 60_000
-		const timed = alice(target, { project: 'A' }, { deadlineMs })
-		await timing.entered.promise
-		const clock = vi.spyOn(Date, 'now').mockReturnValue(deadlineMs)
+		const inbound = pauseNextCheck()
+		const callerAbort = new AbortController()
+		const cancellableCaller = alice.withSignal(callerAbort.signal)
+		const cancelledByCaller = catalog.execute(
+			readReport,
+			{ project: 'A' },
+			{
+				context: [permContext.of(cancellableCaller)],
+			},
+		)
+		const boundSignal = await inbound.entered.promise
+		callerAbort.abort()
+		inbound.release.resolve()
+		expect(boundSignal.aborted).toBe(true)
+		expect(await cancelledByCaller).toMatchObject({ error: { _tag: 'AbortedError' } })
+		expect(reads).toHaveLength(count)
+
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
 		try {
+			const timing = pauseNextCheck()
+			const timed = invokeAsAlice({ project: 'A' }, { deadlineMs: Date.now() + 1_000 })
+			const timedSignal = await timing.entered.promise
+			await vi.advanceTimersByTimeAsync(1_000)
 			timing.release.resolve()
-			expect(await timed).toMatchObject({ error: { code: 'TIMEOUT' } })
+			expect(timedSignal.aborted).toBe(true)
+			expect(await timed).toMatchObject({ error: { _tag: 'TimeoutError' } })
 		} finally {
-			clock.mockRestore()
+			vi.useRealTimers()
 		}
 		expect(reads).toHaveLength(count)
 
-		const direct = reports.read
 		const changing = pauseNextCheck()
 		const candidate = { project: 'A' }
-		const fromPlugin = direct.execute(candidate, createContext('user:alice'))
+		const fromPlugin = reports.read(candidate.project, alice)
 		await changing.entered.promise
 		candidate.project = 'B'
 		changing.release.resolve()
 		expect(await fromPlugin).toMatchObject({ status: 'ok', value: '1/A' })
 
 		const stopping = pauseNextCheck()
-		const inFlight = alice(target, { project: 'A' })
+		const inFlight = invokeAsAlice({ project: 'A' })
 		const stopSignal = await stopping.entered.promise
 		const aborted = new Promise<void>((resolve) =>
 			stopSignal.addEventListener('abort', () => resolve(), { once: true }),
@@ -241,73 +305,158 @@ it('admits each call against a live policy and generation, preserving CLI source
 		const stopped = host.stop(Reports.nodeAddress())
 		await aborted
 		stopping.release.resolve()
-		expect(await inFlight).toMatchObject({ error: { code: 'ABORTED' } })
+		expect(await inFlight).toMatchObject({ error: { _tag: 'AbortedError' } })
 		await stopped
-		expect(await alice(target, { project: 'A' })).toMatchObject({
-			error: { code: 'COMMAND_NOT_FOUND' },
+		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
+			error: { _tag: 'CommandNotFoundError' },
 		})
-		expect(await direct.execute({ project: 'A' }, createContext('user:alice'))).toMatchObject({
-			error: { code: 'FORBIDDEN' },
-		})
+		await expect(reports.read('A', alice)).rejects.toMatchObject({ code: 'NOT_READY' })
 		await host.start(Reports.nodeAddress())
-		expect(await alice(target, { project: 'A' })).toMatchObject({ status: 'ok', value: '2/A' })
+		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({ status: 'ok', value: '2/A' })
 		expect(await retained.read({ project: 'A' })).toBe('2/A')
 		await host.stop(Policy.nodeAddress())
-		expect(await alice(target, { project: 'A' })).toMatchObject({ error: { code: 'DEPENDENCY' } })
+		expect(await invokeAsAlice({ project: 'A' })).toMatchObject({
+			error: { _tag: 'DependencyError', cause: { code: 'NOT_READY' } },
+		})
 	} finally {
 		port1.close()
 		port2.close()
 	}
 })
 
-it('rejects malformed resource declarations and publication under another owner', async () => {
-	await using host = await createTestHost({
-		services: [commands(), permissions({ mode: 'allow-all' })],
-	})
+it('keeps static command registration with the declaring plugin', async () => {
+	await using host = await createTestHost({ services: [commands()] })
 	@Plugin()
-	class Issuer extends BasePlugin {
-		static readonly perms = definePerm.plugin(Issuer, {
-			scopes: {
-				'report.project': { type: String },
-			},
-			actions: {
-				'report.read': { description: 'Read project reports', defaultEffect: 'deny' },
-			},
-		})
-		private readonly perm = this.ctx.service(Perm)
-		private readonly registered = this.perm.register(Issuer.perms)
-		readonly read = this.perm.protect({
-			action: this.registered.actions['report.read'],
-			scope: { key: this.registered.scopes['report.project'], fromInput: 'project' },
-			execute: ({ project }: { project: string }) => Result.ok(project),
-		})
-		override init() {
-			const base = {
-				action: this.registered.actions['report.read'],
-				execute: () => Result.ok('ok'),
-			}
-			expect(() => this.perm.protect({ ...base, scopes: [] } as never)).toThrow('scopes')
-			expect(() => this.perm.protect({ ...base, scope: null } as never)).toThrow('scope')
-		}
-	}
+	class Issuer extends BasePlugin {}
+	const issued = defineCommands.plugin(Issuer, {
+		'report.read': { description: 'Read', input, output },
+	})
 	lowerTestPlugin(Issuer)
-	const issuer = await host.start(Issuer.nodeAddress())
-	expect(Object.isFrozen(Object.getPrototypeOf(issuer.read))).toBe(true)
+	await host.start(Issuer.nodeAddress())
 	@Plugin()
 	class Republisher extends BasePlugin {
 		override init() {
 			expect(() =>
-				this.ctx.service(Commands).register({
-					name: 'reports.read',
-					description: 'Read',
-					input,
-					output,
-					operation: issuer.read,
-				}),
-			).toThrow('owned by this Plugin generation')
+				this.ctx
+					.service(Commands)
+					.register(issued['report.read'], ({ project }) => Result.ok(project)),
+			).toThrow(expect.objectContaining({ code: 'COMMAND_CONFIG' }))
 		}
 	}
 	lowerTestPlugin(Republisher)
 	await host.start(Republisher.nodeAddress())
 	expect(host.commands.snapshot().descriptors).toHaveLength(0)
+})
+
+it('shares a scoped business method and its domain errors across direct and command calls', async () => {
+	await using host = await createTestHost({
+		services: [commands(), permissions()],
+	})
+	const multiInput = obj({ workspace: Type.String(), report: obj({ project: Type.String() }) })
+	const seen: { workspace: string | undefined; project: string | undefined }[] = []
+	class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+		readonly project: string
+		readonly message: string
+	}> {}
+	const missing = new ProjectNotFound({ project: 'absent', message: 'Project does not exist' })
+
+	@Plugin()
+	class MultiScopeReports extends BasePlugin {
+		static readonly perms = definePerm.plugin(MultiScopeReports, {
+			scopes: {
+				workspace: { type: String },
+				project: { type: String },
+			},
+			actions: {
+				'report.read': {
+					description: 'Read scoped report',
+					defaultEffect: 'deny',
+					scopes: ['workspace', 'project'],
+				},
+			},
+		})
+		private readonly perm = this.ctx.service(Perm)
+		private readonly registered = this.perm.register(MultiScopeReports.perms)
+		async read(workspace: string, project: string, caller: Perm.Context) {
+			const scoped = caller.with(
+				this.registered.scopes.workspace.of(workspace),
+				this.registered.scopes.project.of(project),
+			)
+			const allowed = await this.perm.can(this.registered.actions['report.read'], scoped)
+			if (!allowed) return Result.err(new ForbiddenError({ message: 'Permission denied' }))
+			if (project === missing.project) return Result.err(missing)
+			return Result.ok(`${workspace}/${project}`)
+		}
+		override init() {
+			return this.ctx.service(Commands).register(multiCommands, {
+				'report.multi': ({ workspace, report }, ctx) =>
+					this.read(workspace, report.project, ctx.caller),
+			}).dispose
+		}
+	}
+	const multiCommands = defineCommands.plugin(MultiScopeReports, {
+		'report.multi': {
+			description: 'Read report with two scopes',
+			input: multiInput,
+			output,
+			context: { caller: permContext },
+			errors: [ProjectNotFound],
+		},
+	})
+
+	@Plugin()
+	class MultiPolicy extends BasePlugin {
+		override init() {
+			this.ctx.service(PermissionEngine).provide({
+				can: async (action, caller) => {
+					const workspace = caller.get(MultiScopeReports.perms.scopes.workspace)
+					const project = caller.get(MultiScopeReports.perms.scopes.project)
+					seen.push({ workspace, project })
+					return action.action === 'report.read' && workspace === 'hq' && project !== 'beta'
+				},
+				access: async () => {
+					throw new Error('The report uses a single permission check')
+				},
+			})
+		}
+	}
+
+	lowerTestPlugin(MultiPolicy)
+	lowerTestPlugin(MultiScopeReports)
+	const [, reports] = await host.start([
+		MultiPolicy.nodeAddress(),
+		MultiScopeReports.nodeAddress(),
+	] as const)
+
+	const alice = createContext('user:alice')
+	const context = [permContext.of(alice)] as const
+	expect(await reports.read('hq', 'alpha', alice)).toMatchObject({
+		status: 'ok',
+		value: 'hq/alpha',
+	})
+	expect(await reports.read('hq', 'beta', alice)).toMatchObject({
+		error: { _tag: 'ForbiddenError' },
+	})
+	const definition = multiCommands['report.multi']
+	expect(
+		await host.commands.execute(
+			definition,
+			{ workspace: 'hq', report: { project: 'alpha' } },
+			{
+				context,
+			},
+		),
+	).toMatchObject({ status: 'ok', value: 'hq/alpha' })
+	const absent = await host.commands.execute(
+		definition,
+		{ workspace: 'hq', report: { project: 'absent' } },
+		{ context },
+	)
+	expect(absent.isErr() && absent.error).toBe(missing)
+	expect(seen).toEqual([
+		{ workspace: 'hq', project: 'alpha' },
+		{ workspace: 'hq', project: 'beta' },
+		{ workspace: 'hq', project: 'alpha' },
+		{ workspace: 'hq', project: 'absent' },
+	])
 })

@@ -1,6 +1,20 @@
 export { Result } from 'better-result'
 export { defineCommand } from './define'
 export { CommandError } from './types'
+export {
+	AbortedError,
+	CommandNotFoundError,
+	CommandRejectedError,
+	ContextRequiredError,
+	DependencyError,
+	ForbiddenError,
+	InputValidationError,
+	InternalCommandError,
+	OutputEncodingError,
+	PublicationGoneError,
+	TimeoutError,
+	type CommandFailure,
+} from './failures'
 export type {
 	ArgumentSyntaxReason,
 	AnyCommand,
@@ -12,7 +26,6 @@ export type {
 	CommandErrorCode,
 	CommandErrorDetails,
 	CommandErrorKind,
-	CommandFailure,
 	CommandJsonValue,
 	CommandRegistration,
 	DefineCommandConfig,

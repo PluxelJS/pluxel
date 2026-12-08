@@ -1,11 +1,12 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import {
 	Permissions,
-	type PermissionScopeCandidate,
+	scopeCandidates,
 	type PermissionSubjectCandidate,
+	type PermissionTypedScopeCandidate,
 	type PolicyChange,
 } from '@pluxel/plugin-permissions'
-import { allOf, definePerm, Perm } from '@pluxel/services/permissions'
+import { allOf, definePerm, Perm, type ScopeValue } from '@pluxel/services/permissions'
 
 // 60 realistic directory candidates (humans + bots + service accounts)
 const PEOPLE_SEED = [
@@ -87,44 +88,44 @@ const DEMO_SUBJECTS: readonly PermissionSubjectCandidate[] = [
 	})),
 ]
 
-const GUILD_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const GUILD_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'main', label: 'Pluxel 主社区', description: '官方核心交流社区' },
 	{ value: 'dev-lab', label: '开发者实验室', description: '插件开发与内测讨论' },
 	{ value: 'enterprise', label: '企业客户支持群', description: '商业版 SLA 专属支持' },
 	{ value: 'intl-en', label: 'Global Community', description: '英文国际社区' },
 ]
 
-const CHAT_CHANNEL_CANDIDATES: readonly PermissionScopeCandidate[] = [
-	{ value: '1001', label: '#公告频道', description: '只读官方公告区 · 1001' },
-	{ value: '1002', label: '#综合讨论', description: '日常交流主频道 · 1002' },
-	{ value: '1003', label: '#插件发布', description: '新插件展示与评审 · 1003' },
-	{ value: '1004', label: '#问题排查', description: '社区互助答疑频道 · 1004' },
-	{ value: '2001', label: '#语音频道-大会议室', description: '周会与语音分享 · 2001' },
+const CHAT_CHANNEL_CANDIDATES: readonly PermissionTypedScopeCandidate<bigint>[] = [
+	{ value: 1001n, label: '#公告频道', description: '只读官方公告区 · 1001' },
+	{ value: 1002n, label: '#综合讨论', description: '日常交流主频道 · 1002' },
+	{ value: 1003n, label: '#插件发布', description: '新插件展示与评审 · 1003' },
+	{ value: 1004n, label: '#问题排查', description: '社区互助答疑频道 · 1004' },
+	{ value: 2001n, label: '#语音频道-大会议室', description: '周会与语音分享 · 2001' },
 	{
-		value: '9007199254740999',
+		value: 9007199254740999n,
 		label: '#运维告警（BigInt）',
 		description: '大整数精度验证 · 9007199254740999',
 	},
 ]
 
-const THREAD_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const THREAD_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'rfc-permissions-v2', label: 'RFC: 权限工作台 v2', description: '架构评审子话题' },
 	{ value: 'incident-2026-12', label: '故障复盘 #12', description: '生产应急响应线程' },
 ]
 
-const BOT_CHANNEL_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const BOT_CHANNEL_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'qq-main', label: 'QQ 主群桥接通道', description: 'QQ ↔ #综合讨论 双向转发' },
 	{ value: 'tg-alerts', label: 'Telegram 告警通道', description: 'TG 运维值班群单向播报' },
 	{ value: 'discord-intl', label: 'Discord 国际区通道', description: 'Discord ↔ 国际社区转发' },
 ]
 
-const WORKSPACE_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const WORKSPACE_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'pluxel-hq', label: 'Pluxel 总部', description: '核心组织工作区' },
 	{ value: 'cloud-prod', label: '云托管业务线', description: 'SaaS 生产运营工作区' },
 	{ value: 'sandbox', label: '沙盒演练区', description: '内部实验与压测工作区' },
 ]
 
-const PROJECT_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const PROJECT_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'core-metrics', label: '核心业务大盘', description: 'DAU / 留存与性能指标' },
 	{ value: 'finance', label: '财务核算明细', description: '受限高敏感财务数据' },
 	{ value: 'growth', label: '用户增长实验', description: 'AB 实验与转化漏斗' },
@@ -132,36 +133,36 @@ const PROJECT_CANDIDATES: readonly PermissionScopeCandidate[] = [
 	{ value: 'security-audit', label: '安全审计追踪', description: '合规审计与告警报表' },
 ]
 
-const TEAM_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const TEAM_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'core-eng', label: '核心架构组', description: 'Runtime 与 Host 团队' },
 	{ value: 'workbench-ui', label: '工作台前端组', description: 'Workbench 与组件体系' },
 	{ value: 'community-ops', label: '社区运营组', description: '社区治理与文档维护' },
 	{ value: 'sre-infra', label: 'SRE 基础设施组', description: '集群部署与稳定性' },
 ]
 
-const ENV_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const ENV_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'prod', label: '生产环境 (prod)', description: '线上核心生产集群' },
 	{ value: 'staging', label: '预发环境 (staging)', description: '灰度验证与回归环境' },
 	{ value: 'dev', label: '开发环境 (dev)', description: '日常联调与测试环境' },
 ]
 
-const REGION_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const REGION_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'ap-east-1', label: '亚太东一区', description: '低延迟主集群' },
 	{ value: 'us-west-2', label: '美西二区', description: '北美边缘节点集群' },
 	{ value: 'eu-central-1', label: '欧洲中一区', description: 'GDPR 合规节点集群' },
 ]
 
-const SERVICE_CANDIDATES: readonly PermissionScopeCandidate[] = [
+const SERVICE_CANDIDATES: readonly PermissionTypedScopeCandidate<string>[] = [
 	{ value: 'gateway', label: '边缘网关 (gateway)', description: '核心流量入口' },
 	{ value: 'auth-core', label: '认证服务 (auth-core)', description: '会话与身份签发' },
 	{ value: 'relay-hub', label: '消息中枢 (relay-hub)', description: '跨端消息路由' },
 	{ value: 'billing-api', label: '计费引擎 (billing-api)', description: '账单与配额结算' },
 ]
 
-const BILLING_ACCOUNT_CANDIDATES: readonly PermissionScopeCandidate[] = [
-	{ value: '10001', label: '主企业结算户 #10001', description: 'Pluxel 主体结算账户' },
-	{ value: '10002', label: '研发测试预算户 #10002', description: '研发资源独立预算' },
-	{ value: '20001', label: '亚太生态基金 #20001', description: '开发者激励与赞助账户' },
+const BILLING_ACCOUNT_CANDIDATES: readonly PermissionTypedScopeCandidate<number>[] = [
+	{ value: 10001, label: '主企业结算户 #10001', description: 'Pluxel 主体结算账户' },
+	{ value: 10002, label: '研发测试预算户 #10002', description: '研发资源独立预算' },
+	{ value: 20001, label: '亚太生态基金 #20001', description: '开发者激励与赞助账户' },
 ]
 
 @Plugin({ displayName: 'Moderation & Audit' })
@@ -216,23 +217,29 @@ export class PermissionsShowcasePlugin extends BasePlugin {
 	}
 
 	protected override init(): void {
-		const scopePools = new Map<string, readonly PermissionScopeCandidate[]>([
-			[chatPerms.scopes.guild.scopeId, GUILD_CANDIDATES],
-			[chatPerms.scopes.channel.scopeId, CHAT_CHANNEL_CANDIDATES],
-			[chatPerms.scopes.thread.scopeId, THREAD_CANDIDATES],
-			[reportPerms.scopes.workspace.scopeId, WORKSPACE_CANDIDATES],
-			[reportPerms.scopes.project.scopeId, PROJECT_CANDIDATES],
-			[reportPerms.scopes.team.scopeId, TEAM_CANDIDATES],
-			[opsPerms.scopes.env.scopeId, ENV_CANDIDATES],
-			[opsPerms.scopes.region.scopeId, REGION_CANDIDATES],
-			[opsPerms.scopes.service.scopeId, SERVICE_CANDIDATES],
-			[billingPerms.scopes.account.scopeId, BILLING_ACCOUNT_CANDIDATES],
-			[botPerms.scopes.channel.scopeId, BOT_CHANNEL_CANDIDATES],
-		])
+		const filterPool =
+			<V extends ScopeValue>(pool: readonly PermissionTypedScopeCandidate<V>[]) =>
+			(query: { readonly query: string; readonly limit: number }) => {
+				const needle = query.query.trim().toLowerCase()
+				const items: PermissionTypedScopeCandidate<V>[] = []
+				for (const item of pool) {
+					if (
+						needle &&
+						!item.label.toLowerCase().includes(needle) &&
+						!String(item.value).toLowerCase().includes(needle) &&
+						!(item.description?.toLowerCase().includes(needle) ?? false)
+					) {
+						continue
+					}
+					items.push(item)
+					if (items.length >= query.limit) break
+				}
+				return { items }
+			}
 
-		this.permissions.registerCandidates((query) => {
-			const needle = query.query.trim().toLowerCase()
-			if (query.kind === 'subject') {
+		this.permissions.registerCandidates({
+			subjects: (query) => {
+				const needle = query.query.trim().toLowerCase()
 				const items = DEMO_SUBJECTS.filter(
 					(item) =>
 						!needle ||
@@ -244,22 +251,20 @@ export class PermissionsShowcasePlugin extends BasePlugin {
 					items,
 					hint: `共 ${DEMO_SUBJECTS.length} 个示例目录主体（含成员、机器人与服务账号）`,
 				}
-			}
-			const pool = scopePools.get(query.scopeId) ?? []
-			const items: PermissionScopeCandidate[] = []
-			for (const item of pool) {
-				if (
-					needle &&
-					!item.label.toLowerCase().includes(needle) &&
-					!item.value.toLowerCase().includes(needle) &&
-					!(item.description?.toLowerCase().includes(needle) ?? false)
-				) {
-					continue
-				}
-				items.push(item)
-				if (items.length >= query.limit) break
-			}
-			return { items }
+			},
+			scopes: [
+				scopeCandidates(chatPerms.scopes.guild, filterPool(GUILD_CANDIDATES)),
+				scopeCandidates(chatPerms.scopes.channel, filterPool(CHAT_CHANNEL_CANDIDATES)),
+				scopeCandidates(chatPerms.scopes.thread, filterPool(THREAD_CANDIDATES)),
+				scopeCandidates(reportPerms.scopes.workspace, filterPool(WORKSPACE_CANDIDATES)),
+				scopeCandidates(reportPerms.scopes.project, filterPool(PROJECT_CANDIDATES)),
+				scopeCandidates(reportPerms.scopes.team, filterPool(TEAM_CANDIDATES)),
+				scopeCandidates(opsPerms.scopes.env, filterPool(ENV_CANDIDATES)),
+				scopeCandidates(opsPerms.scopes.region, filterPool(REGION_CANDIDATES)),
+				scopeCandidates(opsPerms.scopes.service, filterPool(SERVICE_CANDIDATES)),
+				scopeCandidates(billingPerms.scopes.account, filterPool(BILLING_ACCOUNT_CANDIDATES)),
+				scopeCandidates(botPerms.scopes.channel, filterPool(BOT_CHANNEL_CANDIDATES)),
+			],
 		})
 
 		let timer: ReturnType<typeof setTimeout> | undefined

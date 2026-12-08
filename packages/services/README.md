@@ -41,7 +41,8 @@ try {
 - `/sqlite` 提供 SQLite 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。Host 使用 `sqlite(libsql(...))` 选择本地文件驱动，或使用 `sqlite(d1(...))` 选择 Cloudflare D1 驱动。D1 部署端通过 `/sqlite/d1/migrate` 应用 Drizzle 迁移。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/node`：独立 Node module 声明、artifact 解析与 owner setup/cleanup。
 - `/workers`：共享 Worker 预算与调度，显式依赖 Node modules。
-- `/commands` 的 `commands()` 为 Host 安装目录。Plugin 或 Part 在 `init()` 中通过 `ctx.service(Commands).register(definition)` 登记业务成员。插件启动提交后，调用方用 `snapshot()` 读取描述，用 `execute({ node, name }, input, run?)` 调用指定节点的成员。[业务命令](../../docs/plugin-development/commands.md#在-host-发布业务命令)
+- `/commands` 的 `commands()` 为 Host 安装目录。用 `defineCommands.plugin()` 声明业务命令，在 Plugin 或 Part 的 `init()` 中用 `register(def, execute)` 或 `register(defs, handlers)` 绑定。插件启动提交后，可按静态定义或 `{ node, name }` 执行，可信入口用 `defineCommandContext()` 定义的 Key 提供上下文。[业务命令](../../docs/plugin-development/commands.md#在-host-发布业务命令)
+- `/permissions` 提供权限声明、运行期裁决和可信的 `permContext`。业务方法通过 `Perm.can` 或 `Perm.access` 裁决。此入口支持独立安装和打包。[权限指南](../../docs/plugins/permissions.md)
 
 Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/tinybase.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
 

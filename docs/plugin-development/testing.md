@@ -66,8 +66,6 @@ it('能够启动插件并调用其方法', async () => {
 })
 ```
 
-测试已发布的普通命令可以直接调用 `host.commands.execute(target, input)`。对需要主体的命令，使用 `bindCommandCaller(host.commands, createContext('user:reader'))` 取得调用函数。在测试 Host 中安装业务实际使用的权限服务和策略，可以同时断言命令结果与业务副作用。[Host 命令与授权](./commands.md#在-host-发布业务命令)
-
 ### `createTestHost` 常用选项
 
 - `services`：挂载测试所需的服务列表（默认为 `[]`）。
@@ -93,6 +91,35 @@ await host.start(HealthPlugin.nodeAddress())
 const response = await host.http.fetch(new URL('/health', host.http.origin))
 expect(await response.json()).toEqual({ ok: true })
 ```
+
+### 测试 Host 命令
+
+用 `host.commands.execute(definition, input, call?)` 调用已经发布的静态命令。对需要权限的命令，安装 `commands()` 与权限服务，并用 `permContext.of(createContext(subjectKey))` 构造可信入口提供的条目。以下测试使用[报表命令示例](../plugins/permissions.md#在业务方法中裁决)，以动作的默认拒绝策略运行真实裁决。
+
+```ts no-twoslash
+import { createTestHost } from '@pluxel/test'
+import { commands } from '@pluxel/services/commands'
+import { createContext, permContext, permissions } from '@pluxel/services/permissions'
+import { expect, it } from 'vitest'
+import { Reports, reportCommands } from './reports'
+import { ReportStore } from './report-store'
+
+it('拒绝没有导出权限的主体', async () => {
+	await using host = await createTestHost({
+		services: [commands(), permissions({ mode: 'default-effect' })],
+	})
+	await host.start(Reports.nodeAddress(), { catalog: [ReportStore] })
+	const context = [permContext.of(createContext('user:reader'))] as const
+	const res = await host.commands.execute(
+		reportCommands['report.export'],
+		{ project: 'A' },
+		{ context },
+	)
+	expect(res).toMatchObject({ status: 'error', error: { _tag: 'ForbiddenError' } })
+})
+```
+
+可用动态 `{ node, name }` 目标模拟 RPC 派发，断言缺少所需上下文时返回 `ContextRequiredError`。测试停启、撤回及变更策略时，同步检查目录快照、命令结果和业务副作用。[Host 命令登记与调用](./commands.md#在-host-发布业务命令)
 
 ### 测试单项服务与凭据
 

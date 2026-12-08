@@ -40,7 +40,7 @@ export function projectCommandTools(manifest: CommandManifest) {
 	const names = new Set<string>()
 	return deepFreeze(
 		manifest.commands.map((member) => {
-			const { group, method, description, annotations } = member
+			const { group, method, description, annotations, requiredContexts } = member
 			const name = `${group}_${method}`.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
 			if (names.has(name))
 				throw new TypeError(`MCP tool name "${name}" conflicts with another command`)
@@ -50,6 +50,7 @@ export function projectCommandTools(manifest: CommandManifest) {
 				group,
 				method,
 				wrapOutput: output.type !== 'object',
+				...(requiredContexts ? { requiredContexts } : {}),
 				tool: {
 					name,
 					description,

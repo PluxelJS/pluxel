@@ -3,7 +3,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { nodeHttpBatchRpcResponse, RpcTarget } from 'capnweb'
 import { describe, expect, it } from 'vitest'
-import { createRemoteCommandCli, type CommandManifestEntry } from '../src/capnweb'
+import {
+	createRemoteCommandCli,
+	readCommandFailure,
+	type CommandManifestEntry,
+} from '../src/capnweb'
 
 const weather: CommandManifestEntry = {
 	group: 'Weather',
@@ -107,5 +111,16 @@ describe('public command CLI', () => {
 		])
 		expect(cli.list()[0]?.usage).toBe("'my group'\\''s weather' '预报' <city>")
 		expect(cli.resolve(["my group's weather", '预报', '上海'])?.candidate).toEqual({ city: '上海' })
+	})
+	it('accepts canonical required contexts and projects preflight input errors', async () => {
+		const member = { ...weather, requiredContexts: ['request.origin', 'weather.region'] }
+		const cli = createRemoteCommandCli([member])
+		expect(() =>
+			cli.updateMembers([{ ...member, requiredContexts: ['weather.region', 'request.origin'] }]),
+		).toThrow('sorted unique context names')
+		const call = cli.resolve(['Weather', 'forecast'], { input: { city: 42 } })!
+		await expect(call.invoke({ url: 'not-a-url' })).rejects.toSatisfy(
+			(error) => readCommandFailure(error)?._tag === 'InputValidationError',
+		)
 	})
 })

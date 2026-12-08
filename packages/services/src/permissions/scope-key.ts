@@ -1,6 +1,6 @@
 import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { ScopeCodec, ScopeCodecName, ScopeType, ScopeValue } from './codec.ts'
-import { readScopeDefMeta, type PermissionText, type ScopeDef } from './definition.ts'
+import type { PermissionText } from './definition.ts'
 import { createSelector, MAX_SCOPE_VALUES, readSelector, type ScopeTerm } from './selector.ts'
 import type { Perm } from './token.ts'
 
@@ -32,10 +32,6 @@ export interface ScopeRecord extends ScopeIdentity {
 	reservations: number
 }
 
-export type ResolvedScopeRef =
-	| { readonly kind: 'record'; readonly scope: ScopeRecord }
-	| { readonly kind: 'definition'; readonly def: ScopeDef<ScopeValue>; readonly codec: ScopeCodec }
-
 const keys = /* @__PURE__ */ new WeakMap<object, ScopeRecord>()
 
 export function requireLiveScope(scope: ScopeRecord): void {
@@ -52,19 +48,6 @@ export function readScopeKey(key: unknown): ScopeRecord {
 	if (!scope) throw new TypeError('Expected a registered permission scope key')
 	requireLiveScope(scope)
 	return scope
-}
-
-export function readScopeRef(ref: unknown): ResolvedScopeRef {
-	const scope = tryReadScopeKey(ref)
-	if (scope) {
-		requireLiveScope(scope)
-		return { kind: 'record', scope }
-	}
-	const meta = readScopeDefMeta(ref)
-	if (meta) {
-		return { kind: 'definition', def: ref as ScopeDef<ScopeValue>, codec: meta.codec }
-	}
-	throw new TypeError('Expected a permission scope key or declaration')
 }
 
 export function createScopeRecord(
@@ -96,7 +79,7 @@ export function createScopeRecord(
 		},
 		of(value: ScopeValue): Perm.ScopeEntry {
 			requireLiveScope(scope)
-			return Object.freeze([token, codec.normalize(value)] as unknown as Perm.ScopeEntry)
+			return [token, codec.normalize(value)] as unknown as Perm.ScopeEntry
 		},
 	})
 	const scope: ScopeRecord = {

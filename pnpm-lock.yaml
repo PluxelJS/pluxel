@@ -2493,6 +2493,9 @@ importers:
       '@pnpm/napi':
         specifier: catalog:prod
         version: 12.23.0
+      '@sinclair/typebox':
+        specifier: catalog:prod
+        version: 0.34.52
       mdast-util-from-markdown:
         specifier: catalog:prod
         version: 2.1.0(supports-color@10.2.2)

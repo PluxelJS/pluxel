@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import type { CommandExports } from './adapters/export'
+import type { CommandExports } from './types'
 import { createCommandManifest, type CommandManifest } from './adapters/manifest'
 import { schemaReferences, type JsonSchema } from './schema-references'
 
@@ -96,14 +96,10 @@ function emitTypes(manifest: CommandManifest): string {
 			const prefix = `G${index}M${methodIndex}`
 			const input = wireType(member.inputSchema, prefix + 'I', declarations, true)
 			const output = wireType(member.outputSchema, prefix + 'O', declarations, false)
-			if (member.access?.kind === 'caller') methods.push('  /** Requires a bound caller. */')
-			if (member.access?.kind === 'permission') {
-				const { definition, action, scope } = member.access
-				const resource = scope ? ` with ${scope.key} from input.${scope.fromInput}` : ''
-				const note = `Requires ${action} (${definition})${resource}.`
-				methods.push(
-					`  /** ${note.replaceAll('*/', '* /').replaceAll(/[\r\n\u2028\u2029]/g, ' ')} */`,
-				)
+			if (member.requiredContexts) {
+				const names = member.requiredContexts.join(', ')
+				const safeNames = names.replaceAll('*/', '* /').replaceAll(/[\r\n\u2028\u2029]/g, ' ')
+				methods.push(`  /** Requires context: ${safeNames} */`)
 			}
 			methods.push(`  ${JSON.stringify(member.method)}(input: ${input}): Promise<${output}>`)
 		}

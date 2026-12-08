@@ -10,9 +10,9 @@ import {
 	definePerm,
 	formatScopeId,
 	parseScopeId,
+	permContext,
 	type ScopeDef,
 } from '../../src/permissions'
-import { assertPermissionContext } from '../../src/permissions/context'
 import { ScopeRegistry, type ScopeRegistration, type ScopeValue } from '../../src/permissions/scope'
 
 const reportsDef = parsePluginDefinitionAddress({
@@ -355,7 +355,8 @@ describe('permission values', () => {
 			}),
 		).toThrow(TypeError)
 		expect(() => context.get({ ...project })).toThrow(TypeError)
-		expect(() => assertPermissionContext({ ...context })).toThrow(TypeError)
+		expect(Object.isFrozen(permContext.of(context))).toBe(true)
+		expect(() => permContext.of({ ...context })).toThrow(TypeError)
 		expect(() => createContext('before\0after')).toThrow(TypeError)
 		expect(() =>
 			createContext('discord:42', Object.defineProperty({}, 'subject', { value: 'other' })),
@@ -532,5 +533,85 @@ describe('permission values', () => {
 			'C99',
 		)
 		expect(() => scopes.contextFromDto('discord:42', [wire[0]!, wire[0]!])).toThrow(/Duplicate/)
+
+		// Plain non-canonical definition copies resolve identically and still trigger duplicate checks.
+		const plainDiscordDef = {
+			entry: { kind: 'package-root' as const, packageName: '@fixture/discord' },
+			exportName: 'DiscordPlugin',
+		}
+		const fromPlain = scopes.contextFromDto('discord:42', [
+			{ definition: plainDiscordDef, key: 'channel', value: '7' },
+			{ key: 'tenant', value: 'acme' },
+		])
+		expect(fromPlain.get(localDiscordChannel)).toBe(7n)
+		expect(fromPlain.get(localTenant)).toBe('acme')
+		expect(() =>
+			scopes.contextFromDto('discord:42', [
+				{ definition: discordDef, key: 'channel', value: '7' },
+				{ definition: plainDiscordDef, key: 'channel', value: '8' },
+			]),
+		).toThrow(/Duplicate/)
+	})
+
+	it('promotes inline and overflow deferred static scopes and refreshes across catalogs', () => {
+		const host = hostScopes()
+		const tenantDef = definePerm.rootScope('tenant', String)
+		const channelDef = definePerm.plugin(discordDef, {
+			scopes: { channel: { type: BigInt } },
+		}).scopes.channel
+		const roomDef = definePerm.plugin(slackDef, {
+			scopes: { room: { type: String } },
+		}).scopes.room
+		const projectDef = definePerm.plugin(reportsDef, {
+			scopes: { project: { type: Number } },
+		}).scopes.project
+
+		const tenantKey = host.register(tenantDef)
+		const channelKey = host.register(channelDef)
+		const roomKey = host.register(roomDef)
+		const initialCatalog = host.catalog()
+
+		// 4 deferred scopes exercise #deferredFirst, #deferredSecond, and #deferredRest.
+		const ctx = createContext('discord:42', {
+			scopes: [tenantDef.of('acme'), channelDef.of(7n), roomDef.of('R1'), projectDef.of(9)],
+		})
+		expect(ctx.get(tenantDef)).toBe('acme')
+		expect(ctx.get(channelDef)).toBe(7n)
+		expect(ctx.get(roomDef)).toBe('R1')
+		expect(ctx.get(projectDef)).toBe(9)
+		expect(ctx.get(tenantKey)).toBe('acme')
+		expect(ctx.get(channelKey)).toBe(7n)
+		expect(ctx.get(roomKey)).toBe('R1')
+
+		// Promote first, second, and overflow deferred scopes independently and verify none are dropped.
+		const promoteFirst = ctx.with(tenantKey, 'acme')
+		expect(promoteFirst.toScopes()).toEqual(ctx.toScopes())
+		expect(promoteFirst.get(channelDef)).toBe(7n)
+		expect(promoteFirst.get(roomDef)).toBe('R1')
+		expect(promoteFirst.get(projectDef)).toBe(9)
+
+		const promoteSecond = ctx.with(channelKey, 7n)
+		expect(promoteSecond.toScopes()).toEqual(ctx.toScopes())
+		expect(promoteSecond.get(tenantDef)).toBe('acme')
+		expect(promoteSecond.get(roomDef)).toBe('R1')
+		expect(promoteSecond.get(projectDef)).toBe(9)
+
+		const promoteRest = ctx.with(roomKey, 'R1')
+		expect(promoteRest.toScopes()).toEqual(ctx.toScopes())
+		expect(promoteRest.get(tenantDef)).toBe('acme')
+		expect(promoteRest.get(channelDef)).toBe(7n)
+		expect(promoteRest.get(projectDef)).toBe(9)
+
+		// Resolve against initial catalog (project offline), then against updated catalog (project online).
+		const before = initialCatalog.contextValues(ctx)
+		expect(before.size).toBe(3)
+		expect(initialCatalog.contextValues(ctx)).toBe(before)
+
+		host.register(projectDef)
+		const nextCatalog = host.catalog()
+		const after = nextCatalog.contextValues(ctx)
+		expect(after.size).toBe(4)
+		expect(after.get(nextCatalog.scope(projectDef.scopeId)!.ordinal)).toBe(9)
+		expect(nextCatalog.contextValues(ctx)).toBe(after)
 	})
 })

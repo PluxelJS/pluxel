@@ -1,10 +1,5 @@
 import { DEFAULT_MAX_DEPTH, RpcTarget } from 'capnweb'
-import {
-	assertDataField,
-	checkedExports,
-	type CommandExports,
-	type ExportedCommand,
-} from './export'
+import { assertDataField, checkedExports } from './export'
 import {
 	commandManifestEntry,
 	commandManifestFromEntries,
@@ -12,38 +7,38 @@ import {
 	wireContractFingerprint,
 	type CommandManifest,
 } from './manifest'
-import { assertJsonValue, canonicalJson } from '../internal/json'
-import { isCommandFailure, isCommandResult } from '../internal/result'
+import { assertJsonValue, canonicalJson, cloneJsonValue } from '../internal/json'
+import { isCommandFailureData, isCommandResult, type CommandFailureData } from '../internal/result'
 import {
 	isSignalAborted,
 	isSignalError,
 	linkAbortSignals,
 	abortSignalFailure,
 } from '../internal/signal'
-import type { CommandFailure } from '../types'
-import type { Result } from 'better-result'
+import {
+	CommandNotFoundError,
+	InternalCommandError,
+	OutputEncodingError,
+	PublicationGoneError,
+} from '../failures'
+import type { CommandExports, CommandJsonValue, ExportedCommand } from '../types'
+import type { AnyTaggedError, Result } from 'better-result'
 
-export type CapnwebCommandFailure = CommandFailure extends infer Failure
-	? Failure extends CommandFailure
-		? Omit<Failure, 'cause'>
-		: never
-	: never
+export type CapnwebCommandFailure = CommandFailureData
 
 export const commandDigestHeader = 'X-Pluxel-Command-Digest'
 
-function assertOutput(value: unknown): void {
-	assertJsonValue(value, {
-		maxDepth: DEFAULT_MAX_DEPTH,
-		onKey: (key) => assertDataField(key, 'output', true),
-	})
+const wireChecks = {
+	maxDepth: DEFAULT_MAX_DEPTH,
+	onKey: (key: string) => assertDataField(key, 'output', true),
 }
 
-function projectFailure(failure: CommandFailure): CapnwebCommandFailure {
-	const { code, message } = failure
-	switch (code) {
-		case 'INPUT_VALIDATION':
+function projectFailure(failure: CapnwebCommandFailure): CapnwebCommandFailure {
+	const { _tag, message } = failure
+	switch (_tag) {
+		case 'InputValidationError':
 			return {
-				code,
+				_tag,
 				message,
 				issues: failure.issues.map(({ path, code: issueCode, message: issueMessage }) => ({
 					message: issueMessage,
@@ -51,47 +46,77 @@ function projectFailure(failure: CommandFailure): CapnwebCommandFailure {
 					...(issueCode === undefined ? {} : { code: issueCode }),
 				})),
 			}
-		case 'REJECTED':
-			if (failure.details !== undefined) assertOutput(failure.details)
+		case 'CommandRejectedError':
 			return {
-				code,
+				_tag,
 				message,
 				reason: failure.reason,
-				...(failure.details === undefined ? {} : { details: failure.details }),
+				...(failure.details === undefined
+					? {}
+					: { details: cloneJsonValue(failure.details, wireChecks) as CommandJsonValue }),
 			}
-		case 'INTERNAL':
-			return { code, message: 'Command failed' }
-		case 'DEPENDENCY':
-		case 'FORBIDDEN':
-		case 'TIMEOUT':
+		case 'InternalCommandError':
+			return { _tag, message: 'Command failed' }
+		case 'DependencyError':
+		case 'ForbiddenError':
+		case 'TimeoutError':
 			return {
-				code,
-				message: code === 'DEPENDENCY' ? 'Command dependency unavailable' : message,
+				_tag,
+				message: _tag === 'DependencyError' ? 'Command dependency unavailable' : message,
 				...(failure.retryable === undefined ? {} : { retryable: failure.retryable }),
 			}
-		case 'PUBLICATION_GONE':
+		case 'PublicationGoneError':
 			return {
-				code,
+				_tag,
 				message,
 				...(failure.expectedDigest ? { expectedDigest: failure.expectedDigest } : {}),
 			}
+		case 'ContextRequiredError':
+			return { _tag, message, missing: [...failure.missing] }
 		default:
-			return { code, message }
+			return { _tag, message }
 	}
 }
 
-export function rejected(failure: CommandFailure): Error {
-	const projection = projectFailure(failure)
-	const error = Object.assign(new Error(projection.message), { commandFailure: projection })
+const privateErrorFields = new Set(['_tag', 'name', 'message', 'cause', 'stack'])
+
+function projectDomainFailure(failure: AnyTaggedError): CapnwebCommandFailure {
+	const details = Object.create(null) as Record<string, CommandJsonValue>
+	for (const key of Reflect.ownKeys(failure)) {
+		if (typeof key === 'string' && privateErrorFields.has(key)) continue
+		const field = Object.getOwnPropertyDescriptor(failure, key)!
+		if (!field.enumerable) continue
+		if (typeof key !== 'string' || !('value' in field))
+			throw new TypeError('Command failure details must be enumerable JSON data properties')
+		details[key] = field.value
+	}
+	return projectFailure({
+		_tag: 'CommandRejectedError',
+		reason: failure._tag,
+		message: failure.message,
+		...(Object.keys(details).length > 0 ? { details } : {}),
+	})
+}
+
+function wireError(failure: CapnwebCommandFailure): Error {
+	const error = Object.assign(new Error(failure.message), { commandFailure: failure })
 	error.stack = undefined
 	return error
+}
+
+export function rejected(failure: AnyTaggedError): Error {
+	return wireError(
+		isCommandFailureData(failure) ? projectFailure(failure) : projectDomainFailure(failure),
+	)
 }
 
 export function readCommandFailure(error: unknown): CapnwebCommandFailure | undefined {
 	if (!error || typeof error !== 'object') return undefined
 	try {
-		const value = Object.getOwnPropertyDescriptor(error, 'commandFailure')?.value
-		if (!isCommandFailure(value)) return undefined
+		const dto = Object.getOwnPropertyDescriptor(error, 'commandFailure')?.value
+		if (dto === undefined) return undefined
+		const value = cloneJsonValue(dto)
+		if (!isCommandFailureData(value)) return undefined
 		return projectFailure(value)
 	} catch {
 		return undefined
@@ -101,7 +126,7 @@ export function readCommandFailure(error: unknown): CapnwebCommandFailure | unde
 /** An onSendError hook that preserves public failures and discards other diagnostic data. */
 export function sanitizeCommandRpcError(error: unknown): Error {
 	const failure = readCommandFailure(error)
-	if (failure) return rejected(failure)
+	if (failure) return wireError(failure)
 	const sanitized = new Error('Command request failed')
 	sanitized.stack = undefined
 	return sanitized
@@ -120,7 +145,7 @@ type Execute<Node> = (
 	member: ExportedCommand<Node>,
 	input: unknown,
 	options: { readonly signal: AbortSignal },
-) => Promise<Result<unknown, CommandFailure>>
+) => Promise<Result<unknown, AnyTaggedError>>
 
 export type CommandExportPublication<Node> = {
 	readonly manifest: CommandManifest
@@ -134,12 +159,11 @@ type Captured<Node> = {
 }
 
 function unavailable(): Error {
-	return rejected({ code: 'COMMAND_NOT_FOUND', message: 'Command is unavailable' })
+	return rejected(new CommandNotFoundError({ message: 'Command is unavailable' }))
 }
 
 function stopped(signal: AbortSignal): Error {
-	const code = abortSignalFailure(signal)
-	return rejected({ code, message: code === 'TIMEOUT' ? 'Command timed out' : 'Command cancelled' })
+	return rejected(abortSignalFailure(signal))
 }
 
 function lookup<Node>(groups: CommandExports<Node> | undefined, group: string, method: string) {
@@ -190,13 +214,16 @@ export async function compileCommandExports<Node>(
 			this.controller.abort()
 			this.linked.dispose()
 		}
-		fault(error: unknown) {
+		fault(
+			error: unknown,
+			failure: AnyTaggedError = new InternalCommandError({ message: 'Command failed' }),
+		) {
 			try {
 				this.options.onError?.(error)
 			} catch {
 				// The diagnostic hook cannot change the public failure.
 			}
-			return rejected({ code: 'INTERNAL', message: 'Command failed' })
+			return rejected(failure)
 		}
 		current() {
 			try {
@@ -235,7 +262,7 @@ export async function compileCommandExports<Node>(
 			const match = this.select(groups, group, method, fact)
 			if (match.state === 'missing') throw unavailable()
 			if (match.state === 'changed')
-				throw rejected({ code: 'PUBLICATION_GONE', message: 'Command publication changed' })
+				throw rejected(new PublicationGoneError({ message: 'Command publication changed' }))
 			return match.selected
 		}
 		discover(groups: CommandExports<Node> | undefined): Promise<CommandManifest> {
@@ -262,11 +289,12 @@ export async function compileCommandExports<Node>(
 			if (this.options.expectedDigest !== undefined) {
 				const { digest } = await this.discover(groups)
 				if (digest !== this.options.expectedDigest)
-					throw rejected({
-						code: 'PUBLICATION_GONE',
-						message: 'Command contract digest does not match this deployment',
-						expectedDigest: digest,
-					})
+					throw rejected(
+						new PublicationGoneError({
+							message: 'Command contract digest does not match this deployment',
+							expectedDigest: digest,
+						}),
+					)
 				if (isSignalAborted(signal)) throw stopped(signal)
 				selected = this.admit(this.current(), group, method, fact)
 			}
@@ -283,22 +311,24 @@ export async function compileCommandExports<Node>(
 				try {
 					error = rejected(result.error)
 				} catch (cause) {
-					throw this.fault(cause)
+					throw this.fault(
+						cause,
+						new OutputEncodingError({
+							message: 'Command failure cannot be delivered over Cap’n Web',
+						}),
+					)
 				}
 				throw error
 			}
 			try {
-				assertOutput(result.value)
+				assertJsonValue(result.value, wireChecks)
 			} catch (cause) {
-				try {
-					this.options.onError?.(cause)
-				} catch {
-					/* Diagnostics cannot affect the call. */
-				}
-				throw rejected({
-					code: 'OUTPUT_ENCODING',
-					message: 'Command output cannot be delivered over Cap’n Web',
-				})
+				throw this.fault(
+					cause,
+					new OutputEncodingError({
+						message: 'Command output cannot be delivered over Cap’n Web',
+					}),
+				)
 			}
 			return result.value
 		}

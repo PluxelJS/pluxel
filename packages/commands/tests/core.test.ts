@@ -1,6 +1,6 @@
 import { setTimeout as nativeDelay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { defineCommand, Result, type CommandContext } from '../src/index'
+import { CommandRejectedError, defineCommand, Result, type CommandContext } from '../src/index'
 import { Type, obj } from '../src/typebox'
 
 describe('command execution', () => {
@@ -18,7 +18,7 @@ describe('command execution', () => {
 		const output = await command.execute({ text: 'hi' })
 		expect(output.isOk() && output.value).toBe('hi')
 		const invalid = await command.execute({ text: 42 } as never)
-		expect(invalid.isErr() && invalid.error.code).toBe('INPUT_VALIDATION')
+		expect(invalid.isErr() && invalid.error._tag).toBe('InputValidationError')
 		// @ts-expect-error A known command accepts only its wire input.
 		void command.execute({ tetx: 42 })
 	})
@@ -64,7 +64,7 @@ describe('command execution', () => {
 		expect(result.isErr()).toBe(true)
 		if (result.isOk()) return
 		expect(result.error).toMatchObject({
-			code: 'INPUT_VALIDATION',
+			_tag: 'InputValidationError',
 			issues: [{ code: 'codec_decode', message: 'Input could not be decoded' }],
 		})
 		expect(result.error.message).not.toContain(secret)
@@ -85,7 +85,7 @@ describe('command execution', () => {
 			},
 		}) as CommandContext
 		const result = await command.execute({}, context)
-		expect(result.isErr() && result.error).toMatchObject({ code: 'INTERNAL' })
+		expect(result.isErr() && result.error).toMatchObject({ _tag: 'InternalCommandError' })
 	})
 
 	it('preserves business errors and valid results that finish after cancellation', async () => {
@@ -108,17 +108,18 @@ describe('command execution', () => {
 			description: 'Reject a request.',
 			input: obj({}),
 			execute() {
-				return Result.err({
-					code: 'REJECTED' as const,
-					reason: 'closed',
-					message: 'Closed',
-					details: { retryAfter: 30 },
-				})
+				return Result.err(
+					new CommandRejectedError({
+						reason: 'closed',
+						message: 'Closed',
+						details: { retryAfter: 30 },
+					}),
+				)
 			},
 		})
 		const failure = await rejected.execute({})
 		expect(failure.isErr() && failure.error).toMatchObject({
-			code: 'REJECTED',
+			_tag: 'CommandRejectedError',
 			reason: 'closed',
 			details: { retryAfter: 30 },
 		})
@@ -135,7 +136,7 @@ describe('command execution', () => {
 		})
 		const fault = await broken.execute({})
 		expect(fault.isErr() && fault.error).toMatchObject({
-			code: 'INTERNAL',
+			_tag: 'InternalCommandError',
 			cause: expect.any(Error),
 		})
 		const invalid = defineCommand({
@@ -157,11 +158,13 @@ describe('command execution', () => {
 			},
 		})
 		const contradictoryResult = await contradictory.execute({})
-		expect(contradictoryResult.isErr() && contradictoryResult.error.code).toBe('INTERNAL')
+		expect(contradictoryResult.isErr() && contradictoryResult.error._tag).toBe(
+			'InternalCommandError',
+		)
 		const cancelled = await broken.execute({}, { signal: AbortSignal.abort() })
-		expect(cancelled.isErr() && cancelled.error.code).toBe('ABORTED')
+		expect(cancelled.isErr() && cancelled.error._tag).toBe('AbortedError')
 		const timedOut = await broken.execute({}, { deadlineMs: Date.now() - 1 })
-		expect(timedOut.isErr() && timedOut.error.code).toBe('TIMEOUT')
+		expect(timedOut.isErr() && timedOut.error._tag).toBe('TimeoutError')
 	})
 
 	it('passes timeout through the handler signal and waits for cleanup', async () => {
@@ -191,7 +194,7 @@ describe('command execution', () => {
 			await vi.advanceTimersByTimeAsync(5)
 			const result = await execution
 			expect(cleaned).toBe(true)
-			expect(result.isErr() && result.error.code).toBe('TIMEOUT')
+			expect(result.isErr() && result.error._tag).toBe('TimeoutError')
 		} finally {
 			vi.useRealTimers()
 		}
@@ -219,12 +222,12 @@ describe('command execution', () => {
 			},
 		})
 		const result = await outer.execute({}, { deadlineMs: Date.now() + 5 })
-		expect(result.isErr() && result.error.code).toBe('TIMEOUT')
+		expect(result.isErr() && result.error._tag).toBe('TimeoutError')
 		const callerAbort = await inner.execute(
 			{},
 			{ signal: AbortSignal.any([AbortSignal.abort(new Error('Command deadline reached'))]) },
 		)
-		expect(callerAbort.isErr() && callerAbort.error.code).toBe('ABORTED')
+		expect(callerAbort.isErr() && callerAbort.error._tag).toBe('AbortedError')
 	})
 
 	it('does not fire a distant absolute deadline early', async () => {
@@ -248,11 +251,15 @@ describe('command execution', () => {
 			description: 'Return a malformed failure.',
 			input: obj({}),
 			execute() {
-				return Result.err({ code: 'REJECTED', message: 'Missing reason' } as never)
+				return Result.err({
+					_tag: 'CommandRejectedError',
+					reason: 'closed',
+					message: 'Closed',
+				} as never)
 			},
 		})
 		const result = await command.execute({})
-		expect(result.isErr() && result.error.code).toBe('INTERNAL')
+		expect(result.isErr() && result.error._tag).toBe('InternalCommandError')
 	})
 
 	it('checks input examples at definition without decoding them', () => {
@@ -319,9 +326,9 @@ it('classifies real Node AbortError wrappers and native timeout signals', async 
 	const interrupted = command.execute({}, { signal: controller.signal })
 	controller.abort(new Error('Caller stopped'))
 	await expect(interrupted).resolves.toMatchObject({
-		error: { code: 'ABORTED', message: 'Command cancelled' },
+		error: { _tag: 'AbortedError', message: 'Command cancelled' },
 	})
 	await expect(command.execute({}, { signal: AbortSignal.timeout(5) })).resolves.toMatchObject({
-		error: { code: 'TIMEOUT', message: 'Command timed out' },
+		error: { _tag: 'TimeoutError', message: 'Command timed out' },
 	})
 })

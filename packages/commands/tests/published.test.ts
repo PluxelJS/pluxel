@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Type as UpstreamType } from '@sinclair/typebox'
-import { Result } from '../src/index'
+import { TaggedError } from 'better-result'
+import { CommandRejectedError, InternalCommandError, Result } from '../src/index'
 import { definePublishedCommand, assertCommandWireSchema } from '../src/internal'
 import { Type, obj } from '../src/typebox'
 
@@ -54,8 +55,8 @@ describe('published command wire contract', () => {
 		const rejected = await command.execute({ kind: 'other' })
 		const wrongOutput = await command.execute({ kind: 'second' })
 		const valid = await command.execute({ kind: 'first' })
-		expect(rejected.isErr() && rejected.error.code).toBe('INPUT_VALIDATION')
-		expect(wrongOutput.isErr() && wrongOutput.error.code).toBe('OUTPUT_ENCODING')
+		expect(rejected.isErr() && rejected.error._tag).toBe('InputValidationError')
+		expect(wrongOutput.isErr() && wrongOutput.error._tag).toBe('OutputEncodingError')
 		expect(valid.unwrap()).toBe('first')
 		expect(command.descriptor.outputSchema).toEqual({ const: 'first', type: 'string' })
 	})
@@ -117,7 +118,7 @@ describe('published command wire contract', () => {
 		})
 		const result = await command.execute({})
 		expect(result.isErr() && result.error).toMatchObject({
-			code: 'OUTPUT_ENCODING',
+			_tag: 'OutputEncodingError',
 			cause: { command: 'write', issues: [{ path: ['count'] }] },
 		})
 	})
@@ -178,41 +179,37 @@ it('executes imported object inputs and reuses recursive schemas with one embedd
 	).not.toThrow()
 })
 
-it('validates declared public rejection details before returning them', async () => {
+it('preserves declared domain failures and carries ordinary rejection details', async () => {
+	class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+		readonly project: string
+		readonly message: string
+	}> {}
+	const missing = new ProjectNotFound({ project: 'A', message: 'Project not found' })
+	const refused = new CommandRejectedError({
+		reason: 'closed',
+		message: 'Could not process the request',
+		details: { runId: 'run-1' },
+	})
 	const command = definePublishedCommand({
 		name: 'reject',
 		description: 'Return details when rejected.',
-		input: obj({ mode: Type.Union([Type.Literal('valid'), Type.Literal('invalid')]) }),
+		input: obj({ missing: Type.Boolean() }),
 		output: Type.Null(),
-		rejectionDetails: obj({ runId: Type.String() }),
-		execute: ({ mode }) =>
-			Result.err({
-				code: 'REJECTED',
-				reason: 'failed',
-				message: 'Could not process the request',
-				details: { runId: mode === 'valid' ? 'run-1' : null },
-			}),
+		errors: [ProjectNotFound],
+		execute: (input) => Result.err(input.missing ? missing : refused),
 	})
-	expect(await command.execute({ mode: 'valid' })).toMatchObject({
-		error: { code: 'REJECTED', details: { runId: 'run-1' } },
-	})
-	expect(await command.execute({ mode: 'invalid' })).toMatchObject({
-		error: { code: 'OUTPUT_ENCODING' },
-	})
+	const missingResult = await command.execute({ missing: true })
+	const refusedResult = await command.execute({ missing: false })
+	expect(missingResult.isErr() && missingResult.error).toBe(missing)
+	expect(refusedResult.isErr() && refusedResult.error).toBe(refused)
 	const undeclared = definePublishedCommand({
 		name: 'reject.undeclared',
-		description: 'Reject without a rejectionDetails schema.',
+		description: 'Return an undeclared domain failure.',
 		input: obj({}),
 		output: Type.Null(),
-		execute: () =>
-			Result.err({
-				code: 'REJECTED',
-				reason: 'failed',
-				message: 'Rejected',
-				details: { secret: true },
-			}),
+		// @ts-expect-error Domain failures must be declared.
+		execute: () => Result.err(missing),
 	})
-	expect(await undeclared.execute({})).toMatchObject({
-		error: { code: 'OUTPUT_ENCODING' },
-	})
+	const invalid = await undeclared.execute({})
+	expect(invalid.isErr() && invalid.error).toBeInstanceOf(InternalCommandError)
 })

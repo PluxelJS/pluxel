@@ -1,6 +1,6 @@
 import { requireRecord, requireText, type ScopeCodec, type ScopeValue } from './codec.ts'
-import type { ScopeDef } from './definition.ts'
-import { readScopeRef, requireLiveScope, type ScopeRecord } from './scope-key.ts'
+import { readScopeDefMeta, type ScopeDef, type ScopeDefMeta } from './definition.ts'
+import { requireLiveScope, tryReadScopeKey, type ScopeRecord } from './scope-key.ts'
 import type { contextBrand, Perm } from './token.ts'
 
 export interface ContextOptions {
@@ -14,6 +14,10 @@ export interface ContextValues {
 	get(ordinal: number): ScopeValue | undefined
 }
 
+export interface DeferredScopeResolver {
+	resolveDef(def: ScopeDef<ScopeValue>, meta: ScopeDefMeta): ScopeRecord | null
+}
+
 const contextIssuer = Symbol('Permission context issuer')
 const getSignalAborted =
 	typeof AbortSignal === 'function'
@@ -25,8 +29,6 @@ const getSignalReason =
 		: undefined
 const emptyScopes: readonly Perm.ScopeResource[] = /* @__PURE__ */ Object.freeze([])
 let scopeOf: (cell: ScopeCell) => ScopeRecord
-let deferredDefOf: (cell: DeferredScopeCell) => ScopeDef<ScopeValue>
-let deferredCodecOf: (cell: DeferredScopeCell) => ScopeCodec
 
 export class ScopeCell {
 	readonly #scope: ScopeRecord
@@ -45,23 +47,12 @@ export class ScopeCell {
 	}
 }
 
-export class DeferredScopeCell {
-	readonly #def: ScopeDef<ScopeValue>
-	readonly #codec: ScopeCodec
-
+class DeferredScopeCell {
 	constructor(
-		def: ScopeDef<ScopeValue>,
-		codec: ScopeCodec,
+		readonly def: ScopeDef<ScopeValue>,
+		readonly meta: ScopeDefMeta,
 		readonly value: ScopeValue,
-	) {
-		this.#def = def
-		this.#codec = codec
-	}
-
-	static {
-		deferredDefOf = (cell) => cell.#def
-		deferredCodecOf = (cell) => cell.#codec
-	}
+	) {}
 }
 
 export function createScopeCell(scope: ScopeRecord, value: ScopeValue): ScopeCell {
@@ -76,9 +67,13 @@ export class ScopeValues implements ContextValues {
 	readonly #first: ScopeCell | undefined
 	readonly #second: ScopeCell | undefined
 	readonly #rest: readonly ScopeCell[] | undefined
-	readonly #deferred: readonly DeferredScopeCell[] | undefined
+	readonly #deferredFirst: DeferredScopeCell | undefined
+	readonly #deferredSecond: DeferredScopeCell | undefined
+	readonly #deferredRest: readonly DeferredScopeCell[] | undefined
 	#pending: boolean
 	#byOrdinal: ReadonlyMap<number, ScopeValue> | undefined
+	#resolvedCatalog: object | undefined
+	#resolvedForCatalog: ContextValues | undefined
 
 	constructor(
 		owner: object | undefined,
@@ -86,16 +81,20 @@ export class ScopeValues implements ContextValues {
 		second: ScopeCell | undefined,
 		rest: readonly ScopeCell[] | undefined,
 		pending: boolean,
-		deferred?: readonly DeferredScopeCell[] | undefined,
+		deferredFirst?: DeferredScopeCell | undefined,
+		deferredSecond?: DeferredScopeCell | undefined,
+		deferredRest?: readonly DeferredScopeCell[] | undefined,
 	) {
 		this.#owner = owner
 		this.#first = first
 		this.#second = second
 		this.#rest = rest
-		this.#deferred = deferred && deferred.length > 0 ? deferred : undefined
+		this.#deferredFirst = deferredFirst
+		this.#deferredSecond = deferredSecond
+		this.#deferredRest = deferredRest && deferredRest.length > 0 ? deferredRest : undefined
 		this.#pending = pending
 		this.size = rest ? rest.length + 2 : second ? 2 : first ? 1 : 0
-		this.hasDeferred = this.#deferred !== undefined
+		this.hasDeferred = deferredFirst !== undefined
 	}
 
 	static {
@@ -128,49 +127,49 @@ export class ScopeValues implements ContextValues {
 	}
 
 	getDeferred(scopeId: string, codec: ScopeCodec): ScopeValue | undefined {
-		const deferred = this.#deferred
-		if (!deferred) return undefined
-		for (let index = 0; index < deferred.length; index++) {
-			const cell = deferred[index]!
-			if (deferredDefOf(cell).scopeId === scopeId) {
-				return deferredCodecOf(cell) === codec ? cell.value : undefined
-			}
-		}
-		return undefined
+		const found = findDeferredCell(
+			scopeId,
+			this.#deferredFirst,
+			this.#deferredSecond,
+			this.#deferredRest,
+		)
+		return found && found.meta.codec === codec ? found.value : undefined
 	}
 
-	getByDefinition(def: ScopeDef<ScopeValue>, codec: ScopeCodec): ScopeValue | undefined {
-		const deferred = this.#deferred
-		if (deferred) {
-			for (let index = 0; index < deferred.length; index++) {
-				const cell = deferred[index]!
-				if (deferredDefOf(cell) === def) {
-					return cell.value
+	getByDefinition(def: ScopeDef<ScopeValue>, meta: ScopeDefMeta): ScopeValue | undefined {
+		const d1 = this.#deferredFirst
+		if (d1 !== undefined) {
+			if (d1.def === def) return d1.value
+			const d2 = this.#deferredSecond
+			if (d2 !== undefined) {
+				if (d2.def === def) return d2.value
+				const dRest = this.#deferredRest
+				if (dRest !== undefined) {
+					for (let index = 0; index < dRest.length; index++) {
+						const cell = dRest[index]!
+						if (cell.def === def) return cell.value
+					}
 				}
 			}
 		}
-		const scopeId = def.scopeId
-		if (deferred) {
-			for (let index = 0; index < deferred.length; index++) {
-				const cell = deferred[index]!
-				if (deferredDefOf(cell).scopeId === scopeId) {
-					return deferredCodecOf(cell) === codec ? cell.value : undefined
-				}
-			}
+		const scopeId = meta.scopeId()
+		if (d1 !== undefined) {
+			const found = findDeferredCell(scopeId, d1, this.#deferredSecond, this.#deferredRest)
+			if (found !== undefined) return found.meta.codec === meta.codec ? found.value : undefined
 		}
 		for (let index = 0; index < this.size; index++) {
 			const cell = this.at(index)
 			const scope = scopeOf(cell)
 			if (scope.scopeId === scopeId) {
-				return scope.codec === codec ? cell.value : undefined
+				return scope.codec === meta.codec ? cell.value : undefined
 			}
 		}
 		return undefined
 	}
 
 	collectResources(): readonly Perm.ScopeResource[] {
-		const deferred = this.#deferred
-		if (this.size === 0 && !deferred) return emptyScopes
+		const d1 = this.#deferredFirst
+		if (this.size === 0 && d1 === undefined) return emptyScopes
 		const entries: [string, Perm.ScopeResource][] = []
 		for (let index = 0; index < this.size; index++) {
 			const cell = this.at(index)
@@ -182,47 +181,69 @@ export class ScopeValues implements ContextValues {
 					: Object.freeze({ key: scope.keyName, value })
 			entries.push([scope.scopeId, resource])
 		}
-		if (deferred) {
-			for (let index = 0; index < deferred.length; index++) {
-				const cell = deferred[index]!
-				const def = deferredDefOf(cell)
-				const codec = deferredCodecOf(cell)
-				const value = codec.encodeText(cell.value)
-				const definition = def.definition
-				const resource: Perm.ScopeResource =
-					definition !== undefined
-						? Object.freeze({ definition, key: def.key, value })
-						: Object.freeze({ key: def.key, value })
-				entries.push([def.scopeId, resource])
+		if (d1 !== undefined) {
+			pushDeferredResource(entries, d1)
+			const d2 = this.#deferredSecond
+			if (d2 !== undefined) {
+				pushDeferredResource(entries, d2)
+				const dRest = this.#deferredRest
+				if (dRest !== undefined) {
+					for (let index = 0; index < dRest.length; index++) {
+						pushDeferredResource(entries, dRest[index]!)
+					}
+				}
 			}
 		}
 		entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
 		return Object.freeze(entries.map((entry) => entry[1]))
 	}
 
-	resolveDeferred(
-		owner: object,
-		resolveDef: (def: ScopeDef<ScopeValue>, codec: ScopeCodec) => ScopeRecord | null,
-	): ContextValues {
-		const deferred = this.#deferred
-		if (!deferred) return this
+	resolveForCatalog(catalog: DeferredScopeResolver, owner: object): ContextValues {
+		if (this.#resolvedCatalog === catalog) return this.#resolvedForCatalog!
+		const d1 = this.#deferredFirst
+		if (d1 === undefined) return this
 		let first = this.#first
 		let second = this.#second
 		let rest: ScopeCell[] | undefined
 		let added = false
-		for (let index = 0; index < deferred.length; index++) {
-			const cell = deferred[index]!
-			const record = resolveDef(deferredDefOf(cell), deferredCodecOf(cell))
-			if (!record) continue
-			const resolvedCell = new ScopeCell(record, cell.value)
+		const r1 = catalog.resolveDef(d1.def, d1.meta)
+		if (r1 !== null) {
+			const cell = new ScopeCell(r1, d1.value)
 			added = true
-			if (!first) first = resolvedCell
-			else if (!second) second = resolvedCell
-			else if (rest) rest.push(resolvedCell)
-			else rest = this.#rest ? [...this.#rest, resolvedCell] : [resolvedCell]
+			if (!first) first = cell
+			else if (!second) second = cell
+			else rest = this.#rest ? [...this.#rest, cell] : [cell]
 		}
-		if (!added) return this
-		return new ScopeValues(owner, first, second, rest ?? this.#rest, false, undefined)
+		const d2 = this.#deferredSecond
+		if (d2 !== undefined) {
+			const r2 = catalog.resolveDef(d2.def, d2.meta)
+			if (r2 !== null) {
+				const cell = new ScopeCell(r2, d2.value)
+				added = true
+				if (!first) first = cell
+				else if (!second) second = cell
+				else if (rest) rest.push(cell)
+				else rest = this.#rest ? [...this.#rest, cell] : [cell]
+			}
+			const dRest = this.#deferredRest
+			if (dRest !== undefined) {
+				for (let index = 0; index < dRest.length; index++) {
+					const deferredCell = dRest[index]!
+					const record = catalog.resolveDef(deferredCell.def, deferredCell.meta)
+					if (record === null) continue
+					const cell = new ScopeCell(record, deferredCell.value)
+					added = true
+					if (!first) first = cell
+					else if (!second) second = cell
+					else if (rest) rest.push(cell)
+					else rest = this.#rest ? [...this.#rest, cell] : [cell]
+				}
+			}
+		}
+		const resolved = added ? new ScopeValues(owner, first, second, rest ?? this.#rest, false) : this
+		this.#resolvedCatalog = catalog
+		this.#resolvedForCatalog = resolved
+		return resolved
 	}
 
 	assertHost(owner: object): void {
@@ -249,7 +270,10 @@ export class ScopeValues implements ContextValues {
 		let first = this.#first
 		let second = this.#second
 		let rest: ScopeCell[] | undefined
-		let nextDeferred: DeferredScopeCell[] | undefined
+		let dFirst = this.#deferredFirst
+		let dSecond = this.#deferredSecond
+		let dRest: DeferredScopeCell[] | undefined
+		let dChanged = false
 		const count = entries?.length ?? 1
 		let byId: Map<string, ScopeCell> | undefined
 		if (count > 1 && count + this.size > 8) {
@@ -269,9 +293,9 @@ export class ScopeValues implements ContextValues {
 				key = entry[0]
 				value = entry[1]
 			}
-			const ref = readScopeRef(key)
-			if (ref.kind === 'record') {
-				const { scope } = ref
+			const scope = tryReadScopeKey(key)
+			if (scope !== undefined) {
+				requireLiveScope(scope)
 				if (owner !== undefined && owner !== scope.owner) {
 					throw new TypeError('Permission context and scope must belong to the same Host')
 				}
@@ -286,17 +310,44 @@ export class ScopeValues implements ContextValues {
 					}
 					continue
 				}
-				const activeDeferred = nextDeferred ?? this.#deferred
-				if (activeDeferred) {
-					const existingIndex = findDeferredIndex(activeDeferred, scope.scopeId)
-					if (existingIndex !== -1) {
-						const prev = activeDeferred[existingIndex]!
-						if (deferredCodecOf(prev) !== scope.codec || prev.value !== normalized) {
+				if (dFirst !== undefined) {
+					const activeDRest = dRest !== undefined ? dRest : this.#deferredRest
+					if (dFirst.meta.scopeId() === scope.scopeId) {
+						if (dFirst.meta.codec !== scope.codec || dFirst.value !== normalized) {
 							throw new TypeError(`Conflicting value for permission scope ${scope.scopeId}`)
 						}
-						// Promote matching deferred cell into the registered ScopeCell.
-						nextDeferred = nextDeferred ?? [...activeDeferred]
-						nextDeferred.splice(existingIndex, 1)
+						dFirst = dSecond
+						if (activeDRest && activeDRest.length > 0) {
+							dSecond = activeDRest[0]
+							dRest = activeDRest.length > 1 ? activeDRest.slice(1) : []
+						} else {
+							dSecond = undefined
+							if (dRest !== undefined) dRest = []
+						}
+						dChanged = true
+					} else if (dSecond !== undefined && dSecond.meta.scopeId() === scope.scopeId) {
+						if (dSecond.meta.codec !== scope.codec || dSecond.value !== normalized) {
+							throw new TypeError(`Conflicting value for permission scope ${scope.scopeId}`)
+						}
+						if (activeDRest && activeDRest.length > 0) {
+							dSecond = activeDRest[0]
+							dRest = activeDRest.length > 1 ? activeDRest.slice(1) : []
+						} else {
+							dSecond = undefined
+							if (dRest !== undefined) dRest = []
+						}
+						dChanged = true
+					} else if (activeDRest !== undefined) {
+						const matchIndex = findDeferredRestIndex(activeDRest, scope.scopeId)
+						if (matchIndex !== -1) {
+							const prev = activeDRest[matchIndex]!
+							if (prev.meta.codec !== scope.codec || prev.value !== normalized) {
+								throw new TypeError(`Conflicting value for permission scope ${scope.scopeId}`)
+							}
+							dRest = dRest ?? [...activeDRest]
+							dRest.splice(matchIndex, 1)
+							dChanged = true
+						}
 					}
 				}
 				const cell = new ScopeCell(scope, normalized)
@@ -307,43 +358,49 @@ export class ScopeValues implements ContextValues {
 				else if (rest) rest.push(cell)
 				else rest = this.#rest ? [...this.#rest, cell] : [cell]
 			} else {
-				const { def, codec } = ref
+				const meta = readScopeDefMeta(key)
+				if (!meta) throw new TypeError('Expected a permission scope key or declaration')
+				const def = key as ScopeDef<ScopeValue>
+				const codec = meta.codec
 				const normalized = codec.normalize(value)
-				const scopeId = def.scopeId
-				const existingRegistered = byId
-					? byId.get(scopeId)
-					: findCellByScopeId(scopeId, first, second, rest ?? this.#rest)
-				if (existingRegistered) {
-					if (
-						scopeOf(existingRegistered).codec !== codec ||
-						existingRegistered.value !== normalized
-					) {
-						throw new TypeError(`Conflicting value for permission scope ${scopeId}`)
-					}
-					continue
-				}
-				const activeDeferred = nextDeferred ?? this.#deferred
-				if (activeDeferred) {
-					const existingIndex = findDeferredIndex(activeDeferred, scopeId)
-					if (existingIndex !== -1) {
-						const prev = activeDeferred[existingIndex]!
-						if (deferredCodecOf(prev) !== codec || prev.value !== normalized) {
+				const scopeId = meta.scopeId()
+				if (first !== undefined) {
+					const existingRegistered = byId
+						? byId.get(scopeId)
+						: findCellByScopeId(scopeId, first, second, rest ?? this.#rest)
+					if (existingRegistered) {
+						if (
+							scopeOf(existingRegistered).codec !== codec ||
+							existingRegistered.value !== normalized
+						) {
 							throw new TypeError(`Conflicting value for permission scope ${scopeId}`)
 						}
 						continue
 					}
 				}
-				const cell = new DeferredScopeCell(def, codec, normalized)
-				if (nextDeferred) nextDeferred.push(cell)
-				else nextDeferred = this.#deferred ? [...this.#deferred, cell] : [cell]
+				if (dFirst !== undefined) {
+					const existingDeferred = findDeferredCell(
+						scopeId,
+						dFirst,
+						dSecond,
+						dRest !== undefined ? dRest : this.#deferredRest,
+					)
+					if (existingDeferred !== undefined) {
+						if (existingDeferred.meta.codec !== codec || existingDeferred.value !== normalized) {
+							throw new TypeError(`Conflicting value for permission scope ${scopeId}`)
+						}
+						continue
+					}
+				}
+				const cell = new DeferredScopeCell(def, meta, normalized)
+				dChanged = true
+				if (!dFirst) dFirst = cell
+				else if (!dSecond) dSecond = cell
+				else if (dRest) dRest.push(cell)
+				else dRest = this.#deferredRest ? [...this.#deferredRest, cell] : [cell]
 			}
 		}
-		if (
-			first === this.#first &&
-			second === this.#second &&
-			rest === undefined &&
-			nextDeferred === undefined
-		) {
+		if (first === this.#first && second === this.#second && rest === undefined && !dChanged) {
 			return this
 		}
 		return new ScopeValues(
@@ -352,9 +409,25 @@ export class ScopeValues implements ContextValues {
 			second,
 			rest ?? this.#rest,
 			pending,
-			nextDeferred ?? this.#deferred,
+			dFirst,
+			dSecond,
+			dRest !== undefined ? dRest : this.#deferredRest,
 		)
 	}
+}
+
+function pushDeferredResource(
+	entries: [string, Perm.ScopeResource][],
+	cell: DeferredScopeCell,
+): void {
+	const { def, meta } = cell
+	const value = meta.codec.encodeText(cell.value)
+	const definition = def.definition
+	const resource: Perm.ScopeResource =
+		definition !== undefined
+			? Object.freeze({ definition, key: def.key, value })
+			: Object.freeze({ key: def.key, value })
+	entries.push([meta.scopeId(), resource])
 }
 
 function findCell(
@@ -398,9 +471,28 @@ function findCellByScopeId(
 	return undefined
 }
 
-function findDeferredIndex(deferred: readonly DeferredScopeCell[], scopeId: string): number {
-	for (let index = 0; index < deferred.length; index++) {
-		if (deferredDefOf(deferred[index]!).scopeId === scopeId) return index
+function findDeferredCell(
+	scopeId: string,
+	first: DeferredScopeCell | undefined,
+	second: DeferredScopeCell | undefined,
+	rest: readonly DeferredScopeCell[] | undefined,
+): DeferredScopeCell | undefined {
+	if (first === undefined) return undefined
+	if (first.meta.scopeId() === scopeId) return first
+	if (second === undefined) return undefined
+	if (second.meta.scopeId() === scopeId) return second
+	if (rest !== undefined) {
+		for (let index = 0; index < rest.length; index++) {
+			const cell = rest[index]!
+			if (cell.meta.scopeId() === scopeId) return cell
+		}
+	}
+	return undefined
+}
+
+function findDeferredRestIndex(rest: readonly DeferredScopeCell[], scopeId: string): number {
+	for (let index = 0; index < rest.length; index++) {
+		if (rest[index]!.meta.scopeId() === scopeId) return index
 	}
 	return -1
 }
@@ -411,7 +503,6 @@ const emptyValues = /* @__PURE__ */ new ScopeValues(
 	undefined,
 	undefined,
 	false,
-	undefined,
 )
 let readContext: (context: unknown) => ScopeValues
 
@@ -455,9 +546,9 @@ class NativeContext implements Perm.Context {
 	}
 
 	get<Value extends ScopeValue>(key: Perm.ScopeRef<Value>): Value | undefined {
-		const ref = readScopeRef(key)
-		if (ref.kind === 'record') {
-			const { scope } = ref
+		const scope = tryReadScopeKey(key)
+		if (scope !== undefined) {
+			requireLiveScope(scope)
 			this.#values.assertHost(scope.owner)
 			this.#values.status()
 			const found = this.#values.get(scope.ordinal)
@@ -465,8 +556,12 @@ class NativeContext implements Perm.Context {
 			if (!this.#values.hasDeferred) return undefined
 			return this.#values.getDeferred(scope.scopeId, scope.codec) as Value | undefined
 		}
+		const meta = readScopeDefMeta(key)
+		if (!meta) throw new TypeError('Expected a permission scope key or declaration')
 		this.#values.status()
-		return this.#values.getByDefinition(ref.def, ref.codec) as Value | undefined
+		return this.#values.getByDefinition(key as unknown as ScopeDef<ScopeValue>, meta) as
+			| Value
+			| undefined
 	}
 
 	toScopes(): readonly Perm.ScopeResource[] {
@@ -553,7 +648,7 @@ export function replaceContextSignal(context: Perm.Context, signal: AbortSignal)
 	return new NativeContext(contextIssuer, context.subjectKey, values, signal)
 }
 
-/** Validate native identity at a command boundary without deciding its eventual Host. */
+/** Validate native identity before it is passed to a Host. */
 export function assertPermissionContext(context: unknown): asserts context is Perm.Context {
 	readContext(context).status()
 }

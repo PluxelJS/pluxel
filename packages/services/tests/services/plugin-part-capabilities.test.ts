@@ -1,5 +1,5 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands } from '@pluxel/services/commands'
+import { Commands, defineCommands } from '@pluxel/services/commands'
 import { Result } from '@pluxel/commands'
 import { obj, Type } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
@@ -24,13 +24,9 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 		repeatedPartCommands = this.ctx.service(Commands)
 		partElysia = this.ctx.service(ElysiaApp)
 		repeatedPartElysia = this.ctx.service(ElysiaApp)
-		this.ctx.service(Commands).register({
-			name: 'part.capability.read',
-			description: 'Read a value registered by a PluginPart.',
-			input: obj({}),
-			output: obj({ value: Type.String() }),
-			execute: () => Result.ok({ value: 'part' }),
-		})
+		this.ctx
+			.service(Commands)
+			.register(capabilityCommands['part.capability.read'], () => Result.ok({ value: 'part' }))
 		this.ctx.service(ElysiaApp).get('/part-capability', () => 'part-route')
 	}
 }
@@ -44,6 +40,14 @@ class CapabilityOwner extends BasePlugin {
 		ownerElysia = this.ctx.service(ElysiaApp)
 	}
 }
+
+const capabilityCommands = defineCommands.plugin(CapabilityOwner, {
+	'part.capability.read': {
+		description: 'Read a value registered by a PluginPart.',
+		input: obj({}),
+		output: obj({ value: Type.String() }),
+	},
+})
 
 const PartConfig = v.object({ size: v.optional(v.number(), 10) })
 const OwnerConfig = v.object({ enabled: v.optional(v.boolean(), true) })
@@ -80,10 +84,7 @@ describe('PluginPart runtime capabilities', () => {
 				;(partCommands as { ctx: unknown }).ctx = host.ctx
 			}).toThrow(TypeError)
 			await expect(
-				host.commands.execute(
-					{ node: CapabilityOwner.nodeAddress(), name: 'part.capability.read' },
-					{},
-				),
+				host.commands.execute(capabilityCommands['part.capability.read'], {}),
 			).resolves.toEqual(Result.ok({ value: 'part' }))
 
 			const mounted = await host.http.fetch(new Request('http://local/part-capability'))

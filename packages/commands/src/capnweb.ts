@@ -7,7 +7,7 @@ export {
 	type CommandExportPublication,
 	type CommandSessionOptions,
 } from './adapters/capnweb'
-export type { CommandExports, ExportedCommand } from './adapters/export'
+export type { CommandExports, ExportedCommand } from './types'
 export {
 	createCommandManifest,
 	diffCommandExports,

@@ -2,8 +2,9 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { newHttpBatchRpcSession, nodeHttpBatchRpcResponse, RpcStub, type RpcTarget } from 'capnweb'
+import { TaggedError } from 'better-result'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Result, type CommandFailure } from '../src/index'
+import { CommandRejectedError, DependencyError, InputValidationError, Result } from '../src/index'
 import {
 	compileCommandExports,
 	discoverCommandManifest,
@@ -43,6 +44,11 @@ const count = {
 const original = { notes: { read, count } }
 let published: CommandExports<{ id: string }> = original
 const calls: string[] = []
+class MissingNote extends TaggedError('MissingNote')<{
+	readonly message: string
+	readonly id: string
+	readonly cause: unknown
+}> {}
 function target(publication: CommandExportPublication<{ id: string }>, actor: string) {
 	return publication.openSession(
 		async (command, input) => {
@@ -50,19 +56,31 @@ function target(publication: CommandExportPublication<{ id: string }>, actor: st
 			if (command.name === count.name) return Result.ok((input as { text: string }).text.length)
 			const id = (input as { id: string }).id
 			if (id === 'missing')
-				return Result.err({
-					code: 'REJECTED',
-					reason: 'not_found',
-					message: 'Missing note',
-					cause: new Error('private diagnostic'),
-				})
+				return Result.err(
+					new MissingNote({
+						message: 'Missing note',
+						id,
+						cause: new Error('private diagnostic'),
+					}),
+				)
+			if (id === 'unsafe-details')
+				return Result.err(
+					new CommandRejectedError({
+						reason: 'unsafe',
+						message: 'Unsafe details',
+						details: { map: 'unprojectable' },
+					}),
+				)
+			if (id === 'dependency')
+				return Result.err(new DependencyError({ message: 'private', cause: new Error('private') }))
 			if (id === 'unsafe') return Result.ok({ text: { map: 'unprojectable' } })
 			if (id === 'invalid')
-				return Result.err({
-					code: 'INPUT_VALIDATION',
-					message: 'Invalid id',
-					issues: [{ message: 'unknown', path: ['id'] }],
-				})
+				return Result.err(
+					new InputValidationError({
+						message: 'Invalid id',
+						issues: [{ message: 'unknown', path: ['id'] }],
+					}),
+				)
 			return Result.ok({ text: actor + id })
 		},
 		{ current: () => published },
@@ -98,9 +116,10 @@ describe('native command capabilities', () => {
 			expect(calls.splice(0)).toEqual(['note.read', 'note.count'])
 			const error = await chain('missing').catch((e) => e)
 			expect(readCommandFailure(error)).toEqual({
-				code: 'REJECTED',
+				_tag: 'CommandRejectedError',
 				message: 'Missing note',
-				reason: 'not_found',
+				reason: 'MissingNote',
+				details: { id: 'missing' },
 			})
 			expect(calls).toEqual(['note.read'])
 			expect(posts).toBe(2)
@@ -136,7 +155,7 @@ describe('native command capabilities', () => {
 		await started.promise
 		published = { notes: { read } }
 		release.resolve()
-		expect(await next).toMatchObject({ code: 'COMMAND_NOT_FOUND' })
+		expect(await next).toMatchObject({ _tag: 'CommandNotFoundError' })
 		expect(calls).toEqual(['note.read'])
 	})
 
@@ -146,17 +165,17 @@ describe('native command capabilities', () => {
 		)
 		using notes = await rpc.notes
 		expect(await notes.read({ id: 'a' })).toEqual({ text: 'alice:a' })
-		published = { notes: { read: { ...read, access: { kind: 'caller' } } } }
+		published = { notes: { read: { ...read, requiredContexts: ['operator'] } } }
 		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
-			commandFailure: { code: 'PUBLICATION_GONE' },
+			commandFailure: { _tag: 'PublicationGoneError' },
 		})
 		published = { notes: { read: { ...read, node: { id: 'B' } } } }
 		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
-			commandFailure: { code: 'PUBLICATION_GONE' },
+			commandFailure: { _tag: 'PublicationGoneError' },
 		})
 		published = { notes: {} }
 		await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
-			commandFailure: { code: 'COMMAND_NOT_FOUND' },
+			commandFailure: { _tag: 'CommandNotFoundError' },
 		})
 		expect(calls).toEqual(['note.read'])
 	})
@@ -173,11 +192,18 @@ describe('native command capabilities', () => {
 		)
 		using notes = await rpc.notes
 		await expect(notes.read({ id: 'unsafe' })).rejects.toMatchObject({
-			commandFailure: { code: 'OUTPUT_ENCODING' },
+			commandFailure: { _tag: 'OutputEncodingError' },
+		})
+		await expect(notes.read({ id: 'unsafe-details' })).rejects.toMatchObject({
+			commandFailure: { _tag: 'OutputEncodingError' },
+		})
+		expect(readCommandFailure(await notes.read({ id: 'dependency' }).catch((e) => e))).toEqual({
+			_tag: 'DependencyError',
+			message: 'Command dependency unavailable',
 		})
 		const error = await notes.read({ id: 'invalid' }).catch((e) => e)
 		expect(readCommandFailure(error)).toMatchObject({
-			code: 'INPUT_VALIDATION',
+			_tag: 'InputValidationError',
 			issues: [{ path: ['id'] }],
 		})
 	})
@@ -185,21 +211,13 @@ describe('native command capabilities', () => {
 		for (const failure of [
 			null,
 			{},
-			{ code: 'UNKNOWN', message: 'x' },
-			{ code: 'REJECTED', message: 'x' },
-			{ code: 'INPUT_VALIDATION', message: 'x', issues: [{ message: 'x', path: [{}] }] },
+			{ _tag: 'UnknownError', message: 'x' },
+			{ _tag: 'CommandRejectedError', message: 'x' },
+			{ _tag: 'InputValidationError', message: 'x', issues: [{ message: 'x', path: [{}] }] },
+			{ _tag: 'ContextRequiredError', message: 'x', missing: [] },
 		])
 			expect(readCommandFailure({ commandFailure: failure })).toBeUndefined()
 		expect(readCommandFailure(new Error('transport'))).toBeUndefined()
-		const failure: CommandFailure = {
-			code: 'DEPENDENCY',
-			message: 'Unavailable',
-			cause: new Error('private'),
-		}
-		expect(readCommandFailure({ commandFailure: failure })).toEqual({
-			code: 'DEPENDENCY',
-			message: 'Command dependency unavailable',
-		})
 	})
 })
 
@@ -226,7 +244,7 @@ it('publishes authorized metadata and rejects a stale digest before calling busi
 		expect(visible.commands.map(({ method }) => method)).toEqual(['read'])
 		expect(visible.digest).not.toBe(publication.manifest.digest)
 		await expect(invokeWithDigest(publication.manifest.digest)).rejects.toMatchObject({
-			commandFailure: { code: 'PUBLICATION_GONE', expectedDigest: visible.digest },
+			commandFailure: { _tag: 'PublicationGoneError', expectedDigest: visible.digest },
 		})
 		expect(calls).toEqual([])
 		await expect(invokeWithDigest(visible.digest)).resolves.toMatchObject({ text: 'ok' })
@@ -268,7 +286,7 @@ it('logs resolver errors privately, handles missing groups, and releases in-flig
 	resolution = () => ({ notes: undefined }) as unknown as typeof original
 	expect(() => root.notes).toThrow(
 		expect.objectContaining({
-			commandFailure: { code: 'COMMAND_NOT_FOUND', message: 'Command is unavailable' },
+			commandFailure: { _tag: 'CommandNotFoundError', message: 'Command is unavailable' },
 		}),
 	)
 	const cause = new Error('private resolver diagnostic')
@@ -276,12 +294,12 @@ it('logs resolver errors privately, handles missing groups, and releases in-flig
 		throw cause
 	}
 	await expect(notes.read({ id: 'a' })).rejects.toMatchObject({
-		commandFailure: { code: 'INTERNAL', message: 'Command failed' },
+		commandFailure: { _tag: 'InternalCommandError', message: 'Command failed' },
 	})
 	expect(faults).toEqual([cause])
 	resolution = () => original
 	const call = notes.read({ id: 'a' })
 	await entered.promise
 	root[Symbol.dispose]()
-	await expect(call).rejects.toMatchObject({ commandFailure: { code: 'ABORTED' } })
+	await expect(call).rejects.toMatchObject({ commandFailure: { _tag: 'AbortedError' } })
 })

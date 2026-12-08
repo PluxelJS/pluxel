@@ -25,15 +25,15 @@ export function isSignalError(signal: AbortSignal | undefined, error: unknown): 
 	}
 }
 
-export function abortSignalFailure(signal: AbortSignal): 'ABORTED' | 'TIMEOUT' {
+export function abortSignalFailure(signal: AbortSignal): AbortedError | TimeoutError {
 	const reason = signalReason(signal)
 	try {
 		if (reason && typeof reason === 'object' && (reason as Error).name === 'TimeoutError')
-			return 'TIMEOUT'
+			return new TimeoutError({ message: 'Command timed out', cause: reason })
 	} catch {
 		// The reason is application data and can contain accessors.
 	}
-	return 'ABORTED'
+	return new AbortedError({ message: 'Command cancelled', cause: reason })
 }
 
 export function linkAbortSignals(...inputs: readonly (AbortSignal | undefined)[]): {
@@ -68,3 +68,4 @@ export function linkAbortSignals(...inputs: readonly (AbortSignal | undefined)[]
 	}
 	return { signal: controller.signal, dispose }
 }
+import { AbortedError, TimeoutError } from '../failures'

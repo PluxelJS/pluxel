@@ -4,9 +4,9 @@ The [public package guide](../README.md) documents standalone commands and argv.
 
 ## Compile once per schema
 
-The command captures its handler, input plan and detached descriptor. A schema identity shares a compiled validator, JSON projection, defaults and codec. Each call clones strict JSON, applies input defaults, validates, then decodes. Decode failures use `INPUT_VALIDATION`. A standalone success preserves its value. Business publication compiles an additional output validator and attaches its schema to the descriptor. A success crosses strict JSON copying and output validation before the owner releases the invocation. Invalid results use `OUTPUT_ENCODING` with local diagnostic details.
+The command captures its handler, input plan and detached descriptor. A schema identity shares a compiled validator, JSON projection, defaults and codec. Each call clones strict JSON, applies input defaults, validates, then decodes. Decode failures return `InputValidationError`. A standalone success preserves its value. Business publication compiles an additional output validator and attaches its schema to the descriptor. A success crosses strict JSON copying and output validation before the owner releases the invocation. Output encoding failures return `OutputEncodingError` with local diagnostics.
 
-The handler returns Better Result. Malformed results and unexpected exceptions produce `INTERNAL`. A call without a deadline uses its incoming signal directly. A call with a deadline releases the timer and listener after settlement. The cancellation reason and native abort wrappers are recognized as `ABORTED` or `TIMEOUT`. A completed business result retains its original meaning.
+The handler returns Better Result. Published commands preserve declared domain error instances. Malformed results and unexpected exceptions produce `InternalCommandError`. A call without a deadline uses its incoming signal directly. A call with a deadline releases the timer and listener after settlement. The cancellation reason and native abort wrappers produce `AbortedError` or `TimeoutError`. A completed business result retains its original meaning.
 
 ## Argv binding
 

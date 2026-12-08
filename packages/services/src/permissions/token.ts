@@ -9,7 +9,6 @@ import type {
 	ScopeDef,
 	ScopeTypes,
 } from './definition'
-import type { OperationBody, OperationConfig, ProtectedOperation } from './operation'
 import type { ScopeCatalog } from './scope'
 
 export declare const contextBrand: unique symbol
@@ -32,9 +31,6 @@ export interface RegisteredPermissions<Scopes extends ScopeTypes, Actions extend
 /** Declared actions and their decisions, owned by one Plugin generation. */
 export abstract class Perm {
 	static readonly access = 'all' as const
-
-	/** Declare an owner-bound business operation. Its action is checked on each invocation. */
-	abstract protect<F extends OperationBody>(config: OperationConfig<F>): ProtectedOperation<F>
 
 	/** Register the Plugin's declaration once during construction or init, for this generation. */
 	abstract register<Scopes extends ScopeTypes, Actions extends string | number>(

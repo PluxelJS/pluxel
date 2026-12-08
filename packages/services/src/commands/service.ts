@@ -1,4 +1,11 @@
-import { formatPluginNodeReference, type Context, type PluginNodeAddress } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	pluginDefinitionAddressEqual,
+	pluginNodeAddressEqual,
+	type Context,
+	type PluginNodeAddress,
+} from '@pluxel/core'
+import type { AnyTaggedError } from '@pluxel/core/better-result'
 import {
 	enterOwnerInvocation,
 	isPluginInitializing,
@@ -6,23 +13,16 @@ import {
 } from '@pluxel/core/internal'
 import {
 	CommandError,
+	InternalCommandError,
+	PublicationGoneError,
 	Result,
 	type CommandFailure,
-	type CommandRegistration,
 	type Infer,
 	type ObjectSchema,
-	type Registration,
 	type Schema,
 	type Wire,
 } from '@pluxel/commands'
-import {
-	assertCommandAccess,
-	linkAbortSignals,
-	preparePublishedCommand,
-	type PublishedCommandConfig,
-	type PublishedCommandDescriptor,
-	type ReadonlyWire,
-} from '@pluxel/commands/internal'
+import { linkAbortSignals, type ReadonlyWire } from '@pluxel/commands/internal'
 import type {
 	CommandCatalogSnapshot,
 	CommandDirectory,
@@ -30,93 +30,69 @@ import type {
 	HostCommandDescriptor,
 } from './directory'
 import {
-	bindCaller,
-	callerAuthority,
-	CommandOperation,
-	runOperation,
-	type CommandCaller,
+	contextGetter,
+	executeWithContext,
+	readCommandCall,
+	requireContexts,
+	type CommandHandlerContext,
+	type ContextCallArgs,
+	type ContextSpec,
 	type HostCommandCall,
 	type HostCommandContext,
-} from './operation'
+} from './context'
+import {
+	isCommandGroup,
+	readCommandDefinition,
+	type AnyCommandDef,
+	type CommandDef,
+	type CommandGroup,
+} from './definition'
 import { pinOwnerContext } from '../internal/owner-view'
 
 export type CommandInvocationEvent = {
 	readonly node: PluginNodeAddress
 	readonly name: string
-	readonly subjectKey?: string
+	readonly get: HostCommandContext['get']
 } & (
 	| { readonly phase: 'start' }
-	| {
-			readonly phase: 'finish'
-			readonly durationMs: number
-			readonly outcome: 'ok' | CommandFailure['code']
-	  }
+	| { readonly phase: 'finish'; readonly durationMs: number; readonly outcome: string }
 )
 
-export type HostCommandRegistration<Input, Output> = CommandRegistration<
+export type HostCommandRegistration<
 	Input,
 	Output,
-	HostCommandCall
-> & { readonly descriptor: HostCommandDescriptor }
-type RegistrationReceipt = Registration & {
+	C extends ContextSpec = {},
+	E extends AnyTaggedError = never,
+> = Disposable & {
 	readonly name: string
 	readonly descriptor: HostCommandDescriptor
+	dispose(): void
+	execute(input: Input, ...call: ContextCallArgs<C>): Promise<Result<Output, CommandFailure | E>>
 }
-type Shape<I extends ObjectSchema, O extends Schema> = PublishedCommandConfig<
-	I,
-	O,
-	HostCommandContext
->
-type Contract<I extends ObjectSchema, O extends Schema> = Omit<Shape<I, O>, 'execute'>
-type OutputOf<O extends Schema> = ReadonlyWire<Wire<NoInfer<O>>>
-type WithCaller<I extends ObjectSchema, O extends Schema> = Contract<I, O> & {
-	readonly executeAs: (
-		subjectKey: string,
-		input: Infer<I>,
-		run: HostCommandContext,
-	) => ReturnType<Shape<I, O>['execute']>
-}
-type WithOperation<I extends ObjectSchema, O extends Schema, V, E> = Contract<I, O> & {
-	readonly operation: CommandOperation<Infer<I>, V, E>
-	readonly mapResult: (result: Result<V, E>) => Result<OutputOf<O>, CommandFailure>
-}
-type NativeOperation<I extends ObjectSchema, O extends Schema> = Contract<I, O> & {
-	readonly operation: CommandOperation<Infer<I>, OutputOf<O>, CommandFailure>
-}
-const callerRequired = () =>
-	Result.err({ code: 'CALLER_REQUIRED' as const, message: 'This command requires a bound caller' })
-const identity = <T>(value: T) => value
-const callFields = new Set<PropertyKey>(['signal', 'deadlineMs', 'meta', 'cli'])
 
-function readCall(context: HostCommandCall): HostCommandCall {
-	if (
-		!context ||
-		typeof context !== 'object' ||
-		Array.isArray(context) ||
-		Reflect.ownKeys(context).some((key) => !callFields.has(key))
-	)
-		throw new TypeError('Expected command invocation options (signal, deadlineMs, meta or cli)')
-	const { signal, deadlineMs, meta, cli } = context
-	if (signal !== undefined && !(signal instanceof AbortSignal))
-		throw new TypeError('Invalid command signal')
-	if (cli !== undefined) {
-		const { raw, route } = cli
-		const tokens = Array.isArray(raw) ? Object.freeze([...raw]) : undefined
-		if (
-			typeof route !== 'string' ||
-			!route ||
-			!(typeof raw === 'string' || tokens?.every((token) => typeof token === 'string'))
-		)
-			throw new TypeError('Invalid CLI invocation source')
-		return {
-			signal,
-			deadlineMs,
-			meta,
-			cli: Object.freeze({ route, raw: typeof raw === 'string' ? raw : tokens! }),
-		}
-	}
-	return { signal, deadlineMs, meta }
+type CommandHandler<
+	I extends ObjectSchema,
+	O extends Schema,
+	C extends ContextSpec,
+	E extends AnyTaggedError,
+> = (
+	input: Infer<I>,
+	context: CommandHandlerContext<C>,
+) =>
+	| Result<ReadonlyWire<Wire<O>>, CommandFailure | E>
+	| Promise<Result<ReadonlyWire<Wire<O>>, CommandFailure | E>>
+
+type GroupHandlers<G extends CommandGroup> = {
+	readonly [K in keyof G & string]: G[K] extends CommandDef<infer I, infer O, infer C, infer E>
+		? CommandHandler<I, O, C, E>
+		: never
 }
+
+export type HostCommandRegistrations<G extends CommandGroup> = {
+	readonly [K in keyof G & string]: G[K] extends CommandDef<infer I, infer O, infer C, infer E>
+		? HostCommandRegistration<Wire<I>, ReadonlyWire<Wire<O>>, C, E>
+		: never
+} & Disposable & { dispose(): void }
 
 export class CommandsService {
 	readonly #directory: CommandDirectory
@@ -130,130 +106,112 @@ export class CommandsService {
 		this.#directory = directory
 	}
 
-	[bindCaller](authority: typeof callerAuthority, currentCaller: () => CommandCaller) {
-		if (authority !== callerAuthority) throw new TypeError('Expected a verified caller binding')
-		return async (
-			target: CommandTarget,
-			input: unknown,
-			run?: HostCommandCall,
-		): Promise<Result<unknown, CommandFailure>> => {
-			let caller: CommandCaller
-			try {
-				caller = currentCaller()
-			} catch (cause) {
-				return Result.err({ code: 'INTERNAL', message: 'Command caller is unavailable', cause })
-			}
-			return this.#directory.execute(target, input, run, caller)
-		}
-	}
-
-	register<I extends ObjectSchema, O extends Schema>(
-		definition: Shape<I, O> & { executeAs?: never; operation?: never; mapResult?: never },
-	): HostCommandRegistration<Wire<I>, Wire<O>>
-	register<I extends ObjectSchema, O extends Schema>(
-		definition: WithCaller<I, O> & { execute?: never; operation?: never; mapResult?: never },
-	): RegistrationReceipt
-	register<I extends ObjectSchema, O extends Schema>(
-		definition: NativeOperation<I, O> & { execute?: never; executeAs?: never; mapResult?: never },
-	): RegistrationReceipt
-	register<I extends ObjectSchema, O extends Schema, V, E>(
-		definition: WithOperation<I, O, V, E> & { execute?: never; executeAs?: never },
-	): RegistrationReceipt
-	register<I extends ObjectSchema, O extends Schema, V, E>(
-		config: Shape<I, O> | WithCaller<I, O> | NativeOperation<I, O> | WithOperation<I, O, V, E>,
-	): RegistrationReceipt | HostCommandRegistration<Wire<I>, Wire<O>> {
+	register<
+		I extends ObjectSchema,
+		O extends Schema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+	>(
+		definition: CommandDef<I, O, C, E>,
+		execute: CommandHandler<NoInfer<I>, NoInfer<O>, NoInfer<C>, NoInfer<E>>,
+	): HostCommandRegistration<Wire<I>, ReadonlyWire<Wire<O>>, C, E>
+	register<G extends CommandGroup>(
+		definitions: G,
+		handlers: GroupHandlers<NoInfer<G>>,
+	): HostCommandRegistrations<G>
+	register(definition: AnyCommandDef | CommandGroup, binding: unknown): Disposable {
 		const owner = this.ctx
 		if (!owner.pluginInfo || !isPluginInitializing(owner))
 			throw new CommandError('COMMAND_CONFIG', 'Register commands during Plugin or Part init()')
-		const definition = { ...config }
-		if (
-			['execute', 'executeAs', 'operation'].filter((field) => field in definition).length !== 1 ||
-			('mapResult' in definition && !('operation' in definition))
-		)
-			throw new CommandError('COMMAND_CONFIG', 'Choose execute, executeAs or a protected operation')
-		const node = owner.pluginInfo.nodeAddress
-		let access: NonNullable<PublishedCommandDescriptor['access']>
-		let handlerFor: (caller?: CommandCaller) => Shape<I, O>['execute']
-		if ('operation' in definition) {
-			if (!CommandOperation.ownedBy(definition.operation, owner))
-				throw new CommandError(
-					'COMMAND_CONFIG',
-					'Publish a protected operation owned by this Plugin generation',
-				)
-			access = definition.operation.requirement
-			if ('mapResult' in definition) {
-				const { operation, mapResult } = definition
-				if (typeof mapResult !== 'function')
-					throw new CommandError('COMMAND_CONFIG', 'Expected a command result mapping')
-				handlerFor = (caller) =>
-					caller
-						? (input, run) => operation[runOperation](input, caller, run, mapResult)
-						: callerRequired
-			} else {
-				const { operation } = definition
-				handlerFor = (caller) =>
-					caller
-						? (input, run) => operation[runOperation](input, caller, run, identity)
-						: callerRequired
-			}
-		} else if ('executeAs' in definition) {
-			const { executeAs } = definition
-			if (typeof executeAs !== 'function')
-				throw new CommandError('COMMAND_CONFIG', 'Expected a caller-aware command implementation')
-			access = Object.freeze({ kind: 'caller' })
-			handlerFor = (caller) =>
-				caller ? (input, run) => executeAs(caller.subjectKey, input, run) : callerRequired
-		} else {
-			const { execute } = definition
-			if (typeof execute !== 'function')
-				throw new CommandError('COMMAND_CONFIG', 'Command execute must be a function')
-			access = Object.freeze({ kind: 'plain' })
-			handlerFor = () => execute
+		if (!isCommandGroup(definition))
+			return this.#bind(definition, binding, owner.pluginInfo.nodeAddress)
+		if (!binding || typeof binding !== 'object' || Array.isArray(binding))
+			throw new CommandError('COMMAND_CONFIG', 'Expected command handlers keyed by command ID')
+		for (const key of Reflect.ownKeys(binding)) {
+			if (!Object.hasOwn(definition, key))
+				throw new CommandError('COMMAND_CONFIG', `Unknown handler for command ${String(key)}`)
 		}
-		const {
-			execute: _execute,
-			executeAs: _executeAs,
-			operation: _operation,
-			mapResult: _mapResult,
-			...contract
-		} = definition as Contract<I, O> &
-			Partial<Record<'execute' | 'executeAs' | 'operation' | 'mapResult', unknown>>
-		const plan = compileHostCommand(node, contract, access)
-		const descriptor = Object.freeze({ ...plan.descriptor, node, access })
+		const handles: Record<
+			string,
+			HostCommandRegistration<unknown, unknown, {}, AnyTaggedError>
+		> = Object.create(null)
+		const registered: Disposable[] = []
+		const dispose = () => {
+			for (const handle of registered) handle[Symbol.dispose]()
+		}
+		try {
+			for (const [name, member] of Object.entries(definition)) {
+				const handler = Object.getOwnPropertyDescriptor(binding, name)?.value
+				const handle = this.#bind(member, handler, owner.pluginInfo.nodeAddress)
+				handles[name] = handle
+				registered.push(handle)
+			}
+		} catch (error) {
+			dispose()
+			throw error
+		}
+		return Object.freeze(Object.assign(handles, { dispose, [Symbol.dispose]: dispose }))
+	}
+
+	#bind(definition: AnyCommandDef, binding: unknown, node: PluginNodeAddress) {
+		const metadata = readCommandDefinition(definition)
+		if (!metadata)
+			throw new CommandError('COMMAND_CONFIG', 'Register a command from defineCommands.plugin()')
+		if (
+			!pluginDefinitionAddressEqual(definition.definition, node.definition) ||
+			(metadata.selectedNode !== undefined && !pluginNodeAddressEqual(metadata.selectedNode, node))
+		)
+			throw new CommandError('COMMAND_CONFIG', 'Register commands on their owning Plugin node', {
+				details: { node: formatPluginNodeReference(node), command: definition.name },
+			})
+		if (typeof binding !== 'function')
+			throw new CommandError(
+				'COMMAND_CONFIG',
+				`Expected a handler for command ${definition.name}`,
+				{
+					details: { command: definition.name, field: 'execute' },
+				},
+			)
+
+		const execute = binding as (input: unknown, context: HostCommandContext) => unknown
+		const owner = this.ctx
+		const plan = metadata.source.plan(node)
+		const descriptor = Object.freeze({ ...plan.descriptor, node })
 		const lifetime = ownerInvocationLifetime(owner)
 		const observe = this.observeInvocation
 		const gone = () =>
-			Result.err({
-				code: 'PUBLICATION_GONE' as const,
-				message: 'Command ' + descriptor.name + ' is no longer available',
-			})
-		async function invoke(
-			input: Wire<I>,
-			options: HostCommandCall = {},
-			caller?: CommandCaller,
-		): Promise<Result<Wire<O>, CommandFailure>> {
+			Result.err(
+				new PublicationGoneError({
+					message: `Command ${descriptor.name} is no longer available`,
+				}),
+			)
+		async function invoke(input: unknown, options: HostCommandCall = {}) {
 			if (lifetime.closed || !registration.published()) return gone()
 			try {
-				const call = readCall(options)
+				const { signal, deadlineMs, cli, values } = readCommandCall(options)
 				if (lifetime.closed || !registration.published()) return gone()
 				const lease = enterOwnerInvocation(owner)
 				let linked: ReturnType<typeof linkAbortSignals> | undefined
 				try {
-					linked = linkAbortSignals(lease.signal, call.signal, caller?.signal)
-					const run = { ...call, signal: linked.signal! }
-					const handler = handlerFor(caller)
-					if (!observe) return await plan.invoke(input, run, handler)
-					const facts = {
-						node,
-						name: descriptor.name,
-						...(caller && { subjectKey: caller.subjectKey }),
+					const signals = [lease.signal, signal]
+					for (const entry of values) {
+						if (entry.options.signal) signals.push(entry.options.signal(entry.value))
 					}
+					linked = linkAbortSignals(...signals)
+					const run = { signal: linked.signal!, deadlineMs, cli }
+					const dispatch = () =>
+						requireContexts(plan.fields, values) ??
+						plan.invoke(input, run, (decoded, execution) =>
+							executeWithContext(plan.fields, values, execution, (ctx) => execute(decoded, ctx)),
+						)
+					if (!observe) return await dispatch()
+					const facts = { node, name: descriptor.name, get: contextGetter(values) }
 					const start = performance.now()
 					observe(Object.freeze({ ...facts, phase: 'start' }))
-					let outcome: 'ok' | CommandFailure['code'] = 'INTERNAL'
+					let outcome = 'InternalCommandError'
 					try {
-						const result = await plan.invoke(input, run, handler)
-						outcome = result.isOk() ? 'ok' : result.error.code
+						const result = await dispatch()
+						outcome = result.isOk() ? 'ok' : result.error._tag
 						return result
 					} finally {
 						observe(
@@ -270,21 +228,20 @@ export class CommandsService {
 					lease.dispose()
 				}
 			} catch (cause) {
-				return Result.err({ code: 'INTERNAL', message: 'Command invocation failed', cause })
+				return Result.err(new InternalCommandError({ message: 'Command invocation failed', cause }))
 			}
 		}
 		const registration = this.#directory.register(owner, {
 			descriptor,
-			execute: (input, run, caller) => invoke(input as Wire<I>, run, caller),
+			definition: metadata.source,
+			execute: invoke,
 		})
 		return Object.freeze({
 			name: descriptor.name,
 			descriptor,
 			dispose: registration.dispose,
 			[Symbol.dispose]: registration.dispose,
-			...(access.kind === 'plain' && {
-				execute: (input: Wire<I>, run?: HostCommandCall) => invoke(input, run),
-			}),
+			execute: invoke,
 		})
 	}
 
@@ -294,32 +251,30 @@ export class CommandsService {
 	subscribe(listener: (revision: number) => void | Promise<void>): () => void {
 		return this.#directory.subscribe(listener)
 	}
+	execute<
+		I extends ObjectSchema,
+		O extends Schema,
+		C extends ContextSpec,
+		E extends AnyTaggedError,
+	>(
+		target: CommandDef<I, O, C, E>,
+		input: Wire<NoInfer<I>>,
+		...call: ContextCallArgs<NoInfer<C>>
+	): Promise<Result<ReadonlyWire<Wire<O>>, CommandFailure | E>>
 	execute(
 		target: CommandTarget,
 		input: unknown,
-		run?: HostCommandCall,
-	): Promise<Result<unknown, CommandFailure>> {
-		return this.#directory.execute(target, input, run)
-	}
-}
-
-function compileHostCommand<I extends ObjectSchema, O extends Schema>(
-	node: PluginNodeAddress,
-	definition: Contract<I, O>,
-	access: HostCommandDescriptor['access'],
-) {
-	try {
-		const plan = preparePublishedCommand<I, O, HostCommandContext>(definition)
-		assertCommandAccess(definition.name, access, plan.descriptor.inputSchema)
-		return plan
-	} catch (cause) {
-		if (!(cause instanceof CommandError) || cause.code !== 'COMMAND_CONFIG') throw cause
-		const reference = formatPluginNodeReference(node)
-		const command = definition.name
-		throw new CommandError('COMMAND_CONFIG', cause.publicMessage, {
-			message: reference + ' / ' + command + ': ' + cause.message,
-			details: { ...cause.details, node: reference, command },
-			cause,
-		})
+		call?: HostCommandCall,
+	): Promise<Result<unknown, AnyTaggedError>>
+	async execute(target: CommandTarget | AnyCommandDef, input: unknown, call?: HostCommandCall) {
+		const definition = readCommandDefinition(target)
+		if (definition)
+			return this.#directory.execute(
+				{ node: target.node, name: target.name },
+				input,
+				call,
+				definition.source,
+			)
+		return this.#directory.execute(target as CommandTarget, input, call)
 	}
 }

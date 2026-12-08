@@ -7,7 +7,7 @@ const fromCommands = createRequire(new URL('../../packages/commands/package.json
 const fromWorkbench = createRequire(
 	new URL('../../packages/workbench/package.json', import.meta.url),
 )
-const { defineCommand, Result } = fromCommands('@pluxel/commands')
+const { CommandRejectedError, defineCommand, Result } = fromCommands('@pluxel/commands')
 const { Type, obj } = fromCommands('@pluxel/commands/typebox')
 const { compileCommandExports, readCommandFailure } = fromCommands('@pluxel/commands/capnweb')
 const { newHttpBatchRpcSession, newWebSocketRpcSession, nodeHttpBatchRpcResponse } =
@@ -23,7 +23,7 @@ const resolve = defineCommand({
 		calls.push('resolve')
 		if (query === '虹桥') return Result.ok({ city: '上海' })
 		if (query === '海口') return Result.ok({ city: '海口' })
-		return Result.err({ code: 'REJECTED', reason: 'unknown_place', message: '查无此地' })
+		return Result.err(new CommandRejectedError({ reason: 'unknown_place', message: '查无此地' }))
 	},
 })
 const forecast = defineCommand({
@@ -123,7 +123,7 @@ try {
 	)
 	assert.equal(posts, 2)
 	assert.deepEqual(calls.splice(0), ['resolve'])
-	console.log('HTTP batch: 1 POST, REJECTED/unknown_place, 0 downstream handlers')
+	console.log('HTTP batch: 1 POST, CommandRejectedError/unknown_place, 0 downstream handlers')
 
 	using session = newWebSocketRpcSession(`ws://${host}`)
 	assert.deepEqual(await coldWeatherAdvice(session, '虹桥'), { item: '外套' })

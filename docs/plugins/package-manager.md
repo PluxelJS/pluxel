@@ -196,12 +196,12 @@ if (prepared.isErr()) throw new Error(prepared.error.message)
 return prepared.value
 ```
 
-| 成员                          | 成功交付的值                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------- |
-| `package.prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `REJECTED`，`reason` 为 `prepare_failed`。 |
-| `package.confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。          |
-| `package.install({ specs })`  | 单步安装的逐项结果。                                                                |
-| `package.remove({ specs })`   | 撤回受管入口的逐项结果。                                                            |
+| 成员                          | 成功交付的值                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| `package.prepare({ specs })`  | 可审核的安装计划。无法生成计划时命令返回 `CommandRejectedError`，`reason` 为 `prepare_failed`。 |
+| `package.confirm({ planId })` | 与 `confirmInstall(planId)` 相同的确认回执，含已发布、已撤回和失败的项目。                      |
+| `package.install({ specs })`  | 单步安装的逐项结果。                                                                            |
+| `package.remove({ specs })`   | 撤回受管入口的逐项结果。                                                                        |
 
 后三个成员交付的回执都有自己的 `ok`、`succeeded` 和 `failed`。收到回执后按项核对是否生效。若确认请求已发出却丢失响应，先通过插件的 `snapshot()` 或 Workbench 查询当前安装与入口状态。计划一旦被消费，重发同一 ID 会得到 `ok: false` 的确认回执，失败项的 `code` 为 `INVALID_PLAN`。
 

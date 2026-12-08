@@ -12,17 +12,19 @@ import {
 	ownerInvocationLifetime,
 } from '@pluxel/core/internal'
 import type { CorePluginLifecycleHooks } from '@pluxel/core/host'
-import { CommandError, Result, type CommandFailure } from '@pluxel/commands'
+import type { AnyTaggedError } from '@pluxel/core/better-result'
+import { CommandError, CommandNotFoundError, PublicationGoneError, Result } from '@pluxel/commands'
 import { sameJsonFact, type PublishedCommandDescriptor } from '@pluxel/commands/internal'
-import type { CommandCaller, HostCommandCall } from './operation'
+import type { HostCommandCall } from './context'
+import type { commandDefinitionBrand } from './definition'
 
 export interface CommandTarget {
 	readonly node: PluginNodeAddress
 	readonly name: string
+	readonly [commandDefinitionBrand]?: never
 }
 
 export interface HostCommandDescriptor extends PublishedCommandDescriptor {
-	readonly access: NonNullable<PublishedCommandDescriptor['access']>
 	readonly node: PluginNodeAddress
 }
 
@@ -59,11 +61,8 @@ export function visitNodeDescriptors(
 
 type Member = {
 	readonly descriptor: HostCommandDescriptor
-	execute(
-		input: unknown,
-		context?: HostCommandCall,
-		caller?: CommandCaller,
-	): Promise<Result<unknown, CommandFailure>>
+	readonly definition: object
+	execute(input: unknown, context?: HostCommandCall): Promise<Result<unknown, AnyTaggedError>>
 }
 
 type Members = Map<string, Member>
@@ -133,8 +132,8 @@ export class CommandDirectory {
 		target: CommandTarget,
 		input: unknown,
 		context: HostCommandCall = {},
-		caller?: CommandCaller,
-	): Promise<Result<unknown, CommandFailure>> {
+		definition?: object,
+	): Promise<Result<unknown, AnyTaggedError>> {
 		let address: PluginNodeAddress
 		let name: string
 		try {
@@ -142,14 +141,21 @@ export class CommandDirectory {
 			name = target.name
 			if (typeof name !== 'string' || !name) throw new TypeError('Invalid command name')
 		} catch {
-			return Result.err({ code: 'COMMAND_NOT_FOUND', message: 'Invalid command target' })
+			return Result.err(new CommandNotFoundError({ message: 'Invalid command target' }))
 		}
 		const member = this.#published.get(pluginNodeIndexKey(address))?.get(name)
-		if (member) return member.execute(input, context, caller)
-		return Result.err({
-			code: 'COMMAND_NOT_FOUND',
-			message: `No command ${name} on ${formatPluginNodeReference(address)}`,
-		})
+		if (member) {
+			if (definition && member.definition !== definition)
+				return Result.err(
+					new PublicationGoneError({ message: 'Command definition is no longer current' }),
+				)
+			return member.execute(input, context)
+		}
+		return Result.err(
+			new CommandNotFoundError({
+				message: `No command ${name} on ${formatPluginNodeReference(address)}`,
+			}),
+		)
 	}
 
 	register(owner: Context, member: Member) {

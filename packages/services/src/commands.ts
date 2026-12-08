@@ -6,13 +6,25 @@ import { CommandsService, type CommandInvocationEvent } from './commands/service
 import { CommandDirectory } from './commands/directory'
 
 export { Commands } from './commands/token'
-export { selectCommandExports, type CommandExportRule } from './commands/exports'
+export { defineCommands, type CommandDef, type CommandGroup } from './commands/definition'
+export {
+	selectCommandExports,
+	type CommandExportRule,
+	type StaticCommandExportRule,
+} from './commands/exports'
+export {
+	defineCommandContext,
+	type CommandContextEntry,
+	type CommandContextKey,
+	type HostCommandCall,
+	type HostCommandContext,
+} from './commands/context'
 export type {
 	CommandsService,
 	CommandInvocationEvent,
 	HostCommandRegistration,
+	HostCommandRegistrations,
 } from './commands/service'
-export type { HostCommandCall, HostCommandContext } from './commands/operation'
 export type {
 	CommandTarget,
 	HostCommandDescriptor,

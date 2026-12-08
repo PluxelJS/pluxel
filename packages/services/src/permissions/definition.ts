@@ -199,6 +199,9 @@ export interface SubjectDefinition<Value extends ScopeValue> {
 export interface ScopeDefMeta {
 	readonly codec: ScopeCodec
 	readonly owner: (() => ResolvedOwner) | undefined
+	readonly scopeId: () => string
+	lastCatalog?: object
+	lastRecord?: unknown
 }
 
 export interface ActionDefMeta {

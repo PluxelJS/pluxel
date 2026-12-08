@@ -15,7 +15,8 @@ import { cloneJsonValue } from '../internal/json'
 import { assertCommandWireSchema } from '../wire-schema'
 import { assertRpcMethodName } from './export'
 import { commandAnnotations } from '../internal/annotations'
-import { assertCommandAccess } from '../internal/command-access'
+import { assertRequiredContexts } from '../internal/required-contexts'
+import { InputValidationError } from '../failures'
 import { compileWireSchema } from '../schema'
 import { rejected } from './capnweb'
 import { readCommandManifest, type CommandManifestEntry } from './manifest'
@@ -47,10 +48,9 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 			'description',
 			'inputSchema',
 			'outputSchema',
-			'rejectionDetailsSchema',
 			'cli',
 			'annotations',
-			'access',
+			'requiredContexts',
 			'contractHash',
 		])
 		const { group, method } = member
@@ -60,7 +60,7 @@ function mountMembers(members: readonly CommandManifestEntry[]): Map<string, Gro
 		assertCommandWireSchema(member.inputSchema, label, 'input')
 		assertCommandWireSchema(member.outputSchema, label, 'output')
 		if (member.annotations !== undefined) commandAnnotations(member.annotations)
-		assertCommandAccess(label, member.access, member.inputSchema)
+		assertRequiredContexts(member.requiredContexts, label)
 		if (member.cli !== undefined)
 			checkFields(label, 'cli', member.cli, ['routes', 'options', 'positionals', 'tail'])
 		const layout = compileMount({ ...member, name: method }, undefined, [group, method])
@@ -250,11 +250,12 @@ export function createRemoteCommandCli(
 						}
 						const checked = validator.validateInput(candidate)
 						if (checked.ok !== true)
-							throw rejected({
-								code: 'INPUT_VALIDATION',
-								message: 'Invalid command input',
-								issues: checked.issues,
-							})
+							throw rejected(
+								new InputValidationError({
+									message: 'Invalid command input',
+									issues: checked.issues,
+								}),
+							)
 					}
 					return useTransport<DynamicApi, unknown>(connection, async (api) => {
 						const output = await api[group]![method]!(candidate)

@@ -1,25 +1,18 @@
 export * as definePerm from './permissions/define.mjs'
 export { createContext } from './permissions/context'
-export { bindCommandCaller } from './permissions/command-caller'
-export type { ProtectedOperation } from './permissions/operation'
+export { permContext } from './permissions/command-context'
+export type { CommandContextEntry, CommandContextKey } from './internal/call-context'
 export { allOf } from './permissions/scope-key'
 export { formatScopeId, parseScopeId } from './permissions/definition'
 export type {
 	ActionDef,
 	ActionEffect,
 	ActionPatternDef,
-	ActionTableDef,
 	PermissionText,
-	PluginActionInput,
-	PluginActionTableInput,
 	PluginOwnerTarget,
 	PluginPermissionDeclaration,
 	ScopeAddress,
 	ScopeDef,
-	ScopeInput,
-	ScopeOptions,
-	ScopeTableDef,
-	ScopeTableInput,
 	SubjectDefinition,
 } from './permissions/definition'
 export type { ScopeCodecName, ScopeType, ScopeValue, ScopeValueFor } from './permissions/codec'

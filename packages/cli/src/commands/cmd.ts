@@ -278,18 +278,19 @@ export async function runCommandCli(argv: readonly string[]): Promise<void> {
 		const output = await call.invoke(request)
 		process.stdout.write(JSON.stringify(output) + '\n')
 	} catch (error) {
-		const failure = readCommandFailure(error) ?? {
-			code:
-				error instanceof CommandError
-					? error.code
-					: error instanceof Error && error.name === 'TimeoutError'
-						? 'TIMEOUT'
-						: 'COMMAND_CLI',
-			message: error instanceof Error ? error.message : 'Command failed',
-			...(error instanceof CommandError && error.details ? { details: error.details } : {}),
-		}
+		const message = error instanceof Error ? error.message : 'Command failed'
+		const failure =
+			readCommandFailure(error) ??
+			(error instanceof Error && error.name === 'TimeoutError'
+				? { _tag: 'TimeoutError', message }
+				: {
+						code: error instanceof CommandError ? error.code : 'COMMAND_CLI',
+						message,
+						...(error instanceof CommandError && error.details ? { details: error.details } : {}),
+					})
+		const kind = '_tag' in failure ? failure._tag : failure.code
 		process.stderr.write(
-			flags.has('--json') ? JSON.stringify(failure) + '\n' : `${failure.code} ${failure.message}\n`,
+			flags.has('--json') ? JSON.stringify(failure) + '\n' : `${kind} ${failure.message}\n`,
 		)
 		process.exitCode = 1
 	}

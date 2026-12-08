@@ -49,47 +49,49 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 	)
 })
 
-it('pins the action and resource to the method contract and validates them on import', async () => {
-	const access = {
-		kind: 'permission' as const,
-		definition: '@example/notes',
-		action: 'notes.read',
-		scope: { key: 'note.id', fromInput: 'id' },
-	}
-	const manifest = (action: typeof access) =>
-		createCommandManifest({ notes: { read: { ...descriptor, access: action } } })
-	const first = await manifest(access)
-	const next = await manifest({ ...access, action: 'notes.edit' })
-	expect(first.schemaVersion).toBe(2)
+it('pins required contexts to the method contract and validates canonical metadata on import', async () => {
+	const manifest = (requiredContexts: readonly string[]) =>
+		createCommandManifest({ notes: { read: { ...descriptor, requiredContexts } } })
+	const first = await manifest(['request.origin', 'account.session', 'account.session'])
+	const next = await manifest(['request.origin', 'account.session', 'application.tenant'])
+	const reordered = await manifest(['account.session', 'request.origin'])
+	const withoutContexts = await manifest([])
+	expect(first.schemaVersion).toBe(3)
+	expect(first.commands[0]?.requiredContexts).toEqual(['account.session', 'request.origin'])
+	expect(reordered.digest).toBe(first.digest)
+	expect(withoutContexts.commands[0]).not.toHaveProperty('requiredContexts')
 	expect(diffCommandExports(first, next)).toMatchObject({
 		compatible: false,
 		changes: [{ kind: 'contract-changed' }],
 	})
 	expect(next.digest).not.toBe(first.digest)
 	expect(await readCommandManifest(JSON.parse(JSON.stringify(first)))).toEqual(first)
-	await expect(readCommandManifest({ ...first, schemaVersion: 1 })).rejects.toThrow('version 2')
-	const command = {
-		...first.commands[0],
-		access: { ...access, scope: { key: 'note.id', fromInput: 'unknown' } },
-	}
-	await expect(readCommandManifest({ ...first, commands: [command] })).rejects.toThrow(
-		'required input field',
-	)
+	await expect(readCommandManifest({ ...first, schemaVersion: 2 })).rejects.toThrow('version 3')
 	await expect(
 		readCommandManifest({
 			...first,
-			commands: [{ ...first.commands[0], access: { kind: 'plain', action: 'notes.read' } }],
+			commands: [{ ...first.commands[0], requiredContexts: ['request.origin', 'account.session'] }],
 		}),
-	).rejects.toThrow('access fields')
+	).rejects.toThrow('sorted unique context names')
+	await expect(
+		readCommandManifest({
+			...first,
+			commands: [{ ...first.commands[0], requiredContexts: ['account.session'] }],
+		}),
+	).rejects.toThrow('digest or method hashes')
+	await expect(manifest([' '])).rejects.toThrow('nonempty context name')
 })
 
 it('rewrites named references for MCP object tools and detects normalization conflicts', async () => {
-	const manifest = await createCommandManifest({ 'notes.all': { 'read one': descriptor } })
+	const manifest = await createCommandManifest({
+		'notes.all': { 'read one': { ...descriptor, requiredContexts: ['account.session'] } },
+	})
 	const [projected] = projectCommandTools(manifest)
 	expect(projected).toMatchObject({
 		group: 'notes.all',
 		method: 'read one',
 		wrapOutput: true,
+		requiredContexts: ['account.session'],
 		tool: {
 			name: 'notes_all_read_one',
 			annotations: { readOnlyHint: true },

@@ -43,14 +43,6 @@ export class ActionHandle implements Perm.Handle {
 		return new ActionHandle(owner, action).#registration
 	}
 
-	static read(owner: object, handle: Perm.Handle): ActionRegistration {
-		if (typeof handle === 'object' && handle !== null && #registration in handle) {
-			const registration = handle.#registration
-			if (registration.owner === owner) return registration
-		}
-		throw new TypeError('Permission handle must belong to the calling Plugin generation')
-	}
-
 	static readOwn(owner: object, target: unknown): ActionRegistration | undefined {
 		if (typeof target === 'object' && target !== null && #registration in target) {
 			const registration = (target as ActionHandle).#registration

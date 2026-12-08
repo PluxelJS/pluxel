@@ -52,15 +52,6 @@ export const Type: Pick<
 	| 'Union'
 	| 'Unknown'
 > = new JsonTypeBuilder()
-export type {
-	Static,
-	StaticDecode,
-	StaticEncode,
-	TAnySchema,
-	TProperties,
-	TSchema,
-} from '@sinclair/typebox'
-
 /** Build an object schema that rejects undeclared properties. */
 export function obj<P extends TProperties>(
 	properties: P,

@@ -59,8 +59,11 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** Clones a JSON value without the coercions and data loss of JSON.stringify(). */
-export function cloneJsonValue(value: unknown, options?: { ignoreSymbols?: boolean }): unknown {
-	return walk(value, [], new WeakSet<object>(), true, options?.ignoreSymbols === true)
+export function cloneJsonValue(
+	value: unknown,
+	options?: JsonChecks & { ignoreSymbols?: boolean },
+): unknown {
+	return walk(value, [], new WeakSet<object>(), true, options?.ignoreSymbols === true, options)
 }
 
 type JsonChecks = {

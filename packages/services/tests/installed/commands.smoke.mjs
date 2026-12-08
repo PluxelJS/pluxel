@@ -39,6 +39,30 @@ import { Commands } from '@pluxel/services/control'
 export default ((sdk) => sdk.ctx.service(Commands).snapshot()) satisfies Script
 `,
 )
+const exerciseForecast = `
+	const catalog = ctx.service(Commands)
+	const [forecast] = catalog.snapshot().descriptors
+	if (!forecast) throw new Error('Forecast command is unavailable')
+	const missing = await catalog.execute(forecast, { city: 'Taipei' }, { signal })
+	if (missing.isOk() || missing.error._tag !== 'ContextRequiredError')
+		throw new Error('Expected a required context failure before invoking the forecast')
+	const context = [permContext.of(createContext('user:weather'))]
+	const result = await catalog.execute(forecast, { city: 'Taipei' }, { signal, context })
+	if (result.isErr()) throw result.error
+	if (result.value !== 18) throw new Error('Unexpected forecast')
+`
+const localCheckFile = join(root, 'forecast.ts')
+await writeFile(
+	localCheckFile,
+	`import type { Script } from '@pluxel/agent-sdk/host'
+import { Commands } from '@pluxel/services/control'
+import { createContext, permContext } from '@pluxel/services/permissions'
+export default (async ({ ctx }, { signal }) => {
+${exerciseForecast}
+	return result.value
+}) satisfies Script
+`,
+)
 const forecastFile = join(root, 'weather.mjs')
 await writeFile(
 	forecastFile,
@@ -46,19 +70,25 @@ await writeFile(
 import { __setPluginDefinition } from '@pluxel/core/toolchain'
 import { Result } from '@pluxel/commands'
 import { obj, Type } from '@pluxel/commands/typebox'
-import { Commands } from '@pluxel/services/commands'
+import { Commands, defineCommands } from '@pluxel/services/commands'
+import { permContext } from '@pluxel/services/permissions'
 export class Weather extends BasePlugin {
 	init() {
-		this.ctx.service(Commands).register({
-			name: 'forecast', description: 'Forecast a city.',
-			input: obj({ city: Type.String() }), output: Type.Number(),
-			cli: {positionals:['city']}, execute: () => Result.ok(18),
+		this.ctx.service(Commands).register(weatherCommands.forecast, (_input, { caller, signal }) => {
+			if (caller.subjectKey !== 'user:weather' || caller.signal !== signal) throw new Error('Invalid call context')
+			return Result.ok(18)
 		})
 	}
 }
 Plugin()(Weather)
 __setPluginDefinition(Weather, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kind: 'plugin',
 	definition: { entry: { kind: 'source-entry', sourceSpace: 'weather-test', path: 'weather.mjs' }, exportName: 'Weather' },
+})
+const weatherCommands = defineCommands.plugin(Weather, {
+	forecast: {
+		description: 'Forecast a city.', input: obj({ city: Type.String() }), output: Type.Number(),
+		cli: { positionals: ['city'] }, context: { caller: permContext },
+	},
 })`,
 )
 await writeFile(
@@ -112,6 +142,13 @@ assert.deepEqual(
 	weather.run.value.descriptors.map(({ name, node }) => [name, node.definition.exportName]),
 	[['forecast', 'Weather']],
 )
+assert.deepEqual(weather.run.value.descriptors[0].requiredContexts, ['permissions.context'])
+const forecast = await runScript({
+	target: { ...selection, instance: first.instanceId },
+	file: localCheckFile,
+})
+assert.equal(forecast.run.state, 'succeeded', JSON.stringify(forecast.run))
+assert.equal(forecast.run.value, 18)
 const empty = await local(second)
 assert.equal(empty.run.state, 'succeeded', JSON.stringify(empty.run))
 assert.equal(empty.run.instanceId, second.instanceId)
@@ -123,12 +160,17 @@ await writeFile(
 	`import { defineHostApplication } from '@pluxel/host'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
+import { Commands } from '@pluxel/services/commands'
+import { createContext, permContext } from '@pluxel/services/permissions'
 import { Weather } from './weather.mjs'
 export default defineHostApplication(async startup => ({
 	plugins: [{ plugin: Weather, autoStart: true }],
 	services: await servicesPreset(startup, { workbench: false, managementHttp: { scripts: true } }),
 	document: false,
 	async launch({ host }) {
+		const { ctx } = host
+		const signal = new AbortController().signal
+${exerciseForecast}
 		const listener = await listenElysia(host, {hostname:'127.0.0.1', port:0})
 		process.send('http://127.0.0.1:' + listener.address.port)
 	}

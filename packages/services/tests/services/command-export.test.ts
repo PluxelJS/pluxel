@@ -10,7 +10,7 @@ import { nodeHttpBatchRpcResponse } from 'capnweb'
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
 import { createHost } from '@pluxel/host'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { Result } from '@pluxel/commands'
+import { ForbiddenError, Result } from '@pluxel/commands'
 import {
 	compileCommandExports,
 	discoverCommandManifest,
@@ -21,45 +21,58 @@ import { Type, obj } from '@pluxel/commands/typebox'
 import {
 	Commands,
 	commands,
+	defineCommandContext,
+	defineCommands,
 	selectCommandExports,
 	type CommandCatalogSnapshot,
 	type CommandExportRule,
 } from '@pluxel/services/commands'
-import { bindCommandCaller, createContext } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
+
+const reportReader = defineCommandContext<string>('reports.reader', {
+	validate(value) {
+		if (typeof value !== 'string') throw new TypeError('Expected a reader identifier')
+	},
+})
 
 @Plugin({ forkable: true })
 class Reports extends BasePlugin {
 	init() {
-		const directory = this.ctx.service(Commands)
-		directory.register({
-			name: 'read',
-			description: 'Read a report',
-			input: obj({ id: Type.String() }),
-			output: obj({ text: Type.String() }),
-			executeAs: (subjectKey, { id }) =>
+		this.ctx.service(Commands).register(reportCommands, {
+			read: ({ id }, { reader }) =>
 				id === 'private'
-					? Result.err({ code: 'FORBIDDEN', message: 'Private report' })
-					: Result.ok({ text: subjectKey + '/' + id }),
-		})
-		directory.register({
-			name: 'size',
-			description: 'Measure a report',
-			input: obj({ text: Type.String() }),
-			output: Type.Integer(),
-			execute: ({ text }) => Result.ok(text.length),
-		})
-		directory.register({
-			name: 'erase',
-			description: 'Delete a report',
-			input: obj({}),
-			output: Type.Null(),
-			execute: () => Result.ok(null),
+					? Result.err(new ForbiddenError({ message: 'Private report' }))
+					: Result.ok({ text: reader + '/' + id }),
+			size: ({ text }) => Result.ok(text.length),
+			erase: () => Result.ok(null),
 		})
 	}
 }
 
-it('uses a package generated from the script snapshot to pipeline calls to a real Host', async () => {
+const reportCommands = defineCommands.plugin(Reports, {
+	read: {
+		description: 'Read a report',
+		input: obj({ id: Type.String() }),
+		output: obj({ text: Type.String() }),
+		context: { reader: reportReader },
+	},
+	size: {
+		description: 'Measure a report',
+		input: obj({ text: Type.String() }),
+		output: Type.Integer(),
+	},
+	erase: {
+		description: 'Delete a report',
+		input: obj({}),
+		output: Type.Null(),
+	},
+})
+
+it('uses a package generated from static definitions to pipeline calls to a real Host', async () => {
+	const readerExports = selectCommandExports([
+		{ group: 'reports', members: { read: reportCommands.read, size: reportCommands.size } },
+	])
+	const offlineManifest = await createCommandManifest(readerExports)
 	await using host = await createHost({
 		plugins: [{ plugin: Reports, autoStart: true }],
 		services: [commands()],
@@ -98,11 +111,11 @@ it('uses a package generated from the script snapshot to pipeline calls to a rea
 			return
 		}
 		posts++
-		const invoke = bindCommandCaller(catalog, createContext(session.subjectKey))
+		const context = [reportReader.of(session.subjectKey)]
 		const target = publication.openSession(
 			(command, input, { signal }) => {
 				calls.push(command.name)
-				return invoke(command, input, { signal })
+				return catalog.execute(command, input, { signal, context })
 			},
 			{
 				current: () =>
@@ -112,16 +125,21 @@ it('uses a package generated from the script snapshot to pipeline calls to a rea
 		void nodeHttpBatchRpcResponse(req, res, target, { onSendError: sanitizeCommandRpcError })
 	})
 	try {
-		await writeCommandPackage(exportsFor('reader'), { name: 'app-commands', out })
+		await writeCommandPackage(readerExports, { name: 'app-commands', out })
 		const manifest = JSON.parse(await readFile(join(out, 'package.json'), 'utf8'))
 		const published = JSON.parse(
 			await readFile(join(out, manifest.exports['./commands.json']), 'utf8'),
 		)
-		expect(published).toEqual(readerReview.manifest)
+		expect(published).toEqual(offlineManifest)
+		expect(offlineManifest).toEqual(readerReview.manifest)
 		expect(
-			published.commands.map((entry: { access: { kind: string } }) => entry.access.kind),
-		).toEqual(['caller', 'plain'])
-		expect(await readFile(join(out, manifest.types), 'utf8')).toContain('Requires a bound caller.')
+			published.commands.map(
+				(entry: { requiredContexts?: readonly string[] }) => entry.requiredContexts,
+			),
+		).toEqual([['reports.reader'], undefined])
+		expect(await readFile(join(out, manifest.types), 'utf8')).toContain(
+			'Requires context: reports.reader',
+		)
 		expect(published.commands.map((entry: { method: string }) => entry.method)).toEqual([
 			'read',
 			'size',
@@ -153,7 +171,7 @@ async function measure(id: string): Promise<number> {
 	return await reports.size({ text: first.text })
 }
 console.log(String(await measure('weekly')))
-try { await measure('private') } catch (error) { console.log((error as { commandFailure: { code: string } }).commandFailure.code) }
+try { await measure('private') } catch (error) { console.log((error as { commandFailure: { _tag: string } }).commandFailure._tag) }
 using api = newHttpBatchRpcSession<AppCommands>(request())
 const reports = api.reports
 try {
@@ -181,7 +199,7 @@ try {
 		const { stdout } = await promisify(execFile)(process.execPath, ['consumer.mts'], { cwd: root })
 		expect(stdout.trim().split('\n')).toEqual([
 			String('job:reader/weekly'.length),
-			'FORBIDDEN',
+			'ForbiddenError',
 			'unavailable',
 		])
 		expect(posts).toBe(4)
@@ -191,6 +209,23 @@ try {
 		await new Promise<void>((done) => server.close(() => done()))
 		await rm(root, { recursive: true, force: true })
 	}
+})
+
+it('selects a static command group and a particular fork before a Host starts', async () => {
+	const west = Reports.nodeAddress('west')
+	const selected = selectCommandExports([
+		{ group: 'reports', members: reportCommands },
+		{ group: 'regional', members: { measure: reportCommands.size.on(west) } },
+	])
+	expect(Object.keys(selected.reports!).sort()).toEqual(['erase', 'read', 'size'])
+	expect(selected.regional?.measure).toMatchObject({
+		node: parsePluginNodeAddress(west),
+		name: 'size',
+	})
+	const manifest = await createCommandManifest(selected)
+	expect(manifest.commands.find(({ method }) => method === 'read')?.requiredContexts).toEqual([
+		'reports.reader',
+	])
 })
 
 it('rejects invalid export rules even when the selected node is offline', () => {

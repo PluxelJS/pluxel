@@ -40,15 +40,10 @@ import type { Perm } from './token.ts'
 export type {
 	ActionDef,
 	ActionPatternDef,
-	ActionTableDef,
 	PermissionText,
-	PluginActionInput,
 	PluginOwnerTarget,
 	PluginPermissionDeclaration,
 	ScopeDef,
-	ScopeOptions,
-	ScopeTableDef,
-	ScopeTableInput,
 	SubjectDefinition,
 } from './definition.ts'
 
@@ -109,9 +104,12 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 		])
 	}
 	raw.of = (value: ScopeValue): Perm.ScopeEntry =>
-		Object.freeze([def, codec.normalize(value)] as unknown as Perm.ScopeEntry)
+		[def, codec.normalize(value)] as unknown as Perm.ScopeEntry
 
+	let getScopeId: () => string
 	if (resolveOwner) {
+		let cachedScopeId: string | undefined
+		getScopeId = () => (cachedScopeId ??= `${resolveOwner().definitionKey}#${key}`)
 		Object.defineProperties(raw, {
 			definition: {
 				enumerable: true,
@@ -119,10 +117,11 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 			},
 			scopeId: {
 				enumerable: true,
-				get: () => `${resolveOwner().definitionKey}#${key}`,
+				get: getScopeId,
 			},
 		})
 	} else {
+		getScopeId = () => key
 		Object.defineProperties(raw, {
 			definition: {
 				enumerable: true,
@@ -136,7 +135,7 @@ function buildScopeDef<const Key extends string, Type extends ScopeType>(
 	}
 
 	def = Object.freeze(raw) as unknown as ScopeDef<ScopeValueFor<Type>, Key>
-	scopeDefinitions.set(def, { codec, owner: resolveOwner })
+	scopeDefinitions.set(def, { codec, owner: resolveOwner, scopeId: getScopeId })
 	return def
 }
 

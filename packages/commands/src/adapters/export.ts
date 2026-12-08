@@ -1,21 +1,23 @@
 import { RpcPromise, RpcStub, RpcTarget } from 'capnweb'
 import { compileLayout } from '../argv/compile'
-import type { PublishedCommandDescriptor } from '../types'
+import type { CommandExports, ExportedCommand } from '../types'
 import { cloneJsonValue } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
 import { assertCommandWireSchema } from '../wire-schema'
 import { schemaReferences } from '../schema-references'
 import { commandAnnotations } from '../internal/annotations'
-import { assertCommandAccess } from '../internal/command-access'
+import { normalizeRequiredContexts } from '../internal/required-contexts'
 
-export type ExportedCommand<Node = unknown> = PublishedCommandDescriptor & {
-	readonly node: Node
-}
-
-/** Resolved public groups and methods. The deployment supplies its own selection and naming. */
-export type CommandExports<Node = unknown> = Readonly<
-	Record<string, Readonly<Record<string, ExportedCommand<Node>>>>
->
+const descriptorFields = new Set([
+	'node',
+	'name',
+	'description',
+	'inputSchema',
+	'outputSchema',
+	'cli',
+	'annotations',
+	'requiredContexts',
+])
 
 export function assertRpcMethodName(name: string, path: string): void {
 	if (
@@ -58,7 +60,7 @@ export function checkedExports<Node>(
 	members: CommandExports<Node>,
 	options?: { validateCli?: boolean },
 ): CommandExports<Node> {
-	const snapshot = cloneJsonValue(members) as CommandExports<Node>
+	const snapshot = cloneJsonValue(members) as Record<string, Record<string, ExportedCommand<Node>>>
 	const record = (value: unknown): boolean =>
 		!!value && typeof value === 'object' && !Array.isArray(value)
 	if (!record(snapshot)) throw new TypeError('Expected exported command groups')
@@ -79,17 +81,20 @@ export function checkedExports<Node>(
 			)
 				throw new TypeError(`Invalid command descriptor at ${path}`)
 			try {
+				for (const field of Object.keys(command))
+					if (!descriptorFields.has(field))
+						throw new TypeError(`Unknown command descriptor field "${field}"`)
 				for (const field of ['input', 'output'] as const) {
 					const schema = command[`${field}Schema`]
 					assertCommandWireSchema(schema, path, field)
 					checkFields(schema, `${path}.${field}`, field === 'output')
 				}
-				if (command.rejectionDetailsSchema !== undefined) {
-					assertCommandWireSchema(command.rejectionDetailsSchema, path, 'output')
-					checkFields(command.rejectionDetailsSchema, `${path}.rejectionDetails`, true)
-				}
 				if (command.annotations !== undefined) commandAnnotations(command.annotations)
-				assertCommandAccess(path, command.access, command.inputSchema)
+				if (command.requiredContexts !== undefined) {
+					const { requiredContexts, ...descriptor } = command
+					const names = normalizeRequiredContexts(requiredContexts, path)
+					methods[name] = names ? { ...descriptor, requiredContexts: names } : descriptor
+				}
 				if (
 					schemaReferences(command.inputSchema).chain(command.inputSchema).at(-1)?.type !== 'object'
 				)

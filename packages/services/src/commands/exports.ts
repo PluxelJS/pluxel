@@ -6,12 +6,13 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { CommandExports } from '@pluxel/commands/capnweb'
+import type { CommandExports } from '@pluxel/commands/internal'
 import {
 	visitNodeDescriptors,
 	type CommandCatalogSnapshot,
 	type HostCommandDescriptor,
 } from './directory'
+import { describeCommand, type AnyCommandDef } from './definition'
 
 export type CommandExportRule = {
 	/** '*' explicitly exposes every member of each matching node. Otherwise map public to registered names. */
@@ -21,8 +22,50 @@ export type CommandExportRule = {
 	| { readonly forksOf: PluginDefinitionAddress; readonly groupPrefix: string }
 )
 
-/** Select committed methods using explicit node and member rules; unavailable nodes stay absent. */
+export interface StaticCommandExportRule {
+	readonly group: string
+	/** A command group or a map from public method to static command definition. */
+	readonly members: Readonly<Record<string, AnyCommandDef>>
+}
+
+/** Select static contracts for offline generation, or the available members of a committed snapshot. */
 export function selectCommandExports(
+	rules: readonly StaticCommandExportRule[],
+): CommandExports<PluginNodeAddress>
+export function selectCommandExports(
+	snapshot: CommandCatalogSnapshot,
+	rules: readonly CommandExportRule[],
+): CommandExports<PluginNodeAddress>
+export function selectCommandExports(
+	input: CommandCatalogSnapshot | readonly StaticCommandExportRule[],
+	rules?: readonly CommandExportRule[],
+): CommandExports<PluginNodeAddress> {
+	return rules === undefined
+		? selectStatic(input as readonly StaticCommandExportRule[])
+		: selectSnapshot(input as CommandCatalogSnapshot, rules)
+}
+
+function selectStatic(
+	rules: readonly StaticCommandExportRule[],
+): CommandExports<PluginNodeAddress> {
+	const groups = new Map<string, Readonly<Record<string, HostCommandDescriptor>>>()
+	for (const { group, members } of rules) {
+		if (typeof group !== 'string' || !group.trim())
+			throw new TypeError('Expected a nonempty public command group')
+		if (!members || typeof members !== 'object' || Array.isArray(members))
+			throw new TypeError('Expected command definitions keyed by public method')
+		const descriptors = Object.entries(members).map(([method, definition]) => {
+			if (!method.trim()) throw new TypeError('Expected a nonempty public command method')
+			return [method, describeCommand(definition)] as const
+		})
+		if (descriptors.length === 0) continue
+		if (groups.has(group)) throw new TypeError(`Duplicate public command group "${group}"`)
+		groups.set(group, Object.freeze(Object.fromEntries(descriptors)))
+	}
+	return Object.freeze(Object.fromEntries(groups))
+}
+
+function selectSnapshot(
 	snapshot: CommandCatalogSnapshot,
 	rules: readonly CommandExportRule[],
 ): CommandExports<PluginNodeAddress> {
