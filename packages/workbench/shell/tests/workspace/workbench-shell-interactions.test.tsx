@@ -3,7 +3,7 @@
 import { ModalsProvider } from '@mantine/modals'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Actions, DockLocation, TabNode } from 'flexlayout-react'
+import { Actions, BorderNode, DockLocation, TabNode } from 'flexlayout-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppThemeProvider } from '../../src/app/AppThemeProvider'
 import { AppLocaleProvider } from '../../src/app/frames/AppLocaleProvider'
@@ -15,6 +15,7 @@ import { WorkspaceSession } from '../../src/app/workbench/session'
 import { WorkbenchShell } from '../../src/app/workbench/WorkbenchShell'
 import { ACCENT_STORAGE_KEY } from '../../src/theme/accent/accentPresets'
 import { openDocument, prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
+import { controlNode } from '../fixtures/plugin-controls'
 
 vi.mock('../../src/app/log_viewer/LogPreview', () => ({ LogPreview: () => null }))
 vi.mock('../../src/workbench/runtime', () => ({
@@ -37,6 +38,9 @@ vi.mock('../../src/app/log_viewer/LogsPage', () => ({
 }))
 vi.mock('../../src/app/plugins/catalog/PluginCatalog', () => ({
 	PluginCatalog: () => <input aria-label="插件输入" defaultValue="draft" />,
+}))
+vi.mock('../../src/app/workbench/PluginTools', () => ({
+	PluginTool: () => <div data-testid="plugin-tool">插件工具</div>,
 }))
 vi.mock('../../src/app/security/SecurityScreen', () => ({
 	SecurityScreen: () => <input aria-label="安全输入" defaultValue="draft" />,
@@ -315,5 +319,113 @@ describe('native Shell interaction contracts', () => {
 		)!
 		await click(clear)
 		expect(document.querySelector('.mantine-Popover-dropdown')?.textContent).toContain('暂无通知')
+	})
+
+	it('renders clickable notification action buttons that navigate and close the popover', async () => {
+		const { container, navigate } = await workspace()
+		await act(async () => {
+			notifyAndRecord({
+				title: '日志告警',
+				message: '发现新错误',
+				color: 'yellow',
+				action: { label: '查看日志', href: '/logs?level=problems' },
+			})
+			notifyAndRecord({
+				title: '插件异常',
+				message: '示例插件启动失败',
+				color: 'red',
+				action: { label: '查看插件', href: '/plugins/demo' },
+			})
+		})
+		const trigger = container.querySelector<HTMLButtonElement>('[aria-label="通知，2 条未读"]')!
+		await click(trigger)
+		await appear('.mantine-Popover-dropdown')
+		const dropdown = document.querySelector('.mantine-Popover-dropdown')!
+		expect(dropdown.textContent).toContain('查看日志')
+		const actionButton = [...dropdown.querySelectorAll<HTMLButtonElement>('button')].find(
+			(button) => button.textContent === '查看插件',
+		)!
+		expect(actionButton).toBeDefined()
+		expect(trigger.getAttribute('aria-expanded')).toBe('true')
+		await click(actionButton)
+		expect(navigate).toHaveBeenCalledWith('/plugins/demo')
+		expect(trigger.getAttribute('aria-expanded')).toBe('false')
+	})
+
+	it('displays unified contextual shortcut sections in the keyboard help modal', async () => {
+		const { container } = await workspace()
+		await click(container.querySelector<HTMLButtonElement>('.plx-workspace__workspace-menu')!)
+		await appear('.mantine-Menu-dropdown')
+		const helpItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+			(item) => item.textContent?.includes('键盘操作'),
+		)!
+		await click(helpItem)
+		await appear('[role="dialog"]')
+		const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? ''
+		expect(dialogText).toContain('工作区')
+		expect(dialogText).toContain('插件目录')
+		expect(dialogText).toContain('插件配置与详情')
+		expect(dialogText).toContain('日志阅读器')
+		expect(dialogText).toContain('聚焦日志过滤')
+	})
+
+	it('makes left and right borders mutually exclusive on narrow viewports (<= 900px)', async () => {
+		const originalInnerWidth = window.innerWidth
+		Object.defineProperty(window, 'innerWidth', { value: 760, configurable: true })
+		try {
+			const { session, container } = await workspace()
+			const id = await openDocument(session, '/plugins')
+			await act(async () => {
+				session.documents.get(id)!.plugin = controlNode('DemoPlugin')
+				session.notifyContentState()
+			})
+			const leftBorder = () =>
+				session.workbench.model.getNodeById('border_left') as BorderNode | undefined
+			const rightBorder = () =>
+				session.workbench.model.getNodeById('border_right') as BorderNode | undefined
+			await act(async () => {
+				await vi.waitUntil(() => session.panelAvailable('right'))
+			})
+			const leftToggle = container.querySelector<HTMLButtonElement>('[aria-label="左侧导航"]')!
+			const rightToggle = container.querySelector<HTMLButtonElement>('[aria-label="右侧面板"]')!
+			expect(rightToggle.disabled).toBe(false)
+
+			// Ensure left is open and right is closed initially.
+			if ((leftBorder()?.getSelected() ?? -1) < 0) {
+				await click(leftToggle)
+			}
+			expect(leftBorder()!.getSelected()).toBeGreaterThanOrEqual(0)
+			expect(rightBorder()!.getSelected()).toBe(-1)
+
+			// Opening right border on narrow viewport auto-collapses left border.
+			await click(rightToggle)
+			await act(async () => {
+				await vi.waitUntil(() => (rightBorder()?.getSelected() ?? -1) >= 0)
+			})
+			expect(rightBorder()!.getSelected()).toBeGreaterThanOrEqual(0)
+			expect(leftBorder()!.getSelected()).toBe(-1)
+
+			// Opening left border on narrow viewport auto-collapses right border.
+			await click(leftToggle)
+			await act(async () => {
+				await vi.waitUntil(() => (leftBorder()?.getSelected() ?? -1) >= 0)
+			})
+			expect(leftBorder()!.getSelected()).toBeGreaterThanOrEqual(0)
+			expect(rightBorder()!.getSelected()).toBe(-1)
+
+			// On wide viewports (> 900px), both borders may stay open simultaneously.
+			Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true })
+			await click(rightToggle)
+			await act(async () => {
+				await vi.waitUntil(() => (rightBorder()?.getSelected() ?? -1) >= 0)
+			})
+			expect(rightBorder()!.getSelected()).toBeGreaterThanOrEqual(0)
+			expect(leftBorder()!.getSelected()).toBeGreaterThanOrEqual(0)
+		} finally {
+			Object.defineProperty(window, 'innerWidth', {
+				value: originalInnerWidth,
+				configurable: true,
+			})
+		}
 	})
 })

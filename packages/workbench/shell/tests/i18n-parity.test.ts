@@ -63,4 +63,22 @@ describe('workbench i18n message parity', () => {
 			)
 		}
 	})
+
+	it('does not leave hardcoded CJK strings in localized content & shortcut modules', () => {
+		const auditedFiles = [
+			'../src/app/workbench/WorkbenchContentRenderer.tsx',
+			'../src/app/workbench/WorkbenchContentSlots.tsx',
+			'../src/app/workbench/shortcuts.ts',
+		]
+		for (const relativePath of auditedFiles) {
+			const content = readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8')
+			// Strip block and line comments so code comments do not trip the UI literal check.
+			const stripped = content
+				.replaceAll(/\/\*[\s\S]*?\*\//g, '')
+				.replaceAll(/(^|[^:])\/\/.*$/gm, '$1')
+			expect(stripped, `hardcoded CJK literal found in ${relativePath}`).not.toMatch(
+				/[\u4e00-\u9fff]/,
+			)
+		}
+	})
 })

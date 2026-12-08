@@ -10,7 +10,12 @@ import {
 	TextInput,
 	Tooltip,
 } from '@mantine/core'
-import { formatPluginNodeRoute, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import {
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
+	pluginNodeIndexKey,
+	type PluginNodeAddress,
+} from '@pluxel/core'
 import {
 	IconAlertTriangle,
 	IconExternalLink,
@@ -23,7 +28,7 @@ import {
 import { useWorkbenchState } from '@worksplit/react'
 import { useDeferredValue, useMemo, useState, useSyncExternalStore } from 'react'
 import { useOptionalRuntimeManagementClient, type RuntimeLogLine } from '../../runtime'
-import { buildPluginLogsHref } from '../../workbench/paths'
+import { buildLogsHref } from '../router/logsSearch'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { LogDetails } from '../log_viewer/LogDetails'
 import {
@@ -93,9 +98,11 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 
 	const openFullLogs = () => {
 		if (!navigation) return
-		const base = effectiveOwner ? buildPluginLogsHref(effectiveOwner) : '/logs'
-		const separator = base.includes('?') ? '&' : '?'
-		const path = problemsOnly ? `${base}${separator}level=problems` : base
+		const path = buildLogsHref({
+			plugin: effectiveOwner ? formatPluginNodeReference(effectiveOwner) : undefined,
+			level: problemsOnly ? 'problems' : undefined,
+			q: query.trim() || undefined,
+		})
 		navigation.openTab({
 			path,
 			title: effectiveOwner

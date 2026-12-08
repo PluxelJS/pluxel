@@ -7,7 +7,7 @@ import { RuntimeManagementClientProvider } from '@pluxel/services/management/rea
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { extractFormFields } from 'valibot-form'
+import { extractFormFields, stringMeta } from 'valibot-form'
 import * as v from 'valibot'
 import { ManagementQueryProvider } from '../../../src/app/managementQuery'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
@@ -133,6 +133,8 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 		).find((el) => el.textContent?.includes('重试窗口'))
 		expect(matchBtn).toBeDefined()
 		expect(matchBtn?.textContent).toContain('sync / shardB')
+		expect(document.querySelector('.plx-inputClear')).not.toBeNull()
+		expect(document.querySelector('.plx-configTocBar__clearBtn')).toBeNull()
 
 		// Clicking cross-section search result activates the target Part section.
 		await act(async () => matchBtn!.click())
@@ -203,5 +205,187 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 			},
 			{ timeout: 2500 },
 		)
+	})
+
+	it('filters fields to overrides and dirty edits only, and shows an empty state with quick reset', async () => {
+		const fields = extractFormFields(
+			v.object({
+				serviceName: v.pipe(v.optional(v.string()), v.title('服务名称')),
+				timeoutMs: v.pipe(v.optional(v.number()), v.title('超时毫秒')),
+				tls: v.pipe(
+					v.optional(
+						v.object({
+							cert: v.pipe(v.optional(v.string()), v.title('证书路径')),
+							key: v.pipe(v.optional(v.string()), v.title('私钥路径')),
+						}),
+					),
+					v.title('TLS'),
+				),
+				metrics: v.pipe(
+					v.optional(
+						v.object({
+							endpoint: v.pipe(v.optional(v.string()), v.title('指标地址')),
+						}),
+					),
+					v.title('指标'),
+				),
+			}),
+		)
+		const sections = [{ path: [] as readonly string[], fieldName: 'config', fields }]
+		const { container, render } = mount()
+		await render(
+			<ConfigForm
+				owner={owner}
+				displayName="Filterable"
+				snapshot={configSnapshot({ serviceName: 'alpha', tls: { cert: '/etc/a.pem' } })}
+				sections={sections}
+			/>,
+		)
+
+		// Clean single-section dock renders in compact mode.
+		expect(
+			container
+				.querySelector('.plx-pluginWorkbench__configActionDock')
+				?.getAttribute('data-compact'),
+		).toBe('true')
+
+		const filterBtn = [...container.querySelectorAll('button')].find(
+			(btn) => btn.textContent?.trim() === '仅看已覆盖/已修改',
+		)!
+		expect(filterBtn).toBeDefined()
+		expect(filterBtn.getAttribute('aria-pressed')).toBe('false')
+
+		// Enable overrides-only filter: only saved overrides stay visible.
+		await act(async () => filterBtn.click())
+		expect(filterBtn.getAttribute('aria-pressed')).toBe('true')
+		expect(container.querySelector('input[name="serviceName"]')).not.toBeNull()
+		expect(container.querySelector('input[name="tls.cert"]')).not.toBeNull()
+		expect(container.querySelector('input[name="timeoutMs"]')).toBeNull()
+		expect(container.querySelector('input[name="tls.key"]')).toBeNull()
+		expect(container.querySelector('input[name="metrics.endpoint"]')).toBeNull()
+
+		// Disable filter, edit an inherited field, and re-enable: dirty field stays visible.
+		await act(async () => filterBtn.click())
+		const endpointInput = container.querySelector<HTMLInputElement>(
+			'input[name="metrics.endpoint"]',
+		)!
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+				endpointInput,
+				'http://prom:9090',
+			)
+			endpointInput.dispatchEvent(new Event('input', { bubbles: true }))
+			endpointInput.dispatchEvent(new Event('change', { bubbles: true }))
+		})
+		await act(async () => filterBtn.click())
+		expect(container.querySelector('input[name="metrics.endpoint"]')).not.toBeNull()
+		expect(container.querySelector('input[name="serviceName"]')).not.toBeNull()
+		expect(container.querySelector('input[name="tls.cert"]')).not.toBeNull()
+		expect(container.querySelector('input[name="timeoutMs"]')).toBeNull()
+
+		// When a clean section has no overrides at all, show empty message and quick button to disable filter.
+		await render(
+			<ConfigForm
+				owner={owner}
+				displayName="EmptyOverrides"
+				snapshot={configSnapshot({})}
+				sections={[{ path: ['empty'] as readonly string[], fieldName: 'config', fields }]}
+			/>,
+		)
+		const emptyFilterBtn = [...container.querySelectorAll('button')].find(
+			(btn) => btn.textContent?.trim() === '仅看已覆盖/已修改',
+		)!
+		await act(async () => emptyFilterBtn.click())
+		expect(container.textContent).toContain('当前分区没有已覆盖或已修改的字段。')
+		const showAllBtn = container.querySelector<HTMLButtonElement>(
+			'.plx-pluginWorkbench__filterEmpty button',
+		)!
+		expect(showAllBtn).not.toBeNull()
+		await act(async () => showAllBtn.click())
+		expect(emptyFilterBtn.getAttribute('aria-pressed')).toBe('false')
+		expect(container.querySelector('input[name="serviceName"]')).not.toBeNull()
+	})
+
+	it('previews pending field-level diffs in the dirty popover, masking passwords and labeling removals', async () => {
+		const fields = extractFormFields(
+			v.object({
+				destination: v.pipe(v.optional(v.string()), v.title('目标地址')),
+				apiToken: v.pipe(
+					v.optional(v.string()),
+					v.title('访问令牌'),
+					stringMeta({ control: 'password' }),
+				),
+				ignoreScripts: v.pipe(v.optional(v.boolean(), true), v.title('忽略脚本')),
+				tls: v.pipe(
+					v.optional(
+						v.object({
+							cert: v.pipe(v.optional(v.string()), v.title('证书路径')),
+						}),
+					),
+					v.title('TLS'),
+				),
+			}),
+		)
+		const { container, render } = mount()
+		await render(
+			<ConfigForm
+				owner={owner}
+				displayName="DiffPreview"
+				snapshot={configSnapshot({
+					destination: 'on-call',
+					apiToken: 'old-super-secret',
+					ignoreScripts: false,
+				})}
+				sections={[{ path: [] as readonly string[], fieldName: 'config', fields }]}
+			/>,
+		)
+
+		const setInput = async (name: string, value: string) => {
+			const el = container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+				el.dispatchEvent(new Event('input', { bubbles: true }))
+				el.dispatchEvent(new Event('change', { bubbles: true }))
+			})
+		}
+
+		await setInput('destination', 'dispatch')
+		await setInput('apiToken', 'new-super-secret')
+		await setInput('tls.cert', '/etc/tls/cert.pem')
+		const inheritRadio = container.querySelector<HTMLInputElement>(
+			'input[name="ignoreScripts"][value="inherit"]',
+		)!
+		await act(async () => inheritRadio.click())
+
+		// Open dirty changes preview popover.
+		const dirtyTrigger = container.querySelector<HTMLButtonElement>(
+			'.plx-pluginWorkbench__dirtyTrigger',
+		)!
+		expect(dirtyTrigger).not.toBeNull()
+		await act(async () => dirtyTrigger.click())
+
+		const popover = document.querySelector('.plx-pluginWorkbench__dirtyPopover')
+		expect(popover).not.toBeNull()
+		expect(popover?.textContent).toContain('未保存变更预览')
+		expect(popover?.textContent).toContain('4 项变更')
+		expect(popover?.textContent).toContain('destination')
+		expect(popover?.textContent).toContain('"on-call"')
+		expect(popover?.textContent).toContain('"dispatch"')
+		expect(popover?.textContent).toContain('tls.cert')
+		expect(popover?.textContent).toContain('继承/未设置')
+		expect(popover?.textContent).toContain('"/etc/tls/cert.pem"')
+		expect(popover?.textContent).toContain('ignoreScripts')
+		expect(popover?.textContent).toContain('恢复继承')
+		// Password values must be masked and never expose raw secret text.
+		expect(popover?.textContent).toContain('apiToken')
+		expect(popover?.textContent).toContain('••••••••')
+		expect(popover?.textContent).not.toContain('old-super-secret')
+		expect(popover?.textContent).not.toContain('new-super-secret')
+
+		// Undo button inside popover resets the dirty section.
+		const undoBtn = popover?.querySelector<HTMLButtonElement>('button[aria-label^="撤销"]')
+		expect(undoBtn).not.toBeNull()
+		await act(async () => undoBtn!.click())
+		expect(container.querySelector('.plx-pluginWorkbench__dirtyTrigger')).toBeNull()
 	})
 })

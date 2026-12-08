@@ -45,18 +45,26 @@ export function workbenchShortcutItems(locale: Locale = baseLocale) {
 	] as const
 }
 
-export const CATALOG_SHORTCUT_ITEMS = [
-	['/', '聚焦搜索'],
-	['Ctrl/⌘ + F', '聚焦搜索'],
-	['Esc', '按顺序关闭帮助、清空选择、重置搜索与筛选'],
-	['Alt + 1 / 2 / 3', '切换运行中 / 停止 / 禁用过滤'],
-	['↑ / ↓', '切换当前焦点项'],
-	['Shift + ↑ / ↓', '连续选择'],
-	['Enter', '打开当前焦点插件'],
-	['Space', '切换当前项选择状态'],
-	['Ctrl/⌘ + A', '全选当前可见插件'],
-	['M / U', '移动到已注册分类、移回未分组'],
-] as const
+const CATALOG_HOTKEY_LABELS = {
+	focusSearch: formatForDisplay('Mod+F'),
+	selectAll: formatForDisplay('Mod+A'),
+}
+
+export function catalogShortcutItems(locale: Locale = baseLocale) {
+	const options = { locale }
+	return [
+		['/', m['keyboard.catFocusSearch']({}, options)],
+		[CATALOG_HOTKEY_LABELS.focusSearch, m['keyboard.catFocusSearch']({}, options)],
+		['Esc', m['keyboard.catEsc']({}, options)],
+		['Alt + 1 / 2 / 3', m['keyboard.catStatusFilter']({}, options)],
+		['↑ / ↓', m['keyboard.catMoveFocus']({}, options)],
+		['Shift + ↑ / ↓', m['keyboard.catRangeSelect']({}, options)],
+		['Enter', m['keyboard.catOpenPlugin']({}, options)],
+		['Space', m['keyboard.catToggleSelect']({}, options)],
+		[CATALOG_HOTKEY_LABELS.selectAll, m['keyboard.catSelectAll']({}, options)],
+		['M / U', m['keyboard.catMoveGroup']({}, options)],
+	] as const
+}
 
 export const PLUGIN_DETAIL_HOTKEYS = {
 	saveCurrentConfig: 'Mod+S',
@@ -70,8 +78,20 @@ export const PLUGIN_DETAIL_HOTKEY_LABELS = {
 	restartPlugin: formatForDisplay(PLUGIN_DETAIL_HOTKEYS.restartPlugin),
 }
 
-export const PLUGIN_DETAIL_SHORTCUT_ITEMS = [
-	['Ctrl/⌘ + S', '保存当前配置页'],
-	['Ctrl/⌘ + Shift + S', '保存当前插件全部脏配置'],
-	['Ctrl/⌘ + Alt + R', '重启当前插件'],
-] as const
+export function pluginDetailShortcutItems(locale: Locale = baseLocale) {
+	const options = { locale }
+	return [
+		[PLUGIN_DETAIL_HOTKEY_LABELS.saveCurrentConfig, m['keyboard.detailSaveCurrent']({}, options)],
+		[PLUGIN_DETAIL_HOTKEY_LABELS.saveAllConfig, m['keyboard.detailSaveAll']({}, options)],
+		[PLUGIN_DETAIL_HOTKEY_LABELS.restartPlugin, m['keyboard.detailRestart']({}, options)],
+	] as const
+}
+
+export function logViewerShortcutItems(locale: Locale = baseLocale) {
+	const options = { locale }
+	return [
+		['/', m['keyboard.logsFocusSearch']({}, options)],
+		['Space', m['keyboard.logsToggleFollow']({}, options)],
+		['Esc', m['keyboard.logsClearOrClose']({}, options)],
+	] as const
+}

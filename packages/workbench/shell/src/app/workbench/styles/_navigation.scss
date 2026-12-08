@@ -385,3 +385,14 @@
 .plx-workspace-navigation__link[data-variant='light'] .mantine-Button-section {
 	color: var(--mantine-primary-color-filled);
 }
+.plx-workspace-navigation__quickActions {
+	flex-shrink: 0;
+	opacity: 0.65;
+	transition: opacity 100ms ease;
+}
+.plx-workspace-navigation__item:hover .plx-workspace-navigation__quickActions,
+.plx-workspace-navigation__item:focus-within .plx-workspace-navigation__quickActions,
+.plx-workspace-navigation__item:has(.plx-workspace-navigation__link[data-palette-primary='true'])
+	.plx-workspace-navigation__quickActions {
+	opacity: 1;
+}

@@ -32,7 +32,7 @@ export function DocumentTabs({
 	const session = useWorkspaceSession()
 	return (
 		<Tabs
-			className="plx-document-tabs"
+			className="plx-document-tabs plx-document-tabs--compact"
 			value={value}
 			keepMounted={false}
 			activateTabWithKeyboard={false}
@@ -46,8 +46,14 @@ export function DocumentTabs({
 			}}
 		>
 			<header className="plx-document-tabs__header">
-				<Group className="plx-document-tabs__heading" justify="space-between" gap="sm">
-					<Title order={1} size="h2" className="plx-document-tabs__title">
+				<Group
+					className="plx-document-tabs__heading"
+					justify="space-between"
+					align="center"
+					gap="xs"
+					wrap="wrap"
+				>
+					<Title order={1} size="h3" className="plx-document-tabs__title">
 						{title}
 					</Title>
 					{actions}

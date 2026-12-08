@@ -20,7 +20,9 @@ import {
 	IconPlayerPlay,
 	IconPlugConnected,
 	IconPuzzle,
+	IconRefresh,
 	IconSearch,
+	IconTerminal2,
 } from '@tabler/icons-react'
 import { QueryClientContext } from '@tanstack/react-query'
 import { useWorkbenchState } from '@worksplit/react'
@@ -36,7 +38,7 @@ import {
 } from 'react'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { readWorkbenchEntryLink, type WorkbenchEntryLink } from '@pluxel/workbench/client'
-import { buildPluginDetailHref } from '../../workbench/paths'
+import { buildPluginDetailHref, buildPluginLogsHref } from '../../workbench/paths'
 import { getWorkbenchDirectoryHref } from '../../workbench/route-directory'
 import { resolveWorkbenchEntryLink } from '../../workbench/entry-link'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
@@ -47,6 +49,7 @@ import { usePluginOverview } from '../plugins/pluginOverview'
 import { pluginAttention } from '../plugins/pluginOverviewModel'
 import { applyPluginLifecycleCommand } from '../plugins/pluginStatusActions'
 import { useWorkbenchNavigation } from './context'
+import { isActiveHotkeyScope } from './hotkeyScope'
 
 import { getBuiltinPages } from './navigationItems'
 import { useOptionalWorkspaceSession } from './workspaceContext'
@@ -191,6 +194,7 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 			) {
 				return
 			}
+			if (!isActiveHotkeyScope(container.current, event.target)) return
 			const input = container.current?.querySelector<HTMLInputElement>('input[type="search"]')
 			if (!input) return
 			event.preventDefault()
@@ -205,7 +209,12 @@ export function WorkspaceNavigation({ autofocus = false, ...props }: WorkspaceNa
 		<NavigationResults {...props} query={query} pubFilter={effectivePubFilter} />
 	)
 	return (
-		<div ref={container} className="plx-workspace-navigation" data-compact={compact || undefined}>
+		<div
+			ref={container}
+			className="plx-workspace-navigation"
+			data-compact={compact || undefined}
+			data-plx-hotkey-scope="workspace-navigation"
+		>
 			<div className="plx-workspace-navigation__search">
 				<TextInput
 					aria-label={compact ? m['nav.searchApps']({}, opts) : m['nav.searchWorkspace']({}, opts)}
@@ -313,7 +322,7 @@ function NavigationResults({
 	const navigation = useWorkbenchNavigation()
 	const management = useOptionalRuntimeManagementClient()
 	const queryClient = useContext(QueryClientContext)
-	const [startingRoute, setStartingRoute] = useState<string | null>(null)
+	const [busyPluginRoute, setBusyPluginRoute] = useState<string | null>(null)
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const plugins = usePluginOverview()
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
@@ -501,29 +510,54 @@ function NavigationResults({
 			/* Keep malformed paths visibly unavailable for both open and pin. */
 		}
 	}
-	const startOwnerPlugin = async (
-		ownerRoute: string,
-		ownerLabel: string,
+	const runPluginLifecycleAction = async (
+		route: string,
+		pluginLabel: string,
 		address: PageEntry['target']['node'],
+		command: 'start' | 'restart',
 	) => {
 		if (!management || !queryClient) return
-		setStartingRoute(ownerRoute)
+		setBusyPluginRoute(route)
 		try {
-			await applyPluginLifecycleCommand(management, queryClient, address, 'start')
+			await applyPluginLifecycleCommand(management, queryClient, address, command)
 			notifyAndRecord({
-				title: m['nav.pluginStarted']({}, { locale }),
-				message: m['nav.started']({ ownerLabel }, { locale }),
+				title:
+					command === 'restart'
+						? m['plugin.outcome.restarted']({}, opts)
+						: m['nav.pluginStarted']({}, { locale }),
+				message:
+					command === 'restart'
+						? pluginLabel
+						: m['nav.started']({ ownerLabel: pluginLabel }, { locale }),
 				color: 'teal',
+				action: {
+					label: m['notifications.openPlugin']({}, opts),
+					href: buildPluginDetailHref(address),
+				},
 			})
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: m['plugin.status.startFailed']({}, { locale }),
+				title:
+					command === 'restart'
+						? m['plugin.outcome.restartFailed']({}, opts)
+						: m['plugin.status.startFailed']({}, { locale }),
 				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 				color: 'red',
+				action: {
+					label: m['notifications.openLogs']({}, opts),
+					href: buildPluginLogsHref(address),
+				},
 			})
 		} finally {
-			setStartingRoute(null)
+			setBusyPluginRoute(null)
 		}
+	}
+	const openPluginLogs = (plugin: { address: PageEntry['target']['node']; label: string }) => {
+		navigation.openTab({
+			path: buildPluginLogsHref(plugin.address),
+			title: m['plugin.logsTabTitle']({ label: plugin.label }, opts),
+		})
+		onChosen?.()
 	}
 	const openEntryInNewTab = (entry: PageEntry) => {
 		if (entry.placement.kind === 'route' && entry.placement.frame === 'standalone') return
@@ -611,10 +645,16 @@ function NavigationResults({
 							onOpen={() => openEntry(entry)}
 							onStartOwner={
 								canStartOwner
-									? () => void startOwnerPlugin(ownerRoute, ownerName || label, entry.target.node)
+									? () =>
+											void runPluginLifecycleAction(
+												ownerRoute,
+												ownerName || label,
+												entry.target.node,
+												'start',
+											)
 									: undefined
 							}
-							startingOwner={startingRoute === ownerRoute}
+							startingOwner={busyPluginRoute === ownerRoute}
 							onOpenNewTab={
 								compact && session && !standalone && !parameterized
 									? () => openEntryInNewTab(entry)
@@ -748,6 +788,19 @@ function NavigationResults({
 							{group.entries.map((plugin) => {
 								const attention = pluginAttention(plugin, locale)
 								const status = attention?.label ?? group.label
+								const canStart = Boolean(
+									management &&
+									queryClient &&
+									plugin.availability === 'available' &&
+									plugin.lifecycleState === 'stopped',
+								)
+								const canRestart = Boolean(
+									management &&
+									queryClient &&
+									plugin.availability === 'available' &&
+									plugin.lifecycleState === 'running',
+								)
+								const busy = busyPluginRoute === plugin.route
 								return (
 									<NavigationItem
 										key={plugin.route}
@@ -767,6 +820,68 @@ ${status}${attention?.message ? ` · ${attention.message}` : ''}`}
 										attention={attention ? status : undefined}
 										active={activePluginRoute === plugin.route}
 										onOpen={() => open(buildPluginDetailHref(plugin.address))}
+										quickActions={
+											<>
+												{canStart && (
+													<Tooltip label={m['palette.actionStart']({}, opts)}>
+														<ActionIcon
+															size="sm"
+															variant="subtle"
+															color="teal"
+															loading={busy}
+															aria-label={`${m['palette.actionStart']({}, opts)} · ${plugin.label}`}
+															onClick={(event) => {
+																event.stopPropagation()
+																void runPluginLifecycleAction(
+																	plugin.route,
+																	plugin.label,
+																	plugin.address,
+																	'start',
+																)
+															}}
+														>
+															<IconPlayerPlay size={13} aria-hidden />
+														</ActionIcon>
+													</Tooltip>
+												)}
+												{canRestart && (
+													<Tooltip label={m['palette.actionRestart']({}, opts)}>
+														<ActionIcon
+															size="sm"
+															variant="subtle"
+															color="gray"
+															loading={busy}
+															aria-label={`${m['palette.actionRestart']({}, opts)} · ${plugin.label}`}
+															onClick={(event) => {
+																event.stopPropagation()
+																void runPluginLifecycleAction(
+																	plugin.route,
+																	plugin.label,
+																	plugin.address,
+																	'restart',
+																)
+															}}
+														>
+															<IconRefresh size={13} aria-hidden />
+														</ActionIcon>
+													</Tooltip>
+												)}
+												<Tooltip label={m['palette.actionLogs']({}, opts)}>
+													<ActionIcon
+														size="sm"
+														variant="subtle"
+														color="gray"
+														aria-label={`${m['palette.actionLogs']({}, opts)} · ${plugin.label}`}
+														onClick={(event) => {
+															event.stopPropagation()
+															openPluginLogs(plugin)
+														}}
+													>
+														<IconTerminal2 size={13} aria-hidden />
+													</ActionIcon>
+												</Tooltip>
+											</>
+										}
 									/>
 								)
 							})}
@@ -877,6 +992,7 @@ function NavigationItem({
 	pinned,
 	onTogglePin,
 	configTarget,
+	quickActions,
 	shortcut,
 	disabled = false,
 }: {
@@ -898,6 +1014,7 @@ function NavigationItem({
 	pinned?: boolean
 	onTogglePin?: () => void
 	configTarget?: PageEntry['target']
+	quickActions?: ReactNode
 	shortcut?: string
 	disabled?: boolean
 }) {
@@ -986,6 +1103,11 @@ function NavigationItem({
 				link
 			)}
 			{!compact && pin}
+			{quickActions && (
+				<Group gap={2} wrap="nowrap" className="plx-workspace-navigation__quickActions">
+					{quickActions}
+				</Group>
+			)}
 			{compact && attention && (
 				<span className="plx-workspace-navigation__attention" data-tone={statusTone}>
 					{attention}

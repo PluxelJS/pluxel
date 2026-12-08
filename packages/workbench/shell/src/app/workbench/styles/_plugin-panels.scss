@@ -240,7 +240,30 @@
 	flex: 0 0 auto;
 }
 
-/* Config shell, toolbar, section nav, horizontal TOC & YAML editor */
+/* Compact DocumentTabs chrome & config shell, toolbar, section nav, horizontal TOC & YAML editor */
+
+.plx-document-tabs--compact .plx-document-tabs__heading {
+	padding-block: 6px 4px;
+}
+
+.plx-document-tabs--compact .plx-document-tabs__title {
+	line-height: 1.25;
+}
+
+.plx-document-tabs--compact .plx-document-tabs__list .mantine-Tabs-tab {
+	padding: 6px 10px;
+}
+
+.plx-document-tabs--compact > .plx-document-tabs__panel:has(.plx-pluginWorkbench__configShell) {
+	padding-bottom: 0;
+	padding-top: var(--mantine-spacing-xs);
+}
+
+@container plx-document-tabs (max-height: 360px) {
+	.plx-document-tabs--compact .plx-document-tabs__heading {
+		padding-block: 4px 2px;
+	}
+}
 
 .plx-pluginWorkbench__configShell {
 	display: flex;
@@ -282,9 +305,15 @@
 	border-bottom: 1px solid var(--plx-border);
 	display: flex;
 	flex: 0 0 auto;
-	padding-bottom: 8px;
+	padding-bottom: 6px;
 	position: relative;
 	z-index: 2;
+}
+
+.plx-pluginWorkbench__configToolbar:has(
+	.plx-pluginWorkbench__configActionDock[data-compact='true']
+) {
+	padding-bottom: 4px;
 }
 
 .plx-pluginWorkbench__configBody {
@@ -333,7 +362,19 @@
 }
 
 .plx-pluginWorkbench__configFieldsContainer {
-	padding-block: var(--mantine-spacing-sm) var(--mantine-spacing-lg);
+	padding-block: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+.plx-pluginWorkbench__filterEmpty {
+	align-items: center;
+	background: var(--plx-raised);
+	border: 1px dashed var(--plx-border);
+	border-radius: var(--mantine-radius-sm);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	justify-content: space-between;
+	padding: 10px 12px;
 }
 
 .plx-pluginWorkbench__configActionDock {
@@ -341,18 +382,22 @@
 	display: flex;
 	flex: 0 0 auto;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: 4px 8px;
 	justify-content: space-between;
 	min-width: 0;
 	width: 100%;
 }
 
+.plx-pluginWorkbench__configActionDock[data-compact='true'] {
+	min-height: 26px;
+}
+
 .plx-pluginWorkbench__configActionSummary {
 	align-items: center;
 	display: flex;
-	flex: 1 1 200px;
+	flex: 1 1 140px;
 	flex-wrap: wrap;
-	gap: 6px;
+	gap: 5px;
 	min-width: 0;
 }
 
@@ -382,18 +427,108 @@
 	outline-offset: 2px;
 }
 
+.plx-pluginWorkbench__dirtyPopover {
+	max-width: min(420px, 92vw);
+}
+
 .plx-pluginWorkbench__dirtyList {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	max-height: 220px;
+	gap: 6px;
+	max-height: 320px;
 	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+.plx-pluginWorkbench__dirtySection {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.plx-pluginWorkbench__dirtySection + .plx-pluginWorkbench__dirtySection {
+	border-top: 1px solid color-mix(in srgb, var(--plx-border) 72%, transparent);
+	padding-top: 6px;
 }
 
 .plx-pluginWorkbench__dirtyRow {
 	align-items: center;
 	display: flex;
 	gap: 4px;
+}
+
+.plx-pluginWorkbench__dirtyDiffList {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding-inline: 4px;
+}
+
+.plx-pluginWorkbench__dirtyDiffRow {
+	background: var(--plx-raised);
+	border: 1px solid color-mix(in srgb, var(--plx-border) 78%, transparent);
+	border-radius: var(--mantine-radius-xs);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 4px 6px;
+}
+
+.plx-pluginWorkbench__dirtyDiffPath {
+	color: var(--mantine-color-text);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.3;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-pluginWorkbench__dirtyDiffValues {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	min-width: 0;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore,
+.plx-pluginWorkbench__dirtyDiffAfter {
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 11px;
+	line-height: 1.3;
+	max-width: 100%;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore {
+	color: var(--mantine-color-dimmed);
+	text-decoration: line-through;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore[data-inherited='true'] {
+	font-family: inherit;
+	font-style: italic;
+	text-decoration: none;
+}
+
+.plx-pluginWorkbench__dirtyDiffArrow {
+	color: var(--mantine-color-dimmed);
+	flex: 0 0 auto;
+}
+
+.plx-pluginWorkbench__dirtyDiffAfter {
+	color: var(--mantine-color-green-text);
+	font-weight: 500;
+}
+
+.plx-pluginWorkbench__dirtyDiffAfter--removed {
+	color: var(--mantine-color-orange-text);
+	font-family: inherit;
 }
 
 .plx-pluginWorkbench__dirtyJump {
@@ -489,7 +624,7 @@
 	flex: 0 0 auto;
 	gap: 4px;
 	min-width: 0;
-	padding: 4px 6px;
+	padding: 3px 4px;
 	position: relative;
 }
 
@@ -543,7 +678,7 @@
 	gap: 6px;
 	line-height: 1.3;
 	max-width: 220px;
-	padding: 4px 9px;
+	padding: 3px 8px;
 	user-select: none;
 	white-space: nowrap;
 }
@@ -745,7 +880,7 @@
 	flex: 0 0 auto;
 	gap: 6px;
 	min-width: 0;
-	padding: 5px 0;
+	padding: 3px 0;
 }
 
 .plx-configTocBar__track {
@@ -797,7 +932,7 @@
 	line-height: 1.3;
 	max-width: 200px;
 	overflow: hidden;
-	padding: 3px 10px;
+	padding: 2px 8px;
 	text-overflow: ellipsis;
 	user-select: none;
 	white-space: nowrap;
@@ -838,7 +973,7 @@
 	font-weight: 500;
 	gap: 4px;
 	line-height: 1.3;
-	padding: 3px 8px;
+	padding: 2px 7px;
 	user-select: none;
 	white-space: nowrap;
 }
@@ -856,21 +991,6 @@
 	color: var(--mantine-color-dimmed);
 	font-size: 11px;
 	font-variant-numeric: tabular-nums;
-}
-
-.plx-configTocBar__clearBtn {
-	align-items: center;
-	appearance: none;
-	background: transparent;
-	border: 0;
-	color: var(--mantine-color-dimmed);
-	cursor: pointer;
-	display: inline-flex;
-	padding: 2px;
-}
-
-.plx-configTocBar__clearBtn:hover {
-	color: var(--mantine-color-text);
 }
 
 .plx-configTocBar__popoverList {
@@ -1230,12 +1350,12 @@
 .plx-pluginWorkbench__actionBar {
 	align-items: center;
 	display: flex;
-	gap: 8px;
+	gap: 6px;
 	min-width: 0;
 }
 
 .plx-pluginWorkbench__actionButton {
-	min-height: 32px;
+	min-height: 26px;
 	padding-inline: 8px;
 }
 

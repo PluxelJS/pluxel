@@ -252,7 +252,7 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 			sections={sections}
 			panelMode={panelMode}
 			actions={
-				<Group gap="xs" wrap="wrap">
+				<Group gap={6} wrap="wrap">
 					<OptionalPluginVaultButton owner={owner} />
 					{navigation && (
 						<Tooltip label={m['plugin.openLogsTooltip']({}, opts)}>

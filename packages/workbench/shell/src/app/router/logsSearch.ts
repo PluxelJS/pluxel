@@ -8,6 +8,7 @@ export type LogsSearch = {
 	context?: string
 	category?: string
 	level?: 'problems'
+	q?: string
 }
 export function validateLogsSearch(search: Record<string, unknown>): LogsSearch {
 	const result: LogsSearch = {}
@@ -26,6 +27,14 @@ export function validateLogsSearch(search: Record<string, unknown>): LogsSearch 
 	}
 	if (search.level === 'problems' || search.problems === '1' || search.problems === true) {
 		result.level = 'problems'
+	}
+	if (
+		typeof search.q === 'string' ||
+		typeof search.q === 'number' ||
+		typeof search.q === 'boolean'
+	) {
+		const trimmed = String(search.q).trim()
+		if (trimmed) result.q = trimmed
 	}
 	return result
 }

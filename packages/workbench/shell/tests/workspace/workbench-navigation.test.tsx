@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { MantineProvider } from '@mantine/core'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { formatPluginNodeRoute, type PluginNodeAddress } from '@pluxel/core'
@@ -16,7 +17,8 @@ import {
 	compileWorkbenchSnapshot,
 	type WorkbenchTargetSnapshot,
 } from '../../src/workbench/client-snapshot'
-import { buildPluginDetailHref } from '../../src/workbench/paths'
+import { buildPluginDetailHref, buildPluginLogsHref } from '../../src/workbench/paths'
+import { RuntimeManagementClientProvider, type RuntimeManagementClient } from '../../src/runtime'
 import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 
 const source = vi.hoisted(() => ({
@@ -495,5 +497,108 @@ describe('workspace entry discovery', () => {
 		expect(document.activeElement).toBe(query)
 		await click(button('关闭所有文档'))
 		expect(close).not.toHaveBeenCalled()
+	})
+
+	it('exposes quick start, restart, and logs actions on command palette plugin rows without row navigation', async () => {
+		const applyLifecycleCommands = vi.fn(async (commands: readonly unknown[]) => ({
+			ok: true,
+			status: 'applied',
+			results: commands.map((command: any) => ({
+				ok: true,
+				address: command.address,
+				control: { lifecycleState: 'running' },
+				report: 'committed',
+			})),
+		}))
+		const client = {
+			plugins: { applyLifecycleCommands },
+		} as unknown as RuntimeManagementClient
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		})
+		const chosen = vi.fn()
+		const navigate = vi.fn()
+		const openTab = vi.fn()
+		const container = document.body.appendChild(document.createElement('div'))
+		const root = createRoot(container)
+		roots.push(root)
+		await act(async () =>
+			root.render(
+				<MantineProvider env="test">
+					<QueryClientProvider client={queryClient}>
+						<RuntimeManagementClientProvider client={client}>
+							<WorkbenchNavigationProvider value={{ navigate, openTab }}>
+								<WorkspaceNavigation mode="all" onChosen={chosen} />
+							</WorkbenchNavigationProvider>
+						</RuntimeManagementClientProvider>
+					</QueryClientProvider>
+				</MantineProvider>,
+			),
+		)
+
+		const restartEast = container.querySelector<HTMLButtonElement>(
+			'button[aria-label="重启插件 · Accounts East config"]',
+		)!
+		const startWest = container.querySelector<HTMLButtonElement>(
+			'button[aria-label="启动插件 · Accounts West config"]',
+		)!
+		const logsWest = container.querySelector<HTMLButtonElement>(
+			'button[aria-label="查看日志 · Accounts West config"]',
+		)!
+		expect(restartEast).not.toBeNull()
+		expect(startWest).not.toBeNull()
+		expect(logsWest).not.toBeNull()
+		expect(
+			container.querySelector('button[aria-label="启动插件 · Accounts East config"]'),
+		).toBeNull()
+		expect(
+			container.querySelector('button[aria-label="重启插件 · Accounts West config"]'),
+		).toBeNull()
+
+		await click(restartEast)
+		expect(applyLifecycleCommands).toHaveBeenCalledWith([{ address: owner, command: 'restart' }])
+		expect(navigate).not.toHaveBeenCalled()
+
+		const west: PluginNodeAddress = { ...owner, variant: 'fork', forkId: 'west' }
+		await click(startWest)
+		expect(applyLifecycleCommands).toHaveBeenCalledWith([{ address: west, command: 'start' }])
+		expect(navigate).not.toHaveBeenCalled()
+
+		await click(logsWest)
+		expect(openTab).toHaveBeenCalledWith({
+			path: buildPluginLogsHref(west),
+			title: expect.stringContaining('Accounts West config'),
+		})
+		expect(chosen).toHaveBeenCalledOnce()
+		expect(navigate).not.toHaveBeenCalled()
+	})
+
+	it('scopes the slash search hotkey to workspace-navigation when another hotkey scope holds focus', async () => {
+		const { container } = await renderNavigation('publications')
+		const navRoot = container.querySelector<HTMLElement>(
+			'[data-plx-hotkey-scope="workspace-navigation"]',
+		)!
+		expect(navRoot).not.toBeNull()
+		vi.spyOn(navRoot, 'getClientRects').mockReturnValue([
+			{ x: 0, y: 0, width: 200, height: 400 },
+		] as unknown as DOMRectList)
+		const searchInput = navRoot.querySelector<HTMLInputElement>('input[type="search"]')!
+
+		const otherScope = document.body.appendChild(document.createElement('div'))
+		otherScope.setAttribute('data-plx-hotkey-scope', 'logs-page')
+		const otherButton = otherScope.appendChild(document.createElement('button'))
+		otherButton.focus()
+
+		await act(async () => {
+			otherButton.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+		})
+		expect(document.activeElement).toBe(otherButton)
+
+		const navButton = button('报表')
+		await act(async () => {
+			navButton.focus()
+			navButton.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+		})
+		expect(document.activeElement).toBe(searchInput)
 	})
 })

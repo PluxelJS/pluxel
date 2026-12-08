@@ -8,6 +8,7 @@ import {
 	formatStoreLogsForExport,
 } from '../../src/app/log_viewer/logFilter'
 import { createLogStreamStore } from '../../src/app/log_viewer/logStreamStore'
+import { buildLogsHref, validateLogsSearch } from '../../src/app/router/logsSearch'
 
 function makeLine(
 	seq: number,
@@ -97,5 +98,18 @@ describe('logStreamStore level counts and client-side filtering', () => {
 		expect(exported).toContain('ERROR')
 		expect(exported).toContain('Audit')
 		expect(exported).toContain('boom')
+	})
+
+	it('validates and preserves trimmed search query q in logsSearch hrefs', () => {
+		expect(validateLogsSearch({ q: '  ETIMEDOUT  ' })).toEqual({ q: 'ETIMEDOUT' })
+		expect(validateLogsSearch({ q: '   ' })).toEqual({})
+		expect(validateLogsSearch({ q: 500 })).toEqual({ q: '500' })
+		expect(
+			buildLogsHref({
+				level: 'problems',
+				q: '  retry failed  ',
+			}),
+		).toBe('/logs?level=problems&q=retry+failed')
+		expect(buildLogsHref({ q: '   ' })).toBe('/logs')
 	})
 })

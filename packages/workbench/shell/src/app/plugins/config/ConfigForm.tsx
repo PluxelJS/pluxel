@@ -2,6 +2,7 @@ import { m } from '#i18n'
 import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginNodeAddress } from '@pluxel/core'
+import { createAtom } from '@tanstack/react-store'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type FieldNode } from 'valibot-form'
 import type { ConfigPatch, ConfigValidationErrors } from '@pluxel/services/management/client'
@@ -11,7 +12,11 @@ import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { PLUGIN_DETAIL_HOTKEYS } from '../../workbench/shortcuts'
 import { ConfigTabContent } from './ConfigTab'
 import { useConfigForms, type ConfigFormState } from './useConfigForms'
-import { ConfigActionDock, type DirtySectionEntry } from './components/ConfigActionDock'
+import {
+	ConfigActionDock,
+	type DirtySectionEntry,
+	type PendingFieldDiff,
+} from './components/ConfigActionDock'
 import {
 	ConfigSectionRail,
 	ConfigSectionStrip,
@@ -130,6 +135,9 @@ function ConfigFormInstance({
 		[generalLabel, locale, snapshot, sections],
 	)
 	const [activeKey, setActiveKey] = useState(sectionItems[0]?.key ?? '')
+	const [overridesOnly, setOverridesOnly] = useState(false)
+	const toggleOverridesOnly = useCallback(() => setOverridesOnly((value) => !value), [])
+	const disableOverridesOnly = useCallback(() => setOverridesOnly(false), [])
 	const [pendingJump, setPendingJump] = useState<{
 		sectionKey: string
 		fieldPath: string
@@ -187,6 +195,22 @@ function ConfigFormInstance({
 			})),
 		[dirtySections],
 	)
+	const pendingDiffsAtom = useMemo(
+		() =>
+			createAtom<Readonly<Record<string, readonly PendingFieldDiff[]>>>(() => {
+				const registered = forms.get()
+				const diffs: Record<string, readonly PendingFieldDiff[]> = {}
+				for (const section of sectionItems) {
+					const bridge = registered[section.key]
+					if (!bridge) continue
+					const patch = bridge.changes.get()
+					if (!patch.set && !patch.remove?.length) continue
+					diffs[section.key] = computePendingFieldDiffs(section.fields, patch, bridge.baseline)
+				}
+				return diffs
+			}),
+		[forms, sectionItems],
+	)
 	const newerRevision = snapshot.managedRevision !== editingRevision
 	useEffect(() => {
 		latestRevision.current = snapshot.managedRevision
@@ -237,6 +261,7 @@ function ConfigFormInstance({
 	)
 
 	const handleSelectSearchEntry = useCallback((entry: ConfigSearchEntry) => {
+		setOverridesOnly(false)
 		setActiveKey(entry.sectionKey)
 		setPendingJump((prev) => ({
 			sectionKey: entry.sectionKey,
@@ -544,11 +569,14 @@ function ConfigFormInstance({
 						activeLabel={activeSection.label}
 						activeState={activeState}
 						dirtySections={dirtyEntries}
+						pendingDiffsAtom={pendingDiffsAtom}
 						hasMultipleSections={hasMultipleSections}
 						savingScope={saving ? (variables?.all ? 'all' : 'current') : undefined}
 						canSaveAll={canSaveAll}
 						canRestoreInheritance={canRestoreInheritance}
+						overridesOnly={overridesOnly}
 						modeControl={modeControl}
+						onToggleOverridesOnly={toggleOverridesOnly}
 						onSelectSection={setActiveKey}
 						onResetSection={resetSection}
 						onSubmitCurrent={submitCurrent}
@@ -596,6 +624,8 @@ function ConfigFormInstance({
 									saving={saving}
 									tabKey={section.key}
 									showToc={active && isActive}
+									overridesOnly={overridesOnly}
+									onDisableOverridesOnly={disableOverridesOnly}
 									registerForm={registerForm}
 									searchEntries={searchEntries}
 									onSelectSearchEntry={handleSelectSearchEntry}
@@ -682,4 +712,97 @@ function ensureRecordAtPath(root: Record<string, unknown>, path: readonly string
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+const SENSITIVE_FIELD_RE =
+	/(?:^|[_.-])(password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key)$/i
+
+function computePendingFieldDiffs(
+	fields: readonly FieldNode[],
+	patch: ConfigPatch,
+	baseline: Record<string, unknown>,
+): PendingFieldDiff[] {
+	const diffs: PendingFieldDiff[] = []
+	const setPathKeys = new Set<string>()
+
+	const walkSet = (record: Record<string, unknown>, prefix: readonly string[]) => {
+		for (const [key, value] of Object.entries(record)) {
+			const nextPath = [...prefix, key]
+			const node = findFieldNode(fields, nextPath)
+			if (node?.kind === 'object' && isRecord(value) && Object.keys(value).length > 0) {
+				walkSet(value, nextPath)
+				continue
+			}
+			setPathKeys.add(JSON.stringify(nextPath))
+			diffs.push({
+				path: nextPath.join('.'),
+				label: node?.meta.label,
+				sensitive: isSensitiveField(node, nextPath),
+				kind: 'set',
+				before: readNestedValue(baseline, nextPath),
+				after: value,
+			})
+		}
+	}
+
+	if (patch.set) walkSet(patch.set, [])
+
+	for (const removePath of patch.remove ?? []) {
+		if (hasAtomicSetAncestorOrSelf(removePath, setPathKeys)) continue
+		const node = findFieldNode(fields, removePath)
+		diffs.push({
+			path: removePath.join('.'),
+			label: node?.meta.label,
+			sensitive: isSensitiveField(node, removePath),
+			kind: 'remove',
+			before: readNestedValue(baseline, removePath),
+		})
+	}
+
+	return diffs
+}
+
+function hasAtomicSetAncestorOrSelf(
+	path: readonly string[],
+	setPathKeys: ReadonlySet<string>,
+): boolean {
+	for (let length = 1; length <= path.length; length++) {
+		if (setPathKeys.has(JSON.stringify(path.slice(0, length)))) return true
+	}
+	return false
+}
+
+function findFieldNode(
+	fields: readonly FieldNode[],
+	path: readonly string[],
+): FieldNode | undefined {
+	let currentNodes: readonly FieldNode[] = fields
+	let matched: FieldNode | undefined
+	for (let index = 0; index < path.length; index++) {
+		const segment = path[index]
+		const next = currentNodes.find((node) => node.name === segment)
+		if (!next) return undefined
+		matched = next
+		if (index < path.length - 1) {
+			if (next.kind !== 'object') return next
+			currentNodes = next.fields
+		}
+	}
+	return matched
+}
+
+function isSensitiveField(node: FieldNode | undefined, path: readonly string[]): boolean {
+	if (node?.kind === 'string' && node.control === 'password') return true
+	const lastSegment = path.at(-1) ?? ''
+	if (node && node.kind !== 'string') return false
+	return SENSITIVE_FIELD_RE.test(lastSegment)
+}
+
+function readNestedValue(record: Record<string, unknown>, path: readonly string[]): unknown {
+	let current: unknown = record
+	for (const segment of path) {
+		if (!isRecord(current) || !Object.hasOwn(current, segment)) return undefined
+		current = current[segment]
+	}
+	return current
 }

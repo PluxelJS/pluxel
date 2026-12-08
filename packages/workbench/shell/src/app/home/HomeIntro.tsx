@@ -314,7 +314,7 @@ export function HomeIntro() {
 									queueFilter ? (
 										<button
 											type="button"
-											className="plx-configTocBar__clearBtn"
+											className="plx-inputClear"
 											aria-label={m['common.clear']({}, opts)}
 											onClick={() => setQueueFilter('')}
 										>

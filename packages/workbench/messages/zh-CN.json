@@ -97,7 +97,10 @@
 	"palette": {
 		"title": "命令面板",
 		"open": "打开命令面板",
-		"prompt": "查找或执行命令"
+		"prompt": "查找或执行命令",
+		"actionRestart": "重启插件",
+		"actionStart": "启动插件",
+		"actionLogs": "查看日志"
 	},
 	"keyboard": {
 		"label": "键盘操作",
@@ -116,7 +119,26 @@
 		"rename": "重命名所聚焦标签",
 		"closeFocused": "关闭所聚焦标签",
 		"focusContent": "在所选标签和内容间切换焦点",
-		"focusGroup": "聚焦下一个或上一个标签容器"
+		"focusGroup": "聚焦下一个或上一个标签容器",
+		"catFocusSearch": "聚焦搜索",
+		"catEsc": "按顺序关闭帮助、清空选择、重置搜索与筛选",
+		"catStatusFilter": "切换运行中 / 停止 / 禁用过滤",
+		"catMoveFocus": "切换当前焦点项",
+		"catRangeSelect": "连续选择",
+		"catOpenPlugin": "打开当前焦点插件",
+		"catToggleSelect": "切换当前项选择状态",
+		"catSelectAll": "全选当前可见插件",
+		"catMoveGroup": "移动到已注册分类、移回未分组",
+		"detailSaveCurrent": "保存当前配置页",
+		"detailSaveAll": "保存当前插件全部脏配置",
+		"detailRestart": "重启当前插件",
+		"sectionWorkbench": "工作区",
+		"sectionCatalog": "插件目录",
+		"sectionDetail": "插件配置与详情",
+		"sectionLogs": "日志阅读器",
+		"logsFocusSearch": "聚焦日志过滤",
+		"logsToggleFollow": "暂停 / 恢复实时跟随",
+		"logsClearOrClose": "清空搜索或关闭详情面板"
 	},
 	"notifications": {
 		"label": "通知",
@@ -126,7 +148,10 @@
 		"fallbackTitle": "工作台",
 		"empty": "暂无通知",
 		"copyDiagnostics": "复制诊断",
-		"copiedDiagnostics": "已复制诊断"
+		"copiedDiagnostics": "已复制诊断",
+		"openTarget": "前往查看",
+		"openPlugin": "查看插件",
+		"openLogs": "查看日志"
 	},
 	"nav": {
 		"railAriaLabel": "工作区入口",
@@ -729,7 +754,26 @@
 			"lifecyclePartial": "生命周期命令部分执行",
 			"lifecycleRejected": "生命周期命令被拒绝"
 		},
-		"openRoutePage": "打开 {label}"
+		"openRoutePage": "打开 {label}",
+		"opsViewTitle": "插件运维视图",
+		"opsViewSubtitle": "按状态、来源与自动启动筛选，快速执行启停与批量运维。",
+		"opsSearchPlaceholder": "筛选插件名、包名或路径…",
+		"opsStatusAll": "全部",
+		"opsStatusRunning": "运行中",
+		"opsStatusStopped": "已停止",
+		"opsStatusAttention": "需关注",
+		"opsColPlugin": "插件",
+		"opsColStatus": "状态",
+		"opsColAutoStart": "自动启动",
+		"opsColSource": "来源",
+		"opsColActions": "操作",
+		"opsSelectedCount": "已选 {count} 项",
+		"opsBatchStart": "批量启动",
+		"opsBatchRestart": "批量重启",
+		"opsBatchStop": "批量停止",
+		"opsClearSelection": "清空选择",
+		"opsNoMatches": "没有匹配的插件。",
+		"opsBatchDone": "已对 {count} 个插件发送{action}指令"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",
@@ -1153,7 +1197,17 @@
 		"targetConfigHint": "目标配置：{value}",
 		"yamlEmptyHint": "当前无自定义覆盖（全部继承默认值）；按 Ctrl+Space 触发字段补全，或对照生效值编辑。",
 		"yamlFillEffective": "从当前生效值填充",
-		"label": "。"
+		"label": "。",
+		"filterOverridesOnly": "仅看已覆盖/已修改",
+		"filterOverridesOnlyTooltip": "只显示与默认值不同或有未保存改动的配置项",
+		"filterOverridesEmpty": "当前分区没有已覆盖或已修改的字段。",
+		"changesPreviewTitle": "未保存变更预览",
+		"changesPreviewEmpty": "当前没有字段变更",
+		"changesFieldCount": "{count} 项变更",
+		"changesBefore": "原值",
+		"changesAfter": "新值",
+		"changesInherited": "继承/未设置",
+		"changesRemoved": "恢复继承"
 	},
 	"apps": {
 		"allApplications": "全部应用",
@@ -1227,6 +1281,40 @@
 	"content": {
 		"outlineSearchPlaceholder": "搜索标题…",
 		"outlineEmpty": "暂无匹配标题",
-		"outlineAriaLabel": "内容目录"
+		"outlineAriaLabel": "内容目录",
+		"copyCode": "复制代码",
+		"copiedCode": "已复制",
+		"refreshData": "刷新数据",
+		"slotUnavailable": "暂不可用",
+		"slotUnavailableDetail": "此内容暂不可用。",
+		"loading": "加载中…",
+		"loadingData": "正在加载数据…",
+		"dataUnavailable": "数据不可用",
+		"dataLoadFailed": "数据加载失败",
+		"dataStaleHint": "数据可能已过期",
+		"dataStaleMark": "（可能已过期）",
+		"dataStaleTitle": "显示的是上次数据",
+		"retryLoad": "重试加载 {label}",
+		"retry": "重试",
+		"depthTooDeep": "内容层级过深",
+		"boolYes": "是",
+		"boolNo": "否",
+		"emptyItems": "暂无项目",
+		"emptyRecords": "暂无记录",
+		"emptyFields": "暂无字段",
+		"moreLabel": "更多",
+		"moreItems": "另有 {count} 项",
+		"unsafeValue": "此值无法安全显示",
+		"cancel": "取消",
+		"actionDone": "操作已完成。",
+		"actionFailedRetry": "操作失败，请重试。",
+		"formAriaLabel": "{label} 表单",
+		"checkFormFields": "请检查表单中的内容。",
+		"actionBusy": "操作正在进行，请稍后重试。",
+		"actionStale": "此操作已不可用，请重新打开内容。",
+		"invalidPayload": "提交的数据无效。",
+		"inlineItemsCount": "{count} 项",
+		"inlineFieldsCount": "{count} 个字段",
+		"defaultDataLabel": "数据"
 	}
 }

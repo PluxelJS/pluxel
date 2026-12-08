@@ -2,8 +2,8 @@ import { m } from '#i18n'
 import { Badge, Group, Modal, Stack, Text } from '@mantine/core'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import {
-	CATALOG_SHORTCUT_ITEMS,
-	PLUGIN_DETAIL_SHORTCUT_ITEMS,
+	catalogShortcutItems,
+	pluginDetailShortcutItems,
 	workbenchShortcutItems,
 } from '../../../workbench/shortcuts'
 
@@ -51,7 +51,7 @@ export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
 					<Text fw={700} size="sm">
 						{m['catalog.helpCatalogKeys']({}, opts)}
 					</Text>
-					{CATALOG_SHORTCUT_ITEMS.map(([key, description]) => (
+					{catalogShortcutItems(locale).map(([key, description]) => (
 						<Group key={key} justify="space-between" align="center" wrap="nowrap">
 							<Badge variant="light" color="gray" size="sm">
 								{key}
@@ -67,7 +67,7 @@ export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
 					<Text fw={700} size="sm">
 						{m['catalog.helpDetailKeys']({}, opts)}
 					</Text>
-					{PLUGIN_DETAIL_SHORTCUT_ITEMS.map(([key, description]) => (
+					{pluginDetailShortcutItems(locale).map(([key, description]) => (
 						<Group key={key} justify="space-between" align="center" wrap="nowrap">
 							<Badge variant="light" color="teal" size="sm">
 								{key}

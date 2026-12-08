@@ -408,7 +408,7 @@ export function FormToc({
 								query ? (
 									<button
 										type="button"
-										className="plx-configTocBar__clearBtn"
+										className="plx-inputClear"
 										aria-label={m['config.clearSearch']({}, opts)}
 										onClick={() => setQuery('')}
 									>

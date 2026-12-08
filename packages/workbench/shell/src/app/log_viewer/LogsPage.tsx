@@ -38,6 +38,7 @@ import { usePluginOverview } from '../plugins/pluginOverview'
 import { buildLogsHref, type LogsSearch } from '../router/logsSearch'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
 import { useWorkbenchNavigation } from '../workbench/context'
+import { isActiveHotkeyScope } from '../workbench/hotkeyScope'
 import { LogDetails } from './LogDetails'
 import {
 	ALL_LOG_LEVELS,
@@ -110,7 +111,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 	const [levels, setLevels] = useState<LogLevelFilterState>(() =>
 		search.level === 'problems' ? PROBLEM_LOG_LEVELS : ALL_LOG_LEVELS,
 	)
-	const [query, setQuery] = useState('')
+	const [query, setQuery] = useState(() => search.q ?? '')
 	const deferredQuery = useDeferredValue(query)
 	const [regex, setRegex] = useState(false)
 	const [caseSensitive, setCaseSensitive] = useState(false)
@@ -172,7 +173,7 @@ function LogDocument({ search }: { search: LogsSearch }) {
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			const root = rootRef.current
-			if (!root || root.getClientRects().length === 0) return
+			if (!root || !isActiveHotkeyScope(root, event.target)) return
 			const target = event.target
 			if (
 				event.key === '/' &&
@@ -272,7 +273,13 @@ function LogDocument({ search }: { search: LogsSearch }) {
 	]
 
 	return (
-		<Stack ref={rootRef} gap={0} h="100%" style={{ minHeight: 0, minWidth: 0 }}>
+		<Stack
+			ref={rootRef}
+			data-plx-hotkey-scope="logs-page"
+			gap={0}
+			h="100%"
+			style={{ minHeight: 0, minWidth: 0 }}
+		>
 			<Group gap="xs" p="xs" wrap="wrap" style={{ borderBottom: '1px solid var(--plx-border)' }}>
 				<Text size="sm" fw={600} title={search.plugin} truncate style={{ maxWidth: '100%' }}>
 					{label}

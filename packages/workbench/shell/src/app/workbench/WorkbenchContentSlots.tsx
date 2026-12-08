@@ -1,4 +1,16 @@
-import { Alert, Button, Group, Loader, Modal, Stack, Text } from '@mantine/core'
+import { m, type Locale } from '#i18n'
+import {
+	ActionIcon,
+	Alert,
+	Button,
+	Group,
+	Loader,
+	Modal,
+	Stack,
+	Text,
+	Tooltip,
+} from '@mantine/core'
+import { IconRefresh } from '@tabler/icons-react'
 import type {
 	WorkbenchContentActionOutcome,
 	WorkbenchContentActionPresentation,
@@ -22,6 +34,7 @@ import {
 	mountedFieldNames,
 	ServerValidationSummary,
 } from '../forms/serverValidation'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 
 const MAX_VISIBLE_ITEMS = 100
 const MAX_INLINE_TEXT = 256
@@ -45,50 +58,68 @@ export function WorkbenchContentSlot({
 	interaction: WorkbenchContentInteraction | null
 	state: WorkbenchContentDataState
 }): ReactNode {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const slot = interaction?.presentation.slots.find((candidate) => candidate.key === slotKey)
 	if (!interaction || !slot) {
 		return display === 'inline' ? (
-			<span className="plx-workbenchContent__slotUnavailable">暂不可用</span>
+			<span className="plx-workbenchContent__slotUnavailable">
+				{m['content.slotUnavailable']({}, opts)}
+			</span>
 		) : (
 			<Alert color="gray" variant="light">
-				此内容暂不可用。
+				{m['content.slotUnavailableDetail']({}, opts)}
 			</Alert>
 		)
 	}
 	if (slot.kind === 'data') {
-		return <ContentDataSlot slot={slot} state={state} retry={interaction.controller.retry} />
+		return (
+			<ContentDataSlot
+				locale={locale}
+				retry={interaction.controller.retry}
+				slot={slot}
+				state={state}
+			/>
+		)
 	}
-	return <ContentActionSlot interaction={interaction} slot={slot} />
+	return <ContentActionSlot interaction={interaction} locale={locale} slot={slot} />
 }
 
 function ContentDataSlot({
 	slot,
 	state,
 	retry,
+	locale,
 }: {
 	slot: WorkbenchContentDataPresentation
 	state: WorkbenchContentDataState
 	retry(): Promise<void>
+	locale: Locale
 }) {
+	const opts = { locale }
+	const label = fieldLabel(slot.field, locale)
+	const retryLabel = m['content.retry']({}, opts)
+	const retryAriaLabel = m['content.retryLoad']({ label }, opts)
+
 	if (slot.display === 'inline') {
 		if (state.status === 'loading') {
 			return (
 				<span className="plx-workbenchContent__inlineStatus" role="status">
-					<Loader size={12} /> 加载中…
+					<Loader size={12} /> {m['content.loading']({}, opts)}
 				</span>
 			)
 		}
 		if (state.status === 'error') {
 			return (
 				<span className="plx-workbenchContent__inlineStatus" role="alert">
-					数据不可用
+					{m['content.dataUnavailable']({}, opts)}
 					<button
-						aria-label={`重试加载${fieldLabel(slot.field)}`}
+						aria-label={retryAriaLabel}
 						disabled={state.refreshing}
 						onClick={() => void retry()}
 						type="button"
 					>
-						重试
+						{retryLabel}
 					</button>
 				</span>
 			)
@@ -97,35 +128,39 @@ function ContentDataSlot({
 			<span
 				className="plx-workbenchContent__inlineValue"
 				data-stale={state.stale || undefined}
-				title={state.stale ? (state.message ?? '数据可能已过期') : undefined}
+				title={state.stale ? (state.message ?? m['content.dataStaleHint']({}, opts)) : undefined}
 			>
-				{formatInlineValue(slot.field, state.data?.[slot.key])}
+				{formatInlineValue(slot.field, state.data?.[slot.key], locale)}
 				{state.stale ? (
-					<span className="plx-workbenchContent__staleMark">（可能已过期）</span>
+					<span className="plx-workbenchContent__staleMark">
+						{m['content.dataStaleMark']({}, opts)}
+					</span>
 				) : null}
 			</span>
 		)
 	}
 
+	const refreshLabel = m['content.refreshData']({}, opts)
+
 	return (
-		<section className="plx-workbenchContent__dataSlot" aria-label={fieldLabel(slot.field)}>
+		<section className="plx-workbenchContent__dataSlot" aria-label={label}>
 			{state.status === 'loading' ? (
 				<div className="plx-workbenchContent__slotLoading" role="status">
-					<Loader size="sm" /> 正在加载数据…
+					<Loader size="sm" /> {m['content.loadingData']({}, opts)}
 				</div>
 			) : null}
 			{state.status === 'error' ? (
-				<Alert color="red" title="数据加载失败" variant="light">
+				<Alert color="red" title={m['content.dataLoadFailed']({}, opts)} variant="light">
 					<Stack gap="xs">
 						<Text size="sm">{state.message}</Text>
 						<Button
-							aria-label={`重试加载${fieldLabel(slot.field)}`}
+							aria-label={retryAriaLabel}
 							loading={state.refreshing}
 							onClick={() => void retry()}
 							size="xs"
 							variant="light"
 						>
-							重试
+							{retryLabel}
 						</Button>
 					</Stack>
 				</Alert>
@@ -133,27 +168,43 @@ function ContentDataSlot({
 			{state.status === 'ready' ? (
 				<>
 					{state.stale ? (
-						<Alert color="yellow" title="显示的是上次数据" variant="light">
+						<Alert color="yellow" title={m['content.dataStaleTitle']({}, opts)} variant="light">
 							<Group gap="sm" justify="space-between">
 								<Text size="sm">{state.message}</Text>
 								<Button
-									aria-label={`重试加载${fieldLabel(slot.field)}`}
+									aria-label={retryAriaLabel}
 									loading={state.refreshing}
 									onClick={() => void retry()}
 									size="xs"
 									variant="subtle"
 								>
-									重试
+									{retryLabel}
 								</Button>
 							</Group>
 						</Alert>
 					) : null}
 					<div className="plx-workbenchContent__dataCard">
 						<div className="plx-workbenchContent__dataHeader">
-							<strong>{fieldLabel(slot.field)}</strong>
-							{slot.field.meta.description ? <span>{slot.field.meta.description}</span> : null}
+							<div className="plx-workbenchContent__dataHeading">
+								<strong>{label}</strong>
+								{slot.field.meta.description ? <span>{slot.field.meta.description}</span> : null}
+							</div>
+							<Tooltip label={refreshLabel}>
+								<ActionIcon
+									aria-label={refreshLabel}
+									className="plx-workbenchContent__dataRefresh"
+									color="gray"
+									loading={state.refreshing}
+									onClick={() => void retry()}
+									size="sm"
+									type="button"
+									variant="subtle"
+								>
+									<IconRefresh aria-hidden size={14} />
+								</ActionIcon>
+							</Tooltip>
 						</div>
-						<PortableValue field={slot.field} value={state.data?.[slot.key]} />
+						<PortableValue field={slot.field} locale={locale} value={state.data?.[slot.key]} />
 					</div>
 				</>
 			) : null}
@@ -164,21 +215,27 @@ function ContentDataSlot({
 function PortableValue({
 	field,
 	value,
+	locale,
 	depth = 0,
 }: {
 	field: FieldNode | null | undefined
 	value: RuntimeJsonValue | undefined
+	locale: Locale
 	depth?: number
 }): ReactNode {
+	const opts = { locale }
 	if (value === undefined || value === null)
 		return <span className="plx-workbenchContent__empty">—</span>
-	if (depth >= 8) return <span className="plx-workbenchContent__empty">内容层级过深</span>
-	if (!field) return <GenericPortableValue value={value} depth={depth} />
+	if (depth >= 8)
+		return (
+			<span className="plx-workbenchContent__empty">{m['content.depthTooDeep']({}, opts)}</span>
+		)
+	if (!field) return <GenericPortableValue depth={depth} locale={locale} value={value} />
 
 	switch (field.kind) {
 		case 'string': {
 			if (typeof value !== 'string') {
-				return <GenericPortableValue value={value} depth={depth} />
+				return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			}
 			return (
 				<span className="plx-workbenchContent__scalar">
@@ -190,39 +247,52 @@ function PortableValue({
 			return typeof value === 'number' ? (
 				<span className="plx-workbenchContent__scalar">{value}</span>
 			) : (
-				<GenericPortableValue value={value} depth={depth} />
+				<GenericPortableValue depth={depth} locale={locale} value={value} />
 			)
 		case 'boolean':
 			if (typeof value !== 'boolean') {
-				return <GenericPortableValue value={value} depth={depth} />
+				return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			}
-			return <span className="plx-workbenchContent__scalar">{value ? '是' : '否'}</span>
+			return (
+				<span className="plx-workbenchContent__scalar">
+					{value ? m['content.boolYes']({}, opts) : m['content.boolNo']({}, opts)}
+				</span>
+			)
 		case 'picklist':
-			return <span className="plx-workbenchContent__scalar">{picklistLabel(field, value)}</span>
+			return (
+				<span className="plx-workbenchContent__scalar">{picklistLabel(field, value, locale)}</span>
+			)
 		case 'array': {
-			if (!Array.isArray(value)) return <GenericPortableValue value={value} depth={depth} />
-			if (value.length === 0) return <span className="plx-workbenchContent__empty">暂无项目</span>
+			if (!Array.isArray(value))
+				return <GenericPortableValue depth={depth} locale={locale} value={value} />
+			if (value.length === 0)
+				return (
+					<span className="plx-workbenchContent__empty">{m['content.emptyItems']({}, opts)}</span>
+				)
 			const visible = value.slice(0, MAX_VISIBLE_ITEMS)
 			return (
 				<ol className="plx-workbenchContent__dataList">
 					{visible.map((item, index) => (
 						<li key={index}>
-							<PortableValue depth={depth + 1} field={field.item} value={item} />
+							<PortableValue depth={depth + 1} field={field.item} locale={locale} value={item} />
 						</li>
 					))}
 					{value.length > visible.length ? (
-						<li className="plx-workbenchContent__empty">另有 {value.length - visible.length} 项</li>
+						<li className="plx-workbenchContent__empty">
+							{m['content.moreItems']({ count: value.length - visible.length }, opts)}
+						</li>
 					) : null}
 				</ol>
 			)
 		}
 		case 'record': {
 			const record = portableRecord(value)
-			if (!record) return <GenericPortableValue value={value} depth={depth} />
+			if (!record) return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			return (
 				<PortableRecord
 					depth={depth}
-					emptyLabel="暂无记录"
+					emptyLabel={m['content.emptyRecords']({}, opts)}
+					locale={locale}
 					record={record}
 					valueField={field.value}
 				/>
@@ -230,16 +300,24 @@ function PortableValue({
 		}
 		case 'object': {
 			const record = portableRecord(value)
-			if (!record) return <GenericPortableValue value={value} depth={depth} />
+			if (!record) return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			const visible = field.fields.filter((child) => child.name && !child.meta.hidden)
-			if (visible.length === 0) return <span className="plx-workbenchContent__empty">暂无字段</span>
+			if (visible.length === 0)
+				return (
+					<span className="plx-workbenchContent__empty">{m['content.emptyFields']({}, opts)}</span>
+				)
 			return (
 				<dl className="plx-workbenchContent__dataGrid">
 					{visible.map((child) => (
 						<div key={child.name}>
-							<dt>{fieldLabel(child)}</dt>
+							<dt>{fieldLabel(child, locale)}</dt>
 							<dd>
-								<PortableValue depth={depth + 1} field={child} value={record[child.name!]} />
+								<PortableValue
+									depth={depth + 1}
+									field={child}
+									locale={locale}
+									value={record[child.name!]}
+								/>
 							</dd>
 						</div>
 					))}
@@ -248,7 +326,7 @@ function PortableValue({
 		}
 		case 'union': {
 			const record = portableRecord(value)
-			if (!record) return <GenericPortableValue value={value} depth={depth} />
+			if (!record) return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			const discriminatorValue = field.discriminator ? record[field.discriminator] : undefined
 			const branch = field.branches.find(
 				(candidate) => candidate.discriminatorValue === discriminatorValue,
@@ -258,14 +336,20 @@ function PortableValue({
 				...(field.discriminatorField ? [field.discriminatorField] : []),
 				...(branch?.fields ?? []),
 			]
-			if (projected.length === 0) return <GenericPortableValue value={value} depth={depth} />
+			if (projected.length === 0)
+				return <GenericPortableValue depth={depth} locale={locale} value={value} />
 			return (
 				<dl className="plx-workbenchContent__dataGrid">
 					{projected.map((child) => (
 						<div key={child.key}>
-							<dt>{fieldLabel(child.node)}</dt>
+							<dt>{fieldLabel(child.node, locale)}</dt>
 							<dd>
-								<PortableValue depth={depth + 1} field={child.node} value={record[child.key]} />
+								<PortableValue
+									depth={depth + 1}
+									field={child.node}
+									locale={locale}
+									value={record[child.key]}
+								/>
 							</dd>
 						</div>
 					))}
@@ -273,7 +357,9 @@ function PortableValue({
 			)
 		}
 		case 'unsupported':
-			return <span className="plx-workbenchContent__empty">此值无法安全显示</span>
+			return (
+				<span className="plx-workbenchContent__empty">{m['content.unsafeValue']({}, opts)}</span>
+			)
 	}
 }
 
@@ -282,12 +368,15 @@ function PortableRecord({
 	valueField,
 	depth,
 	emptyLabel,
+	locale,
 }: {
 	record: Readonly<Record<string, RuntimeJsonValue>>
 	valueField: FieldNode | null | undefined
 	depth: number
 	emptyLabel: string
+	locale: Locale
 }) {
+	const opts = { locale }
 	const entries = Object.entries(record)
 	if (entries.length === 0) return <span className="plx-workbenchContent__empty">{emptyLabel}</span>
 	const visible = entries.slice(0, MAX_VISIBLE_ITEMS)
@@ -297,14 +386,14 @@ function PortableRecord({
 				<div key={key}>
 					<dt>{key}</dt>
 					<dd>
-						<PortableValue depth={depth + 1} field={valueField} value={entry} />
+						<PortableValue depth={depth + 1} field={valueField} locale={locale} value={entry} />
 					</dd>
 				</div>
 			))}
 			{entries.length > visible.length ? (
 				<div>
-					<dt>更多</dt>
-					<dd>另有 {entries.length - visible.length} 项</dd>
+					<dt>{m['content.moreLabel']({}, opts)}</dt>
+					<dd>{m['content.moreItems']({ count: entries.length - visible.length }, opts)}</dd>
 				</div>
 			) : null}
 		</dl>
@@ -314,11 +403,17 @@ function PortableRecord({
 function GenericPortableValue({
 	value,
 	depth,
+	locale,
 }: {
 	value: RuntimeJsonValue
 	depth: number
+	locale: Locale
 }): ReactNode {
-	if (depth >= 8) return <span className="plx-workbenchContent__empty">内容层级过深</span>
+	const opts = { locale }
+	if (depth >= 8)
+		return (
+			<span className="plx-workbenchContent__empty">{m['content.depthTooDeep']({}, opts)}</span>
+		)
 	if (typeof value === 'string') return boundedText(value, MAX_BLOCK_TEXT)
 	if (typeof value === 'number' || typeof value === 'boolean') return String(value)
 	if (value === null) return <span className="plx-workbenchContent__empty">—</span>
@@ -327,7 +422,7 @@ function GenericPortableValue({
 			<ol className="plx-workbenchContent__dataList">
 				{value.slice(0, MAX_VISIBLE_ITEMS).map((item, index) => (
 					<li key={index}>
-						<GenericPortableValue depth={depth + 1} value={item} />
+						<GenericPortableValue depth={depth + 1} locale={locale} value={item} />
 					</li>
 				))}
 			</ol>
@@ -336,7 +431,8 @@ function GenericPortableValue({
 	return (
 		<PortableRecord
 			depth={depth}
-			emptyLabel="暂无字段"
+			emptyLabel={m['content.emptyFields']({}, opts)}
+			locale={locale}
 			record={portableRecord(value)!}
 			valueField={undefined}
 		/>
@@ -346,13 +442,15 @@ function GenericPortableValue({
 function ContentActionSlot({
 	slot,
 	interaction,
+	locale,
 }: {
 	slot: WorkbenchContentActionPresentation
 	interaction: WorkbenchContentInteraction
+	locale: Locale
 }) {
 	const [dialogOpen, setDialogOpen] = useState(false)
 	const [dialogGeneration, setDialogGeneration] = useState(0)
-	const execution = useActionExecution(slot, interaction)
+	const execution = useActionExecution(slot, interaction, locale)
 	const closeDialog = useCallback(() => {
 		setDialogOpen(false)
 		setDialogGeneration((value) => value + 1)
@@ -379,7 +477,7 @@ function ContentActionSlot({
 	if (slot.input === 'embedded') {
 		return (
 			<div className="plx-workbenchContent__actionSlot plx-workbenchContent__actionForm">
-				<ContentActionForm execution={execution} slot={slot} />
+				<ContentActionForm execution={execution} locale={locale} slot={slot} />
 			</div>
 		)
 	}
@@ -404,6 +502,7 @@ function ContentActionSlot({
 					<ContentActionForm
 						execution={execution}
 						key={dialogGeneration}
+						locale={locale}
 						onCancel={requestDialogClose}
 						onSuccess={closeDialog}
 						slot={slot}
@@ -425,6 +524,7 @@ type ActionExecution = Readonly<{
 function useActionExecution(
 	slot: WorkbenchContentActionPresentation,
 	interaction: WorkbenchContentInteraction,
+	locale: Locale,
 ): ActionExecution {
 	const mounted = useRef(true)
 	const running = useRef(false)
@@ -440,6 +540,7 @@ function useActionExecution(
 	const run = useCallback(
 		async (rawInput?: unknown): Promise<WorkbenchContentActionOutcome | null> => {
 			if (!mounted.current || running.current) return null
+			const opts = { locale }
 			running.current = true
 			setPending(true)
 			setFeedback(null)
@@ -449,7 +550,7 @@ function useActionExecution(
 						title: slot.label,
 						message: slot.confirm,
 						confirmLabel: slot.label,
-						cancelLabel: '取消',
+						cancelLabel: m['content.cancel']({}, opts),
 						tone: 'danger',
 					})
 					if (!confirmed || !mounted.current) return null
@@ -457,7 +558,7 @@ function useActionExecution(
 				const outcome = await interaction.controller.run(slot.key, rawInput)
 				if (!mounted.current) return null
 				if (outcome.ok === true) {
-					const message = outcome.message ?? '操作已完成。'
+					const message = outcome.message ?? m['content.actionDone']({}, opts)
 					setFeedback({ tone: 'success', message })
 					if (outcome.message) {
 						try {
@@ -468,18 +569,18 @@ function useActionExecution(
 					}
 					return outcome
 				}
-				setFeedback({ tone: 'error', message: actionFailureMessage(outcome) })
+				setFeedback({ tone: 'error', message: actionFailureMessage(outcome, locale) })
 				return outcome
 			} catch {
 				if (!mounted.current) return null
-				setFeedback({ tone: 'error', message: '操作失败，请重试。' })
+				setFeedback({ tone: 'error', message: m['content.actionFailedRetry']({}, opts) })
 				return null
 			} finally {
 				running.current = false
 				if (mounted.current) setPending(false)
 			}
 		},
-		[interaction, slot],
+		[interaction, locale, slot],
 	)
 
 	return useMemo(() => ({ pending, feedback, run }), [feedback, pending, run])
@@ -488,11 +589,13 @@ function useActionExecution(
 function ContentActionForm({
 	slot,
 	execution,
+	locale,
 	onCancel,
 	onSuccess,
 }: {
 	slot: WorkbenchContentActionPresentation
 	execution: ActionExecution
+	locale: Locale
 	onCancel?: () => void
 	onSuccess?: () => void
 }) {
@@ -527,12 +630,16 @@ function ContentActionForm({
 	)
 
 	return (
-		<AutoForm fields={fields} formOpts={opts} formProps={{ 'aria-label': `${slot.label}表单` }}>
+		<AutoForm
+			fields={fields}
+			formOpts={opts}
+			formProps={{ 'aria-label': m['content.formAriaLabel']({ label: slot.label }, { locale }) }}
+		>
 			<Stack gap="md">
 				<AutoForm.Fields sectionSpacing="md" />
 				<ServerValidationSummary />
 				<ActionFeedback feedback={execution.feedback} />
-				<ContentActionFormButtons onCancel={onCancel} slot={slot} />
+				<ContentActionFormButtons locale={locale} onCancel={onCancel} slot={slot} />
 			</Stack>
 		</AutoForm>
 	)
@@ -540,9 +647,11 @@ function ContentActionForm({
 
 function ContentActionFormButtons({
 	slot,
+	locale,
 	onCancel,
 }: {
 	slot: WorkbenchContentActionPresentation
+	locale: Locale
 	onCancel?: () => void
 }) {
 	return (
@@ -551,7 +660,7 @@ function ContentActionFormButtons({
 				<Group justify="flex-end">
 					{onCancel ? (
 						<Button disabled={submitting} onClick={onCancel} type="button" variant="default">
-							取消
+							{m['content.cancel']({}, { locale })}
 						</Button>
 					) : null}
 					<Button color={slot.confirm ? 'red' : undefined} loading={submitting} type="submit">
@@ -580,46 +689,61 @@ function ActionFeedback({ feedback }: { feedback: ActionFeedback }) {
 
 function actionFailureMessage(
 	outcome: Exclude<WorkbenchContentActionOutcome, { ok: true }>,
+	locale: Locale,
 ): string {
+	const opts = { locale }
 	switch (outcome.code) {
 		case 'rejected':
 			return outcome.message
 		case 'validation_failed':
-			return '请检查表单中的内容。'
+			return m['content.checkFormFields']({}, opts)
 		case 'busy':
-			return '操作正在进行，请稍后重试。'
+			return m['content.actionBusy']({}, opts)
 		case 'unknown_action':
-			return '此操作已不可用，请重新打开内容。'
+			return m['content.actionStale']({}, opts)
 		case 'invalid_input':
-			return '提交的数据无效。'
+			return m['content.invalidPayload']({}, opts)
 		case 'action_failed':
-			return '操作失败，请重试。'
+			return m['content.actionFailedRetry']({}, opts)
 	}
 }
 
-function formatInlineValue(field: FieldNode, value: RuntimeJsonValue | undefined): string {
+function formatInlineValue(
+	field: FieldNode,
+	value: RuntimeJsonValue | undefined,
+	locale: Locale,
+): string {
+	const opts = { locale }
 	if (value === undefined || value === null) return '—'
 	if (field.kind === 'string' && field.control === 'password') return '••••••••'
-	if (field.kind === 'boolean') return value ? '是' : '否'
-	if (field.kind === 'picklist') return picklistLabel(field, value)
+	if (field.kind === 'boolean')
+		return value ? m['content.boolYes']({}, opts) : m['content.boolNo']({}, opts)
+	if (field.kind === 'picklist') return picklistLabel(field, value, locale)
 	if (typeof value === 'string') return boundedText(value, MAX_INLINE_TEXT)
 	if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-	if (Array.isArray(value)) return `${value.length} 项`
-	return `${Object.keys(value as Readonly<Record<string, RuntimeJsonValue>>).length} 个字段`
+	if (Array.isArray(value)) return m['content.inlineItemsCount']({ count: value.length }, opts)
+	return m['content.inlineFieldsCount'](
+		{ count: Object.keys(value as Readonly<Record<string, RuntimeJsonValue>>).length },
+		opts,
+	)
 }
 
 function picklistLabel(
 	field: Extract<FieldNode, { kind: 'picklist' }>,
 	value: RuntimeJsonValue,
+	locale: Locale,
 ): string {
-	if (Array.isArray(value)) return value.map((item) => picklistLabel(field, item)).join('、')
+	if (Array.isArray(value)) {
+		const separator = locale.startsWith('zh') ? '\u3001' : ', '
+		return value.map((item) => picklistLabel(field, item, locale)).join(separator)
+	}
 	if (typeof value !== 'string' && typeof value !== 'number') return '—'
 	const entry = field.entries?.find((candidate) => candidate.value === value)
 	return entry?.label ?? field.labels?.[String(value)] ?? String(value)
 }
 
-function fieldLabel(field: FieldNode): string {
-	return field.meta.label || field.name || '数据'
+function fieldLabel(field: FieldNode, locale: Locale): string {
+	return field.meta.label || field.name || m['content.defaultDataLabel']({}, { locale })
 }
 
 function boundedText(value: string, maximum: number): string {

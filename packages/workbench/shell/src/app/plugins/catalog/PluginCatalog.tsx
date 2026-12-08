@@ -22,6 +22,7 @@ import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { RouterLinkAdapter } from '../../router/RouterLinkAdapter'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
+import { isActiveHotkeyScope } from '../../workbench/hotkeyScope'
 import {
 	PLUGIN_SEARCH_EVENT,
 	PLUGIN_SEARCH_KEY,
@@ -122,6 +123,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		} catch {}
 	}, [statusFilter])
 
+	const rootRef = useRef<HTMLDivElement>(null)
 	const inputRef = useRef<HTMLInputElement>(null)
 	const resetFilters = useCallback(() => {
 		setSearch('')
@@ -132,6 +134,12 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	}, [])
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape' && helpOpened) {
+				e.preventDefault()
+				setHelpOpened(false)
+				return
+			}
+			if (!isActiveHotkeyScope(rootRef.current, e.target)) return
 			if (!inputRef.current?.getClientRects().length) return
 			const editableTarget = isEditableTarget(e.target)
 			const mod = e.ctrlKey || e.metaKey
@@ -146,11 +154,6 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				const key = e.key === '1' ? 'running' : e.key === '2' ? 'stopped' : ('unavailable' as const)
 				setStatusFilter((prev) => ({ ...prev, [key]: !prev[key] }))
 			} else if (e.key === 'Escape') {
-				if (helpOpened) {
-					e.preventDefault()
-					setHelpOpened(false)
-					return
-				}
 				if (selectedIds.length > 0) {
 					e.preventDefault()
 					setSelectedIds([])
@@ -645,7 +648,12 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 
 	return (
 		<CatalogHints>
-			<Stack className="plx-pluginCatalog" w="100%">
+			<Stack
+				ref={rootRef}
+				className="plx-pluginCatalog"
+				data-plx-hotkey-scope="plugin-catalog"
+				w="100%"
+			>
 				<div className="plx-pluginCatalog__header">
 					<div className="plx-pluginCatalog__titleLine">
 						<span className="plx-pluginCatalog__title">{m['catalog.plugins']({}, { locale })}</span>

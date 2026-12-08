@@ -104,7 +104,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 点击插件传来的 entry link 时，`workbench/entry-link.ts` 核对链接中的入口键。文档恢复沿用保存的 URL 与当前路由表；同一节点若在新版本把同一路径分配给另一入口，恢复时显示新路由。
 
-`/apps` 默认聚焦显式 navigation 的业务 route 应用，同时通过「插件标签」筛选与全局搜索保留对 `tab` 入口的发现与固定。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类与 owner 消歧。固定列读取自己的侧栏顺序。全局查找额外包含其他 route。`/plugins` 使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化。中央索引只提示选择。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。
+`/apps` 默认聚焦显式 navigation 的业务 route 应用，同时通过「插件标签」筛选与全局搜索保留对 `tab` 入口的发现与固定。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类与 owner 消歧。固定列读取自己的侧栏顺序。全局查找额外包含其他 route，并在插件结果行提供行内启停/重启与日志入口。`/plugins` 左侧使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化；中央 `/plugins` 路由提供可筛选、可多选批量启停/重启的插件运维表格视图，与 `/` 首页值班台分工明确。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。分屏多文档下的 `/`、`Esc` 等局部快捷键经 `hotkeyScope.ts` 按当前焦点作用域隔离，避免跨面板抢焦点。
 
 命令面板直接出现并聚焦输入框，完整结果按当前查询随后渲染。[打开命令面板](../packages/workbench/shell/src/app/workbench/WorkbenchShell.tsx) · [渲染结果](../packages/workbench/shell/src/app/workbench/WorkspaceNavigation.tsx)
 
@@ -118,7 +118,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧只有官方目录时隐藏重复原生标签条，由 `ActivityRail` 的插件入口点击展开/收起；有插件左面板时自动显示原生标签切换条。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
 
-`show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
+`show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。窄视口（`<= 900px`）下左右侧栏保持互斥展开，避免挤压中央文档。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
 
 ### 插件上下文与面板资源
 
@@ -132,7 +132,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 日志读取与展示
 
-右侧官方“最近日志”读取当前 owner 最近 10 条，标题、策略和完整页入口固定，仅记录区滚动。切换标签、收起或 owner 变化释放订阅。完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
+右侧官方“最近日志”读取当前 owner 最近 10 条，标题、策略和完整页入口固定，仅记录区滚动。切换标签、收起或 owner 变化释放订阅。底部 `ConsoleLogsTool` 打开完整 `/logs` 时通过 `LogsSearch.q` 延续当前检索词；完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
 
 `app/log_viewer/` 按以下所有者拆分：
 

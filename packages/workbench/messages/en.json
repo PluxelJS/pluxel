@@ -106,7 +106,10 @@
 	"palette": {
 		"title": "Command palette",
 		"open": "Open command palette",
-		"prompt": "Find or run a command"
+		"prompt": "Find or run a command",
+		"actionRestart": "Restart plugin",
+		"actionStart": "Start plugin",
+		"actionLogs": "View logs"
 	},
 	"keyboard": {
 		"label": "Keyboard shortcuts",
@@ -125,7 +128,26 @@
 		"rename": "Rename the focused tab",
 		"closeFocused": "Close the focused tab",
 		"focusContent": "Move focus between the selected tab and its content",
-		"focusGroup": "Focus the next or previous tab container"
+		"focusGroup": "Focus the next or previous tab container",
+		"catFocusSearch": "Focus search",
+		"catEsc": "Close help, clear selection, or reset search & filters",
+		"catStatusFilter": "Toggle running / stopped / disabled filter",
+		"catMoveFocus": "Move focused item",
+		"catRangeSelect": "Range select",
+		"catOpenPlugin": "Open focused plugin",
+		"catToggleSelect": "Toggle item selection",
+		"catSelectAll": "Select all visible plugins",
+		"catMoveGroup": "Move to group or ungroup",
+		"detailSaveCurrent": "Save current config section",
+		"detailSaveAll": "Save all modified config sections",
+		"detailRestart": "Restart current plugin",
+		"sectionWorkbench": "Workspace",
+		"sectionCatalog": "Plugin Catalog",
+		"sectionDetail": "Plugin Config & Detail",
+		"sectionLogs": "Log Viewer",
+		"logsFocusSearch": "Focus log search",
+		"logsToggleFollow": "Pause / resume live follow",
+		"logsClearOrClose": "Clear search or close details"
 	},
 	"notifications": {
 		"label": "Notifications",
@@ -135,7 +157,10 @@
 		"fallbackTitle": "Workbench",
 		"empty": "No notifications",
 		"copyDiagnostics": "Copy diagnostics",
-		"copiedDiagnostics": "Diagnostics copied"
+		"copiedDiagnostics": "Diagnostics copied",
+		"openTarget": "Open",
+		"openPlugin": "Open plugin",
+		"openLogs": "Open logs"
 	},
 	"nav": {
 		"railAriaLabel": "Workspace navigation",
@@ -738,7 +763,26 @@
 			"lifecyclePartial": "Lifecycle command partially applied",
 			"lifecycleRejected": "Lifecycle command rejected"
 		},
-		"openRoutePage": "Open {label}"
+		"openRoutePage": "Open {label}",
+		"opsViewTitle": "Plugin Operations",
+		"opsViewSubtitle": "Filter by status, source, or auto-start to inspect and run batch actions.",
+		"opsSearchPlaceholder": "Filter by name, package, or route…",
+		"opsStatusAll": "All",
+		"opsStatusRunning": "Running",
+		"opsStatusStopped": "Stopped",
+		"opsStatusAttention": "Attention",
+		"opsColPlugin": "Plugin",
+		"opsColStatus": "Status",
+		"opsColAutoStart": "Auto-start",
+		"opsColSource": "Source",
+		"opsColActions": "Actions",
+		"opsSelectedCount": "{count} selected",
+		"opsBatchStart": "Start selected",
+		"opsBatchRestart": "Restart selected",
+		"opsBatchStop": "Stop selected",
+		"opsClearSelection": "Clear",
+		"opsNoMatches": "No plugins match the current filters.",
+		"opsBatchDone": "Requested {action} for {count} plugins"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",
@@ -1162,7 +1206,17 @@
 		"targetConfigHint": "Target config: {value}",
 		"yamlEmptyHint": "No custom overrides yet (inheriting all defaults). Press Ctrl+Space for key completions or inspect Effective values.",
 		"yamlFillEffective": "Fill from effective",
-		"label": ". "
+		"label": ". ",
+		"filterOverridesOnly": "Overrides & edits only",
+		"filterOverridesOnlyTooltip": "Show only fields with saved overrides or unsaved edits",
+		"filterOverridesEmpty": "No overridden or modified fields in this section.",
+		"changesPreviewTitle": "Pending changes preview",
+		"changesPreviewEmpty": "No field changes",
+		"changesFieldCount": "{count} changes",
+		"changesBefore": "Before",
+		"changesAfter": "After",
+		"changesInherited": "Inherited / unset",
+		"changesRemoved": "Restore inherited"
 	},
 	"apps": {
 		"allApplications": "All Applications",
@@ -1236,6 +1290,40 @@
 	"content": {
 		"outlineSearchPlaceholder": "Search headings…",
 		"outlineEmpty": "No matching headings",
-		"outlineAriaLabel": "Table of contents"
+		"outlineAriaLabel": "Table of contents",
+		"copyCode": "Copy code",
+		"copiedCode": "Copied",
+		"refreshData": "Refresh data",
+		"slotUnavailable": "Unavailable",
+		"slotUnavailableDetail": "This content is currently unavailable.",
+		"loading": "Loading…",
+		"loadingData": "Loading data…",
+		"dataUnavailable": "Data unavailable",
+		"dataLoadFailed": "Failed to load data",
+		"dataStaleHint": "Data may be stale",
+		"dataStaleMark": " (stale)",
+		"dataStaleTitle": "Showing previous data",
+		"retryLoad": "Retry loading {label}",
+		"retry": "Retry",
+		"depthTooDeep": "Content nested too deeply",
+		"boolYes": "Yes",
+		"boolNo": "No",
+		"emptyItems": "No items",
+		"emptyRecords": "No records",
+		"emptyFields": "No fields",
+		"moreLabel": "More",
+		"moreItems": "{count} more items",
+		"unsafeValue": "This value cannot be displayed safely",
+		"cancel": "Cancel",
+		"actionDone": "Action completed.",
+		"actionFailedRetry": "Action failed. Please try again.",
+		"formAriaLabel": "{label} form",
+		"checkFormFields": "Please check the form fields.",
+		"actionBusy": "Action already in progress. Try again shortly.",
+		"actionStale": "This action is no longer available. Reopen the view.",
+		"invalidPayload": "Submitted data is invalid.",
+		"inlineItemsCount": "{count} items",
+		"inlineFieldsCount": "{count} fields",
+		"defaultDataLabel": "Data"
 	}
 }

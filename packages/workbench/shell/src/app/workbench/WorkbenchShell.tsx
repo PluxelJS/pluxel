@@ -44,7 +44,14 @@ import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
 import { useWorkspaceSession } from './workspaceContext'
 import { WorkspaceNavigation, type WorkspaceCommand } from './WorkspaceNavigation'
 import { useNativeMenus } from './nativeMenus'
-import { WORKBENCH_HOTKEYS, WORKBENCH_HOTKEY_LABELS, workbenchShortcutItems } from './shortcuts'
+import {
+	WORKBENCH_HOTKEYS,
+	WORKBENCH_HOTKEY_LABELS,
+	catalogShortcutItems,
+	logViewerShortcutItems,
+	pluginDetailShortcutItems,
+	workbenchShortcutItems,
+} from './shortcuts'
 import { DeploymentFileControl } from '../home/DeploymentFileControl'
 import { HostExecutionPolicy } from '../home/HostExecutionPolicy'
 import { RuntimeUpdateBanner } from './shell/RuntimeUpdateBanner'
@@ -53,6 +60,16 @@ import { resolveDocumentTabPresentation } from './tabPresentation'
 import '@worksplit/react/style.css'
 import 'flexlayout-react/style/light.css'
 import './styles.scss'
+
+const NARROW_VIEWPORT_MAX_WIDTH = 900
+
+function isNarrowViewport() {
+	if (typeof window === 'undefined') return false
+	return (
+		window.innerWidth <= NARROW_VIEWPORT_MAX_WIDTH ||
+		window.matchMedia?.(`(max-width: ${NARROW_VIEWPORT_MAX_WIDTH}px)`).matches === true
+	)
+}
 
 export function WorkbenchShell() {
 	const session = useWorkspaceSession()
@@ -100,11 +117,34 @@ export function WorkbenchShell() {
 		const border = borders.find(({ id }) => id === `border_${side}`)?.node
 		return border instanceof BorderNode && border.isShowing() && border.getSelected() >= 0
 	}
-	const toggleBorder = useCallback(
+	const isBorderOpen = useCallback(
 		(side: 'left' | 'right' | 'bottom') => {
-			void session.toggleBorder(side).catch((error: unknown) => session.report(error))
+			const node = session.workbench.model.getNodeById(`border_${side}`)
+			return node instanceof BorderNode && node.isShowing() && node.getSelected() >= 0
 		},
 		[session],
+	)
+	const collapseOppositeBorderIfNarrow = useCallback(
+		async (side: 'left' | 'right') => {
+			if (!isNarrowViewport()) return
+			const opposite = side === 'left' ? 'right' : 'left'
+			if (isBorderOpen(opposite)) {
+				await session.toggleBorder(opposite)
+			}
+		},
+		[isBorderOpen, session],
+	)
+	const toggleBorder = useCallback(
+		(side: 'left' | 'right' | 'bottom') => {
+			if (!session.panelAvailable(side)) return
+			void (async () => {
+				if ((side === 'left' || side === 'right') && !isBorderOpen(side)) {
+					await collapseOppositeBorderIfNarrow(side)
+				}
+				await session.toggleBorder(side)
+			})().catch((error: unknown) => session.report(error))
+		},
+		[collapseOppositeBorderIfNarrow, isBorderOpen, session],
 	)
 	const contentRevision = useSyncExternalStore(
 		session.subscribeContentState,
@@ -135,18 +175,24 @@ export function WorkbenchShell() {
 	const togglePluginsNavigation = useCallback(() => {
 		if (session.activeWorkspace() !== 'plugins') {
 			navigation.navigate('/plugins')
-			void session.workbench
-				.dispatch(Actions.updateNodeAttributes('border_left', { selected: 0 }))
-				.then((result) => session.check(result))
-				.catch((error: unknown) => session.report(error))
+			void (async () => {
+				await collapseOppositeBorderIfNarrow('left')
+				const result = await session.workbench.dispatch(
+					Actions.updateNodeAttributes('border_left', { selected: 0 }),
+				)
+				session.check(result)
+			})().catch((error: unknown) => session.report(error))
 			return
 		}
 		if (session.isToolVisible('navigation')) {
 			void session.toggleBorder('left').catch((error: unknown) => session.report(error))
 			return
 		}
-		void session.showTool().catch((error: unknown) => session.report(error))
-	}, [navigation, session])
+		void (async () => {
+			await collapseOppositeBorderIfNarrow('left')
+			await session.showTool()
+		})().catch((error: unknown) => session.report(error))
+	}, [collapseOppositeBorderIfNarrow, navigation, session])
 	const closeActive = useCallback(() => {
 		const id = session.workbench.getActiveDocument()?.id
 		if (id)
@@ -635,19 +681,55 @@ export function WorkbenchShell() {
 				size="lg"
 				centered
 			>
-				<Stack gap="xs">
-					{workbenchShortcutItems(locale).map(([key, description]) => (
-						<Group key={key} wrap="nowrap" align="start">
-							<Badge variant="light" color="gray" miw={125}>
-								{key}
-							</Badge>
-							<Text size="sm">{description}</Text>
-						</Group>
-					))}
-					<Text c="dimmed" size="xs">
-						{m['keyboard.note']({}, messageOptions)}
-					</Text>
-				</Stack>
+				<ScrollArea.Autosize mah="70dvh" type="auto">
+					<Stack gap="md">
+						{(
+							[
+								[
+									'workbench',
+									m['keyboard.sectionWorkbench']({}, messageOptions),
+									'gray',
+									workbenchShortcutItems(locale),
+								],
+								[
+									'catalog',
+									m['keyboard.sectionCatalog']({}, messageOptions),
+									'blue',
+									catalogShortcutItems(locale),
+								],
+								[
+									'detail',
+									m['keyboard.sectionDetail']({}, messageOptions),
+									'teal',
+									pluginDetailShortcutItems(locale),
+								],
+								[
+									'logs',
+									m['keyboard.sectionLogs']({}, messageOptions),
+									'grape',
+									logViewerShortcutItems(locale),
+								],
+							] as const
+						).map(([sectionId, title, color, items]) => (
+							<Stack key={sectionId} gap="xs">
+								<Text fw={700} size="sm">
+									{title}
+								</Text>
+								{items.map(([key, description]) => (
+									<Group key={`${sectionId}:${key}`} wrap="nowrap" align="start">
+										<Badge variant="light" color={color} miw={140} style={{ flexShrink: 0 }}>
+											{key}
+										</Badge>
+										<Text size="sm">{description}</Text>
+									</Group>
+								))}
+							</Stack>
+						))}
+						<Text c="dimmed" size="xs">
+							{m['keyboard.note']({}, messageOptions)}
+						</Text>
+					</Stack>
+				</ScrollArea.Autosize>
 			</Modal>
 		</div>
 	)
@@ -717,6 +799,7 @@ function notificationTone(color?: string): 'error' | 'warning' | 'success' | 'in
 
 function NotificationHistory() {
 	const center = useNotificationCenter()
+	const navigation = useWorkbenchNavigation()
 	const { locale } = useAppLocale()
 	const options = { locale }
 	const unreadLabel = m['notifications.unread']({ count: center.unread }, options)
@@ -793,6 +876,7 @@ function NotificationHistory() {
 							{visibleItems.length > 0 ? (
 								visibleItems.map((item) => {
 									const tone = notificationTone(item.color)
+									const action = item.action
 									return (
 										<div key={item.id} className="plx-workspace__notification" data-tone={tone}>
 											<Group justify="space-between" gap="xs" wrap="nowrap">
@@ -815,6 +899,20 @@ function NotificationHistory() {
 												>
 													{item.message}
 												</Text>
+											) : null}
+											{action?.href ? (
+												<Group justify="flex-end" mt={6}>
+													<Button
+														size="compact-xs"
+														variant="light"
+														onClick={() => {
+															navigation.navigate(action.href)
+															setOpened(false)
+														}}
+													>
+														{action.label || m['notifications.openTarget']({}, options)}
+													</Button>
+												</Group>
 											) : null}
 										</div>
 									)

@@ -706,8 +706,37 @@
 	}
 }
 @media (max-width: 900px) {
+	.plx-workspace__toolbar {
+		gap: 4px;
+		padding-inline: 8px;
+	}
 	.plx-workspace__brand {
 		max-width: 100px;
+	}
+	.plx-workspace__search-button {
+		flex: 0 1 160px;
+	}
+	.plx-workspace .flexlayout__layout {
+		inset: 0 4px 4px 0;
+	}
+	.plx-workspace .flexlayout__tabset_tabbar_outer {
+		min-height: 36px;
+	}
+	.plx-workspace .flexlayout__tab_button {
+		max-width: 180px;
+		padding-block: 4px;
+		padding-inline: 8px 5px;
+	}
+	.plx-workspace .flexlayout__tab_button_content {
+		min-width: 0;
+		overflow: hidden;
+	}
+	.plx-workspace .flexlayout__border_button {
+		padding: 6px;
+	}
+	.plx-workspace .flexlayout__splitter {
+		min-height: 6px;
+		min-width: 6px;
 	}
 }
 @media (max-width: 680px) {
@@ -877,4 +906,20 @@
 	border: 0;
 	overflow: hidden;
 	visibility: hidden;
+}
+
+@media (max-width: 900px) {
+	.plx-activity {
+		flex-basis: 42px;
+		gap: 4px;
+		padding: 4px 4px 6px;
+	}
+	.plx-activity[data-mode='labels'] {
+		flex-basis: 128px;
+	}
+	.plx-activity__item {
+		gap: 8px;
+		min-height: 32px;
+		padding: 6px;
+	}
 }
