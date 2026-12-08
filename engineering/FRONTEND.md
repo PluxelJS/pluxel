@@ -110,13 +110,13 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 区域与可见性
 
-| 区域            | 官方工具                                      | 插件扩展                        |
-| --------------- | --------------------------------------------- | ------------------------------- |
-| `border_left`   | `navigation`，默认仅在插件管理展开            | 当前 owner 已打开的 left 面板   |
-| `border_right`  | `plugin-inspector`，内部“插件信息”/“最近日志” | 当前 owner 已打开的 right 面板  |
-| `border_bottom` | `console-logs`，底部实时日志抽屉              | 当前 owner 已打开的 bottom 面板 |
+| 区域            | 官方工具                                                       | 插件扩展                                                                                |
+| --------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `border_left`   | `navigation`（默认收起，由 `ActivityRail` 或 `Ctrl/⌘+B` 展开） | 当前 owner 已打开的 left 面板（经顶部水平 `LeftPanelHeader` 切换/关闭，不再出现双竖栏） |
+| `border_right`  | `plugin-inspector`（插件信息、依赖与扩展面板目录）             | 当前 owner 已打开的 right 面板                                                          |
+| `border_bottom` | `console-logs`（常驻底条的实时日志抽屉，支持全部/当前插件）    | 当前 owner 已打开的 bottom 面板                                                         |
 
-中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧只有官方目录时隐藏重复原生标签条，由 `ActivityRail` 的插件入口点击展开/收起；有插件左面板时自动显示原生标签切换条。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
+中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧始终隐藏 FlexLayout 原生竖向边条（由 `ActivityRail` 作为唯一左竖栏）；有左侧插件面板时由抽屉顶部水平 `LeftPanelHeader` 负责切换、关闭和收起，并在业务应用页隔离 `navigation` 避免串入。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
 
 `show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。窄视口（`<= 900px`）下左右侧栏保持互斥展开，避免挤压中央文档。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
 
@@ -132,7 +132,7 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前
 
 ### 日志读取与展示
 
-右侧官方“最近日志”读取当前 owner 最近 10 条，标题、策略和完整页入口固定，仅记录区滚动。切换标签、收起或 owner 变化释放订阅。底部 `ConsoleLogsTool` 打开完整 `/logs` 时通过 `LogsSearch.q` 延续当前检索词；完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
+右侧官方 `plugin-inspector` 专注呈现插件运行摘要、依赖与扩展面板，并在标题栏提供日志策略与一键打开底部实时日志（自动切换为当前插件范围）入口。底部 `ConsoleLogsTool` 常驻底条，打开完整 `/logs` 时通过 `LogsSearch.q` 延续当前检索词；完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
 
 `app/log_viewer/` 按以下所有者拆分：
 

@@ -201,7 +201,7 @@ const panelLayoutPolicy = {
 }
 
 export function defaultWorkspaceLayout(
-	compact = window.innerWidth <= 680,
+	_compact = window.innerWidth <= 680,
 	shortcuts: readonly WorkbenchEntryLink[] = [],
 ): IJsonModel {
 	return {
@@ -223,7 +223,7 @@ export function defaultWorkspaceLayout(
 				size: 340,
 				className: 'plx-navigation-border',
 				config: { navigationMode: 'icons', shortcuts },
-				selected: compact ? -1 : 0,
+				selected: -1,
 				enableDrop: true,
 				children: [{ ...navigationTab }],
 			},
@@ -264,6 +264,8 @@ export class WorkspaceSession {
 	readonly storage: WorkspaceSnapshotStorage
 	private readonly contentListeners = new Set<() => void>()
 	private contentRevision = 0
+	private consoleScopeRequest: { scope: 'all' | 'plugin'; nonce: number } | null = null
+	getConsoleScopeRequest = () => this.consoleScopeRequest
 	subscribeContentState = (listener: () => void) => {
 		this.contentListeners.add(listener)
 		return () => {
@@ -464,11 +466,25 @@ export class WorkspaceSession {
 							)
 						}
 						const current = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
-						const show = this.panelAvailable(side)
-						if (current.isShowing() !== show)
+						if (
+							side === 'left' &&
+							this.activeWorkspace() !== 'plugins' &&
+							current.getSelected() === 0
+						) {
 							this.check(
 								await this.workbench.dispatch(
-									Actions.updateNodeAttributes(current.getId(), { show }),
+									Actions.updateNodeAttributes(current.getId(), {
+										selected: current.getChildren().length > 1 ? 1 : -1,
+									}),
+								),
+							)
+						}
+						const refreshed = this.workbench.model.getNodeById(`border_${side}`) as BorderNode
+						const show = this.panelAvailable(side)
+						if (refreshed.isShowing() !== show)
+							this.check(
+								await this.workbench.dispatch(
+									Actions.updateNodeAttributes(refreshed.getId(), { show }),
 								),
 							)
 					}
@@ -593,6 +609,25 @@ export class WorkspaceSession {
 		)
 		await this.syncWorkspacePanels()
 	}
+	async openConsoleLogs(scope?: 'all' | 'plugin'): Promise<void> {
+		if (scope) {
+			this.consoleScopeRequest = {
+				scope,
+				nonce: (this.consoleScopeRequest?.nonce ?? 0) + 1,
+			}
+			this.notifyContentState()
+		}
+		const border = this.workbench.model.getNodeById('border_bottom')
+		if (!(border instanceof BorderNode)) return
+		const index = border.getChildren().findIndex((child) => child.getId() === 'console-logs')
+		if (index < 0) return
+		this.check(
+			await this.workbench.dispatch(
+				Actions.updateNodeAttributes('border_bottom', { show: true, selected: index }),
+			),
+		)
+		await this.syncWorkspacePanels()
+	}
 	async toggleBorder(side: 'left' | 'right' | 'bottom') {
 		if (!this.panelAvailable(side)) return
 		const id = `border_${side}`
@@ -600,7 +635,14 @@ export class WorkspaceSession {
 		const container = model.getNodeById(id)
 		if (!(container instanceof BorderNode))
 			throw new Error('保存的布局缺少工具区域，请恢复默认布局。')
-		const nextSelected = container.getSelected() >= 0 ? -1 : 0
+		const nextSelected =
+			container.getSelected() >= 0
+				? -1
+				: side === 'left' &&
+					  this.activeWorkspace() !== 'plugins' &&
+					  container.getChildren().length > 1
+					? 1
+					: 0
 		this.check(
 			await this.workbench.dispatch(
 				Actions.updateNodeAttributes(id, {

@@ -27,7 +27,7 @@ import {
 	IconX,
 } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
-import { useDeferredValue, useMemo, useState, useSyncExternalStore } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOptionalRuntimeManagementClient, type RuntimeLogLine } from '../../runtime'
 import { buildLogsHref } from '../router/logsSearch'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
@@ -61,7 +61,17 @@ function ConsoleLogsDrawerBody({ activeOwner }: { activeOwner?: PluginNodeAddres
 	const session = useWorkspaceSession()
 	const navigation = useOptionalWorkspaceNavigation()
 	const { overview } = usePluginOverview()
-	const [scopeMode, setScopeMode] = useState<'all' | 'plugin'>('all')
+	const scopeRequest = useSyncExternalStore(
+		session.subscribeContentState,
+		session.getConsoleScopeRequest,
+	)
+	const [scopeMode, setScopeMode] = useState<'all' | 'plugin'>(() => scopeRequest?.scope ?? 'all')
+	const lastHandledNonceRef = useRef(scopeRequest?.nonce ?? 0)
+	useEffect(() => {
+		if (!scopeRequest || scopeRequest.nonce === lastHandledNonceRef.current) return
+		lastHandledNonceRef.current = scopeRequest.nonce
+		setScopeMode(scopeRequest.scope)
+	}, [scopeRequest])
 	const effectiveOwner = scopeMode === 'plugin' && activeOwner ? activeOwner : undefined
 	const [problemsOnly, setProblemsOnly] = useState(false)
 	const [follow, setFollow] = useState(true)

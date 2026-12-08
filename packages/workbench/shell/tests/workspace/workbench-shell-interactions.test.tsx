@@ -150,6 +150,10 @@ describe('native Shell interaction contracts', () => {
 	it('persists the sidebar display mode without disturbing the active document', async () => {
 		const { session, container } = await workspace()
 		const id = await openDocument(session, '/plugins')
+		expect((session.workbench.model.getNodeById('border_left') as BorderNode).getSelected()).toBe(
+			-1,
+		)
+		await act(async () => session.showTool())
 		const input = container.querySelector<HTMLInputElement>('[aria-label="插件输入"]')!
 		input.value = 'independent draft'
 		const rail = container.querySelector('[aria-label="工作区入口"]')!
@@ -180,16 +184,25 @@ describe('native Shell interaction contracts', () => {
 		const pluginsButton = container.querySelector<HTMLElement>(
 			'.plx-activity [aria-label="插件管理"]',
 		)!
-		const wasVisible = session.isToolVisible('navigation')
+		const leftBorder = () => session.workbench.model.getNodeById('border_left') as BorderNode
+		// Initial /plugins entry keeps border_left collapsed for full-width operations table.
+		expect(leftBorder().getSelected()).toBe(-1)
+		expect(session.isToolVisible('navigation')).toBe(false)
+		// Clicking Plugins while already in /plugins opens border_left (selected === 0).
 		await click(pluginsButton)
-		expect(session.isToolVisible('navigation')).toBe(!wasVisible)
+		expect(leftBorder().getSelected()).toBe(0)
+		expect(session.isToolVisible('navigation')).toBe(true)
+		// Clicking Plugins once more collapses border_left.
 		await click(pluginsButton)
-		expect(session.isToolVisible('navigation')).toBe(wasVisible)
+		expect(leftBorder().getSelected()).toBe(-1)
+		expect(session.isToolVisible('navigation')).toBe(false)
 		expect(session.workbench.model.getNodeById('navigation')).toBeInstanceOf(TabNode)
 		const logs = await openDocument(session, '/logs')
-		// From a non-plugin page, clicking Plugins navigates into /plugins rather than no-oping.
+		// From a non-plugin page, clicking Plugins navigates to /plugins without expanding border_left.
 		await click(pluginsButton)
 		expect(navigate).toHaveBeenCalledWith('/plugins')
+		expect(leftBorder().getSelected()).toBe(-1)
+		expect(session.isToolVisible('navigation')).toBe(false)
 		const input = container.querySelector<HTMLInputElement>('[aria-label="日志输入"]')!
 		await act(async () => input.focus())
 		const edit = await pressKey(input, 'w', { ctrlKey: true, code: 'KeyW' })

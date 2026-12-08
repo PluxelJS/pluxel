@@ -7,13 +7,14 @@ import {
 } from '@pluxel/core'
 import type { WorkbenchLayoutEntry } from '@pluxel/workbench/client'
 import { useContent, useWorkbenchState } from '@worksplit/react'
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { IJsonTabNode } from 'flexlayout-react'
 import {
 	WorkbenchEntryView,
 	useWorkbenchRuntime,
 	useWorkbenchTargetSnapshot,
 } from '../../workbench/runtime'
+import { LeftPanelHeader } from './LeftPanelHeader'
 import { useWorkspaceSession } from './workspaceContext'
 
 export type PanelRegion = 'left' | 'right' | 'bottom'
@@ -80,43 +81,70 @@ function PluginPanel({ identity, id }: { identity: PanelIdentity; id: string }) 
 	const snapshot = useWorkbenchTargetSnapshot(owner)
 	const runtime = useWorkbenchRuntime()
 	if (!visible || !activeOwner || !pluginNodeAddressEqual(activeOwner, owner)) return null
-	if (snapshot.error)
-		return (
+	let body: ReactNode
+	let isExtension = false
+	if (snapshot.error) {
+		body = (
 			<Alert color="red" title="插件面板读取失败">
 				{snapshot.error.message}
 			</Alert>
 		)
-	const entry = snapshot.layout?.entries.find(
-		(item) =>
-			item.descriptor.key === identity.key &&
-			pluginNodeAddressEqual(item.target.node, owner) &&
-			item.placement.kind === 'panel' &&
-			item.placement.region === identity.region,
-	)
-	if (!entry)
-		return (
-			<Alert color="gray" title="面板暂不可用">
-				当前插件尚未发布此面板。可以关闭它，并从插件信息的扩展面板列表重新打开可用面板。
-			</Alert>
+	} else {
+		const entry = snapshot.layout?.entries.find(
+			(item) =>
+				item.descriptor.key === identity.key &&
+				pluginNodeAddressEqual(item.target.node, owner) &&
+				item.placement.kind === 'panel' &&
+				item.placement.region === identity.region,
 		)
-	if (runtime.runningPluginsReady && !runtime.runningPluginKeys.has(pluginNodeIndexKey(owner)))
+		if (!entry) {
+			body = (
+				<Alert color="gray" title="面板暂不可用">
+					当前插件尚未发布此面板。可以关闭它，并从插件信息的扩展面板列表重新打开可用面板。
+				</Alert>
+			)
+		} else if (
+			runtime.runningPluginsReady &&
+			!runtime.runningPluginKeys.has(pluginNodeIndexKey(owner))
+		) {
+			body = (
+				<Alert color="gray" title="插件未运行">
+					启动当前插件后可使用此面板。
+				</Alert>
+			)
+		} else {
+			isExtension = true
+			body = (
+				<WorkbenchEntryView
+					content={content}
+					entry={entry}
+					frame="shell"
+					layoutRevision={snapshot.layout?.revision ?? 0}
+					params={EMPTY_PARAMS}
+				/>
+			)
+		}
+	}
+	if (identity.region === 'left') {
 		return (
-			<Alert color="gray" title="插件未运行">
-				启动当前插件后可使用此面板。
-			</Alert>
+			<div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+				<LeftPanelHeader />
+				<div
+					className="plx-plugin-region__extension"
+					style={{ flex: 1, minHeight: 0, overflow: 'auto' }}
+				>
+					{body}
+				</div>
+			</div>
 		)
+	}
+	if (!isExtension) return body
 	return (
 		<div
 			className="plx-plugin-region__extension"
 			style={{ height: '100%', minHeight: 0, overflow: 'auto' }}
 		>
-			<WorkbenchEntryView
-				content={content}
-				entry={entry}
-				frame="shell"
-				layoutRevision={snapshot.layout?.revision ?? 0}
-				params={EMPTY_PARAMS}
-			/>
+			{body}
 		</div>
 	)
 }

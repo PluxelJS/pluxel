@@ -128,11 +128,16 @@ afterEach(async () => {
 	vi.unstubAllGlobals()
 })
 
-async function setOwner(session: WorkspaceSession, id: string, owner?: PluginNodeAddress) {
+async function setOwner(
+	session: WorkspaceSession,
+	id: string,
+	owner?: PluginNodeAddress,
+	workspace: 'plugins' | 'apps' = 'plugins',
+) {
 	await act(async () => {
 		const state = session.documents.get(id) ?? new WorkbenchDocumentState()
 		state.plugin = owner
-		state.workspace = owner ? 'plugins' : undefined
+		state.workspace = owner ? workspace : undefined
 		session.documents.set(id, state)
 		session.workbench.activate(id)
 		session.notifyContentState()
@@ -486,5 +491,47 @@ describe('independent native plugin panel tabs', () => {
 			session.notifyContentState()
 		})
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:right_one`])
+	})
+	it('renders LeftPanelHeader for left plugin panels in an App without navigation tab and collapses cleanly on close', async () => {
+		const { session, id, container } = await fixture()
+		await setOwner(session, id, east, 'apps')
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		expect(border(session, 'left').isShowing()).toBe(false)
+
+		const one = panel('one', 'left')
+		await open(session, one)
+		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:left_one`])
+
+		const header = container.querySelector('.plx-leftPanelHeader')
+		expect(header).not.toBeNull()
+		const tabs = [...header!.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+		expect(tabs.map((node) => node.textContent)).toEqual(['left first'])
+		expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
+		expect(header!.textContent).not.toContain('插件管理')
+
+		// Toggling border_left in an App re-opens the plugin panel (index 1) rather than navigation (index 0).
+		await act(async () => session.toggleBorder('left'))
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		await act(async () => session.toggleBorder('left'))
+		expect(border(session, 'left').getSelected()).toBe(1)
+		expect(border(session, 'left').getSelectedNode()?.getId()).toBe(panelId(one))
+
+		// Closing the last left plugin panel via × collapses border_left without falling back to navigation.
+		const closeButton = container.querySelector<HTMLButtonElement>(
+			'.plx-leftPanelHeader [aria-label="关闭面板 left first"]',
+		)
+		expect(closeButton).not.toBeNull()
+		await act(async () => {
+			closeButton!.click()
+		})
+		await act(async () => {
+			await vi.waitUntil(() => !session.isPanelOpen(one))
+		})
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		expect(border(session, 'left').isShowing()).toBe(false)
+		expect(session.isToolVisible('navigation')).toBe(false)
+		expect(renderedKeys(container)).toEqual([])
+		expect(container.querySelector('.plx-leftPanelHeader')).toBeNull()
+		expect(container.querySelector('.plx-pluginCatalogPage')).toBeNull()
 	})
 })

@@ -68,7 +68,9 @@
 		"resetHint": "布局 · 关闭文档并重新载入",
 		"leftUnavailableHint": "左侧插件目录仅在插件工作区可用",
 		"rightUnavailableHint": "右侧面板仅在打开插件页面时可用",
-		"collapseBottomPanel": "收起底部控制台"
+		"collapseBottomPanel": "收起底部控制台",
+		"collapseLeftPanel": "收起左侧面板",
+		"closePanelTab": "关闭面板 {label}"
 	},
 	"appearance": {
 		"label": "外观",
@@ -791,7 +793,12 @@
 		"opsSourceAll": "全部来源类型",
 		"opsExecAll": "全部执行方式",
 		"opsClearFilters": "清除筛选",
-		"opsShowingCount": "显示 {visible} / {total}"
+		"opsShowingCount": "显示 {visible} / {total}",
+		"opsBatchAutoStartOn": "开启自启",
+		"opsBatchAutoStartOff": "关闭自启",
+		"opsAutoStartReadOnly": "当前节点的自动启动策略为只读",
+		"opsAutoStartToggleAria": "切换 {label} 自动启动",
+		"inspectorOpenConsoleLogs": "底栏日志"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",

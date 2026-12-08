@@ -77,7 +77,9 @@
 		"resetHint": "Layout · Closes documents and reloads",
 		"leftUnavailableHint": "Left plugin catalog is available in the Plugins workspace",
 		"rightUnavailableHint": "Right inspector is available when viewing a plugin",
-		"collapseBottomPanel": "Collapse console panel"
+		"collapseBottomPanel": "Collapse console panel",
+		"collapseLeftPanel": "Collapse left panel",
+		"closePanelTab": "Close panel {label}"
 	},
 	"appearance": {
 		"label": "Appearance",
@@ -800,7 +802,12 @@
 		"opsSourceAll": "All source kinds",
 		"opsExecAll": "All execution modes",
 		"opsClearFilters": "Clear filters",
-		"opsShowingCount": "Showing {visible} of {total}"
+		"opsShowingCount": "Showing {visible} of {total}",
+		"opsBatchAutoStartOn": "Enable auto-start",
+		"opsBatchAutoStartOff": "Disable auto-start",
+		"opsAutoStartReadOnly": "Auto-start policy is read-only for this plugin",
+		"opsAutoStartToggleAria": "Toggle auto-start for {label}",
+		"inspectorOpenConsoleLogs": "Console logs"
 	},
 	"home": {
 		"eyebrow": "Runtime control center",

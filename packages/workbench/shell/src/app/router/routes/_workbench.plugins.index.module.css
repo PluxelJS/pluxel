@@ -407,6 +407,26 @@
 	width: max-content;
 }
 
+.autoStartSwitchWrap {
+	align-items: center;
+	display: inline-flex;
+}
+
+.autoStartSwitch :global(.mantine-Switch-body) {
+	align-items: center;
+}
+
+.autoStartSwitch :global(.mantine-Switch-labelWrapper) {
+	flex-shrink: 0;
+}
+
+.autoStartSwitch :global(.mantine-Switch-label) {
+	font-size: var(--mantine-font-size-xs);
+	line-height: 1.25;
+	padding-inline-start: 6px;
+	white-space: nowrap;
+}
+
 .metaSubtext {
 	color: var(--mantine-color-dimmed);
 	font-size: 11px;

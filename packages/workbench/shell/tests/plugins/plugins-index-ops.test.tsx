@@ -129,21 +129,26 @@ afterEach(async () => {
 async function renderView(options: {
 	plugins: PluginStatusSnapshot[]
 	initialFilter?: PluginCatalogFilterPreset
+	managedRevision?: string
+	policyReadonly?: boolean
 	policySelections?: PluginStatePolicy['selections']
 	applyLifecycleCommands?: (
 		commands: readonly { address: PluginNodeAddress; command: 'start' | 'stop' | 'restart' }[],
 	) => Promise<PluginControlBatchResult>
+	setAutoStart?: (
+		actions: readonly { address: PluginNodeAddress; autoStart: boolean }[],
+		opts?: { expectedManagedRevision?: string },
+	) => Promise<PluginControlBatchResult>
 }) {
-	const baseCatalog = controlCatalog(options.plugins)
-	const catalog = options.policySelections
-		? {
-				...baseCatalog,
-				statePolicy: {
-					...baseCatalog.statePolicy,
-					selections: options.policySelections,
-				},
-			}
-		: baseCatalog
+	const baseCatalog = controlCatalog(options.plugins, options.managedRevision)
+	const catalog = {
+		...baseCatalog,
+		statePolicy: {
+			...baseCatalog.statePolicy,
+			...(options.policyReadonly !== undefined ? { readonly: options.policyReadonly } : {}),
+			...(options.policySelections ? { selections: options.policySelections } : {}),
+		},
+	}
 	const applyLifecycleCommands = vi.fn(
 		options.applyLifecycleCommands ??
 			(async (commands) => ({
@@ -152,9 +157,17 @@ async function renderView(options: {
 				results: commands.map((item) => appliedControl(item.address)),
 			})),
 	)
+	const setAutoStart = vi.fn(
+		options.setAutoStart ??
+			(async (actions) => ({
+				ok: true as const,
+				status: 'applied' as const,
+				results: actions.map((item) => appliedControl(item.address)),
+			})),
+	)
 	const client = {
 		catalog: { snapshot: vi.fn(async () => catalog) },
-		plugins: { applyLifecycleCommands },
+		plugins: { applyLifecycleCommands, setAutoStart },
 	} as unknown as RuntimeManagementClient
 	const queryClient = createManagementQueryClient()
 	queryClient.setQueryData(managementQueryKeys.pluginOverview(), buildPluginOverview(catalog))
@@ -176,7 +189,7 @@ async function renderView(options: {
 		)
 	})
 
-	return { container, applyLifecycleCommands, root, queryClient, client }
+	return { container, applyLifecycleCommands, setAutoStart, root, queryClient, client }
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -718,5 +731,194 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 			clearBtn.click()
 		})
 		expect(container.textContent).not.toContain('已选 1 项')
+	})
+
+	it('toggles inline row auto-start Switch with expected managedRevision and notifies on success/failure', async () => {
+		const alpha = makePlugin('AlphaPlugin', {
+			lifecycleState: 'running',
+			desiredState: 'running',
+			autoStart: false,
+		})
+		const { container, setAutoStart } = await renderView({
+			plugins: [alpha],
+			managedRevision: 'policy:rev:42',
+		})
+
+		const switchInput = container.querySelector<HTMLInputElement>(
+			'input[role="switch"][aria-label="切换 AlphaPlugin 自动启动"]',
+		)!
+		expect(switchInput).not.toBeNull()
+		expect(switchInput.checked).toBe(false)
+		expect(switchInput.disabled).toBe(false)
+		expect(switchInput.closest('td')?.textContent).toContain('已关闭')
+
+		await act(async () => {
+			switchInput.click()
+		})
+
+		expect(setAutoStart).toHaveBeenCalledTimes(1)
+		expect(setAutoStart).toHaveBeenCalledWith([{ address: alpha.address, autoStart: true }], {
+			expectedManagedRevision: 'policy:rev:42',
+		})
+		expect(mocks.notifyAndRecord).toHaveBeenCalledWith(
+			expect.objectContaining({
+				title: '已开启自动启动',
+				color: 'teal',
+			}),
+		)
+
+		// Failure path reports via describePluginControlBatchFailure
+		mocks.notifyAndRecord.mockReset()
+		setAutoStart.mockResolvedValueOnce({
+			ok: false,
+			status: 'rejected',
+			results: [rejectedControl('revision_conflict', alpha.address)],
+		})
+		await act(async () => {
+			switchInput.click()
+		})
+		expect(mocks.notifyAndRecord).toHaveBeenCalledWith(
+			expect.objectContaining({
+				color: 'red',
+				message: expect.stringContaining('revision_conflict'),
+			}),
+		)
+	})
+
+	it('disables inline row auto-start Switch and exposes read-only tooltip when policy cannot be written', async () => {
+		const declaredPlugin = makePlugin('DeclaredPlugin', {
+			lifecycleState: 'running',
+			desiredState: 'running',
+			autoStart: true,
+		})
+		const { container, setAutoStart } = await renderView({
+			plugins: [declaredPlugin],
+			policySelections: [
+				{
+					target: { field: 'autoStart', node: declaredPlugin.address },
+					mode: 'declared-first',
+					source: 'declared',
+					shadowed: false,
+				},
+			],
+		})
+
+		const switchInput = container.querySelector<HTMLInputElement>(
+			'input[role="switch"][aria-label="切换 DeclaredPlugin 自动启动"]',
+		)!
+		expect(switchInput).not.toBeNull()
+		expect(switchInput.checked).toBe(true)
+		expect(switchInput.disabled).toBe(true)
+		expect(switchInput.closest('td')?.textContent).toContain('已开启')
+		expect(switchInput.closest('td')?.textContent).toContain('宿主声明')
+
+		const wrap = switchInput.closest<HTMLElement>(`.${classes.autoStartSwitchWrap}`)!
+		expect(wrap).not.toBeNull()
+		await act(async () => {
+			wrap.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+			wrap.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+		})
+		expect(document.body.textContent).toContain('当前节点的自动启动策略为只读')
+
+		await act(async () => {
+			switchInput.click()
+		})
+		expect(setAutoStart).not.toHaveBeenCalled()
+	})
+
+	it('executes batch Enable/Disable auto-start in the selection bar only for writable plugins', async () => {
+		const writable = makePlugin('WritablePlugin', {
+			lifecycleState: 'stopped',
+			desiredState: 'stopped',
+			autoStart: false,
+		})
+		const readonlyDeclared = makePlugin('DeclaredPlugin', {
+			lifecycleState: 'running',
+			desiredState: 'running',
+			autoStart: true,
+		})
+
+		const { container, setAutoStart } = await renderView({
+			plugins: [writable, readonlyDeclared],
+			managedRevision: 'policy:rev:99',
+			policySelections: [
+				{
+					target: { field: 'autoStart', node: readonlyDeclared.address },
+					mode: 'declared-first',
+					source: 'declared',
+					shadowed: false,
+				},
+			],
+		})
+
+		// Selecting only read-only plugin disables batch auto-start buttons
+		const readonlyCheckbox = container.querySelector<HTMLInputElement>(
+			`tbody input[type="checkbox"][aria-label="${readonlyDeclared.displayName}"]`,
+		)!
+		await act(async () => {
+			readonlyCheckbox.click()
+		})
+		const batchOnBtn = [...container.querySelectorAll('button')].find((b) =>
+			b.textContent?.includes('开启自启'),
+		)!
+		const batchOffBtn = [...container.querySelectorAll('button')].find((b) =>
+			b.textContent?.includes('关闭自启'),
+		)!
+		expect(batchOnBtn.disabled).toBe(true)
+		expect(batchOffBtn.disabled).toBe(true)
+
+		// Also select writable plugin -> buttons enabled and send only writable target
+		const writableCheckbox = container.querySelector<HTMLInputElement>(
+			`tbody input[type="checkbox"][aria-label="${writable.displayName}"]`,
+		)!
+		await act(async () => {
+			writableCheckbox.click()
+		})
+		expect(batchOnBtn.disabled).toBe(false)
+		expect(batchOffBtn.disabled).toBe(false)
+
+		await act(async () => {
+			batchOnBtn.click()
+		})
+		expect(setAutoStart).toHaveBeenCalledTimes(1)
+		expect(setAutoStart).toHaveBeenCalledWith([{ address: writable.address, autoStart: true }], {
+			expectedManagedRevision: 'policy:rev:99',
+		})
+		expect(mocks.notifyAndRecord).toHaveBeenCalledWith(
+			expect.objectContaining({
+				title: '已开启自动启动',
+				color: 'teal',
+			}),
+		)
+		// Selection cleared on success
+		expect(container.textContent).not.toContain('已选 2 项')
+
+		// Select writable plugin again and trigger batch disable with failure -> keeps selection
+		mocks.notifyAndRecord.mockReset()
+		setAutoStart.mockResolvedValueOnce({
+			ok: false,
+			status: 'rejected',
+			results: [rejectedControl('graph_rejected', writable.address)],
+		})
+		await act(async () => {
+			writableCheckbox.click()
+		})
+		const batchOffBtn2 = [...container.querySelectorAll('button')].find((b) =>
+			b.textContent?.includes('关闭自启'),
+		)!
+		await act(async () => {
+			batchOffBtn2.click()
+		})
+		expect(setAutoStart).toHaveBeenLastCalledWith(
+			[{ address: writable.address, autoStart: false }],
+			{ expectedManagedRevision: 'policy:rev:99' },
+		)
+		expect(mocks.notifyAndRecord).toHaveBeenCalledWith(
+			expect.objectContaining({
+				color: 'red',
+				message: expect.stringContaining('graph_rejected'),
+			}),
+		)
+		expect(container.textContent).toContain('已选 1 项')
 	})
 })

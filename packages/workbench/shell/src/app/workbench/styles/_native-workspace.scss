@@ -898,14 +898,116 @@
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
-// Hide only the redundant navigation strip; native content and splitter keep their geometry.
-.plx-workspace--unified-navigation .flexlayout__border.plx-navigation-border {
+// Always hide FlexLayout's vertical left border strip; ActivityRail and LeftPanelHeader own left navigation.
+.plx-workspace .flexlayout__border.plx-navigation-border {
 	width: 0;
 	min-width: 0;
 	flex: 0 0 0;
 	border: 0;
 	overflow: hidden;
 	visibility: hidden;
+}
+
+.plx-leftPanelHeader {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+	border-bottom: 1px solid var(--plx-border);
+	background: var(--plx-canvas);
+	flex-shrink: 0;
+	min-width: 0;
+}
+.plx-pluginCatalogPage > .plx-leftPanelHeader {
+	margin: calc(var(--plx-panel-padding) * -1) calc(var(--plx-panel-padding) * -1)
+		var(--plx-panel-padding);
+}
+.plx-leftPanelHeader__tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.plx-leftPanelHeader__tabs::-webkit-scrollbar {
+	display: none;
+}
+.plx-leftPanelHeader__tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	max-width: 180px;
+	min-width: 0;
+	flex-shrink: 0;
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-dimmed);
+	transition:
+		background-color 100ms ease,
+		color 100ms ease;
+}
+.plx-leftPanelHeader__tab:hover {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__tab[data-active='true'] {
+	background: var(--plx-selected-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__tabButton {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	height: 24px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: inherit;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	line-height: 1;
+	cursor: pointer;
+}
+.plx-leftPanelHeader__tabButton:has(+ .plx-leftPanelHeader__close) {
+	padding-inline-end: 4px;
+}
+.plx-leftPanelHeader__tabButton > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.plx-leftPanelHeader__tabButton:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -2px;
+}
+.plx-leftPanelHeader__close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	margin-inline-end: 3px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--mantine-radius-xs);
+	background: transparent;
+	color: var(--mantine-color-dimmed);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+.plx-leftPanelHeader__close:hover {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+.plx-leftPanelHeader__close:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -1px;
+}
+.plx-leftPanelHeader__collapse {
+	flex-shrink: 0;
 }
 
 @media (max-width: 900px) {

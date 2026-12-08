@@ -6,6 +6,7 @@ import {
 	Checkbox,
 	Group,
 	Popover,
+	Switch,
 	Table,
 	Text,
 	TextInput,
@@ -63,6 +64,7 @@ import {
 import {
 	applyPluginLifecycleCommand,
 	applyPluginLifecycleCommands,
+	setPluginAutoStarts,
 	type PluginLifecycleCommand,
 } from '../../plugins/pluginStatusActions'
 import { useOptionalWorkspaceNavigation } from '../../workbench/context'
@@ -393,6 +395,7 @@ export function PluginsOperationsView({
 	const [openFilterPopover, setOpenFilterPopover] = useState<FilterPopoverKey | null>(null)
 	const [selectedRoutes, setSelectedRoutes] = useState<ReadonlySet<string>>(() => new Set())
 	const [busyRoute, setBusyRoute] = useState<string | null>(null)
+	const [autoStartBusyRoute, setAutoStartBusyRoute] = useState<string | null>(null)
 	const [batchBusy, setBatchBusy] = useState(false)
 
 	useEffect(() => {
@@ -628,6 +631,19 @@ export function PluginsOperationsView({
 		[selectedRoutes, statuses],
 	)
 
+	const writableAutoStartSelected = useMemo(
+		() =>
+			selectedPlugins.filter((plugin) =>
+				Boolean(
+					readPluginPolicyTarget(statePolicy, {
+						field: 'autoStart',
+						node: plugin.address,
+					})?.canWrite,
+				),
+			),
+		[selectedPlugins, statePolicy],
+	)
+
 	const allVisibleSelected =
 		filteredRows.length > 0 && filteredRows.every((row) => selectedRoutes.has(row.plugin.route))
 	const someVisibleSelected =
@@ -740,6 +756,103 @@ export function PluginsOperationsView({
 			})
 		} finally {
 			setBatchBusy(false)
+		}
+	}
+
+	const runBatchAutoStart = async (autoStart: boolean) => {
+		if (!management || !queryClient || !statePolicy || writableAutoStartSelected.length === 0)
+			return
+		const targets = writableAutoStartSelected
+		setBatchBusy(true)
+		try {
+			const batch = await setPluginAutoStarts(
+				management,
+				queryClient,
+				targets.map(({ address }) => ({ address, autoStart })),
+				statePolicy.managedRevision,
+			)
+			if (batch.ok) {
+				notifyAndRecord({
+					title: autoStart
+						? m['plugin.autoStartEnabled']({}, opts)
+						: m['plugin.autoStartDisabled']({}, opts),
+					message: m['plugin.opsBatchDone'](
+						{
+							count: targets.length,
+							action: autoStart
+								? m['plugin.opsBatchAutoStartOn']({}, opts)
+								: m['plugin.opsBatchAutoStartOff']({}, opts),
+						},
+						opts,
+					),
+					color: 'teal',
+					diagnosticText: JSON.stringify(batch, null, 2),
+				})
+				setSelectedRoutes(new Set())
+			} else {
+				const labelByKey = new Map(
+					targets.map((plugin) => [pluginNodeIndexKey(plugin.address), plugin.label]),
+				)
+				notifyAndRecord(
+					describePluginControlBatchFailure(
+						'auto-start',
+						batch,
+						(address) =>
+							labelByKey.get(pluginNodeIndexKey(address)) ?? address.definition.exportName,
+						locale,
+					),
+				)
+			}
+		} catch (error: unknown) {
+			notifyAndRecord({
+				title: m['plugin.autoStartUpdateFailed']({}, opts),
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
+				color: 'red',
+			})
+		} finally {
+			setBatchBusy(false)
+		}
+	}
+
+	const toggleAutoStart = async (plugin: PluginStatusEntry, nextChecked: boolean) => {
+		if (!management || !queryClient || !statePolicy) return
+		const policy = readPluginPolicyTarget(statePolicy, {
+			field: 'autoStart',
+			node: plugin.address,
+		})
+		if (!policy?.canWrite || autoStartBusyRoute === plugin.route || batchBusy) return
+		setAutoStartBusyRoute(plugin.route)
+		try {
+			const result = await setPluginAutoStarts(
+				management,
+				queryClient,
+				[{ address: plugin.address, autoStart: nextChecked }],
+				statePolicy.managedRevision,
+			)
+			if (result.ok === false) {
+				notifyAndRecord(
+					describePluginControlBatchFailure('auto-start', result, () => plugin.label, locale),
+				)
+				return
+			}
+			notifyAndRecord({
+				title: nextChecked
+					? m['plugin.autoStartEnabled']({}, opts)
+					: m['plugin.autoStartDisabled']({}, opts),
+				message: nextChecked
+					? m['plugin.autoStartEnabledMsg']({ label: plugin.label }, opts)
+					: m['plugin.autoStartDisabledMsg']({ label: plugin.label }, opts),
+				color: 'teal',
+				diagnosticText: JSON.stringify(result, null, 2),
+			})
+		} catch (error: unknown) {
+			notifyAndRecord({
+				title: m['plugin.autoStartUpdateFailed']({}, opts),
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
+				color: 'red',
+			})
+		} finally {
+			setAutoStartBusyRoute(null)
 		}
 	}
 
@@ -996,6 +1109,28 @@ export function PluginsOperationsView({
 						</Button>
 						<Button
 							size="compact-xs"
+							variant="default"
+							loading={batchBusy}
+							disabled={
+								!management || !statePolicy || writableAutoStartSelected.length === 0 || batchBusy
+							}
+							onClick={() => void runBatchAutoStart(true)}
+						>
+							{m['plugin.opsBatchAutoStartOn']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
+							variant="default"
+							loading={batchBusy}
+							disabled={
+								!management || !statePolicy || writableAutoStartSelected.length === 0 || batchBusy
+							}
+							onClick={() => void runBatchAutoStart(false)}
+						>
+							{m['plugin.opsBatchAutoStartOff']({}, opts)}
+						</Button>
+						<Button
+							size="compact-xs"
 							variant="subtle"
 							color="gray"
 							disabled={batchBusy}
@@ -1227,6 +1362,10 @@ export function PluginsOperationsView({
 										const isSelected = selectedRoutes.has(plugin.route)
 										const isRunning = plugin.lifecycleState === 'running'
 										const canControl = Boolean(management && plugin.availability === 'available')
+										const canWriteAutoStart = Boolean(
+											management && queryClient && statePolicy && autoStartPolicy?.canWrite,
+										)
+										const isAutoStartBusy = autoStartBusyRoute === plugin.route
 										const sourceHint = autoStartSourceLabel(autoStartPolicy?.source, locale)
 										const logsHref = buildPluginLogsHref(plugin.address)
 										const subtext =
@@ -1292,16 +1431,32 @@ export function PluginsOperationsView({
 												</Table.Td>
 												<Table.Td className={classes.metaCol}>
 													<div className={classes.metaStack}>
-														<Badge
-															size="xs"
-															variant={plugin.autoStart ? 'light' : 'outline'}
-															color={plugin.autoStart ? 'blue' : 'gray'}
-															className={classes.metaBadge}
+														<Tooltip
+															label={m['plugin.opsAutoStartReadOnly']({}, opts)}
+															disabled={canWriteAutoStart}
 														>
-															{plugin.autoStart
-																? m['plugin.summaryAutoStartOn']({}, opts)
-																: m['plugin.summaryAutoStartOff']({}, opts)}
-														</Badge>
+															<span className={classes.autoStartSwitchWrap}>
+																<Switch
+																	size="xs"
+																	className={classes.autoStartSwitch}
+																	checked={plugin.autoStart}
+																	disabled={!canWriteAutoStart || isAutoStartBusy || batchBusy}
+																	aria-label={m['plugin.opsAutoStartToggleAria'](
+																		{ label: plugin.label },
+																		opts,
+																	)}
+																	aria-busy={isAutoStartBusy || undefined}
+																	label={
+																		plugin.autoStart
+																			? m['plugin.opsAutoStartOn']({}, opts)
+																			: m['plugin.opsAutoStartOff']({}, opts)
+																	}
+																	onChange={(event) =>
+																		void toggleAutoStart(plugin, event.currentTarget.checked)
+																	}
+																/>
+															</span>
+														</Tooltip>
 														{sourceHint && (
 															<span className={classes.metaSubtext}>{sourceHint}</span>
 														)}

@@ -110,9 +110,6 @@ export function WorkbenchShell() {
 	const borders = useWorkbenchState(session.workbench, () =>
 		session.workbench.getContainers().filter((container) => container.kind === 'border'),
 	)
-	const unifiedNavigation =
-		(session.workbench.getContainers().find(({ id }) => id === 'border_left')?.tabIds.length ??
-			0) <= 1
 	const borderVisible = (side: string) => {
 		const border = borders.find(({ id }) => id === `border_${side}`)?.node
 		return border instanceof BorderNode && border.isShowing() && border.getSelected() >= 0
@@ -175,13 +172,6 @@ export function WorkbenchShell() {
 	const togglePluginsNavigation = useCallback(() => {
 		if (session.activeWorkspace() !== 'plugins') {
 			navigation.navigate('/plugins')
-			void (async () => {
-				await collapseOppositeBorderIfNarrow('left')
-				const result = await session.workbench.dispatch(
-					Actions.updateNodeAttributes('border_left', { selected: 0 }),
-				)
-				session.check(result)
-			})().catch((error: unknown) => session.report(error))
 			return
 		}
 		if (session.isToolVisible('navigation')) {
@@ -506,11 +496,7 @@ export function WorkbenchShell() {
 		},
 	]
 	return (
-		<div
-			className={`plx-workspace${unifiedNavigation ? ' plx-workspace--unified-navigation' : ''}`}
-			ref={root}
-			tabIndex={-1}
-		>
+		<div className="plx-workspace" ref={root} tabIndex={-1}>
 			<header className="plx-workspace__toolbar">
 				<Group gap="sm" wrap="nowrap" className="plx-workspace__primary">
 					<Text fw={650} size="sm" className="plx-workspace__brand" truncate="end">

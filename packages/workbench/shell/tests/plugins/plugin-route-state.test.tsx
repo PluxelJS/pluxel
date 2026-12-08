@@ -27,7 +27,6 @@ const state = vi.hoisted(() => ({
 	entries: [] as WorkbenchLayoutEntry[],
 	pages: new Map<string, { router: AnyRouter; refresh: () => void }>(),
 	dependencies: vi.fn(),
-	logs: vi.fn(),
 }))
 const mounted: Root[] = []
 const workspaces: WorkspaceSession[] = []
@@ -48,12 +47,6 @@ vi.mock('../../src/app/router/screens/RouteErrorScreen', () => ({
 	),
 }))
 vi.mock('../../src/app/workbench/WorkspaceNavigation', () => ({ WorkspaceNavigation: () => null }))
-vi.mock('../../src/app/log_viewer/LogPreview', () => ({
-	LogPreview: ({ owner }: { owner?: Parameters<typeof formatPluginNodeRoute>[0] }) => {
-		state.logs()
-		return <p data-testid="scoped-log">{owner ? formatPluginNodeRoute(owner) : '全局日志'}</p>
-	},
-}))
 vi.mock('../../src/workbench/runtime', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/workbench/runtime')>()),
 	useWorkbenchTabs: () => ({ entries: state.entries, snapshot: { layout: { revision: 1 } } }),
@@ -156,7 +149,6 @@ afterEach(async () => {
 	state.details = false
 	state.pages.clear()
 	state.dependencies.mockClear()
-	state.logs.mockClear()
 	vi.restoreAllMocks()
 	vi.unstubAllGlobals()
 })
@@ -304,18 +296,27 @@ describe('plugin state within native documents', () => {
 		).toBe('border_right')
 	})
 
-	it('releases the right log preview when collapsed, retaining size and document drafts', async () => {
+	it('releases the right inspector when collapsed, retaining size and document drafts', async () => {
 		const { workspace, container, content } = await mount()
 		const first = await openDocument(workspace, `/plugins/${firstRoute}`)
 		const input = content(first).querySelector<HTMLInputElement>('input')!
 		input.value = 'kept draft'
 		await act(async () => workspace.toggleBorder('right'))
-		await act(async () => {
-			;[...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
-				.find((tab) => tab.textContent === '最近日志')!
-				.click()
-		})
-		expect(container.querySelector('[data-testid="scoped-log"]')?.textContent).toBe(firstRoute)
+		const inspector = content('plugin-inspector')
+		expect(inspector.querySelector('[role="tablist"]')).toBeNull()
+		expect(
+			[...inspector.querySelectorAll<HTMLButtonElement>('[role="tab"]')].some(
+				(tab) => tab.textContent === '最近日志',
+			),
+		).toBe(false)
+		expect(container.querySelector('[data-testid="scoped-info"]')?.textContent).toBe(firstRoute)
+		expect(inspector.textContent).toContain('依赖管理')
+		expect(inspector.textContent).toContain('日志级别')
+		expect(
+			[...inspector.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+				button.textContent?.includes('底栏日志'),
+			),
+		).toBeDefined()
 		await act(async () => {
 			await workspace.workbench.dispatch(Actions.adjustBorderSplit('border_right', 400))
 			await workspace.toggleBorder('right')
@@ -324,65 +325,57 @@ describe('plugin state within native documents', () => {
 		expect(right().isShowing()).toBe(true)
 		expect(right().getSelected()).toBe(-1)
 		expect(right().getSize()).toBe(400)
-		expect(container.querySelector('[data-testid="scoped-log"]')).toBeNull()
+		expect(container.querySelector('[data-testid="scoped-info"]')).toBeNull()
 		await openDocument(workspace, `/plugins/${secondRoute}`)
 		await act(async () => workspace.toggleBorder('right'))
 		expect(right().getSize()).toBe(400)
-		expect(container.querySelector('[data-testid="scoped-log"]')?.textContent).toBe(secondRoute)
+		expect(container.querySelector('[data-testid="scoped-info"]')?.textContent).toBe(secondRoute)
 		expect(content(first).querySelector('input')).toBe(input)
 		expect(input.value).toBe('kept draft')
 	})
 
-	it('follows the active plugin and fork, preserves context on tool focus, and suspends hidden previews', async () => {
+	it('follows the active plugin and fork, preserves context on tool focus, suspends when hidden, and hands off to bottom console logs', async () => {
 		const { workspace, container, content } = await mount()
 		const first = await openDocument(workspace, `/plugins/${firstRoute}`)
 		const firstInput = content(first).querySelector<HTMLInputElement>('input')!
 		firstInput.value = 'kept draft'
-		const logs = () => container.querySelector('[data-testid="scoped-log"]')?.textContent
 		const info = () => container.querySelector('[data-testid="scoped-info"]')?.textContent
-		expect(logs()).toBeUndefined()
+		const bottom = () => workspace.workbench.model.getNodeById('border_bottom') as BorderNode
 		expect(info()).toBeUndefined()
+		expect(bottom().getSelected()).toBe(-1)
+		expect(workspace.getConsoleScopeRequest()).toBeNull()
 		await act(async () => workspace.toggleBorder('right'))
+		const inspector = content('plugin-inspector')
+		expect(inspector.querySelector('[role="tablist"]')).toBeNull()
 		expect(info()).toBe(firstRoute)
-		expect(logs()).toBeUndefined()
+		expect(inspector.textContent).toContain('日志级别')
+		const consoleLogsButton = [...inspector.querySelectorAll<HTMLButtonElement>('button')].find(
+			(button) => button.textContent?.includes('底栏日志'),
+		)!
+		expect(consoleLogsButton).toBeDefined()
 		await act(async () => {
-			;[...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
-				.find((tab) => tab.textContent === '最近日志')!
-				.click()
+			consoleLogsButton.click()
 		})
-		expect(logs()).toBe(firstRoute)
-		expect(info()).toBeUndefined()
-		await act(async () => {
-			;[...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
-				.find((tab) => tab.textContent === '插件信息')!
-				.click()
-		})
-		expect(logs()).toBeUndefined()
-		expect(info()).toBe(firstRoute)
-		await act(async () => {
-			;[...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
-				.find((tab) => tab.textContent === '最近日志')!
-				.click()
-		})
+		expect(bottom().isShowing()).toBe(true)
+		expect(bottom().getSelectedNode()?.getId()).toBe('console-logs')
+		expect(workspace.getConsoleScopeRequest()).toMatchObject({ scope: 'plugin' })
+		expect(workspace.getConsoleScopeRequest()!.nonce).toBeGreaterThan(0)
 		const other = await openDocument(workspace, `/plugins/${secondRoute}`)
-		expect(logs()).toBe(secondRoute)
-		expect(info()).toBeUndefined()
+		expect(info()).toBe(secondRoute)
 		await act(async () => {
 			workspace.workbench.activate('plugin-inspector')
 		})
 		expect(workspace.workbench.getActiveDocument()?.id).toBe(other)
-		expect(logs()).toBe(secondRoute)
+		expect(info()).toBe(secondRoute)
 		await act(async () => workspace.toggleBorder('right'))
-		expect(logs()).toBeUndefined()
 		expect(info()).toBeUndefined()
 		await act(async () => {
 			workspace.workbench.activate(first)
 			await workspace.syncWorkspacePanels()
 		})
-		expect(logs()).toBeUndefined()
-		await act(async () => workspace.toggleBorder('right'))
-		expect(logs()).toBe(firstRoute)
 		expect(info()).toBeUndefined()
+		await act(async () => workspace.toggleBorder('right'))
+		expect(info()).toBe(firstRoute)
 		expect(firstInput.value).toBe('kept draft')
 		const forkOwner = {
 			...parsePluginDetailHref(`/plugins/${firstRoute}`)!.target,
@@ -391,11 +384,10 @@ describe('plugin state within native documents', () => {
 		}
 		const forkRoute = formatPluginNodeRoute(forkOwner)
 		await openDocument(workspace, `/plugins/${forkRoute}`)
-		expect(logs()).toBe(forkRoute)
+		expect(info()).toBe(forkRoute)
+		await act(async () => workspace.toggleBorder('right'))
 		expect(info()).toBeUndefined()
 		await act(async () => workspace.toggleBorder('right'))
-		expect(logs()).toBeUndefined()
-		await act(async () => workspace.toggleBorder('right'))
-		expect(logs()).toBe(forkRoute)
+		expect(info()).toBe(forkRoute)
 	})
 })
