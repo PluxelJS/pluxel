@@ -9,12 +9,16 @@ import { expect, it } from 'vitest'
 import { pluxelParaglideVitePlugin } from '../../src/i18n/vite.ts'
 
 const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
+const imports = {
+	'#i18n': './.pluxel/i18n/index.js',
+	'#i18n/messages': './.pluxel/i18n/messages.js',
+}
 
 it.each([false, true])(
 	'prepares and watches root types before any Vite import (broken start=%s)',
 	async (broken) => {
 		await using fixture = await createFixture({
-			'package.json': '{"type":"module"}',
+			'package.json': JSON.stringify({ type: 'module', imports }),
 			'project.inlang/settings.json': JSON.stringify({
 				baseLocale: 'en',
 				locales: ['en'],
@@ -49,20 +53,14 @@ it.each([false, true])(
 it('uses package-local virtual messages during Vite builds while a dev server uses the physical declarations and runtime', async () => {
 	const files: Record<string, string> = {
 		'package.json': '{"type":"module"}',
-		'one/project.inlang/paraglide.config.mjs':
-			"throw new Error('unexpected second configuration source')",
-		'one/relative.js': `import { m } from './.pluxel/i18n/messages.js'; export const greeting = m.welcome({name: 'Ada'})`,
+		'one/greeting.js': `import { m } from '#i18n/messages'; export const greeting = m.welcome({name: 'Ada'})`,
 		'entry.js': `export { label as one, greeting } from './one/entry.js'; export { label as two } from './two/entry.js'`,
 	}
 	for (const key of ['one', 'two']) {
 		files[`${key}/package.json`] = JSON.stringify({
 			type: 'module',
-			imports: {
-				'#i18n': key === 'one' ? './bridge.js' : './.pluxel/i18n/index.js',
-				'#i18n/messages': './.pluxel/i18n/messages.js',
-			},
+			imports,
 		})
-		files[`${key}/bridge.js`] = `export { m, resolveLocale } from './.pluxel/i18n/index.js'`
 		files[`${key}/project.inlang/settings.json`] = JSON.stringify({
 			baseLocale: 'en',
 			locales: ['en'],
@@ -75,12 +73,13 @@ it('uses package-local virtual messages during Vite builds while a dev server us
 			welcome: 'Hi {name}',
 			unused: 'NOT_INCLUDED_' + key,
 		})
-		files[`${key}/entry.js`] = `import { m, resolveLocale } from '#i18n'
-import { m as direct } from '#i18n/messages'
-export const label = m.label({}, { locale: resolveLocale('en-US') }) + '/' + direct['subgroup.text']()`
+		files[`${key}/entry.js`] = `import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
+export const label = m.label({}, { locale: resolveLocale('en-US') }) + '/' + m['subgroup.text']()`
 	}
-	files['one/entry.js'] += "\nexport { greeting } from './relative.js'"
-	files['two/types.ts'] = `import {m, type Locale} from '#i18n'
+	files['one/entry.js'] += "\nexport { greeting } from './greeting.js'"
+	files['two/types.ts'] = `import type { Locale } from '#i18n'
+import { m } from '#i18n/messages'
 const locale: Locale = 'en'
 m.welcome({name: 'Ada'}, {locale})
 m['subgroup.text']()
@@ -108,7 +107,7 @@ m.unknown()`
 			const observe: Plugin = {
 				name: 'observe-upstream-virtual-messages',
 				generateBundle() {
-					for (const name of ['one/entry.js', 'one/relative.js']) {
+					for (const name of ['one/entry.js', 'one/greeting.js']) {
 						for (const id of this.getModuleInfo(resolve(root, name))?.importedIds ?? []) {
 							if (id.startsWith('\0')) directVirtualCode.push(this.getModuleInfo(id)?.code ?? '')
 						}
@@ -186,10 +185,19 @@ m.unknown()`
 		expect(
 			execFileSync(
 				process.execPath,
-				['--input-type=module', '-e', 'import { m } from "#i18n"; console.log(m.label())'],
+				['--input-type=module', '-e', 'import { m } from "#i18n/messages"; console.log(m.label())'],
 				{ cwd: resolve(root, 'one'), encoding: 'utf8' },
 			).trim(),
 		).toBe('one')
+		expect(await readFile(resolve(root, 'one/package.json'), 'utf8')).toBe(
+			files['one/package.json'],
+		)
+		await writeFile(
+			resolve(root, 'one/project.inlang/paraglide.config.mjs'),
+			'throw new Error("never evaluate")',
+		)
+		await expect(runBuild()).rejects.toThrow('Unsupported Paraglide configuration')
+		await fixture.rm('one/project.inlang/paraglide.config.mjs')
 		await writeFile(resolve(root, 'two/messages/en.json'), '{ invalid')
 		await expect(runBuild()).rejects.toThrow('Failed to compile')
 	} finally {
@@ -197,19 +205,14 @@ m.unknown()`
 	}
 })
 
-it.each([
-	{ source: '#i18n', removeImport: true },
-	{ source: '#i18n', removeImport: false },
-	{ source: '#i18n/messages', removeImport: false },
-])(
-	'watches translations and project removal for $source (removeImport=$removeImport)',
-	async ({ source, removeImport }) => {
+it.each([true, false])(
+	'watches translations and rejects dangling i18n mappings (removeImport=%s)',
+	async (removeImport) => {
 		await using fixture = await createFixture({
 			'package.json': JSON.stringify({
 				type: 'module',
-				imports: { [source]: source === '#i18n' ? './bridge.js' : './.pluxel/i18n/messages.js' },
+				imports,
 			}),
-			'bridge.js': "export {m} from './.pluxel/i18n/index.js'",
 			'project.inlang/settings.json': JSON.stringify({
 				baseLocale: 'en',
 				locales: ['en'],
@@ -217,7 +220,7 @@ it.each([
 				'plugin.inlang.messageFormat': { pathPattern: './messages/{locale}.json' },
 			}),
 			'messages/en.json': JSON.stringify({ label: 'FIRST_TRANSLATION' }),
-			'entry.js': `import {m} from '${source}'; export const label = m.label()`,
+			'entry.js': `import {m} from '#i18n/messages'; export const label = m.label()`,
 		})
 		const root = fixture.path
 		const watcher = await build({
@@ -262,10 +265,9 @@ it.each([
 				(error: Error) => ({ ok: false, detail: error.message }),
 			)
 			await fixture.rm('project.inlang')
-			const missing = `[pluxel:i18n] Missing ${resolve(root, 'project.inlang/settings.json')}`
 			expect(await result).toEqual({
-				ok: removeImport,
-				detail: expect.stringContaining(removeImport ? 'NO_CATALOG' : missing),
+				ok: false,
+				detail: expect.stringContaining(resolve(root, 'project.inlang/settings.json')),
 			})
 		} finally {
 			await watcher.close()

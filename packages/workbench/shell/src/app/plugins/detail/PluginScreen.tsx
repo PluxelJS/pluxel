@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Skeleton, Stack } from '@mantine/core'
 import { IconPuzzle } from '@tabler/icons-react'
 import { memo, useCallback, useMemo, useLayoutEffect } from 'react'

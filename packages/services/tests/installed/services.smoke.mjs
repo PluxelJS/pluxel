@@ -196,15 +196,10 @@ const packBaseServices = async (root) => {
 	return dependencies
 }
 
-const tinybaseVersion = async () =>
-	JSON.parse(
-		await readFile(join(workspace, 'packages/core/node_modules/tinybase/package.json'), 'utf8'),
-	).version
-
-it('persists native TinyBase Stores through independent tarballs and keeps native browser imports isolated', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'pluxel-tinybase-consumer-'))
+it('persists native Stores through independent tarballs and keeps native browser imports isolated', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'pluxel-state-consumer-'))
 	try {
-		const dependencies = { ...(await packBaseServices(root)), tinybase: await tinybaseVersion() }
+		const dependencies = await packBaseServices(root)
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -214,7 +209,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({
-				name: 'independent-tinybase-consumer',
+				name: 'independent-state-consumer',
 				private: true,
 				type: 'module',
 				dependencies,
@@ -230,11 +225,11 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
 		expect(installed.some((name) => /^(?:pg@|@electric-sql\+pglite)/.test(name))).toBe(false)
-		await writeFile(join(root, 'native.mjs'), tinybaseConsumer)
-		await writeFile(join(root, 'native-guard.mjs'), tinybaseNativeGuard)
+		await writeFile(join(root, 'native.mjs'), stateConsumer)
+		await writeFile(join(root, 'native-guard.mjs'), stateNativeGuard)
 		const native = await run(process.execPath, ['native-guard.mjs'], root)
-		expect(native.stdout).toContain('ISOLATED_TINYBASE_STORE_REOPEN_FLUSH_OK')
-		await writeFile(join(root, 'consumer.ts'), tinybaseTypeConsumer)
+		expect(native.stdout).toContain('ISOLATED_STATE_STORE_REOPEN_FLUSH_OK')
+		await writeFile(join(root, 'consumer.ts'), stateTypeConsumer)
 		await writeFile(
 			join(root, 'tsconfig.json'),
 			JSON.stringify({
@@ -252,7 +247,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 		await run(join(workspace, 'node_modules/.bin/tsc'), ['--project', 'tsconfig.json'], root)
 
 		const entry = join(root, 'native-browser.mjs')
-		await writeFile(entry, tinybaseBrowserConsumer)
+		await writeFile(entry, stateBrowserConsumer)
 		const modules = []
 		const result = await build({
 			root,
@@ -260,7 +255,7 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			logLevel: 'error',
 			plugins: [
 				{
-					name: 'installed-tinybase-browser-boundary',
+					name: 'installed-state-browser-boundary',
 					generateBundle() {
 						modules.push(...this.getModuleIds())
 					},
@@ -277,9 +272,9 @@ it('persists native TinyBase Stores through independent tarballs and keeps nativ
 			),
 		).toBe(false)
 		await writeFile(join(root, 'native-browser.bundle.mjs'), chunk.code)
-		await writeFile(join(root, 'browser-check.mjs'), tinybaseBrowserCheck)
+		await writeFile(join(root, 'browser-check.mjs'), stateBrowserCheck)
 		const browser = await run(process.execPath, ['browser-check.mjs'], root)
-		expect(browser.stdout).toContain('ISOLATED_TINYBASE_NATIVE_BROWSER_OK')
+		expect(browser.stdout).toContain('ISOLATED_STATE_NATIVE_BROWSER_OK')
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}
@@ -426,7 +421,7 @@ console.log('EXTERNAL_NATIVE_ZENFS_OK');
 it('consumes real service tarballs outside the workspace with isolated declarations and lazy ESM imports', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-services-consumer-'))
 	try {
-		const dependencies = { ...(await packBaseServices(root)), tinybase: await tinybaseVersion() }
+		const dependencies = await packBaseServices(root)
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -576,7 +571,7 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 	}
 }, 180_000)
 
-const tinybaseNativeGuard = `
+const stateNativeGuard = `
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 const loads = []
@@ -587,11 +582,11 @@ const hooks = registerHooks({ load(url, context, next) {
 try {
  await import('./native.mjs')
  assert.equal(loads.some(url => url.endsWith('/native.mjs')), true, 'observe the actual consumer module graph')
- assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'TinyBase must not load Drizzle or unselected SQL drivers')
+ assert.equal(loads.some(url => ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false, 'State must not load Drizzle or unselected SQL drivers')
 } finally { hooks.deregister() }
 `
 
-const tinybaseConsumer = `
+const stateConsumer = `
 import assert from 'node:assert/strict'
 import * as nativeFs from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
@@ -600,30 +595,26 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { plugin, createHost } from '@pluxel/host'
 import { Passthrough } from '@pluxel/core/fs'
-import { requireTinyBaseHost, requireHostDocuments } from '@pluxel/core/internal'
-import { createStore } from 'tinybase/with-schemas'
-import { createQueries } from 'tinybase/queries'
+import { requireStateHost, requireHostDocuments } from '@pluxel/core/internal'
+import { batch, createStore, Store } from '@pluxel/core/store'
 const prefix = fileURLToPath(new URL('./state/', import.meta.url))
 await nativeFs.promises.mkdir(prefix,{recursive:true})
 let owner
 class Owner extends BasePlugin {
  async init() {
-  this.state = this.ctx.tinybase
-  assert.equal(this.state, this.ctx.tinybase)
-  this.supplied = createStore()
-   .setTablesSchema({ items: { name: { type: 'string' }, count: { type: 'number' } } })
-   .setValues({ seed: 'first-open' })
-  this.store = await this.state.open(this.supplied)
-  assert.equal(this.store, this.supplied)
-  assert.equal(await this.state.open(), this.store)
-  assert.deepEqual(await Promise.all([this.state.open(this.store), this.state.open()]), [this.store, this.store])
+  this.state = this.ctx.state
+  assert.equal(this.state, this.ctx.state)
+  this.store = await this.state.open({ seed: 'first-open' }, { durable: true })
+  assert.ok(this.store instanceof Store)
+  assert.equal('flush' in this.store, false)
+  assert.deepEqual(await Promise.all([this.state.open({}), this.state.open({})]), [this.store, this.store])
   owner = this
  }
 }
 Plugin()(Owner)
 __setPluginDefinition(Owner, {
  abiVersion: PLUGIN_LOWERING_ABI_VERSION, kind: 'plugin',
- definition: { entry: { kind: 'package-root', packageName: 'independent-tinybase-consumer' }, exportName: 'Owner' },
+ definition: { entry: { kind: 'package-root', packageName: 'independent-state-consumer' }, exportName: 'Owner' },
 })
 async function open() {
  const host = await createHost({ plugins: [plugin(Owner)], coreConfig: { zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } }, durableMounts: ['/'] } } })
@@ -635,100 +626,97 @@ async function open() {
 let host = await open()
 const firstStore = owner.store
 try {
- owner.store.transaction(() => {
-  owner.store.setRow('items', 'kept', { name: 'confirmed', count: 3 })
-  owner.store.setValue('enabled', true)
- })
- const queries = createQueries(owner.store).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- try { assert.equal(queries.getResultCell('names', 'kept', 'name'), 'confirmed') }
- finally { queries.destroy() }
+ const names = createStore(() => owner.store.state.items?.map(item => item.name))
+ const seen = []
+ const subscription = names.subscribe(value => seen.push(value))
+ try {
+  batch(() => {
+   owner.store.setState(() => ({ items: [{ name: 'confirmed', count: 3 }] }))
+   owner.store.setState(previous => ({ ...previous, enabled: true }))
+  })
+  assert.deepEqual(seen, [['confirmed']])
+  assert.ok(Object.isFrozen(owner.store.state.items[0]))
+ } finally { subscription.unsubscribe() }
  await owner.state.flush()
- const manager = requireTinyBaseHost(host.ctx)
+ const manager = requireStateHost(host.ctx)
  const status = manager.status().find((item) => item.identity.kind === 'plugin')
  assert.equal(status.phase, 'active')
  assert.equal(status.savedRevision, status.revision)
  assert.equal(status.outcome, 'confirmed')
- const files = await readdir(prefix + '/services/tinybase/nodes')
+ const files = await readdir(prefix + '/services/state/nodes')
  assert.equal(files.length, 1)
- const snapshot = JSON.parse(await readFile(prefix + '/services/tinybase/nodes/' + files[0], 'utf8'))
+ const snapshot = JSON.parse(await readFile(prefix + '/services/state/nodes/' + files[0], 'utf8'))
  assert.equal(snapshot.formatVersion, 1)
- assert.equal(JSON.stringify(snapshot.content), JSON.stringify(owner.store.getContent()))
+ assert.equal(JSON.stringify(snapshot.state), JSON.stringify(owner.store.state))
  await requireHostDocuments(host.ctx, 'private').put('config.json', '{"profile":"confirmed"}')
 } finally { await host.close() }
 await assert.rejects(owner.state.flush())
-firstStore.setValue('stale', 'must-not-persist')
+firstStore.setState(previous => ({ ...previous, stale: 'must-not-persist' }))
 host = await open()
 try {
  assert.notEqual(owner.store, firstStore)
- assert.deepEqual({ ...owner.store.getRow('items', 'kept') }, { name: 'confirmed', count: 3 })
- assert.equal(owner.store.getValue('enabled'), true)
- assert.equal(owner.store.hasValue('stale'), false)
+ assert.deepEqual(owner.store.state.items, [{ name: 'confirmed', count: 3 }])
+ assert.equal(owner.store.state.enabled, true)
+ assert.equal(owner.store.state.stale, undefined)
  assert.equal(await requireHostDocuments(host.ctx, 'private').getText('config.json'), '{"profile":"confirmed"}')
- owner.store.setContent([{}, {}])
+ owner.store.setState(() => ({}))
  await owner.state.flush()
 } finally { await host.close() }
 host = await open()
 try {
- assert.deepEqual(owner.store.getTableIds(), [])
- assert.deepEqual(owner.store.getValueIds(), [])
+ assert.deepEqual(owner.store.state, {})
 }
 finally { await host.close() }
-console.log('ISOLATED_TINYBASE_STORE_REOPEN_FLUSH_OK')
+console.log('ISOLATED_STATE_STORE_REOPEN_FLUSH_OK')
 `
 
-const tinybaseTypeConsumer = `
-import { type PluginContext, type RootContext, type TinyBaseStatus } from '@pluxel/core'
-import { requireTinyBaseHost, requireHostDocuments } from '@pluxel/core/internal'
-import { createStore, type Store } from 'tinybase'
-import { createStore as createSchemaStore } from 'tinybase/with-schemas'
-import { createQueries } from 'tinybase/queries/with-schemas'
+const stateTypeConsumer = `
+import { type PluginContext, type RootContext, type StateStatus } from '@pluxel/core'
+import { requireStateHost, requireHostDocuments } from '@pluxel/core/internal'
+import { batch, createStore, type Store } from '@pluxel/core/store'
+interface State { items: { name: string }[] }
 export async function consumer(ctx: PluginContext) {
- const state = ctx.tinybase
- const ordinary: Store = await state.open()
- const tagged = Object.assign(createStore(), { authorTag: 'preserved' as const })
- const tag: 'preserved' = (await state.open(tagged)).authorTag
- const supplied = createSchemaStore().setTablesSchema({ items: { name: { type: 'string' } } } as const)
- const restored: typeof supplied = await state.open(supplied)
- restored.setCell('items', 'first', 'name', 'typed')
- // @ts-expect-error Native schema rejects a numeric name after open().
- restored.setCell('items', 'first', 'name', 123)
- // @ts-expect-error Native schema rejects an unknown table after open().
- restored.setCell('unknown', 'first', 'name', 'typed')
- const queries = createQueries(restored).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- queries.destroy()
+ const state = ctx.state
+ const store: Store<State> = await state.open({ items: [] }, { durable: true })
+ const projection = createStore(() => store.state.items)
+ batch(() => store.setState(() => ({ items: [{ name: 'typed' }] })))
+ // @ts-expect-error The native Store preserves the domain type.
+ store.setState(() => ({ items: [{ name: 123 }] }))
+ // @ts-expect-error Initial state is a JSON value.
+ await state.open(undefined)
+ // @ts-expect-error Initial state cannot be a lazy initializer.
+ await state.open(() => ({ items: [] }))
  await state.flush()
- void [ordinary, tag]
+ return projection.get()
 }
 export function hostConsumer(ctx: RootContext) {
- const statuses: readonly TinyBaseStatus[] = requireTinyBaseHost(ctx).status()
+ const statuses: readonly StateStatus[] = requireStateHost(ctx).status()
  return statuses
 }
 `
 
-const tinybaseBrowserConsumer = `
-import { createStore } from 'tinybase'
-import { createQueries } from 'tinybase/queries'
+const stateBrowserConsumer = `
+import { createStore } from '@pluxel/core/store'
 export function summary() {
- const store = createStore().setRow('items', 'native', { name: 'browser-native' })
- const queries = createQueries(store).setQueryDefinition('names', 'items', ({ select }) => select('name'))
- try { return { ...queries.getResultRow('names', 'native') } }
- finally { queries.destroy() }
+ const store = createStore({ items: [{ name: 'browser-native' }] })
+ const name = createStore(() => store.state.items[0].name)
+ return { name: name.get() }
 }
 `
 
-const tinybaseBrowserCheck = `
+const stateBrowserCheck = `
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 const hook = registerHooks({ load(url, context, next) {
  if (/^node:fs|@pluxel(?:\\+|\\/)(?:host|services)/.test(url))
-  throw new Error('Native TinyBase browser graph loaded a Host or filesystem implementation: ' + url)
+  throw new Error('Native Store browser graph loaded a Host or filesystem implementation: ' + url)
  return next(url, context)
 } })
 try {
  const { summary } = await import('./native-browser.bundle.mjs')
  assert.deepEqual(summary(), { name: 'browser-native' })
 } finally { hook.deregister() }
-console.log('ISOLATED_TINYBASE_NATIVE_BROWSER_OK')
+console.log('ISOLATED_STATE_NATIVE_BROWSER_OK')
 `
 
 const fsTypeConsumer = `
@@ -773,7 +761,7 @@ const views = new Map()
 class Owner extends BasePlugin {
  async init() {
   assert.equal(typeof this.ctx.fs, 'function')
-  assert.ok(this.ctx.tinybase)
+  assert.ok(this.ctx.state)
   views.set(this.ctx.pluginInfo.nodeAddress.definition.exportName, await this.ctx.fs())
  }
 }

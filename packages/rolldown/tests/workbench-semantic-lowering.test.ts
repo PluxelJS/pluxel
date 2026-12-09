@@ -129,6 +129,7 @@ export declare class Workbench {
 }
 declare const apiType: unique symbol
 declare const consumerApiType: unique symbol
+declare const stateType: unique symbol
 declare const owner: unique symbol
 export type Owned<Entry = unknown> = Entry & { readonly [owner]: true }
 export type Definition<Entries> = { readonly [K in keyof Entries]: Owned<Entries[K]> }
@@ -137,6 +138,7 @@ type DescriptorBrand<Api, ConsumerApi = never> = Readonly<{
 	[consumerApiType]: (value: ConsumerApi) => ConsumerApi
 }>
 export type Entry<Api> = Readonly<{ renderer: string }> & DescriptorBrand<Api>
+export type View<Api, State = never> = Entry<Api> & Readonly<{ [stateType]: (value: State) => State }>
 export type Attachment<Api, ConsumerApi = never> = Entry<Api> &
 	DescriptorBrand<Api, ConsumerApi> & { place(placement: unknown): unknown }
 export type WorkbenchRenderableDescriptor = Readonly<{ renderer: string }>
@@ -146,8 +148,11 @@ export type WorkbenchDescriptorApi<Descriptor> = Descriptor extends Readonly<{
 export type WorkbenchDescriptorConsumerApi<Descriptor> = Descriptor extends Readonly<{
 	[consumerApiType]: (value: infer Api) => unknown
 }> ? Api : never
+export type WorkbenchDescriptorState<Descriptor> = Descriptor extends Readonly<{
+	[stateType]: (value: infer State) => unknown
+}> ? State : never
 export declare const workbench: {
-	view<Api>(value: Readonly<{ renderer: string }> & Record<string, unknown>): Entry<Api>
+	view<Api, State = never>(value: Readonly<{ renderer: string }> & Record<string, unknown>): View<Api, State>
 	content(value: Record<string, unknown>): unknown
 	attachment<Api, ConsumerApi = never>(
 		value: Readonly<{ renderer: string }> & Record<string, unknown>,
@@ -172,10 +177,14 @@ export function createWorkbenchRenderer() {
 import type {
 	WorkbenchDescriptorApi,
 	WorkbenchDescriptorConsumerApi,
+	WorkbenchDescriptorState,
 	WorkbenchRenderableDescriptor,
 } from './index.js'
 type WorkbenchHookValue<Descriptor> = [WorkbenchDescriptorConsumerApi<Descriptor>] extends [never]
-	? { api: WorkbenchDescriptorApi<Descriptor> }
+	? { api: WorkbenchDescriptorApi<Descriptor> } &
+		([WorkbenchDescriptorState<Descriptor>] extends [never] ? {} : {
+			store: { get(): WorkbenchDescriptorState<Descriptor> }
+		})
 	: {
 		api: WorkbenchDescriptorApi<Descriptor>
 		provider: WorkbenchDescriptorApi<Descriptor>
@@ -679,9 +688,12 @@ import { type SettingsChange as Change, SemanticWorkbench as Editor, type Settin
 export type EditorChange = Change
 const settings = createWorkbenchRenderer(Editor.settings)
 export default settings.render(function Settings() {
-	const { api } = settings.useWorkbench()
+	const { api, store } = settings.useWorkbench()
 	const state: ReturnType<SettingsApi['snapshot']> = api.snapshot()
 	const edit: Change = { enabled: state.enabled }
+	const current: boolean = store.get().settings.enabled
+	// @ts-expect-error the browser projection must retain the exact View state
+	const invalidState: string = store.get().settings.enabled
 	// @ts-expect-error Change must retain the author's exact property type
 	const invalid: Change = { enabled: 'yes' }
 	// @ts-expect-error the browser projection must retain the exact View API
@@ -714,6 +726,9 @@ export default picker.render(function Picker() {
 export interface SettingsApi extends RpcTarget {
 	snapshot(): { enabled: boolean }
 }
+export interface SettingsState {
+	settings: { enabled: boolean }
+}
 export type PickerApi = RpcTarget & {
 	select(id: string): Promise<void>
 }
@@ -725,14 +740,14 @@ export interface PickerConsumerApi extends RpcTarget {
 		)
 		await writeFile(
 			resolve(fixture.path, 'src/protocol-index.ts'),
-			`export type { PickerApi, PickerConsumerApi, SettingsApi } from './protocol.ts'\n`,
+			`export type { PickerApi, PickerConsumerApi, SettingsApi, SettingsState } from './protocol.ts'\n`,
 			'utf-8',
 		)
 		const code = `
 import { defineServiceRef } from '@pluxel/core'
 
 import { workbench } from '@pluxel/workbench'
-import type { PickerApi, PickerConsumerApi, SettingsApi } from './protocol-index.ts'
+import type { PickerApi, PickerConsumerApi, SettingsApi, SettingsState } from './protocol-index.ts'
 import type { Workbench } from '@pluxel/workbench'
 export type { SettingsApi } from './protocol-index.ts'
 export interface SettingsChange { enabled: boolean }
@@ -742,7 +757,7 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 const renderer = './settings.tsx'
 function entries(viewRenderer: string) {
 	return {
-		settings: workbench.view<SettingsApi>({
+		settings: workbench.view<SettingsApi, SettingsState>({
 			renderer: viewRenderer,
 			placement: { kind: 'tab', label: 'Settings' },
 		}),
@@ -1674,7 +1689,8 @@ class SemanticPlugin {
 			})
 		}
 		files['packages/nested/src/settings.tsx'] = `
-import { m, resolveLocale } from '#i18n'
+import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
 import { settingsLabel } from '../../shared/label.ts'
 export default function Settings() { return m.heading({}, { locale: resolveLocale('zh-CN') }) + settingsLabel() }
 `

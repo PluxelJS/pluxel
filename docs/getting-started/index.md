@@ -17,7 +17,7 @@ vp run dev
 
 ## 访问与体验应用
 
-打开终端打印的 Application 地址，添加一条待办事项并标记完成。刷新页面后，Todo 插件从 TinyBase 恢复数据。打开同一地址的 `/__pluxel/workbench` 查看正在运行的插件、依赖和配置。
+打开终端打印的 Application 地址，添加一条待办事项并标记完成。刷新页面后，Todo 列表仍显示当前保存的状态。打开同一地址的 `/__pluxel/workbench` 查看正在运行的插件、依赖和配置。
 
 ## 进行第一次代码修改
 

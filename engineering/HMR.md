@@ -69,7 +69,7 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 每 ViteDevServer 的 pluxel environment 只有一个 ModuleRunner/evaluated namespace，应用、fixed/source anchors、脚本和普通 ESM 都从这里求值。默认 SSR/ssrLoadModule 保持独立配置、缓存和寿命，不接 Host conditions/singleton/collector。
 
-Core/Host 是通用 singleton；`serviceSingletons` 另外固定 Services/Workbench，并在验证消费者精确 peer/dev/安装版本后，将 capnweb 接 Host、tinybase 原生子路径接 Core copy。纯 externalize 不能合并物理副本；私有 RPC/Store 保持自己的解析。共享校验归 Host internal/shared-runtime，Workbench 启动时还要核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中同 ESM；Context 仅在 host 直接安装时 bridge。
+Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 
 物理分类顺序为 singleton→CJS/native 交 Node→workspace ESM 交 Vite。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，Vite 先解析再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。
 
@@ -139,9 +139,11 @@ producer inventory 或 publication epoch 改变后：server 失效 session→She
 
 NodeModules.use 对 consumer 串行 staged setup，新 setup 成功才 cleanup previous，失败保留 last-known-good。owner stop 失效 pending，迟到 setup 立即 cleanup。Worker 新 dispatch 读 content-addressed 新 URL，已运行任务保持原 module；取消/stop 等真实 worker 退出。
 
+Node 附件由 Host Vite watcher 观察源码和词条，包括 Vite root 外的工作区依赖。批次准备新 URL，图接纳时同步提交 URL，随后由附件的 `afterCommit` 等待保留 consumer 的 setup 和旧资源释放。切换错误进入批次报告，失败批次保留待处理变更。暂停且待处理或仍在结算时，Agent 脚本收到 `hmr_pending`。
+
 ## 验证
 
-三端示例用同一份插件 tarball 验证运行时行为。Node、Dedicated Module Worker 与 Cloudflare 都在插件更新后向页面报告提交结果。浏览器 Worker 与 workerd 用更新前后的 TinyBase 计数区分同根替换和入口重载。 [三端验收](../projects/host-targets/README.md) · [浏览器 Worker 与 Cloudflare](#浏览器-worker-与-cloudflare)
+三端示例用同一份插件 tarball 验证运行时行为。Node、Dedicated Module Worker 与 Cloudflare 都在插件更新后向页面报告提交结果。浏览器 Worker 与 workerd 用更新前后的托管状态计数区分同根替换和入口重载。 [三端验收](../projects/host-targets/README.md) · [浏览器 Worker 与 Cloudflare](#浏览器-worker-与-cloudflare)
 
 重点覆盖 structural reject、PONR 后真实 facts、definition-wide forks/required/optional closure、显式 Stop、候选 rollback、迟到 producer 和 fresh-host compensation。真实 Vite 验 namespace、来源恢复/provenance、watcher close/drain、暂停最终编辑、执行中新观察、失败修复、auto 合并和 pending 上界；控制命令不被自身 replacement 撤回。DTO 验相对诊断和节点归因，browser/Node 在各自真实资源边界验证。
 

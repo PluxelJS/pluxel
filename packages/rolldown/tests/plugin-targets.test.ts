@@ -1,0 +1,228 @@
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createDiskFixture } from '@pluxel/test/fixtures'
+import { rolldown } from 'rolldown'
+import { build } from 'vite'
+import { expect, it } from 'vitest'
+import { build as pack } from 'vite-plus/pack'
+import { pluxel } from '../src/application'
+import { analyzePluginTargets } from '../src/plugin-targets/analysis'
+import { pluxelTargetsPlugin } from '../src/plugin-targets/plugin'
+
+const manifest = (value: Record<string, unknown>) => JSON.stringify({ type: 'module', ...value })
+
+it('walks public source subpaths and only required, statically imported dependencies', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({
+			exports: { '.': './main.ts', './child': './child.ts', './control': './control.js' },
+			dependencies: { parent: '1', unused: '1', optional: '1', peer: '1' },
+			optionalDependencies: { optional: '1' },
+			peerDependencies: { peer: '1' },
+		}),
+		'main.ts':
+			"import type {Stats} from 'node:fs'; import {type T} from 'node:events'; import '#i18n'; import '#i18n/messages';",
+		'child.ts': "export {value} from 'parent'; import 'optional'; import 'peer';",
+		'control.js': "import 'cloudflare:workers'",
+		'node_modules/parent/package.json': manifest({
+			exports: './index.js',
+			dependencies: { grandchild: '1' },
+		}),
+		'node_modules/parent/index.js': "export {value} from 'grandchild'",
+		'node_modules/grandchild/package.json': manifest({ exports: './index.cjs' }),
+		'node_modules/grandchild/index.cjs': "require('net'); exports.value = 1",
+	})
+	const packageJson = join(fixture.path, 'package.json')
+	const before = await readFile(packageJson, 'utf8')
+	const result = analyzePluginTargets(packageJson)
+	expect(result).toEqual({
+		compatibleTargets: ['node'],
+		witnesses: [
+			{
+				target: 'embedded',
+				kind: 'node-builtin',
+				chain: ['child.ts', 'parent', 'grandchild', 'net'],
+			},
+			{
+				target: 'cloudflare',
+				kind: 'node-builtin',
+				chain: ['child.ts', 'parent', 'grandchild', 'net'],
+			},
+		],
+	})
+	await expect(readFile(packageJson, 'utf8')).resolves.toBe(before)
+	await expect(readFile(join(fixture.path, '.pluxel/i18n/index.js'))).rejects.toMatchObject({
+		code: 'ENOENT',
+	})
+})
+
+it('finds a hard native conflict beyond an authored Node builtin warning and skips a separate worker graph', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({
+			exports: { '.': './main.ts' },
+			dependencies: { native: '1' },
+			pluxel: { targets: ['node', 'cloudflare'] },
+		}),
+		'main.ts': `
+import 'node:crypto'
+import 'native'
+import { defineNodeModule } from '@pluxel/services/node'
+export const module = defineNodeModule(import.meta.url, './worker.ts')
+`,
+		'worker.ts': "import 'cloudflare:workers'",
+		'node_modules/native/package.json': manifest({ exports: './index.js', napi: {} }),
+		'node_modules/native/index.js': 'export {}',
+	})
+	const result = analyzePluginTargets(join(fixture.path, 'package.json'))
+	expect(result.compatibleTargets).toEqual(['node'])
+	expect(result.witnesses).toContainEqual({
+		target: 'cloudflare',
+		kind: 'native',
+		chain: ['main.ts', 'native'],
+	})
+	expect(result.witnesses.some((item) => item.kind === 'cloudflare-builtin')).toBe(false)
+})
+
+it('keeps private conditional imports distinct even when package entry files are shared', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({ exports: { '.': './main.ts' }, dependencies: { library: '1' } }),
+		'main.ts': "export {value} from 'library'",
+		'node_modules/library/package.json': manifest({
+			exports: './main.js',
+			imports: { '#platform': { workerd: './edge.js', browser: './web.js', default: './node.js' } },
+		}),
+		'node_modules/library/main.js': "export {value} from '#platform'",
+		'node_modules/library/edge.js': "import 'cloudflare:workers'; export const value = 1",
+		'node_modules/library/web.js': 'export const value = 2',
+		'node_modules/library/node.js': "import 'node:fs'; export const value = 3",
+	})
+	expect(analyzePluginTargets(join(fixture.path, 'package.json')).compatibleTargets).toEqual([
+		'node',
+		'embedded',
+		'cloudflare',
+	])
+})
+
+it('bounds traversal to three external package edges', async () => {
+	const files = Object.fromEntries(
+		['first', 'second', 'third', 'fourth'].flatMap((name, index, names) => [
+			[
+				`node_modules/${name}/package.json`,
+				manifest({
+					exports: './index.js',
+					dependencies: names[index + 1] ? { [names[index + 1]!]: '1' } : {},
+				}),
+			],
+			[
+				`node_modules/${name}/index.js`,
+				names[index + 1]
+					? `import '${names[index + 1]}'; export default 1`
+					: "import 'node:fs'; export default 1",
+			],
+		]),
+	)
+	await using fixture = await createDiskFixture({
+		...files,
+		'package.json': manifest({ exports: { '.': './app.ts' }, dependencies: { first: '1' } }),
+		'app.ts': "import 'first'",
+	})
+	const packageJson = join(fixture.path, 'package.json')
+	expect(analyzePluginTargets(packageJson).witnesses).toEqual([])
+	await writeFile(
+		join(fixture.path, 'node_modules/third/index.js'),
+		"import 'node:fs'; export default 1",
+	)
+	expect(analyzePluginTargets(packageJson).compatibleTargets).toEqual(['node'])
+})
+
+it.each(['vite', 'rolldown'] as const)(
+	'checks direct and transitive package targets in %s',
+	async (tool) => {
+		await using fixture = await createDiskFixture({
+			'package.json': manifest({ name: 'app' }),
+			'main.js': "import {value} from 'node-only'; console.log(value)",
+			'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './index.js' }),
+			'node_modules/wrapper/index.js': "export {value} from 'node-only'",
+			'node_modules/node-only/package.json': manifest({
+				name: 'node-only',
+				exports: './index.js',
+				pluxel: { targets: ['node'] },
+			}),
+			'node_modules/node-only/index.js': 'export const value = 1',
+		})
+		const input = join(fixture.path, 'main.js')
+		const packageJson = join(fixture.path, 'node_modules/node-only/package.json')
+		const bundle = async () => {
+			const plugin = pluxelTargetsPlugin({ target: 'cloudflare' })
+			if (tool === 'vite') {
+				return build({
+					root: fixture.path,
+					configFile: false,
+					logLevel: 'silent',
+					plugins: [plugin],
+					build: { write: false, rolldownOptions: { input } },
+				})
+			}
+			const built = await rolldown({ input, plugins: [plugin] })
+			try {
+				return await built.generate({})
+			} finally {
+				await built.close()
+			}
+		}
+		await expect(bundle()).rejects.toThrow(
+			/cloudflare: node-only declares pluxel\.targets \["node"\][\s\S]+main\.js → .*node-only\/index\.js/,
+		)
+		await writeFile(input, "import {value} from 'wrapper'; console.log(value)")
+		await expect(bundle()).rejects.toThrow(
+			/main\.js → .*wrapper\/index\.js → .*node-only\/index\.js/,
+		)
+		await writeFile(
+			packageJson,
+			manifest({ name: 'node-only', exports: './index.js', pluxel: { targets: [] } }),
+		)
+		await expect(bundle()).rejects.toThrow(/pluxel\.targets must be a non-empty array/)
+		await writeFile(packageJson, manifest({ name: 'node-only', exports: './index.js' }))
+		await expect(bundle()).resolves.toBeDefined()
+	},
+)
+
+it.each(['standalone', 'modules'] as const)(
+	'checks the reachable package graph in Node %s delivery',
+	async (delivery) => {
+		await using fixture = await createDiskFixture({
+			'package.json': manifest({ name: 'node-app' }),
+			'app.ts': `
+import { defineHostApplication } from '@pluxel/host'
+import 'wrapper'
+export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }))
+`,
+			'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './entry.js' }),
+			'node_modules/wrapper/entry.js': "export { message } from 'edge-only'",
+			'node_modules/edge-only/package.json': manifest({
+				name: 'edge-only',
+				exports: './entry.js',
+				pluxel: { targets: ['cloudflare'] },
+			}),
+			'node_modules/edge-only/entry.js': "export const message = 'worker'",
+		})
+		const scope = join(fixture.path, 'node_modules/@pluxel')
+		await mkdir(scope, { recursive: true })
+		for (const name of ['core', 'host', 'services'])
+			await symlink(
+				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
+				join(scope, name),
+				'dir',
+			)
+		await expect(
+			pack({
+				cwd: fixture.path,
+				entry: 'app.ts',
+				config: false,
+				plugins: [pluxel({ delivery, variant: 'headless', lint: false })],
+			}),
+		).rejects.toThrow(
+			/node: edge-only declares pluxel\.targets \["cloudflare"\][\s\S]*app\.ts → .*wrapper\/entry\.js → .*edge-only\/entry\.js/,
+		)
+	},
+)

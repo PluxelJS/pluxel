@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Alert, Anchor, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import { useQuery } from '@tanstack/react-query'

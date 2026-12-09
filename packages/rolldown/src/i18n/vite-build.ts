@@ -1,15 +1,11 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { dirname, normalize, resolve } from 'pathe'
+import { realpathSync } from 'node:fs'
+import { dirname, isAbsolute, normalize, resolve } from 'pathe'
 import type { HookHandler, Plugin, ResolvedConfig } from 'vite'
 import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
 import {
-	isParaglideGeneratedFile,
-	paraglideGeneratedModule,
-	paraglideImportPackageRoot,
-	requireParaglideSettingsForImport,
-} from './bundler'
-import {
 	createParaglideCatalogFs,
+	ensureParaglideForImport,
+	PLUXEL_PARAGLIDE_OUTDIR,
 	PLUXEL_PARAGLIDE_SETTINGS,
 	pluxelParaglideCompilerOptions,
 	prepareParaglidePackage,
@@ -31,9 +27,19 @@ function handler<T>(hook: T | { handler: T } | undefined): T | undefined {
 		: (hook as T | undefined)
 }
 
+// Workbench can relocate a renderer into a different package, retaining the original physical
+// message entry. The target still has the standard layout and owning package contract.
+function generatedMessageRoot(source: string, importer: string | undefined): string | undefined {
+	if (!source.startsWith('.') || !importer || !isAbsolute(importer)) return undefined
+	const file = resolve(dirname(importer), source)
+	if (file.endsWith(`/${PLUXEL_PARAGLIDE_OUTDIR}/messages.js`)) return resolve(file, '../../..')
+	return undefined
+}
+
 /** Each Vite build environment discovers catalogs from the imports it actually resolves. */
 export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): Plugin[] {
 	const prepared = new Map<string, Promise<BuildSession | undefined>>()
+	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
 	const sessions = new Map<string, BuildSession>()
 	const modules = new Map<string, string>()
 	let input: Parameters<BuildStart>[0]
@@ -52,14 +58,7 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 		for (const file of project.watchFiles) context.addWatchFile(file)
 		if (previous?.project.fingerprint === project.fingerprint) return previous
 		const directory = resolve(packageRoot, '.pluxel/i18n-vite')
-		// The plugin includes its project path in diagnostics. Isolate config discovery when an
-		// upstream config exists: Pluxel builds and declarations consume the same catalog options.
-		const projectRoot = ['js', 'mjs', 'ts', 'cjs'].some((extension) =>
-			existsSync(resolve(packageRoot, 'project.inlang', 'paraglide.config.' + extension)),
-		)
-			? directory
-			: packageRoot
-		const fs = createParaglideCatalogFs(catalog, projectRoot)
+		const fs = createParaglideCatalogFs(catalog, packageRoot)
 		const { paraglideVitePlugin } = await import('@inlang/paraglide-js')
 		const output = resolve(directory, 'output')
 		// Keep the upstream virtual IDs stable across builds while concurrent environments own
@@ -85,7 +84,7 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 		const plugins = [
 			paraglideVitePlugin({
 				...pluxelParaglideCompilerOptions,
-				project: resolve(projectRoot, 'project.inlang'),
+				project: resolve(packageRoot, 'project.inlang'),
 				outdir: output,
 				fs: compilerFs,
 			}),
@@ -157,6 +156,7 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 		await Promise.allSettled(prepared.values())
 		for (const session of sessions.values()) await closeSession(context, session)
 		prepared.clear()
+		cache.clear()
 		sessions.clear()
 		modules.clear()
 	}
@@ -167,7 +167,9 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 		async buildStart(options) {
 			input = options
 			prepared.clear()
-			await prepare(this, root)
+			cache.clear()
+			const session = await prepare(this, root)
+			if (session) cache.set(session.project.packageRoot, Promise.resolve(session.project))
 		},
 		async resolveId(source, importer, options) {
 			const packageOwner = importer && modules.get(importer)
@@ -184,26 +186,12 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 				return null
 			}
 
-			const packageRoot = paraglideImportPackageRoot(source, importer)
-			if (packageRoot) {
-				if (!(await prepare(this, packageRoot)))
-					await requireParaglideSettingsForImport(packageRoot)
-			} else if (!isParaglideGeneratedFile(importer ?? '') && !isParaglideGeneratedFile(source)) {
-				return null
-			}
-			// Resolve package.json imports, aliases and re-exports first. Only redirect Paraglide's
-			// generated modules. The Pluxel index keeps its locale helper and its normal exports.
-			const hit = await this.resolve(source, importer, { ...options, skipSelf: true })
-			if (!hit || hit.external) return hit
-			const generated = paraglideGeneratedModule(hit.id)
-			if (!generated) return hit
-			const session = await requireSession(this, generated.root)
-			const target = resolve(session.output, generated.name)
-			if (!session.files.has(target)) return hit
-			return (
-				(await resolveNative(this, session, target, importer, options)) ??
-				this.resolve(target, importer, { ...options, skipSelf: true })
-			)
+			const project = await ensureParaglideForImport(source, importer, { cache })
+			const packageRoot =
+				source === '#i18n/messages' ? project?.packageRoot : generatedMessageRoot(source, importer)
+			if (!packageRoot) return null
+			const session = await requireSession(this, packageRoot)
+			return resolveNative(this, session, resolve(session.output, 'messages.js'), importer, options)
 		},
 		async load(id) {
 			const owner = modules.get(id)
@@ -247,11 +235,10 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 			async handler(code, id, options) {
 				if (!code.includes('messages') || id.startsWith('\0') || id.includes('/node_modules/'))
 					return null
-				// Route ordinary messages.js imports and package aliases by their resolved Vite ID.
 				for (const node of parseStandaloneWithLang(code, id)?.body ?? []) {
 					if (
 						node.type !== 'ImportDeclaration' ||
-						!/(?:^|\/)messages(?:\.js)?$/.test(node.source.value)
+						(node.source.value !== '#i18n/messages' && !generatedMessageRoot(node.source.value, id))
 					)
 						continue
 					const hit = await this.resolve(node.source.value, id, { skipSelf: true })

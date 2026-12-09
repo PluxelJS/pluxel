@@ -1,4 +1,14 @@
-import type { HostConfigSecret, HostInputMode, SecretInput } from '../../services/config/secret'
+import {
+	CONFIG_SCHEMA,
+	type ConfigAtomicObject,
+	type ConfigSchemaGuard,
+	type HostConfigSecret,
+	type HostInputMode,
+	type IsAny,
+	type IsSecretInput,
+	type IsUnknown,
+	type SecretInput,
+} from '../../services/config/secret'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Context } from '../../context/Context'
 import {
@@ -32,6 +42,33 @@ export type ConfigSnapshot<T> = T extends
 			? { readonly [K in keyof T]: ConfigSnapshot<T[K]> }
 			: T
 
+/** The injected config snapshot for a declaration, carrying its schema type for config operations. */
+export type ConfigHandle<S extends StandardSchemaV1> = ConfigSnapshot<
+	StandardSchemaV1.InferOutput<S>
+> & { readonly [CONFIG_SCHEMA]?: S }
+
+type OpenConfigPath = readonly [string, ...string[]]
+type InputConfigPath<T, Depth extends 0[] = []> = true extends IsAny<T> | IsUnknown<T>
+	? OpenConfigPath
+	: T extends object
+		? IsSecretInput<T> extends true
+			? never
+			: T extends ConfigAtomicObject | readonly unknown[]
+				? never
+				: Depth['length'] extends 6
+					? OpenConfigPath
+					: {
+							[K in keyof T & (string | number)]:
+								| readonly [`${K}`]
+								| readonly [`${K}`, ...InputConfigPath<Exclude<T[K], undefined>, [...Depth, 0]>]
+						}[keyof T & (string | number)]
+		: never
+
+/** A nonempty path relative to a config input object or Standard Schema. */
+export type ConfigPath<T> = InputConfigPath<
+	T extends StandardSchemaV1 ? StandardSchemaV1.InferInput<T> : T
+>
+
 export type ConfigInputPatch<T> =
 	T extends SecretInput<infer Input>
 		? Input
@@ -46,10 +83,11 @@ export type ConfigInputPatch<T> =
 			: T extends object
 				? { readonly [K in keyof T]?: ConfigInputPatch<T[K]> }
 				: T
-export type PluginConfigChange<T = Record<string, unknown>> = Readonly<{
+type ConfigPatch<T, Path> = Readonly<{
 	set?: ConfigInputPatch<T> & object
-	remove?: readonly (readonly string[])[]
+	remove?: readonly Path[]
 }>
+export type PluginConfigChange<T = Record<string, unknown>> = ConfigPatch<T, readonly string[]>
 
 export type ConfigApplyFailure = Readonly<{
 	code: 'listener_not_registered' | 'listener_failed' | 'generation_changed' | 'restart_required'
@@ -119,36 +157,41 @@ export type ConfigUpdateListener<T extends object> = (
 	| Readonly<{ restartRequired: true }>
 	| Promise<void | Readonly<{ restartRequired: true }>>
 
-type ConfigResetOptions = Readonly<{
+type ConfigResetOptions<Path = readonly string[]> = Readonly<{
 	expectedManagedRevision: string
-	paths?: readonly (readonly string[])[]
+	paths?: readonly Path[]
 }>
+
+// Erased snapshots still work, but typed selections cannot fall back to an untyped mutation.
+type UnmarkedConfig<T extends object> = Readonly<T> & {
+	readonly [CONFIG_SCHEMA]?: never
+} & (T extends StandardSchemaV1 ? never : unknown)
 
 /** A Plugin may declare one object schema through one class-field initializer. */
 export class PluginConfigs {
 	use<TSchema extends StandardSchemaV1>(
-		_schema: TSchema,
-	): ConfigSnapshot<StandardSchemaV1.InferOutput<TSchema>> {
-		return SENTINEL as ConfigSnapshot<StandardSchemaV1.InferOutput<TSchema>>
+		_schema: TSchema & ConfigSchemaGuard<NoInfer<TSchema>>,
+	): ConfigHandle<TSchema> {
+		return SENTINEL as ConfigHandle<TSchema>
 	}
 
 	/** Read this declaration's effective value and the Host editing baseline. */
 	get<S extends StandardSchemaV1>(
-		schema: S,
+		selection: S | ConfigHandle<S>,
 	): Promise<PluginOwnConfigResult<StandardSchemaV1.InferOutput<S>>>
-	get<T extends object>(current: Readonly<T>): Promise<PluginOwnConfigResult<T>>
+	get<T extends object>(current: UnmarkedConfig<T>): Promise<PluginOwnConfigResult<T>>
 	get(selection: object): Promise<PluginOwnConfigResult<unknown>> {
 		return accessPluginConfig(ownerByFacade.get(this), selection, { kind: 'get' })
 	}
 
 	/** Conditionally save a patch of raw inputs relative to this declaration. */
 	patch<S extends StandardSchemaV1>(
-		schema: S,
-		change: PluginConfigChange<StandardSchemaV1.InferInput<S>>,
+		selection: S | ConfigHandle<S>,
+		change: NoInfer<ConfigPatch<StandardSchemaV1.InferInput<S>, ConfigPath<S>>>,
 		options: { readonly expectedManagedRevision: string },
 	): Promise<PluginOwnConfigResult<StandardSchemaV1.InferOutput<S>>>
 	patch<T extends object>(
-		current: Readonly<T> & (T extends StandardSchemaV1 ? never : unknown),
+		current: UnmarkedConfig<T>,
 		change: PluginConfigChange,
 		options: { readonly expectedManagedRevision: string },
 	): Promise<PluginOwnConfigResult<T>>
@@ -162,11 +205,11 @@ export class PluginConfigs {
 
 	/** Clear this declaration's saved layer, or selected relative paths within it. */
 	reset<S extends StandardSchemaV1>(
-		schema: S,
-		options: ConfigResetOptions,
+		selection: S | ConfigHandle<S>,
+		options: NoInfer<ConfigResetOptions<ConfigPath<S>>>,
 	): Promise<PluginOwnConfigResult<StandardSchemaV1.InferOutput<S>>>
 	reset<T extends object>(
-		current: Readonly<T>,
+		current: UnmarkedConfig<T>,
 		options: ConfigResetOptions,
 	): Promise<PluginOwnConfigResult<T>>
 	reset(selection: object, options: ConfigResetOptions): Promise<PluginOwnConfigResult<unknown>> {
@@ -193,10 +236,10 @@ export class PluginConfigs {
 
 	/** Register once during this config field owner's init() window. */
 	onUpdate<S extends StandardSchemaV1>(
-		schema: S,
-		listener: ConfigUpdateListener<StandardSchemaV1.InferOutput<S> & object>,
+		selection: S | ConfigHandle<S>,
+		listener: ConfigUpdateListener<StandardSchemaV1.InferOutput<NoInfer<S>> & object>,
 	): void
-	onUpdate<T extends object>(current: Readonly<T>, listener: ConfigUpdateListener<T>): void
+	onUpdate<T extends object>(current: UnmarkedConfig<T>, listener: ConfigUpdateListener<T>): void
 	onUpdate<T extends object>(selection: Readonly<T>, listener: ConfigUpdateListener<T>): void {
 		const owner = ownerByFacade.get(this)
 		if (!owner) {

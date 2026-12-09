@@ -1,16 +1,17 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { normalize, resolve } from 'pathe'
 import type { DevEnvironment, EnvironmentModuleNode, Plugin, ViteDevServer } from 'vite'
 import { paraglideViteBuildPlugin } from './vite-build'
-import {
-	isParaglideGeneratedFile,
-	paraglideImportPackageRoot,
-	requireParaglideSettingsForImport,
-} from './bundler'
+import { isParaglideGeneratedFile } from './bundler'
+import { ParaglideManifestError } from './manifest'
 import {
 	compilePluxelParaglide,
+	ensureParaglideForImport,
+	isPluxelParaglideImport,
+	paraglideImportPackageRoot,
 	PLUXEL_PARAGLIDE_SETTINGS,
 	readPluxelParaglideProject,
+	type CompiledPluxelParaglideProject,
 	type PluxelParaglideProject,
 } from './paraglide'
 
@@ -20,7 +21,7 @@ type ViteProject = {
 	environments: Set<string>
 	failedImporters: Map<string, Set<string>>
 	project?: PluxelParaglideProject
-	prepared?: Promise<PluxelParaglideProject | undefined>
+	manifestFailed?: boolean
 }
 
 export type ParaglideViteUpdates = Readonly<{
@@ -46,6 +47,7 @@ export function createParaglideViteIntegration(
 	host?: { environment: string; watch(files: readonly string[]): Promise<void> },
 ): { plugin: Plugin; updates: ParaglideViteUpdates } {
 	const projects = new Map<string, ViteProject>()
+	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
 	let server: ViteDevServer | undefined
 	let watchTail: Promise<void> = Promise.resolve()
 	function register(root: string, environment: string): ViteProject {
@@ -63,25 +65,31 @@ export function createParaglideViteIntegration(
 		return state
 	}
 
-	function prepare(state: ViteProject): Promise<PluxelParaglideProject | undefined> {
+	function prepare(state: ViteProject): Promise<CompiledPluxelParaglideProject | undefined> {
 		const pending = (async () => {
 			await observe(state)
 			// Discover the inputs before compiling so correcting bad messages can retry a cold load.
-			const project = server ? await readPluxelParaglideProject(state.root) : undefined
+			const project = server
+				? await readPluxelParaglideProject(state.root).catch((): undefined => undefined)
+				: undefined
 			if (project) {
 				state.project = project
 				await observe(state)
 			}
-			const compiled = await compilePluxelParaglide(state.root)
+			const compiled = await compilePluxelParaglide(state.root).catch((error) => {
+				if (error instanceof ParaglideManifestError) state.manifestFailed = true
+				throw error
+			})
 			if (compiled) {
 				state.project = compiled
+				state.manifestFailed = false
 				await observe(state)
 			} else if (state.project) throw new Error(`[pluxel:i18n] Missing ${state.settingsPath}`)
 			return compiled
 		})()
-		state.prepared = pending
+		cache.set(state.root, pending)
 		void pending.catch(() => {
-			if (state.prepared === pending) state.prepared = undefined
+			if (cache.get(state.root) === pending) cache.delete(state.root)
 		})
 		return pending
 	}
@@ -89,17 +97,16 @@ export function createParaglideViteIntegration(
 	async function observe(state: ViteProject): Promise<void> {
 		if (!server) return
 		const project = state.project
-		server.watcher.add(
-			project ? [...project.watchRoots, ...project.watchFiles] : state.settingsPath,
-		)
+		const inputs = (item: ViteProject) => {
+			const manifest = resolve(item.root, 'package.json')
+			if (!item.project) return [item.settingsPath, manifest]
+			return item.manifestFailed ? [...item.project.watchFiles, manifest] : item.project.watchFiles
+		}
+		server.watcher.add([...(project?.watchRoots ?? []), ...inputs(state)])
 		if (!host || !state.environments.has(host.environment)) return
 		// Serialize watcher replacements while independent package resolutions run in parallel.
 		const pending = watchTail.then(() =>
-			host.watch(
-				matchingProjects(host.environment).flatMap(
-					(item) => item.project?.watchFiles ?? [item.settingsPath],
-				),
-			),
+			host.watch(matchingProjects(host.environment).flatMap(inputs)),
 		)
 		watchTail = pending.catch(() => {})
 		await pending
@@ -110,7 +117,13 @@ export function createParaglideViteIntegration(
 			(state) =>
 				state.environments.has(environment) &&
 				(!files ||
-					files.some((file) => file === state.settingsPath || state.project?.matchesSource(file))),
+					files.some(
+						(file) =>
+							file === state.settingsPath ||
+							((!state.project || state.manifestFailed) &&
+								file === resolve(state.root, 'package.json')) ||
+							state.project?.matchesSource(file),
+					)),
 		)
 	}
 
@@ -135,30 +148,55 @@ export function createParaglideViteIntegration(
 		},
 		async buildStart() {
 			const root = resolve(options.root ?? this.environment.config.root)
-			if (!existsSync(resolve(root, 'project.inlang'))) return
-			const state = register(normalize(realpathSync.native(root)), this.environment.name)
+			const canonical = normalize(realpathSync.native(root))
 			try {
-				await (state.prepared ?? prepare(state))
+				const pending = cache.get(canonical) ?? compilePluxelParaglide(canonical)
+				const project = await pending
+				if (!project) return
+				const state = register(canonical, this.environment.name)
+				state.project = project
+				cache.set(canonical, pending)
+				await observe(state)
 			} catch (cause) {
+				if (cause instanceof ParaglideManifestError) throw cause
 				// Keep the dev watcher alive so fixing the catalog can complete a cold start.
+				const state = register(canonical, this.environment.name)
+				state.project = await readPluxelParaglideProject(canonical).catch(
+					(): undefined => undefined,
+				)
+				await observe(state)
 				this.warn(cause instanceof Error ? cause : String(cause))
 			}
 		},
 		async resolveId(source, importer) {
-			const root = paraglideImportPackageRoot(source, importer)
-			if (root === undefined) return null
+			if (!isPluxelParaglideImport(source)) return null
+			const root = paraglideImportPackageRoot(importer)
 			const environment = this.environment.name
-			const firstHostUse =
-				environment === host?.environment && !projects.get(root)?.environments.has(environment)
-			const state = register(root, environment)
+			const firstUse = root !== undefined && !projects.get(root)?.environments.has(environment)
+			const state = root === undefined ? undefined : register(root, environment)
 			try {
-				if (firstHostUse && state.prepared) await observe(state)
-				const project = await (state.prepared ?? prepare(state))
-				if (!project) await requireParaglideSettingsForImport(root)
+				const project = await ensureParaglideForImport(source, importer, { cache })
+				if (state && project && (state.project !== project || state.manifestFailed || firstUse)) {
+					state.project = project
+					state.manifestFailed = false
+					await observe(state)
+				}
 			} catch (error) {
-				const failed = state.failedImporters.get(environment) ?? new Set<string>()
-				failed.add(normalize(importer!.split(/[?#]/, 1)[0]!))
-				state.failedImporters.set(environment, failed)
+				if (state) {
+					if (error instanceof ParaglideManifestError) state.manifestFailed = true
+					const pending = cache.get(state.root)
+					void pending?.catch(() => {
+						if (cache.get(state.root) === pending) cache.delete(state.root)
+					})
+					const failed = state.failedImporters.get(environment) ?? new Set<string>()
+					failed.add(normalize(importer!.split(/[?#]/, 1)[0]!))
+					state.failedImporters.set(environment, failed)
+					// Keep observing authored inputs even when their first compile fails.
+					state.project ??= await readPluxelParaglideProject(state.root).catch(
+						(): undefined => undefined,
+					)
+					await observe(state)
+				}
 				throw error
 			}
 			return null

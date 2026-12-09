@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Button, Group, Switch, Text, Tooltip } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { openConfirmModal } from '@mantine/modals'

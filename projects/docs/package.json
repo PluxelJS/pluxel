@@ -79,7 +79,6 @@
 		"postcss": "catalog:dev",
 		"subset-font": "catalog:build",
 		"tailwindcss": "catalog:frontend",
-		"tinybase": "catalog:prod",
 		"typescript": "catalog:dev",
 		"typescript-legacy": "catalog:dev",
 		"vite": "catalog:build",

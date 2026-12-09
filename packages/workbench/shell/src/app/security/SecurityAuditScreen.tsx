@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Alert, Badge, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'

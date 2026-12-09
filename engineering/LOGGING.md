@@ -36,7 +36,7 @@ root WeakMap 保持稳定 identity，配置前创建的 logger 在安装后继�
 ```text
 root/logger identity → Core prepare 安装 LogTape → 恢复 policy
   → 其余服务/Plugin graph
-关闭：Plugin/effects → store/policy/native sink flush/reset → TinyBase → FS
+关闭：Plugin/effects → store/policy/native sink flush/reset →托管状态→ FS
 ```
 
 Host 自动等待 Core prepare；Core-only 嵌入者启动 Plugin 前等待 `prepareCoreContext(root)`。安装前日志不由本次 sink 捕获。安装、policy 和关闭都归 Core。

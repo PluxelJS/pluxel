@@ -106,6 +106,31 @@ refresh: workbench.action({
 
 在插件绑定的 `actions` 中改为 `refresh: ({ count }) => this.recordChecks(count)`。服务端按 `CheckInput` 校验输入后才执行该方法。省略 `form` 时，点击按钮会打开表单对话框。
 
+## 从 Store 读取状态
+
+当展示数据已经放在 Store 中时，`overview` 工厂可返回 `{ store, actions }`。Store 的值按数据槽位命名，例如 `{ status: { checks, updatedAt } }`。在上面的 `ServicePlugin` 中，可以把计数与时间放进同一个 Store，发布时直接使用它。
+
+```ts
+import { createStore } from '@pluxel/core/store'
+
+// ServicePlugin 的成员
+private readonly status = createStore({ status: { checks: 0, updatedAt: new Date().toISOString() } })
+
+recordChecks(count = 1) {
+	this.status.setState(({ status }) => ({
+		status: { checks: status.checks + count, updatedAt: new Date().toISOString() },
+	}))
+}
+
+// ServiceWorkbench 的 publish() 绑定
+overview: () => ({
+	store: this.status,
+	actions: { refresh: () => this.recordChecks() },
+}),
+```
+
+也可以传入 `ctx.state.open(initial)` 返回的 Store 或只读派生 Store。框架负责读取和订阅，`store` 与 `load`、`subscribe` 互斥。操作提交仍由具名 handler 接纳和校验。
+
 <span id="只在状态会自行变化时加入-live-refresh"></span>
 
 ## 只在状态会自行变化时加入 live refresh
@@ -119,4 +144,4 @@ subscribe: (changed) => {
 },
 ```
 
-Workbench 先订阅，再读取首次状态；后续 `changed()` 通知合并到串行的 `load()` 中。关闭该页面时释放它的监听器。
+Workbench 先订阅，再读取首次状态；后续 `changed()` 通知合并到串行的 `load()` 中。关闭页面时释放监听器。注册可返回清理函数、`Disposable` 或带 `unsubscribe()` 的原生句柄。

@@ -5,7 +5,7 @@ import { EventsServiceView, type createEventsBackend } from '../services/events/
 import type { ConfigService } from '../services/config/ConfigService'
 import type { PluginService } from '../plugins/runtime/PluginService'
 import type { FsPromises, FsRequirement } from '../fs/service'
-import type { TinyBaseRuntime } from '../tinybase/service'
+import type { StateRuntime } from '../state/service'
 import type { VaultRuntime } from '../vault/runtime'
 import type { RuntimeLogging } from '../logging/logging'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
@@ -18,7 +18,7 @@ export interface CoreRuntime {
 	readonly config: ConfigService
 	readonly plugins: PluginService
 	readonly storage: CoreStorage
-	readonly tinybase: TinyBaseRuntime
+	readonly state: StateRuntime
 	readonly vault: VaultRuntime
 	readonly http: OutboundHttpRuntime
 	readonly getEventsBackend: () => ReturnType<typeof createEventsBackend>
@@ -88,9 +88,9 @@ const pluginProperties: PropertyDescriptorMap = {
 			return requireCoreRuntime(this).vault.forOwner(stateOf(this).scope)
 		},
 	},
-	tinybase: {
+	state: {
 		get(this: Context) {
-			return requireCoreRuntime(this).tinybase.forOwner(stateOf(this).scope)
+			return requireCoreRuntime(this).state.forOwner(stateOf(this).scope)
 		},
 	},
 	wretch: {

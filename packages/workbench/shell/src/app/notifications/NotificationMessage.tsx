@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Button, CopyButton, Stack } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { useOptionalAppLocale } from '../frames/AppLocaleProvider'

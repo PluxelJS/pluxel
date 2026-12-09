@@ -34,7 +34,7 @@ Workbench 编译仅消费 shared semantic pass 的完整 plan：
 
 同 cache root 的 DTS/Vite transaction 串行，producer 成功提交使 session epoch 失效并整页 reload。building/failed 状态可轻量刷新；Content 不另设 reconnect 或页内 remote replacement。并发 slot/cohort 与接纳时点见 [HMR](HMR.md#构建并发与发布权限)。
 
-Node 有独立 watcher、content-addressed build、staged setup 和 last-known-good。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
+Node 的 OXC 源码图同时给出可达源码、i18n 项目和 native owner。源码与 i18n 指纹进入制品缓存键。Vite Host 观察这些源码和 i18n 的权威输入，在 HMR 批次内接纳制品。独立 Host 可启用自己的文件监听。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
 
 standalone 的 source resolution 选择 `@pluxel/hmr` 后仍执行 production lowering/conditions。部署根拥有已追踪 residual，bridge 从发行 root manifest 解析；普通包/开发继续 package owner chain。owner 模式和相对布局都进入签名。
 
@@ -42,7 +42,7 @@ standalone 的 source resolution 选择 `@pluxel/hmr` 后仍执行 production lo
 
 entry literal 相对声明模块解析；lowering 在 owning package 的 `.pluxel/workbench-generated` 生成 Bridge，plan 保存 package-relative path。producer root 解析源码/依赖；application root 是 Vite root，决定 shared winner、compatibility signature、MF export detection；两者最小公共祖先作为声明 rootDir。入口、source graph 和 root 均来自真实解析，不接受第二套目录发现或 runtime fallback。
 
-source graph 在解析包内 `#i18n` 前准备该包的 Paraglide 产物。制品 revision 包含实际参与的 inlang 设置和消息指纹，watcher 跟踪同批输入和已配置但尚未创建的文件。 `.pluxel/i18n` 文件是可重建的编译缓存。producer 构建以绝对 producer root 准备生成模块，并复核所用输入指纹与计划一致。
+源码图通过 `ensureParaglideForImport` 校验包清单并在解析前准备 Paraglide 产物。制品 revision 包含实际参与的 inlang 设置和消息指纹，watcher 跟踪同批输入和已配置但尚未创建的文件。`.pluxel/i18n` 是可重建缓存，进程内合并同包编译，成功后逐文件替换有变化的输出。producer 构建以绝对 producer root 准备生成模块，并复核所用输入指纹与计划一致。
 
 ## Production build
 
@@ -58,7 +58,7 @@ standalone 选择精确固定 catalog：parser 保留 constructor lexical bindin
 
 fixed shared/React ancestry/CSS 由 [Workbench](WORKBENCH.md#mf2-与-react-bridge)维护。application root 解析全部 Shell peers，producer 的 React/Workbench/Mantine 精确匹配 winner。开发用 source+development，生产源码用 source+production，distribution 用 built exports；builder 的 `packageMode: source` 明确选择路径，不按 dist 是否存在猜测。低层 builder 固定 Vite/shared/Bridge/并发/cache policy。
 
-Rolldown 发布制品内联 Workbench transport 纯规则和 Host internal/shared-runtime metadata 叶子，不加载其 runtime。叶子检查 manifest/catalog/实际精确版本；Workbench target 与显式 TinyBase peer 的原生 Store 使用者生成版本事实，单用 Core 固定能力不标记。compile inputs 包含两个叶子与 owner manifest；能力 owner 的 manifest 定位 native 安装，无需其 JS 已构建。装配验证后共享 import 接 owner copy（TinyBase 为 Core），保留上游 subpath/环境条件。
+Rolldown 发布制品内联 Workbench transport 规则和 Host shared-runtime metadata 叶子。Workbench target 通过 manifest、catalog 与实际安装版本检查后生成 Cap’n Web 版本事实。compile 的输入包含这两个叶子和 Host manifest，静态应用与 native 装配按能力准入绑定 Host 的运行时。
 
 全部 fixed shared 为 `import: false`，无 producer fallback。MF Vite used-export facade 曾遗漏真实 Mantine named exports：builder 在 expose analysis 前加内部 marker 的 bare side-effect import，后置删除，完整 shared surface/marker 均不打包。移除适配须以真实 Mantine producer 验证，即使升级上游也保留此边界。
 

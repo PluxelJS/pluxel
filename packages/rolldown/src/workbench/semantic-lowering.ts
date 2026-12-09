@@ -17,14 +17,12 @@ import {
 } from '@pluxel/workbench/internal/transport'
 import type { Program } from 'oxc-parser'
 import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
-import {
-	isParaglideGeneratedFile,
-	paraglideImportPackageRoot,
-	requireParaglideSettingsForImport,
-} from '../i18n/bundler.ts'
+import { isParaglideGeneratedFile } from '../i18n/bundler.ts'
 import {
 	compilePluxelParaglide,
+	ensureParaglideForImport,
 	isPluxelParaglideImport,
+	paraglideImportPackageRoot,
 	type CompiledPluxelParaglideProject,
 } from '../i18n/paraglide.ts'
 import { resolvePackageJsonPathWithOxc, resolveWithOxc } from '../resolver/oxc.ts'
@@ -461,22 +459,13 @@ async function compileWorkbenchSnapshot(
 		for (const [key, publication] of module.publications)
 			if (definitions === undefined || definitions.has(key)) publications.set(key, publication)
 	}
-	const paraglide = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
-	const prepareParaglide = (root: string) => {
-		let prepared = paraglide.get(root)
-		if (!prepared) {
-			prepared = compilePluxelParaglide(root)
-			paraglide.set(root, prepared)
-		}
-		return prepared
-	}
+	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
 	// In-flight reads and failures belong only to this snapshot; only successful facts may commit.
 	const getModule = createDefinitionModuleReader(
 		modules,
 		(id) => readFile(id, 'utf8'),
 		async (source, importer) => {
-			const root = paraglideImportPackageRoot(source, importer)
-			if (root && !(await prepareParaglide(root))) await requireParaglideSettingsForImport(root)
+			await ensureParaglideForImport(source, importer, { cache })
 			return resolveImport(importer, source)?.path
 		},
 	)
@@ -539,7 +528,7 @@ async function compileWorkbenchSnapshot(
 				publication.owner.definition,
 				definition,
 				entries,
-				prepareParaglide,
+				cache,
 			)
 			const generatedEntries = await Promise.all(
 				entries.map(async (entry) => ({
@@ -1647,6 +1636,12 @@ async function writeProjectedRenderer(input: {
 		const replacements: Array<Readonly<{ start: number; end: number; value: string }>> = []
 		for (const item of module.imports) {
 			if (!item.target) continue
+			if (
+				isPluxelParaglideImport(item.specifier) &&
+				paraglideImportPackageRoot(path) === paraglideImportPackageRoot(clonePath)
+			) {
+				continue
+			}
 			let replacementTarget: string | undefined
 			if (item.target === projectionGraph.definitionPath && !item.typeOnly) {
 				replacementTarget = projectionPath
@@ -1693,11 +1688,9 @@ async function writeProjectedRenderer(input: {
 		if (previous !== projected) await writeFile(clonePath, projected, 'utf-8')
 	}
 	const renderer = JSON.stringify(`./${input.identity.key}.renderer${extension}`)
-	// Keep the runtime graph browser-only while deriving the invariant API brands from the author's
-	// exact descriptor. `typeof import(...)` exists only in TypeScript's type graph, so Vite never
-	// executes the server definition module. Indexing the final definition also works when the entry
-	// was produced through helper composition and preserves both Attachment API parameters without
-	// trying to recover their source-level generic syntax.
+	// The type-only lookup keeps the authored View API and state or both Attachment APIs.
+	// Index the final definition so imported types, aliases and composed descriptors work without
+	// introducing the server definition into the browser runtime graph.
 	const sourceDefinitionImport = declarationImport(
 		projectionPath,
 		input.definition.binding.moduleId,
@@ -2069,7 +2062,7 @@ async function buildRevisionFor(
 		descriptor: WorkbenchFederationDescriptorIdentity
 		renderer: string
 	}>[],
-	prepareParaglide: (root: string) => Promise<CompiledPluxelParaglideProject | undefined>,
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
 ): Promise<WorkbenchSourceGraph & Readonly<{ revision: string }>> {
 	const hash = createHash('sha256')
 	hash.update(`workbench-semantic-abi:${GENERATED_ABI_VERSION}\n`)
@@ -2085,7 +2078,7 @@ async function buildRevisionFor(
 	const roots = [
 		...new Set([definition.binding.moduleId, ...entries.map((entry) => entry.renderer)]),
 	].sort()
-	const graph = await hashSourceGraph(hash, root, roots, prepareParaglide)
+	const graph = await hashSourceGraph(hash, root, roots, cache)
 	return Object.freeze({ revision: hash.digest('hex').slice(0, 24), ...graph })
 }
 
@@ -2093,7 +2086,7 @@ async function hashSourceGraph(
 	hash: ReturnType<typeof createHash>,
 	root: string,
 	entryPaths: readonly string[],
-	prepareParaglide: (root: string) => Promise<CompiledPluxelParaglideProject | undefined>,
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
 ): Promise<WorkbenchSourceGraph> {
 	const queue = [...entryPaths]
 	const visited = new Set<string>()
@@ -2102,13 +2095,13 @@ async function hashSourceGraph(
 	const dependencyQueue: PackageFingerprint[] = []
 	const expandedDependencies = new Set<string>()
 	const projects = new Set<CompiledPluxelParaglideProject>()
-	const includeParaglide = async (packageRoot: string) => {
-		const project = await prepareParaglide(packageRoot)
-		if (project) projects.add(project)
-		return project
+	let rootProject = cache.get(root)
+	if (!rootProject) {
+		rootProject = compilePluxelParaglide(root)
+		cache.set(root, rootProject)
 	}
-	// The generated package imports must exist before OXC walks the source graph.
-	await includeParaglide(root)
+	const preparedRoot = await rootProject
+	if (preparedRoot) projects.add(preparedRoot)
 	const rootPackageJson = resolve(root, 'package.json')
 	if (existsSync(rootPackageJson)) await readPackageFingerprint(rootPackageJson, packageMetadata)
 	while (queue.length > 0 || dependencyQueue.length > 0) {
@@ -2169,13 +2162,9 @@ async function hashSourceGraph(
 			: undefined
 		hash.update(`file:${normalizeGraphPath(root, file, content, sourcePackage)}\n`)
 		hash.update(content)
-		const imports = sourceImports(file, content)
-		if (sourcePackage && imports.some(isPluxelParaglideImport)) {
-			if (!(await includeParaglide(sourcePackage.root))) {
-				await requireParaglideSettingsForImport(sourcePackage.root)
-			}
-		}
-		for (const specifier of imports) {
+		for (const specifier of sourceImports(file, content)) {
+			const project = await ensureParaglideForImport(specifier, file, { cache })
+			if (project) projects.add(project)
 			const hit = resolveImport(file, specifier)
 			if (!hit || isParaglideGeneratedFile(hit.path)) continue
 			let dependencyPackage: PackageFingerprint | undefined

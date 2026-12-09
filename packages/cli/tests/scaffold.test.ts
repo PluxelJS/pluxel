@@ -471,6 +471,17 @@ describe('scaffold template rendering', () => {
 				'@pluxel/hmr': './src/hello-world.ts',
 				default: './dist/index.mjs',
 			},
+			'./control': {
+				types: './dist/control/index.d.mts',
+				import: './dist/control/index.mjs',
+				default: './dist/control/index.mjs',
+			},
+			'./package.json': './package.json',
+		})
+		expect(manifest.publishConfig.exports['./control']).toEqual(manifest.exports['./control'])
+		expect(manifest.pluxel).toMatchObject({
+			artifactRoot: 'dist',
+			control: './dist/control/manifest.json',
 		})
 		expect(manifest.files).toEqual(['dist', '!**/*.map'])
 		expect(manifest.devDependencies).toMatchObject({

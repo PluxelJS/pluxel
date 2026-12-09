@@ -162,7 +162,7 @@ Management 分类按 definition family，新 fork 继承，variants 不拆组。
 | Workbench workspace   | [原生 Worksplit snapshot](FRONTEND.md#原生工作区与文档路由) | 当前版本 Plugin route/target |
 | Pg registry           | node reference                                              | exact reference              |
 | Vault                 | 完整 canonical SHA-256                                      | exact node bytes             |
-| TinyBase snapshot     | pluxel.tinybase / formatVersion 1                           | exact node envelope          |
+| 托管状态snapshot      | pluxel.state / formatVersion 1                              | exact node envelope          |
 | 出站 HTTP 策略        | Host 文档 v1                                                | 宿主默认与完整节点地址       |
 | Cache/Rates namespace | v3 canonical-byte namespace                                 | exact node bytes             |
 

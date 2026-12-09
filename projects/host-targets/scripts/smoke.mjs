@@ -78,6 +78,58 @@ async function editPlugin(file, source) {
 	await rename(file + '.next', file)
 }
 
+async function prepareAuthProbe(directory) {
+	const auth = resolve(root, '../../plugins/auth')
+	const probe = join(directory, 'src/auth')
+	await mkdir(probe, { recursive: true })
+	for (const file of ['crypto.ts', 'password.ts', 'sessions.ts', 'totp.ts'])
+		await cp(join(auth, 'src', file), join(probe, file))
+	await symlink(join(auth, 'node_modules'), join(probe, 'node_modules'), 'dir')
+	await writeFile(
+		join(probe, 'verify.ts'),
+		`
+import { hashPassword, verifyPassword } from './password'
+import { verifyTotp } from './totp'
+import { SessionStore } from './sessions'
+export async function verifyAuthCrypto() {
+	const password = 'portable smoke credential'
+	const record = await hashPassword(password)
+	if (record.algorithm !== 'pbkdf2-sha256' || !await verifyPassword(password, record) ||
+		await verifyPassword('wrong password', record)) throw new Error('Auth password check failed')
+	const totp = { secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', lastAcceptedCounter: -1 }
+	if (await verifyTotp('287082', totp, 59000) !== 1 ||
+		await verifyTotp('287082', { ...totp, lastAcceptedCounter: 1 }, 59000) !== undefined)
+		throw new Error('Auth TOTP check failed')
+	const sessions = new SessionStore()
+	const { ticket } = sessions.issueCommit({ subject: 'smoke' }, 'password', true)
+	if (!sessions.commit(ticket, true)?.includes('Secure') || sessions.commit(ticket, true))
+		throw new Error('Auth session commit failed')
+}
+`,
+	)
+	const browser = join(directory, 'src/browser.worker.ts')
+	const browserEntry = await readFile(browser, 'utf8')
+	const startup = 'const ready = startHost(demoApplication(plugins), { env })'
+	assert.ok(browserEntry.includes(startup))
+	await writeFile(
+		browser,
+		"import { verifyAuthCrypto } from './auth/verify'\n" +
+			browserEntry.replace(
+				startup,
+				'const ready = verifyAuthCrypto().then(() => startHost(demoApplication(plugins), { env }))',
+			),
+	)
+	const worker = join(directory, 'src/cloudflare/entry.ts')
+	const entry = await readFile(worker, 'utf8')
+	const handler = 'async fetch(request, bindings, ctx) {'
+	assert.ok(entry.includes(handler))
+	await writeFile(
+		worker,
+		"import { verifyAuthCrypto } from '../auth/verify'\n" +
+			entry.replace(handler, handler + '\n\t\tawait verifyAuthCrypto()'),
+	)
+}
+
 process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= 'false'
 
 let browser
@@ -93,6 +145,7 @@ try {
 	const packagedFiles = await readdir(packagedPlugins)
 	assert.ok(!packagedFiles.includes('src'))
 	await prepareAppFixture(release.path, packagedPlugins)
+	await prepareAuthProbe(release.path)
 	await writeFile(join(release.path, '.dev.vars'), 'GREETING_NAME=Kai\n')
 	await run('vp', ['build'], {
 		cwd: release.path,

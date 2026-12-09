@@ -37,7 +37,7 @@ export class SummaryPlugin extends BasePlugin {
 }
 ```
 
-把 `@pluxel/core` 和外部插件放进 `peerDependencies`。仅可选的提供方加 `peerDependenciesMeta[包名].optional: true`。同包有必需注入时按必需 peer 声明。示例沿用应用模板的 `catalog:pluxel` 和私有插件的 `*`。独立插件保留脚手架生成的 Core 范围，发布时为外部插件填写实际支持的版本范围。
+把 `@pluxel/core` 和外部插件放进 `peerDependencies`。仅可选的提供方加 `peerDependenciesMeta[包名].optional: true`。同包有必需注入时按必需 peer 声明。用 `pluxel lint --fix` 将源码推导的外部插件依赖角色写入 `pluxel.pluginPackages`。示例沿用应用模板的 `catalog:pluxel` 和私有插件的 `*`。独立插件保留脚手架生成的 Core 范围，发布时为外部插件填写实际支持的版本范围。
 
 ```json
 {
@@ -46,7 +46,13 @@ export class SummaryPlugin extends BasePlugin {
 		"@example/todo-plugin": "*",
 		"@example/audit-plugin": "*"
 	},
-	"peerDependenciesMeta": { "@example/audit-plugin": { "optional": true } }
+	"peerDependenciesMeta": { "@example/audit-plugin": { "optional": true } },
+	"pluxel": {
+		"pluginPackages": {
+			"@example/audit-plugin": "optional",
+			"@example/todo-plugin": "required"
+		}
+	}
 }
 ```
 
@@ -71,13 +77,21 @@ vp exec pluxel lint --fix
 
 修复覆盖缺失的装饰器、只用于可选引用的类型导入和外部插件的 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
 
-已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。源码修复先落盘，清单在本包所有依赖修复都可确定时一次写入。查看 diff 后用 `vp install` 同步变动的 lockfile。
+已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。`pluxel lint` 会在同一轮检查中汇总源码与清单的全部问题（peer、`pluxel.pluginPackages`、`pluxel.targets` 与 `#i18n` 映射）；`--fix` 先落盘源码修复，待本包全部清单问题均可确定修复时再一次性原子写入 `package.json`。查看 diff 后用 `vp install` 同步变动的依赖。[插件国际化](../plugin-development/i18n.md)
 
-`pluxel build` 再次验证依赖角色，生成发布用的 `pluxel.pluginPackages`。新增、删除依赖关系时以源码为准。构造注入、可选读取和接入的生命周期区别见[依赖与拓扑](../plugin-development/model.md)。
+`pluxel build` 只读校验清单和依赖角色，并报告发布声明的差异。新增、删除依赖关系时，用 `pluxel lint --fix` 同步 `pluxel.pluginPackages`。构造注入、可选读取和接入的生命周期区别见[依赖与拓扑](../plugin-development/model.md)。
+
+## 插件目标平台
+
+可移植插件省略 `pluxel.targets`。依赖特定引擎或运行模型时，在 `package.json` 中声明支持的 Host 入口，例如 `"pluxel": { "targets": ["node"] }`。支持的值为 `node`、`embedded` 和 `cloudflare`。声明须为非空、无重复的包级白名单。即使列出当前全部目标，也只允许列出的入口。[跨平台宿主契约](../host/runtime-portability.md#选择宿主入口)
+
+`pluxel lint` 在构建前沿所有公开运行时源码入口检查依赖，按各目标的条件导出解析实际引用的必需依赖（跳过 `optionalDependencies`、`peerDependencies`、独立 Node 制品与受管 `#i18n` 入口，不触发磁盘生成）。诊断包含从源码入口到平台依赖的完整引用链。`pluxel lint --fix` 可为尚未声明且检测到可行目标子集的包写入推断值；已有合法声明保持原值字节不变。原生模块、平台专用模块和缺失的条件入口可能造成硬冲突并直接报错；声明支持 Cloudflare 或嵌入引擎时，静态 Node builtin 触发警告，应在对应引擎验证实际使用的兼容能力。`pluxel build` 复用同一源码校验，并在打包后复核最终产物的静态导入与 `require(...)`，绝不自动修改 `package.json`。消费应用侧的目标校验装配见[跨平台开发与交付](../host/runtime-portability.md#开发与交付)。
+
+文件与状态持久性、Vault 和独立 Node Worker 制品由宿主装配提供。用相应 Pluxel API 申请能力，并处理宿主返回的失败。[跨平台持久能力](../host/runtime-portability.md#重开后还要保留什么)
 
 ## 插件控制声明
 
-`pluxel build` 使用 tsdown 选定的 `tsconfig` 生成 `dist/control/`、`./control` 导出和 `pluxel.control` 标记。构建环境须安装公开声明引用的类型包。例如使用 Elysia 时，作者可在 `devDependencies` 安装匹配的 `@types/bun`。消费者从 `./control` 导入描述符。消费生成入口和升级旧材料见[插件控制](./plugin-control.md)。
+`pluxel build` 使用 tsdown 选定的 `tsconfig` 生成 `dist/control/`。独立插件模板已声明默认的制品目录、`./control` 导出和 `pluxel.control` 标记。已有包调整输出目录或发布能力后，按构建报告更新清单及 `publishConfig.exports`。构建环境须安装公开声明引用的类型包。例如使用 Elysia 时，作者可在 `devDependencies` 安装匹配的 `@types/bun`。消费者从 `./control` 导入描述符。消费生成入口和升级旧材料见[插件控制](./plugin-control.md)。
 
 直接使用 `@pluxel/rolldown/control` 时，`tsconfig` 支持指定路径，省略时从 `root` 查找，显式 `false` 使用生成器的默认类型环境。使用 Paraglide 的包可在独立类型检查前运行 `pluxel i18n`。[插件国际化](../plugin-development/i18n.md)
 

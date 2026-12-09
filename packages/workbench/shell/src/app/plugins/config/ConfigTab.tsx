@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Box, Button, ScrollArea, Text } from '@mantine/core'
 import type { ConfigPatch } from '@pluxel/services/management/client'
 import { createAtom, useSelector } from '@tanstack/react-store'

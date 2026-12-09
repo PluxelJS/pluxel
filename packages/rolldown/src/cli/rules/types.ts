@@ -7,7 +7,6 @@ export interface RuleContext {
 	artifactRoot?: string
 	control?: boolean
 	workbenchCapnwebVersion?: string
-	tinybaseVersion?: string
 }
 
 export type RuleMessages = string[] | undefined

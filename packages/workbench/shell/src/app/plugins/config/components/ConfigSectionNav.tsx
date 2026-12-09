@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Box, Group, Popover, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconChevronDown, IconFolder, IconSearch } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'

@@ -11,6 +11,7 @@ import {
 	type WorkbenchDescriptorConsumerApi,
 	type WorkbenchRenderableDescriptor,
 } from './definition.ts'
+import type { WorkbenchViewClientContext } from './opened-entry.ts'
 
 type ApiOf<Descriptor> = WorkbenchDescriptorApi<Descriptor>
 
@@ -22,7 +23,7 @@ type StubOf<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api
 
 export type WorkbenchHookValue<Descriptor extends WorkbenchRenderableDescriptor> =
 	Descriptor extends Readonly<{ kind: 'view' }>
-		? Readonly<{ api: StubOf<ApiOf<Descriptor>>; host: WorkbenchHostFacade }>
+		? WorkbenchViewClientContext<Descriptor> & Readonly<{ host: WorkbenchHostFacade }>
 		: [ConsumerApiOf<Descriptor>] extends [never]
 			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchHostFacade }>
 			: Readonly<{
@@ -131,7 +132,12 @@ export function resolveWorkbenchHookValue<Descriptor extends WorkbenchRenderable
 		if (runtime.opened.kind !== 'local') {
 			throw new Error('Workbench View renderer received Attachment roots')
 		}
-		return Object.freeze({ api: runtime.opened.api, host: runtime.host }) as never
+		const { api, store } = runtime.opened
+		return Object.freeze({
+			...(api === undefined ? {} : { api }),
+			...(store === undefined ? {} : { store }),
+			host: runtime.host,
+		}) as never
 	}
 	if (runtime.opened.kind !== 'attachment') {
 		throw new Error('Workbench Attachment renderer received a local View root')

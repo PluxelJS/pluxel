@@ -1,7 +1,6 @@
 import { dirname, join, resolve } from 'node:path'
 import {
 	assertSharedRuntimeAdmission,
-	admitSharedRuntimeOwner,
 	installedSharedRuntimeVersion,
 	readSharedRuntimePackage,
 	type SharedRuntime,
@@ -23,12 +22,7 @@ export function validateSharedRuntimePeer(packageJsonPath: string, runtime: Shar
 	const canonical = resolveWithOxc(dirname(host.path), runtime.name, conditions)
 	if (!canonical)
 		throw new Error(`[pluxel:build] Cannot resolve Host ${runtime.name} from ${host.path}`)
-	const supportedVersion = admitSharedRuntimeOwner(
-		host.path,
-		canonical.path,
-		runtime,
-		'pluxel:build',
-	)
+	const supportedVersion = installedSharedRuntimeVersion(canonical.path, runtime)
 	const actual = resolveWithOxc(dirname(packageJsonPath), runtime.name, conditions)
 	assertSharedRuntimeAdmission({
 		runtime,

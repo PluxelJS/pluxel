@@ -1,6 +1,6 @@
 # 数据库：owner handle 与数据换代
 
-托管数据库有 `Pg` 和 `Sqlite` 两个方言服务。Host 通过安装器选择驱动，插件直接使用绑定其 schema 的 Drizzle。配置、偏好和有界状态使用 TinyBase。[数据库指南](../docs/plugin-development/database.md) · [TinyBase](TINYBASE.md)
+托管数据库有 `Pg` 和 `Sqlite` 两个方言服务。Host 通过安装器选择驱动，插件直接使用绑定其 schema 的 Drizzle。部署配置使用配置系统，运行时偏好与有界状态使用 `ctx.state`。[数据库指南](../docs/plugin-development/database.md) · [插件状态](STATE.md)
 
 ## Author boundary
 

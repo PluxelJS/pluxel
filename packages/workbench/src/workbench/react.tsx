@@ -1,4 +1,5 @@
 export { createWorkbenchRenderer, WorkbenchRendererError } from './renderer-scope.tsx'
+export { useSelector, type ReadonlyStore } from '@tanstack/react-store'
 export type {
 	WorkbenchMutationExecutionContext,
 	WorkbenchMutationOptions,

@@ -520,6 +520,22 @@ function ReadyFederatedWorkbenchEntryView({
 					releaseLate()
 					return
 				}
+				const closed = result.view.signal
+				const reportClose = () => {
+					if (signal.aborted || activation.opened !== result.view) return
+					try {
+						release()
+					} catch (cause) {
+						reportActivationCleanup(cause)
+					}
+					setOpening(false)
+					setError(toWorkbenchError(closed.reason, 'Workbench View was closed'))
+				}
+				closed.addEventListener('abort', reportClose, { once: true, signal })
+				if (closed.aborted) {
+					reportClose()
+					return
+				}
 				if (activation.appearanceDirty) {
 					activation.appearanceDirty = false
 					await activation.opened.update()

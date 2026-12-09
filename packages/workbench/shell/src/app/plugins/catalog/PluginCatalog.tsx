@@ -1,6 +1,6 @@
 /** Derived Plugin catalog search, organization, bulk actions, and layout persistence. */
 
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { ActionIcon, Box, Group, Skeleton, Stack } from '@mantine/core'
 import { pluginNodeIndexKey } from '@pluxel/core'
 import type { HostAutoStartChoice, HostPolicyResetTarget } from '@pluxel/host'

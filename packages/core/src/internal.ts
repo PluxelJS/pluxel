@@ -46,10 +46,11 @@ export {
 	requireFs,
 	requireHostDocumentRetention,
 	requireHostDocuments,
-	requireTinyBaseHost,
+	requireStateHost,
 	requireVaultHost,
 } from './internal/storage'
 export { observeFile } from './fs/observe'
+export type { CoreDocumentStorage, CoreStorage } from './storage/documents'
 export { pluginNodePhysicalKey } from './internal/plugin-address'
 export {
 	installOwnerViewService,

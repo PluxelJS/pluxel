@@ -7,6 +7,7 @@ import {
 	readWorkbenchOpenedViewHandle,
 	type WorkbenchOpenedContentHandle,
 	type WorkbenchOpenedViewHandle,
+	type WorkbenchViewClientContext,
 } from './workbench/opened-entry'
 import {
 	readWorkbenchDescriptor,
@@ -43,12 +44,12 @@ export type LocalWorkbenchEntryOptions<Entry extends WorkbenchOpenableEntry> = R
 
 type OpenedLocalWorkbenchLease<Value extends object> = Readonly<Value> & Disposable
 
-type OpenedWorkbenchViewValue<Api extends RpcTarget> = Readonly<{
+type OpenedWorkbenchViewValue<Entry> = Readonly<{
 	kind: 'view'
-	api: RpcStub<Api>
 	params: Readonly<Record<string, string>>
 	federatedViewRef: WorkbenchFederatedViewRef
-}>
+}> &
+	WorkbenchViewClientContext<Entry>
 
 type OpenedWorkbenchAttachmentValue<
 	ProviderApi extends RpcTarget,
@@ -86,7 +87,7 @@ type OpenedWorkbenchContentValue<Slots extends WorkbenchContentSlotMap> = keyof 
 
 export type OpenedLocalWorkbenchEntry<Entry extends WorkbenchOpenableEntry> =
 	Entry extends Readonly<{ kind: 'view' }>
-		? OpenedLocalWorkbenchLease<OpenedWorkbenchViewValue<WorkbenchDescriptorApi<Entry>>>
+		? OpenedLocalWorkbenchLease<OpenedWorkbenchViewValue<Entry>>
 		: Entry extends Readonly<{ kind: 'attachment-placement' }>
 			? OpenedLocalWorkbenchLease<
 					OpenedWorkbenchAttachmentValue<
@@ -223,7 +224,8 @@ function viewLeaseValue(handle: WorkbenchOpenedViewHandle, expectedKind: string)
 	if (expectedKind === 'view' && value.kind === 'local') {
 		return {
 			kind: 'view' as const,
-			api: value.api,
+			...(value.api === undefined ? {} : { api: value.api }),
+			...(value.store === undefined ? {} : { store: value.store }),
 			params: value.params,
 			federatedViewRef: value.federatedViewRef,
 		}

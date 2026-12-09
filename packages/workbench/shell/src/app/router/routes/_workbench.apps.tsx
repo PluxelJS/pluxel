@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Group, Text, Title } from '@mantine/core'
 import { formatPluginNodeRoute } from '@pluxel/core'
 import { createFileRoute } from '@tanstack/react-router'

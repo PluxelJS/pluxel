@@ -1,4 +1,5 @@
-import { locales, m } from '#i18n'
+import { locales } from '#i18n'
+import { m } from '#i18n/messages'
 import { Workbench, useWorkbenchState, type WorkbenchProps } from '@worksplit/react'
 import {
 	ActionIcon,

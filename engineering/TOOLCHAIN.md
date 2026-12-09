@@ -75,6 +75,8 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 pluginPackage/pluxel 共用 `createPluginBuildPipeline`：preprocessor、macro、legacy decorator、Plugin/Part semantics、lint、owner-scoped config metadata、Workbench lowering 和 output guard。CLI 从 internal/cli allowlist 取 resolveBuildContext/pluginPackage/runWithTsdown，不另加 compiler plugins。runner 的 onSuccess 顺序为基础→preset metadata→用户；非 watch 等待 hooks 后逐 bundles 清理，聚合原错/清理错，watch 的 watcher/config restart/stdin 由 tsdown 管理。程序工具使用公开 preset 和自己的构建宿主。
 
+`pluxel lint` 和 `pluxel build` 共用 `analyzePluginTargets`，从公开运行时源码入口按目标分别解析依赖，复用同一物理文件的导入事实。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。生成的 i18n 与独立 Node 制品留在各自的构建流程。CLI runner 在编译前校验 `pluxel.targets`，并在最终 chunk 扫描静态导入。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。清单修复由 `pluxel lint --fix` 的 `ManifestIssue` 管道提交。[目标平台契约](../docs/development/plugin-package.md#插件目标平台)
+
 semantic pass 在 TS 擦除前建立 root named export table并提取：
 
 - concrete Plugin 地址、displayName/startTimeoutMs marker、literal forkable（与 runtime marker 交叉验证）；
@@ -100,7 +102,7 @@ Oxlint、源码 inspection 和配置降级共用 `config-declarations.ts` 判定
 
 ### Paraglide
 
-包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译。Pluxel 统一提供编译选项，让 Host、独立类型检查和 Workbench 使用同一份词条与语言策略。单独运行上游工具时可使用 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)
+包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译。Pluxel 统一提供编译选项，并拒绝项目内的 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)
 
 | 入口                                | 消息实现与类型                                                                                                                     |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -108,7 +110,7 @@ Oxlint、源码 inspection 和配置降级共用 `config-declarations.ts` 判定
 | Vite build（含 Workbench producer） | 官方 Vite 插件从同一份词条快照生成 `virtual-modules`。每次构建在内存中解析自己的消息实现，IDE 和脚本继续读取包内的实体模块及声明。 |
 | `pluxel build` 的 Rolldown 入口     | 编译器按默认 `message-modules` 输出逐词条 JS，Rolldown 直接从内存打包并裁剪未引用的词条。                                          |
 
-Vite 启动时准备根包，其他包在首次解析其 `#i18n` 导入时准备。包的 `imports` 决定入口。原生 Vite 插件对直接从 `#i18n/messages` 导入的静态词条调用应用逐词条优化。Host 接纳翻译变更后更新生成文件并失效对应模块，Workbench 将翻译输入纳入制品修订。[插件国际化](../docs/plugin-development/i18n.md) · [Host 热更新](HMR.md) · [Paraglide 编译选项](https://paraglidejs.com/en/compiler-options#outputstructure)
+Vite 启动时准备根包，其他包在首次解析各自的 `#i18n` 或 `#i18n/messages` 时准备。图前守卫验证包清单采用固定导入映射。原生 Vite 插件对直接从 `#i18n/messages` 导入的静态词条调用应用逐词条优化。Host 接纳翻译变更后更新生成文件并失效对应模块，Workbench 和 Node 将翻译输入纳入制品修订。[插件国际化](../docs/plugin-development/i18n.md) · [Host 热更新](HMR.md) · [Paraglide 编译选项](https://paraglidejs.com/en/compiler-options#outputstructure)
 
 ### Vite 与 TypeScript 配置
 

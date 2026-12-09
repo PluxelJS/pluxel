@@ -5,8 +5,139 @@ export const CONFIG_SCHEMA: unique symbol = Symbol('@pluxel/core/CONFIG_SCHEMA')
 // Shared with schema consumers that do not depend on the Core runtime.
 const SECRET_SCHEMA = Symbol.for('@pluxel/core/secret')
 declare const SECRET_INPUT: unique symbol
+declare const CONFIG_SCHEMA_ERROR: unique symbol
+declare const COMPOSITE_CONFIG_SCHEMA: unique symbol
 
 export type SecretInput<T> = T & { readonly [SECRET_INPUT]: T }
+
+type ConfigSchemaError<Message extends string> = { readonly [CONFIG_SCHEMA_ERROR]: Message }
+
+export type IsAny<T> = 0 extends 1 & T ? true : false
+// Without strictNullChecks, unknown also extends object types whose fields are all optional.
+export type IsUnknown<T> =
+	(<U>() => U extends T ? 1 : 2) extends <U>() => U extends unknown ? 1 : 2 ? true : false
+
+export type ConfigAtomicObject =
+	| Date
+	| ReadonlyMap<unknown, unknown>
+	| ReadonlySet<unknown>
+	| Uint8Array
+	| Blob
+	| Function
+
+export type IsSecretInput<T> =
+	IsAny<T> extends true
+		? false
+		: T extends null | undefined
+			? false
+			: T extends { readonly [SECRET_INPUT]: unknown }
+				? true
+				: false
+
+type ContainsSecretInput<T, Depth extends 0[] = []> =
+	IsAny<T> extends true
+		? false
+		: T extends unknown
+			? IsSecretInput<T> extends true
+				? true
+				: Depth['length'] extends 10
+					? false
+					: T extends readonly (infer Item)[]
+						? ContainsSecretInput<Item, [...Depth, 0]>
+						: T extends ConfigAtomicObject
+							? false
+							: T extends object
+								? { [K in keyof T]-?: ContainsSecretInput<T[K], [...Depth, 0]> }[keyof T]
+								: false
+			: never
+
+type HasPositionalSecretInput<T, Depth extends 0[] = []> =
+	IsAny<T> extends true
+		? false
+		: Depth['length'] extends 10
+			? false
+			: T extends readonly (infer Item)[]
+				? ContainsSecretInput<Item, [...Depth, 0]>
+				: T extends ConfigAtomicObject
+					? false
+					: T extends object
+						? IsSecretInput<T> extends true
+							? false
+							: { [K in keyof T]-?: HasPositionalSecretInput<T[K], [...Depth, 0]> }[keyof T]
+						: false
+
+type IsExplicitValue<Value> =
+	IsAny<Value> extends true
+		? false
+		: [Value] extends [never]
+			? false
+			: (<T>() => T extends Value ? 1 : 2) extends <T>() => T extends undefined ? 1 : 2
+				? false
+				: true
+
+type HasExplicitDefaultOrFallback<S, Depth extends 0[] = []> =
+	IsAny<S> extends true
+		? false
+		: Depth['length'] extends 10
+			? false
+			:
+					| (S extends { readonly default: infer Value } ? IsExplicitValue<Value> : false)
+					| (S extends { readonly fallback: infer Value } ? IsExplicitValue<Value> : false)
+					| (S extends { readonly pipe: readonly [infer Root, ...unknown[]] }
+							? HasExplicitDefaultOrFallback<Root, [...Depth, 0]>
+							: false)
+					| (S extends { readonly wrapped: infer Inner }
+							? HasExplicitDefaultOrFallback<Inner, [...Depth, 0]>
+							: false)
+
+type SecretSchemaGuard<S extends StandardSchemaV1> =
+	true extends ContainsSecretInput<StandardSchemaV1.InferInput<S>>
+		? ConfigSchemaError<'secret() cannot contain another secret().'>
+		: true extends HasExplicitDefaultOrFallback<S>
+			? ConfigSchemaError<'secret() cannot have a non-undefined default or fallback.'>
+			: unknown
+
+type IsObjectRoot<T> =
+	IsAny<T> extends true
+		? true
+		: IsUnknown<T> extends true
+			? true
+			: T extends ConfigAtomicObject | readonly unknown[]
+				? false
+				: T extends object
+					? true
+					: false
+
+export type ConfigSchemaGuard<S extends StandardSchemaV1, Input = StandardSchemaV1.InferInput<S>> =
+	true extends IsSecretInput<Input>
+		? ConfigSchemaError<'secret() is not allowed at the config root.'>
+		: false extends IsObjectRoot<Input>
+			? ConfigSchemaError<'configs.use() requires a plain object schema.'>
+			: true extends HasPositionalSecretInput<Input>
+				? ConfigSchemaError<'secret() is not allowed under array or tuple schemas.'>
+				: unknown
+
+type ConfigSchemaParts = Readonly<Record<string, ConfigSchemaCarrier>>
+type CompositeSchema<Owner, Parts> = Readonly<{
+	[COMPOSITE_CONFIG_SCHEMA]: Readonly<{ owner: Owner; parts: Parts }>
+}>
+
+export type ConfigSchemaCarrier = Readonly<{
+	[CONFIG_SCHEMA]: StandardSchemaV1 | CompositeSchema<StandardSchemaV1, ConfigSchemaParts>
+}>
+
+type ConfigKeys<T> = T extends unknown ? Extract<keyof T, string | number> : never
+
+/** Host input for an owner schema and the configured Parts registered under its fields. */
+export type CompositeConfigSchema<
+	Owner extends StandardSchemaV1,
+	Parts extends ConfigSchemaParts &
+		([Owner] extends [never] ? unknown : ConfigSchemaGuard<Owner>) & {
+			readonly [
+				K in ConfigKeys<StandardSchemaV1.InferInput<Owner>> as `${K}`
+			]?: ConfigSchemaError<`PluginPart field "${K}" conflicts with an owner config key.`>
+		},
+> = CompositeSchema<Owner, Parts>
 
 export type SecretSchema<S extends StandardSchemaV1> = Omit<S, '~standard' | '~types'> & {
 	readonly '~standard': Omit<S['~standard'], 'types'> & {
@@ -24,7 +155,9 @@ export type SecretSchema<S extends StandardSchemaV1> = Omit<S, '~standard' | '~t
 		: unknown)
 
 /** Mark one atomic config input as a credential. Parsing and output remain unchanged. */
-export function secret<S extends StandardSchemaV1>(inner: S): SecretSchema<S> {
+export function secret<S extends StandardSchemaV1>(
+	inner: S & SecretSchemaGuard<NoInfer<S>>,
+): SecretSchema<S> {
 	inspectPlacement(inner, { root: true, positional: false, inside: true })
 	const mark = (node: StandardSchemaV1) =>
 		Object.defineProperty(

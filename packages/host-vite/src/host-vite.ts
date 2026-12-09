@@ -129,7 +129,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const driver = createHostViteDriver({
 		apply: async (batch) => {
 			if (batch.full || batch.changes.some((change) => change.kind === 'source')) await apply(batch)
-			else await updateArtifacts(batch.changes[0]?.file)
+			else await updateArtifacts(batch)
 		},
 		onError: (error) => report(error),
 	})
@@ -250,8 +250,9 @@ export function host(options: HostViteOptions): PluginOption[] {
 				changes.push(change)
 			}
 			if (!batch.full && changes.length === 0) {
-				if (batch.changes.some((change) => change.kind === 'artifact'))
-					await updateArtifacts(batch.changes[0]?.file)
+				const attachment = active ? attachments.get(active) : undefined
+				if (batch.changes.some(({ kind, file }) => kind === 'artifact' || attachment?.tracks(file)))
+					await updateArtifacts(batch)
 				return
 			}
 			const sourceChanges = changes.filter(
@@ -317,6 +318,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 				: null,
 		)
 		let artifactCandidate: HostViteCandidate | undefined
+		let artifactSettlement: Promise<void> | undefined
 		const settle = async (accept: boolean): Promise<void> => {
 			if (accept && sourceCandidate && nextSourceBytes)
 				acceptedSources = { entries: sourceCandidate.sourceFiles, bytes: nextSourceBytes }
@@ -482,7 +484,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						installHostServiceControls(active!.ctx, nextControls)
 						setHostCatalogProvenance(active!.ctx, nextProvenance)
 						recentUpdates.updatePhase('artifacts')
-						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog)
+						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog, batch)
 						recentUpdates.updatePhase('commit')
 						lifecycle = await active!.updateCatalog(next.plugins, {
 							onGraphCommitted() {
@@ -512,6 +514,8 @@ export function host(options: HostViteOptions): PluginOption[] {
 							!pipeline.paraglide.tracks(file),
 					),
 				)
+				artifactSettlement = artifactCandidate?.afterCommit?.()
+				await artifactSettlement
 			})
 		} catch (error) {
 			let failure = error
@@ -543,6 +547,17 @@ export function host(options: HostViteOptions): PluginOption[] {
 					'[host-vite] update settlement failed',
 					{ cause: error },
 				)
+			}
+			if (accepted && !artifactSettlement) {
+				try {
+					await artifactCandidate?.afterCommit?.()
+				} catch (settlementError) {
+					failure = new AggregateError(
+						[failure, settlementError],
+						'[host-vite] artifact settlement failed',
+						{ cause: failure },
+					)
+				}
 			}
 			// Compensation borrows only committed semantic facts, outside the rejected candidate scope.
 			if (!accepted && compensation && !closing) {
@@ -629,24 +644,31 @@ export function host(options: HostViteOptions): PluginOption[] {
 		}
 	}
 
-	const updateArtifacts = async (file?: string): Promise<void> => {
+	const updateArtifacts = async (batch: HostViteBatch): Promise<void> => {
 		if (!active || closing) return
 		const candidate = beginHostCandidate({ entry, semantics: pipeline.semantics, recovery })
 		let prepared: HostViteCandidate | undefined
 		let committed = false
+		let artifactSettlement: Promise<void> | undefined
 		let updateError: RuntimeUpdateError | null = null
 		const started = performance.now()
-		recentUpdates.beginUpdate(file ? portableUpdatePath(file, server.config.root) : null)
+		recentUpdates.beginUpdate(
+			batch.changes.length === 1
+				? portableUpdatePath(batch.changes[0]!.file, server.config.root)
+				: null,
+		)
 		recentUpdates.updatePhase('artifacts')
 		try {
 			await candidate.run(async () => {
-				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!)
+				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!, batch)
 			})
 			if (closing) throw new HostViteClosedError()
 			committed = true
 			prepared?.commit()
 			recentUpdates.updatePhase('commit')
 			await candidate.accept()
+			artifactSettlement = prepared?.afterCommit?.()
+			await artifactSettlement
 		} catch (error) {
 			let failure = error
 			const results = await Promise.allSettled([
@@ -654,6 +676,9 @@ export function host(options: HostViteOptions): PluginOption[] {
 					return !committed ? prepared?.rollback() : undefined
 				}),
 				committed ? candidate.accept() : candidate.reject(),
+				committed && !artifactSettlement
+					? Promise.resolve().then(() => prepared?.afterCommit?.())
+					: undefined,
 			])
 			const errors = results.flatMap((result) =>
 				result.status === 'rejected' ? [result.reason] : [],
@@ -842,6 +867,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						return { hmr: driver.status(), application: applicationStatus() }
 					},
 					prepare: async (_file, signal) => {
+						if (driver.status().mode === 'paused') driver.assertApplied()
 						await driver.settled()
 						signal.throwIfAborted()
 						driver.assertApplied()
@@ -854,7 +880,10 @@ export function host(options: HostViteOptions): PluginOption[] {
 			async handler(context) {
 				if (this.environment.name !== HOST_VITE_ENVIRONMENT || closing) return undefined
 				try {
-					if (pipeline.paraglide.tracks(context.file)) return []
+					if (pipeline.paraglide.tracks(context.file)) {
+						if (!translationsWatch?.covers(context.file)) await update(context.file, context.type)
+						return []
+					}
 					scripts?.observed(context.file)
 					if (sources.covers(context.file)) return undefined
 					if (dependencies?.covers(context.file)) return undefined

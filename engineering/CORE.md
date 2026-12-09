@@ -1,12 +1,12 @@
 # Core：图、Context 与 generation
 
-`@pluxel/core` 拥有 Plugin definition/node、DI graph、Context 与 generation lifecycle，固定提供 FS、TinyBase 与 Vault。通用 Context kernel 来自 `@pluxel/context`，在 Core 发布产物中内联。提交状态转换和失败矩阵见[生命周期语义](CORE_LIFECYCLE_SEMANTICS.md)。
+`@pluxel/core` 拥有 Plugin definition/node、DI graph、Context 与 generation lifecycle，固定提供 FS、托管状态与 Vault。通用 Context kernel 来自 `@pluxel/context`，在 Core 发布产物中内联。提交状态转换和失败矩阵见[生命周期语义](CORE_LIFECYCLE_SEMANTICS.md)。
 
 ## 负责
 
 Core 将工具链生成的 frozen candidate 接纳为 immutable definition/node record，维护 monotonic definition revision、default/fork、provider default、dependency override 和原子 graph commit。启动按 provider-first，停止按 consumer-first，结果进入 `CommitSummary`。
 
-每个 generation 拥有 instance、Context、caller facade、admission gate 和 effects。Core 还拥有 Part containment、constructor requirement lifting、composite config、初始化时的可选依赖解析、运行期可选接入 及内部 commit subscription。FS、TinyBase 和所选日志的资源规则分别见 [FS](FS.md)、[TinyBase](TINYBASE.md)、[Logging](LOGGING.md)。
+每个 generation 拥有 instance、Context、caller facade、admission gate 和 effects。Core 还拥有 Part containment、constructor requirement lifting、composite config、初始化时的可选依赖解析、运行期可选接入 及内部 commit subscription。FS、托管状态和所选日志的资源规则分别见 [FS](FS.md)、[插件状态](STATE.md)、[Logging](LOGGING.md)。
 
 ## 不负责
 
@@ -14,11 +14,11 @@ catalog 来源、配置层合并与保存策略由 Host 拥有；HTTP、RPC 等�
 
 ## Context service kernel
 
-Core 直接提供固定的 `ctx.logger`、`ctx.effects`、`ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.tinybase`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`。配置日志后，根 Context 提供 `root.logging`。这些固定能力由 Core 构造、缓存并管理生命周期。 [出站 HTTP](OUTBOUND_HTTP.md)
+Core 直接提供固定的 `ctx.logger`、`ctx.effects`、`ctx.events`。Plugin Context 另有 `ctx.fs()`、`ctx.state`、`ctx.vault`、`ctx.wretch` 和 `ctx.fetch`。配置日志后，根 Context 提供 `root.logging`。这些固定能力由 Core 构造、缓存并管理生命周期。 [出站 HTTP](OUTBOUND_HTTP.md)
 
 Core 的组合入口是 `createCoreContextHost()`：它固定内建能力，并将应用选择的 `services` 交给 Context kernel 编译。Pg、HTTP、Workbench 等由应用显式安装，插件通过 `ctx.service()` 声明对它们的依赖。required 声明直接使用普通 class 或 abstract class；`defineServiceRef<T>()` 是指向同一声明的 optional 引用，由源码工具链从具名导入生成。Pluxel 的跨编译身份来自 canonical entry + exportName，standalone kernel 也可直接以声明对象作为进程内 key。没有手写 service ID、property projection 或运行期安装入口。
 
-`CoreFacilitiesConfig` 统一声明 LogTape、ZenFS、TinyBase、Vault、出站 HTTP 与 events。直接创建 Core 时将这些字段和 `name`、`execution` 一起传入。应用 Host 在处理部署输入前调用 Core 校验并快照 `coreConfig`，编译 Context 时使用该快照。配置捕获保留原生 callback 与借用资源的引用，资源获取由各设施的准备阶段负责。
+`CoreFacilitiesConfig` 统一声明 LogTape、ZenFS、托管状态、Vault、出站 HTTP 与 events。直接创建 Core 时将这些字段和 `name`、`execution` 一起传入。应用 Host 在处理部署输入前调用 Core 校验并快照 `coreConfig`，编译 Context 时使用该快照。配置捕获保留原生 callback 与借用资源的引用，资源获取由各设施的准备阶段负责。
 
 `ctx.service(Declaration)` 返回 T，未安装抛出 `ContextServiceMissingError`；`ctx.service(ref)` 返回 T | undefined，仅缺失返回 undefined。声明与安装访问权限都要通过校验，access、construction、stale contract 错误不能被可选引用吞掉。
 
@@ -34,7 +34,7 @@ Core 将 kernel 缓存范围映射到 Plugin 生命周期：
 
 factory closure 捕获本 host 已解析、冻结的输入，Context 不暴露 host config。caller view 共享 provider root/generation backing，独立缓存 owner view 并固定 readonly caller pin；caller 不是 containment parent。PluginPart 的 child Context 直接持有该 Part 的 effects 子作用域和带 partPath 的 logger，caller view 保留这些归属。内建能力的构造由 Core 负责，服务安装集合与访问权限始终固定。
 
-Core effects/commit hooks 管理固定 FS、TinyBase 与 Vault：首次操作按需准备 IO，generation publication 开启 Store 自动保存；根关闭时排空已接纳操作，先释放上层能力，再关闭文件系统。Host 自动等待 `prepareCoreContext(root)`；Core-only 嵌入者在启动 Plugin 前显式等待它。Host config/state 文档在 Plugin admission 前恢复，显式服务使用自己的 prepare 阶段。
+Core effects/commit hooks 管理固定 FS、托管状态与 Vault：首次操作按需准备 IO，generation publication 开启 Store 自动保存；根关闭时排空已接纳操作，先释放上层能力，再关闭文件系统。Host 自动等待 `prepareCoreContext(root)`；Core-only 嵌入者在启动 Plugin 前显式等待它。Host config/state 文档在 Plugin admission 前恢复，显式服务使用自己的 prepare 阶段。
 
 源码通过 `devDependencies: workspace:*` 引用 Context，tsdown `alwaysBundle` 内联 JS 与 declarations。Core 消费者无需另装 Context；standalone Context 用户单独依赖该包。registry 属于 evaluated module instance，Core 内联 kernel 与 standalone kernel 可共存，但 installation、plan 和 Context 不能跨 kernel 传递。开发期同包 identity 由 HMR bridge 保持。
 

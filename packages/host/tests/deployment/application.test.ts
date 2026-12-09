@@ -4,12 +4,18 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
 	createHost,
 	defineHostApplication,
+	plugin,
 	prepareHostApplication,
 	resolveHostApplication,
 	type HostApplicationFactory,
 	type HostStartupContext,
 } from '../../src/index'
-import { defineHostApplication as definePortableApplication } from '../../src/application'
+import {
+	defineHostApplication as definePortableApplication,
+	plugin as portablePlugin,
+} from '../../src/application'
+import { plugin as embeddedPlugin } from '../../src/embedded'
+import { plugin as workerPlugin } from '../../src/cloudflare'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
@@ -18,6 +24,7 @@ const startup = { root: process.cwd(), mode: 'test' as const, bindings: {}, env:
 describe('shared Host application startup', () => {
 	it('declares without evaluation and preserves contextual startup and concrete return types', async () => {
 		expect(defineHostApplication).toBe(definePortableApplication)
+		for (const entry of [portablePlugin, embeddedPlugin, workerPlugin]) expect(entry).toBe(plugin)
 		let calls = 0
 		const application = defineHostApplication((input) => {
 			expectTypeOf(input).toEqualTypeOf<HostStartupContext>()

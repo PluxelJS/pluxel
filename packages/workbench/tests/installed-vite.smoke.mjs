@@ -65,7 +65,8 @@ const writeTranslationSettings = (pathPattern) =>
 	)
 function viewSource(marker) {
 	return `import { createWorkbenchRenderer } from '@pluxel/workbench/react'
-import { m, resolveLocale } from '#i18n'
+import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
 import { UI } from './definition'
 const page = createWorkbenchRenderer(UI.page)
 export default page.render(function View() { return ${JSON.stringify(marker)} + m.heading({}, { locale: resolveLocale('zh-CN') }) })
@@ -98,7 +99,10 @@ try {
 			name: '@test/independent-workbench',
 			type: 'module',
 			exports: { '.': './plugin.ts' },
-			imports: { '#i18n': './.pluxel/i18n/index.js' },
+			imports: {
+				'#i18n': './.pluxel/i18n/index.js',
+				'#i18n/messages': './.pluxel/i18n/messages.js',
+			},
 			peerDependencies: { capnweb: capnwebPackage.version },
 			devDependencies: { capnweb: capnwebPackage.version },
 		}),

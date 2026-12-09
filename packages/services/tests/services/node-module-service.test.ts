@@ -103,7 +103,7 @@ describe('NodeModuleService', () => {
 		await host.start(NodeModuleConsumer.nodeAddress())
 		expect(host.isRunning(NodeModuleConsumer.nodeAddress())).toBe(true)
 		await publish(new URL('file:///cache/task-b.mjs'))
-		await publish(new URL('file:///cache/bad.mjs'))
+		await expect(publish(new URL('file:///cache/bad.mjs'))).rejects.toThrow('bad setup')
 		expect(events).toEqual([
 			'setup:/cache/task-a.mjs',
 			'setup:/cache/task-b.mjs',

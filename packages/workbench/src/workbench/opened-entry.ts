@@ -1,5 +1,6 @@
 import type { RpcStub, RpcTarget } from 'capnweb'
 import type { WorkbenchContentPlan } from '@pluxel/core/internal'
+import type { ReadonlyStore } from '@pluxel/core/store'
 import type {
 	WorkbenchContentDataOutcome,
 	WorkbenchContentLoadOutcome,
@@ -15,6 +16,8 @@ import {
 	parseWorkbenchContentLoadOutcome,
 	parseWorkbenchContentRunOutcome,
 } from './client-validation.ts'
+import type { WorkbenchDescriptorApi, WorkbenchDescriptorState } from './definition.ts'
+import type { WorkbenchPortableValue, WorkbenchSnapshot } from './portable-value.ts'
 
 const OPENED = Symbol('pluxel.workbench.opened-entry')
 const CREATE = Symbol('pluxel.workbench.create-opened-entry')
@@ -23,7 +26,8 @@ type DisposableValue = Readonly<{ [Symbol.dispose](): void }>
 
 type OpenedLocalValue = Readonly<{
 	kind: 'local'
-	api: RpcStub<RpcTarget>
+	api?: RpcStub<RpcTarget>
+	store?: ReadonlyStore<WorkbenchPortableValue>
 	params: Readonly<Record<string, string>>
 	federatedViewRef: WorkbenchFederatedViewRef
 }>
@@ -65,7 +69,22 @@ export type WorkbenchOpenedState = {
 
 type WorkbenchOpenedFederatedState = WorkbenchOpenedState & {
 	value: WorkbenchOpenedFederatedClientValue
+	lifetime: AbortController
 }
+
+type ViewStub<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api> : never
+
+/** @internal The same typed reads and commands are available to React and local test opens. */
+export type WorkbenchViewClientContext<Descriptor> = [
+	WorkbenchDescriptorState<Descriptor>,
+] extends [never]
+	? Readonly<{ api: ViewStub<WorkbenchDescriptorApi<Descriptor>> }>
+	: Readonly<{
+			store: ReadonlyStore<WorkbenchSnapshot<WorkbenchDescriptorState<Descriptor>>>
+		}> &
+			([WorkbenchDescriptorApi<Descriptor>] extends [never]
+				? {}
+				: Readonly<{ api: ViewStub<WorkbenchDescriptorApi<Descriptor>> }>)
 
 type WorkbenchOpenedContentState = WorkbenchOpenedState & {
 	value: OpenedContentValue
@@ -103,6 +122,7 @@ export class WorkbenchOpenedViewHandle implements Disposable {
 		const state = this[OPENED]
 		if (!state.active) return
 		state.active = false
+		state.lifetime.abort()
 		state.result[Symbol.dispose]()
 	}
 }
@@ -174,6 +194,26 @@ export function createWorkbenchOpenedViewHandle(
 	state: WorkbenchOpenedFederatedState,
 ): WorkbenchOpenedViewHandle {
 	return WorkbenchOpenedViewHandle[CREATE](state)
+}
+
+/** @internal The state transport can end an already opened View. */
+export function workbenchOpenedViewSignal(handle: WorkbenchOpenedViewHandle): AbortSignal {
+	return handle[OPENED].lifetime.signal
+}
+
+export function bindWorkbenchOpenedViewOwner(
+	handle: WorkbenchOpenedViewHandle,
+	ownerSignal: AbortSignal,
+): void {
+	const { lifetime, value } = handle[OPENED]
+	const revoke = () => {
+		lifetime.abort(ownerSignal.reason)
+		// Normal teardown releases the RPC result after the facade. An independently
+		// aborted owner also releases the newly attached state lease.
+		if (value.kind === 'local' && value.store) queueMicrotask(() => handle[Symbol.dispose]())
+	}
+	if (ownerSignal.aborted) revoke()
+	else ownerSignal.addEventListener('abort', revoke, { once: true, signal: lifetime.signal })
 }
 
 export function createWorkbenchOpenedContentHandle(

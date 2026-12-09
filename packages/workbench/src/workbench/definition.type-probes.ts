@@ -140,9 +140,9 @@ pluginWorkbench.publish(InteractiveContentWorkbench, {
 	}),
 })
 pluginWorkbench.publish(InteractiveContentWorkbench, {
+	// @ts-expect-error Subscription registration returns a synchronous cleanup handle.
 	status: () => ({
 		load: () => ({ state: { ready: true }, history: detachedHistory }),
-		// @ts-expect-error Subscription registration returns a synchronous Disposable.
 		subscribe: async () => ({ [Symbol.dispose]() {} }),
 		actions: { refresh: () => undefined, probe: () => undefined },
 	}),

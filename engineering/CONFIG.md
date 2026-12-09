@@ -52,7 +52,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 - 每个具体 Plugin/direct PluginPart subclass 最多一个普通 field 调用 `this.configs.use(ObjectSchema)`，且不能是 `#private`。
 - Plugin schema 为 flat root，Part schema 按 occurrence field path 嵌套；owner output 不与直接 Part field 重名。
-- schema 同时拥有默认值和展示 metadata，output 为 `ConfigSnapshot`，普通对象和 array/tuple 深冻结。富类型按原生值拷贝到各运行代与监听器。
+- schema 同时拥有默认值和展示 metadata。注入字段是 `ConfigHandle<S>`，值按 `ConfigSnapshot<InferOutput<S>>` 冻结或隔离复制。普通对象和 array/tuple 深冻结，富类型按原生值拷贝到各运行代与监听器。
 - 配置在构造后、init 前注入；constructor/其他 field initializer 不读取配置值。
 - metadata 由编译器产生，Core validation 不依赖 FS 或 Workbench。
 - owner 是 canonical node address，ConfigService 以稳定 index key 索引，不创建 Core Slot。
@@ -77,7 +77,15 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 每次启动重新执行 `HostApplicationFactory(startup)`。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
 
-每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`fromSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，动态地址在实现接纳后读取 schema。Rolldown 静态定位同一份 `configs.use()`，并校验 `CONFIG_SCHEMA` 的类型引用。
+每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`fromSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，动态地址在实现接纳后读取 schema。 [绑定格式与平台入口](HOST.md#部署绑定的类型契约)
+
+### TypeScript 声明与路径
+
+`configs.use(schema)` 通过 `ConfigHandle<S>` 在注入字段的类型上携带 schema。`get` 和 `onUpdate` 从 schema 取得输出类型，监听器收到干净的 `ConfigSnapshot`。`patch` 使用转换前的输入类型，`patch.remove` 和 `reset.paths` 使用 `ConfigPath<S>`。具名 schema 和内联配置字段都能保留这些约束。擦除 schema 的只读快照及按地址调用的 Host 操作由运行时校验字符串路径。
+
+`ConfigPath<T>` 从 schema 输入或对象类型推导非空的属性元组。动态 record 键使用字符串。原子凭据、数组、元组和原生 Date、Map、Set、Uint8Array、Blob 只生成字段本身的路径。开放值及超过六层的对象子路径交给运行时校验。
+
+`[CONFIG_SCHEMA]` 可声明 `typeof OwnerSchema`、`CompositeConfigSchema<Owner, Parts>` 或 `never`。Composite 的 Owner 可为 `never`，Parts 的键取自 `this.parts.use()` 的字段名，类型取自相应 Part 类。Owner 输入键与 Part 键重名会在类型声明处报错。Host 递归推导配置层并略过声明为 `never` 的 Part。整个 Plugin 声明为 `never` 时，默认节点和 fork 都禁用 `config`。省略类型声明时，Host 接受通用配置对象。 [插件作者写法](../docs/plugin-development/configuration.md#嵌套相关设置与-part-config)
 
 每个 node mode 按 `节点.configMode → config.mode → declared-first` 选择：
 
@@ -97,7 +105,7 @@ Host 按节点选择自动启动与 fork 可用性，按 consumer 和 requiremen
 
 ## 配置凭据
 
-`secret()` 在类型输入打品牌，校验输出沿用原类型。Core 注册校验与插件 lint 共同检查位置、默认值和嵌套。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
+`secret()` 在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `configs.use()` 通过 Standard Schema 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。
 
 协调队列先校验候选、条件修订和写入权限。纯凭据变更使用一次 Vault batch。混合变更先保存新凭据，再确认原子 YAML 写入，随后清理失效路径。YAML 失败时回滚已写入的凭据。Vault 变化推进同一节点的 managed revision，并由正常配置采用流程通知当前运行代。外部文档可独立重载普通输入，分支切换和记录删除后清理对应孤儿。
 
@@ -136,6 +144,8 @@ Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 
 
 Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
+监听器可用 `createKeyedReconciler` 按配置键更新独立资源。`run` 的 spec 参数和返回值可提供 spec、handle 和 summary 的类型。需要在同一回调内用 `itemCtx.setStatus()` 上报类型化 summary 时，可在 `run` 的返回类型声明 summary 形状。
+
 reject 或 `{ restartRequired: true }` 停止后续通知，保留 framework-confirmed fields 和 revision。已产生的外部副作用由 listener 负责。返回的原因包括 `listener_not_registered`、`listener_failed`、`generation_changed` 和 `restart_required`。命令集合等初始化资源随显式换代采用。listener 自己保持幂等并收敛 desired，避免在通知中重新申请 coordinator。
 
 ## 输入接纳与成本
@@ -147,6 +157,8 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 ## Toolchain metadata
 
 `configSourcePlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
+
+构建和 `pluxel lint` 对 Plugin 和 PluginPart 核对显式 `[CONFIG_SCHEMA]`。Owner 的 `typeof` 引用须指向同一份 `configs.use()` schema，`never` 对应没有自身配置。Composite 的 Parts 以内联对象类型列出直接 Part 字段及其 `typeof PartClass`。校验器沿源码定位带配置的 Part，检查声明已覆盖这些字段并匹配实际类。
 
 输入和 normalized output 均以普通对象为根。Core 递归复制并冻结普通对象和稠密数组，按值隔离原生日期、集合及二进制字段。Map/Set 比较顺序和递归值，Blob/File 比较字节与元数据；函数、symbol、访问器、自定义原型和循环引用在快照边界拒绝。文件标记及实际支持范围见[配置文件中的类型](../docs/plugin-development/configuration.md#配置文件中的类型)。
 
@@ -177,7 +189,7 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 
 保存回归重点是冲突先于副作用、flush 失败不发布、schema 只执行一次、snapshot identity 正确；[监听器通知](../packages/host/tests/config/listeners.test.ts) 覆盖监听器缺失或拒绝、实例撤回、Part 先于 owner、fork 隔离及保留 desired。在线验证从现有 [devconsole](../docs/development/dev-console.md) 检查 persistence/application/applyFailure。
 
-[Bot、配置和凭据联调](../packages/services/tests/management/bot-config-vault.test.ts) 以两个轻量连接对象模拟业务资源。离线配置缺少一个 token 时保留健康连接，远端可以停用它，插件自写可重新启用。凭据补齐后，watch 让等待中的连接就绪，同一 desired 修订可再次确认采用。刷新 Vault 清单和编辑其他 bot 均保留健康连接与插件实例。
+[Bot、配置和凭据联调](../packages/services/tests/management/bot-config-vault.test.ts) 以 `secret()` 和 `createKeyedReconciler` 模拟多条目业务连接。某条配置缺少 token 时仅隔离该条目并保留健康连接，远端可停用条目或补齐凭据，插件自写也可轮换凭据并通过 `configs.onUpdate` 增量收敛。刷新 Vault 清单、编辑其他 bot 和校验脱敏快照均保留健康连接与插件实例。
 
 ## Agent 离线编辑实测
 

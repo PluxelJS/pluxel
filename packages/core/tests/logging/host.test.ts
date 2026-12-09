@@ -171,7 +171,7 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 	expect(manager.state).toBe('disposed')
 })
 
-it('restores TinyBase policy documents, flushes before FS final closure and keeps profiles separate', async () => {
+it('restores logging policy documents, flushes before FS final closure and keeps profiles separate', async () => {
 	const directory = await nativeFs.promises.mkdtemp(join(tmpdir(), 'pluxel-logging-fs-'))
 	let factoryCalls = 0
 	const logger = (profile: string): LogTapeConfig => ({

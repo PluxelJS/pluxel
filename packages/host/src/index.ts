@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { PortableApplication } from './application'
+import type { EmbeddedApplication } from './application'
 import { startEmbeddedApplication, type HostInputs } from './embedded-application'
 import { snapshotCoreFacilitiesConfig } from '@pluxel/core/host'
 import { createHostFromOptions, type HostOptions, type PluginHost } from './host'
@@ -11,7 +11,7 @@ export function createHost(options: HostOptions): Promise<PluginHost> {
 
 /** Start and accept an isolated root from reusable declarations. The caller owns its lifetime. */
 export function startHost(
-	application: PortableApplication,
+	application: EmbeddedApplication<HostOptions['coreConfig'], boolean>,
 	input?: HostInputs,
 ): Promise<PluginHost> {
 	return startEmbeddedApplication(application, snapshotCoreFacilitiesConfig, input, readFile)
@@ -122,12 +122,17 @@ export {
 	fromSecret,
 	plugin,
 	InputBindingError,
+	type EnvInputFormat,
 	type EnvValueRef,
+	type FileInputFormat,
+	type FileTextOptions,
+	type FileStructuredOptions,
 	type FileValueRef,
 	type SecretValueRef,
 	type HostConfigDeclaration,
 	type ConfigDeclarationInput,
 	type HostPluginNodeOptionsFor,
+	type PortablePluginNodeOptionsFor,
 } from './bindings'
 
 export type { HostConfigSecret } from '@pluxel/core/internal'

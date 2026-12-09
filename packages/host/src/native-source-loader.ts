@@ -6,7 +6,6 @@ import { type PluginConstructor } from '@pluxel/core'
 import { collectPluginModuleExports } from './module'
 import {
 	assertSharedRuntimeAdmission,
-	admitSharedRuntimeOwner,
 	installedSharedRuntimeVersion,
 	participatesInSharedRuntime,
 	readSharedRuntimePackage,
@@ -101,12 +100,7 @@ export async function createNativeSourceLoader(options: {
 					const admission = {
 						runtime,
 						package: publisher,
-						supportedVersion: admitSharedRuntimeOwner(
-							ownerEntry,
-							canonicalRoot,
-							runtime,
-							'host/native',
-						),
+						supportedVersion: installedSharedRuntimeVersion(canonicalRoot, runtime),
 						actualVersion: actual?.url.startsWith('file:')
 							? installedSharedRuntimeVersion(fileURLToPath(actual.url), runtime)
 							: undefined,

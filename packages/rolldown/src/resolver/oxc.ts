@@ -198,7 +198,7 @@ function getRequestedPackageName(request: string): string | null {
 
 /** OXC exposes one string error for misses and malformed installed packages. A physical
  * package directory proves this is an installed-package failure, not an absent package. */
-function findInstalledPackageRoot(importer: string, request: string): string | null {
+export function findInstalledPackageRoot(importer: string, request: string): string | null {
 	if (request.startsWith('.') || request.startsWith('/') || request.startsWith('#')) return null
 	const packageName = getRequestedPackageName(request)
 	if (!packageName) return null

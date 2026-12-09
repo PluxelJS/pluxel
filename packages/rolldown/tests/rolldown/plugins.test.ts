@@ -213,4 +213,18 @@ describe('configSourcePlugin', () => {
 		const result = await transform('type ServiceCtor = new (ctx: unknown) => unknown')
 		expect(result).toBeNull()
 	})
+
+	it('checks explicit schema contracts in modules without configs.use()', async () => {
+		const code = `
+			import { BasePlugin, CONFIG_SCHEMA, Plugin } from '@pluxel/core'
+			@Plugin()
+			export class Empty extends BasePlugin {
+				declare static readonly [CONFIG_SCHEMA]: never
+			}
+		`
+		await expect(transform(code)).resolves.toBeNull()
+		await expect(transform(code.replace(': never', ': typeof Missing'))).rejects.toThrow(
+			'must reference the schema passed to configs.use()',
+		)
+	})
 })

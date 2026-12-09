@@ -60,6 +60,8 @@ export const inputOverride = __FIXTURE_INPUT__
 	const env = { ...process.env }
 	delete env.NODE_OPTIONS
 	delete env.NODE_PATH
+	const packageJson = resolve(fixture.path, 'package.json')
+	const original = await readFile(packageJson, 'utf8')
 	await exec(process.execPath, [bin, 'build'], { cwd: fixture.path, env, timeout: 60_000 })
 	const { stdout } = await exec(
 		process.execPath,
@@ -73,8 +75,10 @@ console.log(JSON.stringify([built.inputOverride, built.FixtureProvider.name, bui
 		{ cwd: fixture.path, env, timeout: 10_000 },
 	)
 	expect(JSON.parse(stdout)).toEqual(['preserved', 'FixtureProvider', 'FixtureConsumer'])
-	const manifest = JSON.parse(await readFile(resolve(fixture.path, 'package.json'), 'utf8'))
-	expect(manifest.pluxel).toMatchObject({ artifactRoot: 'dist', nodeArtifacts: true })
+	expect(await readFile(packageJson, 'utf8')).toBe(original)
+	expect(await readFile(resolve(fixture.path, 'dist/control/manifest.json'), 'utf8')).toContain(
+		'FixtureProvider',
+	)
 }, 90_000)
 
 it('prepares clean types and builds two localized plugin packages in parallel', async () => {
@@ -154,6 +158,9 @@ export class FixturePlugin extends BasePlugin {
 	delete env.NODE_OPTIONS
 	delete env.NODE_PATH
 	const roots = names.map((name) => resolve(fixture.path, 'packages', name))
+	const manifests = await Promise.all(
+		roots.map((root) => readFile(resolve(root, 'package.json'), 'utf8')),
+	)
 	const tsc = resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc')
 	const checkTypes = (cwd: string) =>
 		exec(process.execPath, [tsc, '--noEmit'], {
@@ -167,6 +174,7 @@ export class FixturePlugin extends BasePlugin {
 		timeout: 30_000,
 	})
 	await checkTypes(roots[0]!)
+	expect(await readFile(resolve(roots[0]!, 'package.json'), 'utf8')).toBe(manifests[0])
 	await rm(resolve(roots[0]!, '.pluxel'), { recursive: true })
 
 	const builds = await Promise.allSettled(
@@ -174,6 +182,7 @@ export class FixturePlugin extends BasePlugin {
 	)
 	for (const result of builds) if (result.status === 'rejected') throw result.reason
 	for (const [index, root] of roots.entries()) {
+		expect(await readFile(resolve(root, 'package.json'), 'utf8')).toBe(manifests[index])
 		await checkTypes(root)
 		const artifact = await readFile(resolve(root, 'dist/index.mjs'), 'utf8')
 		expect(artifact).toContain(`${names[index]} in Chinese`)

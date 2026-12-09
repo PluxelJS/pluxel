@@ -101,8 +101,9 @@ it('rejects misplaced facilities before evaluating an application or admitting a
 	const inputs = { coreConfig: {} } as never
 	for (const start of [startHost, startEmbeddedHost])
 		await expect(start(application, inputs)).rejects.toThrow('unsupported "coreConfig"')
-	expect(() => Reflect.apply(createWorkerHost, undefined, [application, inputs])).toThrow(
-		'one application factory',
+	expect(() => createWorkerHost(application, inputs)).toThrow('unsupported "coreConfig"')
+	expect(() => createWorkerHost(application, { documents: {} as never })).toThrow(
+		'requires documents() and documentRetention()',
 	)
 	expect(application).not.toHaveBeenCalled()
 })

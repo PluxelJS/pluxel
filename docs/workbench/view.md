@@ -9,6 +9,95 @@ description: 使用 React 与 Cap'n Web RPC 编写功能完整的 Workbench 页�
 
 renderer 可通过 `scope.useWorkbench().host.locale` 读取工作台当前的语言，并在偏好切换时重新渲染。 [插件国际化](../plugin-development/i18n.md#按请求语言调用)
 
+## 读取实时状态
+
+当页面展示一个现成的有界 Store 时，声明 `workbench.view<Api, State>`。工厂返回 `{ api, store }`，首次状态随打开结果到达。以下示例在 `workbench.ts` 声明页面和写入命令。
+
+```ts
+import type { RpcTarget } from 'capnweb'
+import { workbench } from '@pluxel/workbench'
+
+export interface CounterApi extends RpcTarget {
+	increment(): Promise<void>
+}
+
+export interface CounterState {
+	count: number
+}
+
+export const CounterWorkbench = workbench.define(import.meta.url, {
+	counter: workbench.view<CounterApi, CounterState>({
+		renderer: './counter.tsx',
+		placement: { kind: 'tab', label: '计数' },
+	}),
+})
+```
+
+插件先打开状态，再发布 View。每次打开会创建自己的命令 Target。
+
+```ts
+import { BasePlugin, defineServiceRef, Plugin } from '@pluxel/core'
+import type { Store } from '@pluxel/core/store'
+import type { Workbench } from '@pluxel/workbench'
+import { RpcTarget } from 'capnweb'
+import { CounterWorkbench, type CounterApi, type CounterState } from './workbench.ts'
+
+const WorkbenchRef = defineServiceRef<Workbench>()
+
+@Plugin()
+export class CounterPlugin extends BasePlugin {
+	private store!: Store<CounterState>
+
+	protected override async init() {
+		this.store = await this.ctx.state.open({ count: 0 })
+		this.ctx.service(WorkbenchRef)?.publish(CounterWorkbench, {
+			counter: () => ({ api: new CounterTarget(this), store: this.store }),
+		})
+	}
+
+	async increment() {
+		this.store.setState(({ count }) => ({ count: count + 1 }))
+		await this.ctx.state.flush()
+	}
+}
+
+class CounterTarget extends RpcTarget implements CounterApi {
+	constructor(private readonly plugin: CounterPlugin) {
+		super()
+	}
+
+	increment() {
+		return this.plugin.increment()
+	}
+}
+```
+
+`counter.tsx` 挂载时即可使用只读 Store。通过 `useSelector()` 读取切片，未变的子树保留相同引用。提交经命令执行，保存结果交给 mutation 处理。
+
+```tsx
+import { createWorkbenchRenderer, useSelector } from '@pluxel/workbench/react'
+import { CounterWorkbench } from './workbench.ts'
+
+const scope = createWorkbenchRenderer(CounterWorkbench.counter)
+const increment = scope.mutation(({ api }) => ({ mutationFn: () => api.increment() }))
+
+export default scope.render(function Counter() {
+	const { store } = scope.useWorkbench()
+	const count = useSelector(store, (state) => state.count)
+	const save = increment.useMutation()
+	return (
+		<>
+			<button disabled={save.isPending} onClick={() => save.mutate()}>
+				计数 {count}
+			</button>
+			{save.error && <p role="alert">{String(save.error)}</p>}
+		</>
+	)
+})
+```
+
+也可以给特定 `principal` 或路由参数创建只读投影，使用 `@pluxel/core/store` 的 `createStore(() => …)`。只读页面用 `workbench.view<never, State>`，工厂只返回 `{ store }`。Workbench 负责验证有界 JSON 快照、合并传输中的更新，并在关闭页面或撤回节点时退订。[托管状态](../plugin-development/state.md) · [查询与变更](./renderer-resources.md)
+
 <span id="默认路径snapshot--mutation"></span>
 
 ## 默认路径：snapshot + mutation

@@ -1,25 +1,68 @@
 import { createRequire } from 'node:module'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyEdits, modify } from 'jsonc-parser'
+import { collectImportSpecifiers } from '../rolldown/plugins/importCollector'
+import {
+	isPluxelParaglideImport,
+	paraglideImportIssue,
+	readParaglideManifestIssues,
+} from '../i18n/manifest'
 import {
 	assertConfigDeclarationContracts,
 	createConfigSchemaSourceResolver,
 	extractConfigDeclarationFacts,
 } from '../rolldown/plugins/configSourcePlugin'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
+import {
+	parseStandaloneWithLang,
+	readLiteralString,
+	walkAst,
+} from '../rolldown/plugins/pluginUtils'
 import { inspectPluginPackage } from '../rolldown/plugins/pluginSemanticsPlugin'
 import { runOxlint } from '../rolldown/plugins/lintGuardPlugin'
 import { hasPluginHmrExport, readSourceExportEntries } from '../source-exports'
 import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
+import type { WorkspacePackageJson } from '../workspace/package-json'
 import { discoverDefaultTsdownConfig } from './config'
 import { assertControlExport, controlEntry } from './control-exports'
-import { pluginDependencyIssues } from './rules/plugin-deps'
+import {
+	assertManifestIssues,
+	resolveWritableManifest,
+	writeManifestIssues,
+	type ManifestIssue,
+} from './manifest-issues'
+import { pluginDependencyIssues, pluginPublicationDependencyIssues } from './rules/plugin-deps'
+import { analyzePluginTargets } from '../plugin-targets/analysis'
+import { collectPluginTargetIssues } from './rules/plugin-targets'
 import type { BuildLogger } from './types'
+
+function collectI18nImports(ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>) {
+	const specifiers = new Set(
+		collectImportSpecifiers(ast)
+			.map(({ specifier }) => specifier)
+			.filter(isPluxelParaglideImport),
+	)
+	walkAst(ast, (node) => {
+		let source: unknown
+		if (node.type === 'TSImportType') source = node.source
+		if (node.type === 'TSExternalModuleReference') source = node.expression
+		if (
+			node.type === 'CallExpression' &&
+			(node.callee as { type?: string; name?: string } | undefined)?.type === 'Identifier' &&
+			(node.callee as { name?: string }).name === 'require' &&
+			Array.isArray(node.arguments)
+		) {
+			source = node.arguments[0]
+		}
+		if (source === undefined) return
+		const specifier = readLiteralString(source)
+		if (specifier && isPluxelParaglideImport(specifier)) specifiers.add(specifier)
+	})
+	return specifiers
+}
 
 function listLintSources(root: string, config: string, outputDir: string | undefined): string[] {
 	const candidates = new Set<string>()
@@ -158,6 +201,7 @@ export async function lintPluginPackage(
 	})
 	if (entries.size === 0)
 		throw new Error(`${packageJsonPath}: expected public Plugin source exports`)
+	if (fix) await resolveWritableManifest(packageJsonPath)
 
 	const marker = (pkg.pluxel as { control?: unknown } | undefined)?.control
 	const expected = (await discoverDefaultTsdownConfig(root))
@@ -202,11 +246,19 @@ export async function lintPluginPackage(
 			return id ? { id, external: false, moduleSideEffects: null, meta: {} } : null
 		},
 	})
+	let usesI18n = false
+	const invalidImports: ManifestIssue[] = []
 	for (const file of sources) {
 		const code = await readFile(file, 'utf8')
-		if (!code.includes('configs') && !code.includes('CONFIG_SCHEMA')) continue
 		const ast = parseStandaloneWithLang(code, file)
-		if (!ast) throw new TypeError(`${file}: cannot parse configuration declarations.`)
+		if (!ast)
+			throw new TypeError(`${file}: cannot inspect package imports or configuration declarations.`)
+		for (const specifier of collectI18nImports(ast)) {
+			usesI18n = true
+			const issue = paraglideImportIssue(specifier)
+			if (issue) invalidImports.push({ message: `${relative(root, file)}: ${issue}` })
+		}
+		if (!code.includes('configs') && !code.includes('CONFIG_SCHEMA')) continue
 		const { module, declarations } = extractConfigDeclarationFacts(ast, code, file, (message) => {
 			throw new TypeError(message)
 		})
@@ -215,45 +267,21 @@ export async function lintPluginPackage(
 	const semantic = await inspectPluginPackage({ packageJsonPath })
 	if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
 		throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)
-	const issues = pluginDependencyIssues(pkg, semantic.packageDependencies, true)
-	if (issues.length === 0) return
-	if (!fix || issues.some((issue) => !issue.edit)) {
-		throw new Error(
-			[
-				packageJsonPath,
-				...issues.map(({ message }) => message),
-				fix
-					? 'Edit the unresolved declarations and rerun pluxel lint --fix.'
-					: 'Run pluxel lint --fix to apply available repairs.',
-			].join('\n'),
-		)
-	}
-	const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? '\t'
-	const formattingOptions = {
-		insertSpaces: !indent.includes('\t'),
-		tabSize: indent.length,
-		eol: raw.includes('\r\n') ? '\r\n' : '\n',
-	}
-	let next = raw
-	for (const issue of issues) {
-		const { path, value } = issue.edit!
-		next = applyEdits(next, modify(next, path, value, { formattingOptions }))
-	}
-	const remaining = pluginDependencyIssues(JSON.parse(next), semantic.packageDependencies, true)
-	if (remaining.length > 0)
-		throw new Error(`${packageJsonPath}: ${remaining.map(({ message }) => message).join('\n')}`)
-	const temporary = `${packageJsonPath}.${randomUUID()}.tmp`
-	try {
-		const { mode } = await stat(packageJsonPath)
-		await writeFile(temporary, next, { flag: 'wx', mode })
-		if ((await readFile(packageJsonPath, 'utf8')) !== raw)
-			throw new Error(`${packageJsonPath} changed during lint. Rerun pluxel lint --fix.`)
-		await rename(temporary, packageJsonPath)
-	} finally {
-		await rm(temporary, { force: true })
-	}
-	for (const { edit } of issues) {
-		const { path, value } = edit!
-		log(`package.json: ${path.join('.')} ${value === undefined ? 'removed' : `= ${value}`}`)
-	}
+	// The semantic pass knows which imports are Plugin peers. A misplaced dependency
+	// should be repairable before that peer has a built production entry.
+	const dependencies = { ...pkg.dependencies }
+	for (const name of semantic.packageDependencies.keys()) delete dependencies[name]
+	const targetAnalysis = analyzePluginTargets(packageJsonPath, { ...pkg, dependencies })
+	for (const notice of collectPluginTargetIssues(pkg, targetAnalysis).notices)
+		log(`[lint] ${notice}`)
+	const collect = async (manifest: WorkspacePackageJson) => [
+		...invalidImports,
+		...(await readParaglideManifestIssues(root, manifest.imports, usesI18n)),
+		...pluginDependencyIssues(manifest, semantic.packageDependencies, true),
+		...pluginPublicationDependencyIssues(manifest, semantic.packageDependencies),
+		...collectPluginTargetIssues(manifest, targetAnalysis).issues,
+	]
+	const issues = await collect(pkg)
+	assertManifestIssues(packageJsonPath, issues, fix)
+	if (fix) await writeManifestIssues({ file: packageJsonPath, raw, issues, collect, log })
 }

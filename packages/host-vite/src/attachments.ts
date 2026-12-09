@@ -3,6 +3,7 @@ import type { HostViteProfile } from './profile'
 import type { PluginHost, HostStartupContext } from '@pluxel/host'
 import type { PluginSourceVitePipeline } from '@pluxel/rolldown/vite'
 import type { ViteDevServer } from 'vite'
+import type { HostViteBatch } from './driver'
 
 /** Evaluated application catalog inputs; attachments must not infer candidates from the old Host catalog. */
 export type HostViteCatalog = Readonly<{
@@ -13,12 +14,18 @@ export type HostViteCatalog = Readonly<{
 	definitions: readonly PluginDefinitionAddress[]
 }>
 
-/** Both operations settle synchronously; asynchronous artifact work belongs to prepareCandidate. */
-export type HostViteCandidate = Readonly<{ commit(): undefined; rollback(): undefined }>
+export type HostViteCandidate = Readonly<{
+	commit(): undefined
+	rollback(): undefined
+	/** Settle consumers of the committed artifact before the Host releases the update batch. */
+	afterCommit?(): Promise<void>
+}>
 type PreparedHostViteCandidate = {
 	name: string
 	commit?: () => unknown
 	rollback(): unknown
+	afterCommit?: () => Promise<void>
+	committed?: boolean
 }
 
 /** Methods are captured with their creating owner when attach resolves. */
@@ -27,7 +34,7 @@ export type HostViteAttachment = Readonly<{
 	/** Synchronous boolean, true only for source files owned by this attachment. */
 	tracks?(file: string): boolean
 	/** Prepare privately; commit synchronously at graph acceptance, before new Plugin startup. Roll back only before acceptance. */
-	prepareCandidate?(catalog: HostViteCatalog): Promise<HostViteCandidate>
+	prepareCandidate?(catalog: HostViteCatalog, batch?: HostViteBatch): Promise<HostViteCandidate>
 }>
 
 /** Vite plugin API for resources attached after Host preparation and before Plugin activation. */
@@ -63,7 +70,7 @@ export async function attachHostVitePlugins(
 ): Promise<
 	Readonly<{
 		tracks(file: string): boolean
-		prepareCandidate(catalog: HostViteCatalog): Promise<HostViteCandidate>
+		prepareCandidate(catalog: HostViteCatalog, batch?: HostViteBatch): Promise<HostViteCandidate>
 	}>
 > {
 	const attachments: Array<{ name: string; attachment: HostViteAttachment }> = []
@@ -143,12 +150,12 @@ export async function attachHostVitePlugins(
 					`[host-vite] ${name}: tracks(${file}) must return a boolean synchronously`,
 				)
 			}),
-		async prepareCandidate(catalog) {
+		async prepareCandidate(catalog, batch) {
 			const prepared: PreparedHostViteCandidate[] = []
 			try {
 				for (const { name, attachment } of attachments) {
 					if (attachment.prepareCandidate === undefined) continue
-					const candidate = await attachment.prepareCandidate(catalog)
+					const candidate = await attachment.prepareCandidate(catalog, batch)
 					if (!candidate || typeof candidate !== 'object')
 						throw new TypeError(
 							`[host-vite] ${name}: prepareCandidate must return synchronous commit() and rollback()`,
@@ -166,6 +173,10 @@ export async function attachHostVitePlugins(
 							`[host-vite] ${name}: prepareCandidate must return synchronous commit() and rollback()`,
 						)
 					owned.commit = commit.bind(candidate)
+					const afterCommit = candidate.afterCommit
+					if (afterCommit !== undefined && typeof afterCommit !== 'function')
+						throw new TypeError(`[host-vite] ${name}: candidate afterCommit must be a function`)
+					owned.afterCommit = afterCommit?.bind(candidate)
 				}
 			} catch (error) {
 				const errors = settleCandidates(prepared.toReversed(), 'rollback', observeAsyncSettlement)
@@ -178,6 +189,7 @@ export async function attachHostVitePlugins(
 				throw error
 			}
 			let state: 'prepared' | 'committed' | 'discarded' = 'prepared'
+			let settlement: Promise<void> | undefined
 			return Object.freeze({
 				commit(): undefined {
 					if (state !== 'prepared') return
@@ -196,6 +208,26 @@ export async function attachHostVitePlugins(
 						throw new AggregateError(errors, '[host-vite] candidate rollback failed', {
 							cause: errors[0],
 						})
+				},
+				async afterCommit() {
+					if (state !== 'committed') return
+					settlement ??= (async () => {
+						const results = await Promise.allSettled(
+							prepared
+								.filter((candidate) => candidate.committed)
+								.map(async (candidate) => {
+									await candidate.afterCommit?.()
+								}),
+						)
+						const errors = results.flatMap((result) =>
+							result.status === 'rejected' ? [result.reason] : [],
+						)
+						if (errors.length > 0)
+							throw new AggregateError(errors, '[host-vite] candidate afterCommit failed', {
+								cause: errors[0],
+							})
+					})()
+					await settlement
 				},
 			})
 		},
@@ -221,6 +253,7 @@ function settleCandidates(
 					`[host-vite] ${name}: candidate ${action} must return undefined synchronously`,
 				)
 			}
+			if (action === 'commit') candidate.committed = true
 		} catch (error) {
 			errors.push(error)
 		}

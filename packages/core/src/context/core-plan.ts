@@ -11,7 +11,7 @@ import { assertPreparedCoreFacilities, type PreparedCoreFacilities } from './cor
 import { assertCoreConfigObject } from './core-config-object'
 import { PluginService } from '../plugins/runtime/PluginService'
 import { VaultRuntime } from '../vault/runtime'
-import { TinyBaseRuntime } from '../tinybase/service'
+import { StateRuntime } from '../state/service'
 import { createOutboundHttpRuntime } from '../http/runtime'
 import {
 	freezeCorePluginLifecycleHooks,
@@ -68,7 +68,7 @@ function createCoreRuntime(
 	root: RootContext,
 	{
 		createStorage,
-		tinybase: tinybaseConfig,
+		state: stateConfig,
 		vault: vaultConfig,
 		http: httpConfig,
 		events: eventsConfig,
@@ -79,15 +79,10 @@ function createCoreRuntime(
 ): CoreRuntime {
 	const storage = lazy('storage', () => createStorage(root))
 	const published = new WeakSet<Context>()
-	let tinybaseRuntime: TinyBaseRuntime | undefined
-	const tinybase = lazy('TinyBase', () => {
-		tinybaseRuntime = new TinyBaseRuntime(
-			root,
-			storage(),
-			tinybaseConfig.maxSnapshotBytes,
-			published,
-		)
-		return tinybaseRuntime
+	let stateRuntime: StateRuntime | undefined
+	const state = lazy('State', () => {
+		stateRuntime = new StateRuntime(root, storage(), stateConfig.maxSnapshotBytes, published)
+		return stateRuntime
 	})
 	const vault = lazy(
 		'Vault',
@@ -107,14 +102,14 @@ function createCoreRuntime(
 		return new PluginService(root, executionConfig, {
 			...hooks,
 			prepareCommit(publication) {
-				tinybaseRuntime?.preparePublication(publication.started)
+				stateRuntime?.preparePublication(publication.started)
 				return hooks.prepareCommit?.(publication)
 			},
 			publishCommit(publication) {
 				// A generation may first access its Store long after publication.
 				for (const ctx of publication.started) {
 					published.add(ctx)
-					tinybaseRuntime?.publish(ctx)
+					stateRuntime?.publish(ctx)
 				}
 				return hooks.publishCommit?.(publication)
 			},
@@ -124,8 +119,8 @@ function createCoreRuntime(
 		get storage() {
 			return storage()
 		},
-		get tinybase() {
-			return tinybase()
+		get state() {
+			return state()
 		},
 		get vault() {
 			return vault()

@@ -3,6 +3,7 @@ import { assertWorkbenchApplicationRuntime } from '@pluxel/host/internal/shared-
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import type { ConfigSourceSymbol } from '../rolldown/plugins/configSourcePlugin'
 import type { PluginSemanticsCollector } from '../rolldown/plugins/pluginSemanticsPlugin'
+import { pluxelTargetsPlugin } from '../plugin-targets/plugin'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -31,7 +32,7 @@ import {
 } from './plugin-build'
 import { staticElysiaSingletonPlugin } from './elysia-singleton'
 import { staticFrameworkSingletonPlugin } from './framework-singletons'
-import { staticTinybasePlugin, staticWorkbenchCapnwebPlugin } from './static-workbench-capnweb'
+import { staticWorkbenchCapnwebPlugin } from './static-workbench-capnweb'
 import {
 	renderStaticApplicationEnvironmentExample,
 	writeStaticConfigEnvironmentExample,
@@ -171,6 +172,7 @@ export function createStaticApplicationConfig(
 			onlyBundle: false,
 		},
 		plugins: [
+			pluxelTargetsPlugin({ target: 'node' }),
 			staticConfigEnvironmentDeclarationPlugin({
 				entry,
 				onDeclaration(facts) {
@@ -188,7 +190,6 @@ export function createStaticApplicationConfig(
 			staticFrameworkSingletonPlugin(entry, sharedFramework),
 			staticElysiaSingletonPlugin(cwd),
 			staticWorkbenchCapnwebPlugin(entry),
-			staticTinybasePlugin(entry),
 			...(sourcePipeline.plugins ?? []),
 			nf3ExternalsPlugin({
 				cwd,

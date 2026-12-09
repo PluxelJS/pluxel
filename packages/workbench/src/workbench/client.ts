@@ -1,4 +1,5 @@
 import { parsePluginNodeAddress } from '@pluxel/core'
+import { createStore, Store } from '@pluxel/core/store'
 import { parseWorkbenchContentPlan } from '@pluxel/core/internal'
 import {
 	parseWorkbenchDeclarationIdentity,
@@ -22,6 +23,7 @@ import type {
 	WorkbenchContentLayoutEntry,
 	WorkbenchContentRef,
 	WorkbenchContentRoot,
+	WorkbenchInternalStoreBridge,
 } from './client-protocol.ts'
 import { parseWorkbenchContentPresentation } from './client-validation.ts'
 import { readWorkbenchShortcuts } from './shortcuts.ts'
@@ -35,6 +37,7 @@ import {
 	type WorkbenchOpenedState,
 	type WorkbenchOpenedViewHandle,
 } from './opened-entry.ts'
+import { consumeWorkbenchValue, type WorkbenchPortableValue } from './portable-value.ts'
 
 export {
 	WorkbenchOpenedContentHandle,
@@ -116,6 +119,7 @@ export async function openWorkbenchEntry(
 		return Object.freeze({ ok: false as const, code: 'target_unavailable' as const })
 	}
 	const result = await session.openEntry(input)
+	const lifetime = new AbortController()
 	let adopted = false
 	try {
 		const record = readExactRecord(result, 'openEntry result', [
@@ -150,17 +154,20 @@ export async function openWorkbenchEntry(
 			malformed('openEntry result has an invalid discriminant')
 		}
 		const disposable = requireDisposable(result, 'successful openEntry result')
-		const value = parseOpenedValue(record.value)
+		const value = parseOpenedValue(record.value, lifetime)
 		assertOpenedMatchesLayout(value, canonicalEntry)
 		const state: WorkbenchOpenedState = { active: true, result: disposable, value }
 		const handle =
 			value.kind === 'content'
 				? createWorkbenchOpenedContentHandle({ ...state, value })
-				: createWorkbenchOpenedViewHandle({ ...state, value })
+				: createWorkbenchOpenedViewHandle({ ...state, value, lifetime })
 		adopted = true
 		return Object.freeze({ ok: true as const, handle })
 	} finally {
-		if (!adopted) disposeValue(result)
+		if (!adopted) {
+			lifetime.abort()
+			disposeValue(result)
+		}
 	}
 }
 
@@ -259,16 +266,31 @@ function parseWorkbenchLayoutEntry(input: unknown, label: string): WorkbenchLayo
 	})
 }
 
-function parseOpenedValue(input: unknown): WorkbenchOpenedClientValue {
+function parseOpenedValue(input: unknown, lifetime: AbortController): WorkbenchOpenedClientValue {
 	const record = readRecord(input, 'opened Workbench entry')
 	if (record.kind === 'local') {
-		assertExactKeys(record, 'opened local View', ['kind', 'api', 'params', 'federatedViewRef'])
+		assertExactKeys(record, 'opened local View', [
+			'kind',
+			'api',
+			'params',
+			'federatedViewRef',
+			'state',
+		])
 		const ref = parseFederatedViewRef(record.federatedViewRef)
 		if (ref.descriptor.kind !== 'view') malformed('local View ref must identify a View')
+		const params = parseParams(record.params)
+		const api = Object.hasOwn(record, 'api')
+			? readStub(record.api, 'opened local View api')
+			: undefined
+		const store = Object.hasOwn(record, 'state')
+			? openStateMirror(record.state, lifetime)
+			: undefined
+		if (api === undefined && store === undefined) malformed('opened local View has no API or state')
 		return Object.freeze({
 			kind: 'local',
-			api: readStub(record.api, 'opened local View api'),
-			params: parseParams(record.params),
+			...(api === undefined ? {} : { api }),
+			...(store === undefined ? {} : { store }),
+			params,
 			federatedViewRef: ref,
 		})
 	}
@@ -335,6 +357,86 @@ function parseOpenedValue(input: unknown): WorkbenchOpenedClientValue {
 		})
 	}
 	malformed('opened Workbench entry kind is unsupported')
+}
+
+function openStateMirror(input: unknown, lifetime: AbortController) {
+	const state = readExactRecord(input, 'opened View state', ['initial', 'revision', 'bridge'])
+	if (state.revision !== 0) malformed('initial View state revision must be zero')
+	const bridge = readStub(
+		state.bridge,
+		'opened View state bridge',
+	) as RpcStub<WorkbenchInternalStoreBridge>
+	const writable = new Store(consumeState(state.initial))
+	const store = createStore(() => writable.get())
+	let applied = 0
+	const attachment = bridge.attach((revision, value) => {
+		if (lifetime.signal.aborted) {
+			disposeValue(value)
+			return
+		}
+		try {
+			if (readRevision(revision, 'View state revision') <= applied) {
+				disposeValue(value)
+				return
+			}
+			const next = consumeState(value)
+			applied = revision
+			writable.setState((previous) => replaceEqualDeep(previous, next))
+		} catch (error) {
+			lifetime.abort(error)
+			throw error
+		}
+	})
+	void Promise.resolve(attachment)
+		.finally(() => disposeValue(attachment))
+		.then(
+			() => lifetime.abort(new Error('Workbench View state lease closed')),
+			(error) => lifetime.abort(error),
+		)
+	return store
+}
+
+function consumeState(value: unknown): WorkbenchPortableValue {
+	const snapshot: unknown = consumeWorkbenchValue(value, 'Workbench View state')
+	if (snapshot instanceof Promise) {
+		void snapshot.catch(() => {})
+		malformed('View state must be a snapshot value')
+	}
+	return snapshot as WorkbenchPortableValue
+}
+
+/** Share equal JSON subtrees while keeping all newly assembled branches frozen. */
+function replaceEqualDeep(
+	previous: WorkbenchPortableValue,
+	next: WorkbenchPortableValue,
+): WorkbenchPortableValue {
+	if (Object.is(previous, next)) return previous
+	if (
+		!previous ||
+		!next ||
+		typeof previous !== 'object' ||
+		typeof next !== 'object' ||
+		Array.isArray(previous) !== Array.isArray(next)
+	)
+		return next
+	let equal = Object.keys(previous).length === Object.keys(next).length
+	let shared = false
+	const entries = Object.entries(next).map(([key, value]: [string, WorkbenchPortableValue]) => {
+		if (!Object.hasOwn(previous, key)) {
+			equal = false
+			return [key, value] as const
+		}
+		const before = Reflect.get(previous, key) as WorkbenchPortableValue
+		const merged = replaceEqualDeep(before, value)
+		equal &&= Object.is(before, merged)
+		shared ||= !Object.is(value, merged)
+		return [key, merged] as const
+	})
+	if (equal) return previous
+	if (!shared) return next
+	return Object.freeze(
+		Array.isArray(next) ? entries.map(([, value]) => value) : Object.fromEntries(entries),
+	)
 }
 
 function assertOpenedMatchesLayout(

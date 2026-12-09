@@ -1,5 +1,5 @@
 import type { BotPreferences, StoredBot } from './BotWorkspace.contracts'
-import type { Store } from 'tinybase'
+import type { Store } from '@pluxel/core/store'
 import * as v from 'valibot'
 
 const EditableBot = v.strictObject({
@@ -12,24 +12,34 @@ const EditableBot = v.strictObject({
 	running: v.boolean(),
 })
 
+export interface BotSourceState {
+	bots: Record<string, BotPreferences>
+	discordNotificationChannels?: Record<string, string>
+}
+
 /** Native mutations update memory immediately; Host autosave and shutdown confirm persistence. */
 export class BotStore {
 	private readonly bots: Map<string, StoredBot>
 	constructor(
 		bots: readonly StoredBot[],
-		private readonly store: Store,
-		additionalTables: readonly string[] = [],
+		private readonly store: Store<BotSourceState>,
+		additionalKeys: readonly (keyof BotSourceState)[] = [],
 	) {
 		this.bots = new Map(bots.map((bot) => [bot.id, Object.freeze({ ...bot })]))
+		const state = store.state
 		if (
-			store.getTableIds().some((id) => id !== 'bots' && !additionalTables.includes(id)) ||
-			store.getValueIds().length > 0
+			!state ||
+			typeof state !== 'object' ||
+			Array.isArray(state) ||
+			Object.keys(state).some(
+				(key) => key !== 'bots' && !additionalKeys.some((allowed) => allowed === key),
+			)
 		) {
-			throw new TypeError('Bot preferences contain unknown tables or values')
+			throw new TypeError('Bot preferences contain unknown state fields')
 		}
-		for (const [id, row] of Object.entries(store.getTable('bots'))) {
+		const preferences = v.parse(v.record(v.string(), EditableBot), state.bots)
+		for (const id of Object.keys(preferences)) {
 			if (!this.bots.has(id)) throw new TypeError(`Bot preferences contain an unknown bot: ${id}`)
-			v.parse(EditableBot, row)
 		}
 	}
 	list(): readonly StoredBot[] {
@@ -37,20 +47,20 @@ export class BotStore {
 			(bot) =>
 				Object.freeze({
 					...bot,
-					...this.store.getRow('bots', bot.id),
+					...this.store.state.bots[bot.id],
 				}) as StoredBot,
 		)
 	}
 	update(id: string, patch: Partial<BotPreferences>): void {
 		const bot = this.bots.get(id)
 		if (!bot) throw new Error(`Unknown bot: ${id}`)
-		const current = this.store.getRow('bots', id)
+		const current = this.store.state.bots[id]
 		const next = v.parse(EditableBot, {
-			instructions: current.instructions ?? bot.instructions,
-			running: current.running ?? bot.running,
+			instructions: current?.instructions ?? bot.instructions,
+			running: current?.running ?? bot.running,
 			...patch,
 		})
-		this.store.setRow('bots', id, next)
+		this.store.setState((state) => ({ ...state, bots: { ...state.bots, [id]: next } }))
 	}
 }
 

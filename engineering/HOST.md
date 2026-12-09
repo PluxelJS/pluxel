@@ -34,7 +34,7 @@ Cloudflare 在模块作用域创建 `createWorkerHost(application)`。首个事�
 2. 创建唯一 root，解析文档 factory，读取保存输入，组合八项 policy，一次绑定四项执行参数。
 3. 创建 PluginService/coordinator，按 `requires` 顺序准备服务。
 
-Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/TinyBase/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
+Core 直接装配时立即绑定执行配置；Host 的内部延迟绑定保持 Context shape 不变。同步 service factory 惰性构造 view，异步资源通常由 `prepare({ ctx, dependencies, effects })` 获取。内建 FS/托管状态/Vault 首次操作共享各自准备任务，独立于服务顺序。准备失败沿同一个 root 清理路径，保留原错误和清理错误。
 
 每项 service effects 在准备失败或 Host close 时释放；Plugin effects 随 generation 释放。关闭先停止 admission、排空协调操作和 Plugin，再按依赖逆序释放服务。所有清理都会执行，错误聚合。`close()` 和 `Symbol.asyncDispose` 共用幂等任务及失败结果。Host 在 Core shutdown transaction 中先撤销当前 provider-default bindings，再删除节点，保留持久 policy。
 
@@ -44,7 +44,7 @@ service access 区分 `all`、真实 Plugin/Part `owner` 和真实 `root`。`ctx
 
 部署清单决定 Node 制品 owner：standalone 使用应用固定目录；modules 保留已加载模块 owner，Node 服务按各 owner inventory 读取，不能用应用目录覆盖外部 worker。详见[官方默认组合](../docs/host/services.md#官方服务预设servicespreset)。
 
-Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 使用根所有的会话文档和只读 Vault（绑定或内嵌密文）。文档、TinyBase 会话数据和 logger 根标识在同一根的各次调用间保留。请求日志可显式用 `ctx.logger.with({ requestId })` 关联到单次事件。所选 Plugin 和 Services 的依赖闭包由应用构建验证。 [嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 设施](../packages/core/src/context/core-facilities.ts)
+Node 与嵌入式入口共享 ZenFS 装配，Node 入口额外接入 Undici 代理工厂。Cloudflare 默认使用根所有的会话文档，可用文档适配器接入持久存储。只读 Vault 使用绑定或内嵌密文。Worker 事件释放 scope 后排空已接纳的托管状态写入。请求日志可用 `ctx.logger.with({ requestId })` 关联到事件。[嵌入式 Host](../docs/host/configuration.md#嵌入式-host) · [Worker 持久文档](../docs/host/runtime-portability.md#cloudflare-持久文档)
 
 ## 应用、开发和部署
 
@@ -137,5 +137,21 @@ Node srvx/Vite 接线已有覆盖；Bun、Deno、Worker adapter、published Elys
 ## Vault 记录与宿主输入
 
 插件通过 `ctx.vault` 读取本节点的 KV 和 blob。默认来源为部署绑定，`sealed` 读取可内嵌的 age 密文，`encrypted` 在选定的 Core FS 后端按命名空间提交。Host 在 admission 前解析并安装由 `plugin(..., { config, vault })` 声明的 env、file 和 code 输入。精确命中绑定可跳过密钥、磁盘和解锁事件。Worker 支持绑定和只读密文。 [部署输入](../docs/host/configuration.md#绑定部署环境与-json-文件)
+
+### 部署绑定的类型契约
+
+`fromEnv()` 和 `fromFile()` 在引用类型中保留格式字面量。省略 `format` 得到 `'auto'`，由目标位置推断读取方式。文件的 `trimTrailingNewline` 适用于自动和文本选项，JSON 和二进制选项禁止该字段。
+
+| 绑定目标         | Env 格式               | File 格式              |
+| ---------------- | ---------------------- | ---------------------- |
+| 顶层文件配置层   | —                      | `auto`、`json`         |
+| 字符串           | `auto`、`text`、`json` | `auto`、`text`、`json` |
+| Uint8Array       | —                      | `binary`               |
+| 其他已知配置字段 | `auto`、`json`         | `auto`、`json`         |
+| 开放值、vault 键 | 任意合法格式           | 任意合法格式           |
+
+可选字段的绑定格式由它接受的实际值决定。仅接受 `undefined` 的字段没有外部绑定格式。凭据字段按 `secret()` 内层输入类型选择格式，也可通过 `fromSecret(value)` 提供完整值。`fromSecret()` 在声明时拒绝 `undefined` 实参和凭据值中的绑定引用。实际文件内容和解码值由 Host 和 schema 校验。
+
+Node 入口的 `plugin()` 通过两个重载区分可移植声明和允许文件的声明。两个重载均按插件的 schema 检查对象字面量。应用、Embedded 与 Cloudflare 入口导出同一个 `plugin()` 函数，只接受可移植选项。`PortableApplication`、Embedded Host 和 Worker Host 也只接纳可移植声明。配置层、嵌套字段、fork 与 vault 的文件绑定由 Node 入口接纳。 [Plugin 与 Part 的配置类型](CONFIG.md#typescript-声明与路径)
 
 根管理入口 `requireVaultHost(root).admin` 提供解锁、范围元数据和解锁通知。一次根打开由所有调用方共享。管理面可按 owner、namespace、类别查询名称；KV 元数据只包含 key、存在性、来源、可写性和修订。`$` 前缀命名空间保留给框架，插件访问和 Vault inventory 拒绝该前缀。配置凭据使用 `$config`，由节点配置协调队列读写和投影。 [配置凭据](CONFIG.md#配置凭据)事务、订阅、格式和恢复的实现约束见 [Core Vault](../packages/core/src/vault/加密实现规范.md)，发布和运行用法见[插件指南](../docs/plugin-development/vault.md)。

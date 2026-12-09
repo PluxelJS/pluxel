@@ -12,16 +12,26 @@ export function attachNodeArtifactCompiler(
 	ctx: Context,
 	options: NodeArtifactCompilerOptions = {},
 ): Readonly<{ dispose(): Promise<void> }> {
+	const { dispose } = attachCompiler(ctx, options)
+	return Object.freeze({ dispose })
+}
+
+function attachCompiler(
+	ctx: Context,
+	options: NodeArtifactCompilerOptions,
+	observe?: (paths: readonly string[]) => void,
+) {
 	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
 	const backend = ctx.root.service(NodeModuleHost)
 	if (backend.hasArtifactConfiguration)
 		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
-	const compiler = new NodeArtifactCompiler(ctx, options)
+	const compiler = new NodeArtifactCompiler(ctx, options, observe)
 	const detach = backend.attachSourceBinder((declaration, onUpdate, onError) =>
 		compiler.watchNodeModule(declaration, onUpdate, onError),
 	)
 	let closeTask: Promise<void> | undefined
-	return Object.freeze({
+	return {
+		compiler,
 		dispose: () => {
 			if (!closeTask) {
 				detach()
@@ -29,7 +39,7 @@ export function attachNodeArtifactCompiler(
 			}
 			return closeTask
 		},
-	})
+	}
 }
 
 /** Explicit Node artifact development support for hosts assembled by host(). */
@@ -45,26 +55,31 @@ export function nodeArtifacts(
 					const backend = input.host.ctx.service(NodeModuleHost)
 					if (backend.hasArtifactConfiguration) return undefined
 					const { host, server, catalog } = input
-					const compiler = attachNodeArtifactCompiler(host.ctx, { ...options, viteServer: server })
+					backend.installLoadedArtifacts(await readLoadedNodeArtifacts(catalog.plugins))
+					const { compiler, dispose } = attachCompiler(
+						host.ctx,
+						{ ...options, root: server.config.root, watch: false },
+						(paths) => server.watcher.add([...paths]),
+					)
 					const prepareCandidate = async (
 						candidate: typeof catalog,
 					): Promise<HostViteCandidate> => {
 						const artifacts = await readLoadedNodeArtifacts(candidate.plugins)
+						const sources = await compiler.prepareCandidate()
 						return {
 							commit() {
 								backend.installLoadedArtifacts(artifacts)
+								sources.commit()
 							},
-							rollback() {},
+							afterCommit: sources.afterCommit,
+							rollback: sources.rollback,
 						}
 					}
-					try {
-						const initial = await prepareCandidate(catalog)
-						initial.commit()
-					} catch (error) {
-						await compiler.dispose()
-						throw error
+					return {
+						prepareCandidate,
+						dispose,
+						tracks: (file: string) => compiler.tracks(file),
 					}
-					return { prepareCandidate, dispose: compiler.dispose }
 				},
 			},
 		},

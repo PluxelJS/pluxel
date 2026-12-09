@@ -13,14 +13,6 @@ export const sharedRuntimes = {
 		owner: '@pluxel/host',
 		entry: '@pluxel/host',
 	},
-	tinybase: {
-		name: 'tinybase',
-		marker: 'tinybase',
-		label: 'TinyBase',
-		host: 'Core',
-		owner: '@pluxel/core',
-		entry: '@pluxel/core',
-	},
 } as const
 
 export type SharedRuntime = (typeof sharedRuntimes)[keyof typeof sharedRuntimes]
@@ -35,11 +27,9 @@ export function assertWorkbenchApplicationRuntime(
 	if (!manifestPath)
 		throw new TypeError(`[host/workbench] No application package.json owns ${entry}`)
 	const runtime = sharedRuntimes.workbenchCapnweb
-	const supportedVersion = admitSharedRuntimeOwner(
-		hostManifest,
+	const supportedVersion = installedSharedRuntimeVersion(
 		resolveNativeImport(dirname(hostManifest), runtime.name),
 		runtime,
-		'host/workbench',
 	)
 	let installed: string | undefined
 	try {
@@ -119,13 +109,6 @@ export function assertSharedRuntimeAdmission(input: {
 		development,
 		operation,
 	} = input
-	if (runtime.name === 'tinybase' && owner.owner === runtime.owner) {
-		assertSharedRuntimeHost({
-			...input,
-			manifestPath: owner.manifestPath,
-		})
-		return
-	}
 	if (
 		owner.peerVersion === supportedVersion &&
 		(!development || owner.devVersion === supportedVersion) &&
@@ -153,38 +136,6 @@ export function installedSharedRuntimeVersion(entry: string, runtime: SharedRunt
 	return version
 }
 
-/** Core owns the exact managed-state dependency; its installed copy must match that policy. */
-export function admitSharedRuntimeOwner(
-	ownerEntry: string,
-	runtimeEntry: string,
-	runtime: SharedRuntime,
-	operation: string,
-): string {
-	const installed = installedSharedRuntimeVersion(runtimeEntry, runtime)
-	if (runtime.name !== 'tinybase') return installed
-	const manifestPath = nearestPackageManifest(ownerEntry)
-	if (!manifestPath)
-		throw new Error(`[${operation}] Cannot identify Core TinyBase owner from ${ownerEntry}`)
-	const manifest = readPackageManifest(manifestPath)
-	if (manifest.name !== runtime.owner)
-		throw new Error(`[${operation}] Expected ${runtime.owner} at ${manifestPath}`)
-	const dependency = recordField(manifest, 'dependencies')?.[runtime.name]
-	const supportedVersion = declaredVersion(dependency, manifestPath, runtime.name)
-	if (!supportedVersion)
-		throw new Error(
-			`[${operation}] ${runtime.owner} must declare an exact dependencies.${runtime.name} at ${manifestPath}`,
-		)
-	assertSharedRuntimeHost({
-		runtime,
-		manifestPath,
-		supportedVersion,
-		actualVersion: installed,
-		actualEntry: runtimeEntry,
-		operation,
-	})
-	return supportedVersion
-}
-
 /** The runtime owner declares its exact ordinary dependency. */
 export function assertSharedRuntimeHost(input: {
 	runtime: SharedRuntime
@@ -209,10 +160,9 @@ export function assertSharedRuntimeHost(input: {
 	)
 }
 
-/** Only native runtime imports need admission; importing Core alone adds no TinyBase peer. */
+/** Only the Workbench capability transport uses shared runtime admission. */
 export function sharedRuntimeForImport(specifier: string): SharedRuntime | undefined {
 	if (specifier === 'capnweb') return sharedRuntimes.workbenchCapnweb
-	if (specifier === 'tinybase' || specifier.startsWith('tinybase/')) return sharedRuntimes.tinybase
 	return undefined
 }
 

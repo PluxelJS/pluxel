@@ -5,6 +5,8 @@ description: 插件级自动隔离的多级缓存，支持进程内热点缓存�
 
 `@pluxel/plugin-cache` 提供了开箱即用的多级缓存抽象。在插件中注入 `Cache` 服务后，系统会自动根据插件身份隔离缓存 Key，防止不同业务插件之间的缓存冲突，并内置了并发合并（Singleflight）防止缓存击穿。
 
+Cache 包声明 `pluxel.targets: ["node"]`。内存后端的持久快照使用 Node 的 V8 序列化格式。[插件目标平台](../development/plugin-package.md#插件目标平台)
+
 ## 核心特性
 
 - **插件级自动命名空间**：默认将 Key 限制在当前插件的命名空间内，无需手动添加前缀；

@@ -11,15 +11,6 @@ const pluginBuild = pluginPackage({
 
 export default defineConfig({
 	...pluginBuild,
-	exports: {
-		devExports: '@pluxel/source',
-		customExports(exports, { isPublish }) {
-			delete exports['./permissions/define']
-			if (!isPublish)
-				exports['./plugins'] = { '@pluxel/hmr': './src/plugins.ts', default: './dist/plugins.mjs' }
-			return exports
-		},
-	},
 	deps: {
 		// Keep the namespace target as an ESM module for consumer-side member tree shaking.
 		neverBundle: [/^@pluxel\//, './permissions/define.mjs'],

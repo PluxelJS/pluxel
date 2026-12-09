@@ -28,28 +28,28 @@ Backend/config 创建的 FileSystem 一返回即登记为 Core 所有，含 nest
 
 | 数据           | 固定目录                          | 领域责任                       |
 | -------------- | --------------------------------- | ------------------------------ |
-| TinyBase       | `services/tinybase/nodes`         | Store 恢复、预算、writer、保存 |
+| 托管状态       | `services/state/nodes`            | Store 恢复、预算、writer、保存 |
 | Host documents | `services/host/<namespace>/<key>` | 各领域格式和确认后发布         |
 | Vault          | `services/vault`                  | envelope、身份、KV/blob、锁    |
 | Plugin         | `plugins/<physicalKey>`           | 业务格式、并发、发布顺序       |
 
-physicalKey 为 canonical node bytes 的完整 SHA-256，包含 fork，排除 generation/displayName/version/安装路径。Node/浏览器共用摘要算法。目录缓存不保留 Context。停止、HMR、fork 删除保留数据，FS 不解释领域 revision 或预算。Fonts 偏好使用 TinyBase。 [TinyBase](TINYBASE.md)
+physicalKey 为 canonical node bytes 的完整 SHA-256，包含 fork，排除 generation/displayName/version/安装路径。Node/浏览器共用摘要算法。目录缓存不保留 Context。停止、HMR、fork 删除保留数据，FS 不解释领域 revision 或预算。Fonts 偏好使用托管状态。 [插件状态](STATE.md)
 
 ## Host 文档与关闭
 
 `requireHostDocuments(root, namespace)` 借用当前 Core 的文档存储。Node 与浏览器将 namespace 映射到原有 ZenFS 目录。Cloudflare Worker Host 按 root 保存内存文档，省略外部变更观察。应用的顶层 `document.storage` 可提供同步 root factory，`document: false` 使用会话内的部署输入。
 
-Core 定义 `HostDocumentStorage`，Host 原名 re-export：getText、put、stat 和可选 subscribe。put 等待完整原子提交；仅真正缺失返回 undefined，坏内容保留原文件。普通文档单文件预算为 UTF-8 8 MiB，TinyBase snapshot 自有预算。原子写失败可能已发生提交，领域 owner 决定后续发布/恢复。
+Core 定义 `HostDocumentStorage`，Host 以原名导出。接口提供 `getText`、`put`、`stat` 和可选 `subscribe`。`put` 等待完整原子提交，文档缺失时 `getText` 返回 `undefined`。普通文档单文件预算为 UTF-8 8 MiB，插件状态有自己的快照预算。原子写失败可能已发生提交，领域 owner 决定后续发布与恢复。
 
 内建文件存储读取原始字节，核对文件元数据与实际读到的字节数后，严格按 UTF-8 解码并保留 BOM。畸形字节使读取或观察失败。文件和会话文档在写入前拒绝含孤立 UTF-16 代理项的字符串，保证成功写入的文本可原样读回。文件存储用同一份编码结果检查字节预算并提交。
 
-内建 Vault 通过 requireFs 按需使用自身目录，Logging、Management 与受管出站 HTTP 借用普通文档。Host 与 Services 先排空各自操作；Core 在关闭文件系统前停止 Vault 观察并排空操作、结算日志和 TinyBase writers，最后关闭 FS 文档和 backend。Host 订阅整个 namespace 时，FS 观察已访问的 key，并随读取加入新 key。TinyBase 的 Core 订阅只观察指定快照；同一 key 的订阅共用一个观察器，最后一个相关订阅撤销时停止。关闭等待在途观察和全部已接纳读写，构造/prepare 失败也走同一清理路径。
+Vault 通过 `requireFs` 按需使用自身目录，Logging、Management 与受管出站 HTTP 借用普通文档。Host 与 Services 先排空各自操作。Core 停止 Vault 观察，等日志和状态 writer 结算后关闭 FS 文档及后端。订阅整个命名空间时，FS 观察已访问的 key 并随读取加入新 key。状态 writer 只订阅自己的快照，同一 key 的订阅共用一个观察器，最后一个订阅撤销时停止。构造或准备失败也走同一清理路径，等待在途观察和已接纳读写。
 
 caller 等待自己的文件操作，并释放 FileHandle、watcher、任务；原生 promises API 没有 generation Proxy，关闭后不能继续使用借用对象。
 
 ## 共享文件与观察
 
-实际 backend 决定跨 Host 的文件可见性。TinyBase 和 Vault 各自处理本领域的外部变化。Host 从 `pluxel.yaml` 同时读取配置和策略，自动采用通过校验的纯配置变化。策略变化等待显式 reload 或下次创建 Host。 [部署文档接纳](CONFIG.md#外部保存配置)
+实际 backend 决定跨 Host 的文件可见性。托管状态和 Vault 各自处理本领域的外部变化。Host 从 `pluxel.yaml` 同时读取配置和策略，自动采用通过校验的纯配置变化。策略变化等待显式 reload 或下次创建 Host。 [部署文档接纳](CONFIG.md#外部保存配置)
 
 `fs/observe.ts` 每 250 ms 检查一次，前次读取和处理完成后才进行下一次。对至少 64 KiB 的普通文档，观察器先比较设备、inode、权限、大小和修改时间。元数据变化立即读全文，元数据相同时每 2 秒读全文。小文档逐次读内容，显式读取和提交前核对始终读取当前字节。写入确认同步更新同一文档适配器的基线，在途旧读取随之撤回。读取错误在恢复前只报告一次。取消停止后续读取并排空当前工作。
 
@@ -72,4 +72,4 @@ ZenFS 修复集中于固定版本依赖补丁。Core 构建内联 backend 闭包
 
 回归从 [ZenFS](../packages/core/tests/storage/zenfs.test.ts)、[StoreFS](../packages/core/tests/storage/zenfs-store.test.ts)、[浏览器验收](../packages/core/tests/storage/zenfs.browser.mjs) 开始，覆盖短 IO、abort/配额、readonly、坏根、确认后发布、关闭 flush、fork/generation 和跨 Host 恢复。真实页面/Worker IndexedDB 与独立安装各自验收；现有配额证据是 abort/QuotaExceededError 注入，Windows/Cloudflare 持久后端/DO 文件系统尚未验收。
 
-已有数据转换由显式维护工具备份、校验并原子提交，启动不猜测旧格式或启用旧配置。迁移范围和有日期记录见 [TinyBase 迁移清单](records/plugin-state-adoption.md)。
+已有数据转换由显式维护工具备份、校验并原子提交。插件快照的格式与恢复见 [插件托管状态](STATE.md)。

@@ -17,7 +17,7 @@
 
 ## Unified author test host
 
-`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约。Core 内建 FS、TinyBase 与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。
+`@pluxel/test.createTestHost()` 异步组合生产 `createHost`，services 默认 []，按需显式组合单项安装器。Vault 默认显式选择隔离的可写加密后端，应用配置沿用生产 Host 的 `coreConfig`、`plugin()` 与凭据输入契约。Core 内建 FS、托管状态与 Vault；FS 默认 InMemory，`coreConfig.zenfs` 选择持久 backend，顶层 `document` 控制文档读写。
 
 作者 Host 与 Core `createCoreTestHost` 都以源码 `Plugin.nodeAddress(forkId?)` 选择节点。Core testing/test-primitives 在规范化前从私有 WeakMap 取 constructor，验证 identity/当前实现后交原候选装配；JSON/parse、生成地址、复制/其他 Core 副本不能提供实现，replacement 后旧地址仍 stale。字面量 batch 保留准确实例元组。
 

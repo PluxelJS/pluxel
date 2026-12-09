@@ -114,6 +114,8 @@ URL 使用主站或只读目录镜像的基础地址，省略 `/v1`。要从 npm
 
 点 **Check package** 查看精确版本、Core peer 范围、宿主版本和根入口。兼容的候选可点 **Review installation**；多包可在 **Review multiple package names** 中分行填写。包管理器在实际文件上复核当前宿主兼容性和根 JavaScript 导出；声明了 `pluxel.control` 的包还须提供根插件定义。普通传递依赖由 pnpm 安装。
 
+托管安装面向 Node Host。包管理器会校验 registry 候选及落盘包的 `pluxel.targets`。省略字段的候选可进入安装，有声明时须包含 `node`。[插件目标平台](../development/plugin-package.md#插件目标平台)
+
 ### 管理和卸载
 
 安装回执的 **Manage installed packages** 会打开 **Installed**。可以按包名、插件名、版本搜索，或用 **Running only** 查看正在运行的节点。受管包支持单包 **Uninstall**，也可勾选多个包后点 **Review removal**。筛选保留勾选项，并提示有多少项已隐藏。应用随附的包由应用自己的依赖配置管理。

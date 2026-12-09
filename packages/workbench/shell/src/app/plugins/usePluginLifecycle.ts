@@ -1,4 +1,5 @@
-import { m, type Locale } from '#i18n'
+import { type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { QueryClient } from '@tanstack/react-query'
 import { runtimeErrorMessage, type RuntimeManagementClient } from '../../runtime'

@@ -13,6 +13,8 @@ import {
 } from '@pluxel/workbench/client'
 import {
 	createWorkbenchRenderer,
+	useSelector,
+	type ReadonlyStore,
 	type WorkbenchHostFacade,
 	type WorkbenchMutationState,
 	type WorkbenchQueryResult,
@@ -23,6 +25,7 @@ import {
 	readWorkbenchBridgeIdentity,
 	readWorkbenchBridgeProvider,
 } from '@pluxel/workbench/internal/react'
+import { bindWorkbenchOpenedViewOwner } from '../src/workbench/opened-entry'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -33,6 +36,16 @@ interface QueryApi extends RpcTarget {
 const rendererEntry = './fixtures/query.tsx'
 const QueryWorkbench = workbench.define(import.meta.url, {
 	query: workbench.view<QueryApi>({
+		renderer: rendererEntry,
+		placement: { kind: 'tab', label: 'Query' },
+	}),
+})
+interface ViewState {
+	items: { id: string; name: string }[]
+	count: number
+}
+const StateWorkbench = workbench.define(import.meta.url, {
+	query: workbench.view<never, ViewState>({
 		renderer: rendererEntry,
 		placement: { kind: 'tab', label: 'Query' },
 	}),
@@ -56,6 +69,84 @@ const host: WorkbenchHostFacade = Object.freeze({
 	confirm: vi.fn().mockResolvedValue(true),
 	navigation: null,
 	document: null,
+})
+
+it('mounts with a frozen Store, preserves equal slices and drops late and stale pushes', async () => {
+	const scope = createWorkbenchRenderer(StateWorkbench.query)
+	const completed = Promise.withResolvers<void>()
+	let push!: (revision: number, value: unknown) => void
+	const dispose = vi.fn()
+	const first = { items: [{ id: 'a', name: 'First' }], count: 1 }
+	const state = {
+		initial: first,
+		revision: 0,
+		bridge: {
+			attach(observer: typeof push) {
+				push = observer
+				return completed.promise
+			},
+			[Symbol.dispose]: dispose,
+		},
+	}
+	const page = vi.fn()
+	const items = vi.fn()
+	const count = vi.fn()
+	let mirror!: ReadonlyStore<{
+		readonly items: readonly { readonly id: string; readonly name: string }[]
+		readonly count: number
+	}>
+	function Items() {
+		const value = useSelector(scope.useWorkbench().store, (snapshot) => snapshot.items)
+		items(value)
+		return <span>{value[0]?.name}</span>
+	}
+	function Count() {
+		const value = useSelector(scope.useWorkbench().store, (snapshot) => snapshot.count)
+		count(value)
+		return <span>{value}</span>
+	}
+	const Renderer = scope.render(function Page() {
+		const current = scope.useWorkbench()
+		page(current)
+		mirror = current.store
+		const assertTypes = () => {
+			// @ts-expect-error A pure state View has no API.
+			void current.api
+			// @ts-expect-error The browser Store has no write method.
+			current.store.setState(() => first)
+		}
+		void assertTypes
+		return (
+			<>
+				<Items />
+				<Count />
+			</>
+		)
+	})
+	await using opened = await renderOpened(Renderer, undefined, state)
+	try {
+		expect(opened.dom.textContent).toBe('First1')
+		expect(page).toHaveBeenCalledOnce()
+		expect(Object.isFrozen(mirror.state.items[0])).toBe(true)
+		expect('setState' in mirror).toBe(false)
+		const stable = mirror.state.items
+		await act(async () => push(2, { count: 2, items: [{ id: 'a', name: 'First' }] }))
+		expect(mirror.state.items).toBe(stable)
+		expect(items).toHaveBeenCalledOnce()
+		expect(count).toHaveBeenCalledTimes(2)
+		expect(page).toHaveBeenCalledOnce()
+		const stale = vi.fn()
+		await act(async () => push(1, { count: 3, [Symbol.dispose]: stale }))
+		expect(stale).toHaveBeenCalledOnce()
+		expect(mirror.state.count).toBe(2)
+		await act(async () => opened.abortOwner())
+		const late = vi.fn()
+		await act(async () => push(3, { count: 5, [Symbol.dispose]: late }))
+		expect(late).toHaveBeenCalledOnce()
+		expect(mirror.state.count).toBe(2)
+	} finally {
+		completed.resolve()
+	}
 })
 
 describe('Workbench renderer query scope', () => {
@@ -1113,25 +1204,33 @@ const entry: WorkbenchLayoutEntry = {
 	federatedViewRef,
 }
 
-async function openQueryView(api: object) {
-	if (!(Symbol.dispose in api)) Object.defineProperty(api, Symbol.dispose, { value() {} })
+async function openQueryView(api: object | undefined, state?: unknown) {
+	if (api && !(Symbol.dispose in api)) Object.defineProperty(api, Symbol.dispose, { value() {} })
 	const session = {
 		async openEntry() {
 			return {
 				ok: true,
-				value: { kind: 'local', api, params: {}, federatedViewRef },
+				value: {
+					kind: 'local',
+					...(api && { api }),
+					...(state && { state }),
+					params: {},
+					federatedViewRef,
+				},
 				[Symbol.dispose]() {},
 			}
 		},
 	} as unknown as RpcStub<WorkbenchSessionApi>
 	const result = await openWorkbenchEntry(session, entry, { layoutRevision: 1 })
-	if (!result.ok) throw new Error('Expected the query view to open')
+	if (!result.ok || result.handle.kind === 'content')
+		throw new Error('Expected the query view to open')
 	return result.handle
 }
 
-async function renderOpened(Renderer: ComponentType, api: object = {}) {
-	const handles = [await openQueryView(api)]
+async function renderOpened(Renderer: ComponentType, api?: object, state?: unknown) {
+	const handles = [await openQueryView(api ?? (state === undefined ? {} : undefined), state)]
 	const controller = new AbortController()
+	bindWorkbenchOpenedViewOwner(handles[0]!, controller.signal)
 	const provider = createWorkbenchBridge(identity, Renderer)
 	const application = provider()
 	const dom = document.createElement('div')

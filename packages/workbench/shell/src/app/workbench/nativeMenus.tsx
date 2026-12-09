@@ -1,4 +1,5 @@
-import { baseLocale, m, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import { readPanelIdentity } from './panelTabs'
 import { IconDots, IconLayoutColumns, IconPin, IconX } from '@tabler/icons-react'
 import {

@@ -6,7 +6,11 @@ export {
 	inputRef,
 	inputRefKind,
 	type ConfigDeclarationInput,
+	type EnvInputFormat,
 	type EnvValueRef,
+	type FileInputFormat,
+	type FileStructuredOptions,
+	type FileTextOptions,
 	type FileValueRef,
 	type HostConfigDeclaration,
 	type InputValueRef,
@@ -17,4 +21,5 @@ export {
 	plugin,
 	type HostPluginDeclaration,
 	type HostPluginNodeOptionsFor,
+	type PortablePluginNodeOptionsFor,
 } from './node-declarations'

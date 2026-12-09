@@ -1,6 +1,7 @@
 import type { HostDocumentStorage } from '../storage/documents'
 import { requireCoreFilesystem, requireCoreRuntime } from '../context/core-context'
 import type { RootContext } from '../context/Context'
+import type { StateHostService } from '../state/types'
 
 /** @internal Borrow this root's fixed runtime data filesystem. */
 export function requireFs(root: RootContext) {
@@ -25,9 +26,9 @@ export function requireHostDocumentRetention(root: RootContext, namespace: strin
 	)
 }
 
-/** @internal Plugin Store status and explicit writer recovery. */
-export function requireTinyBaseHost(root: RootContext) {
-	return requireCoreRuntime(root).tinybase
+/** @internal Plugin Store status, explicit writer recovery and event-end draining. */
+export function requireStateHost(root: RootContext): StateHostService {
+	return requireCoreRuntime(root).state
 }
 
 /** @internal Root-owned credential administration and deployment injection. */

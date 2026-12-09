@@ -1,74 +1,145 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { dirname } from 'pathe'
 import { defineNodeModule } from '@pluxel/services/node'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { NodeArtifactCompiler } from '@pluxel/services/node/vite'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-const nodeBuildMocks = vi.hoisted(() => ({
-	buildNodeModule: vi.fn(),
-	validateNodeModuleArtifact: vi.fn(),
-}))
-vi.mock('@pluxel/rolldown/vite/node-module', () => nodeBuildMocks)
-describe('Node artifact compiler', () => {
-	beforeEach(() => {
-		nodeBuildMocks.buildNodeModule
-			.mockReset()
-			.mockImplementation(async (input: { outFile: string }) => {
-				await mkdir(dirname(input.outFile), { recursive: true })
-				await writeFile(input.outFile, 'export const ready = true\n')
-			})
-		nodeBuildMocks.validateNodeModuleArtifact.mockReset().mockResolvedValue(undefined)
+import { expect, it } from 'vitest'
+
+const require = createRequire(import.meta.url)
+const toolchain = createRequire(require.resolve('@pluxel/rolldown/package.json'))
+
+it('reconciles cold worker-only translations through the content-addressed candidate', async () => {
+	const manifest = JSON.stringify({
+		type: 'module',
+		imports: {
+			'#i18n': './.pluxel/i18n/index.js',
+			'#i18n/messages': './.pluxel/i18n/messages.js',
+		},
 	})
-	it('shares Node builds, reports failed rebuilds, and keeps the last good artifact', async () => {
-		await using fixture = await createDiskFixture({
-			'plugin.ts': 'export const plugin = true\n',
-			'task.ts': 'export const version = 1\n',
-		})
-		const host = createCoreInternalTestHost()
-		const compiler = new NodeArtifactCompiler(host.ctx, {
-			cacheDir: fixture.getPath('.pluxel/artifacts'),
-			// Rebuilds are triggered explicitly below; filesystem events would race the mock queue.
-			watch: false,
-		})
-		const declaration = defineNodeModule(pathToFileURL(fixture.getPath('plugin.ts')), './task.ts')
-		const updates: URL[][] = [[], []]
-		const errors: unknown[][] = [[], []]
-		const consumers = await Promise.all(
-			[0, 1].map((index) =>
-				compiler.watchNodeModule(
-					declaration,
-					(url) => void updates[index]!.push(url),
-					(error) => errors[index]!.push(error),
-				),
+	await using fixture = await createDiskFixture({
+		'package.json': manifest,
+		'project.inlang/settings.json': JSON.stringify({
+			baseLocale: 'en',
+			locales: ['en'],
+			modules: [toolchain.resolve('@inlang/plugin-message-format')],
+			'plugin.inlang.messageFormat': { pathPattern: './messages/{locale}.json' },
+		}),
+		'messages/en.json': '{"label":"first"}',
+		'plugin.ts': 'export const plugin = true',
+		'worker.ts': "import { label } from '#i18n/messages'; export default () => label()",
+	})
+	const host = createCoreInternalTestHost()
+	const compiler = new NodeArtifactCompiler(host.ctx, { root: fixture.path, watch: false })
+	const declaration = defineNodeModule(pathToFileURL(fixture.getPath('plugin.ts')), './worker.ts')
+	const run = async (url: URL) => {
+		const mod = await import(url.href)
+		return mod.default()
+	}
+	const translation = fixture.getPath('messages/en.json')
+	const release = Promise.withResolvers<void>()
+	const started = Promise.withResolvers<void>()
+	const updates: URL[] = []
+	let active: URL
+	try {
+		const [first, second] = await Promise.all([
+			compiler.watchNodeModule(
+				declaration,
+				async (url) => {
+					started.resolve()
+					await release.promise
+					updates.push(url)
+					active = url
+				},
+				(error) => {
+					throw error
+				},
 			),
-		)
-		expect(nodeBuildMocks.buildNodeModule).toHaveBeenCalledTimes(1)
-		expect(nodeBuildMocks.validateNodeModuleArtifact).not.toHaveBeenCalled()
-		expect(consumers[0]!.url).toEqual(consumers[1]!.url)
+			compiler.watchNodeModule(
+				declaration,
+				() => {},
+				(error) => {
+					throw error
+				},
+			),
+		])
+		active = first.url
+		expect(second.url).toEqual(active)
+		expect(await run(active)).toBe('first')
+		expect(compiler.tracks(translation)).toBe(true)
+		expect(compiler.tracks(fixture.getPath('.pluxel/i18n/messages.js'))).toBe(false)
 
-		const internals = compiler as unknown as {
-			nodeEntries: Map<string, { dirty: boolean }>
-			compileNodeEntry(entry: { dirty: boolean }, initial: boolean): Promise<void>
-		}
-		const entry = [...internals.nodeEntries.values()][0]!
-		const rebuildError = new Error('broken rebuild')
-		nodeBuildMocks.buildNodeModule.mockRejectedValueOnce(rebuildError)
-		await writeFile(fixture.getPath('task.ts'), 'export const version = 2\n')
-		entry.dirty = true
-		await internals.compileNodeEntry(entry, false)
-		expect(errors).toEqual([[rebuildError], [rebuildError]])
-		expect(updates).toEqual([[], []])
+		await writeFile(translation, '{"label":"second"}')
+		const preparing = compiler.prepareCandidate()
+		expect(await run(active)).toBe('first')
+		const prepared = await preparing
+		expect(prepared.commit()).toBeUndefined()
+		const settlement = prepared.afterCommit!()
+		await started.promise
+		expect(await run(active)).toBe('first')
+		release.resolve()
+		await settlement
+		expect(await run(active)).toBe('second')
+		expect(active.href).not.toBe(first.url.href)
 
-		await writeFile(fixture.getPath('task.ts'), 'export const version = 3\n')
-		entry.dirty = true
-		await internals.compileNodeEntry(entry, false)
-		expect(updates.map((items) => items.length)).toEqual([1, 1])
-		expect(nodeBuildMocks.buildNodeModule).toHaveBeenCalledTimes(3)
+		await writeFile(translation, '{"label":')
+		await expect(compiler.prepareCandidate()).rejects.toThrow('Failed to compile')
+		expect(updates).toHaveLength(1)
+		expect(await run(active)).toBe('second')
 
-		await Promise.all(consumers.map((consumer) => consumer.dispose()))
+		await writeFile(translation, '{"label":"recovered"}')
+		const recovery = await compiler.prepareCandidate()
+		recovery.commit()
+		await recovery.afterCommit!()
+		expect(await run(active)).toBe('recovered')
+		expect(new Set([first.url, ...updates].map((url) => url.href)).size).toBe(3)
+		const unchanged = await compiler.prepareCandidate()
+		unchanged.commit()
+		await unchanged.afterCommit!()
+		expect(updates).toHaveLength(2)
+		expect(await readFile(fixture.getPath('package.json'), 'utf8')).toBe(manifest)
+		await Promise.all([first.dispose(), second.dispose()])
+		expect(compiler.tracks(translation)).toBe(false)
+	} finally {
+		release.resolve()
 		await compiler.dispose()
 		await host.dispose()
+	}
+})
+
+it('watches transitive sources on a standalone host', async () => {
+	await using fixture = await createDiskFixture({
+		'plugin.ts': 'export const plugin = true',
+		'worker.ts': "export { value } from './value.ts'",
+		'value.ts': 'export const value = 1',
 	})
+	const host = createCoreInternalTestHost()
+	const compiler = new NodeArtifactCompiler(host.ctx, { root: fixture.path })
+	const declaration = defineNodeModule(pathToFileURL(fixture.getPath('plugin.ts')), './worker.ts')
+	let current: URL | undefined
+	try {
+		const subscription = await compiler.watchNodeModule(
+			declaration,
+			(url) => {
+				current = url
+			},
+			(error) => {
+				throw error
+			},
+		)
+		const initialModule = await import(subscription.url.href)
+		expect(initialModule.value).toBe(1)
+		await writeFile(fixture.getPath('value.ts'), 'export const value = 2')
+		await expect
+			.poll(async () => {
+				if (!current) return undefined
+				const updatedModule = await import(current.href)
+				return updatedModule.value
+			})
+			.toBe(2)
+	} finally {
+		await compiler.dispose()
+		await host.dispose()
+	}
 })

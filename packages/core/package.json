@@ -107,10 +107,20 @@
 			"import": "./dist/logging/protocol.mjs",
 			"require": "./dist/logging/protocol.cjs"
 		},
+		"./plugin-targets": {
+			"@pluxel/source": "./src/plugin-targets.ts",
+			"import": "./dist/plugin-targets.mjs",
+			"require": "./dist/plugin-targets.cjs"
+		},
 		"./services": {
 			"@pluxel/source": "./src/services/index.ts",
 			"import": "./dist/services.mjs",
 			"require": "./dist/services.cjs"
+		},
+		"./store": {
+			"@pluxel/source": "./src/store.ts",
+			"import": "./dist/store.mjs",
+			"require": "./dist/store.cjs"
 		},
 		"./toolchain": {
 			"@pluxel/source": "./src/toolchain.ts",
@@ -198,9 +208,17 @@
 				"import": "./dist/logging/protocol.mjs",
 				"require": "./dist/logging/protocol.cjs"
 			},
+			"./plugin-targets": {
+				"import": "./dist/plugin-targets.mjs",
+				"require": "./dist/plugin-targets.cjs"
+			},
 			"./services": {
 				"import": "./dist/services.mjs",
 				"require": "./dist/services.cjs"
+			},
+			"./store": {
+				"import": "./dist/store.mjs",
+				"require": "./dist/store.cjs"
 			},
 			"./toolchain": {
 				"import": "./dist/toolchain.mjs",
@@ -231,12 +249,12 @@
 		"@logtape/logtape": "catalog:prod",
 		"@logtape/pretty": "catalog:prod",
 		"@standard-schema/spec": "catalog:prod",
+		"@tanstack/store": "catalog:prod",
 		"@types/node": "catalog:types",
 		"age-encryption": "catalog:prod",
 		"better-result": "catalog:prod",
 		"pathe": "catalog:node",
 		"std-env": "catalog:prod",
-		"tinybase": "catalog:prod",
 		"undici": "catalog:prod",
 		"wretch": "catalog:prod"
 	},
@@ -282,8 +300,5 @@
 		"memium": "1.1.1",
 		"option-t": "56.1.2",
 		"utilium": "3.10.0"
-	},
-	"pluxel": {
-		"tinybase": "10.1.0"
 	}
 }

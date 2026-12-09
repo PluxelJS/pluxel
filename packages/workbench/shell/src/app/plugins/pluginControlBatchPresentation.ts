@@ -1,4 +1,5 @@
-import { m, baseLocale, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { PluginControlBatchResult } from '@pluxel/services/management/client'
 

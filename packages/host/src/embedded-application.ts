@@ -1,5 +1,5 @@
 import { startHostApplication } from './application-start'
-import type { ApplicationEnvironment, PortableApplication } from './application'
+import type { ApplicationEnvironment, EmbeddedApplication } from './application'
 import { assertDataObject } from './config-records'
 import { createResolvedHost } from './host'
 import { captureEnv } from './input-refs'
@@ -7,10 +7,12 @@ import { resolveApplicationBindings, type ReadInputFile } from './input-bindings
 import {
 	assertApplicationShape,
 	snapshotHostDeclarations,
+	type HostOptions,
 	type SnapshotCoreFacilities,
 } from './node-declarations'
 
 type Env = ApplicationEnvironment['env']
+type Application = EmbeddedApplication<HostOptions['coreConfig'], boolean>
 
 export type HostInputs = Readonly<{
 	env?: Env
@@ -19,7 +21,7 @@ export type HostInputs = Readonly<{
 export { captureEnv }
 
 export async function startApplicationRoot(
-	application: PortableApplication,
+	application: Application,
 	facilities: SnapshotCoreFacilities,
 	env: Env,
 	readFile?: ReadInputFile,
@@ -44,7 +46,7 @@ export async function startApplicationRoot(
 }
 
 export async function startEmbeddedApplication(
-	application: PortableApplication,
+	application: Application,
 	facilities: SnapshotCoreFacilities,
 	input: HostInputs = {},
 	readFile?: ReadInputFile,

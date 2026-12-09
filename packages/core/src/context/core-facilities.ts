@@ -2,8 +2,8 @@ import type { CoreFacilitiesConfig, RootContext } from './Context'
 import { resolveLogTapeConfig, type ResolvedLogTapeConfig } from '../logging/config'
 import { assertEventsConfig } from '../services/events/options'
 import type { EventsServiceConfig } from '../services/events/EventsService'
-import { resolveTinyBaseOptions } from '../tinybase/options'
-import type { TinyBaseOptions } from '../tinybase/types'
+import { resolveStateOptions } from '../state/options'
+import type { StateOptions } from '../state/types'
 import { snapshotVaultConfig } from '../vault/options'
 import type { VaultServiceConfig } from '../vault/types'
 import { assertCoreConfigObject } from './core-config-object'
@@ -15,8 +15,8 @@ import {
 import type { CoreStorage } from '../storage/documents'
 import { createMemoryStorage } from '../storage/memory'
 
-const facilityFields = new Set(['logtape', 'zenfs', 'tinybase', 'vault', 'events', 'http'])
-const workerFacilityFields = new Set(['tinybase', 'vault', 'events', 'http'])
+const facilityFields = new Set(['logtape', 'zenfs', 'state', 'vault', 'events', 'http'])
+const workerFacilityFields = new Set(['state', 'vault', 'events', 'http'])
 
 function snapshotEvents(config: EventsServiceConfig | undefined): EventsServiceConfig | undefined {
 	if (config === undefined) return undefined
@@ -29,7 +29,7 @@ type CoreStorageFactory = (root: RootContext) => CoreStorage
 export type PreparedCoreFacilities = Readonly<{
 	logtape?: ResolvedLogTapeConfig
 	events?: EventsServiceConfig
-	tinybase: Required<TinyBaseOptions>
+	state: Required<StateOptions>
 	createStorage: CoreStorageFactory
 	vault: Readonly<VaultServiceConfig>
 	http: ResolvedOutboundHttpOptions
@@ -44,7 +44,7 @@ function prepareFacilities(
 	const snapshot = Object.freeze({
 		logtape: resolveLogTapeConfig(input.logtape),
 		events: snapshotEvents(input.events),
-		tinybase: resolveTinyBaseOptions(input.tinybase),
+		state: resolveStateOptions(input.state),
 		...resolved,
 	})
 	snapshots.add(snapshot)
@@ -65,16 +65,17 @@ export function snapshotCoreFacilities(
 	})
 }
 
-/** A Worker root owns session documents and reads deployment Vault bindings. */
+/** A Worker root uses the supplied document adapter or owns session documents. */
 export function snapshotWorkerCoreFacilitiesConfig(
 	input: CoreFacilitiesConfig = {},
+	documents?: CoreStorage['documents'],
 ): PreparedCoreFacilities {
 	assertCoreConfigObject(input, '[core] Worker Host facilities', workerFacilityFields)
 	const vault = snapshotVaultConfig(input.vault)
 	if (vault.backend === 'encrypted')
 		throw new TypeError('[core.vault] Worker Host supports sealed Vaults and deployment bindings')
 	return prepareFacilities(input, {
-		createStorage: createMemoryStorage,
+		createStorage: documents ? () => ({ documents }) : createMemoryStorage,
 		vault,
 		http: snapshotOutboundHttpOptions(input.http),
 	})

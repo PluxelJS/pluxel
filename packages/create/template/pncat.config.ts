@@ -52,7 +52,6 @@ export default defineConfig({
 				'graphql-yoga',
 				'nanoid',
 				'qrcode',
-				'tinybase',
 				'wretch',
 			],
 			priority: 40,

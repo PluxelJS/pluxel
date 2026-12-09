@@ -13,7 +13,23 @@ export default defineConfig({
 				command: 'pluxel workspace doctor && node scripts/check-workspace-governance.mjs',
 				cache: false,
 			},
-			'verify:checks': { command: 'pluxel workspace doctor && vp run check', cache: false },
+			'check-workspace': {
+				command:
+					'pluxel lint --workspace && node scripts/check-workspace-governance.mjs && vp check',
+				dependsOn: ['@example/domain#compile'],
+				cache: false,
+			},
+			'fix-workspace': {
+				command:
+					'pluxel lint --workspace --fix && vp check --fix && node scripts/check-workspace-governance.mjs',
+				dependsOn: ['@example/domain#compile'],
+				cache: false,
+			},
+			'verify:checks': {
+				command: 'pluxel workspace doctor',
+				dependsOn: ['check-workspace'],
+				cache: false,
+			},
 			'workspace:build': { command: [], dependsOn: ['@example/host#compile'] },
 			'workspace:test': {
 				command: [],

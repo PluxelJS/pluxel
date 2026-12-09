@@ -4,10 +4,18 @@ import * as files from 'node:fs/promises'
 import { findPackageJSON } from 'node:module'
 import type { CatalogInput, CompilerOptions } from '@inlang/paraglide-js'
 import type { InlangPlugin } from '@inlang/sdk'
-import { dirname, isAbsolute, relative, resolve } from 'pathe'
+import { basename, dirname, isAbsolute, normalize, relative, resolve } from 'pathe'
+import {
+	isParaglideConfigName,
+	isPluxelParaglideImport,
+	paraglideImportIssue,
+	ParaglideManifestError,
+	PLUXEL_PARAGLIDE_OUTDIR,
+	PLUXEL_PARAGLIDE_SETTINGS,
+	readParaglideManifestIssues,
+} from './manifest'
 
-export const PLUXEL_PARAGLIDE_SETTINGS = 'project.inlang/settings.json'
-export const PLUXEL_PARAGLIDE_OUTDIR = '.pluxel/i18n'
+export { isPluxelParaglideImport, PLUXEL_PARAGLIDE_OUTDIR, PLUXEL_PARAGLIDE_SETTINGS }
 
 export const pluxelParaglideCompilerOptions = {
 	strategy: ['baseLocale'],
@@ -19,10 +27,6 @@ export const pluxelParaglideCompilerOptions = {
 
 const MESSAGE_FORMAT_KEY = 'plugin.inlang.messageFormat'
 const LOCALE_PLACEHOLDER = /\{(?:locale|languageTag)\}/g
-
-export function isPluxelParaglideImport(specifier: string): boolean {
-	return specifier === '#i18n' || specifier.startsWith('#i18n/')
-}
 
 export type PluxelParaglideProject = Readonly<{
 	packageRoot: string
@@ -40,7 +44,7 @@ export type PluxelParaglideProject = Readonly<{
 
 export type CompiledPluxelParaglideProject = PluxelParaglideProject &
 	Readonly<{
-		/** Identifies the inputs, generated files and compiler used by a Workbench build. */
+		/** Identifies the authored inputs, generated files and compiler. */
 		fingerprint: string
 	}>
 
@@ -88,6 +92,46 @@ export async function compilePluxelParaglide(
 ): Promise<CompiledPluxelParaglideProject | undefined> {
 	const prepared = await prepareParaglidePackage(packageRoot)
 	return prepared?.project
+}
+
+export function paraglideImportPackageRoot(importer: string | undefined): string | undefined {
+	if (!importer) return undefined
+	const file = importer.split(/[?#]/, 1)[0]!
+	if (!isAbsolute(file)) return undefined
+	let directory = dirname(file)
+	while (true) {
+		if (fs.existsSync(resolve(directory, 'package.json'))) {
+			return normalize(fs.realpathSync.native(directory))
+		}
+		const parent = dirname(directory)
+		if (parent === directory) return undefined
+		directory = parent
+	}
+}
+
+/** Prepare managed modules before resolution. The author's package.json is read-only. */
+export async function ensureParaglideForImport(
+	specifier: string,
+	importer: string | undefined,
+	options: { cache?: Map<string, Promise<CompiledPluxelParaglideProject | undefined>> } = {},
+): Promise<CompiledPluxelParaglideProject | undefined> {
+	if (!isPluxelParaglideImport(specifier) || !importer || !isAbsolute(importer)) return undefined
+	const issue = paraglideImportIssue(specifier)
+	if (issue) throw new Error(`[pluxel:i18n] ${importer}: ${issue}`)
+	const root = paraglideImportPackageRoot(importer)
+	if (!root) throw new Error(`[pluxel:i18n] Cannot locate package.json for ${importer}`)
+	let cached = options.cache?.get(root)
+	if (!cached) {
+		cached = compilePluxelParaglide(root)
+		options.cache?.set(root, cached)
+	}
+	const project = await cached
+	if (!project) {
+		throw new Error(
+			`[pluxel:i18n] Missing ${resolve(root, PLUXEL_PARAGLIDE_SETTINGS)} for ${specifier}`,
+		)
+	}
+	return project
 }
 
 /** Rolldown can read per-message modules directly from the same validated catalog as the declarations. */
@@ -165,11 +209,18 @@ export async function prepareParaglidePackage(
 }
 
 async function compilePackage(packageRoot: string): Promise<PreparedPackage | undefined> {
-	const config = await readProjectConfiguration(packageRoot)
-	if (!config) {
-		compiled.delete(packageRoot)
-		return undefined
+	const manifestPath = resolve(packageRoot, 'package.json')
+	const manifest = await files.readFile(manifestPath, 'utf8').catch(optionalMissingFile)
+	const imports: unknown = manifest === undefined ? undefined : JSON.parse(manifest)?.imports
+	const issues = await readParaglideManifestIssues(packageRoot, imports, false)
+	if (issues.length > 0) {
+		const hint = issues.some(({ edit }) => edit) ? '\nRun pluxel lint --fix.' : ''
+		throw new ParaglideManifestError(
+			`[pluxel:i18n] ${manifestPath}:\n${issues.map(({ message }) => message).join('\n')}${hint}`,
+		)
 	}
+	const config = await readProjectConfiguration(packageRoot)
+	if (!config) return undefined
 	try {
 		const inputs = new Map<string, Buffer | undefined>([[config.settingsPath, config.settings]])
 		for (const file of config.inputPaths) {
@@ -336,14 +387,21 @@ async function readProjectConfiguration(
 }
 
 function describeProject(config: ProjectConfiguration, sources: string[]): PluxelParaglideProject {
+	const watchFiles = config.sourcePaths
 	return Object.freeze({
 		packageRoot: config.packageRoot,
 		settingsPath: config.settingsPath,
 		outdir: config.outdir,
 		sources: Object.freeze(sources.sort()),
-		watchFiles: Object.freeze([...config.sourcePaths].sort()),
+		watchFiles: Object.freeze([...watchFiles].sort()),
 		watchRoots: Object.freeze([...new Set([...config.sourcePaths].map(dirname))].sort()),
-		matchesSource: (file: string) => config.sourcePaths.has(resolve(file)),
+		matchesSource: (file: string) => {
+			const path = resolve(file)
+			return (
+				watchFiles.has(path) ||
+				(dirname(path) === dirname(config.settingsPath) && isParaglideConfigName(basename(path)))
+			)
+		},
 	})
 }
 
@@ -447,7 +505,6 @@ async function publishGeneratedFiles(
 
 const indexJavaScript = `import { baseLocale, isLocale, locales } from './runtime.js'
 
-export { m } from './messages.js'
 export { baseLocale, isLocale, locales }
 
 function normalizeLocale(locale) {
@@ -473,7 +530,6 @@ export function resolveLocale(requested) {
 
 const indexDeclaration = `import type { Locale } from './runtime.js'
 
-export { m } from './messages.js'
 export { baseLocale, isLocale, locales } from './runtime.js'
 export type { Locale }
 

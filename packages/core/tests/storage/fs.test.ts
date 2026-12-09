@@ -33,7 +33,7 @@ describe('Core-owned filesystem', () => {
 		const prefix = disk.path
 		await using host = createCoreTestHost({
 			zenfs: { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } } },
-			tinybase: { maxSnapshotBytes: 1 },
+			state: { maxSnapshotBytes: 1 },
 		})
 		const documents = requireHostDocuments(getCoreTestHostContext(host), 'logging')
 		const timers = vi.spyOn(globalThis, 'setInterval')
@@ -109,7 +109,7 @@ describe('Core-owned filesystem', () => {
 
 	it('shares a poll per document and releases key subscriptions independently', async () => {
 		await using host = createCoreTestHost()
-		const documents = requireFs(getCoreTestHostContext(host)).documents('services/tinybase/nodes')
+		const documents = requireFs(getCoreTestHostContext(host)).documents('services/state/nodes')
 		await documents.put('first', '1')
 		await documents.put('second', '2')
 		const timers = vi.spyOn(globalThis, 'setInterval')
@@ -278,9 +278,9 @@ describe('Core-owned filesystem', () => {
 		// @ts-expect-error A Core root has no Plugin directory.
 		expect(root.fs).toBeUndefined()
 		// @ts-expect-error A Core root has no Plugin Store bridge.
-		expect(root.tinybase).toBeUndefined()
+		expect(root.state).toBeUndefined()
 		expect('fs' in root).toBe(false)
-		expect('tinybase' in root).toBe(false)
+		expect('state' in root).toBe(false)
 		await Promise.all([config.getText('missing'), state.getText('missing'), filesystem.ready()])
 		expect(calls).toEqual(['open'])
 		const first = await filesystem.directory('services/example')

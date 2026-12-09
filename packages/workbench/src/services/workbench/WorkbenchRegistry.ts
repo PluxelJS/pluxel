@@ -58,7 +58,8 @@ import type {
 	WorkbenchLayoutTarget,
 	WorkbenchOpenEntryFailureCode,
 	WorkbenchOpenEntryInput,
-	WorkbenchOpenEntryResult,
+	WorkbenchInternalOpenEntryResult,
+	WorkbenchOpenedViewRoots,
 	WorkbenchContentLayoutEntry,
 	WorkbenchReadyFederatedLayoutEntry,
 	WorkbenchUnavailableFederatedLayoutEntry,
@@ -75,6 +76,7 @@ import {
 	type WorkbenchContentContract,
 } from './WorkbenchContentPresentation.ts'
 import { WorkbenchContentTarget, attachWorkbenchContentTarget } from './WorkbenchContentTarget.ts'
+import { readInitialWorkbenchState, WorkbenchStateTarget } from './WorkbenchStateTarget.ts'
 
 const OPEN_ENTRY_TIMEOUT_MS = 15_000
 const MAX_OPEN_ENTRIES_PER_SESSION = 64
@@ -86,7 +88,7 @@ class ReusedWorkbenchTargetError extends TypeError {}
 type PublishedView = Readonly<{
 	kind: 'view'
 	metadata: Extract<WorkbenchDescriptorMetadata, { kind: 'view' }>
-	factory: WorkbenchTargetFactory<any>
+	factory: (context: WorkbenchViewOpenContext) => unknown
 }>
 
 type PublishedAttachment = Readonly<{
@@ -120,6 +122,7 @@ type PublishedEntry =
 type PublishedTarget = Readonly<{
 	owner: PluginContext
 	ownerSlot: PluginNodeSlot
+	lifetime: AbortController
 	definition: AnyWorkbenchDefinition
 	metadata: WorkbenchDefinitionMetadata
 	entries: ReadonlyMap<string, PublishedEntry>
@@ -282,7 +285,7 @@ export class WorkbenchRegistry {
 		sessionSignal: AbortSignal,
 		input: WorkbenchOpenEntryInput,
 		opened: Set<OpenedEntryLease>,
-	): Promise<WorkbenchOpenEntryResult> {
+	): Promise<WorkbenchInternalOpenEntryResult> {
 		if (
 			input.layoutRevision < this.structuralRevisionValue ||
 			input.layoutRevision > this.revisionValue
@@ -335,7 +338,10 @@ export class WorkbenchRegistry {
 		}
 		if (opened.size >= MAX_OPEN_ENTRIES_PER_SESSION) return failure('quota_exceeded')
 
-		const lease = new OpenedEntryLease(opened, sessionSignal)
+		const lease = new OpenedEntryLease(
+			opened,
+			AbortSignal.any([sessionSignal, candidate.target.lifetime.signal]),
+		)
 		opened.add(lease)
 		let timedOut = false
 		const timeout = setTimeout(() => {
@@ -387,17 +393,48 @@ export class WorkbenchRegistry {
 			if (candidate.entry.kind === 'view') {
 				const ownerLease = enterOwnerInvocation(candidate.target.owner, lease.signal)
 				lease.adoptOwner(ownerLease)
-				const api = await this.runFactory(
+				const publisher = pluginNodeIndexKey(candidate.target.owner.pluginInfo.nodeAddress)
+				const owner = candidate.target.owner
+				const entryKey = candidate.entry.metadata.key
+				const view = await this.invokeFactory(
 					candidate.entry.factory,
-					Object.freeze({
-						principal,
-						params: candidate.params,
-						signal: lease.signal,
-					}),
+					Object.freeze({ principal, params: candidate.params, signal: lease.signal }),
 					lease,
-					pluginNodeIndexKey(candidate.target.owner.pluginInfo.nodeAddress),
+					(value): WorkbenchOpenedViewRoots => {
+						if (
+							value instanceof RpcTarget ||
+							!value ||
+							typeof value !== 'object' ||
+							!Object.hasOwn(value, 'store')
+						)
+							return { api: this.reserveApi(value, publisher, lease) }
+						const result = readPlainRecord(value, 'View factory result')
+						if (Object.keys(result).some((key) => key !== 'store' && key !== 'api'))
+							throw new TypeError('[workbench] View factory must return { api?, store }')
+						const api = Object.hasOwn(result, 'api')
+							? this.reserveApi(result.api, publisher, lease)
+							: undefined
+						const bridge = new WorkbenchStateTarget((error) => {
+							owner.logger.error('Workbench View state delivery failed', {
+								error,
+								node: publisher,
+								entry: entryKey,
+							})
+							lease.abort(error)
+						})
+						lease.reserve(bridge)
+						const state = Object.freeze({
+							initial: readInitialWorkbenchState(bridge, result.store),
+							revision: 0 as const,
+							bridge,
+						})
+						return api ? { api, state } : { state }
+					},
 				)
-				lease.activate([api])
+				lease.activate([
+					...(view.api ? [view.api] : []),
+					...(view.state ? [view.state.bridge] : []),
+				])
 				if ('contentRef' in candidate.layoutEntry || federatedViewRef === undefined) {
 					throw new Error('Workbench View resolved a Workbench Content layout entry')
 				}
@@ -405,7 +442,7 @@ export class WorkbenchRegistry {
 					ok: true as const,
 					value: Object.freeze({
 						kind: 'local' as const,
-						api,
+						...view,
 						params: candidate.params,
 						federatedViewRef,
 					}),
@@ -475,7 +512,10 @@ export class WorkbenchRegistry {
 			})
 		} catch (error) {
 			lease.close()
-			if (!timedOut && (sessionSignal.aborted || isOwnerClosed(error))) {
+			if (
+				!timedOut &&
+				(sessionSignal.aborted || candidate.target.lifetime.signal.aborted || isOwnerClosed(error))
+			) {
 				return failure('target_unavailable')
 			}
 			const code: WorkbenchOpenEntryFailureCode = timedOut
@@ -596,6 +636,7 @@ export class WorkbenchRegistry {
 		return Object.freeze({
 			owner,
 			ownerSlot: owner.pluginInfo.nodeSlot,
+			lifetime: new AbortController(),
 			definition,
 			metadata,
 			entries,
@@ -924,26 +965,33 @@ export class WorkbenchRegistry {
 		return layoutEntries
 	}
 
-	private async runFactory(
+	private runFactory(
 		factory: (context: any) => RpcTarget | Promise<RpcTarget>,
 		context: WorkbenchViewOpenContext | WorkbenchAttachmentOpenContext,
 		lease: OpenedEntryLease,
 		publisher: string,
 	): Promise<RpcTarget> {
-		const pending = Promise.resolve()
-			.then(() => {
-				if (lease.signal.aborted) throw lease.signal.reason
-				return factory(context)
-			})
-			.then((target) => this.claimFreshRoot(target, publisher))
-		lease.trackPending(pending)
-		const target = await raceAbort(pending, lease.signal)
-		if (lease.signal.aborted) throw lease.signal.reason
-		lease.reserve(target)
-		return target
+		return this.invokeFactory(factory, context, lease, (value) =>
+			this.reserveApi(value, publisher, lease),
+		)
 	}
 
-	private claimFreshRoot(target: unknown, publisher: string): RpcTarget {
+	private invokeFactory<T>(
+		factory: (context: any) => unknown,
+		context: WorkbenchViewOpenContext | WorkbenchAttachmentOpenContext,
+		lease: OpenedEntryLease,
+		prepare: (value: unknown) => T,
+	): Promise<T> {
+		const pending = Promise.resolve()
+			.then(() => {
+				lease.signal.throwIfAborted()
+				return factory(context)
+			})
+			.then(prepare)
+		return raceAbort(pending, lease.signal)
+	}
+
+	private reserveApi(target: unknown, publisher: string, lease: OpenedEntryLease): RpcTarget {
 		if (!(target instanceof RpcTarget)) {
 			throw new InvalidWorkbenchTargetError(
 				`[workbench] ${publisher} factory must return a fresh RpcTarget from the host capnweb module; check its installed version and module resolution`,
@@ -955,6 +1003,7 @@ export class WorkbenchRegistry {
 			)
 		}
 		this.exportedRoots.add(target)
+		lease.reserve(target)
 		return target
 	}
 
@@ -972,6 +1021,7 @@ export class WorkbenchRegistry {
 	private withdraw(publication: PublishedTarget): void {
 		if (this.publicationsByContext.get(publication.owner) !== publication) return
 		this.publicationsByContext.delete(publication.owner)
+		publication.lifetime.abort(new Error('Workbench publication withdrawn'))
 		const byContext = this.publicationsBySlot.get(publication.ownerSlot)
 		byContext?.delete(publication.owner)
 		this.refreshActive(
@@ -1031,16 +1081,6 @@ export class OpenedEntryLease {
 				once: true,
 			})
 		}
-	}
-
-	trackPending(pending: Promise<RpcTarget>): void {
-		void pending.then(
-			(target): undefined => {
-				if (!this.active && target instanceof RpcTarget) disposeTarget(target)
-				return undefined
-			},
-			(_error): undefined => undefined,
-		)
 	}
 
 	reserve(target: RpcTarget): void {
@@ -1240,7 +1280,7 @@ function sameStrings(left: readonly string[], right: readonly string[]): boolean
 function failure(
 	code: WorkbenchOpenEntryFailureCode,
 	diagnosticId?: string,
-): WorkbenchOpenEntryResult {
+): WorkbenchInternalOpenEntryResult {
 	return Object.freeze({ ok: false, code, ...(diagnosticId ? { diagnosticId } : {}) })
 }
 

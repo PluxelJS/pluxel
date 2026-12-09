@@ -25,3 +25,14 @@ export {
 export { rewriteDtsText } from './plugins/rewriteDtsText.ts'
 export { assertBundleNoText } from './plugins/assertBundleNoText.ts'
 export { createPluginControlPlugin, type PluginControlPluginOptions } from '../control/plugin.ts'
+export { pluxelTargetsPlugin } from '../plugin-targets/plugin.ts'
+export {
+	analyzePluginTargets,
+	type PluginTargetAnalysis,
+	type Witness,
+} from '../plugin-targets/analysis.ts'
+export {
+	isCompatibleWithTarget,
+	parsePluginTargets,
+	type HostTarget,
+} from '@pluxel/core/plugin-targets'

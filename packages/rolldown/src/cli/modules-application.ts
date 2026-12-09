@@ -5,6 +5,7 @@ import { safeReadManifest } from '../workspace/manifest'
 import { applicationCatalogHash } from './application-hash'
 import { createDistributionManifest } from '../distribution'
 import { resolveWithOxc } from '../resolver/oxc'
+import { createTargetsPlugin } from '../plugin-targets/plugin'
 import { cp, mkdir } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { Plugin } from 'rolldown'
@@ -296,15 +297,18 @@ export default application;`
 		deps: { onlyBundle: false },
 		inputOptions: {
 			...pipeline.inputOptions,
-			external: (id) =>
-				!id.startsWith('@oxc-project/runtime/helpers/') &&
-				!id.startsWith('.') &&
-				!id.startsWith('#') &&
-				!isAbsolute(id) &&
-				!id.startsWith('\0'),
 			resolve: { conditionNames: ['node', 'import', 'module', 'production', 'default'] },
 		},
 		plugins: [
+			createTargetsPlugin(
+				'node',
+				(id) =>
+					!id.startsWith('@oxc-project/runtime/helpers/') &&
+					!id.startsWith('.') &&
+					!id.startsWith('#') &&
+					!isAbsolute(id) &&
+					!id.startsWith('\0'),
+			),
 			staticConfigEnvironmentDeclarationPlugin({
 				entry,
 				requireStaticPlugins: false,

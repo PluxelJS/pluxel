@@ -10,7 +10,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 ## 修改插件与应用
 
 - 在插件包运行 `pluxel lint`，从工作区运行时用 `--root <包目录>`。加 `--fix` 修复能从源码确定的声明与 peer，审阅 diff。需要选择兼容范围时查 `development/plugin-package.md`。
-- Plugin、Part、依赖与配置从 `plugin-development/index.md` 选择主题。公共契约和可恢复失败见 `plugin-development/contracts.md` 与 `plugin-development/better-result.md`。插件文件和持久化记录分别见 `plugin-development/fs.md`、`plugin-development/tinybase.md`。
+- Plugin、Part、依赖与配置从 `plugin-development/index.md` 选择主题。公共契约和可恢复失败见 `plugin-development/contracts.md` 与 `plugin-development/better-result.md`。插件文件和持久化记录分别见 `plugin-development/fs.md`、`plugin-development/state.md`。
 - 应用装配、服务安装与 Workbench 组合分别见 `host/configuration.md`、`host/services.md` 和 `workbench/composition.md`。查已安装插件的控制接口和类型材料用 `development/plugin-control.md`。
 - 验证插件依赖、配置与生命周期用真实 lowering 的 `@pluxel/test`，显式安装所需服务并释放 test host。见 `plugin-development/testing.md`。普通函数可直接测试。
 - 工具与服务见 `development/workspace-toolchain.md`，源码联调与归档 CI 见 `development/source-workspaces.md`。修改框架实现时按仓库 `AGENTS.md` 选择工程文档。

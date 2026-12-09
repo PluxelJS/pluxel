@@ -12,14 +12,16 @@ export {
 	type CallContextEntry,
 } from './internal/call-context'
 export type { ContextLogger } from './logger/LoggerService'
-export { TinyBaseError } from './tinybase/error'
+export { StateError } from './state/error'
 export type {
-	TinyBaseService,
-	TinyBaseHostService,
-	TinyBaseOptions,
-	TinyBaseIdentity,
-	TinyBaseStatus,
-} from './tinybase/types'
+	StateService,
+	StateInitial,
+	OpenStateOptions,
+	StateHostService,
+	StateOptions,
+	StateIdentity,
+	StateStatus,
+} from './state/types'
 export type { HostDocumentStorage } from './storage/documents'
 export { OutboundHttpError, type OutboundHttpErrorCode } from './http/admission'
 export type { OutboundFetch, OutboundHttpOptions, OutboundHttpRecords } from './http/types'
@@ -44,6 +46,8 @@ export type {
 	ConfigUpdate,
 	ConfigUpdateListener,
 	ConfigApplyFailure,
+	ConfigHandle,
+	ConfigPath,
 	ConfigSnapshot,
 	ConfigInputPatch,
 	PluginConfigChange,
@@ -131,6 +135,8 @@ export type { ServiceDefinitionAddress } from './services/definition'
 export {
 	CONFIG_SCHEMA,
 	secret,
+	type CompositeConfigSchema,
+	type ConfigSchemaCarrier,
 	type SecretInput,
 	type SecretSchema,
 } from './services/config/secret'

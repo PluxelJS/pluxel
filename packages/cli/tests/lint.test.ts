@@ -83,6 +83,14 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	const fixed = await read('package.json')
 	expect(JSON.parse(fixed)).toEqual({
 		...manifest,
+		pluxel: {
+			artifactRoot: 'output',
+			pluginPackages: {
+				'@fixture/extra': 'optional',
+				'@fixture/optional-install': 'optional',
+				'@fixture/shared': 'required',
+			},
+		},
 		dependencies: { lib: '^1.0.0' },
 		optionalDependencies: {},
 		devDependencies: {
@@ -253,3 +261,75 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 	const empty = await lint('--fix')
 	expect(empty.stdout).toContain('Verified 0 Plugin packages')
 }, 60000)
+
+it('repairs canonical i18n imports together with dependency declarations only on explicit request', async () => {
+	const imports: Record<string, unknown> = {
+		'#i18n': { default: './bridge.js' },
+		'#i18n/messages': null,
+		'#i18n/*': './custom/*.js',
+		'#keep': './internal.js',
+	}
+	const manifest = {
+		name: 'localized',
+		type: 'module',
+		exports: { '.': { '@pluxel/hmr': './plugin.ts', default: './dist/index.mjs' } },
+		imports,
+		devDependencies: { '@pluxel/core': '^1.1.0' },
+	}
+	const original = JSON.stringify(manifest, null, 2)
+	const plugin =
+		"import { BasePlugin, Plugin } from '@pluxel/core'; @Plugin() export class P extends BasePlugin {}"
+	const source = `import { m } from '#i18n/messages'; export const messages = m; ${plugin}`
+	await using tree = await createDiskFixture({
+		'package.json': original,
+		'project.inlang/settings.json': '{}',
+		'plugin.ts': source,
+	})
+	const root = tree.path
+	const scope = join(root, 'node_modules/@pluxel')
+	await mkdir(scope, { recursive: true })
+	await symlink(toolchain, join(scope, 'rolldown'))
+	const lint = (...args: string[]) => exec(process.execPath, [bin, 'lint', ...args], { cwd: root })
+	const file = join(root, 'package.json')
+	await expect(lint()).rejects.toThrow('imports["#i18n/*"]')
+	expect(await readFile(file, 'utf8')).toBe(original)
+	const { stdout } = await lint('--fix')
+	expect(stdout).toContain('- package.json["imports"]["#i18n/*"]')
+	expect(stdout).toContain('+ package.json["imports"]["#i18n/messages"]')
+	expect(stdout).toContain('+ package.json["peerDependencies"]["@pluxel/core"]')
+	const canonical = await readFile(file, 'utf8')
+	expect(JSON.parse(canonical)).toEqual({
+		...manifest,
+		imports: {
+			'#i18n': './.pluxel/i18n/index.js',
+			'#i18n/messages': './.pluxel/i18n/messages.js',
+			'#keep': './internal.js',
+		},
+		peerDependencies: { '@pluxel/core': '^1.1.0' },
+	})
+	await lint()
+	await lint('--fix')
+	expect(await readFile(file, 'utf8')).toBe(canonical)
+	expect(await readdir(root)).not.toContain('.pluxel')
+
+	await writeFile(join(root, 'plugin.ts'), source.replace('#i18n/messages', '#i18n/unsupported'))
+	await writeFile(join(root, 'project.inlang/paraglide.config.cts'), '')
+	await expect(lint('--fix')).rejects.toThrow(
+		/Unsupported i18n import[\s\S]*paraglide\.config\.cts/,
+	)
+	expect(await readFile(file, 'utf8')).toBe(canonical)
+
+	await tree.fsp.rm(tree.getPath('project.inlang'), { recursive: true })
+	await writeFile(join(root, 'plugin.ts'), source)
+	await expect(lint('--fix')).rejects.toThrow('settings.json')
+	expect(await readFile(file, 'utf8')).toBe(canonical)
+	await writeFile(
+		join(root, 'plugin.ts'),
+		`export type Messages = typeof import('#i18n/messages'); ${plugin}`,
+	)
+	await expect(lint('--fix')).rejects.toThrow('settings.json')
+	expect(await readFile(file, 'utf8')).toBe(canonical)
+	await writeFile(join(root, 'plugin.ts'), plugin)
+	await lint('--fix')
+	expect(JSON.parse(await readFile(file, 'utf8')).imports).toEqual({ '#keep': './internal.js' })
+}, 60_000)

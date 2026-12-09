@@ -2,7 +2,11 @@ import { assertDataObject } from './config-records'
 import type { ApplicationEnvironment, PortableApplication } from './application'
 import { captureEnv, startApplicationRoot } from './embedded-application'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
-import { snapshotWorkerCoreFacilitiesConfig } from '@pluxel/core/internal'
+import {
+	requireStateHost,
+	snapshotWorkerCoreFacilitiesConfig,
+	type CoreStorage,
+} from '@pluxel/core/internal'
 import { createScriptScope } from './agent/sdk'
 import type { PluginApplyReport } from './coordinator'
 import type { ScriptSdk } from './agent/sdk-types'
@@ -33,6 +37,14 @@ type StreamingEventOptions = Readonly<{
 	ctx: EventContext
 	signal: AbortSignal
 	responseBody: 'scope'
+}>
+
+export type WorkerHostOptions = Readonly<{
+	/**
+	 * Document namespaces for this Worker deployment. Omit for root-local session storage.
+	 * Read native bindings when a document operation runs inside the current event.
+	 */
+	documents?: CoreStorage['documents']
 }>
 
 export interface WorkerHost extends AsyncDisposable {
@@ -82,11 +94,24 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
-export function createWorkerHost(application: PortableApplication<WorkerCoreConfig>): WorkerHost {
+export function createWorkerHost(
+	application: PortableApplication<WorkerCoreConfig>,
+	options: WorkerHostOptions = {},
+): WorkerHost {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
+	if (arguments.length > 2)
+		throw new TypeError('[host] createWorkerHost expects an application and optional options')
 
-	if (arguments.length !== 1)
-		throw new TypeError('[host] createWorkerHost expects one application factory')
+	assertDataObject(options, 'WorkerHost options', ['documents'])
+	const documents = options.documents
+	if (
+		documents !== undefined &&
+		(!documents ||
+			typeof documents.documents !== 'function' ||
+			typeof documents.documentRetention !== 'function')
+	) {
+		throw new TypeError('[host] WorkerHost documents requires documents() and documentRetention()')
+	}
 	const roots = new Set<Resident>()
 	let current: Resident | undefined
 	let pending: Resident | undefined
@@ -117,7 +142,11 @@ export function createWorkerHost(application: PortableApplication<WorkerCoreConf
 			events: new Set(),
 			retired: false,
 			ready: Promise.resolve().then(() =>
-				startApplicationRoot(application, snapshotWorkerCoreFacilitiesConfig, env),
+				startApplicationRoot(
+					application,
+					(input) => snapshotWorkerCoreFacilitiesConfig(input, documents),
+					env,
+				),
 			),
 		}
 		const previous = pending
@@ -203,7 +232,11 @@ export function createWorkerHost(application: PortableApplication<WorkerCoreConf
 						if (root.retired && root.events.size === 0) await destroy(root)
 					},
 				}
-				await scope?.dispose()
+				try {
+					await scope?.dispose()
+				} finally {
+					if (root.host) await requireStateHost(root.host.ctx).flushPending()
+				}
 			} finally {
 				completion.resolve()
 			}
@@ -335,5 +368,5 @@ function retainResponseBody(
 	return wrapped
 }
 
-export { defineHostApplication } from './application'
-export { fromEnv, fromSecret, plugin, InputBindingError } from './bindings'
+export { defineHostApplication, plugin } from './application'
+export { fromEnv, fromSecret, InputBindingError } from './bindings'

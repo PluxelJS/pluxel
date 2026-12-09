@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Center, Stack, Text, Title } from '@mantine/core'
 import { EmptyState } from '../../../components'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'

@@ -17,13 +17,89 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 
 ### 重开后还要保留什么
 
-Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复插件的启停选择和配置，可给 顶层 `document` 接入平台持久存储，或将 Host 的文档目录挂载到持久介质。Cloudflare 默认只在当前根内保留文档。isolate 回收没有可靠的关闭回调，需跨 isolate 恢复的数据应在业务操作完成前提交到持久服务。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
+Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复插件的启停选择和配置，可给顶层 `document` 接入平台持久存储，或将 Host 的文档目录挂载到持久介质。Cloudflare 默认只在当前根内保留文档，可以接入持久文档适配器。[保存配置和运行策略](./configuration.md#保存配置和运行策略)
 
 插件保存自己的文件、状态或凭据时，可在首次使用时声明持久性要求。
 
 - 文件用 `await ctx.fs({ durable: true, writable: true })`。缺少持久挂载时得到 `ENOTSUP`，只读挂载得到 `EROFS`。Cloudflare 的 `ctx.fs()` 也会以 `ENOTSUP` 拒绝。[文件系统](../plugin-development/fs.md)
-- 结构化状态用 `await ctx.tinybase.open({ durable: true })`。会话后端得到 `DURABILITY_UNAVAILABLE`。写入后可用 `flush()` 等待后端确认。[TinyBase](../plugin-development/tinybase.md)
+- 结构化状态用 `await ctx.state.open(initial, { durable: true })`。会话后端得到 `DURABILITY_UNAVAILABLE`。用 `ctx.state.flush()` 等待后端确认。[插件状态](../plugin-development/state.md)
 - 部署凭据可选择只读 bindings，修改绑定记录得到 `READ_ONLY`。Node 或嵌入式插件需要保留自己写入的加密凭据时，给 Vault 数据目录挂载持久后端，在 `zenfs.durableMounts` 声明该挂载，并设置 `coreConfig.vault.durable: true`。[Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
+
+## Cloudflare 持久文档
+
+通过 `createWorkerHost(application, { documents })` 选择持久文档适配器。适配器用 `documents(directory, maxBytes?)` 为 Core 分配命名空间，提供 `getText(key)`、`put(key, body)`、`stat(key)`。只有文档缺失时返回 `undefined`，写入结束时确认整份文本。跨重开保留的目录由 `documentRetention(directory)` 返回 `'declared-durable'`。`WorkerHost.run()` 的 `env` 仍是部署字符串，原生绑定在适配器实际执行 I/O 时读取。以下示例沿用已声明的 `application` 和 Worker 类型中声明的绑定。[Cloudflare 全局绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/#importing-env-as-a-global)
+
+### Workers KV
+
+```ts
+import { env } from 'cloudflare:workers'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
+
+const worker = createWorkerHost(application, {
+	documents: {
+		documentRetention: () => 'declared-durable',
+		documents(directory) {
+			const keyFor = (key: string) => `my-app/${directory}/${key}`
+			const getText = async (key: string) => (await env.KV.get(keyFor(key))) ?? undefined
+			return {
+				getText,
+				put: (key, body) => env.KV.put(keyFor(key), body),
+				async stat(key) {
+					return (await getText(key)) === undefined ? undefined : {}
+				},
+			}
+		},
+	},
+})
+```
+
+KV 适合低频更新的偏好，跨地点读取是最终一致的。同一个 key 每秒最多写入一次，含首次保存和后台写入。需要更频繁写入同一文档时可选 D1 或 Durable Object Storage。[Workers KV 写入限制](https://developers.cloudflare.com/kv/api/write-key-value-pairs/#limits-to-kv-writes-to-the-same-key)
+
+### 共享 D1 表
+
+部署时创建一张应用系统表，按目录和 key 保存完整快照。以适合所选后端的字节数设置 `coreConfig.state.maxSnapshotBytes`。
+
+```sql
+CREATE TABLE pluxel_documents (
+  namespace TEXT NOT NULL,
+  key TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+```
+
+```ts
+import { env } from 'cloudflare:workers'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
+
+const worker = createWorkerHost(application, {
+	documents: {
+		documentRetention: () => 'declared-durable',
+		documents(directory) {
+			const namespace = 'my-app/' + directory
+			const getText = async (key: string) =>
+				(await env.DB.prepare('SELECT body FROM pluxel_documents WHERE namespace = ? AND key = ?')
+					.bind(namespace, key)
+					.first<string>('body')) ?? undefined
+			return {
+				getText,
+				async put(key, body) {
+					await env.DB.prepare(
+						'INSERT INTO pluxel_documents(namespace, key, body) VALUES (?, ?, ?) ON CONFLICT(namespace, key) DO UPDATE SET body = excluded.body',
+					)
+						.bind(namespace, key, body)
+						.run()
+				},
+				async stat(key) {
+					return (await getText(key)) === undefined ? undefined : {}
+				},
+			}
+		},
+	},
+})
+```
+
+普通请求释放事件作用域后等待活跃 writer 排空。流式响应保持作用域至流完成、出错或取消，`waitUntil()` 保留收尾 I/O。需要在发回业务成功前确认写入时，应在命令内等待 `ctx.state.flush()`。多个 isolate 的内存快照各自独立，完整文档以最后成功的提交为准。需要跨 isolate 协调更新时，使用数据库事务或由单个 Durable Object 拥有写入。[D1 Workers Binding](https://developers.cloudflare.com/d1/worker-api/) · [D1 限额](https://developers.cloudflare.com/d1/platform/limits/)
 
 ## 开发与交付
 
@@ -33,7 +109,9 @@ Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复
 
 - Node 的 modules 加载器可在下次启动扫描已安装的模块。托管 Node 服务可显式接入 Vite 在线消费来源。[动态来源](./configuration.md#动态来源)
 - Rust/LLRT 示例把可信的本地插件文件装入应用目录，关闭 Host 并排空 VM，再在同一 Rust 进程创建新 VM 读取插件。构建和安装步骤见 `projects/host-llrt/README.md`。
-- Expo 的 Android 示例通过系统文件选择器安装可信的独立制品，由 Hermes 在 JS 运行时重载后读取。应用私有目录保存安装包，插件的会话文件和 TinyBase 快照仍使用示例的内存后端。构建和安装步骤见 `projects/host-expo/README.md`。
+- Expo 的 Android 示例通过系统文件选择器安装可信的独立制品，由 Hermes 在 JS 运行时重载后读取。应用私有目录保存安装包，插件的会话文件和托管状态快照仍使用示例的内存后端。构建和安装步骤见 `projects/host-expo/README.md`。
+
+Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.targets`。使用 Vite 构建其他宿主时，从 `@pluxel/rolldown/vite` 导入 `pluxelTargetsPlugin`，在 Dedicated Worker 的 `worker.plugins` 注册 `pluxelTargetsPlugin({ target: 'embedded' })`，在 workerd 的 Vite environment 注册 `pluxelTargetsPlugin({ target: 'cloudflare' })`。Rolldown 配置可从 `@pluxel/rolldown/plugins` 导入同一插件。不兼容的直接或传递依赖会在解析时返回从应用入口出发的引用链。声明的消费者是应用构建和安装预检。[插件目标平台](../development/plugin-package.md#插件目标平台)
 
 ## 发布前确定哪些输入
 
@@ -42,10 +120,10 @@ Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复
 | 公开规则、模板、字典             | 直接导入 TS、JSON 或静态资源                                           | 随版本更新，查询无需打开文件或 Store                                                                     |
 | 普通部署配置                     | 插件用 `configs.use()` 声明 schema，应用在节点或 fork 上映射环境变量名 | Host 在创建根时解码，再按节点的配置优先级采用                                                            |
 | 部署凭据                         | 应用用 `fromEnv()` 声明配置路径、私有 Vault 键和变量名                 | 部署方提供实际值，Host 校验后注入只读记录                                                                |
-| 可修改的初值，如默认主题         | 插件创建带初值的 Store，交给 `ctx.tinybase.open(store)`                | 首次无快照时采用初值。已有快照时恢复完整内容，包括用户保存的空 Store                                     |
+| 可修改的初值，如默认主题         | 插件将默认 JSON 值传给 `ctx.state.open(initial)`                       | 首次无快照时采用初值。已有快照时恢复完整内容，包括用户保存的空 Store                                     |
 | 运行中产生的偏好、游标、业务记录 | 确定数据需要保留多久                                                   | 可重建的数据可放在会话存储中。需跨重启恢复时使用持久后端，多个实例协调写入时使用具有相应一致性保证的服务 |
 
-Pluxel 的 standalone 和 modules 应用构建会从源码读取节点、fork 及绑定映射，校验记录键、环境名与 schema 路径，并将部署变量的名称和说明写入发行目录的 `.env.example`。插件清单和映射须能静态解析，无法解析时构建报错。构建机无需持有实际凭据。使用 Vite 构建浏览器或 Cloudflare Worker 时，由应用显式传入部署值。发给浏览器的值对终端用户可见，服务端 token 应留在服务端。 [部署绑定](./configuration.md#绑定部署环境与-json-文件) · [TinyBase 初值与恢复](../plugin-development/tinybase.md#打开并使用原生-store)
+Pluxel 的 standalone 和 modules 应用构建会从源码读取节点、fork 及绑定映射，校验记录键、环境名与 schema 路径，并将部署变量的名称和说明写入发行目录的 `.env.example`。插件清单和映射须能静态解析，无法解析时构建报错。构建机无需持有实际凭据。使用 Vite 构建浏览器或 Cloudflare Worker 时，由应用显式传入部署值。发给浏览器的值对终端用户可见，服务端 token 应留在服务端。 [部署绑定](./configuration.md#绑定部署环境与-json-文件) · [插件状态初值与恢复](../plugin-development/state.md#打开并使用原生-store)
 
 ## 移植到新的 JS 引擎
 
@@ -58,7 +136,7 @@ Host 与插件须使用同一份框架运行时。按目标引擎打包宿主，
 | 调用与停止插件              | 定时器、`AbortController`、`AbortSignal.any()`。嵌入式宿主须驱动 Promise 任务队列，在释放引擎前等待已接纳的调用和 Host 关闭。Cloudflare 接纳事件需要 `Promise.withResolvers()`                                                                        |
 | `ctx.fetch`、`ctx.wretch`   | URL、Headers、Request、Response、DOMException、`signal.throwIfAborted()` 和可取消的 Fetch。Wretch 的 GET 也需要全局 FormData。并发排队用到 `Promise.withResolvers()`，计时用到 `performance.now()`。限制 origin 时，传输必须遵守 `redirect: 'manual'` |
 | `ctx.logger`                | 配置 LogTape 的 sink 和级别，在真实输出端检查插件日志。同一份 LogTape 运行时同时只允许一个根托管其配置                                                                                                                                                |
-| 文件与 TinyBase 快照        | 提供所需 ZenFS 后端或文档存储。快照使用 UTF-8 和 `queueMicrotask`。验收持久介质时，写入后关闭并重开 Host，读回原值                                                                                                                                    |
+| 文件与托管状态快照          | 提供所需 ZenFS 后端或文档存储。快照使用 UTF-8 和 `queueMicrotask`。验收持久介质时，写入后关闭并重开 Host，读回原值                                                                                                                                    |
 | 加密 Vault                  | 可写文件、UTF-8、`crypto.getRandomValues()`、WebCrypto AES-GCM 的 `importKey`、`encrypt`、`decrypt` 及 age 的运行依赖。内嵌加密包使用 age 与部署身份，无需文件能力。绑定点查直接走内存                                                                |
 
 LLRT 示例在加载应用前补齐英文 Intl。该示例使用的 LLRT v0.9.0-beta 在取消从现有 signal 创建的 Request 时，监听器可能已触发而 `request.signal.aborted` 仍为 `false`。可直接调用 `ctx.fetch(url, { signal })`。Expo 示例补齐安全随机数、UUID 和资源释放 Symbol，设备上的 HTTP 验收另需覆盖取消、响应流和跨 origin 重定向。移动端示例使用 Android release 和注入的测试传输。分别见 `projects/host-llrt/src/bootstrap.ts` 和 `projects/host-expo/src/run.ts`。

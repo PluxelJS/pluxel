@@ -8,7 +8,7 @@ import {
 	type PluginHost,
 } from './host'
 
-export type HostOptions = Omit<EmbeddedHostOptions, 'coreConfig'> &
+export type HostOptions = Omit<EmbeddedHostOptions<false>, 'coreConfig'> &
 	Readonly<{
 		coreConfig?: Omit<CoreFacilitiesConfig, 'http'> &
 			Readonly<{
@@ -49,5 +49,5 @@ export type { HostInputMode } from './input-mode'
 export type { HostPersistenceResult, HostPersistenceRetention } from './persistence'
 export type { HostDocumentStorage, HostDocumentOptions } from './document-storage'
 
-export { defineHostApplication } from './application'
-export { fromEnv, fromSecret, plugin, InputBindingError } from './bindings'
+export { defineHostApplication, plugin } from './application'
+export { fromEnv, fromSecret, InputBindingError } from './bindings'

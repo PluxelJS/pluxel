@@ -64,7 +64,7 @@ export async function inspectHost(
 		second.visits !== first.visits + 1 ||
 		second.generation !== first.generation
 	)
-		throw new Error('The Provider did not retain the TinyBase counter across calls')
+		throw new Error('The Provider did not retain the managed counter across calls')
 
 	return { capabilities, first, second }
 }

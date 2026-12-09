@@ -1,4 +1,15 @@
 import { createModulesApplicationConfig } from './cli/modules-application'
+export { pluxelTargetsPlugin } from './plugin-targets/plugin'
+export {
+	analyzePluginTargets,
+	type PluginTargetAnalysis,
+	type Witness,
+} from './plugin-targets/analysis'
+export {
+	isCompatibleWithTarget,
+	parsePluginTargets,
+	type HostTarget,
+} from '@pluxel/core/plugin-targets'
 import type { CommandSdkOptions } from './commands/sdk'
 import type { TsdownPlugin, TsdownPluginOption, UserConfig } from 'vite-plus/pack'
 import {

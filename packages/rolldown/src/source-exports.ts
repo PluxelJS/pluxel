@@ -21,6 +21,7 @@ export function readSourceExportEntries(
 	packageRoot: string,
 	error: (message: string) => never,
 	explicitJavaScript = true,
+	conditions?: readonly string[],
 ): Map<string, string> {
 	const entries = new Map<string, string>()
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -31,7 +32,11 @@ export function readSourceExportEntries(
 			error('[pluxel:plugin-package] package exports must be an explicit subpath map')
 		// A known Plugin package also validates unconditional JS exports. Modules output
 		// requires source opt-in for JS so built defaults do not become compilation inputs.
-		const source = readSourceCondition(target, explicitJavaScript && typeof target === 'string')
+		const source = readSourceCondition(
+			target,
+			explicitJavaScript && (typeof target === 'string' || conditions !== undefined),
+			conditions,
+		)
 		if (!source) continue
 		if (!source.startsWith('./'))
 			error(`[pluxel:plugin-package] public source export must be package-relative: ${subpath}`)
@@ -40,20 +45,35 @@ export function readSourceExportEntries(
 	return entries
 }
 
-export function readSourceCondition(value: unknown, explicitSource = false): string | undefined {
+export function readSourceCondition(
+	value: unknown,
+	explicitSource = false,
+	conditions?: readonly string[],
+): string | undefined {
 	if (typeof value === 'string') {
 		if (/\.d\.[cm]?tsx?$/.test(value)) return undefined
 		const extension = explicitSource ? /\.(?:[cm]?[jt]s|[jt]sx)$/ : /\.(?:[cm]?ts|tsx)$/
 		return extension.test(value) ? value : undefined
 	}
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+	if (!value || typeof value !== 'object') return undefined
+	if (Array.isArray(value)) {
+		if (!conditions) return undefined
+		for (const item of value) {
+			const nested = readSourceCondition(item, explicitSource, conditions)
+			if (nested) return nested
+		}
+		return undefined
+	}
 	const record = value as Record<string, unknown>
 	for (const key of ['@pluxel/hmr', '@pluxel/source', 'development']) {
-		const nested = readSourceCondition(record[key], true)
+		const nested = readSourceCondition(record[key], true, conditions)
 		if (nested) return nested
 	}
-	for (const key of ['import', 'default']) {
-		const nested = readSourceCondition(record[key], explicitSource)
+	const keys = conditions
+		? Object.keys(record).filter((key) => conditions.includes(key))
+		: ['import', 'default']
+	for (const key of keys) {
+		const nested = readSourceCondition(record[key], explicitSource, conditions)
 		if (nested) return nested
 	}
 	return undefined

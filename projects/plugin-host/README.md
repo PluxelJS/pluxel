@@ -161,7 +161,7 @@ imports in Native, renders Takumi/HeroUI PNG, Markdown with Typst mathematics an
 
 `src/bot-lab/` 用四个真实 Plugin 验证多个插件共用一个业务列表：
 
-- 三个来源插件各自管理本节点的 TinyBase Store，通过 constructor 依赖工作区插件，在 `init()` 注册来源并返回注销函数。
+- 三个来源插件各自使用 `ctx.state` 管理本节点的运行状态，通过 constructor 依赖工作区插件，在 `init()` 注册来源并返回注销函数。
 - `BotWorkspacePlugin` 统一发布首页、左侧 View 列表、参数化机器人文档、右侧来源状态和底部工作区事件。
 - 列表和文档通过 Workbench RPC 与 `watch()` 读取数据；保存调用绑定 `source + bot` 的独立 target，并检查版本。
 - 不同来源都包含名为“客服助手”、ID 为 `support` 的机器人。搜索、业务分组、标签切换和独立草稿可用来验证身份隔离。

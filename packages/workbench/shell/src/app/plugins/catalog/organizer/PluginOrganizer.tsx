@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { CatalogTooltip } from '../components/CatalogTooltip'
 /** Plugin catalog layout, selection, filtering and drag-and-drop organization. */
 

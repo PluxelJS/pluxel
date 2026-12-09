@@ -44,6 +44,24 @@ class Configured extends BasePlugin {
 	}
 }
 
+it.each(['json', 'binary'] as const)(
+	'rejects newline trimming for %s files at declaration',
+	(format) => {
+		expect(() => fromFile('input', { format, trimTrailingNewline: false } as never)).toThrow(
+			expect.objectContaining({ code: 'INVALID_BINDING' }),
+		)
+	},
+)
+
+it('requires a defined portable value when declaring an in-memory credential', () => {
+	expect(() => fromSecret(undefined as never)).toThrow(
+		expect.objectContaining({ code: 'INVALID_BINDING' }),
+	)
+	expect(() => fromSecret({ tokens: [fromEnv('TOKEN')] } as never)).toThrow(/symbol key/)
+	expect(fromSecret(null).value).toBeNull()
+	expect(fromSecret('').value).toBe('')
+})
+
 it('merges layers and derives env/JSON/text transports while isolating credential values', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-config-inputs-'))
 	try {
@@ -127,7 +145,7 @@ it('rejects literal credentials, embedded file inputs and missing required env w
 	).rejects.toMatchObject({ code: 'LITERAL_SECRET_IN_CONFIG', path: ['bots', 'ops', 'token'] })
 	await expect(
 		createEmbeddedHost({
-			plugins: [plugin(Configured, { config: fromFile('config.json') })],
+			plugins: [plugin(Configured, { config: fromFile('config.json') }) as never],
 		}),
 	).rejects.toMatchObject({ code: 'INVALID_BINDING' })
 	await expect(

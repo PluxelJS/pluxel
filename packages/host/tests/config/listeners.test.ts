@@ -247,7 +247,7 @@ class RichOwner extends BasePlugin {
 	removeChild(expectedManagedRevision: string) {
 		return this.configs.patch(
 			richConfig,
-			{ remove: [['delivery', 'target']] },
+			{ remove: [['delivery', 'target'] as never] },
 			{ expectedManagedRevision },
 		)
 	}

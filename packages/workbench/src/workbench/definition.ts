@@ -1,4 +1,5 @@
 import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
+import type { ReadonlyStore, Subscription } from '@pluxel/core/store'
 import type { GenericSchema, GenericSchemaAsync, InferOutput } from 'valibot'
 import type { RpcTarget } from 'capnweb'
 import type { WorkbenchEntryLink } from './client-protocol.ts'
@@ -34,6 +35,7 @@ const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'constructor', 'prototype', 't
 
 declare const apiType: unique symbol
 declare const consumerApiType: unique symbol
+declare const stateType: unique symbol
 declare const declarationType: unique symbol
 declare const definitionType: unique symbol
 declare const definedEntryType: unique symbol
@@ -78,10 +80,12 @@ type DescriptorBrand<
 	readonly [consumerApiType]: (value: ConsumerApi) => ConsumerApi
 }
 
-export type WorkbenchView<Api extends RpcTarget> = Readonly<{
+export type WorkbenchView<Api extends RpcTarget, State = never> = Readonly<{
 	kind: 'view'
 	renderer: string
 	placement: WorkbenchPlacement
+	/** @internal Invariant state type, present only in the TypeScript descriptor. */
+	[stateType]: (value: State) => State
 }> &
 	DescriptorBrand<Api>
 
@@ -151,6 +155,14 @@ export type WorkbenchDescriptorConsumerApi<Descriptor> =
 			: never
 		: never
 
+/** @internal Extracts the View state brand, including `never` for API-only Views. */
+export type WorkbenchDescriptorState<Descriptor> =
+	Descriptor extends Readonly<{
+		[stateType]: (value: infer State) => unknown
+	}>
+		? State
+		: never
+
 export type WorkbenchEntryMap = Readonly<Record<string, WorkbenchEntry>>
 
 export type WorkbenchDefinition<Entries extends WorkbenchEntryMap> = Readonly<{
@@ -188,6 +200,19 @@ export type WorkbenchAttachmentOpenContext = WorkbenchViewOpenContext &
 export type WorkbenchTargetFactory<Api extends RpcTarget> = (
 	context: WorkbenchViewOpenContext,
 ) => Api | Promise<Api>
+
+// Store and ReadonlyStore have distinct private atoms upstream. Accept their common read surface.
+type StoreReader<State> = Pick<ReadonlyStore<State>, 'state' | 'get' | 'subscribe'>
+
+type ViewBinding<Api extends RpcTarget, State> = [State] extends [never]
+	? Api
+	: Readonly<
+			{ store: StoreReader<State> } & ([Api] extends [never] ? { api?: never } : { api: Api })
+		>
+
+type ViewFactory<Api extends RpcTarget, State> = (
+	context: WorkbenchViewOpenContext,
+) => ViewBinding<Api, State> | Promise<ViewBinding<Api, State>>
 
 export type WorkbenchAttachmentTargetFactory<Api extends RpcTarget> = (
 	context: WorkbenchAttachmentOpenContext,
@@ -236,12 +261,19 @@ type WorkbenchContentActionHandlers<Slots extends WorkbenchContentSlotMap> = Rea
 export type WorkbenchContentBinding<Slots extends WorkbenchContentSlotMap> = ([
 	WorkbenchContentDataKey<Slots>,
 ] extends [never]
-	? Readonly<{ load?: never; subscribe?: never }>
-	: Readonly<{
-			load(): WorkbenchContentDataValues<Slots> | Promise<WorkbenchContentDataValues<Slots>>
-			/** Subscribe before the first load; this open owns and releases the returned subscription. */
-			subscribe?(changed: () => void): Disposable | (() => void)
-		}>) &
+	? Readonly<{ load?: never; subscribe?: never; store?: never }>
+	:
+			| Readonly<{
+					load(): WorkbenchContentDataValues<Slots> | Promise<WorkbenchContentDataValues<Slots>>
+					/** Subscribe before the first load. This open releases the returned subscription. */
+					subscribe?(changed: () => void): Disposable | (() => void) | Subscription
+					store?: undefined
+			  }>
+			| Readonly<{
+					store: StoreReader<WorkbenchContentDataValues<Slots>>
+					load?: undefined
+					subscribe?: undefined
+			  }>) &
 	([WorkbenchContentActionKey<Slots>] extends [never]
 		? Readonly<{ actions?: never }>
 		: Readonly<{ actions: WorkbenchContentActionHandlers<Slots> }>)
@@ -252,7 +284,7 @@ export type WorkbenchContentFactory<Slots extends WorkbenchContentSlotMap> = (
 
 type BindingFor<Entry extends WorkbenchEntry> =
 	Entry extends Readonly<{ kind: 'view' }>
-		? WorkbenchTargetFactory<WorkbenchDescriptorApi<Entry>>
+		? ViewFactory<WorkbenchDescriptorApi<Entry>, WorkbenchDescriptorState<Entry>>
 		: Entry extends Readonly<{ kind: 'attachment' }>
 			? WorkbenchAttachmentTargetFactory<WorkbenchDescriptorApi<Entry>>
 			: Entry extends Readonly<{ kind: 'attachment-placement' }>
@@ -422,16 +454,16 @@ function action(input?: {
 	return slot
 }
 
-function view<Api extends RpcTarget>(input: {
+function view<Api extends RpcTarget, State = never>(input: {
 	renderer: string
 	placement: WorkbenchPlacementInput
-}): WorkbenchView<Api> {
+}): WorkbenchView<Api, State> {
 	assertExactKeys('view', input, ['renderer', 'placement'])
 	return descriptor({
 		kind: 'view',
 		renderer: parseWorkbenchSourcePath('renderer', input.renderer),
 		placement: parseWorkbenchPlacement(input.placement),
-	}) as WorkbenchView<Api>
+	}) as WorkbenchView<Api, State>
 }
 
 function content(input: {

@@ -6,6 +6,7 @@ import {
 	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
+	type ConfigSchemaCarrier,
 	type CoreFacilitiesConfig,
 	type PluginConstructor,
 	type PluginDefinitionAddress,
@@ -25,7 +26,6 @@ import type {
 	HostConfigDeclaration,
 	InputValueRef,
 } from './input-refs'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { snapshotNodeInputs, type NodeInputs } from './input-bindings'
 import {
 	assertDataObject,
@@ -45,17 +45,26 @@ import type {
 } from './policy'
 import { snapshotHostPolicy, snapshotPolicyArray, type ResolvedHostPolicy } from './policy-input'
 
-type ConfigLayers<Object = HostConfigDeclaration> =
-	| Object
-	| FileValueRef
-	| readonly (Object | FileValueRef)[]
-export type HostPluginNodeOptions<Declaration = HostConfigDeclaration> = Readonly<{
+type FileLayer<AllowFile extends boolean> = AllowFile extends false
+	? never
+	: FileValueRef<'auto' | 'json'>
+type ConfigLayers<Declaration, AllowFile extends boolean> = [Declaration] extends [never]
+	? never
+	: Declaration | FileLayer<AllowFile> | readonly (Declaration | FileLayer<AllowFile>)[]
+type VaultInputRef<AllowFile extends boolean> = AllowFile extends false
+	? Exclude<InputValueRef, FileValueRef>
+	: InputValueRef
+
+export type HostPluginNodeOptions<
+	Declaration = HostConfigDeclaration,
+	AllowFile extends boolean = boolean,
+> = Readonly<{
 	autoStart?: boolean
-	config?: ConfigLayers<Declaration>
+	config?: ConfigLayers<Declaration, AllowFile>
 	configMode?: HostInputMode
 	policyMode?: HostInputMode
 	startTimeoutMs?: number
-	vault?: Readonly<Record<string, InputValueRef>>
+	vault?: Readonly<Record<string, VaultInputRef<AllowFile>>>
 	dependencyOverrides?: readonly Pick<
 		HostDependencyOverrideChoice,
 		'requirementAddress' | 'providerAddress'
@@ -71,21 +80,40 @@ type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides
 type WithForks<Node> = Node &
 	Readonly<{ forks?: Readonly<Record<string, HostPluginForkOptions<Node>>> }>
 
-export type HostPluginNodeOptionsFor<P extends PluginConstructor> = WithForks<
+type PluginNodeOptionsFor<P extends PluginConstructor, AllowFile extends boolean> = WithForks<
 	HostPluginNodeOptions<
-		P extends { readonly [CONFIG_SCHEMA]: infer S extends StandardSchemaV1 }
-			? ConfigDeclarationInput<S>
-			: HostConfigDeclaration
+		P extends ConfigSchemaCarrier
+			? ConfigDeclarationInput<P[typeof CONFIG_SCHEMA], AllowFile>
+			: HostConfigDeclaration<AllowFile>,
+		AllowFile
 	>
 >
+export type PortablePluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<
+	P,
+	false
+>
+export type HostPluginNodeOptionsFor<P extends PluginConstructor> = PluginNodeOptionsFor<P, true>
+
 declare const PLUGIN_DECLARATION: unique symbol
+declare const PLUGIN_USES_FILE: unique symbol
 const declarations = new WeakSet<object>()
-export type HostPluginDeclaration<P extends PluginConstructor = PluginConstructor> =
-	WithForks<HostPluginNodeOptions> & Readonly<{ plugin: P; [PLUGIN_DECLARATION]: true }>
+export type HostPluginDeclaration<
+	P extends PluginConstructor = PluginConstructor,
+	UsesFile extends boolean = boolean,
+> = WithForks<HostPluginNodeOptions> &
+	Readonly<{ plugin: P; [PLUGIN_DECLARATION]: true; [PLUGIN_USES_FILE]?: UsesFile }>
 
 export function plugin<P extends PluginConstructor>(
 	target: P,
-	options?: HostPluginNodeOptionsFor<NoInfer<P>>,
+	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
+): HostPluginDeclaration<P, false>
+export function plugin<P extends PluginConstructor>(
+	target: P,
+	options: HostPluginNodeOptionsFor<NoInfer<P>>,
+): HostPluginDeclaration<P, true>
+export function plugin<P extends PluginConstructor>(
+	target: P,
+	options?: object,
 ): HostPluginDeclaration<P> {
 	if (typeof target !== 'function')
 		throw new TypeError('[host] plugin() requires a Plugin constructor')
@@ -98,19 +126,21 @@ export function plugin<P extends PluginConstructor>(
 export type HostPluginNodesDeclaration<Node = HostPluginNodeOptions> = WithForks<Node> &
 	Readonly<{ definition: PluginDefinitionAddress }>
 
-export type HostDeclarations<Node = HostPluginNodeOptions> = Readonly<{
+export type HostDeclarations<AllowFile extends boolean = boolean> = Readonly<{
 	name?: string
 	document?: false | HostDocumentOptions
 	vaultInventory?: readonly VaultMetadataScope[]
-	plugins?: readonly HostPluginDeclaration[]
-	pluginNodes?: readonly HostPluginNodesDeclaration<Node>[]
+	plugins?: readonly HostPluginDeclaration<PluginConstructor, AllowFile>[]
+	pluginNodes?: readonly HostPluginNodesDeclaration<
+		HostPluginNodeOptions<HostConfigDeclaration<AllowFile>, AllowFile>
+	>[]
 	services?: readonly HostService[]
 	coreConfig?: CoreFacilitiesConfig
 	policy?: HostPolicyOptions
 	config?: HostConfigOptions
 }>
 
-export type HostOptions = HostDeclarations &
+export type HostOptions<AllowFile extends boolean = boolean> = HostDeclarations<AllowFile> &
 	Readonly<{
 		env?: Readonly<Record<string, string | undefined>>
 	}>

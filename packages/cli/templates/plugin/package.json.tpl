@@ -9,6 +9,23 @@
 		".": {
 			"@pluxel/hmr": "./src/{{pluginName}}.ts",
 			"default": "./dist/index.mjs"
+		},
+		"./control": {
+			"types": "./dist/control/index.d.mts",
+			"import": "./dist/control/index.mjs",
+			"default": "./dist/control/index.mjs"
+		},
+		"./package.json": "./package.json"
+	},
+	"publishConfig": {
+		"exports": {
+			".": "./dist/index.mjs",
+			"./control": {
+				"types": "./dist/control/index.d.mts",
+				"import": "./dist/control/index.mjs",
+				"default": "./dist/control/index.mjs"
+			},
+			"./package.json": "./package.json"
 		}
 	},
 	"engines": {
@@ -18,6 +35,12 @@
 		"dist",
 		"!**/*.map"
 	],
+	"pluxel": {
+		"artifactRoot": "dist",
+		"nodeArtifacts": true,
+		"workbenchArtifacts": true,
+		"control": "./dist/control/manifest.json"
+	},
 	"scripts": {
 		"setup": "pluxel workspace setup",
 		"hooks:install": "hk install",

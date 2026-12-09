@@ -2,7 +2,7 @@ import {
 	BasePlugin,
 	formatPluginNodeReference,
 	Plugin,
-	TinyBaseError,
+	StateError,
 	type PluginContext,
 } from '@pluxel/core'
 import { VaultError } from '@pluxel/core/vault'
@@ -31,10 +31,10 @@ async function checkVault(ctx: PluginContext) {
 
 async function checkDurableState(ctx: PluginContext) {
 	try {
-		await ctx.tinybase.open({ durable: true })
+		await ctx.state.open({}, { durable: true })
 		return 'opened' as const
 	} catch (error) {
-		if (error instanceof TinyBaseError && error.code === 'DURABILITY_UNAVAILABLE') return error.code
+		if (error instanceof StateError && error.code === 'DURABILITY_UNAVAILABLE') return error.code
 		throw error
 	}
 }

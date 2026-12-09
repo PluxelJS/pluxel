@@ -1,4 +1,5 @@
-import { baseLocale, m, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import { formatForDisplay } from '@tanstack/react-hotkeys'
 
 export const WORKBENCH_HOTKEYS = {

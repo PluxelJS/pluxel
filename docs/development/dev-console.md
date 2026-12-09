@@ -45,11 +45,11 @@ vp exec pluxel agent run-script host/web/dev/inspect.ts
 vp exec pluxel agent control-hmr resume
 ```
 
-`pause` 等待已接纳批次结算，然后保持 `paused`，watcher 继续收集变化。`apply` 应用有限的一批待处理变化，完成后仍保持暂停。`resume` 完成有限待处理工作后回到 `auto`。失败时保持暂停修复；成功且原来为自动模式时才恢复。
+`pause` 等待已接纳批次结算，然后保持 `paused`，watcher 继续收集源码、词条和 worker 的变化。`apply` 应用一批待处理变化，等 Node consumer 切换完毕后返回并保持暂停。`resume` 完成有限待处理工作后回到 `auto`。失败时保持暂停修复，成功且原来为自动模式时才恢复。
 
 状态中的 `hmr` 提供 mode、running、pending.files/full 和 observedRevision/attemptedRevision。最近的候选与生命周期结果在 `application.latestUpdate`。控制请求成功后继续检查应用是否 ready、更新是否被采用以及实际行为。
 
-HMR 控制属于 Vite 实例，在应用启动失败或 Host replacement 期间仍可用。暂停且有待处理运行时变化时，项目脚本以 `hmr_pending` 结束；脚本不会自动 apply。执行中的普通脚本不占有整个 HMR/coordinator 锁，更新可以与脚本中的 await 交错。
+HMR 控制属于 Vite 实例，在应用启动失败或 Host replacement 期间仍可用。暂停期间，有待处理的变更或仍在结算的批次时，项目脚本以 `hmr_pending` 结束。执行中的普通脚本不占有整个 HMR/coordinator 锁，更新可以与脚本中的 await 交错。
 
 Vite 集成可在 `host()` 或 `vitePreset()` 中传入 `onUpdateSettled(update)`。每次结算后回调收到与 `application.latestUpdate` 同源的快照，包括初次求值失败和 Host 重建。回调可异步报告结果，批次发布和关闭独立结算。回调失败进入宿主的开发诊断。 [页面更新示例](https://github.com/PluxelJS/pluxel/blob/0f0d2441fdc8ac67cca5bad41b833d5781788799/projects/host-targets/vite.dev.ts)
 

@@ -1,6 +1,6 @@
 # @pluxel/core
 
-Pluxel 的 Plugin 内核，拥有依赖图、Plugin/Part 组成、配置事实、generation 生命周期、effects，以及固定 FS、TinyBase、Vault、受管出站 HTTP 和所选日志运行时。入站 HTTP 由 Services 组合，来源发现和宿主退出策略由 Host 管理，Vite 管开发执行与 HMR。
+Pluxel 的 Plugin 内核，拥有依赖图、Plugin/Part 组成、配置事实、generation 生命周期、effects，以及固定 FS、托管状态、Vault、受管出站 HTTP 和所选日志运行时。入站 HTTP 由 Services 组合，来源发现和宿主退出策略由 Host 管理，Vite 管开发执行与 HMR。
 
 ## 按任务进入
 

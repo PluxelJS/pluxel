@@ -386,33 +386,53 @@ export const items = pgTable('items', { id: text('id').primaryKey() })`,
 		}
 	})
 
-	it('publishes executable Node modules and workers from one package', async () => {
+	it('cold builds a worker-only catalog and republishes the artifact after a translation edit', async () => {
+		const manifest = JSON.stringify({
+			name: 'worker-artifacts',
+			type: 'module',
+			imports: {
+				'#i18n': './.pluxel/i18n/index.js',
+				'#i18n/messages': './.pluxel/i18n/messages.js',
+			},
+		})
 		await using fixture = await createFixture({
+			'package.json': manifest,
+			'project.inlang/settings.json': JSON.stringify({
+				baseLocale: 'en',
+				locales: ['en'],
+				modules: [fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))],
+				'plugin.inlang.messageFormat': { pathPattern: './messages/{locale}.json' },
+			}),
+			'messages/en.json': '{"value":"Double: {result}"}',
 			'src/index.ts': `import { defineNodeModule } from '@pluxel/services/node'
 import { defineWorkerTask } from '@pluxel/services/workers'
 export const task = defineNodeModule(import.meta.url, './task.ts')
-export const worker = defineWorkerTask<number, number>(import.meta.url, './worker.ts')
+export const worker = defineWorkerTask<number, string>(import.meta.url, './worker.ts')
 `,
 			'src/task.ts': 'export const answer = 42\n',
-			'src/worker.ts': 'export default (value: number) => value * 2\n',
+			'src/worker.ts':
+				"import { value } from '#i18n/messages'; export default (input: number) => value({ result: input * 2 })",
 		})
-		const bundle = await rolldown({
-			input: join(fixture.path, 'src/index.ts'),
-			external: ['@pluxel/services/node', '@pluxel/services/workers'],
-			plugins: [
-				pluginArtifactBuildPlugin({
-					root: fixture.path,
-					buildDir: 'dist',
-					workbench: false,
-					node: { minify: false },
-				}),
-			],
-		})
-		try {
-			await bundle.write({ dir: join(fixture.path, 'dist'), format: 'esm' })
-		} finally {
-			await bundle.close()
+		async function build() {
+			const bundle = await rolldown({
+				input: join(fixture.path, 'src/index.ts'),
+				external: ['@pluxel/services/node', '@pluxel/services/workers'],
+				plugins: [
+					pluginArtifactBuildPlugin({
+						root: fixture.path,
+						buildDir: 'dist',
+						workbench: false,
+						node: { minify: false },
+					}),
+				],
+			})
+			try {
+				await bundle.write({ dir: join(fixture.path, 'dist'), format: 'esm' })
+			} finally {
+				await bundle.close()
+			}
 		}
+		await build()
 
 		const server = await readFile(join(fixture.path, 'dist/index.js'), 'utf8')
 		const taskKey = server.match(
@@ -429,7 +449,15 @@ export const worker = defineWorkerTask<number, number>(import.meta.url, './worke
 		const task = await import(pathToFileURL(join(output, `${taskKey}.mjs`)).href)
 		const worker = await import(pathToFileURL(join(output, `${workerKey}.mjs`)).href)
 		expect(task.answer).toBe(42)
-		expect(worker.default(21)).toBe(42)
+		expect(worker.default(21)).toBe('Double: 42')
+		await writeFile(join(fixture.path, 'messages/en.json'), '{"value":"Updated: {result}"}')
+		await build()
+		const next = await import(pathToFileURL(join(output, `${workerKey}.mjs`)).href + '?updated')
+		expect(next.default(21)).toBe('Updated: 42')
+		const cache = join(fixture.path, '.pluxel/plugin-artifacts/node')
+		expect(await readdir(join(cache, workerKey!))).toHaveLength(2)
+		expect(await readdir(join(cache, taskKey!))).toHaveLength(1)
+		expect(await readFile(join(fixture.path, 'package.json'), 'utf8')).toBe(manifest)
 	})
 
 	it('rebuilds native ownership for standalone and loads after relocation without the source package', async () => {

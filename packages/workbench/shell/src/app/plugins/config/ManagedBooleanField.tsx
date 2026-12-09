@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Group, Radio, Text, Tooltip, ActionIcon } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
 import { useAutoFormCtx, webRenderers, type ScalarRendererProps } from 'valibot-form/web'

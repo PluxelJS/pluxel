@@ -1,4 +1,5 @@
-import { m, type Locale } from '#i18n'
+import { type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import { ActionIcon, CopyButton, Tooltip } from '@mantine/core'
 import { IconCheck, IconCopy } from '@tabler/icons-react'
 import { ContentOutline } from '../plugins/detail/workbench/ContentOutline'

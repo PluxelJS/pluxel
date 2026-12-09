@@ -2,9 +2,10 @@ import * as nativeFs from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { BasePlugin, Plugin, parsePluginNodeAddress, type HostDocumentStorage } from '@pluxel/core'
 import { Passthrough } from '@pluxel/core/fs'
-import { requireFs, requireHostDocuments, requireTinyBaseHost } from '@pluxel/core/internal'
+import { requireFs, requireHostDocuments, requireStateHost } from '@pluxel/core/internal'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as v from 'valibot'
 import { requireHostStateStore } from '../../src/install'
@@ -13,6 +14,19 @@ import { plugin, createHost } from '../../src/index'
 @Plugin()
 class Configured extends BasePlugin {
 	readonly config = this.configs.use(v.object({ value: v.optional(v.string(), 'startup') }))
+}
+
+@Plugin()
+class DurableFiles extends BasePlugin {
+	async write() {
+		const files = await this.ctx.fs({ durable: true, writable: true })
+		await files.writeFile('probe.txt', 'persisted before close')
+	}
+
+	async read() {
+		const files = await this.ctx.fs({ durable: true, writable: true })
+		return files.readFile('probe.txt', 'utf8')
+	}
 }
 
 const directories: string[] = []
@@ -36,6 +50,34 @@ afterEach(async () => {
 })
 
 describe('Host built-in storage without Services', () => {
+	it('reopens plugin-owned durable files through a new Node Host', async () => {
+		const prefix = await temporaryDirectory()
+		const options = {
+			plugins: [plugin(DurableFiles, { autoStart: true })],
+			document: false as const,
+			coreConfig: {
+				zenfs: {
+					mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } },
+					durableMounts: ['/'],
+				},
+			},
+		}
+		{
+			await using host = await createHost(options)
+			await host.start()
+			await using scope = createScriptScope({ ctx: host.ctx })
+			const { instance } = await scope.sdk.plugin(DurableFiles.nodeAddress()).instance()
+			await instance.write()
+		}
+		{
+			await using host = await createHost(options)
+			await host.start()
+			await using scope = createScriptScope({ ctx: host.ctx })
+			const { instance } = await scope.sdk.plugin(DurableFiles.nodeAddress()).instance()
+			await expect(instance.read()).resolves.toBe('persisted before close')
+		}
+	})
+
 	it('creates built-in documents on explicit writes and reopens them read-only without rewriting them', async () => {
 		const prefix = await temporaryDirectory()
 		const owner = Configured.nodeAddress()
@@ -164,7 +206,7 @@ describe('Host built-in storage without Services', () => {
 				persistence: { status: 'confirmed' },
 			})
 			await host.setAutoStart(owner, true)
-			expect(requireTinyBaseHost(host.ctx).status()).toEqual([])
+			expect(requireStateHost(host.ctx).status()).toEqual([])
 		} finally {
 			await host.close()
 		}

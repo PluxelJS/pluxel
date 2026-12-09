@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { paraglideBuildPlugin } from '../../src/i18n/bundler.ts'
 import {
 	compilePluxelParaglide,
+	ensureParaglideForImport,
 	PLUXEL_PARAGLIDE_OUTDIR,
 	PLUXEL_PARAGLIDE_SETTINGS,
 	readPluxelParaglideProject,
@@ -57,8 +58,10 @@ describe('package Paraglide compiler', () => {
 				groups: { count: '{count} 组' },
 			}),
 			'first/types.ts': [
-				"import { baseLocale, m, resolveLocale, type Locale } from '#i18n'",
-				"import { hello } from '#i18n/messages'",
+				"import { baseLocale, resolveLocale, type Locale } from '#i18n'",
+				"import { hello, m } from '#i18n/messages'",
+				'// @ts-expect-error messages have one entry',
+				"import { m as misplaced } from '#i18n'",
 				"const base: 'en' = baseLocale",
 				'const locale: Locale = resolveLocale(undefined)',
 				"m['groups.count']({ count: 3 }, { locale })",
@@ -104,7 +107,8 @@ describe('package Paraglide compiler', () => {
 		expect(
 			runModule(
 				firstRoot,
-				`import { m, resolveLocale } from '#i18n'
+				`import { resolveLocale } from '#i18n'
+				import { m } from '#i18n/messages'
 				const locale = resolveLocale(' ZH_cn ')
 				console.log(JSON.stringify([
 					m.hello({ name: 'Plugin' }, { locale }),
@@ -116,7 +120,7 @@ describe('package Paraglide compiler', () => {
 		expect(
 			runModule(
 				secondRoot,
-				`import { m } from '#i18n'
+				`import { m } from '#i18n/messages'
 				console.log(JSON.stringify(m.hello()))`,
 			),
 		).toBe('Plugin override')
@@ -139,6 +143,7 @@ describe('package Paraglide compiler', () => {
 
 	it('keeps last successful output on input failure and repairs stale or missing output', async () => {
 		await using fixture = await createFixture({
+			'package.json': packageManifest,
 			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./translations/{locale}.json', {
 				locales: ['en', 'de'],
 			}),
@@ -186,6 +191,7 @@ describe('package Paraglide compiler', () => {
 		'fails settings with unsupported pathPattern %j',
 		async (pathPattern) => {
 			await using fixture = await createFixture({
+				'package.json': packageManifest,
 				[PLUXEL_PARAGLIDE_SETTINGS]: settings(pathPattern),
 			})
 			await expect(compilePluxelParaglide(fixture.path)).rejects.toThrow(
@@ -196,6 +202,7 @@ describe('package Paraglide compiler', () => {
 
 	it('fails a declared module import before publishing generated output', async () => {
 		await using fixture = await createFixture({
+			'package.json': packageManifest,
 			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', {
 				modules: ['./missing-module.js'],
 			}),
@@ -216,7 +223,8 @@ describe('package Paraglide compiler', () => {
 				}),
 				'messages/en.json': '{"used":"Hello {name}","unused_only":"UNUSED_MESSAGE_EN"}',
 				'messages/de.json': '{"used":"Hallo {name}","unused_only":"UNUSED_MESSAGE_DE"}',
-				'entry.ts': `import { m, resolveLocale } from '#i18n'
+				'entry.ts': `import { resolveLocale } from '#i18n'
+				import { m } from '#i18n/messages'
 				export const text = (requested?: string) => m.used({ name: 'Plugin' }, { locale: resolveLocale(requested) })`,
 			})
 			const bundle = await rolldown({
@@ -237,7 +245,7 @@ describe('package Paraglide compiler', () => {
 				expect(
 					runModule(
 						fixture.path,
-						`import { m } from '#i18n'; console.log(JSON.stringify(m.used({ name: 'Dev' }, { locale: 'de' })))`,
+						`import { m } from '#i18n/messages'; console.log(JSON.stringify(m.used({ name: 'Dev' }, { locale: 'de' })))`,
 					),
 				).toBe('Hallo Dev')
 			} finally {
@@ -245,4 +253,98 @@ describe('package Paraglide compiler', () => {
 			}
 		},
 	)
+})
+
+describe('ensureParaglideForImport', () => {
+	const canonical = JSON.parse(packageManifest).imports
+	it.each([
+		{ imports: undefined, expected: '<missing>' },
+		{ imports: { '#i18n': canonical['#i18n'] }, expected: 'imports["#i18n/messages"]' },
+		{ imports: { ...canonical, '#i18n': './bridge.js' }, expected: './bridge.js' },
+		{
+			imports: { ...canonical, '#i18n/messages': { default: canonical['#i18n/messages'] } },
+			expected: '"default"',
+		},
+		{ imports: { ...canonical, '#i18n/messages': null }, expected: 'found null' },
+		{ imports: { ...canonical, '#i18n/*': './custom/*.js' }, expected: 'imports["#i18n/*"]' },
+		{
+			imports: { ...canonical, '#i18n/runtime': './custom.js' },
+			expected: 'imports["#i18n/runtime"]',
+		},
+	])(
+		'rejects $expected and leaves the manifest and cache untouched',
+		async ({ imports, expected }) => {
+			const manifest = JSON.stringify({ type: 'module', imports })
+			await using fixture = await createFixture({
+				'package.json': manifest,
+				[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', { locales: ['en'] }),
+				'messages/en.json': '{"hello":"Hi"}',
+				'entry.ts': '',
+			})
+			const importer = resolve(fixture.path, 'entry.ts')
+			await expect(ensureParaglideForImport('#i18n/messages', importer)).rejects.toThrow(expected)
+			await expect(compilePluxelParaglide(fixture.path)).rejects.toThrow('pluxel lint --fix')
+			expect(await readFile(resolve(fixture.path, 'package.json'), 'utf8')).toBe(manifest)
+			await expect(stat(resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR))).rejects.toMatchObject({
+				code: 'ENOENT',
+			})
+		},
+	)
+
+	it('validates the reserved subpaths and compiler configuration before compilation', async () => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', { locales: ['en'] }),
+			'project.inlang/paraglide.config.mts': 'throw new Error("do not evaluate this file")',
+			'entry.ts': '',
+		})
+		const importer = resolve(fixture.path, 'entry.ts')
+		await expect(ensureParaglideForImport('unrelated', importer)).resolves.toBeUndefined()
+		await expect(
+			ensureParaglideForImport('#i18n/runtime', 'virtual:entry'),
+		).resolves.toBeUndefined()
+		await expect(ensureParaglideForImport('#i18n/runtime', importer)).rejects.toThrow(
+			'Unsupported i18n import',
+		)
+		await expect(ensureParaglideForImport('#i18n', importer)).rejects.toThrow(
+			'paraglide.config.mts',
+		)
+		await expect(stat(resolve(fixture.path, PLUXEL_PARAGLIDE_OUTDIR))).rejects.toMatchObject({
+			code: 'ENOENT',
+		})
+	})
+
+	it('prepares both standard entries and ignores unrelated manifest changes in the fingerprint', async () => {
+		await using fixture = await createFixture({
+			'package.json': packageManifest,
+			[PLUXEL_PARAGLIDE_SETTINGS]: settings('./messages/{locale}.json', { locales: ['en'] }),
+			'messages/en.json': '{"hello":"Hi"}',
+			'entry.ts': '',
+		})
+		const importer = resolve(fixture.path, 'entry.ts')
+		const cache = new Map()
+		const [first, messages] = await Promise.all([
+			ensureParaglideForImport('#i18n', importer, { cache }),
+			ensureParaglideForImport('#i18n/messages', importer, { cache }),
+		])
+		expect(first?.fingerprint).toBeTruthy()
+		expect(messages).toBe(first)
+		expect(cache.size).toBe(1)
+		expect(
+			runModule(fixture.path, 'console.log(JSON.stringify(Object.keys(await import("#i18n"))))'),
+		).toEqual(['baseLocale', 'isLocale', 'locales', 'resolveLocale'])
+		const file = resolve(fixture.path, 'package.json')
+		expect(first?.watchFiles).not.toContain(file)
+		expect(first?.matchesSource(file)).toBe(false)
+		expect(await readFile(file, 'utf8')).toBe(packageManifest)
+		const updated = JSON.stringify({ ...JSON.parse(packageManifest), description: 'Updated' })
+		await writeFile(file, updated)
+		const rechecked = await ensureParaglideForImport('#i18n', importer)
+		expect(rechecked?.fingerprint).toBe(first?.fingerprint)
+		expect(await readFile(file, 'utf8')).toBe(updated)
+		await fixture.rm('project.inlang')
+		await expect(ensureParaglideForImport('#i18n/messages', importer)).rejects.toThrow(
+			'settings.json',
+		)
+	})
 })

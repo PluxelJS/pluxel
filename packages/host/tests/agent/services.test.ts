@@ -341,10 +341,10 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 	const fs = await context.fs()
 	await fs.writeFile('script.txt', 'script data')
 	expect(await fs.readFile('script.txt', 'utf8')).toBe('script data')
-	const store = await context.tinybase.open()
-	store.setValue('script', 42)
-	await context.tinybase.flush()
-	expect(store.getValue('script')).toBe(42)
+	const store = await context.state.open({ script: 0 })
+	store.setState(() => ({ script: 42 }))
+	await context.state.flush()
+	expect(store.state.script).toBe(42)
 	const oldFs = context.fs
 	const oldLogger = context.logger
 	const oldInfo = oldLogger.info

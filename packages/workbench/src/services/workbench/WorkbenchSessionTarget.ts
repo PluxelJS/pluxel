@@ -6,7 +6,7 @@ import type {
 	WorkbenchLayoutInput,
 	WorkbenchLayout,
 	WorkbenchOpenEntryInput,
-	WorkbenchSessionApi,
+	WorkbenchInternalSessionApi,
 	WorkbenchEntryLink,
 } from '../../workbench/client-protocol.ts'
 import { assertWorkbenchDto } from '../../workbench/portable-value.ts'
@@ -15,7 +15,7 @@ import { OpenedEntryLease, WorkbenchRegistry } from './WorkbenchRegistry.ts'
 const EXPIRE = Symbol('pluxel.workbench.session.expire')
 const SIGNAL = Symbol('pluxel.workbench.session.signal')
 
-export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchSessionApi {
+export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchInternalSessionApi {
 	readonly #controller = new AbortController()
 	readonly #opened = new Set<OpenedEntryLease>()
 	#active = true

@@ -111,7 +111,7 @@ async function readRef(
 	path: readonly string[],
 ): Promise<unknown> {
 	const kind = inputRefKind(ref)
-	if ('value' in ref) return ref.value === undefined ? missing : ref.value
+	if ('value' in ref) return ref.value
 	const name = 'path' in ref ? ref.path : ref.name
 	const format = ref.options.format ?? inferred
 	let raw: string

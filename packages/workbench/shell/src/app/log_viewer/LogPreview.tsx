@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Button, Stack, Text } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import { useSyncExternalStore } from 'react'

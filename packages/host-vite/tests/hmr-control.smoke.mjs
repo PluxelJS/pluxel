@@ -49,7 +49,7 @@ function plugin(name, version) {
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { offset } from './offset.mjs'
 import { metrics } from '../metrics.ts'
-${name === 'probe' ? "import { m, resolveLocale } from '#i18n'" : ''}
+${name === 'probe' ? "import { resolveLocale } from '#i18n'\nimport { m } from '#i18n/messages'" : ''}
 metrics.evaluated.push('${generation}')
 @Plugin()
 export class Probe extends BasePlugin {
@@ -187,7 +187,10 @@ try {
 	const files = {
 		'package.json': JSON.stringify({
 			type: 'module',
-			imports: { '#i18n': './.pluxel/i18n/index.js' },
+			imports: {
+				'#i18n': './.pluxel/i18n/index.js',
+				'#i18n/messages': './.pluxel/i18n/messages.js',
+			},
 		}),
 		'project.inlang/settings.json': JSON.stringify({
 			baseLocale: 'en',

@@ -7,14 +7,14 @@ import { lintGuardPlugin } from '../rolldown/plugins/lintGuardPlugin'
 import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
 import { pluginArtifactBuildPlugin } from '../plugin-artifact/pluginArtifactBuildPlugin'
 import { createPluginSemanticsPlugin } from '../rolldown/plugins/pluginSemanticsPlugin'
-import { collectTinybaseConsumers } from './tinybase-peer'
 import { createPluginDependencyMetadataHook } from './plugin-metadata'
 import type { BuildLogger } from './types'
 import type { OutputChunk, Plugin } from 'rolldown'
 import { createPluginControlPlugin } from '../control/plugin'
-import { addControlExport, assertControlCorePeer, controlEntry } from './control-exports'
+import { assertControlCorePeer, assertControlExport, controlEntry } from './control-exports'
 import { paraglideBuildPlugin } from '../i18n/bundler'
 import { createCommandSdkPlugin, type CommandSdkOptions } from '../commands/sdk'
+import { readRawManifest } from '../workspace/manifest'
 
 type TsdownInputOptions = Exclude<
 	NonNullable<InlineConfig['inputOptions']>,
@@ -130,16 +130,12 @@ export function pluginPackage(
 		packageJsonPath: options.packageMetadata.packageJsonPath,
 	})
 	const { semantics: _collector, ...pipeline } = createPipeline(options, semantics)
-	const tinybase = collectTinybaseConsumers(options.packageMetadata.packageJsonPath)
-	pipeline.plugins.unshift(pluginControlExportsPlugin(options), tinybase.plugin)
+
+	pipeline.plugins.unshift(pluginControlExportsPlugin(options))
 	return {
-		exports: {
-			// Keep linked development packages on the HMR source condition without exposing raw TS
-			// through the generic @pluxel/source condition.
-			devExports: '@pluxel/hmr',
-		},
+		exports: false,
 		deps: {
-			neverBundle: [/^@pluxel\//, /^tinybase(?:\/|$)/],
+			neverBundle: [/^@pluxel\//],
 		},
 		...pipeline,
 		onSuccess: createPluginDependencyMetadataHook({
@@ -147,7 +143,7 @@ export function pluginPackage(
 			workbenchArtifacts: options.workbench !== false,
 			log: options.packageMetadata.log,
 			collectPlugins: () => semantics.snapshot(),
-			collectTinybaseConsumers: tinybase.usesTinybase,
+
 			collectWorkbenchTargets: async () => {
 				const targets = await semantics.workbenchCompilations()
 				return targets.length > 0
@@ -156,39 +152,28 @@ export function pluginPackage(
 	}
 }
 
-/** Register the generated asset in tsdown's own writeback, after author export customization. */
+/** Validate authored entry points before running the compiler. */
 function pluginControlExportsPlugin(options: PluginPackageOptions): TsdownPlugin {
 	return {
 		name: 'pluxel:plugin-control-exports',
 		tsdownConfig(config) {
-			if (!config.exports) return
-			const exportsOptions =
-				typeof config.exports === 'object' ? config.exports : { enabled: config.exports }
-			const customExports = exportsOptions.customExports
+			config.exports = false
+			const { data: pkg } = readRawManifest(options.packageMetadata.packageJsonPath)
+			assertControlCorePeer(pkg, options.packageMetadata.packageJsonPath)
 			const outDir = resolve(config.cwd ?? options.root, config.outDir ?? 'dist')
 			const artifactRoot = relative(
 				dirname(options.packageMetadata.packageJsonPath),
 				outDir,
 			).replaceAll('\\', '/')
 			const entry = controlEntry(artifactRoot ? `./${artifactRoot}/control` : './control')
-			config.exports = {
-				...exportsOptions,
-				async customExports(exports, context) {
-					assertControlCorePeer(context.pkg, options.packageMetadata.packageJsonPath)
-					const field = context.isPublish ? 'publishConfig.exports' : 'exports'
-					const original = context.isPublish
-						? context.pkg.publishConfig?.exports
-						: context.pkg.exports
-					const marker = context.pkg.pluxel?.control
-					// Check ownership before tsdown discards the previous generated export map.
-					addControlExport(original, entry, marker, field)
-					const authored =
-						typeof customExports === 'function'
-							? await customExports(exports, context)
-							: { ...exports, ...customExports }
-					return addControlExport(authored, entry, marker, field)
-				},
-			}
+			const marker = (pkg.pluxel as { control?: unknown } | undefined)?.control
+			assertControlExport(pkg.exports, marker, 'exports', entry)
+			assertControlExport(
+				(pkg.publishConfig as { exports?: unknown } | undefined)?.exports,
+				marker,
+				'publishConfig.exports',
+				entry,
+			)
 		},
 	}
 }

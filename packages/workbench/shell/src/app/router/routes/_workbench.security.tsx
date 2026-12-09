@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { createFileRoute, Outlet, useMatch } from '@tanstack/react-router'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { DocumentTabs } from '../../workbench/DocumentTabs'

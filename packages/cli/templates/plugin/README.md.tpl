@@ -32,4 +32,8 @@ Export concrete `BasePlugin` classes with `@Plugin()`. The generated control ent
 
 Run `vp run check` to validate source and package peers. Use `vp run fix` to repair, review the diff and run `vp install` if dependencies changed. `vp run verify` also tests and builds this package. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 
+The template declares the default build and control paths in `package.json`. If you change your output layout, update those declarations before packaging. [Plugin package builds](./docs/pluxel/development/plugin-package.md#插件控制声明)
+
+Portable plugins omit `pluxel.targets`. A package that depends on specific Host entry points declares a non-empty list of supported targets. `pluxel lint --fix` can write an inferred declaration for review. [Plugin targets](./docs/pluxel/development/plugin-package.md#插件目标平台)
+
 After setup, [AGENTS.md](./AGENTS.md) links to the installed development guides. To inspect the running plugin, use `vp exec pluxel agent show-dev-status --root <app-project>` to select its consuming application.

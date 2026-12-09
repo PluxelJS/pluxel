@@ -35,6 +35,8 @@ export default defineHostApplication(async (startup) => ({
 
 使用上例首次设置密码时，先为加密 Vault 配置部署密钥和持久挂载，再从应用所在机器通过物理回环地址打开 Workbench 的 `/auth/setup` 页面。已有部署凭据时，也可用插件导出的 `AuthVaultSchema` 绑定完整密码账号或 OIDC 客户端密钥。TOTP 每次验证成功都要写入防重放计数，因此其账号记录须可写。[Vault 配置](../host/configuration.md#部署凭据与-vault-绑定)
 
+新密码凭据使用 WebCrypto PBKDF2-HMAC-SHA256。Node 仍可验证已有 scrypt 凭据。将账号迁往缺少原生 scrypt 的引擎前，请重新供应 PBKDF2 凭据，并在目标部署验证密码派生所需的 CPU 预算。
+
 ## 接入 OIDC 单点登录
 
 如果企业已有通用的身份提供商（如 Keycloak、Auth0、Okta），可将认证模式配置为 `oidc`：

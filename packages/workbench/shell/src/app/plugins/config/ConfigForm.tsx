@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { managementQueryKeys } from '../../managementQuery'
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { type PluginNodeAddress } from '@pluxel/core'

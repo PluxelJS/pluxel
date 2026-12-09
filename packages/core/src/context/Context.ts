@@ -1,6 +1,6 @@
 import type { VaultServiceConfig, VaultStorageApi } from '../vault/types'
 import type { FsConfig, FsPromises, FsRequirement } from '../fs/service'
-import type { TinyBaseOptions, TinyBaseService } from '../tinybase/types'
+import type { StateOptions, StateService } from '../state/types'
 import type { Context as BaseContext, RootContext as BaseRootContext } from '@pluxel/context'
 import type { ContextLogger } from '../logger/LoggerService'
 import type { EffectsScope } from '../services/effects/EffectsService'
@@ -34,8 +34,8 @@ export interface PluginContext extends Context {
 	readonly pluginInfo: PluginNodeInfo
 	/** Borrow the owning Plugin node's data directory. Rejects with ENOTSUP on a Host without files. */
 	readonly fs: (requirement?: FsRequirement) => Promise<FsPromises>
-	/** One native Store bridge per Plugin generation, shared with its Parts. */
-	readonly tinybase: TinyBaseService
+	/** One managed native Store per Plugin generation, shared with its Parts. */
+	readonly state: StateService
 	/** Credentials isolated to the owning Plugin node; storage initializes on the first operation. */
 	readonly vault: VaultStorageApi
 	/** Native Wretch client using this generation's outbound Fetch. */
@@ -52,7 +52,7 @@ export interface CoreFacilitiesConfig {
 	/** Native ZenFS mounts shared by Plugin files and state. Omitted means an isolated InMemory root. */
 	zenfs?: FsConfig
 	/** Snapshot policy for the document storage provided by this Host. */
-	tinybase?: TinyBaseOptions
+	state?: StateOptions
 	/** Credential backend and explicit deployment identity. Defaults to lazy encrypted storage. */
 	vault?: VaultServiceConfig
 	/** Policy and terminal transport shared by all managed outbound clients in this Host. */

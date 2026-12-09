@@ -53,7 +53,7 @@ export interface KeyedReconcilerOptions<TSpec, THandle, TSummary = unknown> {
 	readonly run: (
 		id: string,
 		spec: TSpec,
-		itemCtx: KeyedItemContext<TSummary>,
+		itemCtx: KeyedItemContext<NoInfer<TSummary>>,
 	) => Promise<
 		| Readonly<{ state: 'ready'; handle: THandle; summary?: TSummary }>
 		| Readonly<{ state: 'disabled'; summary?: TSummary }>

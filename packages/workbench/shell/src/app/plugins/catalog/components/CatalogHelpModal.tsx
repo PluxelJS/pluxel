@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Group, Modal, Stack, Text } from '@mantine/core'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import {

@@ -109,6 +109,9 @@ const baselineRules: RuleMap = {
 	'eslint/no-unused-expressions': 'off',
 	'eslint/no-unused-vars': 'warn',
 	'import/no-unassigned-import': 'off',
+	// Paraglide #i18n/messages exports dotted keys on namespace `m` (e.g. m['plugin.status']);
+	// TypeScript validates exact keys under typeCheck.
+	'import/namespace': ['error', { allowComputed: true }],
 	'import/no-cycle': 'error',
 	// This repo uses Vitest. Keep overlapping Jest assertion/title rules disabled so test
 	// diagnostics come from the Vitest plugin defaults instead of two near-identical rule sets.

@@ -6,7 +6,7 @@
 
 自定义宿主与隔离测试逐项选择服务与 `/elysia/vite`、`/node/vite` 附件。Node 与 Vite 共用 `@pluxel/agent-sdk/host` Script SDK，Host-vite 负责当前项目模块图的装载与更新。官方预设用 `managementHttp: { scripts: true }` 显式授权 Node 上传执行。[自动化脚本](../../docs/development/scripts.md)
 
-FS、TinyBase 与 Vault 是 Core 固定能力，通过 `ctx.fs()`、`ctx.tinybase` 与 `ctx.vault` 使用。应用通过 `coreConfig.zenfs` 选择文件后端，通过 `coreConfig.tinybase` 设置 TinyBase 预算，并通过 `coreConfig.vault` 选择凭据后端。直接导入原生 Store、Queries 等参与托管互操作的插件声明同版 TinyBase peer 与 devDependency。[插件包](../../docs/development/plugin-package.md)
+FS、托管状态和 Vault 都由 Core 提供，分别通过 `ctx.fs()`、`ctx.state` 和 `ctx.vault` 访问。应用可通过 `coreConfig.zenfs` 选择文件后端、`coreConfig.state` 设置快照预算和 `coreConfig.vault` 配置凭据。[插件状态](../../docs/plugin-development/state.md)
 
 ```ts
 import { createHost } from '@pluxel/host'
@@ -44,7 +44,7 @@ try {
 - Commands 由 `@pluxel/commands/pluxel` 提供。应用可从该入口单独安装 `commands()`，`servicesPreset()` 也会装配它。[业务命令](../../docs/plugin-development/commands.md#在-host-发布业务命令)
 - `/permissions` 提供权限声明、运行期裁决和可信的 `permContext`。业务方法通过 `Perm.can` 或 `Perm.access` 裁决。此入口支持独立安装和打包。[权限指南](../../docs/plugins/permissions.md)
 
-Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/tinybase.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
+Plugin 基于 `@pluxel/core`，固定拥有[文件存储](../../docs/plugin-development/fs.md)、[状态 Store](../../docs/plugin-development/state.md)与[凭据](../../docs/plugin-development/vault.md)能力；通过 `ctx.service(Commands)` 等读取已安装的必需服务；可选集成通过 `defineServiceRef<Service>()` 取得引用，再调用 `ctx.service(ref)`。服务目录类型不表示所有 Host 已安装该服务。
 
 `this.ctx.logger` 由 Core 始终提供。应用通过 `coreConfig.logtape` 配置输出、过滤和日志存储，配置后宿主可通过 `root.logging` 查询运行时。
 

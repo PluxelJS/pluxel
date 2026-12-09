@@ -33,6 +33,7 @@ import {
 	type WorkbenchOpenedViewHandle,
 } from './client.ts'
 import type { WorkbenchFederatedLayoutEntry, WorkbenchSessionApi } from './client-protocol.ts'
+import { bindWorkbenchOpenedViewOwner, workbenchOpenedViewSignal } from './opened-entry.ts'
 import { readWorkbenchEntryLink } from './shortcuts.ts'
 import * as WorkbenchReactInternal from './react-internal.tsx'
 import * as WorkbenchReact from './react.tsx'
@@ -260,7 +261,11 @@ export class FederatedWorkbenchView implements Disposable {
 	}
 
 	get active(): boolean {
-		return this.#active
+		return this.#active && !this.signal.aborted
+	}
+
+	get signal(): AbortSignal {
+		return workbenchOpenedViewSignal(this.#opened)
 	}
 
 	async update(): Promise<void> {
@@ -300,6 +305,7 @@ export class FederatedWorkbenchView implements Disposable {
 
 	#assertActive(): void {
 		if (!this.#active) throw new Error('Federated Workbench View is closed')
+		this.signal.throwIfAborted()
 	}
 }
 
@@ -353,6 +359,9 @@ export async function openFederatedWorkbenchView(
 	let application: WorkbenchBridgeApplication | undefined
 	let moduleName = ''
 	try {
+		bindWorkbenchOpenedViewOwner(handle, workbenchViewHostOwnerSignals.get(input.host)!)
+		const signal = workbenchOpenedViewSignal(handle)
+		signal.throwIfAborted()
 		assertDocumentParams(input.host.facade, handle)
 		const provider = await loadBridgeProvider(handle)
 		if (!input.host.active) {
@@ -361,6 +370,7 @@ export async function openFederatedWorkbenchView(
 				'[workbench/federation] View host closed during activation',
 			)
 		}
+		signal.throwIfAborted()
 		application = provider()
 		if (
 			!application ||
@@ -381,6 +391,7 @@ export async function openFederatedWorkbenchView(
 				'[workbench/federation] View host closed during activation',
 			)
 		}
+		signal.throwIfAborted()
 		return Object.freeze({
 			ok: true as const,
 			view: new FederatedWorkbenchView({
@@ -513,15 +524,11 @@ function bridgePayload(
 	handle: WorkbenchOpenedViewHandle,
 	host: WorkbenchViewHostHandle,
 ): WorkbenchBridgePayload {
-	const ownerSignal = workbenchViewHostOwnerSignals.get(host)
-	if (!ownerSignal) {
-		throw new TypeError('[workbench/federation] invalid Workbench view host owner')
-	}
 	return Object.freeze({
 		profile: 1,
 		handle,
 		host: host.facade,
-		ownerSignal,
+		ownerSignal: workbenchOpenedViewSignal(handle),
 	})
 }
 

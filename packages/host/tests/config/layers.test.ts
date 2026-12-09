@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import {
 	formatPluginNodeReference,
 	BasePlugin,
+	CONFIG_SCHEMA,
 	Plugin,
 	PluginPart,
 	secret,
+	type CompositeConfigSchema,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
@@ -159,6 +161,7 @@ const PartConfig = v.object({
 const RootConfig = v.object({ title: v.optional(v.string(), 'schema-default') })
 
 class ConfiguredPart extends PluginPart<PartOwner> {
+	declare static readonly [CONFIG_SCHEMA]: typeof PartConfig
 	readonly config = this.configs.use(PartConfig)
 	getConfig() {
 		return this.configs.get(this.config)
@@ -167,6 +170,10 @@ class ConfiguredPart extends PluginPart<PartOwner> {
 
 @Plugin({ forkable: true })
 class PartOwner extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: CompositeConfigSchema<
+		typeof RootConfig,
+		{ part: typeof ConfiguredPart }
+	>
 	readonly part = this.parts.use(ConfiguredPart)
 	readonly config = this.configs.use(RootConfig)
 }

@@ -8,7 +8,6 @@ import {
 } from '@pluxel/host/internal'
 import {
 	assertSharedRuntimeAdmission,
-	admitSharedRuntimeOwner,
 	installedSharedRuntimeVersion,
 	participatesInSharedRuntime,
 	readSharedRuntimePackage,
@@ -56,11 +55,7 @@ export function hostSingletons(options: Readonly<{ packages?: readonly string[] 
 					const conditions = {
 						conditionNames: [resolveOptions?.ssr ? 'node' : 'browser', 'import', 'default'],
 					}
-					const owner = resolveWithOxc(
-						shared.get(runtime.owner) ?? root,
-						runtime.name === 'tinybase' ? `${runtime.owner}/package.json` : runtime.entry,
-						conditions,
-					)
+					const owner = resolveWithOxc(shared.get(runtime.owner) ?? root, runtime.entry, conditions)
 					if (!owner)
 						throw new Error(
 							`[host/vite] Cannot resolve ${runtime.owner} for shared ${runtime.name} in ${publisher.owner}`,
@@ -71,12 +66,7 @@ export function hostSingletons(options: Readonly<{ packages?: readonly string[] 
 					assertSharedRuntimeAdmission({
 						runtime,
 						package: publisher,
-						supportedVersion: admitSharedRuntimeOwner(
-							owner.path,
-							canonical.path,
-							runtime,
-							'host/vite',
-						),
+						supportedVersion: installedSharedRuntimeVersion(canonical.path, runtime),
 						actualVersion: actual ? installedSharedRuntimeVersion(actual.path, runtime) : undefined,
 						actualEntry: actual?.path,
 						development: publisher.dev !== undefined || publisher.marker === undefined,

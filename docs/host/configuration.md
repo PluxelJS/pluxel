@@ -106,14 +106,14 @@ export default defineHostApplication(async (startup) => {
 
 ### 核心属性说明
 
-| 字段               | 职责                                                                |
-| ------------------ | ------------------------------------------------------------------- |
-| `plugins`          | 固定构造器及其默认节点和 fork 声明                                  |
-| `sources`          | 发现并接纳动态实现                                                  |
-| `pluginNodes`      | 通过定义地址预置动态节点的配置与策略                                |
-| `coreConfig`       | Core 的 `logtape`、`zenfs`、`tinybase`、`vault`、`http` 与 `events` |
-| `services`         | 额外服务，由官方预设或单项安装器提供                                |
-| `config`、`policy` | 输入优先级、文档接线与应用级运行策略                                |
+| 字段               | 职责                                                             |
+| ------------------ | ---------------------------------------------------------------- |
+| `plugins`          | 固定构造器及其默认节点和 fork 声明                               |
+| `sources`          | 发现并接纳动态实现                                               |
+| `pluginNodes`      | 通过定义地址预置动态节点的配置与策略                             |
+| `coreConfig`       | Core 的 `logtape`、`zenfs`、`state`、`vault`、`http` 与 `events` |
+| `services`         | 额外服务，由官方预设或单项安装器提供                             |
+| `config`、`policy` | 输入优先级、文档接线与应用级运行策略                             |
 
 `name` 命名应用及根实例。`prepare` 在节点启动前执行，`acceptStartup` 判定启动结果，`launch` 在结果获接受后发布应用。
 
@@ -287,7 +287,7 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。文本文件默认去除末尾一个换行。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `INVALID_INPUT`。
+`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `INVALID_INPUT`。
 
 `createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `fromSecret()`；Node 另提供 `fromFile()`。
 
@@ -298,7 +298,7 @@ export default defineHostApplication(() => ({
 
 配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `LITERAL_SECRET_IN_CONFIG`，部署 YAML 中的凭据键触发 `SECRET_IN_PLAINTEXT_CONFIG`。
 
-节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可以用 `fromSecret(value)` 注入已取得的值。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
+节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可用 `fromSecret(value)` 注入已取得的值。值缺失时省略该绑定，传入 `undefined` 会在声明时抛出 `InputBindingError`。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
 
 [配置凭据的编辑、优先级与离线校验](../plugin-development/configuration.md#配置凭据) · [Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
 
@@ -417,7 +417,7 @@ pluginNodes:
     autoStart: true
     config:
       bots:
-        support: { enabled: true, tokenKey: telegram-support }
+        support: { enabled: true }
 ```
 
 每个节点有自己的配置块，上述 YAML 中的键是节点的 `reference`。终端用 `vp exec pluxel agent find-plugin-sources @acme/telegram` 查插件文件和地址。Node 脚本用 `readDeploymentFile(path)` 打开一次文件，按 YAML 顺序从 `file.nodes` 筛选已保存的默认节点和 fork。例如，`file.nodes.filter(node => node.locate(['bots', 'support']))` 能找到含该配置路径的节点。已知插件时可用 `file.nodesFor(plugin.definition)`。把选中节点的 `address` 交给批量 patch，首次修改默认节点可使用 `findPlugins` 返回的 `nodeAddress`。部署 fork 可按需增加 `deploy: true`。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
@@ -601,7 +601,7 @@ D1 始终启用外键。生成的迁移若依赖 `PRAGMA foreign_keys=OFF` 重�
 
 ## 嵌入式 Host
 
-页面、Dedicated Worker、LLRT 和 React Native 从 `@pluxel/host/embedded` 导入 `startHost`，与 Node 使用同一套插件启停和配置接口。嵌入应用拥有 Host 的寿命，负责在关闭页面或释放引擎前调用 `host.close()`。默认文件和 TinyBase 快照保存在内存，需跨启动保留时应接入持久存储。[选择宿主入口](./runtime-portability.md#选择宿主入口)
+页面、Dedicated Worker、LLRT 和 React Native 从 `@pluxel/host/embedded` 导入 `startHost`，与 Node 使用同一套插件启停和配置接口。嵌入应用拥有 Host 的寿命，负责在关闭页面或释放引擎前调用 `host.close()`。默认文件和托管状态快照保存在内存，需跨启动保留时应接入持久存储。[选择宿主入口](./runtime-portability.md#选择宿主入口)
 
 ## Cloudflare Worker Host
 
@@ -630,7 +630,7 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 
 本地开发时，插件实现的 Vite 接受边界调用 `worker.updateCatalog(({ env }) => selectPlugins(env), { onGraphCommitted })`。选择函数收到当前已验收根的部署变量，在提交回调中同步发布新的插件引用。驱动等待已接纳的事件和依赖插件的响应体结算，将更新应用到同一个 Host，再放行新事件。首次请求之前接到更新时只发布引用，首次启动读取更新后的声明。服务或应用装配变化走入口重载，开发入口用 `await closeOnHotReload(import.meta.hot, worker)` 在模块替换时排空旧根。`updateCatalog` 和 `close` 均由事件回调之外的所有者调用。示例见框架仓库的 `projects/plugin-market/src/application.ts`。
 
-配置、策略和 TinyBase 的默认内存文档在同一个根上跨请求保留。根的生命周期以 isolate 为上限，平台回收 isolate 时没有可靠的关闭回调。需要跨 isolate 保存的业务数据写入持久 binding。Worker 使用平台 Fetch、部署 Vault 和应用配置的 LogTape 输出。常驻服务的传输函数应在调用时取得可用的 binding。Worker 入口拒绝托管 LogTape、ZenFS 和 Node 代理配置。插件调用 `ctx.fs()` 会得到 `ENOTSUP`。 [Worker 入口与存储](./runtime-portability.md#选择宿主入口)
+默认内存文档在同一个根上跨请求保留。需要跨根恢复时，可用 `createWorkerHost(application, { documents })` 接入持久文档适配器。请求结束时 Host 排空已接纳的插件状态写入，流式响应在流结束、出错或取消时排空。Worker 使用平台 Fetch、部署 Vault 和应用配置的 LogTape 输出。常驻服务的传输函数应在调用时取得可用的 binding。Worker 入口拒绝托管 LogTape、ZenFS 和 Node 代理配置。插件调用 `ctx.fs()` 会得到 `ENOTSUP`。 [Worker 持久文档](./runtime-portability.md#cloudflare-持久文档)
 
 ---
 

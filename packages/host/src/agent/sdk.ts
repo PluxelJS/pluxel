@@ -495,10 +495,10 @@ export function createScriptScope(
 						}))
 					},
 				},
-				tinybase: {
+				state: {
 					get: () => {
 						assertContextOpen(owner)
-						return borrow(owner, plugin.tinybase)
+						return borrow(owner, plugin.state)
 					},
 				},
 			})

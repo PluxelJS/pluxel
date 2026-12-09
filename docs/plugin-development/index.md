@@ -15,7 +15,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 - **事件通知**　用 `ctx.events.channel()` 或 `ctx.events.group(...)` 声明提供方的具名通道。宿主范围的通知用 `ctx.events.emit(name, ...)` 广播。 [事件指南](./events.md)
 - **[结构化日志](./logging.md)**：使用 `ctx.logger` 输出携带上下文的结构化日志，方便本地调试与运维排查。
 - **[受管出站 HTTP](./outbound-http.md)**：通过 `ctx.wretch` 或 `ctx.fetch` 请求外部服务，沿用宿主的代理和出站限制。
-- **插件状态与文件**　用 TinyBase 保存节点状态，用 `ctx.fs()` 读写文件。需要跨重启恢复时，在打开资源时请求持久后端。 [TinyBase](./tinybase.md) · [文件系统](./fs.md)
+- **插件状态与文件**　用 `ctx.state` 保存节点状态，用 `ctx.fs()` 读写文件。需要跨重启恢复时，在打开资源时请求持久后端。 [插件状态](./state.md) · [文件系统](./fs.md)
 - **部署凭据**　用 `ctx.vault` 读取部署方注入的记录。需要在运行中修改凭据时，由宿主提供可写的加密后端。 [Vault](./vault.md)
 - **[拆分内部逻辑（PluginPart）](./parts.md)**：对于逻辑庞大的插件，使用 `PluginPart` 拆分子模块与局部配置，随父插件统一启停。
 - **[插件测试](./testing.md)**：借助 `@pluxel/test` 在纯内存测试宿主中进行端到端隔离验证。

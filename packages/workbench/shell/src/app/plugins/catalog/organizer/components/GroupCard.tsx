@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { CatalogTooltip } from '../../components/CatalogTooltip'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { ActionIcon, Box, Collapse, Flex, Group, Stack, Text } from '@mantine/core'

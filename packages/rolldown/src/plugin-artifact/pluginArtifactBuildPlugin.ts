@@ -8,7 +8,7 @@ import {
 	type WorkbenchFederationProducerPlan,
 } from '@pluxel/core/federation'
 import type { Program } from 'oxc-parser'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'pathe'
+import { dirname, isAbsolute, join, relative, resolve } from 'pathe'
 import { findDatabasePackageRoot } from '../database/artifact.ts'
 import {
 	publishDatabaseArtifact,
@@ -16,23 +16,17 @@ import {
 	type DatabaseSourceArtifact,
 } from '../database/source.ts'
 import { extractDatabaseDeclarations, mayDeclareDatabase } from '../database/declaration.ts'
-import { resolveWithOxc } from '../resolver/oxc.ts'
-import { collectImportSpecifiers } from '../rolldown/plugins/importCollector.ts'
 import type {
 	WorkbenchSemanticContentCompilation,
 	WorkbenchSemanticProducerCompilation,
 } from '../workbench/semantic-lowering.ts'
 import { allowOptionalQuerySuffix, type ViteCompatPlugin } from '../rolldown/plugins/compat.ts'
-import {
-	normalizePatterns,
-	parseStandaloneWithLang,
-	parseWithLang,
-} from '../rolldown/plugins/pluginUtils.ts'
+import { normalizePatterns, parseWithLang } from '../rolldown/plugins/pluginUtils.ts'
 import { normalizeViteId } from '../rolldown/plugins/viteNormalizeId.ts'
 import { resolveNodeModuleArtifactKey, resolveNodeModuleBuildSignature } from './declaration.ts'
 import type { NodeModuleNativeResidual } from './node-module.ts'
 
-const NODE_MODULE_BUILD_CACHE_VERSION = 2
+const NODE_MODULE_BUILD_CACHE_VERSION = 3
 const PRODUCTION_ARTIFACT_CACHE_KEEP = 3
 /** Internal per-module facts emitted only for declarations lowered in this compilation. */
 export const NODE_MODULE_SOURCE_ARTIFACT_KEYS = 'pluxel:source-node-artifact-keys'
@@ -41,15 +35,6 @@ const NODE_MODULE_IMPORTS = new Map([
 	['@pluxel/services/node', 'defineNodeModule'],
 	['@pluxel/services/workers', 'defineWorkerTask'],
 ])
-const NODE_ARTIFACT_RESOLVE_CONDITIONS = [
-	'@pluxel/hmr',
-	'development',
-	'@pluxel/source',
-	'node',
-	'import',
-	'module',
-	'default',
-]
 type ProductionNodeBuild = {
 	task: Promise<readonly NodeModuleNativeResidual[]>
 	consumers: number
@@ -266,7 +251,11 @@ export function pluginArtifactBuildPlugin(
 					.map((compilation) => buildProductionProducer(root, compilation, options)),
 				...selectedNodeDeclarations
 					.sort((a, b) => a.artifactKey.localeCompare(b.artifactKey))
-					.map((declaration) => buildProductionNodeModule(root, declaration, options)),
+					.map((declaration) =>
+						buildProductionNodeModule(root, declaration, options, (file) =>
+							this.addWatchFile(file),
+						),
+					),
 				...(database
 					? [
 							publishDatabaseArtifact(
@@ -379,6 +368,7 @@ async function buildProductionNodeModule(
 	root: string,
 	declaration: NodeModuleDeclaration,
 	options: PluginArtifactBuildPluginOptions,
+	addWatchFile: (file: string) => void,
 ): Promise<void> {
 	if (!existsSync(declaration.entryPath)) {
 		throw new Error(`[node-module] entry file not found: ${declaration.entryPath}`)
@@ -396,24 +386,28 @@ async function buildProductionNodeModule(
 		? `standalone:${relative(dirname(outFile), resolve(target.nativeDependencyRoot))}`
 		: 'package'
 	const buildSignature = `${resolveNodeModuleBuildSignature({ minify: target.minify })}\0${relative(dirname(outFile), root)}\0${nativeOwnerSignature}`
-	const sourceHash = await hashNodeModuleGraph(root, declaration, buildSignature)
+	const buildTools = await import('./node-module.ts')
+	const analysis = await buildTools.analyzeNodeModuleSourceGraph(declaration.entryPath, root)
+	for (const file of analysis.sourceFiles) addWatchFile(file)
+	for (const project of analysis.i18nProjects) {
+		for (const file of project.watchFiles) addWatchFile(file)
+	}
+	const hash = createHash('sha256')
+	hash.update(`node-module-build:${NODE_MODULE_BUILD_CACHE_VERSION}`)
+	hash.update(`artifact:${declaration.artifactKey}`)
+	hash.update(`build:${buildSignature}`)
+	await hashDependencyState(hash, root)
+	buildTools.hashNodeModuleSources(hash, analysis)
+	const sourceHash = hash.digest('hex').slice(0, 16)
 	const cacheRoot = resolve(root, '.pluxel/plugin-artifacts', 'node', declaration.artifactKey)
 	const cachedFile = join(cacheRoot, `${sourceHash}.mjs`)
 	let build = productionBuilds.get(cachedFile)
 	if (!build) {
 		const task = (async () => {
-			const buildTools = await import('./node-module.ts')
-			const nativeResiduals = await buildTools.resolveNodeModuleNativeResiduals(
-				declaration.entryPath,
-				root,
-			)
 			let reusable = existsSync(cachedFile)
 			if (reusable) {
 				try {
-					await buildTools.validateNodeModuleArtifact(cachedFile, {
-						root,
-						entryPath: declaration.entryPath,
-					})
+					await buildTools.validateNodeModuleArtifact(cachedFile)
 				} catch {
 					reusable = false
 					await rm(cachedFile, { force: true })
@@ -429,6 +423,7 @@ async function buildProductionNodeModule(
 						outFile: buildFile,
 						minify: target.minify ?? true,
 						nativeDependencyRoot: target.nativeDependencyRoot,
+						analysis,
 					})
 					await publishCachedFile(buildFile, cachedFile)
 				} finally {
@@ -437,7 +432,7 @@ async function buildProductionNodeModule(
 			} else {
 				options.log?.(`[node-module] reuse ${declaration.artifactKey} (${sourceHash})`)
 			}
-			return nativeResiduals
+			return analysis.residuals
 		})()
 		build = { task, consumers: 0 }
 		productionBuilds.set(cachedFile, build)
@@ -495,33 +490,6 @@ async function cleanupNodeModuleCache(
 		// Recheck after stat awaits; unlink without yielding so a new consumer cannot race deletion.
 		if (!productionBuilds.has(file)) rmSync(file, { force: true })
 	}
-}
-
-async function hashNodeModuleGraph(
-	root: string,
-	declaration: NodeModuleDeclaration,
-	buildSignature: string,
-): Promise<string> {
-	const hash = createHash('sha256')
-	hash.update(`node-module-build:${NODE_MODULE_BUILD_CACHE_VERSION}`)
-	hash.update(`artifact:${declaration.artifactKey}`)
-	hash.update(`build:${buildSignature}`)
-	await hashDependencyState(hash, root)
-	const queue = [declaration.entryPath]
-	const visited = new Set<string>()
-	while (queue.length > 0) {
-		const file = resolve(queue.shift()!)
-		if (visited.has(file)) continue
-		visited.add(file)
-		const content = await readFile(file, 'utf8')
-		hash.update(relative(root, file))
-		hash.update(content)
-		for (const specifier of collectSourceImports(file, content)) {
-			const hit = resolveImport(file, specifier, NODE_ARTIFACT_RESOLVE_CONDITIONS)
-			if (hit?.path && existsSync(hit.path)) queue.push(hit.path)
-		}
-	}
-	return hash.digest('hex').slice(0, 16)
 }
 
 function extractNodeModuleDeclarations(
@@ -638,47 +606,6 @@ function findClosestDependencyStateFiles(start: string): string[] {
 		current = parent
 	}
 	return []
-}
-
-function collectSourceImports(file: string, content: string): string[] {
-	if (['.css', '.scss', '.sass', '.less'].includes(extname(file))) {
-		return [
-			...[...content.matchAll(/@(?:import|use|forward)\s+(?:url\()?['"]([^'"]+)['"]/g)].map(
-				(match) => match[1]!,
-			),
-			...[...content.matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/g)].map((match) => match[1]!),
-		].filter((specifier) => !specifier.startsWith('#') && !specifier.startsWith('data:'))
-	}
-	const ast = parseStandaloneWithLang(content, file)
-	return ast ? collectImportSpecifiers(ast).map((item) => item.specifier) : []
-}
-
-function resolveImport(
-	importer: string,
-	specifier: string,
-	conditionNames?: readonly string[],
-): { path: string; packageJsonPath?: string } | null {
-	if (/^(?:https?:|data:|node:)/.test(specifier)) return null
-	const hit = resolveWithOxc(dirname(importer), specifier, {
-		conditionNames,
-		extensions: [
-			'.tsx',
-			'.ts',
-			'.jsx',
-			'.js',
-			'.mts',
-			'.mjs',
-			'.cts',
-			'.cjs',
-			'.css',
-			'.scss',
-			'.sass',
-			'.less',
-			'.json',
-		],
-		tsconfig: 'auto',
-	})
-	return hit ? { path: hit.path, packageJsonPath: hit.packageJsonPath } : null
 }
 
 function sourceSlice(code: string, node: unknown): string {

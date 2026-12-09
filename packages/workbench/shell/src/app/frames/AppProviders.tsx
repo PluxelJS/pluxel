@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { useComputedColorScheme } from '@mantine/core'
 import { pluginNodeIndexKey } from '@pluxel/core'
 import { ModalsProvider, openConfirmModal } from '@mantine/modals'

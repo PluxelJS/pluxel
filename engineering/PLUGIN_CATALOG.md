@@ -26,7 +26,7 @@ Section basis 只有 `dependency`、`shared`、`manual`。自动分类只使用�
 
 人工 ID、名称、顺序和空组独立于 catalog 存活。未知但有效的 reference 保持休眠，definition 回归时恢复。重复 membership/ID、未知字段和非法 reference 均拒绝。限额为 2,000,000 UTF-16 code units、1000 groups、10000 references；输出带缩进和末尾换行。
 
-Service 在同一 Host 内串行读取和修改，文本未变不重新 parse。`put(key, text)` 通过 [TinyBase](TINYBASE.md) 的 candidate/confirm 提交，成功才替换 active document。无效磁盘文件保留并明确报错，修复后下次请求可恢复。外部编辑应原子替换；跨进程完整保存采用最后成功写入结果。
+Service 在同一 Host 内串行读取和修改，文本未变时复用解析结果。`put(key, text)` 原子保存候选文档，提交成功后才采用。无效磁盘文件保留并报告错误，修复后下次请求可恢复。外部编辑应原子替换，跨进程完整保存采用最后成功写入结果。
 
 ## Management protocol
 

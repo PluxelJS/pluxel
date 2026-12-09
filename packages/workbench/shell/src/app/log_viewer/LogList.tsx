@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Button, Text } from '@mantine/core'
 import { IconArrowBarToDown } from '@tabler/icons-react'
 import { useVirtualizer } from '@tanstack/react-virtual'

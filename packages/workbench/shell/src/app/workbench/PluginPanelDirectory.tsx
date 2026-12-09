@@ -1,4 +1,5 @@
-import { m, baseLocale, type Locale } from '#i18n'
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import { Alert, Button, Group, Paper, Stack, Text, Tooltip } from '@mantine/core'
 import { pluginNodeAddressEqual, pluginNodeIndexKey } from '@pluxel/core'
 import { IconLayoutBottombar, IconLayoutSidebar, IconLayoutSidebarRight } from '@tabler/icons-react'

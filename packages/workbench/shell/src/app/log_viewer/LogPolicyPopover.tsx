@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { Badge, Button, Code, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantine/core'
 import {
 	formatPluginNodeReference,

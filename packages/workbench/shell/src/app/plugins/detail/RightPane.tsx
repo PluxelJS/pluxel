@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { useContext, useState } from 'react'
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query'
 import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'

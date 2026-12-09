@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { isAbsolute, resolve } from 'pathe'
 import { build as runTsdown, defineConfig, type InlineConfig } from 'vite-plus/pack'
+import { pluginPackageTargets } from '../plugin-targets/build'
 import type { BuildLogger, BuildRuntimeConfig, BuildSuccessHook } from './types'
 
 type SuccessArgs = Parameters<BuildSuccessHook>
@@ -107,7 +108,10 @@ function buildInlineConfig(
 		[options.onSuccess, sources.cliOverrides?.onSuccess, sources.userOverrides?.onSuccess],
 		options.log,
 	)
-	const mergedPlugins = mergePlugins(plugins)
+	const mergedPlugins = mergePlugins(
+		plugins,
+		pluginPackageTargets(options.context.packageJsonPath, options.log),
+	)
 
 	return {
 		inlineConfig: defineConfig({

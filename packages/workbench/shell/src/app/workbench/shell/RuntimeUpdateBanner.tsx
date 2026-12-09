@@ -1,4 +1,4 @@
-import { m } from '#i18n'
+import { m } from '#i18n/messages'
 import { ActionIcon, Button, Collapse, CopyButton, Group, Text } from '@mantine/core'
 import {
 	IconAlertTriangle,

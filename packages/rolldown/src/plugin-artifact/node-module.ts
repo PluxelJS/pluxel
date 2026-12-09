@@ -1,12 +1,21 @@
-import { builtinModules, createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, relative, resolve } from 'pathe'
 import type { Plugin } from 'vite'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
+import { isParaglideGeneratedFile } from '../i18n/bundler.ts'
+import { ensureParaglideForImport, type CompiledPluxelParaglideProject } from '../i18n/paraglide.ts'
 import { collectImportSpecifiers } from '../rolldown/plugins/importCollector.ts'
 import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
 import { resolveWithOxc } from '../resolver/oxc.ts'
+import {
+	builtins,
+	collectNodeModuleImports,
+	hasNativeMetadata,
+	readPackageName,
+} from './node-module-imports.ts'
 
 export type BuildNodeModuleOptions = Readonly<{
 	root: string
@@ -16,6 +25,8 @@ export type BuildNodeModuleOptions = Readonly<{
 	minify?: boolean
 	/** @internal Standalone deployment root owning traced native dependencies. */
 	nativeDependencyRoot?: string
+	/** @internal Use the analysis already obtained for this build's cache and watch inputs. */
+	analysis?: NodeModuleSourceAnalysis
 }>
 
 export type ValidateNodeModuleArtifactOptions = Readonly<{
@@ -37,7 +48,11 @@ type NativeImportBridge = Readonly<{
 	namedExports: readonly string[]
 }>
 
-type NodeModuleSourceAnalysis = Readonly<{
+export type NodeModuleSourceAnalysis = Readonly<{
+	entryPath: string
+	sourceFiles: readonly string[]
+	sourceContents: ReadonlyMap<string, string>
+	i18nProjects: readonly CompiledPluxelParaglideProject[]
 	entryPackageName?: string
 	entryPackageRoot: string
 	residuals: readonly NodeModuleNativeResidual[]
@@ -47,8 +62,8 @@ type NodeModuleSourceAnalysis = Readonly<{
 const forbiddenRuntimeImport = /^@pluxel\/(?:core|runtime|services|host)(?:\/|$)/
 const forbiddenDeclaration =
 	/\b(?:defineNodeModule|defineWorkerTask|workbench\s*\.\s*(?:attachment|define|entry|route|tab|view)|Plugin)\s*\(/
-const sourceExtensions = ['.tsx', '.ts', '.jsx', '.js', '.mts', '.mjs', '.cts', '.cjs', '.json']
-const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
+const sourceExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json', '.cts', '.cjs']
+const nodeArtifactMainFields = ['module', 'jsnext:main', 'jsnext', 'main']
 const nodeArtifactConditions = [
 	'@pluxel/hmr',
 	'development',
@@ -64,7 +79,12 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 	const root = resolve(options.root)
 	const entryPath = resolve(options.entryPath)
 	const outFile = resolve(options.outFile)
-	const analysis = await analyzeNodeModuleSourceGraph(entryPath, root)
+	const analysis = options.analysis ?? (await analyzeNodeModuleSourceGraph(entryPath, root))
+	if (analysis.entryPath !== entryPath) {
+		throw new Error(
+			`[node-module] source analysis belongs to ${analysis.entryPath}, expected ${entryPath}`,
+		)
+	}
 	await mkdir(dirname(outFile), { recursive: true })
 	const vite = await loadVite()
 	const fileName = basename(outFile)
@@ -81,6 +101,8 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 			],
 			resolve: {
 				conditions: nodeArtifactConditions,
+				extensions: sourceExtensions,
+				mainFields: nodeArtifactMainFields,
 			},
 			ssr: {
 				noExternal: true,
@@ -168,48 +190,39 @@ async function collectOutputFiles(root: string): Promise<string[]> {
 	return files.sort()
 }
 
-async function analyzeNodeModuleSourceGraph(
+/** Resolve the runtime imports once for native ownership, cache inputs and development watches. */
+export async function analyzeNodeModuleSourceGraph(
 	entryPath: string,
 	fallbackRoot: string,
 ): Promise<NodeModuleSourceAnalysis> {
 	type GraphEntry = Readonly<{ file: string; packageChain: readonly string[] }>
+	entryPath = resolve(entryPath)
 	const entryPackageRoot = resolveNodeModuleDependencyRoot(entryPath, fallbackRoot)
 	const queue: GraphEntry[] = [{ file: entryPath, packageChain: Object.freeze([]) }]
-	const visited = new Set<string>()
+	const sourceContents = new Map<string, string>()
 	const nativeResiduals = new Map<string, string>()
 	const nativeImports = new Map<string, NativeImportBridge>()
 	const manifestCache = new Map<string, PackageDependencyContract>()
+	const nativeMetadata = new Map<string, Promise<boolean>>()
+	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
+	const i18nProjects = new Map<string, CompiledPluxelParaglideProject>()
 	while (queue.length > 0) {
 		const current = queue.shift()!
 		const file = resolve(current.file)
-		if (visited.has(file)) continue
-		visited.add(file)
+		if (sourceContents.has(file) || isParaglideGeneratedFile(file)) continue
 		const ownerRoot = resolveNodeModuleDependencyRoot(file, fallbackRoot)
 		if (isStyle(file)) {
 			throw new Error(`[node-module] CSS and browser style assets are not supported: ${file}`)
 		}
 		const source = await readFile(file, 'utf8')
+		sourceContents.set(file, source)
+		if (extname(file) === '.json') continue
 		const ast = parseStandaloneWithLang(source, file)
 		if (!ast) throw new Error(`[node-module] failed to parse ${file}`)
 		if (forbiddenDeclaration.test(source)) {
 			throw new Error(`[node-module] nested Pluxel declarations are not allowed: ${file}`)
 		}
-		const typeOnly = new Set<string>()
-		const valueImports = new Set<string>()
-		for (const statement of ast.body) {
-			if (
-				statement.type !== 'ImportDeclaration' &&
-				statement.type !== 'ExportNamedDeclaration' &&
-				statement.type !== 'ExportAllDeclaration'
-			)
-				continue
-			const specifier = (statement as unknown as { source?: { value?: unknown } }).source?.value
-			if (typeof specifier !== 'string') continue
-			if (isTypeOnlyModuleStatement(statement)) typeOnly.add(specifier)
-			else valueImports.add(specifier)
-		}
-		for (const item of collectImportSpecifiers(ast)) {
-			if (typeOnly.has(item.specifier) && !valueImports.has(item.specifier)) continue
+		for (const item of collectNodeModuleImports(ast)) {
 			if (forbiddenRuntimeImport.test(item.specifier)) {
 				throw new Error(`[node-module] value import of ${item.specifier} is forbidden in ${file}`)
 			}
@@ -220,16 +233,24 @@ async function analyzeNodeModuleSourceGraph(
 			}
 			if (/^(?:node:|data:|https?:)/.test(item.specifier) || builtins.has(item.specifier)) continue
 			const packageName = readPackageName(item.specifier)
+			const project = await ensureParaglideForImport(item.specifier, file, { cache })
+			if (project) i18nProjects.set(project.packageRoot, project)
 			const hit = resolveWithOxc(dirname(file), item.specifier, {
 				conditionNames: nodeArtifactConditions,
 				extensions: sourceExtensions,
+				mainFields: nodeArtifactMainFields,
 				tsconfig: 'auto',
 			})
-			const native = Boolean(
-				hit?.path &&
-				(extname(hit.path) === '.node' ||
-					(hit.packageJsonPath && (await hasNativeMetadata(hit.packageJsonPath)))),
-			)
+			if (hit && isParaglideGeneratedFile(hit.path)) continue
+			const manifest = hit?.packageJsonPath
+			let nativePackage = manifest ? nativeMetadata.get(manifest) : undefined
+			if (manifest && !nativePackage) {
+				nativePackage = readFile(manifest, 'utf8')
+					.then((contents) => hasNativeMetadata(JSON.parse(contents)))
+					.catch(() => false)
+				nativeMetadata.set(manifest, nativePackage)
+			}
+			const native = Boolean(hit && (extname(hit.path) === '.node' || (await nativePackage)))
 			if (native) {
 				if (!packageName || !hit?.path) {
 					throw new Error(
@@ -278,7 +299,7 @@ async function analyzeNodeModuleSourceGraph(
 				}
 				continue
 			}
-			if (hit?.path && !visited.has(hit.path)) {
+			if (hit?.path && !sourceContents.has(hit.path)) {
 				const dependencyRoot = hit.packageJsonPath
 					? dirname(hit.packageJsonPath)
 					: resolveNodeModuleDependencyRoot(hit.path, fallbackRoot)
@@ -302,11 +323,41 @@ async function analyzeNodeModuleSourceGraph(
 		.map(([name, resolvedEntry]) => Object.freeze({ name, entryPath: resolvedEntry }))
 		.toSorted((left, right) => left.name.localeCompare(right.name))
 	return Object.freeze({
+		entryPath,
+		sourceFiles: Object.freeze([...sourceContents.keys()].sort()),
+		sourceContents,
+		i18nProjects: Object.freeze(
+			[...i18nProjects.keys()].sort().map((root) => i18nProjects.get(root)!),
+		),
 		...(entryPackage.name ? { entryPackageName: entryPackage.name } : {}),
 		entryPackageRoot,
 		residuals: Object.freeze(residuals),
 		nativeImports,
 	})
+}
+
+/** Append graph inputs to the caller's artifact identity and build signature. */
+export function hashNodeModuleSources(
+	hash: ReturnType<typeof createHash>,
+	analysis: NodeModuleSourceAnalysis,
+): void {
+	for (const file of analysis.sourceFiles) {
+		const digest = createHash('sha256').update(analysis.sourceContents.get(file)!).digest('hex')
+		hash.update(JSON.stringify([file, digest]))
+	}
+	for (const { packageRoot, fingerprint } of analysis.i18nProjects) {
+		hash.update(JSON.stringify([packageRoot, fingerprint]))
+	}
+	if (analysis.residuals.length > 0) {
+		hash.update(
+			JSON.stringify([
+				analysis.entryPackageName,
+				analysis.entryPackageRoot,
+				analysis.residuals,
+				[...analysis.nativeImports.values()],
+			]),
+		)
+	}
 }
 
 function nativeImportBridgePlugin(
@@ -352,7 +403,8 @@ function nativeImportBridgePlugin(
 		},
 		load(id) {
 			const bridge = bridgesById.get(id)
-			if (!bridge) return null
+			// Compile the authored bytes inspected and hashed for this immutable artifact.
+			if (!bridge) return analysis.sourceContents.get(id) ?? null
 			const entryLookup =
 				!nativeDependencyRoot && analysis.entryPackageName
 					? `__existsSync(__fallback) ? __fallback : (() => { try { return __findPackageJSON(${JSON.stringify(analysis.entryPackageName)}, import.meta.url) ?? __fallback } catch { return __fallback } })()`
@@ -499,21 +551,6 @@ async function readPackageDependencyContract(
 	return contract
 }
 
-function isTypeOnlyModuleStatement(statement: unknown): boolean {
-	const module = statement as {
-		importKind?: string
-		exportKind?: string
-		specifiers?: Array<{ importKind?: string; exportKind?: string }>
-	}
-	if (module.importKind === 'type' || module.exportKind === 'type') return true
-	return Boolean(
-		module.specifiers?.length &&
-		module.specifiers.every(
-			(specifier) => specifier.importKind === 'type' || specifier.exportKind === 'type',
-		),
-	)
-}
-
 async function validateNodeModuleOutput(outFile: string): Promise<void> {
 	const output = await readFile(outFile, 'utf8')
 	const ast = parseStandaloneWithLang(output, outFile)
@@ -524,39 +561,6 @@ async function validateNodeModuleOutput(outFile: string): Promise<void> {
 			`[node-module] generated artifact is not self-contained; unresolved import: ${specifier}`,
 		)
 	}
-}
-
-async function hasNativeMetadata(packageJson: string): Promise<boolean> {
-	try {
-		const metadata = JSON.parse(await readFile(packageJson, 'utf8')) as {
-			napi?: unknown
-			binary?: unknown
-			gypfile?: unknown
-		}
-		return Boolean(
-			(metadata.napi && typeof metadata.napi === 'object') ||
-			metadata.binary !== undefined ||
-			metadata.gypfile === true,
-		)
-	} catch {
-		// The package manager/build reports invalid dependency metadata separately.
-		return false
-	}
-}
-
-function readPackageName(specifier: string): string | null {
-	if (
-		!specifier ||
-		specifier.startsWith('.') ||
-		specifier.startsWith('/') ||
-		specifier.includes(':')
-	) {
-		return null
-	}
-	const parts = specifier.split('/')
-	return specifier.startsWith('@') && parts.length >= 2
-		? `${parts[0]}/${parts[1]}`
-		: parts[0] || null
 }
 
 function isStyle(path: string): boolean {

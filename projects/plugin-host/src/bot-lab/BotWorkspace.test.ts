@@ -108,11 +108,13 @@ describe('Bot workspace real plugin contributions', () => {
 		const channelId = '987654321012345678'
 		{
 			using editor = await host.workbench.open(editorOptions)
+			using otherTab = await host.workbench.open(editorOptions)
+			expect(otherTab.store.state).toMatchObject({ channelId: null })
 			await expect(
 				editor.api.saveDto({ channelId: '#general', expectedChannelId: null }),
 			).resolves.toMatchObject({ ok: false, code: 'invalid_input' })
 			using flush = vi
-				.spyOn(host.require(DiscordBotPlugin.nodeAddress()).ctx.tinybase, 'flush')
+				.spyOn(host.require(DiscordBotPlugin.nodeAddress()).ctx.state, 'flush')
 				.mockRejectedValueOnce(new Error('Snapshot write failed'))
 			await expect(editor.api.saveDto({ channelId, expectedChannelId: null })).rejects.toThrow(
 				'Snapshot write failed',
@@ -121,6 +123,7 @@ describe('Bot workspace real plugin contributions', () => {
 				ok: true,
 			})
 			expect(flush).toHaveBeenCalledTimes(2)
+			await expect.poll(() => otherTab.store.state).toMatchObject({ channelId })
 			await expect(
 				editor.api.saveDto({ channelId: null, expectedChannelId: null }),
 			).resolves.toMatchObject({ ok: false, code: 'conflict' })
@@ -128,7 +131,7 @@ describe('Bot workspace real plugin contributions', () => {
 		const center = host.require(BotWorkspacePlugin.nodeAddress())
 		const other = center.detail({ source: 'discord', id: 'ops' }).editor!
 		using ops = await host.workbench.open({ ...editorOptions, location: other.location })
-		await expect(ops.api.currentDto()).resolves.toMatchObject({ channelId: null })
+		expect(ops.store.state).toMatchObject({ channelId: null })
 		await expect(detail.api.snapshotDto()).resolves.toEqual(before)
 		await host.stop(DiscordBotPlugin.nodeAddress())
 		const stopped = await detail.api.snapshotDto()
@@ -140,7 +143,7 @@ describe('Bot workspace real plugin contributions', () => {
 		await host.start(DiscordBotPlugin.nodeAddress())
 		await expect(detail.api.snapshotDto()).resolves.toMatchObject({ available: true, editor: link })
 		using reopened = await host.workbench.open(editorOptions)
-		await expect(reopened.api.currentDto()).resolves.toMatchObject({ channelId })
+		expect(reopened.store.state).toMatchObject({ channelId })
 	})
 
 	it('aggregates three providers and isolates same-id bots through their bound Workbench RPC roots', async () => {
@@ -262,12 +265,12 @@ describe('Bot workspace real plugin contributions', () => {
 		expect(
 			workspace.update(identity, { running: false, expectedRevision: edited.revision }, 'running'),
 		).toEqual({ ok: true })
-		const store = await host.require(TelegramBotPlugin.nodeAddress()).ctx.tinybase.open()
-		expect(store.getTable('bots')).toEqual({
+		const store = await host.require(TelegramBotPlugin.nodeAddress()).ctx.state.open({ bots: {} })
+		expect(store.state.bots).toEqual({
 			support: { instructions: 'Remember Telegram', running: false },
 		})
-		const discord = await host.require(DiscordBotPlugin.nodeAddress()).ctx.tinybase.open()
-		expect(discord.getContent()).toEqual([{}, {}])
+		const discord = await host.require(DiscordBotPlugin.nodeAddress()).ctx.state.open({ bots: {} })
+		expect(discord.state).toEqual({ bots: {} })
 		await host.restart(TelegramBotPlugin.nodeAddress())
 		expect(workspace.detail(identity)).toMatchObject({
 			instructions: 'Remember Telegram',
@@ -282,9 +285,11 @@ describe('Bot workspace real plugin contributions', () => {
 
 	it('fails a source with malformed saved preferences before publishing a replacement contribution', async () => {
 		await using host = await start()
-		const state = host.require(TelegramBotPlugin.nodeAddress()).ctx.tinybase
-		const store = await state.open()
-		store.setRow('bots', 'support', { instructions: 'valid instructions', running: 'invalid' })
+		const state = host.require(TelegramBotPlugin.nodeAddress()).ctx.state
+		const store = await state.open({ bots: {} })
+		store.setState(() => ({
+			bots: { support: { instructions: 'valid instructions', running: 'invalid' } },
+		}))
 		await state.flush()
 		await host.stop(TelegramBotPlugin.nodeAddress())
 		const failure = await host.commitExpectFail((change) =>
