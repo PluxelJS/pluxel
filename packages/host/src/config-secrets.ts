@@ -109,7 +109,7 @@ export function composeConfigSecrets(
 					path,
 					source: bound.source,
 					...(bound.name === undefined ? {} : { name: bound.name }),
-					readonly: true,
+					readonly: mode !== 'saved-first' || !layers.writable,
 				},
 				value: bound.value,
 			})
@@ -152,7 +152,6 @@ export async function readConfigSecrets(
 		const covered =
 			schema !== undefined &&
 			mode === 'declared-first' &&
-			state.backend === 'sealed' &&
 			[...activeSecrets(schema, plain).keys()].every((key) =>
 				declared.some(({ path }) => configSecretKey(path) === key),
 			)

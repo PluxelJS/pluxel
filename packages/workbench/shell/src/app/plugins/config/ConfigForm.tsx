@@ -669,7 +669,6 @@ function ConfigFormInstance({
 											snapshot.mode !== 'declared-only' &&
 											!!vault?.writable &&
 											vault.unlocked,
-										preferSaved: snapshot.mode === 'saved-first',
 										effectiveInput: recordAtPath(snapshot.effectiveInput, section.path),
 									}}
 									saving={saving}

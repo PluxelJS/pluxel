@@ -11,7 +11,6 @@ export type SecretFieldOptions = Readonly<{
 	secrets: readonly SecretFieldSource[]
 	shadowedPaths?: readonly (readonly string[])[]
 	writable: boolean
-	preferSaved?: boolean
 	effectiveInput?: Readonly<Record<string, unknown>>
 }>
 export const SecretFields = createContext<SecretFieldOptions | undefined>(undefined)

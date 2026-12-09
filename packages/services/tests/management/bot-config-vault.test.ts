@@ -98,8 +98,8 @@ it('keeps healthy bot connections across remote credential edits, plugin rotatio
 	expect(initial).toMatchObject({
 		ok: true,
 		secrets: expect.arrayContaining([
-			{ path: ['bots', 'support', 'token'], source: 'env', name: 'SUPPORT', readonly: true },
-			{ path: ['bots', 'ops', 'token'], source: 'code', readonly: true },
+			{ path: ['bots', 'support', 'token'], source: 'env', name: 'SUPPORT', readonly: false },
+			{ path: ['bots', 'ops', 'token'], source: 'code', readonly: false },
 		]),
 	})
 	if (initial.ok === false) throw new Error(initial.message)

@@ -82,6 +82,7 @@ export class Owner extends BasePlugin { readonly config = this.configs.use(schem
 			`
 import * as fs from 'node:fs'
 import { Passthrough } from '@pluxel/core/fs'
+import { plugin } from '@pluxel/host'
 import { Owner } from './owner.ts'
 const declaredLimit = 200
 const configMode = 'saved-first'

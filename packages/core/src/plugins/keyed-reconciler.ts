@@ -153,13 +153,14 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		}
 		entry.attempt = attempt
 		const current = () => !disposed && entry.version === version
+		const itemLogger = ctx.logger.with({ reconciler: options.name, id })
 		let result: Awaited<ReturnType<typeof options.run>>
 		try {
 			result = await options.run(id, spec, {
 				id,
 				signal: controller.signal,
 				effects,
-				logger: ctx.logger.with({ reconciler: options.name, id }),
+				logger: itemLogger,
 				setStatus(next) {
 					if (!current() || controller.signal.aborted) return
 					attempt.drift = next
@@ -171,7 +172,10 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 					}
 				},
 			})
-		} catch {
+		} catch (error) {
+			if (!controller.signal.aborted) {
+				itemLogger.error('Keyed reconciler item failed to start.', { error })
+			}
 			result = { state: 'error', message: 'Item failed to start.' }
 		}
 		const drift = attempt.drift

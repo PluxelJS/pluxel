@@ -22,12 +22,11 @@ export function SecretField({
 	const matches = (candidate: readonly string[]) =>
 		candidate.length === path.length && candidate.every((key, index) => key === path[index])
 	const saved = settings?.secrets.find((entry) => matches(entry.path))
-	const shadowed = settings?.shadowedPaths?.some(matches)
 	const disabled =
 		inputProps.disabled ||
 		inputProps.readOnly ||
 		(settings !== undefined && !settings.writable) ||
-		(saved?.readonly && (!settings?.preferSaved || shadowed))
+		Boolean(saved?.readonly)
 	const draft = readSecretDraft(value)
 	const clearing = draft && secretDraftAction(draft) === 'remove'
 	const error = draft && 'message' in draft ? draft.message : undefined
