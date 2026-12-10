@@ -16,7 +16,7 @@ import {
 	type PluginConfigDefinition,
 	type VaultBindingRecord,
 } from '@pluxel/core/internal'
-import { projectRawInput, type Schema } from 'valibot-form'
+import { projectRawInput, type FormSchema } from 'valibot-form'
 import { InputBindingError, inputRef, inputRefKind, type InputValueRef } from './input-refs'
 import { rawInputTarget } from './input-binding-contract'
 import {
@@ -59,7 +59,7 @@ export type UnverifiedVaultInput = Readonly<{
 }>
 
 function fail(message: string, path?: readonly string[]): never {
-	throw new InputBindingError('INVALID_BINDING', message, path)
+	throw new InputBindingError('invalid_binding', message, path)
 }
 
 function capture(value: unknown, depth = 0): unknown {
@@ -123,7 +123,7 @@ async function readRef(
 		} catch (error) {
 			if (ref.options.optional && (error as { code?: unknown })?.code === 'ENOENT') return missing
 			throw new InputBindingError(
-				'FILE_READ_FAILED',
+				'file_read_failed',
 				`Cannot read deployment input file ${name}.`,
 				path,
 			)
@@ -133,7 +133,7 @@ async function readRef(
 			raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 		} catch {
 			throw new InputBindingError(
-				'INVALID_INPUT',
+				'invalid_input',
 				`Invalid UTF-8 in deployment input file ${name}.`,
 				path,
 			)
@@ -145,7 +145,7 @@ async function readRef(
 		if (value === undefined) {
 			if (ref.options.optional) return missing
 			throw new InputBindingError(
-				'MISSING_INPUT',
+				'missing_input',
 				`Required environment input ${name} is missing.`,
 				path,
 			)
@@ -157,7 +157,7 @@ async function readRef(
 		return JSON.parse(raw) as unknown
 	} catch {
 		throw new InputBindingError(
-			'INVALID_INPUT',
+			'invalid_input',
 			`Invalid JSON in deployment ${kind} input ${name}.`,
 			path,
 		)
@@ -247,8 +247,8 @@ async function resolveConfig(
 			if (credential) {
 				if (!ref && !layer.file)
 					throw new InputBindingError(
-						'LITERAL_SECRET_IN_CONFIG',
-						`LITERAL_SECRET_IN_CONFIG at ${configSecretKey(path)}.`,
+						'literal_secret_in_config',
+						`literal_secret_in_config at ${configSecretKey(path)}.`,
 						path,
 					)
 			} else if (ref && inputRefKind(ref) === 'code') {
@@ -256,7 +256,7 @@ async function resolveConfig(
 			}
 			if (ref) {
 				const target = credential
-					? { schema: credential.schema as Schema, path: [] }
+					? { schema: credential.schema as FormSchema, path: [] }
 					: rawInputTarget(definition, path)
 				const projected = target && projectRawInput(target.schema, target.path)
 				if (
@@ -277,7 +277,7 @@ async function resolveConfig(
 								(projected.expectsPlainObject && !isConfigObject(decoded)))
 						)
 							throw new InputBindingError(
-								'INVALID_INPUT',
+								'invalid_input',
 								`Invalid input at ${configSecretKey(path)}.`,
 								path,
 							)
@@ -288,7 +288,7 @@ async function resolveConfig(
 					if (
 						environment.unverifiedVault &&
 						error instanceof InputBindingError &&
-						(error.code === 'MISSING_INPUT' || error.code === 'FILE_READ_FAILED')
+						(error.code === 'missing_input' || error.code === 'file_read_failed')
 					) {
 						if (credential)
 							environment.unverifiedVault.push({
@@ -348,8 +348,8 @@ async function resolveConfig(
 				const binding = bindings.find((entry) => configSecretKey(entry.path) === key)
 				if (!binding)
 					throw new InputBindingError(
-						'LITERAL_SECRET_IN_CONFIG',
-						`LITERAL_SECRET_IN_CONFIG at ${key}.`,
+						'literal_secret_in_config',
+						`literal_secret_in_config at ${key}.`,
 						path,
 					)
 				atomic.set(key, { path, schema })
@@ -366,7 +366,7 @@ async function resolveConfig(
 			if (result.issues) throw new Error('Invalid credential')
 		} catch {
 			throw new InputBindingError(
-				'INVALID_INPUT',
+				'invalid_input',
 				`Invalid credential at ${configSecretKey(binding.path)}.`,
 				binding.path,
 			)
@@ -470,7 +470,7 @@ export async function resolveApplicationBindings(
 					!unverifiedVault ||
 					source === 'code' ||
 					!(error instanceof InputBindingError) ||
-					(error.code !== 'MISSING_INPUT' && error.code !== 'FILE_READ_FAILED')
+					(error.code !== 'missing_input' && error.code !== 'file_read_failed')
 				)
 					throw error
 				unverifiedVault.push({ owner: node.owner, key, source, reason: error.message })

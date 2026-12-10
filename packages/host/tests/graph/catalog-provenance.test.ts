@@ -294,7 +294,7 @@ it('projects a batch using current policy, including transitive blocks, without 
 	).toEqual({
 		status: 'incomplete',
 		missing: [
-			{ packageName: '@fixture/optional', definition: unreported, reason: 'source-ownership' },
+			{ packageName: '@fixture/optional', definition: unreported, reason: 'source_ownership' },
 		],
 	})
 	const inactive = readPluginSourceImpact(host.ctx, [

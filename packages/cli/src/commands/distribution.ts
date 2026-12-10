@@ -79,7 +79,7 @@ export const distributionVerifyCommand = define({
 			await writeJsonReport(root, values.report, 'verification report', report)
 		}
 		ctx.log(JSON.stringify(report, undefined, 2))
-		if (report.code !== 'VERIFIED') {
+		if (report.code !== 'verified') {
 			throw new Error(`[distribution] verification failed: ${report.code}`)
 		}
 	},

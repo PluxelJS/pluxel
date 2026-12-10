@@ -23,8 +23,8 @@ const unavailable = node('RemovedCache')
 
 describe('plugin detail control presentation', () => {
 	it.each([
-		['start-failed', '启动失败'],
-		['dependency-blocked', '依赖阻塞'],
+		['start_failed', '启动失败'],
+		['dependency_blocked', '依赖阻塞'],
 	] as const)('shows %s instead of waiting to start', (code, label) => {
 		expect(
 			describePluginControl(
@@ -188,13 +188,13 @@ describe('plugin detail control presentation', () => {
 				{
 					plugin: redis,
 					phase: 'start',
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: 'unrelated failure',
 				},
 				{
 					plugin: memory,
 					phase: 'start',
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: 'Discord failed to start',
 					error: {
 						name: 'Error',
@@ -243,7 +243,7 @@ function applyReport(
 	issues: Array<{
 		plugin: PluginNodeAddress
 		phase: 'start'
-		kind: 'start-failed'
+		kind: 'start_failed'
 		message: string
 		error?: { name: string; message: string; partPath?: string[] }
 	}>,
@@ -252,7 +252,7 @@ function applyReport(
 		persistence: { status: 'unchanged' as const },
 		writtenFields: [],
 		catalogRevision: 1,
-		runtimeStateRevision: 1,
+		policyRevision: 1,
 		reconciliation: [],
 		core: {
 			status: 'committed' as const,

@@ -13,7 +13,7 @@ import { readWorkbenchOpenedViewHandle } from './opened-entry.ts'
 import {
 	WorkbenchReactContextProvider,
 	type WorkbenchBridgePayload,
-	type WorkbenchHostFacade,
+	type WorkbenchShellFacade,
 } from './react-context.tsx'
 
 const BRIDGE_METADATA = Symbol.for('pluxel.workbench.bridge.provider.profile1')
@@ -100,7 +100,7 @@ function readBridgePayload(input: unknown): WorkbenchBridgePayload {
 		}
 	}
 	if (record.profile !== 1) throw new TypeError('[workbench/react] unsupported Bridge profile')
-	const host = readHostFacade(record.host)
+	const host = readShellFacade(record.host)
 	const ownerSignal = readOwnerSignal(record.ownerSignal)
 	return Object.freeze({
 		profile: 1,
@@ -123,11 +123,11 @@ function readOwnerSignal(input: unknown): AbortSignal {
 	return input as AbortSignal
 }
 
-function readHostFacade(input: unknown): WorkbenchHostFacade {
+function readShellFacade(input: unknown): WorkbenchShellFacade {
 	if (!input || typeof input !== 'object' || Array.isArray(input)) {
 		throw new TypeError('[workbench/react] invalid host facade')
 	}
-	const host = input as Partial<WorkbenchHostFacade>
+	const host = input as Partial<WorkbenchShellFacade>
 	if (
 		typeof host.locale !== 'string' ||
 		(host.colorScheme !== 'light' && host.colorScheme !== 'dark') ||
@@ -138,5 +138,5 @@ function readHostFacade(input: unknown): WorkbenchHostFacade {
 	) {
 		throw new TypeError('[workbench/react] malformed host facade')
 	}
-	return input as WorkbenchHostFacade
+	return input as WorkbenchShellFacade
 }

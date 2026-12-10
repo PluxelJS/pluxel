@@ -5,16 +5,21 @@ import { compileSchema, type CompiledSchema } from './schema'
 import { schemaReferences } from './schema-references'
 import { commandAnnotations } from './internal/annotations'
 import { CommandConfigError } from './failures'
-import type { CommandDescriptor, Schema, DefineCommandConfig, ObjectSchema } from './types'
+import type {
+	CommandDescriptor,
+	CommandSchema,
+	DefineCommandConfig,
+	CommandObjectSchema,
+} from './types'
 
 const commandNamePattern = /^[A-Za-z0-9_.-]{1,128}$/
 
-export type CompiledCommand<SIn extends ObjectSchema> = {
+export type CompiledCommand<SIn extends CommandObjectSchema> = {
 	readonly descriptor: CommandDescriptor
 	readonly input: CompiledSchema<SIn>
 }
 
-export function compileCommand<SIn extends ObjectSchema>(
+export function compileCommand<SIn extends CommandObjectSchema>(
 	config: Omit<DefineCommandConfig<SIn, unknown>, 'execute'>,
 	published = false,
 ): CompiledCommand<SIn> {
@@ -65,7 +70,7 @@ export function compileCommand<SIn extends ObjectSchema>(
 	return Object.freeze({ descriptor: markStrictJsonSnapshot(deepFreeze(descriptor)), input })
 }
 
-export function compileCommandSchema<S extends Schema>(
+export function compileCommandSchema<S extends CommandSchema>(
 	schema: S,
 	command: string,
 	field: 'input' | 'output',

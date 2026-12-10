@@ -7,10 +7,10 @@ import { createFixture } from 'fs-fixture'
 import { dirname, resolve } from 'pathe'
 import { rolldown } from 'rolldown'
 import { describe, expect, it } from 'vitest'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
-import { pluginArtifactBuildPlugin } from '../src/plugin-artifact/pluginArtifactBuildPlugin'
-import { parseStandaloneWithLang } from '../src/rolldown/plugins/pluginUtils'
-import { buildWorkbenchFederationProducer } from '../src/vite/workbench-ui'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
+import { artifactBuildPlugin } from '../src/artifacts/build-plugin'
+import { parseStandaloneWithLang } from '../src/compiler/ast'
+import { buildWorkbenchFederationProducer } from '../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../src/workbench/build-contract'
 import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lowering'
@@ -1263,7 +1263,7 @@ class SemanticPlugin {
 		expect(generated).toContain('../../../../src/settings.tsx')
 		expect(generated).not.toContain('plugin.ts')
 
-		const artifactPlugin = pluginArtifactBuildPlugin({
+		const artifactPlugin = artifactBuildPlugin({
 			root: fixture.path,
 			buildDir: 'host-dist',
 			workbench: { compilations: async () => [compilation!] },
@@ -1603,7 +1603,7 @@ export class SemanticPlugin extends BasePlugin {
 }
 `
 		await using fixture = await createFixture(files)
-		const collector = createPluginSemanticsPlugin({ root: fixture.path })
+		const collector = createSemanticsPlugin({ root: fixture.path })
 		const bundle = await rolldown({
 			input: resolve(fixture.path, 'src/plugin.ts'),
 			external: ['@pluxel/core', '@pluxel/core/toolchain', '@pluxel/workbench'],

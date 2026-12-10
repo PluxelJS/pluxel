@@ -168,7 +168,7 @@ async function main() {
 		await writeFile(join(author, 'app.ts'), application)
 		await writeFile(
 			join(author, 'build.mjs'),
-			`import {build} from 'vite-plus/pack';import {pluxel} from '@pluxel/rolldown';await build({cwd:process.cwd(),entry:'app.ts',outDir:'dist',config:false,dts:false,minify:true,sourcemap:false,outputOptions:{codeSplitting:false},plugins:[pluxel({delivery:'standalone',variant:'headless'})]});`,
+			`import {build} from 'vite-plus/pack';import {pluxelApplication} from '@pluxel/rolldown';await build({cwd:process.cwd(),entry:'app.ts',outDir:'dist',config:false,dts:false,minify:true,sourcemap:false,outputOptions:{codeSplitting:false},plugins:[pluxelApplication({delivery:'standalone',variant:'headless'})]});`,
 		)
 		await run(process.execPath, ['build.mjs'], author)
 		await cp(join(author, 'dist'), receiver, { recursive: true })
@@ -426,13 +426,13 @@ registerHooks({resolve(specifier, context, next) {
  if(specifier === 'gunshi' || specifier.startsWith('gunshi/') || specifier === '@pluxel/cli' || specifier.startsWith('@pluxel/cli/')) throw new Error('SDK loaded terminal adapter')
  return next(specifier, context)
 }})
-const {syncPluginControl, openControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk')
+const {syncControl, openControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk')
 const credentials = JSON.parse(await readFile('credentials.json','utf8'))
 const target = {endpoint:process.argv[2],credentials}
-const materials = await syncPluginControl({target,out:'sdk-control'})
+const materials = await syncControl({target,out:'sdk-control'})
 assert.equal(materials.definitions.length, ${synchronized.definitions.length})
 assert.equal(materials.services.length, ${synchronized.services.length})
-const selected = await syncPluginControl({target,out:materials.out,definition:${JSON.stringify(counter[0].definition)}})
+const selected = await syncControl({target,out:materials.out,definition:${JSON.stringify(counter[0].definition)}})
 assert.equal(selected.definitions.length,1)
 assert.equal(selected.definitions[0].exportName,'Counter')
 using originalCatalog = await openControl(materials.snapshotRoot)
@@ -528,7 +528,7 @@ import {installRootService,installOwnerViewService} from '@pluxel/core/host'
 import {elysia,ElysiaApp} from '@pluxel/services/elysia'
 import {listenElysia} from '@pluxel/services/elysia/node'
 import {managementAccess} from '@pluxel/services/management/access'
-import {management} from '@pluxel/services/management/service'
+import {management} from '@pluxel/services/management'
 import {managementHttp} from '@pluxel/services/management/http'
 import {ScriptCliAuthentication,scriptTestAuthentication} from './auth'
 import * as v from 'valibot'

@@ -1,5 +1,11 @@
 /** Compile-only consumption of the actual public SDK export. */
-import { BasePlugin, PluginPart, type PluginNodeAddress, type ServiceRef } from '@pluxel/core'
+import {
+	BasePlugin,
+	PluginPart,
+	type PluginConfigChange,
+	type PluginNodeAddress,
+	type ServiceRef,
+} from '@pluxel/core'
 import { ScriptError } from '@pluxel/agent-sdk/host'
 import type { LogReadOptions } from '@pluxel/core/logging'
 import type {
@@ -18,7 +24,7 @@ import type {
 	ScriptOperationError,
 	ScriptLogError,
 } from '@pluxel/agent-sdk/host'
-import type { HostConfigMutation, HostPluginConfigResultOk } from '@pluxel/host'
+import type { HostPluginConfigResultOk } from '@pluxel/host'
 import * as v from 'valibot'
 import { expectTypeOf } from 'vitest'
 
@@ -104,7 +110,7 @@ expectTypeOf<
 expectTypeOf<
 	PluginInstance<ReturnType<typeof Counter.nodeAddress>>
 >().toEqualTypeOf<CounterPlugin>()
-expectTypeOf<HostConfigMutation<CounterInput>['set']>().not.toBeAny()
+expectTypeOf<PluginConfigChange<CounterInput>['set']>().not.toBeAny()
 
 // @ts-expect-error Annotation cannot widen the schema input accepted by a descriptor.
 const widenedInput: PluginDescriptor<

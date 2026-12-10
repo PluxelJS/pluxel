@@ -389,9 +389,6 @@ catalogs:
     '@module-federation/vite':
       specifier: 1.23.9
       version: 1.23.9
-    '@rolldown/pluginutils':
-      specifier: ^1.0.1
-      version: 1.0.1
     '@tailwindcss/vite':
       specifier: ^4.3.4
       version: 4.3.4
@@ -1803,9 +1800,6 @@ importers:
       '@pluxel/workbench':
         specifier: workspace:*
         version: link:../workbench
-      '@rolldown/pluginutils':
-        specifier: catalog:build
-        version: 1.0.1
       '@types/mdast':
         specifier: catalog:types
         version: 4.0.4

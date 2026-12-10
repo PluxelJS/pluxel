@@ -3,11 +3,8 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { nodeHttpBatchRpcResponse, RpcTarget } from 'capnweb'
 import { describe, expect, it } from 'vitest'
-import {
-	createRemoteCommandCli,
-	readCommandFailure,
-	type CommandManifestEntry,
-} from '../src/capnweb'
+import { createRemoteCommandCli, readCommandFailure } from '../src/capnweb'
+import type { CommandManifestEntry } from '@pluxel/commands/manifest'
 
 const weather: CommandManifestEntry = {
 	path: ['Weather', 'admin', 'forecast'],

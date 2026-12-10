@@ -16,6 +16,9 @@ const run = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, '..')
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 export class ReportError extends Error {
+	override readonly name = 'ReportError'
+	readonly code = 'report_failed'
+
 	constructor(readonly issues: readonly { code: string; message: string; path?: string }[]) {
 		super(
 			issues
@@ -35,7 +38,7 @@ async function readSnapshot(directory: string) {
 	if (!status.isDirectory())
 		throw new ReportError([
 			{
-				code: 'INVALID_PATH',
+				code: 'invalid_path',
 				path: directory,
 				message: 'Expected an ordinary directory, not a symbolic link.',
 			},
@@ -53,7 +56,7 @@ async function readSnapshot(directory: string) {
 			if (!item.isFile())
 				throw new ReportError([
 					{
-						code: 'INVALID_PATH',
+						code: 'invalid_path',
 						path,
 						message: 'Only ordinary files and directories are supported.',
 					},
@@ -142,7 +145,7 @@ export async function commit(
 		if (current.diskRevision !== input.baseRevision)
 			throw new ReportError([
 				{
-					code: 'CONFLICT',
+					code: 'conflict',
 					message: 'Project files changed. Read the current files before applying this edit.',
 				},
 			])
@@ -156,7 +159,7 @@ export async function commit(
 			if (beforeExchange.diskRevision !== input.baseRevision)
 				throw new ReportError([
 					{
-						code: 'CONFLICT',
+						code: 'conflict',
 						message: 'Project files changed while staging. No file was replaced.',
 					},
 				])
@@ -198,14 +201,14 @@ export async function check(directory: string) {
 		if (!data.success)
 			for (const issue of data.issues)
 				diagnostics.push({
-					code: 'INVALID_DATA',
+					code: 'invalid_data',
 					path: dataPath,
 					severity: 'error',
 					message: issue.message,
 				})
 	} catch (error) {
 		diagnostics.push({
-			code: 'INVALID_DATA',
+			code: 'invalid_data',
 			path: dataPath,
 			severity: 'error',
 			message: String(error),

@@ -22,20 +22,22 @@ it('loads the standalone kernel and argv without a protocol runtime', async () =
 	expect(await call?.command.execute(call.candidate)).toMatchObject({ value: 'hello' })
 })
 
-it('loads every published standalone entry with Core unavailable', () => {
-	const entries = ['', '/argv', '/typebox', '/capnweb', '/mcp', '/sdk']
+it('loads published entries and shares ForbiddenError with the Core peer', () => {
+	const entries = ['', '/argv', '/typebox', '/capnweb', '/mcp', '/manifest', '/pluxel']
 	const source = [
 		"import assert from 'node:assert/strict'",
-		"import { registerHooks, createRequire } from 'node:module'",
-		'registerHooks({ resolve(specifier, context, nextResolve) {',
-		'  assert.doesNotMatch(specifier, /^@pluxel\\/core(?:\\/|$)/)',
-		'  return nextResolve(specifier, context)',
-		'} })',
+		"import { createRequire } from 'node:module'",
 		'const require = createRequire(import.meta.url)',
 		'for (const entry of ' + JSON.stringify(entries) + ') {',
 		"  await import('@pluxel/commands' + entry)",
 		"  require('@pluxel/commands' + entry)",
 		'}',
+		"const core = await import('@pluxel/core/better-result')",
+		"const commands = await import('@pluxel/commands')",
+		"const hostCommands = await import('@pluxel/commands/pluxel')",
+		'assert.equal(commands.ForbiddenError, core.ForbiddenError)',
+		'assert.equal(hostCommands.ForbiddenError, core.ForbiddenError)',
+		"assert.equal(require('@pluxel/commands').ForbiddenError, require('@pluxel/core/better-result').ForbiddenError)",
 	].join('\n')
 	expect(() =>
 		execFileSync(process.execPath, ['--input-type=module', '--eval', source], {
@@ -49,7 +51,6 @@ it('loads every published standalone entry with Core unavailable', () => {
 		capnweb: 'catalog:prod',
 	})
 	expect(manifest.peerDependenciesMeta).toEqual({
-		'@pluxel/core': { optional: true },
 		capnweb: { optional: true },
 	})
 })

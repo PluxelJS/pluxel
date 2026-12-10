@@ -1,7 +1,7 @@
 import { ArgumentSyntaxError, type ArgumentSyntaxDetails } from '../failures'
 import { closestSuggestions, suggestionSuffix, type SuggestionCandidate } from './suggest'
 import type { CompiledLayout, CompiledParameter } from './compile'
-import type { ArgvTailConfig, ArgvToken } from './types'
+import type { ArgvTailBinding, ArgvToken } from './types'
 import type { ArgvCursor } from './tokenize'
 
 export function parseCandidate(entry: CompiledLayout, cursor: ArgvCursor): Record<string, unknown> {
@@ -111,7 +111,7 @@ export function parseCandidate(entry: CompiledLayout, cursor: ArgvCursor): Recor
 }
 
 function applyTail(
-	tail: ArgvTailConfig<any>,
+	tail: ArgvTailBinding<any>,
 	candidate: Record<string, unknown>,
 	raw: string,
 ): void {

@@ -16,14 +16,12 @@ function hostDocumentDirectory(namespace: string): string {
 
 /** @internal Borrow ordinary Host documents from their domain-owned namespace. */
 export function requireHostDocuments(root: RootContext, namespace: string): HostDocumentStorage {
-	return requireCoreRuntime(root).storage.documents.documents(hostDocumentDirectory(namespace))
+	return requireCoreRuntime(root).storage.documents.open(hostDocumentDirectory(namespace))
 }
 
 /** @internal Retention is established by the root's document adapter. */
 export function requireHostDocumentRetention(root: RootContext, namespace: string) {
-	return requireCoreRuntime(root).storage.documents.documentRetention(
-		hostDocumentDirectory(namespace),
-	)
+	return requireCoreRuntime(root).storage.documents.retention(hostDocumentDirectory(namespace))
 }
 
 /** @internal Plugin Store status, explicit writer recovery and event-end draining. */

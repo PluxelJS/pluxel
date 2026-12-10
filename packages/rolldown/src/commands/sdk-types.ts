@@ -89,9 +89,9 @@ export function openCommandSdkProject(options: {
 		virtual.set(
 			probe,
 			`import type * as contract from ${JSON.stringify(options.entry)}
-import type { CapnwebApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
+import type { CapnwebCommandApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
 type Definition = (typeof contract)[${JSON.stringify(options.exportName)}]
-export type ClientApi = CapnwebApi<Definition>
+export type ClientApi = CapnwebCommandApi<Definition>
 export type ClientErrors = CapnwebCommandErrors<Definition>
 `,
 		)

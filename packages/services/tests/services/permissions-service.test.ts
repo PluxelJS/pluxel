@@ -14,23 +14,22 @@ import { assertPluginLifecycleIssue } from '@pluxel/core/internal/test'
 import { defineHostService } from '@pluxel/host'
 import { createServiceInternalTestHarness } from '@pluxel/services/internal/test'
 import {
-	allOf,
-	createContext,
-	definePerm,
-	formatScopeId,
+	allOfScopes,
+	createPermContext,
+	definePluginPermissions,
+	defineRootPermissionScope,
+	formatPermissionScopeId,
 	Perm,
 	PermissionEngine,
 	permissions,
-	type ActionDef,
 	ForbiddenError,
-	type PluginOwnerTarget,
 } from '@pluxel/services/permissions'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const PermRef = defineServiceRef<Perm>()
-const event = createContext('discord:42')
+const event = createPermContext('discord:42')
 
 class ReportPart extends PluginPart<ReportFixture> {
 	readonly perm = this.ctx.service(Perm)
@@ -38,7 +37,7 @@ class ReportPart extends PluginPart<ReportFixture> {
 
 @Plugin({ forkable: true })
 class ReportFixture extends BasePlugin {
-	static readonly perms = definePerm.plugin(ReportFixture, {
+	static readonly perms = definePluginPermissions(ReportFixture, {
 		scopes: {
 			'reports.project': { type: String },
 		},
@@ -63,7 +62,7 @@ class ReportFixture extends BasePlugin {
 		this.perm.register(ReportFixture.perms)
 	}
 
-	async invoke(target: ActionDef, context: Perm.Context) {
+	async invoke(target: Perm.Action, context: Perm.Context) {
 		return {
 			caller: this.ctx.caller,
 			allowed: await this.ctx.service(Perm).can(target, context),
@@ -80,7 +79,7 @@ class ReportsCaller extends BasePlugin {
 
 @Plugin()
 class AuditFixture extends BasePlugin {
-	static readonly perms = definePerm.plugin(AuditFixture, {
+	static readonly perms = definePluginPermissions(AuditFixture, {
 		scopes: { 'reports.channel': { type: BigInt } },
 	})
 	protected override init() {
@@ -156,7 +155,7 @@ it('keeps required lookup strict and an optional audit usable without permission
 	expect(host.ctx.service(PermRef)).toBeUndefined()
 	host.add([AuditFixture, ReportFixture]).start(AuditFixture).start(ReportFixture)
 	const failed = await host.commitAllowFail()
-	const issue = assertPluginLifecycleIssue(failed, ReportFixture, { kind: 'resolve-failed' })
+	const issue = assertPluginLifecycleIssue(failed, ReportFixture, { kind: 'resolve_failed' })
 	expect(issue.error?.name).toBe('ContextServiceMissingError')
 	expect(host.require(AuditFixture).channelId(event)).toBeUndefined()
 })
@@ -183,7 +182,7 @@ it.each([
 	await expect(
 		report.perm.can(
 			ReportFixture.perms.actions['report.export'],
-			createContext('job:administrator'),
+			createPermContext('job:administrator'),
 		),
 	).resolves.toBe(true)
 	const view = await report.perm.access(context)
@@ -239,17 +238,17 @@ it('validates every batch action while short-circuiting policy decisions', async
 	expect(view.canAny([read, exportReport])).toBe(true)
 	expect(evaluated).toEqual([exportReport.action, read.action])
 
-	const forged = { ...read } as ActionDef
+	const forged = { ...read } as Perm.Action
 	expect(() => view.canAll([exportReport, forged])).toThrow(TypeError)
 	expect(() => view.canAny([read, forged])).toThrow(TypeError)
-	const missing = Array<ActionDef>(1)
+	const missing = Array<Perm.Action>(1)
 	expect(() => view.canAll(missing)).toThrow(TypeError)
 	expect(() => view.canAny(missing)).toThrow(TypeError)
 	expect(() => view.checkMany(missing)).toThrow(TypeError)
-	const inherited = Array<ActionDef>(1)
+	const inherited = Array<Perm.Action>(1)
 	Object.setPrototypeOf(inherited, [read])
 	expect(() => view.checkMany(inherited)).toThrow('Missing permission action at index 0')
-	const own = Array<ActionDef>(1)
+	const own = Array<Perm.Action>(1)
 	Object.defineProperty(own, 0, { value: read, enumerable: false })
 	expect(view.checkMany(own)).toEqual([true])
 	const changing = [read, exportReport]
@@ -351,7 +350,7 @@ it('rejects malformed provider metadata and enforces the published expiry', asyn
 	now++
 	expect(view.isFresh).toBe(false)
 	expect(() => view.can(ReportFixture.perms.actions['report.read'])).toThrow(
-		expect.objectContaining({ reason: 'STALE_VIEW' }),
+		expect.objectContaining({ reason: 'stale_view' }),
 	)
 })
 
@@ -394,7 +393,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 	fresh = false
 	expect(view.isFresh).toBe(false)
 	expect(() => view.can(ReportFixture.perms.actions['report.read'])).toThrow(
-		expect.objectContaining({ reason: 'STALE_VIEW' }),
+		expect.objectContaining({ reason: 'stale_view' }),
 	)
 	expect(decide).toHaveBeenCalledTimes(2)
 
@@ -404,7 +403,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 	now = 101
 	expect(timed.isFresh).toBe(false)
 	expect(() => timed.can(ReportFixture.perms.actions['report.read'])).toThrow(
-		expect.objectContaining({ reason: 'STALE_VIEW' }),
+		expect.objectContaining({ reason: 'stale_view' }),
 	)
 	expect(decide).toHaveBeenCalledTimes(3)
 
@@ -415,7 +414,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 			policyRevision++
 			return handle
 		}),
-	).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 
 	const getterView = await perm.access(event)
 	const getterBatch = [ReportFixture.perms.actions['report.read']]
@@ -426,7 +425,7 @@ it('checks cancellation, freshness, and deadline before invoking the provider vi
 		},
 	})
 	expect(() => getterView.checkMany(getterBatch)).toThrow(
-		expect.objectContaining({ reason: 'STALE_VIEW' }),
+		expect.objectContaining({ reason: 'stale_view' }),
 	)
 })
 
@@ -500,14 +499,16 @@ it('shares a generation view with its Part and in a caller view, while forks sha
 		caller: caller.ctx,
 		allowed: true,
 	})
-	await expect(westReport.perm.can({ ...action } as ActionDef, context)).rejects.toThrow(TypeError)
+	await expect(westReport.perm.can({ ...action } as Perm.Action, context)).rejects.toThrow(
+		TypeError,
+	)
 	const eastView = await eastReport.perm.access(context)
 	const westView = await westReport.perm.access(context)
 
 	host.stop(east)
 	await host.commit()
 	expect(eastView.isFresh).toBe(false)
-	expect(() => eastView.can(action)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	expect(() => eastView.can(action)).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 	expect(westView.isFresh).toBe(true)
 	await expect(eastReport.perm.can(action, context)).resolves.toBe(false)
 	await expect(westReport.perm.can(action, context)).resolves.toBe(true)
@@ -524,7 +525,7 @@ it('shares a generation view with its Part and in a caller view, while forks sha
 })
 
 const contestedName = 'permission.fixture.contested'
-const configuredRootScope = definePerm.rootScope('permission.fixture.global', String)
+const configuredRootScope = defineRootPermissionScope('permission.fixture.global', String)
 const reportRead = {
 	description: 'Read reports',
 	defaultEffect: 'allow',
@@ -550,11 +551,11 @@ class DuplicateRegistrationPart extends PluginPart<SingleRegistration> {
 
 @Plugin()
 class SingleRegistration extends BasePlugin {
-	static readonly perms = definePerm.plugin(SingleRegistration, {
+	static readonly perms = definePluginPermissions(SingleRegistration, {
 		scopes: { project: { type: String } },
 		actions: { 'report.read': reportRead },
 	})
-	static readonly extra = definePerm.plugin(SingleRegistration, {
+	static readonly extra = definePluginPermissions(SingleRegistration, {
 		scopes: { tenant: { type: String } },
 		actions: { 'report.export': contestedActions['report.export'] },
 	})
@@ -598,14 +599,14 @@ class InvalidPermissionText extends BasePlugin {
 				},
 			]) {
 				try {
-					perm.register(definePerm.plugin(InvalidPermissionText, spec))
+					perm.register(definePluginPermissions(InvalidPermissionText, spec))
 				} catch (cause) {
 					this.failures.push(cause)
 				}
 			}
 		}
 		perm.register(
-			definePerm.plugin(InvalidPermissionText, {
+			definePluginPermissions(InvalidPermissionText, {
 				scopes: { project: { ...scope, type: String } },
 				actions: { 'report.read': reportRead },
 			}),
@@ -631,8 +632,8 @@ it('rejects invalid default scope and action text without publishing any part of
 	expect(catalog.scopes.list()).toMatchObject([{ key: 'project', codec: 'stringId' }])
 })
 
-function defineDisplayedProject(owner: PluginOwnerTarget, label: (locale?: string) => string) {
-	return definePerm.plugin(owner, {
+function defineDisplayedProject(owner: Perm.PluginOwner, label: (locale?: string) => string) {
+	return definePluginPermissions(owner, {
 		scopes: { project: { type: String, label } },
 	})
 }
@@ -686,15 +687,15 @@ it('replaces a committed scope label while retaining its scopeId, ordinal, and e
 
 @Plugin({ forkable: true })
 class ContestedClaim extends BasePlugin {
-	static readonly text = definePerm.plugin(ContestedClaim, {
+	static readonly text = definePluginPermissions(ContestedClaim, {
 		scopes: { [contestedName]: { type: String } },
 		actions: contestedActions,
 	})
-	static readonly integer = definePerm.plugin(ContestedClaim, {
+	static readonly integer = definePluginPermissions(ContestedClaim, {
 		scopes: { [contestedName]: { type: Number } },
 		actions: contestedActions,
 	})
-	static readonly relabeled = definePerm.plugin(ContestedClaim, {
+	static readonly relabeled = definePluginPermissions(ContestedClaim, {
 		scopes: { [contestedName]: { type: String, label: 'Different Label' } },
 		actions: contestedActions,
 	})
@@ -714,7 +715,7 @@ class ForkPolicy extends BasePlugin {
 	protected override init() {
 		const node = this.ctx.pluginInfo.nodeAddress
 		this.ctx.service(Perm).register(
-			definePerm.plugin(ForkPolicy, {
+			definePluginPermissions(ForkPolicy, {
 				actions: {
 					'fork.read': {
 						description: 'Read',
@@ -751,7 +752,7 @@ it('rejects competing fork declarations and publishes a replacement without rewr
 	host.start(restricted)
 	const failed = await host.commitAllowFail()
 	assertPluginLifecycleIssue(failed, restricted, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /conflicting declarations/i,
 	})
 	expect(slot.catalog).toBe(before)
@@ -776,7 +777,7 @@ it('rejects competing fork declarations and publishes a replacement without rewr
 
 @Plugin()
 class InitRejected extends BasePlugin {
-	static readonly perms = definePerm.plugin(InitRejected, {
+	static readonly perms = definePluginPermissions(InitRejected, {
 		scopes: { 'permission.fixture.init-rejected': { type: String } },
 		actions: {
 			'report.read': { description: 'Read reports', defaultEffect: 'allow' },
@@ -795,7 +796,7 @@ class InitRejected extends BasePlugin {
 
 @Plugin()
 class HookRejected extends BasePlugin {
-	static readonly perms = definePerm.plugin(HookRejected, {
+	static readonly perms = definePluginPermissions(HookRejected, {
 		scopes: { 'permission.fixture.hook-rejected': { type: String } },
 		actions: {
 			'report.read': { description: 'Read reports', defaultEffect: 'allow' },
@@ -862,19 +863,19 @@ it('publishes root scopes from assembly and commits only surviving plugin action
 		host.start(candidate)
 	const summary = await host.commitAllowFail()
 	assertPluginLifecycleIssue(summary, second, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /conflicting types/i,
 	})
 	assertPluginLifecycleIssue(summary, labelFork, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /conflicting (?:types|declarations)/i,
 	})
 	assertPluginLifecycleIssue(summary, HookRejected, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'fixture host hook rejected',
 	})
 	assertPluginLifecycleIssue(summary, InitRejected, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'fixture init rejected',
 	})
 	expect(host.isRunning(first)).toBe(true)
@@ -884,7 +885,7 @@ it('publishes root scopes from assembly and commits only surviving plugin action
 	])
 	const committed = engine.slot.catalog
 	expect(committed.catalogRevision).toBe(before.catalogRevision + 1)
-	const contestedId = formatScopeId(ContestedClaim.address(), contestedName)
+	const contestedId = formatPermissionScopeId(ContestedClaim.address(), contestedName)
 	expect(
 		committed.scopes
 			.list()
@@ -923,11 +924,11 @@ const observedOptionalProvider: boolean[] = []
 
 @Plugin({ forkable: true })
 class OptionalClaim extends BasePlugin {
-	static readonly text = definePerm.plugin(OptionalClaim, {
+	static readonly text = definePluginPermissions(OptionalClaim, {
 		scopes: { [contestedName]: { type: String } },
 		actions: { 'report.read': reportRead },
 	})
-	static readonly integer = definePerm.plugin(OptionalClaim, {
+	static readonly integer = definePluginPermissions(OptionalClaim, {
 		scopes: { [contestedName]: { type: Number } },
 		actions: { 'report.read': reportRead },
 	})
@@ -955,7 +956,7 @@ it('keeps earlier surviving contributions when an optional consumer returns for 
 	const summary = await host.commitAllowFail()
 	expect(observedOptionalProvider).toEqual([true, false])
 	assertPluginLifecycleIssue(summary, consumer, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /conflicting types/i,
 	})
 	expect(host.isRunning(anchor)).toBe(true)
@@ -979,11 +980,11 @@ let pendingClaimRelease: Promise<void>
 
 @Plugin({ forkable: true })
 class PendingClaim extends BasePlugin {
-	static readonly number = definePerm.plugin(PendingClaim, {
+	static readonly number = definePluginPermissions(PendingClaim, {
 		scopes: { 'permission.fixture.pending': { type: Number } },
 		actions: { 'report.read': reportRead },
 	})
-	static readonly text = definePerm.plugin(PendingClaim, {
+	static readonly text = definePluginPermissions(PendingClaim, {
 		scopes: { 'permission.fixture.pending': { type: String } },
 		actions: { 'report.read': reportRead },
 	})
@@ -999,7 +1000,7 @@ class PendingClaim extends BasePlugin {
 		await expect(
 			perm.can(PendingClaim.number.actions['report.read'], context),
 		).rejects.toMatchObject({
-			reason: 'NOT_READY',
+			reason: 'not_ready',
 		})
 		pendingClaim = context
 		await pendingClaimRelease
@@ -1029,7 +1030,7 @@ it('uses the committed catalog for a context built during another generation’s
 	}
 	const result = await commit
 	assertPluginLifecycleIssue(result, loser, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /conflicting types/i,
 	})
 	await expect(
@@ -1197,7 +1198,7 @@ it('retries a decision across a catalog commit and rebinds a stale resident poli
 	expect(rebound.policyRevision).toBe(2)
 	expect(access).toHaveBeenCalledTimes(2)
 	access.mockReturnValue(stale)
-	await expect(perm.access(event)).rejects.toMatchObject({ reason: 'POLICY_BUSY' })
+	await expect(perm.access(event)).rejects.toMatchObject({ reason: 'policy_busy' })
 })
 
 it('denies offline addresses without binding a view and preserves NaN cancellation on cold reads', async () => {
@@ -1262,7 +1263,7 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	const reports = host.require(ReportFixture)
 	const handle = ReportFixture.perms.actions['report.export']
 	const context = event.with(reports.project, 'A')
-	await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+	await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'not_ready' })
 	enginePlan = {
 		allowed: true,
 		provide() {
@@ -1272,7 +1273,7 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	host.add(EngineFixture).start(EngineFixture)
 	const failed = await host.commitAllowFail()
 	assertPluginLifecycleIssue(failed, EngineFixture, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'engine open failed',
 	})
 
@@ -1305,9 +1306,9 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	const decisions = await provided.promise
 	const address = { definition: handle.definition, action: handle.action }
 	try {
-		await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'NOT_READY' })
-		await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
-		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+		await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'not_ready' })
+		await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'not_ready' })
+		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'not_ready' })
 	} finally {
 		ready.resolve()
 		await start
@@ -1315,7 +1316,7 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	host.add(DuplicateEngine).start(DuplicateEngine)
 	const duplicate = await host.commitAllowFail()
 	assertPluginLifecycleIssue(duplicate, DuplicateEngine, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: /already reserved/i,
 	})
 	expect(duplicateActivated).toBe(false)
@@ -1324,7 +1325,7 @@ it('admits the engine after commit, releases failed reservations, and drains the
 	expect(byAddress.can(address)).toBe(true)
 	const view = await reports.perm.access(context)
 	expect(view.can(handle)).toBe(true)
-	const pending = reports.perm.can(handle, createContext('job:hold')).then(
+	const pending = reports.perm.can(handle, createPermContext('job:hold')).then(
 		(allowed) => ({ allowed }),
 		(error: unknown) => ({ error }),
 	)
@@ -1340,30 +1341,30 @@ it('admits the engine after commit, releases failed reservations, and drains the
 		await expect.poll(() => readSignal?.aborted).toBe(true)
 		expect(lifecycle).toEqual([])
 		expect(view.isFresh).toBe(false)
-		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
+		await expect(reports.perm.can(handle, context)).rejects.toMatchObject({ reason: 'not_ready' })
 	} finally {
 		release.resolve()
 		await restart
 	}
 	expect(lifecycle).toEqual(['old read settled', 'old engine stopped', 'new engine provided'])
-	await expect(pending).resolves.toMatchObject({ error: { reason: 'NOT_READY' } })
+	await expect(pending).resolves.toMatchObject({ error: { reason: 'not_ready' } })
 	const newView = await reports.perm.access(context)
 	expect(newView.policyRevision).toBe(view.policyRevision)
 	expect(newView.catalogRevision).toBe(view.catalogRevision)
 	expect(newView.can(handle)).toBe(false)
-	await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'NOT_READY' })
-	await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'NOT_READY' })
-	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
-	expect(() => view.can(handle)).toThrow(expect.objectContaining({ reason: 'STALE_VIEW' }))
+	await expect(decisions.can(address, context)).rejects.toMatchObject({ reason: 'not_ready' })
+	await expect(decisions.access(context)).rejects.toMatchObject({ reason: 'not_ready' })
+	expect(() => byAddress.can(address)).toThrow(expect.objectContaining({ reason: 'stale_view' }))
+	expect(() => view.can(handle)).toThrow(expect.objectContaining({ reason: 'stale_view' }))
 	await expect(reports.perm.can(handle, context)).resolves.toBe(false)
 })
 
-const globalTenantScope = definePerm.rootScope('tenant', String)
-const globalChannelScope = definePerm.rootScope('channel', Number)
+const globalTenantScope = defineRootPermissionScope('tenant', String)
+const globalChannelScope = defineRootPermissionScope('channel', Number)
 
 @Plugin()
 class DiscordProvider extends BasePlugin {
-	static readonly perms = definePerm.plugin(DiscordProvider, {
+	static readonly perms = definePluginPermissions(DiscordProvider, {
 		scopes: {
 			channel: { type: BigInt, description: 'Discord channel' },
 			guild: { type: BigInt },
@@ -1389,7 +1390,7 @@ class DiscordProvider extends BasePlugin {
 
 @Plugin()
 class SlackProvider extends BasePlugin {
-	static readonly perms = definePerm.plugin(SlackProvider, {
+	static readonly perms = definePluginPermissions(SlackProvider, {
 		scopes: {
 			channel: { type: String, description: 'Slack channel' },
 		},
@@ -1407,11 +1408,14 @@ class SlackProvider extends BasePlugin {
 	}
 }
 
-class RelayDenied extends TaggedError('RelayDenied')<{ readonly message: string }> {}
+class RelayDenied extends TaggedError('relay_denied')<{ readonly message: string }> {
+	override readonly name = 'RelayDenied'
+	readonly code = 'relay_denied'
+}
 
 @Plugin()
 class CrossPluginConsumer extends BasePlugin {
-	static readonly perms = definePerm.plugin(CrossPluginConsumer, {
+	static readonly perms = definePluginPermissions(CrossPluginConsumer, {
 		actions: {
 			'bridge.relay': {
 				description: 'Relay messages',
@@ -1478,7 +1482,7 @@ it('isolates identical local scope keys across plugins and host root with distin
 	])
 
 	// All three 'channel' scopes coexist independently in one context and one selector.
-	const ctx = createContext('user:alice', {
+	const ctx = createPermContext('user:alice', {
 		scopes: [
 			DiscordProvider.perms.scopes.channel.of(1001n),
 			SlackProvider.perms.scopes.channel.of('C-general'),
@@ -1494,7 +1498,7 @@ it('isolates identical local scope keys across plugins and host root with distin
 	expect(values.get(slackChannelEntry!.ordinal)).toBe('C-general')
 	expect(values.get(rootChannelEntry!.ordinal)).toBe(42)
 
-	const selector = allOf(
+	const selector = allOfScopes(
 		DiscordProvider.perms.scopes.channel.eq(1001n),
 		SlackProvider.perms.scopes.channel.eq('C-general'),
 		globalChannelScope.oneOf([42, 99]),
@@ -1582,18 +1586,18 @@ it('resolves cross-plugin static actions against the current provider catalog', 
 	activeCatalog = engine.slot.catalog
 	const consumer = host.require(CrossPluginConsumer)
 
-	// Consumer builds context using static ScopeDef without registering any scope itself.
-	const okCtx = createContext('user:alice', {
+	// Consumer builds context using static Perm.Scope without registering any scope itself.
+	const okCtx = createPermContext('user:alice', {
 		scopes: [
 			DiscordProvider.perms.scopes.channel.of(1001n),
 			// Slack is NOT started: its static scope is silently omitted (fail-closed) without crashing.
 			SlackProvider.perms.scopes.channel.of('C-offline'),
 		],
 	})
-	const wrongChannelCtx = createContext('user:alice', {
+	const wrongChannelCtx = createPermContext('user:alice', {
 		scopes: [DiscordProvider.perms.scopes.channel.of(2002n)],
 	})
-	const adminCtx = createContext('user:admin', {
+	const adminCtx = createPermContext('user:admin', {
 		scopes: [DiscordProvider.perms.scopes.channel.of(1001n)],
 	})
 
@@ -1641,10 +1645,10 @@ it('resolves cross-plugin static actions against the current provider catalog', 
 		),
 	).toEqual(['message.send'])
 
-	expect(await consumer.relay(1001n, createContext('user:alice'))).toEqual(Result.ok(1001n))
-	expect(await consumer.relay(2002n, createContext('user:alice'))).toMatchObject({
+	expect(await consumer.relay(1001n, createPermContext('user:alice'))).toEqual(Result.ok(1001n))
+	expect(await consumer.relay(2002n, createPermContext('user:alice'))).toMatchObject({
 		status: 'error',
-		error: { _tag: 'RelayDenied' },
+		error: { _tag: 'relay_denied', code: 'relay_denied' },
 	})
 
 	// Stop DiscordProvider: cross-plugin checks fail closed (false), never throw!

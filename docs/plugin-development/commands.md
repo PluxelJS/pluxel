@@ -7,18 +7,21 @@ description: 声明、绑定与调用插件业务命令，生成 Cap’n Web SDK
 
 ## 在 Host 发布业务命令
 
-用 `commandSpec(...)` 声明说明、输入、输出和可选上下文，再用 `definePluginCommands(Owner, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
+用 `defineCommandSpec(...)` 声明说明、输入、输出和可选上下文，再用 `definePluginCommands(Owner, tree)` 归属到 Plugin 定义。树可任意嵌套，键使用字母、数字、下划线或连字符。命令 ID 由路径分段用点拼接，例如 `admin.notes.read`。Plugin 或 Part 在 `init()` 中登记实现。应用为每个 Plugin 定义发布一个命令命名空间，登记由默认节点完成。
 
 ```ts no-twoslash
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 
-class NoteNotFound extends TaggedError('NoteNotFound')<{
+class NoteNotFound extends TaggedError('note_not_found')<{
 	readonly message: string
 	readonly id: string
-}> {}
+}> {
+	override readonly name = 'NoteNotFound'
+	readonly code = 'note_not_found'
+}
 
 @Plugin()
 export class Notes extends BasePlugin {
@@ -45,13 +48,13 @@ export class Notes extends BasePlugin {
 }
 
 export const noteCommands = definePluginCommands(Notes, {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: '读取共享笔记',
 		input: Type.Object({ id: Type.String() }),
 		output: Type.Object({ text: Type.String() }),
 		errors: [NoteNotFound],
 	}),
-	size: commandSpec({
+	size: defineCommandSpec({
 		description: '计算笔记长度',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
@@ -94,11 +97,11 @@ Part 可以直接登记纯规格树。宿主 Plugin 将同一份 `healthSpecs` �
 ```ts no-twoslash
 import { PluginPart } from '@pluxel/core'
 import { Result } from '@pluxel/core/better-result'
-import { Commands, commandSpec } from '@pluxel/commands/pluxel'
+import { Commands, defineCommandSpec } from '@pluxel/commands/pluxel'
 import { Type } from '@pluxel/commands/typebox'
 
 export const healthSpecs = {
-	ping: commandSpec({
+	ping: defineCommandSpec({
 		description: '检查服务状态',
 		input: Type.Object({}),
 		output: Type.String(),
@@ -140,7 +143,7 @@ export const requestIdContext = defineCallContext<string>('request.id', {
 
 ### 处理命令失败
 
-进程内命令返回 `Result`。可以用错误类的 `.is(res.error)` 或 `_tag` 分支。静态定义的 `errors: [ProjectNotFound]` 声明可返回的领域 `TaggedError` 类，领域标签须避开内置错误标签，例如 `ForbiddenError`。处理函数可直接转发 `Result.err` 中的同一错误实例。普通业务拒绝可用 `new CommandRejectedError({ reason, message, details })`，其中 `details` 可以省略。Host 对无效命令输出返回 `OutputEncodingError`，对未声明的领域错误及其他执行异常返回 `InternalCommandError`。[领域错误的返回与处理](./better-result.md#command-指令中的使用)
+进程内命令返回 `Result`。可以用错误类的 `.is(res.error)` 或 `_tag` 分支。静态定义的 `errors: [ProjectNotFound]` 声明可返回的领域 `TaggedError` 类，领域标签使用 `snake_case`，例如 `project_not_found`。处理函数可直接转发 `Result.err` 中的同一错误实例。普通业务拒绝可用 `new CommandRejectedError({ reason, message, details })`，其中 `details` 可以省略。Host 对无效命令输出返回 `OutputEncodingError`，对未声明的领域错误及其他执行异常返回 `InternalCommandError`。[领域错误的返回与处理](./better-result.md#command-指令中的使用)
 
 ## 定义静态业务 API
 
@@ -162,26 +165,26 @@ export const appApi = defineCommandApi({
 同仓客户端通过类型导入推导 RPC 接口和每个方法的领域错误。开启 `exactOptionalPropertyTypes` 后，可选 JSON 字段需省略或提供 schema 接受的值。
 
 ```ts no-twoslash
-import type { CapnwebApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
+import type { CapnwebCommandApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
 import type { appApi } from './app-api'
 
-export type AppCommands = CapnwebApi<typeof appApi>
+export type AppCommands = CapnwebCommandApi<typeof appApi>
 export type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
 ```
 
 跨仓库交付时，在应用现有的 `tsdown.config.ts` 中配置 `commandSdk`。插件包也可在 `pluginPackage({ commandSdk: … })` 中配置同一选项。构建只读取指定模块的声明和生成 JSON 所需的静态值。入口及依赖的顶层代码应只声明契约，服务启动与 IO 留在应用启动路径。
 
 ```ts no-twoslash
-import { pluxel } from '@pluxel/rolldown'
+import { pluxelApplication } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
 	entry: 'src/app.ts',
-	plugins: [pluxel({ commandSdk: { entry: 'src/app-api.ts', exportName: 'appApi' } })],
+	plugins: [pluxelApplication({ commandSdk: { entry: 'src/app-api.ts', exportName: 'appApi' } })],
 })
 ```
 
-输出目录包含 `commands.d.mts` 和 `commands.json`。声明导出 `AppCommands` 与 `AppCommandErrors`，类型依赖仅有 `capnweb`。将两个制品交给客户端，或者通过自己的 SDK 包声明入口。清单 v4 包含输入输出 schema、说明、CLI 布局、必需上下文名和非空的 `path`。部署前可以从 `@pluxel/commands/sdk` 用 `readCommandManifest` 校验制品，用 `diffCommandExports` 比较变更。移除方法或改变其路径、schema、必需上下文会改变方法契约。
+输出目录包含 `commands.d.mts` 和 `commands.json`。声明导出 `AppCommands` 与 `AppCommandErrors`，类型依赖仅有 `capnweb`。将两个制品交给客户端，或者通过自己的 SDK 包声明入口。清单 v4 包含输入输出 schema、说明、CLI 布局、必需上下文名和非空的 `path`。部署前可以从 `@pluxel/commands/manifest` 用 `readCommandManifest` 校验制品，用 `diffCommandManifests` 比较变更。移除方法或改变其路径、schema、必需上下文会改变方法契约。
 
 ### 提供业务端点
 
@@ -242,7 +245,7 @@ try {
 	console.log(await api.measure({ text: note.text }))
 } catch (error) {
 	const failure = readCommandFailure<AppCommandErrors['admin']['notes']['read']>(error)
-	if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'NoteNotFound') throw error
+	if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'note_not_found') throw error
 	console.log('找不到笔记', failure.details.id)
 }
 ```

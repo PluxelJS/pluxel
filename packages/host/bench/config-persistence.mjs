@@ -26,7 +26,6 @@ const schema = v.object({
 })
 let applied
 let starts = 0
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Plain Node runs the same lowered fixture against both built revisions.
 class Configured extends BasePlugin {
 	init() {
 		starts++

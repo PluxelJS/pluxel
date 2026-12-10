@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { serialize } from 'capnweb'
 import type { FieldNode } from 'valibot-form'
 import {
-	parseConfigPresentationPlanV3,
+	parseConfigPresentationPlan,
 	parseRuntimePortableData,
 } from '@pluxel/services/management/client'
 import { applyConfigSources } from '../../../src/app/plugins/config/presentationAdapter'
@@ -29,7 +29,7 @@ const plan = (section: Record<string, unknown> = {}) => ({
 	sections: [{ path: [], fieldName: 'config', fields: [baseField('value')], ...section }],
 })
 
-describe('ConfigPresentationPlanV3 validation', () => {
+describe('ConfigPresentationPlan validation', () => {
 	it('deeply freezes cloned portable data and rejects executable or realm-specific values', () => {
 		const parsed = parseRuntimePortableData({ values: ['safe'] }) as {
 			readonly values: readonly string[]
@@ -55,29 +55,29 @@ describe('ConfigPresentationPlanV3 validation', () => {
 	})
 
 	it('checks version and declaration paths before accepting common fields', () => {
-		expect(() => parseConfigPresentationPlanV3({ ...plan(), version: 2 })).toThrow(
+		expect(() => parseConfigPresentationPlan({ ...plan(), version: 2 })).toThrow(
 			'plan.version must be 3',
 		)
-		expect(() => parseConfigPresentationPlanV3({ ...plan(), fields: [] })).toThrow(
+		expect(() => parseConfigPresentationPlan({ ...plan(), fields: [] })).toThrow(
 			'plan contains unsupported field fields',
 		)
 		expect(() =>
-			parseConfigPresentationPlanV3(plan({ fields: [{ ...baseField('value'), depth: 1 }] })),
+			parseConfigPresentationPlan(plan({ fields: [{ ...baseField('value'), depth: 1 }] })),
 		).toThrow(/sections\[0\].fields.*depth/)
 		expect(() =>
-			parseConfigPresentationPlanV3(
+			parseConfigPresentationPlan(
 				plan({ fields: [{ ...baseField('value'), source: 'schema source' }] }),
 			),
 		).toThrow(/sections\[0\].fields.*source/)
-		expect(() => parseConfigPresentationPlanV3(plan({ path: ['safe', 'constructor'] }))).toThrow(
+		expect(() => parseConfigPresentationPlan(plan({ path: ['safe', 'constructor'] }))).toThrow(
 			/valid config key/,
 		)
-		expect(() => parseConfigPresentationPlanV3(plan({ path: ['x'.repeat(257)] }))).toThrow(
+		expect(() => parseConfigPresentationPlan(plan({ path: ['x'.repeat(257)] }))).toThrow(
 			/valid config key/,
 		)
 		const duplicate = plan()
 		expect(() =>
-			parseConfigPresentationPlanV3({
+			parseConfigPresentationPlan({
 				...duplicate,
 				sections: [...duplicate.sections, ...duplicate.sections],
 			}),
@@ -86,11 +86,11 @@ describe('ConfigPresentationPlanV3 validation', () => {
 
 	it('reads field diagnostic text without interpreting it as a registration name', () => {
 		const field = { ...baseField('value'), path: '__proto__.polluted' }
-		const parsed = parseConfigPresentationPlanV3(plan({ fields: [field] }))
+		const parsed = parseConfigPresentationPlan(plan({ fields: [field] }))
 		expect(parsed.sections[0]?.fields[0]).toEqual(field)
 		expect(Object.isFrozen(parsed.sections[0]?.fields[0]?.meta)).toBe(true)
 		expect(
-			parseConfigPresentationPlanV3(plan({ path: ['literal.part '] })).sections[0]?.path,
+			parseConfigPresentationPlan(plan({ path: ['literal.part '] })).sections[0]?.path,
 		).toEqual(['literal.part '])
 	})
 
@@ -108,18 +108,18 @@ describe('ConfigPresentationPlanV3 validation', () => {
 				fields: [nested],
 			}
 		}
-		expect(() => parseConfigPresentationPlanV3(plan({ fields: [nested] }))).toThrow(
+		expect(() => parseConfigPresentationPlan(plan({ fields: [nested] }))).toThrow(
 			/maximum nesting depth/,
 		)
 
 		const manyFields = Array.from({ length: 7_000 }, (_, index) => baseField(`field${index}`))
-		expect(() => parseConfigPresentationPlanV3(plan({ fields: manyFields }))).toThrow(
+		expect(() => parseConfigPresentationPlan(plan({ fields: manyFields }))).toThrow(
 			/total node budget/,
 		)
 
 		const largeText = 'x'.repeat(900_000)
 		expect(() =>
-			parseConfigPresentationPlanV3(
+			parseConfigPresentationPlan(
 				plan({
 					fields: [
 						{ ...baseField('a'), meta: { label: largeText, description: largeText } },
@@ -168,7 +168,7 @@ describe('Workbench config draft from shared fields', () => {
 			nullable: false,
 			item: { ...unsupported, name: 'item', path: 'opaqueList[]', depth: 1 },
 		}
-		const fields = parseConfigPresentationPlanV3(
+		const fields = parseConfigPresentationPlan(
 			plan({ fields: [baseField('title'), unsupported, object, unsafeArray] }),
 		).sections[0]!.fields
 		const patch = buildEditableConfigPatch(

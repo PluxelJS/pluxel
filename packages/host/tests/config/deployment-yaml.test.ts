@@ -408,7 +408,7 @@ it('holds a mixed file change until explicit adoption and reports rejected sourc
 		config: { id: 1n },
 		managedRevision: before.managedRevision,
 	})
-	const pending = await host.config.previewPendingPolicy()
+	const pending = await host.config.previewPendingDeployment()
 	expect(pending).toMatchObject({
 		policy: ['autoStart'],
 		policyChanges: [{ path: ['pluginNodes', ref, 'autoStart'], after: true }],
@@ -629,13 +629,15 @@ it('reports a measured UTF-8 size or a safe lower bound for over-budget document
 	] as const) {
 		expect(() => parseDeploymentDocument(text)).toThrow(
 			expect.objectContaining({
-				name: 'RangeError',
+				name: 'YamlDocumentSizeError',
+				code: 'yaml_document_too_large',
 				message: `pluxel.yaml is ${measurement} UTF-8 bytes; limit is 8388608`,
 			}),
 		)
 		expect(() => parseConfigYaml(text)).toThrow(
 			expect.objectContaining({
-				name: 'RangeError',
+				name: 'YamlDocumentSizeError',
+				code: 'yaml_document_too_large',
 				message: 'YAML exceeds the 8388608-byte document limit',
 			}),
 		)

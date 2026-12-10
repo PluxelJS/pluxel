@@ -1,9 +1,5 @@
-import {
-	CONFIG_SCHEMA,
-	formatPluginNodeReference,
-	secret,
-	type PluginForkNodeAddress,
-} from '@pluxel/core'
+import { formatPluginNodeReference, secret, type PluginForkNodeAddress } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { requirePluginService, requireVaultHost } from '@pluxel/core/internal'
 import { BasePlugin, Plugin } from '@pluxel/core/internal/test'
 import { VaultError } from '@pluxel/core/vault'
@@ -13,7 +9,7 @@ import { join } from 'node:path'
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { createHost, fromEnv, fromFile, fromSecret, plugin } from '../../src/index'
-import { createHost as createEmbeddedHost } from '../../src/embedded'
+import { createEmbeddedHost } from '../../src/embedded'
 import { createDocumentStorage } from '../support/document-storage'
 
 const Credential = v.object({ user: v.string(), password: v.string() })
@@ -48,14 +44,14 @@ it.each(['json', 'binary'] as const)(
 	'rejects newline trimming for %s files at declaration',
 	(format) => {
 		expect(() => fromFile('input', { format, trimTrailingNewline: false } as never)).toThrow(
-			expect.objectContaining({ code: 'INVALID_BINDING' }),
+			expect.objectContaining({ code: 'invalid_binding' }),
 		)
 	},
 )
 
 it('requires a defined portable value when declaring an in-memory credential', () => {
 	expect(() => fromSecret(undefined as never)).toThrow(
-		expect.objectContaining({ code: 'INVALID_BINDING' }),
+		expect.objectContaining({ code: 'invalid_binding' }),
 	)
 	expect(() => fromSecret({ tokens: [fromEnv('TOKEN')] } as never)).toThrow(/symbol key/)
 	expect(fromSecret(null).value).toBeNull()
@@ -142,17 +138,17 @@ it('rejects literal credentials, embedded file inputs and missing required env w
 				plugin(Configured, { config: { bots: { ops: { token: 'literal-value' as never } } } }),
 			],
 		}),
-	).rejects.toMatchObject({ code: 'LITERAL_SECRET_IN_CONFIG', path: ['bots', 'ops', 'token'] })
+	).rejects.toMatchObject({ code: 'literal_secret_in_config', path: ['bots', 'ops', 'token'] })
 	await expect(
 		createEmbeddedHost({
 			plugins: [plugin(Configured, { config: fromFile('config.json') }) as never],
 		}),
-	).rejects.toMatchObject({ code: 'INVALID_BINDING' })
+	).rejects.toMatchObject({ code: 'invalid_binding' })
 	await expect(
 		createHost({
 			plugins: [plugin(Configured, { config: { bots: { ops: { token: fromEnv('MISSING') } } } })],
 		}),
-	).rejects.toMatchObject({ code: 'MISSING_INPUT' })
+	).rejects.toMatchObject({ code: 'missing_input' })
 })
 
 it('stores and clears credentials in Vault without writing YAML for a secret-only change', async () => {
@@ -265,5 +261,5 @@ it('rejects YAML credentials and keeps fork credentials scoped and cleared on re
 		].join('\n'),
 	)
 
-	await expect(host.config.reload()).rejects.toMatchObject({ code: 'SECRET_IN_PLAINTEXT_CONFIG' })
+	await expect(host.config.reload()).rejects.toMatchObject({ code: 'secret_in_plaintext_config' })
 })

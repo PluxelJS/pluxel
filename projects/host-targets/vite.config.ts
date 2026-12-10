@@ -49,7 +49,6 @@ export default defineConfig(({ command, isPreview, mode }) => {
 				}),
 			},
 		},
-		oxc: { decorator: { legacy: true } },
 		build: {
 			target: 'esnext',
 			...(node ? { ssr: 'src/node-main.ts', outDir: 'dist/node', copyPublicDir: false } : {}),
@@ -58,29 +57,25 @@ export default defineConfig(({ command, isPreview, mode }) => {
 			format: 'es',
 			plugins() {
 				return [
-					import('@pluxel/rolldown/vite').then(({ pluxel }) => pluxel({ target: 'embedded' })),
+					import('@pluxel/rolldown/vite').then(({ pluxelVite }) =>
+						pluxelVite({ target: 'embedded' }),
+					),
 				]
 			},
 		},
 		plugins: lazyPlugins(async () => {
-			const { pluxel } = await import('@pluxel/rolldown/vite')
-			if (node) return [pluxel({ environments: ['ssr'], target: 'node' })]
+			const { pluxelVite } = await import('@pluxel/rolldown/vite')
+			if (node) return [pluxelVite({ environments: ['ssr'], target: 'node' })]
 
 			const { cloudflare } = await import('@cloudflare/vite-plugin')
 			const edge = cloudflare({ viteEnvironment: { name: 'cloudflare' }, persistState: false })
 			if (isPreview) return [edge]
-			if (!dev) return [edge, pluxel({ environments: ['cloudflare'], target: 'cloudflare' })]
-
-			const { pluxelTargetsPlugin } = await import('@pluxel/rolldown/plugins')
-			const targets = {
-				...pluxelTargetsPlugin({ target: 'cloudflare' }),
-				applyToEnvironment: (environment: { name: string }) => environment.name === 'cloudflare',
-			}
+			if (!dev) return [edge, pluxelVite({ environments: ['cloudflare'], target: 'cloudflare' })]
 
 			const { demoDevelopment } = (await import(
 				import.meta.resolve('./vite.dev.ts')
 			)) as typeof import('./vite.dev')
-			return [edge, targets, ...demoDevelopment(import.meta.dirname)]
+			return [edge, ...demoDevelopment(import.meta.dirname)]
 		}),
 	}
 })

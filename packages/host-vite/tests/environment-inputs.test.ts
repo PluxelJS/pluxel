@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { checkProjectScript } from '@pluxel/rolldown/scripts'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
 import {
@@ -11,7 +11,7 @@ import {
 	HOST_VITE_ENVIRONMENT,
 	importHostModule,
 } from '../src/environment'
-import { hostSingletons } from '../src/singletons'
+import { hostViteSingletons } from '../src/singletons'
 
 it('checks console scripts with their Host configuration and rejects browser declaration inputs for lowered source', async () => {
 	const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'pluxel-project-inputs-')))
@@ -88,7 +88,7 @@ export class AuditPlugin extends BasePlugin {
 		writeFile(browserEntry, "export {AuditPlugin} from '@example/audit-plugin'\n"),
 		writeFile(consoleEntry, "export {AuditPlugin} from '@example/audit-plugin'\n"),
 	])
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		root: web,
 		environment: HOST_VITE_ENVIRONMENT,
 	})
@@ -97,7 +97,7 @@ export class AuditPlugin extends BasePlugin {
 		configFile: false,
 		logLevel: 'silent',
 		server: { middlewareMode: true, watch: null },
-		plugins: [hostEnvironment(), hostSingletons(), ...pipeline.plugins],
+		plugins: [hostEnvironment(), hostViteSingletons(), ...pipeline.plugins],
 	})
 	try {
 		const browserChecked = await checkProjectScript({ file: browserEntry })

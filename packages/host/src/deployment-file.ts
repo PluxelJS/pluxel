@@ -193,10 +193,10 @@ export async function patchDeploymentConfig(
 		const report = await validateDeploymentText({ ...validation, file: snapshot.file, text })
 		for (const node of report.nodes) {
 			if (node.status !== 'invalid') continue
-			const issue = node.issues.find(({ code }) => code === 'SECRET_IN_PLAINTEXT_CONFIG')
+			const issue = node.issues.find(({ code }) => code === 'secret_in_plaintext_config')
 			if (issue)
 				throw new InputBindingError(
-					'SECRET_IN_PLAINTEXT_CONFIG',
+					'secret_in_plaintext_config',
 					issue.message,
 					issue.path.map(String),
 				)

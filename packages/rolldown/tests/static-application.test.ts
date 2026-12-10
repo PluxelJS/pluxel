@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { traceNodeModules } from 'nf3'
 import { describe, expect, it, vi } from 'vitest'
 
-import { createStaticApplicationConfig as application } from '../src/cli/static-application.ts'
+import { createStaticApplicationConfig as application } from '../src/tsdown/standalone.ts'
 
 vi.mock('nf3', () => ({ traceNodeModules: vi.fn() }))
 
@@ -126,7 +126,7 @@ describe('application', () => {
 			}>
 			const tracer = plugins.find((plugin) => plugin?.name === 'pluxel:nf3-externals')!
 			const assembly = plugins.find(
-				(plugin) => plugin?.name === 'pluxel-static-application-assembly',
+				(plugin) => plugin?.name === 'pluxel:static-application-assembly',
 			)!
 			await tracer.buildStart?.call({
 				resolve: vi.fn(),

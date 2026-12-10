@@ -3,7 +3,7 @@ import { WorkbenchHost } from '../token'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
 import {
 	openLocalWorkbenchEntry,
-	type OpenedLocalWorkbenchEntry,
+	type WorkbenchOpenedLocalEntry,
 	type WorkbenchOpenableEntry,
 } from '../local-entry'
 import { readWorkbenchDescriptor } from '../workbench/definition'
@@ -36,7 +36,7 @@ export function createWorkbenchTestDriver({
 					target,
 					signal,
 				})
-				let lease!: OpenedLocalWorkbenchEntry<Entry>
+				let lease!: WorkbenchOpenedLocalEntry<Entry>
 				const dispose = () => {
 					signal.removeEventListener('abort', onAbort)
 					leases.delete(lease)
@@ -64,7 +64,7 @@ export function createWorkbenchTestDriver({
 				lease = Object.freeze({
 					...opened,
 					[Symbol.dispose]: dispose,
-				}) as unknown as OpenedLocalWorkbenchEntry<Entry>
+				}) as unknown as WorkbenchOpenedLocalEntry<Entry>
 				leases.set(
 					lease,
 					`${metadata.kind}:${metadata.key} for ${JSON.stringify(target)}\n${stack ?? ''}`,

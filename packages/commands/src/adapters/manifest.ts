@@ -173,23 +173,23 @@ export async function readCommandManifest(value: unknown): Promise<CommandManife
 	return manifest
 }
 
-export type CommandExportChange = {
+export type CommandManifestChange = {
 	readonly path: readonly string[]
 	readonly kind: 'added' | 'metadata' | 'removed' | 'contract-changed'
 }
 
 /** Order-independent manifest comparison. Schema changes are conservatively marked breaking. */
-export function diffCommandExports(
+export function diffCommandManifests(
 	previous: CommandManifest,
 	next: CommandManifest,
 ): {
 	readonly compatible: boolean
-	readonly changes: readonly CommandExportChange[]
+	readonly changes: readonly CommandManifestChange[]
 } {
 	const id = ({ path }: CommandManifestEntry) => JSON.stringify(path)
 	const before = new Map(previous.commands.map((member) => [id(member), member]))
 	const after = new Map(next.commands.map((member) => [id(member), member]))
-	const changes: CommandExportChange[] = []
+	const changes: CommandManifestChange[] = []
 	for (const key of [...new Set([...before.keys(), ...after.keys()])].sort()) {
 		const left = before.get(key)
 		const right = after.get(key)

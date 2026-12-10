@@ -1,14 +1,14 @@
 import { resolve } from 'node:path'
 import type { HostService, HostStartupContext } from '@pluxel/host'
 import { readProductDescriptor, type ProductDescriptor } from './management/product-contract'
-import type { ManagementServiceOptions } from './management/service'
+import type { ManagementOptions } from './management/index'
 import type { ManagementHttpOptions } from './management/http'
-import type { WorkbenchInstallOptions } from '@pluxel/workbench/service'
-import type { WorkbenchShellOptions } from '@pluxel/workbench/http'
+import type { WorkbenchServiceOptions } from '@pluxel/workbench/service'
+import type { WorkbenchShellOptions } from '@pluxel/workbench/shell'
 import { elysia } from './elysia'
 import { commands } from '@pluxel/commands/pluxel'
-import { nodeModules, type NodeModuleArtifactHostOptions } from './node'
-import { workers, type WorkersConfig } from './workers'
+import { nodeModules, type NodeModulesOptions } from './node'
+import { workers, type WorkersOptions } from './workers'
 
 type PresetInstallerOptions<Options, Owned extends keyof Options> = Options extends unknown
 	? Omit<Options, Owned> & { readonly [Key in Owned]?: never }
@@ -16,15 +16,15 @@ type PresetInstallerOptions<Options, Owned extends keyof Options> = Options exte
 
 export type ServicesPresetOptions = Readonly<{
 	product?: ProductDescriptor
-	nodeModules?: PresetInstallerOptions<NodeModuleArtifactHostOptions, 'root'>
-	workers?: WorkersConfig
-	management?: PresetInstallerOptions<ManagementServiceOptions, 'application' | 'workbench'>
+	nodeModules?: PresetInstallerOptions<NodeModulesOptions, 'root'>
+	workers?: WorkersOptions
+	management?: PresetInstallerOptions<ManagementOptions, 'application' | 'workbench'>
 	managementHttp?: PresetInstallerOptions<ManagementHttpOptions, 'bindings'>
 	/** Workbench is enabled by default. */
 	workbench?:
 		| false
 		| Readonly<{
-				service?: PresetInstallerOptions<WorkbenchInstallOptions, 'product' | 'artifacts'>
+				service?: PresetInstallerOptions<WorkbenchServiceOptions, 'product' | 'artifacts'>
 				http?: PresetInstallerOptions<WorkbenchShellOptions, 'publicDir'>
 		  }>
 }>
@@ -85,22 +85,22 @@ export async function servicesPreset(
 	]
 	const [{ managementAccess }, { management }, { managementHttp }] = await Promise.all([
 		import('./management/access'),
-		import('./management/service'),
+		import('./management/index'),
 		import('./management/http'),
 	])
 	const workbench = withWorkbench
 		? await Promise.all([
 				import('@pluxel/workbench/service'),
-				import('@pluxel/workbench/http'),
+				import('@pluxel/workbench/shell'),
 				import('@pluxel/workbench/server'),
 			]).then(
 				([
 					{ workbenchService },
-					{ workbenchHttp },
+					{ workbenchShellHttp },
 					{ createWorkbenchArtifactHandler, WorkbenchHost },
 				]) => ({
 					workbenchService,
-					workbenchHttp,
+					workbenchShellHttp,
 					createWorkbenchArtifactHandler,
 					WorkbenchHost,
 				}),
@@ -139,7 +139,7 @@ export async function servicesPreset(
 						product,
 						artifacts: deployment ? { root: resolve(deployment.root, 'workbench') } : undefined,
 					}),
-					workbench.workbenchHttp({
+					workbench.workbenchShellHttp({
 						...workbenchHttpOptions,
 						uiBasePath:
 							workbenchHttpOptions?.uiBasePath === undefined

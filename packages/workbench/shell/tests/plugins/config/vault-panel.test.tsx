@@ -37,7 +37,7 @@ function createVaultApi(): RuntimeSecurityClient['vault'] {
 		unlock: vi.fn(),
 		metadata: vi.fn(),
 		ensureHostKey: vi.fn(),
-		generateDeployKey: vi.fn(),
+		generateVaultDeployKey: vi.fn(),
 		setDeployRecipients: vi.fn(),
 		rotateDataKey: vi.fn(),
 		rotateHostKey: vi.fn(),
@@ -56,7 +56,7 @@ it('loads recipients when unlock becomes observable, masks the new identity, and
 	const api = {
 		...createVaultApi(),
 		unlock: vi.fn(async () => unlocked),
-		generateDeployKey: vi.fn(async () => ({
+		generateVaultDeployKey: vi.fn(async () => ({
 			privateKey: 'AGE-SECRET-example',
 			publicKey: 'age1new',
 			envName: 'DEPLOY_KEY',

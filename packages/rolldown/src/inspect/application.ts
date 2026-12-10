@@ -4,19 +4,15 @@ import {
 	collectConfigSchemaModule,
 	createConfigSchemaSourceResolver,
 	type ConfigSourceSymbol,
-} from '../rolldown/plugins/configSourcePlugin.ts'
-import {
-	parseStandaloneWithLang,
-	readIdentifier,
-	type AstNode,
-} from '../rolldown/plugins/pluginUtils.ts'
+} from '../compiler/config-schema.ts'
+import { parseStandaloneWithLang, readIdentifier, type AstNode } from '../compiler/ast.ts'
 import {
 	readApplicationDeclaration,
 	readApplicationInputs,
 	readApplicationNodes,
 	resolveApplicationNodeOwner,
 	unwrapExpression,
-} from '../rolldown/plugins/staticConfigEnvironment.ts'
+} from '../compiler/deploy-env/analyze.ts'
 import type {
 	InspectionInputs,
 	InspectionSection,
@@ -26,6 +22,7 @@ import type {
 } from './contracts.ts'
 
 class DeclarationGap extends Error {
+	override readonly name = 'DeclarationGap'
 	constructor(
 		readonly code: string,
 		message: string,

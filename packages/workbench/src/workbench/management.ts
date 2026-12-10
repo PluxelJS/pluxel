@@ -82,7 +82,7 @@ export function bindWorkbenchManagement(
 				metadata: method(input.security.vault, 'metadata'),
 				unlock: method(input.security.vault, 'unlock'),
 				ensureHostKey: method(input.security.vault, 'ensureHostKey'),
-				generateDeployKey: method(input.security.vault, 'generateDeployKey'),
+				generateVaultDeployKey: method(input.security.vault, 'generateVaultDeployKey'),
 				setDeployRecipients: method(input.security.vault, 'setDeployRecipients'),
 				rotateDataKey: method(input.security.vault, 'rotateDataKey'),
 				rotateHostKey: method(input.security.vault, 'rotateHostKey'),

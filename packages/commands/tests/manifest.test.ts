@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { createCommandManifest, diffCommandExports, readCommandManifest } from '../src/sdk'
+import {
+	createCommandManifest,
+	diffCommandManifests,
+	readCommandManifest,
+} from '@pluxel/commands/manifest'
 import { projectCommandTools } from '../src/mcp'
 import { staticApi } from './fixtures/static-api'
 
@@ -36,7 +40,7 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 			'read another': descriptor,
 		},
 	})
-	expect(diffCommandExports(baseline, metadata)).toMatchObject({
+	expect(diffCommandManifests(baseline, metadata)).toMatchObject({
 		compatible: true,
 		changes: [{ kind: 'added' }, { kind: 'metadata' }],
 	})
@@ -44,7 +48,7 @@ it('distinguishes metadata edits, addition and breaking method changes', async (
 	const changed = await manifestOf({
 		'notes.all': { 'read one': { ...descriptor, outputSchema: { type: 'number' } } },
 	})
-	expect(diffCommandExports(baseline, changed)).toMatchObject({
+	expect(diffCommandManifests(baseline, changed)).toMatchObject({
 		compatible: false,
 		changes: [{ kind: 'contract-changed' }],
 	})
@@ -60,7 +64,7 @@ it('pins required contexts to the method contract and validates canonical metada
 	const next = await manifest(['account.session', 'application.tenant', 'request.origin'])
 	expect(first.schemaVersion).toBe(4)
 	expect(first.commands[0]?.requiredContexts).toEqual(['account.session', 'request.origin'])
-	expect(diffCommandExports(first, next)).toMatchObject({
+	expect(diffCommandManifests(first, next)).toMatchObject({
 		compatible: false,
 		changes: [{ kind: 'contract-changed' }],
 	})
@@ -156,7 +160,7 @@ it('hashes root commands and nested paths, rejecting malformed or overlapping pa
 		'ping',
 	])
 	const moved = await manifestOf({ ping: descriptor, notes: { users: { read: descriptor } } })
-	expect(diffCommandExports(copy, moved)).toEqual({
+	expect(diffCommandManifests(copy, moved)).toEqual({
 		compatible: false,
 		changes: [
 			{ path: ['notes', 'admin', 'read'], kind: 'removed' },

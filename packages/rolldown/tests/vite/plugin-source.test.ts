@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { createFixture } from 'fs-fixture'
 import { build, createServer, resolveConfig } from 'vite'
 import { expect, it } from 'vitest'
-import { pluxel } from '../../src/vite/plugin-source.ts'
+import { pluxelVite } from '../../src/vite/pluxel.ts'
 
 const fixtureCore = {
 	'package.json': JSON.stringify({
@@ -23,20 +23,102 @@ const fixtureCore = {
 }
 
 it('ignores generated files while preserving an explicitly disabled watcher', async () => {
-	const watch = await resolveConfig({ configFile: false, plugins: [pluxel()] }, 'serve')
+	const watch = await resolveConfig({ configFile: false, plugins: [pluxelVite()] }, 'serve')
 	expect(watch.server.watch).toMatchObject({ ignored: ['**/.pluxel/**'] })
 	const off = await resolveConfig(
-		{ configFile: false, plugins: [pluxel()], server: { watch: null } },
+		{ configFile: false, plugins: [pluxelVite()], server: { watch: null } },
 		'serve',
 	)
 	expect(off.server.watch).toBeNull()
 })
 
 it('validates the environment list against Vite config', async () => {
-	expect(() => pluxel({ environments: [] })).toThrow('at least one Vite environment')
+	expect(() => pluxelVite({ environments: [] })).toThrow('at least one Vite environment')
 	await expect(
-		resolveConfig({ configFile: false, plugins: [pluxel({ environments: ['missing'] })] }, 'serve'),
+		resolveConfig(
+			{ configFile: false, plugins: [pluxelVite({ environments: ['missing'] })] },
+			'serve',
+		),
 	).rejects.toThrow(/Unknown Vite environments missing.*client.*ssr/)
+})
+
+it('checks all logging rules in the Vite graph by default', async () => {
+	await using fixture = await createFixture({
+		'rendered.ts': 'logger.error(`failed ${error}`)',
+		'aliased.ts': "logger.error('failed', { reason: error })",
+		'logtape.ts': "import { getLogger } from '@logtape/logtape'",
+	})
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		optimizeDeps: { noDiscovery: true },
+		server: { middlewareMode: true, watch: null },
+		plugins: [pluxelVite()],
+	})
+	try {
+		const { client } = server.environments
+		await expect(client.transformRequest('/rendered.ts')).rejects.toThrow(
+			'[pluxel/log-no-rendered-error]',
+		)
+		await expect(client.transformRequest('/aliased.ts')).rejects.toThrow(
+			'[pluxel/log-canonical-error-prop]',
+		)
+		await expect(client.transformRequest('/logtape.ts')).rejects.toThrow(
+			'[pluxel/no-direct-logtape-get-logger]',
+		)
+	} finally {
+		await server.close()
+	}
+})
+
+it.each(['manifest', 'options'] as const)(
+	'applies logging settings from the %s',
+	async (source) => {
+		await using fixture = await createFixture({
+			'package.json': JSON.stringify({
+				type: 'module',
+				pluxel: { lint: { logging: source !== 'manifest' } },
+			}),
+			web: {
+				'logging.ts': "logger.error('failed', { reason: error })",
+				'plugin.ts':
+					"import { BasePlugin } from '@pluxel/core'; class Missing extends BasePlugin {}",
+			},
+		})
+		const server = await createServer({
+			root: fixture.getPath('web'),
+			configFile: false,
+			logLevel: 'silent',
+			optimizeDeps: { noDiscovery: true },
+			server: { middlewareMode: true, watch: null },
+			plugins: [pluxelVite(source === 'options' ? { lint: { logging: false } } : {})],
+		})
+		try {
+			const { client } = server.environments
+			await expect(client.transformRequest('/logging.ts')).resolves.toMatchObject({
+				code: expect.stringContaining('reason: error'),
+			})
+			await expect(client.transformRequest('/plugin.ts')).rejects.toThrow(
+				'[pluxel/plugin-base-class-requires-plugin-registration]',
+			)
+		} finally {
+			await server.close()
+		}
+	},
+)
+
+it('rejects invalid lint settings in Vite options and package manifests', async () => {
+	// @ts-expect-error Correctness is mandatory.
+	expect(() => pluxelVite({ lint: { correctness: false } })).toThrow(/lint\.correctness.*mandatory/)
+	// @ts-expect-error Only lint groups can be configured.
+	expect(() => pluxelVite({ lint: { custom: false } })).toThrow(/unknown lint group "custom"/)
+	await using fixture = await createFixture({
+		'package.json': JSON.stringify({ pluxel: { lint: { logging: 'off' } } }),
+	})
+	await expect(
+		resolveConfig({ root: fixture.path, configFile: false, plugins: [pluxelVite()] }, 'serve'),
+	).rejects.toThrow(/pluxel\.lint\.logging must be a boolean/)
 })
 
 it('checks only the selected dev graph and maps a diagnostic to author source', async () => {
@@ -57,7 +139,7 @@ it('checks only the selected dev graph and maps a diagnostic to author source', 
 		logLevel: 'silent',
 		optimizeDeps: { noDiscovery: true },
 		server: { middlewareMode: true, watch: null },
-		plugins: [pluxel({ environments: ['client'] })],
+		plugins: [pluxelVite({ environments: ['client'] })],
 	})
 	try {
 		// A deliberate violation is kept in the transform by the environment-aware preprocessor.
@@ -93,7 +175,7 @@ it('honors Vite resolver conditions and supports aliases for browser builtins', 
 		root: fixture.path,
 		configFile: false,
 		logLevel: 'silent',
-		plugins: [pluxel()],
+		plugins: [pluxelVite()],
 		resolve: {
 			conditions: ['workerd'],
 			alias: { 'node:path': fixture.getPath('browser-path.js') },
@@ -109,6 +191,29 @@ it('honors Vite resolver conditions and supports aliases for browser builtins', 
 	const entry = bundle.output.filter((item) => item.type === 'chunk').find((item) => item.isEntry)
 	expect(entry?.code).toContain('native-workerd')
 	expect(entry?.code).toContain('browser-alias')
+})
+
+it('scopes browser Node import exclusions to the configured files', async () => {
+	await using fixture = await createFixture({
+		'index.html': '<script type="module" src="./entry.js"></script>',
+		'entry.js': 'import { platform } from "./portable.js"; console.log(platform())',
+		'portable.js': 'export const platform = (server) => server ? import("node:os") : "web"',
+	})
+	const inline = {
+		root: fixture.path,
+		configFile: false as const,
+		logLevel: 'silent' as const,
+		build: { write: false },
+	}
+	await expect(build({ ...inline, plugins: [pluxelVite()] })).rejects.toThrow(
+		/Node-only import.*node:os.*portable.js/,
+	)
+	const plugins = [pluxelVite({ exclude: '**/portable.js' })]
+	await expect(build({ ...inline, plugins })).resolves.toBeDefined()
+	await writeFile(fixture.getPath('entry.js'), 'import("node:path").then(console.log)')
+	await expect(build({ ...inline, plugins })).rejects.toThrow(
+		/Node-only import.*node:path.*entry.js/,
+	)
 })
 
 it('applies Plugin identities from a manifest resolved relative to the Vite project', async () => {
@@ -132,7 +237,7 @@ it('applies Plugin identities from a manifest resolved relative to the Vite proj
 		server: { middlewareMode: true, watch: null },
 		environments: { edge: { consumer: 'server' } },
 		plugins: [
-			pluxel({ packageJsonPath: './author/package.json', environments: ['client', 'edge'] }),
+			pluxelVite({ packageJsonPath: './author/package.json', environments: ['client', 'edge'] }),
 		],
 	})
 	try {
@@ -171,9 +276,9 @@ it('checks a Dedicated Worker in its own registration and preserves its target d
 		logLevel: 'silent' as const,
 		build: { write: false, minify: false },
 	}
-	await expect(build({ ...inline, plugins: [pluxel()] })).resolves.toBeDefined()
+	await expect(build({ ...inline, plugins: [pluxelVite()] })).resolves.toBeDefined()
 
-	const worker = { format: 'es' as const, plugins: () => [pluxel({ target: 'embedded' })] }
+	const worker = { format: 'es' as const, plugins: () => [pluxelVite({ target: 'embedded' })] }
 
 	await writeFile(
 		fixture.getPath('worker.ts'),
@@ -237,7 +342,7 @@ it('rechecks a failed external graph and observes manifest updates in dev', asyn
 		logLevel: 'silent',
 		server: { middlewareMode: true, watch: null },
 		plugins: [
-			pluxel({ environments: ['ssr'], target: 'cloudflare' }),
+			pluxelVite({ environments: ['ssr'], target: 'cloudflare' }),
 			{
 				name: 'test:external-wrapper',
 				enforce: 'pre',

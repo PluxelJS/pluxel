@@ -26,7 +26,7 @@ vp run pluxel agent find-plugin-sources @pluxel/plugin-redis ./plugins/rates/src
 
 消费项目可直接解析 `vp exec pluxel agent find-plugin-sources … --json` 的输出。在 Pluxel 源码仓库，`vp run` 会额外打印任务名。需要纯 JSON 时调用同一个启动器，例如 `vp exec node packages/cli/bin/pluxel.mjs agent find-plugin-sources ./plugins/redis --json`。
 
-在 Node 脚本中从 `@pluxel/agent-sdk` 导入 `findPlugins`，用 `const plugins = await findPlugins(process.argv.slice(2))` 就能接收相同的包和目录参数。需要从另一个目录查询时传入第二个参数 `{ root }`。每项的 `exportName`、`declaration.file` 和 `declaration.start.line` 用来选择并打开声明。
+在 Node 脚本中从 `@pluxel/agent-sdk` 导入 `findPluginSources`，用 `const plugins = await findPluginSources(process.argv.slice(2))` 就能接收相同的包和目录参数。需要从另一个目录查询时传入第二个参数 `{ root }`。每项的 `exportName`、`declaration.file` 和 `declaration.start.line` 用来选择并打开声明。
 
 - 查 schema 用 `inspectPlugin(plugin, { include: ['config'] })`。插件条目携带这次查询的 `context.root`、所选的 `context.application`（如有）和实际声明位置，可直接传给后续脚本。匹配 YAML 中的节点用 `file.nodesFor(plugin.definition)`。
 - 修改默认节点配置时用 `plugin.nodeAddress`。具体插件有默认节点地址，抽象插件的该字段为 `null`。修改已保存的 fork 时，用 `file.nodesFor(plugin.definition)` 返回的对应 `node.address`。终端的 `--node` 参数可以直接复制具体插件或 YAML 节点的 `reference`。
@@ -39,12 +39,12 @@ vp run pluxel agent find-plugin-sources @pluxel/plugin-redis ./plugins/rates/src
 在应用目录把下面的内容保存成 `find-config.ts`，运行 `node find-config.ts ./pluxel.yaml @pluxel/plugin-redis @pluxel/plugin-rates`。第一个参数指定实际部署文件，其余参数选择要一起查询的包。
 
 ```ts no-twoslash
-import { findPlugins, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
+import { findPluginSources, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
 
 const [path, ...packages] = process.argv.slice(2)
 if (!path || !packages.length) throw new Error('Usage: find-config.ts FILE PACKAGE...')
 const file = await readDeploymentFile(path)
-for (const plugin of await findPlugins(packages)) {
+for (const plugin of await findPluginSources(packages)) {
 	const report = await inspectPlugin(plugin, { include: ['config'] })
 	console.dir(
 		{
@@ -70,7 +70,7 @@ for (const plugin of await findPlugins(packages)) {
 
 ```ts no-twoslash
 import {
-	findPlugins,
+	findPluginSources,
 	readDeploymentFile,
 	patchDeploymentConfig,
 	validateDeploymentFile,
@@ -80,7 +80,7 @@ import {
 const [path, application] = process.argv.slice(2)
 if (!path || !application) throw new Error('Usage: patch-config.ts FILE BUILT_APPLICATION')
 const root = process.cwd()
-const plugins = await findPlugins(['@pluxel/plugin-redis', '@pluxel/plugin-rates'], { root })
+const plugins = await findPluginSources(['@pluxel/plugin-redis', '@pluxel/plugin-rates'], { root })
 const redis = plugins.find((plugin) => plugin.exportName === 'RedisCacheBackendPlugin')
 const rates = plugins.find((plugin) => plugin.exportName === 'MemoryRatesBackendPlugin')
 if (!redis?.nodeAddress || !rates?.nodeAddress) throw new Error('Expected both backend plugins')
@@ -111,7 +111,7 @@ await writeDeploymentFile(draft)
 
 `validateDeploymentFile({ root, file: draft.file, text: draft.text })` 可以只检查候选 YAML 和部署结构，此时有效文档的总体结果为 `unverified`，`report.document.status` 为 `valid`。显式提供 `application` 时，由 `root` 项目的 Host 装入受信任的预编译应用并执行 schema。Node 函数通过 `env` 接受需要的环境输入。
 
-`report.status` 汇总所有检查。任一检查失败即为 `invalid`，尚有未验证项时为 `unverified`，全部通过为 `valid`。脚本可以像示例一样要求完整验证，也可以选择按文档、策略、节点和 Vault 绑定的明细做决定。读取磁盘上已有文件时省略 `text`。要查询某个默认节点的有效输入和覆盖来源，给 `validateDeploymentFile` 传 `node: redis.nodeAddress, includeEffective: true`。取该节点可表达的 JSON Schema 用 `deploymentConfigJsonSchema({ root, application, node: redis.nodeAddress })`。选中已保存的 fork 后，这两个函数同样接受 `node.address`。
+`report.status` 汇总所有检查。任一检查失败即为 `invalid`，尚有未验证项时为 `unverified`，全部通过为 `valid`。脚本可以像示例一样要求完整验证，也可以选择按文档、策略、节点和 Vault 绑定的明细做决定。读取磁盘上已有文件时省略 `text`。要查询某个默认节点的有效输入和覆盖来源，给 `validateDeploymentFile` 传 `node: redis.nodeAddress, includeEffective: true`。取该节点可表达的 JSON Schema 用 `readDeploymentConfigSchema({ root, application, node: redis.nodeAddress })`。选中已保存的 fork 后，这两个函数同样接受 `node.address`。
 
 整文件预检会列出每个含 `config` 的已保存节点。尚未部署的 fork 在 `report.nodes` 中标记为 `unverified`，原因是 `Fork is not deployed`。需要确认一批改动是否通过时，可以按改过的节点引用核对各项结果。
 
@@ -125,7 +125,7 @@ node projects/plugin-host/dev/patch-config.ts ./pluxel.yaml @pluxel/plugin-redis
 
 ## 查询源码
 
-`findPlugins` 适合给定一组包或目录，一次取得去重、排序后的全部匹配项。需要按页浏览整个工作区或应用源码图时，使用 `listPlugins`。`inspectFile` 可以从文件反查插件、Part 或 schema，`inspectProject` 可以列出工作区的包和脚本。本地构建材料可用 `openControl(directory)` 打开。从 Host 同步时，直接 `using catalog = await openControl(result.snapshotRoot)` 打开这次同步的快照，再按成员名筛选或查签名。 [源码查询](./inspection.md) · [按需浏览业务接口](./plugin-control.md#按需浏览业务接口)
+`findPluginSources` 适合给定一组包或目录，一次取得去重、排序后的全部匹配项。需要按页浏览整个工作区或应用源码图时，使用 `listPlugins`。`inspectFile` 可以从文件反查插件、Part 或 schema，`inspectProject` 可以列出工作区的包和脚本。本地构建材料可用 `openControl(directory)` 打开。从 Host 同步时，直接 `using catalog = await openControl(result.snapshotRoot)` 打开这次同步的快照，再按成员名筛选或查签名。 [源码查询](./inspection.md) · [按需浏览业务接口](./plugin-control.md#按需浏览业务接口)
 
 ## 终端命令
 
@@ -133,13 +133,13 @@ node projects/plugin-host/dev/patch-config.ts ./pluxel.yaml @pluxel/plugin-redis
 
 | 要完成的任务                 | 操作                            | Node SDK 或用法                                                                                                                  |
 | ---------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 查包或目录中的插件文件和地址 | `find-plugin-sources TARGET...` | `findPlugins`。[源码查询](./inspection.md)                                                                                       |
+| 查包或目录中的插件文件和地址 | `find-plugin-sources TARGET...` | `findPluginSources`。[源码查询](./inspection.md)                                                                                 |
 | 校验部署 YAML                | `validate-config`               | `validateDeploymentFile`。CI 可用 `--strict` 要求完整预检。[部署预检](../host/configuration.md#离线部署文件与在线采用)           |
 | 预检节点的有效配置与覆盖来源 | `show-effective-config`         | `validateDeploymentFile`，指定 `node` 和 `includeEffective: true`                                                                |
-| 取得节点配置的 JSON Schema   | `show-config-schema`            | `deploymentConfigJsonSchema`                                                                                                     |
+| 取得节点配置的 JSON Schema   | `show-config-schema`            | `readDeploymentConfigSchema`                                                                                                     |
 | 查看开发实例、应用或服务状态 | `show-dev-status`               | `listHosts` 返回匹配的 `instances` 和各自的 `instanceId`。仅服务的 profile 由 CLI 查询 Pitchfork。[开发控制台](./dev-console.md) |
 | 控制源码更新批次             | `control-hmr ACTION`            | `controlHmr`，动作可选 `pause`、`apply` 或 `resume`。[HMR 批次](./dev-console.md#hmr-批次控制)                                   |
-| 同步控制材料                 | `sync-control`                  | `syncPluginControl`。默认选本地实例，远端传 `--endpoint`。[控制材料](./plugin-control.md#取得控制入口)                           |
+| 同步控制材料                 | `sync-control`                  | `syncControl`。默认选本地实例，远端传 `--endpoint`。[控制材料](./plugin-control.md#取得控制入口)                                 |
 | 向现有实例提交脚本           | `run-script FILE`               | `runScript`。[自动化脚本](./scripts.md)                                                                                          |
 | 查询已有运行                 | `get-script-result`             | `getScriptResult`。[保存和恢复 receipt](./scripts.md#保存和恢复-receipt)                                                         |
 | 取消已有运行                 | `cancel-script`                 | `cancelScript`，使用原 receipt                                                                                                   |
@@ -217,4 +217,4 @@ console.log(cancelled.run)
 
 各客户端函数支持 `signal`。中断会关闭客户端连接、停止等待，已接纳的任务仍由 Host 管理；需要取消任务时显式调用 `cancelScript`。调用方回调的 IO 由调用方管理。控制材料发布在原子安装开始前响应取消，开始安装后完成发布并返回实际结果。
 
-`controlHmr({ target, action: 'pause' | 'apply' | 'resume' })` 仅接受本地目标，与执行共享 timeout、detach、receipt 和回调契约；仍需核对 [HMR 与应用报告](./dev-console.md#hmr-批次控制)。`syncPluginControl({ target, out, packageName?, definition? })` 要求显式输出目录，两个筛选条件互斥，均省略则同步全部。返回的定义包含准确模块、导出名与可复制 `importStatement`；远端只需材料读取权限，无需脚本执行权限，详见[控制材料](./plugin-control.md#取得控制入口)。
+`controlHmr({ target, action: 'pause' | 'apply' | 'resume' })` 仅接受本地目标，与执行共享 timeout、detach、receipt 和回调契约；仍需核对 [HMR 与应用报告](./dev-console.md#hmr-批次控制)。`syncControl({ target, out, packageName?, definition? })` 要求显式输出目录，两个筛选条件互斥，均省略则同步全部。返回的定义包含准确模块、导出名与可复制 `importStatement`；远端只需材料读取权限，无需脚本执行权限，详见[控制材料](./plugin-control.md#取得控制入口)。

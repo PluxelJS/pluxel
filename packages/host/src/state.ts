@@ -6,13 +6,13 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
-	freezeTrustedHostStateSnapshot,
-	type HostDependencyOverrideState,
-	type HostProviderDefaultState,
-	type HostStateSnapshot,
+	freezeTrustedHostGraphPolicy,
+	type HostDependencyOverride,
+	type HostProviderDefault,
+	type HostGraphPolicySnapshot,
 } from './policy'
 
-export type HostStatePatchOperation =
+export type HostGraphPolicyPatchOperation =
 	| Readonly<{ type: 'set-auto-start'; node: PluginNodeAddress; autoStart: boolean }>
 	| Readonly<{
 			type: 'ensure-fork'
@@ -35,31 +35,33 @@ export type HostStatePatchOperation =
 	  }>
 	| Readonly<{ type: 'remove-node-policy'; node: PluginNodeAddress }>
 
-export type HostStatePatch = Readonly<{
-	operations: readonly HostStatePatchOperation[]
+export type HostGraphPolicyPatch = Readonly<{
+	operations: readonly HostGraphPolicyPatchOperation[]
 }>
 
-export const EMPTY_HOST_STATE_PATCH: HostStatePatch = Object.freeze({
+export const EMPTY_HOST_GRAPH_POLICY_PATCH: HostGraphPolicyPatch = Object.freeze({
 	operations: Object.freeze([]),
 })
 
-export function hostStatePatch(...operations: readonly HostStatePatchOperation[]): HostStatePatch {
+export function hostGraphPolicyPatch(
+	...operations: readonly HostGraphPolicyPatchOperation[]
+): HostGraphPolicyPatch {
 	return Object.freeze({ operations: Object.freeze([...operations]) })
 }
 
-export function appendHostStatePatch(
-	left: HostStatePatch | undefined,
-	right: HostStatePatch | undefined,
-): HostStatePatch | undefined {
+export function appendHostGraphPolicyPatch(
+	left: HostGraphPolicyPatch | undefined,
+	right: HostGraphPolicyPatch | undefined,
+): HostGraphPolicyPatch | undefined {
 	if (!left || left.operations.length === 0) return right
 	if (!right || right.operations.length === 0) return left
-	return hostStatePatch(...left.operations, ...right.operations)
+	return hostGraphPolicyPatch(...left.operations, ...right.operations)
 }
 
-export function applyHostStatePatch(
-	state: HostStateSnapshot,
-	patch: HostStatePatch | undefined,
-): HostStateSnapshot {
+export function applyHostGraphPolicyPatch(
+	state: HostGraphPolicySnapshot,
+	patch: HostGraphPolicyPatch | undefined,
+): HostGraphPolicySnapshot {
 	if (!patch || patch.operations.length === 0) return state
 
 	const autoStart = new Map(state.autoStart.map((node) => [pluginNodeIndexKey(node), node]))
@@ -72,13 +74,13 @@ export function applyHostStatePatch(
 	)
 	const overrideKeysByConsumer = new Map<string, Set<string>>()
 	for (const entry of state.dependencyOverrides) {
-		addIndex(overrideKeysByConsumer, pluginNodeIndexKey(entry.consumerAddress), overrideKey(entry))
+		addIndex(overrideKeysByConsumer, pluginNodeIndexKey(entry.consumer), overrideKey(entry))
 	}
 	const deleteOverride = (key: string): void => {
 		const previous = dependencyOverrides.get(key)
 		if (!previous) return
 		dependencyOverrides.delete(key)
-		deleteIndex(overrideKeysByConsumer, pluginNodeIndexKey(previous.consumerAddress), key)
+		deleteIndex(overrideKeysByConsumer, pluginNodeIndexKey(previous.consumer), key)
 	}
 
 	for (const operation of patch.operations) {
@@ -112,14 +114,14 @@ export function applyHostStatePatch(
 			}
 			case 'set-dependency-override': {
 				const key = overrideKey({
-					consumerAddress: operation.consumer,
-					requirementAddress: operation.requirement,
+					consumer: operation.consumer,
+					requirement: operation.requirement,
 				})
 				if (operation.provider) {
 					const next = {
-						consumerAddress: operation.consumer,
-						requirementAddress: operation.requirement,
-						providerAddress: operation.provider,
+						consumer: operation.consumer,
+						requirement: operation.requirement,
+						provider: operation.provider,
 					}
 					dependencyOverrides.set(key, next)
 					addIndex(overrideKeysByConsumer, pluginNodeIndexKey(operation.consumer), key)
@@ -139,7 +141,7 @@ export function applyHostStatePatch(
 		}
 	}
 
-	return freezeTrustedHostStateSnapshot({
+	return freezeTrustedHostGraphPolicy({
 		autoStart: [...autoStart.values()],
 		forks: [...forks.values()],
 		providerDefaults: [...providerDefaults.values()],
@@ -147,7 +149,10 @@ export function applyHostStatePatch(
 	})
 }
 
-export function hostStateEqual(left: HostStateSnapshot, right: HostStateSnapshot): boolean {
+export function hostGraphPolicyEqual(
+	left: HostGraphPolicySnapshot,
+	right: HostGraphPolicySnapshot,
+): boolean {
 	return (
 		orderedKeysEqual(
 			left.autoStart.map(pluginNodeIndexKey),
@@ -165,18 +170,16 @@ export function hostStateEqual(left: HostStateSnapshot, right: HostStateSnapshot
 	)
 }
 
-function overrideKey(
-	entry: Pick<HostDependencyOverrideState, 'consumerAddress' | 'requirementAddress'>,
-): string {
-	return `${pluginNodeIndexKey(entry.consumerAddress)}:${pluginDefinitionIndexKey(entry.requirementAddress)}`
+function overrideKey(entry: Pick<HostDependencyOverride, 'consumer' | 'requirement'>): string {
+	return `${pluginNodeIndexKey(entry.consumer)}:${pluginDefinitionIndexKey(entry.requirement)}`
 }
 
-function providerKey(entry: HostProviderDefaultState): string {
+function providerKey(entry: HostProviderDefault): string {
 	return `${pluginDefinitionIndexKey(entry.token)}:${pluginNodeIndexKey(entry.provider)}`
 }
 
-function dependencyKey(entry: HostDependencyOverrideState): string {
-	return `${overrideKey(entry)}:${pluginNodeIndexKey(entry.providerAddress)}`
+function dependencyKey(entry: HostDependencyOverride): string {
+	return `${overrideKey(entry)}:${pluginNodeIndexKey(entry.provider)}`
 }
 
 function orderedKeysEqual(left: readonly string[], right: readonly string[]): boolean {

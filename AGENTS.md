@@ -6,20 +6,20 @@
 
 ## 按任务读取
 
-| 任务                                             | 必读入口                                                                                                                                                                             |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                     |
-| 跨仓库源码联调、下游 CI 安装                     | [源码工作区指南](docs/development/source-workspaces.md)按上游 Git SHA 或应用归档选择 setup                                                                                           |
-| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                             |
-| 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPlugins`。 [Agent SDK](docs/development/agent-sdk.md) |
-| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services                                           |
-| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                                                     |
-| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                                                             |
-| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                                                  |
-| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                                                           |
-| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                                                                |
-| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                                                        |
-| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                                                     |
+| 任务                                             | 必读入口                                                                                                                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                           |
+| 跨仓库源码联调、下游 CI 安装                     | [源码工作区指南](docs/development/source-workspaces.md)按上游 Git SHA 或应用归档选择 setup                                                                                                 |
+| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                                   |
+| 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPluginSources`。 [Agent SDK](docs/development/agent-sdk.md) |
+| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services                                                 |
+| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                                                           |
+| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                                                                   |
+| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                                                        |
+| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                                                                 |
+| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                                                                      |
+| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                                                              |
+| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                                                           |
 
 链接按任务展开。明确修改点、契约、所有者、调用方和验证方式后开始实现。源码查询反映磁盘，线上采用状态由 Host 报告。
 

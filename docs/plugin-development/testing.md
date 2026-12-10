@@ -34,7 +34,7 @@ export default definePluxelVitestConfig({
 })
 ```
 
-`@pluxel/test/vitest` 预设会在测试执行前对插件进行编译转换，确保装饰器、依赖图与配置 Schema 能被运行时正确识别。
+`@pluxel/test/vitest` 预设在测试执行前检查源码并编译装饰器、依赖图和配置 Schema。预设沿用包清单的源码规则设置，`pluxel.lint` 可以为测试显式指定可配置的规则组。[作者规则](../reference/oxlint.md)
 
 ## 编写第一个测试（基础用法）
 
@@ -94,12 +94,12 @@ expect(await response.json()).toEqual({ ok: true })
 
 ### 测试 Host 命令
 
-用 `host.commands.execute(definition, input, call?)` 调用已经发布的静态命令。对需要权限的命令，安装 `commands()` 与权限服务，并用 `permContext.of(createContext(subjectKey))` 构造可信入口提供的条目。以下测试使用[报表命令示例](../plugins/permissions.md#在业务方法中裁决)，以动作的默认拒绝策略运行真实裁决。
+用 `host.commands.execute(definition, input, call?)` 调用已经发布的静态命令。对需要权限的命令，安装 `commands()` 与权限服务，并用 `permContext.of(createPermContext(subjectKey))` 构造可信入口提供的条目。以下测试使用[报表命令示例](../plugins/permissions.md#在业务方法中裁决)，以动作的默认拒绝策略运行真实裁决。
 
 ```ts no-twoslash
 import { createTestHost } from '@pluxel/test'
 import { commands } from '@pluxel/commands/pluxel'
-import { createContext, permContext, permissions } from '@pluxel/services/permissions'
+import { createPermContext, permContext, permissions } from '@pluxel/services/permissions'
 import { expect, it } from 'vitest'
 import { Reports, reportCommands } from './reports'
 import { ReportStore } from './report-store'
@@ -109,7 +109,7 @@ it('拒绝没有导出权限的主体', async () => {
 		services: [commands(), permissions({ mode: 'default-effect' })],
 	})
 	await host.start(Reports.nodeAddress(), { catalog: [ReportStore] })
-	const context = [permContext.of(createContext('user:reader'))] as const
+	const context = [permContext.of(createPermContext('user:reader'))] as const
 	const res = await host.commands.execute(reportCommands.export, { project: 'A' }, { context })
 	expect(res).toMatchObject({ status: 'error', error: { _tag: 'ForbiddenError' } })
 })
@@ -199,7 +199,7 @@ const failure = await host.commitExpectFail((change) => {
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
 		plugin: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
-		kind: 'start-failed',
+		kind: 'start_failed',
 	}),
 )
 
@@ -207,7 +207,7 @@ expect(failure.lifecycleReport.issues).toContainEqual(
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
 		plugin: parsePluginNodeAddress(ConsumerPlugin.nodeAddress()),
-		kind: 'dependency-blocked',
+		kind: 'dependency_blocked',
 		blockedBy: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
 	}),
 )
@@ -256,13 +256,13 @@ await host.commit((change) => {
 
 ## 文件夹具
 
-`@pluxel/test/fixtures` 的 `createFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者都支持 `await using`，作用域结束后删除夹具目录。
+`@pluxel/test/fixtures` 的 `createMemoryFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者都支持 `await using`，作用域结束后删除夹具目录。
 
 ```ts
-import { createFixture } from '@pluxel/test/fixtures'
+import { createMemoryFixture } from '@pluxel/test/fixtures'
 import { expect } from 'vitest'
 
-await using fixture = await createFixture({ 'input.txt': 'hello' })
+await using fixture = await createMemoryFixture({ 'input.txt': 'hello' })
 const path = fixture.getPath('input.txt')
 await fixture.fsp.writeFile(path, 'updated')
 expect(await fixture.fsp.readFile(path, 'utf8')).toBe('updated')

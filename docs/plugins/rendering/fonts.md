@@ -188,10 +188,10 @@ export async function registerBrandFont(
 	try {
 		return Result.ok(await fonts.register(input))
 	} catch (error) {
-		if (error instanceof FontsError && error.code === 'INVALID_FONT') {
+		if (error instanceof FontsError && error.code === 'invalid_font') {
 			return Result.err(new FontRejected({ reason: 'invalid_font' }))
 		}
-		if (error instanceof FontsError && error.code === 'FONT_TOO_LARGE') {
+		if (error instanceof FontsError && error.code === 'font_too_large') {
 			return Result.err(new FontRejected({ reason: 'too_large' }))
 		}
 		throw error

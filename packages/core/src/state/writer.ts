@@ -5,7 +5,7 @@ import {
 	releaseOwnerInvocation,
 	type OwnerInvocationAdmission,
 } from '../internal/owner-invocations'
-import type { CoreStorage, CoreDocumentStorage } from '../storage/documents'
+import type { CoreDocumentStorage, HostPersistenceRetention } from '../storage/documents'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Store } from '../store'
 import { StateCodec, sameState } from './codec'
@@ -49,7 +49,7 @@ export class StoreWriter implements StateService {
 	constructor(
 		readonly ctx: PluginContext,
 		private readonly documents: CoreDocumentStorage,
-		private readonly retention: ReturnType<CoreStorage['documents']['documentRetention']>,
+		private readonly retention: HostPersistenceRetention,
 		private readonly file: string,
 		private readonly maxBytes: number,
 		private readonly claim: () => void,
@@ -79,7 +79,7 @@ export class StoreWriter implements StateService {
 		if (durable && this.retention !== 'declared-durable')
 			return Promise.reject(
 				this.error(
-					'DURABILITY_UNAVAILABLE',
+					'durability_unavailable',
 					`Opening this Store requires durable backing. Snapshot directory retention is ${this.retention}.`,
 				),
 			)
@@ -119,7 +119,7 @@ export class StoreWriter implements StateService {
 	flush(): Promise<void> {
 		return runOperation(this.ctx, async () => {
 			this.assertUsable()
-			if (!this.opening) throw this.error('NOT_OPEN', 'Call open() before flush().')
+			if (!this.opening) throw this.error('not_open', 'Call open() before flush().')
 			// A ready Store must capture synchronously: an already-resolved Promise still yields.
 			let snapshot = this.last
 			if (!snapshot) {
@@ -178,17 +178,17 @@ export class StoreWriter implements StateService {
 	recover(action: 'retry' | 'discard'): Promise<void> {
 		if (!this.closing || !this.fault)
 			return Promise.reject(
-				this.error('WRITER_BLOCKED', 'Stop the faulted Plugin before recovering its writer.'),
+				this.error('writer_blocked', 'Stop the faulted Plugin before recovering its writer.'),
 			)
 		if (this.recovered)
 			return Promise.reject(
-				this.error('CLOSED', 'This retired writer has already completed recovery.'),
+				this.error('closed', 'This retired writer has already completed recovery.'),
 			)
 		if (this.recovery) {
 			if (this.recovery.action !== action)
 				return Promise.reject(
 					this.error(
-						'WRITER_BLOCKED',
+						'writer_blocked',
 						'Another recovery action is already in progress for this writer.',
 					),
 				)
@@ -231,7 +231,7 @@ export class StoreWriter implements StateService {
 		} catch (cause) {
 			signal.throwIfAborted()
 			throw this.error(
-				'RESTORE_FAILED',
+				'restore_failed',
 				'Cannot read writable Plugin state; source data has been preserved.',
 				cause,
 			)
@@ -388,7 +388,7 @@ export class StoreWriter implements StateService {
 				this.outcome = 'unknown'
 				this.fail(
 					this.error(
-						'SAVE_FAILED',
+						'save_failed',
 						'Snapshot save failed; outcome may be unknown. This writer is blocked until explicit recovery.',
 						cause,
 					),
@@ -459,7 +459,7 @@ export class StoreWriter implements StateService {
 	}
 
 	private assertUsable(): void {
-		if (this.closing) throw this.error('CLOSED', 'This Plugin generation has withdrawn its writer.')
+		if (this.closing) throw this.error('closed', 'This Plugin generation has withdrawn its writer.')
 		if (this.fault) throw this.fault
 	}
 

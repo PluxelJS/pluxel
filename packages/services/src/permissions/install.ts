@@ -1,11 +1,11 @@
 import type { RootContext } from '@pluxel/core'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
 import { requireFields, requireRecord, requireText } from './codec'
-import { requireScopeDefMeta, type ScopeDef } from './definition'
+import { requireScopeDefMeta } from './definition'
 import { PermissionDirectory, type InMemoryDecision } from './directory'
 import { Perm, PermissionEngine } from './token'
 
-type PermissionsOptions = { readonly scopes?: readonly ScopeDef<any>[] } & (
+export type PermissionsOptions = { readonly scopes?: readonly Perm.Scope<any>[] } & (
 	| { readonly mode?: 'provider'; readonly superSubjects?: never }
 	| { readonly mode: 'allow-all'; readonly superSubjects?: never }
 	| { readonly mode: 'default-effect'; readonly superSubjects?: readonly string[] }
@@ -46,7 +46,7 @@ export function permissions(options: PermissionsOptions = {}): HostService {
 	const scopeIds = new Set<string>()
 	for (const scope of rootScopes) {
 		if (requireScopeDefMeta(scope).owner) {
-			throw new TypeError(`Host permission scope ${scope.key} must use definePerm.rootScope`)
+			throw new TypeError(`Host permission scope ${scope.key} must use defineRootPermissionScope`)
 		}
 		if (scopeIds.has(scope.scopeId)) {
 			throw new TypeError(`Duplicate Host permission scope: ${scope.scopeId}`)

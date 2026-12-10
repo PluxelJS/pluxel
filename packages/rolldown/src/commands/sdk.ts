@@ -117,14 +117,14 @@ async function evaluateCommandManifest(options: {
 	const virtual = resolve(dirname(options.entry), `${options.probeName}-evaluation.mts`)
 	const manifestPath = resolve(options.temporary, 'commands.json')
 	const source = `import { writeFile } from 'node:fs/promises'
-import { createCommandManifest } from '@pluxel/commands/sdk'
+import { createCommandManifest } from '@pluxel/commands/manifest'
 import * as contract from ${JSON.stringify(options.entry)}
 const manifest = await createCommandManifest(contract[${JSON.stringify(options.exportName)}])
 await writeFile(process.argv[2], JSON.stringify(manifest, null, 2) + '\\n')
 `
-	const [{ rolldown }, { createPluginSemanticsPlugin }] = await Promise.all([
+	const [{ rolldown }, { createSemanticsPlugin }] = await Promise.all([
 		import('rolldown'),
-		import('../rolldown/plugins/pluginSemanticsPlugin'),
+		import('../compiler/semantics'),
 	])
 	const bundle = await rolldown({
 		cwd: options.root,
@@ -150,7 +150,7 @@ await writeFile(process.argv[2], JSON.stringify(manifest, null, 2) + '\\n')
 					return id === virtual ? source : options.readSource(id)
 				},
 			},
-			createPluginSemanticsPlugin({ root: options.root }).plugin,
+			createSemanticsPlugin({ root: options.root }).plugin,
 		],
 	})
 	try {

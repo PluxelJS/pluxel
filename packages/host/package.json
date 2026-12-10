@@ -91,6 +91,10 @@
 			"@pluxel/source": "./src/validate-deployment.ts",
 			"default": "./dist/internal/validate-deployment.mjs"
 		},
+		"./script-control": {
+			"@pluxel/source": "./src/script-control.ts",
+			"default": "./dist/script-control.mjs"
+		},
 		"./sources": {
 			"@pluxel/source": "./src/sources.ts",
 			"default": "./dist/sources.mjs"
@@ -118,6 +122,7 @@
 			"./internal/protocol": "./dist/internal/protocol.mjs",
 			"./internal/shared-runtime": "./dist/internal/shared-runtime.mjs",
 			"./internal/validate-deployment": "./dist/internal/validate-deployment.mjs",
+			"./script-control": "./dist/script-control.mjs",
 			"./sources": "./dist/sources.mjs",
 			"./package.json": "./package.json"
 		},

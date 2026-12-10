@@ -37,7 +37,7 @@ it('uses installed service declarations through the portable SDK', async () => {
 		).toEqual({ status: 200, body: { ok: true }, commands: [] })
 		// @ts-expect-error Root Context cannot access owner-only HTTP routes.
 		expect(() => scope.sdk.ctx.service(ElysiaApp)).toThrow(
-			expect.objectContaining({ code: 'CONTEXT_SERVICE_ACCESS_DENIED' }),
+			expect.objectContaining({ code: 'context_service_access_denied' }),
 		)
 	} finally {
 		await scope.dispose()

@@ -2,7 +2,12 @@ import { BasePlugin, Plugin } from '@pluxel/core'
 import { requireStateHost } from '@pluxel/core/internal'
 import { writeFileAtomic } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
-import { plugin, createHost, type HostOptions, type PluginHost } from '@pluxel/host/embedded'
+import {
+	portablePlugin,
+	createEmbeddedHost,
+	type EmbeddedHostOptions,
+	type PluginHost,
+} from '@pluxel/host/embedded'
 import * as v from 'valibot'
 
 let running: Awaited<ReturnType<Owner['openStorage']>>
@@ -26,14 +31,14 @@ export async function run() {
 	const storeName = 'pluxel-built-in-' + crypto.randomUUID()
 	const owner = Owner.nodeAddress()
 	const options = {
-		plugins: [plugin(Owner)],
+		plugins: [portablePlugin(Owner)],
 		coreConfig: {
 			zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 		},
-	} satisfies HostOptions
+	} satisfies EmbeddedHostOptions
 	let host: PluginHost | undefined
 	try {
-		host = await createHost(options)
+		host = await createEmbeddedHost(options)
 		const patched = await host.config.patch(owner, { set: { label: ' 已保存😀 ' } })
 		if (patched.ok === false) throw new Error(patched.message)
 		await host.startNode(owner)
@@ -50,7 +55,7 @@ export async function run() {
 			closed = error.code
 		}
 		staleStore.setState((previous) => ({ ...previous, stale: true }))
-		host = await createHost(options)
+		host = await createEmbeddedHost(options)
 		const config = await host.config.get(owner)
 		if (config.ok === false) throw new Error(config.message)
 		const beforeStart = {

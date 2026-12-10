@@ -10,8 +10,8 @@ import type { HostPluginGraphCommittedView } from './coordinator'
 import { readHostRecentUpdates } from './recent-update'
 import { requirePluginHostCoordinator } from './install'
 import { readHostPluginLifecycleIssues } from './diagnostics'
-import type { HostStateSnapshot } from './policy'
-import { hostStateReadIndex } from './state-helpers'
+import type { HostGraphPolicySnapshot } from './policy'
+import { indexHostGraphPolicy } from './state-helpers'
 import type { PluginCatalogSnapshot } from './catalog'
 import {
 	pluginReconciliationIssueKey,
@@ -40,13 +40,13 @@ export type HostPluginReconciliationCode =
 	| 'explicit_binding_invalid'
 	| 'missing_required_provider'
 	| 'definition_unavailable'
-	| 'resolve-failed'
-	| 'config-failed'
-	| 'start-failed'
-	| 'dependency-blocked'
-	| 'drain-failed'
-	| 'attachment-setup-failed'
-	| 'attachment-cleanup-failed'
+	| 'resolve_failed'
+	| 'config_failed'
+	| 'start_failed'
+	| 'dependency_blocked'
+	| 'drain_failed'
+	| 'attachment_setup_failed'
+	| 'attachment_cleanup_failed'
 	| 'control_analysis_failed'
 	| 'control_source_changed'
 export type HostPluginStatusIssue = Readonly<{
@@ -92,7 +92,7 @@ export interface PluginRecentUpdateRead {
 export type HostPluginControlProjectionView = Readonly<{
 	catalog: PluginCatalogSnapshot
 	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
-	state: HostStateSnapshot
+	state: HostGraphPolicySnapshot
 	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
 	desiredControl: ReadonlyMap<string, HostPluginDesiredControl>
 	coreNodes: readonly PluginNodeAddress[]
@@ -113,7 +113,7 @@ function createHostPluginStatusProjectionFromView(
 ) {
 	const catalog = view.catalog
 	const state = view.state
-	const stateIndex = hostStateReadIndex(state)
+	const stateIndex = indexHostGraphPolicy(state)
 	const issuesByNode = new Map<string, HostPluginStatusIssue[]>()
 	for (const issue of view.reconciliation) {
 		const addresses: PluginNodeAddress[] = []
@@ -238,7 +238,7 @@ function projectHostPluginControl(
 ): HostPluginControlSnapshot {
 	const activationReason = view.desiredControl.get(nodeKey)?.activationReason ?? null
 	return {
-		autoStart: hostStateReadIndex(view.state).autoStartKeys.has(nodeKey),
+		autoStart: indexHostGraphPolicy(view.state).autoStartKeys.has(nodeKey),
 		sessionIntent: view.sessionIntents.get(nodeKey)?.intent ?? 'inherit',
 		desiredState: activationReason === null ? 'stopped' : 'running',
 		activationReason,
@@ -276,7 +276,7 @@ function projectCommittedOverview(
 	return hostPluginStatusOverviewFromView({
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 		sessionIntents: view.sessionIntents,
@@ -298,7 +298,7 @@ export async function readHostPluginStatus(
 			{
 				catalog: view.catalog,
 				declaredNodes: view.declaredNodes,
-				state: view.runtimeState.state,
+				state: view.graphPolicy.snapshot,
 				reconciliation: view.reconciliation,
 				lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 				sessionIntents: view.sessionIntents,
@@ -347,7 +347,7 @@ function hostPluginCatalogEntryFromView(
 	const definition = view.catalog.byDefinition.get(
 		pluginDefinitionIndexKey(selectedAddress.definition),
 	)
-	const stateIndex = hostStateReadIndex(view.state)
+	const stateIndex = indexHostGraphPolicy(view.state)
 	const declared =
 		!!definition && (selectedAddress.variant === 'default' || stateIndex.forkNodeKeys.has(key))
 	const matches = (candidate: PluginNodeAddress) => pluginNodeIndexKey(candidate) === key
@@ -361,7 +361,7 @@ function hostPluginCatalogEntryFromView(
 		!view.coreNodes.some(matches) &&
 		!view.state.providerDefaults.some((binding) => matches(binding.provider)) &&
 		!view.state.dependencyOverrides.some(
-			(binding) => matches(binding.consumerAddress) || matches(binding.providerAddress),
+			(binding) => matches(binding.consumer) || matches(binding.provider),
 		)
 	)
 		return null
@@ -419,7 +419,7 @@ export function hostPluginCatalogEntriesFromView(
 	query: Readonly<{ definition?: PluginDefinitionAddress; packageName?: string }> = {},
 ): HostPluginCatalogEntry[] {
 	const state = view.state
-	const stateIndex = hostStateReadIndex(state)
+	const stateIndex = indexHostGraphPolicy(state)
 	const entries = new Map<string, HostPluginCatalogEntry>()
 	const definitionKey = query.definition && pluginDefinitionIndexKey(query.definition)
 	const add = (address: PluginNodeAddress, displayName = address.definition.exportName): void => {
@@ -457,8 +457,8 @@ export function hostPluginCatalogEntriesFromView(
 	for (const address of view.coreNodes) add(address)
 	for (const binding of state.providerDefaults) add(binding.provider)
 	for (const binding of state.dependencyOverrides) {
-		add(binding.consumerAddress)
-		add(binding.providerAddress)
+		add(binding.consumer)
+		add(binding.provider)
 	}
 
 	return [...entries.values()]

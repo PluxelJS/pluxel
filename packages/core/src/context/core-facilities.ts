@@ -1,24 +1,24 @@
 import type { CoreFacilitiesConfig, RootContext } from './Context'
 import { resolveLogTapeConfig, type ResolvedLogTapeConfig } from '../logging/config'
 import { assertEventsConfig } from '../services/events/options'
-import type { EventsServiceConfig } from '../services/events/EventsService'
-import { resolveStateOptions } from '../state/options'
-import type { StateOptions } from '../state/types'
+import type { EventsConfig } from '../services/events/EventsService'
+import { resolveStateConfig } from '../state/options'
+import type { StateConfig } from '../state/types'
 import { snapshotVaultConfig } from '../vault/options'
-import type { VaultServiceConfig } from '../vault/types'
+import type { VaultConfig } from '../vault/types'
 import { assertCoreConfigObject } from './core-config-object'
 import {
-	snapshotOutboundHttpOptions,
+	snapshotOutboundHttpConfig,
 	type ProxyDispatcherFactory,
-	type ResolvedOutboundHttpOptions,
+	type ResolvedOutboundHttpConfig,
 } from '../http/options'
-import type { CoreStorage } from '../storage/documents'
+import type { CoreStorage, HostDocumentProvider } from '../storage/documents'
 import { createMemoryStorage } from '../storage/memory'
 
 const facilityFields = new Set(['logtape', 'zenfs', 'state', 'vault', 'events', 'http'])
 const workerFacilityFields = new Set(['state', 'vault', 'events', 'http'])
 
-function snapshotEvents(config: EventsServiceConfig | undefined): EventsServiceConfig | undefined {
+function snapshotEvents(config: EventsConfig | undefined): EventsConfig | undefined {
 	if (config === undefined) return undefined
 	assertEventsConfig(config)
 	return Object.freeze({ ...config })
@@ -28,11 +28,11 @@ type CoreStorageFactory = (root: RootContext) => CoreStorage
 
 export type PreparedCoreFacilities = Readonly<{
 	logtape?: ResolvedLogTapeConfig
-	events?: EventsServiceConfig
-	state: Required<StateOptions>
+	events?: EventsConfig
+	state: Required<StateConfig>
 	createStorage: CoreStorageFactory
-	vault: Readonly<VaultServiceConfig>
-	http: ResolvedOutboundHttpOptions
+	vault: Readonly<VaultConfig>
+	http: ResolvedOutboundHttpConfig
 }>
 
 const snapshots = new WeakSet<PreparedCoreFacilities>()
@@ -44,7 +44,7 @@ function prepareFacilities(
 	const snapshot = Object.freeze({
 		logtape: resolveLogTapeConfig(input.logtape),
 		events: snapshotEvents(input.events),
-		state: resolveStateOptions(input.state),
+		state: resolveStateConfig(input.state),
 		...resolved,
 	})
 	snapshots.add(snapshot)
@@ -61,14 +61,14 @@ export function snapshotCoreFacilities(
 	return prepareFacilities(input, {
 		createStorage: prepareStorage(input.zenfs),
 		vault: snapshotVaultConfig(input.vault),
-		http: snapshotOutboundHttpOptions(input.http, { createDispatcher: createProxyDispatcher }),
+		http: snapshotOutboundHttpConfig(input.http, { createDispatcher: createProxyDispatcher }),
 	})
 }
 
 /** A Worker root uses the supplied document adapter or owns session documents. */
 export function snapshotWorkerCoreFacilitiesConfig(
 	input: CoreFacilitiesConfig = {},
-	documents?: CoreStorage['documents'],
+	documents?: HostDocumentProvider,
 ): PreparedCoreFacilities {
 	assertCoreConfigObject(input, '[core] Worker Host facilities', workerFacilityFields)
 	const vault = snapshotVaultConfig(input.vault)
@@ -77,7 +77,7 @@ export function snapshotWorkerCoreFacilitiesConfig(
 	return prepareFacilities(input, {
 		createStorage: documents ? () => ({ documents }) : createMemoryStorage,
 		vault,
-		http: snapshotOutboundHttpOptions(input.http),
+		http: snapshotOutboundHttpConfig(input.http),
 	})
 }
 

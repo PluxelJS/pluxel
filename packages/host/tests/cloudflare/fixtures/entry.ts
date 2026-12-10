@@ -1,5 +1,10 @@
-import { defineHostApplication } from '@pluxel/host/application'
-import { plugin, fromEnv, InputBindingError } from '@pluxel/host/bindings'
+import {
+	definePortableApplication,
+	portablePlugin,
+	fromEnv,
+	InputBindingError,
+} from '@pluxel/host/application'
+
 import { createWorkerHost } from '@pluxel/host/cloudflare'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
@@ -18,12 +23,12 @@ async function barrier(path: string) {
 	await response.text()
 }
 
-const application = defineHostApplication(() => ({
+const application = definePortableApplication(() => ({
 	plugins: [
-		plugin(RequestProvider, {
+		portablePlugin(RequestProvider, {
 			vault: { probe: fromEnv('HOST_PROBE') },
 		}),
-		plugin(RequestConsumer, { autoStart: true }),
+		portablePlugin(RequestConsumer, { autoStart: true }),
 	],
 	services: [
 		{
@@ -93,7 +98,7 @@ function load(request: Request, env: Env, ctx: WorkerContext, id: string) {
 	})
 	if (id === 'vault-missing')
 		return reply.catch((error: unknown) => {
-			if (error instanceof InputBindingError && error.code === 'MISSING_INPUT')
+			if (error instanceof InputBindingError && error.code === 'missing_input')
 				return Response.json({ code: error.code }, { status: 422 })
 			throw error
 		})

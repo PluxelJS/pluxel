@@ -51,7 +51,7 @@ const fork = { definition, variant: 'fork', forkId: 'east' } as const
 
 const report = {
 	catalogRevision: 3,
-	runtimeStateRevision: 5,
+	policyRevision: 5,
 	reconciliation: [],
 	core: { status: 'unchanged' },
 	persistence: { status: 'unchanged' },
@@ -90,7 +90,7 @@ const section = {
 const catalog = {
 	plugins: [plugin],
 	sections: [section],
-	statePolicy: { ...catalogPolicy, readonly: false, managedRevision: 'policy:test:0' },
+	policy: { ...catalogPolicy, readonly: false, managedRevision: 'policy:test:0' },
 	summary: { total: 1, running: 0, stopped: 1, autoStart: 1 },
 }
 
@@ -259,7 +259,7 @@ describe('management protocol validation', () => {
 	})
 
 	it('requires exact, non-duplicate policy targets and matching modes', () => {
-		const { statePolicy } = catalog
+		const { policy } = catalog
 		const choice = {
 			target: { field: 'autoStart', node: address },
 			mode: 'declared-first',
@@ -269,18 +269,16 @@ describe('management protocol validation', () => {
 		expect(
 			parsePluginCatalogSnapshot({
 				...catalog,
-				statePolicy: { ...statePolicy, selections: [choice] },
-			}).statePolicy.selections,
+				policy: { ...policy, selections: [choice] },
+			}).policy.selections,
 		).toEqual([choice])
 		for (const invalid of [
-			{ ...statePolicy, mode: 'readwrite' },
-			{ ...statePolicy, selections: [choice, choice] },
-			{ ...statePolicy, selections: [{ ...choice, mode: 'saved-first' }] },
-			{ ...statePolicy, selections: [{ ...choice, target: { ...choice.target, field: 'forks' } }] },
+			{ ...policy, mode: 'readwrite' },
+			{ ...policy, selections: [choice, choice] },
+			{ ...policy, selections: [{ ...choice, mode: 'saved-first' }] },
+			{ ...policy, selections: [{ ...choice, target: { ...choice.target, field: 'forks' } }] },
 		]) {
-			expect(() => parsePluginCatalogSnapshot({ ...catalog, statePolicy: invalid })).toThrow(
-				/statePolicy/,
-			)
+			expect(() => parsePluginCatalogSnapshot({ ...catalog, policy: invalid })).toThrow(/policy/)
 		}
 	})
 
@@ -412,7 +410,7 @@ describe("management Cap'n Web DTO validation", () => {
 			hostIdentityPresent: true,
 		} as const
 		const overview = parseSecurityOverview({
-			adminAccess: {
+			managementAccess: {
 				policy: 'provider-or-local-recovery',
 				provider: null,
 			},
@@ -424,7 +422,7 @@ describe("management Cap'n Web DTO validation", () => {
 		)
 		expect(
 			parseSecurityOverview({
-				adminAccess: {
+				managementAccess: {
 					policy: 'provider-or-local-recovery',
 					provider: {
 						id: '@pluxel/plugin-auth',

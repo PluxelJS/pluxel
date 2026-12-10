@@ -24,12 +24,17 @@ export interface CoreDocumentStorage extends HostDocumentStorage {
 	requireWritable?(): Promise<void>
 }
 
+export type HostPersistenceRetention = 'session' | 'declared-durable' | 'unknown'
+
+/** Document namespaces provided for a Host deployment. */
+export interface HostDocumentProvider {
+	open(namespace: string, maxBytes?: number): HostDocumentStorage
+	retention(namespace: string): HostPersistenceRetention
+}
+
 /** Root-owned documents and the file capability, when the Host supplies one. */
 export type CoreStorage = Readonly<{
-	documents: Readonly<{
-		documents(directory: string, maxBytes?: number): CoreDocumentStorage
-		documentRetention(directory: string): 'session' | 'declared-durable' | 'unknown'
-	}>
+	documents: HostDocumentProvider
 	files?: FsService
 }>
 

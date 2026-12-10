@@ -64,7 +64,7 @@ it('tracks Workbench leases with only HTTP installed and reports precisely the l
 		const opened = await host.workbench.open(entry)
 
 		disposalAttempted = true
-		const error = await host.dispose().catch((cause: unknown) => cause)
+		const error = await host.close().catch((cause: unknown) => cause)
 		expect(error).toBeInstanceOf(AggregateError)
 		expect(error).toMatchObject({
 			message: expect.stringContaining('Service test host disposal failed'),
@@ -80,6 +80,6 @@ it('tracks Workbench leases with only HTTP installed and reports precisely the l
 		expect(() => opened[Symbol.dispose]()).not.toThrow()
 		await expect(host.workbench.open(entry)).rejects.toThrow(/closing or closed/i)
 	} finally {
-		if (!disposalAttempted) await host.dispose().catch((): undefined => undefined)
+		if (!disposalAttempted) await host.close().catch((): undefined => undefined)
 	}
 })

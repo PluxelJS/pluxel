@@ -13,6 +13,7 @@ description: 将特定逻辑编译为独立的 Node ESM 产物，或将 CPU 密�
 在宿主配置中，`servicesPreset()` 默认已包含 Node 模块与 Worker 服务。如果手动装配宿主，请显式挂载 `nodeModules()` 与 `workers()`：
 
 ```ts
+import { defineHostApplication } from '@pluxel/host'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 
@@ -20,6 +21,8 @@ export default defineHostApplication(() => ({
 	services: [nodeModules(), workers()],
 }))
 ```
+
+独立 Node 开发宿主使用 `@pluxel/rolldown` 编译模块源码。在安装 `nodeModules()` 后，从 `@pluxel/services/node` 导入并调用 `attachNodeArtifactCompiler(host.ctx)`，在关闭宿主前等待返回对象的 `dispose()`。Vite 开发宿主使用 `@pluxel/services/node/vite` 的 `nodeArtifacts()`。
 
 ## 独立 Node 模块（defineNodeModule）
 

@@ -17,7 +17,7 @@ const {
 	CommandRejectedError,
 	Commands,
 	commands,
-	commandSpec,
+	defineCommandSpec,
 	definePluginCommands,
 	defineCommandApi,
 } = await import('../../packages/commands/dist/pluxel.mjs')
@@ -74,21 +74,21 @@ __setPluginDefinition(Advice, {
 
 const definitions = definePluginCommands(Advice, {
 	places: {
-		resolve: commandSpec({
+		resolve: defineCommandSpec({
 			description: '将地点解析为预报使用的城市。',
 			input: Type.Object({ query: Type.String() }),
 			output: Type.Object({ city: Type.String() }),
 		}),
 	},
 	weather: {
-		forecast: commandSpec({
+		forecast: defineCommandSpec({
 			description: '读取示例城市的预报。',
 			input: Type.Object({ city: Type.Union([Type.Literal('上海'), Type.Literal('海口')]) }),
 			output: Type.Object({ city: Type.String(), temperatureC: Type.Number() }),
 		}),
 	},
 	packing: {
-		recommend: commandSpec({
+		recommend: defineCommandSpec({
 			description: '根据气温给出行李建议。',
 			input: Type.Object({ temperatureC: Type.Number() }),
 			output: Type.Object({ item: Type.String() }),

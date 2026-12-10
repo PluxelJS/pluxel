@@ -82,11 +82,11 @@ export default defineConfig({
 		title: '生产构建',
 		file: 'tsdown.config.ts',
 		code: `import { defineConfig } from 'vite-plus/pack'
-import { pluxel } from '@pluxel/rolldown'
+import { pluxelApplication } from '@pluxel/rolldown'
 
 export default defineConfig({
   entry: './src/app.ts',
-  plugins: [pluxel()],
+  plugins: [pluxelApplication()],
 })`,
 	},
 ]

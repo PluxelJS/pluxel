@@ -59,7 +59,7 @@ const unchanged: PluginApplyReportSnapshot = {
 	persistence: { status: 'unchanged' },
 	writtenFields: [],
 	catalogRevision: 1,
-	runtimeStateRevision: 2,
+	policyRevision: 2,
 	reconciliation: [],
 	core: { status: 'unchanged' },
 }
@@ -84,7 +84,7 @@ describe('Host report protocol and completion', () => {
 				lifecycleReport: {
 					issues: [
 						{
-							kind: 'attachment-setup-failed',
+							kind: 'attachment_setup_failed',
 							phase: 'attachment',
 							plugin: WeatherRoutes.nodeAddress(),
 							error: { attachment: { target: ChatCenter.address(), site: expect.any(Number) } },
@@ -96,7 +96,7 @@ describe('Host report protocol and completion', () => {
 		await host.startNode(FailingProvider.nodeAddress())
 		expect(await readHostPluginStatus(host.ctx, WeatherRoutes.nodeAddress())).toMatchObject({
 			lifecycleState: 'running',
-			issues: [{ code: 'attachment-setup-failed' }],
+			issues: [{ code: 'attachment_setup_failed' }],
 		})
 		accepted = true
 		await host.restartNode(ChatCenter.nodeAddress())
@@ -131,11 +131,11 @@ describe('Host report protocol and completion', () => {
 		expect(parsed.core.summary.lifecycleReport.issues).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
-					kind: 'start-failed',
+					kind: 'start_failed',
 					message: 'provider initialization failed',
 				}),
 				expect.objectContaining({
-					kind: 'dependency-blocked',
+					kind: 'dependency_blocked',
 					blockedBy: expect.objectContaining({
 						definition: FailingProvider.address(),
 						variant: 'default',
@@ -153,7 +153,7 @@ describe('Host report protocol and completion', () => {
 		expect(pluginApplyReportOutcome(drained)).toMatchObject({ status: 'lifecycle_failed' })
 		if (drained.core.status !== 'committed') throw new Error('Expected committed drain report')
 		expect(drained.core.summary.lifecycleReport.issues).toEqual(
-			expect.arrayContaining([expect.objectContaining({ kind: 'drain-failed' })]),
+			expect.arrayContaining([expect.objectContaining({ kind: 'drain_failed' })]),
 		)
 	})
 
@@ -197,7 +197,7 @@ describe('Host report protocol and completion', () => {
 					runtimeUpdate: {},
 					lifecycleReport: {
 						ok: true,
-						issues: [{ plugin: address, phase: 'start', kind: 'start-failed', message: 'failed' }],
+						issues: [{ plugin: address, phase: 'start', kind: 'start_failed', message: 'failed' }],
 					},
 				},
 			},

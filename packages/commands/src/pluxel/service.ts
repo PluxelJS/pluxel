@@ -17,10 +17,16 @@ import {
 	PublicationGoneError,
 	type CommandFailure,
 } from '../failures'
-import type { Infer, ObjectSchema, ReadonlyWire, Schema, Wire } from '../types'
+import type {
+	CommandInfer,
+	CommandObjectSchema,
+	ReadonlyWire,
+	CommandSchema,
+	CommandWire,
+} from '../types'
 import { executeCommandApi, type CommandApiDefinition } from '../static-api'
 import { linkAbortSignals } from '../internal/signal'
-import type { CommandCatalogSnapshot, CommandDirectory, CommandTarget } from './directory'
+import type { CommandCatalogSnapshot, CommandDirectory, CommandAddress } from './directory'
 import {
 	contextGetter,
 	executeWithContext,
@@ -30,7 +36,7 @@ import {
 	type ContextCallArgs,
 	type ContextEntries,
 	type ContextSpec,
-	type HostCommandCall,
+	type HostCommandCallOptions,
 	type HostCommandContext,
 } from './context'
 import {
@@ -58,16 +64,16 @@ export type CommandInvocationEvent = {
 )
 
 type CommandHandler<
-	I extends ObjectSchema,
-	O extends Schema,
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	C extends ContextSpec,
 	E extends AnyTaggedError,
 > = (
-	input: Infer<I>,
+	input: CommandInfer<I>,
 	context: CommandHandlerContext<C>,
 ) =>
-	| Result<ReadonlyWire<Wire<O>>, CommandFailure | E>
-	| Promise<Result<ReadonlyWire<Wire<O>>, CommandFailure | E>>
+	| Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>
+	| Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
 
 type CommandHandlers<T> = T extends
 	| CommandDef<infer I, infer O, infer C, infer E>
@@ -94,8 +100,8 @@ export class Commands {
 
 	/** Bind an owned command or subtree during init. Dispose it early with Symbol.dispose. */
 	register<
-		I extends ObjectSchema,
-		O extends Schema,
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
 		C extends ContextSpec,
 		E extends AnyTaggedError,
 	>(
@@ -251,7 +257,7 @@ export class Commands {
 					message: `Command ${descriptor.name} is no longer available`,
 				}),
 			)
-		async function invoke(input: unknown, options: HostCommandCall = {}) {
+		async function invoke(input: unknown, options: HostCommandCallOptions = {}) {
 			if (lifetime.closed || !registration.published()) return gone()
 			try {
 				const { signal, deadlineMs, cli, values } = readCommandCall(options)
@@ -312,29 +318,33 @@ export class Commands {
 		return this.#directory.subscribe(listener)
 	}
 	execute<
-		I extends ObjectSchema,
-		O extends Schema,
+		I extends CommandObjectSchema,
+		O extends CommandSchema,
 		C extends ContextSpec,
 		E extends AnyTaggedError,
 		const Entries extends ContextEntries,
 	>(
 		target: CommandDef<I, O, C, E>,
-		input: Wire<NoInfer<I>>,
+		input: CommandWire<NoInfer<I>>,
 		...call: ContextCallArgs<NoInfer<C>, Entries>
-	): Promise<Result<ReadonlyWire<Wire<O>>, CommandFailure | E>>
+	): Promise<Result<ReadonlyWire<CommandWire<O>>, CommandFailure | E>>
 	execute(
-		target: CommandTarget,
+		target: CommandAddress,
 		input: unknown,
-		call?: HostCommandCall,
+		call?: HostCommandCallOptions,
 	): Promise<Result<unknown, AnyTaggedError>>
-	async execute(target: CommandTarget | AnyCommandDef, input: unknown, call?: HostCommandCall) {
+	async execute(
+		target: CommandAddress | AnyCommandDef,
+		input: unknown,
+		call?: HostCommandCallOptions,
+	) {
 		const definition = readCommandDefinition(target)
 		return definition
 			? this.#executeDefinition(definition, input, call)
-			: this.#directory.execute(target as CommandTarget, input, call)
+			: this.#directory.execute(target as CommandAddress, input, call)
 	}
 
-	[executeCommandApi](command: CommandApiDefinition, input: unknown, call: HostCommandCall) {
+	[executeCommandApi](command: CommandApiDefinition, input: unknown, call: HostCommandCallOptions) {
 		const definition = readCommandDefinition(command)
 		if (!definition)
 			return Promise.resolve(
@@ -346,7 +356,7 @@ export class Commands {
 	#executeDefinition(
 		{ owner, name, spec }: DefinitionMetadata,
 		input: unknown,
-		call: HostCommandCall | undefined,
+		call: HostCommandCallOptions | undefined,
 	) {
 		return this.#directory.execute({ definition: owner.address(), name }, input, call, spec)
 	}

@@ -1,6 +1,6 @@
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import {
 	BasePlugin,
-	CONFIG_SCHEMA,
 	createKeyedReconciler,
 	Plugin,
 	formatPluginNodeReference,
@@ -13,7 +13,8 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 const bot = v.object({ enabled: v.boolean(), token: v.optional(secret(v.string())) })
 const schema = v.object({ bots: v.record(v.string(), bot) })
@@ -29,7 +30,7 @@ class Bots extends BasePlugin {
 			async run(_id, spec) {
 				if (!spec.enabled) return { state: 'disabled' }
 				if (!spec.token)
-					return { state: 'error', code: 'MISSING_CREDENTIAL', message: 'Configure a token.' }
+					return { state: 'error', code: 'missing_credential', message: 'Configure a token.' }
 				return { state: 'ready', handle: { token: spec.token } }
 			},
 		},
@@ -89,7 +90,7 @@ it('keeps healthy bot connections across remote credential edits, plugin rotatio
 	const support = instance.connections.require('support')
 	expect(instance.connections.status('sales')).toMatchObject({
 		state: 'error',
-		code: 'MISSING_CREDENTIAL',
+		code: 'missing_credential',
 	})
 
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -142,6 +143,6 @@ it('keeps healthy bot connections across remote credential edits, plugin rotatio
 	).resolves.toMatchObject({ ok: true, application: 'applied' })
 	expect(instance.connections.status('sales')).toMatchObject({
 		state: 'error',
-		code: 'MISSING_CREDENTIAL',
+		code: 'missing_credential',
 	})
 })

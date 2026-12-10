@@ -1,6 +1,7 @@
 import type { Commands } from '@pluxel/commands/pluxel'
 import type { PluginTestTarget } from '@pluxel/core/internal/test'
-import type { HostConfigMutation, HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
+import type { PluginConfigChange } from '@pluxel/core'
+import type { HostOperationOptions, HostPluginConfigResult } from '@pluxel/host'
 
 export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = PluginTestTarget> {
 	/**
@@ -9,7 +10,7 @@ export interface ServiceConfigTestDriver<TTarget extends PluginTestTarget = Plug
 	 */
 	patch(
 		target: TTarget,
-		patch: HostConfigMutation,
+		patch: PluginConfigChange,
 		options?: HostOperationOptions,
 	): Promise<HostPluginConfigResult>
 }

@@ -180,7 +180,7 @@ physical namespace 使用完整 SHA-256。route/reference/CLI/JSON/persistence �
 
 - Core `plugins/runtime/identity.ts`：address/slot/codec；`internal/plugin-address-evidence.ts`、runtime definition：调用证据。
 - Core `logger/categories.ts`、`plugins/runtime/plugin-label.ts`：日志和展示。
-- Rolldown `rolldown/plugins/pluginSemanticsPlugin.ts`：canonicalization。
+- Rolldown 的 [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 确定 canonical addresses。
 - Services `management/api/features/plugins/catalog-projection.ts`：catalog。
 - Workbench `shell/src/workbench/paths.ts`、`app/workbench/session.tsx`：route/target；[Frontend](FRONTEND.md#原生工作区与文档路由)。
 

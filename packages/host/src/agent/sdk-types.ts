@@ -1,6 +1,12 @@
-import type { PluginNodeAddress, PluginContext, RootContext } from '@pluxel/core'
+import type {
+	PluginConfigChange,
+	PluginNodeAddress,
+	PluginContext,
+	RootContext,
+} from '@pluxel/core'
+
 import type { LogCursor, LogReadOptions, LogStreamMeta } from '@pluxel/core/logging'
-import type { HostConfigMutation, HostConfigState, HostPendingDeployment } from '../config'
+import type { HostConfigState, HostPendingDeployment } from '../config'
 import type { HostOperationOptions } from '../coordinator'
 import type { DeploymentReloadSnapshot, PluginApplyReportSnapshot } from '../apply-report'
 import type { VaultOperationOptions, VaultProvisionChange } from '@pluxel/core/vault'
@@ -47,13 +53,13 @@ export interface ScriptPluginConfig<
 	/** Includes raw input, sources, revision and desired/applied configuration facts. */
 	readonly get: () => Promise<ScriptConfigSnapshot<O>>
 	/** Preview validation; application still describes the currently adopted configuration. */
-	readonly validate: (change: HostConfigMutation<I>) => Promise<ScriptConfigSnapshot<O>>
+	readonly validate: (change: PluginConfigChange<I>) => Promise<ScriptConfigSnapshot<O>>
 	/**
 	 * Save managed input and report its adoption. Use expectedManagedRevision for CAS;
 	 * inspect the domain result and application report before continuing.
 	 */
 	readonly patch: (
-		change: HostConfigMutation<I>,
+		change: PluginConfigChange<I>,
 		options?: HostOperationOptions,
 	) => Promise<ScriptConfigSnapshot<O>>
 	readonly apply: (expectedDesiredRevision: number) => Promise<ScriptConfigSnapshot<O>>
@@ -172,7 +178,7 @@ export interface ScriptSdk {
 	}
 	readonly deployment: {
 		readonly status: () => Promise<HostConfigState>
-		readonly previewPendingPolicy: () => Promise<HostPendingDeployment | null>
+		readonly previewPendingDeployment: () => Promise<HostPendingDeployment | null>
 		/** The document must still match the preview revision when adoption commits. */
 		readonly reload: (
 			expectedRevision: string,

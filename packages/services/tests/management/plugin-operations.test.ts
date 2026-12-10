@@ -5,7 +5,8 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 abstract class Queue extends BasePlugin {}
 
@@ -79,7 +80,7 @@ it('reports a failed fork start, keeps its diagnostic across unrelated work, and
 				control: { desiredState: 'running', lifecycleState: 'stopped' },
 				report: {
 					core: {
-						summary: { lifecycleReport: { issues: [{ plugin: fork, kind: 'start-failed' }] } },
+						summary: { lifecycleReport: { issues: [{ plugin: fork, kind: 'start_failed' }] } },
 					},
 				},
 			},

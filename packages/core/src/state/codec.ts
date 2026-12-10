@@ -5,7 +5,7 @@ import { StateError } from './error'
 import type { StateIdentity } from './types'
 
 type PreparedState = { value: unknown; text: string }
-type ValidationCode = 'INVALID_VALUE' | 'SNAPSHOT_INVALID'
+type ValidationCode = 'invalid_value' | 'snapshot_invalid'
 
 export class StateCodec {
 	private readonly frozen = new WeakSet<object>()
@@ -16,7 +16,7 @@ export class StateCodec {
 		readonly schema?: StandardSchemaV1,
 	) {}
 
-	prepare(input: unknown, code: ValidationCode = 'INVALID_VALUE'): PreparedState {
+	prepare(input: unknown, code: ValidationCode = 'invalid_value'): PreparedState {
 		// Give schemas an isolated snapshot and enforce the JSON boundary on both sides.
 		const candidate = this.prepareValue(input, code)
 		const value = this.schema
@@ -66,9 +66,9 @@ export class StateCodec {
 				throw new TypeError('Unknown snapshot format or identity.')
 			value = parsed.state
 		} catch (cause) {
-			throw this.invalid('SNAPSHOT_INVALID', 'Cannot decode this Plugin node snapshot.', cause)
+			throw this.invalid('snapshot_invalid', 'Cannot decode this Plugin node snapshot.', cause)
 		}
-		return this.prepare(value, 'SNAPSHOT_INVALID')
+		return this.prepare(value, 'snapshot_invalid')
 	}
 
 	private validate(schema: StandardSchemaV1, input: unknown, code: ValidationCode): unknown {
@@ -133,7 +133,7 @@ export class StateCodec {
 	private assertBudget(text: string): void {
 		if (exceedsUtf8Budget(text, this.maxBytes))
 			throw new StateError(
-				'BUDGET_EXCEEDED',
+				'budget_exceeded',
 				`Snapshot exceeds ${this.maxBytes} UTF-8 bytes.`,
 				this.identity,
 			)

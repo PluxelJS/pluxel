@@ -3,7 +3,7 @@ import type { Context as PluxelContext } from '../context/Context'
 export type SecurityEvent = {
 	id: string
 	at: number
-	area: 'adminAccess' | 'vault'
+	area: 'managementAccess' | 'vault'
 	action:
 		| 'authorize'
 		| 'verify'
@@ -13,7 +13,7 @@ export type SecurityEvent = {
 		| 'rekey'
 		| 'metadata'
 		| 'ensureHostKey'
-		| 'generateDeployKey'
+		| 'generateVaultDeployKey'
 		| 'rotateDataKey'
 		| 'rotateHostKey'
 		| 'provision'

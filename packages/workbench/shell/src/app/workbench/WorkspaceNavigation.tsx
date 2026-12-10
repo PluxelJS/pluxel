@@ -38,7 +38,8 @@ import {
 	type ReactNode,
 } from 'react'
 import { formatPluginNodeRoute } from '@pluxel/core'
-import { readWorkbenchEntryLink, type WorkbenchEntryLink } from '@pluxel/workbench/client'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
+import { readWorkbenchEntryLink } from '@pluxel/workbench/client'
 import { buildPluginDetailHref } from '../../workbench/paths'
 import { getWorkbenchDirectoryHref } from '../../workbench/route-directory'
 import { resolveWorkbenchEntryLink } from '../../workbench/entry-link'

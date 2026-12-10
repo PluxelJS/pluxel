@@ -49,10 +49,10 @@ describe('State native Store admission and generation lifetime', () => {
 	it('rejects non-JSON and asynchronous initializers before acquiring a writer', async () => {
 		await using host = createCoreTestHost()
 		const { state } = await host.add(HandleOwner.nodeAddress())
-		await expect(state.flush()).rejects.toMatchObject({ code: 'NOT_OPEN' })
+		await expect(state.flush()).rejects.toMatchObject({ code: 'not_open' })
 		for (const input of [undefined, Symbol(), 1n, () => 42] as const)
 			expect(() => state.open(input as never)).toThrow(
-				expect.objectContaining({ code: 'INVALID_VALUE' }),
+				expect.objectContaining({ code: 'invalid_value' }),
 			)
 		const asyncSchema = v.pipeAsync(
 			v.string(),
@@ -60,7 +60,7 @@ describe('State native Store admission and generation lifetime', () => {
 		)
 		expect(() => state.open('value', { schema: asyncSchema })).toThrow(TypeError)
 		expect(() => state.open(42 as never, { schema: v.string() })).toThrow(
-			expect.objectContaining({ code: 'INVALID_VALUE', cause: expect.any(Array) }),
+			expect.objectContaining({ code: 'invalid_value', cause: expect.any(Array) }),
 		)
 		expect(requireStateHost(getCoreTestHostContext(host)).status()).toEqual([])
 		const store = await state.open({})
@@ -80,7 +80,7 @@ describe('State native Store admission and generation lifetime', () => {
 			})
 			const { state } = await host.add(HandleOwner.nodeAddress())
 			const error = {
-				code: 'DURABILITY_UNAVAILABLE',
+				code: 'durability_unavailable',
 				message: expect.stringContaining(retention),
 				identity: { kind: 'plugin', node: HandleOwner.nodeAddress() },
 			}

@@ -1,6 +1,7 @@
 import {
 	parsePluginNodeAddress,
 	pluginNodeIndexKey,
+	type PluginConfigChange,
 	type PluginNodeAddress,
 	type Context,
 	type PluginContext,
@@ -29,7 +30,7 @@ import {
 	type LogCursor,
 	type LogReadOptions,
 } from '@pluxel/core/logging'
-import { requireHostStateStore, requirePluginHostCoordinator } from '../install'
+import { requireHostPolicyStore, requirePluginHostCoordinator } from '../install'
 import {
 	describeDeploymentReloadFailure,
 	projectDeploymentReload,
@@ -46,7 +47,6 @@ import {
 	previewPendingDeployment,
 	readHostConfigState,
 	reloadSavedConfig,
-	type HostConfigMutation,
 } from '../config'
 import { createHostPolicy } from '../policy-management'
 import { hostPluginStatusFromView } from '../status'
@@ -55,7 +55,7 @@ import { readHostRecentUpdates } from '../recent-update'
 import {
 	pluginLifecycleUpdate,
 	PluginGraphRejectedError,
-	HostStatePersistenceError,
+	HostPolicyPersistenceError,
 	PluginStartUnavailableError,
 	PluginRestartUnavailableError,
 	type HostOperationOptions,
@@ -76,7 +76,7 @@ import {
 	VaultError,
 	type VaultOperationOptions,
 	type VaultProvisionChange,
-	type VaultStorageApi,
+	type VaultStorage,
 } from '@pluxel/core/vault'
 import {
 	assertPluginControlContract,
@@ -101,7 +101,7 @@ import {
 
 export type ScriptRevisions = Readonly<{
 	catalogRevision: number
-	runtimeStateRevision: number
+	policyRevision: number
 	configManagedRevision: string
 	policyManagedRevision: string
 }>
@@ -127,7 +127,7 @@ export function createScriptScope(
 ): ScriptScope {
 	const { ctx, signal } = options
 	const coordinator = requirePluginHostCoordinator(ctx)
-	const state = requireHostStateStore(ctx)
+	const state = requireHostPolicyStore(ctx)
 	const policy = createHostPolicy(ctx, state)
 	const controller = new AbortController()
 	const pending = new Set<Promise<unknown>>()
@@ -194,7 +194,7 @@ export function createScriptScope(
 				state: 'unchanged',
 				issues: Object.freeze([...error.issues]),
 			})
-		if (error instanceof HostStatePersistenceError)
+		if (error instanceof HostPolicyPersistenceError)
 			return Object.freeze({ code: error.code, message: error.message, state: error.state })
 		if (
 			error instanceof PluginStartUnavailableError ||
@@ -275,7 +275,7 @@ export function createScriptScope(
 	const statusView = (view: HostPluginGraphCommittedView) => ({
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 		sessionIntents: view.sessionIntents,
@@ -362,7 +362,7 @@ export function createScriptScope(
 		const cached = contexts.get(owner)
 		if (cached) return cached as T
 		let effects: EffectsScope | undefined
-		let vault: VaultStorageApi | undefined
+		let vault: VaultStorage | undefined
 		const scriptEffects = () => {
 			if (!effects) {
 				effects = owner.effects.scope({ tag: 'Script' })
@@ -610,7 +610,7 @@ export function createScriptScope(
 						),
 					controlError,
 				),
-			validate: (change: HostConfigMutation) =>
+			validate: (change: PluginConfigChange) =>
 				queued(
 					async () =>
 						scriptConfigSnapshot(
@@ -627,7 +627,7 @@ export function createScriptScope(
 						),
 					controlError,
 				),
-			patch: (change: HostConfigMutation, input?: HostOperationOptions) =>
+			patch: (change: PluginConfigChange, input?: HostOperationOptions) =>
 				queued(
 					async () =>
 						scriptConfigSnapshot(
@@ -748,7 +748,7 @@ export function createScriptScope(
 								coordinator,
 								{
 									...statusView(view),
-									runtimeStateRevision: view.runtimeState.revision,
+									policyRevision: view.graphPolicy.revision,
 									appliedNodes: view.applied.nodes,
 								},
 								captured,
@@ -760,7 +760,8 @@ export function createScriptScope(
 		}),
 		deployment: Object.freeze({
 			status: (owner?: PluginNodeAddress) => run(() => readHostConfigState(ctx, owner), runError),
-			previewPendingPolicy: () => queued(() => previewPendingDeployment(ctx, admission), runError),
+			previewPendingDeployment: () =>
+				queued(() => previewPendingDeployment(ctx, admission), runError),
 			reload: (expectedRevision: string, reloadOptions?: Pick<HostOperationOptions, 'signal'>) =>
 				queued(
 					async () => {
@@ -916,7 +917,7 @@ export function createScriptScope(
 		snapshot: () =>
 			coordinator.readCommittedState((view): ScriptRevisions => ({
 				catalogRevision: view.catalog.revision,
-				runtimeStateRevision: view.runtimeState.revision,
+				policyRevision: view.graphPolicy.revision,
 				configManagedRevision: (requireConfigService(ctx) as HostConfigStore).managedRevision,
 				policyManagedRevision: state.managedRevision(),
 			})),

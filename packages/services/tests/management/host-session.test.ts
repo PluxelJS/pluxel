@@ -16,9 +16,12 @@ import { plugin, createHost } from '@pluxel/host'
 import { expect, it, vi } from 'vitest'
 import { requirePluginHostCoordinator } from '@pluxel/host/internal'
 import { RuntimeManagementTargetImpl } from '../../src/management/services/management/RuntimeManagementTarget'
-import { managementAccess, AdminAccess } from '../../src/management/access'
-import { management, createHostManagementTarget } from '../../src/management/service'
-import { createManagementEndpoint } from '../../src/management/index'
+import { managementAccess, ManagementAccessAuthority } from '../../src/management/access'
+import { management } from '@pluxel/services/management'
+import {
+	createHostManagementTarget,
+	createManagementEndpoint,
+} from '@pluxel/services/management/endpoint'
 import {
 	createRuntimeManagementClient,
 	OutboundHttpRevisionConflictError,
@@ -40,7 +43,7 @@ it('serves a real authenticated socket for a Core Host and leaves it alive when 
 	})
 	await host.start()
 	const endpoint = createManagementEndpoint({
-		authentication: resolveContextService(host.ctx, AdminAccess),
+		authentication: resolveContextService(host.ctx, ManagementAccessAuthority),
 		createManagement: (session) => createHostManagementTarget(host.ctx, session),
 		onError: (error) => {
 			throw error

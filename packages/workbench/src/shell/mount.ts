@@ -1,5 +1,5 @@
 import type { Context } from '@pluxel/core'
-import { createWorkbenchShellHandler, type WorkbenchShellOptions } from '../shell'
+import { createWorkbenchShellHandler, type WorkbenchShellOptions } from '../shell-handler'
 import { normalizeWorkbenchUiBasePath } from './config'
 import { createHtmlResponse, renderRuntimeUiHtml } from './html'
 import { createShellRouter, type RenderHandler } from './router'
@@ -53,6 +53,6 @@ export function mountWorkbenchShell(ctx: Context, options: WorkbenchShellOptions
 /** Only the Vite development attachment may select a source renderer. */
 export function attachWorkbenchSourceShell(ctx: Context, entryUrl: string): () => void {
 	const mounted = mounts.get(ctx.root)
-	if (!mounted) throw new Error('[workbench] workbenchSourceShell requires workbenchHttp()')
+	if (!mounted) throw new Error('[workbench] workbenchSourceShell requires workbenchShellHttp()')
 	return mounted.attachSource(entryUrl)
 }

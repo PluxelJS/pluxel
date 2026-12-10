@@ -82,8 +82,14 @@ const OPEN_ENTRY_TIMEOUT_MS = 15_000
 const MAX_OPEN_ENTRIES_PER_SESSION = 64
 const PROFILE_VERSION = 1 as const
 
-class InvalidWorkbenchTargetError extends TypeError {}
-class ReusedWorkbenchTargetError extends TypeError {}
+class InvalidWorkbenchTargetError extends TypeError {
+	override readonly name = 'InvalidWorkbenchTargetError'
+	readonly code = 'invalid_target'
+}
+class ReusedWorkbenchTargetError extends TypeError {
+	override readonly name = 'ReusedWorkbenchTargetError'
+	readonly code = 'reused_target'
+}
 
 type PublishedView = Readonly<{
 	kind: 'view'

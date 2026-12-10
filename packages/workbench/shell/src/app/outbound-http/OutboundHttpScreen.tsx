@@ -14,7 +14,7 @@ import {
 	Title,
 } from '@mantine/core'
 import { formatPluginNodeReference, pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
-import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging/protocol'
+import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging'
 import type { OutboundHttpActivity } from '@pluxel/services/management/protocol'
 import { useQuery } from '@tanstack/react-query'
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'

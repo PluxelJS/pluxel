@@ -35,7 +35,7 @@ vp install
 
 ## Check and test
 
-`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `pluginConfig()`. Use `vp run check` for static checks and `vp run fix` to apply repairs. These commands build the shared domain package before checking Plugin source and runtime imports. Review the diff and run `vp install` if dependencies changed. To verify Todo on its own, run both commands. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
+`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `pluginConfig()`. Use `vp run check` for static checks and `vp run fix` to apply repairs. These commands build the shared domain package before checking the Host and plugin source and the plugin manifests. Review the diff and run `vp install` if dependencies changed. To verify Todo on its own, run both commands. [Source rules and settings](./docs/pluxel/reference/oxlint.md) · [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 
 ```sh
 vp exec pluxel lint --root ./plugins/todo

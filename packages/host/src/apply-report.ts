@@ -59,7 +59,7 @@ export type PluginApplyReportSnapshot = Readonly<{
 	persistence: HostPersistenceResult
 	writtenFields: readonly HostPolicyField[]
 	catalogRevision: number
-	runtimeStateRevision: number
+	policyRevision: number
 	reconciliation: readonly PluginReconciliationIssue[]
 	core:
 		| Readonly<{ status: 'unchanged' }>
@@ -131,7 +131,7 @@ export function projectPluginApplyReport(
 		persistence: report.persistence,
 		writtenFields: report.writtenFields,
 		catalogRevision: report.catalogRevision,
-		runtimeStateRevision: report.runtimeStateRevision,
+		policyRevision: report.policyRevision,
 		reconciliation: Object.freeze(report.reconciliation.map(projectReconciliationIssue)),
 		core:
 			summary === undefined

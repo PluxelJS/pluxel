@@ -42,11 +42,11 @@ export class SyncPlugin extends BasePlugin {
 
 状态支持普通对象、稠密数组、格式正确的 Unicode 字符串、有限数字、布尔值与 `null`。对象属性和数组元素都必须是 JSON 值。循环引用、访问器和非数据属性会被拒绝。非法新值和超出快照预算的写入在 `setState()` 中同步抛出 `StateError`。Host 通过 `coreConfig.state.maxSnapshotBytes` 调整完整快照的 UTF-8 预算，默认 8 MiB。
 
-`open(initial, { schema })` 接受同步 Standard Schema，例如 Valibot 的 `v.strictObject()`。初值、恢复、外部文件与每次更新都通过同一个校验。快照保存 schema 输出，因此输出也必须能作为下一次恢复的输入。初值或更新校验失败报 `INVALID_VALUE`，恢复或外部内容无效报 `SNAPSHOT_INVALID`。异步 schema 或运行代内换用不同的 schema 引用会抛出 `TypeError`。
+`open(initial, { schema })` 接受同步 Standard Schema，例如 Valibot 的 `v.strictObject()`。初值、恢复、外部文件与每次更新都通过同一个校验。快照保存 schema 输出，因此输出也必须能作为下一次恢复的输入。初值或更新校验失败报 `invalid_value`，恢复或外部内容无效报 `snapshot_invalid`。异步 schema 或运行代内换用不同的 schema 引用会抛出 `TypeError`。
 
 `setState()` 同步更新内存。运行代发布成功后，Host 在后台合并并保存最新快照，停止节点时排空已接纳的写入。需要在业务操作返回前确认保存时，调用 `await ctx.state.flush()`。它等待调用时已接纳的 revision；保存失败会拒绝并将 writer 标记为故障，供 Host 显式恢复。在 `init()` 内显式调用 `flush()` 也可提交候选状态，这次写入在初始化失败后仍有效。
 
-`open(initial, { durable: true })` 要求宿主声明跨重开保留，保留能力不足时返回 `DURABILITY_UNAVAILABLE`。Node 和嵌入式 Host 使用配置的 ZenFS 挂载，Cloudflare 可以使用 Worker Host 的文档适配器。[宿主存储与持久性](../host/runtime-portability.md#重开后还要保留什么)
+`open(initial, { durable: true })` 要求宿主声明跨重开保留，保留能力不足时返回 `durability_unavailable`。Node 和嵌入式 Host 使用配置的 ZenFS 挂载，Cloudflare 可以使用 Worker Host 的文档适配器。[宿主存储与持久性](../host/runtime-portability.md#重开后还要保留什么)
 
 在支持观察的后端上，外部有效快照会更新同一个 Store 并通知原生订阅者。无效内容会保留在后端，运行中的 Store 继续提供最近一次有效状态。删除文件后，运行中的 Store 保留当前值，下次启动在文档仍缺失时采用初值。
 

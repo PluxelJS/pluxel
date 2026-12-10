@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createFixture } from 'fs-fixture'
 import { build, createServer, type Plugin } from 'vite'
 import { expect, it } from 'vitest'
-import { pluxelParaglideVitePlugin } from '../../src/i18n/vite.ts'
+import { i18nVitePlugin } from '../../src/i18n/vite-plugin.ts'
 
 const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
 const imports = {
@@ -32,7 +32,7 @@ it.each([false, true])(
 			root,
 			configFile: false,
 			logLevel: 'silent',
-			plugins: [pluxelParaglideVitePlugin()],
+			plugins: [i18nVitePlugin()],
 			optimizeDeps: { noDiscovery: true },
 			server: { middlewareMode: true },
 		})
@@ -93,7 +93,7 @@ m.unknown()`
 		root,
 		configFile: false as const,
 		logLevel: 'silent' as const,
-		plugins: [pluxelParaglideVitePlugin({ root })],
+		plugins: [i18nVitePlugin({ root })],
 	})
 	const server = await createServer({
 		...makeConfig(),
@@ -227,7 +227,7 @@ it.each([true, false])(
 			root,
 			configFile: false,
 			logLevel: 'silent',
-			plugins: [pluxelParaglideVitePlugin({ root })],
+			plugins: [i18nVitePlugin({ root })],
 			build: {
 				watch: {},
 				rolldownOptions: { experimental: { incrementalBuild: true } },

@@ -1,11 +1,10 @@
-import { plugin, createHost } from '@pluxel/host/embedded'
+import { portablePlugin, createEmbeddedHost } from '@pluxel/host/embedded'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
 import { requireFs, requireHostDocuments } from '@pluxel/core/internal'
 import { writeFileAtomic } from '@pluxel/core/fs'
 
 const views = new Map()
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- This base class is shared by the two explicitly registered browser Plugins below.
 class Owner extends BasePlugin {
 	async init() {
 		views.set(this.ctx.pluginInfo.nodeAddress.definition.exportName, await this.ctx.fs())
@@ -14,7 +13,6 @@ class Owner extends BasePlugin {
 class First extends Owner {}
 class Second extends Owner {}
 let outboundResult
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- The installed fixture registers this Plugin explicitly below.
 class OutboundBrowserClient extends BasePlugin {
 	async init() {
 		const data = await this.ctx.wretch.get('https://installed-fs.test/outbound.json').json()
@@ -44,8 +42,8 @@ for (const type of [First, Second, OutboundBrowserClient]) {
 }
 
 export async function outboundHttp() {
-	const host = await createHost({
-		plugins: [plugin(OutboundBrowserClient)],
+	const host = await createEmbeddedHost({
+		plugins: [portablePlugin(OutboundBrowserClient)],
 		coreConfig: { http: { allowedOrigins: ['https://installed-fs.test'] } },
 	})
 	try {
@@ -72,7 +70,7 @@ async function deleteDatabase(storeName) {
 }
 
 export async function memory() {
-	const host = await createHost({ plugins: [] })
+	const host = await createEmbeddedHost({ plugins: [] })
 	try {
 		const io = await requireFs(host.ctx).directory('documents')
 		await io.writeFile('value', 'MEMORY')
@@ -90,8 +88,8 @@ export async function persisted() {
 		const rounds = []
 		let missingOtherOwner
 		for (let round = 0; round < 3; round++) {
-			host = await createHost({
-				plugins: [plugin(First), plugin(Second)],
+			host = await createEmbeddedHost({
+				plugins: [portablePlugin(First), portablePlugin(Second)],
 				coreConfig: {
 					zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
 				},
@@ -123,8 +121,8 @@ export async function persisted() {
 			rounds.push(result)
 			views.clear()
 		}
-		host = await createHost({
-			plugins: [plugin(First), plugin(Second)],
+		host = await createEmbeddedHost({
+			plugins: [portablePlugin(First), portablePlugin(Second)],
 			coreConfig: {
 				zenfs: {
 					mounts: { '/': { backend: IndexedDB, storeName } },
@@ -160,7 +158,7 @@ export async function corruptConfig() {
 	const storeName = `installed-fs-bootstrap-${crypto.randomUUID()}`
 	let host
 	try {
-		host = await createHost({
+		host = await createEmbeddedHost({
 			plugins: [],
 			coreConfig: {
 				zenfs: { mounts: { '/': { backend: IndexedDB, storeName } }, durableMounts: ['/'] },
@@ -173,7 +171,7 @@ export async function corruptConfig() {
 		let failure
 		let documents
 		try {
-			host = await createHost({
+			host = await createEmbeddedHost({
 				plugins: [],
 				document: { storage: (root) => (documents = requireHostDocuments(root, 'deployment')) },
 				coreConfig: {
@@ -190,7 +188,7 @@ export async function corruptConfig() {
 			closed = error.code
 		}
 		await host?.close()
-		host = await createHost({
+		host = await createEmbeddedHost({
 			plugins: [],
 			document: false,
 			coreConfig: {

@@ -6,7 +6,8 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 let restored: string | undefined
 
@@ -214,7 +215,7 @@ it('returns a removed fork with its drain issue still present in the receipt', a
 			core: {
 				summary: {
 					lifecycleReport: {
-						issues: [{ plugin: address, phase: 'drain', kind: 'drain-failed' }],
+						issues: [{ plugin: address, phase: 'drain', kind: 'drain_failed' }],
 					},
 				},
 			},

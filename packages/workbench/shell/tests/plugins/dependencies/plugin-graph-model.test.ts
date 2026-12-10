@@ -107,7 +107,7 @@ describe('plugin graph visual model', () => {
 	it('distinguishes blocking lifecycle failures from non-blocking assembly notices on running nodes', () => {
 		const failedNode: PluginStatusSnapshot = {
 			...status(consumer, false, true),
-			issues: [{ id: 'start', code: 'start-failed', message: 'boom' }],
+			issues: [{ id: 'start', code: 'start_failed', message: 'boom' }],
 		}
 		const healthyWithNotice: PluginStatusSnapshot = {
 			...status(provider, true, true),

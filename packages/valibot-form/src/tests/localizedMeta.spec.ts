@@ -1,24 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import * as v from 'valibot'
-import { extractFormFields, extractSchemaMeta, f, parseFormFields } from '../core'
+import {
+	extractFormFields,
+	extractSchemaMeta,
+	formMeta,
+	parseFormFields,
+	picklistMeta,
+	stringMeta,
+} from '../core'
 
 describe('localized form metadata', () => {
-	const Schema = v.pipe(
+	const FormSchema = v.pipe(
 		v.object({
 			name: v.pipe(
 				v.string(),
-				f.formMeta({
+				formMeta({
 					title: { 'zh-CN': '流水线名称', en: 'Pipeline Name' },
 					description: (locale) => (locale.startsWith('zh') ? '标识流水线' : 'Identifies pipeline'),
 				}),
-				f.stringMeta({
+				stringMeta({
 					placeholder: { 'zh-CN': '输入名称', en: 'Enter name' },
 				}),
 			),
 			mode: v.pipe(
 				v.picklist(['fast', 'safe']),
-				f.formMeta({ title: { zh: '模式', en: 'Mode' } }),
-				f.picklistMeta({
+				formMeta({ title: { zh: '模式', en: 'Mode' } }),
+				picklistMeta({
 					labels: {
 						fast: { 'zh-CN': '快速', en: 'Fast' },
 						safe: (locale) => (locale.startsWith('zh') ? '安全' : 'Safe'),
@@ -26,24 +33,24 @@ describe('localized form metadata', () => {
 				}),
 			),
 		}),
-		f.formMeta({
+		formMeta({
 			title: { 'zh-CN': '本地缓存', en: 'Local Cache' },
 			description: { 'zh-CN': '缓存设置', en: 'Cache settings' },
 		}),
 	)
 
 	it('resolves root schema metadata and nested field metadata for requested locale', () => {
-		expect(extractSchemaMeta(Schema, { locale: 'zh-CN' })).toEqual({
+		expect(extractSchemaMeta(FormSchema, { locale: 'zh-CN' })).toEqual({
 			title: '本地缓存',
 			description: '缓存设置',
 		})
-		expect(extractSchemaMeta(Schema, { locale: 'en' })).toEqual({
+		expect(extractSchemaMeta(FormSchema, { locale: 'en' })).toEqual({
 			title: 'Local Cache',
 			description: 'Cache settings',
 		})
 
-		const zhFields = extractFormFields(Schema, { locale: 'zh-CN' })
-		const enFields = extractFormFields(Schema, { locale: 'en-US' })
+		const zhFields = extractFormFields(FormSchema, { locale: 'zh-CN' })
+		const enFields = extractFormFields(FormSchema, { locale: 'en-US' })
 
 		expect(zhFields[0]).toMatchObject({
 			meta: { label: '流水线名称', description: '标识流水线' },

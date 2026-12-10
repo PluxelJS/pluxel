@@ -1,5 +1,5 @@
-import type { Workbench } from '@pluxel/workbench'
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { type Workbench, assertWorkbenchPortableValue } from '@pluxel/workbench'
+
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { RpcTarget } from 'capnweb'
 import {
@@ -59,7 +59,7 @@ export class PluginContributionFontConsumer extends BasePlugin {
 
 class FontCatalogTarget extends RpcTarget implements FontCatalogApi {
 	listDto(): readonly FontSet[] {
-		assertWorkbenchDto(FONT_SETS)
+		assertWorkbenchPortableValue(FONT_SETS)
 		return FONT_SETS
 	}
 }
@@ -71,7 +71,7 @@ class FontSelectionTarget extends RpcTarget implements FontSelectionApi {
 
 	currentDto(): FontRef | null {
 		const value = this.consumer.currentFont()
-		assertWorkbenchDto(value)
+		assertWorkbenchPortableValue(value)
 		return value
 	}
 

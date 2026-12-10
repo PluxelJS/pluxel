@@ -25,7 +25,7 @@
 		"./better-result": {
 			"@pluxel/source": "./src/better-result.ts",
 			"import": "./dist/better-result.mjs",
-			"require": "./dist/better-result.cjs"
+			"require": "./dist/better-result.mjs"
 		},
 		"./federation": {
 			"@pluxel/source": "./src/federation.ts",
@@ -82,11 +82,6 @@
 			"import": "./dist/internal/zenfs.mjs",
 			"require": "./dist/internal/zenfs.cjs"
 		},
-		"./logger": {
-			"@pluxel/source": "./src/logger/index.ts",
-			"import": "./dist/logger.mjs",
-			"require": "./dist/logger.cjs"
-		},
 		"./logging": {
 			"@pluxel/source": "./src/logging.ts",
 			"import": "./dist/logging.mjs",
@@ -101,11 +96,6 @@
 			"@pluxel/source": "./src/logging/pretty.ts",
 			"import": "./dist/logging/pretty.mjs",
 			"require": "./dist/logging/pretty.cjs"
-		},
-		"./logging/protocol": {
-			"@pluxel/source": "./src/logging/protocol.ts",
-			"import": "./dist/logging/protocol.mjs",
-			"require": "./dist/logging/protocol.cjs"
 		},
 		"./plugin-targets": {
 			"@pluxel/source": "./src/plugin-targets.ts",
@@ -142,7 +132,7 @@
 			},
 			"./better-result": {
 				"import": "./dist/better-result.mjs",
-				"require": "./dist/better-result.cjs"
+				"require": "./dist/better-result.mjs"
 			},
 			"./federation": {
 				"import": "./dist/federation.mjs",
@@ -188,10 +178,6 @@
 				"import": "./dist/internal/zenfs.mjs",
 				"require": "./dist/internal/zenfs.cjs"
 			},
-			"./logger": {
-				"import": "./dist/logger.mjs",
-				"require": "./dist/logger.cjs"
-			},
 			"./logging": {
 				"import": "./dist/logging.mjs",
 				"require": "./dist/logging.cjs"
@@ -203,10 +189,6 @@
 			"./logging/pretty": {
 				"import": "./dist/logging/pretty.mjs",
 				"require": "./dist/logging/pretty.cjs"
-			},
-			"./logging/protocol": {
-				"import": "./dist/logging/protocol.mjs",
-				"require": "./dist/logging/protocol.cjs"
 			},
 			"./plugin-targets": {
 				"import": "./dist/plugin-targets.mjs",

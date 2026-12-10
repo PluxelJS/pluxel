@@ -10,14 +10,14 @@ import {
 	PluginGraphRejectedError,
 	PluginRestartUnavailableError,
 	PluginStartUnavailableError,
-	HostStateMutationRejectedError,
-	HostStatePersistenceError,
+	HostPolicyReadOnlyError,
+	HostPolicyPersistenceError,
 	HostPolicyRevisionConflictError,
 	HostPolicyMutationRejectedError,
 	type HostPluginGraphExclusiveSession,
 	requirePluginHostCoordinator,
-	requireHostStateStore,
-	hostStatePatch,
+	requireHostPolicyStore,
+	hostGraphPolicyPatch,
 	projectPluginApplyReport,
 	pluginLifecycleUpdate,
 	hostPluginControlFromView,
@@ -63,7 +63,7 @@ function readPluginControl(
 			{
 				catalog: view.catalog,
 				declaredNodes: view.declaredNodes,
-				state: view.runtimeState.state,
+				state: view.graphPolicy.snapshot,
 				sessionIntents: view.sessionIntents,
 				desiredControl: view.desiredControl,
 				coreNodes: view.coreAdjacency.nodes,
@@ -86,8 +86,8 @@ async function setOneAutoStart(
 		// unknown address remains a query-level not-found instead of becoming a successful no-op.
 		if (!readPluginControl(session, address) && !autoStart) return notFound(address)
 		const report = await session.update({
-			statePatch: hostStatePatch({ type: 'set-auto-start', node: address, autoStart }),
-			reason: 'plugin-auto-start-set',
+			graphPolicyPatch: hostGraphPolicyPatch({ type: 'set-auto-start', node: address, autoStart }),
+			reason: 'plugin_auto_start_set',
 			mode: 'live',
 		})
 		return mutationReport(
@@ -144,7 +144,7 @@ export async function setAutoStart(
 		'plugin-auto-start-batch',
 		async (session) => {
 			try {
-				session.validateRuntimeStatePatch(hostStatePatch(), options?.expectedManagedRevision)
+				session.validateGraphPolicyPatch(hostGraphPolicyPatch(), options?.expectedManagedRevision)
 			} catch (error) {
 				return runBatch(parsed.items, ({ address }) =>
 					Promise.resolve(mutationFailure(address, error)),
@@ -157,7 +157,7 @@ export async function setAutoStart(
 			// A later catalog refresh can already include another client's policy write.
 			return Object.freeze({
 				...result,
-				managedRevision: requireHostStateStore(ctx).managedRevision(),
+				managedRevision: requireHostPolicyStore(ctx).managedRevision(),
 			})
 		},
 		options,
@@ -312,11 +312,11 @@ function mutationFailure(address: PluginNodeAddress, error: unknown): PluginCont
 	const text = error instanceof Error ? error.message : String(error)
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
+		error instanceof HostPolicyReadOnlyError
 	) {
 		return { address, ok: false, code: error.code, state: 'unchanged', error: text }
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return { address, ok: false, code: error.code, state: error.state, error: text }
 	}
 	if (error instanceof PluginGraphRejectedError) {
@@ -328,7 +328,7 @@ function mutationFailure(address: PluginNodeAddress, error: unknown): PluginCont
 	if (error instanceof PluginStartUnavailableError) {
 		return { address, ok: false, code: error.code, state: error.state, error: text }
 	}
-	if (error instanceof HostStateMutationRejectedError) {
+	if (error instanceof HostPolicyMutationRejectedError) {
 		if (error.issue.code === 'node_unavailable' || error.issue.code === 'policy_shadowed') {
 			return { address, ok: false, code: error.issue.code, state: 'unchanged', error: text }
 		}

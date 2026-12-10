@@ -6,23 +6,25 @@ import { attachErrorPartPath, EFFECTS_PART_PATH } from '../../internal/effects-p
 export type Cleanup = () => void | Promise<void>
 /** A resource handle whose async disposal settles only after its owned work has stopped. */
 export type DisposableLike = { dispose: () => void | Promise<void> }
-export type Phase = 'shutdown' | 'runtime' | 'final'
+export type EffectsPhase = 'shutdown' | 'runtime' | 'final'
 
 export type EffectsMeta = {
 	tag?: string
-	phase?: Phase
+	phase?: EffectsPhase
 	critical?: boolean
 }
 
 export class EffectsDisposedError extends Error {
-	name = 'EffectsDisposedError'
+	override readonly name = 'EffectsDisposedError'
+	readonly code = 'effects_disposed'
 	constructor(message = 'Effects service is disposed') {
 		super(message)
 	}
 }
 
 export class EffectsFrozenError extends Error {
-	name = 'EffectsFrozenError'
+	override readonly name = 'EffectsFrozenError'
+	readonly code = 'effects_frozen'
 	constructor(message = 'Effects service is frozen (transaction in progress)') {
 		super(message)
 	}
@@ -49,8 +51,8 @@ const EntryState = {
 } as const
 type EntryState = (typeof EntryState)[keyof typeof EntryState]
 
-const PHASES: readonly Phase[] = ['shutdown', 'runtime', 'final'] as const
-const DEFAULT_PHASE: Phase = 'runtime'
+const PHASES: readonly EffectsPhase[] = ['shutdown', 'runtime', 'final'] as const
+const DEFAULT_PHASE: EffectsPhase = 'runtime'
 // Stack stores a "handle" = token * HANDLE_STRIDE + id, so id reuse is safe.
 const HANDLE_ID_BITS = 20
 const HANDLE_STRIDE = 2 ** HANDLE_ID_BITS
@@ -64,11 +66,11 @@ function isPromiseLike(x: unknown): x is PromiseLike<unknown> {
 	)
 }
 
-function normalizePhase(phase: Phase | undefined): Phase {
+function normalizePhase(phase: EffectsPhase | undefined): EffectsPhase {
 	return phase ?? DEFAULT_PHASE
 }
 
-function phaseIndex(phase: Phase): number {
+function phaseIndex(phase: EffectsPhase): number {
 	// Small fixed set; keep it branchy and fast.
 	if (phase === 'shutdown') return 0
 	if (phase === 'runtime') return 1
@@ -81,7 +83,7 @@ function decodeHandle(handle: number): { id: number; token: number } {
 	return { id, token }
 }
 
-export interface EffectGuardHost {
+interface EffectGuardHost {
 	isActive(id: number, token: number): boolean
 	cancel(id: number, token: number): void
 	runMaybeAsync(id: number, token: number): void | Promise<void>
@@ -127,14 +129,18 @@ export class EffectGuard {
 	}
 }
 
-export type AcquireFn<T> = () => T | Promise<T>
-export type ReleaseFn<T> = (value: T) => void | Promise<void>
+export type EffectAcquireFn<T> = () => T | Promise<T>
+export type EffectReleaseFn<T> = (value: T) => void | Promise<void>
 
 export interface Effects {
 	defer(cleanup: Cleanup, meta?: EffectsMeta): EffectGuard
 	/** Own a resource until this effects scope disposes or the returned guard releases it early. */
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T>
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T>
 	scope(meta?: EffectsMeta): EffectsScope
 	/** Own registrations until callback settlement; nested transactions use tx, siblings reject.
 	 * Await acquired work before returning. Closed tx views reject; tx.dispose() rolls back only its resources.
@@ -158,7 +164,11 @@ class EffectsTxView implements Effects {
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard {
 		return this.impl.own(disposable, meta, { tx: this.tx })
 	}
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T> {
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T> {
 		return this.impl.acquire(acquire, release, meta, { tx: this.tx })
 	}
 	scope(meta?: EffectsMeta): EffectsScope {
@@ -267,8 +277,8 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	}
 
 	async acquire<T>(
-		acquire: AcquireFn<T>,
-		release: ReleaseFn<T>,
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
 		meta?: EffectsMeta,
 		opts?: RegisterOpts,
 	): Promise<T> {
@@ -594,7 +604,11 @@ export class EffectsService implements EffectsScope {
 	own(disposable: DisposableLike, meta?: EffectsMeta): EffectGuard {
 		return this.impl.own(disposable, meta)
 	}
-	acquire<T>(acquire: AcquireFn<T>, release: ReleaseFn<T>, meta?: EffectsMeta): Promise<T> {
+	acquire<T>(
+		acquire: EffectAcquireFn<T>,
+		release: EffectReleaseFn<T>,
+		meta?: EffectsMeta,
+	): Promise<T> {
 		return this.impl.acquire(acquire, release, meta)
 	}
 	scope(meta?: EffectsMeta): EffectsScope {

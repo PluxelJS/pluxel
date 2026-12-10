@@ -148,11 +148,11 @@ class Page extends RpcTarget {released=false;value(){return 42}isReleased(){retu
 	)
 	await write(
 		'host/app.ts',
-		`import { plugin, defineHostApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchHttp } from '@pluxel/workbench/http';import { elysia } from '@pluxel/services/elysia';
+		`import { plugin, defineHostApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchShellHttp } from '@pluxel/workbench/shell';import { elysia } from '@pluxel/services/elysia';
 export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {autoStart:true})],coreConfig:{logtape:{input:{
  sinks:{capture:bindings.captureLog},
  loggers:[{category:['pluxel','runtime'],sinks:['capture'],lowestLevel:'error'},{category:['logtape','meta'],lowestLevel:null}]
-},options:{profile:'fixture'}}},services:[elysia(),workbenchService(),workbenchHttp({uiBasePath:'/admin'})]}))`,
+},options:{profile:'fixture'}}},services:[elysia(),workbenchService(),workbenchShellHttp({uiBasePath:'/admin'})]}))`,
 	)
 	server = await createServer({
 		root,

@@ -1,6 +1,6 @@
 import { createHost } from '@pluxel/host'
-import { nodeModules } from '@pluxel/services/node'
-import { attachNodeArtifactCompiler, nodeArtifacts } from '@pluxel/services/node/vite'
+import { attachNodeArtifactCompiler, nodeModules } from '@pluxel/services/node'
+import { nodeArtifacts } from '@pluxel/services/node/vite'
 import { expect, it } from 'vitest'
 
 it('has one active Node source compiler and permits reattachment after disposal', async () => {

@@ -9,7 +9,7 @@ const MAX_RECIPIENTS = 64
 export function parseAgeIdentities(raw?: string): string[] {
 	if (raw === undefined) return []
 	if (typeof raw !== 'string' || raw.length > MAX_IDENTITY_BYTES)
-		throw new VaultError('INVALID_CONFIG', 'Invalid Vault age identity input.')
+		throw new VaultError('invalid_config', 'Invalid Vault age identity input.')
 	const identities = [
 		...new Set(
 			raw
@@ -19,7 +19,7 @@ export function parseAgeIdentities(raw?: string): string[] {
 		),
 	]
 	if (identities.length > MAX_RECIPIENTS)
-		throw new VaultError('INVALID_CONFIG', 'Vault age identity list is too large.')
+		throw new VaultError('invalid_config', 'Vault age identity list is too large.')
 	return identities
 }
 
@@ -29,7 +29,7 @@ export async function ageRecipients(identities: readonly string[]): Promise<stri
 	try {
 		return await Promise.all(identities.map((key) => identityToRecipient(key)))
 	} catch {
-		throw new VaultError('INVALID_CONFIG', 'Invalid Vault age identity.')
+		throw new VaultError('invalid_config', 'Invalid Vault age identity.')
 	}
 }
 
@@ -43,19 +43,19 @@ export async function encryptAge(
 		recipients.length > MAX_RECIPIENTS ||
 		recipients.some((recipient) => typeof recipient !== 'string' || recipient.length > 8192)
 	)
-		throw new VaultError('INVALID_CONFIG', 'Vault requires between 1 and 64 valid age recipients.')
+		throw new VaultError('invalid_config', 'Vault requires between 1 and 64 valid age recipients.')
 	const { Encrypter } = await import('age-encryption')
 	const cipher = new Encrypter()
 	try {
 		for (const recipient of new Set(recipients)) cipher.addRecipient(recipient)
 		return await cipher.encrypt(plain)
 	} catch {
-		throw new VaultError('INVALID_CONFIG', 'Invalid Vault age recipient.')
+		throw new VaultError('invalid_config', 'Invalid Vault age recipient.')
 	}
 }
 
 /** Generate a native age deployment key. The private key is exposed only when explicitly read. */
-export async function generateDeployKey(envName = VAULT_IDENTITY_ENV): Promise<VaultKeyPair> {
+export async function generateVaultDeployKey(envName = VAULT_IDENTITY_ENV): Promise<VaultKeyPair> {
 	const { generateIdentity } = await import('age-encryption')
 	const privateKey = await generateIdentity()
 	const recipients = await ageRecipients([privateKey])

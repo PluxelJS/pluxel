@@ -35,9 +35,10 @@ export type StagedPluginConfigValidation = Readonly<{
 }>
 
 export class ConfigValidationPendingPersistenceError extends Error {
+	override readonly name = 'ConfigValidationPendingPersistenceError'
+	readonly code = 'config_validation_pending_persistence'
 	constructor() {
 		super('[ConfigService] Validated config is awaiting durable persistence confirmation.')
-		this.name = 'ConfigValidationPendingPersistenceError'
 	}
 }
 

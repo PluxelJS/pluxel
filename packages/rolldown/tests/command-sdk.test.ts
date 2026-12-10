@@ -38,17 +38,20 @@ it('builds declarations and a matching static manifest for a Cap’n Web-only co
 				`import { BasePlugin, Plugin } from '@pluxel/core'
 import { TaggedError } from '@pluxel/core/better-result'
 import { Type, type Static } from '@pluxel/commands/typebox'
-import { defineCommandApi, defineCallContext, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { defineCommandApi, defineCallContext, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 
 @Plugin()
 export class Reports extends BasePlugin {
 	private readonly instance = (() => { throw new Error('Plugin constructor must not run') })()
 }
-class UnknownProject extends TaggedError('UnknownProject')<{
+class UnknownProject extends TaggedError('unknown_project')<{
 	/** Unrecognized project key. */
 	readonly project: string
 	readonly message: string
-}> {}
+}> {
+	override readonly name = 'UnknownProject'
+	readonly code = 'unknown_project'
+}
 
 const query = Type.Object({
 	/** Project identifier in the external catalog. */
@@ -68,7 +71,7 @@ const result = Type.Recursive((self) => Type.Object({
 
 const locale = defineCallContext<string>('report.locale')
 const commands = definePluginCommands(Reports, {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: 'Read a report.',
 		input: query,
 		output: result,
@@ -143,7 +146,7 @@ await api.read({ project: 'alpha', limit: '4', filters: { include: 1 } })
 // @ts-expect-error Output arrays are read-only
 result.items.push('mutated')
 declare const failure: AppCommandErrors['admin']['regional']['reports']['read']
-if (failure.reason === 'UnknownProject') {
+if (failure.reason === 'unknown_project') {
 	const project: string = failure.details.project
 	// @ts-expect-error Internal fields do not appear on the wire
 	failure.details.stack
@@ -154,9 +157,9 @@ if (failure.reason === 'UnknownProject') {
 		await Promise.all([
 			writeFile(
 				sameRepo,
-				`import type { CapnwebApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
+				`import type { CapnwebCommandApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
 import type { appApi } from './contract.js'
-type AppCommands = CapnwebApi<typeof appApi>
+type AppCommands = CapnwebCommandApi<typeof appApi>
 type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
 ${consumerCode}`,
 			),

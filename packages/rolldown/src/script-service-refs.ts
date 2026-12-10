@@ -5,7 +5,7 @@ import {
 	readLiteralString,
 	walkAst,
 	type AstNode,
-} from './rolldown/plugins/pluginUtils'
+} from './compiler/ast'
 import type { ScriptInputs } from './script-inputs'
 import { readScriptControlMaterial } from './script-control-inputs'
 

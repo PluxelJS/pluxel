@@ -6,9 +6,11 @@ import {
 } from '@pluxel/host/internal'
 
 export class PluginNodeUnavailableError extends Error {
+	override readonly name = 'PluginNodeUnavailableError'
+	readonly code = 'node_unavailable'
+
 	constructor() {
 		super('Plugin node is unavailable in the committed runtime graph policy')
-		this.name = 'PluginNodeUnavailableError'
 	}
 }
 
@@ -21,7 +23,7 @@ export function requireAvailablePluginNode(
 	if (
 		address.variant === 'fork' &&
 		(!entry.candidate.declaration.forkable ||
-			!listForkIds(view.runtimeState.state, address.definition).includes(address.forkId))
+			!listForkIds(view.graphPolicy.snapshot, address.definition).includes(address.forkId))
 	) {
 		throw new PluginNodeUnavailableError()
 	}

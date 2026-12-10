@@ -59,7 +59,7 @@ function fixture(forkCount = 3) {
 				} as unknown as ConcretePluginDefinitionCandidate,
 			})),
 		),
-		runtimeStateRevision: 1,
+		policyRevision: 1,
 		appliedNodes: new Map(),
 		state: {
 			autoStart: [node(rootDefinition, 'orphan')],
@@ -169,7 +169,7 @@ it('continues detached cursors without caching status, and rejects changed owner
 	expect(current.nodes[0]).toMatchObject({ address: selected, lifecycleState: 'running' })
 	for (const [nextOwner, view, options] of [
 		[{}, initial, {}],
-		[owner, { ...initial, runtimeStateRevision: 2 }, {}],
+		[owner, { ...initial, policyRevision: 2 }, {}],
 		[owner, { ...initial, catalog: { ...initial.catalog, revision: 2 } }, {}],
 		[owner, initial, { definition: rootDefinition }],
 		[owner, initial, { packageName: '@fixture/discovery' }],

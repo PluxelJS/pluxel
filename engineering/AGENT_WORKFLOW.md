@@ -105,7 +105,7 @@ v3 receipt 在首次发送前保存/输出，固定 instanceId、runId、request
 
 ## 授权和执行所有者
 
-远程通过 Management `bootstrap.execution` 授予 target。使用 `managementHttp({ scripts: true })` 或 `servicesPreset(startup, { managementHttp: { scripts: true } })` 启用。普通管理权限与脚本开关分别检查，开启脚本时创建 Node loader 和执行队列。
+远程通过 Management `bootstrap.execution` 授予 target。使用 `managementHttp({ scripts: true })` 或 `servicesPreset(startup, { managementHttp: { scripts: true } })` 启用。普通管理权限与脚本开关分别检查，开启脚本时创建 Node loader 和执行队列。RPC target、接收端 client 和控制物料的类型从 `@pluxel/host/script-control` 导入。
 
 Node owner 随 Host 存活。连接断开只释放控制引用，相同 provider/subject 可重新认证查询；退出认证、provider generation 或 authorization signal 撤回会取消主体工作。连接 signal 与授权 signal 独立，Host 先撤权、drain owner，再释放应用资源。
 

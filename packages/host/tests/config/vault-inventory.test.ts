@@ -69,7 +69,7 @@ it('authenticates each encrypted blob name once per refresh at a full metadata p
 		expect(reads.mock.calls.filter(([path]) => String(path).endsWith('.blob'))).toHaveLength(
 			names.length,
 		)
-		await blobs.open(names[0]!).remove()
+		await blobs.open(names[0]!).delete()
 		await inventory.refresh()
 		expect(JSON.parse(storage.documents.get(INVENTORY)!).entries[0].blobs).toEqual(names.slice(1))
 	} finally {

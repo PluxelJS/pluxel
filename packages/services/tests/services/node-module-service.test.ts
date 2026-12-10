@@ -34,7 +34,7 @@ describe('NodeModuleService', () => {
 		expect(failure.lifecycleReport.issues).toContainEqual(
 			expect.objectContaining({
 				plugin: parsePluginNodeAddress(NodeModuleFailure.nodeAddress()),
-				kind: 'start-failed',
+				kind: 'start_failed',
 				message: expect.stringContaining('node build failed'),
 			}),
 		)
@@ -181,7 +181,7 @@ describe('NodeModuleService', () => {
 					lifecycleReport: expect.objectContaining({
 						issues: expect.arrayContaining([
 							expect.objectContaining({
-								kind: 'drain-failed',
+								kind: 'drain_failed',
 								message: expect.stringContaining('source disposal failed'),
 							}),
 						]),

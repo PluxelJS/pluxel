@@ -95,7 +95,7 @@ Part 内部还可以继续嵌套挂载子 Part。`PluginPart<Parent>` 描述直�
 ```ts no-twoslash
 class ShardPart extends PluginPart<IndexPart> {
 	indexName(): string {
-		return this.host.currentIndexName()
+		return this.parent.currentIndexName()
 	}
 }
 
@@ -147,4 +147,4 @@ class SearchPlugin extends BasePlugin {
 
 ## 只暴露业务 API
 
-`PluginPart` 内部的 `ctx`、`host`、`parts` 等辅助属性受 `protected` 保护。Part 应当面向父插件只暴露清晰的业务方法（如上面的 `get(key)`），避免将内部实现细节暴露到外部。测试时也建议通过测试宿主启动主插件，直接测试主插件对外的业务行为与资源清理。
+`PluginPart` 内部的 `ctx`、`parent`、`parts` 等辅助属性受 `protected` 保护。Part 应当面向父插件只暴露清晰的业务方法（如上面的 `get(key)`），避免将内部实现细节暴露到外部。测试时也建议通过测试宿主启动主插件，直接测试主插件对外的业务行为与资源清理。

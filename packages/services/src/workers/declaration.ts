@@ -12,13 +12,13 @@ export type WorkerTaskDeclaration<Input = unknown, Output = unknown> = Readonly<
 export type WorkerTaskHandler<Input, Output> = (input: Input) => Output | Promise<Output>
 
 export type WorkerTaskErrorCode =
-	| 'NOT_RUNNING'
-	| 'QUEUE_FULL'
-	| 'OWNER_QUEUE_FULL'
-	| 'INVALID_INPUT'
-	| 'TASK_UNAVAILABLE'
-	| 'TASK_FAILED'
-	| 'EXECUTION_UNSETTLED'
+	| 'not_running'
+	| 'queue_full'
+	| 'owner_queue_full'
+	| 'invalid_input'
+	| 'task_unavailable'
+	| 'task_failed'
+	| 'execution_unsettled'
 
 /** Stable failure raised by shared worker admission, artifact resolution, or execution. */
 export class WorkerTaskError extends Error {
@@ -34,7 +34,7 @@ export class WorkerTaskError extends Error {
 }
 
 type WorkerSettlementOptions = Readonly<{
-	/** Wait for worker exit/reuse before settling; EXECUTION_UNSETTLED means exit could not be confirmed. @defaultValue 'result' */
+	/** Wait for worker exit/reuse before settling; execution_unsettled means exit could not be confirmed. @defaultValue 'result' */
 	settlement?: 'result' | 'execution'
 }>
 
@@ -75,7 +75,7 @@ export type WorkerPreparedRunOptions = WorkerSettlementOptions &
 /** Creates one task input after bounded worker admission. Errors remain in the caller domain. */
 export type WorkerInputPreparation<Input> = (signal: AbortSignal) => Input | Promise<Input>
 
-export type WorkersConfig = Readonly<{
+export type WorkersOptions = Readonly<{
 	/** Shared root concurrent worker-task execution slots. Defaults to min(4, available CPUs minus one). */
 	maxThreads?: number
 	/** Waiting jobs across all plugin owners. Running jobs do not count. @defaultValue 128 */

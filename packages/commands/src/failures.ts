@@ -39,13 +39,19 @@ export class ArgumentSyntaxError extends TaggedError('ArgumentSyntaxError')<{
 	readonly message: string
 	readonly details: ArgumentSyntaxDetails
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'ArgumentSyntaxError'
+	readonly code = 'argument_syntax'
+}
 
 export class CommandConfigError extends TaggedError('CommandConfigError')<{
 	readonly message: string
 	readonly details?: CommandConfigErrorDetails
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'CommandConfigError'
+	readonly code = 'command_config'
+}
 
 export class InputValidationError extends TaggedError('InputValidationError')<{
 	readonly message: string
@@ -55,7 +61,10 @@ export class InputValidationError extends TaggedError('InputValidationError')<{
 		readonly message: string
 	}[]
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'InputValidationError'
+	readonly code = 'input_validation'
+}
 
 type RetryableFailureProps = {
 	readonly message: string
@@ -74,39 +83,52 @@ function hasRetryableFailureTag(value: unknown, tag: string): boolean {
 	)
 }
 
-/** Permissions and commands may issue this failure independently. */
-export class ForbiddenError extends TaggedError('ForbiddenError')<RetryableFailureProps> {
-	static override is<C extends FailureConstructor>(
-		this: C,
-		value: unknown,
-	): value is InstanceType<C> {
-		return (
-			value instanceof this ||
-			(Object.is(this, ForbiddenError) && hasRetryableFailureTag(value, 'ForbiddenError'))
-		)
-	}
-}
+export { ForbiddenError } from '@pluxel/core/better-result'
 
 type ForbiddenFailure = AnyTaggedError & RetryableFailureProps & { readonly _tag: 'ForbiddenError' }
 
 export class ContextRequiredError extends TaggedError('ContextRequiredError')<{
 	readonly message: string
 	readonly missing: readonly string[]
-}> {}
+}> {
+	override readonly name = 'ContextRequiredError'
+	readonly code = 'context_required'
+}
 
-export class CommandRejectedError extends TaggedError('CommandRejectedError')<{
+type CommandRejection = {
 	readonly reason: string
 	readonly message: string
 	readonly details?: CommandJsonValue
-}> {}
+}
+
+export function isCommandReason(value: unknown): value is string {
+	return typeof value === 'string' && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(value)
+}
+
+export class CommandRejectedError extends TaggedError('CommandRejectedError')<CommandRejection> {
+	override readonly name = 'CommandRejectedError'
+	readonly code = 'command_rejected'
+
+	constructor(rejection: CommandRejection) {
+		if (!isCommandReason(rejection.reason))
+			throw new TypeError('Expected a snake_case command rejection reason')
+		super(rejection)
+	}
+}
 
 export class CommandNotFoundError extends TaggedError('CommandNotFoundError')<{
 	readonly message: string
-}> {}
+}> {
+	override readonly name = 'CommandNotFoundError'
+	readonly code = 'command_not_found'
+}
 
 export class DependencyError extends TaggedError('DependencyError')<
 	RetryableFailureProps & { readonly cause?: unknown }
 > {
+	override readonly name = 'DependencyError'
+	readonly code = 'dependency'
+
 	static override is<C extends FailureConstructor>(
 		this: C,
 		value: unknown,
@@ -122,27 +144,42 @@ export class TimeoutError extends TaggedError('TimeoutError')<{
 	readonly message: string
 	readonly retryable?: boolean | undefined
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'TimeoutError'
+	readonly code = 'timeout'
+}
 
 export class AbortedError extends TaggedError('AbortedError')<{
 	readonly message: string
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'AbortedError'
+	readonly code = 'aborted'
+}
 
 export class PublicationGoneError extends TaggedError('PublicationGoneError')<{
 	readonly message: string
 	readonly expectedDigest?: string
-}> {}
+}> {
+	override readonly name = 'PublicationGoneError'
+	readonly code = 'publication_gone'
+}
 
 export class InternalCommandError extends TaggedError('InternalCommandError')<{
 	readonly message: string
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'InternalCommandError'
+	readonly code = 'internal_command'
+}
 
 export class OutputEncodingError extends TaggedError('OutputEncodingError')<{
 	readonly message: string
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'OutputEncodingError'
+	readonly code = 'output_encoding'
+}
 
 /** Standard command failures. A publication may also declare its own tagged errors. */
 export type CommandFailure =
@@ -208,6 +245,11 @@ export function assertDomainErrorClasses(errors: readonly CommandErrorClass[] | 
 		if (Object.hasOwn(reservedCommandTags, sample._tag))
 			throw new CommandConfigError({
 				message: 'Reserved command error tag ' + sample._tag,
+				details: { field: 'errors' },
+			})
+		if (!isCommandReason(sample._tag))
+			throw new CommandConfigError({
+				message: 'Expected a snake_case domain error tag',
 				details: { field: 'errors' },
 			})
 	}

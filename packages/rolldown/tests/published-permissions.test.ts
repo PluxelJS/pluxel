@@ -37,29 +37,30 @@ import { registerHooks } from 'node:module'
 assert.throws(() => import.meta.resolve('@pluxel/commands'), { code: 'ERR_MODULE_NOT_FOUND' })
 const files = []
 const hooks = registerHooks({ load(url, context, next) { files.push(url); return next(url, context) } })
-const { Perm, createContext, definePerm, ForbiddenError, permissions, permContext } = await import('@pluxel/services/permissions')
+const { Perm, createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, ForbiddenError, permissions, permContext } = await import('@pluxel/services/permissions')
 hooks.deregister()
-assert.equal(Object.prototype.toString.call(definePerm), '[object Module]')
-assert.deepEqual(Object.keys(definePerm), ['plugin', 'rootScope', 'subject'])
-assert.equal(definePerm.subject('discord', BigInt).key(42n), 'discord:42')
+assert.equal(typeof definePluginPermissions, 'function')
+assert.equal(typeof defineRootPermissionScope, 'function')
+assert.equal(ForbiddenError, (await import('@pluxel/core/better-result')).ForbiddenError)
+assert.equal(definePermissionSubject('discord', BigInt).key(42n), 'discord:42')
 const denied = new ForbiddenError({ message: 'Denied' })
 assert.equal(denied._tag, 'ForbiddenError')
 assert.ok(ForbiddenError.is(denied))
-assert.equal(createContext('job:nightly').subjectKey, 'job:nightly')
+assert.equal(createPermContext('job:nightly').subjectKey, 'job:nightly')
 assert.equal(permContext.name, 'permissions.context')
-assert.ok(Object.isFrozen(permContext.of(createContext('job:nightly'))))
+assert.ok(Object.isFrozen(permContext.of(createPermContext('job:nightly'))))
 assert.throws(() => permContext.of({subjectKey: 'job:nightly'}), TypeError)
 await assert.rejects(import('@pluxel/services/permissions/define'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 
 const { createHost } = await import('@pluxel/host')
-const channel = definePerm.rootScope('discord.channel', BigInt)
+const channel = defineRootPermissionScope('discord.channel', BigInt)
 await using host = await createHost({
   plugins: [], services: [permissions({ mode: 'allow-all', scopes: [channel] })],
   document: false,
 })
 await host.start()
 assert.deepEqual(Object.keys(host.ctx.service(Perm)).sort(), ['access', 'can', 'register'])
-assert.equal(createContext('discord:42', { scopes: [channel.of(90071992547409921n)] }).get(channel), 90071992547409921n)
+assert.equal(createPermContext('discord:42', { scopes: [channel.of(90071992547409921n)] }).get(channel), 90071992547409921n)
 console.log(JSON.stringify(files))
 `
 
@@ -108,9 +109,9 @@ for (const installed of [true, false]) {
 
 const sources = {
 	token: `export { Perm } from '${permissions}'\n`,
-	scope: `import { definePerm } from '${permissions}'\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\n`,
-	context: `import { createContext } from '${permissions}'\nexport const context = createContext('job:nightly')\n`,
-	key: `import { createContext, permContext } from '${permissions}'\nexport const entry = permContext.of(createContext('job:nightly'))\n`,
+	scope: `import { defineRootPermissionScope } from '${permissions}'\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\n`,
+	context: `import { createPermContext } from '${permissions}'\nexport const context = createPermContext('job:nightly')\n`,
+	key: `import { createPermContext, permContext } from '${permissions}'\nexport const entry = permContext.of(createPermContext('job:nightly'))\n`,
 	types: `import type { Perm } from '${permissions}'\nexport const subject = (context: Perm.Context) => context.subjectKey\n`,
 }
 
@@ -160,7 +161,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		expect(await readdir(installed)).not.toContain('src')
 		const nativeEntry = join(installed, 'dist/permissions.mjs')
 		expect(await readFile(nativeEntry, 'utf8')).toMatch(
-			/(?:export|import) \* as definePerm from ["']\.\/permissions\/define\.mjs["']/,
+			/from\s*["']\.\/permissions\/define\.mjs["']/,
 		)
 		expect(await readdir(join(installed, 'dist/permissions'))).toEqual(
 			expect.arrayContaining(['define.mjs', 'define.d.mts']),
@@ -187,11 +188,17 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		}
 		const emitted = (name: keyof typeof sources) => output[name].map(({ code }) => code).join('\n')
 		expect(emitted('token')).toMatch(/Perm/)
-		expect(emitted('token')).not.toMatch(/function (rootScope|subject|plugin)\b/)
-		expect(emitted('scope')).toMatch(/function rootScope\b/)
-		expect(emitted('scope')).not.toMatch(/function (subject|plugin)\b/)
-		expect(emitted('context')).toMatch(/function createContext\b/)
-		expect(emitted('context')).not.toMatch(/function (rootScope|subject|plugin)\b/)
+		expect(emitted('token')).not.toMatch(
+			/function (defineRootPermissionScope|definePermissionSubject|definePluginPermissions)\b/,
+		)
+		expect(emitted('scope')).toMatch(/function defineRootPermissionScope\b/)
+		expect(emitted('scope')).not.toMatch(
+			/function (definePermissionSubject|definePluginPermissions)\b/,
+		)
+		expect(emitted('context')).toMatch(/function createPermContext\b/)
+		expect(emitted('context')).not.toMatch(
+			/function (defineRootPermissionScope|definePermissionSubject|definePluginPermissions)\b/,
+		)
 		expect(emitted('key')).toContain('permissions.context')
 		expect(emitted('types')).toContain('context.subjectKey')
 		expect(output.types.flatMap(({ modules }) => modules)).toEqual([join(root, 'types.ts')])
@@ -223,7 +230,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(
 			join(root, 'declarations.ts'),
-			`import type { BasePlugin } from '@pluxel/core'\nimport { createContext, definePerm, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = definePerm.rootScope('discord.channel', BigInt)\nexport const subject = definePerm.subject('discord', BigInt)\nexport const perms = definePerm.plugin(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
+			`import type { BasePlugin } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
 		)
 		await writeFile(
 			join(root, 'tsconfig.emit.json'),
@@ -302,7 +309,7 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		const script = await compileScript({ file: scriptFile })
 		expect(script.code).toMatch(/"contract":\s*"sha256:[0-9a-f]{64}"/)
 		expect(script.code).toMatch(/"exportName":\s*"Perm"/)
-		expect(script.code).not.toContain('createContext')
+		expect(script.code).not.toContain('createPermContext')
 		await writeFile(join(root, 'script.json'), JSON.stringify(script))
 		await writeFile(
 			join(root, 'bare-ref.mjs'),

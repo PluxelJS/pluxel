@@ -19,7 +19,7 @@ import { EChartsPlugin } from '@pluxel/plugin-echarts'
 import { FontsPlugin } from '@pluxel/plugin-fonts'
 import { OtelPlugin } from '@pluxel/plugin-otel'
 import { PackageManagerPlugin } from '@pluxel/plugin-package-manager'
-import { Permissions } from '@pluxel/plugin-permissions'
+import { PermissionsPlugin } from '@pluxel/plugin-permissions'
 import { MemoryRatesBackendPlugin, Rates, RatesBackend, RatesPlugin } from '@pluxel/plugin-rates'
 import { RedisCacheBackendPlugin, RedisPlugin, RedisRatesBackendPlugin } from '@pluxel/plugin-redis'
 import { S3, S3Plugin } from '@pluxel/plugin-storage'
@@ -65,7 +65,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 			plugin(DiscordBotPlugin, { autoStart: true }),
 			plugin(WeComBotPlugin, { autoStart: true }),
 			plugin(PackageManagerPlugin, { autoStart: true, config: { rootDir: managedPackagesRoot } }),
-			plugin(Permissions, { autoStart: true }),
+			plugin(PermissionsPlugin, { autoStart: true }),
 			plugin(ModerationDemoPlugin, { autoStart: true }),
 			plugin(ReportPermissionsShowcasePlugin, { autoStart: true }),
 			plugin(BillingDemoPlugin, { autoStart: true }),
@@ -148,7 +148,7 @@ export default defineHostApplication(async (startup): Promise<HostApplication> =
 											{ target: BotWorkspacePlugin.nodeAddress(), entryKey: 'home' },
 											{ target: VaultAdminPlugin.nodeAddress(), entryKey: 'overview' },
 											{ target: PackageManagerPlugin.nodeAddress(), entryKey: 'marketplace' },
-											{ target: Permissions.nodeAddress(), entryKey: 'manager' },
+											{ target: PermissionsPlugin.nodeAddress(), entryKey: 'manager' },
 										],
 									},
 								}

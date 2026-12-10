@@ -19,7 +19,6 @@ export default defineConfig({
 		test: 'src/test.ts',
 		'internal/test': 'src/internal-test.ts',
 		shell: 'src/shell.ts',
-		http: 'src/http.ts',
 		index: 'src/index.ts',
 		service: 'src/service.ts',
 		server: 'src/server.ts',
@@ -30,7 +29,6 @@ export default defineConfig({
 		federation: 'src/workbench/federation.ts',
 		'internal/transport': 'src/workbench/shared-transport.ts',
 		'internal/react': 'src/workbench/react-internal.tsx',
-		dev: 'src/dev.ts',
 		vite: 'src/vite.ts',
 	},
 	deps: {

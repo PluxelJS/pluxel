@@ -26,7 +26,7 @@ const metadata = Object.freeze({
 	ready: true as const,
 	protocol: Object.freeze({
 		name: 'pluxel.management' as const,
-		major: 20 as const,
+		major: 21 as const,
 		capabilities: RUNTIME_MANAGEMENT_CAPABILITIES,
 	}),
 	application: Object.freeze({ product: null }),
@@ -58,7 +58,7 @@ describe('injected Runtime Management client', () => {
 			pluginCatalogDto: vi.fn(async () => ({
 				plugins: [],
 				sections: [],
-				statePolicy: {
+				policy: {
 					readonly: false,
 					managedRevision: 'policy:test:0',
 					...catalogPolicy,
@@ -97,7 +97,7 @@ describe('injected Runtime Management client', () => {
 		await expect(client.catalog.snapshot()).resolves.toEqual({
 			plugins: [],
 			sections: [],
-			statePolicy: {
+			policy: {
 				readonly: false,
 				managedRevision: 'policy:test:0',
 				...catalogPolicy,
@@ -172,7 +172,7 @@ it('reads a real local RPC result and releases its envelope without retaining tr
 			return {
 				plugins: [] as unknown[],
 				sections: [] as unknown[],
-				statePolicy: {
+				policy: {
 					readonly: false,
 					managedRevision: 'policy:test:0',
 					...catalogPolicy,
@@ -209,7 +209,7 @@ it('releases result envelopes after validation success or failure without invoki
 	const result = {
 		plugins: [] as unknown[],
 		sections: [] as unknown[],
-		statePolicy: {
+		policy: {
 			readonly: false,
 			managedRevision: 'policy:test:0',
 			...catalogPolicy,

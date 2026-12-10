@@ -41,7 +41,7 @@ required dependency 只写 constructor，工具链从 root import provenance 生
 
 Part occurrence 有 config/diagnostic path，没有独立 node、override 或 lifecycle。Part 对外只暴露业务 API，不暴露 root owner、Context attribution path 或 service locator。每个具体 Plugin/Part 最多一个 `configs.use(ObjectSchema)` field；Part schema 按 occurrence path 聚合为同一 Plugin record。
 
-Host 在 root 创建前固定 Context 服务集合，应用显式组合扩展服务。Core 提供 logger、effects、events、配置事实、托管状态、Vault 和受管出站 HTTP。文件能力由 Host 装配提供。沿 dependency edge 的固定协议使用提供方创建的具名 `EvtChannel` 属性，类型声明本身不建立 graph dependency。宿主广播由 `ctx.events.emit(name, ...)` 发布，事件名通过 module augmentation 声明。 [Core 事件](CORE.md#内部组成与事件) · [Host 装配](HOST.md#服务与资源) · [出站 HTTP](OUTBOUND_HTTP.md)
+Host 在 root 创建前固定 Context 服务集合，应用显式组合扩展服务。Core 提供 logger、effects、events、配置事实、托管状态、Vault 和受管出站 HTTP。文件能力由 Host 装配提供。沿 dependency edge 的固定协议使用提供方创建的具名 `EventChannel` 属性，类型声明本身不建立 graph dependency。宿主广播由 `ctx.events.emit(name, ...)` 发布，事件名通过 module augmentation 声明。 [Core 事件](CORE.md#内部组成与事件) · [Host 装配](HOST.md#服务与资源) · [出站 HTTP](OUTBOUND_HTTP.md)
 
 Workbench 通过可选 `ctx.service(WorkbenchRef)?.publish()` 接入。业务 Plugin 不依赖 UI 是否安装；页面 API 使用 fresh Cap’n Web `RpcTarget`，Attachment 的 API/renderer 由 provider 拥有、placement 由 consumer 拥有。
 
@@ -75,8 +75,8 @@ Constructor dependency facade 固定 provider generation 和 caller Context。Pa
 | 变更与故障半径 | 部署期 `coreConfig` 决定，改配置须重建 Host                                | 准备失败阻塞整个 Host 启动；替换实现或改配置须重建 Host                                   | 启动失败仅阻塞依赖它的下游闭包；热更与重启只级联影响下游                                       |
 | 平台绑定与特权 | 由 Core/Host 装配注入基础后端，面向全部宿主                                | 在装配阶段取得平台载体和 Host 生命周期权限，如 D1、Node listener 和 Worker 池             | 消费宿主提供的服务与设施。Plugin Context 也能取得 `ctx.root`，专属 Host 能力须在装配时另行授予 |
 | 插件生态能力   | 自身即为底座能力                                                           | 无 `configs.use()`、无 plugin-owned 数据库句柄、无独立 Workbench 发布节点                 | 直接使用 `configs.use()`、`fromEnv()`、托管 `Sqlite`/`Pg`、`WorkbenchRef` 发布管理页           |
-| 多实例与多态   | 单一 Core 设施                                                             | 同一个 Service token 在一个 Host root 内全局唯一（重复安装报 `DUPLICATE_SERVICE`）        | 支持 `forkable` 多节点隔离，以及 `abstract class` + `providerDefaults` / `dependencyOverrides` |
-| 典型代表       | `ctx.logger`、`ctx.fs`、`ctx.state`、`ctx.vault`、`ctx.wretch`/`ctx.fetch` | `Elysia`、`Pg`、`Sqlite`、`Commands`、`NodeModules`、`Workers`、`Management`、`Workbench` | `Cache`、`Rates`、`Redis`、`Storage`、`Auth`、`Permissions`、`Fonts`、`PackageManager`         |
+| 多实例与多态   | 单一 Core 设施                                                             | 同一个 Service token 在一个 Host root 内全局唯一（重复安装报 `duplicate_service`）        | 支持 `forkable` 多节点隔离，以及 `abstract class` + `providerDefaults` / `dependencyOverrides` |
+| 典型代表       | `ctx.logger`、`ctx.fs`、`ctx.state`、`ctx.vault`、`ctx.wretch`/`ctx.fetch` | `Elysia`、`Pg`、`Sqlite`、`Commands`、`NodeModules`、`Workers`、`Management`、`Workbench` | `Cache`、`Rates`、`Redis`、`Storage`、`Auth`、`PermissionsPlugin`、`Fonts`、`PackageManager`   |
 
 选择归属遵循以下判断规则：
 

@@ -17,7 +17,7 @@ describe('TodoPlugin', () => {
 		expect(todos.add('Build a Plugin')).toMatchObject({ ok: true })
 		expect(todos.add('This exceeds the configured limit')).toEqual({
 			ok: false,
-			reason: 'limit-reached',
+			reason: 'limit_reached',
 		})
 		expect(todos.setCompleted('todo-1', true)?.completed).toBe(true)
 		expect(todos.snapshot()).toMatchObject({ maxItems: 2, auditEnabled: true })
@@ -66,7 +66,7 @@ describe('TodoPlugin', () => {
 		await host.stop(TodoPlugin.nodeAddress())
 		const failure = await host.commitExpectFail((change) => change.start(TodoPlugin.nodeAddress()))
 		expect(failure.lifecycleReport.issues).toContainEqual(
-			expect.objectContaining({ kind: 'start-failed' }),
+			expect.objectContaining({ kind: 'start_failed' }),
 		)
 	})
 

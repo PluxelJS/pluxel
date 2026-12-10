@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Passthrough } from '@pluxel/core/fs'
-import type { VaultStorageApi } from '@pluxel/core/vault'
+import type { VaultStorage } from '@pluxel/core/vault'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 let ownerContext: Context
-let ownerVault: VaultStorageApi
+let ownerVault: VaultStorage
 @Plugin()
 class VaultOwner extends BasePlugin {
 	init() {
@@ -102,7 +102,7 @@ it('drains an accepted transaction before generation stop and rejects retained K
 		await waitForClose(signal)
 		expect(stopped).toBe(false)
 		await expect(kv.set('stale', true)).rejects.toThrow('stopped')
-		await expect(blob.remove()).rejects.toThrow('stopped')
+		await expect(blob.delete()).rejects.toThrow('stopped')
 		await expect(kv.get('')).rejects.toThrow('stopped')
 		release.resolve()
 		await accepted

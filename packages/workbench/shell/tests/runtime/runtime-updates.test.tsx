@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-import type {
-	RuntimeManagementClient,
-	RuntimeUpdateSnapshot,
-} from '@pluxel/services/management/client'
+import type { RuntimeUpdateSnapshot } from '@pluxel/host'
+import type { RuntimeManagementClient } from '@pluxel/services/management/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'

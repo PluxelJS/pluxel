@@ -1,28 +1,25 @@
 export {
 	commandDigestHeader,
 	createCommandEndpoint,
-	type CapnwebApi,
+	type CapnwebCommandApi,
 	type CapnwebCommandErrors,
 	type CommandEndpoint,
 	type CommandEndpointMember,
+	type CommandEndpointOptions,
 	type CommandSessionOptions,
 } from './adapters/capnweb'
 export {
 	readCommandFailure,
 	sanitizeCommandRpcError,
 	type CapnwebCommandFailure,
-	type CommandMethodFailure,
+	type CommandDomainFailure,
 } from './adapters/failure'
-export {
-	createCommandManifest,
-	diffCommandExports,
-	readCommandManifest,
-	type CommandExportChange,
-	type CommandManifest,
-	type CommandManifestEntry,
-} from './adapters/manifest'
 export {
 	createRemoteCommandCli,
 	discoverCommandManifest,
+	type CommandConnection,
 	type CommandShortcut,
+	type RemoteCommandCli,
+	type RemoteCommandCliOptions,
 } from './adapters/remote-cli'
+export type { CommandApi, CommandApiDirectory } from './static-api'

@@ -1,18 +1,19 @@
 import { deepFreeze } from '../internal/freeze'
 import { compareStrings } from '../internal/compare'
 import { CommandConfigError } from '../failures'
-import { type Command, type CommandContext, type Registration } from '../types'
-import { compileMount, configError, type CompiledEntry } from './compile'
-import { snapshotCommand } from '../snapshot'
-import { ArgvCursor } from './tokenize'
-import { parseCandidate, syntaxError } from './parse'
+import { type Command, type CommandContext } from '../types'
 import type {
+	ArgvRegistration,
 	ArgvCommandDescriptor,
 	ArgvInput,
 	ArgvMountOptions,
 	ArgvResolution,
 	ArgvRouterOptions,
 } from './types'
+import { compileMount, configError, type CompiledEntry } from './compile'
+import { snapshotCommand } from '../snapshot'
+import { ArgvCursor } from './tokenize'
+import { parseCandidate, syntaxError } from './parse'
 
 type TrieNode<Ctx extends CommandContext> = {
 	next: Map<string, TrieNode<Ctx>>
@@ -44,7 +45,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 	bind<I, O extends Output>(
 		command: Command<I, O, Ctx>,
 		overrides?: ArgvMountOptions<NoInfer<I>>,
-	): Registration {
+	): ArgvRegistration {
 		const captured = snapshotCommand(command)
 		const { name, descriptor } = captured
 		const layout = compileMount(descriptor, overrides)

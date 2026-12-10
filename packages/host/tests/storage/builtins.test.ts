@@ -3,12 +3,13 @@ import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { BasePlugin, Plugin, parsePluginNodeAddress, type HostDocumentStorage } from '@pluxel/core'
+import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
+import type { HostDocumentStorage } from '@pluxel/core/host'
 import { Passthrough } from '@pluxel/core/fs'
 import { requireFs, requireHostDocuments, requireStateHost } from '@pluxel/core/internal'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as v from 'valibot'
-import { requireHostStateStore } from '../../src/install'
+import { requireHostPolicyStore } from '../../src/install'
 import { plugin, createHost } from '../../src/index'
 
 @Plugin()
@@ -137,7 +138,7 @@ describe('Host built-in storage without Services', () => {
 			await expect(reopened.setAutoStart(owner, false)).rejects.toMatchObject({
 				code: 'mutation_rejected',
 			})
-			expect(requireHostStateStore(reopened.ctx).snapshot().autoStart).toEqual([
+			expect(requireHostPolicyStore(reopened.ctx).snapshot().autoStart).toEqual([
 				parsePluginNodeAddress(owner),
 			])
 		}
@@ -170,7 +171,7 @@ describe('Host built-in storage without Services', () => {
 				readonly: true,
 				config: { value: 'readonly seed' },
 			})
-			expect(requireHostStateStore(host.ctx).snapshot().autoStart).toEqual([
+			expect(requireHostPolicyStore(host.ctx).snapshot().autoStart).toEqual([
 				parsePluginNodeAddress(owner),
 			])
 			expect(

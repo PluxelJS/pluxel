@@ -50,7 +50,7 @@ describe('HttpPlugin', () => {
 				body: JSON.stringify({ title: 'Third task' }),
 			})
 			expect(limited.status).toBe(409)
-			expect(await limited.json()).toEqual({ error: 'limit-reached' })
+			expect(await limited.json()).toEqual({ error: 'limit_reached' })
 
 			const completed = await http.fetch(new URL('/api/example/todos/todo-1', http.origin), {
 				method: 'PATCH',

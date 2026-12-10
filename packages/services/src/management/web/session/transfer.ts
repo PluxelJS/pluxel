@@ -4,6 +4,9 @@ import { RUNTIME_SESSION_RPC_PAYLOAD_BUDGET_BYTES } from './limits'
 const CHUNK_BYTES = RUNTIME_SESSION_RPC_PAYLOAD_BUDGET_BYTES / 4
 
 export class ManagementPayloadLimitError extends RangeError {
+	override readonly name = 'ManagementPayloadLimitError'
+	readonly code = 'management_payload_limit'
+
 	constructor(label: string, limit: number) {
 		super(`${label} exceeds the Management transfer limit of ${limit} bytes`)
 	}

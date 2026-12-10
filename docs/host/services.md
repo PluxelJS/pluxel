@@ -32,9 +32,9 @@ export default defineHostApplication(async (startup) => ({
 - **管理能力**：认证、运行状态、插件治理与管理 HTTP 入口；
 - **Workbench 管理后台**：提供位于 `/__pluxel/workbench` 的可视化插件管理与调试页面。
 
-应用在 `services` 中按需安装托管数据库。`postgres(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
+应用在 `services` 中按需安装托管数据库。`pg(driver)` 提供 `Pg`，可选择 PGlite 或 node-postgres。`sqlite(driver)` 提供 `Sqlite`，可选择本地 libSQL 或 Cloudflare D1。[数据库服务装配](./configuration.md#数据库服务后端选择)
 
-使用 `@pluxel/services/permissions` 的业务插件由应用显式安装 `permissions()`。业务方法使用可信的 `Perm.Context` 裁决，可直接调用。需要发布为命令时再安装 `@pluxel/commands` 并装配 `commands()`，由可信入口注入 `permContext`。需要持久策略时也装配官方 `Permissions` 节点和 `sqlite(driver)`。Node modules 模式通过 `serviceSharedPackages` 共享应用安装的服务运行时。Standalone 构建采用应用可解析的同一份 `@pluxel/services`。两种部署的原生权限值都能跨插件传递。[权限装配与裁决](../plugins/permissions.md#装配与裁决状态)
+使用 `@pluxel/services/permissions` 的业务插件由应用显式安装 `permissions()`。业务方法使用可信的 `Perm.Context` 裁决，可直接调用。需要发布为命令时再安装 `@pluxel/commands` 并装配 `commands()`，由可信入口注入 `permContext`。需要持久策略时也装配官方 `PermissionsPlugin` 节点和 `sqlite(driver)`。Node modules 模式通过 `serviceSharedPackages` 共享应用安装的服务运行时。Standalone 构建采用应用可解析的同一份 `@pluxel/services`。两种部署的原生权限值都能跨插件传递。[权限装配与裁决](../plugins/permissions.md#装配与裁决状态)
 
 ### 服务选项
 
@@ -43,9 +43,9 @@ export default defineHostApplication(async (startup) => ({
 | 字段             | 配置                                                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | `product`        | 管理面与 Workbench 共用的 `ProductDescriptor`                                                                 |
-| `nodeModules`    | `NodeModuleArtifactHostOptions` 中除 `root` 外的选项                                                          |
-| `workers`        | `WorkersConfig`，包含原生 Worker 选项                                                                         |
-| `management`     | `ManagementServiceOptions` 中除 `application` 和 `workbench` 外的选项                                         |
+| `nodeModules`    | `NodeModulesOptions` 中除 `root` 外的选项                                                                     |
+| `workers`        | `WorkersOptions`，包含原生 Worker 选项                                                                        |
+| `management`     | `ManagementOptions` 中除 `application` 和 `workbench` 外的选项                                                |
 | `managementHttp` | `ManagementHttpOptions` 中除 `bindings` 外的选项，例如 `scripts: true`                                        |
 | `workbench`      | `false`，或包含可选 `service` 和 `http` 的对象。预设负责服务的 `product`、`artifacts` 和 Shell 的 `publicDir` |
 

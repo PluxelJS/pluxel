@@ -17,7 +17,7 @@ import {
 } from '@dnd-kit/sortable'
 import { ActionIcon, Button, Group, Stack, Text, Title, Tooltip } from '@mantine/core'
 import { formatPluginNodeRoute } from '@pluxel/core'
-import type { WorkbenchEntryLink } from '@pluxel/workbench/client'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import { IconExternalLink, IconGripVertical, IconTrash } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'

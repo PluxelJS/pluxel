@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { HostApplicationFactory } from './node-application'
+import type { NodeApplication } from './node-application'
 import { installedPackageFacts, type InstalledPackageFacts } from './shared-packages'
 import {
 	loadNativeHostServiceControls,
@@ -52,10 +52,10 @@ type LoadedApplication = {
 	controlManifest?: string
 	controls: Map<PluginConstructor, PluginControlMetadata>
 }
-const applications = new WeakMap<HostApplicationFactory, LoadedApplication>()
+const applications = new WeakMap<NodeApplication, LoadedApplication>()
 /** @internal Generated modules entry records its own output; no paths are inferred from source identity. */
 export function recordLoadedHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	moduleURL: string,
 	options?: Readonly<{ controlManifest?: string }>,
 ): void {
@@ -73,21 +73,19 @@ export function recordLoadedHostApplication(
 	})
 }
 /** @internal Exact compiled factory location; source factories have no loaded output owner. */
-export function readLoadedHostApplicationModule(
-	factory: HostApplicationFactory,
-): string | undefined {
+export function readLoadedHostApplicationModule(factory: NodeApplication): string | undefined {
 	return applications.get(factory)?.module
 }
 
 /** Exact constructor selected by this evaluated generated application. */
 export function readLoadedApplicationControl(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	plugin: PluginConstructor,
 ): PluginControlMetadata | undefined {
 	return applications.get(factory)?.controls.get(plugin)
 }
 export function recordLoadedApplicationPlugins(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	plugins: readonly PluginConstructor[],
 ): void {
 	const application = applications.get(factory)
@@ -156,7 +154,7 @@ export function recordLoadedApplicationPlugins(
 
 /** Accept installed services from this exact generated factory's recorded output owner. */
 export async function loadLoadedApplicationServiceControls(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	ctx: import('@pluxel/core').RootContext,
 	root: string,
 ): Promise<void> {

@@ -6,7 +6,7 @@ import { InMemory, Passthrough } from '@pluxel/core/fs'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { closeOwnerInvocations, requireVaultHost } from '@pluxel/core/internal'
 import {
-	generateDeployKey,
+	generateVaultDeployKey,
 	inspectVaultRelease,
 	sealVault,
 	type VaultListOptions,
@@ -206,7 +206,7 @@ export async function runVaultCommand(
 		case 'keygen': {
 			const path = required(args['identity-file'], '--identity-file')
 			if (path === '-') throw new TypeError('Select a new private identity file')
-			const key = await generateDeployKey()
+			const key = await generateVaultDeployKey()
 			await writeOutput(path, key.privateKey + '\n')
 			print({ publicKey: key.publicKey, envName: key.envName, identityFile: resolve(path) })
 			return

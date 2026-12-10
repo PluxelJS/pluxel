@@ -9,7 +9,7 @@ export * from './policy'
 export {
 	installPluginHostCoordinator,
 	requirePluginHostCoordinator,
-	requireHostStateStore,
+	requireHostPolicyStore,
 } from './install'
 export * from './driver'
 export {
@@ -38,12 +38,12 @@ export {
 } from './config'
 export { HostConfigStore } from './config-store'
 export {
-	HostStateStore,
+	HostPolicyStore,
 	assertPolicyGraphReferences,
 	HostPolicyRevisionConflictError,
-	HostPolicyMutationRejectedError,
+	HostPolicyReadOnlyError,
 } from './state-store'
-export type { HostStateConfigurationSnapshot } from './state-store'
+export type { HostPolicySnapshot } from './state-store'
 export { createHostPolicy } from './policy-management'
 export { mergeConfigRecords } from './config-records'
 
@@ -51,7 +51,12 @@ export * from './state-helpers'
 export * from './diagnostics'
 export * from './status'
 
-export { ensureFork, removeFork, type ForkEnsureResult, type ForkRemoveResult } from './forks'
+export {
+	ensureFork,
+	removeFork,
+	type HostForkEnsureResult,
+	type HostForkRemoveResult,
+} from './forks'
 
 export { createResolvedHost } from './host'
 export {

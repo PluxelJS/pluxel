@@ -1,6 +1,6 @@
 import { expectTypeOf } from 'vitest'
 import {
-	findPlugins,
+	findPluginSources,
 	inspectPlugin,
 	type InspectionSection,
 	type InspectionSectionData,
@@ -11,7 +11,7 @@ const reference = 'package:@fixture/mail::MailPlugin'
 type ConfigSection = InspectionSection<InspectionSectionData['config']>
 type PartsSection = InspectionSection<InspectionSectionData['parts']>
 
-const [plugin] = await findPlugins(['@fixture/mail'], context)
+const [plugin] = await findPluginSources(['@fixture/mail'], context)
 if (plugin) {
 	const report = await inspectPlugin(plugin, { include: ['config'] })
 	expectTypeOf(report.data.sections.config).toEqualTypeOf<ConfigSection>()

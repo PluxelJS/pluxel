@@ -12,8 +12,12 @@ export type ApplicationEnvironment = Readonly<{
 	env: Readonly<Record<string, string | undefined>>
 }>
 
-type EmbeddedDeclaration<F, AllowFile extends boolean> = Omit<
-	HostDeclarations<AllowFile>,
+export type HostStartInputs = Readonly<{
+	env?: ApplicationEnvironment['env']
+}>
+
+export type PortableApplicationDeclaration<F = HostOptions['coreConfig']> = Omit<
+	HostDeclarations<false>,
 	'coreConfig'
 > &
 	Pick<HostApplication<ApplicationEnvironment>, 'prepare' | 'acceptStartup' | 'launch'> & {
@@ -21,15 +25,13 @@ type EmbeddedDeclaration<F, AllowFile extends boolean> = Omit<
 		readonly sources?: never
 	}
 
-/** @internal The Node entry can start the same factory shape with file bindings enabled. */
-export type EmbeddedApplication<F, AllowFile extends boolean> = (
-	startup: ApplicationEnvironment,
-) => EmbeddedDeclaration<F, AllowFile> | Promise<EmbeddedDeclaration<F, AllowFile>>
-
-export type PortableApplication<F = HostOptions['coreConfig']> = EmbeddedApplication<F, false>
-
 /** A portable factory receives the deployment environment for this root. */
-export const defineHostApplication: ApplicationDefinition<PortableApplication> = declareApplication
+export type PortableApplication<F = HostOptions['coreConfig']> = (
+	startup: ApplicationEnvironment,
+) => PortableApplicationDeclaration<F> | Promise<PortableApplicationDeclaration<F>>
+
+export const definePortableApplication: ApplicationDefinition<PortableApplication> =
+	declareApplication
 
 export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export {
@@ -40,7 +42,7 @@ export {
 export { HostApplicationStartupError } from './application-start'
 
 export { fromEnv, fromSecret, InputBindingError } from './bindings'
-export const plugin: <P extends PluginConstructor>(
+export const portablePlugin: <P extends PluginConstructor>(
 	target: P,
 	options?: PortablePluginNodeOptionsFor<NoInfer<P>>,
 ) => HostPluginDeclaration<P, false> = nodePlugin

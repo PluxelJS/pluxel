@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { nodeHttpBatchRpcResponse, RpcTarget } from 'capnweb'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createCommandManifest } from '@pluxel/commands/sdk'
+import { createCommandManifest } from '@pluxel/commands/manifest'
 import { Type } from '@pluxel/commands/typebox'
-import { defineCommandApi, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { defineCommandApi, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { expect, it } from 'vitest'
 
 const exec = promisify(execFile)
@@ -20,7 +20,7 @@ const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 @Plugin()
 export class NotesPlugin extends BasePlugin {}
 const noteCommands = definePluginCommands(NotesPlugin, {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: 'Read note',
 		input: Type.Object({ id: Type.String() }),
 		output: Type.String(),

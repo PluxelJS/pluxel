@@ -1,12 +1,12 @@
 import { expectTypeOf, test } from 'vitest'
-import { grfn, type Ref } from '@pluxel/async/grfn'
+import { graph, type GraphRef } from '@pluxel/async/graph'
 import { mapConcurrent, SKIP, take, batch, toArray } from '@pluxel/async/iter'
 
 test('named graph inputs and selected outputs infer without callback annotations', () => {
-	const g = grfn<{ id: string }>()
+	const g = graph<{ id: string }>()
 	const row = g.task({ input: g.input }, async ({ input }) => ({ id: input.id, count: 1 }))
 	const count = g.task({ row }, (dependencies) => dependencies.row.count)
-	expectTypeOf(count).toEqualTypeOf<Ref<number>>()
+	expectTypeOf(count).toEqualTypeOf<GraphRef<number>>()
 	expectTypeOf(g.compile(count)).toEqualTypeOf<(input: { id: string }) => Promise<number>>()
 	expectTypeOf(g.compile({ row, count })).returns.toEqualTypeOf<
 		Promise<{

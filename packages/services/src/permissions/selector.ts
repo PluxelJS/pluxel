@@ -1,10 +1,9 @@
-import type { ScopeValue } from './codec.ts'
 import type { ScopeIdentity } from './definition.ts'
 import type { Perm } from './token.ts'
 
 export interface ScopeTerm {
 	readonly scope: ScopeIdentity
-	readonly values: readonly ScopeValue[]
+	readonly values: readonly Perm.ScopeValue[]
 }
 
 export const MAX_SCOPE_VALUES = 128
@@ -24,7 +23,7 @@ export function readSelector(selector: Perm.ScopeSelector): readonly ScopeTerm[]
 }
 
 /** All terms must match. Each canonical scope may appear once. */
-export function allOf(...selectors: readonly Perm.ScopeSelector[]): Perm.ScopeSelector {
+export function allOfScopes(...selectors: readonly Perm.ScopeSelector[]): Perm.ScopeSelector {
 	const terms: ScopeTerm[] = []
 	const scopeIds = new Set<string>()
 	for (const selector of selectors) {

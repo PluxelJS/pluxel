@@ -1,7 +1,7 @@
 import { lstatSync, statSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { declaresConcretePlugin } from '../packages/rolldown/src/plugin-authoring.ts'
+import { declaresConcretePlugin } from '../packages/rolldown/src/compiler/plugin-ast.ts'
 import { parseSync, Visitor } from 'vite'
 import { parse } from 'yaml'
 

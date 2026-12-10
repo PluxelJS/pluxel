@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 import type { PluginNodeAddress } from '@pluxel/core'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import type {
 	WorkbenchContentLayoutEntry,
 	WorkbenchLayout,
 	WorkbenchLayoutEntry,
-	WorkbenchEntryLink,
 } from '@pluxel/workbench/client'
 import { Workbench } from '@worksplit/react'
 import { act } from 'react'

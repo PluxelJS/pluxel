@@ -1,5 +1,5 @@
 import type { Context, RootContext } from './Context'
-import { LoggerService, type ContextLogger } from '../logger/LoggerService'
+import { LoggerService, type ContextLogger } from '../logging/LoggerService'
 import { EffectsService, type EffectsScope } from '../services/effects/EffectsService'
 import { EventsServiceView, type createEventsBackend } from '../services/events/EventsService'
 import type { ConfigService } from '../services/config/ConfigService'

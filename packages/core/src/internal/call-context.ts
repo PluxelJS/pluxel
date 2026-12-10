@@ -1,4 +1,4 @@
-import type { AnyTaggedError } from '../better-result'
+import type { AnyTaggedError } from 'better-result'
 
 declare const entryBrand: unique symbol
 declare const valueType: unique symbol

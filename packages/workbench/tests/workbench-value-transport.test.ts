@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
 import { consumeWorkbenchValue } from '../src/workbench/client'
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 
 class UnexpectedCapability extends RpcTarget {
 	constructor(private readonly released: () => void) {
@@ -27,13 +27,13 @@ class ValueApi extends RpcTarget {
 	readonly releaseCapability = vi.fn()
 
 	snapshotDto(): { items: { title: string }[]; revision: number } {
-		assertWorkbenchDto(this.source)
+		assertWorkbenchPortableValue(this.source)
 		return this.source
 	}
 
 	invalidDto(): { item: RpcTarget } {
 		const value = { item: new UnexpectedCapability(this.releaseCapability) }
-		assertWorkbenchDto(value)
+		assertWorkbenchPortableValue(value)
 		return value
 	}
 
@@ -145,7 +145,7 @@ describe.each(['local', 'websocket'] as const)(
 				expect(Object.getOwnPropertyDescriptor(capability, Symbol.dispose)).toBeUndefined()
 				expect(api.releaseCapability).not.toHaveBeenCalled()
 				expect(() => consumeWorkbenchValue(capability)).toThrowError(
-					expect.objectContaining({ code: 'WORKBENCH_NON_PORTABLE_VALUE' }),
+					expect.objectContaining({ code: 'workbench_non_portable_value' }),
 				)
 				await vi.waitFor(() => expect(api.releaseCapability).toHaveBeenCalledTimes(1))
 			} finally {
@@ -162,7 +162,7 @@ describe.each(['local', 'websocket'] as const)(
 				const dispose = trackResultDisposal(decoded)
 				expect(api.releaseCapability).not.toHaveBeenCalled()
 				expect(() => consumeWorkbenchValue(decoded)).toThrowError(
-					expect.objectContaining({ code: 'WORKBENCH_NON_PORTABLE_VALUE' }),
+					expect.objectContaining({ code: 'workbench_non_portable_value' }),
 				)
 				expect(dispose).toHaveBeenCalledTimes(1)
 				await vi.waitFor(() => expect(api.releaseCapability).toHaveBeenCalledTimes(1))

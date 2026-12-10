@@ -7,12 +7,12 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import type {
-	DeploymentSchemaOptions as HostSchemaOptions,
+	DeploymentConfigSchemaOptions as HostSchemaOptions,
 	DeploymentValidationOptions as HostValidationOptions,
 	DeploymentValidationReport as HostValidationReport,
 } from '@pluxel/host/internal/validate-deployment'
 
-export type DeploymentSchemaOptions = Omit<HostSchemaOptions, 'node'> &
+export type DeploymentConfigSchemaOptions = Omit<HostSchemaOptions, 'node'> &
 	Readonly<{ node: string | PluginNodeAddress }>
 export type DeploymentValidationReport = HostValidationReport &
 	Readonly<{
@@ -51,7 +51,7 @@ async function applicationValidator(root: string): Promise<ValidationModule> {
 			new Error(
 				`Cannot validate with ${owner.name}@${owner.version} from ${root}; this SDK requires @pluxel/host@${range}`,
 			),
-			{ code: 'PLUXEL_CAPABILITY_OWNER_INCOMPATIBLE' },
+			{ code: 'pluxel_capability_owner_incompatible' },
 		)
 	}
 	const entry = project.resolve('@pluxel/host/internal/validate-deployment')
@@ -77,7 +77,7 @@ export async function validateDeploymentFile(
 			new Error(
 				`The Host in ${input.root} does not support validating deployment drafts. Update the project's @pluxel/host.`,
 			),
-			{ code: 'PLUXEL_CAPABILITY_OWNER_INCOMPATIBLE' },
+			{ code: 'pluxel_capability_owner_incompatible' },
 		)
 	}
 	const report =
@@ -105,8 +105,8 @@ function validationStatus(report: HostValidationReport): DeploymentValidationRep
 }
 
 /** Read the plugin's supported JSON input schema using the target project's precompiled application. */
-export async function deploymentConfigJsonSchema(
-	options: DeploymentSchemaOptions,
+export async function readDeploymentConfigSchema(
+	options: DeploymentConfigSchemaOptions,
 ): Promise<Readonly<Record<string, unknown>>> {
 	const input = {
 		...options,
@@ -115,5 +115,5 @@ export async function deploymentConfigJsonSchema(
 		env: options.env && { ...options.env },
 	}
 	const validator = await applicationValidator(input.root)
-	return validator.deploymentConfigJsonSchema(input)
+	return validator.readDeploymentConfigSchema(input)
 }

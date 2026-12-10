@@ -2,7 +2,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { createFixture } from 'fs-fixture'
 import { describe, expect, it } from 'vitest'
 import {
-	findPlugins,
+	findPluginSources,
 	inspectPlugin,
 	listPlugins,
 	inspectFile,
@@ -221,7 +221,7 @@ describe('application-aware public Plugin inspection', () => {
 			fixture.getPath('installed/mail/src/index.ts'),
 		])
 		const installedTargets = ['@fixture/mail', './host/node_modules/@fixture/mail/src']
-		const matches = await findPlugins(installedTargets, {
+		const matches = await findPluginSources(installedTargets, {
 			...context,
 			application: { root: 'host', entry: 'a.ts' },
 		})
@@ -240,7 +240,7 @@ describe('application-aware public Plugin inspection', () => {
 			kind: 'env',
 			name: 'MAIL_UI',
 		})
-		await expect(findPlugins(installedTargets, context)).rejects.toMatchObject({
+		await expect(findPluginSources(installedTargets, context)).rejects.toMatchObject({
 			code: 'analysis_unavailable',
 			context: { reference: subpathReference },
 		})
@@ -343,7 +343,7 @@ describe('application-aware public Plugin inspection', () => {
 		})
 		await symlink(fixture.getPath('physical/host'), fixture.getPath('linked-host'), 'dir')
 		const context = { root: fixture.path }
-		const [found] = await findPlugins(['./shared'], {
+		const [found] = await findPluginSources(['./shared'], {
 			...context,
 			application: {
 				root: 'linked-host',
@@ -441,7 +441,7 @@ describe('application-aware public Plugin inspection', () => {
 		})
 		const root = fixture.getPath('host')
 		const targets = ['./plugins']
-		const found = await findPlugins(targets, { root })
+		const found = await findPluginSources(targets, { root })
 		expect(found.map((p) => p.reference)).toEqual(['source:app/plugins/unwired.ts::MailPlugin'])
 		expect(found[0]?.context).toEqual({ root })
 		const resolved = await inspectPlugin(found[0]!.definition, { root })
@@ -456,23 +456,25 @@ describe('application-aware public Plugin inspection', () => {
 				sourceSpaces: [{ name: 'custom', root: 'plugins' }],
 			},
 		}
-		const custom = await findPlugins(targets, options)
+		const custom = await findPluginSources(targets, options)
 		expect(custom.map((p) => p.reference)).toEqual(['source:custom/unwired.ts::MailPlugin'])
 		const mapped = await inspectPlugin(custom[0]!)
 		expect(mapped.data.summary).toEqual(custom[0])
 
-		await expect(findPlugins(['./host/data'], { root: fixture.path })).resolves.toEqual([])
+		await expect(findPluginSources(['./host/data'], { root: fixture.path })).resolves.toEqual([])
 		const workspaceTargets = ['./host/plugins']
-		await expect(findPlugins(workspaceTargets, { root: fixture.path })).rejects.toMatchObject({
-			code: 'invalid_input',
-			message: expect.stringContaining('--app-entry'),
-			context: {
-				root: fixture.path,
-				packageRoot: root,
-				file: fixture.getPath('host/plugins/unwired.ts'),
+		await expect(findPluginSources(workspaceTargets, { root: fixture.path })).rejects.toMatchObject(
+			{
+				code: 'invalid_input',
+				message: expect.stringContaining('--app-entry'),
+				context: {
+					root: fixture.path,
+					packageRoot: root,
+					file: fixture.getPath('host/plugins/unwired.ts'),
+				},
 			},
-		})
-		const selected = await findPlugins(workspaceTargets, {
+		)
+		const selected = await findPluginSources(workspaceTargets, {
 			root: fixture.path,
 			application: { root: 'host', entry: 'app.ts' },
 		})
@@ -481,7 +483,7 @@ describe('application-aware public Plugin inspection', () => {
 			root: fixture.path,
 			application: { root, entry: fixture.getPath('host/app.ts'), sourceSpaces: [] },
 		})
-		const spanning = await findPlugins(workspaceTargets, {
+		const spanning = await findPluginSources(workspaceTargets, {
 			root: fixture.path,
 			application: { root: '.', entry: 'app.ts' },
 		})

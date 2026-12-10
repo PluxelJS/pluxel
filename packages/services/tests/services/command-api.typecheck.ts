@@ -1,13 +1,13 @@
 import type { RpcStub } from 'capnweb'
 import { BasePlugin } from '@pluxel/core'
-import type { CapnwebApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
+import type { CapnwebCommandApi, CapnwebCommandErrors } from '@pluxel/commands/capnweb'
 import { Type } from '@pluxel/commands/typebox'
-import { defineCommandApi, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { defineCommandApi, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { expectTypeOf } from 'vitest'
 
 declare class Reports extends BasePlugin {}
 const commands = definePluginCommands(Reports, {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: 'Read a report.',
 		input: Type.Object({ id: Type.String(), label: Type.Optional(Type.String()) }),
 		output: Type.Object({ text: Type.String() }),
@@ -18,7 +18,7 @@ const api = defineCommandApi({
 	read: commands.read,
 })
 
-declare const rpc: RpcStub<CapnwebApi<typeof api>>
+declare const rpc: RpcStub<CapnwebCommandApi<typeof api>>
 using report = rpc.admin.docs.reports.read({ id: 'weekly' })
 expectTypeOf(await report.text).toEqualTypeOf<string>()
 expectTypeOf<

@@ -83,7 +83,7 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-host({ entry }) 以唯一 runner 加载 canonical factory，hotUpdate 只向批次调度器提交一次事件。Plugin 依赖精确失效 importer；factory identity 改变则 full-host replacement。来源变化但 factory 不变时复用配置，只提交 catalog transaction。compiled local source-entry 由 modules inventory 证明 owner，不改 identity。
+hostVite({ entry }) 以唯一 runner 加载 canonical factory，hotUpdate 只向批次调度器提交一次事件。Plugin 依赖精确失效 importer；factory identity 改变则 full-host replacement。来源变化但 factory 不变时复用配置，只提交 catalog transaction。compiled local source-entry 由 modules inventory 证明 owner，不改 identity。
 
 全 Host replacement 先成功求值候选工厂，再因 single-active logging root 停旧 Host。新服务/prepare/start 抛错时先清理失败 Host，再用上次成功 factory/startup 快照创建 fresh compensation Host；成功才报 restored，失败且无 active Host 报 failed/application-reload。start 正常返回的局部 issue 保留新 Host 并逐节点报告。
 
@@ -173,7 +173,7 @@ production /run 在全部 config hooks 后验证 `middlewareMode`、browser HMR�
 
 ## 浏览器 Worker 与 Cloudflare
 
-`@pluxel/rolldown/vite` 的 `pluxel({ root, environments })` 安装检查和降阶，在选定的 Vite 环境内分别编译插件及配置声明。Dedicated Module Worker 自己接受插件模块更新，串行执行 `host.updateCatalog(plugins, { onGraphCommitted })`。提交回调同步切换预先取得的构造器地址，之后检查生命周期回执并通知页面。页面的消息端口继续连到同一个 Worker。这个边界覆盖插件模块及其依赖；Host 装配或 Worker 入口的改变交给 Vite 的常规重载。Node 开发适配器也在同一提交点激活新的执行资源。 [三端回归](../projects/host-targets/scripts/smoke.mjs)
+`@pluxel/rolldown/vite` 的 `pluxelVite({ root, environments })` 安装检查和降阶，在选定的 Vite 环境内分别编译插件及配置声明。Dedicated Module Worker 自己接受插件模块更新，串行执行 `host.updateCatalog(plugins, { onGraphCommitted })`。提交回调同步切换预先取得的构造器地址，之后检查生命周期回执并通知页面。页面的消息端口继续连到同一个 Worker。这个边界覆盖插件模块及其依赖；Host 装配或 Worker 入口的改变交给 Vite 的常规重载。Node 开发适配器也在同一提交点激活新的执行资源。 [三端回归](../projects/host-targets/scripts/smoke.mjs)
 
 Chromium MV3 扩展的弹窗页也能使用 client environment。WXT 提供开发服务器，页面接纳静态插件目录的更新，并在同一 embedded Host 提交构造器。浏览器回归保持扩展页打开，验证业务输出变化、无关插件 generation 保留以及错误更新后的恢复。 [WXT 示例与验收](../projects/host-wxt/README.md)
 

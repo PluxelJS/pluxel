@@ -9,7 +9,6 @@ import { PLUGIN_LOWERING_ABI_VERSION, __setPluginDefinition } from '@pluxel/core
 import { sealVault } from '@pluxel/core/vault'
 import { plugin, createHost } from '@pluxel/host'
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration -- Plain Node runs the benchmark against installed exports. The plugin is explicitly registered below.
 class Credentials extends BasePlugin {}
 Plugin()(Credentials)
 __setPluginDefinition(Credentials, {
@@ -69,7 +68,9 @@ if (process.argv[2] === '--measure') {
 } else {
 	const host = await createHost({ plugins: [], document: false })
 	try {
-		const { publicKey, privateKey } = await requireVaultHost(host.ctx).admin.generateDeployKey()
+		const { publicKey, privateKey } = await requireVaultHost(
+			host.ctx,
+		).admin.generateVaultDeployKey()
 		for (const count of [1_000, 10_000]) {
 			for (const blobBytes of [0, 65_536]) {
 				const records = Array.from({ length: count }, (_, i) => ({

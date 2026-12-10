@@ -35,7 +35,7 @@ export type ArgvStringField<Input> = {
 	[Key in keyof Input & string]-?: Exclude<Input[Key], undefined> extends string ? Key : never
 }[keyof Input & string]
 
-export type ArgvTailConfig<Input> =
+export type ArgvTailBinding<Input> =
 	| {
 			/** Assign all remaining source to one string wire field without interpreting it. */
 			mode: 'text'
@@ -58,7 +58,7 @@ export type ArgvBinding<Input> = {
 	/** One-token positional order. Options may interleave until tail consumption begins. */
 	positionals?: readonly ArgvPositionalBinding<Input>[]
 	/** One field that consumes the remaining source and ends structural argv parsing. */
-	tail?: ArgvTailConfig<Input>
+	tail?: ArgvTailBinding<Input>
 }
 
 /** Adjust only this mount. Supplying cli replaces the complete parameter layout. */
@@ -105,4 +105,9 @@ export type ArgvResolution<Ctx extends CommandContext = CommandContext, Output =
 	command: Command<any, Output, Ctx>
 	route: string
 	candidate: Record<string, unknown>
+}
+
+export interface ArgvRegistration extends Disposable {
+	readonly name: string
+	dispose(): void
 }

@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { generateDeployKey } from '@pluxel/core/vault'
+import { generateVaultDeployKey } from '@pluxel/core/vault'
 import { vitePreset } from '@pluxel/services/vite'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 import { chromium, expect } from 'playwright/test'
@@ -162,7 +162,7 @@ try {
 				/Invalid Vault age recipient|Runtime control operation failed/,
 			)
 			await expect(recipients).toHaveValue('invalid-age-public-key')
-			const { publicKey } = await generateDeployKey()
+			const { publicKey } = await generateVaultDeployKey()
 			const updatedRecipients = [previousRecipients, publicKey].filter(Boolean).join('\n')
 			await recipients.fill(updatedRecipients)
 			await button(page, '保存接收者').click()
@@ -206,8 +206,8 @@ try {
 	})
 	console.log('PASS Vault catalog, credentials, recipients, document lifetime and renderer failure')
 
-	const identity = await generateDeployKey()
-	const mismatched = await generateDeployKey()
+	const identity = await generateVaultDeployKey()
+	const mismatched = await generateVaultDeployKey()
 	await withVaultHost({ readonlyRecipient: identity.publicKey }, async ({ shell }) => {
 		const page = await browser.newPage(pageOptions)
 		try {

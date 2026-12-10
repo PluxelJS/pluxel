@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import {
 	resolveHostApplication,
 	prepareHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
 	type ResolvedHostApplication,
 	type PluginHost,
 	type PluginApplyReport,
@@ -43,7 +43,7 @@ import {
 	createViteDiagnostics,
 	createHostDiagnostics,
 } from './internal/update-error'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type Plugin, type PluginOption, type ViteDevServer } from 'vite'
 import {
 	createHostViteDriver,
@@ -62,7 +62,7 @@ import {
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
 } from './environment'
-import { hostSingletons } from './singletons'
+import { hostViteSingletons } from './singletons'
 import { attachHostVitePlugins, type HostViteCandidate, type HostViteCatalog } from './attachments'
 import {
 	emptyHostPluginControls,
@@ -85,13 +85,15 @@ export type HostViteOptions = Readonly<{
 }>
 
 class HostInitializationError extends Error {
+	override readonly name = 'HostInitializationError'
+	readonly code = 'host_initialization_failed'
 	constructor(cause: unknown) {
 		super('[host-vite] Host initialization failed', { cause })
 	}
 }
 
 /** Host Vite assembly owning one runner, source evaluator and candidate protocol. */
-export function host(options: HostViteOptions): PluginOption[] {
+export function hostVite(options: HostViteOptions): PluginOption[] {
 	for (const key of Object.keys(options))
 		if (!['entry', 'scripts', 'bindings', 'onUpdateSettled'].includes(key))
 			throw new TypeError(`[host-vite] unsupported ${key}`)
@@ -119,7 +121,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const moduleBytes = createHostModuleBytes()
 	let profile: HostViteProfile = 'development'
 	let translationsWatch: ReturnType<typeof createHostDependencyWatch> | undefined
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		environment: HOST_VITE_ENVIRONMENT,
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
 	})
@@ -136,7 +138,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	let sources: ReturnType<typeof createHostSourceEvaluator>
 	let active: PluginHost | undefined
 	let application: ResolvedHostApplication | undefined
-	let applicationFactory: HostApplicationFactory | undefined
+	let applicationFactory: NodeApplication | undefined
 	let fixedApplication: ResolvedHostApplication | undefined
 	let provenance = new Map<PluginConstructor, PluginCatalogProvenance>()
 	let controls = emptyHostPluginControls()
@@ -303,7 +305,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 		let restored = false
 		let replacement = false
 		let compensation: ResolvedHostApplication | undefined
-		let nextFactory: HostApplicationFactory | undefined
+		let nextFactory: NodeApplication | undefined
 		let nextFixed: ResolvedHostApplication | undefined
 		let lifecycle: PluginApplyReport | undefined
 		let updateError: RuntimeUpdateError | null = null
@@ -350,7 +352,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 					throw new TypeError(
 						'[host-vite] Application must default-export defineHostApplication(factory)',
 					)
-				nextFactory = namespace.default as HostApplicationFactory
+				nextFactory = namespace.default as NodeApplication
 				// Source-only changes reuse this Host's startup snapshot and fixed assembly.
 				// A re-evaluated application factory is a new assembly, including its closures.
 				const declared =
@@ -912,7 +914,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	}
 	return [
 		lifecycle,
-		hostSingletons(),
+		hostViteSingletons(),
 		hostEnvironment(),
 		moduleBytes.plugin,
 		...pipeline.plugins,

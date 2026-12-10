@@ -1,10 +1,6 @@
 import type { Context } from '@pluxel/core'
-import type { HostViteCandidate } from '@pluxel/host-vite'
-import {
-	resolveNodeModuleArtifactKey,
-	resolveNodeModuleBuildSignature,
-} from '@pluxel/rolldown/vite/declaration'
-import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/vite/node-module'
+import { NodeModuleHost } from '../node/token'
+import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/internal/node-artifact'
 import { watch, type FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -20,6 +16,14 @@ export type NodeArtifactCompilerOptions = Readonly<{
 	/** Watch and reconcile automatically for standalone hosts. Defaults to true. */
 	watch?: boolean
 }>
+
+/** Prepared Node artifacts are committed synchronously before their consumers are notified. */
+export type NodeArtifactCandidate = Readonly<{
+	commit(): undefined
+	afterCommit(): Promise<void>
+	rollback(): undefined
+}>
+
 type NodeModuleListener = {
 	onUpdate: (url: URL) => void | Promise<void>
 	onError: (error: unknown) => void
@@ -86,7 +90,7 @@ export class NodeArtifactCompiler {
 		return [...this.nodeEntries.values()].some((entry) => this.tracksEntry(entry, path))
 	}
 
-	async prepareCandidate(): Promise<HostViteCandidate> {
+	async prepareCandidate(): Promise<NodeArtifactCandidate> {
 		const candidates = await settleAll(
 			[...this.nodeEntries.values()].map(async (entry) => {
 				await entry.task
@@ -119,10 +123,11 @@ export class NodeArtifactCompiler {
 
 	async watchNodeModule(
 		declaration: NodeModuleDeclaration,
-		onUpdate: NodeModuleListener['onUpdate'],
-		onError: NodeModuleListener['onError'],
+		onUpdate: (url: URL) => void | Promise<void>,
+		onError: (error: unknown) => void,
 	): Promise<NodeModuleSourceSubscription> {
-		if (this.closeTask) throw new Error('[services/node/vite] Node artifact compiler is disposed')
+		const { resolveNodeModuleArtifactKey } = await import('@pluxel/rolldown/internal/node-artifact')
+		if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
 		const descriptor = readNodeModuleDeclaration(declaration)
 		const declarationFile = fileURLToPath(descriptor.moduleUrl)
 		const entryPath = normalize(fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl)))
@@ -131,7 +136,7 @@ export class NodeArtifactCompiler {
 			resolveNodeModuleArtifactKey(this.root, declarationFile, descriptor.entryPath)
 		let entry = this.nodeEntries.get(key)
 		if (entry && entry.entryPath !== entryPath) {
-			throw new Error(`[services/node/vite] Node module declaration key collision: ${key}`)
+			throw new Error(`[services/node] Node module declaration key collision: ${key}`)
 		}
 		if (!entry) {
 			entry = {
@@ -156,7 +161,7 @@ export class NodeArtifactCompiler {
 			if (!current.activeUrl) await this.reconcile(current)
 			const url = current.activeUrl
 			if (!this.isActive(current) || !url)
-				throw new Error(`[services/node/vite] Node module build produced no artifact: ${key}`)
+				throw new Error(`[services/node] Node module build produced no artifact: ${key}`)
 			listener.url = url
 			return { url, dispose }
 		} catch (error) {
@@ -214,7 +219,7 @@ export class NodeArtifactCompiler {
 	}
 
 	private async prepare(entry: NodeModuleCompileEntry): Promise<PreparedNodeModule> {
-		const tools = await import('@pluxel/rolldown/vite/node-module')
+		const tools = await import('@pluxel/rolldown/internal/node-artifact')
 		const analysis = await tools.analyzeNodeModuleSourceGraph(entry.entryPath, this.root)
 		const watchFiles = new Set([
 			...analysis.sourceFiles,
@@ -229,7 +234,12 @@ export class NodeArtifactCompiler {
 				...analysis.i18nProjects.flatMap((project) => project.watchRoots),
 			])
 		}
-		const sourceHash = this.computeNodeSourceHash(entry.key, analysis, tools.hashNodeModuleSources)
+		const hash = createHash('sha256')
+		hash.update('node-module-compiler:2')
+		hash.update(entry.key)
+		hash.update(tools.resolveNodeModuleBuildSignature({ minify: false }))
+		tools.hashNodeModuleSources(hash, analysis)
+		const sourceHash = hash.digest('hex').slice(0, 16)
 		const outFile = join(this.cacheDir, 'node', entry.key, `${sourceHash}.mjs`)
 		const url = pathToFileURL(outFile)
 		if (this.isActive(entry) && (entry.activeUrl?.href !== url.href || !existsSync(outFile))) {
@@ -364,19 +374,6 @@ export class NodeArtifactCompiler {
 		}
 	}
 
-	private computeNodeSourceHash(
-		key: string,
-		analysis: NodeModuleSourceAnalysis,
-		hashSources: typeof import('@pluxel/rolldown/vite/node-module').hashNodeModuleSources,
-	): string {
-		const hash = createHash('sha256')
-		hash.update('node-module-compiler:2')
-		hash.update(key)
-		hash.update(resolveNodeModuleBuildSignature({ minify: false }))
-		hashSources(hash, analysis)
-		return hash.digest('hex').slice(0, 16)
-	}
-
 	private async withNodeBuildSlot<T>(build: () => Promise<T>): Promise<T> {
 		if (this.activeNodeBuilds >= NODE_ARTIFACT_BUILD_CONCURRENCY) {
 			await new Promise<void>((resolveSlot) => this.nodeBuildWaiters.push(resolveSlot))
@@ -397,4 +394,43 @@ async function settleAll<T>(tasks: readonly Promise<T>[], message: string): Prom
 	if (errors.length === 1) throw errors[0]
 	if (errors.length > 1) throw new AggregateError(errors, message, { cause: errors[0] })
 	return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+}
+
+export interface NodeArtifactCompilerAttachment {
+	dispose(): Promise<void>
+}
+
+/** Attaches one shared source compiler to an installed NodeModules backend. The caller owns disposal. */
+export function attachNodeArtifactCompiler(
+	ctx: Context,
+	options: NodeArtifactCompilerOptions = {},
+): NodeArtifactCompilerAttachment {
+	const { dispose } = attachNodeSourceCompiler(ctx, options)
+	return Object.freeze({ dispose })
+}
+
+export function attachNodeSourceCompiler(
+	ctx: Context,
+	options: NodeArtifactCompilerOptions,
+	observe?: (paths: readonly string[]) => void,
+) {
+	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
+	const backend = ctx.root.service(NodeModuleHost)
+	if (backend.hasArtifactConfiguration)
+		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
+	const compiler = new NodeArtifactCompiler(ctx, options, observe)
+	const detach = backend.attachSourceBinder((declaration, onUpdate, onError) =>
+		compiler.watchNodeModule(declaration, onUpdate, onError),
+	)
+	let closeTask: Promise<void> | undefined
+	return {
+		compiler,
+		dispose: () => {
+			if (!closeTask) {
+				detach()
+				closeTask = compiler.dispose()
+			}
+			return closeTask
+		},
+	}
 }

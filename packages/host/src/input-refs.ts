@@ -1,26 +1,22 @@
-import type {
-	CompositeConfigSchema,
-	ConfigSchemaCarrier,
-	CONFIG_SCHEMA,
-	SecretInput,
-} from '@pluxel/core'
+import type { CompositeConfigSchema, SecretInput } from '@pluxel/core'
+import type { ConfigSchemaCarrier, CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { cloneConfigValue } from '@pluxel/core/internal'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 export class InputBindingError extends Error {
+	override readonly name = 'InputBindingError'
 	constructor(
 		readonly code:
-			| 'INVALID_BINDING'
-			| 'MISSING_INPUT'
-			| 'INVALID_INPUT'
-			| 'FILE_READ_FAILED'
-			| 'LITERAL_SECRET_IN_CONFIG'
-			| 'SECRET_IN_PLAINTEXT_CONFIG',
+			| 'invalid_binding'
+			| 'missing_input'
+			| 'invalid_input'
+			| 'file_read_failed'
+			| 'literal_secret_in_config'
+			| 'secret_in_plaintext_config',
 		message: string,
 		readonly path?: readonly string[],
 	) {
 		super(message)
-		this.name = 'InputBindingError'
 	}
 }
 
@@ -59,7 +55,7 @@ export type SecretValueRef<T = unknown> = Readonly<{ [INPUT_REF]: 'code'; value:
 export type InputValueRef = EnvValueRef | FileValueRef | SecretValueRef
 
 function invalid(message = 'Invalid external input declaration.'): never {
-	throw new InputBindingError('INVALID_BINDING', message)
+	throw new InputBindingError('invalid_binding', message)
 }
 
 function checkSource(

@@ -19,12 +19,14 @@ import { registerHostSingleton, HOST_VITE_ENVIRONMENT } from './environment'
 
 const directory = dirname(fileURLToPath(import.meta.url))
 
+export type HostViteSingletonsOptions = Readonly<{ packages?: readonly string[] }>
+
 /**
  * Pin Core/Host to this driver and explicitly selected packages to the application installation.
- * Use with host() or the Services Vite preset. Package names include exported subpaths.
+ * Use with hostVite() or the Services Vite preset. Package names include exported subpaths.
  * Omitted packages selects only Core/Host.
  */
-export function hostSingletons(options: Readonly<{ packages?: readonly string[] }> = {}): Plugin {
+export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plugin {
 	let shared = hostSharedPackages({ root: directory, packages: options.packages })
 	const packages = Object.freeze([...shared.keys()])
 	let root = directory

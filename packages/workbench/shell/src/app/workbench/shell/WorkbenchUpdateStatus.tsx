@@ -12,7 +12,7 @@ import {
 	Text,
 	Tooltip,
 } from '@mantine/core'
-import type { RuntimeUpdateSnapshot } from '@pluxel/services/management/client'
+import type { RuntimeUpdateSnapshot } from '@pluxel/host'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
 	IconAdjustmentsHorizontal,
@@ -80,7 +80,7 @@ function usePendingDeploymentCount(enabled: boolean): number {
 	const active = Boolean(enabled && client)
 	const query = useQuery({
 		queryKey: [...managementQueryKeys.configState(), 'pending'],
-		queryFn: () => client!.deployment.previewPendingPolicy(),
+		queryFn: () => client!.deployment.previewPendingDeployment(),
 		enabled: active,
 		staleTime: 15_000,
 		refetchOnWindowFocus: true,

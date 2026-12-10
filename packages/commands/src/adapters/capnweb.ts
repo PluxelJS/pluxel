@@ -7,7 +7,7 @@ import {
 	type CommandApiDirectory,
 	type CommandApiTree,
 } from '../static-api'
-import type { ReadonlyWire, Wire } from '../types'
+import type { ReadonlyWire, CommandWire } from '../types'
 import { isCommandResult } from '../internal/result'
 import { assertJsonValue } from '../internal/json'
 import { abortSignalFailure, isSignalError, linkAbortSignals } from '../internal/signal'
@@ -19,7 +19,7 @@ import {
 	type CommandFailure,
 } from '../failures'
 import { assertDataField } from './rpc-schema'
-import { rejected, type CommandMethodFailure } from './failure'
+import { rejected, type CommandDomainFailure } from './failure'
 import { createCommandManifest, manifestFromHashedEntries, type CommandManifest } from './manifest'
 
 export const commandDigestHeader = 'X-Pluxel-Command-Digest'
@@ -31,18 +31,20 @@ const wireChecks = {
 
 type RpcCommands<Tree extends CommandApiTree> = RpcTarget & {
 	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
-		? (input: Wire<Tree[Key]['input']>) => Promise<ReadonlyWire<Wire<Tree[Key]['output']>>>
+		? (
+				input: CommandWire<Tree[Key]['input']>,
+			) => Promise<ReadonlyWire<CommandWire<Tree[Key]['output']>>>
 		: Tree[Key] extends CommandApiTree
 			? RpcCommands<Tree[Key]> & Disposable
 			: never
 }
 
-export type CapnwebApi<Api extends CommandApi> =
+export type CapnwebCommandApi<Api extends CommandApi> =
 	Api extends CommandApi<infer Tree> ? RpcCommands<Tree> : never
 
 type CommandErrors<Tree extends CommandApiTree> = {
 	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
-		? CommandMethodFailure<Tree[Key]>
+		? CommandDomainFailure<Tree[Key]>
 		: Tree[Key] extends CommandApiTree
 			? CommandErrors<Tree[Key]>
 			: never
@@ -65,6 +67,10 @@ export type CommandSessionOptions<ContextEntry = unknown> = {
 	readonly onError?: (error: unknown) => void
 }
 
+export type CommandEndpointOptions<Discovery extends boolean = false> = {
+	readonly discovery?: Discovery
+}
+
 type DiscoveryApi = { describeCommands(): Promise<CommandManifest> }
 
 export type CommandEndpoint<Api extends CommandApi, Discovery extends boolean = false> = {
@@ -72,7 +78,7 @@ export type CommandEndpoint<Api extends CommandApi, Discovery extends boolean = 
 	openSession<ContextEntry>(
 		directory: CommandApiDirectory<ContextEntry>,
 		options?: CommandSessionOptions<NoInfer<ContextEntry>>,
-	): CapnwebApi<Api> & (Discovery extends true ? DiscoveryApi : {}) & Disposable
+	): CapnwebCommandApi<Api> & (Discovery extends true ? DiscoveryApi : {}) & Disposable
 }
 
 function unavailable(): Error {
@@ -203,10 +209,7 @@ class Session<ContextEntry> {
 export async function createCommandEndpoint<
 	Api extends CommandApi,
 	const Discovery extends boolean = false,
->(
-	api: Api,
-	options?: { readonly discovery?: Discovery },
-): Promise<CommandEndpoint<Api, Discovery>> {
+>(api: Api, options?: CommandEndpointOptions<Discovery>): Promise<CommandEndpoint<Api, Discovery>> {
 	const discover = options?.discovery === true
 	const manifest = await createCommandManifest(api)
 	type TargetState = { readonly session: Session<unknown>; readonly signal: AbortSignal }

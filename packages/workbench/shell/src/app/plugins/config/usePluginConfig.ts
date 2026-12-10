@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { type PluginNodeAddress } from '@pluxel/core'
 import type {
-	ConfigPresentationPlanV3,
+	ConfigPresentationPlan,
 	ConfigResultOk,
 	ConfigResultErr,
 } from '@pluxel/services/management/client'
@@ -10,7 +10,7 @@ import { useRuntimeManagementClient, type RuntimeManagementClient } from '../../
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../../managementQuery'
 
-export type PluginConfigSection = ConfigPresentationPlanV3['sections'][number]
+export type PluginConfigSection = ConfigPresentationPlan['sections'][number]
 export type PluginConfigSnapshot =
 	| ConfigResultOk
 	| Extract<ConfigResultErr, { code: 'validation_failed' }>

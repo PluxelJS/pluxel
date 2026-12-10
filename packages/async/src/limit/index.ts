@@ -1,8 +1,10 @@
 /** A task was submitted after its limiter closed admission. */
 export class LimiterClosedError extends Error {
+	override readonly name = 'LimiterClosedError'
+	readonly code = 'limiter_closed'
+
 	constructor() {
 		super('limit: cannot submit work to a closed limiter')
-		this.name = 'LimiterClosedError'
 	}
 }
 
@@ -11,12 +13,12 @@ export interface LimitOptions {
 	readonly concurrency: number
 }
 
-export interface RunOptions {
+export interface LimitRunOptions {
 	/** Cancels queued work; running work must cooperate and retains its slot until settled. */
 	readonly signal?: AbortSignal
 }
 
-export interface TaskContext {
+export interface LimitTaskContext {
 	readonly signal: AbortSignal
 }
 
@@ -26,14 +28,18 @@ export interface Limiter {
 	/** Live number of tasks waiting for a slot. */
 	readonly pendingCount: number
 	/** Admit lazy work in FIFO order. Callbacks start in a microtask, never inline. */
-	run<T>(task: (context: TaskContext) => T, options?: RunOptions): Promise<Awaited<T>>
+	run<T>(task: (context: LimitTaskContext) => T, options?: LimitRunOptions): Promise<Awaited<T>>
 	/** Stop admission and wait for all admitted work, including queued work. Never rejects. */
 	close(): Promise<void>
 }
 
 export interface KeyedLimiter<K> {
 	/** Each key has an independent FIFO and concurrency budget. Keys use Map equality. */
-	run<T>(key: K, task: (context: TaskContext) => T, options?: RunOptions): Promise<Awaited<T>>
+	run<T>(
+		key: K,
+		task: (context: LimitTaskContext) => T,
+		options?: LimitRunOptions,
+	): Promise<Awaited<T>>
 	/** Stop admission across all keys and gracefully drain admitted work. Never rejects. */
 	close(): Promise<void>
 }
@@ -97,7 +103,7 @@ function createLimiter(concurrency: number, onIdle: () => void): Limiter {
 		get pendingCount() {
 			return pending
 		},
-		run<T>(task: (context: TaskContext) => T, options?: RunOptions): Promise<Awaited<T>> {
+		run<T>(task: (context: LimitTaskContext) => T, options?: LimitRunOptions): Promise<Awaited<T>> {
 			if (closed) return Promise.reject(new LimiterClosedError())
 			if (typeof task !== 'function')
 				return Promise.reject(new TypeError('limit: task must be a function'))

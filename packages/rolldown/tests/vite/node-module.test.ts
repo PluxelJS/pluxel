@@ -8,7 +8,7 @@ import {
 	analyzeNodeModuleSourceGraph,
 	buildNodeModule,
 	resolveNodeModuleNativeResiduals,
-} from '../../src/plugin-artifact/node-module.ts'
+} from '../../src/artifacts/node-module.ts'
 
 // Native bridges use Node's require conditions, outside the test runner's module resolver.
 async function resolveNativeResidualsInNode(entryPath: string, root: string) {
@@ -19,7 +19,7 @@ async function resolveNativeResidualsInNode(entryPath: string, root: string) {
 			import.meta.resolve('tsx'),
 			'--input-type=module',
 			'-e',
-			`import { resolveNodeModuleNativeResiduals } from ${JSON.stringify(new URL('../../src/plugin-artifact/node-module.ts', import.meta.url).href)};
+			`import { resolveNodeModuleNativeResiduals } from ${JSON.stringify(new URL('../../src/artifacts/node-module.ts', import.meta.url).href)};
 process.stdout.write(JSON.stringify(await resolveNodeModuleNativeResiduals(${JSON.stringify(entryPath)}, ${JSON.stringify(root)})));`,
 		],
 		{ cwd: root, timeout: 10_000 },

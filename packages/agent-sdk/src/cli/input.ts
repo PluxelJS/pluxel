@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 const MAX_JSON_BYTES = 1024 * 1024
 
 export class CliInputError extends Error {
+	override readonly name = 'CliInputError'
 	constructor(
 		readonly code: 'invalid_input' | 'input_too_large',
 		message: string,

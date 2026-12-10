@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url'
-import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
+import { findPluginSources, inspectPlugin } from '@pluxel/agent-sdk'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const plugins = await findPlugins(['./src/showcase'], {
+const plugins = await findPluginSources(['./src/showcase'], {
 	root,
 	application: { root: '.', entry: 'src/app.ts' },
 })

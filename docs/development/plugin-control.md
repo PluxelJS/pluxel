@@ -11,7 +11,7 @@ Host 脚本用 `plugin.config.get()` 读取保存输入、覆盖来源、有效�
 
 ## 按需浏览业务接口
 
-在作者侧用 Node 打开含 `manifest.json` 的目录。查询一次构建交付的插件和服务时，传 `dist/control`。查询目标 Host 已接纳的材料时，调用 `syncPluginControl`，把返回的 `snapshotRoot` 直接传给 `openControl`。按包或 definition 筛选的快照包含当次选中的定义。终端命令 `pluxel agent sync-control` 返回同一目录。
+在作者侧用 Node 打开含 `manifest.json` 的目录。查询一次构建交付的插件和服务时，传 `dist/control`。查询目标 Host 已接纳的材料时，调用 `syncControl`，把返回的 `snapshotRoot` 直接传给 `openControl`。按包或 definition 筛选的快照包含当次选中的定义。终端命令 `pluxel agent sync-control` 返回同一目录。
 
 新构建会在 control 根目录生成 `catalog.json`。打开目录后，`control.plugins` 和 `control.services` 的条目包含 `reference`、实际导出名、公开成员名和已有的类说明。插件条目标出 `hasConfig`，服务条目标出访问范围 `access`。知道方法名时可直接筛选，再把选中条目的 `reference` 传给接口查询。
 
@@ -90,9 +90,9 @@ import type {
 要在一个 Node 脚本里同步开发实例并检查当次结果，可以打开返回的快照。对同一 `out` 再做一次不同的筛选后，仍能打开之前的 `snapshotRoot`。该目录上的 `inspectPlugin`、`inspectService` 给出的导入语句固定到对应快照。[从 Node 连接现有 Host](./agent-sdk.md#从-node-连接现有-host)
 
 ```js
-import { openControl, syncPluginControl } from '@pluxel/agent-sdk'
+import { openControl, syncControl } from '@pluxel/agent-sdk'
 
-const { snapshotRoot } = await syncPluginControl({ target: { root: '.' }, out: '.pluxel/control' })
+const { snapshotRoot } = await syncControl({ target: { root: '.' }, out: '.pluxel/control' })
 using control = await openControl(snapshotRoot)
 console.log(control.plugins.map((plugin) => plugin.reference))
 ```
@@ -173,7 +173,7 @@ const { get, patch } = config
 
 [包管理器](../plugins/package-manager.md)将安装结果发布到配置的目录来源。Vite 接纳相应 HMR 批次后，新 definition 进入当前 catalog；Native 运行时按其 `next-start` 规则在下次启动加载。安装回执、Host 接纳和插件启动分别核对。
 
-使用 `sdk.plugins.list({ packageName })` 定向发现包中的节点，已知完整 definition 时使用 `{ definition }`；已有节点地址则直接 `sdk.plugin(address)`。成功值为 `{ nodes, catalogRevision, runtimeStateRevision, nextCursor }`。列表包括已接纳但尚未启动的 default 节点、已配置的 forks，以及仍被配置引用的不可用节点。以下脚本返回指定包的一页可用插件：
+使用 `sdk.plugins.list({ packageName })` 定向发现包中的节点，已知完整 definition 时使用 `{ definition }`；已有节点地址则直接 `sdk.plugin(address)`。成功值为 `{ nodes, catalogRevision, policyRevision, nextCursor }`。列表包括已接纳但尚未启动的 default 节点、已配置的 forks，以及仍被配置引用的不可用节点。以下脚本返回指定包的一页可用插件：
 
 ```ts
 import type { Script } from '@pluxel/agent-sdk/host'

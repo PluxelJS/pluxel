@@ -1,4 +1,5 @@
-import type { HostConfigMutation } from '@pluxel/host/embedded'
+import type { PluginConfigChange } from '@pluxel/core'
+
 import { Button, Group, Text } from '@mantine/core'
 import { useSelector } from '@tanstack/react-form'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -6,7 +7,7 @@ import {
 	AutoForm,
 	buildEditableConfigPatch,
 	prepareEditableConfigFields,
-	useAutoFormCtx,
+	useAutoFormContext,
 	type AutoFormOptions,
 } from 'valibot-form/web'
 import type { RuleKey } from '../../src/rules'
@@ -25,7 +26,7 @@ function ConfigActions({
 	busy: boolean
 	restore: (acknowledge: (raw: Record<string, unknown>) => void) => void
 }) {
-	const { form, reset } = useAutoFormCtx()
+	const { form, reset } = useAutoFormContext()
 	const dirty = useSelector(form.store, (state) => {
 		if (!state.isDirty) return false
 		const patch = buildEditableConfigPatch(incoming.fields, state.values, baseline.saved)
@@ -91,7 +92,7 @@ export function ConfigEditor({
 	}, [])
 	const commit = useCallback(
 		async (
-			change: HostConfigMutation | undefined,
+			change: PluginConfigChange | undefined,
 			acknowledge: (raw: Record<string, unknown>) => void,
 		) => {
 			if (writing.current) return
@@ -137,7 +138,7 @@ export function ConfigEditor({
 	)
 
 	return (
-		<AutoForm fields={fields} formOpts={options}>
+		<AutoForm fields={fields} formOptions={options}>
 			<fieldset disabled={busy} className="config-fields">
 				<AutoForm.Fields />
 				<ConfigActions

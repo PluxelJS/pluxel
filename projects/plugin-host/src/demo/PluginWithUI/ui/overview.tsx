@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Code, Group, Stack, Text, Title } from '@mantine/core'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { DemoIdentity, DemoProvider, DemoSnapshot } from './shared'
 import { incrementCounter, overviewScope, overviewSnapshot, resetCounter } from './overview.scope'
 
@@ -12,7 +12,7 @@ function Overview() {
 	)
 }
 
-function OverviewContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) {
+function OverviewContent({ host }: Readonly<{ host: WorkbenchShellFacade }>) {
 	const snapshotQuery = overviewSnapshot.useQuery()
 	const incrementMutation = incrementCounter.useMutation()
 	const resetMutation = resetCounter.useMutation()

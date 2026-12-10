@@ -28,7 +28,7 @@ export function decodeBytes(base64: string): Uint8Array {
 }
 
 function invalid(): never {
-	throw new VaultError('INVALID_FORMAT', 'Invalid Vault release record or format.')
+	throw new VaultError('invalid_format', 'Invalid Vault release record or format.')
 }
 
 function allowsFields(row: object, fields: readonly string[]): boolean {
@@ -123,12 +123,12 @@ export async function sealVault(
 	recipients: readonly string[],
 ): Promise<Uint8Array> {
 	if (!Array.isArray(records) || !Array.isArray(recipients) || recipients.length === 0)
-		throw new VaultError('INVALID_CONFIG', 'Vault sealing requires records and age recipients.')
+		throw new VaultError('invalid_config', 'Vault sealing requires records and age recipients.')
 	let estimatedBytes = 0
 	const budget = <T>(row: T): T => {
 		estimatedBytes += JSON.stringify(row).length + 1
 		if (estimatedBytes > MAX_RELEASE_PLAIN_BYTES)
-			throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+			throw new VaultError('invalid_format', 'Vault release exceeds 16 MiB.')
 		return row
 	}
 	const release = {
@@ -174,10 +174,10 @@ export async function sealVault(
 	const bytes = new TextEncoder().encode(JSON.stringify(release))
 	try {
 		if (bytes.byteLength > MAX_RELEASE_PLAIN_BYTES)
-			throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+			throw new VaultError('invalid_format', 'Vault release exceeds 16 MiB.')
 		const ciphertext = await encryptAge(recipients, bytes)
 		if (ciphertext.length > MAX_RELEASE_CIPHER_BYTES)
-			throw new VaultError('INVALID_FORMAT', 'Vault ciphertext exceeds size limit.')
+			throw new VaultError('invalid_format', 'Vault ciphertext exceeds size limit.')
 		return ciphertext
 	} finally {
 		bytes.fill(0)
@@ -191,10 +191,10 @@ export async function openRelease(
 ): Promise<ReleaseData> {
 	const identities = parseAgeIdentities(identity)
 	if (identities.length === 0)
-		throw new VaultError('MISSING_IDENTITY', 'Vault release needs a deployment identity.')
+		throw new VaultError('missing_identity', 'Vault release needs a deployment identity.')
 	await ageRecipients(identities)
 	if (!(ciphertext instanceof Uint8Array) || ciphertext.byteLength > MAX_RELEASE_CIPHER_BYTES)
-		throw new VaultError('INVALID_FORMAT', 'Vault ciphertext exceeds size limit.')
+		throw new VaultError('invalid_format', 'Vault ciphertext exceeds size limit.')
 	const { Decrypter } = await import('age-encryption')
 	const dec = new Decrypter()
 	let plain: Uint8Array
@@ -202,7 +202,7 @@ export async function openRelease(
 		for (const key of identities) dec.addIdentity(key)
 		plain = await dec.decrypt(ciphertext)
 	} catch (cause) {
-		throw new VaultError('DECRYPT_FAILED', 'Cannot open Vault release with supplied identity.', {
+		throw new VaultError('decrypt_failed', 'Cannot open Vault release with supplied identity.', {
 			cause,
 		})
 	}
@@ -213,8 +213,8 @@ export async function openRelease(
 			metadata,
 		)
 	} catch (cause) {
-		if (cause instanceof VaultError && cause.code === 'INVALID_FORMAT') throw cause
-		throw new VaultError('INVALID_FORMAT', 'Invalid Vault release data.')
+		if (cause instanceof VaultError && cause.code === 'invalid_format') throw cause
+		throw new VaultError('invalid_format', 'Invalid Vault release data.')
 	} finally {
 		plain.fill(0)
 	}

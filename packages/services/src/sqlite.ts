@@ -3,22 +3,26 @@ import {
 	freezeDatabaseDefinition,
 	databaseSchema,
 	type DatabaseArtifact,
-	type DatabaseEvolution,
-	type DatabaseSchema,
+	type DatabaseEvolutionMode,
 } from './database/artifact'
 import { bindDatabaseOwner, runDatabaseOperation } from './database/owner'
-import type { DriverDatabase, PluginDatabaseHandle } from './database/sqlite/handle'
+import type { DriverDatabase, SqliteDatabaseHandle } from './database/sqlite/handle'
 
-export type { DatabaseEvolution } from './database/artifact'
-export type { PluginDatabaseHandle } from './database/sqlite/handle'
+export declare namespace Sqlite {
+	export interface Definition<Schema extends Record<string, unknown> = Record<string, unknown>> {
+		readonly dialect: 'sqlite'
+		readonly schema: Schema
+		readonly evolution: Evolution
+	}
 
-export type DatabaseDefinition<Schema extends Record<string, unknown> = Record<string, unknown>> =
-	DatabaseSchema<'sqlite', Schema>
+	export type Handle<Db extends Definition = Definition> = SqliteDatabaseHandle<Db>
+	export type Evolution = DatabaseEvolutionMode
+}
 
-export function defineDatabase<const Schema extends Record<string, unknown>>(input: {
+export function defineSqliteDatabase<const Schema extends Record<string, unknown>>(input: {
 	schema: Schema
-	evolution?: DatabaseEvolution
-}): DatabaseDefinition<Schema> {
+	evolution?: Sqlite.Evolution
+}): Sqlite.Definition<Schema> {
 	const definition = databaseSchema('sqlite', input)
 	return freezeDatabaseDefinition(definition, arguments[1])
 }
@@ -27,15 +31,15 @@ export function defineDatabase<const Schema extends Record<string, unknown>>(inp
 export abstract class Sqlite {
 	static readonly access = 'owner' as const
 
-	abstract use<Definition extends DatabaseDefinition>(
+	abstract use<Definition extends Sqlite.Definition>(
 		definition: Definition,
-	): Promise<PluginDatabaseHandle<Definition>>
+	): Promise<Sqlite.Handle<Definition>>
 }
 
 /** Open a database for one plugin owner and its migration history. */
 export type SqliteDriver = <Schema extends Record<string, unknown>>(
 	ownerId: string,
-	definition: DatabaseDefinition<Schema>,
+	definition: Sqlite.Definition<Schema>,
 	artifact: DatabaseArtifact,
 ) => Promise<{
 	db: DriverDatabase<Schema>
@@ -50,9 +54,9 @@ export function sqlite(open: SqliteDriver): HostService {
 		create(owner) {
 			const acquire = bindDatabaseOwner(owner, 'sqlite')
 			return Object.freeze({
-				use<Definition extends DatabaseDefinition>(
+				use<Definition extends Sqlite.Definition>(
 					definition: Definition,
-				): Promise<PluginDatabaseHandle<Definition>> {
+				): Promise<Sqlite.Handle<Definition>> {
 					return acquire(definition, async (ownerId, artifact) => {
 						const { db, close, supportsInteractiveTransactions } = await open<Definition['schema']>(
 							ownerId,

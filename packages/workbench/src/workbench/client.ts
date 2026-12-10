@@ -46,10 +46,8 @@ export {
 } from './opened-entry.ts'
 export {
 	consumeWorkbenchValue,
-	WorkbenchPortableValueError,
+	type WorkbenchResolvedPortableValue,
 	type WorkbenchSnapshot,
-	type WorkbenchPortableValue,
-	type WorkbenchPortableValueErrorCode,
 } from './portable-value.ts'
 
 type DisposableValue = Readonly<{ [Symbol.dispose](): void }>
@@ -708,7 +706,6 @@ export type {
 	WorkbenchReadyFederatedLayoutEntry,
 	WorkbenchUnavailableFederatedLayoutEntry,
 	WorkbenchLayout,
-	WorkbenchEntryLink,
 	WorkbenchLayoutEntry,
 	WorkbenchLayoutInput,
 	WorkbenchLayoutTarget,

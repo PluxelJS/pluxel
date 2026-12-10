@@ -9,17 +9,19 @@ import { CommandDirectory } from './pluxel/directory'
 
 export { Commands, type CommandInvocationEvent } from './pluxel/service'
 export {
-	commandSpec,
+	defineCommandSpec,
 	definePluginCommands,
 	type CommandDef,
 	type CommandGroup,
 	type CommandSpec,
 } from './pluxel/definition'
 export { defineCommandApi } from './pluxel/api'
+export type { CommandApi } from './static-api'
+export type { PublishedCommandDescriptor } from './types'
 export { defineCallContext, type CallContextKey, type CallContextEntry } from '@pluxel/core'
-export type { HostCommandCall, HostCommandContext } from './pluxel/context'
+export type { HostCommandCallOptions, HostCommandContext } from './pluxel/context'
 export type {
-	CommandTarget,
+	CommandAddress,
 	HostCommandDescriptor,
 	CommandCatalogSnapshot,
 } from './pluxel/directory'
@@ -43,10 +45,12 @@ export {
 	type CommandFailure,
 } from './failures'
 
-/** Install one definition-scoped catalog published by the Core lifecycle transaction. */
-export function commands(options?: {
+export interface CommandsOptions {
 	readonly onInvoke?: (event: CommandInvocationEvent) => void | Promise<void>
-}): Readonly<{
+}
+
+/** Install one definition-scoped catalog published by the Core lifecycle transaction. */
+export function commands(options?: CommandsOptions): Readonly<{
 	name: 'Commands'
 	provides: readonly ServiceInstallation[]
 	lifecycle(root: RootContext): CorePluginLifecycleHooks

@@ -1,12 +1,29 @@
-export class JsonValueError extends TypeError {
-	readonly path: Array<string | number>
-	readonly reason: string
+const invalidJsonMessages = {
+	nesting_limit_exceeded: 'nesting limit exceeded',
+	sparse_array: 'sparse array',
+	invalid_array_item: 'accessor or non-enumerable item',
+	symbol_property: 'symbol-keyed property',
+	invalid_property: 'accessor or non-enumerable property',
+	symbol_array_property: 'symbol-keyed array property',
+	non_index_array_property: 'non-index array property',
+	non_finite_number: 'non-finite number',
+	bigint: 'bigint',
+	function: 'function',
+	symbol: 'symbol',
+	undefined: 'undefined',
+	non_plain_object: 'non-plain object',
+	cyclic_reference: 'cyclic reference',
+} as const
 
-	constructor(reason: string, path: Array<string | number>) {
-		super(`Value at ${formatPath(path)} is not valid JSON: ${reason}`)
-		this.name = 'JsonValueError'
-		this.path = path
-		this.reason = reason
+export class JsonValueError extends TypeError {
+	override readonly name = 'JsonValueError'
+	readonly code = 'non_json_value'
+
+	constructor(
+		readonly reason: keyof typeof invalidJsonMessages,
+		readonly path: Array<string | number>,
+	) {
+		super(`Value at ${formatPath(path)} is not valid JSON: ${invalidJsonMessages[reason]}`)
 	}
 }
 
@@ -85,7 +102,7 @@ function walk(
 	checks?: JsonChecks,
 ): unknown {
 	if (path.length > (checks?.maxDepth ?? maxJsonDepth))
-		throw new JsonValueError('nesting limit exceeded', path)
+		throw new JsonValueError('nesting_limit_exceeded', path)
 	assertPrimitive(value, path)
 	if (value === null || typeof value !== 'object') return value
 	enter(value, path, ancestors)
@@ -94,9 +111,9 @@ function walk(
 			const output: unknown[] = copy ? [] : value
 			for (let index = 0; index < value.length; index += 1) {
 				const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
-				if (!descriptor) throw new JsonValueError('sparse array', [...path, index])
+				if (!descriptor) throw new JsonValueError('sparse_array', [...path, index])
 				if (!descriptor.enumerable || !('value' in descriptor)) {
-					throw new JsonValueError('accessor or non-enumerable item', [...path, index])
+					throw new JsonValueError('invalid_array_item', [...path, index])
 				}
 				const current = walk(
 					descriptor.value,
@@ -116,11 +133,11 @@ function walk(
 		for (const key of Reflect.ownKeys(value)) {
 			if (typeof key !== 'string') {
 				if (ignoreSymbols) continue
-				throw new JsonValueError('symbol-keyed property', path)
+				throw new JsonValueError('symbol_property', path)
 			}
 			const descriptor = Object.getOwnPropertyDescriptor(value, key)!
 			if (!descriptor.enumerable || !('value' in descriptor)) {
-				throw new JsonValueError('accessor or non-enumerable property', [...path, key])
+				throw new JsonValueError('invalid_property', [...path, key])
 			}
 			checks?.onKey?.(key, path)
 			const current = walk(descriptor.value, [...path, key], ancestors, copy, ignoreSymbols, checks)
@@ -148,39 +165,34 @@ function assertArrayKeys(
 		if (key === 'length') continue
 		if (typeof key === 'symbol') {
 			if (ignoreSymbols) continue
-			throw new JsonValueError('symbol-keyed array property', path)
+			throw new JsonValueError('symbol_array_property', path)
 		}
 		const index = Number(key)
 		if (!Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key) {
-			throw new JsonValueError('non-index array property', [...path, key])
+			throw new JsonValueError('non_index_array_property', [...path, key])
 		}
 	}
 }
 
 function assertPrimitive(value: unknown, path: Array<string | number>): void {
-	if (typeof value === 'number' && !Number.isFinite(value)) {
-		throw new JsonValueError('non-finite number', path)
+	const type = typeof value
+	if (type === 'number' && !Number.isFinite(value)) {
+		throw new JsonValueError('non_finite_number', path)
 	}
-	if (
-		value !== null &&
-		typeof value !== 'object' &&
-		typeof value !== 'string' &&
-		typeof value !== 'number' &&
-		typeof value !== 'boolean'
-	) {
-		throw new JsonValueError(typeof value, path)
+	if (type === 'bigint' || type === 'function' || type === 'symbol' || type === 'undefined') {
+		throw new JsonValueError(type, path)
 	}
 }
 
 function assertPlainObject(value: object, path: Array<string | number>): void {
 	const prototype = Object.getPrototypeOf(value)
 	if (prototype !== Object.prototype && prototype !== null) {
-		throw new JsonValueError('non-plain object', path)
+		throw new JsonValueError('non_plain_object', path)
 	}
 }
 
 function enter(value: object, path: Array<string | number>, ancestors: WeakSet<object>): void {
-	if (ancestors.has(value)) throw new JsonValueError('cyclic reference', path)
+	if (ancestors.has(value)) throw new JsonValueError('cyclic_reference', path)
 	ancestors.add(value)
 }
 

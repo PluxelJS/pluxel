@@ -5,11 +5,8 @@ import {
 	type PluginDefinitionAddress,
 	type PluginEntryAddress,
 } from '@pluxel/core'
-import type {
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
-	PluginStatusSnapshot,
-} from '@pluxel/services/management/client'
+import type { PluginExecutionSnapshot, PluginRecentUpdateSnapshot } from '@pluxel/host'
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 
 export type PluginPresentationTone = 'blue' | 'cyan' | 'gray' | 'orange' | 'red' | 'teal' | 'yellow'
 

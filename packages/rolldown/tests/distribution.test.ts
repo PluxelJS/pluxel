@@ -10,7 +10,7 @@ import {
 	createDistributionDsseEnvelope,
 	createDistributionManifest,
 	createDistributionStatement,
-	createDssePreAuthenticationEncoding,
+	createDistributionDssePreAuthenticationEncoding,
 	correlateDistribution,
 	DISTRIBUTION_DSSE_PAYLOAD_TYPE,
 	DISTRIBUTION_ENVELOPE_FILE,
@@ -31,7 +31,7 @@ afterEach(async () => {
 
 describe('@pluxel/rolldown/distribution', () => {
 	it('creates a byte-identical manifest and compares the complete artifact set', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		await writeFile(join(root, 'app.mjs'), 'export const app = true\n')
 		await writeFile(join(root, 'empty'), '')
 		await symlink('app.mjs', join(root, 'current-app'))
@@ -51,37 +51,37 @@ describe('@pluxel/rolldown/distribution', () => {
 		])
 		await expect(inspectDistribution(root)).resolves.toMatchObject({
 			ok: true,
-			code: 'INTACT',
+			code: 'intact',
 			differences: [],
 		})
 
 		await writeFile(join(root, 'app.mjs'), 'export const app = false\n')
 		await expect(inspectDistribution(root)).resolves.toMatchObject({
 			ok: false,
-			code: 'ARTIFACT_MISMATCH',
+			code: 'artifact_mismatch',
 			differences: [expect.objectContaining({ kind: 'changed', path: 'app.mjs' })],
 		})
 	})
 
 	it('rejects escaping and circular symlinks', async () => {
-		const escaping = await createFixture()
+		const escaping = await createMemoryFixture()
 		await symlink('../outside', join(escaping, 'escape'))
 		await expect(createDistributionManifest(escaping)).rejects.toThrow('escapes')
 
-		const circular = await createFixture()
+		const circular = await createMemoryFixture()
 		await symlink('loop', join(circular, 'loop'))
 		await expect(createDistributionManifest(circular)).rejects.toThrow('cycle')
 	})
 
 	it.runIf(process.platform !== 'win32')('rejects portable case-fold path collisions', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		await writeFile(join(root, 'Artifact'), 'a')
 		await writeFile(join(root, 'artifact'), 'b')
 		await expect(createDistributionManifest(root)).rejects.toThrow('case-insensitive')
 	})
 
 	it.runIf(process.platform !== 'win32')('rejects special filesystem entries', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		const socketPath = join(root, 'runtime.sock')
 		const server = createServer()
 		await new Promise<void>((resolve, reject) => {
@@ -96,7 +96,7 @@ describe('@pluxel/rolldown/distribution', () => {
 	})
 
 	it('verifies a real Ed25519 DSSE signature and reports stable failure codes', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		await writeFile(join(root, 'app.mjs'), 'export const app = true\n')
 		await createDistributionManifest(root)
 		const manifestPath = join(root, DISTRIBUTION_MANIFEST_FILE)
@@ -111,7 +111,7 @@ describe('@pluxel/rolldown/distribution', () => {
 		const keyid = fingerprintDistributionKey(publicKey)
 		const signature = sign(
 			null,
-			createDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
+			createDistributionDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
 			privateKey,
 		).toString('base64')
 		const envelope = createDistributionDsseEnvelope(statement, [{ keyid, sig: signature }])
@@ -121,7 +121,7 @@ describe('@pluxel/rolldown/distribution', () => {
 		)
 
 		await expect(verifyDistribution(root, [publicKey])).resolves.toMatchObject({
-			code: 'VERIFIED',
+			code: 'verified',
 			claims,
 			trustedKeyFingerprint: keyid,
 		})
@@ -130,23 +130,23 @@ describe('@pluxel/rolldown/distribution', () => {
 		)
 		const stranger = generateKeyPairSync('ed25519').publicKey
 		await expect(verifyDistribution(root, [stranger])).resolves.toMatchObject({
-			code: 'SIGNATURE_UNTRUSTED',
+			code: 'signature_untrusted',
 		})
 
 		await writeFile(manifestPath, Buffer.concat([manifestBytes, Buffer.from('\n')]))
 		await expect(verifyDistribution(root, [publicKey])).resolves.toMatchObject({
-			code: 'SUBJECT_MISMATCH',
+			code: 'subject_mismatch',
 		})
 		await writeFile(manifestPath, manifestBytes)
 		await writeFile(join(root, 'app.mjs'), 'tampered\n')
 		await expect(verifyDistribution(root, [publicKey])).resolves.toMatchObject({
-			code: 'ARTIFACT_MISMATCH',
+			code: 'artifact_mismatch',
 			differences: [expect.objectContaining({ kind: 'changed', path: 'app.mjs' })],
 		})
 	})
 
 	it('distinguishes invalid signatures from unsupported trusted key algorithms', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		await writeFile(join(root, 'app.mjs'), 'export const app = true\n')
 		await createDistributionManifest(root)
 		const manifestBytes = await readFile(join(root, DISTRIBUTION_MANIFEST_FILE))
@@ -162,14 +162,14 @@ describe('@pluxel/rolldown/distribution', () => {
 			),
 		)
 		await expect(verifyDistribution(root, [ed25519.publicKey])).resolves.toMatchObject({
-			code: 'ATTESTATION_INVALID',
+			code: 'attestation_invalid',
 		})
 
 		const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
 		const rsaKeyid = fingerprintDistributionKey(rsa.publicKey)
 		const rsaSignature = sign(
 			'sha256',
-			createDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
+			createDistributionDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
 			rsa.privateKey,
 		).toString('base64')
 		await writeFile(
@@ -179,12 +179,12 @@ describe('@pluxel/rolldown/distribution', () => {
 			),
 		)
 		await expect(verifyDistribution(root, [rsa.publicKey])).resolves.toMatchObject({
-			code: 'ATTESTATION_UNSUPPORTED',
+			code: 'attestation_unsupported',
 		})
 	})
 
 	it('creates one inert delivery marker and correlates only token equality', async () => {
-		const root = await createFixture()
+		const root = await createMemoryFixture()
 		const privateRoot = await createTemporaryRoot('pluxel-private-')
 		const recordOut = join(privateRoot, 'delivery-record.json')
 		const record = await markDistribution({
@@ -196,14 +196,14 @@ describe('@pluxel/rolldown/distribution', () => {
 
 		await expect(correlateDistribution({ root, deliveryRecord: record })).resolves.toEqual({
 			reportVersion: 1,
-			code: 'DELIVERY_MARK_MATCH',
+			code: 'delivery_mark_match',
 		})
 		await expect(
 			correlateDistribution({
 				root,
 				deliveryRecord: { ...record, token: 'A'.repeat(43) },
 			}),
-		).resolves.toEqual({ reportVersion: 1, code: 'DELIVERY_MARK_NONE' })
+		).resolves.toEqual({ reportVersion: 1, code: 'delivery_mark_none' })
 		await expect(
 			correlateDistribution({
 				root,
@@ -225,7 +225,7 @@ describe('@pluxel/rolldown/distribution', () => {
 	it.runIf(process.platform !== 'win32')(
 		'rejects private delivery record paths that alias into the distribution',
 		async () => {
-			const root = await createFixture()
+			const root = await createMemoryFixture()
 			const privateRoot = await createTemporaryRoot('pluxel-private-alias-')
 			const alias = join(privateRoot, 'distribution')
 			await symlink(root, alias, 'dir')
@@ -240,7 +240,7 @@ describe('@pluxel/rolldown/distribution', () => {
 	)
 })
 
-async function createFixture(): Promise<string> {
+async function createMemoryFixture(): Promise<string> {
 	const root = await createTemporaryRoot('pluxel-distribution-')
 	await writeFile(
 		join(root, 'pluxel-deployment.json'),

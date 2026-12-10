@@ -6,7 +6,7 @@ import {
 	runScript,
 	getScriptResult,
 	cancelScript,
-	syncPluginControl,
+	syncControl,
 	listHosts,
 	HostClientError,
 } from '@pluxel/agent-sdk'
@@ -67,7 +67,7 @@ it('retains structured failure facts through a socket response and the public cl
 		},
 	})
 	await expect(
-		syncPluginControl({ target: dev.target, out: join(dev.root, 'control') }),
+		syncControl({ target: dev.target, out: join(dev.root, 'control') }),
 	).rejects.toMatchObject({
 		code: 'typecheck_failed',
 		failure: facts,

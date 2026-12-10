@@ -3,23 +3,23 @@ title: 查询插件源码
 description: 通过 @pluxel/agent-sdk 发现插件，定位声明、Workbench 入口、Part、Schema、依赖和应用输入。
 ---
 
-`vp exec pluxel agent find-plugin-sources @example/todo-plugin` 会列出已安装源码中的插件、声明文件和地址。Node 脚本从 `@pluxel/agent-sdk` 导入等价的 `findPlugins`，将发现的条目传给 `inspectPlugin` 查源码，或用条目的 `definition` 找到对应部署节点。安装依赖后即可离线执行。 [从包名或目录找到插件](./agent-sdk.md#从包名或目录找到插件)
+`vp exec pluxel agent find-plugin-sources @example/todo-plugin` 会列出已安装源码中的插件、声明文件和地址。Node 脚本从 `@pluxel/agent-sdk` 导入等价的 `findPluginSources`，将发现的条目传给 `inspectPlugin` 查源码，或用条目的 `definition` 找到对应部署节点。安装依赖后即可离线执行。 [从包名或目录找到插件](./agent-sdk.md#从包名或目录找到插件)
 
 ## 直接定位声明
 
 在项目根将以下内容保存为 `inspect.mjs`。执行 `node inspect.mjs @example/todo-plugin` 可查看包中每项插件声明。参数也可以是一个或多个包或目录，如 `node inspect.mjs ./plugins/todo/src`。
 
 ```js
-import { findPlugins } from '@pluxel/agent-sdk'
+import { findPluginSources } from '@pluxel/agent-sdk'
 
 const targets = process.argv.slice(2)
 if (!targets.length) throw new Error('Usage: inspect.mjs TARGET...')
-for (const plugin of await findPlugins(targets)) {
+for (const plugin of await findPluginSources(targets)) {
 	console.log(plugin.exportName, plugin.declaration, plugin.definition, plugin.nodeAddress)
 }
 ```
 
-`findPlugins` 一次返回所有匹配项。同一插件同时命中包名和目录时只列一次。一份文件可以声明多个插件，各自有独立的 `definition` 和源码位置。具体插件的 `nodeAddress` 可以直接用于编辑默认节点，抽象插件的 `nodeAddress` 为 `null`。运行中的节点清单由 Host 提供，已写入 YAML 的 fork 从 `file.nodesFor(plugin.definition)` 选择。 [多包定位与批量编辑](./agent-sdk.md#按包名定位插件和已保存的配置)
+`findPluginSources` 一次返回所有匹配项。同一插件同时命中包名和目录时只列一次。一份文件可以声明多个插件，各自有独立的 `definition` 和源码位置。具体插件的 `nodeAddress` 可以直接用于编辑默认节点，抽象插件的 `nodeAddress` 为 `null`。运行中的节点清单由 Host 提供，已写入 YAML 的 fork 从 `file.nodesFor(plugin.definition)` 选择。 [多包定位与批量编辑](./agent-sdk.md#按包名定位插件和已保存的配置)
 
 `inspectPlugin(plugin)` 从条目的实际声明文件继续查询。`context.root` 是本次观察的绝对根目录。发现时选择了应用，条目还会返回 `context.application`，包括实际根目录、入口和额外的 source-space 映射。保留整个条目即可从 CLI 的 `--json` 输出或另一工作目录接续，磁盘上同名包的不同 checkout 也能定位到原声明。直接传 `definition` 或 `reference` 时，`inspectPlugin` 从当前目录或显式的查询选项解析来源。
 
@@ -28,11 +28,11 @@ for (const plugin of await findPlugins(targets)) {
 要查看生成项目里 Todo 插件的配置声明和应用绑定，在发现阶段指定应用入口即可。
 
 ```js
-import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
+import { findPluginSources, inspectPlugin } from '@pluxel/agent-sdk'
 
 const root = process.cwd()
 const application = { root: 'host', entry: 'src/app.ts' }
-const plugins = await findPlugins(['@example/todo-plugin'], { root, application })
+const plugins = await findPluginSources(['@example/todo-plugin'], { root, application })
 const todo = plugins.find((plugin) => plugin.exportName === 'TodoPlugin')
 if (!todo) throw new Error('TodoPlugin was not found in @example/todo-plugin')
 const report = await inspectPlugin(todo, { include: ['config', 'inputs'] })
@@ -53,13 +53,13 @@ vp run pluxel agent find-plugin-sources --root projects/plugin-host ./src/showca
 
 ## 发现与文件反查
 
-| 函数                             | 用途                                       |
-| -------------------------------- | ------------------------------------------ |
-| `findPlugins(targets, options)`  | 一次取得指定包和目录中的插件地址与声明位置 |
-| `inspectPlugin(target, options)` | 定位声明，按需取得结构和应用绑定           |
-| `listPlugins(options)`           | 分页发现插件，返回可直接继续查询的条目     |
-| `inspectFile(path, options)`     | 反查文件所属的 Plugin、Part 和 Schema      |
-| `inspectProject(options)`        | 列出工作区 package 及根 package 的 scripts |
+| 函数                                  | 用途                                       |
+| ------------------------------------- | ------------------------------------------ |
+| `findPluginSources(targets, options)` | 一次取得指定包和目录中的插件地址与声明位置 |
+| `inspectPlugin(target, options)`      | 定位声明，按需取得结构和应用绑定           |
+| `listPlugins(options)`                | 分页发现插件，返回可直接继续查询的条目     |
+| `inspectFile(path, options)`          | 反查文件所属的 Plugin、Part 和 Schema      |
+| `inspectProject(options)`             | 列出工作区 package 及根 package 的 scripts |
 
 `listPlugins`、`inspectFile` 和 `inspectProject` 要求显式指定 `root`，默认每页 50，最多 200。把非空 `nextCursor` 交给相同查询的 `cursor` 参数。查询输入或观察到的源码变化后返回 `cursor_stale`，从第一页重新查询。
 
@@ -121,9 +121,9 @@ Section 的 `complete` 表示请求范围内分析完整；`partial` 保留可�
 给插件添加字体标签前，可以在能解析 Fonts 作者源码的项目里查询它的 Attachment。
 
 ```js
-import { findPlugins, inspectPlugin } from '@pluxel/agent-sdk'
+import { findPluginSources, inspectPlugin } from '@pluxel/agent-sdk'
 
-const plugins = await findPlugins(['@pluxel/plugin-fonts'])
+const plugins = await findPluginSources(['@pluxel/plugin-fonts'])
 const fonts = plugins.find((plugin) => plugin.exportName === 'FontsPlugin')
 if (!fonts) throw new Error('FontsPlugin was not found in @pluxel/plugin-fonts')
 const report = await inspectPlugin(fonts, { include: ['workbench'] })
@@ -149,7 +149,7 @@ View、Content 和已放置的 Attachment 返回解析后的 `placement`。例�
 
 ## 结果与失败
 
-`findPlugins` 返回只读数组，目标无法完整查询时抛出 `InspectionError`。`listPlugins`、`inspectPlugin`、`inspectFile` 和 `inspectProject` 返回 `Inspection<T>`，包含 `root`、`revision`、`data` 和 `source`。`source.content: 'current-disk'`、`environment: 'query-process'` 表示位置属于执行查询的进程；`runtimeMatch: 'unverified'` 表示未核对运行版本。HMR 暂停、应用损坏或未启动时仍可查询磁盘。
+`findPluginSources` 返回只读数组，目标无法完整查询时抛出 `InspectionError`。`listPlugins`、`inspectPlugin`、`inspectFile` 和 `inspectProject` 返回 `Inspection<T>`，包含 `root`、`revision`、`data` 和 `source`。`source.content: 'current-disk'`、`environment: 'query-process'` 表示位置属于执行查询的进程；`runtimeMatch: 'unverified'` 表示未核对运行版本。HMR 暂停、应用损坏或未启动时仍可查询磁盘。
 
 作者源码通过正式 package source conditions 或 canonical source-space 解析。包仅提供构建文件时，源码查询会报告缺少作者源码。已生成或同步的 control 材料可用 `openControl` 浏览业务接口和配置类型。[插件控制](./plugin-control.md#按需浏览业务接口)
 

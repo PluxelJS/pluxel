@@ -12,16 +12,16 @@ import { preparePublishedCommand } from '../src/define'
 import { assertCommandWireSchema } from '../src/wire-schema'
 import type {
 	CommandContext,
-	ObjectSchema,
+	CommandObjectSchema,
 	PublishedCommandConfig,
-	Schema,
-	Wire,
+	CommandSchema,
+	CommandWire,
 } from '../src/types'
 import { Type } from '../src/typebox'
 
 function bindTestCommand<
-	I extends ObjectSchema,
-	O extends Schema,
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	E extends AnyTaggedError = never,
 >(config: PublishedCommandConfig<I, O, CommandContext, E>) {
 	const { execute, ...definition } = config
@@ -29,7 +29,7 @@ function bindTestCommand<
 	return {
 		name: descriptor.name,
 		descriptor,
-		execute: (input: Wire<I>) => invoke(input, {}, execute),
+		execute: (input: CommandWire<I>) => invoke(input, {}, execute),
 	}
 }
 
@@ -211,10 +211,13 @@ it('executes imported object inputs and reuses recursive schemas with one embedd
 })
 
 it('preserves declared domain failures and carries ordinary rejection details', async () => {
-	class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+	class ProjectNotFound extends TaggedError('project_not_found')<{
 		readonly project: string
 		readonly message: string
-	}> {}
+	}> {
+		override readonly name = 'ProjectNotFound'
+		readonly code = 'project_not_found'
+	}
 	const missing = new ProjectNotFound({ project: 'A', message: 'Project not found' })
 	const refused = new CommandRejectedError({
 		reason: 'closed',

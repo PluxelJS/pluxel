@@ -1,15 +1,14 @@
 import { parsePluginNodeAddress } from '@pluxel/core'
 import { parseWorkbenchOpenableIdentity } from '@pluxel/core/federation'
 import { RpcTarget } from 'capnweb'
-import type { WorkbenchPrincipal } from '../../workbench/definition.ts'
+import type { WorkbenchEntryLink, WorkbenchPrincipal } from '../../workbench/definition.ts'
 import type {
 	WorkbenchLayoutInput,
 	WorkbenchLayout,
 	WorkbenchOpenEntryInput,
 	WorkbenchInternalSessionApi,
-	WorkbenchEntryLink,
 } from '../../workbench/client-protocol.ts'
-import { assertWorkbenchDto } from '../../workbench/portable-value.ts'
+import { assertWorkbenchPortableValue } from '../../workbench/portable-value.ts'
 import { OpenedEntryLease, WorkbenchRegistry } from './WorkbenchRegistry.ts'
 
 const EXPIRE = Symbol('pluxel.workbench.session.expire')
@@ -35,7 +34,7 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 			...this.registry.getLayout(parseLayoutInput(input).target),
 			initialShortcuts: this.initialShortcuts,
 		})
-		assertWorkbenchDto(layout, 'Workbench layout')
+		assertWorkbenchPortableValue(layout, 'Workbench layout')
 		return layout
 	}
 

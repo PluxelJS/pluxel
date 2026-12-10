@@ -1,12 +1,10 @@
 import { assertDataObject } from './config-records'
 import type { ApplicationEnvironment, PortableApplication } from './application'
-import { captureEnv, startApplicationRoot } from './embedded-application'
+import { startApplicationRoot } from './embedded-application'
+import { captureEnv } from './input-refs'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
-import {
-	requireStateHost,
-	snapshotWorkerCoreFacilitiesConfig,
-	type CoreStorage,
-} from '@pluxel/core/internal'
+import type { HostDocumentProvider } from '@pluxel/core/host'
+import { requireStateHost, snapshotWorkerCoreFacilitiesConfig } from '@pluxel/core/internal'
 import { createScriptScope } from './agent/sdk'
 import type { PluginApplyReport } from './coordinator'
 import type { ScriptSdk } from './agent/sdk-types'
@@ -16,7 +14,7 @@ export type { PluginHost } from './host'
 export { defineHostService, type HostService, type HostServiceDependencies } from './services'
 export { HostApplicationStartupError } from './application-start'
 
-type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault' | 'http'> &
+export type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault' | 'http'> &
 	Readonly<{
 		zenfs?: never
 		logtape?: never
@@ -26,13 +24,13 @@ type WorkerCoreConfig = Omit<CoreFacilitiesConfig, 'zenfs' | 'logtape' | 'vault'
 
 type Env = ApplicationEnvironment['env']
 type EventContext = { waitUntil(promise: Promise<unknown>): void }
-type EventOptions = Readonly<{
+export type WorkerHostEventOptions = Readonly<{
 	env?: Env
 	ctx: EventContext
 	signal?: AbortSignal
 	responseBody?: never
 }>
-type StreamingEventOptions = Readonly<{
+export type WorkerHostStreamingEventOptions = Readonly<{
 	env?: Env
 	ctx: EventContext
 	signal: AbortSignal
@@ -44,15 +42,15 @@ export type WorkerHostOptions = Readonly<{
 	 * Document namespaces for this Worker deployment. Omit for root-local session storage.
 	 * Read native bindings when a document operation runs inside the current event.
 	 */
-	documents?: CoreStorage['documents']
+	documents?: HostDocumentProvider
 }>
 
 export interface WorkerHost extends AsyncDisposable {
 	/** Borrow the resident application for this event. The callback owns one isolated script scope. */
-	run<T>(event: EventOptions, run: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
+	run<T>(event: WorkerHostEventOptions, run: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
 	/** Keep the event scope until the body closes, errors, or is cancelled. */
 	run(
-		event: StreamingEventOptions,
+		event: WorkerHostStreamingEventOptions,
 		run: (sdk: ScriptSdk) => Response | Promise<Response>,
 	): Promise<Response>
 	/** Select the catalog for the accepted deployment after draining its events. Before startup, only publish the new references. */
@@ -107,10 +105,10 @@ export function createWorkerHost(
 	if (
 		documents !== undefined &&
 		(!documents ||
-			typeof documents.documents !== 'function' ||
-			typeof documents.documentRetention !== 'function')
+			typeof documents.open !== 'function' ||
+			typeof documents.retention !== 'function')
 	) {
-		throw new TypeError('[host] WorkerHost documents requires documents() and documentRetention()')
+		throw new TypeError('[host] WorkerHost documents requires open() and retention()')
 	}
 	const roots = new Set<Resident>()
 	let current: Resident | undefined
@@ -185,13 +183,16 @@ export function createWorkerHost(
 		return task
 	}
 
-	function run<T>(event: EventOptions, callback: (sdk: ScriptSdk) => T | Promise<T>): Promise<T>
+	function run<T>(
+		event: WorkerHostEventOptions,
+		callback: (sdk: ScriptSdk) => T | Promise<T>,
+	): Promise<T>
 	function run(
-		event: StreamingEventOptions,
+		event: WorkerHostStreamingEventOptions,
 		callback: (sdk: ScriptSdk) => Response | Promise<Response>,
 	): Promise<Response>
 	async function run(
-		event: EventOptions | StreamingEventOptions,
+		event: WorkerHostEventOptions | WorkerHostStreamingEventOptions,
 		callback: (sdk: ScriptSdk) => unknown,
 	) {
 		assertDataObject(event, 'WorkerHost.run event', ['env', 'ctx', 'signal', 'responseBody'])
@@ -307,7 +308,7 @@ export function createWorkerHost(
 function retainResponseBody(
 	response: Response,
 	body: ReadableStream<Uint8Array>,
-	{ signal, ctx }: Pick<StreamingEventOptions, 'signal' | 'ctx'>,
+	{ signal, ctx }: Pick<WorkerHostStreamingEventOptions, 'signal' | 'ctx'>,
 	lifetime: { close(): Promise<void>; abort(reason?: unknown): void },
 ): Response {
 	const reader = body.getReader()
@@ -368,5 +369,5 @@ function retainResponseBody(
 	return wrapped
 }
 
-export { defineHostApplication, plugin } from './application'
+export { definePortableApplication, portablePlugin, type PortableApplication } from './application'
 export { fromEnv, fromSecret, InputBindingError } from './bindings'

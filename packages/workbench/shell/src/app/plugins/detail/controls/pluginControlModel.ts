@@ -57,17 +57,17 @@ export function describePluginControl(
 	const wantsRunning = status.desiredState === 'running'
 	const failure = (status.issues ?? []).find((issue) =>
 		[
-			'resolve-failed',
-			'config-failed',
-			'start-failed',
-			'dependency-blocked',
-			'drain-failed',
+			'resolve_failed',
+			'config_failed',
+			'start_failed',
+			'dependency_blocked',
+			'drain_failed',
 		].includes(issue.code),
 	)
 	const statusLabel = failure
-		? failure.code === 'dependency-blocked'
+		? failure.code === 'dependency_blocked'
 			? m['plugin.status.dependencyBlocked']({}, opts)
-			: failure.code === 'drain-failed'
+			: failure.code === 'drain_failed'
 				? m['plugin.status.drainFailed']({}, opts)
 				: m['plugin.status.startFailed']({}, opts)
 		: !available

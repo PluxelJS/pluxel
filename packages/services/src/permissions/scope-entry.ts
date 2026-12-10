@@ -1,15 +1,17 @@
-import type { ScopeValue } from './codec.ts'
-import { scopeIdentity, type ScopeDef, type ScopeIdentity } from './definition.ts'
+import { scopeIdentity, type ScopeIdentity } from './definition.ts'
 import type { Perm } from './token.ts'
 
 export interface ScopeValueCell {
 	readonly scope: ScopeIdentity
-	readonly value: ScopeValue
+	readonly value: Perm.ScopeValue
 }
 
 const entries = /* @__PURE__ */ new WeakMap<Perm.ScopeEntry, ScopeValueCell>()
 
-export function createScopeEntry(definition: ScopeDef<any>, value: ScopeValue): Perm.ScopeEntry {
+export function createScopeEntry(
+	definition: Perm.Scope<any>,
+	value: Perm.ScopeValue,
+): Perm.ScopeEntry {
 	const scope = scopeIdentity(definition)
 	const token = Object.freeze({}) as Perm.ScopeEntry
 	entries.set(token, { scope, value: scope.codec.normalize(value) })

@@ -80,7 +80,7 @@ export type InspectionPluginSummary = Readonly<{
 		| Readonly<{ kind: 'abstract'; nodeAddress: null }>
 	)
 
-export interface FindPluginsOptions {
+export interface InspectionFindPluginsOptions {
 	/** Base for package and directory targets. Defaults to cwd and supplies the default app source root. */
 	readonly root?: string
 	readonly application?: InspectionApplicationSelection
@@ -214,6 +214,7 @@ export interface InspectionPluginOptions {
 }
 
 export class InspectionError extends Error {
+	override readonly name = 'InspectionError'
 	readonly context: Readonly<Record<string, string>>
 	constructor(
 		readonly code: InspectionErrorCode,
@@ -221,7 +222,6 @@ export class InspectionError extends Error {
 		options: { cause?: unknown; context?: Readonly<Record<string, string>> } = {},
 	) {
 		super(message, { cause: options.cause })
-		this.name = 'InspectionError'
 		this.context = Object.freeze({ ...options.context })
 	}
 }

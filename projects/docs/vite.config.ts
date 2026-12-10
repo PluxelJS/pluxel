@@ -9,8 +9,17 @@ const require = createRequire(import.meta.url)
 function examplePlugins(): Plugin[] {
 	// Task discovery precedes compiler artifacts. Fumapress invokes this factory after
 	// closing its config module runner, so use Node's ESM-capable loader here.
-	const { pluxel } = require('@pluxel/rolldown/vite') as typeof import('@pluxel/rolldown/vite')
-	return [exampleThemeVariants(), ...pluxel()]
+	const { pluxelVite } = require('@pluxel/rolldown/vite') as typeof import('@pluxel/rolldown/vite')
+	return [
+		exampleThemeVariants(),
+		...pluxelVite({
+			// FlexSearch and the Monaco language worker include guarded Node implementations.
+			exclude: [
+				'**/node_modules/flexsearch/dist/flexsearch.bundle.module.min.mjs',
+				'**/node_modules/typescript/lib/typescript.js',
+			],
+		}),
+	]
 }
 
 function bundleModernMonacoTypeScriptWorker(): Plugin {

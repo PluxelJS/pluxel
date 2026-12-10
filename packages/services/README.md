@@ -37,7 +37,7 @@ try {
 - 插件与服务的隔离测试使用 `@pluxel/test`；本包 `/internal/test` 仅供框架测试集成。
 - `/elysia`：`ElysiaApp` 提供原生 Elysia Plugin 路由，`elysia()` 安装服务，`createElysiaHandler(host)` 创建 Fetch handler。
 - `/elysia/node`：`listenElysia(host, options?)` 用 srvx 启动 Node listener；返回句柄的 `close()` 同时关闭 Host 与 listener。
-- `/pg` 提供 PostgreSQL 定义、`Pg` 服务与 `postgres(driver)` 安装器。Host 从 `/pg/pglite` 或 `/pg/node-postgres` 导入驱动，使用 `postgres(pglite(...))` 或 `postgres(nodePostgres(...))` 安装。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
+- `/pg` 提供 PostgreSQL 定义、`Pg` 服务与 `pg(driver)` 安装器。Host 从 `/pg/pglite` 或 `/pg/node-postgres` 导入驱动，使用 `pg(pglite(...))` 或 `pg(nodePostgres(...))` 安装。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/sqlite` 提供 SQLite 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。Host 使用 `sqlite(libsql(...))` 选择本地文件驱动，或使用 `sqlite(d1(...))` 选择 Cloudflare D1 驱动。D1 部署端通过 `/sqlite/d1/migrate` 应用 Drizzle 迁移。[驱动装配](../../docs/host/configuration.md#数据库服务后端选择)
 - `/node`：独立 Node module 声明、artifact 解析与 owner setup/cleanup。
 - `/workers`：共享 Worker 预算与调度，显式依赖 Node modules。

@@ -1,7 +1,7 @@
 import { createAtom, shallow, useSelector } from '@tanstack/react-store'
-import type { ConfigPatch } from '@pluxel/services/management/client'
+import type { PluginConfigChange } from '@pluxel/core'
 import { useState } from 'react'
-import { hasInvalidSecretDraft, type useAutoFormCtx } from 'valibot-form/web'
+import { hasInvalidSecretDraft, type useAutoFormContext } from 'valibot-form/web'
 
 export type ConfigFormState = {
 	dirty: boolean
@@ -10,9 +10,9 @@ export type ConfigFormState = {
 }
 
 export type ConfigSectionForm = {
-	form: ReturnType<typeof useAutoFormCtx>['form']
+	form: ReturnType<typeof useAutoFormContext>['form']
 	baseline: Record<string, unknown>
-	changes: { get(): ConfigPatch }
+	changes: { get(): PluginConfigChange }
 	reset: () => void
 	acceptSaved: (values: Record<string, unknown>, submitted: Record<string, unknown>) => void
 }

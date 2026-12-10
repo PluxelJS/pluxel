@@ -24,10 +24,13 @@ import {
 	type HostPolicyOptions,
 	type HostPolicyPatch,
 	type HostPolicyResetTarget,
-	type HostProviderDefaultState,
+	type HostProviderDefault,
 } from './policy'
 
-export class HostPolicyInputError extends TypeError {}
+export class HostPolicyInputError extends TypeError {
+	override readonly name = 'HostPolicyInputError'
+	readonly code = 'invalid_host_policy'
+}
 
 export type ResolvedHostPolicy = Readonly<{
 	declared: HostPolicyInput
@@ -110,11 +113,11 @@ export function canonicalHostPolicyInput(
 export function nodePolicyKey(
 	target:
 		| Readonly<{ node: PluginNodeAddress }>
-		| Pick<HostDependencyOverrideChoice, 'consumerAddress' | 'requirementAddress'>,
+		| Pick<HostDependencyOverrideChoice, 'consumer' | 'requirement'>,
 ): string {
 	return 'node' in target
 		? pluginNodeIndexKey(target.node)
-		: `${pluginNodeIndexKey(target.consumerAddress)}:${pluginDefinitionIndexKey(target.requirementAddress)}`
+		: `${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.requirement)}`
 }
 
 export function sortChoices<T>(input: readonly T[], key: (choice: T) => string): readonly T[] {
@@ -192,15 +195,15 @@ function parseResetTarget(value: unknown): HostPolicyResetTarget {
 	assertPolicyRecord(value, undefined, 'policy reset target')
 	const field = value.field
 	if (field === 'dependencyOverrides') {
-		const { consumerAddress, requirementAddress } = closedRecord(value, 'policy reset target', [
+		const { consumer, requirement } = closedRecord(value, 'policy reset target', [
 			'field',
-			'consumerAddress',
-			'requirementAddress',
+			'consumer',
+			'requirement',
 		])
 		return Object.freeze({
 			field,
-			consumerAddress: parseNode(consumerAddress, 'policy reset consumerAddress'),
-			requirementAddress: parseDefinition(requirementAddress, 'policy reset requirementAddress'),
+			consumer: parseNode(consumer, 'policy reset consumer'),
+			requirement: parseDefinition(requirement, 'policy reset requirement'),
 		})
 	}
 	if (field !== 'autoStart' && field !== 'forks') throw invalidState('invalid policy reset field')
@@ -250,20 +253,19 @@ function parseForkNode(value: unknown, path: string): PluginForkNodeAddress {
 }
 
 function parseOverride(value: unknown, path: string): HostDependencyOverrideChoice {
-	const { consumerAddress, requirementAddress, providerAddress } = closedRecord(value, path, [
-		'consumerAddress',
-		'requirementAddress',
-		'providerAddress',
+	const { consumer, requirement, provider } = closedRecord(value, path, [
+		'consumer',
+		'requirement',
+		'provider',
 	])
 	return {
-		consumerAddress: parseNode(consumerAddress, `${path}.consumerAddress`),
-		requirementAddress: parseDefinition(requirementAddress, `${path}.requirementAddress`),
-		providerAddress:
-			providerAddress === null ? null : parseNode(providerAddress, `${path}.providerAddress`),
+		consumer: parseNode(consumer, `${path}.consumer`),
+		requirement: parseDefinition(requirement, `${path}.requirement`),
+		provider: provider === null ? null : parseNode(provider, `${path}.provider`),
 	}
 }
 
-function parseProviderDefault(value: unknown, path: string): HostProviderDefaultState {
+function parseProviderDefault(value: unknown, path: string): HostProviderDefault {
 	const { token, provider } = closedRecord(value, path, ['token', 'provider'])
 	return {
 		token: parseDefinition(token, `${path}.token`),
@@ -406,5 +408,5 @@ function assertClosedRecord(
 }
 
 function invalidState(message: string): Error {
-	return new HostPolicyInputError(`[HostStateStore] ${message}`)
+	return new HostPolicyInputError(`[HostPolicyStore] ${message}`)
 }

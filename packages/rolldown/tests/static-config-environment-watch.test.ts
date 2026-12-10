@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import {
 	renderStaticApplicationEnvironmentExample,
 	writeStaticConfigEnvironmentExample,
-} from '../src/cli/static-config-environment-output'
-import { staticConfigEnvironmentDeclarationPlugin } from '../src/rolldown/plugins/staticConfigEnvironmentPlugin'
-import type { StaticRuntimeDeclarationFacts } from '../src/rolldown/plugins/staticConfigEnvironment'
+} from '../src/tsdown/environment-output'
+import { deployEnvPlugin } from '../src/compiler/deploy-env/plugin'
+import type { StaticRuntimeDeclarationFacts } from '../src/compiler/deploy-env/analyze'
 
 describe('static config environment production watch', () => {
 	it('rewrites the environment example after a dependency outside the bundle graph changes', async () => {
@@ -40,7 +40,7 @@ describe('static config environment production watch', () => {
 				export const plugins = [plugin(DemoPlugin, { config: { port: fromEnv('APP_PORT') } })] as const
 			`,
 			'entry.ts': `
-				import { defineHostApplication } from '@pluxel/host/application'
+				import { defineHostApplication } from '@pluxel/host'
 				import { plugins } from './plugin'
 				export default defineHostApplication(() => ({
 					name: 'watch-fixture',
@@ -64,7 +64,7 @@ describe('static config environment production watch', () => {
 						return null
 					},
 				},
-				staticConfigEnvironmentDeclarationPlugin({
+				deployEnvPlugin({
 					entry,
 					onDeclaration(facts) {
 						declarations.push(facts)
@@ -151,7 +151,7 @@ describe('static config environment production watch', () => {
 				const bundle = await rolldown({
 					input: entry,
 					external: isBareImport,
-					plugins: [staticConfigEnvironmentDeclarationPlugin({ entry })],
+					plugins: [deployEnvPlugin({ entry })],
 				})
 				try {
 					await bundle.generate({ format: 'esm' })

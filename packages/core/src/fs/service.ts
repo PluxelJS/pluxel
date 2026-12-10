@@ -1,14 +1,19 @@
 import type { RootContext } from '../context/Context'
-import { MAX_DOCUMENT_BYTES, type CoreDocumentStorage } from '../storage/documents'
+import {
+	MAX_DOCUMENT_BYTES,
+	type CoreDocumentStorage,
+	type HostDocumentProvider,
+	type HostPersistenceRetention,
+} from '../storage/documents'
 import { InMemory, PassthroughFS, type BoundContext, type FileSystem } from '@zenfs/core'
 import { withErrno } from 'kerium'
 import { dirname, join, resolve } from 'pathe'
 import { syncFsDirectory } from './atomic'
 import { FsDocuments } from './documents'
-import { FsMounts, type ResolvedFsConfig } from './config'
+import { FsMounts, type ResolvedZenFsConfig } from './config'
 
-export { snapshotFsConfig } from './config'
-export type { FsConfig } from './config'
+export { snapshotZenFsConfig } from './config'
+export type { ZenFsConfig } from './config'
 export type FsPromises = BoundContext['fs']['promises'] & {
 	/** @internal Force data or directory metadata through a backend's native sync boundary. */
 	syncPath?(path: string, directory: boolean): Promise<void>
@@ -36,7 +41,7 @@ function validateDirectory(path: string): void {
 }
 
 /** One Host owns preparation, bound directories and final backend closure. */
-export class FsService {
+export class FsService implements HostDocumentProvider {
 	private readyPromise?: Promise<BoundContext>
 	private mounts?: FsMounts
 	private readonly directories = new Map<string, Promise<BoundContext>>()
@@ -47,14 +52,14 @@ export class FsService {
 
 	constructor(
 		private readonly root: RootContext,
-		private readonly config: ResolvedFsConfig,
+		private readonly config: ResolvedZenFsConfig,
 	) {
 		root.effects.defer(() => this.dispose(), { tag: 'Fs', phase: 'final' })
 	}
 
 	async ready(requirement?: FsRequirement): Promise<void> {
 		this.assertOpen(requirement)
-		this.readyPromise ??= this.open()
+		this.readyPromise ??= this.openMounts()
 		await this.readyPromise
 		this.assertOpen(requirement)
 		this.assertRequirements('/', requirement)
@@ -85,7 +90,7 @@ export class FsService {
 	}
 
 	/** Pure, borrowed Host document adapter; its first async operation prepares the same backend. */
-	documents(path: string, maxBytes = MAX_DOCUMENT_BYTES): CoreDocumentStorage {
+	open(path: string, maxBytes = MAX_DOCUMENT_BYTES): CoreDocumentStorage {
 		validateDirectory(path)
 		this.assertOpen()
 		if (this.disposal) throw withErrno('EBADF', 'Host filesystem is closed')
@@ -107,7 +112,7 @@ export class FsService {
 	}
 
 	/** @internal Retention asserted by the selected mounts; never inferred from backend names. */
-	documentRetention(path: string): 'session' | 'declared-durable' | 'unknown' {
+	retention(path: string): HostPersistenceRetention {
 		validateDirectory(path)
 		const absolute = `/${path}`
 		const entries = Object.entries(this.config.mounts)
@@ -145,7 +150,7 @@ export class FsService {
 		}
 	}
 
-	private async open(): Promise<BoundContext> {
+	private async openMounts(): Promise<BoundContext> {
 		this.mounts = new FsMounts(this.config)
 		return this.mounts.open()
 	}

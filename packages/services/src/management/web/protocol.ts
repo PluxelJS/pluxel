@@ -1,6 +1,10 @@
 import type {
-	HostStateConfigurationSnapshot,
+	DeploymentReloadFailure,
+	DeploymentReloadSnapshot,
+	HostPolicySnapshot,
 	PluginApplyReportSnapshot as PluginApplyReport,
+	PluginExecutionSnapshot,
+	PluginRecentUpdateSnapshot,
 } from '@pluxel/host'
 /** Versioned, framework-neutral management protocol types shared by clients and servers. */
 import {
@@ -19,17 +23,6 @@ import type {
 import type { FieldNode } from 'valibot-form'
 import { type HostApplicationMeta } from '../product-contract'
 import { type PluxelPlatformSnapshot } from '../platform'
-import {
-	type PluginExecutionSnapshot,
-	type PluginRecentUpdateSnapshot,
-} from '@pluxel/host/internal/protocol'
-export type {
-	PluginArtifactSnapshot,
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
-	PluginUpdateBatchSnapshot,
-	PluginUpdateLifecycleIssue,
-} from '@pluxel/host/internal/protocol'
 export type { VaultKeyPair } from '@pluxel/core/vault'
 export type {
 	ManagedOutboundHttpSnapshot,
@@ -40,7 +33,7 @@ export type {
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 20 as const
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 21 as const
 export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
 	'plugin-catalog',
 	'plugins.status',
@@ -87,13 +80,13 @@ export type PluginStatusIssue = Readonly<{
 		| 'explicit_binding_invalid'
 		| 'missing_required_provider'
 		| 'definition_unavailable'
-		| 'resolve-failed'
-		| 'config-failed'
-		| 'start-failed'
-		| 'dependency-blocked'
-		| 'drain-failed'
-		| 'attachment-setup-failed'
-		| 'attachment-cleanup-failed'
+		| 'resolve_failed'
+		| 'config_failed'
+		| 'start_failed'
+		| 'dependency_blocked'
+		| 'drain_failed'
+		| 'attachment_setup_failed'
+		| 'attachment_cleanup_failed'
 		| 'control_analysis_failed'
 		| 'control_source_changed'
 	message: string
@@ -134,21 +127,21 @@ export type PluginCatalogSection = Readonly<{
 	nodes: readonly PluginNodeAddress[]
 }>
 
-export type PluginStatePolicy = Pick<
-	HostStateConfigurationSnapshot,
+export type PluginDeploymentPolicy = Pick<
+	HostPolicySnapshot,
 	'readonly' | 'managedRevision' | 'nodeModes' | 'selections'
 > &
 	Readonly<{
 		mode: Pick<
-			HostStateConfigurationSnapshot['mode'],
+			HostPolicySnapshot['mode'],
 			'autoStart' | 'forks' | 'providerDefaults' | 'dependencyOverrides'
 		>
-		providerDefaultsSource: HostStateConfigurationSnapshot['sources']['providerDefaults']
+		providerDefaultsSource: HostPolicySnapshot['sources']['providerDefaults']
 		providerDefaultsShadowed: boolean
 	}>
 
 export type PluginCatalogSnapshot = Readonly<{
-	statePolicy: PluginStatePolicy
+	policy: PluginDeploymentPolicy
 	plugins: readonly PluginStatusSnapshot[]
 	sections: readonly PluginCatalogSection[]
 	summary: Readonly<{ total: number; running: number; stopped: number; autoStart: number }>
@@ -163,7 +156,6 @@ export type PluginStatusQueryResult =
 			error: string
 	  }>
 
-export type ConfigPatch = import('@pluxel/host').HostConfigMutation
 export type ManagedInputMutationOptions = Readonly<{ expectedManagedRevision?: string }>
 export type ForkMutationOptions = ManagedInputMutationOptions &
 	Readonly<{ expectedConfigManagedRevision?: string }>
@@ -177,8 +169,8 @@ export type ConfigValidationErrors = Extract<
 >['errors']
 
 export type DeploymentReloadResult =
-	| Readonly<{ ok: true; value: import('@pluxel/host/internal').DeploymentReloadSnapshot }>
-	| (Readonly<{ ok: false }> & import('@pluxel/host/internal').DeploymentReloadFailure)
+	| Readonly<{ ok: true; value: DeploymentReloadSnapshot }>
+	| (Readonly<{ ok: false }> & DeploymentReloadFailure)
 
 export type PluginReconciliationIssue =
 	| Readonly<{
@@ -233,6 +225,8 @@ export type {
 	PluginApplyLifecycleIssue,
 	PluginApplyCommitSummary,
 	PluginApplyReportSnapshot as PluginApplyReport,
+	PluginExecutionSnapshot,
+	PluginRecentUpdateSnapshot,
 } from '@pluxel/host'
 
 export type ConfigResultOk = import('@pluxel/host').HostPluginConfigResultOk<PluginApplyReport>
@@ -253,7 +247,7 @@ export type ConfigPresentationOptions = Readonly<{
 	locale?: string
 }>
 
-export type ConfigPresentationPlanV3 = Readonly<{
+export type ConfigPresentationPlan = Readonly<{
 	version: 3
 	sections: readonly Readonly<{
 		path: readonly string[]
@@ -266,7 +260,7 @@ export type ConfigPresentationPlanV3 = Readonly<{
 
 export type ConfigPresentationResultOk = Readonly<{
 	ok: true
-	plan: ConfigPresentationPlanV3
+	plan: ConfigPresentationPlan
 }>
 
 export type ConfigPresentationResultErr = Readonly<{

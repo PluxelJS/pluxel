@@ -15,8 +15,7 @@ Pluxel 的 Plugin 内核，拥有依赖图、Plugin/Part 组成、配置事实�
 
 - `@pluxel/core` 提供 Plugin 作者 API、Context、地址、生命周期和 `CoreFacilitiesConfig`、`CoreHostConfig`、`CoreExecutionConfig` 类型。
 - `/host`：独立 Core 宿主与服务安装器；配置日志后须先等待 `prepareCoreContext(root)`，生产 Host 自动执行此准备。
-- `/services`：effects 类型、错误与 guard、config helpers 和具名通道的 `EvtChannel<T>` 类型；内建能力直接通过 `ctx` 使用。
-- `/logger`：Context logger facade 与结构化 Plugin category。
+- `/services`：effects 类型、错误与 guard、config helpers 和具名通道的 `EventChannel<T>` 类型；内建能力直接通过 `ctx` 使用。
 - `/logging` 提供 `LogTapeConfig`、日志运行时类型、policy、store 与查询。已配置的运行时通过 `root.logging` 读取。`/logging/protocol` 提供浏览器安全的 DTO 和 filter，`/logging/internal` 供框架集成。
 - `/logging/pretty`：按需使用的 console sink，保留插件身份与 Context 展示；文件输出直接使用 `@logtape/file`。
 - `/fs`、`/fs/browser`：原生文件后端、借用类型与浏览器 IndexedDB 后端。

@@ -117,7 +117,7 @@ it('binds the Core identity and retries durable fork policy cleanup through the 
 				options: {
 					policyLoadFailure: 'fail',
 					policyStore(root) {
-						const documents = requireFs(root).documents('services/logging')
+						const documents = requireFs(root).open('services/logging')
 						return createPluginLogPolicyStore({
 							getText: (key) => documents.getText(key),
 							async put(key, value) {

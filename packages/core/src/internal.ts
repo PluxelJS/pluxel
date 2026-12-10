@@ -75,7 +75,7 @@ export {
 } from '@pluxel/context/internal'
 export {
 	readServiceDefinition,
-	createServiceReference,
+	createServiceDefinition,
 	setServiceControlContract,
 } from './services/definition'
 export { createGenerationContext, createOwnerContext } from './context/context-factory'

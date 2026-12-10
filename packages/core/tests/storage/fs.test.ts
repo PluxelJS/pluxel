@@ -66,7 +66,7 @@ describe('Core-owned filesystem', () => {
 		await using host = createCoreTestHost()
 		const fs = requireFs(getCoreTestHostContext(host))
 		const directory = await fs.directory('large-doc')
-		const documents = fs.documents('large-doc')
+		const documents = fs.open('large-doc')
 		const value = 'a'.repeat(64 * 1024)
 		await documents.put('value', value)
 		const stableStat = await directory.stat('value')
@@ -109,7 +109,7 @@ describe('Core-owned filesystem', () => {
 
 	it('shares a poll per document and releases key subscriptions independently', async () => {
 		await using host = createCoreTestHost()
-		const documents = requireFs(getCoreTestHostContext(host)).documents('services/state/nodes')
+		const documents = requireFs(getCoreTestHostContext(host)).open('services/state/nodes')
 		await documents.put('first', '1')
 		await documents.put('second', '2')
 		const timers = vi.spyOn(globalThis, 'setInterval')
@@ -181,7 +181,7 @@ describe('Core-owned filesystem', () => {
 	it('preserves atomic document errors and enforces its byte limit before replacing files', async () => {
 		await using host = createCoreTestHost()
 		const fs = requireFs(getCoreTestHostContext(host))
-		const documents = fs.documents('bounded', 4)
+		const documents = fs.open('bounded', 4)
 		await documents.put('value', 'old')
 		expect(() => documents.put('value', '文字')).toThrow('4 UTF-8 bytes')
 		const directory = await fs.directory('bounded')
@@ -204,13 +204,13 @@ describe('Core-owned filesystem', () => {
 		const filename = join(disk.path, 'documents', 'value')
 		{
 			await using host = createCoreTestHost({ zenfs: config })
-			const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+			const documents = requireFs(getCoreTestHostContext(host)).open('documents')
 			await documents.put('value', text)
 			expect(() => documents.put('value', '\uD800')).toThrow('unpaired')
 			expect(await readFile(filename)).toEqual(Buffer.from(text, 'utf8'))
 		}
 		await using host = createCoreTestHost({ zenfs: config })
-		const documents = requireFs(getCoreTestHostContext(host)).documents('documents')
+		const documents = requireFs(getCoreTestHostContext(host)).open('documents')
 		expect(await documents.getText('value')).toBe(text)
 
 		const truncated = Buffer.from([0xe4, 0xb8])
@@ -272,8 +272,8 @@ describe('Core-owned filesystem', () => {
 		})
 		const root = getCoreTestHostContext(host)
 		const filesystem = requireFs(root)
-		const config = filesystem.documents('host/config')
-		const state = filesystem.documents('host/state')
+		const config = filesystem.open('host/config')
+		const state = filesystem.open('host/state')
 		expect(calls).toEqual([])
 		// @ts-expect-error A Core root has no Plugin directory.
 		expect(root.fs).toBeUndefined()
@@ -305,7 +305,7 @@ describe('Core-owned filesystem', () => {
 			zenfs: { mounts: { '/': { backend, fs: nativeFs, prefix: disk.path } } },
 		})
 		const filesystem = requireFs(getCoreTestHostContext(host))
-		const documents = filesystem.documents('host/config')
+		const documents = filesystem.open('host/config')
 		const outcomes = await Promise.allSettled([
 			documents.getText('config.json'),
 			filesystem.ready(),
@@ -425,18 +425,18 @@ describe('Core-owned filesystem', () => {
 		const config = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix } } } as const
 		const writable = await createCoreTestHost({ zenfs: config })
 		await requireFs(getCoreTestHostContext(writable))
-			.documents('host/config')
+			.open('host/config')
 			.put('settings.json', 'OLD')
 		await writable.dispose()
 		const readonly = await createCoreTestHost({
 			zenfs: { ...config, readOnly: true },
 		})
 		try {
-			const documents = requireFs(getCoreTestHostContext(readonly)).documents('host/config')
+			const documents = requireFs(getCoreTestHostContext(readonly)).open('host/config')
 			expect(await documents.getText('settings.json')).toBe('OLD')
 			await expect(documents.put('settings.json', '')).rejects.toMatchObject({ code: 'EROFS' })
 			expect(
-				await requireFs(getCoreTestHostContext(readonly)).documents('missing').getText('absent'),
+				await requireFs(getCoreTestHostContext(readonly)).open('missing').getText('absent'),
 			).toBeUndefined()
 			expect(await readdir(prefix)).toEqual(['host'])
 		} finally {

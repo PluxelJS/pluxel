@@ -7,7 +7,7 @@ import {
 	type Unsubscribe,
 } from 'eventure'
 import { assertEventsConfig } from './options'
-import type { EventsServiceConfig } from './EventsService'
+import type { EventsConfig } from './EventsService'
 
 export function ownEventSubscription(owner: Context, cleanup: Unsubscribe): Unsubscribe {
 	try {
@@ -59,7 +59,7 @@ export function ownEventWaiter<T extends Promise<unknown> & { cancel: Unsubscrib
 	return pending
 }
 
-export function withEventLogger(ctx: Context, config?: EventsServiceConfig): EventureOptions {
+export function withEventLogger(ctx: Context, config?: EventsConfig): EventureOptions {
 	if (config !== undefined) assertEventsConfig(config)
 	const logger = ctx.logger.with({ service: 'eventure' })
 	return {

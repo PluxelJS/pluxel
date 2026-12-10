@@ -10,7 +10,7 @@
 | `ConfigForm`                  | 选择提交范围，一次捕获参与的 draft，协调保存全部                    | 复制每 section 的 baseline                                 |
 | `useConfigSave`               | Query mutation 请求状态、cache commit、read model refresh、通知     | 把过期结果写回已经改变的表单                               |
 
-`ConfigYamlEditor` 使用按需加载的 CodeMirror 6（`YamlCodeEditor`）并结合 `@pluxel/host/config-yaml` 展示、高亮和解析原生类型，保留开始编辑时的修订及原有顶层键。基于当前 `ConfigPresentationPlanV3` 提供 Schema 驱动的键名/枚举/布尔/Pluxel 标签自动补全与悬停字段文档卡片（`yamlCompletion.ts`）；输入防抖后依次运行本地 YAML/Pluxel 标签语法检测与服务端 `management.config.validate` Schema 校验，将诊断映射到源码行列并支持点击跳转；另提供格式化、Pluxel 类型标签插入与生效输入只读对比。提交在同一 patch 中先删除基线键、再写入当前映射，省略的键恢复继承。外部更新触发回读，冲突保留草稿，撤销后采纳新的基线。
+`ConfigYamlEditor` 使用按需加载的 CodeMirror 6（`YamlCodeEditor`）并结合 `@pluxel/host/config-yaml` 展示、高亮和解析原生类型，保留开始编辑时的修订及原有顶层键。基于当前 `ConfigPresentationPlan` 提供 Schema 驱动的键名/枚举/布尔/Pluxel 标签自动补全与悬停字段文档卡片（`yamlCompletion.ts`）；输入防抖后依次运行本地 YAML/Pluxel 标签语法检测与服务端 `management.config.validate` Schema 校验，将诊断映射到源码行列并支持点击跳转；另提供格式化、Pluxel 类型标签插入与生效输入只读对比。提交在同一 patch 中先删除基线键、再写入当前映射，省略的键恢复继承。外部更新触发回读，冲突保留草稿，撤销后采纳新的基线。
 
 卸载 section 时移除 form store 依赖。同插件的多个文档有独立 instances、baseline 和 DOM anchors，不能按 plugin 名共享表单或草稿。
 

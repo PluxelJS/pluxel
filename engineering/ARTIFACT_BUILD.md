@@ -1,6 +1,6 @@
 # Workbench 与 Node 制品编译
 
-Rolldown 将 server 声明编译为 browser producer/Content 和 Node artifact，Host 按已接纳 definition 读取制品。公开用法见 [Workbench](../docs/workbench/index.md) 与 [Node artifacts](../docs/plugin-development/node-artifacts.md)，运行/更新见 [Workbench](WORKBENCH.md) 与 [HMR](HMR.md)。UI build primitive 位于 `@pluxel/rolldown/vite/workbench-ui`。
+Rolldown 将 server 声明编译为 browser producer/Content 和 Node artifact，Host 按已接纳 definition 读取制品。公开用法见 [Workbench](../docs/workbench/index.md) 与 [Node artifacts](../docs/plugin-development/node-artifacts.md)，运行/更新见 [Workbench](WORKBENCH.md) 与 [HMR](HMR.md)。Workbench 通过 `@pluxel/rolldown/internal/workbench-ui` 构建 UI 制品。
 
 ## Workbench source declaration
 
@@ -20,7 +20,7 @@ Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runti
 
 static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 找实际 owner，再从 owner manifest createRequire。dynamic/namespace/export * native import 拒绝，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
 
-实现位于 [`plugin-artifact/`](../packages/rolldown/src/plugin-artifact/)、[`workbench/`](../packages/rolldown/src/workbench/) 与 [`vite/`](../packages/rolldown/src/vite/)。
+[`artifacts/`](../packages/rolldown/src/artifacts/) 构建独立制品，[`workbench/`](../packages/rolldown/src/workbench/) 负责 producer 与 Content 编译。
 
 ## Development compiler
 

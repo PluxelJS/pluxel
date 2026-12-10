@@ -139,7 +139,7 @@ export const OrdersWorkbench = workbench.define(import.meta.url, {
 import type { Workbench } from '@pluxel/workbench'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 import { RpcTarget } from 'capnweb'
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import { OrdersWorkbench, type OrdersApi, type OrdersSnapshot } from './workbench.ts'
 
 const WorkbenchRef = defineServiceRef<Workbench>()
@@ -171,7 +171,7 @@ class OrdersTarget extends RpcTarget implements OrdersApi {
 
 	async snapshotDto(): Promise<OrdersSnapshot> {
 		const dto = await this.orders.snapshot()
-		assertWorkbenchDto(dto, 'Orders snapshot')
+		assertWorkbenchPortableValue(dto, 'Orders snapshot')
 		return dto
 	}
 

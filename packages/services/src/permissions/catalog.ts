@@ -4,7 +4,6 @@ import {
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
 import { isActionName } from './definition'
-import type { ScopeCatalog } from './scope'
 import type { PermissionEngine } from './token'
 
 export type ActionIndex = Map<string, Map<string, PermissionEngine.Action>>
@@ -60,7 +59,7 @@ export class PermissionCatalog implements PermissionEngine.Catalog {
 
 	constructor(
 		readonly catalogRevision: number,
-		readonly scopes: ScopeCatalog,
+		readonly scopes: PermissionEngine.ScopeCatalog,
 		index: ActionIndex,
 	) {
 		this.#index = index

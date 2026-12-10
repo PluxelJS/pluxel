@@ -73,6 +73,11 @@ await writeFile(
 	join(root, 'node_modules/@test/installed/package.json'),
 	JSON.stringify({ name: '@test/installed', type: 'module', exports: './index.mjs' }),
 )
+await mkdir(join(root, 'node_modules/@test/fixed'), { recursive: true })
+await writeFile(
+	join(root, 'node_modules/@test/fixed/package.json'),
+	JSON.stringify({ name: '@test/fixed', type: 'module', exports: './index.mjs' }),
+)
 const definition = {
 	entry: { kind: 'package-root', packageName: '@test/installed' },
 	exportName: 'Installed',
@@ -84,7 +89,10 @@ const fixedDefinition = {
 const installed = (value, identity = definition) =>
 	`import { BasePlugin, Plugin } from '@pluxel/core';import {ElysiaApp} from '@pluxel/services/elysia';import {__setPluginDefinition} from '@pluxel/core/toolchain';export class Installed extends BasePlugin {init(){this.ctx.service(ElysiaApp).get('/installed/${value}',()=> '${value}');globalThis.__installedHostSmoke.push('${value}');this.ctx.effects.defer(()=>{globalThis.__installedHostSmoke.push('-${value}')})}}Plugin()(Installed);__setPluginDefinition(Installed,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(identity)}});`
 await writeFile(join(root, 'node_modules/@test/installed/index.mjs'), installed('one'))
-await writeFile(join(root, 'fixed.mjs'), installed('fixed', fixedDefinition))
+await writeFile(
+	join(root, 'node_modules/@test/fixed/index.mjs'),
+	installed('fixed', fixedDefinition),
+)
 const serviceSource = (
 	revision,
 	fail = false,
@@ -94,7 +102,7 @@ export const services=[elysia(),{name:'fixture.service',provides:[installRootSer
 await writeFile(join(root, 'services.mjs'), serviceSource('one'))
 await writeFile(
 	join(root, 'app.ts'),
-	`import {defineHostApplication,plugin} from '@pluxel/host';import {services} from './services.mjs';import {Installed} from './fixed.mjs';export default defineHostApplication(() => ({services,plugins:[plugin(Installed, { autoStart: true })],sources:[{directory:'./entries',include:['*.mjs','*.ts']}],pluginNodes:[{definition:${JSON.stringify(definition)},autoStart:true},{definition:${JSON.stringify(typedDefinition)},autoStart:true}]}));`,
+	`import {defineHostApplication,plugin} from '@pluxel/host';import {services} from './services.mjs';import {Installed} from '@test/fixed';export default defineHostApplication(() => ({services,plugins:[plugin(Installed, { autoStart: true })],sources:[{directory:'./entries',include:['*.mjs','*.ts']}],pluginNodes:[{definition:${JSON.stringify(definition)},autoStart:true},{definition:${JSON.stringify(typedDefinition)},autoStart:true}]}));`,
 )
 globalThis.__installedHostSmoke = []
 globalThis.__typedHostSmoke = []

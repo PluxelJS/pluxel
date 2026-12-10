@@ -9,7 +9,7 @@ import {
 } from '@pluxel/core'
 import {
 	createServiceRef,
-	createServiceReference,
+	createServiceDefinition,
 	readServiceDefinition,
 	requirePluginService,
 	setServiceControlContract,
@@ -111,7 +111,7 @@ it('uses one accessor for required and optional native declarations and preserve
 	expect(native.count).toBe(7)
 	expect(ctx.service(createServiceRef(MissingService))).toBeUndefined()
 	expect(() => ctx.service(MissingService)).toThrow(
-		expect.objectContaining({ code: 'CONTEXT_SERVICE_MISSING' }),
+		expect.objectContaining({ code: 'context_service_missing' }),
 	)
 	expect(() => ctx.service(createServiceRef(BrokenService))).toThrow(defect)
 	expect(Reflect.ownKeys(ctx)).toContain('logger')
@@ -139,7 +139,7 @@ it('resolves verified required descriptors and optional refs by canonical identi
 	const definition = readServiceDefinition(InstalledCounter).definition!
 	setServiceControlContract(InstalledCounter, contract)
 	await using scope = createScriptScope({ ctx: host.ctx })
-	const required = createServiceReference<CounterService, 'all'>({
+	const required = createServiceDefinition<CounterService, 'all'>({
 		definition,
 		access: 'all',
 		contract,
@@ -165,8 +165,8 @@ it('resolves verified required descriptors and optional refs by canonical identi
 		),
 	).toBeUndefined()
 	expect(() =>
-		scope.sdk.ctx.service(createServiceReference({ definition: absent, access: 'all', contract })),
-	).toThrow(expect.objectContaining({ code: 'CONTEXT_SERVICE_MISSING' }))
+		scope.sdk.ctx.service(createServiceDefinition({ definition: absent, access: 'all', contract })),
+	).toThrow(expect.objectContaining({ code: 'context_service_missing' }))
 	expect(() => scope.sdk.ctx.service({ ...required } as typeof required)).toThrow(TypeError)
 })
 
@@ -198,7 +198,7 @@ it('borrows the current owner through an untyped node and rejects retained conte
 	await expect(plugin.context()).rejects.toMatchObject({ details: { code: 'plugin_not_running' } })
 	await plugin.start()
 	expect(() => scope.sdk.ctx.service(createServiceRef(OwnerService))).toThrow(
-		expect.objectContaining({ code: 'CONTEXT_SERVICE_ACCESS_DENIED' }),
+		expect.objectContaining({ code: 'context_service_access_denied' }),
 	)
 	const first = await plugin.context()
 	const service = first.service(OwnerService)

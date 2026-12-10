@@ -11,15 +11,15 @@ import { build as pack, type TsdownPlugin } from 'vite-plus/pack'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { generatePluginControl } from '../src/control/generate-plugin'
 import { openControl } from '../src/control/inspection'
-import { createPluginControlPlugin } from '../src/control/plugin'
+import { controlPlugin } from '../src/control/plugin'
 import {
 	parseControlCatalog,
 	parsePluginControlDependencies,
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
 } from '../src/control/manifest'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
-import { configSourcePlugin } from '../src/rolldown/plugins/configSourcePlugin'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
+import { configSchemaPlugin } from '../src/compiler/config-schema'
 
 const run = promisify(execFile)
 const fixtures: string[] = []
@@ -77,7 +77,7 @@ import * as v from 'valibot'
 import type { Counter } from './counter.ts'
 export class CounterPart extends PluginPart<Counter> {
  private readonly config = this.configs.use(v.object({enabled:v.optional(v.boolean(),true)}))
- owner(): Counter { return this.host }
+ owner(): Counter { return this.parent }
  enabled(): boolean { return this.config.enabled }
 }`,
 	)
@@ -373,7 +373,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		configured.compilerOptions.types = ['missing-root-environment']
 		await writeFile(resolve(directory, 'tsconfig.json'), JSON.stringify(configured))
 		for (const tsconfig of ['control.build.json', false] as const) {
-			const semantics = createPluginSemanticsPlugin({ root: directory })
+			const semantics = createSemanticsPlugin({ root: directory })
 			const semanticPlugin = semantics.plugin as TsdownPlugin
 			let inputs: readonly string[] = []
 			await pack({
@@ -388,7 +388,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 				external: ['@pluxel/core'],
 				plugins: [
 					semanticPlugin,
-					createPluginControlPlugin({
+					controlPlugin({
 						root: directory,
 						semantics,
 						onGenerated: (generation) => {
@@ -1104,14 +1104,14 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 
 	it('routes control generation through the real Rolldown Plugin pipeline', async () => {
 		const directory = await fixture()
-		const semantics = createPluginSemanticsPlugin({ root: directory })
+		const semantics = createSemanticsPlugin({ root: directory })
 		const build = await rolldown({
 			input: resolve(directory, 'counter.ts'),
 			external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
 			plugins: [
 				semantics.plugin,
-				configSourcePlugin(),
-				createPluginControlPlugin({ root: directory, semantics }),
+				configSchemaPlugin(),
+				controlPlugin({ root: directory, semantics }),
 			],
 			transform: {
 				decorator: { legacy: true, emitDecoratorMetadata: false },
@@ -1192,7 +1192,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			}
 		`,
 		)
-		const semantics = createPluginSemanticsPlugin({ root: directory, packageJsonPath })
+		const semantics = createSemanticsPlugin({ root: directory, packageJsonPath })
 		await pack({
 			config: false,
 			cwd: directory,
@@ -1201,10 +1201,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			logLevel: 'silent',
 			dts: false,
 			external: [/^@pluxel\//],
-			plugins: [
-				semantics.plugin as TsdownPlugin,
-				createPluginControlPlugin({ root: directory, semantics }),
-			],
+			plugins: [semantics.plugin as TsdownPlugin, controlPlugin({ root: directory, semantics })],
 		})
 		const manifest = parsePluginControlManifest(
 			JSON.parse(await readFile(resolve(directory, 'dist/control/manifest.json'), 'utf8')),

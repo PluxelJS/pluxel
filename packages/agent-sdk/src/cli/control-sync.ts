@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { define } from 'gunshi'
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
-import { HostClientError, syncPluginControl } from '../client'
+import { HostClientError, syncControl } from '../client'
 import { parseControlSyncSelection, type ControlSyncSelection } from '../client/control-selection'
 import { resolveDevSelection } from '../client/project'
 import { controlSyncDefinition } from './manifest'
@@ -44,7 +44,7 @@ export const controlSyncCommand = define({
 				}
 				out = resolve(dev.root, '.pluxel/control')
 			}
-			const value = await syncPluginControl({ ...selection, target, out: out ?? '.pluxel/control' })
+			const value = await syncControl({ ...selection, target, out: out ?? '.pluxel/control' })
 			printValue(ctx.log, value)
 		} catch (error) {
 			printFailure(

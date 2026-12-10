@@ -1,5 +1,5 @@
 import type { SecurityEvent } from '@pluxel/core/internal'
-import type { AdminAccessOverview } from '../services/admin-access/types'
+import type { ManagementAccessOverview } from '../services/management-access/types'
 import type {
 	VaultAdminState,
 	VaultKeyPair,
@@ -11,7 +11,7 @@ import type {
 	VaultUnlockOptions,
 } from '@pluxel/core/vault'
 
-export type { AdminAccessOverview } from '../services/admin-access/types'
+export type { ManagementAccessOverview } from '../services/management-access/types'
 export type { VaultAdminState, VaultKeyPair, VaultScopeUsage } from '@pluxel/core/vault'
 
 export type SecurityAuditEvent = SecurityEvent
@@ -26,7 +26,7 @@ export type VaultProvisionWireChange = Pick<
 export const VAULT_PROVISION_BYTES = 16 * 1024 * 1024
 
 export type SecurityOverview = Readonly<{
-	adminAccess: AdminAccessOverview
+	managementAccess: ManagementAccessOverview
 	vault: Readonly<{ enabled: true; state: VaultAdminState }>
 }>
 
@@ -41,7 +41,7 @@ export type RuntimeSecurityClient = Readonly<{
 		): Promise<VaultMetadata>
 		unlock(options?: Pick<VaultUnlockOptions, 'identity'>): Promise<VaultAdminState>
 		ensureHostKey(): Promise<Readonly<{ publicKey: string }>>
-		generateDeployKey(): Promise<VaultKeyPair>
+		generateVaultDeployKey(): Promise<VaultKeyPair>
 		setDeployRecipients(publicKeys: readonly string[]): Promise<VaultAdminState>
 		rotateDataKey(): Promise<VaultAdminState>
 		rotateHostKey(): Promise<VaultAdminState>

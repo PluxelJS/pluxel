@@ -13,7 +13,7 @@ import {
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { managementHttp } from '../../src/management/http'
-import { management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
 import { ScriptCliAuthentication, SCRIPT_TEST_PASSWORD } from './fixtures/script-cli-auth'
 import { createManagementTls } from './fixtures/management-tls'
 

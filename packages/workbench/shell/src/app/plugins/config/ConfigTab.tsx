@@ -1,6 +1,6 @@
 import { m } from '#i18n/messages'
 import { Box, Button, ScrollArea, Text } from '@mantine/core'
-import type { ConfigPatch } from '@pluxel/services/management/client'
+import type { PluginConfigChange } from '@pluxel/core'
 import { createAtom, useSelector } from '@tanstack/react-store'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FieldNode } from 'valibot-form'
@@ -12,7 +12,7 @@ import {
 	type SecretFieldOptions,
 	prepareEditableConfigFields,
 	type AutoFormOptions,
-	useAutoFormCtx,
+	useAutoFormContext,
 } from 'valibot-form/web'
 
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
@@ -22,7 +22,7 @@ import { makeFieldAnchorPrefix, makeSectionAnchorPrefix } from './configAnchors'
 import { ManagedBooleanField } from './ManagedBooleanField'
 
 const configRenderers = { boolean: ManagedBooleanField }
-const EMPTY_PATCH: ConfigPatch = {}
+const EMPTY_PATCH: PluginConfigChange = {}
 const EMPTY_PATHS: readonly (readonly string[])[] = []
 const EMPTY_FIELDS: readonly FieldNode[] = []
 
@@ -68,7 +68,7 @@ export function ConfigTabContent({
 	// External input changes refresh only clean forms; drafts keep their original baseline.
 	const [baseline, setBaseline] = useState(initialValue)
 	const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
-	const changesRef = useRef<{ get(): ConfigPatch } | null>(null)
+	const changesRef = useRef<{ get(): PluginConfigChange } | null>(null)
 	const [dirtyPathSignature, setDirtyPathSignature] = useState('')
 	const setViewport = useCallback((node: HTMLDivElement | null) => {
 		if (node) node.dataset.configScrollRoot = 'true'
@@ -166,7 +166,7 @@ export function ConfigTabContent({
 	return (
 		<AutoForm
 			fields={displayedFields}
-			formOpts={opts}
+			formOptions={opts}
 			renderers={configRenderers}
 			secretFields={secretFields}
 			formProps={{ className: 'plx-pluginWorkbench__configSectionForm' }}
@@ -247,10 +247,10 @@ function RegisterForm({
 	incomingValue: Record<string, unknown>
 	effectiveInput?: Readonly<Record<string, unknown>>
 	overridesOnly: boolean
-	changesRef: React.MutableRefObject<{ get(): ConfigPatch } | null>
+	changesRef: React.MutableRefObject<{ get(): PluginConfigChange } | null>
 	onDirtyPathSignatureChange: (signature: string) => void
 }): null {
-	const { form, reset, defaultValues } = useAutoFormCtx()
+	const { form, reset, defaultValues } = useAutoFormContext()
 	const latestSaved = useRef(incomingValue)
 	const changes = useMemo(
 		() =>
@@ -307,7 +307,7 @@ function RegisterForm({
 	return null
 }
 
-function collectPatchPaths(patch: ConfigPatch): (readonly string[])[] {
+function collectPatchPaths(patch: PluginConfigChange): (readonly string[])[] {
 	const paths: (readonly string[])[] = []
 	if (patch.remove) {
 		for (const path of patch.remove) paths.push(path)

@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, isAbsolute, normalize, resolve } from 'pathe'
 import type { HookHandler, Plugin, ResolvedConfig } from 'vite'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
+import { parseStandaloneWithLang } from '../compiler/ast'
 import {
 	createParaglideCatalogFs,
 	ensureParaglideForImport,
@@ -10,7 +10,7 @@ import {
 	pluxelParaglideCompilerOptions,
 	prepareParaglidePackage,
 	type CompiledPluxelParaglideProject,
-} from './paraglide'
+} from './compiler'
 
 type BuildStart = HookHandler<NonNullable<Plugin['buildStart']>>
 type BuildContext = ThisParameterType<BuildStart>
@@ -37,7 +37,7 @@ function generatedMessageRoot(source: string, importer: string | undefined): str
 }
 
 /** Each Vite build environment discovers catalogs from the imports it actually resolves. */
-export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): Plugin[] {
+export function i18nViteBuildPlugins(root: string, config: ResolvedConfig): Plugin[] {
 	const prepared = new Map<string, Promise<BuildSession | undefined>>()
 	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
 	const sessions = new Map<string, BuildSession>()
@@ -162,7 +162,7 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 	}
 
 	const routing: Plugin = {
-		name: 'pluxel:paraglide-build',
+		name: 'pluxel:i18n-build',
 		enforce: 'pre',
 		async buildStart(options) {
 			input = options
@@ -215,7 +215,7 @@ export function paraglideViteBuildPlugin(root: string, config: ResolvedConfig): 
 		},
 	}
 	const imports: Plugin = {
-		name: 'pluxel:paraglide-build-imports',
+		name: 'pluxel:i18n-build-imports',
 		resolveId(source, importer) {
 			const id =
 				source.startsWith('.') && importer?.startsWith('\0')

@@ -1,7 +1,7 @@
 import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { plugin, createHost, defineHostService, HostStatePersistenceError } from '../../src/index'
+import { plugin, createHost, defineHostService, HostPolicyPersistenceError } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 @Plugin({ forkable: true })
@@ -21,7 +21,7 @@ describe('Host public policy management', () => {
 			document: false,
 		})
 		const before = await host.policy.get()
-		const reason = new HostStatePersistenceError(new Error('caller stopped waiting'))
+		const reason = new HostPolicyPersistenceError(new Error('caller stopped waiting'))
 		const options = { signal: AbortSignal.abort(reason) }
 		for (const action of [
 			() => host.policy.validate({ startConcurrency: 3 }, options),
@@ -375,8 +375,8 @@ class ManagedConsumer extends BasePlugin {
 
 it('persists a cleared consumer override and restores the declared provider on reset', async () => {
 	const storage = createDocumentStorage()
-	const consumerAddress = parsePluginNodeAddress(ManagedConsumer.nodeAddress())
-	const requirementAddress = Managed.address()
+	const consumer = parsePluginNodeAddress(ManagedConsumer.nodeAddress())
+	const requirement = Managed.address()
 	const fork = parsePluginNodeAddress(Managed.nodeAddress('east'))
 	const original = parsePluginNodeAddress(Managed.nodeAddress())
 	const options = {
@@ -385,7 +385,7 @@ it('persists a cleared consumer override and restores the declared provider on r
 			plugin(ManagedConsumer, {
 				autoStart: true,
 				policyMode: 'saved-first',
-				dependencyOverrides: [{ requirementAddress, providerAddress: fork }],
+				dependencyOverrides: [{ requirement, provider: fork }],
 			}),
 		],
 		document: { storage: () => storage },
@@ -396,22 +396,22 @@ it('persists a cleared consumer override and restores the declared provider on r
 	{
 		await using host = await createHost(options)
 		await host.start()
-		expect(edges(host)).toContainEqual({ consumer: consumerAddress, provider: fork })
-		await host.setDependencyOverride(consumerAddress, requirementAddress, null)
-		expect(edges(host)).toContainEqual({ consumer: consumerAddress, provider: original })
+		expect(edges(host)).toContainEqual({ consumer: consumer, provider: fork })
+		await host.setDependencyOverride(consumer, requirement, null)
+		expect(edges(host)).toContainEqual({ consumer: consumer, provider: original })
 		expect(await host.policy.get()).toMatchObject({
 			ok: true,
 			managedInput: {
-				dependencyOverrides: [{ consumerAddress, requirementAddress, providerAddress: null }],
+				dependencyOverrides: [{ consumer, requirement, provider: null }],
 			},
 		})
 	}
 
 	await using reopened = await createHost(options)
 	await reopened.start()
-	expect(edges(reopened)).toContainEqual({ consumer: consumerAddress, provider: original })
+	expect(edges(reopened)).toContainEqual({ consumer: consumer, provider: original })
 	await expect(
-		reopened.policy.reset([{ field: 'dependencyOverrides', consumerAddress, requirementAddress }]),
+		reopened.policy.reset([{ field: 'dependencyOverrides', consumer, requirement }]),
 	).resolves.toMatchObject({ ok: true, managedInput: {} })
-	expect(edges(reopened)).toContainEqual({ consumer: consumerAddress, provider: fork })
+	expect(edges(reopened)).toContainEqual({ consumer: consumer, provider: fork })
 })

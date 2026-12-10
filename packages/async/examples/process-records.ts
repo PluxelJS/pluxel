@@ -1,4 +1,4 @@
-import { grfn } from '@pluxel/async/grfn'
+import { graph } from '@pluxel/async/graph'
 import { mapConcurrent, batch } from '@pluxel/async/iter'
 
 interface Row {
@@ -23,7 +23,7 @@ interface Services {
 export function createProcessor(
 	services: Services,
 ): (ids: Iterable<string> | AsyncIterable<string>, signal: AbortSignal) => Promise<void> {
-	const g = grfn<{ id: string; signal: AbortSignal }>()
+	const g = graph<{ id: string; signal: AbortSignal }>()
 	const row = g.task({ input: g.input }, ({ input }) => services.readRow(input.id, input.signal))
 	const metadata = g.task({ input: g.input }, ({ input }) =>
 		services.readMetadata(input.id, input.signal),

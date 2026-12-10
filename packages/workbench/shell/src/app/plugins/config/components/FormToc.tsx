@@ -2,7 +2,7 @@ import { m } from '#i18n/messages'
 import { Badge, Box, CloseButton, Group, Popover, Stack, Text, TextInput } from '@mantine/core'
 import { IconListSearch, IconSearch } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAutoFormCtx } from 'valibot-form/web'
+import { useAutoFormContext } from 'valibot-form/web'
 import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import {
 	buildOutlineTree,
@@ -45,7 +45,7 @@ export function FormToc({
 }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const { sections } = useAutoFormCtx<any>()
+	const { sections } = useAutoFormContext<any>()
 	const [anchors, setAnchors] = useState<AnchorItem[]>([])
 	const anchorsRef = useRef<AnchorItem[]>([])
 	const elementsRef = useRef<Map<string, HTMLElement>>(new Map())

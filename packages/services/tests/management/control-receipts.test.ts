@@ -4,7 +4,8 @@ import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 let duringStart: (() => Promise<void>) | undefined
 

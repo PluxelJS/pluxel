@@ -1,5 +1,4 @@
-import { type HostOperationOptions } from '@pluxel/host/internal'
-import { type HostDocumentStorage } from '@pluxel/host'
+import type { HostDocumentStorage, HostOperationOptions } from '@pluxel/host'
 import { requireHostDocuments } from '@pluxel/core/internal'
 import {
 	formatPluginDefinitionReference,
@@ -36,18 +35,17 @@ const emptyDocument = (): GroupDocument => ({ version: 1, groups: [], ungrouped:
 const manualId = (id: string) => `manual:${encodeURIComponent(id)}`
 
 export class PluginCatalogLayoutError extends Error {
-	readonly code = 'INVALID_PLUGIN_CATALOG_LAYOUT'
-	constructor(message: string) {
-		super(message)
-		this.name = 'PluginCatalogLayoutError'
-	}
+	override readonly name = 'PluginCatalogLayoutError'
+	readonly code = 'invalid_plugin_catalog_layout'
 }
 
 /** Preserve Management's failed-commit receipt while filesystem errors retain their cause. */
 export class PluginCatalogLayoutPersistenceError extends Error {
+	override readonly name = 'PluginCatalogLayoutPersistenceError'
+	readonly code = 'persistence_failed'
+
 	constructor(cause: unknown) {
 		super('Failed to persist Plugin groups', { cause })
-		this.name = 'PluginCatalogLayoutPersistenceError'
 	}
 }
 

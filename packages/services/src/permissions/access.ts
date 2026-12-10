@@ -2,7 +2,7 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { OwnerInvocationLifetime } from '@pluxel/core/internal'
 import { PermissionCatalog } from './catalog'
 import { isSignalAborted, signalReason } from './context'
-import { isActionName, readActionDefMeta, type ActionDef } from './definition'
+import { isActionName, readActionDefMeta } from './definition'
 import { PermissionEngineError } from './errors'
 import type { Perm, PermissionEngine } from './token'
 
@@ -19,7 +19,7 @@ export interface DirectoryState {
 
 export function resolveActionDefinition(
 	catalog: PermissionCatalog,
-	target: ActionDef,
+	target: Perm.Action,
 ): PermissionEngine.Action | undefined {
 	if (typeof target !== 'object' || target === null)
 		throw new TypeError('Expected a permission action declaration')
@@ -59,7 +59,7 @@ export function checkProviderViewFresh(
 }
 
 function staleView(): PermissionEngineError {
-	return new PermissionEngineError('STALE_VIEW', 'Permission view is stale')
+	return new PermissionEngineError({ reason: 'stale_view', message: 'Permission view is stale' })
 }
 
 // The bound intrinsic avoids the per-index cost of Object.hasOwn in the Node 24 batch benchmark.
@@ -131,8 +131,8 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		ownerLifetime: OwnerInvocationLifetime,
 		inMemory: InMemoryDecision,
 		context: Perm.Context,
-	): PermissionAccess<ActionDef> {
-		return new PermissionAccess<ActionDef>(
+	): PermissionAccess<Perm.Action> {
+		return new PermissionAccess<Perm.Action>(
 			state,
 			catalog,
 			ownerLifetime,
@@ -181,7 +181,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 
 	can(target: A): boolean {
 		const action = this.#businessTargets
-			? resolveActionDefinition(this.#catalog, target as ActionDef)
+			? resolveActionDefinition(this.#catalog, target as Perm.Action)
 			: PermissionCatalog.resolve(this.#catalog, target as PermissionEngine.Address)
 		this.#assertFresh()
 		if (action === undefined) return false
@@ -208,7 +208,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		if (businessTargets) {
 			if (view) {
 				for (let i = 0; i < count; i++) {
-					const target = readBatchTarget(targets, i, denseProto) as ActionDef
+					const target = readBatchTarget(targets, i, denseProto) as Perm.Action
 					const action = resolveActionDefinition(catalog, target)
 					result[i] = action !== undefined && requireDecision(view.can(action))
 				}
@@ -216,7 +216,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 				const inMemory = this.#inMemory!
 				const subjectKey = this.subjectKey
 				for (let i = 0; i < count; i++) {
-					const target = readBatchTarget(targets, i, denseProto) as ActionDef
+					const target = readBatchTarget(targets, i, denseProto) as Perm.Action
 					const action = resolveActionDefinition(catalog, target)
 					result[i] = action !== undefined && inMemory(subjectKey, action)
 				}
@@ -254,7 +254,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 			const item = items[i]!
 			const target = permissionOf(item)
 			const action = businessTargets
-				? resolveActionDefinition(catalog, target as ActionDef)
+				? resolveActionDefinition(catalog, target as Perm.Action)
 				: PermissionCatalog.resolve(catalog, target as PermissionEngine.Address)
 			this.#assertFresh()
 			if (action !== undefined && this.#evaluate(action)) result.push(item)
@@ -273,7 +273,7 @@ export class PermissionAccess<A> implements Perm.Access<A> {
 		const catalog = this.#catalog
 		if (businessTargets) {
 			for (let i = 0; i < count; i++) {
-				const target = readBatchTarget(targets, i, denseProto) as ActionDef
+				const target = readBatchTarget(targets, i, denseProto) as Perm.Action
 				const action = resolveActionDefinition(catalog, target)
 				if (!found && (action !== undefined && this.#evaluate(action)) === decision) found = true
 			}

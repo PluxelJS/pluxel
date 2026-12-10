@@ -7,7 +7,7 @@ import {
 import {
 	RUNTIME_MANAGEMENT_CAPABILITIES,
 	RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
-	type ConfigPresentationPlanV3,
+	type ConfigPresentationPlan,
 	type RuntimeJsonValue,
 	type RuntimeManagementCapability,
 	type RuntimeMeta,
@@ -46,10 +46,8 @@ const configResultLimits = {
 type ValidationBudget = { nodes: number; text: number }
 
 export class RuntimeProtocolValidationError extends TypeError {
-	constructor(message: string) {
-		super(message)
-		this.name = 'RuntimeProtocolValidationError'
-	}
+	override readonly name = 'RuntimeProtocolValidationError'
+	readonly code = 'runtime_protocol_validation'
 }
 
 /** Clone one untrusted wire value into a deeply frozen portable-data tree. */
@@ -206,7 +204,7 @@ function nullableString(input: unknown, label: string): string | null {
 }
 
 /** Validate the version and declaration sections before reading the shared field tree. */
-export function parseConfigPresentationPlanV3(input: unknown): ConfigPresentationPlanV3 {
+export function parseConfigPresentationPlan(input: unknown): ConfigPresentationPlan {
 	validateRuntimePortableData(input, 'config presentation plan')
 	const plan = record(input, 'plan')
 	exact(plan, ['version', 'sections'], 'plan')

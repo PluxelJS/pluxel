@@ -663,7 +663,7 @@ it('isolates an invalid saved config and allows management repair before startin
 	)
 	expect(dependent).toMatchObject({
 		lifecycleState: 'stopped',
-		issues: expect.arrayContaining([expect.objectContaining({ code: 'dependency-blocked' })]),
+		issues: expect.arrayContaining([expect.objectContaining({ code: 'dependency_blocked' })]),
 	})
 	expect(adopted.get('healthy')).toBe('Standard')
 	expect(adopted.has('default')).toBe(false)

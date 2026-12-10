@@ -15,11 +15,11 @@ import {
 	type Unsubscribe,
 } from 'eventure'
 import {
-	createEvtChannel,
+	createEventChannel,
 	groupEvtChannels,
-	type EvtChannel,
-	type EvtChannelFields,
-} from './EvtChannel'
+	type EventChannel,
+	type EventChannelFields,
+} from './EventChannel'
 import {
 	ownEventScope,
 	ownEventSubscription,
@@ -34,9 +34,9 @@ import {
  */
 export interface Events {}
 
-export type EventsServiceConfig = Readonly<Omit<EventureOptions, 'logger'>>
+export type EventsConfig = Readonly<Omit<EventureOptions, 'logger'>>
 
-type CreateChannel = <D extends EventDescriptor>(config?: EventsServiceConfig) => EvtChannel<D>
+type CreateChannel = <D extends EventDescriptor>(config?: EventsConfig) => EventChannel<D>
 
 export interface EventsService extends Pick<
 	Eventure<Events>,
@@ -46,7 +46,7 @@ export interface EventsService extends Pick<
 	/** Create an independent provider channel on this Context. The factory can be passed by value. */
 	readonly channel: CreateChannel
 	/** Build a named group once using the same Context-bound channel factory. */
-	group<const T extends EvtChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T>
+	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T>
 }
 
 /**
@@ -64,11 +64,11 @@ export class EventsServiceView implements EventsService {
 	}
 
 	get channel(): CreateChannel {
-		return (this.#channel ??= <D extends EventDescriptor>(config?: EventsServiceConfig) =>
-			createEvtChannel<D>(this.ctx, config))
+		return (this.#channel ??= <D extends EventDescriptor>(config?: EventsConfig) =>
+			createEventChannel<D>(this.ctx, config))
 	}
 
-	group<const T extends EvtChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
+	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
 		return groupEvtChannels(define(this.channel))
 	}
 
@@ -155,9 +155,6 @@ export class EventsServiceView implements EventsService {
 }
 
 /** @internal Root backing factory used by the compiled Core Context plan. */
-export function createEventsBackend(
-	ctx: PluxelContext,
-	config?: EventsServiceConfig,
-): Eventure<Events> {
+export function createEventsBackend(ctx: PluxelContext, config?: EventsConfig): Eventure<Events> {
 	return new Eventure(withEventLogger(ctx, config))
 }

@@ -15,7 +15,7 @@ import {
 	Tooltip,
 } from '@mantine/core'
 import { parsePluginNodeReference, pluginNodeAddressEqual } from '@pluxel/core'
-import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging/protocol'
+import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging'
 import {
 	IconAlertCircle,
 	IconAlertTriangle,

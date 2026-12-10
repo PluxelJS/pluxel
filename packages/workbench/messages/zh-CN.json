@@ -1121,7 +1121,7 @@
 		"loadingAccess": "正在读取访问状态…",
 		"loadAccessFailed": "无法读取访问状态",
 		"loadAccessFallback": "加载访问状态失败",
-		"adminAccessTitle": "管理访问",
+		"managementAccessTitle": "管理访问",
 		"refreshAccess": "刷新访问状态",
 		"fieldPolicy": "访问策略",
 		"fieldProvider": "认证提供方",

@@ -35,8 +35,26 @@ function objectToolSchema(schema: Readonly<JsonSchema>): ObjectToolSchema {
 		: { ...target, type: 'object' }
 }
 
+export interface McpCommandTool {
+	readonly path: readonly string[]
+	readonly wrapOutput: boolean
+	readonly requiredContexts?: readonly string[]
+	readonly tool: {
+		readonly name: string
+		readonly description: string
+		readonly inputSchema: ObjectToolSchema
+		readonly outputSchema: ObjectToolSchema
+		readonly annotations?: {
+			readonly title?: string
+			readonly readOnlyHint?: boolean
+			readonly destructiveHint?: boolean
+			readonly idempotentHint?: boolean
+		}
+	}
+}
+
 /** Project an authorized publication manifest to MCP tools. The application owns transport and dispatch. */
-export function projectCommandTools(manifest: CommandManifest) {
+export function projectCommandTools(manifest: CommandManifest): readonly McpCommandTool[] {
 	const names = new Set<string>()
 	return deepFreeze(
 		manifest.commands.map((member) => {

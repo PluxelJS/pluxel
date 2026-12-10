@@ -24,7 +24,7 @@ export type {
 	WorkbenchDocument,
 	WorkbenchDocumentInput,
 	WorkbenchDocumentTitle,
-	WorkbenchHostFacade,
+	WorkbenchShellFacade,
 	WorkbenchHookValue,
 	WorkbenchNavigation,
 	WorkbenchNotificationInput,

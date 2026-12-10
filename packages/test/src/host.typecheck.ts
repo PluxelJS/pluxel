@@ -1,4 +1,4 @@
-import { createContext, permContext } from '@pluxel/services/permissions'
+import { createPermContext, permContext } from '@pluxel/services/permissions'
 import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
 import type { TestHost } from './index'
 import { createTestHost } from './index'
@@ -61,7 +61,7 @@ const { patch } = host.config
 void fetch(new URL('/probe', host.http.origin))
 const target = { definition: FirstPlugin.address(), name: 'probe' }
 void execute(target, {})
-void execute(target, {}, { context: [permContext.of(createContext('user:reader'))] })
+void execute(target, {}, { context: [permContext.of(createPermContext('user:reader'))] })
 void patch(FirstPlugin.nodeAddress(), {})
 
 // @ts-expect-error Public author hosts never expose the Host root Context.

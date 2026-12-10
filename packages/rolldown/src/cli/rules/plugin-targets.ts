@@ -1,6 +1,6 @@
-import { hostTargets, parsePluginTargets } from '@pluxel/core/plugin-targets'
+import { HOST_TARGETS, parsePluginTargets } from '@pluxel/core/plugin-targets'
 import type { WorkspacePackageJson } from '../../workspace/package-json'
-import type { PluginTargetAnalysis, Witness } from '../../plugin-targets/analysis'
+import type { PluginTargetAnalysis, Witness } from '../../targets/analysis'
 import type { ManifestIssue } from '../manifest-issues'
 
 export function describeTargetWitness({ target, kind, chain }: Witness): string {
@@ -24,7 +24,7 @@ export function collectPluginTargetIssues(
 	const issues: ManifestIssue[] = []
 	const notices: string[] = []
 	if (declared === undefined) {
-		if (compatibleTargets.length !== hostTargets.length) {
+		if (compatibleTargets.length !== HOST_TARGETS.length) {
 			const evidence = witnesses.filter(({ kind }) => kind !== 'dynamic-node-builtin')
 			const found = evidence.map(describeTargetWitness).join('\n')
 			if (compatibleTargets.length === 0) {

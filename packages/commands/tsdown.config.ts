@@ -19,7 +19,7 @@ export default defineConfig({
 		index: './src/index.ts',
 		pluxel: './src/pluxel.ts',
 		argv: './src/argv.ts',
-		sdk: './src/sdk.ts',
+		manifest: './src/manifest.ts',
 		capnweb: './src/capnweb.ts',
 		mcp: './src/mcp.ts',
 		typebox: './src/typebox.ts',

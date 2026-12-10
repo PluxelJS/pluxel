@@ -168,7 +168,7 @@ export class MarketAdmin extends RpcTarget {
 		const identity = and(eq(packages.registry, selected.registry), eq(packages.name, selected.name))
 		const current = await this.#db.select().from(packages).where(identity).get()
 		if (!current) return { status: 'not-found' as const }
-		if (!current.repository) return { status: 'unavailable' as const, code: 'missing-repository' }
+		if (!current.repository) return { status: 'unavailable' as const, code: 'missing_repository' }
 		try {
 			const observed = await observeRepository(current.repository, this.#signal)
 			this.#signal.throwIfAborted()

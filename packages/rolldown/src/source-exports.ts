@@ -1,10 +1,10 @@
 import { resolve } from 'node:path'
 
-/** The Plugin builder publishes this condition for authoring; applications can also expose plain TS. */
-export function hasPluginHmrExport(value: unknown): boolean {
+/** Check a package's conditional exports, including nested target conditions. */
+export function hasExportCondition(value: unknown, condition: string): boolean {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
 	return Object.entries(value).some(
-		([key, target]) => key === '@pluxel/hmr' || hasPluginHmrExport(target),
+		([key, target]) => key === condition || hasExportCondition(target, condition),
 	)
 }
 

@@ -7,7 +7,7 @@ import type {
 	HostPolicyInput,
 	HostPolicyValues,
 	HostPolicyField,
-	HostStateConfigurationSnapshot,
+	HostPolicySnapshot,
 } from '@pluxel/host'
 import { summarizePluginControlBatch } from './control-batch'
 import {
@@ -23,7 +23,7 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
-	type AdminAccessOverview,
+	type ManagementAccessOverview,
 	type RuntimeSecurityClient,
 	type SecurityAuditEvent,
 	type SecurityOverview,
@@ -35,7 +35,7 @@ import {
 	type RuntimeLogError,
 	type RuntimeLogEvent,
 	type RuntimeLogLine,
-} from '@pluxel/core/logging/protocol'
+} from '@pluxel/core/logging'
 import {
 	type ConfigPresentationResult,
 	type ConfigResult,
@@ -71,7 +71,7 @@ import {
 	type PluginStatusIssue,
 	type PluginStatusQueryResult,
 	type PluginStatusSnapshot,
-	type PluginStatePolicy,
+	type PluginDeploymentPolicy,
 	type RemoveForkResult,
 	type RuntimeJsonObject,
 	type RuntimeJsonValue,
@@ -90,7 +90,7 @@ import {
 	clonePluginRecentUpdateSnapshot,
 } from '@pluxel/host/internal/protocol'
 import {
-	parseConfigPresentationPlanV3,
+	parseConfigPresentationPlan,
 	parseConfigPortableData,
 	parseConfigFieldPathSegments,
 	parseRuntimePortableData,
@@ -103,18 +103,14 @@ const LOG_LEVELS = ['trace', 'debug', 'info', 'warning', 'error', 'fatal'] as co
 const RUNTIME_LOG_LEVELS = [...LOG_LEVELS, 'off'] as const
 
 export class OutboundHttpRevisionConflictError extends Error {
+	override readonly name = 'OutboundHttpRevisionConflictError'
 	readonly code = 'revision_conflict'
-
-	constructor(message: string) {
-		super(message)
-		this.name = 'OutboundHttpRevisionConflictError'
-	}
 }
 
 /** Validate and deep-freeze the Plugin catalog returned by the management RPC boundary. */
 export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapshot {
 	const value = rootRecord(input, 'plugin catalog')
-	shape(value, ['plugins', 'sections', 'summary', 'statePolicy'], [], 'plugin catalog')
+	shape(value, ['plugins', 'sections', 'summary', 'policy'], [], 'plugin catalog')
 	const plugins = array(value.plugins, 'plugin catalog.plugins').map((item, index) =>
 		pluginStatusSnapshot(item, `plugin catalog.plugins[${index}]`),
 	)
@@ -137,7 +133,7 @@ export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapsho
 	if (total !== plugins.length || running + stopped !== total || autoStart > total) {
 		fail('plugin catalog.summary is inconsistent with the catalog snapshot')
 	}
-	const policy = object(value.statePolicy, 'plugin catalog.statePolicy')
+	const policy = object(value.policy, 'plugin catalog.policy')
 	shape(
 		policy,
 		[
@@ -150,28 +146,28 @@ export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapsho
 			'selections',
 		],
 		[],
-		'plugin catalog.statePolicy',
+		'plugin catalog.policy',
 	)
-	const mode = policyModes(policy.mode, HOST_GRAPH_POLICY_FIELDS, 'plugin catalog.statePolicy.mode')
+	const mode = policyModes(policy.mode, HOST_GRAPH_POLICY_FIELDS, 'plugin catalog.policy.mode')
 	return Object.freeze({
 		plugins: Object.freeze(plugins),
-		statePolicy: Object.freeze({
-			readonly: boolean(policy.readonly, 'plugin catalog.statePolicy.readonly'),
+		policy: Object.freeze({
+			readonly: boolean(policy.readonly, 'plugin catalog.policy.readonly'),
 			managedRevision: revisionToken(
 				policy.managedRevision,
-				'plugin catalog.statePolicy.managedRevision',
+				'plugin catalog.policy.managedRevision',
 			),
 			mode,
 			providerDefaultsSource: literal(
 				policy.providerDefaultsSource,
 				POLICY_SOURCES,
-				'plugin catalog.statePolicy.providerDefaultsSource',
+				'plugin catalog.policy.providerDefaultsSource',
 			),
 			providerDefaultsShadowed: boolean(
 				policy.providerDefaultsShadowed,
-				'plugin catalog.statePolicy.providerDefaultsShadowed',
+				'plugin catalog.policy.providerDefaultsShadowed',
 			),
-			...policyNodeMetadata(policy, mode, 'plugin catalog.statePolicy'),
+			...policyNodeMetadata(policy, mode, 'plugin catalog.policy'),
 		}),
 		sections: Object.freeze(sections),
 		summary: Object.freeze({ total, running, stopped, autoStart }),
@@ -387,7 +383,7 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 				literal(sources[field], POLICY_SOURCES, `policy result.sources.${field}`),
 			]),
 		),
-	) as HostStateConfigurationSnapshot['sources']
+	) as HostPolicySnapshot['sources']
 	const effective = policyValues(value.effective, 'policy result.effective', true)
 	const applied = object(value.appliedExecution, 'policy result.appliedExecution')
 	shape(applied, HOST_EXECUTION_POLICY_FIELDS, [], 'policy result.appliedExecution')
@@ -398,7 +394,7 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 				policyNumber(applied[field], field, `policy result.appliedExecution.${field}`),
 			]),
 		),
-	) as HostStateConfigurationSnapshot['appliedExecution']
+	) as HostPolicySnapshot['appliedExecution']
 	const pendingExecutionFields = policyFields(
 		value.pendingExecutionFields,
 		HOST_EXECUTION_POLICY_FIELDS,
@@ -462,9 +458,9 @@ function policyModes<const Field extends HostPolicyField>(
 
 function policyNodeMetadata(
 	input: Record<string, unknown>,
-	modes: PluginStatePolicy['mode'],
+	modes: PluginDeploymentPolicy['mode'],
 	label: string,
-): Pick<PluginStatePolicy, 'nodeModes' | 'selections'> {
+): Pick<PluginDeploymentPolicy, 'nodeModes' | 'selections'> {
 	const byNode = new Map<string, HostInputMode>()
 	const nodeModes = array(input.nodeModes, `${label}.nodeModes`).map((raw, index) => {
 		const at = `${label}.nodeModes[${index}]`
@@ -483,10 +479,10 @@ function policyNodeMetadata(
 		const item = object(raw, at)
 		shape(item, ['target', 'mode', 'source', 'shadowed'], [], at)
 		const target = policyNodeTarget(item.target, `${at}.target`)
-		const nodeKey = pluginNodeIndexKey('node' in target ? target.node : target.consumerAddress)
+		const nodeKey = pluginNodeIndexKey('node' in target ? target.node : target.consumer)
 		const key =
-			'requirementAddress' in target
-				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.requirementAddress)}`
+			'requirement' in target
+				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.requirement)}`
 				: `${target.field}:${nodeKey}`
 		if (targetKeys.has(key)) fail(`${label}.selections contains a duplicate target`)
 		targetKeys.add(key)
@@ -510,14 +506,11 @@ function policyNodeTarget(input: unknown, label: string): HostNodePolicyTarget {
 		`${label}.field`,
 	)
 	if (field === 'dependencyOverrides') {
-		shape(value, ['field', 'consumerAddress', 'requirementAddress'], [], label)
+		shape(value, ['field', 'consumer', 'requirement'], [], label)
 		return Object.freeze({
 			field,
-			consumerAddress: nodeAddress(value.consumerAddress, `${label}.consumerAddress`),
-			requirementAddress: definitionAddress(
-				value.requirementAddress,
-				`${label}.requirementAddress`,
-			),
+			consumer: nodeAddress(value.consumer, `${label}.consumer`),
+			requirement: definitionAddress(value.requirement, `${label}.requirement`),
 		})
 	}
 	shape(value, ['field', 'node'], [], label)
@@ -596,24 +589,18 @@ function policyValues(
 					key = pluginDefinitionIndexKey(token)
 				} else {
 					const entry = object(raw, entryLabel)
-					shape(entry, ['consumerAddress', 'requirementAddress', 'providerAddress'], [], entryLabel)
-					const consumerAddress = nodeAddress(
-						entry.consumerAddress,
-						`${entryLabel}.consumerAddress`,
-					)
-					const requirementAddress = definitionAddress(
-						entry.requirementAddress,
-						`${entryLabel}.requirementAddress`,
-					)
+					shape(entry, ['consumer', 'requirement', 'provider'], [], entryLabel)
+					const consumer = nodeAddress(entry.consumer, `${entryLabel}.consumer`)
+					const requirement = definitionAddress(entry.requirement, `${entryLabel}.requirement`)
 					parsed = Object.freeze({
-						consumerAddress,
-						requirementAddress,
-						providerAddress:
-							!complete && entry.providerAddress === null
+						consumer,
+						requirement,
+						provider:
+							!complete && entry.provider === null
 								? null
-								: nodeAddress(entry.providerAddress, `${entryLabel}.providerAddress`),
+								: nodeAddress(entry.provider, `${entryLabel}.provider`),
 					})
-					key = `${pluginNodeIndexKey(consumerAddress)}:${pluginDefinitionIndexKey(requirementAddress)}`
+					key = `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
 				}
 				if (keys.has(key)) fail(`${fieldLabel} contains a duplicate target`)
 				keys.add(key)
@@ -631,7 +618,7 @@ export function parseConfigPresentationResult(input: unknown): ConfigPresentatio
 		shape(value, ['ok', 'plan'], [], 'config presentation result')
 		return Object.freeze({
 			ok: true,
-			plan: parseConfigPresentationPlanV3(value.plan),
+			plan: parseConfigPresentationPlan(value.plan),
 		})
 	}
 	if (value.ok !== false) fail('config presentation result.ok must be boolean')
@@ -1330,13 +1317,13 @@ function pluginStatusIssue(input: unknown, label: string): PluginStatusIssue {
 				'explicit_binding_invalid',
 				'missing_required_provider',
 				'definition_unavailable',
-				'resolve-failed',
-				'config-failed',
-				'start-failed',
-				'dependency-blocked',
-				'drain-failed',
-				'attachment-setup-failed',
-				'attachment-cleanup-failed',
+				'resolve_failed',
+				'config_failed',
+				'start_failed',
+				'dependency_blocked',
+				'drain_failed',
+				'attachment_setup_failed',
+				'attachment_cleanup_failed',
 				'control_analysis_failed',
 				'control_source_changed',
 			],
@@ -1450,7 +1437,7 @@ function configSources(input: unknown): readonly import('@pluxel/host').HostConf
 
 export function parseConfigRevisionNotice(
 	input: unknown,
-): import('@pluxel/host/internal').ConfigRevisionNotice {
+): import('@pluxel/host').ConfigRevisionNotice {
 	const value = rootRecord(input, 'config revision notification')
 	shape(
 		value,
@@ -2282,12 +2269,15 @@ export function parseRuntimeLogEvent(input: unknown): RuntimeLogEvent {
 /** Validate and deep-freeze the security overview HTTP payload. */
 export function parseSecurityOverview(input: unknown): SecurityOverview {
 	const value = rootRecord(input, 'security overview')
-	shape(value, ['adminAccess', 'vault'], [], 'security overview')
+	shape(value, ['managementAccess', 'vault'], [], 'security overview')
 	const vault = object(value.vault, 'security overview.vault')
 	if (vault.enabled !== true) fail('security overview.vault.enabled must be true')
 	shape(vault, ['enabled', 'state'], [], 'security overview.vault')
 	return Object.freeze({
-		adminAccess: adminAccessOverview(value.adminAccess, 'security overview.adminAccess'),
+		managementAccess: managementAccessOverview(
+			value.managementAccess,
+			'security overview.managementAccess',
+		),
 		vault: Object.freeze({
 			enabled: true as const,
 			state: vaultAdminState(vault.state, 'security overview.vault.state'),
@@ -2370,7 +2360,7 @@ export function parseVaultPublicKeyResult(input: unknown): Readonly<{ publicKey:
 /** Validate and deep-freeze a generated Vault deploy key pair. */
 export function parseVaultKeyPair(
 	input: unknown,
-): Awaited<ReturnType<RuntimeSecurityClient['vault']['generateDeployKey']>> {
+): Awaited<ReturnType<RuntimeSecurityClient['vault']['generateVaultDeployKey']>> {
 	const value = rootRecord(input, 'vault key pair')
 	shape(value, ['publicKey', 'privateKey', 'envName'], [], 'vault key pair')
 	const pair = {
@@ -2471,7 +2461,7 @@ function runtimeLogError(input: unknown, label: string): RuntimeLogError {
 	return parseRuntimePortableData(value, label) as RuntimeLogError
 }
 
-function adminAccessOverview(input: unknown, label: string): AdminAccessOverview {
+function managementAccessOverview(input: unknown, label: string): ManagementAccessOverview {
 	const value = object(input, label)
 	shape(value, ['policy', 'provider'], [], label)
 	const provider =
@@ -2556,7 +2546,7 @@ function securityAuditEvent(input: unknown, label: string): SecurityAuditEvent {
 	return Object.freeze({
 		id: text(value.id, `${label}.id`),
 		at: finiteNumber(value.at, `${label}.at`),
-		area: literal(value.area, ['adminAccess', 'vault'], `${label}.area`),
+		area: literal(value.area, ['managementAccess', 'vault'], `${label}.area`),
 		action: literal(
 			value.action,
 			[
@@ -2568,7 +2558,7 @@ function securityAuditEvent(input: unknown, label: string): SecurityAuditEvent {
 				'rekey',
 				'metadata',
 				'ensureHostKey',
-				'generateDeployKey',
+				'generateVaultDeployKey',
 				'rotateDataKey',
 				'rotateHostKey',
 				'provision',

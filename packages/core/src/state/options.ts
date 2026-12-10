@@ -1,7 +1,7 @@
-import type { StateOptions } from './types'
+import type { StateConfig } from './types'
 
 /** Resolve the fixed Core policy before any root resource can be acquired. */
-export function resolveStateOptions(options: StateOptions = {}): Required<StateOptions> {
+export function resolveStateConfig(options: StateConfig = {}): Required<StateConfig> {
 	if (!options || typeof options !== 'object' || Array.isArray(options))
 		throw new TypeError('[core.state] options must be an object')
 	for (const key of Object.keys(options))

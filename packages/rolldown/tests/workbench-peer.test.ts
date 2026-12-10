@@ -2,9 +2,9 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createPluginDependencyMetadataHook } from '../src/cli/plugin-metadata'
+import { createPluginDependencyMetadataHook } from '../src/tsdown/package-metadata'
 import { readWorkbenchCapnwebPackage } from '@pluxel/workbench/internal/transport'
-import { validateWorkbenchCapnwebPeer } from '../src/cli/workbench-peer'
+import { validateWorkbenchCapnwebPeer } from '../src/tsdown/workbench-peer'
 import { installedSharedRuntimeVersion, sharedRuntimes } from '@pluxel/host/internal/shared-runtime'
 
 const roots: string[] = []

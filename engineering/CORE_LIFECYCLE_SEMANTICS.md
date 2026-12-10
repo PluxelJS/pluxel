@@ -35,15 +35,15 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - start 使用 provider-first 顺序，required provider failure 只阻塞 dependent closure；
 - optional absent -> absent retry 不重启 consumer；absent -> running、running -> absent 和 running generation replacement 会重启 consumer 及其 required dependent closure；
 - `attachTo` 以具体默认提供方和声明方的 generation 为单位。已通过 host settlement 和 prepare 的实例在同步 publication 之前连接。任一端进入 drain，先取消接入、等待已接纳工作、释放接入资源，最后撤销该接入的出站视图。并发停止的两端共享同一次清理；
-- 接入失败按 `attachment-setup-failed` 或 `attachment-cleanup-failed` 记录在消费方，附目标、Part 路径与源码偏移。部分成功的 setup 会回滚，同一对实例只尝试一次。此类问题保留两端的 running 状态；
+- 接入失败按 `attachment_setup_failed` 或 `attachment_cleanup_failed` 记录在消费方，附目标、Part 路径与源码偏移。部分成功的 setup 会回滚，同一对实例只尝试一次。此类问题保留两端的 running 状态；
 - generation stop 先关闭 owner admission，再 abort generation，再 drain effects；
 - construction/finalize/config injection/init 失败会淘汰该 generation 的 runtime cache；rollback cleanup 失败不会覆盖 primary cause，
-  而是作为独立 `drain-failed` fact 进入同一 report；
+  而是作为独立 `drain_failed` fact 进入同一 report；
 - root 创建前固定的 package-private generation finalizer 在 Part 与 Plugin init 成功后、running transition 前执行；finalizer throw 仍是
-  `start-failed`，并进入同一 rollback/drain 边界。init 已因 abort/timeout 失效时不再调用 finalizer；
+  `start_failed`，并进入同一 rollback/drain 边界。init 已因 abort/timeout 失效时不再调用 finalizer；
 - 独立 generation finalizer 可以并发，跨 generation validation 不在 completion-order-sensitive finalizer 中 first-wins。Core 在 start wave
   结束后以 provider-first、同 frontier canonical node address 顺序调用 async host settlement；settlement rejection 作为对应 generation
-  `start-failed`，required closure 被 drain/block，optional ordering closure 重启，新 generation 继续在同一 operation 内 settlement；
+  `start_failed`，required closure 被 drain/block，optional ordering closure 重启，新 generation 继续在同一 operation 内 settlement；
 - 同一 operation 的全部 start outcome 确定后，package-private async host preparation 先消费最终 frozen publication fact，再由同步
   publication callback 消费同一 object identity。两者都位于 `_lastCommit`、instance watcher、commit listener 与返回值可见前；
   publication 只允许 no-fail/no-return pointer exchange。任一 callback 违反契约会原样拒绝 commit、阻止 summary publication并把 root

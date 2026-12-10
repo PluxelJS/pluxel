@@ -39,7 +39,7 @@ const Views = workbench.define(import.meta.url, {
 	}),
 })
 
-class CommandTarget extends RpcTarget implements Commands {
+class CommandAddress extends RpcTarget implements Commands {
 	constructor(private readonly owner: StatefulPlugin) {
 		super()
 	}
@@ -61,7 +61,7 @@ class StatefulPlugin extends BasePlugin {
 		this.state = await this.ctx.state.open<ViewState>({ items: [{ name: 'first' }], count: 0 })
 		this.ctx.service(WorkbenchRef)?.publish(Views, {
 			status: () => ({ store: createStore(this.project) }),
-			commands: () => ({ api: new CommandTarget(this), store: this.state }),
+			commands: () => ({ api: new CommandAddress(this), store: this.state }),
 		})
 	}
 }

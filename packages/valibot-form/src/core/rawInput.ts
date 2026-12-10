@@ -1,4 +1,4 @@
-import type { Schema } from './schema'
+import type { FormSchema } from './schema'
 import {
 	collectRawValidationActions,
 	isSchema,
@@ -110,7 +110,7 @@ type ShapeResult =
 	| { readonly ok: false; readonly schema: SchemaRecord; readonly reason: string }
 
 type PathResult =
-	| { readonly ok: true; readonly schemas: readonly Schema[] }
+	| { readonly ok: true; readonly schemas: readonly FormSchema[] }
 	| {
 			readonly ok: false
 			readonly kind: 'path_not_found' | 'ambiguous_path'
@@ -166,9 +166,9 @@ const PORTABLE_FORMATS: Readonly<Record<string, string>> = {
 	uuid: 'UUID',
 }
 
-function unwrapForPath(schema: Schema): SchemaRecord {
+function unwrapForPath(schema: FormSchema): SchemaRecord {
 	let current = pipeRoot(schema)
-	const seen = new Set<Schema>()
+	const seen = new Set<FormSchema>()
 	while (PATH_WRAPPERS.has(current.type) && current.wrapped && !seen.has(current)) {
 		seen.add(current)
 		current = pipeRoot(current.wrapped)
@@ -176,7 +176,7 @@ function unwrapForPath(schema: Schema): SchemaRecord {
 	return current
 }
 
-function isPathAbsenceOnly(schema: Schema, seen: Set<Schema> = new Set()): boolean {
+function isPathAbsenceOnly(schema: FormSchema, seen: Set<FormSchema> = new Set()): boolean {
 	if (seen.has(schema)) return false
 	const current = pipeRoot(schema)
 	const nextSeen = new Set(seen).add(schema)
@@ -192,7 +192,7 @@ function isPathAbsenceOnly(schema: Schema, seen: Set<Schema> = new Set()): boole
 	return false
 }
 
-function resolvePath(schema: Schema, path: readonly string[], offset = 0): PathResult {
+function resolvePath(schema: FormSchema, path: readonly string[], offset = 0): PathResult {
 	if (offset === path.length) return { ok: true, schemas: [schema] }
 
 	const current = unwrapForPath(schema)
@@ -277,7 +277,7 @@ function uniqueChoices<T extends RawInputChoice>(choices: readonly T[]): readonl
 	return unique
 }
 
-function applyStaticFacts(schema: Schema, shape: PortableShape): PortableShape {
+function applyStaticFacts(schema: FormSchema, shape: PortableShape): PortableShape {
 	const { actions } = collectRawValidationActions(schema)
 	if (shape.kind === 'string') {
 		const range: MutableRawInputRange = { ...shape.range }
@@ -354,7 +354,7 @@ function unsupported(schema: SchemaRecord, detail?: string): ShapeResult {
 	}
 }
 
-function analyzeShape(schema: Schema, seen: Set<Schema> = new Set()): ShapeResult {
+function analyzeShape(schema: FormSchema, seen: Set<FormSchema> = new Set()): ShapeResult {
 	if (seen.has(schema))
 		return unsupported(schema as SchemaRecord, 'Recursive raw input schemas are unsupported.')
 	const nextSeen = new Set(seen).add(schema)
@@ -662,7 +662,7 @@ function describeShape(shape: PortableShape): string {
 	return `(${shape.options.map(describeShape).join(' or ')})`
 }
 
-function describeTarget(schema: Schema, path: readonly string[]): string {
+function describeTarget(schema: FormSchema, path: readonly string[]): string {
 	const metadata = readStandardSchemaMetadata(schema)
 	return metadata.description ?? metadata.title ?? (path.length > 0 ? path.join('.') : 'root')
 }
@@ -687,11 +687,11 @@ function freezeProjection(projection: RawInputProjection): RawInputProjection {
  * callback. The result only contains portable data.
  */
 export function projectRawInput(
-	schema: Schema,
+	schema: FormSchema,
 	path: readonly string[] = [],
 	options?: {
-		readonly onFailureSchema?: (failedSchema: Schema) => void
-		readonly onTargetSchema?: (targetSchema: Schema) => void
+		readonly onFailureSchema?: (failedSchema: FormSchema) => void
+		readonly onTargetSchema?: (targetSchema: FormSchema) => void
 	},
 ): RawInputProjectionResult {
 	const snapshotPath = [...path]
@@ -723,7 +723,7 @@ export function projectRawInput(
 		result: analyzeShape(targetSchema),
 	}))
 	const failed = analyzed.find(
-		(entry): entry is { schema: Schema; result: Extract<ShapeResult, { ok: false }> } =>
+		(entry): entry is { schema: FormSchema; result: Extract<ShapeResult, { ok: false }> } =>
 			!entry.result.ok,
 	)
 	if (failed) {

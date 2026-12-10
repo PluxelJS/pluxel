@@ -4,7 +4,7 @@
 
 ## 定义、登记与发布
 
-`commandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类。领域标签保留给声明的错误，内置失败与 wire envelope 的标签在声明时拒绝。`definePluginCommands` 将嵌套树归属到一个 `PluginDefinitionAddress`，用点连接树键生成命令名。静态定义和可复用 Part 的登记通过同一规格对象关联。
+`defineCommandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类。领域标签保留给声明的错误，内置失败与 wire envelope 的标签在声明时拒绝。`definePluginCommands` 将嵌套树归属到一个 `PluginDefinitionAddress`，用点连接树键生成命令名。静态定义和可复用 Part 的登记通过同一规格对象关联。
 
 `commands()` 为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 中绑定单条定义、已归属的子树或带可选前缀的纯规格树。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
 
@@ -18,7 +18,7 @@
 
 执行信号合并调用、所属代、`signal(value)` 钩子与截止时间。`bind(value, { signal })` 用最终信号适配入口值。处理函数的上下文字段和 `get(key)` 读取适配后的值。`CommandInvocationEvent` 记录 Plugin 定义和命令名，`get(key)` 读取原入口值，完成事件的 `outcome` 为 `'ok'` 或失败的 `_tag`。
 
-Permissions 用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `ScopeDef` 扩展 `caller`，使用静态 `ActionDef` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/published-permissions.test.ts)
+权限服务用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `Perm.Scope` 扩展 `caller`，使用静态 `Perm.Action` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/published-permissions.test.ts)
 
 ## 静态业务端点与 SDK
 
@@ -26,7 +26,7 @@ Permissions 用同一 Core 原语定义 `permContext`。其 `mapError` 将执行
 
 `commands.json` v4 用非空的 `path` 序列标识叶子。方法摘要覆盖路径、wire schema 和 `requiredContexts`，总摘要按稳定次序汇总方法摘要。独立 CLI 逐段匹配路径，保留离线路径的首词，避免快捷路由在发布状态变化时占用规范前缀。失效的快捷路由退出帮助和派发，原因见 `diagnostics`。MCP 用路径生成工具名并投影自包含 schema，认证与调用由应用的 MCP server 完成。
 
-同仓类型从 `CapnwebApi` 与 `CapnwebCommandErrors` 推导。`commandSdk` 用原生 TypeScript 递归生成嵌套声明，并在独立子进程求值指定入口以生成清单。求值超过 15 秒会终止并报告契约入口及可能挂起的副作用或句柄。[SDK 用法](../docs/plugin-development/commands.md#构建客户端-sdk)
+同仓类型从 `CapnwebCommandApi` 与 `CapnwebCommandErrors` 推导。`commandSdk` 用原生 TypeScript 递归生成嵌套声明，并在独立子进程求值指定入口以生成清单。求值超过 15 秒会终止并报告契约入口及可能挂起的副作用或句柄。[SDK 用法](../docs/plugin-development/commands.md#构建客户端-sdk)
 
 Cap’n Web 以 RPC 拒绝报告命令失败。已声明的领域错误投影为 `CommandDomainError`，`reason` 取领域标签，`details` 取公开且可编码的 JSON 字段。`CommandRejectedError` 保留自己的标签。`InternalCommandError` 与 `DependencyError` 对外使用通用消息，原因留给服务端诊断。[传输投影](../packages/commands/src/adapters/failure.ts)
 

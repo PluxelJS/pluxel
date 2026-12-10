@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { controlHmr, listHosts, runScript } from '@pluxel/agent-sdk'
-import { host } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { nodeArtifacts } from '@pluxel/services/node/vite'
 import { serviceSingletons } from '@pluxel/services/vite'
 import { createServer } from 'vite'
@@ -202,7 +202,11 @@ try {
 		configFile: false,
 		logLevel: 'silent',
 		server: { port: 0, host: '127.0.0.1' },
-		plugins: [serviceSingletons(), ...host({ entry: 'app.ts', scripts: true }), nodeArtifacts()],
+		plugins: [
+			serviceSingletons(),
+			...hostVite({ entry: 'app.ts', scripts: true }),
+			nodeArtifacts(),
+		],
 	})
 	await server.listen()
 	const first = await readWorker('first:one', 'before')

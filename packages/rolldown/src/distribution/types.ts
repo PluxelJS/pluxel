@@ -13,7 +13,7 @@ export type DistributionSymlinkEntry = Readonly<{
 
 export type DistributionEntry = DistributionFileEntry | DistributionSymlinkEntry
 
-export type PluxelArtifactSetV1 = Readonly<{
+export type DistributionArtifactSetV1 = Readonly<{
 	schemaVersion: 1
 	kind: 'pluxel-artifact-set'
 	producer: Readonly<{
@@ -58,30 +58,30 @@ export type DsseEnvelope = Readonly<{
 }>
 
 export type DistributionDifference = Readonly<{
-	kind: 'missing' | 'unexpected' | 'changed' | 'symlink-target' | 'unsupported'
+	kind: 'missing' | 'unexpected' | 'changed' | 'symlink_target' | 'unsupported'
 	path: string
 	expected?: string
 	observed?: string
 }>
 
 export type DistributionVerificationCode =
-	| 'VERIFIED'
-	| 'MANIFEST_ABSENT'
-	| 'MANIFEST_INVALID'
-	| 'ATTESTATION_ABSENT'
-	| 'ATTESTATION_UNSUPPORTED'
-	| 'ATTESTATION_INVALID'
-	| 'SIGNATURE_UNTRUSTED'
-	| 'SUBJECT_MISMATCH'
-	| 'ARTIFACT_MISMATCH'
+	| 'verified'
+	| 'manifest_absent'
+	| 'manifest_invalid'
+	| 'attestation_absent'
+	| 'attestation_unsupported'
+	| 'attestation_invalid'
+	| 'signature_untrusted'
+	| 'subject_mismatch'
+	| 'artifact_mismatch'
 
 export type DistributionInspectionReportV1 = Readonly<{
 	reportVersion: 1
 	ok: boolean
-	code: 'INTACT' | 'MANIFEST_ABSENT' | 'MANIFEST_INVALID' | 'ARTIFACT_MISMATCH'
+	code: 'intact' | 'manifest_absent' | 'manifest_invalid' | 'artifact_mismatch'
 	differences: readonly DistributionDifference[]
 	manifestSha256?: string
-	manifest?: PluxelArtifactSetV1
+	manifest?: DistributionArtifactSetV1
 }>
 
 export type DistributionVerificationReportV1 = Readonly<{
@@ -110,5 +110,5 @@ export type DeliveryRecordV1 = Readonly<{
 
 export type DeliveryCorrelationReportV1 = Readonly<{
 	reportVersion: 1
-	code: 'DELIVERY_MARK_MATCH' | 'DELIVERY_MARK_NONE'
+	code: 'delivery_mark_match' | 'delivery_mark_none'
 }>

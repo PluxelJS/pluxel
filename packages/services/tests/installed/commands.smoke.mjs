@@ -46,7 +46,7 @@ const exerciseForecast = `
 	const missing = await catalog.execute(forecast, { city: 'Taipei' }, { signal })
 	if (missing.isOk() || missing.error._tag !== 'ContextRequiredError')
 		throw new Error('Expected a required context failure before invoking the forecast')
-	const context = [permContext.of(createContext('user:weather'))]
+	const context = [permContext.of(createPermContext('user:weather'))]
 	const result = await catalog.execute(forecast, { city: 'Taipei' }, { signal, context })
 	if (result.isErr()) throw result.error
 	if (result.value !== 18) throw new Error('Unexpected forecast')
@@ -56,7 +56,7 @@ await writeFile(
 	localCheckFile,
 	`import type { Script } from '@pluxel/agent-sdk/host'
 import { Commands } from '@pluxel/commands/control'
-import { createContext, permContext } from '@pluxel/services/permissions'
+import { createPermContext, permContext } from '@pluxel/services/permissions'
 export default (async ({ ctx }, { signal }) => {
 ${exerciseForecast}
 	return result.value
@@ -70,7 +70,7 @@ await writeFile(
 import { __setPluginDefinition } from '@pluxel/core/toolchain'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
-import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { permContext } from '@pluxel/services/permissions'
 export class Weather extends BasePlugin {
 	init() {
@@ -85,7 +85,7 @@ __setPluginDefinition(Weather, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kin
 	definition: { entry: { kind: 'source-entry', sourceSpace: 'weather-test', path: 'weather.mjs' }, exportName: 'Weather' },
 })
 const weatherCommands = definePluginCommands(Weather, {
-	forecast: commandSpec({
+	forecast: defineCommandSpec({
 		description: 'Forecast a city.', input: Type.Object({ city: Type.String() }), output: Type.Number(),
 		cli: { positionals: ['city'] }, context: { caller: permContext },
 	}),
@@ -161,7 +161,7 @@ await writeFile(
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import { Commands } from '@pluxel/commands/pluxel'
-import { createContext, permContext } from '@pluxel/services/permissions'
+import { createPermContext, permContext } from '@pluxel/services/permissions'
 import { Weather } from './weather.mjs'
 export default defineHostApplication(async startup => ({
 	plugins: [plugin(Weather, { autoStart: true })],

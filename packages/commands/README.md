@@ -1,6 +1,6 @@
 # @pluxel/commands
 
-Define a command once and mount it wherever a program accepts argv. Plugins use `@pluxel/commands/pluxel` for Host commands. It provides `commandSpec`, `definePluginCommands`, and the `Commands` service. Agent scripts borrow it through `@pluxel/commands/control`. [Plugin commands](../../docs/plugin-development/commands.md)
+Define a command once and mount it wherever a program accepts argv. Plugins use `@pluxel/commands/pluxel` for Host commands. It provides `defineCommandSpec`, `definePluginCommands`, and the `Commands` service. Agent scripts borrow it through `@pluxel/commands/control`. [Plugin commands](../../docs/plugin-development/commands.md)
 
 ```ts
 import { defineCommand, Result } from '@pluxel/commands'
@@ -79,6 +79,6 @@ Invalid text returns `InputValidationError`.
 
 ## Calling an exported command from a CLI
 
-The application composes a public command tree with `defineCommandApi()`. The same contract drives `createCommandEndpoint()`, the `CapnwebApi` and `CapnwebCommandErrors` types, and the SDK build outputs `commands.d.mts` and `commands.json`. Use `vp exec pluxel cmd --contract ./dist/commands.json --help` to inspect the manifest offline. Provide the endpoint and credentials when invoking a method. Each segment of the manifest entry’s `path` is a separate argv token. [Static API and CLI examples](../../docs/plugin-development/commands.md#定义静态业务-api)
+The application composes a public command tree with `defineCommandApi()`. The same contract drives `createCommandEndpoint()`, the `CapnwebCommandApi` and `CapnwebCommandErrors` types, and the SDK build outputs `commands.d.mts` and `commands.json`. Use `vp exec pluxel cmd --contract ./dist/commands.json --help` to inspect the manifest offline. Provide the endpoint and credentials when invoking a method. Each segment of the manifest entry’s `path` is a separate argv token. [Static API and CLI examples](../../docs/plugin-development/commands.md#定义静态业务-api)
 
 In a CLI integration, `createRemoteCommandCli(members, shortcuts?)` from `@pluxel/commands/capnweb` compiles the entries in `manifest.commands`. `list(prefix?)` returns help, and `resolve(argv)` captures a member and its parsed input. Call `await match.invoke(request)` with an authenticated `Request`. Input validation happens before sending. `setShortcuts(next)` replaces resolved shortcut decisions atomically. `updateMembers(next)` rechecks them after a contract change. Read `diagnostics` for unavailable members or incompatible layouts.

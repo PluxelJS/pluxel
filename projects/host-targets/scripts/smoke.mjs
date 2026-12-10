@@ -20,24 +20,16 @@ const root = resolve(import.meta.dirname, '..')
 const targetAddress = (httpServer) => `http://127.0.0.1:${httpServer.address().port}`
 async function waitForResult(page, host, message, visits) {
 	const target = page.locator(`[data-host="${host}"]`)
+	const messagePattern = RegExp.escape(JSON.stringify(message))
+	let ready = target.filter({ hasText: new RegExp(`"message"\\s*:\\s*${messagePattern}`) })
+	if (visits !== undefined) {
+		ready = ready.filter({ hasText: new RegExp(`"visits"\\s*:\\s*${visits}(?=\\s*[,}])`) })
+	}
 	try {
-		await using match = await page.waitForFunction(
-			({ expectedHost, expectedMessage, expectedVisits }) => {
-				const output = document.querySelector(`[data-host="${expectedHost}"]`)?.textContent
-				try {
-					const result = JSON.parse(output)
-					return (
-						result.message === expectedMessage &&
-						(expectedVisits === undefined || result.visits === expectedVisits) &&
-						result
-					)
-				} catch {
-					return false
-				}
-			},
-			{ expectedHost: host, expectedMessage: message, expectedVisits: visits },
-		)
-		return await match.jsonValue()
+		const result = JSON.parse(await ready.textContent())
+		assert.equal(result.message, message)
+		if (visits !== undefined) assert.equal(result.visits, visits)
+		return result
 	} catch (error) {
 		const output = await target.allTextContents()
 		throw new Error(

@@ -19,7 +19,7 @@ const UNSELECTED_SQL_LOAD_PATTERN =
 
 it('does not confuse a pnpm peer suffix with a loaded optional module', () => {
 	const packageUrl =
-		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/commands/dist/pluxel.mjs'
+		'file:///tmp/node_modules/.pnpm/@pluxel+services@file+services.tgz_capnweb@0.12.0/node_modules/@pluxel/services/dist/node.mjs'
 	expect(UNSELECTED_BACKEND_LOAD_PATTERN.test(packageUrl)).toBe(false)
 	expect(BARE_CONSOLE_SERVICE_LOAD_PATTERN.test(packageUrl)).toBe(true)
 	const bareConsoleUrl =
@@ -363,7 +363,7 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 		await writeFile(
 			join(root, 'consumer.ts'),
 			`
-import type {FsConfig, Backend, FileSystem} from '@pluxel/core/fs';
+import type {ZenFsConfig, Backend, FileSystem} from '@pluxel/core/fs';
 import {CopyOnWrite, InMemory} from '@zenfs/core';
 import type {BackendConfiguration} from '@zenfs/core';
 const borrowed: FileSystem = await InMemory.create({label:'borrowed-native'});
@@ -373,10 +373,10 @@ const nested = {
  readable:borrowed,
  writable:{backend:InMemory,label:'native-writable'},
 } satisfies BackendConfiguration<typeof CopyOnWrite>;
-const config: FsConfig = {
+const config: ZenFsConfig = {
  mounts:{'/':borrowed,'/custom':{backend,label:'custom'},'/nested':nested},
 };
-const typed: FsConfig<{'/':typeof CopyOnWrite}> = {mounts:{'/':nested}};
+const typed: ZenFsConfig<{'/':typeof CopyOnWrite}> = {mounts:{'/':nested}};
 void config; void typed;
 `,
 		)
@@ -724,20 +724,20 @@ console.log('ISOLATED_STATE_NATIVE_BROWSER_OK')
 
 const fsTypeConsumer = `
 import * as nativeFs from 'node:fs'
-import {createHost} from '@pluxel/host/embedded'
+import {createEmbeddedHost} from '@pluxel/host/embedded'
 import type { LogTapeConfig, RuntimeLogging } from '@pluxel/core/logging'
-import {InMemory,Passthrough,type FsPromises,type FsConfig} from '@pluxel/core/fs'
+import {InMemory,Passthrough,type FsPromises,type ZenFsConfig} from '@pluxel/core/fs'
 import {requireFs} from '@pluxel/core/internal'
 import {IndexedDB} from '@pluxel/core/fs/browser'
-const nodeConfig={ mounts: { '/': {backend:Passthrough,fs:nativeFs,prefix:'/data'} }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
-const browserConfig={ mounts: { '/': {backend:IndexedDB,storeName:'profile'} }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
+const nodeConfig={ mounts: { '/': {backend:Passthrough,fs:nativeFs,prefix:'/data'} }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
+const browserConfig={ mounts: { '/': {backend:IndexedDB,storeName:'profile'} }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
 // @ts-expect-error The old single-backend wrapper is not a native mount configuration.
-const legacyConfig:FsConfig={backend:Passthrough}
+const legacyConfig:ZenFsConfig={backend:Passthrough}
 const logger:LogTapeConfig={
  sinks:{capture(record){const category:readonly string[]=record.category;void category}},
  loggers:[{category:['pluxel'],sinks:['capture'],lowestLevel:'trace'},{category:['logtape','meta'],lowestLevel:null}],
 }
-const host=await createHost({plugins:[],coreConfig:{logtape:logger,zenfs:{ mounts: { '/': {backend:InMemory} } }}})
+const host=await createEmbeddedHost({plugins:[],coreConfig:{logtape:logger,zenfs:{ mounts: { '/': {backend:InMemory} } }}})
 const logging:RuntimeLogging=host.ctx.logging!
 await logging.flush()
 const io:FsPromises=await requireFs(host.ctx).directory('documents')
@@ -868,15 +868,15 @@ assert.equal(typeof VaultError, 'function')
 assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'credential contract import must not evaluate encryption backend')
 const { Commands, commands } = await import('@pluxel/commands/pluxel')
 const { createHost, fromSecret, plugin } = await import('@pluxel/host')
-const { Pg, defineDatabase, postgres } = await import('@pluxel/services/pg')
+const { Pg, definePgDatabase, pg } = await import('@pluxel/services/pg')
 const { pglite } = await import('@pluxel/services/pg/pglite')
 const { nodePostgres } = await import('@pluxel/services/pg/node-postgres')
-const { sqlite, Sqlite, defineDatabase: defineSqliteDatabase } = await import('@pluxel/services/sqlite')
+const { sqlite, Sqlite, defineSqliteDatabase } = await import('@pluxel/services/sqlite')
 const { libsql } = await import('@pluxel/services/sqlite/libsql')
 const { d1 } = await import('@pluxel/services/sqlite/d1')
 assert.equal(Pg.access, 'owner')
 assert.equal(Sqlite.access, 'owner')
-assert.equal(defineDatabase({ schema: {} }).evolution, 'migrations')
+assert.equal(definePgDatabase({ schema: {} }).evolution, 'migrations')
 assert.equal(defineSqliteDatabase({ schema: {} }).dialect, 'sqlite')
 const { NodeModules, nodeModules } = await import('@pluxel/services/node')
 const { Workers, workers, defineWorkerTask } = await import('@pluxel/services/workers')
@@ -891,8 +891,8 @@ class OwnerService {}
 const core = createCoreContextHost({ services: [installOwnerViewService(OwnerService, { createRoot: () => ({}), createView: (_, owner) => owner.name })] })
 const coreRoot = core.createRoot()
 assert.equal(core.createScope(coreRoot, 'isolated').service(OwnerService), 'isolated')
-const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), postgres(nodePostgres()), sqlite(d1({}))] })
-const second = await createHost({ plugins: [plugin(Credentials)], services: [postgres(pglite()), sqlite(libsql({ directory: './data' }))] })
+const first = await createHost({ plugins: [plugin(Credentials)], coreConfig: {vault:{backend:'encrypted'}}, services: [commands(), pg(nodePostgres()), sqlite(d1({}))] })
+const second = await createHost({ plugins: [plugin(Credentials)], services: [pg(pglite()), sqlite(libsql({ directory: './data' }))] })
 try {
  await first.startNode(Credentials.nodeAddress())
  await second.startNode(Credentials.nodeAddress())
@@ -914,16 +914,16 @@ try {
   const view = ownedVaults.get(bindings.ctx)
   const record = await view.kv().get('token')
   assert.deepEqual([record.value, record.source, record.writable], ['deployed', 'code', false])
-  await assert.rejects(view.kv().set('token', 'changed'), { code: 'READ_ONLY' })
+  await assert.rejects(view.kv().set('token', 'changed'), { code: 'read_only' })
   const blob = view.blobs().open('blob')
   assert.equal(await blob.readBytes(), undefined)
-  await assert.rejects(blob.writeText('changed'), { code: 'READ_ONLY' })
+  await assert.rejects(blob.writeText('changed'), { code: 'read_only' })
  }
  assert.equal(loads.some(url => /age-encryption/.test(url)), false, 'reading and closing deployment bindings must leave age unloaded')
  await owned.kv().set('token', 'private')
  assert.equal((await isolated.kv().get('token')).exists, false)
  assert.equal((await owned.kv().get('token')).value, 'private')
- await assert.rejects(owned.kv().set('invalid', undefined), error => error instanceof VaultError && error.code === 'INVALID_FORMAT')
+ await assert.rejects(owned.kv().set('invalid', undefined), error => error instanceof VaultError && error.code === 'invalid_format')
  assert.equal(loads.some(url => /age-encryption/.test(url)), true, 'opening encrypted storage loads age')
  assert.equal(loads.some(url => /@pluxel\\/runtime/.test(url) || ${UNSELECTED_SQL_LOAD_PATTERN}.test(url)), false)
 } finally {
@@ -933,7 +933,7 @@ try {
  await second.close()
  hooks.deregister()
 }
-await assert.rejects(() => createHost({ plugins: [], services: [workers()] }), { name: 'HostServicePlanError', code: 'MISSING_DEPENDENCY' })
+await assert.rejects(() => createHost({ plugins: [], services: [workers()] }), { name: 'HostServicePlanError', code: 'missing_dependency' })
 const artifacts = new URL('./artifacts/', import.meta.url)
 await mkdir(artifacts)
 await writeFile(new URL('node-installed.mjs', artifacts), 'export default value => value * 2')
@@ -952,15 +952,15 @@ const baseServices = [elysia(), commands(), nodeModules(), workers()]
 void baseServices
 import { createHost } from '@pluxel/host'
 import { BasePlugin, type PluginContext } from '@pluxel/core'
-import { Passthrough, type FsPromises, type FsConfig } from '@pluxel/core/fs'
+import { Passthrough, type FsPromises, type ZenFsConfig } from '@pluxel/core/fs'
 import { IndexedDB } from '@pluxel/core/fs/browser'
 import * as nativeFs from 'node:fs'
-const nativeConfig = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: '/data' } }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
-const browserConfig = { mounts: { '/': { backend: IndexedDB, storeName: 'profile' } }, readOnly: true, durableMounts: ['/'] } satisfies FsConfig
+const nativeConfig = { mounts: { '/': { backend: Passthrough, fs: nativeFs, prefix: '/data' } }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
+const browserConfig = { mounts: { '/': { backend: IndexedDB, storeName: 'profile' } }, readOnly: true, durableMounts: ['/'] } satisfies ZenFsConfig
 // @ts-expect-error The old single-backend wrapper is not a native mount configuration.
-const legacyConfig: FsConfig = { backend: Passthrough }
+const legacyConfig: ZenFsConfig = { backend: Passthrough }
 void nativeConfig; void browserConfig; void legacyConfig
-import type { VaultStorageApi } from '@pluxel/core/vault'
+import type { VaultStorage } from '@pluxel/core/vault'
 import { nodeModules, NodeModules } from '@pluxel/services/node'
 import { workers, Workers, defineWorkerTask } from '@pluxel/services/workers'
 import { Commands, commands } from '@pluxel/commands/pluxel'
@@ -973,13 +973,13 @@ const missingCommands: Commands = second.ctx.service(Commands)
 void first.ctx.vault
 class Consumer extends BasePlugin {
  init() {
-  const owned: VaultStorageApi = this.ctx.vault
+  const owned: VaultStorage = this.ctx.vault
   const ownerIo: Promise<FsPromises> = this.ctx.fs({ writable: true })
   void ownerIo
   void owned
  }
 }
-function ambient(ctx: PluginContext): VaultStorageApi { return ctx.vault }
+function ambient(ctx: PluginContext): VaultStorage { return ctx.vault }
 const workerHost = await createHost({ plugins: [], services: [nodeModules({ root: '/artifacts' }), workers()] })
 const result: number = await workerHost.ctx.service(Workers).run(defineWorkerTask<number, number>(import.meta.url, './task.ts'), 21)
 // @ts-expect-error Plugin-visible Node views have no development source binding authority.
@@ -992,23 +992,23 @@ await first.close(); await second.close()
 const optionalTypeConsumer = `
 import { createTestHost, type TestHost } from '@pluxel/test'
 const isolatedTestHost: TestHost = await createTestHost()
-await isolatedTestHost.dispose()
+await isolatedTestHost.close()
 const typedWorkbenchTestHost: TestHost<true> = await createTestHost({ workbench: true, services: baseServices })
 void typedWorkbenchTestHost.workbench.open
-await typedWorkbenchTestHost.dispose()
+await typedWorkbenchTestHost.close()
 import { Workbench, workbench } from '@pluxel/workbench'
 import { workbenchService } from '@pluxel/workbench/service'
 import { WorkbenchHost, createWorkbenchArtifactHandler } from '@pluxel/workbench/server'
 import { createWorkbenchRenderer } from '@pluxel/workbench/react'
 import type { WorkbenchSessionApi } from '@pluxel/workbench/client'
 import type * as ScriptContracts from '@pluxel/agent-sdk/host'
-import { host as viteHost } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { servicesPreset } from '@pluxel/services/preset'
 import { vitePreset, serviceSingletons } from '@pluxel/services/vite'
-import { elysiaDevelopment } from '@pluxel/services/elysia/vite'
+import { elysiaViteServer } from '@pluxel/services/elysia/vite'
 import { nodeArtifacts } from '@pluxel/services/node/vite'
 import { workbenchArtifacts } from '@pluxel/workbench/vite'
-import { workbenchHttp } from '@pluxel/workbench/http'
+import { workbenchShellHttp } from '@pluxel/workbench/shell'
 import { createWorkbenchShellHandler } from '@pluxel/workbench/shell'
 const uiHost = await createHost({ plugins: [], services: [workbenchService()] })
 const definition = workbench.define(import.meta.url, { guide: workbench.content({
@@ -1020,10 +1020,10 @@ class UiConsumer extends BasePlugin { init() {
 } }
 const rootUi = uiHost.ctx.service(WorkbenchHost)
 const serveUi = createWorkbenchArtifactHandler(uiHost.ctx)
-const development = [serviceSingletons(), viteHost({ entry: './app.ts' }), elysiaDevelopment(), nodeArtifacts(), workbenchArtifacts()]
+const development = [serviceSingletons(), hostVite({ entry: './app.ts' }), elysiaViteServer(), nodeArtifacts(), workbenchArtifacts()]
 const officialDevelopment = vitePreset({ entry: './app.ts', scripts: true })
 void [servicesPreset, officialDevelopment]
-void [UiConsumer, rootUi, serveUi, development, workbench, createWorkbenchRenderer, workbenchHttp, createWorkbenchShellHandler]
+void [UiConsumer, rootUi, serveUi, development, workbench, createWorkbenchRenderer, workbenchShellHttp, createWorkbenchShellHandler]
 `
 
 const optionalConsumer = `
@@ -1034,7 +1034,7 @@ const hook = registerHooks({ load(url, context, next) { loads.push(url); return 
 const { createTestHost } = await import('@pluxel/test')
 const emptyTestHost = await createTestHost()
 assert.equal(emptyTestHost.workbench, undefined)
-await emptyTestHost.dispose()
+await emptyTestHost.close()
 assert.equal(loads.some(url => /elysia/.test(url)), false, 'empty test host must not load HTTP')
 assert.equal(loads.some(url => ${UNSELECTED_BACKEND_LOAD_PATTERN}.test(url)), false, 'unselected log sinks, Management and Workbench backends must stay unloaded')
 const { createHost } = await import('@pluxel/host')
@@ -1042,15 +1042,15 @@ const { Workbench } = await import('@pluxel/workbench')
 const { createServiceRef, resolveContextService } = await import('@pluxel/core/internal')
 const WorkbenchRef = createServiceRef(Workbench)
 const { workbenchService } = await import('@pluxel/workbench/service')
-const { workbenchHttp } = await import('@pluxel/workbench/http')
+const { workbenchShellHttp } = await import('@pluxel/workbench/shell')
 const { elysia } = await import('@pluxel/services/elysia')
 const { ElysiaRuntime } = await import('@pluxel/services/internal')
-const { management } = await import('@pluxel/services/management/service')
+const { management } = await import('@pluxel/services/management')
 const { managementAccess } = await import('@pluxel/services/management/access')
 const { managementHttp } = await import('@pluxel/services/management/http')
 const { createWorkbenchArtifactHandler, WorkbenchHost } = await import('@pluxel/workbench/server')
 const transport = managementHttp({ bindings: (ctx) => ({ createWorkbench: (principal, invalidate) => ctx.service(WorkbenchHost).createSession(principal, invalidate), artifacts: createWorkbenchArtifactHandler(ctx) }) })
-const host = await createHost({ plugins: [], services: [elysia(), management({ workbench: true }), managementAccess(), workbenchService(), { ...transport, requires: { ...transport.requires, workbench: WorkbenchHost } }, workbenchHttp({ uiBasePath: '/admin' })] })
+const host = await createHost({ plugins: [], services: [elysia(), management({ workbench: true }), managementAccess(), workbenchService(), { ...transport, requires: { ...transport.requires, workbench: WorkbenchHost } }, workbenchShellHttp({ uiBasePath: '/admin' })] })
 const server = resolveContextService(host.ctx, ElysiaRuntime)
 const page = await server.fetch(new Request('http://host.test/admin', { headers: { accept: 'text/html' } }))
 assert.equal(page.status, 200)
@@ -1061,15 +1061,15 @@ const asset = await server.fetch(new Request('http://host.test' + entry))
 assert.equal(asset.status, 200)
 assert.ok((await asset.text()).length > 0)
 assert.equal((await server.fetch(new Request('http://host.test/api/missing'))).status, 404)
-assert.throws(() => host.ctx.service(WorkbenchRef), { code: 'CONTEXT_SERVICE_ACCESS_DENIED' })
-assert.throws(() => host.ctx.service(Workbench), { code: 'CONTEXT_SERVICE_ACCESS_DENIED' })
+assert.throws(() => host.ctx.service(WorkbenchRef), { code: 'context_service_access_denied' })
+assert.throws(() => host.ctx.service(Workbench), { code: 'context_service_access_denied' })
 assert.equal(host.ctx.service(WorkbenchHost).registry.revision, 0)
 await host.close()
 assert.equal(loads.some(url => /@pluxel[+/]runtime|pglite|\\/pg\\//.test(url)), false)
 hook.deregister()
 const workbenchTestHost = await createTestHost({ workbench: true, services: [elysia()] })
 assert.equal(typeof workbenchTestHost.workbench.open, 'function')
-await workbenchTestHost.dispose()
+await workbenchTestHost.close()
 console.log('ISOLATED_WORKBENCH_OK')
 `
 
@@ -1094,7 +1094,7 @@ try {
  assert.deepEqual(page.nodes, [])
  assert.equal(page.nextCursor, null)
  assert.equal(typeof page.catalogRevision, 'number')
- assert.equal(typeof page.runtimeStateRevision, 'number')
+ assert.equal(typeof page.policyRevision, 'number')
  const missing = { definition: { entry: { kind: 'package-root', packageName: '@test/missing' }, exportName: 'Missing' }, variant: 'default' }
  await assert.rejects(scope.sdk.plugin(missing).config.get(), { name: 'ScriptError', code: 'node_unavailable' })
 } finally {
@@ -1106,7 +1106,7 @@ console.log('ISOLATED_BARE_CONSOLE_OK')
 `
 
 const headlessManagementConsumer = `
-import { management } from '@pluxel/services/management/service'
+import { management } from '@pluxel/services/management'
 import { managementHttp } from '@pluxel/services/management/http'
 import { managementAccess } from '@pluxel/services/management/access'
 import * as managementSession from '@pluxel/services/management/session'
@@ -1178,7 +1178,7 @@ try {
  assert.equal(await owner.runTask(), 42)
  await owner.inspectArtifact()
  await access(artifact)
-} finally { await host.dispose(); hook.deregister() }
+} finally { await host.close(); hook.deregister() }
 await assert.rejects(access(artifact), { code: 'ENOENT' })
 console.log('ISOLATED_NODE_TEST_OK')
 `

@@ -1,10 +1,11 @@
-import type { RootContext, HostDocumentStorage } from '@pluxel/core'
+import type { RootContext } from '@pluxel/core'
+import type { HostDocumentStorage } from '@pluxel/core/host'
 import { requireHostDocumentRetention, requireHostDocuments } from '@pluxel/core/internal'
 import type { HostPersistenceRetention } from './persistence'
-export type { HostDocumentStorage } from '@pluxel/core'
 
 /** The baseline changed or another cooperating writer is publishing a deployment file. */
 export class DeploymentRevisionConflict extends Error {
+	override readonly name = 'DeploymentRevisionConflict'
 	readonly code = 'revision_conflict' as const
 	constructor(
 		readonly revision?: string,
@@ -16,7 +17,10 @@ export class DeploymentRevisionConflict extends Error {
 }
 
 /** An edit was rejected before the storage writer was called. */
-export class DeploymentEditError extends TypeError {}
+export class DeploymentEditError extends TypeError {
+	override readonly name = 'DeploymentEditError'
+	readonly code = 'deployment_edit_rejected'
+}
 
 export type HostDocumentOptions = Readonly<{
 	readOnly?: boolean

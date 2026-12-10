@@ -138,18 +138,18 @@ it('reports strict add failure with a portable lifecycle summary', async () => {
 	const failure = await host.add(reader).catch((error: unknown) => error)
 	expect(failure).toBeInstanceOf(PluginLifecycleAssertionError)
 	expect(failure).toMatchObject({
-		code: 'PLUGIN_TEST_LIFECYCLE_ASSERTION_FAILED',
+		code: 'plugin_test_lifecycle_assertion_failed',
 		operation: 'add',
 	})
 	const { summary } = failure as PluginLifecycleAssertionError
 	const [issue] = summary.lifecycleReport.issues
 	expect(issue).toMatchObject({
-		kind: 'start-failed',
+		kind: 'start_failed',
 		phase: 'start',
 		message: 'snapshot unavailable',
 	})
 	expect(issue?.plugin).toEqual(parsePluginNodeAddress(reader))
 	expect(Object.isFrozen(summary.lifecycleReport.issues)).toBe(true)
-	expect(reports).toEqual(['start-failed'])
+	expect(reports).toEqual(['start_failed'])
 	expect(host.isRunning(reader)).toBe(false)
 })

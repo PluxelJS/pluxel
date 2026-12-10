@@ -13,7 +13,7 @@ import { createWorkbenchFederationDeploymentInventory } from '@pluxel/core/feder
 import { NodeModuleHost } from '../src/node/token'
 import { createNodeModuleDeclaration } from '../src/node/declaration'
 import { servicesPreset } from '@pluxel/services/preset'
-import { createHostManagementTarget } from '../src/management/service'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 import { defineWorkerTask, Workers, type WorkerTaskDeclaration } from '../src/workers'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 

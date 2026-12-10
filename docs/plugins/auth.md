@@ -56,7 +56,7 @@ export default defineHostApplication(async (startup) => ({
 并在你的身份认证提供商后台中，将回调地址配置为：
 
 ```text
-https://my-app.example.com/__pluxel/admin-access/oidc/callback
+https://my-app.example.com/__pluxel/management-access/oidc/callback
 ```
 
 登录完成后，认证插件会自动签发安全的 `HttpOnly` Cookie 保持会话，敏感的 Token 和密码不会暴露在前端存储中。

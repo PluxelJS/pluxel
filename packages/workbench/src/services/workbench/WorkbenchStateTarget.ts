@@ -4,7 +4,10 @@ import type {
 	WorkbenchInternalStoreBridge,
 	WorkbenchInternalStoreObserver,
 } from '../../workbench/client-protocol.ts'
-import { assertWorkbenchDto, type WorkbenchPortableValue } from '../../workbench/portable-value.ts'
+import {
+	assertWorkbenchPortableValue,
+	type WorkbenchPortableValue,
+} from '../../workbench/portable-value.ts'
 import { waitForObserver } from './observer-delivery.ts'
 
 type Frame = { revision: number; value: WorkbenchPortableValue }
@@ -113,7 +116,7 @@ export function readInitialWorkbenchState(target: WorkbenchStateTarget, store: u
 }
 
 function capture(value: unknown): WorkbenchPortableValue {
-	assertWorkbenchDto(value, 'Workbench View state')
+	assertWorkbenchPortableValue(value, 'Workbench View state')
 	// The queued frame belongs to the lease, including when the producer owns a mutable Store.
 	return structuredClone(value)
 }

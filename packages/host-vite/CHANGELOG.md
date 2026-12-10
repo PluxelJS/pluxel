@@ -31,7 +31,7 @@ Host opens their discovery session; producers validate declared coverage before 
 
 Use `vitePreset({ entry })` from `@pluxel/services/vite` and `buildPreset()` from
 `@pluxel/services/build` for the official service composition. Custom compositions use
-`host({ entry })` from `@pluxel/host-dev/vite` and `pluxel()` from `@pluxel/rolldown`.
+`hostVite({ entry })` from `@pluxel/host-dev/vite` and `pluxel()` from `@pluxel/rolldown`.
 Both use the same Host application declaration, including dynamic sources. Workbench and Node artifact
 attachments are installed only for selected services; the development console is explicitly enabled.
 
@@ -194,7 +194,7 @@ Host development owns the dedicated `pluxel` environment. Application modules, d
 
 Vite resolves modules before the Host environment chooses native Node evaluation for CommonJS, native modules, and explicit singletons. Vite owns the runner and cleanup. Services scope database source transforms and transport externalization to the Host environment, and HTTP diagnostics preserve the runner's source maps without reprocessing them through another environment's graph.
 
-Remove incidental public runner, classifier, and invalidation helpers from `@pluxel/host-dev/vite`. Use `host()` or the Services preset; combine `hostSingletons()` with that Host environment. The reserved `pluxel` environment factory cannot be replaced. Concrete source pipelines now bind their semantic collector to one named environment (default `ssr`). Legacy decorator syntax remains project-wide because Vite does not expose per-environment OXC options.
+Remove incidental public runner, classifier, and invalidation helpers from `@pluxel/host-dev/vite`. Use `hostVite()` or the Services preset; combine `hostViteSingletons()` with that Host environment. The reserved `pluxel` environment factory cannot be replaced. Concrete source pipelines now bind their semantic collector to one named environment (default `ssr`). Legacy decorator syntax remains project-wide because Vite does not expose per-environment OXC options.
 
 Initial Host and recovery failures now render their original stack, nested causes, and aggregate errors in Vite's terminal message, preserving the original Error for Vite's reporting bookkeeping.
 

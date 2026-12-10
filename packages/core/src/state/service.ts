@@ -1,6 +1,10 @@
 import { pluginNodeIndexKey, type PluginNodeAddress } from '../plugins/runtime/identity'
 import type { Context, PluginContext, RootContext } from '../context/Context'
-import type { CoreStorage, CoreDocumentStorage } from '../storage/documents'
+import type {
+	CoreStorage,
+	CoreDocumentStorage,
+	HostPersistenceRetention,
+} from '../storage/documents'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
 import { StateError } from './error'
 import { StoreWriter, runOperation } from './writer'
@@ -10,7 +14,7 @@ export class StateRuntime implements StateHostService {
 	private readonly owners = new WeakMap<Context, StoreWriter>()
 	private readonly writers = new Map<string, StoreWriter>()
 	private readonly nodeBacking: CoreDocumentStorage
-	private readonly retention: ReturnType<CoreStorage['documents']['documentRetention']>
+	private readonly retention: HostPersistenceRetention
 	private closed = false
 
 	constructor(
@@ -20,8 +24,8 @@ export class StateRuntime implements StateHostService {
 		private readonly published: WeakSet<Context>,
 	) {
 		const directory = 'services/state/nodes'
-		this.nodeBacking = storage.documents.documents(directory, maxBytes)
-		this.retention = storage.documents.documentRetention(directory)
+		this.nodeBacking = storage.documents.open(directory, maxBytes)
+		this.retention = storage.documents.retention(directory)
 		root.effects.defer(() => this.close(), { tag: 'State', phase: 'final' })
 	}
 
@@ -50,7 +54,7 @@ export class StateRuntime implements StateHostService {
 					const current = this.writers.get(key)
 					if (current && current !== writer)
 						throw new StateError(
-							'WRITER_BLOCKED',
+							'writer_blocked',
 							'Another generation still owns this node, or its failed handover needs explicit recovery.',
 							{ kind: 'plugin', node },
 						)
@@ -84,7 +88,7 @@ export class StateRuntime implements StateHostService {
 			this.assertOpen()
 			const writer = this.writers.get(pluginNodeIndexKey(node))
 			if (!writer)
-				throw new StateError('NOT_OPEN', 'No retained writer exists for this node.', {
+				throw new StateError('not_open', 'No retained writer exists for this node.', {
 					kind: 'plugin',
 					node,
 				})

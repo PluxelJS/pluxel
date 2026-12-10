@@ -285,7 +285,7 @@ function HostStatusBadges() {
 	const overview = securityQuery.data
 	if (!overview) return null
 
-	const authConfigured = Boolean(overview.adminAccess.provider)
+	const authConfigured = Boolean(overview.managementAccess.provider)
 	const scopeCount = scopesQuery.data?.length ?? 0
 
 	return (

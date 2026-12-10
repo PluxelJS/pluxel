@@ -22,10 +22,13 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
-	const statePolicy = usePluginOverview().overview?.statePolicy
+	const deploymentPolicy = usePluginOverview().overview?.policy
 	const queryClient = useQueryClient()
 	const { owner, pluginLabel, dependencyGraph, status, refetch } = usePluginScope()
-	const autoStartPolicy = readPluginPolicyTarget(statePolicy, { field: 'autoStart', node: owner })
+	const autoStartPolicy = readPluginPolicyTarget(deploymentPolicy, {
+		field: 'autoStart',
+		node: owner,
+	})
 	const canWriteAutoStart = autoStartPolicy?.canWrite === true
 	const autoStartPendingRef = useRef(false)
 	const lifecyclePendingRef = useRef(false)
@@ -34,7 +37,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 	const presentation = describePluginControl(status, lifecyclePending, locale)
 
 	const performAutoStart = async (autoStart: boolean) => {
-		if (autoStartPendingRef.current || !canWriteAutoStart || !statePolicy) return
+		if (autoStartPendingRef.current || !canWriteAutoStart || !deploymentPolicy) return
 		autoStartPendingRef.current = true
 		setAutoStartPending(true)
 		try {
@@ -43,7 +46,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 				queryClient,
 				owner,
 				autoStart,
-				statePolicy.managedRevision,
+				deploymentPolicy.managedRevision,
 			)
 			if (batch.ok === false) {
 				notifyAndRecord(

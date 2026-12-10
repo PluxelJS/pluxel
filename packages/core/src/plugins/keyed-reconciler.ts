@@ -1,5 +1,5 @@
 import type { Context } from '../context/Context'
-import type { ContextLogger } from '../logger/LoggerService'
+import type { ContextLogger } from '../logging/LoggerService'
 import { configValueEqual } from '../services/config/immutable'
 import {
 	EffectsService,
@@ -20,6 +20,7 @@ export type ReconciledItemStatus<TSummary = unknown> = (
 	Readonly<{ updatedAt: number }>
 
 export class KeyedItemUnavailableError extends Error {
+	override readonly name = 'KeyedItemUnavailableError'
 	constructor(
 		readonly reconciler: string,
 		readonly id: string,
@@ -27,7 +28,6 @@ export class KeyedItemUnavailableError extends Error {
 		readonly status?: ReconciledItemStatus,
 	) {
 		super(`Item ${id} in ${reconciler} is unavailable (${code}).`)
-		this.name = 'KeyedItemUnavailableError'
 	}
 }
 

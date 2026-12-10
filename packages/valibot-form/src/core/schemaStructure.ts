@@ -1,15 +1,15 @@
-import type { Schema } from './schema'
+import type { FormSchema } from './schema'
 
-export type SchemaRecord = Schema & {
+export type SchemaRecord = FormSchema & {
 	readonly kind: 'schema'
 	readonly type: string
 	readonly pipe?: readonly unknown[]
-	readonly wrapped?: Schema
-	readonly entries?: Readonly<Record<string, Schema>>
-	readonly item?: Schema
-	readonly items?: readonly Schema[]
-	readonly rest?: Schema
-	readonly value?: Schema
+	readonly wrapped?: FormSchema
+	readonly entries?: Readonly<Record<string, FormSchema>>
+	readonly item?: FormSchema
+	readonly items?: readonly FormSchema[]
+	readonly rest?: FormSchema
+	readonly value?: FormSchema
 	readonly literal?: unknown
 	readonly options?: readonly unknown[]
 }
@@ -20,9 +20,9 @@ export function isSchema(value: unknown): value is SchemaRecord {
 	)
 }
 
-export function pipeRoot(schema: Schema): SchemaRecord {
+export function pipeRoot(schema: FormSchema): SchemaRecord {
 	let current = schema as SchemaRecord
-	const seen = new Set<Schema>()
+	const seen = new Set<FormSchema>()
 	while (current.pipe && !seen.has(current)) {
 		seen.add(current)
 		const first = current.pipe[0]
@@ -38,7 +38,7 @@ type RawValidationActions = {
 }
 
 export function collectRawValidationActions(
-	schema: Schema,
+	schema: FormSchema,
 	bucket: Array<Record<string, unknown>> = [],
 	seen: Set<unknown> = new Set(),
 ): RawValidationActions {

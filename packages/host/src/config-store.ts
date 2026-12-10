@@ -297,7 +297,7 @@ export class HostConfigStore extends ConfigService {
 		}
 		if (layers.unavailable && !snapshot)
 			throw new VaultError(
-				'MISSING_IDENTITY',
+				'missing_identity',
 				'Unlock the Vault to read saved configuration credentials.',
 			)
 		return { ...composeConfigSecrets(authority.schema, plain, this.getMode(owner), layers), layers }
@@ -739,8 +739,8 @@ export class HostConfigStore extends ConfigService {
 			? this.deployment.loaded()
 			: this.deployment.readExternal(explicit, expectedRevision)
 	}
-	previewPendingPolicy() {
-		return this.deployment?.previewPendingPolicy()
+	previewPendingDeployment() {
+		return this.deployment?.previewPendingDeployment()
 	}
 	async assertExternalCurrent(document: DeploymentDocument & { text: string | undefined }) {
 		await this.deployment?.assertCurrent(document)

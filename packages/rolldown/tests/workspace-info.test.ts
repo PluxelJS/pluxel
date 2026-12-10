@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
-import { crawlFilesAbsWithFs } from '../src/workspace/fswalk.ts'
-import { loadWorkspaceInfo, loadWorkspaceInfoWithFs } from '../src/workspace/info.ts'
+import { crawlAbsoluteFiles } from '@pluxel/rolldown/workspace/fs'
+import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
 
 const roots: string[] = []
 async function fixture() {
@@ -61,7 +61,7 @@ describe('workspace member discovery', () => {
 
 	it('rejects a failed candidate scan rather than storing an empty result', async () => {
 		const root = await fixture()
-		await expect(crawlFilesAbsWithFs({ roots: [join(root, 'missing')] })).rejects.toThrow(
+		await expect(crawlAbsoluteFiles({ roots: [join(root, 'missing')] })).rejects.toThrow(
 			'Cannot inspect scan root',
 		)
 		const fs = {
@@ -73,7 +73,7 @@ describe('workspace member discovery', () => {
 				}) as typeof nodeWorkspaceFs.promises.readdir,
 			},
 		}
-		await expect(crawlFilesAbsWithFs({ roots: [root] }, fs)).rejects.toThrow(
+		await expect(crawlAbsoluteFiles({ roots: [root] }, fs)).rejects.toThrow(
 			'Cannot enumerate directory',
 		)
 	})
@@ -91,7 +91,7 @@ describe('workspace member discovery', () => {
 				}) as typeof nodeWorkspaceFs.promises.readdir,
 			},
 		}
-		await expect(loadWorkspaceInfoWithFs(root, fs)).rejects.toThrow(
+		await expect(loadWorkspaceInfo(root, fs)).rejects.toThrow(
 			'Cannot enumerate workspace directory',
 		)
 	})

@@ -2,15 +2,19 @@ import { Divider, Stack, Text } from '@mantine/core'
 import { useElementSize, useMediaQuery } from '@mantine/hooks'
 import React, { memo, Suspense, useCallback, useEffect, useMemo } from 'react'
 import { getDefaults, type InferInput } from 'valibot'
-import type { ObjectLikeSchema } from '../../core'
+import type { FormObjectSchema } from '../../core'
 import type { FieldNode } from '../../core/fields'
 import { DEFAULT_SECTION_ID } from '../../core/constants'
 import { isDevelopmentEnvironment } from '../../core/utils/environment'
-import { planFieldSections, planSchemaFields, type SectionPlan } from './internal/fieldPlanner'
+import {
+	planFieldSections,
+	planSchemaFields,
+	type AutoFormSectionPlan,
+} from './internal/fieldPlanner'
 import {
 	AutoFormCtx,
 	FormResetVersion,
-	useAutoFormCtx,
+	useAutoFormContext,
 	useAppForm,
 	type AutoFormOptions,
 } from './internal/formContext'
@@ -21,7 +25,11 @@ import { FieldRendererProvider } from './internal/fieldRendererContext'
 import { SecretFields, type SecretFieldOptions } from './internal/secretDraft'
 import type { ScalarRenderers } from './renders/types'
 
-export { useAutoFormCtx, type AutoFormOptions } from './internal/formContext'
+export {
+	useAutoFormContext,
+	type AutoFormContext,
+	type AutoFormOptions,
+} from './internal/formContext'
 
 type AutoFormSharedProps = {
 	/** 你自由摆放内容：标题/按钮/字段/调试等 */
@@ -35,38 +43,38 @@ type AutoFormSharedProps = {
 	secretFields?: SecretFieldOptions
 }
 
-export type AutoFormSchemaProps<S extends ObjectLikeSchema> = AutoFormSharedProps & {
+export type AutoFormSchemaProps<S extends FormObjectSchema> = AutoFormSharedProps & {
 	schema: S
 	fields?: never
 	/** Draft input options, not parsed schema output. Memoize when declared inline. */
-	formOpts?: Parameters<typeof useAppForm<InferInput<S>>>[1]
+	formOptions?: Parameters<typeof useAppForm<InferInput<S>>>[1]
 }
 
 export type AutoFormPlanProps<TValues extends Record<string, unknown>> = AutoFormSharedProps & {
 	schema?: never
 	/** Browser-safe renderer plan; plan mode never claims schema-derived output inference. */
 	fields: readonly FieldNode[]
-	formOpts: AutoFormOptions<TValues> & { defaultValues: TValues }
+	formOptions: AutoFormOptions<TValues> & { defaultValues: TValues }
 }
 
 export type AutoFormProps<
-	S extends ObjectLikeSchema,
+	S extends FormObjectSchema,
 	TValues extends Record<string, unknown> = InferInput<S> & Record<string, unknown>,
 > = AutoFormSchemaProps<S> | AutoFormPlanProps<TValues>
 
-export function AutoForm<S extends ObjectLikeSchema>(
+export function AutoForm<S extends FormObjectSchema>(
 	props: AutoFormSchemaProps<S>,
 ): React.ReactElement
 export function AutoForm<TValues extends Record<string, unknown>>(
 	props: AutoFormPlanProps<TValues>,
 ): React.ReactElement
 export function AutoForm<
-	S extends ObjectLikeSchema,
+	S extends FormObjectSchema,
 	TValues extends Record<string, unknown> = InferInput<S> & Record<string, unknown>,
 >({
 	schema,
 	fields,
-	formOpts,
+	formOptions,
 	children,
 	resetKey,
 	formProps,
@@ -75,15 +83,15 @@ export function AutoForm<
 }: AutoFormProps<S, TValues>) {
 	const defaultValues = useMemo(
 		() =>
-			(formOpts?.defaultValues ?? (schema === undefined ? {} : getDefaults(schema))) as Record<
+			(formOptions?.defaultValues ?? (schema === undefined ? {} : getDefaults(schema))) as Record<
 				string,
 				unknown
 			>,
-		[schema, formOpts?.defaultValues],
+		[schema, formOptions?.defaultValues],
 	)
 	const { form, resetVersion, baseline } = useAppForm<Record<string, unknown>>(
 		defaultValues,
-		formOpts as AutoFormOptions<Record<string, unknown>>,
+		formOptions as AutoFormOptions<Record<string, unknown>>,
 	)
 	const submit = useCallback(() => form.handleSubmit(), [form])
 	const reset = useCallback((values?: Record<string, unknown>): void => form.reset(values), [form])
@@ -94,7 +102,7 @@ export function AutoForm<
 		throw new Error('AutoForm requires either schema or fields')
 	}, [fields, schema])
 
-	const ctx = useMemo<ReturnType<typeof useAutoFormCtx>>(
+	const ctx = useMemo<ReturnType<typeof useAutoFormContext>>(
 		() => ({
 			form,
 			sections: fieldPlan.sections,
@@ -148,7 +156,7 @@ export interface AutoFormFieldsProps {
 
 const FieldsImpl = (props?: AutoFormFieldsProps) => {
 	const { sectionSpacing = 'xl', sectionIdPrefix, fieldIdPrefix } = props ?? {}
-	const { sections } = useAutoFormCtx()
+	const { sections } = useAutoFormContext()
 
 	return (
 		<>
@@ -180,7 +188,7 @@ function SectionBlock({
 	sectionIdPrefix,
 	fieldIdPrefix,
 }: {
-	section: SectionPlan
+	section: AutoFormSectionPlan
 	sectionIdPrefix?: string
 	fieldIdPrefix?: string
 }) {
@@ -267,7 +275,7 @@ if (isDevelopmentEnvironment()) {
 }
 
 /* ───────── 子组件：动作（render-props，完全自定义外观/位置） ───────── */
-export interface ActionsRenderProps {
+export interface AutoFormActionsRenderProps {
 	/** Waits for onSubmit; the caller owns rejection handling. */
 	submit: () => Promise<void>
 	reset: (values?: Record<string, any>) => void
@@ -277,11 +285,11 @@ export interface ActionsRenderProps {
 	canSubmit: boolean
 	submitting: boolean
 }
-export interface ActionsProps {
-	children: (p: ActionsRenderProps) => React.ReactNode
+export interface AutoFormActionsProps {
+	children: (p: AutoFormActionsRenderProps) => React.ReactNode
 }
-function ActionsImpl({ children }: ActionsProps) {
-	const { form, submit, reset } = useAutoFormCtx<any>()
+function ActionsImpl({ children }: AutoFormActionsProps) {
+	const { form, submit, reset } = useAutoFormContext<any>()
 	const setValues = useCallback(
 		(values: Record<string, any>) => {
 			for (const [key, value] of Object.entries(values)) {
@@ -304,7 +312,7 @@ function ActionsImpl({ children }: ActionsProps) {
 		</form.Subscribe>
 	)
 }
-AutoForm.Actions = ActionsImpl as React.FC<ActionsProps>
+AutoForm.Actions = ActionsImpl as React.FC<AutoFormActionsProps>
 if (isDevelopmentEnvironment()) {
 	AutoForm.Actions.displayName = 'AutoForm.Actions'
 }
@@ -314,7 +322,7 @@ const DebugValues = React.lazy(() =>
 	import('./debug/DebugValues').then((m) => ({ default: m.DebugValues })),
 )
 function DebugPanelImpl() {
-	const { form } = useAutoFormCtx<any>()
+	const { form } = useAutoFormContext<any>()
 	if (!isDevelopmentEnvironment()) return null
 	return (
 		<form.Subscribe
@@ -333,8 +341,8 @@ function DebugPanelImpl() {
 	)
 }
 
-export interface DebugPanelProps {}
-AutoForm.DebugPanel = DebugPanelImpl as React.FC<DebugPanelProps>
+export interface AutoFormDebugPanelProps {}
+AutoForm.DebugPanel = DebugPanelImpl as React.FC<AutoFormDebugPanelProps>
 if (isDevelopmentEnvironment()) {
 	AutoForm.DebugPanel.displayName = 'AutoForm.DebugPanel'
 }

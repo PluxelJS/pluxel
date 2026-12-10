@@ -1,5 +1,5 @@
 import type { PluginConfigDefinition } from '@pluxel/core/internal'
-import type { Schema } from 'valibot-form'
+import type { FormSchema } from 'valibot-form'
 import { configPathContains } from './config-paths'
 
 /** Resolve the original configuration declaration for the owning Plugin or Part. */
@@ -11,5 +11,5 @@ export function rawInputTarget(
 		.filter((item) => configPathContains(item.path, path))
 		.sort((a, b) => b.path.length - a.path.length)[0]
 	const schema = part ? part.declaration?.schema : definition?.owner?.schema
-	return schema && { schema: schema as Schema, path: path.slice(part?.path.length ?? 0) }
+	return schema && { schema: schema as FormSchema, path: path.slice(part?.path.length ?? 0) }
 }

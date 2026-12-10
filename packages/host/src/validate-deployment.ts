@@ -40,20 +40,20 @@ import { assertNoPlaintextSecrets, composeConfigSecrets, noConfigSecrets } from 
 import { configHasPath } from './config-paths'
 import {
 	validateHostPolicyChange,
-	HostStateMutationRejectedError,
-	type HostStateMutationRejection,
+	HostPolicyMutationRejectedError,
+	type HostPolicyMutationRejection,
 } from './mutation'
 import { createNativeSourceLoader } from './native-source-loader'
 import { readModuleDeployment, resolveHostApplication } from './node-application'
 import { HostPolicyInputError } from './policy-input'
-import type { HostStateSnapshot } from './policy'
+import type { HostGraphPolicySnapshot } from './policy'
 import { discoverPluginSources } from './source-discovery'
 import { assertPolicyGraphReferences, resolveHostPolicyValues } from './state-store'
 
 type SourcePath = readonly (string | number)[]
 type ValidationIssue = Readonly<{
 	stage: 'schema' | 'policy'
-	code?: 'SECRET_IN_PLAINTEXT_CONFIG'
+	code?: 'secret_in_plaintext_config'
 	path: SourcePath
 	message: string
 	line?: number
@@ -82,7 +82,7 @@ type ValidationOptions = Readonly<{
 }>
 export type DeploymentValidationOptions = ValidationOptions &
 	Readonly<{ file: string; node?: string; includeEffective?: boolean }>
-export type DeploymentSchemaOptions = ValidationOptions &
+export type DeploymentConfigSchemaOptions = ValidationOptions &
 	Readonly<{ application: string; node: string }>
 export type DeploymentValidationReport = Readonly<{
 	file: string
@@ -106,7 +106,7 @@ export type DeploymentValidationReport = Readonly<{
 	unverifiedSecrets: readonly { node: string; path: readonly string[] }[]
 }>
 
-const noPolicy: HostStateSnapshot = {
+const noPolicy: HostGraphPolicySnapshot = {
 	forks: [],
 	autoStart: [],
 	providerDefaults: [],
@@ -293,7 +293,7 @@ async function validateDeployment(
 					} catch (error) {
 						if (
 							!(error instanceof InputBindingError) ||
-							error.code !== 'SECRET_IN_PLAINTEXT_CONFIG'
+							error.code !== 'secret_in_plaintext_config'
 						)
 							throw error
 						const path = error.path ?? []
@@ -393,7 +393,7 @@ async function validateDeployment(
 	} catch (error) {
 		if (
 			error instanceof InputBindingError &&
-			(error.code === 'MISSING_INPUT' || error.code === 'FILE_READ_FAILED')
+			(error.code === 'missing_input' || error.code === 'file_read_failed')
 		)
 			return unverified(error.message)
 		throw error
@@ -402,7 +402,7 @@ async function validateDeployment(
 
 function validatePolicy(
 	catalog: PluginCatalogSnapshot,
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	document: DeploymentDocument,
 ): PolicyValidation {
 	try {
@@ -411,11 +411,11 @@ function validatePolicy(
 		return { status: 'valid' }
 	} catch (error) {
 		if (
-			!(error instanceof HostStateMutationRejectedError) &&
+			!(error instanceof HostPolicyMutationRejectedError) &&
 			!(error instanceof HostPolicyInputError)
 		)
 			throw error
-		const issue = error instanceof HostStateMutationRejectedError ? error.issue : undefined
+		const issue = error instanceof HostPolicyMutationRejectedError ? error.issue : undefined
 		if (
 			issue?.code === 'definition_unavailable' ||
 			(issue && 'node' in issue && !pluginCatalogEntry(catalog, issue.node.definition))
@@ -437,7 +437,7 @@ function validatePolicy(
 }
 
 function policyIssuePath(
-	issue: HostStateMutationRejection,
+	issue: HostPolicyMutationRejection,
 	document: DeploymentDocument,
 ): SourcePath {
 	if (issue.code === 'not_forkable')
@@ -452,15 +452,15 @@ function policyIssuePath(
 	if (issue.code === 'provider_incompatible') {
 		const override = document.policy.dependencyOverrides?.find(
 			(choice) =>
-				choice.providerAddress &&
-				pluginNodeIndexKey(choice.providerAddress) === pluginNodeIndexKey(issue.provider) &&
-				pluginDefinitionIndexKey(choice.requirementAddress) ===
+				choice.provider &&
+				pluginNodeIndexKey(choice.provider) === pluginNodeIndexKey(issue.provider) &&
+				pluginDefinitionIndexKey(choice.requirement) ===
 					pluginDefinitionIndexKey(issue.requirement),
 		)
 		if (override)
 			return [
 				'pluginNodes',
-				formatPluginNodeReference(override.consumerAddress),
+				formatPluginNodeReference(override.consumer),
 				'dependencyOverrides',
 				formatPluginDefinitionReference(issue.requirement),
 			]
@@ -471,8 +471,8 @@ function policyIssuePath(
 }
 
 /** Emit the declaration's supported JSON input schema for IDE tooling. */
-export async function deploymentConfigJsonSchema(
-	options: DeploymentSchemaOptions,
+export async function readDeploymentConfigSchema(
+	options: DeploymentConfigSchemaOptions,
 ): Promise<Readonly<Record<string, unknown>>> {
 	const owner = parsePluginNodeReference(options.node)
 	const root = resolve(options.root)

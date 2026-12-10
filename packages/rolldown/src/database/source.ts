@@ -27,7 +27,7 @@ export async function resolveDatabaseArtifact(
 	const migrationsDir = join(packageRoot, 'drizzle')
 	if (evolution === 'migrations' && !existsSync(migrationsDir)) {
 		throw new Error(
-			`[database] ${sourceFile} declares defineDatabase() but ${migrationsDir} is missing; run \`pluxel database generate\` in the package`,
+			`[database] ${sourceFile} declares a database but ${migrationsDir} is missing; run \`pluxel database generate\` in the package`,
 		)
 	}
 	const inputs =

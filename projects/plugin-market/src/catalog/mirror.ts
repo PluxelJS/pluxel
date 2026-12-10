@@ -228,7 +228,7 @@ async function serve(file: string, schemaVersion: number) {
 					const state = mirrorState(database)
 					if (state?.schemaVersion !== schemaVersion)
 						throw new MarketError(
-							'mirror-unavailable',
+							'mirror_unavailable',
 							'Sync and run the current mirror bundle',
 							503,
 						)

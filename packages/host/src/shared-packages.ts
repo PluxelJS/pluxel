@@ -125,7 +125,7 @@ export function assertSharedPackageVersion(options: {
 			new Error(
 				`[host] shared package admission failed: ${options.specifier} imported by ${importer?.name ?? options.importer ?? '<entry>'}; installed ${actual?.version ?? '<missing>'}, Host ${canonical?.version ?? '<missing>'}, requirement ${range ?? '<absent>'}. Correct the installation before starting.`,
 			),
-			{ code: 'PLUGIN_SHARED_PACKAGE_MISMATCH' },
+			{ code: 'plugin_shared_package_mismatch' },
 		)
 	}
 }

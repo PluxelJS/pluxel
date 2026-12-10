@@ -222,10 +222,10 @@ describe('Core-managed native Store', () => {
 		const restored = await owner.ctx.state.open({}, { schema: Schema })
 		expect(restored.state).toEqual({ title: 'default title' })
 		expect(() => restored.setState(() => ({ title: 1 }) as never)).toThrow(
-			expect.objectContaining({ code: 'INVALID_VALUE', cause: expect.any(Array) }),
+			expect.objectContaining({ code: 'invalid_value', cause: expect.any(Array) }),
 		)
 		expect(() => restored.setState(() => ({ title: 'valid', extra: undefined }))).toThrow(
-			expect.objectContaining({ code: 'INVALID_VALUE' }),
+			expect.objectContaining({ code: 'invalid_value' }),
 		)
 		expect(restored.state.title).toBe('default title')
 		await owner.ctx.state.flush()
@@ -354,12 +354,12 @@ describe('Core-managed native Store', () => {
 		await owner.state.flush()
 		fail = true
 		owner.store.setState((previous) => ({ ...previous, candidate: true }))
-		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'SAVE_FAILED' })
+		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
 		expect(owner.store.state.candidate).toBe(true)
 		expect(JSON.parse(await readFile(nodeFile(prefix), 'utf8')).state).not.toHaveProperty(
 			'candidate',
 		)
-		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'SAVE_FAILED' })
+		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
 		await expect(host.dispose()).rejects.toThrow(AggregateError)
 		expect(attempts).toBe(1)
 	})
@@ -480,10 +480,10 @@ describe('Core-managed native Store', () => {
 		try {
 			for (const value of invalid)
 				expect(() => store.setState(() => value)).toThrow(
-					expect.objectContaining({ code: 'INVALID_VALUE' }),
+					expect.objectContaining({ code: 'invalid_value' }),
 				)
 			expect(() => store.setState(() => '😀'.repeat(125))).toThrow(
-				expect.objectContaining({ code: 'BUDGET_EXCEEDED' }),
+				expect.objectContaining({ code: 'budget_exceeded' }),
 			)
 			expect(store.state).toBe(current)
 			expect(listener).not.toHaveBeenCalled()

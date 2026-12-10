@@ -47,7 +47,7 @@ export class ReportsPlugin extends BasePlugin {
 			const page = await session.renderPage({ revision, page: 1 })
 			return { ok: true, pdf, png: page.data, preview } as const
 		} catch (error) {
-			if (error instanceof TypstError && error.code === 'COMPILE_FAILED') {
+			if (error instanceof TypstError && error.code === 'compile_failed') {
 				return { ok: false, diagnostics: error.diagnostics } as const
 			}
 			throw error

@@ -5,7 +5,7 @@ import { syncFsDirectory } from '../fs/atomic'
 import {
 	ageRecipients,
 	encryptAge,
-	generateDeployKey,
+	generateVaultDeployKey,
 	MAX_IDENTITY_BYTES,
 	parseAgeIdentities,
 } from './age'
@@ -28,7 +28,7 @@ import {
 } from './files'
 import { vaultLimits } from './options'
 import { blobFile, scopeId, validateKey } from './paths'
-import type { VaultServiceConfig, VaultStatusError, VaultUnlockSource } from './types'
+import type { VaultConfig, VaultStatusError, VaultUnlockSource } from './types'
 import { cloneJson, freezeJson } from './value'
 
 const ROOT = 'mount'
@@ -50,7 +50,7 @@ type KeyMaterial = {
 }
 
 type StateRead = { stamp?: string; bytes?: Uint8Array; unchanged?: true }
-type EncryptedConfig = Extract<VaultServiceConfig, { backend: 'encrypted' }>
+type EncryptedConfig = Extract<VaultConfig, { backend: 'encrypted' }>
 
 function namespaceFile(scope: string): string {
 	return 'kv/' + scopeId(scope) + '/state.enc'
@@ -65,7 +65,7 @@ async function importKey(
 	options: Omit<KeyMaterial, 'raw' | 'key'>,
 ): Promise<KeyMaterial> {
 	try {
-		if (raw.length !== 32) throw new VaultError('INVALID_FORMAT', 'Invalid Vault key envelope.')
+		if (raw.length !== 32) throw new VaultError('invalid_format', 'Invalid Vault key envelope.')
 		return {
 			...options,
 			raw,
@@ -108,18 +108,18 @@ function parseState(input: unknown, valueLimit: number): NamespaceState {
 		Array.isArray(input.revisions) ||
 		Object.keys(input).some((name) => !['version', 'kv', 'revisions'].includes(name))
 	)
-		throw new VaultError('INVALID_FORMAT', 'Invalid Vault namespace snapshot.')
+		throw new VaultError('invalid_format', 'Invalid Vault namespace snapshot.')
 	const revisions: Record<string, number> = Object.create(null)
 	const kv: Record<string, unknown> = Object.create(null)
 	for (const [k, revision] of Object.entries(input.revisions)) {
 		validateKey(k)
 		if (!Number.isSafeInteger(revision) || revision < 1)
-			throw new VaultError('INVALID_FORMAT', 'Invalid Vault record revision.')
+			throw new VaultError('invalid_format', 'Invalid Vault record revision.')
 		revisions[k] = revision
 	}
 	for (const [k, value] of Object.entries(input.kv)) {
 		if (!Object.hasOwn(revisions, k))
-			throw new VaultError('INVALID_FORMAT', 'Missing Vault record revision.')
+			throw new VaultError('invalid_format', 'Missing Vault record revision.')
 		kv[k] = freezeJson(cloneJson(value, valueLimit))
 	}
 	return { kv, revisions }
@@ -128,7 +128,7 @@ function parseState(input: unknown, valueLimit: number): NamespaceState {
 function diagnostic(error: unknown, message: string): VaultStatusError {
 	return error instanceof VaultError
 		? { code: error.code, message: error.message }
-		: { code: 'IO', message }
+		: { code: 'io', message }
 }
 
 export class VaultMount {
@@ -159,7 +159,7 @@ export class VaultMount {
 	}
 
 	private keyMaterial(): KeyMaterial {
-		if (!this.current) throw new VaultError('ACCESS_DENIED', 'Vault is locked.')
+		if (!this.current) throw new VaultError('access_denied', 'Vault is locked.')
 		return this.current
 	}
 
@@ -183,7 +183,7 @@ export class VaultMount {
 			await ageRecipients(keys)
 			return keys[0]!
 		} catch {
-			throw new VaultError('INVALID_CONFIG', 'Invalid Vault host identity file.')
+			throw new VaultError('invalid_config', 'Invalid Vault host identity file.')
 		} finally {
 			bytes.fill(0)
 		}
@@ -207,12 +207,12 @@ export class VaultMount {
 					this.fs.stat((root ? ROOT : PREVIOUS) + '/keys.age'),
 				)
 				if (!envelope?.isFile())
-					throw new VaultError('INVALID_FORMAT', 'Vault mount has no key envelope.')
+					throw new VaultError('invalid_format', 'Vault mount has no key envelope.')
 			}
 			hostIdentityPresent = !!(await this.hostIdentity())
 			if (!this.localKeys && hostIdentityPresent)
 				throw new VaultError(
-					'INVALID_CONFIG',
+					'invalid_config',
 					'Remove the local identity from an external-only Vault.',
 				)
 		} catch (cause) {
@@ -222,7 +222,7 @@ export class VaultMount {
 	}
 
 	async ensureIdentity(signal?: AbortSignal): Promise<string> {
-		if (!this.localKeys) throw new VaultError('READ_ONLY', 'Vault local identity is disabled.')
+		if (!this.localKeys) throw new VaultError('read_only', 'Vault local identity is disabled.')
 		const existing = await this.hostIdentity()
 		if (existing) {
 			const recipients = await ageRecipients([existing])
@@ -234,10 +234,10 @@ export class VaultMount {
 			(await optionalFile(() => this.fs.stat(PREVIOUS)))
 		)
 			throw new VaultError(
-				'ACCESS_DENIED',
+				'access_denied',
 				'Unlock the existing Vault to restore its local identity.',
 			)
-		const { privateKey, publicKey } = await generateDeployKey()
+		const { privateKey, publicKey } = await generateVaultDeployKey()
 		signal?.throwIfAborted()
 		await this.ensureDirectory()
 		await writeDurably(this.fs, IDENTITY, privateKey)
@@ -276,7 +276,7 @@ export class VaultMount {
 		const decryptor = new Decrypter()
 		for (const identity of identities) decryptor.addIdentity(identity)
 		const plain = await decryptor.decrypt(envelope).catch(() => {
-			throw new VaultError('DECRYPT_FAILED', 'Cannot decrypt Vault key envelope.')
+			throw new VaultError('decrypt_failed', 'Cannot decrypt Vault key envelope.')
 		})
 		try {
 			const payload: Envelope = JSON.parse(decoder.decode(plain))
@@ -290,7 +290,7 @@ export class VaultMount {
 					(field) => !['version', 'key', 'hostRecipient', 'recipients'].includes(field),
 				)
 			)
-				throw new VaultError('INVALID_FORMAT', 'Invalid Vault key envelope.')
+				throw new VaultError('invalid_format', 'Invalid Vault key envelope.')
 			const { hostRecipient, recipients } = payload
 			return await importKey(decodeBytes(payload.key) as Uint8Array<ArrayBuffer>, {
 				source,
@@ -298,7 +298,7 @@ export class VaultMount {
 				recipients,
 			})
 		} catch {
-			throw new VaultError('INVALID_FORMAT', 'Invalid Vault key envelope.')
+			throw new VaultError('invalid_format', 'Invalid Vault key envelope.')
 		} finally {
 			plain.fill(0)
 		}
@@ -311,7 +311,7 @@ export class VaultMount {
 				await replaceDirectory(this.fs, PREVIOUS, ROOT)
 			else {
 				if (!(await this.readEnvelope()))
-					throw new VaultError('INVALID_FORMAT', 'Vault rotation has an incomplete mount.')
+					throw new VaultError('invalid_format', 'Vault rotation has an incomplete mount.')
 				await this.fs.rm(PREVIOUS, { recursive: true, force: true })
 				await syncFsDirectory(this.fs, '.')
 			}
@@ -346,14 +346,14 @@ export class VaultMount {
 		if (envelope && (await optionalFile(() => this.fs.stat(HOST_ROTATION)))) {
 			if (!this.localKeys)
 				throw new VaultError(
-					'INVALID_CONFIG',
+					'invalid_config',
 					'An external-only Vault must have no pending local key rotation.',
 				)
 			await this.recoverHostKey(envelope)
 		}
 		if (!this.localKeys && (await optionalFile(() => this.fs.stat(IDENTITY))))
 			throw new VaultError(
-				'INVALID_CONFIG',
+				'invalid_config',
 				'Remove the local identity from an external-only Vault.',
 			)
 		let local: string | undefined
@@ -369,17 +369,17 @@ export class VaultMount {
 				try {
 					material = await this.decryptEnvelope(envelope, 'deploy', deploy)
 				} catch (error) {
-					if (!local || !(error instanceof VaultError) || error.code !== 'DECRYPT_FAILED')
+					if (!local || !(error instanceof VaultError) || error.code !== 'decrypt_failed')
 						throw error
 					this.fallback = {
-						code: 'DECRYPT_FAILED',
+						code: 'decrypt_failed',
 						message: 'Deployment identity failed. Vault used its local identity.',
 					}
 				}
 			}
 			if (!material && local) material = await this.decryptEnvelope(envelope, 'host', [local])
 			if (!material)
-				throw new VaultError('ACCESS_DENIED', 'Existing Vault requires a matching identity.')
+				throw new VaultError('access_denied', 'Existing Vault requires a matching identity.')
 			try {
 				signal?.throwIfAborted()
 				for (const name of await this.fs.readdir('.')) {
@@ -396,17 +396,17 @@ export class VaultMount {
 			return
 		}
 		if (await optionalFile(() => this.fs.stat(ROOT)))
-			throw new VaultError('INVALID_FORMAT', 'Vault mount has no key envelope.')
+			throw new VaultError('invalid_format', 'Vault mount has no key envelope.')
 		if (!this.localKeys && deploy.length === 0)
 			throw new VaultError(
-				'MISSING_IDENTITY',
+				'missing_identity',
 				'An external-only Vault requires a deployment identity.',
 			)
 		const entries = (await optionalFile(() => this.fs.readdir('.'))) ?? []
 		if (entries.some((name) => name !== STAGING && name !== IDENTITY && !temporaryIdentity(name)))
-			throw new VaultError('INVALID_FORMAT', 'Cannot initialize a nonempty Vault directory.')
+			throw new VaultError('invalid_format', 'Cannot initialize a nonempty Vault directory.')
 		const release = this.seed ? await openRelease(this.seed, identity) : undefined
-		const localPair = this.localKeys && !local ? await generateDeployKey() : undefined
+		const localPair = this.localKeys && !local ? await generateVaultDeployKey() : undefined
 		const [existingRecipient] = local ? await ageRecipients([local]) : []
 		const hostRecipient = existingRecipient ?? localPair?.publicKey ?? null
 		const material = await importKey(crypto.getRandomValues(new Uint8Array(32)), {
@@ -423,7 +423,7 @@ export class VaultMount {
 			await this.fs.rm(STAGING, { recursive: true, force: true })
 			if (localPair) await writeDurably(this.fs, IDENTITY, localPair.privateKey)
 			if (this.localKeys && (await this.hostIdentity()) !== (local ?? localPair?.privateKey))
-				throw new VaultError('IO', 'Vault identity failed read-back verification.')
+				throw new VaultError('io', 'Vault identity failed read-back verification.')
 			await this.stage(STAGING, 'keys.age', stagedEnvelope, MAX_ENVELOPE_BYTES)
 			for (const [scope, state] of release?.namespaces ?? []) {
 				for (const value of Object.values(state.kv)) cloneJson(value, this.limits.valueBytes)
@@ -468,7 +468,7 @@ export class VaultMount {
 		}
 		if (!next.hostRecipient && selected.length === 0)
 			throw new VaultError(
-				'INVALID_CONFIG',
+				'invalid_config',
 				'An external-only Vault needs at least one deployment recipient.',
 			)
 		if (
@@ -491,17 +491,17 @@ export class VaultMount {
 	}
 
 	async rotateHostKey(signal?: AbortSignal): Promise<string> {
-		if (!this.localKeys) throw new VaultError('READ_ONLY', 'Vault local identity is disabled.')
+		if (!this.localKeys) throw new VaultError('read_only', 'Vault local identity is disabled.')
 		const current = this.keyMaterial()
 		const oldEnvelope = await this.verifyEnvelope()
-		const generated = await generateDeployKey()
+		const generated = await generateVaultDeployKey()
 		const next = { ...current, hostRecipient: generated.publicKey }
 		const envelope = await this.createEnvelope(next)
 		signal?.throwIfAborted()
 		await this.fs.rm(HOST_ROTATION, { recursive: true, force: true })
 		await writeDurably(this.fs, HOST_ROTATION + '/' + IDENTITY, generated.privateKey)
 		if ((await this.hostIdentity(HOST_ROTATION + '/' + IDENTITY)) !== generated.privateKey)
-			throw new VaultError('IO', 'Vault identity failed read-back verification.')
+			throw new VaultError('io', 'Vault identity failed read-back verification.')
 		await this.stage(HOST_ROTATION, 'keys.age', envelope, MAX_ENVELOPE_BYTES)
 		try {
 			await writeDurably(this.fs, ROOT + '/keys.age', envelope)
@@ -528,7 +528,7 @@ export class VaultMount {
 			return true
 		}
 		if (!sameBytes(bytes, old))
-			throw new VaultError('IO', 'Vault key envelope commit could not be confirmed.')
+			throw new VaultError('io', 'Vault key envelope commit could not be confirmed.')
 		return false
 	}
 
@@ -541,16 +541,16 @@ export class VaultMount {
 		let stat = await optionalFile(() => this.fs.stat(path))
 		if (!stat && (await optionalFile(() => this.fs.stat(dirname(path))))) {
 			stat = await optionalFile(() => this.fs.stat(path))
-			if (!stat) throw new VaultError('INVALID_FORMAT', 'Existing Vault namespace has no snapshot.')
+			if (!stat) throw new VaultError('invalid_format', 'Existing Vault namespace has no snapshot.')
 		}
 		if (!stat) return {}
-		if (!stat.isFile()) throw new VaultError('INVALID_FORMAT', 'Vault snapshot is not a file.')
+		if (!stat.isFile()) throw new VaultError('invalid_format', 'Vault snapshot is not a file.')
 		assertBytes(stat.size, this.limits.namespaceBytes + CIPHER_OVERHEAD, 'namespace ciphertext')
 		// ZenFS can advance ctime when it persists atime on read.
 		const stamp = `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeMs}`
 		if (fingerprint === stamp) return { unchanged: true, stamp }
 		const bytes = await optionalFile(() => this.fs.readFile(path))
-		if (!bytes) throw new VaultError('INVALID_FORMAT', 'Vault namespace snapshot disappeared.')
+		if (!bytes) throw new VaultError('invalid_format', 'Vault namespace snapshot disappeared.')
 		assertBytes(bytes.length, this.limits.namespaceBytes + CIPHER_OVERHEAD, 'namespace ciphertext')
 		return { bytes, stamp }
 	}
@@ -565,8 +565,8 @@ export class VaultMount {
 			assertBytes(plain.length, this.limits.namespaceBytes, 'namespace snapshot')
 			return parseState(JSON.parse(decoder.decode(plain)), this.limits.valueBytes)
 		} catch (error) {
-			if (error instanceof VaultError && error.code === 'INVALID_FORMAT') throw error
-			throw new VaultError('INVALID_FORMAT', 'Invalid Vault namespace snapshot.')
+			if (error instanceof VaultError && error.code === 'invalid_format') throw error
+			throw new VaultError('invalid_format', 'Invalid Vault namespace snapshot.')
 		} finally {
 			plain.fill(0)
 		}
@@ -598,7 +598,7 @@ export class VaultMount {
 		const path = blobFile(scope, name)
 		const stat = await optionalFile(() => this.fs.stat(ROOT + '/' + path))
 		if (!stat) return undefined
-		if (!stat.isFile()) throw new VaultError('INVALID_FORMAT', 'Vault blob path is not a file.')
+		if (!stat.isFile()) throw new VaultError('invalid_format', 'Vault blob path is not a file.')
 		return path
 	}
 
@@ -609,7 +609,7 @@ export class VaultMount {
 			maxBlobBytes(this.limits.blobBytes),
 			'blob ciphertext',
 		)
-		if (!bytes) throw new VaultError('INVALID_FORMAT', 'Vault blob disappeared.')
+		if (!bytes) throw new VaultError('invalid_format', 'Vault blob disappeared.')
 		return decodeBlob(this.keyMaterial().key, path, bytes, this.limits.blobBytes)
 	}
 
@@ -668,7 +668,7 @@ export class VaultMount {
 	private async verifyEnvelope(): Promise<Uint8Array> {
 		const bytes = await this.readEnvelope()
 		if (!bytes || !sameBytes(sha256(bytes), this.envelopeDigest))
-			throw new VaultError('INVALID_FORMAT', 'Vault key envelope changed outside the open mount.')
+			throw new VaultError('invalid_format', 'Vault key envelope changed outside the open mount.')
 		return bytes
 	}
 
@@ -676,7 +676,7 @@ export class VaultMount {
 		for (const entry of await this.fs.readdir(ROOT, { withFileTypes: true })) {
 			if (entry.isFile() && (entry.name === 'keys.age' || temporaryFile(entry.name))) continue
 			if (entry.isDirectory() && (entry.name === 'kv' || entry.name === 'blobs')) continue
-			throw new VaultError('INVALID_FORMAT', 'Unexpected file in Vault mount.')
+			throw new VaultError('invalid_format', 'Unexpected file in Vault mount.')
 		}
 	}
 
@@ -685,7 +685,7 @@ export class VaultMount {
 		for (const entry of entries ?? []) {
 			if (entry.isDirectory() && /^[0-9a-f]{64}\.initializing$/.test(entry.name)) continue
 			if (!entry.isDirectory() || !/^[0-9a-f]{64}$/.test(entry.name))
-				throw new VaultError('INVALID_FORMAT', 'Invalid Vault namespace path.')
+				throw new VaultError('invalid_format', 'Invalid Vault namespace path.')
 			yield 'kv/' + entry.name + '/state.enc'
 		}
 	}
@@ -696,7 +696,7 @@ export class VaultMount {
 		)
 		for (const entry of entries ?? []) {
 			if (!entry.isDirectory() || !/^n-[0-9a-f]{64}$/.test(entry.name))
-				throw new VaultError('INVALID_FORMAT', 'Invalid Vault blob scope path.')
+				throw new VaultError('invalid_format', 'Invalid Vault blob scope path.')
 			yield* blobFiles(this.fs, ROOT, 'blobs/' + entry.name)
 		}
 	}
@@ -706,7 +706,7 @@ export class VaultMount {
 			withFileTypes: true,
 		})) {
 			if (!entry.isFile() || (entry.name !== 'state.enc' && !temporaryFile(entry.name)))
-				throw new VaultError('INVALID_FORMAT', 'Unexpected file in Vault namespace.')
+				throw new VaultError('invalid_format', 'Unexpected file in Vault namespace.')
 		}
 		const bytes = await readBounded(
 			this.fs,
@@ -714,7 +714,7 @@ export class VaultMount {
 			this.limits.namespaceBytes + CIPHER_OVERHEAD,
 			'namespace ciphertext',
 		)
-		if (!bytes) throw new VaultError('INVALID_FORMAT', 'Vault namespace snapshot is missing.')
+		if (!bytes) throw new VaultError('invalid_format', 'Vault namespace snapshot is missing.')
 		return this.decodeStateFile(path, bytes)
 	}
 

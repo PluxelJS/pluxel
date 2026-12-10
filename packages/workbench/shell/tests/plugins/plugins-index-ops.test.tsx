@@ -4,7 +4,7 @@ import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type {
 	PluginControlBatchResult,
-	PluginStatePolicy,
+	PluginDeploymentPolicy,
 	PluginStatusSnapshot,
 	RuntimeManagementClient,
 } from '@pluxel/services/management/client'
@@ -131,7 +131,7 @@ async function renderView(options: {
 	initialFilter?: PluginCatalogFilterPreset
 	managedRevision?: string
 	policyReadonly?: boolean
-	policySelections?: PluginStatePolicy['selections']
+	policySelections?: PluginDeploymentPolicy['selections']
 	applyLifecycleCommands?: (
 		commands: readonly { address: PluginNodeAddress; command: 'start' | 'stop' | 'restart' }[],
 	) => Promise<PluginControlBatchResult>
@@ -143,8 +143,8 @@ async function renderView(options: {
 	const baseCatalog = controlCatalog(options.plugins, options.managedRevision)
 	const catalog = {
 		...baseCatalog,
-		statePolicy: {
-			...baseCatalog.statePolicy,
+		policy: {
+			...baseCatalog.policy,
 			...(options.policyReadonly !== undefined ? { readonly: options.policyReadonly } : {}),
 			...(options.policySelections ? { selections: options.policySelections } : {}),
 		},
@@ -278,7 +278,7 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		const broken = makePlugin('BrokenPlugin', {
 			lifecycleState: 'stopped',
 			desiredState: 'running',
-			issues: [{ id: '1', code: 'start-failed', message: 'crash' }] as never,
+			issues: [{ id: '1', code: 'start_failed', message: 'crash' }] as never,
 		})
 
 		const { container } = await renderView({ plugins: [zeta, alpha, middle, broken] })
@@ -364,7 +364,7 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 			lifecycleState: 'stopped',
 			desiredState: 'running',
 			autoStart: true,
-			issues: [{ id: '1', code: 'start-failed', message: 'port 8080 in use' }] as never,
+			issues: [{ id: '1', code: 'start_failed', message: 'port 8080 in use' }] as never,
 		})
 
 		const { container } = await renderView({
@@ -491,7 +491,7 @@ describe('PluginsOperationsView (/plugins operations table)', () => {
 		const failing = makePlugin('FailingPlugin', {
 			lifecycleState: 'stopped',
 			desiredState: 'running',
-			issues: [{ id: '2', code: 'dependency-blocked', message: 'missing db' }] as never,
+			issues: [{ id: '2', code: 'dependency_blocked', message: 'missing db' }] as never,
 		})
 
 		const { container } = await renderView({

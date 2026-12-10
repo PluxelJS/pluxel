@@ -4,15 +4,20 @@ import { join } from 'node:path'
 import {
 	formatPluginNodeReference,
 	BasePlugin,
-	CONFIG_SCHEMA,
 	Plugin,
 	PluginPart,
 	secret,
 	type CompositeConfigSchema,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import {
+	CONFIG_SCHEMA,
+	PLUGIN_LOWERING_ABI_VERSION,
+	__setPluginDefinition,
+	__setPluginConfig,
+} from '@pluxel/core/toolchain'
 import { requirePluginService } from '@pluxel/core/internal'
-import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
+
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import {
@@ -287,7 +292,7 @@ it('applies global and exact-node modes to a later directory publication with mu
 	await writeFile(
 		join(root, 'package/index.mjs'),
 		`import { BasePlugin, Plugin } from '@pluxel/core';
-import { __setPluginDefinition, __setPluginConfig } from '@pluxel/core/toolchain';
+import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
 import * as v from 'valibot';
 globalThis.configLayerModuleLoads = (globalThis.configLayerModuleLoads ?? 0) + 1;
 const schema = v.object({value:v.string()});
@@ -369,7 +374,7 @@ it('reports unverified credentials and rejects plaintext before returning an off
 	await writeFile(
 		join(root, 'app.mjs'),
 		`import { BasePlugin, Plugin, secret } from '@pluxel/core';
-import { __setPluginDefinition, __setPluginConfig } from '@pluxel/core/toolchain';
+import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
 import { plugin } from '@pluxel/host';
 import * as v from 'valibot';
 const schema = v.object({ count: v.number(), token: secret(v.string()) });
@@ -395,7 +400,7 @@ assert.deepEqual(report.unverifiedSecrets,[{node,path:['token']}]);
 await writeDeploymentFile(draft);
 await assert.rejects(
  patchDeploymentConfig(file,[{node,set:{count:2,token:'literal-secret'}}],options),
- error => error.code === 'SECRET_IN_PLAINTEXT_CONFIG' && !error.message.includes('literal-secret')
+ error => error.code === 'secret_in_plaintext_config' && !error.message.includes('literal-secret')
 );
 const ordinaryError = await validateDeploymentText({...options,file:file.file,text:draft.text.replace('count: 2','count: invalid')});
 assert.equal(ordinaryError.nodes[0].status,'invalid');
@@ -403,7 +408,7 @@ const fork = node + '#fork=inactive';
 const plaintext = await validateDeploymentText({...options,file:file.file,text:JSON.stringify({
  version:1,pluginNodes:{[fork]:{config:{count:1,token:'literal-secret'}}}
 })});
-assert.equal(plaintext.nodes.find(entry=>entry.node===fork).issues[0].code,'SECRET_IN_PLAINTEXT_CONFIG');
+assert.equal(plaintext.nodes.find(entry=>entry.node===fork).issues[0].code,'secret_in_plaintext_config');
 assert.doesNotMatch(JSON.stringify(plaintext),/literal-secret/);
 console.log('PREFLIGHT_OK');
 `,

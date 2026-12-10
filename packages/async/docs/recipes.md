@@ -64,7 +64,7 @@ Pacer 只作为示例与测试的开发依赖；安装 async 不会带入 Pacer�
 
 mapConcurrent 直接接收 Iterable / AsyncIterable。支持该协议的 Node Readable、SDK 分页器可以直接传入，无需专用适配器。消费结束与错误会触发上游 return；如果 SDK 的 pending next 无法取消，仍需要它支持并使用外部 signal。
 
-[process-records.ts](../examples/process-records.ts) 将一条记录的关联读取放在同一个 mapper 内，通过 grfn 共享依赖；外部窗口限制同时接纳的记录数。图使用 failure: drain，避免 mapper 已失败但它的子任务还在消耗资源。
+[process-records.ts](../examples/process-records.ts) 将一条记录的关联读取放在同一个 mapper 内，通过 graph 共享依赖；外部窗口限制同时接纳的记录数。图使用 failure: drain，避免 mapper 已失败但它的子任务还在消耗资源。
 
 单纯独立的几个请求用 Promise.all 即可。按数量 batch 不提供时间 flush，也不会回滚此前已保存的批次。使用 toArray 会最终收集全部数据，大输入应逐项或逐批消费。
 

@@ -123,7 +123,7 @@ theme.dispose()
 
 ## 错误处理与 Result 封装
 
-在图表队列繁忙或渲染排队超时时，可捕获 `RENDER_BUSY` 错误并封装为业务层提示：
+在图表队列繁忙或渲染排队超时时，可捕获 `render_busy` 错误并封装为业务层提示：
 
 ```ts twoslash
 import { Result, TaggedError } from '@pluxel/core/better-result'
@@ -143,7 +143,7 @@ export async function renderChart(
 	try {
 		return Result.ok(await charts.render(input))
 	} catch (error) {
-		if (error instanceof EChartsError && error.code === 'RENDER_BUSY') {
+		if (error instanceof EChartsError && error.code === 'render_busy') {
 			return Result.err(new ChartBusy({ message: '图表渲染队列已满，请稍后重试' }))
 		}
 		throw error

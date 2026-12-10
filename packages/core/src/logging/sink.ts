@@ -5,7 +5,7 @@ import {
 	type PluginNodeAddress,
 } from '../plugins/runtime/identity'
 import { formatPluginNodeStandaloneLabel } from '../plugins/runtime/plugin-label'
-import { readPluginLogIdentity } from '../logger/categories'
+import { readPluginLogIdentity } from './categories'
 import { captureCaller, formatLogName, isReservedLogProperty } from './host'
 import type { RuntimeLogError, RuntimeLogLine } from './protocol'
 import { toPortableLogValue } from './serialization'

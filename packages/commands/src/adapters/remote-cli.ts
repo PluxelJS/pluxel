@@ -8,11 +8,12 @@ import {
 import { checkFields, compileMount, normalizeRoutes, type CompiledLayout } from '../argv/compile'
 import { parseCandidate, syntaxError } from '../argv/parse'
 import { ArgvCursor } from '../argv/tokenize'
-import type { ArgvMountOptions } from '../argv/types'
+import type { ArgvCommandDescriptor, ArgvMountOptions } from '../argv/types'
 import { compareStrings } from '../internal/compare'
 import { deepFreeze } from '../internal/freeze'
 import { cloneJsonValue } from '../internal/json'
 import { InputValidationError } from '../failures'
+import type { CommandAnnotations } from '../types'
 import { compileWireSchema } from '../schema'
 import { rejected } from './failure'
 import {
@@ -47,10 +48,10 @@ function mountMembers(members: readonly CommandManifestEntry[]) {
 	return { index, firstWords, maxDepth }
 }
 
-type JsonRequest = Request | { url: string; signal?: AbortSignal }
+export type CommandConnection = Request | { url: string; signal?: AbortSignal }
 
 async function useTransport<Api extends RpcCompatible<Api>, Output>(
-	connection: JsonRequest,
+	connection: CommandConnection,
 	use: (api: RpcStub<Api>) => Promise<Output>,
 ): Promise<Output> {
 	const { url, signal } = connection
@@ -81,7 +82,7 @@ async function useTransport<Api extends RpcCompatible<Api>, Output>(
 
 /** Call only the endpoint's opt-in, session-authorized metadata method. */
 export async function discoverCommandManifest(
-	connection: JsonRequest,
+	connection: CommandConnection,
 ): Promise<import('./manifest').CommandManifest> {
 	return useTransport<DiscoveryApi, import('./manifest').CommandManifest>(connection, async (api) =>
 		readCommandManifest(cloneJsonValue(await api.describeCommands(), { ignoreSymbols: true })),
@@ -137,12 +138,35 @@ function mountShortcuts(
 	}
 }
 
+export interface RemoteCommandCliOptions {
+	readonly preflight?: boolean
+	readonly maxTextLength?: number
+}
+
+export interface RemoteCommandCli {
+	setShortcuts(next: readonly CommandShortcut[]): void
+	updateMembers(next: readonly CommandManifestEntry[]): void
+	readonly diagnostics: readonly Readonly<{ route: string; message: string }>[]
+	list(prefix?: readonly string[]): ArgvCommandDescriptor[]
+	resolve(
+		argv: readonly string[],
+		structured?: { readonly input: unknown },
+	):
+		| {
+				readonly path: readonly string[]
+				readonly candidate: unknown
+				readonly annotations: CommandAnnotations | undefined
+				invoke(connection: CommandConnection): Promise<unknown>
+		  }
+		| undefined
+}
+
 /** Compile a detached public contract and caller-supplied shortcut decisions. */
 export function createRemoteCommandCli(
 	members: readonly CommandManifestEntry[],
 	initialShortcuts: readonly CommandShortcut[] = [],
-	options?: { readonly preflight?: boolean; readonly maxTextLength?: number },
-) {
+	options?: RemoteCommandCliOptions,
+): RemoteCommandCli {
 	const maxTextLength = options?.maxTextLength ?? 16 * 1024
 	if (!Number.isSafeInteger(maxTextLength) || maxTextLength <= 0)
 		throw new TypeError('Expected a positive maxTextLength')
@@ -215,7 +239,7 @@ export function createRemoteCommandCli(
 				path,
 				candidate,
 				annotations: member.annotations,
-				async invoke(connection: JsonRequest): Promise<unknown> {
+				async invoke(connection: CommandConnection): Promise<unknown> {
 					if (options?.preflight !== false) {
 						let validator = validators.get(member)
 						if (!validator) {

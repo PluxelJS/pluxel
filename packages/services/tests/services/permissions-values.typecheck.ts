@@ -1,36 +1,32 @@
 import type { BasePlugin } from '@pluxel/core'
 import {
-	allOf,
-	createContext,
-	definePerm,
-	formatScopeId,
+	allOfScopes,
+	createPermContext,
+	defineRootPermissionScope,
+	definePluginPermissions,
+	formatPermissionScopeId,
 	ForbiddenError,
-	parseScopeId,
+	parsePermissionScopeId,
 	PermissionEngineError,
 	permissions,
 	permContext,
-	type ActionDef,
-	type ActionPatternDef,
 	type Perm,
 	type PermissionEngine,
-	type PluginPermissionDeclaration,
-	type ScopeAddress,
-	type ScopeDef,
 } from '@pluxel/services/permissions'
 
 declare class ReportPlugin extends BasePlugin {}
 declare class DiscordPlugin extends BasePlugin {}
 
-const tenantScope = definePerm.rootScope('tenant', String)
+const tenantScope = defineRootPermissionScope('tenant', String)
 permissions({ scopes: [tenantScope] })
 
-const discordPerms = definePerm.plugin(DiscordPlugin, {
+const discordPerms = definePluginPermissions(DiscordPlugin, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		send: { description: 'Send message', defaultEffect: 'deny', scopes: ['channel', tenantScope] },
 	},
 })
-const reportPerms = definePerm.plugin(ReportPlugin, {
+const reportPerms = definePluginPermissions(ReportPlugin, {
 	scopes: {
 		project: { type: String, label: (locale) => (locale === 'zh-CN' ? '项目' : 'Project') },
 	},
@@ -44,7 +40,7 @@ const reportPerms = definePerm.plugin(ReportPlugin, {
 	},
 })
 
-definePerm.plugin(DiscordPlugin, {
+definePluginPermissions(DiscordPlugin, {
 	scopes: { channel: { type: BigInt } },
 	actions: {
 		bad: {
@@ -58,23 +54,26 @@ definePerm.plugin(DiscordPlugin, {
 
 export async function permissionTypes(perm: Perm, discord: Perm) {
 	const denied: 'ForbiddenError' = new ForbiddenError({ message: 'Denied' })._tag
-	const unavailable = new PermissionEngineError('NOT_READY', 'Policy is unavailable')
+	const unavailable = new PermissionEngineError({
+		reason: 'not_ready',
+		message: 'Policy is unavailable',
+	})
 	const registered: void = perm.register(reportPerms)
 	discord.register(discordPerms)
-	const channel: ScopeDef<bigint, 'channel'> = discordPerms.scopes.channel
+	const channel: Perm.Scope<bigint, 'channel'> = discordPerms.scopes.channel
 	const project = reportPerms.scopes.project
-	const sendDef: ActionDef<'send'> = discordPerms.actions.send
-	const pattern: ActionPatternDef = discordPerms.pattern('message.*')
-	const allPattern: ActionPatternDef = discordPerms.all
-	const declCheck: PluginPermissionDeclaration = discordPerms
-	const scopeId: string = formatScopeId(ReportPlugin.address(), 'project')
-	const parsed: ScopeAddress = parseScopeId(scopeId)
+	const sendDef: Perm.Action<'send'> = discordPerms.actions.send
+	const pattern: Perm.ActionPattern = discordPerms.pattern('message.*')
+	const allPattern: Perm.ActionPattern = discordPerms.all
+	const declCheck: Perm.PluginDeclaration = discordPerms
+	const scopeId: string = formatPermissionScopeId(ReportPlugin.address(), 'project')
+	const parsed: Perm.ScopeAddress = parsePermissionScopeId(scopeId)
 
 	const entries: readonly Perm.ScopeEntry[] = [project.of('A'), channel.of(7n)]
-	const context = createContext('discord:42', { scopes: entries })
+	const context = createPermContext('discord:42', { scopes: entries })
 	const action: 'export' = reportPerms.actions.export.action
 	const value: bigint | undefined = context.with(project.of('A'), channel.of(7n)).get(channel)
-	const selector: Perm.ScopeSelector = allOf(
+	const selector: Perm.ScopeSelector = allOfScopes(
 		project.eq('A'),
 		channel.oneOf([1n, 2n]),
 		tenantScope.eq('acme'),
@@ -87,17 +86,17 @@ export async function permissionTypes(perm: Perm, discord: Perm) {
 	permContext.of({ subjectKey: 'discord:42' })
 
 	// @ts-expect-error A scope entry is created with scope.of, never a tuple.
-	createContext('discord:42', { scopes: [[channel, 7n]] })
+	createPermContext('discord:42', { scopes: [[channel, 7n]] })
 	// @ts-expect-error A scope entry is opaque.
-	createContext('discord:42', { scopes: [{}] })
+	createPermContext('discord:42', { scopes: [{}] })
 	// @ts-expect-error A bigint scope accepts bigint native values.
 	channel.of('7')
 	// @ts-expect-error A bigint scope accepts bigint native values.
 	context.with(channel, '7')
 	// @ts-expect-error An appended scope entry cannot be a tuple.
 	context.with([project, 'A'], [channel, 7n])
-	// @ts-expect-error A ScopeDef's value parameter remains invariant.
-	const mixedDef: ScopeDef<string | bigint> = channel
+	// @ts-expect-error A Perm.Scope's value parameter remains invariant.
+	const mixedDef: Perm.Scope<string | bigint> = channel
 	// @ts-expect-error An authorized operation requires context.
 	await perm.can(reportPerms.actions.export)
 	const view = await perm.access(context)

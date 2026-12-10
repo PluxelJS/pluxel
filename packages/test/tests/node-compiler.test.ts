@@ -53,7 +53,7 @@ describe('test host Node source compiler', () => {
 		const [aUrl, bUrl] = await Promise.all([a.artifact(), b.artifact()])
 		expect(aUrl.href).not.toBe(bUrl.href)
 		expect(existsSync(aUrl)).toBe(true)
-		await first.dispose()
+		await first.close()
 		expect(existsSync(aUrl)).toBe(false)
 		expect(existsSync(bUrl)).toBe(true)
 		await expect(b.run(7)).resolves.toMatchObject({ value: 14 })

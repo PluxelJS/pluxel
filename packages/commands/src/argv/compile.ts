@@ -10,7 +10,7 @@ import type {
 	ArgvOptionBinding,
 	ArgvParameterDescriptor,
 	ArgvPositionalBinding,
-	ArgvTailConfig,
+	ArgvTailBinding,
 	ArgvValueType,
 } from './types'
 
@@ -27,7 +27,7 @@ export type CompiledLayout = {
 	tokenizedRoutes: readonly (readonly string[])[]
 	optionAliases: ReadonlyMap<string, CompiledParameter>
 	positionals: readonly CompiledParameter[]
-	tail?: ArgvTailConfig<any>
+	tail?: ArgvTailBinding<any>
 }
 
 const routeTokenPattern = /^[a-zA-Z0-9._-]+$/

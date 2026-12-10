@@ -5,7 +5,7 @@ import {
 	WORKBENCH_FEDERATION_SHARED_MODULES,
 	createWorkbenchFederationProducerPlan,
 	workbenchFederationProducerName,
-	type WorkbenchFederationDescriptorIdentity,
+	type WorkbenchDeclarationIdentity,
 	type WorkbenchFederationProducerPlan,
 } from '@pluxel/core/federation'
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
@@ -17,17 +17,17 @@ import {
 } from '@pluxel/workbench/internal/transport'
 import type { Program } from 'oxc-parser'
 import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
-import { isParaglideGeneratedFile } from '../i18n/bundler.ts'
 import {
 	compilePluxelParaglide,
 	ensureParaglideForImport,
+	isParaglideGeneratedFile,
 	isPluxelParaglideImport,
 	paraglideImportPackageRoot,
 	type CompiledPluxelParaglideProject,
-} from '../i18n/paraglide.ts'
+} from '../i18n/compiler.ts'
 import { resolvePackageJsonPathWithOxc, resolveWithOxc } from '../resolver/oxc.ts'
-import { collectImportSpecifiers } from '../rolldown/plugins/importCollector.ts'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+import { collectImportSpecifiers } from '../compiler/imports.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
 
 type Node = {
@@ -1570,7 +1570,7 @@ async function writeBridgeEntry(input: {
 	root: string
 	producer: string
 	buildRevision: string
-	identity: WorkbenchFederationDescriptorIdentity
+	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
 }): Promise<string> {
@@ -1601,7 +1601,7 @@ async function writeBridgeEntry(input: {
 
 async function writeProjectedRenderer(input: {
 	generatedDir: string
-	identity: WorkbenchFederationDescriptorIdentity
+	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
 }): Promise<string> {
@@ -1721,7 +1721,7 @@ async function collectRendererProjectionGraph(
 	rendererPath: string,
 	definitionPath: string,
 	definitionObject: Definition,
-	identity: WorkbenchFederationDescriptorIdentity,
+	identity: WorkbenchDeclarationIdentity,
 ): Promise<
 	| Readonly<{
 			modules: ReadonlyMap<string, RendererGraphModule>
@@ -1892,7 +1892,7 @@ function rendererScopeError(
 	input: Readonly<{
 		rendererPath: string
 		definition: Definition
-		identity: WorkbenchFederationDescriptorIdentity
+		identity: WorkbenchDeclarationIdentity
 		message: string
 	}>,
 ): Error {
@@ -1989,7 +1989,7 @@ function rendererImportStatement(
 			return false
 		}
 		const source = object(statement.source)
-		return source?.start === item.start && source.end === item.end
+		return source !== null && source.start === item.start && source.end === item.end
 	})
 }
 
@@ -2059,7 +2059,7 @@ async function buildRevisionFor(
 	owner: PluginDefinitionAddress,
 	definition: Definition,
 	entries: readonly Readonly<{
-		descriptor: WorkbenchFederationDescriptorIdentity
+		descriptor: WorkbenchDeclarationIdentity
 		renderer: string
 	}>[],
 	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
@@ -2529,7 +2529,7 @@ function isImportMetaUrl(node: Node): boolean {
 
 function isDescriptor(value: SemanticValue): value is Descriptor {
 	return (
-		Boolean(value) &&
+		value !== null &&
 		typeof value === 'object' &&
 		'kind' in value &&
 		(value.kind === 'view' ||

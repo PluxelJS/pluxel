@@ -133,7 +133,7 @@ it('retains observed publications after invalid siblings without retrying absent
 		emit('change', changed)
 		emit('unlink', removed)
 		await expect(source.entries()).rejects.toMatchObject({
-			code: 'PLUGIN_SOURCE_SYMLINK',
+			code: 'plugin_source_symlink',
 			file: invalid,
 		})
 		expect(changes).toEqual([])
@@ -372,7 +372,7 @@ it('validates the completed initial directory without rescanning it for each SDK
 				{ directory: entries, include: ['*.mjs'] },
 				{ root, onChange() {}, onError() {} },
 			),
-		).rejects.toMatchObject({ code: 'PLUGIN_SOURCE_SYMLINK', file: linked })
+		).rejects.toMatchObject({ code: 'plugin_source_symlink', file: linked })
 		expect(
 			process.getActiveResourcesInfo().filter((resource) => resource === 'StatWatcher'),
 		).toHaveLength(before)
@@ -403,7 +403,7 @@ it('rejects linked source roots and matching files, closes other opened sources,
 	for (const [index, source] of sources.entries())
 		await expect(watchPluginSource(source, callbacks)).rejects.toMatchObject({
 			name: 'TypeError',
-			code: 'PLUGIN_SOURCE_SYMLINK',
+			code: 'plugin_source_symlink',
 			file: join(root, failures[index]!),
 		})
 	const before = process
@@ -414,7 +414,7 @@ it('rejects linked source roots and matching files, closes other opened sources,
 			...callbacks,
 			sources: [{ file: join(root, 'target.mjs') }, sources[0]],
 		}),
-	).rejects.toMatchObject({ code: 'PLUGIN_SOURCE_SYMLINK', file: join(root, 'file.mjs') })
+	).rejects.toMatchObject({ code: 'plugin_source_symlink', file: join(root, 'file.mjs') })
 	expect(
 		process.getActiveResourcesInfo().filter((resource) => resource === 'StatWatcher'),
 	).toHaveLength(before)
@@ -490,12 +490,12 @@ it.each(['existing', 'dangling'] as const)(
 			.toContainEqual(
 				expect.objectContaining({
 					name: 'TypeError',
-					code: 'PLUGIN_SOURCE_SYMLINK',
+					code: 'plugin_source_symlink',
 					file: path,
 				}),
 			)
 		await expect(session.entries()).rejects.toMatchObject({
-			code: 'PLUGIN_SOURCE_SYMLINK',
+			code: 'plugin_source_symlink',
 			file: path,
 		})
 		expect(changes).toEqual([])
@@ -546,12 +546,12 @@ it.each(['existing', 'missing'] as const)(
 			.poll(() => errors)
 			.toContainEqual(
 				expect.objectContaining({
-					code: 'PLUGIN_SOURCE_SYMLINK',
+					code: 'plugin_source_symlink',
 					file: path,
 				}),
 			)
 		await expect(session.entries()).rejects.toMatchObject({
-			code: 'PLUGIN_SOURCE_SYMLINK',
+			code: 'plugin_source_symlink',
 			file: path,
 		})
 		await rm(path)
@@ -585,9 +585,9 @@ it('retains an explicit file while a link replaces it and observes its immediate
 	await symlink(target, path)
 	await expect
 		.poll(() => errors)
-		.toContainEqual(expect.objectContaining({ code: 'PLUGIN_SOURCE_SYMLINK', file: path }))
+		.toContainEqual(expect.objectContaining({ code: 'plugin_source_symlink', file: path }))
 	await expect(session.entries()).rejects.toMatchObject({
-		code: 'PLUGIN_SOURCE_SYMLINK',
+		code: 'plugin_source_symlink',
 		file: path,
 	})
 	expect(changes).toEqual([])
@@ -676,8 +676,8 @@ it('rejects application reevaluation while a declared source remains invalid and
 	await symlink(target, file)
 	await expect
 		.poll(() => errors)
-		.toContainEqual(expect.objectContaining({ code: 'PLUGIN_SOURCE_SYMLINK', file }))
-	await expect(evaluate()).rejects.toMatchObject({ code: 'PLUGIN_SOURCE_SYMLINK', file })
+		.toContainEqual(expect.objectContaining({ code: 'plugin_source_symlink', file }))
+	await expect(evaluate()).rejects.toMatchObject({ code: 'plugin_source_symlink', file })
 	// Removing the bad publication repairs the empty source without replacing its watcher.
 	await rm(file)
 	const repaired = await evaluate()
@@ -739,12 +739,12 @@ __setPluginDefinition(Foreign, { abiVersion: 3, kind: 'plugin', definition: { en
 	expect(await hostInternal.discoverPluginSources({ root, sources: [source] })).toEqual([foreign])
 	const rebound = await Promise.allSettled([session.entries(), evaluate()])
 	expect(rebound).toMatchObject([
-		{ status: 'rejected', reason: { code: 'PLUGIN_SOURCE_PATH_CHANGED', file: path } },
-		{ status: 'rejected', reason: { code: 'PLUGIN_SOURCE_PATH_CHANGED', file: path } },
+		{ status: 'rejected', reason: { code: 'plugin_source_path_changed', file: path } },
+		{ status: 'rejected', reason: { code: 'plugin_source_path_changed', file: path } },
 	])
 	await expect
 		.poll(() => errors)
-		.toContainEqual(expect.objectContaining({ code: 'PLUGIN_SOURCE_PATH_CHANGED', file: path }))
+		.toContainEqual(expect.objectContaining({ code: 'plugin_source_path_changed', file: path }))
 	await rm(parent)
 	await mkdir(path, { recursive: true })
 	const repaired = await evaluate()

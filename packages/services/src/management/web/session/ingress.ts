@@ -1,7 +1,7 @@
 import type {
-	AdminAccessService,
-	AdminAuthenticationSession,
-} from '../../services/admin-access/AdminAccessService'
+	ManagementAccessAuthorityService,
+	ManagementAuthenticationSession,
+} from '../../services/management-access/ManagementAccessAuthorityService'
 import { RuntimeSessionServer, type RuntimeSessionFactories } from './server'
 import { RuntimeSessionWebSocket, type ManagementSocket } from './elysia-websocket'
 import { RUNTIME_SESSION_MAX_MESSAGE_BYTES, RUNTIME_SCRIPT_MAX_MESSAGE_BYTES } from './limits'
@@ -12,7 +12,7 @@ const MAX_INITIALIZATION_BYTES = RUNTIME_SESSION_MAX_MESSAGE_BYTES
 
 export type RuntimeSessionIngressOptions = RuntimeSessionFactories &
 	Readonly<{
-		adminAccess: Pick<AdminAccessService, 'openSession'>
+		managementAccess: Pick<ManagementAccessAuthorityService, 'openSession'>
 		request: Request
 		local: boolean
 		secure: boolean
@@ -65,9 +65,9 @@ export class RuntimeSessionIngress {
 				: RUNTIME_SESSION_MAX_MESSAGE_BYTES,
 		})
 		this.socket = socket
-		let authentication: AdminAuthenticationSession | undefined
+		let authentication: ManagementAuthenticationSession | undefined
 		try {
-			authentication = await this.options.adminAccess.openSession(
+			authentication = await this.options.managementAccess.openSession(
 				requestWithSignal(this.options.request, this.controller.signal),
 				this.options.local,
 				this.options.secure,

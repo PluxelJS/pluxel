@@ -3,11 +3,11 @@ import { managementQueryKeys } from '../../managementQuery'
 import { m } from '#i18n/messages'
 import { Alert, Box, Button, Group, Text } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
-import { type PluginNodeAddress } from '@pluxel/core'
+import { type PluginConfigChange, type PluginNodeAddress } from '@pluxel/core'
 import { createAtom } from '@tanstack/react-store'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fieldContains, type FieldNode } from 'valibot-form'
-import type { ConfigPatch, ConfigValidationErrors } from '@pluxel/services/management/client'
+import type { ConfigValidationErrors } from '@pluxel/services/management/client'
 
 import { useRuntimeManagementClient } from '../../../runtime'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
@@ -736,8 +736,8 @@ function recordAtPath(record: Record<string, unknown>, path: readonly string[]) 
 }
 
 function buildCombinedConfigPatch(
-	submissions: readonly { section: SectionItem; patch: ConfigPatch }[],
-): ConfigPatch {
+	submissions: readonly { section: SectionItem; patch: PluginConfigChange }[],
+): PluginConfigChange {
 	const set: Record<string, unknown> = {}
 	const remove: (readonly string[])[] = []
 	for (const { section, patch } of submissions) {
@@ -769,7 +769,7 @@ const SENSITIVE_FIELD_RE =
 
 function computePendingFieldDiffs(
 	fields: readonly FieldNode[],
-	patch: ConfigPatch,
+	patch: PluginConfigChange,
 	baseline: Record<string, unknown>,
 ): PendingFieldDiff[] {
 	const diffs: PendingFieldDiff[] = []

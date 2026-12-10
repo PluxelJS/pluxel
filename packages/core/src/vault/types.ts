@@ -13,7 +13,7 @@ export type VaultStorageLimits = Readonly<{
 	blobBytes?: number
 }>
 
-export type VaultServiceConfig =
+export type VaultConfig =
 	| {
 			backend?: 'bindings'
 			deployIdentity?: never
@@ -175,7 +175,7 @@ export type VaultBlobHandle = {
 	readText(options?: VaultOperationOptions): Promise<string | undefined>
 	writeBytes(bytes: Uint8Array, options?: VaultOperationOptions): Promise<void>
 	writeText(text: string, options?: VaultOperationOptions): Promise<void>
-	remove(options?: VaultOperationOptions): Promise<void>
+	delete(options?: VaultOperationOptions): Promise<void>
 }
 
 export type VaultBlobsHandle = {
@@ -183,12 +183,12 @@ export type VaultBlobsHandle = {
 	list(options?: VaultListOptions): Promise<string[]>
 }
 
-export type VaultStorageApi = {
+export type VaultStorage = {
 	kv(options?: VaultNamespaceOptions): VaultKvHandle
 	blobs(options?: VaultNamespaceOptions): VaultBlobsHandle
 }
 
-export type VaultAdminApi = {
+export type VaultAdmin = {
 	metadata(scope: VaultMetadataScope, options?: VaultListOptions): Promise<VaultMetadata>
 	onUnlock(listener: () => void): () => void
 	preflight(options?: VaultOperationOptions): Promise<VaultAdminState>
@@ -200,7 +200,7 @@ export type VaultAdminApi = {
 		recipients: readonly string[],
 		options?: VaultOperationOptions,
 	): Promise<VaultAdminState>
-	generateDeployKey(options?: VaultOperationOptions): Promise<VaultKeyPair>
+	generateVaultDeployKey(options?: VaultOperationOptions): Promise<VaultKeyPair>
 	rotateDataKey(options?: VaultOperationOptions): Promise<VaultAdminState>
 	rotateHostKey(options?: VaultOperationOptions): Promise<VaultAdminState>
 	provision(change: VaultProvisionChange, options?: VaultOperationOptions): Promise<void>

@@ -22,10 +22,10 @@ import {
 } from '@pluxel/host/internal/agent/runtime'
 import { compileScript } from '@pluxel/rolldown/scripts'
 import {
-	syncPluginControl as writePluginControl,
+	syncControl as writePluginControl,
 	type ControlMaterialSource,
 } from '../src/client/materials'
-import { openControl, syncPluginControl } from '@pluxel/agent-sdk'
+import { openControl, syncControl } from '@pluxel/agent-sdk'
 import { createDevFixture } from './helpers/dev-fixture'
 
 const remote = vi.hoisted(() => ({ connect: vi.fn() }))
@@ -767,7 +767,7 @@ it('synchronizes through the public client using the original owner and authenti
 	using _source = reader
 	const dev = await createDevFixture({ materials: async () => snapshot })
 	try {
-		const result = await syncPluginControl({
+		const result = await syncControl({
 			target: { root: dev.root },
 			out: join(dev.root, '.pluxel/control'),
 		})

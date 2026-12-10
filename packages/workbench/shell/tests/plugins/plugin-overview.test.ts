@@ -13,15 +13,15 @@ const address = {
 it('locks only the addressed policy target and applies node modes to absent choices', () => {
 	const other = controlNode('Other')
 	const policy = {
-		...controlCatalog().statePolicy,
+		...controlCatalog().policy,
 		providerDefaultsSource: 'declared',
 		nodeModes: [{ node: other, mode: 'declared-only' }],
 		selections: [
 			{
 				target: {
 					field: 'dependencyOverrides',
-					consumerAddress: address,
-					requirementAddress: other.definition,
+					consumer: address,
+					requirement: other.definition,
 				},
 				mode: 'declared-first',
 				source: 'declared',
@@ -40,15 +40,15 @@ it('locks only the addressed policy target and applies node modes to absent choi
 	expect(
 		readPluginPolicyTarget(policy, {
 			field: 'dependencyOverrides',
-			consumerAddress: address,
-			requirementAddress: other.definition,
+			consumer: address,
+			requirement: other.definition,
 		}),
 	).toMatchObject({ source: 'declared', shadowed: true, canWrite: false })
 	expect(
 		readPluginPolicyTarget(policy, {
 			field: 'dependencyOverrides',
-			consumerAddress: address,
-			requirementAddress: address.definition,
+			consumer: address,
+			requirement: address.definition,
 		})?.canWrite,
 	).toBe(true)
 	expect(

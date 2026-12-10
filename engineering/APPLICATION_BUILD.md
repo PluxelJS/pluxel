@@ -2,7 +2,7 @@
 
 应用 preset 决定包边界、runtime closure 与最终部署目录。Plugin 声明由 [Toolchain](TOOLCHAIN.md)分析，独立 browser/Node 制品由 [Artifact Build](ARTIFACT_BUILD.md)生成，完整性和签名由 [Distribution](DISTRIBUTION.md)维护。
 
-构建宿主为 `vite-plus/pack` 的 tsdown API，pluxel() 保持 tsdownConfig hook。`tsdown.config.ts` 拥有选项。配置可从 `vite.config.ts.pack` 引用。依赖框架产物的配置由 Vite Task 在前置完成后通过 `scripts/pack.mjs` 使用 tsx 加载，保留相对 TypeScript 导入的解析。
+构建宿主为 `vite-plus/pack` 的 tsdown API，pluxelApplication() 保持 tsdownConfig hook。`tsdown.config.ts` 拥有选项。配置可从 `vite.config.ts.pack` 引用。依赖框架产物的配置由 Vite Task 在前置完成后通过 `scripts/pack.mjs` 使用 tsx 加载，保留相对 TypeScript 导入的解析。
 
 同次编译生成 control/ 声明、闭包和配置源码。modules metadata 与 standalone bootstrap 分别绑定所属材料，运行端不安装源码编译器；规则见 [Plugin Control](PLUGIN_CONTROL.md)。
 
@@ -10,7 +10,7 @@
 
 ## 交付选择与 modules
 
-pluxel({ delivery }) 默认 standalone；modules 保留真实包边界和目录来源。delivery 与 headless/workbench variant 独立，创建插件时校验并复制选项，后续修改原对象不影响异步构建。residualDependencies 只用于 standalone；生产启动由应用 launch 选择。
+pluxelApplication({ delivery }) 默认 standalone；modules 保留真实包边界和目录来源。delivery 与 headless/workbench variant 独立，创建插件时校验并复制选项，后续修改原对象不影响异步构建。residualDependencies 只用于 standalone；生产启动由应用 launch 选择。
 
 modules 复用共享 pipeline，不执行工厂。相对模块和 `package.json`#imports 指向的本地模块参与编译，外部 #imports/bare import 保持真实 package boundary，public source export 输出对应 ESM entry。app.mjs 默认导出应用工厂并保留 product/named exports，启动显式调用 `runHostApplication`。自定义 entryFileNames 需保持 .mjs；exports/server entry 来自真实 chunk。共享解析器读取应用的节点声明和绑定以生成环境模板，启动时以工厂计算的 `sources` 发现 Node ESM 入口。
 
@@ -20,7 +20,7 @@ manifest 声明 `artifactRoot`、Node/Workbench 能力和 modules 版本；`plux
 
 ## Static application freezer
 
-standalone 由 pluxel() 在普通 tsdown entry/output 上生成 platform bootstrap。bootstrap 加载应用、装配 Host、绑定 provenance 后调用共享 `startHostApplication`，导出 host/ctx/start/stop 和应用显式 named exports。保留名冲突（含 alias/export *）在启动时检查 namespace，并在读取 deployment/求值工厂前拒绝。HTTP fetch/address/publicDir 由应用选择；prepare/start/close 逻辑仍归 Host。
+standalone 由 pluxelApplication() 在普通 tsdown entry/output 上生成 platform bootstrap。bootstrap 加载应用、装配 Host、绑定 provenance 后调用共享 `startHostApplication`，导出 host/ctx/start/stop 和应用显式 named exports。保留名冲突（含 alias/export *）在启动时检查 namespace，并在读取 deployment/求值工厂前拒绝。HTTP fetch/address/publicDir 由应用选择；prepare/start/close 逻辑仍归 Host。
 
 freezer 从 `@pluxel/host/application` 或 Node 根入口识别同一声明，接受直接默认导出的 `defineHostApplication(factory)`。工厂为同步或异步函数表达式，以对象字面量或块中唯一无条件顶层 return 返回对象，返回对象无 spread。构建从 `plugins` 的 `plugin(Constructor, options?)` 条目读取固定闭包，支持直接数组和模块级导入数组。构造器是可解析的直接类标识符，节点的业务配置和 Core 设施选项由工厂在运行期决定。省略 `plugins` 表示空闭包。standalone 接受省略的 `sources` 或直接的空数组。需要动态来源的应用选择 modules。
 
@@ -80,6 +80,6 @@ Shell browser URL 为 `/__pluxel/workbench/assets/**`，磁盘仍由 workbench/p
 
 ## 实现与验证
 
-实现从 [`packages/rolldown/src/`](../packages/rolldown/src/) 的 pluxel preset、static validator、CLI assembly/finalizer 定位；环境投影在 rolldown/plugins/staticConfigEnvironment.ts 与 cli/static-config-environment-output.ts。
+[`tsdown/application.ts`](../packages/rolldown/src/tsdown/application.ts) 装配 standalone 与 modules 交付。[`compiler/deploy-env/`](../packages/rolldown/src/compiler/deploy-env/) 解析环境绑定，[`tsdown/environment-output.ts`](../packages/rolldown/src/tsdown/environment-output.ts) 写入部署模板。
 
 验证 static mutation 拒绝、schema 无求值、模板无值/secret、headless 无 Workbench、modules/source identity 和 residual。发行边界使用搬离 workspace 的产物启动真实所选服务；环境模板回归见 [`static-config-environment-output.test.ts`](../packages/rolldown/tests/static-config-environment-output.test.ts)，完整性见 [`distribution.test.ts`](../packages/rolldown/tests/distribution.test.ts)。

@@ -74,10 +74,10 @@ const { api } = overviewScope.useWorkbench()
 
 服务端在向前端返回数据前，应当完成输入校验、鉴权和数据字段投影。避免直接将数据库原始 ORM 实体或带有敏感私有字段的对象直接传给客户端。
 
-可以使用 `@pluxel/workbench/server` 提供的 `assertWorkbenchDto` 校验数据是否符合传输要求：
+可以使用 `@pluxel/workbench` 提供的 `assertWorkbenchPortableValue` 校验数据是否符合传输要求：
 
 ```ts
-import { assertWorkbenchDto } from '@pluxel/workbench/server'
+import { assertWorkbenchPortableValue } from '@pluxel/workbench'
 import type { OrdersSnapshot } from './workbench.ts'
 
 function projectOrdersDto(snapshot: OrdersSnapshot): OrdersSnapshot {
@@ -85,7 +85,7 @@ function projectOrdersDto(snapshot: OrdersSnapshot): OrdersSnapshot {
 		revision: snapshot.revision,
 		openOrders: snapshot.openOrders,
 	}
-	assertWorkbenchDto(dto, 'Orders snapshot')
+	assertWorkbenchPortableValue(dto, 'Orders snapshot')
 	return dto
 }
 ```

@@ -2,7 +2,7 @@ import { BasePlugin, Plugin, parsePluginNodeAddress, type PluginNodeAddress } fr
 import { CorePluginGraphVerificationError, requirePluginService } from '@pluxel/core/internal'
 import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
-import { plugin, createHost, HostStatePersistenceError, PluginGraphRejectedError } from '../../src'
+import { plugin, createHost, HostPolicyPersistenceError, PluginGraphRejectedError } from '../../src'
 import { requirePluginHostCoordinator, setHostCatalogProvenance } from '../../src/internal'
 import type { PluginDescriptor } from '../../src/agent'
 import { createScriptScope, ScriptError } from '../../src/agent-runtime'
@@ -123,7 +123,7 @@ it('keeps JSON identities dynamic and refuses copied typed address evidence', as
 	const snapshot = await scope.sdk.plugins.list()
 	expect(snapshot).toMatchObject({
 		catalogRevision: expect.any(Number),
-		runtimeStateRevision: expect.any(Number),
+		policyRevision: expect.any(Number),
 		nodes: expect.arrayContaining([expect.objectContaining({ lifecycleState: 'running' })]),
 	})
 })
@@ -334,7 +334,7 @@ it.each(['validate', 'reset'] as const)(
 					: scope.sdk.policy[operation]({ startTimeoutMs: 8000 })
 			await Promise.resolve()
 			expect(enqueued).toHaveBeenCalledTimes(1)
-			scope.abort(new HostStatePersistenceError(new Error('cancel the waiting policy operation')))
+			scope.abort(new HostPolicyPersistenceError(new Error('cancel the waiting policy operation')))
 			const disposal = scope.dispose()
 			gate.resolve()
 			await blocker
@@ -362,7 +362,9 @@ it('retains a known Core graph rejection cause in the lifecycle error without re
 	const detail = 'Required dependency cycle: Counter -> Provider -> Counter'
 	const cause = new CorePluginGraphVerificationError(
 		Object.assign(new Error('graph build failed'), {
-			issues: [{ kind: 'CircularDependency' as const, chain: [Counter, Counter] }],
+			name: 'GraphBuildError' as const,
+			code: 'graph_build_failed' as const,
+			issues: [{ kind: 'circular_dependency' as const, chain: [Counter, Counter] }],
 			format: () => detail,
 		}),
 	)

@@ -1,6 +1,7 @@
 import { setTimeout as nativeDelay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { CommandRejectedError, defineCommand, Result, type CommandContext } from '../src/index'
+import { compileSchema } from '../src/schema'
 import { Type } from '../src/typebox'
 
 describe('command execution', () => {
@@ -19,6 +20,20 @@ describe('command execution', () => {
 		expect(output.isOk() && output.value).toBe('hi')
 		const invalid = await command.execute({ text: 42 } as never)
 		expect(invalid.isErr() && invalid.error._tag).toBe('InputValidationError')
+		const sparse: string[] = []
+		sparse.length = 1
+		const nonJson = compileSchema(config.input).validateInput({ text: sparse })
+		expect(nonJson).toMatchObject({
+			ok: false,
+			issues: [
+				{
+					path: ['text', 0],
+					code: 'non_json_value',
+					message: 'Value at $.text[0] is not valid JSON: sparse array',
+					meta: { reason: 'sparse_array' },
+				},
+			],
+		})
 		// @ts-expect-error A known command accepts only its wire input.
 		void command.execute({ tetx: 42 })
 	})

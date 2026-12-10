@@ -3,18 +3,18 @@ import type { AnyTaggedError, Result as BetterResult } from 'better-result'
 import type { Static, StaticDecode, TObject, TRecord, TSchema, TString } from '@sinclair/typebox'
 import type { CommandErrorClass, CommandFailure } from './failures'
 
-export type Schema = TSchema
+export type CommandSchema = TSchema
 /** Value seen by validators and the command implementation after local codecs run. */
-export type Infer<S extends Schema> = StaticDecode<S>
+export type CommandInfer<S extends CommandSchema> = StaticDecode<S>
 /** JSON value accepted and returned by public command boundaries. */
-export type Wire<S extends Schema> = Static<S>
+export type CommandWire<S extends CommandSchema> = Static<S>
 /** Direct object schemas and self-contained references to an object schema. */
-export type ObjectSchema =
+export type CommandObjectSchema =
 	| TObject
 	| TRecord<TString, TSchema>
 	| (TSchema & { readonly $ref: string })
 
-export type ValidationIssue = {
+export type CommandValidationIssue = {
 	/** Path segments from the command root to the invalid value. Omitted for command-wide issues. */
 	path?: Array<string | number>
 	message: string
@@ -31,7 +31,7 @@ export function issue(
 		code?: string
 		meta?: Record<string, unknown>
 	},
-): ValidationIssue {
+): CommandValidationIssue {
 	return {
 		message,
 		...(options?.path ? { path: options.path } : {}),
@@ -99,18 +99,18 @@ export type ReadonlyWire<T> = T extends readonly (infer Item)[]
 		: T
 
 export type PublishedCommandConfig<
-	SIn extends ObjectSchema,
-	SOut extends Schema,
+	SIn extends CommandObjectSchema,
+	SOut extends CommandSchema,
 	Ctx extends CommandContext = CommandContext,
 	E extends AnyTaggedError = never,
-> = DefineCommandConfig<SIn, ReadonlyWire<Wire<NoInfer<SOut>>>, Ctx, NoInfer<E>> & {
+> = DefineCommandConfig<SIn, ReadonlyWire<CommandWire<NoInfer<SOut>>>, Ctx, NoInfer<E>> & {
 	readonly output: SOut
 	readonly requiredContexts?: readonly string[]
 	readonly errors?: readonly CommandErrorClass<E>[]
 }
 
 export type DefineCommandConfig<
-	SIn extends ObjectSchema,
+	SIn extends CommandObjectSchema,
 	O,
 	Ctx extends CommandContext = CommandContext,
 	E extends AnyTaggedError = never,
@@ -118,10 +118,10 @@ export type DefineCommandConfig<
 	readonly name: string
 	readonly description: string
 	readonly input: SIn
-	readonly cli?: ArgvBinding<Wire<NoInfer<SIn>>>
+	readonly cli?: ArgvBinding<CommandWire<NoInfer<SIn>>>
 	readonly annotations?: CommandAnnotations
 	readonly execute: (
-		input: Infer<SIn>,
+		input: CommandInfer<SIn>,
 		context: Ctx,
 	) => BetterResult<O, CommandFailure | E> | Promise<BetterResult<O, CommandFailure | E>>
 }
@@ -145,13 +145,3 @@ export interface Command<
 }
 
 export type AnyCommand<Ctx extends CommandContext = CommandContext> = Command<any, unknown, Ctx>
-export type Registration = {
-	readonly name: string
-	readonly dispose: () => void
-	readonly [Symbol.dispose]: () => void
-}
-export type CommandRegistration<
-	I = unknown,
-	O = unknown,
-	Ctx extends CommandContext = CommandContext,
-> = Command<I, O, Ctx> & Registration

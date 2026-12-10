@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { build } from 'vite-plus'
 import { projectRoot } from './session.ts'
 
@@ -13,7 +13,7 @@ export async function buildMarketWorker(): Promise<string> {
 		root: projectRoot,
 		logLevel: 'silent',
 		resolve: { conditions: ['workerd', 'worker', 'browser', 'module', 'production'] },
-		plugins: [pluxel({ target: 'cloudflare' })],
+		plugins: [pluxelVite({ target: 'cloudflare' })],
 		build: {
 			write: false,
 			target: 'esnext',

@@ -1,4 +1,4 @@
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vitest/config'
 
 const pluxelConditions = ['@pluxel/source', 'node', 'development', 'default']
@@ -16,7 +16,7 @@ export default defineConfig({
 			externalConditions,
 		},
 	},
-	plugins: [pluxel({ exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'] })],
+	plugins: [pluxelVite({ exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'] })],
 	test: {
 		environment: 'node',
 		exclude: ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**'],

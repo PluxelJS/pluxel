@@ -60,14 +60,14 @@ describe('static Host service preparation', () => {
 			},
 		})
 		await expect(createHost({ plugins: [], services: [provider, provider] })).rejects.toMatchObject(
-			{ code: 'DUPLICATE_SERVICE' },
+			{ code: 'duplicate_service' },
 		)
 		await expect(createHost({ plugins: [], services: [other] })).rejects.toMatchObject({
-			code: 'MISSING_DEPENDENCY',
+			code: 'missing_dependency',
 		})
 		await expect(
 			createHost({ plugins: [], services: [{ ...provider, requires: { other: Other } }, other] }),
-		).rejects.toMatchObject({ code: 'DEPENDENCY_CYCLE' })
+		).rejects.toMatchObject({ code: 'dependency_cycle' })
 		await expect(
 			createHost({
 				plugins: [],
@@ -79,7 +79,7 @@ describe('static Host service preparation', () => {
 					}),
 				] as HostService[],
 			}),
-		).rejects.toMatchObject({ code: 'DUPLICATE_SERVICE' })
+		).rejects.toMatchObject({ code: 'duplicate_service' })
 		expect(creations).toBe(0)
 	})
 

@@ -1,10 +1,4 @@
 import type { OxlintConfig, OxlintOverride } from 'vite-plus/lint'
-import {
-	createPluxelSourceJsPluginEntry,
-	pluxelOxlintIgnorePatterns,
-	prefixPluxelRuleSet,
-	pluxelRules,
-} from './packages/rolldown/src/workspace/oxlint/index.ts'
 
 /**
  * Lint design goals for this repo:
@@ -26,7 +20,6 @@ type Env = NonNullable<OxlintConfig['env']>
 type RuleMap = NonNullable<OxlintConfig['rules']>
 type Categories = NonNullable<OxlintConfig['categories']>
 type Plugins = NonNullable<OxlintConfig['plugins']>
-type JsPlugins = NonNullable<OxlintConfig['jsPlugins']>
 type IgnorePatterns = NonNullable<OxlintConfig['ignorePatterns']>
 type GlobSet = NonNullable<OxlintOverride['files']>
 
@@ -49,8 +42,6 @@ const plugins: Plugins = [
 	'jsx-a11y',
 	'vitest',
 ]
-const jsPlugins: JsPlugins = [createPluxelSourceJsPluginEntry()]
-
 const categories: Categories = {
 	correctness: 'error',
 	suspicious: 'error',
@@ -58,7 +49,15 @@ const categories: Categories = {
 }
 
 const ignorePatterns: IgnorePatterns = [
-	...pluxelOxlintIgnorePatterns,
+	'**/dist/**',
+	'**/*.typecheck.ts',
+	'**/*.typecheck.tsx',
+	'**/*.typecheck.mts',
+	'**/*.typecheck.cts',
+	'packages/**/__fixtures__/**',
+	'packages/**/tests/fixtures/**',
+	'packages/**/__tests__/fixtures/**',
+	'packages/workbench/shell/src/app/router/routeTree.gen.ts',
 	// These independent projects and uninstalled templates have their own checks.
 	'vendor/**',
 	'projects/host-expo/**',
@@ -191,7 +190,6 @@ const highSignalRules: RuleMap = {
 
 const rules: RuleMap = {
 	...baselineRules,
-	...(prefixPluxelRuleSet(pluxelRules) as RuleMap),
 	...highSignalRules,
 }
 
@@ -222,7 +220,6 @@ export default {
 	options: { typeAware: true, typeCheck: true, reportUnusedDisableDirectives: 'error' },
 	env,
 	plugins,
-	jsPlugins,
 	categories,
 	ignorePatterns,
 	rules,

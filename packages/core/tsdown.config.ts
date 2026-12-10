@@ -53,11 +53,16 @@ export default defineConfig({
 	alias: { buffer: require.resolve('buffer/') },
 	exports: {
 		devExports: '@pluxel/source',
+		customExports(exports) {
+			// Node can require this synchronous ESM entry. Both carriers share one error class.
+			const entry = exports['./better-result']
+			exports['./better-result'] = { ...entry, require: entry.import }
+			return exports
+		},
 	},
 	entry: {
 		logging: 'src/logging.ts',
 		'logging/internal': 'src/logging/internal.ts',
-		'logging/protocol': 'src/logging/protocol.ts',
 		'logging/pretty': 'src/logging/pretty.ts',
 		federation: 'src/federation.ts',
 		internal: 'src/internal.ts',
@@ -70,7 +75,7 @@ export default defineConfig({
 		index: 'src/index.ts',
 		host: 'src/host.ts',
 		services: 'src/services/index.ts',
-		logger: 'src/logger/index.ts',
+
 		'plugin-targets': 'src/plugin-targets.ts',
 		'better-result': 'src/better-result.ts',
 		store: 'src/store.ts',

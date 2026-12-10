@@ -1,14 +1,14 @@
 import type { Effects } from '@pluxel/core'
-import type { VaultBlobsHandle, VaultKvHandle, VaultStorageApi } from '@pluxel/core/vault'
+import type { VaultBlobsHandle, VaultKvHandle, VaultStorage } from '@pluxel/core/vault'
 
 /** Vault returns capabilities whose lifetime also belongs to the borrowing script run. */
 export function createBorrowedVaultView(
-	vault: VaultStorageApi,
+	vault: VaultStorage,
 	scope: Readonly<{
 		borrow<T>(value: T): T
 		defer(cleanup: () => void): ReturnType<Effects['defer']>
 	}>,
-): VaultStorageApi {
+): VaultStorage {
 	const { borrow, defer } = scope
 	const subscription = <T extends { dispose(): void }>(value: T): T => {
 		let registration: ReturnType<typeof defer>
@@ -49,6 +49,6 @@ export function createBorrowedVaultView(
 		Object.freeze({
 			kv: (input) => kv(vault.kv(input)),
 			blobs: (input) => blobs(vault.blobs(input)),
-		} satisfies VaultStorageApi),
+		} satisfies VaultStorage),
 	)
 }

@@ -56,7 +56,7 @@ export function assertNoPlaintextSecrets(
 		({ path }) => {
 			if (configHasPath(input, path))
 				throw new InputBindingError(
-					'SECRET_IN_PLAINTEXT_CONFIG',
+					'secret_in_plaintext_config',
 					`SECRET_IN_PLAINTEXT_CONFIG at ${configSecretKey(path)}.`,
 					path,
 				)
@@ -312,7 +312,7 @@ export function configSecretChangeExists(change: ConfigSecretChange): boolean {
 
 export function requireWritableConfigVault(layers: ConfigSecretLayers, mode: HostInputMode) {
 	if (layers.locked)
-		throw new VaultError('MISSING_IDENTITY', 'Unlock the Vault to edit configuration credentials.')
+		throw new VaultError('missing_identity', 'Unlock the Vault to edit configuration credentials.')
 	if (!layers.writable || mode === 'declared-only')
 		throw new ConfigMutationRejectedError('config credential mutation')
 }

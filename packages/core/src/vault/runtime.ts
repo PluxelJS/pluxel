@@ -18,7 +18,7 @@ import { VAULT_IDENTITY_ENV, vaultLimits } from './options'
 import { namespaceFrom, ownerNamespace, validateKey, validatePublicNamespace } from './paths'
 import type { VaultService } from './service'
 import type {
-	VaultAdminApi,
+	VaultAdmin,
 	VaultBlobHandle,
 	VaultBlobsHandle,
 	VaultKvHandle,
@@ -29,8 +29,8 @@ import type {
 	VaultRecordSnapshot,
 	VaultScope,
 	VaultScopeUsage,
-	VaultServiceConfig,
-	VaultStorageApi,
+	VaultConfig,
+	VaultStorage,
 } from './types'
 import { cloneJson } from './value'
 
@@ -47,21 +47,21 @@ type ConfigOverlayRecord = Readonly<{
 /** Owns lazy storage initialization and admits each complete operation through the owner gate. */
 export class VaultRuntime {
 	private loaded?: Promise<VaultService>
-	private input?: Readonly<VaultServiceConfig>
+	private input?: Readonly<VaultConfig>
 	private accessed = false
 	private bindings: readonly VaultBindingRecord[] = []
 	private readonly configOverlays = new Map<string, readonly ConfigOverlayRecord[]>()
 	private readonly overlays = new Map<string, Map<string, VaultRecordSnapshot>>()
 	private readonly observedScopes = new Map<string, VaultScope>()
-	private readonly views = new WeakMap<Context, VaultStorageApi>()
+	private readonly views = new WeakMap<Context, VaultStorage>()
 	private readonly listeners = new Set<() => void>()
-	private readonly backend: VaultServiceConfig['backend']
+	private readonly backend: VaultConfig['backend']
 	private readonly limits: ReturnType<typeof vaultLimits>
-	readonly admin: VaultAdminApi
+	readonly admin: VaultAdmin
 
 	constructor(
 		private readonly root: RootContext,
-		config: Readonly<VaultServiceConfig>,
+		config: Readonly<VaultConfig>,
 		private readonly filesystem: () => FsService,
 	) {
 		this.input = config
@@ -85,7 +85,7 @@ export class VaultRuntime {
 			options: VaultOperationOptions | undefined,
 			use: (vault: VaultService) => Promise<T>,
 		) => runVaultOperation(root, async () => use(await this.load()), options)
-		this.admin = Object.freeze<VaultAdminApi>({
+		this.admin = Object.freeze<VaultAdmin>({
 			preflight: (options) => run(options, (v) => v.preflight(options?.signal)),
 			describe: (options) =>
 				run(options, async (v) => {
@@ -101,23 +101,23 @@ export class VaultRuntime {
 					await v.rekey(recipients, options?.signal)
 					return v.describe()
 				}),
-			generateDeployKey: (options) =>
+			generateVaultDeployKey: (options) =>
 				runVaultOperation(
 					root,
 					async () => {
-						const [{ generateDeployKey }, { auditVault }] = await Promise.all([
+						const [{ generateVaultDeployKey }, { auditVault }] = await Promise.all([
 							import('./age'),
 							import('./service'),
 						])
 						try {
-							const key = await generateDeployKey(identityEnv)
+							const key = await generateVaultDeployKey(identityEnv)
 							checkVaultSignal(options?.signal)
-							auditVault(root, 'generateDeployKey', true, 'Vault deployment key generated.')
+							auditVault(root, 'generateVaultDeployKey', true, 'Vault deployment key generated.')
 							return key
 						} catch (error) {
 							auditVault(
 								root,
-								'generateDeployKey',
+								'generateVaultDeployKey',
 								false,
 								'Vault deployment key could not be generated.',
 								error,
@@ -129,7 +129,7 @@ export class VaultRuntime {
 				),
 			onUnlock: (listener) => {
 				if (typeof listener !== 'function')
-					throw new VaultError('INVALID_CONFIG', 'Vault unlock requires a listener.')
+					throw new VaultError('invalid_config', 'Vault unlock requires a listener.')
 				this.listeners.add(listener)
 				return () => {
 					this.listeners.delete(listener)
@@ -160,7 +160,7 @@ export class VaultRuntime {
 								(change.kind !== 'kv' && change.kind !== 'blob') ||
 								(change.action !== 'set' && change.action !== 'delete')
 							)
-								throw new VaultError('INVALID_CONFIG', 'Invalid Vault provisioning operation.')
+								throw new VaultError('invalid_config', 'Invalid Vault provisioning operation.')
 							const { owner, namespace, key } = change
 							validatePublicNamespace(namespace)
 							this.recordScope({ owner, ...(namespace === undefined ? {} : { namespace }) })
@@ -172,7 +172,7 @@ export class VaultRuntime {
 							} else {
 								const blob = storage.blobs().open(key)
 								if (change.action === 'set') await blob.writeBytes(change.bytes, options)
-								else await blob.remove(options)
+								else await blob.delete(options)
 							}
 							auditVault(root, 'provision', true, 'Vault credential change committed.')
 						} catch (error) {
@@ -188,7 +188,7 @@ export class VaultRuntime {
 					async () => {
 						if (!Array.isArray(scopes) || scopes.length === 0 || !Array.isArray(recipients))
 							throw new VaultError(
-								'INVALID_CONFIG',
+								'invalid_config',
 								'Vault export requires scopes and deployment recipients.',
 							)
 						const selected = scopes.map(snapshotVaultScope)
@@ -196,7 +196,7 @@ export class VaultRuntime {
 							selected.map(({ owner, namespace }) => ownerNamespace(owner, namespace)),
 						)
 						if (distinct.size !== selected.length)
-							throw new VaultError('INVALID_CONFIG', 'Vault export scopes must be unique.')
+							throw new VaultError('invalid_config', 'Vault export scopes must be unique.')
 						const baseScopes = selected.slice()
 						for (const { owner } of baseScopes) {
 							const namespace = CONFIG_NAMESPACE
@@ -284,7 +284,7 @@ export class VaultRuntime {
 										} catch (error) {
 											if (!fileError(error, 'ENOTSUP')) throw error
 											throw new VaultError(
-												'INVALID_CONFIG',
+												'invalid_config',
 												'Vault maintenance requires a single filesystem mount.',
 												{ cause: error },
 											)
@@ -294,7 +294,7 @@ export class VaultRuntime {
 							} catch (error) {
 								if (fileError(error, 'ENOTSUP', 'EROFS'))
 									throw new VaultError(
-										'INVALID_CONFIG',
+										'invalid_config',
 										'Vault filesystem does not satisfy its writable or retention requirements.',
 										{ cause: error },
 									)
@@ -322,7 +322,7 @@ export class VaultRuntime {
 		}))
 	}
 
-	forOwner(owner: Context): VaultStorageApi {
+	forOwner(owner: Context): VaultStorage {
 		if (owner.root !== this.root)
 			throw new TypeError('[core.vault] Context belongs to another root')
 		let view = this.views.get(owner)
@@ -334,12 +334,12 @@ export class VaultRuntime {
 	}
 
 	/** @internal A trusted Host maintenance operation selects an exact declared node scope. */
-	forScope(scope: VaultScope): VaultStorageApi {
+	forScope(scope: VaultScope): VaultStorage {
 		const selected = snapshotVaultScope(scope)
 		const id = ownerNamespace(selected.owner, selected.namespace)
 		return this.storage(this.root, (options) => {
 			if (options?.namespace !== undefined && options.namespace !== selected.namespace)
-				throw new VaultError('INVALID_CONFIG', 'Vault maintenance scope cannot be changed.')
+				throw new VaultError('invalid_config', 'Vault maintenance scope cannot be changed.')
 			return id
 		})
 	}
@@ -441,10 +441,10 @@ export class VaultRuntime {
 	private storage(
 		owner: Context,
 		scope: (options?: VaultNamespaceOptions) => string,
-	): VaultStorageApi {
+	): VaultStorage {
 		const ensureWritable = () => {
 			if (this.backend !== 'encrypted')
-				throw new VaultError('READ_ONLY', 'Vault source is read-only.')
+				throw new VaultError('read_only', 'Vault source is read-only.')
 		}
 		let defaultKv: VaultKvHandle | undefined
 		const kv = (namespaceOptions?: VaultNamespaceOptions): VaultKvHandle => {
@@ -489,14 +489,14 @@ export class VaultRuntime {
 						owner,
 						async () => {
 							if (!isStandardSchemaV1(schema))
-								throw new VaultError('INVALID_CONFIG', 'Vault read requires a Standard Schema.')
+								throw new VaultError('invalid_config', 'Vault read requires a Standard Schema.')
 							const record = await getRecord(key, options)
 							if (!record.exists) return record
 							const result = await safeParseStandardSchema(schema, record.value)
 							checkVaultSignal(options?.signal)
 							if (!result.success)
 								throw new VaultError(
-									'VALIDATION_FAILED',
+									'validation_failed',
 									'Vault credential does not satisfy its declared schema.',
 								)
 							return Object.freeze({
@@ -512,7 +512,7 @@ export class VaultRuntime {
 						() => {
 							ensureWritable()
 							if (bound(selected, key))
-								throw new VaultError('READ_ONLY', 'Vault source is read-only.')
+								throw new VaultError('read_only', 'Vault source is read-only.')
 							const input = cloneJson(value, this.limits.valueBytes)
 							const settings = options && { ...options }
 							return this.use(
@@ -529,7 +529,7 @@ export class VaultRuntime {
 						() => {
 							ensureWritable()
 							if (bound(selected, key))
-								throw new VaultError('READ_ONLY', 'Vault source is read-only.')
+								throw new VaultError('read_only', 'Vault source is read-only.')
 							const settings = options && { ...options }
 							return this.use(
 								settings,
@@ -554,7 +554,7 @@ export class VaultRuntime {
 						() => {
 							ensureWritable()
 							if (typeof action !== 'function')
-								throw new VaultError('INVALID_CONFIG', 'Vault batch requires a callback.')
+								throw new VaultError('invalid_config', 'Vault batch requires a callback.')
 							return this.use(
 								options,
 								(v) => (handle ??= v.kv(owner, selected)).batch(action, options),
@@ -568,7 +568,7 @@ export class VaultRuntime {
 						owner,
 						async () => {
 							if (typeof listener !== 'function')
-								throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener.')
+								throw new VaultError('invalid_config', 'Vault watcher requires a listener.')
 							const r = bound(selected, key)
 							if (r)
 								return Object.freeze({
@@ -587,7 +587,7 @@ export class VaultRuntime {
 						() => {
 							validatePrefix(prefix)
 							if (typeof listener !== 'function')
-								throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener.')
+								throw new VaultError('invalid_config', 'Vault watcher requires a listener.')
 							return this.use(options, (v) =>
 								(handle ??= v.kv(owner, selected)).watchPrefix(prefix, listener, options),
 							)
@@ -649,7 +649,7 @@ export class VaultRuntime {
 									ensureWritable()
 									validateKey(name)
 									if (!(bytes instanceof Uint8Array))
-										throw new VaultError('INVALID_FORMAT', 'Vault blob requires Uint8Array bytes.')
+										throw new VaultError('invalid_format', 'Vault blob requires Uint8Array bytes.')
 									assertBytes(bytes.byteLength, this.limits.blobBytes, 'blob')
 									const copy = Uint8Array.from(bytes)
 									try {
@@ -671,7 +671,7 @@ export class VaultRuntime {
 									ensureWritable()
 									validateKey(name)
 									if (typeof text !== 'string')
-										throw new VaultError('INVALID_FORMAT', 'Vault blob text must be a string.')
+										throw new VaultError('invalid_format', 'Vault blob text must be a string.')
 									assertBytes(text.length, this.limits.blobBytes, 'blob')
 									const bytes = new TextEncoder().encode(text)
 									try {
@@ -687,7 +687,7 @@ export class VaultRuntime {
 								},
 								options,
 							),
-						remove: (options) => invoke(options, (blob) => blob.remove(options), true),
+						delete: (options) => invoke(options, (blob) => blob.delete(options), true),
 					})
 				},
 			})

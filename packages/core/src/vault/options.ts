@@ -1,4 +1,4 @@
-import type { VaultServiceConfig, VaultStorageLimits } from './types'
+import type { VaultConfig, VaultStorageLimits } from './types'
 
 export const MAX_RELEASE_PLAIN_BYTES = 16 * 1024 * 1024
 export const MAX_RELEASE_CIPHER_BYTES = MAX_RELEASE_PLAIN_BYTES + 1024 * 1024
@@ -29,7 +29,7 @@ export function vaultLimits(input: VaultStorageLimits = {}): Required<VaultStora
 	})
 }
 
-export function snapshotVaultConfig(input: VaultServiceConfig = {}): Readonly<VaultServiceConfig> {
+export function snapshotVaultConfig(input: VaultConfig = {}): Readonly<VaultConfig> {
 	if (
 		!input ||
 		typeof input !== 'object' ||

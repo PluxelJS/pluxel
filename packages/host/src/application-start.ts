@@ -13,6 +13,7 @@ export type HostApplicationStartup<Startup = HostStartupContext> = Readonly<{
 
 /** The application did not accept its settled startup; its Host has been closed before rejection. */
 export class HostApplicationStartupError extends Error {
+	override readonly name = 'HostApplicationStartupError'
 	readonly code = 'startup_rejected' as const
 	constructor(
 		readonly report: PluginApplyReport,
@@ -33,7 +34,6 @@ export class HostApplicationStartupError extends Error {
 							.join('; ')
 					: ' by the application'),
 		)
-		this.name = 'HostApplicationStartupError'
 	}
 }
 
@@ -104,9 +104,9 @@ function startupRecoveryNodes(ctx: Context, report: PluginApplyReport): Readonly
 	const independentFailures = new Set<string>()
 	for (const issue of issues) {
 		const key = pluginNodeIndexKey(issue.plugin)
-		if (issue.kind === 'config-failed' && config.startupConfigRejected(issue.plugin))
+		if (issue.kind === 'config_failed' && config.startupConfigRejected(issue.plugin))
 			result.add(key)
-		else if (issue.kind !== 'dependency-blocked' || !issue.blockedBy) independentFailures.add(key)
+		else if (issue.kind !== 'dependency_blocked' || !issue.blockedBy) independentFailures.add(key)
 	}
 	for (const key of independentFailures) result.delete(key)
 	let changed: boolean
@@ -114,7 +114,7 @@ function startupRecoveryNodes(ctx: Context, report: PluginApplyReport): Readonly
 		changed = false
 		for (const issue of issues) {
 			if (
-				issue.kind !== 'dependency-blocked' ||
+				issue.kind !== 'dependency_blocked' ||
 				!issue.blockedBy ||
 				!result.has(pluginNodeIndexKey(issue.blockedBy))
 			)

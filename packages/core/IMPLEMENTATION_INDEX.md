@@ -13,7 +13,6 @@
 | `src/services/`                                       | effects、events、内存 config facts                                                                                                    |
 | `src/fs/`、`src/state/`                               | 固定 FS、原子写入、托管状态文档/Store、保存屏障与最终关闭，见 [FS](../../engineering/FS.md) 和 [插件状态](../../engineering/STATE.md) |
 | `src/vault/`                                          | 内建凭据契约、owner 隔离、惰性加密与部署绑定、watch 和最终关闭，见 [Vault](../../docs/plugin-development/vault.md)                    |
-| `src/logger/`                                         | Context logger facade 与 category identity                                                                                            |
 | `src/context/core-facilities.ts`                      | Core 与应用 Host 设施声明的同步校验和快照                                                                                             |
 | `src/context/plugin-execution.ts`                     | Host 执行默认值、期限校验与节点期限接线                                                                                               |
 | `src/logging/`                                        | Core 日志安装、policy、store、query 与最终关闭，见 [Logging](../../engineering/LOGGING.md)                                            |

@@ -288,12 +288,12 @@ try {
 	assert.equal(failedProvider?.recentUpdate?.batch.outcome, 'applied-with-issues')
 	assert.equal(failedProvider?.recentUpdate?.batch.phase, 'lifecycle')
 	assert.ok(
-		failedProvider?.recentUpdate?.lifecycle?.issues.some((issue) => issue.kind === 'start-failed'),
+		failedProvider?.recentUpdate?.lifecycle?.issues.some((issue) => issue.kind === 'start_failed'),
 	)
 	assert.ok(
 		blockedConsumer?.recentUpdate?.lifecycle?.issues.some(
 			(issue) =>
-				issue.kind === 'dependency-blocked' &&
+				issue.kind === 'dependency_blocked' &&
 				issue.blockedBy === formatPluginNodeReference(partProviderAddress),
 		),
 	)

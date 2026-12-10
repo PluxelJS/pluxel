@@ -1,3 +1,4 @@
+import type { RootContext } from '@pluxel/core'
 import { resolveContextService } from '@pluxel/core/internal'
 import { ElysiaRuntime, HostElysiaRuntime } from './elysia/runtime'
 import type { Elysia } from 'elysia'
@@ -17,20 +18,37 @@ export abstract class ElysiaApp {
 export interface ElysiaApp extends Elysia {}
 export abstract class ElysiaDirectory {
 	static readonly access = 'root' as const
+
+	abstract matchesHttpRoute(request: Request): boolean
+	abstract matchesHttpRoute(pathname: string, method?: string): boolean
+	abstract matchesWebSocketRoute(request: Request): boolean
 }
-export interface ElysiaDirectory extends ElysiaApplicationDirectory {}
 
 /** Install owner Elysia applications. Management, Workbench and the srvx listener are installed separately. */
 export function elysia(): HostService {
+	const directories = new WeakMap<RootContext, ElysiaApplicationDirectory>()
+	function directoryFor(ctx: RootContext): ElysiaApplicationDirectory {
+		let directory = directories.get(ctx)
+		if (!directory) directories.set(ctx, (directory = new ElysiaApplicationDirectory()))
+		return directory
+	}
 	return defineHostService({
 		name: 'Elysia',
 		provides: [
-			installRootService(ElysiaDirectory, { create: () => new ElysiaApplicationDirectory() }),
+			installRootService(ElysiaDirectory, {
+				create: (ctx) => {
+					const directory = directoryFor(ctx)
+					return Object.freeze({
+						matchesHttpRoute: directory.matchesHttpRoute.bind(directory),
+						matchesWebSocketRoute: directory.matchesWebSocketRoute.bind(directory),
+					})
+				},
+			}),
 			installScopeService(ElysiaApp, {
-				create: (ctx) => resolveContextService(ctx.root, ElysiaDirectory).applicationFor(ctx),
+				create: (ctx) => directoryFor(ctx.root).applicationFor(ctx),
 			}),
 			installRootService(ElysiaRuntime, {
-				create: (ctx) => new HostElysiaRuntime(ctx, resolveContextService(ctx, ElysiaDirectory)),
+				create: (ctx) => new HostElysiaRuntime(ctx, directoryFor(ctx)),
 			}),
 		],
 		prepare: ({ ctx, effects }) => {
@@ -42,7 +60,7 @@ export function elysia(): HostService {
 				},
 			)
 		},
-		lifecycle: (ctx) => resolveContextService(ctx, ElysiaDirectory).lifecycleHooks,
+		lifecycle: (ctx) => directoryFor(ctx).lifecycleHooks,
 	})
 }
 

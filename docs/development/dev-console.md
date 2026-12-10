@@ -51,7 +51,7 @@ vp exec pluxel agent control-hmr resume
 
 HMR 控制属于 Vite 实例，在应用启动失败或 Host replacement 期间仍可用。暂停期间，有待处理的变更或仍在结算的批次时，项目脚本以 `hmr_pending` 结束。执行中的普通脚本不占有整个 HMR/coordinator 锁，更新可以与脚本中的 await 交错。
 
-Vite 集成可在 `host()` 或 `vitePreset()` 中传入 `onUpdateSettled(update)`。每次结算后回调收到与 `application.latestUpdate` 同源的快照，包括初次求值失败和 Host 重建。回调可异步报告结果，批次发布和关闭独立结算。回调失败进入宿主的开发诊断。 [页面更新示例](https://github.com/PluxelJS/pluxel/blob/0f0d2441fdc8ac67cca5bad41b833d5781788799/projects/host-targets/vite.dev.ts)
+Vite 集成可在 `hostVite()` 或 `vitePreset()` 中传入 `onUpdateSettled(update)`。每次结算后回调收到与 `application.latestUpdate` 同源的快照，包括初次求值失败和 Host 重建。回调可异步报告结果，批次发布和关闭独立结算。回调失败进入宿主的开发诊断。 [页面更新示例](https://github.com/PluxelJS/pluxel/blob/0f0d2441fdc8ac67cca5bad41b833d5781788799/projects/host-targets/vite.dev.ts)
 
 ## 编写可交互的开发脚本
 
@@ -141,9 +141,9 @@ Vite 配置显式启用项目执行：
 
 ```ts no-twoslash
 import { defineConfig } from 'vite'
-import { host } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 
-export default defineConfig({ plugins: host({ entry: './app.ts', scripts: true }) })
+export default defineConfig({ plugins: hostVite({ entry: './app.ts', scripts: true }) })
 ```
 
 使用官方服务附件时同样设置 `vitePreset({ entry, scripts: true })`。此开发入口只在 development profile 可用。

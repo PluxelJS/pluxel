@@ -7,7 +7,10 @@ import type { Perm } from './token'
 class PermissionDependencyError extends TaggedError('DependencyError')<{
 	readonly message: string
 	readonly cause: PermissionEngineError
-}> {}
+}> {
+	override readonly name = 'DependencyError'
+	readonly code = 'dependency'
+}
 
 /** Bind an authenticated or configured permission context to a call. */
 export const permContext = /* @__PURE__ */ defineCallContext<Perm.Context>('permissions.context', {

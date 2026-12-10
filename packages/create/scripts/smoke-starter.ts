@@ -87,9 +87,9 @@ const hook = registerHooks({
   }
 })
 try {
-  const { pluxel } = await import('@pluxel/rolldown/vite')
+  const { pluxelVite } = await import('@pluxel/rolldown/vite')
   const { resolveConfig } = await import('vite')
-  await resolveConfig({ configFile: false, plugins: [pluxel()] }, 'build')
+  await resolveConfig({ configFile: false, plugins: [pluxelVite()] }, 'build')
 } finally {
   hook.deregister()
 }
@@ -114,10 +114,10 @@ try {
 	await writeFile(previousOutput, 'previous build')
 
 	const directPreset = `
-import { pluginPackage } from '@pluxel/rolldown/build'
+import { pluginPackage } from '@pluxel/rolldown'
 import { build } from 'vite-plus/pack'
 import config from './tsdown.config.ts'
-const { bundles } = await build({ ...config, ...pluginPackage({ root: process.cwd() }), config: false })
+const { bundles } = await build({ ...config, plugins: [config.plugins, pluginPackage()], config: false })
 for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
 `
 	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]

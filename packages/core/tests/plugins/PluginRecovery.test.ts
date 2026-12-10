@@ -88,9 +88,9 @@ it('rejects an invalid dependency edit before restarting the active queue', asyn
 })
 
 it.each([
-	{ phase: 'construction', connected: true, kind: 'resolve-failed' },
-	{ phase: 'config', connected: 'invalid', kind: 'config-failed' },
-	{ phase: 'init', connected: false, kind: 'start-failed' },
+	{ phase: 'construction', connected: true, kind: 'resolve_failed' },
+	{ phase: 'config', connected: 'invalid', kind: 'config_failed' },
+	{ phase: 'init', connected: false, kind: 'start_failed' },
 ] as const)(
 	'reports provider $phase and cleanup failures, blocks its jobs and recovers after repair',
 	async ({ phase, connected, kind }) => {
@@ -114,12 +114,12 @@ it.each([
 				}),
 				expect.objectContaining({
 					plugin: parsePluginNodeAddress(queue),
-					kind: 'drain-failed',
+					kind: 'drain_failed',
 					message: expect.stringContaining('queue release failed'),
 				}),
 				expect.objectContaining({
 					plugin: parsePluginNodeAddress(dispatcher),
-					kind: 'dependency-blocked',
+					kind: 'dependency_blocked',
 					blockedBy: parsePluginNodeAddress(queue),
 				}),
 			]),

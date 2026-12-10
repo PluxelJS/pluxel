@@ -4,10 +4,10 @@ import { snapshotConfigInput } from './config-records'
 import { pluginCatalogEntry } from './catalog'
 import { removeHostNodeMetadata } from './services'
 import { clearLoggingPolicy } from '@pluxel/core/logging/internal'
-import { HostPolicyRevisionConflictError, HostPolicyMutationRejectedError } from './state-store'
-import { ConfigMutationRejectedError, HostStateMutationRejectedError } from './mutation'
-import { hostStatePatch } from './state'
-import { requirePluginHostCoordinator, requireHostStateStore } from './install'
+import { HostPolicyRevisionConflictError, HostPolicyReadOnlyError } from './state-store'
+import { ConfigMutationRejectedError, HostPolicyMutationRejectedError } from './mutation'
+import { hostGraphPolicyPatch } from './state'
+import { requirePluginHostCoordinator, requireHostPolicyStore } from './install'
 import {
 	parsePluginNodeAddress,
 	type Context,
@@ -24,7 +24,7 @@ import {
 } from '@pluxel/core/internal'
 import {
 	PluginGraphRejectedError,
-	HostStatePersistenceError,
+	HostPolicyPersistenceError,
 	type HostOperationOptions,
 	type PluginApplyReport,
 } from './coordinator'
@@ -33,16 +33,17 @@ import { configRevisionConflict, type HostConfigStore } from './config-store'
 import { DeploymentEditError } from './document-storage'
 
 class ForkMetadataPersistenceError extends Error {
+	override readonly name = 'ForkMetadataPersistenceError'
+	readonly code = 'fork_metadata_persistence_failed'
 	constructor(
 		public readonly backend: 'services' | 'logging' | 'outbound-http',
 		cause: unknown,
 	) {
 		super(`[host:fork] failed to persist ${backend} metadata cleanup`, { cause })
-		this.name = 'ForkMetadataPersistenceError'
 	}
 }
 
-export type ForkEnsureResult =
+export type HostForkEnsureResult =
 	| {
 			ok: false
 			code: 'invalid_config'
@@ -81,7 +82,7 @@ export type ForkEnsureResult =
 			message: string
 	  }
 
-export type ForkRemoveResult =
+export type HostForkRemoveResult =
 	| {
 			ok: false
 			code: 'mutation_rejected' | 'unlock_required'
@@ -125,30 +126,32 @@ export type ForkRemoveResult =
 			message: string
 	  }
 
-export type HostForkOperationOptions = HostOperationOptions & {
+export type HostForkRemoveOptions = HostOperationOptions & {
 	/** Conditional baseline for fork configuration, independent of the policy managed revision. */
 	readonly expectedConfigManagedRevision?: string
+}
+
+export type HostForkEnsureOptions = HostForkRemoveOptions & {
+	/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
+	autoStart?: boolean
+	/** Sparse initial input for a newly persisted fork. */
+	config?: Readonly<Record<string, unknown>>
+	selectFor?: Readonly<{
+		consumer: PluginNodeAddress
+		requirement: PluginDefinitionAddress
+	}>
 }
 
 export async function ensureFork(
 	ctx: Context,
 	fork: PluginForkNodeAddress,
-	options: HostForkOperationOptions & {
-		/** Omitted preserves existing policy; a new fork remains disabled for auto-start. */
-		autoStart?: boolean
-		/** Sparse initial input for a newly persisted fork. */
-		config?: Readonly<Record<string, unknown>>
-		selectFor?: Readonly<{
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-		}>
-	} = {},
-): Promise<ForkEnsureResult> {
+	options: HostForkEnsureOptions = {},
+): Promise<HostForkEnsureResult> {
 	const node = parseForkAddress(fork)
 	if (!node) return invalidFork('Invalid fork node address')
 	const coordinator = requirePluginHostCoordinator(ctx)
 	try {
-		const patch = hostStatePatch(
+		const patch = hostGraphPolicyPatch(
 			{ type: 'ensure-fork', node },
 			...(options.autoStart === undefined
 				? []
@@ -166,8 +169,8 @@ export async function ensureFork(
 		)
 		return await coordinator.runExclusive(
 			'fork-ensure',
-			async (session): Promise<ForkEnsureResult> => {
-				session.validateRuntimeStatePatch(patch, options.expectedManagedRevision)
+			async (session): Promise<HostForkEnsureResult> => {
+				session.validateGraphPolicyPatch(patch, options.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
 					store.managedRevisionFor(node),
@@ -176,7 +179,7 @@ export async function ensureFork(
 				if (conflict) return conflict
 				const update = (onGraphCommitted?: () => void) =>
 					session.update({
-						statePatch: patch,
+						graphPolicyPatch: patch,
 						reason: 'fork-ensure',
 						mode: 'live',
 						onGraphCommitted,
@@ -204,7 +207,7 @@ export async function ensureFork(
 							message: error instanceof Error ? error.message : String(error),
 						}
 					}
-					const existing = listForkIds(session.runtimeStateSnapshot(), node.definition).includes(
+					const existing = listForkIds(session.graphPolicySnapshot(), node.definition).includes(
 						node.forkId,
 					)
 					const candidate = await store.prepareConfigEdit(node, authority, { managed })
@@ -246,7 +249,7 @@ export async function ensureFork(
 						})
 						try {
 							report = await store.flushForkConfig(transaction, () =>
-								requireHostStateStore(ctx).withInitialForkConfig(
+								requireHostPolicyStore(ctx).withInitialForkConfig(
 									{ owner: node, config: candidate.managed ?? {} },
 									() =>
 										update(() => {
@@ -277,8 +280,8 @@ export async function ensureFork(
 export async function removeFork(
 	ctx: Context,
 	fork: PluginForkNodeAddress,
-	options?: HostForkOperationOptions,
-): Promise<ForkRemoveResult> {
+	options?: HostForkRemoveOptions,
+): Promise<HostForkRemoveResult> {
 	const node = parseForkAddress(fork)
 	if (!node) return invalidFork('Invalid fork node address')
 	const coordinator = requirePluginHostCoordinator(ctx)
@@ -288,18 +291,18 @@ export async function removeFork(
 		return await coordinator.runExclusive(
 			'fork-remove',
 			async (session) => {
-				const removalPatch = hostStatePatch(
+				const removalPatch = hostGraphPolicyPatch(
 					{ type: 'remove-node-policy', node },
 					{ type: 'remove-fork', node },
 				)
-				session.validateRuntimeStatePatch(removalPatch, options?.expectedManagedRevision)
+				session.validateGraphPolicyPatch(removalPatch, options?.expectedManagedRevision)
 				const store = requireConfigService(ctx) as HostConfigStore
 				const conflict = configRevisionConflict(
 					store.managedRevisionFor(node),
 					options?.expectedConfigManagedRevision,
 				)
 				if (conflict) return conflict
-				const state = session.runtimeStateSnapshot()
+				const state = session.graphPolicySnapshot()
 				if (!listForkIds(state, node.definition).includes(node.forkId)) {
 					await store.removeForkSecrets(node, async (): Promise<void> => undefined)
 					return { ok: true, status: 'already-absent', node }
@@ -334,9 +337,9 @@ export async function removeFork(
 				}
 				phase = 'remove'
 				const finalReport = await store.removeForkSecrets(node, () =>
-					requireHostStateStore(ctx).withRemovedForkConfig(node, () =>
+					requireHostPolicyStore(ctx).withRemovedForkConfig(node, () =>
 						session.update({
-							statePatch: removalPatch,
+							graphPolicyPatch: removalPatch,
 							reason: 'fork-remove-metadata',
 							mode: 'live',
 							onGraphCommitted: () => store.confirmConfigRemoval(node),
@@ -354,7 +357,7 @@ export async function removeFork(
 			options,
 		)
 	} catch (error) {
-		if (error instanceof VaultError && error.code === 'MISSING_IDENTITY')
+		if (error instanceof VaultError && error.code === 'missing_identity')
 			return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
 		return removeFailure(
 			error,
@@ -374,12 +377,12 @@ function parseForkAddress(input: unknown): PluginForkNodeAddress | undefined {
 	}
 }
 
-function invalidFork(message: string): ForkEnsureResult & ForkRemoveResult {
+function invalidFork(message: string): HostForkEnsureResult & HostForkRemoveResult {
 	return { ok: false, code: 'invalid_fork_address', state: 'unchanged', message }
 }
 
-function forkMutationFailure(error: unknown): ForkEnsureResult {
-	if (error instanceof VaultError && error.code === 'MISSING_IDENTITY')
+function forkMutationFailure(error: unknown): HostForkEnsureResult {
+	if (error instanceof VaultError && error.code === 'missing_identity')
 		return { ok: false, code: 'unlock_required', state: 'unchanged', message: error.message }
 	if (error instanceof ConfigValidationError)
 		return {
@@ -394,13 +397,10 @@ function forkMutationFailure(error: unknown): ForkEnsureResult {
 		return { ok: false, code: 'invalid_config', state: 'unchanged', message: error.message }
 	if (error instanceof ConfigMutationRejectedError)
 		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
-	if (
-		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
-	)
+	if (error instanceof HostPolicyRevisionConflictError || error instanceof HostPolicyReadOnlyError)
 		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
 	if (
-		error instanceof HostStateMutationRejectedError &&
+		error instanceof HostPolicyMutationRejectedError &&
 		(error.code === 'policy_shadowed' ||
 			error.code === 'definition_unavailable' ||
 			error.code === 'not_forkable' ||
@@ -424,7 +424,7 @@ function forkMutationFailure(error: unknown): ForkEnsureResult {
 			message: error.message,
 		}
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return {
 			ok: false,
 			code: 'persistence_failed',
@@ -440,20 +440,17 @@ function removeFailure(
 	node: PluginForkNodeAddress,
 	state: 'retained' | 'stopped-retained' | 'unknown',
 	report?: PluginApplyReport,
-): ForkRemoveResult {
+): HostForkRemoveResult {
 	if (error instanceof DeploymentEditError)
 		return { ok: false, code: 'invalid_input', state: 'unchanged', message: error.message }
-	if (
-		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
-	)
+	if (error instanceof HostPolicyRevisionConflictError || error instanceof HostPolicyReadOnlyError)
 		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
-	if (error instanceof HostStateMutationRejectedError && error.code === 'policy_shadowed') {
+	if (error instanceof HostPolicyMutationRejectedError && error.code === 'policy_shadowed') {
 		return { ok: false, code: error.code, state: 'unchanged', message: error.message }
 	}
 	if (error instanceof ConfigMutationRejectedError)
 		return { ok: false, code: 'mutation_rejected', state: 'unchanged', message: error.message }
-	if (error instanceof HostStateMutationRejectedError && error.issue.code === 'fork_referenced') {
+	if (error instanceof HostPolicyMutationRejectedError && error.issue.code === 'fork_referenced') {
 		return {
 			ok: false,
 			code: 'fork_referenced',
@@ -470,7 +467,7 @@ function removeFailure(
 			message: error.message,
 		}
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return {
 			ok: false,
 			code: 'persistence_failed',
@@ -506,7 +503,7 @@ function combineRemovalReports(
 	if (!stopReport || finalReport.core.status === 'committed') return finalReport
 	return Object.freeze({
 		catalogRevision: finalReport.catalogRevision,
-		runtimeStateRevision: finalReport.runtimeStateRevision,
+		policyRevision: finalReport.policyRevision,
 		reconciliation: finalReport.reconciliation,
 		persistence: finalReport.persistence,
 		writtenFields: finalReport.writtenFields,

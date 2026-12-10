@@ -7,7 +7,7 @@ function symlinkFailure(path: string): TypeError & { code: string; file: string 
 		new TypeError(
 			`[host/sources] Plugin source cannot be a symbolic link: ${path}; publish a regular file or directory`,
 		),
-		{ code: 'PLUGIN_SOURCE_SYMLINK', file: path },
+		{ code: 'plugin_source_symlink', file: path },
 	)
 }
 

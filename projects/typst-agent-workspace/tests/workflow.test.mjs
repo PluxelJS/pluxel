@@ -266,7 +266,7 @@ test('external Agent changes reject both stale disk writes and old source projec
 			baseRevision: current.diskRevision,
 			files: changed(current.files, bodyPaths[1], '= Stale overwrite'),
 		}),
-		(error) => error.issues?.[0].code === 'CONFLICT',
+		(error) => error.issues?.[0].code === 'conflict',
 	)
 	const after = await snapshot(directory)
 	assert.equal(after.diskRevision, latest.diskRevision)
@@ -277,7 +277,7 @@ test('external Agent changes reject both stale disk writes and old source projec
 		document: projection.document,
 	})
 	assert.equal(stale.ok, false)
-	assert.equal(stale.issues[0].code, 'CONFLICT')
+	assert.equal(stale.issues[0].code, 'conflict')
 })
 
 test('invalid Typst drafts remain exact on disk and become editable after explicit repair', async (t) => {
@@ -313,12 +313,12 @@ test('duplicate and unresolved static labels remain locatable diagnostics', asyn
 	const diagnostics = project.diagnostics()
 	assert.ok(
 		diagnostics.some(
-			(issue) => issue.code === 'DUPLICATE_LABEL' && issue.path && Number.isInteger(issue.from),
+			(issue) => issue.code === 'duplicate_label' && issue.path && Number.isInteger(issue.from),
 		),
 	)
 	assert.ok(
 		diagnostics.some(
-			(issue) => issue.code === 'UNRESOLVED_REFERENCE' && issue.severity === 'warning',
+			(issue) => issue.code === 'unresolved_reference' && issue.severity === 'warning',
 		),
 	)
 	const before = project.snapshot()

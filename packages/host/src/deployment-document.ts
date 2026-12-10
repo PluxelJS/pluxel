@@ -4,9 +4,9 @@ import {
 	formatPluginNodeReference,
 	parsePluginDefinitionReference,
 	parsePluginNodeReference,
-	type HostDocumentStorage,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import type { HostDocumentStorage } from '@pluxel/core/host'
 import { configValueEqual, prepareConfigValue } from '@pluxel/core/internal'
 import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { hash } from 'ohash'
@@ -65,6 +65,8 @@ export function parseDeploymentDefinitionReference(ref: string) {
 }
 
 export class DeploymentDocumentError extends Error {
+	override readonly name = 'DeploymentDocumentError'
+	readonly code = 'invalid_deployment_document'
 	constructor(
 		readonly stage: 'yaml' | 'deployment',
 		readonly path: readonly (string | number)[],
@@ -146,9 +148,9 @@ export function parseDeploymentDocument(text: string): DeploymentDocument {
 						if (provider !== null && typeof provider !== 'string')
 							throw new TypeError('Expected provider reference or null')
 						dependencyOverrides.push({
-							consumerAddress: node,
-							requirementAddress: parseDeploymentDefinitionReference(req),
-							providerAddress:
+							consumer: node,
+							requirement: parseDeploymentDefinitionReference(req),
+							provider:
 								typeof provider === 'string' ? parseDeploymentNodeReference(provider) : null,
 						})
 					}
@@ -266,15 +268,11 @@ function replacePolicy(tree: DocumentTree, input: HostPolicyInput): DocumentTree
 	const at = (node: PluginNodeAddress) => (nodes[formatPluginNodeReference(node)] ??= {})
 	for (const { node, autoStart } of input.autoStart ?? []) at(node).autoStart = autoStart
 	for (const { node, deploy } of input.forks ?? []) at(node).deploy = deploy
-	for (const {
-		consumerAddress,
-		requirementAddress,
-		providerAddress,
-	} of input.dependencyOverrides ?? []) {
-		const target = at(consumerAddress)
+	for (const { consumer, requirement, provider } of input.dependencyOverrides ?? []) {
+		const target = at(consumer)
 		const overrides = (target.dependencyOverrides ??= Object.create(null)) as Fields
-		overrides[formatPluginDefinitionReference(requirementAddress)] =
-			providerAddress && formatPluginNodeReference(providerAddress)
+		overrides[formatPluginDefinitionReference(requirement)] =
+			provider && formatPluginNodeReference(provider)
 	}
 	const policy: Fields = {}
 	for (const key of HOST_GLOBAL_POLICY_FIELDS) {
@@ -393,7 +391,7 @@ export class DeploymentFile {
 			throw new DeploymentRevisionConflict(revision)
 		return !explicit && policyChanged ? undefined : doc
 	}
-	async previewPendingPolicy() {
+	async previewPendingDeployment() {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
 		if (text === this.accepted?.text) return undefined
 		const document = parseDeploymentDocument(text ?? emptyDeploymentText)

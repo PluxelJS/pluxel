@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import { glob, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
-import { declaresConcretePlugin } from '../plugin-authoring'
+import { declaresConcretePlugin } from '../compiler/plugin-ast'
 import { loadWorkspaceInfo, type WorkspaceInfo } from './info'
 import { readRawManifest } from './manifest'
 

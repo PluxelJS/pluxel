@@ -61,7 +61,7 @@ Vault 是 Core 内建能力，通过 `coreConfig.vault` 配置。应用按所用
 
 ## 应用入口
 
-三端共用 `defineHostApplication(factory)`。工厂可以读取 `startup.env`，用普通 TypeScript 选择插件、服务、配置和策略。下例从 `@pluxel/host` 导入 Node 托管入口，默认导出的工厂可直接读取部署路径、模式和启动 bindings。Node 加载器在每次新的应用装配时求值。
+Node 托管应用使用 `defineHostApplication(factory)`。工厂可以读取 `startup.env`、部署路径、模式和启动 bindings，用普通 TypeScript 选择插件、服务、配置和策略。Node 加载器在每次新的应用装配时求值默认导出的工厂。嵌入式和 Cloudflare 应用使用 `definePortableApplication(({ env }) => …)` 声明同样的插件、服务和配置。
 
 ```ts no-twoslash
 import * as nativeFs from 'node:fs'
@@ -146,7 +146,7 @@ standalone 和 modules 构建从源码静态解析 `plugins` 和 `pluginNodes`�
 
 `autoStart: true` 请求宿主启动时主动拉起节点。`false` 只关闭主动启动，依赖仍可拉起它。启动顺序由依赖图决定。
 
-插件类和生成控制引用使用 `address()` 得到定义地址，使用 `nodeAddress()` 或 `nodeAddress('east')` 选择具体节点。应用的 `policy.providerDefaults` 接收 `{ token, provider }`，token 使用抽象插件的定义地址。节点的 consumer override 使用 `{ requirementAddress, providerAddress }`。传入 `null` 恢复正常的 provider 选择。
+插件类和生成控制引用使用 `address()` 得到定义地址，使用 `nodeAddress()` 或 `nodeAddress('east')` 选择具体节点。应用的 `policy.providerDefaults` 接收 `{ token, provider }`，token 使用抽象插件的定义地址。节点的 consumer override 使用 `{ requirement, provider }`。传入 `null` 恢复正常的 provider 选择。
 
 脚本通过 `sdk.plugins.list({ packageName })` 或 `{ definition }` 定向分页，并把返回的节点地址交给 `sdk.plugin(address)`。详见[插件发现与控制](../development/plugin-control.md#动态安装后的发现与操作)。
 
@@ -287,7 +287,7 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `INVALID_INPUT`。
+`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `invalid_input`。
 
 `createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `fromSecret()`；Node 另提供 `fromFile()`。
 
@@ -296,7 +296,7 @@ export default defineHostApplication(() => ({
 
 ### 配置凭据与 Vault
 
-配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `LITERAL_SECRET_IN_CONFIG`，部署 YAML 中的凭据键触发 `SECRET_IN_PLAINTEXT_CONFIG`。
+配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `literal_secret_in_config`，部署 YAML 中的凭据键触发 `SECRET_IN_PLAINTEXT_CONFIG`。
 
 节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可用 `fromSecret(value)` 注入已取得的值。值缺失时省略该绑定，传入 `undefined` 会在声明时抛出 `InputBindingError`。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
 
@@ -377,7 +377,7 @@ Node Host 可用 `proxyUrl` 设置无凭据的 HTTP(S) 代理 origin，或者用
 
 ```ts
 import * as nativeFs from 'node:fs'
-import { InMemory, Passthrough, type FsConfig } from '@pluxel/core/fs'
+import { InMemory, Passthrough, type ZenFsConfig } from '@pluxel/core/fs'
 
 export const zenfs = {
 	mounts: {
@@ -385,7 +385,7 @@ export const zenfs = {
 		'/tmp': InMemory,
 	},
 	durableMounts: ['/'],
-} satisfies FsConfig
+} satisfies ZenFsConfig
 ```
 
 `durableMounts` 声明可跨重启保留数据的挂载点。依赖持久存储的插件在启动时核对该声明。
@@ -420,7 +420,7 @@ pluginNodes:
         support: { enabled: true }
 ```
 
-每个节点有自己的配置块，上述 YAML 中的键是节点的 `reference`。终端用 `vp exec pluxel agent find-plugin-sources @acme/telegram` 查插件文件和地址。Node 脚本用 `readDeploymentFile(path)` 打开一次文件，按 YAML 顺序从 `file.nodes` 筛选已保存的默认节点和 fork。例如，`file.nodes.filter(node => node.locate(['bots', 'support']))` 能找到含该配置路径的节点。已知插件时可用 `file.nodesFor(plugin.definition)`。把选中节点的 `address` 交给批量 patch，首次修改默认节点可使用 `findPlugins` 返回的 `nodeAddress`。部署 fork 可按需增加 `deploy: true`。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
+每个节点有自己的配置块，上述 YAML 中的键是节点的 `reference`。终端用 `vp exec pluxel agent find-plugin-sources @acme/telegram` 查插件文件和地址。Node 脚本用 `readDeploymentFile(path)` 打开一次文件，按 YAML 顺序从 `file.nodes` 筛选已保存的默认节点和 fork。例如，`file.nodes.filter(node => node.locate(['bots', 'support']))` 能找到含该配置路径的节点。已知插件时可用 `file.nodesFor(plugin.definition)`。把选中节点的 `address` 交给批量 patch，首次修改默认节点可使用 `findPluginSources` 返回的 `nodeAddress`。部署 fork 可按需增加 `deploy: true`。 [定位、预览、校验和写入示例](../development/agent-sdk.md#按包名定位插件和已保存的配置)
 
 停机时也能在终端或 CI 中校验文件。带 `--application` 的调用从指定项目解析 `@pluxel/host`，装入受信的预编译 ESM 应用，核对运行策略、部署绑定和配置 schema。工厂收到 `startup.validateOnly: true`，应跳过创建目录或准备服务等启动操作。Pluxel 跳过 Host 的 `prepare`、插件启动和监听器启动。缺失的 Vault 绑定会独立标为未验证。
 
@@ -492,17 +492,17 @@ export const coreConfig = {
 
 ## 数据库服务后端选择
 
-应用在 `services` 中为每个用到的方言选择一个驱动。`postgres(driver)` 安装 `Pg`，`sqlite(driver)` 安装 `Sqlite`。重复安装同一方言会在 Host 准备服务前报告 `DUPLICATE_SERVICE`。
+应用在 `services` 中为每个用到的方言选择一个驱动。`pg(driver)` 安装 `Pg`，`sqlite(driver)` 安装 `Sqlite`。重复安装同一方言会在 Host 准备服务前报告 `duplicate_service`。
 
 使用嵌入式 PGlite 时，安装 `@electric-sql/pglite` 并传入原生选项。省略选项会创建内存数据库。
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
-import { postgres } from '@pluxel/services/pg'
+import { pg } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 
 export default defineHostApplication(() => ({
-	services: [postgres(pglite({ dataDir: './data/pglite' }))],
+	services: [pg(pglite({ dataDir: './data/pglite' }))],
 }))
 ```
 
@@ -510,11 +510,11 @@ export default defineHostApplication(() => ({
 
 ```ts
 import { defineHostApplication } from '@pluxel/host'
-import { postgres } from '@pluxel/services/pg'
+import { pg } from '@pluxel/services/pg'
 import { nodePostgres } from '@pluxel/services/pg/node-postgres'
 
 export default defineHostApplication(({ env }) => ({
-	services: [postgres(nodePostgres({ connectionString: env.DATABASE_URL }))],
+	services: [pg(nodePostgres({ connectionString: env.DATABASE_URL }))],
 }))
 ```
 
@@ -543,13 +543,13 @@ export default defineHostApplication(() => ({
 ```ts
 import { env } from 'cloudflare:workers'
 import { formatPluginNodeReference } from '@pluxel/core'
-import { defineHostApplication, plugin } from '@pluxel/host/application'
+import { definePortableApplication, portablePlugin } from '@pluxel/host/application'
 import { sqlite } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { NotesPlugin } from './notes-plugin'
 
-export default defineHostApplication(() => ({
-	plugins: [plugin(NotesPlugin, { autoStart: true })],
+export default definePortableApplication(() => ({
+	plugins: [portablePlugin(NotesPlugin, { autoStart: true })],
 	services: [sqlite(d1({ [formatPluginNodeReference(NotesPlugin.nodeAddress())]: env.NOTES_DB }))],
 }))
 ```
@@ -601,7 +601,7 @@ D1 始终启用外键。生成的迁移若依赖 `PRAGMA foreign_keys=OFF` 重�
 
 ## 嵌入式 Host
 
-页面、Dedicated Worker、LLRT 和 React Native 从 `@pluxel/host/embedded` 导入 `startHost`，与 Node 使用同一套插件启停和配置接口。嵌入应用拥有 Host 的寿命，负责在关闭页面或释放引擎前调用 `host.close()`。默认文件和托管状态快照保存在内存，需跨启动保留时应接入持久存储。[选择宿主入口](./runtime-portability.md#选择宿主入口)
+页面、Dedicated Worker、LLRT 和 React Native 从 `@pluxel/host/embedded` 导入 `startEmbeddedHost`，与 Node 使用同一套插件启停和配置接口。嵌入应用拥有 Host 的寿命，负责在关闭页面或释放引擎前调用 `host.close()`。默认文件和托管状态快照保存在内存，需跨启动保留时应接入持久存储。[选择宿主入口](./runtime-portability.md#选择宿主入口)
 
 ## Cloudflare Worker Host
 
@@ -656,6 +656,6 @@ JSON 和可直接转交的原生响应在回调结束时释放作用域。如果
 
 Host 在启动时读取部署文档，向支持 `subscribe` 的后端订阅后再补读一次。内建 ZenFS 文档适配器先检查大文件的元数据。通常在下一次 250 ms 检查时发现编辑，覆写保留元数据时通过每 2 秒的全文复核发现。当前 Host 确认的本地写入会同步观察基线。自定义存储可以实现 `subscribe` 主动通知 Host，也可由应用显式调用 `host.config.reload()`。
 
-仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.config.previewPendingPolicy()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.config.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
+仅配置变化时，Host 验证整批可用节点后通知相应运行代。候选涉及策略、fork 或依赖选择时，文档状态为 `pending-policy`。在 Workbench 查看待定部署，或用 `host.config.previewPendingDeployment()` 读取修订、策略字段的保存前后值以及配置变更的节点和路径。将预览的 `revision` 作为 `host.config.reload({ expectedRevision: revision })` 的条件可防止采纳后来修改的文件。返回的图报告与节点采用结果可用于核对生效范围。启用或关闭自启影响下次创建 Host，当前会话保留已有的启停意图。`rejected` 带诊断，已接纳输入继续生效。`readOnly: true` 的 Host 也可采用外部编辑。
 
 需要多实例读取同一文件时，把各 Host 的部署文档目录挂载到同一个后端。原子替换保证读取完整文件，`expectedManagedRevision` 检查单个 Host 的保存基线。多个 Host、编辑器或自定义后端共写时，由部署方安排单一写入者或提供存储侧并发控制。多个离线脚本通过 SDK 的 `writeDeploymentFile` 共写同一文件时，写入冲突会以 `revision_conflict` 返回。 [离线脚本的写入与恢复](../development/agent-sdk.md#预览校验和保存一批修改)

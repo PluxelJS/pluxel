@@ -9,7 +9,7 @@ import { createFixture } from 'fs-fixture'
 import { join } from 'pathe'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { buildWorkbenchFederationProducer as buildWorkbenchFederationProducerWithMode } from '../../src/vite/workbench-ui'
+import { buildWorkbenchFederationProducer as buildWorkbenchFederationProducerWithMode } from '../../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../../src/workbench/build-contract'
 

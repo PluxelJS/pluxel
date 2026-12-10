@@ -17,7 +17,7 @@ description: 开发、修改或排查 Pluxel 应用与插件；选择源码查�
 
 ## 查声明与部署配置
 
-单次定位用 `pluxel agent find-plugin-sources <包名或 ./目录>…`。筛选、对照或批改时，在 Node 脚本中从 `@pluxel/agent-sdk` 调用 `findPlugins(targets, { root })`，把选中的条目直接传给 `inspectPlugin` 查 schema、Part、绑定或 Workbench 声明。见 `development/agent-sdk.md` 和 `development/inspection.md`。
+单次定位用 `pluxel agent find-plugin-sources <包名或 ./目录>…`。筛选、对照或批改时，在 Node 脚本中从 `@pluxel/agent-sdk` 调用 `findPluginSources(targets, { root })`，把选中的条目直接传给 `inspectPlugin` 查 schema、Part、绑定或 Workbench 声明。见 `development/agent-sdk.md` 和 `development/inspection.md`。
 
 编辑默认节点用插件的 `nodeAddress`，已有 fork 从 `file.nodesFor(plugin.definition)` 取 `node.address`。反查 YAML 字段时在 `file.nodes` 上调用 `node.locate(path)`。把地址交给 `patchDeploymentConfig`，预览 diff、校验后用 `writeDeploymentFile` 一次保存。
 

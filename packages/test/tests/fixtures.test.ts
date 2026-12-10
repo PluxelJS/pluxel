@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { finished } from 'node:stream/promises'
-import { createDiskFixture, createFixture } from '@pluxel/test/fixtures'
+import { createDiskFixture, createMemoryFixture } from '@pluxel/test/fixtures'
 
 it.each([
-	{ mode: 'memory', create: createFixture },
+	{ mode: 'memory', create: createMemoryFixture },
 	{ mode: 'disk', create: createDiskFixture },
 ])(
 	'$mode fixtures expose callback writes and Promise reads over the same files',
@@ -20,8 +20,8 @@ it.each([
 )
 
 it('isolates in-memory fixtures and matches native missing-parent behavior', async () => {
-	await using first = await createFixture({ 'value.txt': 'first' })
-	await using second = await createFixture({ 'value.txt': 'second' })
+	await using first = await createMemoryFixture({ 'value.txt': 'first' })
+	await using second = await createMemoryFixture({ 'value.txt': 'second' })
 	const path = first.getPath('missing/file.txt')
 	await expect(first.fsp.writeFile(path, 'text')).rejects.toMatchObject({ code: 'ENOENT' })
 	const failed = first.fs.createWriteStream(path)
@@ -56,9 +56,9 @@ it('creates readable native files under the requested temporary directory and di
 
 it('rejects native storage options a fixture cannot own', async () => {
 	await expect(
-		Reflect.apply(createFixture, undefined, [{}, { tempDir: '/tmp/ignored' }]),
+		Reflect.apply(createMemoryFixture, undefined, [{}, { tempDir: '/tmp/ignored' }]),
 	).rejects.toThrow('tempDir')
-	for (const create of [createFixture, createDiskFixture]) {
+	for (const create of [createMemoryFixture, createDiskFixture]) {
 		await expect(Reflect.apply(create, undefined, [{}, { fs: {} }])).rejects.toThrow('fs')
 	}
 })

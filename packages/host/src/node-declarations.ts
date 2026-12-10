@@ -1,18 +1,17 @@
 import { snapshotHostDocument, type HostDocumentOptions } from './document-storage'
 import {
-	CONFIG_SCHEMA,
 	formatPluginDefinitionReference,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
 	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
-	type ConfigSchemaCarrier,
 	type CoreFacilitiesConfig,
 	type PluginConstructor,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA, type ConfigSchemaCarrier } from '@pluxel/core/toolchain'
 import {
 	assertStartTimeoutMs,
 	consumePluginDefinitionCandidate,
@@ -65,10 +64,7 @@ export type HostPluginNodeOptions<
 	policyMode?: HostInputMode
 	startTimeoutMs?: number
 	vault?: Readonly<Record<string, VaultInputRef<AllowFile>>>
-	dependencyOverrides?: readonly Pick<
-		HostDependencyOverrideChoice,
-		'requirementAddress' | 'providerAddress'
-	>[]
+	dependencyOverrides?: readonly Pick<HostDependencyOverrideChoice, 'requirement' | 'provider'>[]
 }>
 
 type HostPluginForkOptions<Node> = Omit<Node, 'autoStart' | 'dependencyOverrides'> &
@@ -177,7 +173,7 @@ const managedFields = [...applicationFields, 'sources']
 
 export function assertApplicationShape(
 	input: unknown,
-	driver: 'embedded' | 'managed',
+	driver: 'direct' | 'managed',
 ): asserts input is HostApplication {
 	assertDataObject(input, 'Application', driver === 'managed' ? managedFields : applicationFields)
 	for (const key of lifecycleFields)
@@ -245,11 +241,8 @@ export function snapshotHostDeclarations(input: HostDeclarations): {
 			declaration.dependencyOverrides,
 			`${label}.dependencyOverrides`,
 		)) {
-			assertDataObject(entry, `${label}.dependencyOverrides entry`, [
-				'requirementAddress',
-				'providerAddress',
-			])
-			dependencyOverrides.push({ consumerAddress: owner, ...entry })
+			assertDataObject(entry, `${label}.dependencyOverrides entry`, ['requirement', 'provider'])
+			dependencyOverrides.push({ consumer: owner, ...entry })
 		}
 	}
 

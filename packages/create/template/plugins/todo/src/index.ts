@@ -1,6 +1,7 @@
 import { normalizeTodoTitle, type TodoItem } from '@example/domain'
 import type { AuditPlugin } from '@example/audit-plugin'
-import { BasePlugin, CONFIG_SCHEMA, definePluginRef, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import * as v from 'valibot'
 
@@ -24,7 +25,7 @@ export type TodoSnapshot = Readonly<{
 
 export type AddTodoResult =
 	| Readonly<{ ok: true; item: TodoItem }>
-	| Readonly<{ ok: false; reason: 'limit-reached' }>
+	| Readonly<{ ok: false; reason: 'limit_reached' }>
 
 @Plugin({ displayName: 'Example todos' })
 export class TodoPlugin extends BasePlugin {
@@ -61,7 +62,7 @@ export class TodoPlugin extends BasePlugin {
 	add(title: string): AddTodoResult {
 		const store = this.requireStore()
 		if (store.state.items.length >= this.config.maxItems) {
-			return { ok: false, reason: 'limit-reached' }
+			return { ok: false, reason: 'limit_reached' }
 		}
 		const { nextId } = store.state
 		if (nextId >= Number.MAX_SAFE_INTEGER) throw new RangeError('Todo IDs are exhausted')

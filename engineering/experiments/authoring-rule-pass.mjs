@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
 import { Session } from 'node:inspector/promises'
-import {
-	parseSource,
-	parseStandaloneWithLang,
-} from '../../packages/rolldown/src/rolldown/plugins/pluginUtils.ts'
-import { checkAuthoring } from '../../packages/rolldown/src/workspace/oxlint/authoring.ts'
-import {
-	pluxelCorrectnessRuleNames,
-	pluxelRuleNames,
-} from '../../packages/rolldown/src/workspace/oxlint/rule-set.ts'
+import { parseSource, parseStandaloneWithLang } from '../../packages/rolldown/src/compiler/ast.ts'
+import { lintSource } from '../../packages/rolldown/src/lint/checker.ts'
+import { pluxelRuleNames, pluxelRulePolicy } from '../../packages/rolldown/src/lint/rule-set.ts'
 
 // One source revision with a violation of each authoring rule.
 const code = `
@@ -39,11 +33,11 @@ export class Orders extends BasePlugin {
 `
 
 const profiler = new Session()
-async function measure(mode, names, expectedParses) {
+async function measure(label, lint, names, expectedParses) {
 	const file = '/authoring-demo.ts'
 	const { program, error } = parseSource(code, file)
 	assert.ok(program, error?.message)
-	const reported = new Set(checkAuthoring(program, code, file, mode).map(({ rule }) => rule))
+	const reported = new Set(lintSource(program, code, file, lint).map(({ rule }) => rule))
 	assert.deepEqual(reported, new Set(names))
 	assert.equal(parseStandaloneWithLang(code, file), program)
 
@@ -52,15 +46,18 @@ async function measure(mode, names, expectedParses) {
 	const parse = parser?.functions.find(({ functionName }) => functionName === 'parseSync')
 	const count = parse?.ranges[0].count ?? 0
 	assert.equal(count, expectedParses)
-	console.log(`${mode}: ${count} parse, ${reported.size}/${names.length} rules reported`)
+	console.log(`${label}: ${count} parse, ${reported.size}/${names.length} rules reported`)
 }
 
 profiler.connect()
 try {
 	await profiler.post('Profiler.enable')
 	await profiler.post('Profiler.startPreciseCoverage', { callCount: true })
-	await measure('all', pluxelRuleNames, 1)
-	await measure('correctness', pluxelCorrectnessRuleNames, 0)
+	assert.equal(pluxelRuleNames.length, 14)
+	const mandatory = pluxelRuleNames.filter((name) => pluxelRulePolicy[name].mandatory)
+	assert.equal(mandatory.length, 11)
+	await measure('default', undefined, pluxelRuleNames, 1)
+	await measure('logging disabled', { logging: false }, mandatory, 0)
 } finally {
 	profiler.disconnect()
 }

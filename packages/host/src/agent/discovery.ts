@@ -30,7 +30,7 @@ export interface ScriptPluginListOptions {
 export type ScriptPluginSnapshot = Readonly<{
 	nodes: readonly HostPluginStatusSnapshot[]
 	catalogRevision: number
-	runtimeStateRevision: number
+	policyRevision: number
 	/** Null when this query has no more nodes. A stale cursor requires restarting at page one. */
 	nextCursor: string | null
 }>
@@ -42,7 +42,7 @@ export type ScriptPluginListError =
 /** @internal Applied membership is stable; Core adjacency arrays are rebuilt on every read. */
 export type ScriptPluginDiscoveryView = HostPluginStatusProjectionView &
 	Readonly<{
-		runtimeStateRevision: number
+		policyRevision: number
 		appliedNodes: HostPluginGraphCommittedView['applied']['nodes']
 	}>
 
@@ -52,7 +52,7 @@ type Inventory = Readonly<{
 	sessionIntents: ScriptPluginDiscoveryView['sessionIntents']
 	desiredControl: ScriptPluginDiscoveryView['desiredControl']
 	appliedNodes: ScriptPluginDiscoveryView['appliedNodes']
-	runtimeStateRevision: number
+	policyRevision: number
 	queryKey: string
 	entries: readonly HostPluginCatalogEntry[]
 	signature: string
@@ -86,7 +86,7 @@ export function scriptPluginList(
 		inventory.sessionIntents !== view.sessionIntents ||
 		inventory.desiredControl !== view.desiredControl ||
 		inventory.appliedNodes !== view.appliedNodes ||
-		inventory.runtimeStateRevision !== view.runtimeStateRevision ||
+		inventory.policyRevision !== view.policyRevision ||
 		inventory.queryKey !== queryKey
 	) {
 		const entries = hostPluginCatalogEntriesFromView(view, query).sort((left, right) =>
@@ -98,14 +98,14 @@ export function scriptPluginList(
 			sessionIntents: view.sessionIntents,
 			desiredControl: view.desiredControl,
 			appliedNodes: view.appliedNodes,
-			runtimeStateRevision: view.runtimeStateRevision,
+			policyRevision: view.policyRevision,
 			queryKey,
 			entries,
 			signature: hash([
 				state.id,
 				queryKey,
 				view.catalog.revision,
-				view.runtimeStateRevision,
+				view.policyRevision,
 				entries.map((entry) => pluginNodeIndexKey(entry.address)),
 			]),
 		}
@@ -126,7 +126,7 @@ export function scriptPluginList(
 	return Object.freeze({
 		nodes: Object.freeze(hostPluginStatusesFromView(view, entries.slice(offset, end))),
 		catalogRevision: view.catalog.revision,
-		runtimeStateRevision: view.runtimeStateRevision,
+		policyRevision: view.policyRevision,
 		nextCursor: end < entries.length ? JSON.stringify([1, signature, end]) : null,
 	})
 }

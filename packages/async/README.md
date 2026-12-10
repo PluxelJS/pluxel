@@ -49,7 +49,7 @@ try {
 | 同 key 的并发调用共享一次工作 | `/singleflight` | 首个任务执行；完成后不保留结果                               |
 | 明确允许某类失败再尝试        | `/retry`        | 必填 attempts 与 shouldRetry，退避等待也能取消               |
 | 延迟、放弃等待或检查就绪条件  | `/wait`         | sleep / waitFor / until，不接管底层资源                      |
-| 多个步骤共享依赖、选择输出    | `/grfn`         | 编译一次复用；同次运行只执行一次共享依赖                     |
+| 多个步骤共享依赖、选择输出    | `/graph`        | 编译一次复用；同次运行只执行一次共享依赖                     |
 
 例如 `import { singleflight } from '@pluxel/async/singleflight'`。普通几步 `await` 或 `Promise.all` 已足够时直接使用它们；防抖、节流、时间窗口限速和持久调度不在本包范围。
 
@@ -93,4 +93,4 @@ vp run bench          # 与锁定版本的同类库比较
 
 工具链通过 Vite+ 的 Pack、Test 和 Check 入口使用 tsdown、Vitest、Oxlint 与 Oxfmt。维护规则见 [AGENTS.md](https://github.com/PluxelJS/pluxel/blob/main/packages/async/AGENTS.md)。
 
-设计参考 grfn 的依赖组合与 lfi 的惰性迭代思路，有独立的引用、背压和收尾契约，不承诺 API 兼容或全面更快。[基准报告](https://github.com/PluxelJS/pluxel/blob/main/packages/async/bench/README.md) 包含对照条件、测量数据与局限。
+设计参考 graph 的依赖组合与 lfi 的惰性迭代思路，有独立的引用、背压和收尾契约，不承诺 API 兼容或全面更快。[基准报告](https://github.com/PluxelJS/pluxel/blob/main/packages/async/bench/README.md) 包含对照条件、测量数据与局限。

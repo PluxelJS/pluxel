@@ -10,7 +10,8 @@ description: 使用 Valibot Schema 统一定义插件配置的类型推导、默
 用 `secret()` 标记一个凭据输入。它保留 schema 的校验和输出类型。插件通过正常的 `configs.use()` 注入和 `configs.onUpdate()` 收到原始凭据对应的已校验输出。
 
 ```ts no-twoslash
-import { BasePlugin, CONFIG_SCHEMA, Plugin, secret } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, secret } from '@pluxel/core'
 import * as v from 'valibot'
 
 const Config = v.object({
@@ -41,7 +42,8 @@ export class BotsPlugin extends BasePlugin {
 在插件类中使用 `this.configs.use()` 传入 Valibot Schema：
 
 ```ts twoslash
-import { BasePlugin, CONFIG_SCHEMA, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 // 1. 定义配置 Schema
@@ -172,7 +174,8 @@ export class GatewayPlugin extends BasePlugin {
 配置包含多个独立资源（例如多个连接、存储桶或机器人）时，可使用 `@pluxel/core` 提供的纯内存原语 `createKeyedReconciler` 隔离单条运行期故障，并在配置变更时只重启变化条目：
 
 ```ts no-twoslash
-import { BasePlugin, CONFIG_SCHEMA, createKeyedReconciler, Plugin, secret } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, createKeyedReconciler, Plugin, secret } from '@pluxel/core'
 import * as v from 'valibot'
 
 const BotSpec = v.object({
@@ -194,7 +197,7 @@ export class BotsPlugin extends BasePlugin {
 			if (!spec.token) {
 				return {
 					state: 'error',
-					code: 'MISSING_CREDENTIAL',
+					code: 'missing_credential',
 					message: 'Bot token is not configured.',
 				}
 			}
@@ -259,13 +262,8 @@ export const ServerConfig = v.object({
 PluginPart 可以拥有自己的配置 schema。用 `CompositeConfigSchema` 公开 Host 的输入形状，Part 键与所在类的字段名一致。
 
 ```ts no-twoslash
-import {
-	BasePlugin,
-	CONFIG_SCHEMA,
-	Plugin,
-	PluginPart,
-	type CompositeConfigSchema,
-} from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin, PluginPart, type CompositeConfigSchema } from '@pluxel/core'
 import * as v from 'valibot'
 
 const SearchConfig = v.object({ enabled: v.optional(v.boolean(), true) })

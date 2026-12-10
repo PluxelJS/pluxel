@@ -26,17 +26,9 @@
 			"@pluxel/source": "./src/workbench/client.ts",
 			"default": "./dist/client.mjs"
 		},
-		"./dev": {
-			"@pluxel/source": "./src/dev.ts",
-			"default": "./dist/dev.mjs"
-		},
 		"./federation": {
 			"@pluxel/source": "./src/workbench/federation.ts",
 			"default": "./dist/federation.mjs"
-		},
-		"./http": {
-			"@pluxel/source": "./src/http.ts",
-			"default": "./dist/http.mjs"
 		},
 		"./internal": {
 			"@pluxel/source": "./src/internal.ts",
@@ -93,9 +85,7 @@
 		"exports": {
 			".": "./dist/index.mjs",
 			"./client": "./dist/client.mjs",
-			"./dev": "./dist/dev.mjs",
 			"./federation": "./dist/federation.mjs",
-			"./http": "./dist/http.mjs",
 			"./internal": "./dist/internal.mjs",
 			"./internal/react": "./dist/internal/react.mjs",
 			"./internal/test": "./dist/internal/test.mjs",

@@ -1,6 +1,6 @@
 import { cp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { Miniflare, Request as WorkerRequest, Response as WorkerResponse } from 'miniflare'
 import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
@@ -22,7 +22,7 @@ it('reuses the isolate Host and isolates concurrent event IO, cancellation and r
 		resolve: {
 			conditions: ['workerd', 'worker', 'browser', 'module', 'production'],
 		},
-		plugins: [pluxel()],
+		plugins: [pluxelVite()],
 		build: {
 			write: false,
 			target: 'esnext',
@@ -230,14 +230,14 @@ it('reuses the isolate Host and isolates concurrent event IO, cancellation and r
 		})
 		await expect(fetchReply('storage-limits')).resolves.toEqual({
 			file: 'ENOTSUP',
-			durableStore: 'DURABILITY_UNAVAILABLE',
-			vaultWrite: 'READ_ONLY',
+			durableStore: 'durability_unavailable',
+			vaultWrite: 'read_only',
 		})
 		const holding = fetchReply('vault-hold')
 		await Promise.race([vaultRead.promise, holding])
 		const rejected = await worker.dispatchFetch('http://worker.test/vault-missing')
 		expect(rejected.status).toBe(422)
-		expect(await rejected.json()).toEqual({ code: 'MISSING_INPUT' })
+		expect(await rejected.json()).toEqual({ code: 'missing_input' })
 		const retained = await fetchReply('vault-current')
 		expect(retained).toEqual({
 			value: 'fixture-current',

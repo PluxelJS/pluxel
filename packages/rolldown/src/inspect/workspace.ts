@@ -12,6 +12,7 @@ export type InspectionPackage = Readonly<{
 }>
 
 export class InspectionWorkspaceError extends Error {
+	override readonly name = 'InspectionWorkspaceError'
 	constructor(
 		readonly code:
 			| 'invalid_input'
@@ -23,7 +24,6 @@ export class InspectionWorkspaceError extends Error {
 		options?: ErrorOptions,
 	) {
 		super(message, options)
-		this.name = 'InspectionWorkspaceError'
 	}
 }
 

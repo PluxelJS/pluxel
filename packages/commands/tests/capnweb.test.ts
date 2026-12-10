@@ -62,11 +62,14 @@ function directory(
 	}
 }
 const calls: string[] = []
-class MissingNote extends TaggedError('MissingNote')<{
+class MissingNote extends TaggedError('missing_note')<{
 	readonly message: string
 	readonly id: string
 	readonly cause: unknown
-}> {}
+}> {
+	override readonly name = 'MissingNote'
+	readonly code = 'missing_note'
+}
 function target(endpoint: CommandEndpoint<CommandApi>, actor: string) {
 	return endpoint.openSession(
 		directory(async (name, input) => {
@@ -138,7 +141,7 @@ describe('native command capabilities', () => {
 			expect(readCommandFailure(error)).toEqual({
 				_tag: 'CommandDomainError',
 				message: 'Missing note',
-				reason: 'MissingNote',
+				reason: 'missing_note',
 				details: { id: 'missing' },
 			})
 			expect(calls).toEqual(['note.read'])

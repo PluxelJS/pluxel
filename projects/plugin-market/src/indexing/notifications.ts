@@ -36,9 +36,9 @@ export function receipt(row: Notification): Receipt {
 }
 
 function retryState(row: Notification): NotificationDetail['retry'] {
-	if (row.code === 'provenance-runtime-unsupported') return 'provenance-runtime-unsupported'
-	if (row.status !== 'failed') return 'not-failed'
-	return row.attempts >= maxAttempts ? 'attempts-exhausted' : 'available'
+	if (row.code === 'provenance_runtime_unsupported') return 'provenance_runtime_unsupported'
+	if (row.status !== 'failed') return 'not_failed'
+	return row.attempts >= maxAttempts ? 'attempts_exhausted' : 'available'
 }
 
 export function notificationDetail(row: Notification): NotificationDetail {
@@ -101,7 +101,7 @@ export async function enqueue(
 	const duplicate = await db.select().from(notifications).where(key).get()
 	if (duplicate) return duplicate
 	throw new MarketError(
-		'notification-capacity',
+		'notification_capacity',
 		'Notification capacity reached; retry later',
 		429,
 		true,
@@ -173,7 +173,7 @@ export async function retryNotification(db: Database, id: string, now: number) {
 	const row = await findNotification(db, id)
 	if (!row) return { status: 'not-found' as const }
 	const retry = retryState(row)
-	if (retry === 'provenance-runtime-unsupported')
+	if (retry === 'provenance_runtime_unsupported')
 		return { status: 'unavailable' as const, code: row.code }
 	if (retry !== 'available') return { status: 'not-retryable' as const, receipt: receipt(row) }
 	const changed = await db
@@ -201,7 +201,7 @@ export async function pendingNotifications(db: Database, now: number) {
 		.update(notifications)
 		.set({
 			status: 'failed',
-			code: 'attempts-exhausted',
+			code: 'attempts_exhausted',
 			diagnostic: 'The final processing lease expired',
 			updatedAt: now,
 			leaseToken: null,
@@ -259,9 +259,11 @@ export async function listNotifications(db: Database, input: NotificationQuery =
 		(input.status !== undefined &&
 			!['pending', 'processing', 'indexed', 'failed'].includes(input.status)) ||
 		(input.code !== undefined &&
-			(typeof input.code !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(input.code)))
+			(typeof input.code !== 'string' ||
+				input.code.length > 64 ||
+				!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(input.code)))
 	)
-		throw new MarketError('invalid-query', 'Invalid notification filters')
+		throw new MarketError('invalid_query', 'Invalid notification filters')
 	const limit = pageLimit(input.limit)
 	const scope = JSON.stringify([
 		'notifications',
@@ -280,7 +282,7 @@ export async function listNotifications(db: Database, input: NotificationQuery =
 			!/^[\w-]{1,64}$/.test(after.id) ||
 			Object.keys(after).length !== 2)
 	)
-		throw new MarketError('invalid-cursor', 'Invalid notification cursor; restart the query')
+		throw new MarketError('invalid_cursor', 'Invalid notification cursor; restart the query')
 	const rows = await db
 		.select()
 		.from(notifications)

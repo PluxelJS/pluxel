@@ -1,11 +1,11 @@
-import { pluginPackage } from '@pluxel/rolldown/build'
+import { pluginPackage } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
-	...pluginPackage({ root: import.meta.dirname }),
+	plugins: [pluginPackage()],
 	deps: {
-		// Keep the namespace target as an ESM module for consumer-side member tree shaking.
-		neverBundle: [/^@pluxel\//, './permissions/define.mjs'],
+		// Keep the declarations in an ESM module for consumer-side tree shaking.
+		neverBundle: ['./permissions/define.mjs'],
 	},
 	entry: {
 		plugins: './src/plugins.ts',
@@ -16,7 +16,7 @@ export default defineConfig({
 		'management/session': './src/management/web/session/index.ts',
 		'management/product': './src/management/product-contract.ts',
 		'management/access': './src/management/access.ts',
-		'management/service': './src/management/service.ts',
+		'management/endpoint': './src/management/endpoint.ts',
 		'management/http': './src/management/http.ts',
 		'management/internal': './src/management/internal.ts',
 		'management/internal/http': './src/management/http-internal.ts',

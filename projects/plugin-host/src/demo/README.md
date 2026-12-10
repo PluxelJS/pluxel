@@ -4,7 +4,7 @@
 
 - `PluginCompositionConfigDemo`：一个 Plugin 一次声明完整 object schema，并用嵌套字段组织内部模块配置。
 - `PluginOptionalIntegrationDemo`：module-level `definePluginRef<T>()`、`plugins.attachTo(ref, setup)` 与提供方换代时的独立退订。
-- `PluginEventsDemo`：producer-owned `EvtChannel`，consumer 通过 constructor required dependency 订阅。
+- `PluginEventsDemo`：producer-owned `EventChannel`，consumer 通过 constructor required dependency 订阅。
 - `PluginWithUI`：direct View API、Plugin-owned observer、tab、route 与 MF2 React Bridge。
 - `PluginContributionFontDemo` 用一个 Attachment 提供字体目录，选择写入当前消费节点的实例字段。[双消费方测试](./PluginContributionFontDemo.test.ts)验证两个报表 fork 读同一份目录，修改其中一个的字体后另一个仍保留原值。
 - `PluginHttpRoutesDemo`：常驻业务 HTTP；不为文档额外制造 Workbench 抽象。

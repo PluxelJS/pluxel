@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { deploymentConfigJsonSchema, validateDeploymentFile } from '@pluxel/agent-sdk'
+import { readDeploymentConfigSchema, validateDeploymentFile } from '@pluxel/agent-sdk'
 
 it('checks in-memory YAML in a directory with no installed application', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-validation-'))
@@ -58,7 +58,7 @@ it('selects the project Host and reports missing draft support before using a di
 			join(owner, 'validation.mjs'),
 			[
 				"export function validateDeploymentFile() { throw new Error('disk validator received a draft') }",
-				'export const deploymentConfigJsonSchema = ({ node }) => ({ title: node })',
+				'export const readDeploymentConfigSchema = ({ node }) => ({ title: node })',
 			].join('\n'),
 		)
 		const application = 'dist/app.mjs'
@@ -66,12 +66,12 @@ it('selects the project Host and reports missing draft support before using a di
 			definition: { entry: { kind: 'package-root', packageName: 'example' }, exportName: 'Plugin' },
 			variant: 'default',
 		} as const
-		expect(await deploymentConfigJsonSchema({ root, application, node })).toEqual({
+		expect(await readDeploymentConfigSchema({ root, application, node })).toEqual({
 			title: 'package:example::Plugin',
 		})
 		await expect(
 			validateDeploymentFile({ root, application, file: 'draft.yaml', text: 'version: 1\n' }),
-		).rejects.toMatchObject({ code: 'PLUXEL_CAPABILITY_OWNER_INCOMPATIBLE' })
+		).rejects.toMatchObject({ code: 'pluxel_capability_owner_incompatible' })
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

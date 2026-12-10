@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import type { BindableChannel } from '../src/services/events/EvtChannel'
+import type { BindableChannel } from '../src/services/events/EventChannel'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { CALLER_CONTEXT_BIND } from '@pluxel/core/internal'
 import { Bench } from 'tinybench'

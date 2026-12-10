@@ -34,7 +34,6 @@ const consumerDefinition = Object.freeze({
 }) satisfies PluginDefinitionAddress
 
 // The benchmark uses the imperative marker because Node's strip-only runner cannot parse decorators.
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class CallerViewBenchProvider extends BasePlugin {
 	value = 1
 	readonly events = this.ctx.events.group((channel) => ({
@@ -58,7 +57,6 @@ class CallerViewBenchProvider extends BasePlugin {
 	}
 }
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class CallerViewBenchConsumer extends BasePlugin {
 	readonly provider: CallerViewBenchProvider
 

@@ -74,9 +74,9 @@
 			"@pluxel/source": "./src/management/react.ts",
 			"default": "./dist/management/react.mjs"
 		},
-		"./management/service": {
-			"@pluxel/source": "./src/management/service.ts",
-			"default": "./dist/management/service.mjs"
+		"./management/endpoint": {
+			"@pluxel/source": "./src/management/endpoint.ts",
+			"default": "./dist/management/endpoint.mjs"
 		},
 		"./management/session": {
 			"@pluxel/source": "./src/management/web/session/index.ts",
@@ -166,7 +166,7 @@
 			"./management/product": "./dist/management/product.mjs",
 			"./management/protocol": "./dist/management/protocol.mjs",
 			"./management/react": "./dist/management/react.mjs",
-			"./management/service": "./dist/management/service.mjs",
+			"./management/endpoint": "./dist/management/endpoint.mjs",
 			"./management/session": "./dist/management/session.mjs",
 			"./node": "./dist/node.mjs",
 			"./node/vite": "./dist/node/vite.mjs",

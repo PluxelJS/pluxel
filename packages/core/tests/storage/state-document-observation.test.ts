@@ -29,7 +29,7 @@ async function start(documents: CoreDocumentStorage) {
 	const facilities = snapshotCoreFacilities(
 		{},
 		() => () => ({
-			documents: { documents: () => documents, documentRetention: () => 'session' },
+			documents: { open: () => documents, retention: () => 'session' },
 		}),
 		undefined,
 	)

@@ -1,11 +1,11 @@
 import type { TsdownPlugin } from 'vite-plus/pack'
 import { generatePluginControl } from './generate-plugin.ts'
 import type { PluginControlGeneration } from './generate.ts'
-import type { PluginSemanticsCollector } from '../rolldown/plugins/pluginSemanticsPlugin.ts'
+import type { PluginSemanticsCollector } from '../compiler/semantics.ts'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { collectBundledControlMaterials, mergeBundledControlMaterials } from './dependencies'
 
-export type PluginControlPluginOptions = Readonly<{
+export type ControlPluginOptions = Readonly<{
 	root: string
 	semantics: Pick<
 		PluginSemanticsCollector,
@@ -26,7 +26,7 @@ export type PluginControlPluginOptions = Readonly<{
 }>
 
 /** Production compiler integration. Generation failures fail the build before publication. */
-export function createPluginControlPlugin(options: PluginControlPluginOptions): TsdownPlugin {
+export function controlPlugin(options: ControlPluginOptions): TsdownPlugin {
 	const directory = options.directory ?? 'control'
 	let tsconfig = options.tsconfig
 	if (
@@ -36,7 +36,7 @@ export function createPluginControlPlugin(options: PluginControlPluginOptions): 
 	)
 		throw new TypeError('Control output directory must be a safe relative path')
 	return {
-		name: 'pluxel:plugin-control',
+		name: 'pluxel:control',
 		tsdownConfigResolved(config) {
 			tsconfig = config.tsconfig
 		},

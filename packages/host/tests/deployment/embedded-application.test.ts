@@ -1,9 +1,15 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { expect, it, vi } from 'vitest'
-import { plugin, startHost } from '../../src/index'
-import { startHost as startEmbeddedHost } from '../../src/embedded'
-import { createWorkerHost } from '../../src/cloudflare'
-import { defineHostApplication } from '../../src/application'
+import {
+	defineHostApplication,
+	defineHostService,
+	plugin,
+	startHost,
+	type HostPluginStatusOverview,
+} from '@pluxel/host'
+import { definePortableApplication, portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
+import { createWorkerHost } from '@pluxel/host/cloudflare'
+import type { ApplicationEnvironment } from '@pluxel/host/application'
 
 const ctx = {
 	waitUntil(task: Promise<unknown>) {
@@ -58,40 +64,56 @@ it('keeps the published catalog identifiable when its synchronous observer throw
 @Plugin()
 class Feature extends BasePlugin {}
 
-it.each([startHost, startEmbeddedHost])(
-	'evaluates env, plugins, services and hooks once per fresh embedded root',
-	async (start) => {
+it.each(['node', 'embedded'] as const)(
+	'evaluates env, plugins, services and hooks once per fresh %s root',
+	async (target) => {
 		const hooks: string[] = []
-		const app = defineHostApplication(({ env }) => {
+		const nodeInputs: unknown[] = []
+		function app({ env }: ApplicationEnvironment) {
 			expect(Object.isFrozen(env)).toBe(true)
 			const enabled = env.FEATURE === 'on'
 			return {
-				plugins: enabled ? [plugin(Feature, { autoStart: true })] : [],
+				plugins: enabled ? [portablePlugin(Feature, { autoStart: true })] : [],
 				services: enabled
 					? [
-							{
+							defineHostService({
 								name: 'feature',
 								provides: [],
 								prepare() {
 									hooks.push('service')
 								},
-							},
+							}),
 						]
 					: [],
 				prepare() {
 					hooks.push('prepare')
 				},
-				acceptStartup({ status }) {
+				acceptStartup({ status }: { status: HostPluginStatusOverview }) {
 					return status.summary.running === Number(enabled)
 				},
 				launch() {
 					hooks.push('launch')
 				},
 			}
-		})
-		await using a = await start(app, { env: { FEATURE: 'on' } })
-		await using b = await start(app, { env: { FEATURE: 'off' } })
+		}
+		const start = (value: string) => {
+			const inputs = { env: { FEATURE: value } }
+			return target === 'node'
+				? startHost(
+						defineHostApplication((startup) => {
+							const { mode, root, bindings } = startup
+							nodeInputs.push({ mode, root, bindings })
+							return app(startup)
+						}),
+						inputs,
+					)
+				: startEmbeddedHost(definePortableApplication(app), inputs)
+		}
+		await using a = await start('on')
+		await using b = await start('off')
 		expect(hooks).toEqual(['service', 'prepare', 'launch', 'prepare', 'launch'])
+		const expectedInput = { mode: 'production', root: process.cwd(), bindings: {} }
+		expect(nodeInputs).toEqual(target === 'node' ? [expectedInput, expectedInput] : [])
 		expect(a.ctx).not.toBe(b.ctx)
 	},
 )
@@ -103,7 +125,7 @@ it('rejects misplaced facilities before evaluating an application or admitting a
 		await expect(start(application, inputs)).rejects.toThrow('unsupported "coreConfig"')
 	expect(() => createWorkerHost(application, inputs)).toThrow('unsupported "coreConfig"')
 	expect(() => createWorkerHost(application, { documents: {} as never })).toThrow(
-		'requires documents() and documentRetention()',
+		'requires open() and retention()',
 	)
 	expect(application).not.toHaveBeenCalled()
 })
@@ -114,7 +136,7 @@ it('publishes a changed deployment after acceptance and drains only the previous
 	const inside = Promise.withResolvers<void>()
 	const finish = Promise.withResolvers<void>()
 	await using worker = createWorkerHost(
-		defineHostApplication(({ env }) => {
+		definePortableApplication(({ env }) => {
 			const name = env.REGION!
 			started.push(name)
 			return {
@@ -167,7 +189,7 @@ it('shares cold failure, wakes waiters and retries on the next event', async () 
 	const gate = Promise.withResolvers<void>()
 	let calls = 0
 	await using worker = createWorkerHost(
-		defineHostApplication(async () => {
+		definePortableApplication(async () => {
 			if (++calls === 1) {
 				await gate.promise
 				throw new Error('cold failure')
@@ -191,8 +213,8 @@ it('publishes cold edits, blocks admission during warm edits, and reopens after 
 	const select = vi.fn(({ env }: { env: Readonly<Record<string, string | undefined>> }) =>
 		env.FEATURE === '1' ? [Feature] : [],
 	)
-	const start = vi.fn(() => ({ plugins: implementation ? [plugin(implementation)] : [] }))
-	await using worker = createWorkerHost(defineHostApplication(start))
+	const start = vi.fn(() => ({ plugins: implementation ? [portablePlugin(implementation)] : [] }))
+	await using worker = createWorkerHost(definePortableApplication(start))
 	expect(await worker.updateCatalog(select, { onGraphCommitted: published })).toBeUndefined()
 	expect(start).not.toHaveBeenCalled()
 	expect(select).not.toHaveBeenCalled()
@@ -227,7 +249,7 @@ it('keeps the latest accepted deployment when a superseded cold start finishes l
 	const started: string[] = []
 	const stopped: string[] = []
 	await using worker = createWorkerHost(
-		defineHostApplication(({ env }) => ({
+		definePortableApplication(({ env }) => ({
 			async prepare({ host }) {
 				const region = env.REGION!
 				started.push(region)

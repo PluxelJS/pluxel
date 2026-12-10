@@ -10,12 +10,9 @@ import {
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
 import type { ResolverFactory } from 'oxc-resolver'
-import type {
-	InspectedPluginPackage,
-	InspectedSemanticOwner,
-} from '../rolldown/plugins/pluginSemanticsPlugin'
+import type { InspectedPluginPackage, InspectedSemanticOwner } from '../compiler/semantics'
 import type { inspectOwnerConfigs } from './config'
-import type { ConfigSourceSymbol } from '../rolldown/plugins/configSourcePlugin'
+import type { ConfigSourceSymbol } from '../compiler/config-schema'
 import { hasPluginSourceEntry } from '../source-exports'
 import {
 	discoverPackages,
@@ -25,7 +22,7 @@ import {
 } from './workspace'
 import {
 	InspectionError,
-	type FindPluginsOptions,
+	type InspectionFindPluginsOptions,
 	type Inspection,
 	type InspectionConfigDeclaration,
 	type InspectionDiagnostic,
@@ -73,9 +70,9 @@ type FoundDefinition = InspectedPluginPackage['definitions'][number]
 type PluginTarget = PluginDefinitionAddress | InspectionPluginSummary | string
 
 /** Find all declarations in the named packages and directories, or throw if discovery fails. */
-export async function findPlugins(
+export async function findPluginSources(
 	targets: readonly string[],
-	input: FindPluginsOptions = {},
+	input: InspectionFindPluginsOptions = {},
 ): Promise<readonly InspectionPluginSummary[]> {
 	validateObject(input, ['root', 'application', 'signal'])
 	if (!Array.isArray(targets) || targets.length === 0)
@@ -213,7 +210,7 @@ export async function inspectPlugin<
 		if (declarationFile !== undefined && definition?.moduleId !== declarationFile)
 			throw new InspectionError(
 				'source_changed',
-				`Plugin is no longer declared at ${declarationFile}. Run findPlugins again.`,
+				`Plugin is no longer declared at ${declarationFile}. Run findPluginSources again.`,
 				{
 					context: { reference: reference(address), file: declarationFile },
 				},
@@ -550,7 +547,7 @@ class Snapshot {
 		if (!pending) {
 			pending = (async () => {
 				this.observe([{ id: pkg.manifestPath, code: pkg.source }])
-				const { inspectPluginPackage } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+				const { inspectPluginPackage } = await import('../compiler/semantics')
 				const semantic = await inspectPluginPackage({
 					packageJsonPath: pkg.manifestPath,
 					resolve: this.resolve,
@@ -620,7 +617,7 @@ class Snapshot {
 		return pending
 	}
 	private async sourceModules(moduleIds: readonly string[]): Promise<InspectedPluginPackage> {
-		const { inspectPluginSource } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+		const { inspectPluginSource } = await import('../compiler/semantics')
 		const semantic = await inspectPluginSource({
 			moduleIds,
 			root: this.application?.root ?? this.root,
@@ -643,7 +640,7 @@ class Snapshot {
 		await this.read(entry)
 		let sourceSpaces: InspectionInputs['application']['sourceSpaces']
 		try {
-			const { inspectSourceSpaces } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+			const { inspectSourceSpaces } = await import('../compiler/semantics')
 			sourceSpaces = await inspectSourceSpaces(declaredRoot, selection.sourceSpaces)
 		} catch (cause) {
 			throw new InspectionError('invalid_input', 'Invalid application sourceSpaces.', { cause })
@@ -783,7 +780,7 @@ class Snapshot {
 		targets: ReadonlySet<string>,
 		add: (item: FoundDefinition) => void,
 	) {
-		const { semanticHint } = await import('../rolldown/plugins/pluginSemanticsPlugin')
+		const { semanticHint } = await import('../compiler/semantics')
 		const pending: { directory: string; inPluginPackage?: boolean }[] = []
 		for (const target of targets) {
 			const path = resolve(this.root, target)
@@ -849,7 +846,7 @@ class Snapshot {
 			// Follow statically named imports within the explicit source spaces. This is
 			// a source graph, not a claim about the factory's runtime Plugin selection.
 			const { parseStandaloneWithLang, readLiteralString, walkAst } =
-				await import('../rolldown/plugins/pluginUtils')
+				await import('../compiler/ast')
 			const pending = [this.application.entry]
 			const visited = new Set<string>()
 			const within = (file: string) =>

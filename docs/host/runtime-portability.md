@@ -10,10 +10,10 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 | 应用运行在哪里                                    | 从哪里启动                                            | 谁持有 Host                                                                                                         |
 | ------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Node、Electron 主进程                             | `startHost`，从 `@pluxel/host` 导入                   | 进程持有 Host。Electron 在 `app.whenReady()` 后创建，窗口使用期间一直保留                                           |
-| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startHost`，从 `@pluxel/host/embedded` 导入          | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                           |
+| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入  | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                           |
 | Cloudflare Workers                                | `createWorkerHost`，从 `@pluxel/host/cloudflare` 导入 | 模块持有驱动，每个事件通过 `worker.run({ ctx, env, signal }, callback)` 借用。部署变量相同时可在同一 isolate 复用根 |
 
-前两个入口都接受 `startHost(application, { env })`，启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
+`startHost(application, { env })` 和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
 
 ### 重开后还要保留什么
 
@@ -22,12 +22,12 @@ Node 和嵌入式 Host 直接启动时默认使用内存文件系统。要恢复
 插件保存自己的文件、状态或凭据时，可在首次使用时声明持久性要求。
 
 - 文件用 `await ctx.fs({ durable: true, writable: true })`。缺少持久挂载时得到 `ENOTSUP`，只读挂载得到 `EROFS`。Cloudflare 的 `ctx.fs()` 也会以 `ENOTSUP` 拒绝。[文件系统](../plugin-development/fs.md)
-- 结构化状态用 `await ctx.state.open(initial, { durable: true })`。会话后端得到 `DURABILITY_UNAVAILABLE`。用 `ctx.state.flush()` 等待后端确认。[插件状态](../plugin-development/state.md)
-- 部署凭据可选择只读 bindings，修改绑定记录得到 `READ_ONLY`。Node 或嵌入式插件需要保留自己写入的加密凭据时，给 Vault 数据目录挂载持久后端，在 `zenfs.durableMounts` 声明该挂载，并设置 `coreConfig.vault.durable: true`。[Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
+- 结构化状态用 `await ctx.state.open(initial, { durable: true })`。会话后端得到 `durability_unavailable`。用 `ctx.state.flush()` 等待后端确认。[插件状态](../plugin-development/state.md)
+- 部署凭据可选择只读 bindings，修改绑定记录得到 `read_only`。Node 或嵌入式插件需要保留自己写入的加密凭据时，给 Vault 数据目录挂载持久后端，在 `zenfs.durableMounts` 声明该挂载，并设置 `coreConfig.vault.durable: true`。[Vault 后端](../plugin-development/vault.md#host-后端与部署输入)
 
 ## Cloudflare 持久文档
 
-通过 `createWorkerHost(application, { documents })` 选择持久文档适配器。适配器用 `documents(directory, maxBytes?)` 为 Core 分配命名空间，提供 `getText(key)`、`put(key, body)`、`stat(key)`。只有文档缺失时返回 `undefined`，写入结束时确认整份文本。跨重开保留的目录由 `documentRetention(directory)` 返回 `'declared-durable'`。`WorkerHost.run()` 的 `env` 仍是部署字符串，原生绑定在适配器实际执行 I/O 时读取。以下示例沿用已声明的 `application` 和 Worker 类型中声明的绑定。[Cloudflare 全局绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/#importing-env-as-a-global)
+通过 `createWorkerHost(application, { documents })` 接入 `HostDocumentProvider`。适配器用 `open(namespace, maxBytes?)` 打开命名空间，提供 `getText(key)`、`put(key, body)`、`stat(key)`。只有文档缺失时返回 `undefined`，写入结束时确认整份文本。跨重开保留的命名空间由 `retention(namespace)` 返回 `'declared-durable'`。`WorkerHost.run()` 的 `env` 仍是部署字符串，原生绑定在适配器实际执行 I/O 时读取。以下示例沿用已声明的 `application` 和 Worker 类型中声明的绑定。[Cloudflare 全局绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/#importing-env-as-a-global)
 
 ### Workers KV
 
@@ -37,9 +37,9 @@ import { createWorkerHost } from '@pluxel/host/cloudflare'
 
 const worker = createWorkerHost(application, {
 	documents: {
-		documentRetention: () => 'declared-durable',
-		documents(directory) {
-			const keyFor = (key: string) => `my-app/${directory}/${key}`
+		retention: () => 'declared-durable',
+		open(namespace) {
+			const keyFor = (key: string) => `my-app/${namespace}/${key}`
 			const getText = async (key: string) => (await env.KV.get(keyFor(key))) ?? undefined
 			return {
 				getText,
@@ -74,8 +74,8 @@ import { createWorkerHost } from '@pluxel/host/cloudflare'
 
 const worker = createWorkerHost(application, {
 	documents: {
-		documentRetention: () => 'declared-durable',
-		documents(directory) {
+		retention: () => 'declared-durable',
+		open(directory) {
 			const namespace = 'my-app/' + directory
 			const getText = async (key: string) =>
 				(await env.DB.prepare('SELECT body FROM pluxel_documents WHERE namespace = ? AND key = ?')
@@ -103,7 +103,7 @@ const worker = createWorkerHost(application, {
 
 ## 开发与交付
 
-固定插件随应用发布。替换浏览器或扩展中的插件代码时，发布新的应用版本。Cloudflare 部署新的 Worker 版本。开发时可让 Node 的 Vite Host 用 `sources` 联调插件源码，Worker 用对应 Vite environment 的 `@pluxel/hmr` 解析条件、`@pluxel/rolldown/vite` 的 `pluxel()` 和接受更新的入口。发布时通过包的公开入口加载编译后的插件，整个依赖树都须能在目标引擎执行。Worker 和 workerd 的 Vite 配置见 `projects/host-targets/vite.dev.ts`。[插件包开发与交付](../development/plugin-package.md)
+固定插件随应用发布。替换浏览器或扩展中的插件代码时，发布新的应用版本。Cloudflare 部署新的 Worker 版本。开发时可让 Node 的 Vite Host 用 `sources` 联调插件源码，Worker 用对应 Vite environment 的 `@pluxel/hmr` 解析条件、`@pluxel/rolldown/vite` 的 `pluxelVite()` 和接受更新的入口。发布时通过包的公开入口加载编译后的插件，整个依赖树都须能在目标引擎执行。Worker 和 workerd 的 Vite 配置见 `projects/host-targets/vite.dev.ts`。[插件包开发与交付](../development/plugin-package.md)
 
 应用发布后仍要安装插件时，由宿主决定何时加载新文件。
 
@@ -111,7 +111,7 @@ const worker = createWorkerHost(application, {
 - Rust/LLRT 示例把可信的本地插件文件装入应用目录，关闭 Host 并排空 VM，再在同一 Rust 进程创建新 VM 读取插件。构建和安装步骤见 `projects/host-llrt/README.md`。
 - Expo 的 Android 示例通过系统文件选择器安装可信的独立制品，由 Hermes 在 JS 运行时重载后读取。应用私有目录保存安装包，插件的会话文件和托管状态快照仍使用示例的内存后端。构建和安装步骤见 `projects/host-expo/README.md`。
 
-Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.targets`。使用 Vite 构建其他宿主时，从 `@pluxel/rolldown/vite` 导入 `pluxel`。Dedicated Worker 的插件工厂使用 `worker.plugins: () => [pluxel({ target: 'embedded' })]`。在 workerd 环境使用 `pluxel({ environments: ['cloudflare'], target: 'cloudflare' })`，将 `cloudflare` 替换为实际环境名。已有源码编译的配置可从 `@pluxel/rolldown/plugins` 单独导入 `pluxelTargetsPlugin`。目标检查沿构建器提供的导入边审计直接和传递依赖，冲突会带上从应用入口出发的引用链。Vite 把模块交给原生 SSR 加载且未把该边交给插件时，完整 Node 交付检查由 `standalone` 或 `modules` 构建执行。声明的消费者是应用构建和安装预检。[插件目标平台](../development/plugin-package.md#插件目标平台)
+Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.targets`。使用 Vite 构建其他宿主时，从 `@pluxel/rolldown/vite` 导入 `pluxelVite`。Dedicated Worker 的插件工厂使用 `worker.plugins: () => [pluxelVite({ target: 'embedded' })]`。多环境可按环境分别注册 `pluxelVite()`，例如 `pluxelVite({ environments: ['client'] })` 和 `pluxelVite({ environments: ['cloudflare'], target: 'cloudflare' })`。使用配置中的实际环境名，让每项注册覆盖各自的环境。目标检查沿构建器提供的导入边审计直接和传递依赖，冲突会带上从应用入口出发的引用链。Vite 把模块交给原生 SSR 加载时，交付前用 `standalone` 或 `modules` 配置检查完整 Node 依赖图。[插件目标平台](../development/plugin-package.md#插件目标平台)
 
 ## 发布前确定哪些输入
 

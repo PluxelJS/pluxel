@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LogRecord } from '@logtape/logtape'
 import {
 	BasePlugin,
-	type EvtChannel,
+	type EventChannel,
 	PASS,
 	Plugin,
 	type ChainResult,
@@ -14,10 +14,10 @@ import { CALLER_CONTEXT_BIND } from '@pluxel/core/internal'
 import { snapshotCoreFacilitiesConfig } from '../../context/zenfs-plan'
 import { withCoreInternalTestContext, withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { EventsServiceView } from './EventsService'
-import type { BindableChannel } from './EvtChannel'
+import type { BindableChannel } from './EventChannel'
 import type { EventDescriptor } from 'eventure'
 
-function bindable<D extends EventDescriptor>(channel: EvtChannel<D>) {
+function bindable<D extends EventDescriptor>(channel: EventChannel<D>) {
 	return channel as BindableChannel<D>
 }
 
@@ -96,7 +96,7 @@ class ChannelConsumer extends BasePlugin {
 	readonly seenAt: string[] = []
 	readonly seenFront: string[] = []
 	readonly seenAmbient: string[] = []
-	boundChannel?: EvtChannel<[value: string]>
+	boundChannel?: EventChannel<[value: string]>
 	constructor(private readonly owner: ChannelOwner) {
 		super()
 	}

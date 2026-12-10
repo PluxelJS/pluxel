@@ -53,7 +53,7 @@ export async function createServiceTestApplication(
 	if (withManagement) {
 		const [{ managementAccess }, { management }] = await Promise.all([
 			import('../management/access'),
-			import('../management/service'),
+			import('../management/index'),
 		])
 		services.push(managementAccess(), management({ workbench: withWorkbench }))
 	}

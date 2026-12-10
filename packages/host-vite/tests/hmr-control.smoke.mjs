@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { controlHmr, runScript } from '@pluxel/agent-sdk'
-import { host } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { createServer } from 'vite'
 import { openProjectControl } from './script-control.fixture.mjs'
 
@@ -250,7 +250,7 @@ export default (async (sdk) => {
 		configFile: false,
 		server: { port: 0, host: '127.0.0.1' },
 		plugins: [
-			...host({
+			...hostVite({
 				entry: 'app.ts',
 				scripts: true,
 				async onUpdateSettled(update) {

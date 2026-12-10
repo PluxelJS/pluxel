@@ -16,10 +16,8 @@ import {
 	type ScriptArtifact,
 	type ScriptRunSnapshot,
 } from '@pluxel/host/internal/agent/runtime'
-import {
-	createScriptControlClient,
-	type ScriptControlClient,
-} from '@pluxel/host/internal/agent/transport'
+import { createScriptControlClient } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlClient } from '@pluxel/host/script-control'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import {

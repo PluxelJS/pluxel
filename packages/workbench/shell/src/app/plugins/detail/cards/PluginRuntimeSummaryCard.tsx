@@ -36,13 +36,13 @@ const summaryStyles = {
 } as const
 
 const BLOCKING_ISSUE_CODES = new Set([
-	'resolve-failed',
-	'config-failed',
-	'start-failed',
-	'dependency-blocked',
-	'drain-failed',
-	'attachment-setup-failed',
-	'attachment-cleanup-failed',
+	'resolve_failed',
+	'config_failed',
+	'start_failed',
+	'dependency_blocked',
+	'drain_failed',
+	'attachment_setup_failed',
+	'attachment_cleanup_failed',
 ])
 
 export function PluginRuntimeSummaryCard({

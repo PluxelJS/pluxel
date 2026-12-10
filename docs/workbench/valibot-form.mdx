@@ -167,6 +167,6 @@ WXT 选项页从 embedded Host 读取规则的 Valibot 声明和保存输入，�
 
 ## 从字段数据渲染表单
 
-包根的 `extractFormFields` 与 `parseFormFields` 共用只读 `FieldNode`。前者读取本地 schema，后者校验收到的字段数据。把结果传入 `<AutoForm fields={fields} formOpts={opts}>`，在 `opts` 中提供原始草稿初值和提交处理。持有本地 schema 时，可以使用 `<AutoForm schema={schema}>` 直接编辑输入并在提交时自行解析。
+包根的 `extractFormFields` 与 `parseFormFields` 共用只读 `FieldNode`。前者读取本地 schema，后者校验收到的字段数据。把结果传入 `<AutoForm fields={fields} formOptions={opts}>`，在 `opts` 中提供原始草稿初值和提交处理。持有本地 schema 时，可以使用 `<AutoForm schema={schema}>` 直接编辑输入并在提交时自行解析。
 
-`valibot-form/web` 的 `renderers` 为一份表单替换 string、number、boolean 或 picklist 控件。控件拿到真实值路径和原始值，也可委托给 `webRenderers` 中的预制控件。Workbench 配置页用此接口提供「继承」「开」「关」，同一文档的 Content 表单继续使用默认开关。[包的用法与示例](https://github.com/PluxelJS/pluxel/tree/main/packages/valibot-form#web-adapter)
+`valibot-form/web` 的 `renderers` 为一份表单替换 string、number、boolean 或 picklist 控件。控件拿到真实值路径和原始值，也可委托给 `defaultScalarRenderers` 中的预制控件。Workbench 配置页用此接口提供「继承」「开」「关」，同一文档的 Content 表单继续使用默认开关。[包的用法与示例](https://github.com/PluxelJS/pluxel/tree/main/packages/valibot-form#web-adapter)

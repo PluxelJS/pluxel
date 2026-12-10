@@ -114,7 +114,7 @@ export async function watchPluginSource(
 				new TypeError(
 					`[host-vite] Plugin source physical path changed: ${path}; ${materialized} now resolves to ${physical}. Restore the captured path or restart the Vite application to resolve parent aliases again`,
 				),
-				{ code: 'PLUGIN_SOURCE_PATH_CHANGED', file: path },
+				{ code: 'plugin_source_path_changed', file: path },
 			)
 		if (leaf === undefined && declaration.file !== undefined) return []
 		return await discoverPluginSources({ root: options.root, sources: [resolvedSource] }).catch(

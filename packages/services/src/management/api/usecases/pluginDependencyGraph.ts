@@ -47,7 +47,7 @@ export function projectPluginDependencyGraph(
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
 		applied: view.applied,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		sessionIntents: view.sessionIntents,
 		desiredControl: view.desiredControl,
@@ -78,19 +78,19 @@ export function projectPluginDependencyGraph(
 	const requiredAdjacency = adjacencyIndex(view.coreAdjacency.required)
 	const optionalAdjacency = adjacencyIndex(view.coreAdjacency.optional)
 	const overrides = new Map(
-		view.runtimeState.state.dependencyOverrides.map((binding) => [
-			edgeIdentityKey(binding.consumerAddress, binding.requirementAddress),
-			binding.providerAddress,
+		view.graphPolicy.snapshot.dependencyOverrides.map((binding) => [
+			edgeIdentityKey(binding.consumer, binding.requirement),
+			binding.provider,
 		]),
 	)
 	const providerDefaults = new Map(
-		view.runtimeState.state.providerDefaults.map((binding) => [
+		view.graphPolicy.snapshot.providerDefaults.map((binding) => [
 			pluginDefinitionIndexKey(binding.token),
 			binding.provider,
 		]),
 	)
 	const forkIdsByDefinition = new Map<string, string[]>()
-	for (const family of view.runtimeState.state.forks) {
+	for (const family of view.graphPolicy.snapshot.forks) {
 		if (family.variant !== 'fork') continue
 		const key = pluginDefinitionIndexKey(family.definition)
 		const ids = forkIdsByDefinition.get(key) ?? []

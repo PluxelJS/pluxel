@@ -24,6 +24,9 @@ import {
 import { snapshotPolicyArray } from './policy-input'
 import { startHostApplication } from './application-start'
 import { declareApplication, type ApplicationDefinition } from './application-factory'
+import type { HostStartInputs } from './application'
+import { assertDataObject } from './config-records'
+import { captureEnv } from './input-refs'
 export { prepareHostApplication } from './application-start'
 
 export type HostStartupContext<
@@ -44,13 +47,31 @@ export type HostStartupContext<
 	}>
 }>
 /** Complete application configuration evaluated once for each fresh Host. */
-export type HostApplicationFactory = (
+export type NodeApplication = (
 	startup: HostStartupContext,
 ) => HostApplication | Promise<HostApplication>
 
 /** Node applications receive the full loader startup context. */
-export const defineHostApplication: ApplicationDefinition<HostApplicationFactory> =
-	declareApplication
+export const defineHostApplication: ApplicationDefinition<NodeApplication> = declareApplication
+
+/** Start an in-process Node application whose catalog already belongs to the caller. */
+export async function startHost(
+	application: NodeApplication,
+	input: HostStartInputs = {},
+): Promise<PluginHost> {
+	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
+	assertDataObject(input, 'startHost inputs', ['env'])
+	const startup = snapshotStartup({
+		root: process.cwd(),
+		mode: 'production',
+		env: captureEnv(input.env),
+		bindings: {},
+	})
+	const resolved = await evaluateHostApplication(application, startup, 'direct')
+	const host = await createResolvedHost(resolved)
+	await startHostApplication(resolved, host)
+	return host
+}
 
 export type ResolvedHostApplication = ResolvedHostOptions &
 	Readonly<{
@@ -127,7 +148,7 @@ function snapshotStartup(input: HostStartupContext): HostStartupContext {
 
 /** Evaluate a fresh application against an isolated startup snapshot. */
 export async function resolveHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	input: HostStartupContext,
 ): Promise<ResolvedHostApplication> {
 	if (typeof factory !== 'function') throw new TypeError('[host] Application must be a factory')
@@ -135,11 +156,12 @@ export async function resolveHostApplication(
 }
 
 async function evaluateHostApplication(
-	factory: HostApplicationFactory,
+	factory: NodeApplication,
 	startup: HostStartupContext,
+	driver: 'direct' | 'managed' = 'managed',
 ): Promise<ResolvedHostApplication> {
 	const application = await factory(startup)
-	assertApplicationShape(application, 'managed')
+	assertApplicationShape(application, driver)
 	const { options, bindings } = snapshotHostDeclarations(application)
 	const resolved = { ...options, coreConfig: snapshotCoreFacilitiesConfig(application.coreConfig) }
 	const sources = Object.freeze(

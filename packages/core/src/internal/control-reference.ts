@@ -6,7 +6,7 @@ import type {
 	PluginInstanceNodeAddress,
 } from '../plugins/runtime/identity'
 
-import { __defineServiceRef, createServiceReference } from '../services/definition'
+import { __defineServiceRef, createServiceDefinition } from '../services/definition'
 import { createPluginNodeAddressEvidence } from './plugin-address-evidence'
 import { parsePluginControlDescriptor, parseServiceControlDescriptor } from './control-manifest'
 
@@ -122,7 +122,7 @@ export function createPluginControlReference(data: unknown): PluginDescriptor {
 /** Required service reference reconstructed with the receiver's native Context registry. */
 export function createServiceControlReference(data: unknown) {
 	const descriptor = parseServiceControlDescriptor(data)
-	return createServiceReference({
+	return createServiceDefinition({
 		definition: descriptor.definition,
 		contract: descriptor.contract,
 		access: descriptor.access,

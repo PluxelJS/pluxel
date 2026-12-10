@@ -13,26 +13,28 @@ const showHandle = (value: unknown): string => {
 
 export type GraphBuildIssue =
 	| {
-			kind: 'InvalidDeclaration'
+			kind: 'invalid_declaration'
 			nodeKey: NodeKey
 			message: string
 	  }
 	| {
-			kind: 'TokenConflict'
+			kind: 'token_conflict'
 			token: Token
 			owners: readonly NodeKey[]
 	  }
 	| {
-			kind: 'MissingDependency'
+			kind: 'missing_dependency'
 			nodeKey: NodeKey
 			token: Token
 	  }
 	| {
-			kind: 'CircularDependency'
+			kind: 'circular_dependency'
 			chain: readonly NodeKey[]
 	  }
 
 export class GraphBuildError extends Error {
+	override readonly name = 'GraphBuildError'
+	readonly code = 'graph_build_failed'
 	public readonly issues: readonly GraphBuildIssue[]
 
 	constructor(issues: readonly GraphBuildIssue[]) {
@@ -46,14 +48,14 @@ export class GraphBuildError extends Error {
 		return this.issues
 			.map((issue) => {
 				switch (issue.kind) {
-					case 'InvalidDeclaration':
-						return `[InvalidDeclaration] ${showHandle(issue.nodeKey)} | ${issue.message}`
-					case 'TokenConflict':
-						return `[TokenConflict] ${showHandle(issue.token)} | owners: ${issue.owners.map(showHandle).join(', ')}`
-					case 'MissingDependency':
-						return `[MissingDependency] ${showHandle(issue.nodeKey)} -> ${showHandle(issue.token)}`
-					case 'CircularDependency':
-						return `[CircularDependency] ${issue.chain.map(showHandle).join(' -> ')}`
+					case 'invalid_declaration':
+						return `[invalid_declaration] ${showHandle(issue.nodeKey)} | ${issue.message}`
+					case 'token_conflict':
+						return `[token_conflict] ${showHandle(issue.token)} | owners: ${issue.owners.map(showHandle).join(', ')}`
+					case 'missing_dependency':
+						return `[missing_dependency] ${showHandle(issue.nodeKey)} -> ${showHandle(issue.token)}`
+					case 'circular_dependency':
+						return `[circular_dependency] ${issue.chain.map(showHandle).join(' -> ')}`
 				}
 			})
 			.join('\n')

@@ -37,10 +37,15 @@ const unsafeInteger = Symbol('unsafe YAML integer')
 
 /** A value constructor can discover a problem after parsing. Retain its path for source lookup. */
 export class YamlValueError extends TypeError {
+	override readonly name = 'YamlValueError'
+	readonly code = 'invalid_yaml_value'
 	readonly path: (string | number)[] = []
 }
 
-export class YamlDocumentSizeError extends RangeError {}
+export class YamlDocumentSizeError extends RangeError {
+	override readonly name = 'YamlDocumentSizeError'
+	readonly code = 'yaml_document_too_large'
+}
 
 class Attachment {
 	constructor(

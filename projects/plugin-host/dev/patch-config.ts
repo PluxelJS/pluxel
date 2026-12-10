@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
-	findPlugins,
+	findPluginSources,
 	inspectPlugin,
 	patchDeploymentConfig,
 	readDeploymentFile,
@@ -36,7 +36,7 @@ if (!path || targets.length === 0)
 const root = fileURLToPath(new URL('..', import.meta.url))
 const file = await readDeploymentFile(path)
 const changes: DeploymentConfigPatch[] = []
-for (const plugin of await findPlugins(targets, { root })) {
+for (const plugin of await findPluginSources(targets, { root })) {
 	const { data } = await inspectPlugin(plugin, { include: ['config'] })
 	console.log(plugin.reference, sourcePosition(plugin.declaration))
 	for (const { schema } of complete(data.sections.config).declarations)

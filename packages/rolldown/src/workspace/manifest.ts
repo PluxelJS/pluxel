@@ -1,13 +1,28 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { resolve } from 'pathe'
-import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs'
+import { access } from 'node:fs/promises'
+import { dirname, resolve } from 'pathe'
+import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs.ts'
 import type { WorkspacePackageJson } from './package-json'
 
-export async function safeReadManifest(dir: string): Promise<WorkspacePackageJson | undefined> {
-	return await safeReadManifestWithFs(dir, nodeWorkspaceFs)
+/** Locate the package owning a directory. Manifest contents are validated by the caller. */
+export async function findNearestPackageJson(startDirectory: string): Promise<string | undefined> {
+	let directory = resolve(startDirectory)
+	while (true) {
+		const candidate = resolve(directory, 'package.json')
+		try {
+			await access(candidate)
+			return candidate
+		} catch (cause) {
+			if (!(cause instanceof Error && 'code' in cause && cause.code === 'ENOENT'))
+				throw new Error(`Cannot locate package manifest ${candidate}`, { cause })
+		}
+		const parent = dirname(directory)
+		if (parent === directory) return undefined
+		directory = parent
+	}
 }
 
-export async function safeReadManifestWithFs(
+export async function safeReadManifest(
 	dir: string,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<WorkspacePackageJson | undefined> {
@@ -30,11 +45,7 @@ export async function safeReadManifestWithFs(
 	}
 }
 
-export function manifestPathFor(dir: string): string | undefined {
-	return manifestPathForWithFs(dir, nodeWorkspaceFs)
-}
-
-export function manifestPathForWithFs(
+export function manifestPathFor(
 	dir: string,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): string | undefined {

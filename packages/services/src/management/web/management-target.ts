@@ -3,8 +3,15 @@ import type {
 	HostPendingDeployment,
 	HostPolicyPatch,
 	HostPolicyResetTarget,
+	RuntimeUpdateSnapshot,
 } from '@pluxel/host'
-import { type RuntimeUpdateSnapshot } from '@pluxel/host/internal/protocol'
+import type {
+	PluginControlFileChunk,
+	PluginControlFileRequest,
+	PluginControlManifestIndex,
+	PluginControlManifestRequest,
+	ScriptControlResponse,
+} from '@pluxel/host/script-control'
 import {
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
@@ -17,11 +24,7 @@ import {
 	type SecurityOverview,
 	type VaultProvisionWireChange,
 } from './security'
-import {
-	type LogFilter,
-	type LogRangeResult,
-	type LogStreamMeta,
-} from '@pluxel/core/logging/protocol'
+import { type LogFilter, type LogRangeResult, type LogStreamMeta } from '@pluxel/core/logging'
 import {
 	type ManagedInputMutationOptions,
 	type ForkMutationOptions,
@@ -49,13 +52,6 @@ import {
 	type VaultKeyPair,
 } from './protocol'
 import type { VaultAdminState } from '@pluxel/core/vault'
-import type {
-	PluginControlManifestIndex,
-	PluginControlManifestRequest,
-	PluginControlFileRequest,
-	PluginControlFileChunk,
-} from '@pluxel/host/internal/agent/runtime'
-import type { ScriptControlResponse } from '@pluxel/host/internal/agent/transport'
 
 export type RuntimeLogStreamsIndex = Readonly<{ streams: readonly LogStreamMeta[] }>
 
@@ -86,7 +82,7 @@ export interface RuntimeSubscriptionTarget extends RpcTarget {}
  * DTO methods return validated data snapshots. Large config DTOs travel as bounded byte streams.
  * Subscription methods return owned resources.
  */
-export interface RuntimeManagementTarget extends RpcTarget {
+export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 	describeDto: () => RuntimeMeta | Promise<RuntimeMeta>
 	runtimeUpdateDto: () => RuntimeUpdateSnapshot | null
 	followRuntimeUpdates: (

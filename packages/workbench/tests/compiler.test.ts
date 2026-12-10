@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import {
+	PluginArtifactCompiler,
 	WorkbenchArtifactCoordinator,
 	WorkbenchArtifactService,
 	WorkbenchContentArtifactService,
@@ -30,11 +31,11 @@ const producerBuildMocks = vi.hoisted(() => ({
 	),
 }))
 
-vi.mock('@pluxel/rolldown/vite/workbench-ui', () => ({
+vi.mock('@pluxel/rolldown/internal/workbench-ui', () => ({
 	buildWorkbenchFederationProducer: producerBuildMocks.buildWorkbenchFederationProducer,
 }))
 
-import { PluginArtifactCompiler, workbenchArtifacts } from '@pluxel/workbench/vite'
+import { workbenchArtifacts } from '@pluxel/workbench/vite'
 import { workbenchService } from '@pluxel/workbench/service'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 import { createHost } from '@pluxel/host'

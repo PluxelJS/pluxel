@@ -15,7 +15,7 @@ import { triggerFormEvents, type RendererProps, type ScalarRenderers } from '../
 import { hasProtectedValue } from './fieldProtection'
 import { ScalarRenderersContext } from './fieldRendererContext'
 
-export const webRenderers = Object.freeze({
+export const defaultScalarRenderers = Object.freeze({
 	string: StringField,
 	number: NumberField,
 	boolean: BooleanField,
@@ -81,19 +81,19 @@ function renderControl(props: RendererProps, renderers: ScalarRenderers | undefi
 		case 'secret':
 			return <SecretField {...props} node={node} />
 		case 'string': {
-			const Control = renderers?.string ?? webRenderers.string
+			const Control = renderers?.string ?? defaultScalarRenderers.string
 			return <Control {...props} node={node} />
 		}
 		case 'number': {
-			const Control = renderers?.number ?? webRenderers.number
+			const Control = renderers?.number ?? defaultScalarRenderers.number
 			return <Control {...props} node={node} />
 		}
 		case 'boolean': {
-			const Control = renderers?.boolean ?? webRenderers.boolean
+			const Control = renderers?.boolean ?? defaultScalarRenderers.boolean
 			return <Control {...props} node={node} />
 		}
 		case 'picklist': {
-			const Control = renderers?.picklist ?? webRenderers.picklist
+			const Control = renderers?.picklist ?? defaultScalarRenderers.picklist
 			return <Control {...props} node={node} />
 		}
 		case 'array':

@@ -62,7 +62,7 @@ export class SummaryPlugin extends BasePlugin {
 
 ## 检查与修复
 
-应用与插件脚手架用 `vp run check` 检查，`vp run fix` 修复，`vp run verify` 包含相同的只读检查。应用根用 `pluxel lint --workspace` 检查公开导出含 `@pluxel/hmr` 的成员，使用其他源码条件的插件可显式指定 `--root`。
+应用与插件脚手架用 `vp run check` 检查，`vp run fix` 修复，`vp run verify` 包含相同的只读检查。应用根用 `pluxel lint --workspace` 检查应用源码和公开导出含 `@pluxel/hmr` 的插件包，使用其他源码条件的插件可显式指定 `--root`。
 
 `workspace setup` 保留已有项目的 scripts。升级后，旧插件模板的 `check` 可改为 `pluxel lint && vp check`，`fix` 可改为 `pluxel lint --fix && vp check --fix`。应用根在两条 `pluxel lint` 命令中加上 `--workspace`，保留项目已有的检查。
 
@@ -73,7 +73,7 @@ vp exec pluxel lint
 vp exec pluxel lint --fix
 ```
 
-`lint` 先执行作者规则，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出规则 ID、声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。
+`lint` 先执行源码规则，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出规则 ID、声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。[源码规则与分组设置](../reference/oxlint.md)
 
 源码修复包括缺失的装饰器、只用于可选引用的类型导入、配置重复默认值和结构化日志字段。另可修复可确定的外部插件 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
 
@@ -104,11 +104,11 @@ vp exec pluxel lint --fix
 需要直接定制 tsdown 时，从同一个包根使用预设。它与 CLI 执行相同的预检、目标审计和制品声明核对。
 
 ```ts
-import { pluginPackage } from '@pluxel/rolldown/build'
+import { pluginPackage } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
-	...pluginPackage({ root: import.meta.dirname }),
+	plugins: [pluginPackage()],
 	entry: { index: './src/index.ts' },
 })
 ```

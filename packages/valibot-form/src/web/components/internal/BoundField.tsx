@@ -1,15 +1,15 @@
 import { memo, useContext, useId, type ReactNode } from 'react'
 import type { AnyFieldApi } from '@tanstack/react-form'
 import type { FieldNode } from '../../../core/fields'
-import { useAutoFormCtx } from './formContext'
-import type { FieldError, RendererProps } from '../renders/types'
+import { useAutoFormContext } from './formContext'
+import type { FormFieldError, RendererProps } from '../renders/types'
 import { FieldRenderer } from './FieldRenderer'
 import { UnionSelectionContext } from './unionSelectionContext'
-import { fieldName, readPath, writePath, type FieldPath } from './fieldPath'
+import { fieldName, readPath, writePath, type FormFieldPath } from './fieldPath'
 
 export interface BoundFieldProps {
 	node: FieldNode
-	path: FieldPath
+	path: FormFieldPath
 	disabled?: boolean
 	readOnly?: boolean
 	/** Structural controls such as a union discriminator own their transition. */
@@ -18,7 +18,7 @@ export interface BoundFieldProps {
 }
 
 function BoundFieldImpl(props: BoundFieldProps) {
-	const { form } = useAutoFormCtx()
+	const { form } = useAutoFormContext()
 	if (props.node.meta.hidden) return null
 	const name = fieldName(props.path)
 	if (name === undefined) return <LiteralField {...props} />
@@ -55,7 +55,7 @@ function BoundControl({ field, ...props }: BoundFieldProps & { field: AnyFieldAp
 	const { node, path, children } = props
 	const disabled = Boolean(props.disabled || node.meta.disabled)
 	const readOnly = Boolean(props.readOnly || node.meta.readOnly)
-	const errors = field.state.meta.errors as FieldError[]
+	const errors = field.state.meta.errors as FormFieldError[]
 	const locked = disabled || readOnly
 	const descriptionId = scalarDescriptionId(node, id)
 	const errorId = `${id}-errors`
@@ -126,7 +126,7 @@ function BoundControl({ field, ...props }: BoundFieldProps & { field: AnyFieldAp
  * ancestor. Do not register a misleading field name; server issues use the summary.
  */
 function LiteralField(props: BoundFieldProps) {
-	const { form } = useAutoFormCtx()
+	const { form } = useAutoFormContext()
 	const initializeUnion = useContext(UnionSelectionContext)
 	const id = useId()
 	let prefixLength = props.path.length - 1

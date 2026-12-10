@@ -10,7 +10,7 @@ import type {
 	WorkbenchReadyFederatedLayoutEntry,
 	WorkbenchSessionApi,
 } from '@pluxel/workbench/client'
-import type { WorkbenchViewHostHandle } from '@pluxel/workbench/federation'
+import type { WorkbenchViewShellHandle } from '@pluxel/workbench/federation'
 import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'
 import { RpcTarget, type RpcStub } from 'capnweb'
 import { Actions } from 'flexlayout-react'
@@ -34,7 +34,7 @@ import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 
 const fixture = vi.hoisted(() => ({
 	client: {} as Record<string, unknown>,
-	hosts: [] as WorkbenchViewHostHandle[],
+	hosts: [] as WorkbenchViewShellHandle[],
 	nodes: [] as PluginNodeAddress[],
 	navigation: undefined as WorkbenchNavigationContextValue | undefined,
 	createInstance: vi.fn(),
@@ -46,8 +46,8 @@ vi.mock('@pluxel/workbench/federation', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@pluxel/workbench/federation')>()
 	return {
 		...actual,
-		createWorkbenchViewHost(input: Parameters<typeof actual.createWorkbenchViewHost>[0]) {
-			const host = actual.createWorkbenchViewHost(input)
+		createWorkbenchViewShell(input: Parameters<typeof actual.createWorkbenchViewShell>[0]) {
+			const host = actual.createWorkbenchViewShell(input)
 			fixture.hosts.push(host)
 			return host
 		},
@@ -149,7 +149,7 @@ beforeEach(() => {
 		policy: { get: vi.fn(), validate: vi.fn(), patch: vi.fn(), reset: vi.fn() },
 		deployment: {
 			status: vi.fn(async () => ({ readonly: false })),
-			previewPendingPolicy: vi.fn(),
+			previewPendingDeployment: vi.fn(),
 			reload: vi.fn(),
 		},
 		config: {
@@ -186,7 +186,7 @@ beforeEach(() => {
 				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey: vi.fn(),
-				generateDeployKey: vi.fn(),
+				generateVaultDeployKey: vi.fn(),
 				setDeployRecipients: vi.fn(),
 				rotateDataKey: vi.fn(),
 				rotateHostKey: vi.fn(),

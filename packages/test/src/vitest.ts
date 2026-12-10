@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite, type PluxelLintGroups } from '@pluxel/rolldown/vite'
 import { mergeConfig, type ViteUserConfig } from 'vitest/config'
 
 /**
@@ -13,6 +13,8 @@ export type PluxelVitestToolchainConfig = Readonly<{
 	include?: string | readonly string[]
 	/** Exclude patterns for Pluxel semantic lowering and config extraction. */
 	exclude?: string | readonly string[]
+	/** Override declared lint groups for this test config. Defaults to the package manifest. */
+	lint?: PluxelLintGroups
 	/**
 	 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
 	 *
@@ -149,7 +151,7 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	const merged = mergeConfig(base, rest as ViteUserConfig) as ViteUserConfig
 	const toolchainPlugins: NonNullable<ViteUserConfig['plugins']> = [
 		...asPluginArray(toolchain.prePlugins),
-		pluxel({ include, exclude, database: true }),
+		pluxelVite({ include, exclude, database: true, lint: toolchain.lint }),
 	]
 
 	// Keep Pluxel resolution deterministic: internal packages use @pluxel/source,

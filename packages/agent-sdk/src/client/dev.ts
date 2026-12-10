@@ -15,11 +15,9 @@ import {
 import type {
 	PluginControlManifestRequest,
 	PluginControlFileRequest,
-} from '@pluxel/host/internal/agent/runtime'
-import type {
 	ScriptControlClient,
-	ScriptConnectionTarget,
-} from '@pluxel/host/internal/agent/transport'
+} from '@pluxel/host/script-control'
+import type { ScriptConnectionTarget } from '@pluxel/host/internal/agent/transport'
 
 const PROTOCOL = SCRIPT_PROTOCOL
 const MAX_INSTANCES = 128
@@ -59,6 +57,7 @@ type DevErrorDetails = Readonly<{
 }>
 
 export class DevClientError extends Error {
+	override readonly name = 'DevClientError'
 	readonly runId?: string
 	readonly requestHash?: string
 	readonly context?: DevErrorContext

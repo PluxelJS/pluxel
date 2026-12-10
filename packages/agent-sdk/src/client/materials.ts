@@ -32,11 +32,13 @@ import {
 	ScriptExecutionError,
 	parsePluginControlManifestIndex,
 	parsePluginControlFileChunk,
-	type PluginControlManifestIndex,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-	type PluginControlFileChunk,
 } from '@pluxel/host/internal/agent/runtime'
+import type {
+	PluginControlManifestIndex,
+	PluginControlManifestRequest,
+	PluginControlFileRequest,
+	PluginControlFileChunk,
+} from '@pluxel/host/script-control'
 
 type PluginDefinitionAddress = PluginControlManifest['definitions'][number]['definition']
 const definitionKey = (definition: PluginDefinitionAddress) => encodeControlData(definition)
@@ -71,7 +73,7 @@ const sha256 = (content: string | Uint8Array) => createHash('sha256').update(con
 const failure = (code: string, message: string) => new ScriptExecutionError(code, message)
 
 /** Download an immutable snapshot completely before changing the tool-owned import pointer. */
-export async function syncPluginControl(
+export async function syncControl(
 	options: ControlSyncSelection &
 		Readonly<{ source: ControlMaterialSource; out: string; signal?: AbortSignal }>,
 ): Promise<ControlSyncResult> {

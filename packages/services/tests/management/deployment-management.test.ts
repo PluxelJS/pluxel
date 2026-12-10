@@ -15,7 +15,7 @@ import * as v from 'valibot'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { managementHttp } from '../../src/management/http'
-import { management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
 import { ScriptCliAuthentication, SCRIPT_TEST_PASSWORD } from './fixtures/script-cli-auth'
 import { createManagementTls } from './fixtures/management-tls'
 
@@ -112,7 +112,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			.replace('    config:', '    autoStart: true\n    config:')
 			.replace('count: 1', 'count: 5')
 		files.set(key, changed)
-		const preview = await client.deployment.previewPendingPolicy()
+		const preview = await client.deployment.previewPendingDeployment()
 		expect(preview).toMatchObject({
 			policy: ['autoStart'],
 			policyChanges: [{ path: ['pluginNodes', reference, 'autoStart'], after: true }],
@@ -126,7 +126,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 			document: { state: 'pending-policy' },
 		})
 		await using script = createScriptScope({ ctx: host.ctx })
-		const latest = await script.sdk.deployment.previewPendingPolicy()
+		const latest = await script.sdk.deployment.previewPendingDeployment()
 		if (!latest) throw new Error('Expected newer pending deployment')
 		expect(await client.deployment.reload(latest.revision)).toMatchObject({
 			ok: true,
@@ -135,7 +135,7 @@ it('round-trips a large attachment and adopts the exact previewed revision throu
 				policyChanged: true,
 				changedNodes: [owner],
 				applications: [{ owner, application: 'deferred' }],
-				report: { runtimeStateRevision: expect.any(Number) },
+				report: { policyRevision: expect.any(Number) },
 			},
 		})
 		expect(await script.sdk.deployment.status()).toMatchObject({ document: { state: 'confirmed' } })

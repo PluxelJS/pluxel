@@ -87,7 +87,7 @@ export const newCommand = define({
 			if (plan.existing.length > 0 && plan.overwrite.length === 0) {
 				if (!interactive) {
 					throw scaffoldError(
-						'TARGET_CONFLICT',
+						'target_conflict',
 						`Target contains existing files:\n${plan.existing.join('\n')}\nUse --force to overwrite.`,
 					)
 				}
@@ -116,7 +116,7 @@ export const newCommand = define({
 				} catch (error) {
 					if (installSpinner) installSpinner.stop('Failed.')
 					throw scaffoldError(
-						'INSTALL_FAILED',
+						'install_failed',
 						`Dependency installation failed in ${plan.targetDir}. Generated files remain in place.`,
 						error,
 					)
@@ -216,7 +216,7 @@ async function ensureTemplateInput(explicit?: string): Promise<string | undefine
 	const templates = listBundledTemplates()
 	if (templates.length === 0) {
 		throw scaffoldError(
-			'TEMPLATE_NOT_FOUND',
+			'template_not_found',
 			'No bundled templates were found in this CLI package.',
 		)
 	}

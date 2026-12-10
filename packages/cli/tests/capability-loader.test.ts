@@ -69,7 +69,7 @@ describe('official capability loader', () => {
 		})
 
 		const loaded = loadOfficialCapability('rolldown-build', { cwd: root })
-		await expect(loaded).rejects.toMatchObject({ code: 'PLUXEL_CAPABILITY_OWNER_MISSING' })
+		await expect(loaded).rejects.toMatchObject({ code: 'pluxel_capability_owner_missing' })
 		await expect(loaded).rejects.toBeInstanceOf(OfficialCapabilityError)
 	})
 
@@ -88,7 +88,7 @@ describe('official capability loader', () => {
 			cwd: missingSubpath,
 		})
 		await expect(missingSubpathLoad).rejects.toMatchObject({
-			code: 'PLUXEL_CAPABILITY_SUBPATH_MISSING',
+			code: 'pluxel_capability_subpath_missing',
 		})
 		await expect(missingSubpathLoad).rejects.toBeInstanceOf(OfficialCapabilityError)
 
@@ -101,7 +101,7 @@ describe('official capability loader', () => {
 			}),
 		)
 		const failedImport = loadOfficialCapability('rolldown-build', { cwd: importFailure })
-		await expect(failedImport).rejects.toMatchObject({ code: 'PLUXEL_CAPABILITY_IMPORT_FAILED' })
+		await expect(failedImport).rejects.toMatchObject({ code: 'pluxel_capability_import_failed' })
 		await expect(failedImport).rejects.toBeInstanceOf(OfficialCapabilityError)
 	})
 })

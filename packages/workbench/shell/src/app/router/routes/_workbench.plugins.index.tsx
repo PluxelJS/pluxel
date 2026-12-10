@@ -466,7 +466,7 @@ export function PluginsOperationsView({
 		() => overview.overview?.status.statuses ?? [],
 		[overview.overview?.status.statuses],
 	)
-	const statePolicy = overview.overview?.statePolicy
+	const deploymentPolicy = overview.overview?.policy
 
 	const rows = useMemo(
 		() =>
@@ -474,7 +474,7 @@ export function PluginsOperationsView({
 				const presentation = describePluginStatus(plugin, locale)
 				const definition = describePluginDefinition(plugin.address.definition, locale)
 				const execution = describePluginExecution(plugin.execution, locale)
-				const autoStartPolicy = readPluginPolicyTarget(statePolicy, {
+				const autoStartPolicy = readPluginPolicyTarget(deploymentPolicy, {
 					field: 'autoStart',
 					node: plugin.address,
 				})
@@ -500,7 +500,7 @@ export function PluginsOperationsView({
 					haystack,
 				}
 			}),
-		[locale, statePolicy, statuses],
+		[locale, deploymentPolicy, statuses],
 	)
 
 	const counts = useMemo(() => {
@@ -638,13 +638,13 @@ export function PluginsOperationsView({
 		() =>
 			selectedPlugins.filter((plugin) =>
 				Boolean(
-					readPluginPolicyTarget(statePolicy, {
+					readPluginPolicyTarget(deploymentPolicy, {
 						field: 'autoStart',
 						node: plugin.address,
 					})?.canWrite,
 				),
 			),
-		[selectedPlugins, statePolicy],
+		[selectedPlugins, deploymentPolicy],
 	)
 
 	const allVisibleSelected =
@@ -763,7 +763,7 @@ export function PluginsOperationsView({
 	}
 
 	const runBatchAutoStart = async (autoStart: boolean) => {
-		if (!management || !queryClient || !statePolicy || writableAutoStartSelected.length === 0)
+		if (!management || !queryClient || !deploymentPolicy || writableAutoStartSelected.length === 0)
 			return
 		const targets = writableAutoStartSelected
 		setBatchBusy(true)
@@ -772,7 +772,7 @@ export function PluginsOperationsView({
 				management,
 				queryClient,
 				targets.map(({ address }) => ({ address, autoStart })),
-				statePolicy.managedRevision,
+				deploymentPolicy.managedRevision,
 			)
 			if (batch.ok) {
 				notifyAndRecord({
@@ -818,8 +818,8 @@ export function PluginsOperationsView({
 	}
 
 	const toggleAutoStart = async (plugin: PluginStatusEntry, nextChecked: boolean) => {
-		if (!management || !queryClient || !statePolicy) return
-		const policy = readPluginPolicyTarget(statePolicy, {
+		if (!management || !queryClient || !deploymentPolicy) return
+		const policy = readPluginPolicyTarget(deploymentPolicy, {
 			field: 'autoStart',
 			node: plugin.address,
 		})
@@ -830,7 +830,7 @@ export function PluginsOperationsView({
 				management,
 				queryClient,
 				[{ address: plugin.address, autoStart: nextChecked }],
-				statePolicy.managedRevision,
+				deploymentPolicy.managedRevision,
 			)
 			if (result.ok === false) {
 				notifyAndRecord(
@@ -1087,7 +1087,10 @@ export function PluginsOperationsView({
 							variant="default"
 							loading={batchBusy}
 							disabled={
-								!management || !statePolicy || writableAutoStartSelected.length === 0 || batchBusy
+								!management ||
+								!deploymentPolicy ||
+								writableAutoStartSelected.length === 0 ||
+								batchBusy
 							}
 							onClick={() => void runBatchAutoStart(true)}
 						>
@@ -1098,7 +1101,10 @@ export function PluginsOperationsView({
 							variant="default"
 							loading={batchBusy}
 							disabled={
-								!management || !statePolicy || writableAutoStartSelected.length === 0 || batchBusy
+								!management ||
+								!deploymentPolicy ||
+								writableAutoStartSelected.length === 0 ||
+								batchBusy
 							}
 							onClick={() => void runBatchAutoStart(false)}
 						>
@@ -1338,7 +1344,7 @@ export function PluginsOperationsView({
 										const isRunning = plugin.lifecycleState === 'running'
 										const canControl = Boolean(management && plugin.availability === 'available')
 										const canWriteAutoStart = Boolean(
-											management && queryClient && statePolicy && autoStartPolicy?.canWrite,
+											management && queryClient && deploymentPolicy && autoStartPolicy?.canWrite,
 										)
 										const isAutoStartBusy = autoStartBusyRoute === plugin.route
 										const sourceHint = autoStartSourceLabel(autoStartPolicy?.source, locale)

@@ -32,7 +32,7 @@ export type WorkbenchOpenableEntry = WorkbenchDefinedEntry &
 		kind: 'view' | 'attachment-placement' | 'content'
 	}>
 
-export type LocalWorkbenchEntryOptions<Entry extends WorkbenchOpenableEntry> = Readonly<{
+export type WorkbenchLocalEntryOptions<Entry extends WorkbenchOpenableEntry> = Readonly<{
 	target: PluginNodeAddress
 	entry: Entry
 	principal: WorkbenchPrincipal
@@ -85,7 +85,7 @@ type OpenedWorkbenchContentValue<Slots extends WorkbenchContentSlotMap> = keyof 
 	? OpenedWorkbenchStaticContentValue
 	: OpenedWorkbenchInteractiveContentValue
 
-export type OpenedLocalWorkbenchEntry<Entry extends WorkbenchOpenableEntry> =
+export type WorkbenchOpenedLocalEntry<Entry extends WorkbenchOpenableEntry> =
 	Entry extends Readonly<{ kind: 'view' }>
 		? OpenedLocalWorkbenchLease<OpenedWorkbenchViewValue<Entry>>
 		: Entry extends Readonly<{ kind: 'attachment-placement' }>
@@ -102,8 +102,8 @@ export type OpenedLocalWorkbenchEntry<Entry extends WorkbenchOpenableEntry> =
 /** Opens a published entry using a local session. The caller owns the returned disposable handle. */
 export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpenableEntry>(
 	backend: WorkbenchHost,
-	options: LocalWorkbenchEntryOptions<Entry>,
-): Promise<OpenedLocalWorkbenchEntry<Entry>> {
+	options: WorkbenchLocalEntryOptions<Entry>,
+): Promise<WorkbenchOpenedLocalEntry<Entry>> {
 	const { target, signal } = options
 	signal?.throwIfAborted()
 	const metadata = readWorkbenchDescriptor(options.entry)
@@ -205,7 +205,7 @@ export async function openLocalWorkbenchEntry<const Entry extends WorkbenchOpena
 			return Object.freeze({
 				...value,
 				[Symbol.dispose]: dispose,
-			}) as OpenedLocalWorkbenchEntry<Entry>
+			}) as WorkbenchOpenedLocalEntry<Entry>
 		})()
 		return await Promise.race([pending, aborted])
 	} catch (error) {

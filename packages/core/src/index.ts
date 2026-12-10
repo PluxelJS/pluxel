@@ -11,20 +11,19 @@ export {
 	type CallContextKey,
 	type CallContextEntry,
 } from './internal/call-context'
-export type { ContextLogger } from './logger/LoggerService'
+export type { ContextLogger } from './logging/LoggerService'
 export { StateError } from './state/error'
 export type {
 	StateService,
 	StateInitial,
 	OpenStateOptions,
 	StateHostService,
-	StateOptions,
+	StateConfig,
 	StateIdentity,
 	StateStatus,
 } from './state/types'
-export type { HostDocumentStorage } from './storage/documents'
 export { OutboundHttpError, type OutboundHttpErrorCode } from './http/admission'
-export type { OutboundFetch, OutboundHttpOptions, OutboundHttpRecords } from './http/types'
+export type { OutboundFetch, OutboundHttpConfig, OutboundHttpRecords } from './http/types'
 
 export {
 	ContextServiceMissingError,
@@ -119,8 +118,8 @@ export type {
 	RuntimeUpdateCommitSummary,
 } from './plugins'
 
-export { PASS, type ChainResult, type EvtChannel } from './services'
-export type { Events, EventsService, EventsServiceConfig } from './services'
+export { PASS, type ChainResult, type EventChannel } from './services'
+export type { Events, EventsService, EventsConfig } from './services'
 export type { Cleanup, DisposableLike, Effects, EffectsScope } from './services'
 
 export {
@@ -133,10 +132,8 @@ export { defineServiceRef } from './services/definition'
 export type { ServiceDefinitionAddress } from './services/definition'
 
 export {
-	CONFIG_SCHEMA,
 	secret,
 	type CompositeConfigSchema,
-	type ConfigSchemaCarrier,
 	type SecretInput,
 	type SecretSchema,
 } from './services/config/secret'

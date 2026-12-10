@@ -17,6 +17,7 @@ export default defineConfig({
 		embedded: './src/embedded.ts',
 		cloudflare: './src/cloudflare.ts',
 		environment: './src/environment.ts',
+		'script-control': './src/script-control.ts',
 		sources: './src/sources.ts',
 		index: './src/index.ts',
 		internal: './src/internal.ts',

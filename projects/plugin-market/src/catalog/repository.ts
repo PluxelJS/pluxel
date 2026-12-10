@@ -27,7 +27,7 @@ export async function observeRepository(
 	const owner = repositoryOwner(repository)
 	if (!owner)
 		throw new MarketError(
-			'repository-provider-unsupported',
+			'repository_provider_unsupported',
 			'Repository observations currently support GitHub repositories only',
 			422,
 		)
@@ -47,7 +47,7 @@ export async function observeRepository(
 		})
 	} catch {
 		throw new MarketError(
-			'repository-unavailable',
+			'repository_unavailable',
 			'The repository API request failed or timed out',
 			502,
 			true,
@@ -56,7 +56,7 @@ export async function observeRepository(
 	if (!response.ok) {
 		await response.body?.cancel()
 		throw new MarketError(
-			'repository-unavailable',
+			'repository_unavailable',
 			`The repository API returned HTTP ${response.status}; the previous observation is preserved`,
 			502,
 			response.status === 429 || response.status === 403 || response.status >= 500,
@@ -75,7 +75,7 @@ export async function observeRepository(
 		value.owner.login.toLowerCase() !== owner.toLowerCase()
 	)
 		throw new MarketError(
-			'invalid-repository-response',
+			'invalid_repository_response',
 			'The repository API did not return the selected repository, a valid owner, and a valid star count',
 			502,
 		)

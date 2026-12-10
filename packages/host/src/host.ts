@@ -9,8 +9,15 @@ import {
 import { captureEnv } from './input-refs'
 import { readHostCatalogProvenance } from './catalog-provenance'
 import { readHostPluginStatusOverview, type HostPluginStatusOverview } from './status'
-import { ensureFork, removeFork, type ForkEnsureResult, type ForkRemoveResult } from './forks'
-import { hostStatePatch } from './state'
+import {
+	ensureFork,
+	removeFork,
+	type HostForkEnsureOptions,
+	type HostForkEnsureResult,
+	type HostForkRemoveOptions,
+	type HostForkRemoveResult,
+} from './forks'
+import { hostGraphPolicyPatch } from './state'
 import {
 	pluginConfigGet,
 	pluginConfigValidate,
@@ -53,12 +60,12 @@ import {
 } from './catalog'
 import type { PluginApplyReport, HostOperationOptions } from './coordinator'
 import {
-	installHostStateStore,
-	requireHostStateStore,
+	installHostPolicyStore,
+	requireHostPolicyStore,
 	installPluginHostCoordinator,
 	requirePluginHostCoordinator,
 } from './install'
-import { HostStateStore } from './state-store'
+import { HostPolicyStore } from './state-store'
 import { resolveHostStoreStorage } from './document-storage'
 import { HostConfigStore } from './config-store'
 import { assertDataObject } from './config-records'
@@ -117,12 +124,12 @@ export interface PluginHost extends AsyncDisposable {
 	readonly forks: {
 		ensure(
 			fork: PluginForkNodeAddress,
-			options?: Parameters<typeof ensureFork>[2],
-		): Promise<ForkEnsureResult>
+			options?: HostForkEnsureOptions,
+		): Promise<HostForkEnsureResult>
 		remove(
 			fork: PluginForkNodeAddress,
-			options?: Parameters<typeof removeFork>[2],
-		): Promise<ForkRemoveResult>
+			options?: HostForkRemoveOptions,
+		): Promise<HostForkRemoveResult>
 	}
 	/** Idempotently publishes the initial catalog and reconciles startup policy. */
 	start(): Promise<PluginApplyReport>
@@ -195,14 +202,14 @@ export async function createResolvedHost(
 		deployment = configStorageOptions.storage
 			? new DeploymentFile(configStorageOptions.storage)
 			: undefined
-		const state = new HostStateStore(
+		const state = new HostPolicyStore(
 			ctx,
 			options.policy,
 			configStorageOptions,
 			options.declaredNodes,
 			deployment,
 		)
-		installHostStateStore(ctx, state)
+		installHostPolicyStore(ctx, state)
 		await Promise.all([state.ready, requireConfigService(ctx).ready])
 		executionBinding.bind(state.executionSnapshot())
 		await prepareCoreContext(ctx)
@@ -252,7 +259,7 @@ function createPreparedHost(
 	vaultInventory?: HostVaultInventory,
 ): PluginHost {
 	const coordinator = requirePluginHostCoordinator(ctx)
-	const policy = createHostPolicy(ctx, requireHostStateStore(ctx))
+	const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
 	let start: Promise<PluginApplyReport> | undefined
 	let closing: Promise<void> | undefined
 	let revision = initialCatalog.revision
@@ -381,8 +388,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-auto-start', node: address, autoStart }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-auto-start', node: address, autoStart }),
 				'plugin-auto-start-set',
 				mutation,
 			)
@@ -394,8 +401,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-provider-default', token, provider }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-provider-default', token, provider }),
 				'plugin-provider-default-set',
 				mutation,
 			)
@@ -408,8 +415,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-dependency-override', consumer, requirement, provider }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-dependency-override', consumer, requirement, provider }),
 				'plugin-dependency-override-set',
 				mutation,
 			)
@@ -456,7 +463,7 @@ function createPreparedHost(
 				assertOpen()
 				return reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt', reloadOptions)
 			},
-			async previewPendingPolicy(readOptions) {
+			async previewPendingDeployment(readOptions) {
 				readOptions?.signal?.throwIfAborted()
 				await startHost()
 				assertOpen()

@@ -81,7 +81,7 @@ export function VaultPanel({
 		setMessage(undefined)
 		try {
 			if (operation === 'generate') {
-				setKeyPair(await api.generateDeployKey())
+				setKeyPair(await api.generateVaultDeployKey())
 				return
 			}
 			let state: VaultAdminState | undefined

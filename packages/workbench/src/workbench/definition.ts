@@ -2,7 +2,6 @@ import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
 import type { ReadonlyStore, Subscription } from '@pluxel/core/store'
 import type { GenericSchema, GenericSchemaAsync, InferOutput } from 'valibot'
 import type { RpcTarget } from 'capnweb'
-import type { WorkbenchEntryLink } from './client-protocol.ts'
 
 import {
 	assertExactKeys,
@@ -321,6 +320,13 @@ type WorkbenchLinkKey<Definition extends AnyWorkbenchDefinition> = {
 		? never
 		: Key
 }[keyof Definition & string]
+
+/** A portable address for a declared tab or route on an exact Plugin node. A parameter route needs a concrete location. */
+export type WorkbenchEntryLink = Readonly<{
+	target: PluginNodeAddress
+	entryKey: string
+	location?: string
+}>
 
 /** A handle to one Plugin generation's published definition. */
 export interface WorkbenchPublication<Definition extends AnyWorkbenchDefinition> {

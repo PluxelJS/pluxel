@@ -71,7 +71,7 @@ function committedStatusView(ctx: Context, view: HostPluginGraphCommittedView) {
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
 		applied: view.applied,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 		sessionIntents: view.sessionIntents,

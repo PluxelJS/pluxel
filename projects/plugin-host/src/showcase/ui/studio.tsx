@@ -17,7 +17,7 @@ import {
 	Title,
 } from '@mantine/core'
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
-import type { WorkbenchHostFacade } from '@pluxel/workbench/react'
+import type { WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { useEffect, useMemo, useState } from 'react'
 import {
 	SHOWCASE_ENGINES,
@@ -64,7 +64,7 @@ function ReportStudio() {
 	)
 }
 
-function ReportStudioContent({ host }: Readonly<{ host: WorkbenchHostFacade }>) {
+function ReportStudioContent({ host }: Readonly<{ host: WorkbenchShellFacade }>) {
 	const [title, setTitle] = useState('Pluxel architecture in practice')
 	const [engine, setEngine] = useState<ShowcaseRendererKind>('echarts')
 	const [error, setError] = useState<string>()

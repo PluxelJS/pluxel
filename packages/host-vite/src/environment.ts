@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { clearOxcResolutionCache } from '@pluxel/rolldown/resolver/oxc'
+import { clearOxcResolveCache } from '@pluxel/rolldown/resolver/oxc'
 import {
 	createRunnableDevEnvironment,
 	defaultClientConditions,
@@ -34,7 +34,7 @@ export function hostEnvironment(): Plugin {
 		config(config) {
 			if (config.environments?.[HOST_VITE_ENVIRONMENT]?.dev?.createEnvironment) {
 				throw new TypeError(
-					'[host-vite] The pluxel environment is owned by host(); remove its custom createEnvironment factory',
+					'[host-vite] The pluxel environment is owned by hostVite(); remove its custom createEnvironment factory',
 				)
 			}
 			const sourceConditions =
@@ -114,7 +114,7 @@ export function registerHostSingleton(environment: DevEnvironment, file: string)
 }
 
 export function invalidateHostModuleClassifiers(server: ViteDevServer): void {
-	clearOxcResolutionCache()
+	clearOxcResolveCache()
 	// Vite caches package manifests independently of its module graph.
 	const packageCache = (server.config as unknown as { packageCache?: Map<string, unknown> })
 		.packageCache

@@ -36,7 +36,7 @@ it('drains a cleanup returned after timeout without finalizing or publishing tha
 	const timedOut = await host.commitAllowFail()
 	late.resolve(cleaned.resolve)
 	assertPluginLifecycleIssue(timedOut, LatePlugin, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'start timeout',
 	})
 	await cleaned.promise
@@ -44,7 +44,7 @@ it('drains a cleanup returned after timeout without finalizing or publishing tha
 	expect(host.get(LatePlugin)).toBeUndefined()
 })
 
-it.each(['start-failed', 'drain-failed'] as const)(
+it.each(['start_failed', 'drain_failed'] as const)(
 	'publishes a successor report for a late %s issue without rewriting the timeout report',
 	async (kind) => {
 		late = Promise.withResolvers()
@@ -53,14 +53,14 @@ it.each(['start-failed', 'drain-failed'] as const)(
 		const timedOut = await host.commitAllowFail()
 		const originalIssues = [...timedOut.lifecycleReport.issues]
 		assertPluginLifecycleIssue(timedOut, LatePlugin, {
-			kind: 'start-failed',
+			kind: 'start_failed',
 			message: 'start timeout',
 		})
 		const updated = Promise.withResolvers<CommitSummary>()
 		host.ctx.effects.defer(host.pluginService.subscribeCommitted(updated.resolve))
 
 		const error = new Error('late failure')
-		if (kind === 'start-failed') late.reject(error)
+		if (kind === 'start_failed') late.reject(error)
 		else
 			late.resolve(() => {
 				throw error
@@ -93,7 +93,7 @@ it('releases a resource returned by a Part after its owner times out', async () 
 	host.add(Index)
 	const timedOut = await host.commitAllowFail()
 	late.resolve(released.resolve)
-	assertPluginLifecycleIssue(timedOut, Index, { kind: 'start-failed', message: 'start timeout' })
+	assertPluginLifecycleIssue(timedOut, Index, { kind: 'start_failed', message: 'start timeout' })
 	await released.promise
 	expect(host.get(Index)).toBeUndefined()
 })

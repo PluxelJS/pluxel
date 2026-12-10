@@ -1,14 +1,14 @@
 import type { AnyTaggedError, Result } from 'better-result'
 import type { CommandErrorClass } from './failures'
-import type { ObjectSchema, PublishedCommandDescriptor, Schema } from './types'
+import type { CommandObjectSchema, PublishedCommandDescriptor, CommandSchema } from './types'
 
 export const commandApiMembers: unique symbol = Symbol('Command API members')
 export const executeCommandApi: unique symbol = Symbol('Execute command API')
 declare const apiTree: unique symbol
 
 export interface CommandApiDefinition {
-	readonly input: ObjectSchema
-	readonly output: Schema
+	readonly input: CommandObjectSchema
+	readonly output: CommandSchema
 	readonly errors?: readonly CommandErrorClass[]
 }
 

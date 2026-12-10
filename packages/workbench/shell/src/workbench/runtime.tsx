@@ -14,10 +14,10 @@ import {
 	type WorkbenchUnavailableFederatedLayoutEntry,
 } from '@pluxel/workbench/client'
 import {
-	createWorkbenchViewHost,
+	createWorkbenchViewShell,
 	openFederatedWorkbenchView,
-	type FederatedWorkbenchView,
-	type WorkbenchViewHostHandle,
+	type WorkbenchFederatedView,
+	type WorkbenchViewShellHandle,
 	type WorkbenchConfirmInput,
 	type WorkbenchNotificationInput,
 } from '@pluxel/workbench/federation'
@@ -71,8 +71,8 @@ type WorkbenchRuntimeContextValue = WorkbenchBrowserHost & {
 type WorkbenchFederatedEntryActivation = {
 	signal?: AbortSignal
 	appearanceDirty: boolean
-	host?: WorkbenchViewHostHandle
-	opened?: FederatedWorkbenchView
+	host?: WorkbenchViewShellHandle
+	opened?: WorkbenchFederatedView
 }
 
 type WorkbenchContentEntryActivation = {
@@ -418,7 +418,7 @@ function ReadyFederatedWorkbenchEntryView({
 				? openingWorkspace?.workbench.getDocument(openingTabId)
 				: undefined
 			let originalPresentation: { helpText?: string } | undefined
-			const host = createWorkbenchViewHost({
+			const host = createWorkbenchViewShell({
 				management,
 				locale: localeRef.current,
 				colorScheme: colorSchemeRef.current,
@@ -731,7 +731,7 @@ export function WorkbenchContentEntryView({
 }
 
 function isExpectedViewCloseError(cause: unknown): boolean {
-	if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED') {
+	if (cause instanceof WorkbenchRendererError && cause.code === 'workbench_renderer_closed') {
 		return true
 	}
 	return cause instanceof Error && cause.message === 'Workbench View host closed'

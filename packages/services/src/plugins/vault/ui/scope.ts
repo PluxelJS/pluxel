@@ -1,5 +1,5 @@
 import type { RuntimeSecurityClient } from '@pluxel/services/management/client'
-import { createWorkbenchRenderer, type WorkbenchHostFacade } from '@pluxel/workbench/react'
+import { createWorkbenchRenderer, type WorkbenchShellFacade } from '@pluxel/workbench/react'
 import { VaultWorkbench } from '../workbench.ts'
 
 export type VaultPluginOption = Readonly<{
@@ -9,12 +9,12 @@ export type VaultPluginOption = Readonly<{
 }>
 
 export const vaultScope = createWorkbenchRenderer(VaultWorkbench.overview)
-function managementOf(host: WorkbenchHostFacade) {
+function managementOf(host: WorkbenchShellFacade) {
 	if (!host.management) throw new Error('This Workbench host does not provide management access')
 	return host.management
 }
 
-export function securityOf(host: WorkbenchHostFacade): RuntimeSecurityClient {
+export function securityOf(host: WorkbenchShellFacade): RuntimeSecurityClient {
 	return managementOf(host).security
 }
 

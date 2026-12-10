@@ -201,13 +201,13 @@ export async function decodeUpload(
 		return Result.ok(await canvas.decodeImage(data, { signal }))
 	} catch (error) {
 		if (error instanceof CanvasError) {
-			if (error.code === 'INVALID_IMAGE') {
+			if (error.code === 'invalid_image') {
 				return Result.err(new ImageRejected({ reason: 'invalid_image' }))
 			}
 			if (
-				error.code === 'IMAGE_BYTES_EXCEEDED' ||
-				error.code === 'DIMENSIONS_EXCEEDED' ||
-				error.code === 'PIXELS_EXCEEDED'
+				error.code === 'image_bytes_exceeded' ||
+				error.code === 'dimensions_exceeded' ||
+				error.code === 'pixels_exceeded'
 			) {
 				return Result.err(new ImageRejected({ reason: 'too_large' }))
 			}

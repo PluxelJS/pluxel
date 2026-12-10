@@ -1,6 +1,6 @@
 import { DEFAULT_MAX_DEPTH } from 'capnweb'
 import type { AnyTaggedError } from 'better-result'
-import type { CommandErrorClass } from '../failures'
+import { isCommandReason, type CommandErrorClass } from '../failures'
 import { cloneJsonValue } from '../internal/json'
 import { isCommandFailureData, type CommandFailureData } from '../internal/result'
 import type { CommandJsonValue, ReadonlyWire } from '../types'
@@ -15,7 +15,16 @@ type DomainFailure = {
 	readonly details?: DomainDetails
 }
 
-const errorInternals = ['_tag', 'name', 'message', 'cause', 'stack', 'match', 'toJSON'] as const
+const errorInternals = [
+	'_tag',
+	'code',
+	'name',
+	'message',
+	'cause',
+	'stack',
+	'match',
+	'toJSON',
+] as const
 const privateErrorFields = new Set<string>(errorInternals)
 type DomainFields<E> = ReadonlyWire<Omit<E, (typeof errorInternals)[number] | symbol>>
 
@@ -34,7 +43,7 @@ type ProjectFailure<Reason extends string, Detail> = Omit<DomainFailure, 'reason
 		: { readonly details?: DomainDetails })
 
 /** Public wire failures declared by this command. Standard command failures are implicit. */
-export type CommandMethodFailure<Definition> = 'errors' extends keyof Definition
+export type CommandDomainFailure<Definition> = 'errors' extends keyof Definition
 	? Definition extends { readonly errors?: readonly CommandErrorClass<infer E>[] }
 		? DomainProjection<E>
 		: never
@@ -110,6 +119,7 @@ function domainFailure(
 }
 
 function projectDomainFailure(failure: AnyTaggedError): DomainFailure {
+	if (!isCommandReason(failure._tag)) throw new TypeError('Expected a snake_case domain error tag')
 	const details = Object.create(null) as Record<string, CommandJsonValue>
 	for (const key of Reflect.ownKeys(failure)) {
 		if (typeof key === 'string' && privateErrorFields.has(key)) continue
@@ -131,8 +141,7 @@ function isDomainFailure(value: unknown): value is DomainFailure {
 	const record = value as Record<string, unknown>
 	return (
 		record._tag === 'CommandDomainError' &&
-		typeof record.reason === 'string' &&
-		record.reason.length > 0 &&
+		isCommandReason(record.reason) &&
 		typeof record.message === 'string' &&
 		(record.details === undefined ||
 			(record.details !== null &&

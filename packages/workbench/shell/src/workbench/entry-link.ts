@@ -1,6 +1,5 @@
 import { formatPluginNodeReference, pluginNodeAddressEqual } from '@pluxel/core'
-import type { WorkbenchIcon } from '@pluxel/workbench'
-import type { WorkbenchEntryLink } from '@pluxel/workbench/client'
+import type { WorkbenchEntryLink, WorkbenchIcon } from '@pluxel/workbench'
 import type { WorkbenchTargetSnapshot } from './client-snapshot'
 import { buildPluginDetailHref, buildWorkbenchHref } from './paths'
 import { matchWorkbenchRoute } from '../../../src/workbench/routes'

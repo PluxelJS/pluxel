@@ -1,18 +1,18 @@
 export class HostViteClosedError extends Error {
+	override readonly name = 'HostViteClosedError'
 	readonly code = 'host_development_closed' as const
 	constructor() {
 		super('Host development session is closed')
-		this.name = 'HostViteClosedError'
 	}
 }
 
 export class HostVitePendingError extends Error {
+	override readonly name = 'HostVitePendingError'
 	readonly code = 'hmr_pending' as const
 	constructor() {
 		super(
 			'Source changes are pending. Use pluxel agent control-hmr apply and inspect the update result before running a script.',
 		)
-		this.name = 'HostVitePendingError'
 	}
 }
 

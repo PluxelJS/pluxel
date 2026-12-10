@@ -635,7 +635,7 @@ function ContentActionForm({
 	return (
 		<AutoForm
 			fields={fields}
-			formOpts={opts}
+			formOptions={opts}
 			formProps={{ 'aria-label': m['content.formAriaLabel']({ label: slot.label }, { locale }) }}
 		>
 			<Stack gap="md">

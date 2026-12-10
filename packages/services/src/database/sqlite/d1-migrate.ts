@@ -6,15 +6,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/d1'
 import { migrate } from 'drizzle-orm/d1/migrator'
-import type { DatabaseEvolution } from '../../sqlite'
+import type { Sqlite } from '../../sqlite'
 import { assertD1ForeignKeys } from './d1-foreign-keys'
 import { journalTable, ownerTable, verifyD1History } from './d1-state'
 
+export interface MigrateD1Options {
+	readonly owner: string
+	readonly migrationsFolder: string
+	readonly evolution?: Sqlite.Evolution
+}
+
 /** Run once per physical D1 database in a serialized deployment job. */
-export async function migrateD1(
-	binding: D1Database,
-	options: { owner: string; migrationsFolder: string; evolution?: DatabaseEvolution },
-): Promise<void> {
+export async function migrateD1(binding: D1Database, options: MigrateD1Options): Promise<void> {
 	const { owner, migrationsFolder, evolution = 'migrations' } = options
 	if (formatPluginNodeReference(parsePluginNodeReference(owner)) !== owner)
 		throw new TypeError(

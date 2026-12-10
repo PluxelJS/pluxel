@@ -14,7 +14,7 @@ function inspect(body: string) {
 		[
 			entry,
 			`
-			import { defineHostApplication } from '@pluxel/host/application'
+			import { defineHostApplication } from '@pluxel/host'
 			import { plugin, fromEnv, fromFile } from '@pluxel/host/bindings'
 			import { Mail } from './mail'
 			export default defineHostApplication(() => ({ ${body} }))

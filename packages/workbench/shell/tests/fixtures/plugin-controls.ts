@@ -26,7 +26,7 @@ export function appliedControl(address = controlNode()): PluginControlMutationSu
 			persistence: { status: 'unchanged' },
 			writtenFields: [],
 			catalogRevision: 1,
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 			reconciliation: [],
 			core: {
 				status: 'committed',
@@ -82,7 +82,7 @@ export function lifecycleFailedControl(
 							{
 								plugin: address,
 								phase: 'start',
-								kind: 'start-failed',
+								kind: 'start_failed',
 								message: 'database unavailable',
 								error: { name: 'Error', message: 'database unavailable' },
 							},
@@ -157,7 +157,7 @@ export function controlCatalog(
 	return {
 		plugins,
 		sections: [],
-		statePolicy: {
+		policy: {
 			readonly: false,
 			managedRevision,
 			mode: {

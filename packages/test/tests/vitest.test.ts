@@ -1,6 +1,8 @@
 import { createRequire } from 'node:module'
 import { expect, it } from 'vitest'
+import { createVitest, type Vitest } from 'vitest/node'
 import { createDiskFixture } from '@pluxel/test/fixtures'
+import { definePluxelVitestConfig, type PluxelVitestToolchainConfig } from '@pluxel/test/vitest'
 
 it('keeps external CommonJS resolution native in a worker running the Pluxel preset', async () => {
 	await using fixture = await createDiskFixture({
@@ -19,4 +21,55 @@ it('keeps external CommonJS resolution native in a worker running the Pluxel pre
 	const Pool = require('dual-format')
 	class BoundPool extends Pool {}
 	expect(new BoundPool().mode).toBe('require')
+})
+
+async function withSourceGraph(
+	lint: PluxelVitestToolchainConfig['lint'],
+	run: (vitest: Vitest) => Promise<void>,
+): Promise<void> {
+	await using fixture = await createDiskFixture({
+		src: {
+			'rendered.ts': 'logger.error(`failed ${error}`)',
+			'aliased.ts': "logger.warn('failed', { reason: error })",
+			'logtape.ts': "import { getLogger } from '@logtape/logtape'; export { getLogger }",
+			'plugin.ts':
+				"import { BasePlugin } from '@pluxel/core'; export class Missing extends BasePlugin {}",
+		},
+	})
+	const vitest = await createVitest(
+		{ root: fixture.path, watch: false },
+		definePluxelVitestConfig({ logLevel: 'silent', pluxel: { lint } }),
+	)
+	try {
+		await run(vitest)
+	} finally {
+		await vitest.close()
+	}
+}
+
+it('checks all logging rules in the Vitest source graph by default', async () => {
+	await withSourceGraph(undefined, async ({ vite }) => {
+		const { ssr } = vite.environments
+		await expect(ssr.transformRequest('/src/rendered.ts')).rejects.toThrow(
+			'[pluxel/log-no-rendered-error]',
+		)
+		await expect(ssr.transformRequest('/src/aliased.ts')).rejects.toThrow(
+			'[pluxel/log-canonical-error-prop]',
+		)
+		await expect(ssr.transformRequest('/src/logtape.ts')).rejects.toThrow(
+			'[pluxel/no-direct-logtape-get-logger]',
+		)
+	})
+})
+
+it('keeps correctness rules in the Vitest source graph when logging is disabled', async () => {
+	await withSourceGraph({ logging: false }, async ({ vite }) => {
+		const { ssr } = vite.environments
+		await expect(ssr.transformRequest('/src/rendered.ts')).resolves.toMatchObject({
+			code: expect.stringContaining('logger.error'),
+		})
+		await expect(ssr.transformRequest('/src/plugin.ts')).rejects.toThrow(
+			'[pluxel/plugin-base-class-requires-plugin-registration]',
+		)
+	})
 })

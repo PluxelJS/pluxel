@@ -7,9 +7,10 @@ import { arrayMeta, extractFormFields, formMeta, numberMeta, picklistMeta } from
 import * as v from 'valibot'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
-import { compileConfigPresentationPlanV3 } from '../../src/management/api/presenters/configPresentation'
-import { parseConfigPresentationPlanV3 } from '../../src/management/web/validation'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
+import { compileConfigPresentationPlan } from '../../src/management/api/presenters/configPresentation'
+import { parseConfigPresentationPlan } from '../../src/management/web/validation'
 
 const Connections = v.object({
 	connections: v.optional(
@@ -101,9 +102,9 @@ test('roundtrips the common field tree and keeps numeric formatting and explicit
 		intervals: v.pipe(v.array(v.number()), arrayMeta({ defaultItem: 0 })),
 	})
 	const fields = extractFormFields(schema)
-	const plan = compileConfigPresentationPlanV3([{ path: [], fieldName: 'config', schema }])
+	const plan = compileConfigPresentationPlan([{ path: [], fieldName: 'config', schema }])
 	expect(plan.sections[0]?.fields).toEqual(fields)
-	expect(parseConfigPresentationPlanV3(JSON.parse(JSON.stringify(plan)))).toEqual(plan)
+	expect(parseConfigPresentationPlan(JSON.parse(JSON.stringify(plan)))).toEqual(plan)
 	expect(() => serialize(plan)).not.toThrow()
 	expect(fields).toMatchObject([
 		{ kind: 'picklist', labels: { reader: 'Reader' }, searchable: false },
@@ -120,7 +121,7 @@ test('keeps an empty section and shows opaque declarations and seeds as read-onl
 	const schema = v.object({
 		items: v.pipe(v.array(v.string()), arrayMeta({ defaultItem: () => 'not portable' })),
 	})
-	const plan = compileConfigPresentationPlanV3([
+	const plan = compileConfigPresentationPlan([
 		{ path: [], fieldName: 'config', schema: v.strictObject({}) },
 		{ path: ['seed'], fieldName: 'config', schema },
 		{
@@ -208,11 +209,11 @@ test('compiles localized section titles and field metadata by requested locale',
 		}),
 	)
 
-	const zhPlan = compileConfigPresentationPlanV3(
+	const zhPlan = compileConfigPresentationPlan(
 		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
 		{ locale: 'zh-CN' },
 	)
-	const enPlan = compileConfigPresentationPlanV3(
+	const enPlan = compileConfigPresentationPlan(
 		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
 		{ locale: 'en' },
 	)

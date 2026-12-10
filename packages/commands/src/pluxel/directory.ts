@@ -16,10 +16,10 @@ import { Result, type AnyTaggedError } from 'better-result'
 import { CommandConfigError, CommandNotFoundError, PublicationGoneError } from '../failures'
 import { sameJsonFact } from '../internal/json'
 import type { PublishedCommandDescriptor } from '../types'
-import type { HostCommandCall } from './context'
+import type { HostCommandCallOptions } from './context'
 import type { commandDefinitionBrand } from './definition'
 
-export interface CommandTarget {
+export interface CommandAddress {
 	readonly definition: PluginDefinitionAddress
 	readonly name: string
 	readonly [commandDefinitionBrand]?: never
@@ -37,7 +37,10 @@ export interface CommandCatalogSnapshot {
 type Member = {
 	readonly descriptor: HostCommandDescriptor
 	readonly spec: object
-	execute(input: unknown, context?: HostCommandCall): Promise<Result<unknown, AnyTaggedError>>
+	execute(
+		input: unknown,
+		context?: HostCommandCallOptions,
+	): Promise<Result<unknown, AnyTaggedError>>
 }
 
 type Members = Map<string, Member>
@@ -104,9 +107,9 @@ export class CommandDirectory {
 	}
 
 	async execute(
-		target: CommandTarget,
+		target: CommandAddress,
 		input: unknown,
-		context: HostCommandCall = {},
+		context: HostCommandCallOptions = {},
 		spec?: object,
 	): Promise<Result<unknown, AnyTaggedError>> {
 		let address: PluginDefinitionAddress

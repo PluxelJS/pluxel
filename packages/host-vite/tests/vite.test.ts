@@ -12,9 +12,9 @@ import {
 	type InlineConfig,
 	type ViteDevServer,
 } from 'vite'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 
-import { host, hostSingletons } from '../src/index'
+import { hostVite, hostViteSingletons } from '../src/index'
 import { createHostModuleClassifier } from '../src/host-modules'
 import { PRODUCTION_SESSION_PLUGIN } from '../src/profile'
 import {
@@ -52,7 +52,7 @@ async function withTestViteServer<T>(
 function hostSourcePlugins(packageMode: 'development' | 'distribution' = 'development') {
 	return [
 		...(packageMode === 'distribution' ? [{ name: PRODUCTION_SESSION_PLUGIN }] : []),
-		...createPluginSourceVitePipeline({ environment: HOST_VITE_ENVIRONMENT }).plugins,
+		...createHostVitePipeline({ environment: HOST_VITE_ENVIRONMENT }).plugins,
 	]
 }
 
@@ -67,7 +67,7 @@ describe('host-vite Vite plugin stack', () => {
 				root: fixture.path,
 				configFile: false,
 				logLevel: 'silent',
-				plugins: host({ entry: './host.ts' }),
+				plugins: hostVite({ entry: './host.ts' }),
 				build: { write: false },
 			}),
 		).resolves.toBeDefined()
@@ -75,8 +75,8 @@ describe('host-vite Vite plugin stack', () => {
 
 	it('rejects unknown Host options rather than silently ignoring misspelled configuration', () => {
 		const options = { entry: 'app.ts', devConsol: true }
-		expect(() => host(options)).toThrow('[host-vite] unsupported devConsol')
-		expect(() => host({ entry: 'app.ts', onUpdateSettled: null })).toThrow(
+		expect(() => hostVite(options)).toThrow('[host-vite] unsupported devConsol')
+		expect(() => hostVite({ entry: 'app.ts', onUpdateSettled: null })).toThrow(
 			'[host-vite] onUpdateSettled must be a function',
 		)
 	})
@@ -117,7 +117,7 @@ describe('host-vite Vite plugin stack', () => {
 							expect(mod.token).toBe(native.token)
 						},
 					},
-					hostSingletons({ packages: ['@acme/services'] }),
+					hostViteSingletons({ packages: ['@acme/services'] }),
 				],
 			},
 			async (server) => {
@@ -150,7 +150,7 @@ describe('host-vite Vite plugin stack', () => {
 				'export const token = {}',
 			)
 		const packages = ['fixture-shared']
-		const singletons = hostSingletons({ packages })
+		const singletons = hostViteSingletons({ packages })
 		packages.length = 0
 		const entry = join(root, 'entry.ts')
 		const lateEntry = join(root, 'late.ts')
@@ -576,7 +576,7 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 		await withTestViteServer(
 			{
 				root: fixture.path,
-				plugins: [hostSingletons(), ...hostSourcePlugins()],
+				plugins: [hostViteSingletons(), ...hostSourcePlugins()],
 			},
 			async (server) => {
 				const { readDeclaration } = await importHostModule<{

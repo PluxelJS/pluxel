@@ -3,7 +3,7 @@ import type { AnyTaggedError } from 'better-result'
 import { assertDomainErrorClasses, CommandConfigError, type CommandErrorClass } from '../failures'
 import { commandDescription } from '../compile'
 import { preparePublishedCommand } from '../define'
-import type { CommandAnnotations, ObjectSchema, Schema, Wire } from '../types'
+import type { CommandAnnotations, CommandObjectSchema, CommandSchema, CommandWire } from '../types'
 import type { ArgvBinding } from '../argv/types'
 import {
 	compileContextFields,
@@ -17,23 +17,23 @@ export declare const commandDefinitionBrand: unique symbol
 declare const commandGroupBrand: unique symbol
 
 interface CommandSpecOptions<
-	I extends ObjectSchema,
-	O extends Schema,
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	C extends ContextSpec,
 	E extends AnyTaggedError,
 > {
 	readonly description: string
 	readonly input: I
 	readonly output: O
-	readonly cli?: ArgvBinding<Wire<NoInfer<I>>>
+	readonly cli?: ArgvBinding<CommandWire<NoInfer<I>>>
 	readonly annotations?: CommandAnnotations
 	readonly context?: ContextFields<C>
 	readonly errors?: readonly CommandErrorClass<E>[]
 }
 
 export interface CommandSpec<
-	I extends ObjectSchema,
-	O extends Schema,
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	C extends ContextSpec = {},
 	E extends AnyTaggedError = never,
 > extends CommandSpecOptions<I, O, C, E> {
@@ -41,8 +41,8 @@ export interface CommandSpec<
 }
 
 export interface CommandDef<
-	I extends ObjectSchema,
-	O extends Schema,
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	C extends ContextSpec = {},
 	E extends AnyTaggedError = never,
 > extends CommandSpecOptions<I, O, C, E> {
@@ -114,9 +114,9 @@ export function dataEntries(value: unknown, label: string): [string, unknown][] 
 }
 
 /** Define a reusable command contract. A Plugin or Part supplies its implementation during init. */
-export function commandSpec<
-	I extends ObjectSchema,
-	O extends Schema,
+export function defineCommandSpec<
+	I extends CommandObjectSchema,
+	O extends CommandSchema,
 	const C extends ContextSpec = {},
 	const Errors extends readonly CommandErrorClass[] = readonly [],
 >(
@@ -157,7 +157,12 @@ export function isCommandSpec(value: unknown): value is AnyCommandSpec {
 export function prepareCommandSpec(name: string, spec: AnyCommandSpec) {
 	const { context: _context, ...config } = spec
 	const fields = specFields.get(spec)!
-	const plan = preparePublishedCommand<ObjectSchema, Schema, CommandRun, AnyTaggedError>({
+	const plan = preparePublishedCommand<
+		CommandObjectSchema,
+		CommandSchema,
+		CommandRun,
+		AnyTaggedError
+	>({
 		...config,
 		name,
 		requiredContexts: fields.map(([, key]) => key.name),

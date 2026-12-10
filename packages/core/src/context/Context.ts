@@ -1,16 +1,16 @@
-import type { VaultServiceConfig, VaultStorageApi } from '../vault/types'
-import type { FsConfig, FsPromises, FsRequirement } from '../fs/service'
-import type { StateOptions, StateService } from '../state/types'
+import type { VaultConfig, VaultStorage } from '../vault/types'
+import type { ZenFsConfig, FsPromises, FsRequirement } from '../fs/service'
+import type { StateConfig, StateService } from '../state/types'
 import type { Context as BaseContext, RootContext as BaseRootContext } from '@pluxel/context'
-import type { ContextLogger } from '../logger/LoggerService'
+import type { ContextLogger } from '../logging/LoggerService'
 import type { EffectsScope } from '../services/effects/EffectsService'
 import type { RuntimeLogging } from '../logging/logging'
 import type { LogTapeConfig } from '../logging/config'
 import type { PluginNodeInfo } from '../plugins/runtime/PluginDefinitions'
 import type { CoreExecutionConfig } from './plugin-execution'
-import type { EventsService, EventsServiceConfig } from '../services/events/EventsService'
+import type { EventsService, EventsConfig } from '../services/events/EventsService'
 import type { Wretch } from 'wretch'
-import type { OutboundFetch, OutboundHttpOptions } from '../http/types'
+import type { OutboundFetch, OutboundHttpConfig } from '../http/types'
 
 /** Plugin-facing Context. Service installation and construction remain Host-owned. */
 export interface Context extends BaseContext<RootContext> {
@@ -37,7 +37,7 @@ export interface PluginContext extends Context {
 	/** One managed native Store per Plugin generation, shared with its Parts. */
 	readonly state: StateService
 	/** Credentials isolated to the owning Plugin node; storage initializes on the first operation. */
-	readonly vault: VaultStorageApi
+	readonly vault: VaultStorage
 	/** Native Wretch client using this generation's outbound Fetch. */
 	readonly wretch: Wretch
 	/** Fetch bound to the generation's lifetime and the Host's outbound configuration. */
@@ -48,15 +48,15 @@ export interface PluginContext extends Context {
 export interface CoreFacilitiesConfig {
 	/** Omit to leave logging unmanaged. An empty declaration selects the Core preset. */
 	logtape?: LogTapeConfig
-	events?: EventsServiceConfig
+	events?: EventsConfig
 	/** Native ZenFS mounts shared by Plugin files and state. Omitted means an isolated InMemory root. */
-	zenfs?: FsConfig
+	zenfs?: ZenFsConfig
 	/** Snapshot policy for the document storage provided by this Host. */
-	state?: StateOptions
+	state?: StateConfig
 	/** Credential backend and explicit deployment identity. Defaults to lazy encrypted storage. */
-	vault?: VaultServiceConfig
+	vault?: VaultConfig
 	/** Policy and terminal transport shared by all managed outbound clients in this Host. */
-	http?: OutboundHttpOptions
+	http?: OutboundHttpConfig
 }
 
 /** Direct Core configuration. Application Hosts select execution through Host policy. */

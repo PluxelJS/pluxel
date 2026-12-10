@@ -12,24 +12,29 @@ const require = createRequire(import.meta.url)
 const toolchainRequire = createRequire(require.resolve('@pluxel/rolldown/package.json'))
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 
-it('builds the current project through the CLI bin and preserves its input options', async () => {
-	await using fixture = await createDiskFixture({
-		'package.json': JSON.stringify({
-			name: 'pluxel-cli-build-fixture',
-			version: '1.0.0',
-			type: 'module',
-			exports: { '.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' } },
-			peerDependencies: { '@pluxel/core': '*' },
-		}),
-		'tsconfig.json': JSON.stringify({
-			compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' },
-			include: ['src'],
-		}),
-		'tsdown.config.ts': `
+it.each(['CLI', 'authored'] as const)(
+	'builds with the %s package preset and preserves input options',
+	async (preset) => {
+		const authored = preset === 'authored'
+		await using fixture = await createDiskFixture({
+			'package.json': JSON.stringify({
+				name: 'pluxel-cli-build-fixture',
+				version: '1.0.0',
+				type: 'module',
+				exports: { '.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' } },
+				peerDependencies: { '@pluxel/core': '*' },
+			}),
+			'tsconfig.json': JSON.stringify({
+				compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler' },
+				include: ['src'],
+			}),
+			'tsdown.config.ts': `
 import { appendFile } from 'node:fs/promises'
+${authored ? "import { pluginPackage } from '@pluxel/rolldown'" : ''}
 await appendFile(new URL('./config-loads.txt', import.meta.url), 'x')
 export default {
 	entry: 'src/index.ts', format: 'esm', dts: false, minify: false,
+	${authored ? 'plugins: Promise.resolve([[pluginPackage({ lint: { logging: false } })]]),' : ''}
 	inputOptions(options) {
 		return {
 			...options,
@@ -41,7 +46,7 @@ export default {
 	},
 }
 `,
-		'src/index.ts': `
+			'src/index.ts': `
 import { BasePlugin, Plugin } from '@pluxel/core'
 declare const __FIXTURE_INPUT__: string
 export const inputOverride = __FIXTURE_INPUT__
@@ -49,44 +54,47 @@ export const inputOverride = __FIXTURE_INPUT__
 @Plugin() export class FixtureConsumer extends BasePlugin {
 	constructor(readonly provider: FixtureProvider) { super() }
 }
+${authored ? "const logger = console; export function logFailure(error: Error) { logger.error('failed', { reason: error }) }" : ''}
 `,
-	})
-	const packages = resolve(fixture.path, 'node_modules/@pluxel')
-	await mkdir(packages, { recursive: true })
-	for (const name of ['rolldown', 'core']) {
-		await symlink(
-			dirname(toolchainRequire.resolve(`@pluxel/${name}/package.json`)),
-			resolve(packages, name),
-		)
-	}
-	const env = { ...process.env }
-	delete env.NODE_OPTIONS
-	delete env.NODE_PATH
-	const packageJson = resolve(fixture.path, 'package.json')
-	const original = await readFile(packageJson, 'utf8')
-	await exec(process.execPath, [bin, 'build'], {
-		cwd: resolve(fixture.path, 'src'),
-		env,
-		timeout: 60_000,
-	})
-	expect(await readFile(resolve(fixture.path, 'config-loads.txt'), 'utf8')).toBe('x')
-	const { stdout } = await exec(
-		process.execPath,
-		[
-			'--input-type=module',
-			'-e',
-			`const built = await import(process.argv[1]);
+		})
+		const packages = resolve(fixture.path, 'node_modules/@pluxel')
+		await mkdir(packages, { recursive: true })
+		for (const name of ['rolldown', 'core']) {
+			await symlink(
+				dirname(toolchainRequire.resolve(`@pluxel/${name}/package.json`)),
+				resolve(packages, name),
+			)
+		}
+		const env = { ...process.env }
+		delete env.NODE_OPTIONS
+		delete env.NODE_PATH
+		const packageJson = resolve(fixture.path, 'package.json')
+		const original = await readFile(packageJson, 'utf8')
+		await exec(process.execPath, [bin, 'build'], {
+			cwd: resolve(fixture.path, 'src'),
+			env,
+			timeout: 60_000,
+		})
+		expect(await readFile(resolve(fixture.path, 'config-loads.txt'), 'utf8')).toBe('x')
+		const { stdout } = await exec(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`const built = await import(process.argv[1]);
 console.log(JSON.stringify([built.inputOverride, built.FixtureProvider.name, built.FixtureConsumer.name]))`,
-			pathToFileURL(resolve(fixture.path, 'dist/index.mjs')).href,
-		],
-		{ cwd: fixture.path, env, timeout: 10_000 },
-	)
-	expect(JSON.parse(stdout)).toEqual(['preserved', 'FixtureProvider', 'FixtureConsumer'])
-	expect(await readFile(packageJson, 'utf8')).toBe(original)
-	expect(await readFile(resolve(fixture.path, 'dist/control/manifest.json'), 'utf8')).toContain(
-		'FixtureProvider',
-	)
-}, 90_000)
+				pathToFileURL(resolve(fixture.path, 'dist/index.mjs')).href,
+			],
+			{ cwd: fixture.path, env, timeout: 10_000 },
+		)
+		expect(JSON.parse(stdout)).toEqual(['preserved', 'FixtureProvider', 'FixtureConsumer'])
+		expect(await readFile(packageJson, 'utf8')).toBe(original)
+		expect(await readFile(resolve(fixture.path, 'dist/control/manifest.json'), 'utf8')).toContain(
+			'FixtureProvider',
+		)
+	},
+	90_000,
+)
 
 it('prepares clean types and builds two localized plugin packages in parallel', async () => {
 	const messageFormat = await readFile(

@@ -1,5 +1,5 @@
 import { validRange } from 'semver'
-import type { PluginDependencyMode } from '../../rolldown/plugins/pluginSemanticsPlugin'
+import type { PluginDependencyMode } from '../../compiler/semantics'
 import type { WorkspacePackageJson } from '../../workspace/package-json'
 import type { ManifestIssue } from '../manifest-issues'
 import type { RuleContext } from './types'

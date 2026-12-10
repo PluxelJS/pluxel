@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { cloudflare } from '@cloudflare/vite-plugin'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vite'
 
 const root = import.meta.dirname
@@ -19,6 +19,6 @@ export default defineConfig({
 			config: { main: resolve(root, 'src/worker.ts') },
 			viteEnvironment: { name: 'cloudflare' },
 		}),
-		pluxel({ root, environments: ['cloudflare'], target: 'cloudflare' }),
+		pluxelVite({ root, environments: ['cloudflare'], target: 'cloudflare' }),
 	],
 })

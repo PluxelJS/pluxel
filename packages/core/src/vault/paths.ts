@@ -16,7 +16,7 @@ export function validateKey(key: string): void {
 		[...key].some((character) => character.charCodeAt(0) < 32) ||
 		['__proto__', 'prototype', 'constructor'].includes(key)
 	)
-		throw new VaultError('INVALID_CONFIG', 'Invalid Vault record key.')
+		throw new VaultError('invalid_config', 'Invalid Vault record key.')
 }
 
 export function ownerNamespace(
@@ -31,7 +31,7 @@ export function ownerNamespace(
 export function validatePublicNamespace(name: string | undefined): void {
 	if (name === undefined) return
 	validateKey(name)
-	if (name.startsWith('$')) throw new VaultError('INVALID_CONFIG', 'Vault namespace is reserved.')
+	if (name.startsWith('$')) throw new VaultError('invalid_config', 'Vault namespace is reserved.')
 }
 
 export function namespaceFrom(ctx: PluxelContext, options?: VaultNamespaceOptions): string {

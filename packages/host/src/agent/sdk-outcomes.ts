@@ -119,11 +119,11 @@ export type ScriptErrorDetails =
 
 /** One throwing contract for SDK control operations, in-process and in execution receipts. */
 export class ScriptError extends Error {
+	override readonly name = 'ScriptError'
 	readonly details: ScriptErrorDetails
 
 	constructor(details: ScriptErrorDetails, options?: ErrorOptions) {
 		super(details.message, options)
-		this.name = 'ScriptError'
 		this.details = Object.freeze({ ...details })
 	}
 

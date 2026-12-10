@@ -40,12 +40,13 @@ export type WorkbenchResolvedPortableValue<Value> =
 		: Awaited<Value>
 
 export type WorkbenchPortableValueErrorCode =
-	| 'WORKBENCH_NON_PORTABLE_VALUE'
-	| 'WORKBENCH_PORTABLE_VALUE_TOO_DEEP'
-	| 'WORKBENCH_PORTABLE_VALUE_TOO_LARGE'
-	| 'WORKBENCH_TRANSPORT_DISPOSE_FAILED'
+	| 'workbench_non_portable_value'
+	| 'workbench_portable_value_too_deep'
+	| 'workbench_portable_value_too_large'
+	| 'workbench_transport_dispose_failed'
 
 export class WorkbenchPortableValueError extends TypeError {
+	override readonly name = 'WorkbenchPortableValueError'
 	readonly code: WorkbenchPortableValueErrorCode
 	declare readonly cause?: unknown
 
@@ -55,13 +56,12 @@ export class WorkbenchPortableValueError extends TypeError {
 		options?: Readonly<{ cause: unknown }>,
 	) {
 		super(message, options)
-		this.name = 'WorkbenchPortableValueError'
 		this.code = code
 	}
 }
 
 /** Validate a producer-owned DTO without copying, freezing, disposing, or changing its identity. */
-export function assertWorkbenchDto(
+export function assertWorkbenchPortableValue(
 	value: unknown,
 	label = 'Workbench DTO',
 ): asserts value is WorkbenchPortableValue {
@@ -69,7 +69,7 @@ export function assertWorkbenchDto(
 		validatePortable(value, new Set(), 0, { nodes: 0, text: 0 })
 	} catch (error) {
 		throw portableError(
-			error instanceof WorkbenchPortableValueError ? error.code : 'WORKBENCH_NON_PORTABLE_VALUE',
+			error instanceof WorkbenchPortableValueError ? error.code : 'workbench_non_portable_value',
 			readBoundedLabel(label),
 		)
 	}
@@ -105,7 +105,7 @@ function consumeResolvedWorkbenchValue<Value>(
 	try {
 		dispose = readOwnTransportDisposer(input)
 	} catch {
-		throw portableError('WORKBENCH_NON_PORTABLE_VALUE', boundedLabel)
+		throw portableError('workbench_non_portable_value', boundedLabel)
 	}
 
 	const objects: object[] = []
@@ -113,14 +113,14 @@ function consumeResolvedWorkbenchValue<Value>(
 	try {
 		validatePortable(input, new Set(), 0, { nodes: 0, text: 0 }, objects, dispose !== undefined)
 		if (dispose && !Reflect.deleteProperty(input as object, Symbol.dispose)) {
-			fail('WORKBENCH_NON_PORTABLE_VALUE')
+			fail('workbench_non_portable_value')
 		}
 		for (const object of objects) Object.freeze(object)
 	} catch (error) {
 		validationFailure =
 			error instanceof WorkbenchPortableValueError
 				? portableError(error.code, boundedLabel)
-				: portableError('WORKBENCH_NON_PORTABLE_VALUE', boundedLabel)
+				: portableError('workbench_non_portable_value', boundedLabel)
 	}
 
 	let disposeFailed = false
@@ -141,7 +141,7 @@ function consumeResolvedWorkbenchValue<Value>(
 		})
 	}
 	if (disposeFailed) {
-		throw portableError('WORKBENCH_TRANSPORT_DISPOSE_FAILED', boundedLabel, {
+		throw portableError('workbench_transport_dispose_failed', boundedLabel, {
 			cause: disposeFailure,
 		})
 	}
@@ -156,39 +156,39 @@ function validatePortable(
 	objects?: object[],
 	ignoreTopLevelDisposer = false,
 ): void {
-	if (++budget.nodes > MAX_TOTAL_NODES) fail('WORKBENCH_PORTABLE_VALUE_TOO_LARGE')
-	if (depth > MAX_TREE_DEPTH) fail('WORKBENCH_PORTABLE_VALUE_TOO_DEEP')
+	if (++budget.nodes > MAX_TOTAL_NODES) fail('workbench_portable_value_too_large')
+	if (depth > MAX_TREE_DEPTH) fail('workbench_portable_value_too_deep')
 	if (typeof input === 'string') {
 		consumeText(input, budget)
 		return
 	}
 	if (input === null || typeof input === 'boolean') return
 	if (typeof input === 'number') {
-		if (!Number.isFinite(input)) fail('WORKBENCH_NON_PORTABLE_VALUE')
+		if (!Number.isFinite(input)) fail('workbench_non_portable_value')
 		return
 	}
-	if (typeof input !== 'object' || ancestors.has(input)) fail('WORKBENCH_NON_PORTABLE_VALUE')
+	if (typeof input !== 'object' || ancestors.has(input)) fail('workbench_non_portable_value')
 
 	const array = Array.isArray(input)
 	const prototype = Object.getPrototypeOf(input)
 	if (
 		array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null
 	) {
-		fail('WORKBENCH_NON_PORTABLE_VALUE')
+		fail('workbench_non_portable_value')
 	}
 	assertPortableSymbols(input, ignoreTopLevelDisposer)
 	const descriptors = Object.getOwnPropertyDescriptors(input)
 	const keys = Object.keys(descriptors)
 	if (array) {
-		if (input.length > MAX_ARRAY_ITEMS) fail('WORKBENCH_PORTABLE_VALUE_TOO_LARGE')
+		if (input.length > MAX_ARRAY_ITEMS) fail('workbench_portable_value_too_large')
 		if (
 			keys.length !== input.length + 1 ||
 			keys.some((key) => key !== 'length' && !isArrayIndex(key, input.length))
 		) {
-			fail('WORKBENCH_NON_PORTABLE_VALUE')
+			fail('workbench_non_portable_value')
 		}
 	} else if (keys.length > MAX_OBJECT_FIELDS) {
-		fail('WORKBENCH_PORTABLE_VALUE_TOO_LARGE')
+		fail('workbench_portable_value_too_large')
 	}
 
 	ancestors.add(input)
@@ -198,7 +198,7 @@ function validatePortable(
 			if (!array) consumeText(key, budget)
 			const descriptor = descriptors[key]!
 			if (!('value' in descriptor) || descriptor.value === undefined || !descriptor.enumerable) {
-				fail('WORKBENCH_NON_PORTABLE_VALUE')
+				fail('workbench_non_portable_value')
 			}
 			validatePortable(descriptor.value, ancestors, depth + 1, budget, objects)
 		}
@@ -211,7 +211,7 @@ function validatePortable(
 function assertPortableSymbols(input: object, ignoreTopLevelDisposer: boolean): void {
 	for (const symbol of Object.getOwnPropertySymbols(input)) {
 		if (ignoreTopLevelDisposer && symbol === Symbol.dispose) continue
-		fail('WORKBENCH_NON_PORTABLE_VALUE')
+		fail('workbench_non_portable_value')
 	}
 }
 
@@ -227,9 +227,9 @@ function readOwnTransportDisposer(input: unknown): (() => void) | undefined {
 }
 
 function consumeText(input: string, budget: PortableBudget): void {
-	if (input.length > MAX_TEXT_LENGTH) fail('WORKBENCH_PORTABLE_VALUE_TOO_LARGE')
+	if (input.length > MAX_TEXT_LENGTH) fail('workbench_portable_value_too_large')
 	budget.text += input.length
-	if (budget.text > MAX_TOTAL_TEXT) fail('WORKBENCH_PORTABLE_VALUE_TOO_LARGE')
+	if (budget.text > MAX_TOTAL_TEXT) fail('workbench_portable_value_too_large')
 }
 
 function isArrayIndex(key: string, length: number): boolean {
@@ -264,11 +264,11 @@ function portableError(
 	options?: Readonly<{ cause: unknown }>,
 ): WorkbenchPortableValueError {
 	const message =
-		code === 'WORKBENCH_NON_PORTABLE_VALUE'
+		code === 'workbench_non_portable_value'
 			? `[workbench] ${label} contains non-portable data`
-			: code === 'WORKBENCH_PORTABLE_VALUE_TOO_DEEP'
+			: code === 'workbench_portable_value_too_deep'
 				? `[workbench] ${label} exceeds the portable data nesting limit`
-				: code === 'WORKBENCH_PORTABLE_VALUE_TOO_LARGE'
+				: code === 'workbench_portable_value_too_large'
 					? `[workbench] ${label} exceeds the portable data size limit`
 					: `[workbench] ${label} transport disposer failed`
 	return options === undefined

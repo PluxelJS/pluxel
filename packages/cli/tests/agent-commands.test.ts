@@ -321,9 +321,9 @@ throw new Error('Author module was evaluated')`,
 	})
 	const result = await run(web, [...args.slice(0, 2), '--json', ...args.slice(2)])
 	expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' })
-	const { findPlugins } = await import('@pluxel/agent-sdk')
+	const { findPluginSources } = await import('@pluxel/agent-sdk')
 	expect(JSON.parse(result.stdout)).toEqual(
-		await findPlugins(['@fixture/mail', './plugins/Search/src'], { root }),
+		await findPluginSources(['@fixture/mail', './plugins/Search/src'], { root }),
 	)
 	expect(JSON.parse(result.stdout)).toMatchObject(
 		['Mail', 'Search'].map((name) => {
@@ -381,7 +381,7 @@ it('shows the selected source root and reports how to choose a nested applicatio
 		stderr: '',
 		stdout: `src/local.ts:2:18  plugin  app-root=${web}  source:app/src/local.ts::Local\n`,
 	})
-	const { findPlugins, inspectPlugin } = await import('@pluxel/agent-sdk')
+	const { findPluginSources, inspectPlugin } = await import('@pluxel/agent-sdk')
 	const selected = await run(web, [
 		...command,
 		'--root',
@@ -394,7 +394,7 @@ it('shows the selected source root and reports how to choose a nested applicatio
 	expect(selected).toMatchObject({ code: 0, stderr: '' })
 	const rows = JSON.parse(selected.stdout)
 	expect(rows).toEqual(
-		await findPlugins(['./web/src'], { root, application: { root: '.', entry: 'app.ts' } }),
+		await findPluginSources(['./web/src'], { root, application: { root: '.', entry: 'app.ts' } }),
 	)
 	expect(rows[0]).toMatchObject({
 		reference: 'source:app/web/src/local.ts::Local',

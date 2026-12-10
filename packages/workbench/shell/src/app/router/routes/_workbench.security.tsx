@@ -22,7 +22,7 @@ function SecurityRoute() {
 			label={m['security.security']({}, { locale })}
 			value={audit ? 'audit' : 'access'}
 			sections={[
-				{ value: 'access', label: m['security.adminAccessTitle']({}, opts), to: '/security' },
+				{ value: 'access', label: m['security.managementAccessTitle']({}, opts), to: '/security' },
 				{ value: 'audit', label: m['nav.pages.securityAudit']({}, opts), to: '/security/audit' },
 			]}
 		>

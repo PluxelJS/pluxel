@@ -9,7 +9,7 @@ export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
 	const consume = (bytes: number) => {
 		remaining -= bytes
 		if (remaining < 0)
-			throw new VaultError('INVALID_FORMAT', 'Vault JSON value exceeds its size limit.')
+			throw new VaultError('invalid_format', 'Vault JSON value exceeds its size limit.')
 	}
 	const consumeText = (input: string) => {
 		if (input.length + 2 > remaining) consume(remaining + 1)
@@ -17,7 +17,7 @@ export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
 	}
 	const copy = (input: unknown, depth: number): unknown => {
 		if (depth > 64)
-			throw new VaultError('INVALID_FORMAT', 'Vault JSON value exceeds its depth limit.')
+			throw new VaultError('invalid_format', 'Vault JSON value exceeds its depth limit.')
 		if (typeof input === 'string') {
 			consumeText(input)
 			return input
@@ -31,7 +31,7 @@ export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
 			return input
 		}
 		if (!input || typeof input !== 'object' || seen.has(input))
-			throw new VaultError('INVALID_FORMAT', 'Vault values must be finite acyclic JSON data.')
+			throw new VaultError('invalid_format', 'Vault values must be finite acyclic JSON data.')
 		const prototype = Object.getPrototypeOf(input)
 		const names = Object.getOwnPropertyNames(input)
 		const keys = Object.keys(input)
@@ -44,11 +44,11 @@ export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
 				: names.length !== keys.length)
 		)
 			throw new VaultError(
-				'INVALID_FORMAT',
+				'invalid_format',
 				'Vault values must contain only enumerable JSON fields and dense array indices.',
 			)
 		if (!Array.isArray(input) && prototype !== Object.prototype && prototype !== null)
-			throw new VaultError('INVALID_FORMAT', 'Vault values must be plain JSON data.')
+			throw new VaultError('invalid_format', 'Vault values must be plain JSON data.')
 		seen.add(input)
 		try {
 			const array = Array.isArray(input)
@@ -61,7 +61,7 @@ export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
 				}
 				const descriptor = Object.getOwnPropertyDescriptor(input, key)!
 				if (!('value' in descriptor))
-					throw new VaultError('INVALID_FORMAT', 'Vault values cannot contain accessors.')
+					throw new VaultError('invalid_format', 'Vault values cannot contain accessors.')
 				Object.defineProperty(output, key, {
 					value: copy(descriptor.value, depth + 1),
 					enumerable: true,

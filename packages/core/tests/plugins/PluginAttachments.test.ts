@@ -209,8 +209,8 @@ it('rolls back a failed registration, reports both failures and retries only for
 	host.add([Chat, Contributor])
 	const { lifecycleReport } = await host.commitAllowFail()
 	expect(lifecycleReport.issues.map((issue) => issue.kind)).toEqual([
-		'attachment-setup-failed',
-		'attachment-cleanup-failed',
+		'attachment_setup_failed',
+		'attachment_cleanup_failed',
 	])
 	for (const issue of lifecycleReport.issues) {
 		expect(issue.plugin.definition.exportName).toBe('Contributor')
@@ -253,7 +253,7 @@ it('releases a returned registration even when setup already closed its effects'
 	await using host = createCoreInternalTestHost()
 	host.add([Chat, ClosedRegistration])
 	const { lifecycleReport } = await host.commitAllowFail()
-	expect(lifecycleReport.issues.map((issue) => issue.kind)).toEqual(['attachment-setup-failed'])
+	expect(lifecycleReport.issues.map((issue) => issue.kind)).toEqual(['attachment_setup_failed'])
 	expect(host.require(ClosedRegistration).releases).toBe(1)
 })
 
@@ -270,7 +270,7 @@ it('rejects a dynamic optional lookup with no lowered restart edge', async () =>
 	host.add([Chat, UndeclaredOptional])
 	const summary = await host.commitAllowFail()
 	expect(summary.lifecycleReport.issues).toMatchObject([
-		{ kind: 'start-failed', message: expect.stringContaining('lowered declaration') },
+		{ kind: 'start_failed', message: expect.stringContaining('lowered declaration') },
 	])
 })
 

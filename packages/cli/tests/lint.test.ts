@@ -78,6 +78,8 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	const read = (path: string) => readFile(join(root, path), 'utf8')
 	const rules = await lint('--rules')
 	expect(rules.stdout).toMatch(/plugin-optional-type-import.*fix/)
+	expect(rules.stdout).toMatch(/plugin-optional-type-import.*correctness.*true/)
+	expect(rules.stdout).toMatch(/log-canonical-error-prop.*logging.*false/)
 	await expect(lint()).rejects.toThrow(
 		/plugin-base-class-requires-plugin-registration|plugin-optional-type-import/,
 	)
@@ -262,9 +264,9 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 		exec(process.execPath, [bin, 'lint', '--workspace', ...args], { cwd: tree.path })
 	await expect(lint()).rejects.toThrow(/plugin-base-class-requires-plugin-registration/)
 	const repaired = await lint('--fix')
-	expect(repaired.stdout).toContain('Verified 1 Plugin package')
+	expect(repaired.stdout).toContain('Verified 1 package')
 	const clean = await lint()
-	expect(clean.stdout).toContain('Verified 1 Plugin package')
+	expect(clean.stdout).toContain('Verified 1 package')
 	expect(await readFile(join(tree.path, 'features/enabled/lib/plugin.ts'), 'utf8')).toContain(
 		'@Plugin()',
 	)
@@ -278,8 +280,64 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 		expect(await readFile(join(tree.path, path), 'utf8')).toBe(flawed)
 	await writeFile(join(tree.path, 'pnpm-workspace.yaml'), "packages: ['lib', 'bundle']")
 	const empty = await lint('--fix')
-	expect(empty.stdout).toContain('Verified 0 Plugin packages')
+	expect(empty.stdout).toContain('Verified 0 packages')
 }, 60000)
+
+it('checks and repairs application packages using their lint groups', async () => {
+	const logging = "logger.error('failed', { reason: error })\n"
+	const unregistered =
+		"import { BasePlugin } from '@pluxel/core'; export class Missing extends BasePlugin {}\n"
+	const host = JSON.stringify({
+		name: 'host-app',
+		dependencies: { '@pluxel/host': '^1.1.0' },
+		pluxel: { control: './app-owned-control.json', artifactRoot: 'output' },
+	})
+	const optOut = JSON.stringify({
+		name: 'opt-out-app',
+		devDependencies: { '@pluxel/core': '^1.1.0' },
+		pluxel: { lint: { logging: false } },
+	})
+	await using tree = await createDiskFixture({
+		'package.json': JSON.stringify({ name: 'example', private: true }),
+		'pnpm-workspace.yaml': "packages: ['applications/*', 'framework']",
+		'applications/host/package.json': host,
+		'applications/host/app.ts': logging,
+		'applications/host/output/generated.ts': unregistered,
+		'applications/opt-out/package.json': optOut,
+		'applications/opt-out/app.ts': unregistered + logging,
+		'framework/package.json': JSON.stringify({
+			name: '@pluxel/framework-fixture',
+			dependencies: { '@pluxel/core': '^1.1.0' },
+			exports: { '.': { '@pluxel/source': './index.ts' } },
+		}),
+		'framework/index.ts': logging,
+	})
+	const scope = join(tree.path, 'node_modules/@pluxel')
+	await mkdir(scope, { recursive: true })
+	await symlink(toolchain, join(scope, 'rolldown'))
+	const hostSource = join(tree.path, 'applications/host/app.ts')
+	const optOutSource = join(tree.path, 'applications/opt-out/app.ts')
+	const lint = (...args: string[]) =>
+		exec(process.execPath, [bin, 'lint', '--workspace', ...args], { cwd: tree.path })
+
+	await expect(lint()).rejects.toThrow(
+		/host[\\/]app\.ts.*log-canonical-error-prop[\s\S]*opt-out[\\/]app\.ts.*plugin-base-class-requires-plugin-registration/,
+	)
+	expect(await readFile(hostSource, 'utf8')).toBe(logging)
+	const { stdout } = await lint('--fix')
+	expect(stdout).toContain('Verified 2 packages')
+	expect(await readFile(hostSource, 'utf8')).toBe("logger.error('failed', { error: error })\n")
+	const fixedOptOut = await readFile(optOutSource, 'utf8')
+	expect(fixedOptOut).toContain('@Plugin()')
+	expect(fixedOptOut).toContain(logging)
+	expect(await readFile(join(tree.path, 'applications/host/package.json'), 'utf8')).toBe(host)
+	expect(await readFile(join(tree.path, 'applications/opt-out/package.json'), 'utf8')).toBe(optOut)
+	expect(await readFile(join(tree.path, 'framework/index.ts'), 'utf8')).toBe(logging)
+	await lint()
+
+	await writeFile(hostSource, '// oxlint-disable\n' + logging)
+	await expect(lint()).rejects.toThrow(/log-canonical-error-prop/)
+}, 60_000)
 
 it('repairs canonical i18n imports together with dependency declarations only on explicit request', async () => {
 	const imports: Record<string, unknown> = {

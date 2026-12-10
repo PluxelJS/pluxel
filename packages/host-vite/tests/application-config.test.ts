@@ -24,7 +24,7 @@ it('retains native Vite options and forwards the application config policy to th
 				`
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
-import {host} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
+import {hostVite} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
 let prepared;
 let nativeConfig;
 const server = await createServer({
@@ -32,7 +32,7 @@ const server = await createServer({
  define:{__NATIVE_OPTION__:JSON.stringify('native-vite')},
  server:{middlewareMode:true},
  plugins:[{name:'test:native-config',configResolved(config){nativeConfig=config.define.__NATIVE_OPTION__}},
-  host({entry:'app.mjs',bindings:{capture(value){prepared=value}}})]
+  hostVite({entry:'app.mjs',bindings:{capture(value){prepared=value}}})]
 });
 try {
  assert.equal(nativeConfig,JSON.stringify('native-vite'));
@@ -107,10 +107,10 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'vite';
-import {host} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
+import {hostVite} from ${JSON.stringify(new URL('../dist/index.mjs', import.meta.url).href)};
 const root = ${JSON.stringify(root)};
 let prepared, owner, onPrepared;
-const server = await createServer({root,configFile:false,logLevel:'error',appType:'custom',server:{port:0,host:'127.0.0.1'},plugins:[host({entry:'app.ts',bindings:{prefix:root+'/data',capture(value,address){prepared=value;owner=address;onPrepared?.(value)}}})]});
+const server = await createServer({root,configFile:false,logLevel:'error',appType:'custom',server:{port:0,host:'127.0.0.1'},plugins:[hostVite({entry:'app.ts',bindings:{prefix:root+'/data',capture(value,address){prepared=value;owner=address;onPrepared?.(value)}}})]});
 await server.listen();
 const {parseDeploymentDocument} = await import('@pluxel/host/internal');
 const read = async () => parseDeploymentDocument(await readFile(root+'/data/services/host/deployment/pluxel.yaml','utf8'));

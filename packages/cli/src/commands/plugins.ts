@@ -8,10 +8,10 @@ export const findPluginSourcesCommand = define({
 		if (ctx.explicit.root && !ctx.values.root) throw new Error('--root requires a directory')
 		const entry = ctx.values['app-entry']
 		if (ctx.explicit['app-entry'] && !entry) throw new Error('--app-entry requires a source file')
-		const { findPlugins } = await import('@pluxel/agent-sdk')
+		const { findPluginSources } = await import('@pluxel/agent-sdk')
 		const targets = [...(ctx.values.targets ?? []), ...ctx.rest]
 		const root = ctx.values.root ?? process.cwd()
-		const plugins = await findPlugins(targets, {
+		const plugins = await findPluginSources(targets, {
 			root,
 			application: entry ? { root: '.', entry } : undefined,
 		})

@@ -5,7 +5,7 @@ description: 在插件中安全存储 API Key、Token 与私密凭证，支持�
 
 每个运行中的插件都可以从 `this.ctx.vault` 读取自己节点的凭据。部署方通过绑定注入的记录是只读的，三个 Host 入口都支持。需要由插件轮换或保存令牌时，Node 和浏览器可选用加密文件后端。后端的存储介质决定数据能保留多久。 [宿主配置](../host/configuration.md#部署凭据与-vault-绑定)
 
-`kv().get(key)` 返回包含 `exists`、`value`、`writable` 和 `revision` 的快照。只读取部署凭据的插件检查 `exists` 后使用 `value`。向绑定记录写入会得到 `READ_ONLY`。
+`kv().get(key)` 返回包含 `exists`、`value`、`writable` 和 `revision` 的快照。只读取部署凭据的插件检查 `exists` 后使用 `value`。向绑定记录写入会得到 `read_only`。
 
 ## 存取私密记录
 
@@ -34,7 +34,7 @@ export class AuthServicePlugin extends BasePlugin {
 
 ### 乐观并发控制（Revision）
 
-`expectedRevision` 只检查此 Host 当前已加载的记录版本。同一个根上先提交的更新会使过期写入得到 `REVISION_CONFLICT`。多个 Host 共用文件时需要由应用协调写入，外部快照替换还可能使版本号重复或回退。
+`expectedRevision` 只检查此 Host 当前已加载的记录版本。同一个根上先提交的更新会使过期写入得到 `revision_conflict`。多个 Host 共用文件时需要由应用协调写入，外部快照替换还可能使版本号重复或回退。
 
 ## 批量原子提交（Batch）
 
@@ -50,13 +50,13 @@ await kv.batch((tx) => {
 })
 ```
 
-批次等待异步回调时，普通读取仍可取得最近确认的值。使用 `get(key, { verify: true })` 可以强制核对当前磁盘密文。回调内部通过 `tx` 操作本批次，重复从外层句柄写入会得到 `INVALID_CONFIG`。Node 保留独立调用方的排队行为。在缺少异步上下文能力的运行时，同一作用域回调期间到达的写入会立即返回 `INVALID_CONFIG`。其他命名空间可以独立写入。回调执行一次，全部通过校验后批次才提交。
+批次等待异步回调时，普通读取仍可取得最近确认的值。使用 `get(key, { verify: true })` 可以强制核对当前磁盘密文。回调内部通过 `tx` 操作本批次，重复从外层句柄写入会得到 `invalid_config`。Node 保留独立调用方的排队行为。在缺少异步上下文能力的运行时，同一作用域回调期间到达的写入会立即返回 `invalid_config`。其他命名空间可以独立写入。回调执行一次，全部通过校验后批次才提交。
 
 `keys({ prefix, after, limit })` 按名称排序列出存在的键，默认 100 条，最多 1000 条。`after` 使用上一页的最后一个键。删除不存在的记录返回当前修订。
 
 ### 校验与取消
 
-`kv.read(key, schema)` 在记录存在时通过 Standard Schema 校验并返回推导后的输出。凭据不符合 schema 时收到 `VALIDATION_FAILED`，由插件决定如何提示轮换。使用 `kv({ namespace: 'accounts' })` 或 `blobs({ namespace: 'accounts' })` 选择节点内的命名空间。
+`kv.read(key, schema)` 在记录存在时通过 Standard Schema 校验并返回推导后的输出。凭据不符合 schema 时收到 `validation_failed`，由插件决定如何提示轮换。使用 `kv({ namespace: 'accounts' })` 或 `blobs({ namespace: 'accounts' })` 选择节点内的命名空间。
 
 异步操作接受 `signal`。提交开始前取消会拒绝操作。已经开始的持久化提交返回实际结果。取消订阅的信号可结束对应监听。插件换代后，已缓存的句柄随旧代失效。
 
@@ -93,7 +93,7 @@ const savedBytes = await blob.readBytes()
 
 ### 发布一个加密文件
 
-在受信打包环境用插件地址、凭据和部署公钥调用 `sealVault`。`generateDeployKey()` 可生成原生 age 密钥对。制品可内联到服务端入口，`inspectVaultRelease(ciphertext, identity)` 仅投影节点、作用域、键名、类别和修订。每条 `kv` 携带值和正整数修订，使用 `kind: 'kv-delete'` 记录删除修订。相同 owner、命名空间和类别内键名唯一。
+在受信打包环境用插件地址、凭据和部署公钥调用 `sealVault`。`generateVaultDeployKey()` 可生成原生 age 密钥对。制品可内联到服务端入口，`inspectVaultRelease(ciphertext, identity)` 仅投影节点、作用域、键名、类别和修订。每条 `kv` 携带值和正整数修订，使用 `kind: 'kv-delete'` 记录删除修订。相同 owner、命名空间和类别内键名唯一。
 
 ```ts
 import { sealVault } from '@pluxel/core/vault'
@@ -114,10 +114,10 @@ export async function sealCredentials(token: string, certificate: Uint8Array, pu
 下面的 `ciphertext` 是构建时提供的密文字节。Node 或 Worker 的部署环境提供匹配的私钥。浏览器端使用用户自己的凭据及身份，服务端密钥与 token 留在服务端。
 
 ```ts
-import { defineHostApplication } from '@pluxel/host/application'
+import { definePortableApplication } from '@pluxel/host/application'
 import { ciphertext } from './sealed-credentials'
 
-export default defineHostApplication((startup) => ({
+export default definePortableApplication((startup) => ({
 	coreConfig: {
 		vault: {
 			backend: 'sealed',
@@ -128,7 +128,7 @@ export default defineHostApplication((startup) => ({
 }))
 ```
 
-首次实际访问包内数据时整份解密和校验，之后按作用域和键查内存索引。包内明文 JSON 的上限为 16 MiB。写入返回 `READ_ONLY`。发布新密文并以新根启动即可轮换。离线清单列出上次成功盘点时的键名，在线是否可用需按作用域查询 Vault。
+首次实际访问包内数据时整份解密和校验，之后按作用域和键查内存索引。包内明文 JSON 的上限为 16 MiB。写入返回 `read_only`。发布新密文并以新根启动即可轮换。离线清单列出上次成功盘点时的键名，在线是否可用需按作用域查询 Vault。
 
 ### 在运行中持久轮换
 
@@ -138,4 +138,4 @@ Node 和浏览器可选择 `{ backend: 'encrypted', durable: true }`，在 `zenf
 
 `rekey` 重新封装现有数据密钥。`rotateDataKey` 在独占挂载内验证并重加密全部密文。数据密钥轮换和压缩要求整棵 Vault 位于同一文件系统挂载。丢失本地私钥时，用已配置的外部身份解锁，再执行 `rotateHostKey` 生成并绑定新的本地身份。离线维护时先停止当前写者，复制完整 Vault 目录后再进行操作。Fork 移除会保留其凭据，管理员可显式按原 canonical node address 清理。 [离线 Vault 运维](../host/configuration.md#离线-vault-运维)
 
-调用方需要恢复时捕获 `VaultError` 并检查 `code`。密文包缺身份为 `MISSING_IDENTITY`，现有挂载锁定为 `ACCESS_DENIED`，认证失败为 `DECRYPT_FAILED`，内容非法为 `INVALID_FORMAT`，条件写入冲突为 `REVISION_CONFLICT`。
+调用方需要恢复时捕获 `VaultError` 并检查 `code`。密文包缺身份为 `missing_identity`，现有挂载锁定为 `access_denied`，认证失败为 `decrypt_failed`，内容非法为 `invalid_format`，条件写入冲突为 `revision_conflict`。

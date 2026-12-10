@@ -35,7 +35,7 @@ Vault envelope/轮换和渲染预算属于各领域，不复制为 SDK 参数镜
 
 ## Host 管理用例
 
-`host.config` 提供 get、validate、patch、reset、apply、previewPendingPolicy、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
+`host.config` 提供 get、validate、patch、reset、apply、previewPendingDeployment、reload 和同步 status。Host coordinator 统一节点可用性、fork 查询及读写队列，避免异步校验跨越 config/catalog 事务读取混合状态。
 
 | 所有者             | 持有内容                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------------------- |
@@ -65,7 +65,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 应用的 `document?: false | { readOnly?, storage? }` 为所有节点和策略选择同一个后端。同步 storage factory 在 root 创建后、文档 I/O 前求值一次；插件配置和策略各自保留输入优先级。默认 Node/浏览器后端读写 ZenFS 的 `services/host/deployment/pluxel.yaml`，Cloudflare 默认使用根寿命内的会话文档。`false` 表示会话输入，`readOnly` 允许读取及采用外部更新。缺文件时按无保存覆盖准备，首次显式保存时才创建。 [文档存储](FS.md#host-文档与关闭)
 
-`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。重新读取的原文与已接纳文本完全相等时复用该修订。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostStateStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
+`DeploymentFile` 持有已接纳的源文本、文档修订和持久化确认边界。重新读取的原文与已接纳文本完全相等时复用该修订。`HostConfigStore` 按 canonical owner 索引稀疏原始记录及验证输入，`HostPolicyStore` 管理原始策略、有效图及修订。根级 `policy` 保存执行参数及 `providerDefaults`，后者以定义引用为键、节点引用为值。每个 `pluginNodes` 条目可含 `config`、`deploy`、`autoStart`、`dependencyOverrides`。依赖覆盖以 requirement 引用为键，值为 provider 引用或清除选择的 null。文件版本固定为 1。`vault-inventory.json` 由 Host 在独立写入队列中发布，可使用同一文档后端。Vault 清单以 root invocation lease 保持生命周期，已有枚举进行时，新请求等待一次后续枚举。
 
 `js-yaml` 用 YAML 1.2 Core 和显式标签读取值。普通映射要求安全字符串键。八种扩展为 `!!timestamp`、`!!set`、`!!omap`、`!!binary`、`!bigint`、`!undefined`、`!blob` 和 `!file`。运行值仍经过原 schema。
 
@@ -75,7 +75,7 @@ Host-vite 与 Management 委托同一 Host 用例。共享 report 投影将 Slot
 
 ## Static startup config
 
-每次启动重新执行 `HostApplicationFactory(startup)`。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
+每次启动重新执行 `NodeApplication(startup)`。startup 提供 mode、root、env、platform bindings 和 deployment facts，工厂据此选择完整应用。
 
 每个节点以 `plugin(PluginClass, options?)` 声明。Host 读取 Core 注册的 Plugin 和 Part schema，对 `config` 单层或数组中出现的 `fromEnv`、`fromFile`、`fromSecret` 做路径分流。层从左到右合并。代码节点只在其所属作用域接纳，动态地址在实现接纳后读取 schema。 [绑定格式与平台入口](HOST.md#部署绑定的类型契约)
 
@@ -111,7 +111,7 @@ Host 按节点选择自动启动与 fork 可用性，按 consumer 和 requiremen
 
 ## 外部保存配置
 
-Host 订阅部署文档后补读一次。同一时刻只运行一次观察，期间到达的通知合并为下一次读取。纯配置变化经统一独占队列校验，全部可用目标通过后发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释不推进配置修订。候选策略变化时，`previewPendingPolicy()` 给出保存策略的前后值和受影响配置路径，`reload({ expectedRevision })` 重新核对来源并接纳。外部策略与已验证配置在图确认回调一起发布。 [文件观察](FS.md#共享文件与观察)
+Host 订阅部署文档后补读一次。同一时刻只运行一次观察，期间到达的通知合并为下一次读取。纯配置变化经统一独占队列校验，全部可用目标通过后发布，随后通知受影响运行代。未知定义保留原输入到接纳时处理。文件删除按清空保存输入处理。只改注释不推进配置修订。候选策略变化时，`previewPendingDeployment()` 给出保存策略的前后值和受影响配置路径，`reload({ expectedRevision })` 重新核对来源并接纳。外部策略与已验证配置在图确认回调一起发布。 [文件观察](FS.md#共享文件与观察)
 
 `host.config.status().document` 提供文件状态与源修订。运行中坏文件报告拒绝和诊断，保留最后接纳的输入。启动遇语法或结构错误时拒绝准备。选择 `config.startupValidation: 'isolate'` 时，保留 schema 校验失败节点的原始记录，Core 启动报告标记该节点及其依赖方，默认应用启动判定允许管理面继续运行。关闭先取消订阅，再排空在途观察和已接纳提交。
 
@@ -134,9 +134,9 @@ stage 对外不可见。文本构造或写前校验失败返回 `invalid_input/u
 
 通知按 canonical node key 直接找 generation binding，不扫描 catalog、运行 reconciler 或 restart dependent closure。未运行为 deferred；listener 全部完成为 applied；缺失、失败或 generation 变化为 saved-not-applied。已保存 desired 不回滚，`host.config.apply(owner, expectedDesiredRevision)` 重用已验证的快照，已采用直接返回，过期修订返回 `revision_conflict`。fork 的记录、revision、listener 各自隔离。查询回传最近一次配置采用的来源，失败回传已定位的声明路径；部署文件、远端管理、插件自写与显式重试共用这一通知。获授权的 Management 会话可订阅特定节点的修订。启动、停止、提交和重试会更新该节点的采用状态，订阅元数据引导客户端重读有效值。
 
-persistence 独立报告 unchanged、confirmed（session/declared-durable/unknown retention）或 unknown。Plugin 拥有业务状态、外部资源、幂等与 cleanup，listener 已发生的副作用不会自动回滚。HostStateStore 同 revision 复用 immutable snapshot；readonly 读取既有文档，不创建缺失文件或修复坏文件。
+persistence 独立报告 unchanged、confirmed（session/declared-durable/unknown retention）或 unknown。Plugin 拥有业务状态、外部资源、幂等与 cleanup，listener 已发生的副作用不会自动回滚。HostPolicyStore 同 revision 复用 immutable snapshot；readonly 读取既有文档，不创建缺失文件或修复坏文件。
 
-Management catalog.statePolicy 附带同一 committed view 的 managedRevision。auto-start batch 在一次 exclusive session 检查基线，再逐项提交/投影，最后返回最终令牌；Workbench 撤销使用原操作令牌恢复修改前的原始输入。生命周期 batch/准入前拒绝不提供该令牌；批量仍保留逐项部分成功和 unknown。
+Management catalog.policy 附带同一 committed view 的 managedRevision。auto-start batch 在一次 exclusive session 检查基线，再逐项提交/投影，最后返回最终令牌；Workbench 撤销使用原操作令牌恢复修改前的原始输入。生命周期 batch/准入前拒绝不提供该令牌；批量仍保留逐项部分成功和 unknown。
 
 ## Running generation notification
 
@@ -156,7 +156,7 @@ Core revision cache 按 owner 索引；Host 按节点索引代码声明。冷启
 
 ## Toolchain metadata
 
-`configSourcePlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
+`configSchemaPlugin()` 在 class field lowering 前写入 field name、schema object 和可选 diagnostic source；Plugin semantic pass 写入 Part occurrence paths。Core 按 path 划分 raw input，分别执行 owner/Part defaults、transform 和 validation，冻结 aggregate，仅向各 field 注入所属 slice。
 
 构建和 `pluxel lint` 对 Plugin 和 PluginPart 核对显式 `[CONFIG_SCHEMA]`。Owner 的 `typeof` 引用须指向同一份 `configs.use()` schema，`never` 对应没有自身配置。Composite 的 Parts 以内联对象类型列出直接 Part 字段及其 `typeof PartClass`。校验器沿源码定位带配置的 Part，检查声明已覆盖这些字段并匹配实际类。
 
@@ -176,7 +176,7 @@ Core 的 `configs.use()` 接受 Standard Schema。Workbench 读取 Valibot 的�
 - [离线文件编辑](../packages/host/src/deployment-file.ts)按 YAML 顺序建立节点快照，`nodes` 和按定义筛选的 `nodesFor` 返回同一组节点对象。Host 与离线编辑共用配置 patch 语义和部署文本编辑器。[SDK 预检](../packages/agent-sdk/src/validation.ts)可读取文件或草稿，装入应用时解析目标项目的 Host。整文件预检将已保存配置与有效部署策略对照，未部署 fork 的配置列为未验证，仅含停用策略的 fork 由策略报告覆盖。
 - 离线 SDK 写入者在独占暂存文件后复查基线并原子发布。跨进程竞争和遗留暂存都使用 `revision_conflict`；后者的错误包含恢复路径。其他写入端的协调由部署方负责。 [写入与恢复](../docs/development/agent-sdk.md#预览校验和保存一批修改)
 - `packages/valibot-form/src/core/{fields,fieldData,rawInput}.ts` 负责字段提取、字段读取和原始输入投影。
-- `packages/rolldown/src/rolldown/plugins/{configSourcePlugin,staticConfigEnvironment}.ts`、`src/cli/static-config-environment-output.ts`：metadata 与 binding 编译。
+- [`compiler/config-schema.ts`](../packages/rolldown/src/compiler/config-schema.ts)、[`compiler/deploy-env/`](../packages/rolldown/src/compiler/deploy-env/) 和 [`tsdown/environment-output.ts`](../packages/rolldown/src/tsdown/environment-output.ts) 编译 metadata 和部署 bindings。
 
 ## 验证
 

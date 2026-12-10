@@ -76,12 +76,13 @@ const OFFICIAL_CAPABILITIES = {
 } satisfies Record<OfficialCapabilityId, OfficialCapabilityMetadata>
 
 export type OfficialCapabilityErrorCode =
-	| 'PLUXEL_CAPABILITY_OWNER_MISSING'
-	| 'PLUXEL_CAPABILITY_OWNER_INCOMPATIBLE'
-	| 'PLUXEL_CAPABILITY_SUBPATH_MISSING'
-	| 'PLUXEL_CAPABILITY_IMPORT_FAILED'
+	| 'pluxel_capability_owner_missing'
+	| 'pluxel_capability_owner_incompatible'
+	| 'pluxel_capability_subpath_missing'
+	| 'pluxel_capability_import_failed'
 
 export class OfficialCapabilityError extends Error {
+	override readonly name = 'OfficialCapabilityError'
 	readonly code: OfficialCapabilityErrorCode
 	readonly owner: string
 	readonly subpath: string
@@ -96,7 +97,6 @@ export class OfficialCapabilityError extends Error {
 		cause?: unknown
 	}) {
 		super(params.message, { cause: params.cause })
-		this.name = 'OfficialCapabilityError'
 		this.code = params.code
 		this.owner = params.owner
 		this.subpath = params.subpath
@@ -181,7 +181,7 @@ async function assertOwnerVersion(
 	if (semver.satisfies(ownerVersion, supportedRange)) return
 
 	throw new OfficialCapabilityError({
-		code: 'PLUXEL_CAPABILITY_OWNER_INCOMPATIBLE',
+		code: 'pluxel_capability_owner_incompatible',
 		owner: metadata.owner,
 		subpath: metadata.subpath,
 		cwd,
@@ -199,7 +199,7 @@ function ownerMissingError(
 	cause: unknown,
 ): OfficialCapabilityError {
 	return new OfficialCapabilityError({
-		code: 'PLUXEL_CAPABILITY_OWNER_MISSING',
+		code: 'pluxel_capability_owner_missing',
 		owner: metadata.owner,
 		subpath: metadata.subpath,
 		cwd,
@@ -220,7 +220,7 @@ function subpathMissingError(
 ): OfficialCapabilityError {
 	const ownerVersion = manifest.data.version ? `@${manifest.data.version}` : ''
 	return new OfficialCapabilityError({
-		code: 'PLUXEL_CAPABILITY_SUBPATH_MISSING',
+		code: 'pluxel_capability_subpath_missing',
 		owner: metadata.owner,
 		subpath: metadata.subpath,
 		cwd,
@@ -241,7 +241,7 @@ function importFailedError(
 ): OfficialCapabilityError {
 	const reason = cause instanceof Error ? cause.message : String(cause)
 	return new OfficialCapabilityError({
-		code: 'PLUXEL_CAPABILITY_IMPORT_FAILED',
+		code: 'pluxel_capability_import_failed',
 		owner: metadata.owner,
 		subpath: metadata.subpath,
 		cwd,

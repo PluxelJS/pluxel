@@ -7,7 +7,7 @@ import {
 	type ServiceControlMaterial,
 } from '@pluxel/host/internal'
 import { generatePluginControl } from '@pluxel/rolldown/control'
-import type { PluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import type { HostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { getInstalledServiceDefinitions, readServiceDefinition } from '@pluxel/core/internal'
 import { collectHostEvaluatedInputs } from './environment'
@@ -32,7 +32,7 @@ export async function prepareHostPluginControls(options: {
 	server: ViteDevServer
 	entry: string
 	plugins: readonly PluginConstructor[]
-	semantics: PluginSourceVitePipeline['semantics']
+	semantics: HostVitePipeline['semantics']
 	previous: HostPluginControls
 }): Promise<HostPluginControls> {
 	const selected = new Set(

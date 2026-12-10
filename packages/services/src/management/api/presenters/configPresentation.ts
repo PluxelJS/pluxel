@@ -4,10 +4,10 @@ import {
 	extractSchemaMeta,
 	type ExtractFormFieldsOptions,
 	type FieldNode,
-	type Schema,
+	type FormSchema,
 } from 'valibot-form'
-import type { ConfigPresentationPlanV3 } from '../../web/protocol'
-import { parseConfigPresentationPlanV3 } from '../../web/validation'
+import type { ConfigPresentationPlan } from '../../web/protocol'
+import { parseConfigPresentationPlan } from '../../web/validation'
 
 type ConfigPresentationSectionInput = Readonly<{
 	path: readonly string[]
@@ -16,16 +16,16 @@ type ConfigPresentationSectionInput = Readonly<{
 }>
 
 /** Compile the original owner and Part declarations into their editable sections. */
-export function compileConfigPresentationPlanV3(
+export function compileConfigPresentationPlan(
 	sections: readonly ConfigPresentationSectionInput[],
 	options?: ExtractFormFieldsOptions,
-): ConfigPresentationPlanV3 {
-	return parseConfigPresentationPlanV3({
+): ConfigPresentationPlan {
+	return parseConfigPresentationPlan({
 		version: 3,
 		sections: sections.map(({ path, fieldName, schema }) => {
 			const meta =
 				schema && typeof schema === 'object'
-					? extractSchemaMeta(schema as Schema, options)
+					? extractSchemaMeta(schema as FormSchema, options)
 					: undefined
 			return {
 				path,
@@ -43,7 +43,7 @@ function projectConfigFields(
 	fieldName: string,
 	options?: ExtractFormFieldsOptions,
 ): readonly FieldNode[] {
-	if (!schema || typeof schema !== 'object' || !collectObjectEntries(schema as Schema)) {
+	if (!schema || typeof schema !== 'object' || !collectObjectEntries(schema as FormSchema)) {
 		return [
 			{
 				name: fieldName,
@@ -58,5 +58,5 @@ function projectConfigFields(
 			},
 		]
 	}
-	return extractFormFields(schema as Schema, options)
+	return extractFormFields(schema as FormSchema, options)
 }

@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
-import { pluxelParaglideVitePlugin } from '@pluxel/rolldown/vite/paraglide'
+import { i18nVitePlugin } from '@pluxel/rolldown/internal/i18n'
 import {
-	buildPluxelFrontendResolveConditions,
+	createPluxelUiResolveConditions,
 	createPluxelUiChunkGroups,
 	PLUXEL_TABLER_ICONS_ESM_ENTRY_SPECIFIER,
 	PLUXEL_UI_DEDUPE_PACKAGES,
@@ -17,7 +17,7 @@ const MANTINE_SASS_ENTRY = fileURLToPath(
 
 export default defineConfig(({ mode }) => {
 	const isDev = mode !== 'production'
-	const resolveConditions = buildPluxelFrontendResolveConditions(mode)
+	const resolveConditions = createPluxelUiResolveConditions(mode)
 
 	return {
 		root: import.meta.dirname,
@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => {
 		},
 
 		plugins: [
-			pluxelParaglideVitePlugin({ root: fileURLToPath(new URL('..', import.meta.url)) }),
+			i18nVitePlugin({ root: fileURLToPath(new URL('..', import.meta.url)) }),
 			tanstackRouter({
 				target: 'react',
 				autoCodeSplitting: true,

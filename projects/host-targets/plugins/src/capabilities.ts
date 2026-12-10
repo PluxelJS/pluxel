@@ -22,7 +22,7 @@ async function checkVault(ctx: PluginContext) {
 	try {
 		await kv.set('probe', 'fixture-binding')
 	} catch (error) {
-		if (error instanceof VaultError && error.code === 'READ_ONLY')
+		if (error instanceof VaultError && error.code === 'read_only')
 			return { vaultBinding, vaultWrite: error.code }
 		throw error
 	}
@@ -34,7 +34,7 @@ async function checkDurableState(ctx: PluginContext) {
 		await ctx.state.open({}, { durable: true })
 		return 'opened' as const
 	} catch (error) {
-		if (error instanceof StateError && error.code === 'DURABILITY_UNAVAILABLE') return error.code
+		if (error instanceof StateError && error.code === 'durability_unavailable') return error.code
 		throw error
 	}
 }

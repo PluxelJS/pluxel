@@ -12,6 +12,8 @@ import {
 import type { ScriptDiagnostic } from '@pluxel/host/internal/agent/runtime'
 
 export class ScriptTypecheckError extends Error {
+	override readonly name = 'ScriptTypecheckError'
+	readonly code = 'typecheck_failed'
 	constructor(readonly diagnostics: readonly ScriptDiagnostic[]) {
 		super(
 			diagnostics
@@ -23,7 +25,6 @@ export class ScriptTypecheckError extends Error {
 				})
 				.join('\n'),
 		)
-		this.name = 'ScriptTypecheckError'
 	}
 }
 

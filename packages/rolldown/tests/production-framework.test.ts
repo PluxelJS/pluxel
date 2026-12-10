@@ -84,7 +84,7 @@ export default defineHostApplication(() => ({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({delivery:'standalone',variant:'headless',residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({delivery:'standalone',variant:'headless',residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
 		)
 		const entry = join(root, 'app.ts')
 		const appSource = await readFile(entry, 'utf8')
@@ -228,8 +228,8 @@ export default defineHostApplication(startup => {
 			buildScript,
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({delivery:'modules',variant:'headless'})],config:false});
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxelApplication({delivery:'modules',variant:'headless'})],config:false});
 `,
 		)
 		await promisify(execFile)(
@@ -306,7 +306,7 @@ export default defineHostApplication(startup=>({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({variant:'headless'})],config:false})`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -325,7 +325,7 @@ const errors=error=>error instanceof AggregateError?error.errors.flatMap(errors)
 await assert.rejects(import(${JSON.stringify(pathToFileURL(join(root, 'dist/app.mjs')).href)}),error=>{
  assert(error instanceof AggregateError,error.stack);
  assert.equal(error.cause,error.errors[0]);
- ${listener ? "assert(errors(error).some(error=>error.code==='EADDRINUSE'))" : "const missing=errors(error).find(error=>error.code==='CONTEXT_SERVICE_MISSING'); assert(missing); assert.equal(missing.name,'ContextServiceMissingError')"};
+ ${listener ? "assert(errors(error).some(error=>error.code==='EADDRINUSE'))" : "const missing=errors(error).find(error=>error.code==='context_service_missing'); assert(missing); assert.equal(missing.name,'ContextServiceMissingError')"};
  assert(errors(error).some(error=>error.message==='STANDALONE_CLEANUP_PROBE'));
  return true;
 });

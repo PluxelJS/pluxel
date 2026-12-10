@@ -1,9 +1,9 @@
 import { assertCoreConfigObject } from '../../context/core-config-object'
-import type { EventsServiceConfig } from './EventsService'
+import type { EventsConfig } from './EventsService'
 
 const eventFields = new Set(['captureRejections', 'errorPolicy'])
 
-export function assertEventsConfig(config: EventsServiceConfig): void {
+export function assertEventsConfig(config: EventsConfig): void {
 	assertCoreConfigObject(config, '[core.events] options', eventFields)
 	const { errorPolicy, captureRejections } = config
 	if (errorPolicy !== undefined && !['silent', 'log', 'throw'].includes(errorPolicy))

@@ -17,14 +17,14 @@ export const docsCommandDefinition = {
 
 export const lintCommandDefinition = {
 	name: 'lint',
-	description: 'Check Plugin source declarations and package peers',
+	description: 'Check Plugin packages and Pluxel application source',
 	args: {
 		root: { type: 'string', default: '.', description: 'Plugin package or workspace directory' },
 		workspace: {
 			type: 'boolean',
-			description: 'Check workspace packages with an @pluxel/hmr source export',
+			description: 'Check Plugin packages and applications in the workspace',
 		},
-		rules: { type: 'boolean', description: 'List installed Plugin source rules and their fixes' },
+		rules: { type: 'boolean', description: 'List Pluxel source rules and their remediation' },
 		fix: { type: 'boolean', description: 'Apply source and package.json repairs' },
 	},
 } as const

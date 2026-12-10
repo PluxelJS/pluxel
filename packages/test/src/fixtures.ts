@@ -1069,7 +1069,7 @@ function wrapFixture(raw: FsFixture, runtime: FixtureFsApi): TestFixture {
 	return fixture as TestFixture
 }
 
-export async function createFixture(
+export async function createMemoryFixture(
 	source?: string | FileTree,
 	options: MemoryFixtureOptions = {},
 ): Promise<TestFixture> {

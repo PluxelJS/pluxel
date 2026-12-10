@@ -9,18 +9,18 @@ import {
 	discoverCommandManifest,
 	readCommandFailure,
 	sanitizeCommandRpcError,
-	type CapnwebApi,
+	type CapnwebCommandApi,
 	type CapnwebCommandErrors,
 } from '@pluxel/commands/capnweb'
 import { projectCommandTools } from '@pluxel/commands/mcp'
-import { createCommandManifest } from '@pluxel/commands/sdk'
+import { createCommandManifest } from '@pluxel/commands/manifest'
 import { Type } from '@pluxel/commands/typebox'
 import {
 	Commands,
 	commands,
 	defineCommandApi,
 	defineCallContext,
-	commandSpec,
+	defineCommandSpec,
 	definePluginCommands,
 } from '@pluxel/commands/pluxel'
 import { expect, expectTypeOf, it } from 'vitest'
@@ -31,11 +31,14 @@ const reportReader = defineCallContext<string>('reports.reader', {
 	},
 })
 
-class ProjectNotFound extends TaggedError('ProjectNotFound')<{
+class ProjectNotFound extends TaggedError('project_not_found')<{
 	readonly message: string
 	readonly project: string
 	readonly cause?: unknown
-}> {}
+}> {
+	override readonly name = 'ProjectNotFound'
+	readonly code = 'project_not_found'
+}
 
 @Plugin()
 class Reports extends BasePlugin {
@@ -52,7 +55,7 @@ class Reports extends BasePlugin {
 }
 
 const reportCommands = definePluginCommands(Reports, {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: 'Read a project report',
 		input: Type.Object({
 			project: Type.String(),
@@ -63,12 +66,12 @@ const reportCommands = definePluginCommands(Reports, {
 		context: { reader: reportReader },
 		errors: [ProjectNotFound],
 	}),
-	size: commandSpec({
+	size: defineCommandSpec({
 		description: 'Measure report text',
 		input: Type.Object({ text: Type.String() }),
 		output: Type.Integer(),
 	}),
-	erase: commandSpec({
+	erase: defineCommandSpec({
 		description: 'Delete a report',
 		input: Type.Object({}),
 		output: Type.Null(),
@@ -79,7 +82,7 @@ const appApi = defineCommandApi({
 	admin: { reports: reportCommands },
 	ping: reportCommands.size,
 })
-type AppCommands = CapnwebApi<typeof appApi>
+type AppCommands = CapnwebCommandApi<typeof appApi>
 type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
 
 it('compiles before starting the Host and pipelines contextual calls through nested groups and root commands', async () => {
@@ -153,7 +156,7 @@ it('compiles before starting the Host and pipelines contextual calls through nes
 		const failure = readCommandFailure<AppCommandErrors['admin']['reports']['read']>(
 			await measure('missing').catch((error: unknown) => error),
 		)
-		if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'ProjectNotFound')
+		if (failure?._tag !== 'CommandDomainError' || failure.reason !== 'project_not_found')
 			throw new Error('Expected a ProjectNotFound failure')
 		expectTypeOf(failure.details.project).toEqualTypeOf<string>()
 		expect(failure.details.project).toBe('missing')
@@ -202,30 +205,35 @@ it('validates a pure spec before binding a Plugin or invoking a domain construct
 	class Reserved extends TaggedError('InputValidationError')<{ message: string }> {}
 	class WireEnvelope extends TaggedError('CommandDomainError')<{ message: string }> {}
 	for (const error of [Reserved, WireEnvelope]) {
-		expect(() => commandSpec({ ...options, errors: [error] })).toThrow('Reserved command error tag')
+		expect(() => defineCommandSpec({ ...options, errors: [error] })).toThrow(
+			'Reserved command error tag',
+		)
 	}
-	expect(() => commandSpec({ ...options, errors: [Error] } as never)).toThrow(
+	expect(() => defineCommandSpec({ ...options, errors: [Error] } as never)).toThrow(
 		'derived from TaggedError',
 	)
-	expect(() => commandSpec({ ...options, description: '  ' })).toThrow('Command description')
-	expect(() => commandSpec({ description: 'Missing input', output } as never)).toThrow(
+	expect(() => defineCommandSpec({ ...options, description: '  ' })).toThrow('Command description')
+	expect(() => defineCommandSpec({ description: 'Missing input', output } as never)).toThrow(
 		'explicit input schema',
 	)
-	expect(() => commandSpec({ description: 'Missing output', input } as never)).toThrow(
+	expect(() => defineCommandSpec({ description: 'Missing output', input } as never)).toThrow(
 		'explicit output schema',
 	)
-	expect(() => commandSpec({ ...options, context: { signal: reportReader } } as never)).toThrow(
-		'Invalid command context property signal',
-	)
-	expect(() => commandSpec({ ...options, context: { reader: {} } } as never)).toThrow(
+	expect(() =>
+		defineCommandSpec({ ...options, context: { signal: reportReader } } as never),
+	).toThrow('Invalid command context property signal')
+	expect(() => defineCommandSpec({ ...options, context: { reader: {} } } as never)).toThrow(
 		'Invalid command context property reader',
 	)
-	class RequiredArgument extends TaggedError('RequiredArgument')<{ message: string }> {
+	class RequiredArgument extends TaggedError('required_argument')<{ message: string }> {
+		override readonly name = 'RequiredArgument'
+		readonly code = 'required_argument'
+
 		constructor(value: string) {
 			super({ message: value.trim() })
 		}
 	}
-	const spec = commandSpec({ ...options, errors: [RequiredArgument] })
+	const spec = defineCommandSpec({ ...options, errors: [RequiredArgument] })
 	for (const key of ['', 'a.b', 'a b', 'a\nb']) {
 		expect(() => definePluginCommands(Reports, { [key]: spec })).toThrow('Invalid command tree key')
 	}

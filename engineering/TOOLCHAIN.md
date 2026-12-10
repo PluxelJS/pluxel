@@ -6,7 +6,7 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 `@pluxel/agent-sdk` 的源码查询实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果。取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
 
-`findPlugins` 与 CLI `pluxel agent find-plugin-sources` 共享一次定向查询。包使用编译器的公开入口，包内目录再按声明的真实路径筛选。应用目录按给定源码根与映射批量分析作者源码，可发现尚未导入的声明。默认内建 `app` 空间使用观察根，当实际发现的应用内声明属于嵌套包时，要求调用方选择源码根或提供应用入口。显式应用可拥有跨包源码。CLI 对源码地址显示所选根目录，`--json` 与 SDK 返回同一结构。
+`findPluginSources` 与 CLI `pluxel agent find-plugin-sources` 共享一次定向查询。包使用编译器的公开入口，包内目录再按声明的真实路径筛选。应用目录按给定源码根与映射批量分析作者源码，可发现尚未导入的声明。默认内建 `app` 空间使用观察根，当实际发现的应用内声明属于嵌套包时，要求调用方选择源码根或提供应用入口。显式应用可拥有跨包源码。CLI 对源码地址显示所选根目录，`--json` 与 SDK 返回同一结构。
 
 条目将绝对观察根与显式应用选择放在 `context` 中，额外的 source-space 各自记录实际根目录。`inspectPlugin(row)` 用它重建查询并核对物理声明，序列化后的条目与当前进程内条目用法一致。具体声明返回普通默认节点地址，抽象 token 返回 `nodeAddress: null`。已配置的 fork 来自部署文件，运行实例采用的节点由 Host 报告。
 
@@ -14,9 +14,9 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 构建与查询共用以下分析入口：
 
-- `pluginSemanticsPlugin.ts`：`analyzeSemanticModule` 生成 definition、direct dependency、Part/mount 和源码范围，`lowerModule` 生成注入代码。
-- `configSourcePlugin.ts`：`extractConfigDeclarationFacts` 校验声明并确定 field/schema 范围，构建再 render/normalize。
-- `staticConfigEnvironment.ts` 解析 application factory、shadowing、binding helper 和 mapping。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
+- [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 的 `analyzeSemanticModule` 生成 definition、direct dependency、Part/mount 和源码范围，`lowerModule` 生成注入代码。
+- [`compiler/config-schema.ts`](../packages/rolldown/src/compiler/config-schema.ts) 的 `extractConfigDeclarationFacts` 校验声明并确定 field/schema 范围，构建时生成运行时元数据。
+- [`compiler/deploy-env/analyze.ts`](../packages/rolldown/src/compiler/deploy-env/analyze.ts) 解析 application factory、shadowing、binding helper 和 mapping。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
 - Workbench 源码查询沿当前插件的 `publish` 追踪定义与条目。查询结果属于作者源码，实际被绑定的节点由 Workbench 在消费方发布时校验。见[查询 Workbench 入口](../docs/development/inspection.md#workbench-entries)。
 
 有 application 的查询在单次调用中固定 root/entry/sourceSpaces。package target 按该 entry 的上下文解析；source target 按正式 package、最具体 source root、native realpath/containment 选择。无 application 时 workspace 包优先。同 canonical definition 的物理来源冲突使查询失败；离线 resolver 不运行 Vite/custom hooks，定向 source-entry 查询也不扩张 plugins/file 的 workspace 发现范围。
@@ -43,11 +43,11 @@ OXC 对未安装包/相对文件返回正常未命中；已发现物理包时，
 
 ## Database migrations
 
-`pluxel database generate` 从 `defineDatabase` 的导入来源确定 `postgresql` 或 `sqlite`，在临时目录运行对应的 Drizzle Kit。SQL、journal 和 snapshots 属于 Drizzle，Pluxel 清单只记录 lineage。校验器检查 journal 方言、SQL 文件覆盖和时间戳顺序。PG 根据 snapshot 调整生成的外键、枚举和序列的默认 schema 限定名，保留字面量、注释与已发布历史。SQLite 保留 Kit 输出。
+`pluxel database generate` 从 `definePgDatabase` 或 `defineSqliteDatabase` 的导入确定 `postgresql` 或 `sqlite`，在临时目录运行对应的 Drizzle Kit。SQL、journal 和 snapshots 属于 Drizzle，Pluxel 清单只记录 lineage。校验器检查 journal 方言、SQL 文件覆盖和时间戳顺序。PG 根据 snapshot 调整生成的外键、枚举和序列的默认 schema 限定名，保留字面量、注释与已发布历史。SQLite 保留 Kit 输出。
 
 追加迁移和 `rebase --lineage <id>` 都在新历史通过校验后更新源文件。rebase 只替换迁移文件，保留同目录的其他内容。`check` 在隔离副本重新生成以检测 schema drift，`check --against <上一版迁移目录>` 核对同 lineage 已发布前缀的 tag、时间戳、breakpoints 和 SQL 原文哈希。
 
-Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFiles()` 的结果嵌入服务端的 `defineDatabase` 调用。独立包从这次读取的数据生成 `dist/database/migrations`，保留 journal 和 SQL 原文及已捕获的 snapshots。插件代码和发布目录对应同一份历史。浏览器图不携带 SQL 或 Drizzle。开发服务器跟踪声明使用的 journal、lineage 清单与 SQL 文件。
+Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFiles()` 的结果嵌入所选方言的服务端声明调用。独立包从这次读取的数据生成 `dist/database/migrations`，保留 journal 和 SQL 原文及已捕获的 snapshots。插件代码和发布目录对应同一份历史。浏览器图不携带 SQL 或 Drizzle。开发服务器跟踪声明使用的 journal、lineage 清单与 SQL 文件。
 
 `reset-on-schema-change` 从空历史生成一个 baseline，以除去随机 identity 的规范化 Drizzle snapshot 计算 lineage。发布制品包含 SQL 和单条时间戳为 0 的原生 journal。临时目录在读取后释放。[服务端迁移](DATABASE.md#schema-evolution)
 
@@ -71,7 +71,7 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 ## Plugin package build
 
-`pluxel build` 与 `@pluxel/rolldown/build` 的 `pluginPackage()` 对同一个插件包执行相同的检查。预设以 `root/package.json` 为包身份，在 tsdown `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。
+`@pluxel/rolldown` 的 `pluginPackage()` 注册到 tsdown 的 `plugins`。它向配置追加运行时 external 和编译插件，合并 legacy decorator 设置，并保留调用方的其他选项与钩子。`pluxel build` 复用用户配置中声明的实例，或在配置省略该插件时注入一个实例。预设以包根的 `package.json` 为包身份，在 `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。[插件包构建](../docs/development/plugin-package.md#构建与发布检查清单)
 
 `pluginPackage()` 同时负责生成前的目标分析、每项输出的最终 chunk 审计和 `build:done` 的制品声明核对。一次性构建的多个输出共用预检得到的源码引用链。静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
 
@@ -94,11 +94,11 @@ provider 按同次 facts 保持 external peer。optional type import 不生成�
 
 ### 作者规则
 
-包检查选择全部 14 条规则，源码 transform 选择 11 条 correctness。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式和精确文本有界复用，对改写后的源码和最终输出分别取树。路径豁免、条件解析和依赖目标仍由当前调用决定。[共享检查](../packages/rolldown/src/workspace/oxlint/authoring.ts) · [解析入口](../packages/rolldown/src/rolldown/plugins/pluginUtils.ts)
+`pluxel lint` 和源码 transform 共用 14 条规则，默认全量执行。`correctness` 的 11 条规则始终执行，`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式和精确文本有界复用，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
 
-工作区模式从 `pnpm-workspace.yaml` 的成员中选择公开运行时导出含 `@pluxel/hmr` 的包。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
+工作区模式按 `pnpm-workspace.yaml` 发现成员。公开运行时导出含 `@pluxel/hmr` 的包执行源码和插件清单检查。其余直接依赖 Core、Host 或 Host Vite 且无 `@pluxel/source` 导出的应用包执行源码检查。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
 
-`lint --fix` 调用包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。以新文本复检，再用现有原子写入协议修复清单。只读 lint 以及包构建、应用编译、Vite 开发和 Vitest 的作者检查均在进程内执行。[公开规则参考](../docs/reference/oxlint.md)
+`lint --fix` 将已启用的可修复规则交给包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。原生 checker 以新文本复检，再用现有原子写入协议修复插件清单。只读 lint、包构建、应用编译、Vite 和 Vitest 直接调用同一 checker。[公开规则参考](../docs/reference/oxlint.md)
 
 多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 
@@ -106,7 +106,7 @@ provider 按同次 facts 保持 external peer。optional type import 不生成�
 
 ### Paraglide
 
-包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译。Pluxel 统一提供编译选项，并拒绝项目内的 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)
+包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译。Pluxel 统一提供编译选项，并拒绝项目内的 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/compiler.ts)
 
 | 入口                                | 消息实现与类型                                                                                                                     |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -130,4 +130,4 @@ tsdown entry 是 subpath 的作者输入。framework 的 exports.devExports 为 
 
 ## 实现与验证
 
-[`packages/rolldown/src/rolldown/plugins/`](../packages/rolldown/src/rolldown/plugins/) 拥有共享 pass，[`inspect/`](../packages/rolldown/src/inspect/) 拥有查询。控制声明和材料见 [Plugin Control](PLUGIN_CONTROL.md)。验证合法/非法声明、构建与查询一致、ABI 缺失/冲突、真实 Vite namespace 及构建后的公开入口；metadata 还验证移除关系、连续构建和多格式幂等。
+[`compiler/`](../packages/rolldown/src/compiler/) 拥有共享编译阶段，[`tsdown/`](../packages/rolldown/src/tsdown/) 拥有构建装配，[`targets/`](../packages/rolldown/src/targets/) 拥有目标解析与审计，[`artifacts/`](../packages/rolldown/src/artifacts/) 拥有独立制品构建，[`inspect/`](../packages/rolldown/src/inspect/) 拥有查询。控制声明和材料见 [Plugin Control](PLUGIN_CONTROL.md)。验证合法与非法声明、构建和查询一致、ABI 缺失或冲突、真实 Vite namespace 及构建后的公开入口。Metadata 还验证移除关系、连续构建和多格式幂等。

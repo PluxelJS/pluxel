@@ -3,19 +3,26 @@ import { readLoadedNodeArtifacts } from './node/packaged-artifacts'
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
 import { defineHostService, type HostService } from '@pluxel/host'
 import { NodeModules, NodeModuleHost } from './node/token'
-import { NodeModuleService, type NodeModuleArtifactHostOptions } from './node/service'
+import { NodeModuleService, type NodeModulesOptions } from './node/service'
 
-export { NodeModules, type NodeModuleApi } from './node/token'
+export { NodeModules } from './node/token'
 export {
 	defineNodeModule,
 	type NodeModuleDeclaration,
 	type NodeModuleSetup,
 	type NodeModuleCleanup,
 } from './node/declaration'
-export type { NodeModuleArtifactHostOptions } from './node/service'
+export {
+	NodeArtifactCompiler,
+	attachNodeArtifactCompiler,
+	type NodeArtifactCandidate,
+	type NodeArtifactCompilerAttachment,
+	type NodeArtifactCompilerOptions,
+} from './development/node-compiler'
+export type { NodeModulesOptions, NodeModuleSourceSubscription } from './node/service'
 
 /** Install owner-bound Node artifacts. Source compilation is attached separately by development hosts. */
-export function nodeModules(options: NodeModuleArtifactHostOptions = {}): HostService {
+export function nodeModules(options: NodeModulesOptions = {}): HostService {
 	const snapshot = Object.freeze({ ...options })
 	return defineHostService({
 		name: 'Node modules',

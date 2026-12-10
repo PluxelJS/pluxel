@@ -1,21 +1,15 @@
 import type { Program } from 'oxc-parser'
 import type { DatabaseDialect, DatabaseEvolutionArtifact } from './artifact.ts'
-import {
-	readIdentifier,
-	readLiteralString,
-	type AstNode,
-	walkAst,
-} from '../rolldown/plugins/pluginUtils.ts'
+import { readIdentifier, readLiteralString, type AstNode, walkAst } from '../compiler/ast.ts'
 
-const databaseImports = new Map<string, DatabaseDialect>([
-	['@pluxel/services/pg', 'postgresql'],
-	['@pluxel/services/sqlite', 'sqlite'],
+const databaseImports = new Map<string, { dialect: DatabaseDialect; declaration: string }>([
+	['@pluxel/services/pg', { dialect: 'postgresql', declaration: 'definePgDatabase' }],
+	['@pluxel/services/sqlite', { dialect: 'sqlite', declaration: 'defineSqliteDatabase' }],
 ])
 
 export function mayDeclareDatabase(code: string): boolean {
-	return (
-		code.includes('defineDatabase') &&
-		[...databaseImports.keys()].some((name) => code.includes(name))
+	return [...databaseImports].some(
+		([name, { declaration }]) => code.includes(name) && code.includes(declaration),
 	)
 }
 
@@ -41,12 +35,12 @@ export function extractDatabaseDeclarations(
 		if (!dialect) return
 		if (!moduleConstCalls.has(node)) {
 			throw new Error(
-				`[database] defineDatabase() must be the direct initializer of a module-level const in ${id}`,
+				`[database] ${callee}() must be the direct initializer of a module-level const in ${id}`,
 			)
 		}
 		const args = array(node.arguments)
 		if (args.length !== 1) {
-			throw new Error(`[database] defineDatabase() accepts exactly one author argument in ${id}`)
+			throw new Error(`[database] ${callee}() accepts exactly one author argument in ${id}`)
 		}
 		const input = args[0]
 		const evolutionNode =
@@ -59,7 +53,7 @@ export function extractDatabaseDeclarations(
 		}
 		const end = Number(node.end) - 1
 		if (!Number.isInteger(end) || end < 0) {
-			throw new Error(`[database] cannot locate defineDatabase() call in ${id}`)
+			throw new Error(`[database] cannot locate ${callee}() call in ${id}`)
 		}
 		// Rolldown omits grouping parentheses from the argument range. The only comma
 		// outside comments between the argument and closing parenthesis is a trailing one.
@@ -84,11 +78,12 @@ function collectDatabaseImports(ast: Program): Map<string, DatabaseDialect> {
 	const names = new Map<string, DatabaseDialect>()
 	for (const statement of ast.body) {
 		if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
-		const dialect = databaseImports.get(statement.source.value)
-		if (!dialect) continue
+		const database = databaseImports.get(statement.source.value)
+		if (!database) continue
+		const { dialect, declaration } = database
 		for (const specifier of statement.specifiers) {
 			if (specifier.type === 'ImportNamespaceSpecifier') {
-				names.set(`${specifier.local.name}.defineDatabase`, dialect)
+				names.set(`${specifier.local.name}.${declaration}`, dialect)
 				continue
 			}
 			if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
@@ -96,7 +91,7 @@ function collectDatabaseImports(ast: Program): Map<string, DatabaseDialect> {
 				specifier.imported.type === 'Identifier'
 					? specifier.imported.name
 					: String((specifier.imported as { value?: unknown }).value ?? '')
-			if (imported === 'defineDatabase') names.set(specifier.local.name, dialect)
+			if (imported === declaration) names.set(specifier.local.name, dialect)
 		}
 	}
 	return names

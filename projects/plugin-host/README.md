@@ -134,7 +134,7 @@ explicit service access and recovery. Node and Vite scripts use `satisfies Scrip
 - `src/app.ts` owns fixed Plugins, mutable sources, service configuration and startup policy.
 - `src/app.ts` uses `servicesPreset()` from `@pluxel/services/preset` for the official service set and optional Workbench. Core credentials use `coreConfig.vault`, with `PLUXEL_VAULT_DEPLOY_IDENTITY` supplied from `startup.env`. Logging and storage use `coreConfig.logtape` and `coreConfig.zenfs`.
 - `vite.config.ts` uses `vitePreset()` from `@pluxel/services/vite`; it combines the shared development driver with attachments for installed official services.
-- `tsdown.config.ts` uses `pluxel({ delivery: 'modules' })` from `@pluxel/rolldown`; package imports and compiled Node/Workbench artifacts are preserved.
+- `tsdown.config.ts` uses `pluxelApplication({ delivery: 'modules' })` from `@pluxel/rolldown`; package imports and compiled Node/Workbench artifacts are preserved.
 - Managed entries and Package Manager's data share the explicitly configured application-local directory.
 - Plugin source is compiled by Pluxel Vite/Rolldown; native startup evaluates precompiled ESM and validates its ABI and identity.
 - Workbench MF2 producers, exposes and shared policy are generated from definitions. This project

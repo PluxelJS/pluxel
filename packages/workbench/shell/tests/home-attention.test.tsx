@@ -51,7 +51,7 @@ function snapshot(plugins: Entry[] | null, extra: Partial<PluginOverviewSnapshot
 	state.overview = {
 		hasSnapshot: plugins !== null,
 		overview: plugins && {
-			statePolicy: controlCatalog([], 'test').statePolicy,
+			policy: controlCatalog([], 'test').policy,
 			status: {
 				statuses: plugins as unknown as PluginStatusEntry[],
 				summary: {
@@ -98,22 +98,22 @@ describe('pluginAttention', () => {
 		const issue = (code: string) => ({ id: code, code, message: `${code} message` }) as never
 		expect(
 			pluginAttention(
-				plugin('a', { lifecycleState: 'running', issues: [issue('attachment-setup-failed')] }),
+				plugin('a', { lifecycleState: 'running', issues: [issue('attachment_setup_failed')] }),
 			),
 		).toMatchObject({
 			tone: 'error',
 			label: '接入异常',
-			message: 'attachment-setup-failed message',
+			message: 'attachment_setup_failed message',
 		})
-		expect(pluginAttention(plugin('a', { issues: [issue('dependency-blocked')] }))).toMatchObject({
+		expect(pluginAttention(plugin('a', { issues: [issue('dependency_blocked')] }))).toMatchObject({
 			tone: 'error',
 			label: '依赖阻塞',
 		})
 		expect(
 			pluginAttention(
-				plugin('a', { issues: [issue('provider_unavailable'), issue('start-failed')] }),
+				plugin('a', { issues: [issue('provider_unavailable'), issue('start_failed')] }),
 			),
-		).toMatchObject({ label: '运行异常', message: 'start-failed message' })
+		).toMatchObject({ label: '运行异常', message: 'start_failed message' })
 		expect(pluginAttention(plugin('a', { availability: 'unavailable' }))).toMatchObject({
 			label: '不可用',
 			message: null,
@@ -167,7 +167,7 @@ describe('home attention panel', () => {
 		snapshot([
 			plugin('ok'),
 			plugin('broken', {
-				issues: [{ id: '1', code: 'start-failed', message: 'port in use' }] as never,
+				issues: [{ id: '1', code: 'start_failed', message: 'port in use' }] as never,
 				lifecycleState: 'stopped',
 			}),
 			plugin('waiting', { lifecycleState: 'stopped' }),

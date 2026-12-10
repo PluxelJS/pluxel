@@ -1,6 +1,6 @@
 # Events
 
-插件之间有明确依赖时优先在提供方上公开具名 `EvtChannel` 属性。`ctx.events.channel<T>()` 使用该 Context 构造独立通道。工厂在第一次读取时绑定，可直接传入其他函数。`ctx.events.group(define)` 用同一个工厂同步执行声明，快照返回对象的自有通道字段。两种创建方式都独立于 root 广播后端，effects 登记发生在订阅或等待时。提供方调用 `this.changed.emit(value)` 直接派发。消费方通过注入的 `provider.changed.on(listener)` 订阅，框架把订阅登记到消费方的 effects。
+插件之间有明确依赖时优先在提供方上公开具名 `EventChannel` 属性。`ctx.events.channel<T>()` 使用该 Context 构造独立通道。工厂在第一次读取时绑定，可直接传入其他函数。`ctx.events.group(define)` 用同一个工厂同步执行声明，快照返回对象的自有通道字段。两种创建方式都独立于 root 广播后端，effects 登记发生在订阅或等待时。提供方调用 `this.changed.emit(value)` 直接派发。消费方通过注入的 `provider.changed.on(listener)` 订阅，框架把订阅登记到消费方的 effects。
 
 原始通道和所有消费方视图共用同一份监听器列表。首次借出通道时才创建视图缓存。每个消费方独立绑定注册方法。同一源通道的所有视图共用绑定到源实例的派发、查询和 `maxListeners` 访问器。提供方的 `emit` 直接使用 Eventure 实现。
 

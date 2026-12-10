@@ -1,1 +1,1 @@
-export { createPluginSourceVitePipeline, type PluginSourceVitePipeline } from './plugin-source.ts'
+export { createHostVitePipeline, type HostVitePipeline } from './pluxel.ts'

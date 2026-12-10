@@ -2,16 +2,16 @@ import { env } from 'cloudflare:workers'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Store } from '@pluxel/core/store'
 import {
-	defineHostApplication,
+	definePortableApplication,
 	createWorkerHost,
-	plugin,
+	portablePlugin,
 	type WorkerHostOptions,
 } from '@pluxel/host/cloudflare'
 
 function kv(): NonNullable<WorkerHostOptions['documents']> {
 	return {
-		documentRetention: () => 'declared-durable',
-		documents(directory) {
+		retention: () => 'declared-durable',
+		open(directory) {
 			const keyFor = (key: string) => `${directory}/${key}`
 			const getText = async (key: string) => (await env.KV.get(keyFor(key))) ?? undefined
 			return {
@@ -30,8 +30,8 @@ function kv(): NonNullable<WorkerHostOptions['documents']> {
 
 function d1(): NonNullable<WorkerHostOptions['documents']> {
 	return {
-		documentRetention: () => 'declared-durable',
-		documents(directory) {
+		retention: () => 'declared-durable',
+		open(directory) {
 			const getText = async (key: string) =>
 				(await env.DB.prepare('SELECT body FROM pluxel_documents WHERE namespace = ? AND key = ?')
 					.bind(directory, key)
@@ -83,8 +83,8 @@ class Counter extends BasePlugin {
 	}
 }
 
-const app = defineHostApplication(() => ({
-	plugins: [plugin(Counter, { autoStart: true, forks: { sibling: { autoStart: true } } })],
+const app = definePortableApplication(() => ({
+	plugins: [portablePlugin(Counter, { autoStart: true, forks: { sibling: { autoStart: true } } })],
 	document: false,
 	coreConfig: { state: { maxSnapshotBytes: 64 * 1024 } },
 }))

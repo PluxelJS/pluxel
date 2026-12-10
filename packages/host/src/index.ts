@@ -1,6 +1,4 @@
 import { readFile } from 'node:fs/promises'
-import type { EmbeddedApplication } from './application'
-import { startEmbeddedApplication, type HostInputs } from './embedded-application'
 import { snapshotCoreFacilitiesConfig } from '@pluxel/core/host'
 import { createHostFromOptions, type HostOptions, type PluginHost } from './host'
 
@@ -9,17 +7,10 @@ export function createHost(options: HostOptions): Promise<PluginHost> {
 	return createHostFromOptions(options, snapshotCoreFacilitiesConfig, readFile)
 }
 
-/** Start and accept an isolated root from reusable declarations. The caller owns its lifetime. */
-export function startHost(
-	application: EmbeddedApplication<HostOptions['coreConfig'], boolean>,
-	input?: HostInputs,
-): Promise<PluginHost> {
-	return startEmbeddedApplication(application, snapshotCoreFacilitiesConfig, input, readFile)
-}
-
 export type { HostOptions, HostApplication, PluginHost } from './host'
+export type { HostStartInputs } from './application'
 export {
-	HostStatePersistenceError,
+	HostPolicyPersistenceError,
 	PluginGraphRejectedError,
 	PluginRestartUnavailableError,
 	PluginStartUnavailableError,
@@ -33,10 +24,10 @@ export {
 	type PluginControlMaterial,
 } from './catalog'
 export type {
-	HostStateSnapshot,
-	HostForkState,
-	HostProviderDefaultState,
-	HostDependencyOverrideState,
+	HostGraphPolicySnapshot,
+	HostForkPolicy,
+	HostProviderDefault,
+	HostDependencyOverride,
 	HostPolicyOptions,
 	HostPolicyInput,
 	HostPolicyPatch,
@@ -76,30 +67,39 @@ export type {
 	HostConfigReloadOptions,
 	HostConfigReloadResult,
 	HostPendingDeployment,
-	HostConfigMutation,
 	HostConfigInputSnapshot,
 	HostPluginConfigResult,
 	HostPluginConfigResultOk,
 	HostPluginConfigResultErr,
 } from './config'
-export type { HostDocumentStorage, HostDocumentOptions } from './document-storage'
-export type { HostConfigSource } from './config-store'
-export type { HostStateConfigurationSnapshot, HostNodePolicySelection } from './state-store'
+export type { HostDocumentProvider, HostDocumentStorage } from '@pluxel/core/host'
+export type { HostDocumentOptions } from './document-storage'
+export type { ConfigRevisionNotice, HostConfigSource } from './config-store'
+export type { HostPolicySnapshot, HostNodePolicySelection } from './state-store'
 export type { HostPolicy, HostPolicyResult } from './policy-management'
 
 export type {
 	HostPluginStatusSnapshot,
 	HostPluginStatusOverview,
 	HostPluginStatusIssue,
+	HostPluginReconciliationCode,
+	PluginRecentUpdateRead,
 } from './status'
-export type { ForkEnsureResult, ForkRemoveResult } from './forks'
-export { HostStateMutationRejectedError } from './mutation'
+export type {
+	HostForkEnsureOptions,
+	HostForkEnsureResult,
+	HostForkRemoveOptions,
+	HostForkRemoveResult,
+} from './forks'
+export type { HostVaultInventory, HostVaultInventoryStatus } from './vault-inventory'
+export { HostPolicyMutationRejectedError, type HostPolicyMutationRejection } from './mutation'
 
 export type { HostOperationOptions } from './coordinator'
 
 export {
 	defineHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
+	startHost,
 	runHostApplication,
 	resolveHostApplication,
 	prepareHostApplication,
@@ -109,13 +109,22 @@ export {
 export { HostApplicationStartupError, type HostApplicationStartup } from './application-start'
 
 export type {
+	DeploymentReloadFailure,
+	DeploymentReloadSnapshot,
 	PluginApplyReportSnapshot,
 	PluginApplyCommitSummary,
 	PluginApplyLifecycleIssue,
 	PluginApplyLifecycleErrorInfo,
 } from './apply-report'
-export type { RuntimeUpdateSnapshot } from './execution'
-
+export type {
+	PluginArtifactSnapshot,
+	PluginExecutionSnapshot,
+	PluginRecentUpdateSnapshot,
+	PluginUpdateBatchSnapshot,
+	PluginUpdateLifecycleIssue,
+	RuntimeUpdateError,
+	RuntimeUpdateSnapshot,
+} from './execution'
 export {
 	fromEnv,
 	fromFile,

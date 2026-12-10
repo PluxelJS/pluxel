@@ -8,16 +8,16 @@ import {
 	type PluginForkNodeAddress,
 } from '@pluxel/core'
 import {
-	freezeTrustedHostStateSnapshot,
-	type HostDependencyOverrideState,
-	type HostProviderDefaultState,
-	type HostStateSnapshot,
+	freezeTrustedHostGraphPolicy,
+	type HostDependencyOverride,
+	type HostProviderDefault,
+	type HostGraphPolicySnapshot,
 } from './policy'
 import { pluginCatalogEntry, type PluginCatalogEntry, type PluginCatalogSnapshot } from './catalog'
-import type { HostStatePatch, HostStatePatchOperation } from './state'
+import type { HostGraphPolicyPatch, HostGraphPolicyPatchOperation } from './state'
 
-export type HostStateMutationRejection =
-	| Readonly<{ code: 'policy_shadowed'; field: keyof HostStateSnapshot; message: string }>
+export type HostPolicyMutationRejection =
+	| Readonly<{ code: 'policy_shadowed'; field: keyof HostGraphPolicySnapshot; message: string }>
 	| Readonly<{
 			code: 'definition_unavailable'
 			definition: PluginDefinitionAddress
@@ -61,19 +61,19 @@ export type HostStateMutationRejection =
 	  }>
 
 export class ConfigMutationRejectedError extends Error {
+	override readonly name = 'ConfigMutationRejectedError'
 	readonly code = 'config_mutation_rejected' as const
 	constructor(action: string) {
 		super(`[ConfigService] ${action} is disabled because config documents are readonly.`)
-		this.name = 'ConfigMutationRejectedError'
 	}
 }
 
-export class HostStateMutationRejectedError extends Error {
-	public readonly code: HostStateMutationRejection['code']
+export class HostPolicyMutationRejectedError extends Error {
+	override readonly name = 'HostPolicyMutationRejectedError'
+	public readonly code: HostPolicyMutationRejection['code']
 
-	constructor(public readonly issue: HostStateMutationRejection) {
-		super(`[host:state] ${issue.message}`)
-		this.name = 'HostStateMutationRejectedError'
+	constructor(public readonly issue: HostPolicyMutationRejection) {
+		super(`[host:policy] ${issue.message}`)
 		this.code = issue.code
 	}
 }
@@ -85,29 +85,29 @@ export class HostStateMutationRejectedError extends Error {
  * creates or changes intent must be structurally valid at its serialization point. Operations
  * are checked in patch order so callers can compose prerequisite and cleanup operations safely.
  */
-export function validateHostStateMutation(
+export function validateHostPolicyMutation(
 	catalog: PluginCatalogSnapshot,
-	pinnedState: HostStateSnapshot,
-	patch: HostStatePatch | undefined,
+	pinnedState: HostGraphPolicySnapshot,
+	patch: HostGraphPolicyPatch | undefined,
 ): void {
 	if (!patch || patch.operations.length === 0) return
-	admitHostStateMutation(catalog, pinnedState, patch)
+	admitHostPolicyMutation(catalog, pinnedState, patch)
 }
 
 /** Admits and applies one patch while reusing the same pinned-state indexes. */
-export function applyHostStateMutation(
+export function applyHostPolicyMutation(
 	catalog: PluginCatalogSnapshot,
-	pinnedState: HostStateSnapshot,
-	patch: HostStatePatch | undefined,
-): HostStateSnapshot {
+	pinnedState: HostGraphPolicySnapshot,
+	patch: HostGraphPolicyPatch | undefined,
+): HostGraphPolicySnapshot {
 	if (!patch || patch.operations.length === 0) return pinnedState
-	return snapshotAdmissionState(admitHostStateMutation(catalog, pinnedState, patch))
+	return snapshotAdmissionState(admitHostPolicyMutation(catalog, pinnedState, patch))
 }
 
-function admitHostStateMutation(
+function admitHostPolicyMutation(
 	catalog: PluginCatalogSnapshot,
-	pinnedState: HostStateSnapshot,
-	patch: HostStatePatch,
+	pinnedState: HostGraphPolicySnapshot,
+	patch: HostGraphPolicyPatch,
 ): AdmissionState {
 	const state = createAdmissionState(pinnedState)
 	for (const operation of patch.operations) validateOperation(catalog, state, operation)
@@ -117,13 +117,13 @@ function admitHostStateMutation(
 type AdmissionState = {
 	autoStart: Map<string, PluginNodeAddress>
 	forks: Map<string, PluginForkNodeAddress>
-	providerDefaults: Map<string, HostProviderDefaultState>
-	dependencyOverrides: Map<string, HostDependencyOverrideState>
+	providerDefaults: Map<string, HostProviderDefault>
+	dependencyOverrides: Map<string, HostDependencyOverride>
 	overridesByProvider: Map<string, Set<string>>
 	overridesByConsumer: Map<string, Set<string>>
 }
 
-function createAdmissionState(snapshot: HostStateSnapshot): AdmissionState {
+function createAdmissionState(snapshot: HostGraphPolicySnapshot): AdmissionState {
 	const state: AdmissionState = {
 		autoStart: new Map(snapshot.autoStart.map((node) => [pluginNodeIndexKey(node), node])),
 		forks: new Map(snapshot.forks.map((node) => [pluginNodeIndexKey(node), node])),
@@ -138,8 +138,8 @@ function createAdmissionState(snapshot: HostStateSnapshot): AdmissionState {
 	return state
 }
 
-function snapshotAdmissionState(state: AdmissionState): HostStateSnapshot {
-	return freezeTrustedHostStateSnapshot({
+function snapshotAdmissionState(state: AdmissionState): HostGraphPolicySnapshot {
+	return freezeTrustedHostGraphPolicy({
 		autoStart: [...state.autoStart.values()],
 		forks: [...state.forks.values()],
 		providerDefaults: [...state.providerDefaults.values()],
@@ -150,7 +150,7 @@ function snapshotAdmissionState(state: AdmissionState): HostStateSnapshot {
 function validateOperation(
 	catalog: PluginCatalogSnapshot,
 	state: AdmissionState,
-	operation: HostStatePatchOperation,
+	operation: HostGraphPolicyPatchOperation,
 ): void {
 	switch (operation.type) {
 		case 'set-auto-start': {
@@ -195,11 +195,11 @@ function validateOperation(
 			if (!isDurableFork(state, node)) return
 			const references = [...(state.overridesByProvider.get(pluginNodeIndexKey(node)) ?? [])]
 				.map((key) => state.dependencyOverrides.get(key))
-				.filter((entry): entry is HostDependencyOverrideState => !!entry)
+				.filter((entry): entry is HostDependencyOverride => !!entry)
 				.map((entry) =>
 					Object.freeze({
-						consumer: entry.consumerAddress,
-						requirement: entry.requirementAddress,
+						consumer: entry.consumer,
+						requirement: entry.requirement,
 					}),
 				)
 			if (references.length > 0) {
@@ -282,7 +282,7 @@ function validateOperation(
 				removeOverride(state, key)
 				return
 			}
-			const existing = state.dependencyOverrides.get(key)?.providerAddress
+			const existing = state.dependencyOverrides.get(key)?.provider
 			if (existing && pluginNodeAddressEqual(existing, operation.provider)) return
 			const provider = requireAvailableNode(
 				catalog,
@@ -299,9 +299,9 @@ function validateOperation(
 				})
 			}
 			setOverride(state, {
-				consumerAddress: operation.consumer,
-				requirementAddress: operation.requirement,
-				providerAddress: operation.provider,
+				consumer: operation.consumer,
+				requirement: operation.requirement,
+				provider: operation.provider,
 			})
 			return
 		}
@@ -339,20 +339,20 @@ function overrideKey(consumer: PluginNodeAddress, requirement: PluginDefinitionA
 	return `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
 }
 
-function setOverride(state: AdmissionState, override: HostDependencyOverrideState): void {
-	const key = overrideKey(override.consumerAddress, override.requirementAddress)
+function setOverride(state: AdmissionState, override: HostDependencyOverride): void {
+	const key = overrideKey(override.consumer, override.requirement)
 	removeOverride(state, key)
 	state.dependencyOverrides.set(key, override)
-	addIndex(state.overridesByProvider, pluginNodeIndexKey(override.providerAddress), key)
-	addIndex(state.overridesByConsumer, pluginNodeIndexKey(override.consumerAddress), key)
+	addIndex(state.overridesByProvider, pluginNodeIndexKey(override.provider), key)
+	addIndex(state.overridesByConsumer, pluginNodeIndexKey(override.consumer), key)
 }
 
 function removeOverride(state: AdmissionState, key: string): void {
 	const previous = state.dependencyOverrides.get(key)
 	if (!previous) return
 	state.dependencyOverrides.delete(key)
-	deleteIndex(state.overridesByProvider, pluginNodeIndexKey(previous.providerAddress), key)
-	deleteIndex(state.overridesByConsumer, pluginNodeIndexKey(previous.consumerAddress), key)
+	deleteIndex(state.overridesByProvider, pluginNodeIndexKey(previous.provider), key)
+	deleteIndex(state.overridesByConsumer, pluginNodeIndexKey(previous.consumer), key)
 }
 
 function addIndex(index: Map<string, Set<string>>, addressKey: string, override: string): void {
@@ -392,17 +392,17 @@ function nodeRole(
 	}
 }
 
-function reject(issue: HostStateMutationRejection): never {
-	throw new HostStateMutationRejectedError(Object.freeze(issue))
+function reject(issue: HostPolicyMutationRejection): never {
+	throw new HostPolicyMutationRejectedError(Object.freeze(issue))
 }
 
 /** Validate the full effective target through the same graph-action admission rules. */
 export function validateHostPolicyChange(
 	catalog: PluginCatalogSnapshot,
-	previous: HostStateSnapshot,
-	next: HostStateSnapshot,
+	previous: HostGraphPolicySnapshot,
+	next: HostGraphPolicySnapshot,
 ): void {
-	const operations: HostStatePatchOperation[] = []
+	const operations: HostGraphPolicyPatchOperation[] = []
 	const nextNodes = new Set(next.autoStart.map(pluginNodeIndexKey))
 	for (const node of previous.autoStart)
 		if (!nextNodes.has(pluginNodeIndexKey(node)))
@@ -411,14 +411,14 @@ export function validateHostPolicyChange(
 		if (
 			!next.dependencyOverrides.some(
 				(value) =>
-					overrideKey(value.consumerAddress, value.requirementAddress) ===
-					overrideKey(entry.consumerAddress, entry.requirementAddress),
+					overrideKey(value.consumer, value.requirement) ===
+					overrideKey(entry.consumer, entry.requirement),
 			)
 		)
 			operations.push({
 				type: 'set-dependency-override',
-				consumer: entry.consumerAddress,
-				requirement: entry.requirementAddress,
+				consumer: entry.consumer,
+				requirement: entry.requirement,
 				provider: null,
 			})
 	for (const entry of previous.providerDefaults)
@@ -435,16 +435,16 @@ export function validateHostPolicyChange(
 		if (
 			!previous.dependencyOverrides.some(
 				(value) =>
-					overrideKey(value.consumerAddress, value.requirementAddress) ===
-						overrideKey(entry.consumerAddress, entry.requirementAddress) &&
-					pluginNodeAddressEqual(value.providerAddress, entry.providerAddress),
+					overrideKey(value.consumer, value.requirement) ===
+						overrideKey(entry.consumer, entry.requirement) &&
+					pluginNodeAddressEqual(value.provider, entry.provider),
 			)
 		)
 			operations.push({
 				type: 'set-dependency-override',
-				consumer: entry.consumerAddress,
-				requirement: entry.requirementAddress,
-				provider: entry.providerAddress,
+				consumer: entry.consumer,
+				requirement: entry.requirement,
+				provider: entry.provider,
 			})
 	for (const entry of next.providerDefaults)
 		if (
@@ -465,5 +465,5 @@ export function validateHostPolicyChange(
 	for (const node of next.autoStart)
 		if (!previous.autoStart.some((value) => pluginNodeAddressEqual(value, node)))
 			operations.push({ type: 'set-auto-start', node, autoStart: true })
-	validateHostStateMutation(catalog, previous, { operations })
+	validateHostPolicyMutation(catalog, previous, { operations })
 }

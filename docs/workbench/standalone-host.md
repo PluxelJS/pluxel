@@ -32,26 +32,26 @@ export default defineHostApplication(() => ({
 ```ts
 // vite.config.ts
 import { defineConfig } from 'vite'
-import { host } from '@pluxel/host-vite'
+import { hostVite } from '@pluxel/host-vite'
 import { serviceSingletons } from '@pluxel/services/vite'
 import { workbenchArtifacts } from '@pluxel/workbench/vite'
 
 export default defineConfig({
-	plugins: [serviceSingletons(), host({ entry: './app.ts' }), workbenchArtifacts()],
+	plugins: [serviceSingletons(), hostVite({ entry: './app.ts' }), workbenchArtifacts()],
 })
 ```
 
-## 挂载 Web 静态资源（workbenchHttp）
+## 挂载 Web 静态资源（workbenchShellHttp）
 
-通过 `workbenchHttp` 将 Workbench Shell 的静态前端资源挂载至自定义路径（如 `/admin`）：
+通过 `workbenchShellHttp` 将 Workbench Shell 的静态前端资源挂载至自定义路径（如 `/admin`）：
 
 ```ts
 import { elysia } from '@pluxel/services/elysia'
 import { managementAccess } from '@pluxel/services/management/access'
-import { management } from '@pluxel/services/management/service'
+import { management } from '@pluxel/services/management'
 import { managementHttp } from '@pluxel/services/management/http'
 import { workbenchService } from '@pluxel/workbench/service'
-import { workbenchHttp } from '@pluxel/workbench/http'
+import { workbenchShellHttp } from '@pluxel/workbench/shell'
 
 const services = [
 	elysia(),
@@ -59,7 +59,7 @@ const services = [
 	management({ workbench: true }),
 	workbenchService(),
 	managementHttp(),
-	workbenchHttp({ uiBasePath: '/admin' }),
+	workbenchShellHttp({ uiBasePath: '/admin' }),
 ]
 ```
 

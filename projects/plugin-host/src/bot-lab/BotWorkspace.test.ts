@@ -30,7 +30,7 @@ async function start() {
 		})
 		return host
 	} catch (error) {
-		await host.dispose()
+		await host.close()
 		throw error
 	}
 }
@@ -296,7 +296,7 @@ describe('Bot workspace real plugin contributions', () => {
 			change.start(TelegramBotPlugin.nodeAddress()),
 		)
 		expect(failure.lifecycleReport.issues).toContainEqual(
-			expect.objectContaining({ kind: 'start-failed' }),
+			expect.objectContaining({ kind: 'start_failed' }),
 		)
 		expect(
 			host.require(BotWorkspacePlugin.nodeAddress()).detail({ source: 'telegram', id: 'support' })

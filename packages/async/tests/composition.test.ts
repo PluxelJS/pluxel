@@ -1,11 +1,11 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { grfn } from '@pluxel/async/grfn'
+import { graph } from '@pluxel/async/graph'
 import { mapConcurrent, toArray } from '@pluxel/async/iter'
 import { deferred, tick } from './helpers.ts'
 
 test('a drain-compiled graph keeps each mapper alive until its child work settles', async () => {
-	const g = grfn<{ id: number; signal: AbortSignal }>()
+	const g = graph<{ id: number; signal: AbortSignal }>()
 	const started = deferred()
 	const pending = deferred<number>()
 	const error = new Error('One graph branch failed')

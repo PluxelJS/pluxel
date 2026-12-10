@@ -1,6 +1,5 @@
 import {
 	BasePlugin,
-	CONFIG_SCHEMA,
 	Plugin,
 	PluginConfigs,
 	PluginPart,
@@ -11,6 +10,7 @@ import {
 	type ConfigSnapshot,
 	type PluginOwnConfigResult,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'

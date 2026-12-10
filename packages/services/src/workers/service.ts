@@ -10,7 +10,7 @@ import {
 	type WorkerInputPreparation,
 	type WorkerPreparedRunOptions,
 	type WorkerRunOptions,
-	type WorkersConfig,
+	type WorkersOptions,
 	type WorkerTaskDeclaration,
 } from './declaration'
 
@@ -23,7 +23,7 @@ type ResolvedWorkersConfig = Readonly<{
 	maxQueuedTasks: number
 	maxQueuedTasksPerPlugin: number
 	idleTimeoutMs: number
-	worker?: WorkersConfig['worker']
+	worker?: WorkersOptions['worker']
 }>
 
 type TaskRoute = {
@@ -87,7 +87,7 @@ export class WorkerTaskService {
 
 	constructor(
 		public readonly ctx: CoreContext,
-		config: WorkersConfig | undefined,
+		config: WorkersOptions | undefined,
 		shared?: RootState,
 	) {
 		pinOwnerContext(this, ctx)
@@ -120,12 +120,12 @@ export class WorkerTaskService {
 	): Promise<Output> {
 		if (!declaration || typeof declaration !== 'object') {
 			return Promise.reject(
-				new WorkerTaskError('TASK_UNAVAILABLE', 'workers.run() requires a worker task declaration'),
+				new WorkerTaskError('task_unavailable', 'workers.run() requires a worker task declaration'),
 			)
 		}
 		if (!options || typeof options !== 'object') {
 			return Promise.reject(
-				new WorkerTaskError('INVALID_INPUT', 'workers.run() options must be an object'),
+				new WorkerTaskError('invalid_input', 'workers.run() options must be an object'),
 			)
 		}
 		if (
@@ -134,7 +134,7 @@ export class WorkerTaskService {
 			options.settlement !== 'execution'
 		) {
 			return Promise.reject(
-				new WorkerTaskError('INVALID_INPUT', 'Worker settlement must be result or execution'),
+				new WorkerTaskError('invalid_input', 'Worker settlement must be result or execution'),
 			)
 		}
 		if (
@@ -144,7 +144,7 @@ export class WorkerTaskService {
 		) {
 			return Promise.reject(
 				new WorkerTaskError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'workers.run() inputOwnership must be snapshot or borrowed',
 				),
 			)
@@ -152,7 +152,7 @@ export class WorkerTaskService {
 		if (options.inputOwnership === 'borrowed' && options.transfer !== undefined) {
 			return Promise.reject(
 				new WorkerTaskError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'workers.run() borrowed input cannot also transfer buffers',
 				),
 			)
@@ -203,7 +203,7 @@ export class WorkerTaskService {
 		if (!declaration || typeof declaration !== 'object') {
 			return Promise.reject(
 				new WorkerTaskError(
-					'TASK_UNAVAILABLE',
+					'task_unavailable',
 					'workers.runPrepared() requires a worker task declaration',
 				),
 			)
@@ -211,14 +211,14 @@ export class WorkerTaskService {
 		if (typeof prepare !== 'function') {
 			return Promise.reject(
 				new WorkerTaskError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'workers.runPrepared() requires an input preparation function',
 				),
 			)
 		}
 		if (!options || typeof options !== 'object') {
 			return Promise.reject(
-				new WorkerTaskError('INVALID_INPUT', 'workers.runPrepared() options must be an object'),
+				new WorkerTaskError('invalid_input', 'workers.runPrepared() options must be an object'),
 			)
 		}
 		if (
@@ -227,7 +227,7 @@ export class WorkerTaskService {
 			options.settlement !== 'execution'
 		) {
 			return Promise.reject(
-				new WorkerTaskError('INVALID_INPUT', 'Worker settlement must be result or execution'),
+				new WorkerTaskError('invalid_input', 'Worker settlement must be result or execution'),
 			)
 		}
 		if (
@@ -237,7 +237,7 @@ export class WorkerTaskService {
 		) {
 			return Promise.reject(
 				new WorkerTaskError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'workers.runPrepared() inputOwnership must be snapshot or borrowed',
 				),
 			)
@@ -245,7 +245,7 @@ export class WorkerTaskService {
 		if ('transfer' in options) {
 			return Promise.reject(
 				new WorkerTaskError(
-					'INVALID_INPUT',
+					'invalid_input',
 					'workers.runPrepared() does not support transfer buffers',
 				),
 			)
@@ -304,13 +304,13 @@ export class WorkerTaskService {
 	private ownerLease(): OwnerLease {
 		const state = this.rootState()
 		if (state.shuttingDown) {
-			throw new WorkerTaskError('NOT_RUNNING', 'Worker task service is shutting down')
+			throw new WorkerTaskError('not_running', 'Worker task service is shutting down')
 		}
 		const owner = this.ctx.caller ?? this.ctx
 		const existing = state.owners.get(owner)
 		if (existing) {
 			if (!existing.active) {
-				throw new WorkerTaskError('NOT_RUNNING', 'Worker task owner has stopped')
+				throw new WorkerTaskError('not_running', 'Worker task owner has stopped')
 			}
 			return existing
 		}
@@ -333,7 +333,7 @@ export class WorkerTaskService {
 		} catch (cause) {
 			state.owners.delete(owner)
 			lease.active = false
-			throw new WorkerTaskError('NOT_RUNNING', 'Worker task owner is stopping', { cause })
+			throw new WorkerTaskError('not_running', 'Worker task owner is stopping', { cause })
 		}
 		return lease
 	}
@@ -342,13 +342,13 @@ export class WorkerTaskService {
 		const availableExecutionSlots = Math.max(0, state.config.maxThreads - state.activeTasks)
 		if (state.queuedTasks >= state.config.maxQueuedTasks + availableExecutionSlots) {
 			throw new WorkerTaskError(
-				'QUEUE_FULL',
+				'queue_full',
 				`Worker task queue reached its ${state.config.maxQueuedTasks} task limit`,
 			)
 		}
 		if (owner.queued >= state.config.maxQueuedTasksPerPlugin + availableExecutionSlots) {
 			throw new WorkerTaskError(
-				'OWNER_QUEUE_FULL',
+				'owner_queue_full',
 				`Plugin worker queue reached its ${state.config.maxQueuedTasksPerPlugin} task limit`,
 			)
 		}
@@ -363,7 +363,7 @@ export class WorkerTaskService {
 		settlement: 'result' | 'execution',
 	): Promise<unknown> {
 		if (!owner.active || state.shuttingDown) {
-			return Promise.reject(new WorkerTaskError('NOT_RUNNING', 'Worker task owner has stopped'))
+			return Promise.reject(new WorkerTaskError('not_running', 'Worker task owner has stopped'))
 		}
 
 		const linked = linkAbortSignals([owner.controller.signal, signal])
@@ -416,7 +416,7 @@ export class WorkerTaskService {
 				state,
 				task,
 				new WorkerTaskError(
-					'TASK_UNAVAILABLE',
+					'task_unavailable',
 					'Worker task artifact resolver completed without a module URL',
 				),
 			)
@@ -616,7 +616,7 @@ export class WorkerTaskService {
 		if (!lease.active) return
 		lease.active = false
 		lease.controller.abort(
-			new WorkerTaskError('NOT_RUNNING', 'Worker task owner stopped before work completed'),
+			new WorkerTaskError('not_running', 'Worker task owner stopped before work completed'),
 		)
 		this.removeReadyOwner(state, lease)
 		lease.queue.clear()
@@ -637,7 +637,7 @@ export class WorkerTaskService {
 			if (!lease.active) continue
 			lease.active = false
 			lease.controller.abort(
-				new WorkerTaskError('NOT_RUNNING', 'Worker task root is shutting down'),
+				new WorkerTaskError('not_running', 'Worker task root is shutting down'),
 			)
 		}
 		const accepted: Promise<unknown>[] = []
@@ -696,7 +696,7 @@ function snapshotWorkerInput(
 
 function invalidWorkerInput(cause: unknown): WorkerTaskError {
 	return new WorkerTaskError(
-		'INVALID_INPUT',
+		'invalid_input',
 		'Worker task input must be compatible with structured clone and its transfer list',
 		{ cause },
 	)
@@ -705,13 +705,13 @@ function invalidWorkerInput(cause: unknown): WorkerTaskError {
 function taskUnavailable(cause: unknown): WorkerTaskError {
 	return cause instanceof WorkerTaskError
 		? cause
-		: new WorkerTaskError('TASK_UNAVAILABLE', 'Worker task artifact is unavailable', { cause })
+		: new WorkerTaskError('task_unavailable', 'Worker task artifact is unavailable', { cause })
 }
 
 function workerSettlementError(task: ScheduledTask, cause: unknown): WorkerTaskError {
 	return task.settlement === 'execution'
 		? new WorkerTaskError(
-				'EXECUTION_UNSETTLED',
+				'execution_unsettled',
 				'Worker exit could not be confirmed; retain resources used by this execution',
 				{ cause },
 			)
@@ -721,7 +721,7 @@ function workerSettlementError(task: ScheduledTask, cause: unknown): WorkerTaskE
 function workerExecutionError(cause: unknown): WorkerTaskError {
 	return isDataCloneError(cause)
 		? invalidWorkerInput(cause)
-		: new WorkerTaskError('TASK_FAILED', 'Worker task failed', { cause })
+		: new WorkerTaskError('task_failed', 'Worker task failed', { cause })
 }
 
 function isDataCloneError(cause: unknown): boolean {
@@ -734,7 +734,7 @@ function isDataCloneError(cause: unknown): boolean {
 			)
 }
 
-function resolveWorkersConfig(input: WorkersConfig | undefined): ResolvedWorkersConfig {
+function resolveWorkersConfig(input: WorkersOptions | undefined): ResolvedWorkersConfig {
 	const parallelism =
 		(typeof availableParallelism === 'function' ? availableParallelism() : cpus().length) || 1
 	const defaults = Math.max(1, Math.min(4, parallelism - 1 || 1))

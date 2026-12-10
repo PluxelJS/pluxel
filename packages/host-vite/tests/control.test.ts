@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
@@ -14,7 +14,7 @@ import {
 	importHostModule,
 } from '../src/environment'
 import { invalidateHostChangedModules } from '../src/invalidation'
-import { hostSingletons } from '../src/singletons'
+import { hostViteSingletons } from '../src/singletons'
 
 it('binds app imports and independent Plugin sources to the evaluated definitions', async () => {
 	const original = `
@@ -65,7 +65,7 @@ export class Sibling extends BasePlugin {
 	const entry = fixture.getPath('entry.ts')
 	const owner = fixture.getPath('owner.ts')
 	const payload = fixture.getPath('payload.ts')
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		root: directory,
 		environment: HOST_VITE_ENVIRONMENT,
 	})
@@ -74,7 +74,7 @@ export class Sibling extends BasePlugin {
 		configFile: false,
 		logLevel: 'silent',
 		server: { middlewareMode: true, watch: null },
-		plugins: [hostEnvironment(), hostSingletons(), ...pipeline.plugins],
+		plugins: [hostEnvironment(), hostViteSingletons(), ...pipeline.plugins],
 	})
 	try {
 		const { Sibling } = await importHostModule<{ Sibling: PluginConstructor }>(server, entry)

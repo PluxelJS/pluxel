@@ -194,7 +194,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	const [organizerResetToken, setOrganizerResetToken] = useState(0)
 
 	const overviewState = usePluginOverview()
-	const statePolicy = overviewState.overview?.statePolicy
+	const deploymentPolicy = overviewState.overview?.policy
 	const refetchOverview = overviewState.refetch
 
 	const overview = useMemo<OverviewSnapshot>(() => {
@@ -219,7 +219,8 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		const status = overview.statuses[id]
 		return (
 			status &&
-			readPluginPolicyTarget(statePolicy, { field: 'autoStart', node: status.address })?.canWrite
+			readPluginPolicyTarget(deploymentPolicy, { field: 'autoStart', node: status.address })
+				?.canWrite
 		)
 	})
 
@@ -357,7 +358,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 
 	const handleBulkAutoStart = useCallback(
 		async (autoStart: boolean) => {
-			if (selectedIds.length === 0 || !canChangeAutoStart || !statePolicy) return
+			if (selectedIds.length === 0 || !canChangeAutoStart || !deploymentPolicy) return
 			const batch = selectedIds.map((id) => {
 				const status = overview.statuses[id]
 				if (!status) throw new Error(`Unknown catalog plugin id: ${id}`)
@@ -371,7 +372,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			for (const { address, autoStart: previousAutoStart } of batch) {
 				const target = { field: 'autoStart' as const, node: address }
 				// In a writable target, a saved record always supplies the effective value.
-				if (readPluginPolicyTarget(statePolicy, target)?.source === 'saved')
+				if (readPluginPolicyTarget(deploymentPolicy, target)?.source === 'saved')
 					previous.push({ node: address, autoStart: previousAutoStart })
 				else reset.push(target)
 			}
@@ -381,7 +382,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 					management,
 					queryClient,
 					batch.map(({ address }) => ({ address, autoStart })),
-					statePolicy.managedRevision,
+					deploymentPolicy.managedRevision,
 				)
 				const undoRevision = result.managedRevision
 				if (result.ok === false) {
@@ -473,7 +474,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				setBulkBusy(false)
 			}
 		},
-		[canChangeAutoStart, management, selectedIds, overview.statuses, statePolicy, queryClient],
+		[canChangeAutoStart, management, selectedIds, overview.statuses, deploymentPolicy, queryClient],
 	)
 
 	const handleQuickAction = useCallback(

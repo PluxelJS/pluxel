@@ -16,15 +16,17 @@ export const lintCommand = define({
 			(ctx.values.workspace || ctx.values.rules) &&
 			Object.values(discoverCliCheckout(import.meta.url)).includes(realpathSync(root))
 		const cwd = ownWorkspace ? dirname(fileURLToPath(import.meta.url)) : root
-		const { lintPluginPackage, lintPluginWorkspace, pluxelRulePolicy } =
-			await loadOfficialCapability('rolldown-lint', { cwd })
+		const { lintPluginPackage, lintWorkspace, pluxelRulePolicy } = await loadOfficialCapability(
+			'rolldown-lint',
+			{ cwd },
+		)
 		if (ctx.values.rules) {
 			console.table(pluxelRulePolicy)
 			return
 		}
 		if (ctx.values.workspace) {
-			const count = await lintPluginWorkspace(root, Boolean(ctx.values.fix), ctx.log)
-			ctx.log(`[lint] Verified ${count} Plugin package${count === 1 ? '' : 's'} in ${root}`)
+			const count = await lintWorkspace(root, Boolean(ctx.values.fix), ctx.log)
+			ctx.log(`[lint] Verified ${count} package${count === 1 ? '' : 's'} in ${root}`)
 			return
 		}
 		await lintPluginPackage({ root, fix: Boolean(ctx.values.fix), log: ctx.log })

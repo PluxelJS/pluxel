@@ -1,7 +1,7 @@
 import { type PluginDefinitionAddress, type PluginConstructor } from '@pluxel/core'
 import type { HostViteProfile } from './profile'
 import type { PluginHost, HostStartupContext } from '@pluxel/host'
-import type { PluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
+import type { WorkbenchFederationProducerPlan } from '@pluxel/core/federation'
 import type { ViteDevServer } from 'vite'
 import type { HostViteBatch } from './driver'
 
@@ -37,6 +37,40 @@ export type HostViteAttachment = Readonly<{
 	prepareCandidate?(catalog: HostViteCatalog, batch?: HostViteBatch): Promise<HostViteCandidate>
 }>
 
+export type HostViteTranslationProject = Readonly<{
+	packageRoot: string
+	fingerprint: string
+	watchRoots: readonly string[]
+	matchesSource(file: string): boolean
+}>
+
+export type HostViteProducerCompilation = Readonly<{
+	sources: readonly string[]
+	i18n?: readonly HostViteTranslationProject[]
+	plan: WorkbenchFederationProducerPlan
+	root: string
+}>
+
+export type HostViteContentCompilation = Readonly<{
+	contentSet: unknown
+	digest: string
+	bytes: Uint8Array
+	root: string
+	sources: readonly string[]
+}>
+
+/** Compilation facts available to Vite attachments for the current catalog candidate. */
+export type HostViteSemantics = Readonly<{
+	builtDefinitionModules(modules: Iterable<string>): ReadonlyMap<string, ReadonlySet<string>>
+	workbenchCompilations(
+		definitions?: ReadonlySet<string>,
+	): Promise<readonly HostViteProducerCompilation[]>
+	workbenchContentCompilations(
+		definitions?: ReadonlySet<string>,
+	): Promise<readonly HostViteContentCompilation[]>
+	invalidateWorkbench(): void
+}>
+
 /** Vite plugin API for resources attached after Host preparation and before Plugin activation. */
 export type HostVitePluginApi = Readonly<{
 	pluxelHost: Readonly<{
@@ -48,7 +82,7 @@ export type HostVitePluginApi = Readonly<{
 				/** Owned by the execution entry, including package selection and artifact strictness. */
 				startup: HostStartupContext
 				profile: HostViteProfile
-				semantics: PluginSourceVitePipeline['semantics']
+				semantics: HostViteSemantics
 				/** Exact evaluated modules and selected definitions for this candidate. */
 				catalog: HostViteCatalog
 			}>,
@@ -63,7 +97,7 @@ export type HostVitePluginApi = Readonly<{
 export async function attachHostVitePlugins(
 	host: PluginHost,
 	server: ViteDevServer,
-	semantics: PluginSourceVitePipeline['semantics'],
+	semantics: HostViteSemantics,
 	initialCatalog: HostViteCatalog,
 	profile: HostViteProfile,
 	startup: HostStartupContext,
@@ -74,6 +108,12 @@ export async function attachHostVitePlugins(
 	}>
 > {
 	const attachments: Array<{ name: string; attachment: HostViteAttachment }> = []
+	const attachmentSemantics: HostViteSemantics = Object.freeze({
+		builtDefinitionModules: semantics.builtDefinitionModules.bind(semantics),
+		workbenchCompilations: semantics.workbenchCompilations.bind(semantics),
+		workbenchContentCompilations: semantics.workbenchContentCompilations.bind(semantics),
+		invalidateWorkbench: semantics.invalidateWorkbench.bind(semantics),
+	})
 	for (const plugin of server.config.plugins) {
 		const api = (plugin.api as Partial<HostVitePluginApi> | undefined)?.pluxelHost
 		if (!api) continue
@@ -82,7 +122,7 @@ export async function attachHostVitePlugins(
 		const result = await api.attach({
 			host,
 			server,
-			semantics,
+			semantics: attachmentSemantics,
 			catalog: initialCatalog,
 			profile,
 			startup,

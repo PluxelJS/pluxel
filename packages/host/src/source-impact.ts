@@ -38,11 +38,11 @@ export type PluginSourceImpact = Readonly<{
 }>
 
 export class PluginSourceBusyError extends Error {
-	readonly code = 'HOST_GRAPH_BUSY'
+	override readonly name = 'PluginSourceBusyError'
+	readonly code = 'host_graph_busy'
 
 	constructor() {
 		super('A Host graph operation is pending. Review the publication again after settlement.')
-		this.name = 'PluginSourceBusyError'
 	}
 }
 
@@ -92,7 +92,7 @@ function projectImpact(
 	const entries = hostPluginCatalogEntriesFromView({
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		sessionIntents: view.sessionIntents,
 		desiredControl: view.desiredControl,
 		coreNodes: view.coreAdjacency.nodes,
@@ -142,7 +142,7 @@ function projectImpact(
 	}
 	return {
 		catalogRevision: view.catalog.revision,
-		policyRevision: view.runtimeState.revision,
+		policyRevision: view.graphPolicy.revision,
 		definitions,
 	}
 }

@@ -1,8 +1,8 @@
 import { PGlite, type Extension, types } from '@electric-sql/pglite'
-import { postgres } from '@pluxel/services/pg'
+import { pg } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 import { nodePostgres } from '@pluxel/services/pg/node-postgres'
-import { defineDatabase } from '../src/pg'
+import { definePgDatabase } from '../src/pg'
 import { sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { Pool, type PoolConfig } from 'pg'
@@ -156,9 +156,9 @@ describe('native database backends', () => {
 
 	it('requires an explicit Pg driver at installation', () => {
 		// @ts-expect-error Select a PostgreSQL driver.
-		expect(() => postgres()).toThrow(/driver/)
+		expect(() => pg()).toThrow(/driver/)
 		// @ts-expect-error Native connection options belong to nodePostgres().
-		expect(() => postgres({ connectionString: 'postgresql://localhost/example' })).toThrow(/driver/)
+		expect(() => pg({ connectionString: 'postgresql://localhost/example' })).toThrow(/driver/)
 	})
 
 	it.each([null, false, 12, 'memory://', []])('rejects invalid explicit input %j', (input) => {
@@ -177,9 +177,9 @@ describe('native database backends', () => {
 it('validates extension declarations before opening the service', () => {
 	expect(() =>
 		// @ts-expect-error JavaScript callers may provide a scalar instead of an array.
-		defineDatabase({ schema: {}, requirements: { extensions: 'pgcrypto' } }),
+		definePgDatabase({ schema: {}, requirements: { extensions: 'pgcrypto' } }),
 	).toThrow('requirements.extensions must be an array')
-	expect(() => defineDatabase({ schema: {}, requirements: { extensions: ['pg crypto'] } })).toThrow(
-		'invalid PostgreSQL extension name',
-	)
+	expect(() =>
+		definePgDatabase({ schema: {}, requirements: { extensions: ['pg crypto'] } }),
+	).toThrow('invalid PostgreSQL extension name')
 })

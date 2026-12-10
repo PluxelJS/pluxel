@@ -39,7 +39,7 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 ## 构建与打包
 
 - **独立插件构建**：在插件子包目录执行 `pluxel build`。工具链会自动调用 `@pluxel/rolldown` 提取依赖元数据清单（Metadata）、执行 TypeScript 编译并生成符合 ESM 规范的交付产物。
-- **宿主应用构建**：宿主工程在 `tsdown.config.ts` 中配置 `pluxel()` 插件，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物。
+- **宿主应用构建**：宿主工程在 `tsdown.config.ts` 中配置 `pluxelApplication()` 插件，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物。
 
 <span id="自定义本地-plugin-模板"></span>
 
@@ -80,17 +80,17 @@ vp exec pluxel new --template ./templates/custom-plugin --name @acme/orders
 
 ## 源码转换与环境边界
 
-Host 的 Vite 配置用 `host({ entry: './src/app.ts' })` 装配专用环境，Vitest 用 `@pluxel/test/vitest` 的 `definePluxelVitestConfig()`。两种预设都检查实际加载的作者源码并生成 Plugin、Part 和配置事实。
+Host 的 Vite 配置用 `hostVite({ entry: './src/app.ts' })` 装配专用环境，Vitest 用 `@pluxel/test/vitest` 的 `definePluxelVitestConfig()`。两种预设都检查实际加载的作者源码并生成 Plugin、Part 和配置事实。
 
 普通 Vite 应用使用同一套源码编译。指定 `environments` 时，名称必须来自本次 Vite 配置。插件包直接用 Vite 编译时传 `packageJsonPath` 以使用清单的公开导出身份。应用可用 `sourceSpaces` 为额外源码根指定逻辑名称。
 
 ```ts
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-	plugins: [pluxel()],
-	worker: { format: 'es', plugins: () => [pluxel({ target: 'embedded' })] },
+	plugins: [pluxelVite()],
+	worker: { format: 'es', plugins: () => [pluxelVite({ target: 'embedded' })] },
 })
 ```
 

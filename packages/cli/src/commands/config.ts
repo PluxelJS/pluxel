@@ -77,8 +77,8 @@ export const configSchemaCommand = define({
 	...configSchemaDefinition,
 	async run(ctx) {
 		const root = resolve(ctx.values.root)
-		const { deploymentConfigJsonSchema } = await import('@pluxel/agent-sdk')
-		const result = await deploymentConfigJsonSchema({
+		const { readDeploymentConfigSchema } = await import('@pluxel/agent-sdk')
+		const result = await readDeploymentConfigSchema({
 			root,
 			node: ctx.values.node,
 			application: ctx.values.application,

@@ -25,7 +25,10 @@ Pluxel 核心在 `@pluxel/core/better-result` 子路径下直接导出了 [Bette
 ```ts twoslash
 import { Result, TaggedError } from '@pluxel/core/better-result'
 
-export class NotFoundError extends TaggedError('NotFoundError')<{ id: string; message: string }> {}
+export class NotFoundError extends TaggedError('not_found')<{ id: string; message: string }> {
+	override readonly name = 'NotFoundError'
+	readonly code = 'not_found'
+}
 
 export async function fetchUser(id: string): Promise<Result<{ name: string }, NotFoundError>> {
 	if (id === 'anonymous') {
@@ -67,7 +70,7 @@ async function registerAccount(input: AccountInput) {
 
 ## Command 指令中的使用
 
-命令处理函数用 `@pluxel/core/better-result` 的 `Result` 返回结果。通用业务拒绝可用 `@pluxel/commands/pluxel` 的 `CommandRejectedError`，并给出稳定的 `reason`。在 `commandSpec(...)` 的 `errors` 中声明领域错误，调用方可用错误类的 `.is()` 或 `_tag` 分支。
+命令处理函数用 `@pluxel/core/better-result` 的 `Result` 返回结果。通用业务拒绝可用 `@pluxel/commands/pluxel` 的 `CommandRejectedError`，并给出稳定的 `reason`。在 `defineCommandSpec(...)` 的 `errors` 中声明领域错误，调用方可用错误类的 `.is()` 或 `_tag` 分支。
 
 Host 命令可以在静态定义中用 `errors: [ProjectNotFound]` 声明领域错误类。像报表导出一样，处理函数可直接返回业务方法的 Result，进程内调用方取得原错误实例。[报表定义与执行](../plugins/permissions.md#在业务方法中裁决)
 

@@ -34,6 +34,11 @@
 			"import": "./dist/capnweb.mjs",
 			"require": "./dist/capnweb.cjs"
 		},
+		"./manifest": {
+			"@pluxel/source": "./src/manifest.ts",
+			"import": "./dist/manifest.mjs",
+			"require": "./dist/manifest.cjs"
+		},
 		"./mcp": {
 			"@pluxel/source": "./src/mcp.ts",
 			"import": "./dist/mcp.mjs",
@@ -43,11 +48,6 @@
 			"@pluxel/source": "./src/pluxel.ts",
 			"import": "./dist/pluxel.mjs",
 			"require": "./dist/pluxel.cjs"
-		},
-		"./sdk": {
-			"@pluxel/source": "./src/sdk.ts",
-			"import": "./dist/sdk.mjs",
-			"require": "./dist/sdk.cjs"
 		},
 		"./typebox": {
 			"@pluxel/source": "./src/typebox.ts",
@@ -75,6 +75,10 @@
 				"import": "./dist/capnweb.mjs",
 				"require": "./dist/capnweb.cjs"
 			},
+			"./manifest": {
+				"import": "./dist/manifest.mjs",
+				"require": "./dist/manifest.cjs"
+			},
 			"./mcp": {
 				"import": "./dist/mcp.mjs",
 				"require": "./dist/mcp.cjs"
@@ -82,10 +86,6 @@
 			"./pluxel": {
 				"import": "./dist/pluxel.mjs",
 				"require": "./dist/pluxel.cjs"
-			},
-			"./sdk": {
-				"import": "./dist/sdk.mjs",
-				"require": "./dist/sdk.cjs"
 			},
 			"./typebox": {
 				"import": "./dist/typebox.mjs",
@@ -125,9 +125,6 @@
 	},
 	"peerDependenciesMeta": {
 		"capnweb": {
-			"optional": true
-		},
-		"@pluxel/core": {
 			"optional": true
 		}
 	},

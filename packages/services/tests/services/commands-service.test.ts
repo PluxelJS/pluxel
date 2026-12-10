@@ -6,11 +6,11 @@ import {
 	Commands,
 	defineCommandApi,
 	defineCallContext,
-	commandSpec,
+	defineCommandSpec,
 	definePluginCommands,
-	type HostCommandCall,
+	type HostCommandCallOptions,
 } from '@pluxel/commands/pluxel'
-import { createContext, permContext, PermissionEngineError } from '@pluxel/services/permissions'
+import { createPermContext, permContext, PermissionEngineError } from '@pluxel/services/permissions'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { defineHostService } from '@pluxel/host'
 import { Result } from '@pluxel/core/better-result'
@@ -21,7 +21,7 @@ import { formatPluginDefinitionReference, parsePluginNodeAddress } from '@pluxel
 import { describe, expect, it, vi } from 'vitest'
 import { lowerTestPlugin } from '../helpers/lowered-plugin'
 
-const valueSpec = commandSpec({
+const valueSpec = defineCommandSpec({
 	description: 'Read the value owned by the active plugin generation.',
 	input: Type.Object({}),
 	output: Type.Object({ value: Type.String() }),
@@ -108,7 +108,7 @@ describe('Commands', () => {
 		}
 		const defs = definePluginCommands(CallerCommands, {
 			report: {
-				read: commandSpec({
+				read: defineCommandSpec({
 					description: 'Identify the reader',
 					input: Type.Object({ mode: Type.String() }),
 					output: Type.String(),
@@ -183,7 +183,7 @@ describe('Commands', () => {
 		}
 		const defs = definePluginCommands(WaitingCommand, {
 			permission: {
-				wait: commandSpec({
+				wait: defineCommandSpec({
 					description: 'Hold an admitted call until its permission context is cancelled.',
 					input: Type.Object({}),
 					output: Type.Null(),
@@ -197,13 +197,13 @@ describe('Commands', () => {
 		host.start(WaitingCommand)
 		await host.commit()
 		const directory = host.ctx.service(Commands)
-		const forSignal = (signal?: AbortSignal, run?: HostCommandCall) =>
+		const forSignal = (signal?: AbortSignal, run?: HostCommandCallOptions) =>
 			directory.execute(
 				defs.permission.wait,
 				{},
 				{
 					...run,
-					context: [permContext.of(createContext('discord:42', { signal }))],
+					context: [permContext.of(createPermContext('discord:42', { signal }))],
 				},
 			)
 		await expect(forSignal(AbortSignal.abort(null))).resolves.toMatchObject({
@@ -214,7 +214,10 @@ describe('Commands', () => {
 
 		const caller = new AbortController()
 		const identity = new AbortController()
-		const reason = new PermissionEngineError('NOT_READY', 'original caller cancellation reason')
+		const reason = new PermissionEngineError({
+			reason: 'not_ready',
+			message: 'original caller cancellation reason',
+		})
 		const pending = forSignal(identity.signal, { signal: caller.signal })
 		await started.promise
 
@@ -288,7 +291,7 @@ describe('Commands', () => {
 		const defs = definePluginCommands(LongCommandOwner, {
 			owner: {
 				long: {
-					run: commandSpec({
+					run: defineCommandSpec({
 						description: 'Run until the owner stops.',
 						input: Type.Object({}),
 						output: Type.Null(),
@@ -520,7 +523,7 @@ describe('Commands', () => {
 			}
 		}
 		const defs = definePluginCommands(Writer, {
-			write: commandSpec({
+			write: defineCommandSpec({
 				description: 'Write and return its receipt.',
 				input: Type.Object({ valid: Type.Boolean() }),
 				output: Type.Object({ value: Type.String() }),
@@ -571,7 +574,7 @@ describe('Commands', () => {
 		const secondDefs = definePluginCommands(CommandOwnerV2, {
 			example: {
 				value: {
-					get: commandSpec({
+					get: defineCommandSpec({
 						description: valueSpec.description,
 						input: valueSpec.input,
 						output: valueSpec.output,
@@ -676,7 +679,7 @@ describe('Commands', () => {
 		const defs = definePluginCommands(ManualCommandOwner, {
 			owner: {
 				manual: {
-					dispose: commandSpec({
+					dispose: defineCommandSpec({
 						description: 'Run until its manual registration is disposed.',
 						input: Type.Object({}),
 						output: Type.Object({ completed: Type.Boolean() }),
@@ -741,7 +744,7 @@ describe('Commands', () => {
 			}
 		}
 		const defs = definePluginCommands(Broken, {
-			forecast: commandSpec({
+			forecast: defineCommandSpec({
 				description: 'Invalid forecast.',
 				input: Type.Object({}),
 				output: Type.Object({ city: Type.String({ customKeyword: true }) }),
@@ -825,7 +828,7 @@ describe('Commands', () => {
 			existing: valueSpec,
 		})
 		const group = definePluginCommands(BatchOwner, {
-			partial: commandSpec({
+			partial: defineCommandSpec({
 				description: 'Increment a count.',
 				input: Type.Object({ count: Type.Integer() }),
 				output: Type.Integer(),

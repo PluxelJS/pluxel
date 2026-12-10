@@ -1,5 +1,5 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands, commandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
 import { Result } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
@@ -50,12 +50,12 @@ class CapabilityOwner extends BasePlugin {
 }
 
 const partSpecs = {
-	read: commandSpec({
+	read: defineCommandSpec({
 		description: 'Read a value registered by a reusable PluginPart.',
 		input: Type.Object({}),
 		output: Type.Object({ value: Type.String() }),
 	}),
-	dispose: commandSpec({
+	dispose: defineCommandSpec({
 		description: 'Use an ordinary command whose name is dispose.',
 		input: Type.Object({}),
 		output: Type.Null(),
@@ -65,7 +65,7 @@ const capabilityCommands = definePluginCommands(CapabilityOwner, {
 	part: {
 		capability: partSpecs,
 		owned: {
-			description: commandSpec({
+			description: defineCommandSpec({
 				description: 'Read a value from a Plugin-owned subtree.',
 				input: Type.Object({}),
 				output: Type.String(),

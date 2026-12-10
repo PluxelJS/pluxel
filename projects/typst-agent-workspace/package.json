@@ -81,6 +81,9 @@
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,
 		"workbenchArtifacts": true,
-		"control": "./dist/control/manifest.json"
+		"control": "./dist/control/manifest.json",
+		"targets": [
+			"node"
+		]
 	}
 }

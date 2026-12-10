@@ -99,19 +99,20 @@ export function buildConsumerOverrideSelection(row: PluginConsumerRequirementSta
 
 export function usePluginDependencyControls() {
 	const { owner, refetch } = usePluginScope()
-	const statePolicy = usePluginOverview().overview?.statePolicy
+	const deploymentPolicy = usePluginOverview().overview?.policy
 	const overridePolicy = useCallback(
-		(requirementAddress: PluginDefinitionAddress) =>
-			readPluginPolicyTarget(statePolicy, {
+		(requirement: PluginDefinitionAddress) =>
+			readPluginPolicyTarget(deploymentPolicy, {
 				field: 'dependencyOverrides',
-				consumerAddress: owner,
-				requirementAddress,
+				consumer: owner,
+				requirement,
 			}),
-		[owner, statePolicy],
+		[owner, deploymentPolicy],
 	)
 	const forkPolicy = useCallback(
-		(node: PluginForkNodeAddress) => readPluginPolicyTarget(statePolicy, { field: 'forks', node }),
-		[statePolicy],
+		(node: PluginForkNodeAddress) =>
+			readPluginPolicyTarget(deploymentPolicy, { field: 'forks', node }),
+		[deploymentPolicy],
 	)
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
@@ -173,7 +174,7 @@ export function usePluginDependencyControls() {
 				`${ownerKey}:consumer-override:${pluginDefinitionIndexKey(requirement)}`,
 				async () => {
 					try {
-						if (!statePolicy) throw new Error('运行策略尚未加载')
+						if (!deploymentPolicy) throw new Error('运行策略尚未加载')
 						if (!overridePolicy(requirement)?.canWrite)
 							throw new Error('当前依赖选择由宿主策略控制')
 						const result = await management.dependencies.setConsumerOverride(
@@ -182,7 +183,7 @@ export function usePluginDependencyControls() {
 								requirement,
 								provider,
 							},
-							{ expectedManagedRevision: statePolicy.managedRevision },
+							{ expectedManagedRevision: deploymentPolicy.managedRevision },
 						)
 						if (result.ok || result.state === 'unknown' || result.code === 'revision_conflict')
 							await refreshAll()
@@ -193,7 +194,15 @@ export function usePluginDependencyControls() {
 					}
 				},
 			),
-		[management.dependencies, owner, ownerKey, overridePolicy, refreshAll, runPending, statePolicy],
+		[
+			management.dependencies,
+			owner,
+			ownerKey,
+			overridePolicy,
+			refreshAll,
+			runPending,
+			deploymentPolicy,
+		],
 	)
 
 	const createFork = useCallback(
@@ -207,7 +216,7 @@ export function usePluginDependencyControls() {
 				`${ownerKey}:fork-create:${pluginDefinitionIndexKey(requirement)}`,
 				async () => {
 					try {
-						if (!statePolicy) throw new Error('运行策略尚未加载')
+						if (!deploymentPolicy) throw new Error('运行策略尚未加载')
 						const fork = { definition: base.definition, variant: 'fork' as const, forkId }
 						if (!forkPolicy(fork)?.canWrite || !overridePolicy(requirement)?.canWrite)
 							throw new Error('当前 Fork 或依赖选择由宿主策略控制')
@@ -220,7 +229,7 @@ export function usePluginDependencyControls() {
 								selectFor: { consumer: owner, requirement },
 							},
 							{
-								expectedManagedRevision: statePolicy.managedRevision,
+								expectedManagedRevision: deploymentPolicy.managedRevision,
 								...(configState && {
 									expectedConfigManagedRevision: configState.managedRevision,
 								}),
@@ -245,7 +254,7 @@ export function usePluginDependencyControls() {
 			overridePolicy,
 			refreshAll,
 			runPending,
-			statePolicy,
+			deploymentPolicy,
 		],
 	)
 
@@ -253,11 +262,11 @@ export function usePluginDependencyControls() {
 		async (fork: Extract<PluginNodeAddress, { variant: 'fork' }>) =>
 			await runPending(`${ownerKey}:fork-remove:${pluginNodeIndexKey(fork)}`, async () => {
 				try {
-					if (!statePolicy || !canRemoveFork(fork))
+					if (!deploymentPolicy || !canRemoveFork(fork))
 						throw new Error('当前宿主的 Fork 策略或配置只读或尚未加载')
 					const configState = await management.deployment.status(fork)
 					const result = await management.forks.remove(fork, {
-						expectedManagedRevision: statePolicy.managedRevision,
+						expectedManagedRevision: deploymentPolicy.managedRevision,
 						expectedConfigManagedRevision: configState.managedRevision,
 					})
 					if (
@@ -275,7 +284,7 @@ export function usePluginDependencyControls() {
 			}),
 		[
 			canRemoveFork,
-			statePolicy,
+			deploymentPolicy,
 			management.deployment,
 			management.forks,
 			ownerKey,

@@ -1,8 +1,8 @@
 import { isTaggedError, type AnyTaggedError, type Result as BetterResult } from 'better-result'
-import type { CommandFailure } from '../failures'
+import { isCommandReason, type CommandFailure } from '../failures'
 
 type FailureData<F extends CommandFailure> = F extends CommandFailure
-	? Omit<F, 'name' | 'stack' | 'cause' | 'match' | 'toJSON' | typeof Symbol.iterator>
+	? Omit<F, 'code' | 'name' | 'stack' | 'cause' | 'match' | 'toJSON' | typeof Symbol.iterator>
 	: never
 
 export type CommandFailureData = FailureData<CommandFailure>
@@ -39,7 +39,7 @@ export function isCommandFailureData(value: unknown): value is CommandFailureDat
 				})
 			)
 		case 'CommandRejectedError':
-			return typeof record.reason === 'string'
+			return isCommandReason(record.reason)
 		case 'ContextRequiredError':
 			return (
 				Array.isArray(record.missing) &&

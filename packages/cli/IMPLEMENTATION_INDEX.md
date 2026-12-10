@@ -7,7 +7,7 @@
 
 需要 library API 时直接使用领域包：
 
-- 部署预检从 `@pluxel/agent-sdk` 调用 `validateDeploymentFile` 或 `deploymentConfigJsonSchema`。配置命令解析环境参数、渲染报告并设置退出码。
+- 部署预检从 `@pluxel/agent-sdk` 调用 `validateDeploymentFile` 或 `readDeploymentConfigSchema`。配置命令解析环境参数、渲染报告并设置退出码。
 - 运行脚本使用 `@pluxel/agent-sdk` 的 `runScript({ target, file })`。本地目标选择运行中的 Vite 实例，远端目标提供 Management 端点和凭据。
 - 调用已导出的业务命令使用生成包的 Cap’n Web 声明。需要动态解析 argv 时，使用 `@pluxel/commands/capnweb` 的 `createRemoteCommandCli()`。
 - lint、build / Rolldown plugin：`@pluxel/rolldown/internal/cli`（官方 CLI 协作）、`@pluxel/rolldown/vite`；

@@ -67,9 +67,9 @@ describe('State retained writer recovery', () => {
 			throw new Error('write rejected')
 		})
 		owner.store.setState((previous) => ({ ...previous, candidate: 'retained' }))
-		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'SAVE_FAILED' })
+		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
 		await expect(manager.recover(RecoverOwner.nodeAddress(), 'retry')).rejects.toMatchObject({
-			code: 'WRITER_BLOCKED',
+			code: 'writer_blocked',
 		})
 		await host.commitExpectFail((change) => change.remove(RecoverOwner.nodeAddress()))
 		expect(host.isRunning(RecoverOwner.nodeAddress())).toBe(false)
@@ -90,7 +90,7 @@ describe('State retained writer recovery', () => {
 			await entered.promise
 			expect(disk.writes()).toBe(savedWrites + 3)
 			await expect(manager.recover(RecoverOwner.nodeAddress(), 'discard')).rejects.toMatchObject({
-				code: 'WRITER_BLOCKED',
+				code: 'writer_blocked',
 			})
 			await host.commitExpectFail((change) => change.add(RecoverOwner.nodeAddress()))
 		} finally {
@@ -105,7 +105,7 @@ describe('State retained writer recovery', () => {
 		await replacement.state.flush()
 		const confirmedWrites = disk.writes()
 		await expect((owner.state as StoreWriter).recover('retry')).rejects.toMatchObject({
-			code: 'CLOSED',
+			code: 'closed',
 		})
 		expect(disk.writes()).toBe(confirmedWrites)
 		expect(JSON.parse(await readFile(disk.file, 'utf8')).state.candidate).toBe(
@@ -128,12 +128,12 @@ describe('State retained writer recovery', () => {
 			throw new Error('write rejected')
 		})
 		owner.store.setState((previous) => ({ ...previous, value: 'unconfirmed' }))
-		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'SAVE_FAILED' })
+		await expect(owner.state.flush()).rejects.toMatchObject({ code: 'save_failed' })
 		await host.commitExpectFail((change) => change.remove(RecoverOwner.nodeAddress()))
 		const failedWrites = disk.writes()
 		await writeFile(disk.file, '{broken')
 		await expect(manager.recover(RecoverOwner.nodeAddress(), 'discard')).rejects.toMatchObject({
-			code: 'SNAPSHOT_INVALID',
+			code: 'snapshot_invalid',
 		})
 		await host.commitExpectFail((change) => change.add(RecoverOwner.nodeAddress()))
 		expect(await readFile(disk.file, 'utf8')).toBe('{broken')
@@ -167,10 +167,10 @@ describe('State retained writer recovery', () => {
 			owner.store.setState(() => ({ progress: 'in flight' }))
 			await entered.promise
 			expect(() => owner.store.setState(() => ({ oversized: 'x'.repeat(2048) }))).toThrow(
-				expect.objectContaining({ code: 'BUDGET_EXCEEDED' }),
+				expect.objectContaining({ code: 'budget_exceeded' }),
 			)
 			expect(() => owner.store.setState(() => ({ invalid: undefined }) as never)).toThrow(
-				expect.objectContaining({ code: 'INVALID_VALUE' }),
+				expect.objectContaining({ code: 'invalid_value' }),
 			)
 			let settled = false
 			disposal = (async () => {

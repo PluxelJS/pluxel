@@ -1,12 +1,7 @@
-import { requireFields, requireText, type ScopeValue } from './codec.ts'
-import { readScopeDefMeta, scopeIdentity, type ScopeDef } from './definition.ts'
+import { requireFields, requireText } from './codec.ts'
+import { readScopeDefMeta, scopeIdentity } from './definition.ts'
 import { encodeScopeResource, requireScopeEntry, type ScopeValueCell } from './scope-entry.ts'
 import type { contextBrand, Perm } from './token.ts'
-
-export interface ContextOptions {
-	readonly scopes?: readonly Perm.ScopeEntry[]
-	readonly signal?: AbortSignal
-}
 
 const contextIssuer = Symbol('Permission context issuer')
 const getSignalAborted =
@@ -59,7 +54,7 @@ class NativeContext implements Perm.Context {
 		readonly signal: AbortSignal | undefined,
 	) {
 		if (issuer !== contextIssuer) {
-			throw new TypeError('Use createContext to create a permission context')
+			throw new TypeError('Use createPermContext to create a permission context')
 		}
 		this.#values = values
 		Object.freeze(this)
@@ -75,7 +70,7 @@ class NativeContext implements Perm.Context {
 		}
 	}
 
-	with<Value extends ScopeValue>(scope: ScopeDef<Value>, value: NoInfer<Value>): Perm.Context
+	with<Value extends Perm.ScopeValue>(scope: Perm.Scope<Value>, value: NoInfer<Value>): Perm.Context
 	with(...entries: readonly Perm.ScopeEntry[]): Perm.Context
 	with(...args: readonly unknown[]): Perm.Context {
 		const [scope, value] = args
@@ -84,7 +79,7 @@ class NativeContext implements Perm.Context {
 			meta && args.length === 2
 				? [
 						{
-							scope: scopeIdentity(scope as ScopeDef<any>, meta),
+							scope: scopeIdentity(scope as Perm.Scope<any>, meta),
 							value: meta.codec.normalize(value),
 						},
 					]
@@ -95,7 +90,7 @@ class NativeContext implements Perm.Context {
 			: new NativeContext(contextIssuer, this.subjectKey, next, this.signal)
 	}
 
-	get<Value extends ScopeValue>(scope: ScopeDef<Value>): Value | undefined {
+	get<Value extends Perm.ScopeValue>(scope: Perm.Scope<Value>): Value | undefined {
 		const { scopeId, codec } = scopeIdentity(scope)
 		const cell = this.#values.find((entry) => entry.scope.scopeId === scopeId)
 		if (cell === undefined) return undefined
@@ -145,7 +140,7 @@ function requireAbortSignal(signal: AbortSignal): void {
 }
 
 /** Build the identity of a call from authenticated or configured subject data. */
-export function createContext(subjectKey: string, options?: ContextOptions): Perm.Context {
+export function createPermContext(subjectKey: string, options?: Perm.ContextOptions): Perm.Context {
 	if (options !== undefined)
 		requireFields(options, ['scopes', 'signal'], 'permission context option')
 	const { scopes, signal } = options ?? {}

@@ -4,7 +4,7 @@ Host-vite 负责在项目模块图中加载脚本、等待源码更新并绑定�
 
 ## Ownership 与包边界
 
-`host({ entry, scripts: true })` 启用私有本地通道。项目脚本使用 `@pluxel/agent-sdk/host` 的同一套 `Script` / `ScriptSdk`，通过现有 `pluxel` environment 的唯一 `ModuleRunner` 加载；通道可用于没有 Services、Management 或 Workbench 的 Host。
+`hostVite({ entry, scripts: true })` 启用私有本地通道。项目脚本使用 `@pluxel/agent-sdk/host` 的同一套 `Script` / `ScriptSdk`，通过现有 `pluxel` environment 的唯一 `ModuleRunner` 加载；通道可用于没有 Services、Management 或 Workbench 的 Host。
 
 项目和上传执行共用 Host 的 ScriptExecutor，统一接纳、主体、预算、去重、取消和结算。脚本与 HMR 各有一个串行执行位置，使等待更新的脚本不会阻塞 apply。Host-vite 借用现有 Host、Context 和日志设施。
 

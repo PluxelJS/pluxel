@@ -29,6 +29,6 @@ export function checkVaultSignal(signal?: AbortSignal): void {
 		typeof signal.throwIfAborted !== 'function' ||
 		typeof signal.addEventListener !== 'function'
 	)
-		throw new VaultError('INVALID_CONFIG', 'Vault options require an AbortSignal.')
+		throw new VaultError('invalid_config', 'Vault options require an AbortSignal.')
 	signal.throwIfAborted()
 }

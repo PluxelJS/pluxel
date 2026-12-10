@@ -8,7 +8,7 @@ import { requireOutboundHttp } from '@pluxel/core/host'
 import { validateRuntimePortableData } from '../../web/validation'
 
 import { Management } from '../../token'
-import { AdminAccess } from '../../access'
+import { ManagementAccessAuthority } from '../../access'
 import { readManagementHostOptions } from '../../host-options'
 import {
 	observePluginConfig,
@@ -23,10 +23,20 @@ import {
 	projectHostPolicyResult,
 	createHostPolicy,
 	requirePluginHostCoordinator,
-	requireHostStateStore,
+	requireHostPolicyStore,
 } from '@pluxel/host/internal'
-import type { HostPolicy, HostPolicyResult, HostPolicyResetTarget } from '@pluxel/host'
-import { type RuntimeUpdateSnapshot } from '@pluxel/host/internal/protocol'
+import type {
+	ConfigRevisionNotice,
+	HostPolicy,
+	HostPolicyResetTarget,
+	HostPolicyResult,
+	RuntimeUpdateSnapshot,
+} from '@pluxel/host'
+import type {
+	PluginControlFileChunk,
+	PluginControlManifestIndex,
+	ScriptControlResponse,
+} from '@pluxel/host/script-control'
 import {
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -69,19 +79,17 @@ import { logsFollow, logsIndex, logsMeta, logsRange } from '../../api/usecases/l
 import { pluginStatus as readPluginStatus } from '../../api/usecases/plugins'
 import { requireContextRuntimeLogging } from '@pluxel/core/logging/internal'
 import {
+	type LogFilter,
+	type LogRangeResult,
+	type LogStreamMeta,
 	type PluginLogPolicyMutationResult,
 	type PluginLogPolicySnapshot,
+	type RuntimeLogEvent,
+	type RuntimeLogLine,
 	type RuntimePluginLogLevel,
 	type VersionedPluginLogPolicySnapshot,
 } from '@pluxel/core/logging'
-import {
-	type LogFilter,
-	type RuntimeLogEvent,
-	type RuntimeLogLine,
-	type LogRangeResult,
-	type LogStreamMeta,
-} from '@pluxel/core/logging/protocol'
-import { type VaultAdminApi, type VaultAdminState, type VaultKeyPair } from '@pluxel/core/vault'
+import { type VaultAdmin, type VaultAdminState, type VaultKeyPair } from '@pluxel/core/vault'
 import {
 	VAULT_PROVISION_BYTES,
 	type SecurityOverview,
@@ -128,10 +136,7 @@ import {
 	readPluginControlMaterials,
 	scriptFailure,
 	type PluginControlMaterialReader,
-	type PluginControlManifestIndex,
-	type PluginControlFileChunk,
 } from '@pluxel/host/internal/agent/runtime'
-import type { ScriptControlResponse } from '@pluxel/host/internal/agent/transport'
 
 /** Assert the producer's existing snapshot without rebuilding its value tree. */
 function checkedDto<const T>(value: T): T {
@@ -153,7 +158,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	) {
 		super()
 		this.ctx = ctx
-		this.#policy = createHostPolicy(ctx, requireHostStateStore(ctx))
+		this.#policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
 		this.#materials = createPluginControlMaterialReader(
 			() => readPluginControlMaterials(ctx, this.#admission),
 			{ signal },
@@ -398,7 +403,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const address = parseRpcNode(owner)
 		if (!address) throw new TypeError('Invalid Plugin node address')
-		return new RuntimeUpdateSubscription<import('@pluxel/host/internal').ConfigRevisionNotice>(
+		return new RuntimeUpdateSubscription<ConfigRevisionNotice>(
 			observer as RpcStub<(snapshot: unknown) => Promise<void>>,
 			this.signal,
 			(notify) => observePluginConfig(this.ctx, address, notify),
@@ -886,12 +891,12 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 
 	async securityOverviewDto(): Promise<SecurityOverview> {
 		this.signal?.throwIfAborted()
-		const adminAccess = resolveContextService(this.ctx.root, AdminAccess)
-		if (!adminAccess) throw new Error('Runtime Management authentication is unavailable')
+		const managementAccess = resolveContextService(this.ctx.root, ManagementAccessAuthority)
+		if (!managementAccess) throw new Error('Runtime Management authentication is unavailable')
 		const vault = requireVaultHost(this.ctx.root).admin
 		return checkedDto(
 			Object.freeze({
-				adminAccess: await adminAccess.describe(),
+				managementAccess: await managementAccess.describe(),
 				vault: Object.freeze({ enabled: true as const, state: await vault.describe() }),
 			}),
 		)
@@ -976,7 +981,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 	async vaultGenerateDeployKeyDto(): Promise<VaultKeyPair> {
 		this.signal?.throwIfAborted()
 		return checkedDto(
-			Object.freeze({ ...(await this.#vaultAdmin().generateDeployKey(this.#admission)) }),
+			Object.freeze({ ...(await this.#vaultAdmin().generateVaultDeployKey(this.#admission)) }),
 		)
 	}
 
@@ -1052,7 +1057,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		return logging.policy
 	}
 
-	#vaultAdmin(): VaultAdminApi {
+	#vaultAdmin(): VaultAdmin {
 		const vault = requireVaultHost(this.ctx.root).admin
 		return vault
 	}

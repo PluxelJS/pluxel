@@ -6,8 +6,8 @@ import {
 	collectConfigSchemaModule,
 	createSourceSymbolResolver,
 	type ConfigSchemaModule,
-} from '../rolldown/plugins/configSourcePlugin.ts'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+} from '../compiler/config-schema.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import {
 	InspectionError,
 	type InspectionDiagnostic,

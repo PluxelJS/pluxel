@@ -9,7 +9,8 @@ export type {
 	ArgvParameterDescriptor,
 	ArgvPositionalBinding,
 	ArgvResolution,
+	ArgvRegistration,
 	ArgvRouterOptions,
-	ArgvTailConfig,
+	ArgvTailBinding,
 	ArgvValueType,
 } from './argv/types'

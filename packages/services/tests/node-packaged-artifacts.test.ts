@@ -12,7 +12,7 @@ it('retains loaded owners, requires Node inventories, validates bytes and reject
 	const fixture = await mkdtemp(resolve(tmpdir(), 'pluxel-node-owner-'))
 	const root = resolve(fixture, 'owner')
 	try {
-		const createFixture = () => {
+		const createMemoryFixture = () => {
 			class Fixture extends BasePlugin {}
 			Plugin()(Fixture)
 			__setPluginDefinition(Fixture, {
@@ -25,7 +25,7 @@ it('retains loaded owners, requires Node inventories, validates bytes and reject
 			})
 			return Fixture
 		}
-		const Fixture = createFixture()
+		const Fixture = createMemoryFixture()
 		const manifest = { name: 'node-owner', pluxel: { artifactRoot: '.', nodeArtifacts: true } }
 		recordLoadedPluginModule(Fixture, resolve(root, 'index.mjs'), {
 			root,
@@ -61,14 +61,14 @@ it('retains loaded owners, requires Node inventories, validates bytes and reject
 		expect(readLoadedPluginModule(Fixture)).toBe(firstBinding)
 		expect(readLoadedPluginModule(Fixture)?.module).toBe(resolve(root, 'index.mjs'))
 		await expect(readLoadedNodeArtifacts([Fixture])).rejects.toThrow('digest mismatch')
-		const DisabledFixture = createFixture()
+		const DisabledFixture = createMemoryFixture()
 		recordLoadedPluginModule(DisabledFixture, resolve(root, 'disabled.mjs'), disabledOwner)
 		const disabled = await readLoadedNodeArtifacts([DisabledFixture])
 		expect(disabled.size).toBe(0)
 		await mkdir(resolve(fixture, 'outside/node'), { recursive: true })
 		await rm(resolve(root, 'artifacts'), { recursive: true })
 		await symlink(resolve(fixture, 'outside'), resolve(root, 'artifacts'))
-		const EscapingFixture = createFixture()
+		const EscapingFixture = createMemoryFixture()
 		recordLoadedPluginModule(EscapingFixture, resolve(root, 'escaping.mjs'), {
 			root,
 			name: manifest.name,

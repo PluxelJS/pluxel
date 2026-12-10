@@ -1,11 +1,11 @@
 import type { MigrationMeta } from 'drizzle-orm/migrator'
 
-export type DatabaseEvolution = 'migrations' | 'reset-on-schema-change'
+export type DatabaseEvolutionMode = 'migrations' | 'reset-on-schema-change'
 export type DatabaseDialect = 'postgresql' | 'sqlite'
 export type DatabaseSchema<
 	Dialect extends DatabaseDialect = DatabaseDialect,
 	Schema extends Record<string, unknown> = Record<string, unknown>,
-> = Readonly<{ dialect: Dialect; schema: Schema; evolution: DatabaseEvolution }>
+> = Readonly<{ dialect: Dialect; schema: Schema; evolution: DatabaseEvolutionMode }>
 
 const databaseDefinitionMarker = Symbol.for('pluxel.database.definition')
 // Drizzle brands table instances with global symbols across module copies. Reading
@@ -17,17 +17,17 @@ const dialectTable = {
 }
 
 export type DatabaseArtifact = Readonly<{
-	evolution: DatabaseEvolution
+	evolution: DatabaseEvolutionMode
 	lineage: string
 	migrations: readonly MigrationMeta[]
 }>
 
 export function databaseSchema<D extends DatabaseDialect, Schema extends Record<string, unknown>>(
 	dialect: D,
-	input: { schema: Schema; evolution?: DatabaseEvolution },
+	input: { schema: Schema; evolution?: DatabaseEvolutionMode },
 ) {
 	if (!input?.schema || typeof input.schema !== 'object' || Array.isArray(input.schema)) {
-		throw new TypeError('[database] defineDatabase() requires a schema object')
+		throw new TypeError('[database] a database definition requires a schema object')
 	}
 	const { evolution = 'migrations' } = input
 	if (evolution !== 'migrations' && evolution !== 'reset-on-schema-change') {

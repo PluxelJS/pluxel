@@ -1,18 +1,9 @@
-export type ScopeValue = string | number | bigint
-export type ScopeType = StringConstructor | NumberConstructor | BigIntConstructor
-export type ScopeValueFor<Type extends ScopeType> = Type extends StringConstructor
-	? string
-	: Type extends NumberConstructor
-		? number
-		: bigint
-
-export type ScopeCodecName = 'stringId' | 'integerId' | 'bigintId'
-
+import type { Perm, PermissionEngine } from './token.ts'
 export interface ScopeCodec {
-	readonly name: ScopeCodecName
-	normalize(value: unknown): ScopeValue
-	encodeText(value: ScopeValue): string
-	decodeText(text: string): ScopeValue
+	readonly name: PermissionEngine.ScopeCodecName
+	normalize(value: unknown): Perm.ScopeValue
+	encodeText(value: Perm.ScopeValue): string
+	decodeText(text: string): Perm.ScopeValue
 }
 
 const nativeIsWellFormed = String.prototype.isWellFormed
@@ -105,7 +96,7 @@ const bigintCodec = /* @__PURE__ */ Object.freeze<ScopeCodec>({
 	},
 })
 
-export function scopeCodec(type: ScopeType): ScopeCodec {
+export function scopeCodec(type: Perm.ScopeType): ScopeCodec {
 	if (type === String) return stringCodec
 	if (type === Number) return numberCodec
 	if (type === BigInt) return bigintCodec

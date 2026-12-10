@@ -27,9 +27,9 @@ import {
 } from 'typescript/unstable/ast'
 import { parseSync, Visitor, type Node as OxcNode } from 'oxc-parser'
 import type { PluginDefinitionAddress } from '@pluxel/core'
-import type { InspectedSemanticOwner } from '../rolldown/plugins/pluginSemanticsPlugin.ts'
-import type { ConfigDeclarationFact } from '../rolldown/plugins/configSourcePlugin.ts'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
+import type { ConfigDeclarationFact } from '../compiler/config-schema.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import type {
 	ControlCatalogEntry,
 	PluginControlDependencies,
@@ -105,11 +105,8 @@ export async function generateControl(options: {
 	typeImports?: 'closure' | 'package'
 	signal?: AbortSignal
 	pluginAnalysis?: readonly [
-		Pick<typeof import('../rolldown/plugins/pluginSemanticsPlugin.ts'), 'inspectPluginSource'>,
-		Pick<
-			typeof import('../rolldown/plugins/configSourcePlugin.ts'),
-			'extractConfigDeclarationFacts'
-		>,
+		Pick<typeof import('../compiler/semantics.ts'), 'inspectPluginSource'>,
+		Pick<typeof import('../compiler/config-schema.ts'), 'extractConfigDeclarationFacts'>,
 	]
 }): Promise<PluginControlGeneration> {
 	const {
@@ -131,13 +128,19 @@ export async function generateControl(options: {
 			dependencies,
 			kind: 'plugin' as const,
 		})),
-		...(options.services ?? []).map(({ moduleId, className, definition, access }) => ({
-			moduleId,
-			className,
-			definition,
-			access,
-			kind: 'service' as const,
-		})),
+		...(options.services ?? [])
+			.filter(
+				({ definition }) =>
+					definition.entry.kind !== 'package-subpath' ||
+					!definition.entry.subpath.split('/').includes('internal'),
+			)
+			.map(({ moduleId, className, definition, access }) => ({
+				moduleId,
+				className,
+				definition,
+				access,
+				kind: 'service' as const,
+			})),
 	].sort((a, b) =>
 		pluginDefinitionIndexKey(a.definition).localeCompare(pluginDefinitionIndexKey(b.definition)),
 	)

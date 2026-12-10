@@ -25,9 +25,11 @@ export interface Singleflight<Key, Value> {
 
 /** A run was requested after close began. */
 export class SingleflightClosedError extends Error {
+	override readonly name = 'SingleflightClosedError'
+	readonly code = 'singleflight_closed'
+
 	constructor() {
 		super('singleflight: cannot run after close')
-		this.name = 'SingleflightClosedError'
 	}
 }
 

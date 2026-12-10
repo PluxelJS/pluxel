@@ -1,26 +1,12 @@
-import { BasePlugin, createCoreTestHost, Plugin } from '@pluxel/core/internal/test'
-import {
-	__setPluginDefinition,
-	lowerTestReplacement,
-	PLUGIN_LOWERING_ABI_VERSION,
-} from '@pluxel/test/unsafe'
+import { BasePlugin, Plugin } from '@pluxel/core'
+import { createCoreTestHost } from '@pluxel/core/internal/test'
+import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { describe, expect, it } from 'vitest'
 
-// This suite intentionally models lowering facts without the semantic pass.
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
+@Plugin()
 class OriginalPlugin extends BasePlugin {
 	readonly revision: string = 'original'
 }
-
-Plugin()(OriginalPlugin)
-__setPluginDefinition(OriginalPlugin, {
-	abiVersion: PLUGIN_LOWERING_ABI_VERSION,
-	kind: 'plugin',
-	definition: {
-		entry: { kind: 'source-entry', sourceSpace: 'test', path: 'unsafe-replacement.ts' },
-		exportName: 'OriginalPlugin',
-	},
-})
 
 class ReplacementPlugin extends OriginalPlugin {
 	override readonly revision = 'replacement'

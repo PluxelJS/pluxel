@@ -8,7 +8,7 @@ import type { WorkbenchContentPlan } from '@pluxel/core/internal'
 import type { RpcTarget } from 'capnweb'
 import type { RuntimeJsonObject } from '@pluxel/services/management/protocol'
 import type { FieldNode } from 'valibot-form'
-import type { WorkbenchPlacement } from './definition.ts'
+import type { WorkbenchEntryLink, WorkbenchPlacement } from './definition.ts'
 import type { WorkbenchPortableValue } from './portable-value.ts'
 
 export type WorkbenchFederatedViewRef = Readonly<{
@@ -73,13 +73,6 @@ export type WorkbenchContentLayoutEntry = Readonly<{
 }>
 
 export type WorkbenchLayoutEntry = WorkbenchFederatedLayoutEntry | WorkbenchContentLayoutEntry
-
-/** A portable address for a declared tab or route on an exact Plugin node. A parameter route needs a concrete location. */
-export type WorkbenchEntryLink = Readonly<{
-	target: PluginNodeAddress
-	entryKey: string
-	location?: string
-}>
 
 export type WorkbenchLayout = Readonly<{
 	profile: 1

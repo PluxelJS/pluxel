@@ -4,13 +4,13 @@
 
 ## 唯一接线与准备
 
-应用的 `coreConfig.zenfs` 和直接 Core 的 `zenfs` 使用 `FsConfig` 接收原生 ZenFS 声明。Core 同步校验并快照输入，正规化 mount key，在缺少根挂载时选用 InMemory。访问文件系统时才准备后端。省略配置时每个 Core 拥有独立内存根。
+应用的 `coreConfig.zenfs` 和直接 Core 的 `zenfs` 使用 `ZenFsConfig` 接收原生 ZenFS 声明。Core 同步校验并快照输入，正规化 mount key，在缺少根挂载时选用 InMemory。访问文件系统时才准备后端。省略配置时每个 Core 拥有独立内存根。
 
-mount 接受原生 Backend、BackendConfiguration 和已打开 FileSystem，支持多挂载及 nested backend options。`@pluxel/core/fs` 提供 InMemory、Passthrough、配置类型和原子保存；IndexedDB 从 `/fs/browser` 导入。外部 backend 以方法、attributes、uuid 的结构接纳，原生 checkOptions 继续校验自身参数。需要编译期精确校验时使用 `BackendConfiguration<typeof Backend>` 或 `FsConfig<{ '/': typeof Backend }>`。
+mount 接受原生 Backend、BackendConfiguration 和已打开 FileSystem，支持多挂载及 nested backend options。`@pluxel/core/fs` 提供 InMemory、Passthrough、配置类型和原子保存；IndexedDB 从 `/fs/browser` 导入。外部 backend 以方法、attributes、uuid 的结构接纳，原生 checkOptions 继续校验自身参数。需要编译期精确校验时使用 `BackendConfiguration<typeof Backend>` 或 `ZenFsConfig<{ '/': typeof Backend }>`。
 
 组合 backend 自身要求 SDK instance identity 时，其子层应来自同份 SDK，例如 CopyOnWrite 与其 InMemory；完整组合可与 Core backend 并列挂载。
 
-每个 root 有独立 BoundContext、credentials 和 mount table，不调用 ZenFS 全局 configure。uid/gid/readOnly/disableAsyncCache/caseFold/defaultDirectories/addDevices 保留；当前上游版本的 log、disableAccessChecks、resolveFullWalk 修改模块全局状态，因此不属于 FsConfig，未实现的 onlySyncOnClose 也不接纳。backend 自身 options 保留。上游语义见 [Configuration](https://zenfs.dev/core/configuration/) 和 [Security](https://zenfs.dev/core/security/)。
+每个 root 有独立 BoundContext、credentials 和 mount table，不调用 ZenFS 全局 configure。uid/gid/readOnly/disableAsyncCache/caseFold/defaultDirectories/addDevices 保留；当前上游版本的 log、disableAccessChecks、resolveFullWalk 修改模块全局状态，因此不属于 ZenFsConfig，未实现的 onlySyncOnClose 也不接纳。backend 自身 options 保留。上游语义见 [Configuration](https://zenfs.dev/core/configuration/) 和 [Security](https://zenfs.dev/core/security/)。
 
 取得 API/内部 document factory 不执行 IO。首次异步操作共享准备任务，失败固定为原 rejected 结果。快照不改写调用方 nested config。Passthrough prefix 由应用创建，Core 不猜测宿主目录。portable 入口不静态加载 Node/浏览器持久后端，也不依赖 Host/Services。
 

@@ -14,7 +14,7 @@ The same application source is used for standalone and modules delivery.
 
 The runnable receiver test is [`headless-delivery.test.ts`](../../headless-delivery.test.ts).
 It packs actual SDK tarballs, installs them outside the repository, and builds
-the application through the public `pluxel()` entry. Its generated package
+the application through the public `pluxelApplication()` entry. Its generated package
 manifest declares ordinary version ranges; only the test's pnpm overrides point
 to local tarballs. The application dependencies are Core, Host, Services,
 Elysia, its TypeBox/exact-mirror/openapi-types peers, Valibot, and `@libsql/client`.

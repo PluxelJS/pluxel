@@ -1,4 +1,4 @@
-import { getContextLoggerRootId, type LoggerServiceConfig } from '../logger/LoggerService'
+import { getContextLoggerRootId, type LoggerServiceConfig } from './LoggerService'
 import {
 	configure,
 	drain,
@@ -10,9 +10,9 @@ import {
 	type LoggerConfig,
 	type Sink,
 } from '@logtape/logtape'
-import { readPluginLogIdentity } from '../logger/categories'
+import { readPluginLogIdentity } from './categories'
 import type { Context } from '../context/Context'
-import type { LoggingOptions } from './service'
+import type { RuntimeLoggingHostOptions } from './service'
 import {
 	DEFAULT_PLUGIN_LOG_POLICY,
 	RuntimePluginLogPolicy,
@@ -596,7 +596,7 @@ export function requireContextRuntimeLogging(ctx: Context): RuntimeLogging {
 export function createContextRuntimeLogging(
 	ctx: Context,
 	input: RuntimeLoggingInput,
-	options: LoggingOptions = {},
+	options: RuntimeLoggingHostOptions = {},
 ): RuntimeLoggingManager {
 	assertRuntimeLoggingInput(input)
 	const { policyStore: _, ...runtimeOptions } = options

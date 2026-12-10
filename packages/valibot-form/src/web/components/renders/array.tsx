@@ -44,7 +44,7 @@ import { PendingScalar } from './controls/PendingScalar'
 import {
 	joinErrorMessages,
 	normalizeErrorMessages,
-	type FieldError,
+	type FormFieldError,
 	type RendererProps,
 	type TriggerOptions,
 	triggerFormBlur,
@@ -177,7 +177,7 @@ type ArrayFieldPicklistProps = {
 	inputProps: RendererProps['inputProps']
 	items: unknown[]
 	itemNode: PicklistFieldNode
-	baseErrors: FieldError[]
+	baseErrors: FormFieldError[]
 	updateItems: (next: unknown[], options?: TriggerOptions) => void
 	handleBlur: () => void
 	isLocked: boolean

@@ -1,4 +1,4 @@
-import { type Context, type PluginNodeAddress } from '@pluxel/core'
+import type { Context, PluginConfigChange, PluginNodeAddress } from '@pluxel/core'
 import {
 	type HostOperationOptions,
 	lookupPluginConfig,
@@ -9,9 +9,9 @@ import {
 	pluginConfigReset as resetConfig,
 	projectPluginConfigResult,
 } from '@pluxel/host/internal'
-import { type HostConfigMutation } from '@pluxel/host'
+
 import { type ConfigPresentationResult, type ConfigResult } from '../../web/protocol'
-import { compileConfigPresentationPlanV3 } from '../presenters/configPresentation'
+import { compileConfigPresentationPlan } from '../presenters/configPresentation'
 import { parseConfigFieldPathSegments } from '../../web/validation'
 
 export async function pluginConfigGet(
@@ -35,7 +35,7 @@ export async function pluginConfigApply(
 export async function pluginConfigValidate(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	patch: HostConfigMutation,
+	patch: PluginConfigChange,
 	options?: HostOperationOptions,
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await validateConfig(ctx, owner, patch, options))
@@ -43,7 +43,7 @@ export async function pluginConfigValidate(
 export async function pluginConfigPatch(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	patch: HostConfigMutation,
+	patch: PluginConfigChange,
 	options?: HostOperationOptions,
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await patchConfig(ctx, owner, patch, options))
@@ -96,7 +96,7 @@ export async function pluginConfigPresentation(
 	const config = lookup.config
 	return {
 		ok: true,
-		plan: compileConfigPresentationPlanV3(
+		plan: compileConfigPresentationPlan(
 			[
 				...(config.owner
 					? [{ path: [], fieldName: config.owner.fieldName, schema: config.owner.schema }]

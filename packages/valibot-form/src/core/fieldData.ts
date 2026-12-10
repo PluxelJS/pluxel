@@ -1,6 +1,6 @@
 import type { FieldNode } from './fields'
 import { resolveLocalizedText } from './localizedText'
-import type { ArrayMeta, MetaType, MetaValueMap } from './meta'
+import type { ArrayMeta, FormMetaType, FormMetaValueMap } from './meta'
 
 export type FieldData =
 	| null
@@ -162,7 +162,7 @@ const formOptions = {
 	disabled: boolean,
 	readOnly: boolean,
 	hidden: boolean,
-} satisfies Partial<Record<keyof MetaValueMap['form'], Check>>
+} satisfies Partial<Record<keyof FormMetaValueMap['form'], Check>>
 const formMeta = shape(
 	{
 		...formOptions,
@@ -280,7 +280,7 @@ const metadata = {
 		compact: boolean,
 		discriminator: string,
 	},
-} satisfies { [K in MetaType]: Record<keyof MetaValueMap[K], Check> }
+} satisfies { [K in FormMetaType]: Record<keyof FormMetaValueMap[K], Check> }
 
 export type ResolvedMetaValueMap = {
 	form: {
@@ -298,7 +298,7 @@ export type ResolvedMetaValueMap = {
 					order?: number
 					columns?: number
 			  }
-		layout?: MetaValueMap['form']['layout']
+		layout?: FormMetaValueMap['form']['layout']
 		hideLabel?: boolean
 		hideRequired?: boolean
 		disabled?: boolean
@@ -306,14 +306,14 @@ export type ResolvedMetaValueMap = {
 		hidden?: boolean
 	}
 	string: {
-		control?: MetaValueMap['string']['control']
+		control?: FormMetaValueMap['string']['control']
 		placeholder?: string
 		rows?: number
 	}
 	number: {
 		placeholder?: string
 		step?: number
-		format?: MetaValueMap['number']['format']
+		format?: FormMetaValueMap['number']['format']
 	}
 	picklist: {
 		entries?: readonly {
@@ -331,11 +331,11 @@ export type ResolvedMetaValueMap = {
 		clearable?: boolean
 		max?: number
 		create?: boolean
-		control?: MetaValueMap['picklist']['control']
+		control?: FormMetaValueMap['picklist']['control']
 		emptyLabel?: string
 	}
 	array: {
-		layout?: MetaValueMap['array']['layout']
+		layout?: FormMetaValueMap['array']['layout']
 		columns?: number
 		disableAutoGrid?: boolean
 		addable?: boolean
@@ -347,7 +347,7 @@ export type ResolvedMetaValueMap = {
 		defaultItem?: FieldData
 	}
 	record: {
-		layout?: MetaValueMap['record']['layout']
+		layout?: FormMetaValueMap['record']['layout']
 		addable?: boolean
 		removable?: boolean
 		reorderable?: boolean
@@ -357,14 +357,14 @@ export type ResolvedMetaValueMap = {
 		addLabel?: string
 		emptyHint?: string
 	}
-	object: MetaValueMap['object']
+	object: FormMetaValueMap['object']
 	union: {
-		control?: MetaValueMap['union']['control']
+		control?: FormMetaValueMap['union']['control']
 		labels?: Record<string, string>
 		descriptions?: Record<string, string>
 		placeholder?: string
 		searchable?: boolean
-		expose?: MetaValueMap['union']['expose']
+		expose?: FormMetaValueMap['union']['expose']
 		preserve?: boolean
 		compact?: boolean
 		discriminator?: string
@@ -405,7 +405,7 @@ function resolveRecordColumn(value: unknown, locale: string | undefined, path: s
 }
 
 function resolveLocalizedMetadata(
-	type: MetaType,
+	type: FormMetaType,
 	input: unknown,
 	path: string,
 	locale?: string,
@@ -531,9 +531,9 @@ function resolveLocalizedMetadata(
 	}
 }
 
-export function readFieldMetadata<K extends Exclude<MetaType, 'array'>>(
+export function readFieldMetadata<K extends Exclude<FormMetaType, 'array'>>(
 	type: K,
-	input: MetaValueMap[K] | undefined,
+	input: FormMetaValueMap[K] | undefined,
 	path: string,
 	locale?: string,
 ): ResolvedMetaValueMap[K] {

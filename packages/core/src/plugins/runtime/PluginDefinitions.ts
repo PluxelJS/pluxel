@@ -120,6 +120,8 @@ type BuildRet = {
 }
 
 export class PluginGenerationConstructionError extends Error {
+	override readonly name = 'PluginGenerationConstructionError'
+	readonly code = 'plugin_generation_construction_failed'
 	readonly cleanup: Promise<void>
 
 	constructor(cause: unknown, cleanup: Promise<void>) {
@@ -604,12 +606,12 @@ export class PluginDefinitions {
 
 	private enrichGraphBuildError(error: GraphBuildError): GraphBuildError {
 		const diagnostics: Array<{
-			kind: 'InvalidDeclaration'
+			kind: 'invalid_declaration'
 			nodeKey: PluginNodeSlot
 			message: string
 		}> = []
 		for (const issue of error.issues) {
-			if (issue.kind !== 'CircularDependency') continue
+			if (issue.kind !== 'circular_dependency') continue
 			for (let index = 0; index + 1 < issue.chain.length; index++) {
 				const consumer = issue.chain[index]
 				const provider = issue.chain[index + 1]
@@ -633,7 +635,7 @@ export class PluginDefinitions {
 					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`})`
 				})
 				diagnostics.push({
-					kind: 'InvalidDeclaration',
+					kind: 'invalid_declaration',
 					nodeKey: consumer,
 					message: `Plugin dependency cycle edge to ${providerRecord.definition.address.exportName} was requested by ${sources.join(', ')}`,
 				})
@@ -899,7 +901,7 @@ function installPluginGenerationInfo(
 }
 
 function invalidDeclaration(nodeKey: object, message: string): GraphBuildError {
-	return new GraphBuildError([{ kind: 'InvalidDeclaration', nodeKey, message }])
+	return new GraphBuildError([{ kind: 'invalid_declaration', nodeKey, message }])
 }
 
 function applyOverlay<K, V>(target: Map<K, V>, overlay: ReadonlyMap<K, V | null>): void {

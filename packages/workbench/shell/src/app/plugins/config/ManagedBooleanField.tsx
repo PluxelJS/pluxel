@@ -1,20 +1,24 @@
 import { m } from '#i18n/messages'
 import { Badge, Group, Radio, Text, Tooltip, ActionIcon } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
-import { useAutoFormCtx, webRenderers, type ScalarRendererProps } from 'valibot-form/web'
+import {
+	useAutoFormContext,
+	defaultScalarRenderers,
+	type ScalarRendererProps,
+} from 'valibot-form/web'
 import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 
 export function ManagedBooleanField(props: ScalarRendererProps<'boolean'>) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
-	const { sections } = useAutoFormCtx()
+	const { sections } = useAutoFormContext()
 	const { node, path, value, errors, inputProps } = props
 	let field = sections.flatMap(({ fields }) => fields).find(({ name }) => name === path[0])?.node
 	for (const key of path.slice(1)) {
 		field = field?.kind === 'object' ? field.fields.find(({ name }) => name === key) : undefined
 	}
 	// Rows and branch fields belong to their collection's atomic Host path.
-	if (field?.kind !== 'boolean') return <webRenderers.boolean {...props} />
+	if (field?.kind !== 'boolean') return <defaultScalarRenderers.boolean {...props} />
 
 	const selected =
 		value === undefined ? 'inherit' : value === true ? 'on' : value === false ? 'off' : ''

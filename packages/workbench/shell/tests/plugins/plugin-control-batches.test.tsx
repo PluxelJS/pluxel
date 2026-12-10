@@ -68,7 +68,7 @@ const restoredPolicy: Extract<PolicyResult, { ok: true }> = {
 		...execution,
 	},
 	mode: {
-		...controlCatalog().statePolicy.mode,
+		...controlCatalog().policy.mode,
 		startTimeoutMs: 'declared-first',
 		drainTimeoutMs: 'declared-first',
 		startConcurrency: 'declared-first',
@@ -205,9 +205,9 @@ async function mountControls(
 		plugins === statuses
 			? ({
 					...baseline,
-					statePolicy: {
-						...baseline.statePolicy,
-						mode: { ...baseline.statePolicy.mode, autoStart: 'saved-first' },
+					policy: {
+						...baseline.policy,
+						mode: { ...baseline.policy.mode, autoStart: 'saved-first' },
 						selections: [
 							{
 								target: { field: 'autoStart', node: first },

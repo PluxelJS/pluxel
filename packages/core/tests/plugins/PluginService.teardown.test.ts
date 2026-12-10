@@ -52,7 +52,7 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 
 	host.remove(Provider, { cascadeDependents: false })
 	await expect(host.commit()).rejects.toMatchObject({
-		issues: [expect.objectContaining({ kind: 'MissingDependency' })],
+		issues: [expect.objectContaining({ kind: 'missing_dependency' })],
 	})
 	expect(host.last()).toBe(first)
 	expect(host.require(Consumer)).toBe(consumer)
@@ -69,7 +69,7 @@ it('leaves a rejected graph running and drains a committed cascade consumer firs
 		await removing
 	}
 	assertPluginLifecycleIssue(await removing, Consumer, {
-		kind: 'drain-failed',
+		kind: 'drain_failed',
 		message: 'consumer cleanup failed',
 	})
 	expect(lifecycle.slice(2)).toEqual(['consumer:stop', 'consumer:reentrant', 'provider:stop'])

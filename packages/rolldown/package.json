@@ -16,18 +16,14 @@
 	"type": "module",
 	"imports": {
 		"#oxlint-plugin": {
-			"@pluxel/source": "./src/workspace/oxlint/plugin.ts",
+			"@pluxel/source": "./src/lint/oxlint-fixer.ts",
 			"default": "./dist/oxlint-plugin.mjs"
 		}
 	},
 	"exports": {
 		".": {
-			"@pluxel/source": "./src/application.ts",
+			"@pluxel/source": "./src/index.ts",
 			"default": "./dist/index.mjs"
-		},
-		"./build": {
-			"@pluxel/source": "./src/cli/index.ts",
-			"default": "./dist/build.mjs"
 		},
 		"./control": {
 			"@pluxel/source": "./src/control/index.ts",
@@ -53,17 +49,25 @@
 			"@pluxel/source": "./src/control/inspection.ts",
 			"default": "./dist/internal/control-inspection.mjs"
 		},
+		"./internal/database-migrations": {
+			"@pluxel/source": "./src/database/vite-plugin.ts",
+			"default": "./dist/internal/database-migrations.mjs"
+		},
+		"./internal/i18n": {
+			"@pluxel/source": "./src/i18n/internal.ts",
+			"default": "./dist/internal/i18n.mjs"
+		},
+		"./internal/node-artifact": {
+			"@pluxel/source": "./src/artifacts/node-artifact.ts",
+			"default": "./dist/internal/node-artifact.mjs"
+		},
 		"./internal/vite": {
 			"@pluxel/source": "./src/vite/internal.ts",
 			"default": "./dist/internal/vite.mjs"
 		},
-		"./internal/vite-database": {
-			"@pluxel/source": "./src/vite/database-source.ts",
-			"default": "./dist/internal/vite-database.mjs"
-		},
-		"./plugins": {
-			"@pluxel/source": "./src/rolldown/index.ts",
-			"default": "./dist/plugins.mjs"
+		"./internal/workbench-ui": {
+			"@pluxel/source": "./src/workbench/ui.ts",
+			"default": "./dist/internal/workbench-ui.mjs"
 		},
 		"./resolver/oxc": {
 			"@pluxel/source": "./src/resolver/oxc.ts",
@@ -76,30 +80,6 @@
 		"./vite": {
 			"@pluxel/source": "./src/vite/index.ts",
 			"default": "./dist/vite.mjs"
-		},
-		"./vite/declaration": {
-			"@pluxel/source": "./src/plugin-artifact/declaration.ts",
-			"default": "./dist/vite/declaration.mjs"
-		},
-		"./vite/environment": {
-			"@pluxel/source": "./src/vite/environment.ts",
-			"default": "./dist/vite/environment.mjs"
-		},
-		"./vite/node-module": {
-			"@pluxel/source": "./src/plugin-artifact/node-module.ts",
-			"default": "./dist/vite/node-module.mjs"
-		},
-		"./vite/paraglide": {
-			"@pluxel/source": "./src/vite/paraglide.ts",
-			"default": "./dist/vite/paraglide.mjs"
-		},
-		"./vite/source-graph": {
-			"@pluxel/source": "./src/vite/source-graph.ts",
-			"default": "./dist/vite/source-graph.mjs"
-		},
-		"./vite/workbench-ui": {
-			"@pluxel/source": "./src/vite/workbench-ui.ts",
-			"default": "./dist/vite/workbench-ui.mjs"
 		},
 		"./workbench/artifact": {
 			"@pluxel/source": "./src/workbench/artifact.ts",
@@ -127,25 +107,20 @@
 	"publishConfig": {
 		"exports": {
 			".": "./dist/index.mjs",
-			"./build": "./dist/build.mjs",
 			"./control": "./dist/control.mjs",
 			"./database": "./dist/database.mjs",
 			"./distribution": "./dist/distribution.mjs",
 			"./internal/agent": "./dist/internal/agent.mjs",
 			"./internal/cli": "./dist/internal/cli.mjs",
 			"./internal/control-inspection": "./dist/internal/control-inspection.mjs",
+			"./internal/database-migrations": "./dist/internal/database-migrations.mjs",
+			"./internal/i18n": "./dist/internal/i18n.mjs",
+			"./internal/node-artifact": "./dist/internal/node-artifact.mjs",
 			"./internal/vite": "./dist/internal/vite.mjs",
-			"./internal/vite-database": "./dist/internal/vite-database.mjs",
-			"./plugins": "./dist/plugins.mjs",
+			"./internal/workbench-ui": "./dist/internal/workbench-ui.mjs",
 			"./resolver/oxc": "./dist/resolver/oxc.mjs",
 			"./scripts": "./dist/scripts.mjs",
 			"./vite": "./dist/vite.mjs",
-			"./vite/declaration": "./dist/vite/declaration.mjs",
-			"./vite/environment": "./dist/vite/environment.mjs",
-			"./vite/node-module": "./dist/vite/node-module.mjs",
-			"./vite/paraglide": "./dist/vite/paraglide.mjs",
-			"./vite/source-graph": "./dist/vite/source-graph.mjs",
-			"./vite/workbench-ui": "./dist/vite/workbench-ui.mjs",
 			"./workbench/artifact": "./dist/workbench/artifact.mjs",
 			"./workspace/fs": "./dist/workspace/fs.mjs",
 			"./workspace/info": "./dist/workspace/info.mjs",
@@ -202,7 +177,6 @@
 		"@pluxel/services": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@pluxel/workbench": "workspace:*",
-		"@rolldown/pluginutils": "catalog:build",
 		"@types/mdast": "catalog:types",
 		"@types/picomatch": "catalog:types",
 		"@types/semver": "catalog:types",
@@ -235,7 +209,6 @@
 		"node": ">=24"
 	},
 	"inlinedDependencies": {
-		"@rolldown/pluginutils": "1.0.1",
 		"pathe": "2.0.3"
 	}
 }

@@ -3,11 +3,11 @@ import {
 	parsePluginNodeReference,
 	pluginNodeAddressEqual,
 } from '@pluxel/core'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import {
 	readWorkbenchShortcuts,
 	readWorkbenchEntryLink,
 	type WorkbenchLayoutEntry,
-	type WorkbenchEntryLink,
 } from '@pluxel/workbench/client'
 import {
 	panelIdentity,

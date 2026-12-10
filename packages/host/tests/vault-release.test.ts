@@ -16,7 +16,7 @@ import { createWorkspace } from './support/workspace'
 it('reads the same single-file Vault application in Node, workerd and Chromium', async () => {
 	await using source = await createWorkspace('sealed-vault', ['core', 'host'])
 	await using buildHost = await createHost({ plugins: [] })
-	const pair = await requireVaultHost(buildHost.ctx).admin.generateDeployKey()
+	const pair = await requireVaultHost(buildHost.ctx).admin.generateVaultDeployKey()
 	const owner = parsePluginNodeReference('package:vault-release-fixture::Credentials')
 	const value = crypto.randomUUID()
 	const ciphertext = await sealVault(
@@ -31,7 +31,7 @@ it('reads the same single-file Vault application in Node, workerd and Chromium',
 		`
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { createWorkerHost, plugin } from '@pluxel/host/cloudflare'
+import { createWorkerHost, portablePlugin } from '@pluxel/host/cloudflare'
 class Credentials extends BasePlugin {
  async read(){
   try {
@@ -44,7 +44,7 @@ class Credentials extends BasePlugin {
 Plugin()(Credentials)
 __setPluginDefinition(Credentials,{abiVersion:PLUGIN_LOWERING_ABI_VERSION,kind:'plugin',definition:{entry:{kind:'package-root',packageName:'vault-release-fixture'},exportName:'Credentials'}})
 const ciphertext=Uint8Array.from(atob('${Buffer.from(ciphertext).toString('base64')}'), c=>c.charCodeAt(0))
-const host=createWorkerHost(startup=>({plugins:[plugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
+const host=createWorkerHost(startup=>({plugins:[portablePlugin(Credentials,{autoStart:true})],coreConfig:{vault:{backend:'sealed',ciphertext,deployIdentity:startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY}}}))
 export async function read(env,ctx={waitUntil(){}}) {
  return host.run({env,ctx},async sdk=>(await sdk.plugin(Credentials.nodeAddress()).instance()).instance.read())
 }
@@ -85,11 +85,11 @@ export default {async fetch(req,env,ctx){return Response.json(await read(env,ctx
 	try {
 		await mkdir(join(release, 'empty'))
 		await writeFile(join(release, 'empty', 'app.mjs'), chunk.code)
-		const wrong = await requireVaultHost(buildHost.ctx).admin.generateDeployKey()
+		const wrong = await requireVaultHost(buildHost.ctx).admin.generateVaultDeployKey()
 		for (const [env, result] of [
 			[input, expected],
-			[{}, { error: 'MISSING_IDENTITY' }],
-			[{ PLUXEL_VAULT_DEPLOY_IDENTITY: wrong.privateKey }, { error: 'DECRYPT_FAILED' }],
+			[{}, { error: 'missing_identity' }],
+			[{ PLUXEL_VAULT_DEPLOY_IDENTITY: wrong.privateKey }, { error: 'decrypt_failed' }],
 		] as const) {
 			const node = await promisify(execFile)(
 				process.execPath,

@@ -71,7 +71,6 @@ catalogs:
     '@wxt-dev/module-react': 1.2.2
     '@cloudflare/vite-plugin': 1.70.1
     '@module-federation/vite': 1.23.9
-    '@rolldown/pluginutils': ^1.0.1
     '@tailwindcss/vite': ^4.3.4
     '@vitejs/plugin-react': ^6.2.1
     esbuild: 0.28.2

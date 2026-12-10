@@ -1,12 +1,12 @@
 import type { ArgValues } from 'gunshi'
 import { ScriptExecutionError } from '@pluxel/host/internal/agent/protocol'
-import type { HostTarget } from '../client'
+import type { HostConnectionTarget } from '../client'
 import { readScriptCredentials } from './credentials'
 import type { hostTargetArgs } from './manifest'
 
 export async function readHostTarget(
 	values: ArgValues<typeof hostTargetArgs>,
-): Promise<HostTarget> {
+): Promise<HostConnectionTarget> {
 	const { endpoint, root, profile, instance } = values
 	if (endpoint === undefined) {
 		if (values['credentials-file'] !== undefined)

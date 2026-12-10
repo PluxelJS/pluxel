@@ -904,7 +904,7 @@ const recordCycleIssue = (
 	}
 	const closing = keyOf(slot)
 	if (closing !== undefined) chain.push(closing)
-	if (chain.length > 0) issues.push({ kind: 'CircularDependency', chain })
+	if (chain.length > 0) issues.push({ kind: 'circular_dependency', chain })
 }
 
 const compileActivator = (
@@ -1392,7 +1392,7 @@ const buildFullSnapshot = <M>(
 		if (!decl) continue
 		if (decl.create.kind === 'value' && (decl.deps.length > 0 || decl.optionalDeps.length > 0)) {
 			issues.push({
-				kind: 'InvalidDeclaration',
+				kind: 'invalid_declaration',
 				nodeKey: decl.key,
 				message: 'value providers can not declare dependencies',
 			})
@@ -1404,7 +1404,7 @@ const buildFullSnapshot = <M>(
 				const ownerKey = keySlots.keyAt(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token,
 						owners: cloneArray([ownerKey, decl.key]),
 					})
@@ -1431,7 +1431,7 @@ const buildFullSnapshot = <M>(
 			} else tokenConsumerSlots.set(depToken, [slot])
 			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
 			if (depSlot === undefined) {
-				issues.push({ kind: 'MissingDependency', nodeKey: decl.key, token: depToken })
+				issues.push({ kind: 'missing_dependency', nodeKey: decl.key, token: depToken })
 				continue
 			}
 			resolvedDeps.push(depSlot)
@@ -1577,7 +1577,7 @@ const updateTokenOwnersForDirtySlots = <M>(args: {
 				const ownerKey = keyOfSlot(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token: after.key,
 						owners: cloneArray([ownerKey, after.key]),
 					})
@@ -1591,7 +1591,7 @@ const updateTokenOwnersForDirtySlots = <M>(args: {
 				const ownerKey = keyOfSlot(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token,
 						owners: cloneArray([ownerKey, after.key]),
 					})
@@ -1631,7 +1631,7 @@ const validateDirtyDeclarations = <M>(
 		if (!after) continue
 		if (after.create.kind === 'value' && (after.deps.length > 0 || after.optionalDeps.length > 0)) {
 			issues.push({
-				kind: 'InvalidDeclaration',
+				kind: 'invalid_declaration',
 				nodeKey: after.key,
 				message: 'value providers can not declare dependencies',
 			})
@@ -1908,7 +1908,7 @@ const buildIncrementalSnapshot = <M>(
 			}
 			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
 			if (depSlot === undefined) {
-				issues.push({ kind: 'MissingDependency', nodeKey: afterKey, token: depToken })
+				issues.push({ kind: 'missing_dependency', nodeKey: afterKey, token: depToken })
 				continue
 			}
 			resolvedDeps.push(depSlot)

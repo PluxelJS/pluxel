@@ -23,10 +23,10 @@ export type NodeModuleSourceBinder = (
 type RootState = {
 	sourceBinder?: NodeModuleSourceBinder
 	loadedArtifacts?: ReadonlyMap<string, ReadonlyMap<string, string>>
-	artifacts: NodeModuleArtifactHostOptions
+	artifacts: NodeModulesOptions
 }
 
-export type NodeModuleArtifactHostOptions = Readonly<{
+export type NodeModulesOptions = Readonly<{
 	root?: string
 	resolve?: (
 		root: CoreContext,
@@ -49,7 +49,7 @@ export class NodeModuleService {
 	private readonly shared: RootState
 	constructor(
 		public readonly ctx: CoreContext,
-		options?: NodeModuleArtifactHostOptions,
+		options?: NodeModulesOptions,
 		shared?: RootState,
 	) {
 		pinOwnerContext(this, ctx)

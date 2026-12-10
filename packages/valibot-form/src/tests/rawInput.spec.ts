@@ -6,7 +6,7 @@ import {
 	type RawInputProjection,
 	type RawInputProjectionFailure,
 	type RawInputProjectionResult,
-	type Schema,
+	type FormSchema,
 } from '../core'
 
 describe('projectRawInput', () => {
@@ -300,9 +300,9 @@ describe('projectRawInput', () => {
 		const mixed = v.union([v.object({ port: v.optional(first) }), v.object({ port: second })])
 		const empty = v.object({})
 		const root = v.object({ mixed, empty, enabled: v.boolean() })
-		const seen: Schema[] = []
+		const seen: FormSchema[] = []
 		const options = {
-			onFailureSchema(node: Schema) {
+			onFailureSchema(node: FormSchema) {
 				seen.push(node)
 			},
 		}
@@ -316,7 +316,7 @@ describe('projectRawInput', () => {
 		projectRawInput(root, ['empty', 'missing'], options)
 		expect(seen[2]).toBe(empty)
 		expect(projectRawInput(root, ['enabled'], options).ok).toBe(true)
-		expect(projectRawInput(null as unknown as Schema, [], options).ok).toBe(false)
+		expect(projectRawInput(null as unknown as FormSchema, [], options).ok).toBe(false)
 		expect(seen).toHaveLength(3)
 	})
 

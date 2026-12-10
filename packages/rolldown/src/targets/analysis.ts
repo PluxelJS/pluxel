@@ -1,0 +1,357 @@
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { HOST_TARGETS, parsePluginTargets, type HostTarget } from '@pluxel/core/plugin-targets'
+import { ResolverFactory } from 'oxc-resolver'
+import {
+	builtins,
+	collectNodeModuleImports,
+	hasNativeMetadata,
+	readPackageName,
+} from '../artifacts/node-module-imports'
+import { findInstalledPackageRoot } from '../resolver/installed-package'
+import { parseStandaloneWithLang, readLiteralString, walkAst } from '../compiler/ast'
+import { hasExportCondition, readSourceExportEntries } from '../source-exports'
+import { readRawManifest } from '../workspace/manifest'
+import type { WorkspacePackageJson } from '../workspace/package-json'
+
+export type Witness = Readonly<{
+	target: HostTarget
+	kind:
+		| 'node-builtin'
+		| 'dynamic-node-builtin'
+		| 'native'
+		| 'node-framework'
+		| 'missing-entry'
+		| 'cloudflare-builtin'
+	chain: readonly string[]
+}>
+
+export type PluginTargetAnalysis = Readonly<{
+	compatibleTargets: readonly HostTarget[]
+	witnesses: readonly Witness[]
+	/** Framework libraries that publish Plugins only through their companion export. */
+	companionEntries?: ReadonlySet<string>
+}>
+
+export const targetConditions: Record<HostTarget, string[]> = {
+	node: ['node', 'import', 'module', 'default'],
+	embedded: ['browser', 'worker', 'import', 'module', 'default'],
+	cloudflare: ['workerd', 'worker', 'import', 'module', 'default'],
+}
+
+const NODE_FRAMEWORK_EXPORTS = new Set(['@pluxel/host/sources'])
+export const runtimeCodeFile = /\.[cm]?[jt]sx?$/
+const MAX_PACKAGE_HOPS = 3
+const MAX_PACKAGE_FILES = 200
+
+export function importTargetWitness(
+	target: HostTarget,
+	specifier: string,
+	dynamic: boolean,
+	chain: readonly string[],
+): Witness | undefined {
+	if (specifier.startsWith('node:') || builtins.has(specifier)) {
+		if (dynamic) return { target, kind: 'dynamic-node-builtin', chain }
+		if (target !== 'node') return { target, kind: 'node-builtin', chain }
+	} else if (!dynamic) {
+		if (target !== 'node' && specifier.endsWith('.node')) return { target, kind: 'native', chain }
+		if (target !== 'node' && NODE_FRAMEWORK_EXPORTS.has(specifier))
+			return { target, kind: 'node-framework', chain }
+		if (target !== 'cloudflare' && specifier.startsWith('cloudflare:'))
+			return { target, kind: 'cloudflare-builtin', chain }
+	}
+	return undefined
+}
+
+function isRequiredDependency(manifest: WorkspacePackageJson, name: string): boolean {
+	return (
+		Object.hasOwn(manifest.dependencies ?? {}, name) &&
+		!Object.hasOwn(manifest.optionalDependencies ?? {}, name) &&
+		!Object.hasOwn(manifest.peerDependencies ?? {}, name)
+	)
+}
+
+export function collectTargetImportsFromAst(
+	ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>,
+	includeRequire: boolean,
+): { specifier: string; dynamic: boolean; require?: true }[] {
+	const imports: { specifier: string; dynamic: boolean; require?: true }[] =
+		collectNodeModuleImports(ast).map(({ specifier, kind }) => ({
+			specifier,
+			dynamic: kind === 'dynamic',
+		}))
+	if (includeRequire) {
+		// Published dependencies or generated output may use CommonJS require().
+		walkAst(ast, (node) => {
+			if (node.type !== 'CallExpression' || !Array.isArray(node.arguments)) return
+			const callee = node.callee as { type?: string; name?: string } | undefined
+			if (callee?.type !== 'Identifier' || callee.name !== 'require') return
+			const specifier = readLiteralString(node.arguments[0])
+			if (specifier) imports.push({ specifier, dynamic: false, require: true })
+		})
+	}
+	return imports
+}
+
+export function readTargetImports(
+	file: string,
+): { specifier: string; dynamic: boolean; require?: true }[] {
+	const ast = parseStandaloneWithLang(readFileSync(file, 'utf8'), file)
+	if (!ast) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
+	return collectTargetImportsFromAst(ast, /\.[cm]?js$/.test(file))
+}
+
+type PackageState = {
+	files: Map<string, number>
+	stopped: boolean
+}
+
+type Evaluation = {
+	target: HostTarget
+	resolver: ResolverFactory
+	packages: Map<string, PackageState>
+}
+
+type ImportEntry = {
+	file: string
+	owner: string
+	hops: number
+	evaluations: Evaluation[]
+}
+
+function companionExports(value: unknown): Record<string, unknown> | undefined {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+	const entries = Object.entries(value)
+	const pluginEntry = entries.find(([name]) => name === './plugins')
+	if (!pluginEntry || !hasExportCondition(pluginEntry[1], '@pluxel/hmr')) return undefined
+	const library = entries.some(
+		([name, target]) =>
+			name !== './plugins' &&
+			target &&
+			typeof target === 'object' &&
+			Object.hasOwn(target, '@pluxel/source'),
+	)
+	if (
+		!library ||
+		entries.some(
+			([name, target]) => name !== './plugins' && hasExportCondition(target, '@pluxel/hmr'),
+		)
+	)
+		return undefined
+	return Object.fromEntries([pluginEntry])
+}
+
+/**
+ * Inspect executable source exports and their installed dependency closure. The graph
+ * uses physical paths and fresh per-target resolvers. It never loads modules or creates artifacts.
+ */
+export function analyzePluginTargets(
+	packageJsonPath: string,
+	manifest = readRawManifest(packageJsonPath).data,
+	options: { outDir?: string; watchFile?: (path: string) => void } = {},
+): PluginTargetAnalysis {
+	const watched = new Set<string>()
+	function watch(file: string) {
+		if (!options.watchFile || watched.has(file)) return
+		watched.add(file)
+		options.watchFile(file)
+	}
+	watch(packageJsonPath)
+	const owner = realpathSync(packageJsonPath)
+	const root = dirname(owner)
+	watch(owner)
+	let declared: readonly HostTarget[] | undefined
+	try {
+		declared = parsePluginTargets((manifest.pluxel as { targets?: unknown })?.targets)
+	} catch {
+		// Schema diagnostics are reported uniformly by collectPluginTargetIssues.
+	}
+	if (manifest.exports === undefined) return { compatibleTargets: HOST_TARGETS, witnesses: [] }
+	const artifactRoot = (manifest.pluxel as { artifactRoot?: unknown })?.artifactRoot
+	const output =
+		typeof artifactRoot === 'string' ? resolve(root, artifactRoot) : resolve(root, 'dist')
+	const witnesses: Witness[] = []
+	const excluded = new Set<HostTarget>()
+	const seenWitnesses = new Set<string>()
+	const importCache = new Map<string, ReturnType<typeof readTargetImports>>()
+	const manifestCache = new Map([[owner, manifest]])
+	const canonicalPaths = new Map<string, string>()
+	const installationCache = new Map<string, boolean>()
+	const evaluations = HOST_TARGETS.map((target): Evaluation => ({
+		target,
+		resolver: new ResolverFactory({
+			conditionNames: targetConditions[target],
+			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['module', 'main'],
+			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.node'],
+			extensionAlias: {
+				'.js': ['.js', '.ts', '.tsx'],
+				'.mjs': ['.mjs', '.mts'],
+				'.cjs': ['.cjs', '.cts'],
+			},
+		}),
+		packages: new Map(),
+	}))
+
+	function readManifest(path: string) {
+		watch(path)
+		let value = manifestCache.get(path)
+		if (!value) {
+			try {
+				value = readRawManifest(path).data
+			} catch (cause) {
+				throw new Error(`[pluxel:targets] Cannot read package manifest ${path}`, { cause })
+			}
+			manifestCache.set(path, value)
+		}
+		return value
+	}
+
+	function manifestPath(path: string) {
+		watch(path)
+		let canonical = canonicalPaths.get(path)
+		if (!canonical) {
+			canonical = realpathSync(path)
+			canonicalPaths.set(path, canonical)
+		}
+		return canonical
+	}
+
+	function isInstalled(directory: string, name: string) {
+		const key = `${directory}\0${name}`
+		let installed = installationCache.get(key)
+		if (installed === undefined) {
+			const installedRoot = findInstalledPackageRoot(directory, name)
+			installed = installedRoot !== null
+			if (installedRoot) watch(resolve(installedRoot, 'package.json'))
+			installationCache.set(key, installed)
+		}
+		return installed
+	}
+
+	function record(witness: Witness, state: PackageState) {
+		const key = JSON.stringify(witness)
+		if (seenWitnesses.has(key)) return
+		seenWitnesses.add(key)
+		witnesses.push(witness)
+		if (witness.kind === 'dynamic-node-builtin') return
+		excluded.add(witness.target)
+		// An authored compatibility claim can allow Node builtins. Continue through
+		// that branch to detect any hard conflict concealed by the first warning.
+		if (witness.kind !== 'node-builtin' || !declared?.includes(witness.target)) state.stopped = true
+	}
+
+	function visit(entry: ImportEntry, chain: readonly string[]): void {
+		const { file, owner: path, hops } = entry
+		watch(file)
+		const pkg = readManifest(path)
+		const active = new Map<Evaluation, PackageState>()
+		for (const evaluation of entry.evaluations) {
+			let state = evaluation.packages.get(path)
+			if (!state) {
+				state = { files: new Map(), stopped: false }
+				evaluation.packages.set(path, state)
+			}
+			const previousDepth = state.files.get(file)
+			if (state.stopped || (previousDepth !== undefined && previousDepth <= hops)) continue
+			if (hops > 0 && previousDepth === undefined && state.files.size >= MAX_PACKAGE_FILES) continue
+			state.files.set(file, hops)
+			if (evaluation.target !== 'node' && (file.endsWith('.node') || hasNativeMetadata(pkg))) {
+				record({ target: evaluation.target, kind: 'native', chain }, state)
+			} else {
+				active.set(evaluation, state)
+			}
+		}
+		if (active.size === 0 || !runtimeCodeFile.test(file)) return
+		let imports = importCache.get(file)
+		if (!imports) {
+			imports = readTargetImports(file)
+			importCache.set(file, imports)
+		}
+		for (const { specifier, dynamic } of imports) {
+			if (specifier === '#i18n' || specifier === '#i18n/messages') continue
+			const importChain = [...chain, specifier]
+			const name = readPackageName(specifier)
+			const external = name !== null && name !== pkg.name
+			const children = new Map<string, ImportEntry>()
+			for (const [evaluation, state] of active) {
+				if (state.stopped) continue
+				const { target, resolver } = evaluation
+				const witness = importTargetWitness(target, specifier, dynamic, importChain)
+				if (witness) record(witness, state)
+				if (
+					witness ||
+					dynamic ||
+					specifier.includes(':') ||
+					builtins.has(specifier) ||
+					(external && (!isRequiredDependency(pkg, name) || hops === MAX_PACKAGE_HOPS))
+				)
+					continue
+				const directory = dirname(file)
+				const hit = resolver.sync(directory, specifier)
+				if (hit.packageJsonPath) watch(hit.packageJsonPath)
+				if (!hit.path) {
+					if (external && isInstalled(directory, name))
+						record({ target, kind: 'missing-entry', chain: importChain }, state)
+					continue
+				}
+				const nextOwner = hit.packageJsonPath ? manifestPath(hit.packageJsonPath) : path
+				const nextHops = hops + Number(path !== nextOwner)
+				if (nextHops > MAX_PACKAGE_HOPS) continue
+				if (!external && nextOwner !== path) {
+					const nextName = readManifest(nextOwner).name
+					if (!nextName || !isRequiredDependency(pkg, nextName)) continue
+				}
+				const child = children.get(hit.path)
+				if (child) child.evaluations.push(evaluation)
+				else
+					children.set(hit.path, {
+						file: hit.path,
+						owner: nextOwner,
+						hops: nextHops,
+						evaluations: [evaluation],
+					})
+			}
+			for (const child of children.values()) {
+				visit(child, child.owner === path ? [...chain, relative(root, child.file)] : importChain)
+			}
+		}
+	}
+
+	const companion = companionExports(manifest.exports)
+	const entries = new Map<string, ImportEntry>()
+	for (const evaluation of evaluations) {
+		const sources = readSourceExportEntries(
+			companion ?? manifest.exports,
+			root,
+			(message) => {
+				throw new Error(`${packageJsonPath}: ${message}`)
+			},
+			true,
+			targetConditions[evaluation.target],
+		)
+		for (const [subpath, file] of sources) {
+			if (
+				subpath === './control' ||
+				[output, options.outDir].some((dir) => dir && dir !== root && file.startsWith(dir + sep))
+			)
+				continue
+			const source = relative(root, file)
+			if (isAbsolute(source) || source === '..' || source.startsWith(`..${sep}`))
+				throw new Error(`[pluxel:targets] Public source export escapes its package: ${subpath}`)
+			watch(file)
+			const physical = realpathSync(file)
+			const entry = entries.get(physical)
+			if (entry) {
+				if (!entry.evaluations.includes(evaluation)) entry.evaluations.push(evaluation)
+			} else {
+				entries.set(physical, { file: physical, owner, hops: 0, evaluations: [evaluation] })
+			}
+		}
+	}
+	for (const entry of entries.values()) visit(entry, [relative(root, entry.file)])
+	return {
+		compatibleTargets: HOST_TARGETS.filter((target) => !excluded.has(target)),
+		witnesses,
+		companionEntries: companion ? new Set(entries.keys()) : undefined,
+	}
+}

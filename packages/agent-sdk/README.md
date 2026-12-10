@@ -1,12 +1,12 @@
 # @pluxel/agent-sdk
 
-在终端用 `vp exec pluxel agent find-plugin-sources @example/mail` 逐行查看插件文件、行列、类型和地址。追加 `--json` 可取得完整条目。在普通 Node 24+ 脚本中，从包根导入 `findPlugins`，传入相同包名或目录即可直接使用条目。 [从包名或目录找到插件](../../docs/development/agent-sdk.md#从包名或目录找到插件)
+在终端用 `vp exec pluxel agent find-plugin-sources @example/mail` 逐行查看插件文件、行列、类型和地址。追加 `--json` 可取得完整条目。在普通 Node 24+ 脚本中，从包根导入 `findPluginSources`，传入相同包名或目录即可直接使用条目。 [从包名或目录找到插件](../../docs/development/agent-sdk.md#从包名或目录找到插件)
 
 ```js
-import { findPlugins, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
+import { findPluginSources, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
 
 const file = await readDeploymentFile('./pluxel.yaml')
-for (const plugin of await findPlugins(['@example/mail'])) {
+for (const plugin of await findPluginSources(['@example/mail'])) {
 	const source = await inspectPlugin(plugin, { include: ['config'] })
 	console.dir(
 		{

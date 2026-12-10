@@ -7,15 +7,12 @@ import {
 	plugin,
 	prepareHostApplication,
 	resolveHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
 	type HostStartupContext,
 } from '../../src/index'
-import {
-	defineHostApplication as definePortableApplication,
-	plugin as portablePlugin,
-} from '../../src/application'
-import { plugin as embeddedPlugin } from '../../src/embedded'
-import { plugin as workerPlugin } from '../../src/cloudflare'
+import { definePortableApplication, portablePlugin } from '../../src/application'
+import { portablePlugin as embeddedPlugin } from '../../src/embedded'
+import { portablePlugin as workerPlugin } from '../../src/cloudflare'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
@@ -184,7 +181,7 @@ export default async ({env,bindings}) => {
 		[() => ({ plugins: [] as const, config: { base: [] as const } }), 'unsupported'],
 	])('rejects invalid JavaScript declarations at the boundary', async (application, message) => {
 		await expect(
-			resolveHostApplication(application as unknown as HostApplicationFactory, startup),
+			resolveHostApplication(application as unknown as NodeApplication, startup),
 		).rejects.toThrow(message as string)
 	})
 })

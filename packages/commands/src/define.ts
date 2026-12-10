@@ -19,18 +19,21 @@ import {
 	type CommandContext,
 	type CommandContextArgs,
 	type CommandDescriptor,
-	type Schema,
+	type CommandSchema,
 	type PublishedCommandConfig,
 	type DefineCommandConfig,
-	type Infer,
-	type ObjectSchema,
-	type ValidationIssue,
-	type Wire,
+	type CommandInfer,
+	type CommandObjectSchema,
+	type CommandValidationIssue,
+	type CommandWire,
 } from './types'
 
 const maxTimerDelayMs = 2_147_483_647
 
-function inputFailure(issues: readonly ValidationIssue[], cause?: unknown): InputValidationError {
+function inputFailure(
+	issues: readonly CommandValidationIssue[],
+	cause?: unknown,
+): InputValidationError {
 	return new InputValidationError({
 		message: 'Invalid command input',
 		issues: issues.map(({ path, code, message }) => ({
@@ -95,10 +98,10 @@ function invocationContext<Ctx extends CommandContext>(
 }
 
 export function defineCommand<
-	SIn extends ObjectSchema,
+	SIn extends CommandObjectSchema,
 	O,
 	Ctx extends CommandContext = CommandContext,
->(config: DefineCommandConfig<SIn, O, Ctx>): Command<Wire<SIn>, O, Ctx> {
+>(config: DefineCommandConfig<SIn, O, Ctx>): Command<CommandWire<SIn>, O, Ctx> {
 	const { execute, ...definition } = config
 	const compiled = compileCommand(definition)
 	const invoke = compileExecution<SIn, O, Ctx>(compiled.descriptor.name, compiled.input)
@@ -107,8 +110,8 @@ export function defineCommand<
 
 /** Compile one wire boundary. Each invocation supplies its own implementation and call context. */
 export function preparePublishedCommand<
-	SIn extends ObjectSchema,
-	SOut extends Schema,
+	SIn extends CommandObjectSchema,
+	SOut extends CommandSchema,
 	Ctx extends CommandContext,
 	E extends AnyTaggedError = never,
 >(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>) {
@@ -128,7 +131,7 @@ export function preparePublishedCommand<
 	})
 	return {
 		descriptor,
-		invoke: compileExecution<SIn, Wire<SOut>, Ctx, E>(
+		invoke: compileExecution<SIn, CommandWire<SOut>, Ctx, E>(
 			descriptor.name,
 			compiled.input,
 			plan.validateOutput,
@@ -137,13 +140,13 @@ export function preparePublishedCommand<
 	}
 }
 
-type Handler<I extends ObjectSchema, C extends CommandContext> = (
-	input: Infer<I>,
+type Handler<I extends CommandObjectSchema, C extends CommandContext> = (
+	input: CommandInfer<I>,
 	context: C,
 ) => unknown
 
 function executable<
-	I extends ObjectSchema,
+	I extends CommandObjectSchema,
 	O,
 	C extends CommandContext,
 	D extends CommandDescriptor,
@@ -151,12 +154,12 @@ function executable<
 >(
 	descriptor: D,
 	invoke: (
-		candidate: Wire<I>,
+		candidate: CommandWire<I>,
 		context: C,
 		handler: Handler<I, C>,
 	) => Promise<BetterResult<O, CommandFailure | E>>,
 	handler: Handler<I, C>,
-): Command<Wire<I>, O, C, E> & { readonly descriptor: D } {
+): Command<CommandWire<I>, O, C, E> & { readonly descriptor: D } {
 	if (typeof handler !== 'function')
 		throw new CommandConfigError({
 			message: 'Command execute must be a function',
@@ -165,13 +168,13 @@ function executable<
 	return Object.freeze({
 		name: descriptor.name,
 		descriptor,
-		execute: (input: Wire<I>, ...args: CommandContextArgs<C>) =>
+		execute: (input: CommandWire<I>, ...args: CommandContextArgs<C>) =>
 			invoke(input, (args[0] ?? {}) as C, handler),
 	})
 }
 
 function compileExecution<
-	SIn extends ObjectSchema,
+	SIn extends CommandObjectSchema,
 	O,
 	Ctx extends CommandContext,
 	E extends AnyTaggedError = never,
@@ -182,7 +185,7 @@ function compileExecution<
 	errors?: readonly CommandErrorClass<E>[],
 ) {
 	return async (
-		candidate: Wire<SIn>,
+		candidate: CommandWire<SIn>,
 		context: Ctx,
 		implementation: Handler<SIn, Ctx>,
 	): Promise<BetterResult<O, CommandFailure | E>> => {
@@ -200,7 +203,7 @@ function compileExecution<
 			if (prior) return Result.err(prior)
 			const validated = input.validateInput(candidate)
 			if (validated.ok !== true) return Result.err(inputFailure(validated.issues))
-			let decoded: Infer<SIn>
+			let decoded: CommandInfer<SIn>
 			try {
 				decoded = input.decode(validated.value)
 			} catch (error) {

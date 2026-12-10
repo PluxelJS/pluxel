@@ -147,9 +147,7 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	})
 	await expect(host.policy.get()).resolves.toMatchObject({
 		managedInput: {
-			dependencyOverrides: [
-				{ consumerAddress: consumer, requirementAddress: requirement, providerAddress: provider },
-			],
+			dependencyOverrides: [{ consumer: consumer, requirement: requirement, provider: provider }],
 		},
 	})
 	await host.updateCatalog([Reports, Archive])

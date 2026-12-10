@@ -15,7 +15,7 @@ export async function collectTemplateAnswers(
 	for (const prompt of contract.prompts) {
 		if (reserved.has(prompt.name)) {
 			throw scaffoldError(
-				'TEMPLATE_CONTRACT_INVALID',
+				'template_contract_invalid',
 				`Template prompt "${prompt.name}" conflicts with a reserved input.`,
 			)
 		}
@@ -89,7 +89,7 @@ function resolvePromptDefault(
 ): string {
 	if (prompt.default === undefined) {
 		throw scaffoldError(
-			'TEMPLATE_CONTRACT_INVALID',
+			'template_contract_invalid',
 			`Non-interactive prompt "${prompt.name}" requires a default.`,
 		)
 	}

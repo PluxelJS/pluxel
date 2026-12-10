@@ -103,7 +103,7 @@ registerHooks({resolve(id,context,next){if(/^(?:vite|@pluxel\\/host-vite|@pluxel
 const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const host=await runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}});
 try { if(host.catalog().entries.length!==1)throw new Error('MISSING_NATIVE'); console.log('NATIVE_ONLY_OK') } finally { await host.close() }
-await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'PLUGIN_SHARED_BINDING_CONFLICT'});
+await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'plugin_shared_binding_conflict'});
 `)
 		}
 		const admitted = await run()
@@ -229,7 +229,7 @@ const first=await pending;await first.close();
 assert.deepEqual(seen,[{root,value:'initial'}]);
 const second=await runHostApplication('second.mjs',{startup:{...startup,root},sharedPackages:['private-extra']});await second.close();
 await import(${JSON.stringify(pathToFileURL(resolve(root, 'preloaded.mjs')).href)});
-await assert.rejects(runHostApplication('preloaded.mjs',{startup:{...startup,root}}),{code:'PLUGIN_SHARED_BINDING_CONFLICT'});
+await assert.rejects(runHostApplication('preloaded.mjs',{startup:{...startup,root}}),{code:'plugin_shared_binding_conflict'});
 await assert.rejects(runHostApplication('no-factory.mjs',{startup:{...startup,root}}),/must export a default factory/);
 console.log('NATIVE_STARTUP_BOUNDARY_OK');
 `)

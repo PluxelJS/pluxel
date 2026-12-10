@@ -46,9 +46,9 @@ Factory 失败由服务端记录原始异常、node/entry 与 `diagnosticId`，�
 
 ## Host HTTP 与 Shell 开发
 
-`workbenchService()` 拥有后端，`workbenchHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
+`workbenchService()` 拥有后端，`workbenchShellHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
 
-`@pluxel/workbench/dev` 的 `workbenchSourceShell({ entry })` 将源码 HTML 附加到现有 Vite 图，应用提供入口和 React/CSS 配置。组合示例见 [standalone host](../docs/workbench/standalone-host.md)。
+`@pluxel/workbench/vite` 的 `workbenchSourceShell({ entry })` 将源码 HTML 附加到现有 Vite 图，应用提供入口和 React/CSS 配置。组合示例见 [standalone host](../docs/workbench/standalone-host.md)。
 
 打包 Shell 的 HTML、chunk、CSS 和 assets 统一使用 `UI_PUBLIC_BASE`。构建验证固定入口 `shell/src/client.tsx` 的静态/动态 import 闭包和引用文件，HTML 只预加载静态 import；复制至 `dist/public` 后再次验证发行入口。源码读取包根 `public`，发行入口读取 `dist/public`，自定义 `publicDir` 只读取指定目录。
 
@@ -143,7 +143,7 @@ Host facade 提供 appearance、feedback、受限 relative navigation、document
 | Portable value / renderer owner        | 同目录 `portable-value.ts`、`renderer-scope.tsx`、`react-internal.tsx`              |
 | Registry / admission / Content         | `packages/workbench/src/services/workbench/`                                        |
 | Session auth / transport               | `packages/services/src/management/web/session/`                                     |
-| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`、`src/vite/workbench-ui.ts`                      |
+| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`                                                  |
 | Shell activation / Content UI          | `packages/workbench/shell/src/app/workbench/`                                       |
 
 相关测试覆盖 exact identity、静态 Content 零 retained resource、fresh roots 与并行隔离、portable consumption/late results、Attachment 双 owner、Mixed artifact 原子提交、释放顺序和 disabled 零初始化。Socket、MF/browser 与发行制品的检查方法见 [Workbench 验收](WORKBENCH_FLEXLAYOUT_VALIDATION.md)。

@@ -1130,7 +1130,7 @@
 		"loadingAccess": "Loading access status…",
 		"loadAccessFailed": "Unable to read access status",
 		"loadAccessFallback": "Failed to load access status",
-		"adminAccessTitle": "Admin Access",
+		"managementAccessTitle": "Management Access",
 		"refreshAccess": "Refresh access status",
 		"fieldPolicy": "Access policy",
 		"fieldProvider": "Auth provider",

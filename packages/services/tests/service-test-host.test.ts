@@ -90,7 +90,7 @@ describe('service test host', () => {
 		})
 		expect(await fork.ctx.vault.kv().get('primary')).toMatchObject({ exists: false })
 		await expect(owner.ctx.vault.kv().set('primary', {})).rejects.toMatchObject({
-			code: 'READ_ONLY',
+			code: 'read_only',
 		})
 	})
 
@@ -282,7 +282,7 @@ describe('service test host', () => {
 
 		expect(failure.lifecycleReport.issues).toHaveLength(1)
 		expect(failure.lifecycleReport.issues[0]).toMatchObject({
-			kind: 'start-failed',
+			kind: 'start_failed',
 			message: 'expected public host rollback',
 		})
 		expect(rollbackCleanup).toHaveBeenCalledOnce()
@@ -295,8 +295,8 @@ describe('service test host', () => {
 
 	it('shares concurrent disposal settlement and rejects later operations', async () => {
 		const host = await createTestHost()
-		const first = host.dispose()
-		const second = host.dispose()
+		const first = host.close()
+		const second = host.close()
 		expect(second).toBe(first)
 		await expect(host.start(PublicFixture.nodeAddress())).rejects.toThrow(/closing or closed/i)
 		await expect(host.http.fetch('/probe')).rejects.toThrow(/closing or closed/i)

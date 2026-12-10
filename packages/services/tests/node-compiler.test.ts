@@ -1,10 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { defineNodeModule } from '@pluxel/services/node'
+import { defineNodeModule, NodeArtifactCompiler } from '@pluxel/services/node'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { NodeArtifactCompiler } from '@pluxel/services/node/vite'
 import { expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)

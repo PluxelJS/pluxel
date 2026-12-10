@@ -1,4 +1,5 @@
-import { BasePlugin, CONFIG_SCHEMA, Plugin } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
+import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
 const MessageConfig = v.object({

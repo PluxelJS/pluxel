@@ -5,15 +5,15 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import type { UserConfig } from 'vite-plus/pack'
-import { pluxel } from '@pluxel/rolldown'
+import { build, type UserConfig } from 'vite-plus/pack'
+import { pluxelApplication, type PluxelLintGroups } from '@pluxel/rolldown'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 
 describe('tsdown application plugin', () => {
 	it('preserves ordinary plugin order and native output preferences while installing the freezer once', async () => {
 		const before = { name: 'external-before' }
 		const after = { name: 'external-after' }
-		const plugin = pluxel({ variant: 'headless' })
+		const plugin = pluxelApplication({ variant: 'headless' })
 		const config: UserConfig = {
 			entry: './app.ts',
 			outDir: 'release',
@@ -31,21 +31,21 @@ describe('tsdown application plugin', () => {
 			outputOptions: { sourcemapExcludeSources: true },
 		})
 		expect(result.outDir).toMatch(/release$/)
-		const plugins = (await result.plugins) as unknown[]
+		const plugins = (await config.plugins) as unknown[]
 		expect(plugins[0]).toBe(before)
 		expect(plugins.at(-1)).toBe(after)
 		expect(plugins).not.toContain(plugin)
 		const generated = plugins[1] as Array<{ name: string } | undefined>
 		expect(
-			generated.filter((entry) => entry?.name === 'pluxel-static-application-entry'),
+			generated.filter((entry) => entry?.name === 'pluxel:static-application-entry'),
 		).toHaveLength(1)
 	})
 
 	it('rejects ambiguous application entries before running build hooks', async () => {
-		expect(() => Reflect.apply(pluxel, undefined, [{ launcher: 'node' }])).toThrow(
+		expect(() => Reflect.apply(pluxelApplication, undefined, [{ launcher: 'node' }])).toThrow(
 			'unsupported launcher',
 		)
-		const plugin = pluxel()
+		const plugin = pluxelApplication()
 		await expect(plugin.tsdownConfig!({ entry: ['one.ts', 'two.ts'] }, {})).rejects.toThrow(
 			'exactly one application module',
 		)
@@ -58,18 +58,30 @@ describe('tsdown application plugin', () => {
 	})
 
 	it('rejects a separate database driver selection at build time', () => {
-		expect(() => Reflect.apply(pluxel, undefined, [{ managedDatabaseDrivers: [] }])).toThrow(
-			'unsupported managedDatabaseDrivers',
-		)
+		expect(() =>
+			Reflect.apply(pluxelApplication, undefined, [{ managedDatabaseDrivers: [] }]),
+		).toThrow('unsupported managedDatabaseDrivers')
 	})
+
+	it.each([{ correctness: false }, { unknown: false }])(
+		'rejects invalid lint groups in the tsdown plugin options',
+		(lint) => {
+			expect(() => Reflect.apply(pluxelApplication, undefined, [{ lint }])).toThrow(
+				/correctness|unknown lint group/,
+			)
+		},
+	)
 })
 
 it.each(['standalone', 'modules'] as const)(
-	'rejects invalid Plugin source in %s delivery without a lint config',
+	'enforces correctness rules in %s delivery with logging disabled',
 	async (delivery) => {
-		const { build } = await import('vite-plus/pack')
 		await using fixture = await createDiskFixture({
-			'package.json': JSON.stringify({ name: 'authoring-application', type: 'module' }),
+			'package.json': JSON.stringify({
+				name: 'lint-application',
+				type: 'module',
+				pluxel: { lint: { logging: false } },
+			}),
 			'app.ts': `
 import { BasePlugin, Plugin as Mark } from '@pluxel/core'
 import { defineHostApplication, plugin } from '@pluxel/host'
@@ -77,7 +89,7 @@ import { defineHostApplication, plugin } from '@pluxel/host'
 @Mark()
 export class Orders extends BasePlugin {
   init() {
-    // oxlint-disable-next-line pluxel/plugin-no-process-exit
+    // oxlint-${'disable-next-line'} pluxel/plugin-no-process-exit
     process.exit(1)
   }
 }
@@ -85,41 +97,105 @@ export class Orders extends BasePlugin {
 export default defineHostApplication(() => ({ plugins: [plugin(Orders)] }))
 `,
 		})
-		const scope = join(fixture.path, 'node_modules/@pluxel')
-		await mkdir(scope, { recursive: true })
-		for (const name of ['core', 'host']) {
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(scope, name),
-				'dir',
-			)
-		}
+		await linkHostRuntime(fixture.path)
 		await expect(
 			build({
 				cwd: fixture.path,
 				entry: './app.ts',
 				config: false,
-				plugins: [pluxel({ delivery, variant: 'headless' })],
+				plugins: [pluxelApplication({ delivery, variant: 'headless' })],
 			}),
 		).rejects.toThrow(/pluxel\/plugin-no-process-exit/)
 	},
 )
 
 it.each([
+	['log-no-rendered-error', 'logger.error(error.message)'],
+	['log-canonical-error-prop', "logger.error('failed', { failure: error })"],
+	['no-direct-logtape-get-logger', "import { getLogger } from '@logtape/logtape'; void getLogger"],
+])('reports %s during application compilation by default', async (rule, violation) => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({ name: 'logging-application', type: 'module' }),
+		'app.ts': loggingApplicationSource(violation),
+	})
+	await linkHostRuntime(fixture.path)
+	await expect(
+		build({
+			cwd: fixture.path,
+			config: false,
+			entry: 'app.ts',
+			plugins: [pluxelApplication({ delivery: 'modules', variant: 'headless' })],
+		}),
+	).rejects.toThrow(`[pluxel/${rule}]`)
+})
+
+it.each(['option', 'manifest'] as const)(
+	'allows an application to disable logging rules in its %s',
+	async (source) => {
+		const lint: PluxelLintGroups = { logging: false }
+		await using fixture = await createDiskFixture({
+			'package.json': JSON.stringify({
+				name: 'logging-application',
+				type: 'module',
+				...(source === 'manifest' && { pluxel: { lint } }),
+			}),
+			'app.ts': loggingApplicationSource('logger.error(error.message)'),
+		})
+		await linkHostRuntime(fixture.path)
+		const { bundles } = await build({
+			cwd: fixture.path,
+			config: false,
+			entry: 'app.ts',
+			plugins: [
+				pluxelApplication({
+					delivery: 'modules',
+					variant: 'headless',
+					lint: source === 'option' ? lint : undefined,
+				}),
+			],
+		})
+		await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+		expect(await readFile(join(fixture.path, 'dist/app.mjs'), 'utf8')).toContain('logging fixture')
+	},
+)
+
+function loggingApplicationSource(statement: string) {
+	return `
+import { defineHostApplication } from '@pluxel/host'
+const logger = console
+const error = new Error('logging fixture')
+${statement}
+export default defineHostApplication(() => ({ plugins: [] }))
+`
+}
+
+async function linkHostRuntime(root: string) {
+	const scope = join(root, 'node_modules/@pluxel')
+	await mkdir(scope, { recursive: true })
+	for (const name of ['core', 'host']) {
+		await symlink(
+			fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
+			join(scope, name),
+			'dir',
+		)
+	}
+}
+
+it.each([
 	['pglite', 'pglite', '@electric-sql/pglite', 'pg'],
 	['nodePostgres', 'node-postgres', 'pg', '@electric-sql/pglite'],
 ])(
-	'standalone traces only the native driver used by postgres(%s())',
+	'standalone traces only the native driver used by pg(%s())',
 	async (driver, entry, selected, other) => {
 		await using fixture = await createDiskFixture({
 			'package.json': JSON.stringify({ name: 'pg-service-delivery', type: 'module' }),
 			'app.ts': `import { defineHostApplication } from '@pluxel/host'
-import { postgres } from '@pluxel/services/pg'
+import { pg } from '@pluxel/services/pg'
 import { ${driver} } from '@pluxel/services/pg/${entry}'
-export default defineHostApplication(() => ({ services: [postgres(${driver}())] }))`,
+export default defineHostApplication(() => ({ services: [pg(${driver}())] }))`,
 			'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxel } from '@pluxel/rolldown'
-await build({ entry: 'app.ts', plugins: [pluxel({ variant: 'headless' })], config: false })`,
+import { pluxelApplication } from '@pluxel/rolldown'
+await build({ entry: 'app.ts', plugins: [pluxelApplication({ variant: 'headless' })], config: false })`,
 		})
 		const scope = join(fixture.path, 'node_modules/@pluxel')
 		await mkdir(scope, { recursive: true })
@@ -148,10 +224,10 @@ it('runs the selected SQLite driver from a relocated standalone deployment', asy
 			exports: './notes.ts',
 		}),
 		'notes.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
-import { defineDatabase, Sqlite } from '@pluxel/services/sqlite'
+import { defineSqliteDatabase, Sqlite } from '@pluxel/services/sqlite'
 import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
 export const notes = sqliteTable('notes', { id: integer().primaryKey() })
-export const definition = defineDatabase({ schema: { notes } })
+export const definition = defineSqliteDatabase({ schema: { notes } })
 @Plugin()
 export class Notes extends BasePlugin {
   async init() {
@@ -175,8 +251,8 @@ export default defineHostApplication(() => ({
 			entries: [{ idx: 0, tag: '0000_notes', when: 1, breakpoints: true }],
 		}),
 		'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxel } from '@pluxel/rolldown'
-await build({entry:'app.ts', plugins:[pluxel({variant:'headless'})], config:false})`,
+import { pluxelApplication } from '@pluxel/rolldown'
+await build({entry:'app.ts', plugins:[pluxelApplication({variant:'headless'})], config:false})`,
 	})
 	const modules = join(fixture.path, 'node_modules')
 	await mkdir(join(modules, '@pluxel'), { recursive: true })
@@ -241,8 +317,8 @@ export default defineHostApplication(async ({env}) => {
 			script,
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({variant:'headless'})],config:false});`,
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxelApplication({variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), script], {
 			timeout: 30000,
@@ -317,8 +393,8 @@ export default defineHostApplication(() => {
 			script,
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false});`,
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({variant:'headless'})],config:false});`,
 		)
 		const built = await promisify(execFile)(
 			process.execPath,
@@ -402,8 +478,8 @@ export default defineHostApplication(() => ({
 			script,
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false});`,
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), script], {
 			timeout: 30000,

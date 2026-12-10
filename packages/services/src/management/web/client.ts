@@ -1,15 +1,21 @@
 import { decodeConfigResult, encodeConfigMutation } from './config-wire'
 import type {
+	ConfigRevisionNotice,
 	HostConfigState,
 	HostPendingDeployment,
 	HostPolicyPatch,
 	HostPolicyResetTarget,
+	RuntimeUpdateSnapshot,
 } from '@pluxel/host'
+import type {
+	PluginControlFileChunk,
+	PluginControlFileRequest,
+	PluginControlManifestIndex,
+	PluginControlManifestRequest,
+} from '@pluxel/host/script-control'
+import { cloneRuntimeUpdateSnapshot } from '@pluxel/host/internal/protocol'
 import {
-	cloneRuntimeUpdateSnapshot,
-	type RuntimeUpdateSnapshot,
-} from '@pluxel/host/internal/protocol'
-import {
+	type PluginConfigChange,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
@@ -23,7 +29,6 @@ import type {
 } from '@pluxel/core/vault'
 import {
 	type ConfigFieldMutation,
-	type ConfigPatch,
 	type ManagedInputMutationOptions,
 	type ForkMutationOptions,
 	type ConfigPresentationOptions,
@@ -54,11 +59,7 @@ import {
 	type RuntimeLogStreamsIndex,
 	type RuntimeManagementTarget,
 } from './management-target'
-import {
-	type LogRangeResult,
-	type LogStreamMeta,
-	type RuntimeLogEvent,
-} from '@pluxel/core/logging/protocol'
+import { type LogRangeResult, type LogStreamMeta, type RuntimeLogEvent } from '@pluxel/core/logging'
 import { VAULT_PROVISION_BYTES, type RuntimeSecurityClient } from './security'
 import { ManagementPayloadLimitError, streamManagementBytes } from './session/transfer'
 import {
@@ -103,10 +104,6 @@ import {
 	parsePluginControlManifestIndex,
 	parsePluginControlFileChunk,
 	ScriptExecutionError,
-	type PluginControlManifestIndex,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-	type PluginControlFileChunk,
 } from '@pluxel/host/internal/agent/runtime'
 
 export type { RuntimeLogFollowInput, RuntimeLogRangeQuery, RuntimeLogStreamsIndex }
@@ -150,7 +147,7 @@ export type RuntimeManagementClient = Readonly<{
 	}>
 	deployment: Readonly<{
 		status(owner?: PluginNodeAddress): Promise<HostConfigState>
-		previewPendingPolicy(): Promise<HostPendingDeployment | null>
+		previewPendingDeployment(): Promise<HostPendingDeployment | null>
 		reload(expectedRevision: string): Promise<DeploymentReloadResult>
 	}>
 	config: Readonly<{
@@ -161,19 +158,17 @@ export type RuntimeManagementClient = Readonly<{
 		get(owner: PluginNodeAddress): Promise<ConfigResult>
 		follow(
 			owner: PluginNodeAddress,
-			observer: (
-				notice: import('@pluxel/host/internal').ConfigRevisionNotice,
-			) => void | Promise<void>,
+			observer: (notice: ConfigRevisionNotice) => void | Promise<void>,
 		): Promise<Disposable>
 		apply(owner: PluginNodeAddress, expectedDesiredRevision: number): Promise<ConfigResult>
 		validate(
 			owner: PluginNodeAddress,
-			patch: ConfigPatch,
+			patch: PluginConfigChange,
 			options?: ManagedInputMutationOptions,
 		): Promise<ConfigResult>
 		patch(
 			owner: PluginNodeAddress,
-			patch: ConfigPatch,
+			patch: PluginConfigChange,
 			options?: ManagedInputMutationOptions,
 		): Promise<ConfigResult>
 		reset(
@@ -315,7 +310,7 @@ export function createRuntimeManagementClient(
 						owner === undefined ? root.deploymentStatusDto() : root.deploymentStatusDto(owner),
 					parseConfigState,
 				),
-			previewPendingPolicy: () =>
+			previewPendingDeployment: () =>
 				call((root) => root.previewPendingDeploymentDto(), parsePendingDeployment),
 			reload: (revision: string) =>
 				call((root) => root.reloadDeploymentDto(revision), parseDeploymentReload),
@@ -462,7 +457,7 @@ export function createRuntimeManagementClient(
 					call((root) => root.vaultUnlockDto(options?.identity), parseVaultAdminState),
 				ensureHostKey: () =>
 					call((root) => root.vaultEnsureHostKeyDto(), parseVaultPublicKeyResult),
-				generateDeployKey: () =>
+				generateVaultDeployKey: () =>
 					call((root) => root.vaultGenerateDeployKeyDto(), parseVaultKeyPair),
 				setDeployRecipients: (publicKeys: readonly string[]) =>
 					call((root) => root.vaultSetDeployRecipientsDto([...publicKeys]), parseVaultAdminState),

@@ -11,9 +11,11 @@ export function snapshotCoreFacilitiesConfig(
 	return snapshotZenFsCoreFacilitiesConfig(input, nativeProxyDispatcherFactory)
 }
 
+export type CoreContextHostConfig = CoreHostConfig & CoreContextPlanConfig
+
 /** Prepare a direct Core plan with its original per-root ZenFS defaults. */
 export function createCoreContextHost(
-	config: CoreHostConfig & CoreContextPlanConfig = {},
+	config: CoreContextHostConfig = {},
 	preparedFacilities?: PreparedCoreFacilities,
 ) {
 	assertCoreConfigObject(config, '[core] Host configuration')

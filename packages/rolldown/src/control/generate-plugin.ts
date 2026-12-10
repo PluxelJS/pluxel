@@ -1,8 +1,8 @@
 import { formatPluginDefinitionReference, pluginDefinitionIndexKey } from '@pluxel/core'
 import * as contracts from './manifest'
 import { generateControl } from './generate'
-import { inspectPluginSource } from '../rolldown/plugins/pluginSemanticsPlugin'
-import { extractConfigDeclarationFacts } from '../rolldown/plugins/configSourcePlugin'
+import { inspectPluginSource } from '../compiler/semantics'
+import { extractConfigDeclarationFacts } from '../compiler/config-schema'
 
 /** Add Plugin source analysis to the shared control material generator. */
 export function generatePluginControl(

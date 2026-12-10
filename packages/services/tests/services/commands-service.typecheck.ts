@@ -2,7 +2,7 @@ import { BasePlugin } from '@pluxel/core'
 import { Result, TaggedError } from '@pluxel/core/better-result'
 import { Type } from '@pluxel/commands/typebox'
 import {
-	commandSpec,
+	defineCommandSpec,
 	defineCallContext,
 	definePluginCommands,
 	InputValidationError,
@@ -10,18 +10,24 @@ import {
 	type CallContextKey,
 	type CommandFailure,
 	type Commands,
-	type HostCommandCall,
+	type HostCommandCallOptions,
 } from '@pluxel/commands/pluxel'
 import type { ArgvInput } from '@pluxel/commands/argv'
 import { expectTypeOf } from 'vitest'
 import { permContext, type Perm } from '@pluxel/services/permissions'
 
 declare class Reports extends BasePlugin {}
-class MissingProject extends TaggedError('MissingProject')<{
+class MissingProject extends TaggedError('missing_project')<{
 	readonly project: string
 	readonly message: string
-}> {}
-class UnavailableReport extends TaggedError('UnavailableReport')<{ readonly message: string }> {}
+}> {
+	override readonly name = 'MissingProject'
+	readonly code = 'missing_project'
+}
+class UnavailableReport extends TaggedError('unavailable_report')<{ readonly message: string }> {
+	override readonly name = 'UnavailableReport'
+	readonly code = 'unavailable_report'
+}
 
 const clientContext = defineCallContext<string, 'client.locale'>('client.locale')
 const otherContext = defineCallContext<string, 'other.locale'>('other.locale')
@@ -30,7 +36,7 @@ const enriched = defineCallContext<{ id: string; locale: string }>('enriched')
 const identity: CallContextKey<{ id: string }> = enriched
 void identity
 
-const read = commandSpec({
+const read = defineCommandSpec({
 	description: 'Read a project.',
 	input: Type.Object({
 		project: Type.String(),
@@ -44,7 +50,7 @@ const read = commandSpec({
 const project = { read }
 const specs = {
 	project,
-	version: commandSpec({
+	version: defineCommandSpec({
 		description: 'Get the version.',
 		input: Type.Object({}),
 		output: Type.Number(),
@@ -53,7 +59,7 @@ const specs = {
 const defs = definePluginCommands(Reports, specs)
 
 async function probe(commands: Commands, caller: Perm.Context) {
-	expectTypeOf<NonNullable<HostCommandCall['cli']>['raw']>().toEqualTypeOf<ArgvInput>()
+	expectTypeOf<NonNullable<HostCommandCallOptions['cli']>['raw']>().toEqualTypeOf<ArgvInput>()
 	const context = [permContext.of(caller), clientContext.of('zh')] as const
 	const registration = commands.register(defs, {
 		project: {
@@ -130,14 +136,14 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		output: Type.Number(),
 	})
 
-	commandSpec({
+	defineCommandSpec({
 		description: 'Invalid mapping',
 		input: Type.Object({}),
 		output: Type.Null(),
 		// @ts-expect-error Invocation fields are reserved.
 		context: { get: clientContext },
 	})
-	commandSpec({
+	defineCommandSpec({
 		description: 'Invalid CLI',
 		input: Type.Object({ name: Type.String() }),
 		output: Type.Null(),
@@ -145,9 +151,9 @@ async function probe(commands: Commands, caller: Perm.Context) {
 		cli: { positionals: ['project'] },
 	})
 	// @ts-expect-error No argument still requires an explicit schema.
-	commandSpec({ description: 'Missing input', output: Type.Null() })
+	defineCommandSpec({ description: 'Missing input', output: Type.Null() })
 	// @ts-expect-error No return value still requires an explicit schema.
-	commandSpec({ description: 'Missing output', input: Type.Object({}) })
+	defineCommandSpec({ description: 'Missing output', input: Type.Object({}) })
 	registration[Symbol.dispose]()
 	nested[Symbol.dispose]()
 }

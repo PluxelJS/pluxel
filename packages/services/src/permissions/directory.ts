@@ -33,18 +33,7 @@ import {
 	signalReason,
 	throwIfSignalAborted,
 } from './context'
-import {
-	assertPluginDeclaration,
-	readActionDefMeta,
-	scopeIdentity,
-	type ActionDef,
-	type ActionTableDef,
-	type PluginPermissionDeclaration,
-	type ScopeDef,
-	type ScopeOptions,
-	type ScopeTableDef,
-	type ScopeTypes,
-} from './definition'
+import { assertPluginDeclaration, readActionDefMeta, scopeIdentity } from './definition'
 import { PermissionEngineError } from './errors'
 import { CommittedScopeCatalog, type CommittedScope, type ScopeRegistration } from './scope'
 import type { Perm, PermissionEngine } from './token'
@@ -92,7 +81,7 @@ type Prepared = {
 	readonly catalog: PermissionCatalog
 }
 
-type ActionDefinitionTarget = { readonly kind: 'definition'; readonly target: ActionDef }
+type ActionDefinitionTarget = { readonly kind: 'definition'; readonly target: Perm.Action }
 
 const READ_ATTEMPTS = 3
 const ALLOWED = Promise.resolve(true)
@@ -125,14 +114,17 @@ function forwardContext(
 }
 
 function notReady(): PermissionEngineError {
-	return new PermissionEngineError('NOT_READY', 'Permission policy is unavailable')
+	return new PermissionEngineError({
+		reason: 'not_ready',
+		message: 'Permission policy is unavailable',
+	})
 }
 
 function policyBusy(): PermissionEngineError {
-	return new PermissionEngineError(
-		'POLICY_BUSY',
-		'Permission policy or catalog changed during the read',
-	)
+	return new PermissionEngineError({
+		reason: 'policy_busy',
+		message: 'Permission policy or catalog changed during the read',
+	})
 }
 
 function readCachedDecision(value: unknown): boolean {
@@ -165,7 +157,7 @@ function normalizeColdReadError(
 	throw error
 }
 
-function scopeRegistration(definition: ScopeDef<any>): ScopeRegistration {
+function scopeRegistration(definition: Perm.Scope<any>): ScopeRegistration {
 	const { label, description } = definition
 	return { scope: scopeIdentity(definition), label, description }
 }
@@ -189,7 +181,7 @@ function sameScope(left: ScopeRegistration, right: ScopeRegistration): boolean {
 	)
 }
 
-function validateDefaultTexts({ label, description }: ScopeOptions, target: string): void {
+function validateDefaultTexts({ label, description }: Perm.ScopeOptions, target: string): void {
 	for (const [field, text] of Object.entries({ label, description })) {
 		if (typeof text !== 'function') continue
 		try {
@@ -253,7 +245,7 @@ export class PermissionDirectory {
 
 	constructor(
 		private readonly inMemory: InMemoryDecision | undefined,
-		rootScopes: readonly ScopeDef<any>[],
+		rootScopes: readonly Perm.Scope<any>[],
 	) {
 		for (const definition of rootScopes) {
 			validateDefaultTexts(definition, `permission scope ${definition.scopeId}`)
@@ -384,9 +376,9 @@ export class PermissionDirectory {
 		return owner
 	}
 
-	#register<Scopes extends ScopeTypes, Actions extends string | number>(
+	#register<Scopes extends Perm.ScopeTypes, Actions extends string | number>(
 		candidate: Owner | undefined,
-		declaration: PluginPermissionDeclaration<Scopes, Actions>,
+		declaration: Perm.PluginDeclaration<Scopes, Actions>,
 	): void {
 		const owner = this.#requireOwner(candidate)
 		this.#assertInitializing(owner)
@@ -406,8 +398,8 @@ export class PermissionDirectory {
 				)
 			}
 
-			const scopeDefs = Object.values(declaration.scopes as ScopeTableDef)
-			const actionDefs = Object.values(declaration.actions as ActionTableDef)
+			const scopeDefs = Object.values(declaration.scopes as Perm.ScopeTableDef)
+			const actionDefs = Object.values(declaration.actions as Perm.ActionTableDef)
 			for (const scope of scopeDefs) {
 				validateDefaultTexts(scope, `permission scope ${scope.scopeId}`)
 			}
@@ -627,7 +619,7 @@ export class PermissionDirectory {
 
 	#canTarget(
 		candidate: Owner | undefined,
-		target: ActionDef,
+		target: Perm.Action,
 		context: Perm.Context,
 	): Promise<boolean> {
 		const owner = this.#requireOwner(candidate)
@@ -678,7 +670,7 @@ export class PermissionDirectory {
 		owner: Owner,
 		provider: Provider,
 		context: Perm.Context,
-		target: ActionDef,
+		target: Perm.Action,
 		startAttempt: number,
 	): Promise<boolean> {
 		const cachedCan = provider.cached!.can!
@@ -804,7 +796,7 @@ export class PermissionDirectory {
 	#accessAction(
 		candidate: Owner | undefined,
 		context: Perm.Context,
-	): Promise<Perm.Access<ActionDef>> {
+	): Promise<Perm.Access<Perm.Action>> {
 		const owner = this.#requireOwner(candidate)
 		assertPermissionContext(context)
 		throwIfSignalAborted(context.signal)

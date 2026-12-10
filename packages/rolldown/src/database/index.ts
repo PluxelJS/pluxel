@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os'
 import { constants, existsSync } from 'node:fs'
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'pathe'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import {
 	checkPublishedHistory,
 	databaseManifestFile,
@@ -201,7 +201,7 @@ async function resolvePlan(options: DatabaseToolOptions): Promise<ResolvedPlan> 
 	if (!ast) throw new Error('[database] failed to parse database declaration module')
 	const declarations = extractDatabaseDeclarations(ast, source, schema)
 	if (declarations.length !== 1) {
-		throw new Error('[database] expected exactly one module-level defineDatabase() declaration')
+		throw new Error('[database] expected exactly one module-level database definition')
 	}
 	return {
 		root,

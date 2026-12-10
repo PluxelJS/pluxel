@@ -24,7 +24,7 @@ export const buildCommand = define({
 		await build.runWithTsdown({
 			context: runtime,
 			log: ctx.log,
-			extraConfig: build.pluginPackage({ root: runtime.projectRoot, log: ctx.log }),
+			packagePlugin: build.pluginPackage({ root: runtime.projectRoot, log: ctx.log }),
 		})
 	},
 })

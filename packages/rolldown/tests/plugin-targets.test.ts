@@ -6,9 +6,10 @@ import { rolldown } from 'rolldown'
 import { build } from 'vite'
 import { expect, it } from 'vitest'
 import { build as pack } from 'vite-plus/pack'
-import { pluxel } from '../src/application'
-import { analyzePluginTargets } from '../src/plugin-targets/analysis'
-import { pluxelTargetsPlugin } from '../src/plugin-targets/plugin'
+import { pluxelApplication } from '../src/index'
+import { analyzePluginTargets } from '../src/targets/analysis'
+import { targetResolvePlugin } from '../src/targets/resolve-plugin'
+import { pluxelVite } from '../src/vite'
 
 const manifest = (value: Record<string, unknown>) => JSON.stringify({ type: 'module', ...value })
 
@@ -155,57 +156,55 @@ it('bounds traversal to three external package edges', async () => {
 	expect(analyzePluginTargets(packageJson).compatibleTargets).toEqual(['node'])
 })
 
-it.each(['vite', 'rolldown'] as const)(
-	'checks direct and transitive package targets in %s',
-	async (tool) => {
-		await using fixture = await createDiskFixture({
-			'package.json': manifest({ name: 'app' }),
-			'main.js': "import {value} from 'node-only'; console.log(value)",
-			'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './index.js' }),
-			'node_modules/wrapper/index.js': "export {value} from 'node-only'",
-			'node_modules/node-only/package.json': manifest({
-				name: 'node-only',
-				exports: './index.js',
-				pluxel: { targets: ['node'] },
-			}),
-			'node_modules/node-only/index.js': 'export const value = 1',
-		})
-		const input = join(fixture.path, 'main.js')
-		const packageJson = join(fixture.path, 'node_modules/node-only/package.json')
-		const bundle = async () => {
-			const plugin = pluxelTargetsPlugin({ target: 'cloudflare' })
-			if (tool === 'vite') {
-				return build({
-					root: fixture.path,
-					configFile: false,
-					logLevel: 'silent',
-					plugins: [plugin],
-					build: { write: false, rolldownOptions: { input } },
-				})
-			}
-			const built = await rolldown({ input, plugins: [plugin] })
-			try {
-				return await built.generate({})
-			} finally {
-				await built.close()
-			}
+it.each([
+	['vite', 'cloudflare'],
+	['vite', 'embedded'],
+	['rolldown', 'cloudflare'],
+] as const)('checks direct and transitive package targets in %s for %s', async (tool, target) => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({ name: 'app' }),
+		'main.js': "import {value} from 'node-only'; console.log(value)",
+		'node_modules/wrapper/package.json': manifest({ name: 'wrapper', exports: './index.js' }),
+		'node_modules/wrapper/index.js': "export {value} from 'node-only'",
+		'node_modules/node-only/package.json': manifest({
+			name: 'node-only',
+			exports: './index.js',
+			pluxel: { targets: ['node'] },
+		}),
+		'node_modules/node-only/index.js': 'export const value = 1',
+	})
+	const input = join(fixture.path, 'main.js')
+	const packageJson = join(fixture.path, 'node_modules/node-only/package.json')
+	const bundle = async () => {
+		if (tool === 'vite') {
+			return build({
+				root: fixture.path,
+				configFile: false,
+				logLevel: 'silent',
+				plugins: [pluxelVite({ environments: ['client'], target })],
+				build: { write: false, rolldownOptions: { input } },
+			})
 		}
-		await expect(bundle()).rejects.toThrow(
-			/cloudflare: node-only declares pluxel\.targets \["node"\][\s\S]+main\.js → .*node-only\/index\.js/,
-		)
-		await writeFile(input, "import {value} from 'wrapper'; console.log(value)")
-		await expect(bundle()).rejects.toThrow(
-			/main\.js → .*wrapper\/index\.js → .*node-only\/index\.js/,
-		)
-		await writeFile(
-			packageJson,
-			manifest({ name: 'node-only', exports: './index.js', pluxel: { targets: [] } }),
-		)
-		await expect(bundle()).rejects.toThrow(/pluxel\.targets must be a non-empty array/)
-		await writeFile(packageJson, manifest({ name: 'node-only', exports: './index.js' }))
-		await expect(bundle()).resolves.toBeDefined()
-	},
-)
+		const built = await rolldown({ input, plugins: [targetResolvePlugin(target)] })
+		try {
+			return await built.generate({})
+		} finally {
+			await built.close()
+		}
+	}
+	const thrown = bundle()
+	await expect(thrown).rejects.toThrow(`${target}: node-only declares pluxel.targets ["node"]`)
+	await expect(thrown).rejects.toThrow(/main\.js → .*node-only\/index\.js/)
+	await writeFile(input, "import {value} from 'wrapper'; console.log(value)")
+	await expect(bundle()).rejects.toThrow(/main\.js → .*wrapper\/index\.js → .*node-only\/index\.js/)
+	await writeFile(
+		packageJson,
+		manifest({ name: 'node-only', exports: './index.js', pluxel: { targets: [] } }),
+	)
+	await expect(bundle()).rejects.toThrow(/pluxel\.targets must be a non-empty array/)
+	await writeFile(packageJson, manifest({ name: 'node-only', exports: './index.js' }))
+	await expect(bundle()).resolves.toBeDefined()
+})
 
 it.each(['standalone', 'modules'] as const)(
 	'checks the reachable package graph in Node %s delivery',
@@ -239,7 +238,7 @@ export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }
 				cwd: fixture.path,
 				entry: 'app.ts',
 				config: false,
-				plugins: [pluxel({ delivery, variant: 'headless' })],
+				plugins: [pluxelApplication({ delivery, variant: 'headless' })],
 			}),
 		).rejects.toThrow(
 			/node: edge-only declares pluxel\.targets \["cloudflare"\][\s\S]*app\.ts → .*wrapper\/entry\.js → .*edge-only\/entry\.js/,

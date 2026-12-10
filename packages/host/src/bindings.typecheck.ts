@@ -1,21 +1,18 @@
 import {
-	CONFIG_SCHEMA,
 	PluginPart,
 	secret,
 	type CompositeConfigSchema,
 	type PluginConstructor,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { createHost, startHost } from '@pluxel/host'
+import { definePortableApplication, portablePlugin } from '@pluxel/host/application'
+import { createWorkerHost, portablePlugin as workerPlugin } from '@pluxel/host/cloudflare'
 import {
-	defineHostApplication as definePortableApplication,
-	plugin as portablePlugin,
-} from '@pluxel/host/application'
-import { createWorkerHost, plugin as workerPlugin } from '@pluxel/host/cloudflare'
-import {
-	createHost as createEmbeddedHost,
-	plugin as embeddedPlugin,
-	startHost as startEmbeddedHost,
+	createEmbeddedHost,
+	portablePlugin as embeddedPlugin,
+	startEmbeddedHost,
 } from '@pluxel/host/embedded'
 import { expectTypeOf } from 'vitest'
 import * as v from 'valibot'

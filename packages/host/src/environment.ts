@@ -4,7 +4,7 @@ import { env as standardEnvironment } from 'std-env'
  * Runtime-agnostic environment exposed by Pluxel hosts.
  * Applications may augment this interface with their own deployment variables.
  */
-export interface PluxelEnvironmentVariables extends Readonly<Record<string, string | undefined>> {
+export interface HostEnvironmentVariables extends Readonly<Record<string, string | undefined>> {
 	readonly PLUXEL_DATA_ROOT?: string
 	readonly PLUXEL_WORKBENCH?: 'true' | 'false'
 	readonly PLUXEL_HOST_BIND?: string
@@ -21,10 +21,10 @@ export interface PluxelEnvironmentVariables extends Readonly<Record<string, stri
 }
 
 /** The universal `std-env` environment with Pluxel's official variables typed. */
-export const env = standardEnvironment as PluxelEnvironmentVariables
+export const hostEnv = standardEnvironment as HostEnvironmentVariables
 
 /** Validated effective Host environment shared by launchers and deployment integrations. */
-export type PluxelHostEnvironment = Readonly<{
+export type HostEnvironment = Readonly<{
 	/** Shared data root. Defaults to `.pluxel`; integrations derive owned subdirectories from it. */
 	dataRoot: string
 	/** Explicit Workbench override. Omitted preserves the host/build default. */
@@ -43,7 +43,7 @@ export type PluxelHostEnvironment = Readonly<{
  */
 export function resolveHostEnv(
 	input: Readonly<Record<string, string | undefined>>,
-): PluxelHostEnvironment {
+): HostEnvironment {
 	const dataRoot = optionalText(input.PLUXEL_DATA_ROOT, 'PLUXEL_DATA_ROOT') ?? '.pluxel'
 	const workbench = optionalBoolean(input.PLUXEL_WORKBENCH, 'PLUXEL_WORKBENCH')
 	const publicOrigin =

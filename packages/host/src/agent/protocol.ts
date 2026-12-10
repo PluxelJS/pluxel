@@ -109,6 +109,7 @@ export type ScriptRunSnapshot = ScriptMetadata &
 	)
 
 export class ScriptExecutionError extends Error {
+	override readonly name = 'ScriptExecutionError'
 	readonly details?: ScriptErrorDetails
 	readonly hint?: string
 	readonly context?: JsonValue
@@ -120,7 +121,6 @@ export class ScriptExecutionError extends Error {
 		options: Pick<ScriptFailure, 'details' | 'hint' | 'context' | 'diagnostics'> = {},
 	) {
 		super(message)
-		this.name = 'ScriptExecutionError'
 		this.details = options.details
 		this.hint = options.hint
 		this.context = options.context

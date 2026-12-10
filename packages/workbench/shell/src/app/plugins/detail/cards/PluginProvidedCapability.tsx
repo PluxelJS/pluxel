@@ -23,8 +23,8 @@ export function usePluginProviderPolicy(refresh: () => Promise<void>) {
 	const locale = useOptionalAppLocale()
 	const opts = { locale }
 	const { owner } = usePluginScope()
-	const statePolicy = usePluginOverview().overview?.statePolicy
-	const providerPolicy = readPluginPolicyTarget(statePolicy, 'providerDefaults')
+	const deploymentPolicy = usePluginOverview().overview?.policy
+	const providerPolicy = readPluginPolicyTarget(deploymentPolicy, 'providerDefaults')
 	const canChangeDefault = providerPolicy?.canWrite === true
 	const ownerKey = pluginNodeIndexKey(owner)
 	const management = useRuntimeManagementClient()
@@ -69,13 +69,13 @@ export function usePluginProviderPolicy(refresh: () => Promise<void>) {
 	const updatePolicy = useMutation({
 		mutationKey: ['management', 'dependencies', 'set-provider-policy', ownerKey],
 		mutationFn: async (provider: PluginNodeAddress | null) => {
-			if (!statePolicy) throw new Error(m['plugin.policy.loading']({}, opts))
+			if (!deploymentPolicy) throw new Error(m['plugin.policy.loading']({}, opts))
 			const result = await management.dependencies.setProviderPolicyDefault(
 				{
 					policyOwner: owner,
 					provider,
 				},
-				{ expectedManagedRevision: statePolicy.managedRevision },
+				{ expectedManagedRevision: deploymentPolicy.managedRevision },
 			)
 			if (result.ok === false) {
 				throw new Error(result.error || result.code || m['common.operationFailed']({}, opts))

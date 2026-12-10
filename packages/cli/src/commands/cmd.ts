@@ -6,8 +6,8 @@ import {
 	createRemoteCommandCli,
 	discoverCommandManifest,
 	readCommandFailure,
-	readCommandManifest,
 } from '@pluxel/commands/capnweb'
+import { readCommandManifest } from '@pluxel/commands/manifest'
 import { parseInput, readBoundedFile } from '@pluxel/agent-sdk/internal/cli'
 import { readPackageJSON } from 'pkg-types'
 import type { ArgvCommandDescriptor } from '@pluxel/commands/argv'

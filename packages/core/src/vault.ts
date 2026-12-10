@@ -2,4 +2,4 @@
 export { VaultError } from './vault/error'
 export type * from './vault/types'
 export { inspectVaultRelease, sealVault } from './vault/archive'
-export { generateDeployKey } from './vault/age'
+export { generateVaultDeployKey } from './vault/age'

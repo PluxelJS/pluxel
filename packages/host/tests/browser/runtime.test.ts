@@ -1,7 +1,7 @@
 import { cp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { pluxel } from '@pluxel/rolldown/vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
@@ -23,7 +23,7 @@ it('runs the lowered dependency graph and drains it without Node globals', async
 		resolve: {
 			conditions: ['@pluxel/source', 'source', 'browser', 'module', 'production'],
 		},
-		plugins: [pluxel()],
+		plugins: [pluxelVite({ exclude: ['**/vendor/eventure/**'] })],
 		build: {
 			write: false,
 			minify: false,

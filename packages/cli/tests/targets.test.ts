@@ -21,7 +21,7 @@ const manifest = {
 const plugin = `import { BasePlugin, Plugin } from '@pluxel/core'
 @Plugin() export class Fixture extends BasePlugin {}`
 
-async function createFixture(files: Record<string, string> = {}) {
+async function createMemoryFixture(files: Record<string, string> = {}) {
 	const fixture = await createDiskFixture({
 		'package.json': JSON.stringify(manifest, null, 2) + '\n',
 		'src/index.ts': plugin,
@@ -46,7 +46,7 @@ async function createFixture(files: Record<string, string> = {}) {
 }
 
 it('lint and build share the cold source graph, and only lint --fix writes inferred targets', async () => {
-	await using fixture = await createFixture({
+	await using fixture = await createMemoryFixture({
 		'src/index.ts': `${plugin}\nexport {join} from './platform'`,
 		'src/platform.ts': "export {join} from 'node:path'",
 	})
@@ -89,7 +89,7 @@ it('lint and build share the cold source graph, and only lint --fix writes infer
 }, 90_000)
 
 it('infers the two different conditional export subsets and accepts fully portable conditions', async () => {
-	await using fixture = await createFixture({
+	await using fixture = await createMemoryFixture({
 		'package.json': JSON.stringify(
 			{ ...manifest, dependencies: { conditional: '1.0.0' } },
 			null,
@@ -140,7 +140,7 @@ it('infers the two different conditional export subsets and accepts fully portab
 }, 90_000)
 
 it('rejects incompatible or invalid declarations without editing them, and audits generated imports', async () => {
-	await using fixture = await createFixture({ 'src/addon.node': '' })
+	await using fixture = await createMemoryFixture({ 'src/addon.node': '' })
 	const { cli, read, write } = fixture
 	for (const [targets, code, diagnostic] of [
 		[[], '', /non-empty array/],

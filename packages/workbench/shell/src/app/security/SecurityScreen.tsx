@@ -43,7 +43,7 @@ export function SecurityScreen() {
 				onRetry={() => void overview.refetch()}
 			/>
 		)
-	const access = overview.data.adminAccess
+	const access = overview.data.managementAccess
 	const unconfigured = m['security.unconfigured']({}, opts)
 	const fields = [
 		{ label: m['security.fieldPolicy']({}, opts), value: access.policy },
@@ -69,7 +69,7 @@ export function SecurityScreen() {
 				<Stack gap="md">
 					<Group gap="xs">
 						<Title order={2} size="h4">
-							{m['security.adminAccessTitle']({}, opts)}
+							{m['security.managementAccessTitle']({}, opts)}
 						</Title>
 						<RefreshAction
 							label={m['security.refreshAccess']({}, opts)}

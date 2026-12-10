@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-	findPlugins,
+	findPluginSources,
 	inspectPlugin,
 	listPlugins,
 	inspectFile,
@@ -105,7 +105,7 @@ describe('project inspection public API', () => {
 			"import { Plugin, BasePlugin } from '@pluxel/core'; @Plugin() class TestOnly extends BasePlugin {}",
 		)
 		const targets = ['@fixture/mail', './plugins/mail/src/backends', './plugins']
-		const pending = findPlugins(targets, { root })
+		const pending = findPluginSources(targets, { root })
 		targets.fill('@fixture/missing')
 		const plugins = await pending
 		expect(plugins).toHaveLength(53)
@@ -121,8 +121,8 @@ describe('project inspection public API', () => {
 		})
 		const resolved = await inspectPlugin(provider.definition, { root })
 		expect(resolved.data.summary).toEqual(provider)
-		expect(await findPlugins(['./plugins/mail/tests'], { root })).toEqual([])
-		expect(await findPlugins(['./plugins/mail/src/backends'], { root })).toEqual(plugins)
+		expect(await findPluginSources(['./plugins/mail/tests'], { root })).toEqual([])
+		expect(await findPluginSources(['./plugins/mail/src/backends'], { root })).toEqual(plugins)
 		// A previously discovered declaration can move while its canonical package name stays the same.
 		await writeFile(
 			join(source, 'index.ts'),
@@ -131,20 +131,22 @@ describe('project inspection public API', () => {
 		await expect(inspectPlugin(provider, { root })).rejects.toMatchObject({
 			code: 'source_changed',
 		})
-		await expect(findPlugins(['./missing'], { root })).rejects.toMatchObject({
+		await expect(findPluginSources(['./missing'], { root })).rejects.toMatchObject({
 			code: 'invalid_input',
 		})
-		await expect(findPlugins(['./plugins/mail/src/index.ts'], { root })).rejects.toMatchObject({
+		await expect(
+			findPluginSources(['./plugins/mail/src/index.ts'], { root }),
+		).rejects.toMatchObject({
 			code: 'invalid_input',
 		})
-		await expect(findPlugins(['@fixture/missing'], { root })).rejects.toMatchObject({
+		await expect(findPluginSources(['@fixture/missing'], { root })).rejects.toMatchObject({
 			code: 'package_not_found',
 		})
 		await writeFile(
 			join(packageRoot, 'package.json'),
 			JSON.stringify({ name: '@fixture/mail', exports: { '.': './dist/index.js' } }),
 		)
-		await expect(findPlugins(['@fixture/mail'], { root })).rejects.toMatchObject({
+		await expect(findPluginSources(['@fixture/mail'], { root })).rejects.toMatchObject({
 			code: 'analysis_unavailable',
 			context: { file: join(packageRoot, 'package.json') },
 		})

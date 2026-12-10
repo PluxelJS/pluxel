@@ -4,7 +4,7 @@ import type {
 	PluginCatalogSection,
 	PluginCatalogSnapshot,
 	PluginStatusSnapshot,
-	PluginStatePolicy,
+	PluginDeploymentPolicy,
 } from '@pluxel/services/management/client'
 import { pluginDefinitionIndexKey, pluginNodeIndexKey } from '@pluxel/core'
 import type { HostInputMode, HostNodePolicyTarget } from '@pluxel/host'
@@ -18,7 +18,7 @@ export type PluginStatusEntry = Readonly<
 >
 
 export type PluginOverview = Readonly<{
-	statePolicy: PluginStatePolicy
+	policy: PluginDeploymentPolicy
 	status: Readonly<{
 		statuses: readonly PluginStatusEntry[]
 		summary: PluginCatalogSnapshot['summary']
@@ -32,7 +32,7 @@ function projectStatus(entry: PluginStatusSnapshot): PluginStatusEntry {
 
 export function buildPluginOverview(catalog: PluginCatalogSnapshot): PluginOverview {
 	return Object.freeze({
-		statePolicy: catalog.statePolicy,
+		policy: catalog.policy,
 		status: Object.freeze({
 			statuses: Object.freeze(catalog.plugins.map(projectStatus)),
 			summary: catalog.summary,
@@ -44,10 +44,10 @@ export function buildPluginOverview(catalog: PluginCatalogSnapshot): PluginOverv
 function targetKey(target: HostNodePolicyTarget): string {
 	return 'node' in target
 		? `${target.field}:${pluginNodeIndexKey(target.node)}`
-		: `${target.field}:${pluginNodeIndexKey(target.consumerAddress)}:${pluginDefinitionIndexKey(target.requirementAddress)}`
+		: `${target.field}:${pluginNodeIndexKey(target.consumer)}:${pluginDefinitionIndexKey(target.requirement)}`
 }
 
-function indexPolicy(policy: PluginStatePolicy) {
+function indexPolicy(policy: PluginDeploymentPolicy) {
 	return {
 		nodeModes: new Map(policy.nodeModes.map(({ node, mode }) => [pluginNodeIndexKey(node), mode])),
 		selections: new Map(
@@ -56,15 +56,15 @@ function indexPolicy(policy: PluginStatePolicy) {
 	}
 }
 
-const policyIndexes = new WeakMap<PluginStatePolicy, ReturnType<typeof indexPolicy>>()
+const policyIndexes = new WeakMap<PluginDeploymentPolicy, ReturnType<typeof indexPolicy>>()
 
 export function readPluginPolicyTarget(
-	policy: PluginStatePolicy | undefined,
+	policy: PluginDeploymentPolicy | undefined,
 	target: HostNodePolicyTarget | 'providerDefaults',
 ) {
 	if (!policy) return undefined
 	let mode: HostInputMode
-	let source: PluginStatePolicy['providerDefaultsSource']
+	let source: PluginDeploymentPolicy['providerDefaultsSource']
 	let shadowed: boolean
 	if (target === 'providerDefaults') {
 		mode = policy.mode.providerDefaults
@@ -76,7 +76,7 @@ export function readPluginPolicyTarget(
 			index = indexPolicy(policy)
 			policyIndexes.set(policy, index)
 		}
-		const node = 'node' in target ? target.node : target.consumerAddress
+		const node = 'node' in target ? target.node : target.consumer
 		const selection = index.selections.get(targetKey(target))
 		mode =
 			selection?.mode ?? index.nodeModes.get(pluginNodeIndexKey(node)) ?? policy.mode[target.field]
@@ -108,11 +108,11 @@ export function describePluginPolicyTarget(
 }
 
 const LIFECYCLE_FAILURES = new Set<string>([
-	'resolve-failed',
-	'config-failed',
-	'start-failed',
-	'dependency-blocked',
-	'drain-failed',
+	'resolve_failed',
+	'config_failed',
+	'start_failed',
+	'dependency_blocked',
+	'drain_failed',
 ])
 
 export type PluginAttention = Readonly<{
@@ -193,14 +193,14 @@ export function pluginAttention(
 		return {
 			tone: 'error',
 			label:
-				failure.code === 'dependency-blocked'
+				failure.code === 'dependency_blocked'
 					? m['plugin.status.dependencyBlocked']({}, opts)
 					: m['plugin.status.runtimeError']({}, opts),
 			message: failure.message,
 		}
 	const attachment = issues.find(
 		(issue) =>
-			issue.code === 'attachment-setup-failed' || issue.code === 'attachment-cleanup-failed',
+			issue.code === 'attachment_setup_failed' || issue.code === 'attachment_cleanup_failed',
 	)
 	if (attachment)
 		return {

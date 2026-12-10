@@ -16,7 +16,13 @@ import {
 	JsonValueError,
 	markStrictJsonSnapshot,
 } from './internal/json'
-import { issue, type Infer, type Schema, type ValidationIssue, type Wire } from './types'
+import {
+	issue,
+	type CommandInfer,
+	type CommandSchema,
+	type CommandValidationIssue,
+	type CommandWire,
+} from './types'
 import {
 	normalizeRepeatedSchemaIds,
 	schemaPointer,
@@ -59,31 +65,34 @@ export const Type: Pick<
 const compiledSchemaCache = new WeakMap<object, CompiledSchema<any>>()
 
 export class SchemaDefaultError extends TypeError {
+	override readonly name = 'SchemaDefaultError'
+	readonly code = 'schema_default'
 	readonly path: Array<string | number>
 
 	constructor(path: Array<string | number>, reason: string) {
 		super(`Default at ${formatSchemaPath(path)} does not satisfy its schema: ${reason}`)
-		this.name = 'SchemaDefaultError'
 		this.path = path
 	}
 }
 
 export class SchemaReferenceError extends TypeError {
+	override readonly name = 'SchemaReferenceError'
+	readonly code = 'schema_reference'
 	readonly reference: string
 
 	constructor(reference: string) {
 		super(
 			`Schema reference ${JSON.stringify(reference)} is not embedded in the command schema; use Type.Module().Import() for a self-contained reference`,
 		)
-		this.name = 'SchemaReferenceError'
 		this.reference = reference
 	}
 }
 
 export class SchemaCompilationError extends Error {
+	override readonly name = 'SchemaCompilationError'
+	readonly code = 'schema_compilation'
 	constructor(cause: unknown) {
 		super('Schema could not be compiled', { cause })
-		this.name = 'SchemaCompilationError'
 	}
 }
 
@@ -192,8 +201,8 @@ function pathFromJsonPointer(raw: string): Array<string | number> | undefined {
 	return output.length > 0 ? output : undefined
 }
 
-function issuesFromTypeBoxErrors(errors: Iterable<ValueError>): ValidationIssue[] {
-	const output: ValidationIssue[] = []
+function issuesFromTypeBoxErrors(errors: Iterable<ValueError>): CommandValidationIssue[] {
+	const output: CommandValidationIssue[] = []
 	for (const current of errors) {
 		const path = pathFromJsonPointer(current.path)
 		output.push(
@@ -206,7 +215,7 @@ function issuesFromTypeBoxErrors(errors: Iterable<ValueError>): ValidationIssue[
 	return output.length > 0 ? output : [issue('Invalid value')]
 }
 
-function assertValidDefaults(schema: Schema, references: TSchema[]): void {
+function assertValidDefaults(schema: CommandSchema, references: TSchema[]): void {
 	const seen = new WeakSet<object>()
 	visit(schema, [])
 
@@ -230,7 +239,7 @@ function assertValidDefaults(schema: Schema, references: TSchema[]): void {
 	}
 }
 
-function collectSchemaReferences(schema: Schema): TSchema[] {
+function collectSchemaReferences(schema: CommandSchema): TSchema[] {
 	const references: TSchema[] = []
 	const pointers = new Set<string>()
 	visitSchema(schema, (node) => {
@@ -293,7 +302,7 @@ const javascriptOnlyKinds = new Set([
 	'Void',
 ])
 
-function assertPortableSchema(schema: Schema, references: TSchema[]): void {
+function assertPortableSchema(schema: CommandSchema, references: TSchema[]): void {
 	const seen = new WeakSet<object>()
 	const embeddedIds = new Set(references.map((reference) => reference.$id!))
 	visit(schema, '$')
@@ -334,19 +343,19 @@ function jsonSchemaClone(value: Record<string, unknown>): Record<string, unknown
 
 export type JsonValidationResult<T> =
 	| { ok: true; value: T }
-	| { ok: false; issues: ValidationIssue[] }
+	| { ok: false; issues: CommandValidationIssue[] }
 export type JsonValidator<T> = (value: unknown) => JsonValidationResult<T>
 
-export type CompiledSchema<S extends Schema> = {
+export type CompiledSchema<S extends CommandSchema> = {
 	readonly jsonSchema: Readonly<Record<string, unknown>>
 	/** Clone strict JSON, apply declared defaults, then validate the wire input. */
-	readonly validateInput: JsonValidator<Wire<S>>
+	readonly validateInput: JsonValidator<CommandWire<S>>
 	/** Clone strict JSON and validate exactly what the handler encoded. */
-	readonly validateOutput: JsonValidator<Wire<S>>
-	readonly decode: (value: Wire<S>) => Infer<S>
+	readonly validateOutput: JsonValidator<CommandWire<S>>
+	readonly decode: (value: CommandWire<S>) => CommandInfer<S>
 }
 
-export function compileSchema<S extends Schema>(
+export function compileSchema<S extends CommandSchema>(
 	schema: S,
 	wire?: { readonly command: string; readonly field: 'input' | 'output' },
 ): CompiledSchema<S> {
@@ -378,7 +387,7 @@ export function compileSchema<S extends Schema>(
 	const check = (value: unknown) =>
 		compiled ? compiled.Check(value) : Value.Check(normalized, references, value)
 	const transformed = hasTransform(normalized)
-	const validate = (value: unknown, defaults: boolean): JsonValidationResult<Wire<S>> => {
+	const validate = (value: unknown, defaults: boolean): JsonValidationResult<CommandWire<S>> => {
 		let candidate: unknown
 		try {
 			candidate = cloneJsonValue(value)
@@ -390,7 +399,7 @@ export function compileSchema<S extends Schema>(
 			return { ok: false, issues: [jsonValueIssue(error)] }
 		}
 		return check(candidate)
-			? { ok: true, value: candidate as Wire<S> }
+			? { ok: true, value: candidate as CommandWire<S> }
 			: {
 					ok: false,
 					issues: issuesFromTypeBoxErrors(Value.Errors(normalized, references, candidate)),
@@ -402,14 +411,14 @@ export function compileSchema<S extends Schema>(
 		validateOutput: (value) => validate(value, false),
 		decode: transformed
 			? (value) => (compiled ? compiled.Decode(value) : Value.Decode(normalized, references, value))
-			: (value) => value as unknown as Infer<S>,
+			: (value) => value as unknown as CommandInfer<S>,
 	})
 	compiledSchemaCache.set(schema as object, output as CompiledSchema<any>)
 	return output
 }
 
 /** Rebuild a validation plan from the published JSON vocabulary without author-side codecs. */
-export function compileWireSchema(schema: Readonly<JsonSchema>): CompiledSchema<Schema> {
+export function compileWireSchema(schema: Readonly<JsonSchema>): CompiledSchema<CommandSchema> {
 	const json = jsonSchemaClone(schema)
 	const typeKinds = {
 		object: 'Object',
@@ -439,10 +448,10 @@ export function compileWireSchema(schema: Readonly<JsonSchema>): CompiledSchema<
 		if (kind === 'Array') node.items ??= {}
 		Object.defineProperty(node, Kind, { value: kind, enumerable: true, configurable: true })
 	})
-	return compileSchema(json as Schema)
+	return compileSchema(json as CommandSchema)
 }
 
-function jsonValueIssue(error: unknown): ValidationIssue {
+function jsonValueIssue(error: unknown): CommandValidationIssue {
 	return issue(
 		error instanceof JsonValueError ? error.message : 'Value could not be read as JSON',
 		{

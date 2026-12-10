@@ -1,5 +1,5 @@
 import { resolveLocalizedText, type ExtractFormFieldsOptions } from './localizedText'
-import type { Schema } from './schema'
+import type { FormSchema } from './schema'
 
 export const FORM_METADATA_KEY = 'valibot-form' as const
 
@@ -10,7 +10,7 @@ export type StandardSchemaMetadata = Readonly<{
 
 /** Read Valibot's standard presentation metadata without executing the schema. */
 export function readStandardSchemaMetadata(
-	schema: Schema,
+	schema: FormSchema,
 	locale?: string,
 ): StandardSchemaMetadata {
 	const metadata: { title?: string; description?: string } = {}
@@ -20,27 +20,27 @@ export function readStandardSchemaMetadata(
 
 /** Extract resolved root schema title and description for presentation headers or section labels. */
 export function extractSchemaMeta(
-	schema: Schema,
+	schema: FormSchema,
 	options?: ExtractFormFieldsOptions,
 ): StandardSchemaMetadata {
 	return readStandardSchemaMetadata(schema, options?.locale)
 }
 
 function collectStandardSchemaMetadata(
-	schema: Schema,
+	schema: FormSchema,
 	metadata: { title?: string; description?: string },
-	seen: Set<Schema>,
+	seen: Set<FormSchema>,
 	locale?: string,
 ): void {
 	if (seen.has(schema) || (metadata.title !== undefined && metadata.description !== undefined)) {
 		return
 	}
 	seen.add(schema)
-	const value = schema as Schema & {
+	const value = schema as FormSchema & {
 		readonly pipe?: readonly unknown[]
-		readonly wrapped?: Schema
+		readonly wrapped?: FormSchema
 	}
-	const nestedSchemas: Schema[] = []
+	const nestedSchemas: FormSchema[] = []
 	if (value.pipe) {
 		for (let index = value.pipe.length - 1; index >= 0; index--) {
 			const item = value.pipe[index]
@@ -53,7 +53,7 @@ function collectStandardSchemaMetadata(
 				metadata?: unknown
 			}
 			if (action.kind === 'schema') {
-				if (item !== schema) nestedSchemas.push(item as Schema)
+				if (item !== schema) nestedSchemas.push(item as FormSchema)
 				continue
 			}
 			if (action.kind !== 'metadata') continue

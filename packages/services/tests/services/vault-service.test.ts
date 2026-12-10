@@ -1,4 +1,4 @@
-import { InMemory, Passthrough, type FsConfig } from '@pluxel/core/fs'
+import { InMemory, Passthrough, type ZenFsConfig } from '@pluxel/core/fs'
 import { pluginNodePhysicalKey, requireFs, requireVaultHost } from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,10 +9,10 @@ import { join } from 'node:path'
 import { plugin as declarePlugin, createHost, fromSecret } from '@pluxel/host'
 import { BasePlugin, Plugin, formatPluginNodeReference } from '@pluxel/core'
 import {
-	generateDeployKey,
+	generateVaultDeployKey,
 	inspectVaultRelease,
-	type VaultServiceConfig,
-	type VaultStorageApi,
+	type VaultConfig,
+	type VaultStorage,
 	type VaultKvTransaction,
 } from '@pluxel/core/vault'
 import { createHash } from 'node:crypto'
@@ -43,8 +43,8 @@ type DiskConfig = Awaited<ReturnType<typeof diskConfig>>
 const vaultPath = (config: DiskConfig, key: string) =>
 	join(config.mounts['/'].prefix, 'services/vault', key)
 function setup(
-	config: FsConfig = { mounts: { '/': { backend: InMemory } } },
-	vaultConfig: VaultServiceConfig = { backend: 'encrypted' },
+	config: ZenFsConfig = { mounts: { '/': { backend: InMemory } } },
+	vaultConfig: VaultConfig = { backend: 'encrypted' },
 ) {
 	return createHost({
 		plugins: [],
@@ -52,7 +52,7 @@ function setup(
 		coreConfig: { zenfs: config, vault: vaultConfig },
 	})
 }
-const owners = new Map<string, VaultStorageApi>()
+const owners = new Map<string, VaultStorage>()
 @Plugin()
 class Owner extends BasePlugin {
 	init() {
@@ -234,7 +234,7 @@ describe('Vault structured records', () => {
 			await expect
 				.poll(() => requireVaultHost(host.ctx).admin.describe())
 				.toMatchObject({
-					lastError: { code: 'DECRYPT_FAILED' },
+					lastError: { code: 'decrypt_failed' },
 				})
 			expect(await kv.get('token')).toMatchObject({ value: 'valid' })
 			expect(new Uint8Array(await readFile(path))).toEqual(damaged)
@@ -262,7 +262,7 @@ describe('Vault structured records', () => {
 		)
 		const vault = requireVaultHost(host.ctx)
 		await expect(vault.forOwner(host.ctx).kv().set('token', 'secret')).rejects.toMatchObject({
-			code: 'INVALID_CONFIG',
+			code: 'invalid_config',
 		})
 		expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
 		expect(nativeFs.existsSync(vaultPath(backend, 'mount/keys.age'))).toBe(false)
@@ -293,7 +293,7 @@ describe('Vault structured records', () => {
 			expect(Object.isFrozen(first)).toBe(true)
 			expect(Object.isFrozen((first.value as typeof input).nested)).toBe(true)
 			await expect(kv.set('account', 'stale', { expectedRevision: 0 })).rejects.toMatchObject({
-				code: 'REVISION_CONFLICT',
+				code: 'revision_conflict',
 			})
 			expect(
 				await kv.delete('account', { expectedRevision: 1 }).then((result) => result.revision),
@@ -334,7 +334,7 @@ describe('Vault structured records', () => {
 				observed.push(value)
 			})
 			reject = true
-			await expect(kv.set('token', 'new')).rejects.toMatchObject({ code: 'IO' })
+			await expect(kv.set('token', 'new')).rejects.toMatchObject({ code: 'io' })
 			expect(await kv.get('token')).toEqual(subscription.snapshot)
 			expect(observed).toEqual([])
 			reject = false
@@ -356,18 +356,18 @@ describe('Vault structured records', () => {
 			throw new Error('acknowledgement lost')
 		})
 		await expect(kv.set('token', 'on disk', { expectedRevision: 1 })).rejects.toMatchObject({
-			code: 'IO',
+			code: 'io',
 		})
 		lost.mockRestore()
 		const unreadable = vi
 			.spyOn(fs, 'readFile')
 			.mockRejectedValueOnce(new Error('recovery unavailable'))
 		const blocked = vi.fn()
-		await expect(kv.batch(blocked)).rejects.toMatchObject({ code: 'IO' })
+		await expect(kv.batch(blocked)).rejects.toMatchObject({ code: 'io' })
 		expect(blocked).not.toHaveBeenCalled()
 		unreadable.mockRestore()
 		await expect(kv.set('token', 'stale', { expectedRevision: 1 })).rejects.toMatchObject({
-			code: 'REVISION_CONFLICT',
+			code: 'revision_conflict',
 		})
 		expect(await kv.set('token', 'after', { expectedRevision: 2 })).toMatchObject({
 			value: 'after',
@@ -391,11 +391,11 @@ describe('Vault structured records', () => {
 					tx.set('one', 9)
 					tx.delete('two', { expectedRevision: 0 })
 				}),
-			).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
+			).rejects.toMatchObject({ code: 'revision_conflict' })
 			expect(await kv.get('one').then((result) => result.value)).toBe(1)
 			expect(await kv.get('two').then((result) => result.value)).toBe(2)
 			expect(await kv.keys({ after: 'one', limit: 1 })).toEqual(['two'])
-			await expect(kv.keys({ limit: 1001 })).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
+			await expect(kv.keys({ limit: 1001 })).rejects.toMatchObject({ code: 'invalid_config' })
 		} finally {
 			await host.close()
 		}
@@ -451,7 +451,7 @@ describe('Vault structured records', () => {
 					},
 				},
 			]) {
-				await expect(kv.set('invalid', value)).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+				await expect(kv.set('invalid', value)).rejects.toMatchObject({ code: 'invalid_format' })
 			}
 			expect(await kv.get('invalid').then((result) => result.revision)).toBe(0)
 		} finally {
@@ -487,7 +487,7 @@ describe('Vault structured records', () => {
 				exists: false,
 				writable: false,
 			})
-			await expect(first.set('primary', 'new')).rejects.toMatchObject({ code: 'READ_ONLY' })
+			await expect(first.set('primary', 'new')).rejects.toMatchObject({ code: 'read_only' })
 			await expect(owners.get('two')!.kv().get('primary')).resolves.toMatchObject({ exists: false })
 			expect(await requireVaultHost(host.ctx).admin.describe()).toMatchObject({
 				present: false,
@@ -526,7 +526,7 @@ describe('Vault structured records', () => {
 					tx.set('other', 1)
 					tx.delete('primary')
 				}),
-			).rejects.toMatchObject({ code: 'READ_ONLY' })
+			).rejects.toMatchObject({ code: 'read_only' })
 			expect(await kv.get('other').then((result) => result.exists)).toBe(false)
 		} finally {
 			await host.close()
@@ -597,7 +597,7 @@ describe('Vault structured records', () => {
 			await using invalid = await setup(backend)
 			await expect(
 				requireVaultHost(invalid.ctx).forOwner(invalid.ctx).kv().get('token'),
-			).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+			).rejects.toMatchObject({ code: 'invalid_format' })
 			expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
 		},
 	)
@@ -619,7 +619,7 @@ describe('Vault structured records', () => {
 			await using invalid = await setup(backend)
 			await expect(
 				requireVaultHost(invalid.ctx).forOwner(invalid.ctx).kv().get('token'),
-			).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+			).rejects.toMatchObject({ code: 'invalid_format' })
 			expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
 		},
 	)
@@ -629,7 +629,7 @@ describe('Vault structured records', () => {
 		const host = await setup(backend)
 		await requireVaultHost(host.ctx).forOwner(host.ctx).kv().set('token', 'secret')
 		const before = await readFile(vaultPath(backend, 'mount/' + nsFile))
-		const pair = await requireVaultHost(host.ctx).admin.generateDeployKey()
+		const pair = await requireVaultHost(host.ctx).admin.generateVaultDeployKey()
 		await requireVaultHost(host.ctx).admin.setDeployRecipients([pair.publicKey])
 		await requireVaultHost(host.ctx).admin.rekey()
 		expect(await readFile(vaultPath(backend, 'mount/' + nsFile))).toEqual(before)
@@ -644,7 +644,7 @@ describe('Vault structured records', () => {
 			})
 			await expect(
 				requireVaultHost(locked.ctx).forOwner(locked.ctx).kv().get('token'),
-			).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+			).rejects.toMatchObject({ code: 'access_denied' })
 			expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
 		}
 		const unlocked = await setup(backend, { backend: 'encrypted', deployIdentity: pair.privateKey })
@@ -675,7 +675,7 @@ describe('Vault structured records', () => {
 			})
 			await expect(
 				requireVaultHost(damagedHost.ctx).forOwner(damagedHost.ctx).kv().get('token'),
-			).rejects.toMatchObject({ code: 'DECRYPT_FAILED' })
+			).rejects.toMatchObject({ code: 'decrypt_failed' })
 		}
 		expect(new Uint8Array(await readFile(vaultPath(backend, 'mount/' + nsFile)))).toEqual(damaged)
 		await unlink(vaultPath(backend, 'mount/' + nsFile))
@@ -685,7 +685,7 @@ describe('Vault structured records', () => {
 		})
 		await expect(
 			requireVaultHost(missingState.ctx).forOwner(missingState.ctx).kv().get('token'),
-		).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		).rejects.toMatchObject({ code: 'invalid_format' })
 	})
 })
 
@@ -732,9 +732,9 @@ describe('Vault release and scope persistence', () => {
 			kv: [{ key: 'token', exists: true, revision: 3, source: 'kv', writable: false }],
 			blobs: ['client/cert'],
 		})
-		await expect(store.kv().delete('token')).rejects.toMatchObject({ code: 'READ_ONLY' })
-		await expect(store.blobs().open('client/cert').remove()).rejects.toMatchObject({
-			code: 'READ_ONLY',
+		await expect(store.kv().delete('token')).rejects.toMatchObject({ code: 'read_only' })
+		await expect(store.blobs().open('client/cert').delete()).rejects.toMatchObject({
+			code: 'read_only',
 		})
 		off()
 	})
@@ -751,11 +751,11 @@ describe('Vault release and scope persistence', () => {
 			new TextEncoder().encode('{"kind":"pluxel.vault.release","version":2,"records":[]}'),
 		)
 		for (const [identity, bytes, code] of [
-			[undefined, ciphertext, 'MISSING_IDENTITY'],
-			['invalid identity', ciphertext, 'INVALID_CONFIG'],
-			[other, ciphertext, 'DECRYPT_FAILED'],
-			[privateKey, corrupt, 'DECRYPT_FAILED'],
-			[privateKey, invalid, 'INVALID_FORMAT'],
+			[undefined, ciphertext, 'missing_identity'],
+			['invalid identity', ciphertext, 'invalid_config'],
+			[other, ciphertext, 'decrypt_failed'],
+			[privateKey, corrupt, 'decrypt_failed'],
+			[privateKey, invalid, 'invalid_format'],
 		] as const) {
 			await using host = await createHost({
 				plugins: [],
@@ -807,7 +807,7 @@ describe('Vault release and scope persistence', () => {
 			const opened = vi.fn()
 			admin.onUnlock(opened)
 			await expect(admin.metadata({ owner, kv: true })).rejects.toMatchObject({
-				code: 'INVALID_FORMAT',
+				code: 'invalid_format',
 			})
 			expect(opened).not.toHaveBeenCalled()
 		}
@@ -826,7 +826,7 @@ describe('Vault release and scope persistence', () => {
 		const opened = vi.fn()
 		admin.onUnlock(opened)
 		await fs.writeFile('unrecognized.enc', 'preserve')
-		await expect(admin.preflight()).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		await expect(admin.preflight()).rejects.toMatchObject({ code: 'invalid_format' })
 		expect(await fs.readFile('unrecognized.enc', 'utf8')).toBe('preserve')
 		expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
 		await fs.unlink('unrecognized.enc')
@@ -835,7 +835,7 @@ describe('Vault release and scope persistence', () => {
 			await Reflect.apply(rename, fs, [from, to])
 			if (String(to).endsWith('.blob')) await fs.writeFile(to, new Uint8Array(1))
 		})
-		await expect(admin.preflight()).rejects.toMatchObject({ code: 'IO' })
+		await expect(admin.preflight()).rejects.toMatchObject({ code: 'io' })
 		expect(nativeFs.existsSync(vaultPath(backend, 'mount'))).toBe(false)
 		expect(opened).not.toHaveBeenCalled()
 		damaged.mockRestore()
@@ -982,7 +982,7 @@ describe('Vault release and scope persistence', () => {
 			return Reflect.apply(rename, fs, [from, to])
 		})
 		await expect(requireVaultHost(first.ctx).admin.preflight()).rejects.toMatchObject({
-			code: 'IO',
+			code: 'io',
 		})
 		expect(nativeFs.existsSync(vaultPath(backend, 'mount'))).toBe(false)
 		interrupted.mockRestore()
@@ -1015,14 +1015,14 @@ describe('Vault release and scope persistence', () => {
 		await fs.rename(original, noncanonical)
 		await expect(
 			requireVaultHost(first.ctx).admin.metadata({ owner, blobs: true }),
-		).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		).rejects.toMatchObject({ code: 'invalid_format' })
 		await fs.rename(noncanonical, original)
 
 		await writeFile(
 			vaultPath(backend, blobFile(scope, 'cert')),
 			await readFile(vaultPath(backend, original)),
 		)
-		await expect(b.readBytes()).rejects.toMatchObject({ code: 'DECRYPT_FAILED' })
+		await expect(b.readBytes()).rejects.toMatchObject({ code: 'decrypt_failed' })
 		await first.close()
 		await using next = await open()
 		await next.startNode(owner)
@@ -1042,7 +1042,7 @@ describe('Vault maintenance boundaries', () => {
 				deployIdentity: 'invalid key',
 			})
 			const admin = requireVaultHost(host.ctx).admin
-			await expect(admin.preflight()).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
+			await expect(admin.preflight()).rejects.toMatchObject({ code: 'invalid_config' })
 			expect(nativeFs.existsSync(vaultPath(backend, '.'))).toBe(false)
 		}
 		{
@@ -1070,7 +1070,7 @@ describe('Vault maintenance boundaries', () => {
 		await expect(requireVaultHost(host.ctx).admin.describe()).resolves.toMatchObject({
 			present: true,
 			unlocked: false,
-			lastError: { code: 'INVALID_CONFIG' },
+			lastError: { code: 'invalid_config' },
 		})
 	})
 
@@ -1102,18 +1102,18 @@ describe('Vault maintenance boundaries', () => {
 		const watch = await kv.watch('absent', observed)
 		await kv.batch(async (tx) => {
 			await Promise.resolve()
-			await expect(vault.kv().set('same', true)).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
-			await expect(kv.delete('absent')).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
-			await expect(kv.batch(() => {})).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
+			await expect(vault.kv().set('same', true)).rejects.toMatchObject({ code: 'invalid_config' })
+			await expect(kv.delete('absent')).rejects.toMatchObject({ code: 'invalid_config' })
+			await expect(kv.batch(() => {})).rejects.toMatchObject({ code: 'invalid_config' })
 			await expect(vault.kv({ namespace: 'other' }).set('cross', true)).rejects.toMatchObject({
-				code: 'INVALID_CONFIG',
+				code: 'invalid_config',
 			})
 			tx.set('committed', true)
 		})
 		await expect(kv.delete('absent', { expectedRevision: 0 })).resolves.toEqual(watch.snapshot)
 		expect(observed).not.toHaveBeenCalled()
 		await expect(kv.watch('absent', null as never)).rejects.toMatchObject({
-			code: 'INVALID_CONFIG',
+			code: 'invalid_config',
 		})
 		watch.dispose()
 	})
@@ -1138,11 +1138,11 @@ describe('Vault maintenance boundaries', () => {
 			await writeFile(path, damaged)
 			await expect(kv.get('token')).resolves.toMatchObject({ value: 'preserved' })
 			await expect(kv.get('token', { verify: true })).rejects.toMatchObject({
-				code: 'DECRYPT_FAILED',
+				code: 'decrypt_failed',
 			})
 		} finally {
 			release.resolve()
-			await expect(pending).rejects.toMatchObject({ code: 'DECRYPT_FAILED' })
+			await expect(pending).rejects.toMatchObject({ code: 'decrypt_failed' })
 		}
 	})
 
@@ -1165,7 +1165,7 @@ describe('Vault maintenance boundaries', () => {
 			),
 		).rejects.toBe(reason)
 		await expect(kv.get('pending')).resolves.toMatchObject({ exists: false })
-		await expect(kv.set('large', 'x'.repeat(64))).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		await expect(kv.set('large', 'x'.repeat(64))).rejects.toMatchObject({ code: 'invalid_format' })
 		await kv.set('token', JSON.parse('{"__proto__":true,"token":"test-secret"}'))
 		const raw = await kv.get<Record<string, unknown>>('token')
 		if (!raw.exists) throw new Error('Expected a credential')
@@ -1187,21 +1187,21 @@ describe('Vault maintenance boundaries', () => {
 			},
 		}
 		const failure = await kv.read('token', schema).catch((error: unknown) => error)
-		expect(failure).toMatchObject({ code: 'VALIDATION_FAILED' })
+		expect(failure).toMatchObject({ code: 'validation_failed' })
 		expect(inspect(failure)).not.toContain('test-secret')
 		const blob = storage.blobs().open('bounded')
 		await expect(blob.writeBytes(new Uint8Array(9))).rejects.toMatchObject({
-			code: 'INVALID_FORMAT',
+			code: 'invalid_format',
 		})
-		await expect(blob.writeBytes([0xff] as never)).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		await expect(blob.writeBytes([0xff] as never)).rejects.toMatchObject({ code: 'invalid_format' })
 		await blob.writeBytes(new Uint8Array([0xff]))
-		await expect(blob.readText()).rejects.toMatchObject({ code: 'INVALID_FORMAT' })
+		await expect(blob.readText()).rejects.toMatchObject({ code: 'invalid_format' })
 	})
 
 	it('rotates the DEK, restores a missing local identity and verifies a sealed export', async () => {
 		const backend = await diskConfig()
 		const owner = Owner.nodeAddress()
-		const deploy = await generateDeployKey()
+		const deploy = await generateVaultDeployKey()
 		expect(inspect(deploy)).not.toContain(deploy.privateKey)
 		{
 			await using host = await setup(backend)
@@ -1226,7 +1226,7 @@ describe('Vault maintenance boundaries', () => {
 					throw Error('rotation interrupted')
 				return Reflect.apply(move, fs, [from, to])
 			})
-			await expect(admin.rotateDataKey()).rejects.toMatchObject({ code: 'IO' })
+			await expect(admin.rotateDataKey()).rejects.toMatchObject({ code: 'io' })
 			expect(await envelopeKey()).toBe(before)
 			interrupted.mockRestore()
 			await admin.rotateDataKey()
@@ -1265,7 +1265,7 @@ describe('Vault maintenance boundaries', () => {
 
 	it('restores the last published directory after an interrupted switch and supports external-only mounts', async () => {
 		const backend = await diskConfig()
-		const deploy = await generateDeployKey()
+		const deploy = await generateVaultDeployKey()
 		const config = {
 			backend: 'encrypted',
 			hostIdentity: false,
@@ -1276,9 +1276,9 @@ describe('Vault maintenance boundaries', () => {
 			const vault = requireVaultHost(host.ctx)
 			await vault.forOwner(host.ctx).kv().set('token', 'preserved')
 			await expect(vault.admin.setDeployRecipients([])).rejects.toMatchObject({
-				code: 'INVALID_CONFIG',
+				code: 'invalid_config',
 			})
-			await expect(vault.admin.rotateHostKey()).rejects.toMatchObject({ code: 'READ_ONLY' })
+			await expect(vault.admin.rotateHostKey()).rejects.toMatchObject({ code: 'read_only' })
 		}
 		expect(nativeFs.existsSync(vaultPath(backend, 'identity.agekey'))).toBe(false)
 		await renameOnDisk(vaultPath(backend, 'mount'), vaultPath(backend, '.previous'))

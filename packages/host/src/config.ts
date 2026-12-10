@@ -53,10 +53,10 @@ import {
 	HOST_EXECUTION_POLICY_FIELDS,
 	type HostPolicyField,
 	type HostPolicyInput,
-	type HostStateSnapshot,
+	type HostGraphPolicySnapshot,
 } from './policy'
 import { changedPolicyFields } from './state-store'
-import { requireHostStateStore, requirePluginHostCoordinator } from './install'
+import { requireHostPolicyStore, requirePluginHostCoordinator } from './install'
 import {
 	configRevisionConflict,
 	type HostConfigStore,
@@ -75,7 +75,6 @@ type ReadonlyConfigValue<T> = T extends object
 	: T
 type ConfigValidationErrors = ReadonlyConfigValue<CoreConfigValidationErrors>
 
-export type HostConfigMutation<I = Readonly<Record<string, unknown>>> = PluginConfigChange<I>
 export type HostConfigInputSnapshot = Readonly<{
 	readonly: boolean
 	mode: HostInputMode
@@ -147,7 +146,7 @@ export interface HostPluginConfig {
 	reload(options?: HostConfigReloadOptions): Promise<HostConfigReloadResult>
 	/** An owner selects that node's editing revision, including before a fork is deployed. */
 	status(owner?: PluginNodeAddress): HostConfigState
-	previewPendingPolicy(
+	previewPendingDeployment(
 		options?: Pick<HostOperationOptions, 'signal'>,
 	): Promise<HostPendingDeployment | null>
 	get(
@@ -156,12 +155,12 @@ export interface HostPluginConfig {
 	): Promise<HostPluginConfigResult>
 	validate(
 		owner: PluginNodeAddress,
-		change: HostConfigMutation,
+		change: PluginConfigChange,
 		options?: HostOperationOptions,
 	): Promise<HostPluginConfigResult>
 	patch(
 		owner: PluginNodeAddress,
-		change: HostConfigMutation,
+		change: PluginConfigChange,
 		options?: HostOperationOptions,
 	): Promise<HostPluginConfigResult>
 	apply(
@@ -184,7 +183,7 @@ export type HostConfigState = Readonly<{
 
 export type HostConfigReloadOptions = Readonly<{
 	signal?: AbortSignal
-	/** If set, adopt only the document observed by previewPendingPolicy(). */
+	/** If set, adopt only the document observed by previewPendingDeployment(). */
 	expectedRevision?: string
 }>
 export type HostPendingDeployment = Readonly<{
@@ -220,7 +219,7 @@ export async function previewPendingDeployment(
 		'deployment-preview',
 		async () => {
 			const store = requireConfigService(ctx) as HostConfigStore
-			const pending = await store.previewPendingPolicy()
+			const pending = await store.previewPendingDeployment()
 			options?.signal?.throwIfAborted()
 			if (!pending) return null
 			await prepareConfigValue(pending.document.records)
@@ -241,7 +240,7 @@ export async function previewPendingDeployment(
 					paths: changedConfigPaths(a?.config ?? {}, b?.config ?? {}),
 				})
 			}
-			const before = requireHostStateStore(ctx).managedSnapshot()
+			const before = requireHostPolicyStore(ctx).managedSnapshot()
 			const after = pending.document.policy
 			return {
 				revision: pending.revision,
@@ -269,19 +268,15 @@ function savedPolicyChoices(input: HostPolicyInput) {
 		add(['pluginNodes', formatPluginNodeReference(node), 'autoStart'], autoStart)
 	for (const { node, deploy } of input.forks ?? [])
 		add(['pluginNodes', formatPluginNodeReference(node), 'deploy'], deploy)
-	for (const {
-		consumerAddress,
-		requirementAddress,
-		providerAddress,
-	} of input.dependencyOverrides ?? [])
+	for (const { consumer, requirement, provider } of input.dependencyOverrides ?? [])
 		add(
 			[
 				'pluginNodes',
-				formatPluginNodeReference(consumerAddress),
+				formatPluginNodeReference(consumer),
 				'dependencyOverrides',
-				formatPluginDefinitionReference(requirementAddress),
+				formatPluginDefinitionReference(requirement),
 			],
-			providerAddress === null ? null : formatPluginNodeReference(providerAddress),
+			provider === null ? null : formatPluginNodeReference(provider),
 		)
 	// An explicit empty mapping overrides inherited defaults as a whole.
 	if (input.providerDefaults?.length === 0) add(['policy', 'providerDefaults'], '{}')
@@ -358,7 +353,7 @@ type ConfigLookup =
 
 function configLookup(
 	catalog: PluginCatalogSnapshot,
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	owner: PluginNodeAddress,
 	expectedControl?: string | null | PluginConstructor,
 	persistedForks?: ReadonlySet<string>,
@@ -405,7 +400,7 @@ export function lookupPluginConfig(
 	options?: HostOperationOptions,
 ): Promise<ConfigLookup> {
 	return requirePluginHostCoordinator(ctx).readCommitted(
-		(view) => configLookup(view.catalog, view.runtimeState.state, owner),
+		(view) => configLookup(view.catalog, view.graphPolicy.snapshot, owner),
 		options,
 	)
 }
@@ -484,7 +479,7 @@ function snapshot(
 }
 
 function needsUnlock(error: unknown): error is VaultError {
-	return error instanceof VaultError && error.code === 'MISSING_IDENTITY'
+	return error instanceof VaultError && error.code === 'missing_identity'
 }
 
 function failure(error: unknown): HostPluginConfigResultErr {
@@ -513,7 +508,7 @@ export async function pluginConfigGet(
 			const store = requireConfigService(ctx) as HostConfigStore
 			const lookup = configLookup(
 				coordinator.catalogSnapshot(),
-				session.runtimeStateSnapshot(),
+				session.graphPolicySnapshot(),
 				owner,
 				expectedControl,
 			)
@@ -530,7 +525,7 @@ export async function pluginConfigGet(
 					if (ownerLocal)
 						return failure(
 							new VaultError(
-								'MISSING_IDENTITY',
+								'missing_identity',
 								'Unlock the Vault to read saved configuration credentials.',
 							),
 						)
@@ -573,7 +568,7 @@ export async function pluginConfigGet(
 export async function pluginConfigValidate(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	change: HostConfigMutation,
+	change: PluginConfigChange,
 	options?: HostOperationOptions,
 	expectedControl?: string | null | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
@@ -589,7 +584,7 @@ export async function pluginConfigValidate(
 			if (conflict) return conflict
 			const lookup = configLookup(
 				coordinator.catalogSnapshot(),
-				session.runtimeStateSnapshot(),
+				session.graphPolicySnapshot(),
 				owner,
 				expectedControl,
 			)
@@ -718,7 +713,7 @@ async function mutatePluginConfig(
 			if (conflict) return conflict
 			const lookup = configLookup(
 				coordinator.catalogSnapshot(),
-				session.runtimeStateSnapshot(),
+				session.graphPolicySnapshot(),
 				owner,
 				expectedControl,
 			)
@@ -871,7 +866,7 @@ async function reloadSavedConfigExclusive(
 		)
 		if (!document) return summary()
 		await prepareConfigValue(document.records)
-		const policy = requireHostStateStore(ctx)
+		const policy = requireHostPolicyStore(ctx)
 		const changedPolicy = !configValueEqual(policy.managedSnapshot(), document.policy)
 		if (mode !== 'initial' && !changedPolicy && store.matchesManaged(document.records)) {
 			await store.assertExternalCurrent(document)
@@ -881,7 +876,7 @@ async function reloadSavedConfigExclusive(
 		const state =
 			changedPolicy || mode === 'initial'
 				? policy.effectiveSnapshot(document.policy)
-				: session.runtimeStateSnapshot()
+				: session.graphPolicySnapshot()
 		const forks = new Set(state.forks.map(pluginNodeIndexKey))
 		const recordIndex = new Map(
 			document.records.map((record) => [pluginNodeIndexKey(record.owner), record.config]),
@@ -1020,7 +1015,7 @@ async function reloadSavedConfigExclusive(
 export async function pluginConfigPatch(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	change: HostConfigMutation,
+	change: PluginConfigChange,
 	options?: HostOperationOptions,
 	expectedControl?: string | null | PluginConstructor,
 ): Promise<HostPluginConfigResult> {
@@ -1047,7 +1042,7 @@ export async function pluginConfigApply(
 			const store = requireConfigService(ctx) as HostConfigStore
 			const lookup = configLookup(
 				coordinator.catalogSnapshot(),
-				session.runtimeStateSnapshot(),
+				session.graphPolicySnapshot(),
 				owner,
 				expectedControl,
 			)
@@ -1301,7 +1296,7 @@ export function refreshUnlockedConfig(ctx: Context, store: HostConfigStore): voi
 				for (const { owner } of nodes) {
 					const lookup = configLookup(
 						coordinator.catalogSnapshot(),
-						session.runtimeStateSnapshot(),
+						session.graphPolicySnapshot(),
 						owner,
 					)
 					if (!lookup.ok) continue

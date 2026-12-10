@@ -11,7 +11,7 @@ function fields(input: unknown, allowed: readonly string[], label: string): void
 		typeof input !== 'object' ||
 		![Object.prototype, null].includes(Object.getPrototypeOf(input))
 	)
-		throw new VaultError('INVALID_CONFIG', 'Vault ' + label + ' must be a plain object.')
+		throw new VaultError('invalid_config', 'Vault ' + label + ' must be a plain object.')
 	for (const key of Reflect.ownKeys(input)) {
 		const field = Object.getOwnPropertyDescriptor(input, key)!
 		if (
@@ -20,7 +20,7 @@ function fields(input: unknown, allowed: readonly string[], label: string): void
 			!field.enumerable ||
 			!('value' in field)
 		)
-			throw new VaultError('INVALID_CONFIG', 'Unknown or invalid Vault ' + label + ' field.')
+			throw new VaultError('invalid_config', 'Unknown or invalid Vault ' + label + ' field.')
 	}
 }
 
@@ -32,7 +32,7 @@ function ownerOf(input: VaultScope): VaultScope {
 			...(input.namespace === undefined ? {} : { namespace: input.namespace }),
 		})
 	} catch {
-		throw new VaultError('INVALID_CONFIG', 'Vault scope requires a canonical node address.')
+		throw new VaultError('invalid_config', 'Vault scope requires a canonical node address.')
 	}
 }
 
@@ -71,7 +71,7 @@ export function snapshotVaultBindings(
 				record.key,
 			])
 			if (keys.has(identity))
-				throw new VaultError('INVALID_CONFIG', 'Duplicate Vault deployment binding.')
+				throw new VaultError('invalid_config', 'Duplicate Vault deployment binding.')
 			keys.add(identity)
 			return Object.freeze({
 				...record,
@@ -97,7 +97,7 @@ export function snapshotVaultMetadataScope(scope: VaultMetadataScope): VaultMeta
 		(blobs !== undefined && typeof blobs !== 'boolean') ||
 		(kv !== true && blobs !== true)
 	)
-		throw new VaultError('INVALID_CONFIG', 'Select KV or blobs for Vault metadata.')
+		throw new VaultError('invalid_config', 'Select KV or blobs for Vault metadata.')
 	return Object.freeze({
 		...ownerOf(scope),
 		kv: kv === true,
@@ -112,7 +112,7 @@ export function validatePrefix(prefix: string): void {
 		/[\uD800-\uDFFF]/u.test(prefix) ||
 		[...prefix].some((character) => character.charCodeAt(0) < 32)
 	)
-		throw new VaultError('INVALID_CONFIG', 'Invalid Vault prefix.')
+		throw new VaultError('invalid_config', 'Invalid Vault prefix.')
 }
 
 export function snapshotVaultList(options: VaultListOptions = {}): VaultListOptions {
@@ -123,7 +123,7 @@ export function snapshotVaultList(options: VaultListOptions = {}): VaultListOpti
 		options.limit !== undefined &&
 		(!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 1000)
 	)
-		throw new VaultError('INVALID_CONFIG', 'Vault list limit must be between 1 and 1000.')
+		throw new VaultError('invalid_config', 'Vault list limit must be between 1 and 1000.')
 	return { ...options }
 }
 

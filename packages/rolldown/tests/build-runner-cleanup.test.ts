@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { build, type TsdownBundle, type TsdownPlugin, type UserConfig } from 'vite-plus/pack'
-import { runWithTsdown } from '../src/cli/tsdown-runner'
+import { runWithTsdown } from '../src/tsdown/runner'
 
 vi.mock('vite-plus/pack', async (importOriginal) => ({
 	...(await importOriginal<typeof import('vite-plus/pack')>()),

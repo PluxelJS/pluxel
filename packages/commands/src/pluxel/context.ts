@@ -12,7 +12,7 @@ import type { ArgvInput } from '../argv/types'
 type CommandCliSource = { readonly raw: ArgvInput; readonly route: string }
 
 /** Server-side invocation options. Pass trusted entries from the authenticated ingress. */
-export interface HostCommandCall {
+export interface HostCommandCallOptions {
 	readonly signal?: AbortSignal
 	/** Absolute Unix timestamp. */
 	readonly deadlineMs?: number
@@ -61,9 +61,9 @@ export type ContextCallArgs<
 	C extends ContextSpec,
 	Entries extends ContextEntries,
 > = keyof C extends never
-	? [call?: HostCommandCall]
+	? [call?: HostCommandCallOptions]
 	: [
-			call: HostCommandCall & {
+			call: HostCommandCallOptions & {
 				readonly context: Entries &
 					(NoInfer<MissingContexts<C, Entries>> extends never
 						? unknown
@@ -108,7 +108,7 @@ export function compileContextFields(context: ContextSpec | undefined) {
 
 export type CompiledContextFields = ReturnType<typeof compileContextFields>
 
-export function readCommandCall(call: HostCommandCall) {
+export function readCommandCall(call: HostCommandCallOptions) {
 	if (
 		!call ||
 		typeof call !== 'object' ||

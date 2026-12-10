@@ -4,11 +4,11 @@ import type { PluginNodeAddress } from '@pluxel/core'
 import type { WorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import type { RpcStub, RpcTarget } from 'capnweb'
 import type { WorkbenchOpenedClientValue, WorkbenchOpenedViewHandle } from './client.ts'
-import type { WorkbenchEntryLink } from './client-protocol.ts'
 import {
 	readWorkbenchDescriptor,
 	type WorkbenchDescriptorApi,
 	type WorkbenchDescriptorConsumerApi,
+	type WorkbenchEntryLink,
 	type WorkbenchRenderableDescriptor,
 } from './definition.ts'
 import type { WorkbenchViewClientContext } from './opened-entry.ts'
@@ -23,13 +23,13 @@ type StubOf<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api
 
 export type WorkbenchHookValue<Descriptor extends WorkbenchRenderableDescriptor> =
 	Descriptor extends Readonly<{ kind: 'view' }>
-		? WorkbenchViewClientContext<Descriptor> & Readonly<{ host: WorkbenchHostFacade }>
+		? WorkbenchViewClientContext<Descriptor> & Readonly<{ host: WorkbenchShellFacade }>
 		: [ConsumerApiOf<Descriptor>] extends [never]
-			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchHostFacade }>
+			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchShellFacade }>
 			: Readonly<{
 					provider: StubOf<ApiOf<Descriptor>>
 					consumer: StubOf<ConsumerApiOf<Descriptor> & RpcTarget>
-					host: WorkbenchHostFacade
+					host: WorkbenchShellFacade
 				}>
 
 export type WorkbenchNotificationInput = Readonly<{
@@ -71,7 +71,7 @@ export type WorkbenchDocument = Readonly<{
 }>
 
 /** Fixed browser behavior available to every hosted Plugin renderer. */
-export type WorkbenchHostFacade = Readonly<{
+export type WorkbenchShellFacade = Readonly<{
 	/** Optional borrowed management operations, revoked with this View. No session or subscription ownership. */
 	management?: WorkbenchManagementOperations | null
 	locale: string
@@ -85,7 +85,7 @@ export type WorkbenchHostFacade = Readonly<{
 export type WorkbenchReactRuntime = Readonly<{
 	identity: WorkbenchDeclarationIdentity
 	opened: WorkbenchOpenedClientValue
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	/** @internal Synchronously closes renderer-owned resources before the opened RPC root is released. */
 	ownerSignal: AbortSignal
 }>
@@ -94,7 +94,7 @@ export type WorkbenchReactRuntime = Readonly<{
 export type WorkbenchBridgePayload = Readonly<{
 	profile: 1
 	handle: WorkbenchOpenedViewHandle
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	ownerSignal: AbortSignal
 }>
 

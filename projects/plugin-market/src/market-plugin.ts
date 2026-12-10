@@ -30,7 +30,7 @@ export class MarketPlugin extends BasePlugin {
 				request.headers.get('Authorization') === `Bearer ${bindings.ADMIN_TOKEN}`
 			if (pathname === '/admin') {
 				if (request.method !== 'POST')
-					throw new MarketError('method-not-allowed', 'POST required', 405)
+					throw new MarketError('method_not_allowed', 'POST required', 405)
 				if (!admin)
 					throw new MarketError('unauthorized', 'Administration requires a bearer token', 401)
 				const bounded = new Request(request.url, {

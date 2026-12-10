@@ -26,7 +26,7 @@ export async function optionalFile<T>(read: () => Promise<T>): Promise<T | undef
 
 export function assertBytes(bytes: number, maxBytes: number, kind: string): void {
 	if (bytes > maxBytes)
-		throw new VaultError('INVALID_FORMAT', 'Vault ' + kind + ' exceeds its size limit.')
+		throw new VaultError('invalid_format', 'Vault ' + kind + ' exceeds its size limit.')
 }
 
 export async function readBounded(
@@ -37,7 +37,7 @@ export async function readBounded(
 ): Promise<Uint8Array | undefined> {
 	const stat = await optionalFile(() => fs.stat(path))
 	if (!stat) return undefined
-	if (!stat.isFile()) throw new VaultError('INVALID_FORMAT', 'Vault ' + kind + ' is not a file.')
+	if (!stat.isFile()) throw new VaultError('invalid_format', 'Vault ' + kind + ' is not a file.')
 	assertBytes(stat.size, maxBytes, kind)
 	const bytes = await optionalFile(() => fs.readFile(path))
 	if (bytes) assertBytes(bytes.byteLength, maxBytes, kind)
@@ -78,7 +78,7 @@ export async function verifyWrite(
 	await writeDurably(fs, path, value)
 	const stored = await readBounded(fs, path, maxBytes, 'staged ciphertext')
 	if (!stored || !sameBytes(expected, sha256(stored)))
-		throw new VaultError('IO', 'Staged Vault failed read-back verification.')
+		throw new VaultError('io', 'Staged Vault failed read-back verification.')
 }
 
 export async function replaceDirectory(
@@ -144,6 +144,6 @@ export async function decrypt(
 			),
 		)
 	} catch {
-		throw new VaultError('DECRYPT_FAILED', 'Vault record authentication failed.')
+		throw new VaultError('decrypt_failed', 'Vault record authentication failed.')
 	}
 }

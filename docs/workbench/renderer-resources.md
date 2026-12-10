@@ -77,7 +77,7 @@ async refresh() {
 }
 ```
 
-在 `OrdersTarget` 构造函数中增加参数 `private readonly signal: AbortSignal`。发布绑定用 `overview: ({ signal }) => new OrdersTarget(this, signal)` 传入本次打开的信号。将 `createWorkbenchWatch` 从 `@pluxel/workbench/server` 导入，并在 `OrdersTarget` 中实现方法。
+在 `OrdersTarget` 构造函数中增加参数 `private readonly signal: AbortSignal`。发布绑定用 `overview: ({ signal }) => new OrdersTarget(this, signal)` 传入本次打开的信号。将 从 `@pluxel/workbench` 导入 `createWorkbenchWatch`，并在 `OrdersTarget` 中实现方法。
 
 ```ts
 watch(observer: (revision: number) => void | Promise<void>): RpcTarget {

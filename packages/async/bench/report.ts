@@ -1,7 +1,7 @@
 import type { BenchResult } from 'vitest'
 import assert from 'node:assert/strict'
 
-for (const entry of ['grfn', 'iter', 'limit', 'retry', 'singleflight', 'wait']) {
+for (const entry of ['graph', 'iter', 'limit', 'retry', 'singleflight', 'wait']) {
 	assert.ok(
 		import.meta.resolve(`@pluxel/async/${entry}`).endsWith(`/dist/${entry}.js`),
 		'Peer benchmarks must consume built package exports',

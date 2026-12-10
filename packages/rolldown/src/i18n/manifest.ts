@@ -10,7 +10,10 @@ export const paraglideImports = {
 	'#i18n/messages': `./${PLUXEL_PARAGLIDE_OUTDIR}/messages.js`,
 } as const
 
-export class ParaglideManifestError extends Error {}
+export class ParaglideManifestError extends Error {
+	override readonly name = 'ParaglideManifestError'
+	readonly code = 'paraglide_manifest'
+}
 
 export function isPluxelParaglideImport(specifier: string): boolean {
 	return specifier === '#i18n' || specifier.startsWith('#i18n/')

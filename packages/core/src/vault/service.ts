@@ -30,7 +30,7 @@ import type {
 	VaultRecordSnapshot,
 	VaultReleaseRecord,
 	VaultScope,
-	VaultServiceConfig,
+	VaultConfig,
 	VaultStatusError,
 	VaultWriteOptions,
 } from './types'
@@ -89,16 +89,16 @@ function batchContext(): BatchContext | undefined {
 function status(error: unknown): VaultStatusError {
 	return error instanceof VaultError
 		? { code: error.code, message: error.message }
-		: { code: 'IO', message: 'Vault storage operation failed.' }
+		: { code: 'io', message: 'Vault storage operation failed.' }
 }
 
 function readOnly(): never {
-	throw new VaultError('READ_ONLY', 'Vault source is read-only.')
+	throw new VaultError('read_only', 'Vault source is read-only.')
 }
 
 function checkListener(listener: unknown): void {
 	if (typeof listener !== 'function')
-		throw new VaultError('INVALID_CONFIG', 'Vault watcher requires a listener function.')
+		throw new VaultError('invalid_config', 'Vault watcher requires a listener function.')
 }
 
 function lowerBound(items: readonly string[], value: string, exclusive = false): number {
@@ -172,7 +172,7 @@ export class VaultService {
 
 	constructor(
 		private readonly ctx: Context,
-		config: VaultServiceConfig,
+		config: VaultConfig,
 		store:
 			| { fs: FsPromises; ensureDirectory(): Promise<void>; ensureReplaceable(): Promise<void> }
 			| undefined,
@@ -184,7 +184,7 @@ export class VaultService {
 		this.deployIdentity = config.deployIdentity
 		if (config.backend === 'sealed') this.sealed = config.ciphertext
 		if (config.backend === 'encrypted') {
-			if (!store) throw new VaultError('INVALID_CONFIG', 'Writable Vault requires a filesystem.')
+			if (!store) throw new VaultError('invalid_config', 'Writable Vault requires a filesystem.')
 			this.mount = new VaultMount(store.fs, config, store.ensureDirectory, store.ensureReplaceable)
 			this.transactions = batchContext()
 			ownerInvocationSignal(ctx.root).addEventListener('abort', () => this.stopPoll(), {
@@ -194,7 +194,7 @@ export class VaultService {
 	}
 
 	private assertOpen(): void {
-		if (this.closed) throw new VaultError('ACCESS_DENIED', 'Vault is closed.')
+		if (this.closed) throw new VaultError('access_denied', 'Vault is closed.')
 	}
 
 	private async configuredIdentity(): Promise<boolean> {
@@ -328,7 +328,7 @@ export class VaultService {
 			(!Array.isArray(recipients) || recipients.some((key) => typeof key !== 'string'))
 		)
 			throw new VaultError(
-				'INVALID_CONFIG',
+				'invalid_config',
 				'Vault deployment recipients must be an array of strings.',
 			)
 		const selected = recipients && [...recipients]
@@ -423,13 +423,13 @@ export class VaultService {
 						const bytes = await mount.readBlob(id, key)
 						if (!bytes)
 							throw new VaultError(
-								'INVALID_FORMAT',
+								'invalid_format',
 								'A Vault blob disappeared during release export.',
 							)
 						records.push({ ...scope, kind: 'blob', key, bytes })
 						unsealedBlobBytes += bytes.length
 						if (unsealedBlobBytes > MAX_RELEASE_PLAIN_BYTES)
-							throw new VaultError('INVALID_FORMAT', 'Vault release exceeds 16 MiB.')
+							throw new VaultError('invalid_format', 'Vault release exceeds 16 MiB.')
 					}
 				}
 				return await sealVault(records, recipients)
@@ -453,7 +453,7 @@ export class VaultService {
 		const mount = this.writableMount()
 		this.assertMaintenanceAllowed()
 		const state = await mount.inspect()
-		if (!state.present) throw new VaultError('ACCESS_DENIED', 'Vault mount has no published state.')
+		if (!state.present) throw new VaultError('access_denied', 'Vault mount has no published state.')
 		await this.prepare(undefined, signal)
 		return this.exclusive(signal, () =>
 			this.audited(action, message, 'Vault maintenance failed.', () =>
@@ -464,7 +464,7 @@ export class VaultService {
 
 	private assertMaintenanceAllowed(): void {
 		if (this.transactions ? this.transactions.getStore()?.active : this.activeCallbacks > 0)
-			throw new VaultError('INVALID_CONFIG', 'Vault maintenance cannot run inside a transaction.')
+			throw new VaultError('invalid_config', 'Vault maintenance cannot run inside a transaction.')
 	}
 
 	assertWriteAllowed(id: string): void {
@@ -474,7 +474,7 @@ export class VaultService {
 				: this.scopes.get(id)?.inCallback || (this.maintenance > 0 && this.activeCallbacks > 0)
 		)
 			throw new VaultError(
-				'INVALID_CONFIG',
+				'invalid_config',
 				'Use the transaction handle for Vault writes inside a batch.',
 			)
 	}
@@ -629,7 +629,7 @@ export class VaultService {
 				return
 			}
 			if (!bytes && scope.bytes)
-				throw new VaultError('INVALID_FORMAT', 'An opened Vault namespace file disappeared.')
+				throw new VaultError('invalid_format', 'An opened Vault namespace file disappeared.')
 			const state = bytes ? await mount.decodeState(id, bytes) : emptyNamespace()
 			this.publish(
 				id,
@@ -737,7 +737,7 @@ export class VaultService {
 					const changed = new Map<string, VaultRecordSnapshot>()
 					let active = true
 					const check = () => {
-						if (!active) throw new VaultError('ACCESS_DENIED', 'Vault transaction is closed.')
+						if (!active) throw new VaultError('access_denied', 'Vault transaction is closed.')
 					}
 					const get = (key: string) => {
 						check()
@@ -757,15 +757,15 @@ export class VaultService {
 						if (expected !== undefined) {
 							if (!Number.isSafeInteger(expected) || expected < 0)
 								throw new VaultError(
-									'INVALID_CONFIG',
+									'invalid_config',
 									'Vault expected revision must be a nonnegative safe integer.',
 								)
 							if (expected !== current.revision)
-								throw new VaultError('REVISION_CONFLICT', 'Vault record revision has changed.')
+								throw new VaultError('revision_conflict', 'Vault record revision has changed.')
 						}
 						if (remove && !current.exists) return current
 						if (current.revision >= Number.MAX_SAFE_INTEGER)
-							throw new VaultError('INVALID_FORMAT', 'Vault revision exhausted.')
+							throw new VaultError('invalid_format', 'Vault revision exhausted.')
 						const next: VaultRecordSnapshot = Object.freeze({
 							...current,
 							revision: current.revision + 1,
@@ -808,7 +808,7 @@ export class VaultService {
 						if (scope.error) await this.sync(id, scope, true)
 						if (baseline !== scope.state)
 							throw new VaultError(
-								'REVISION_CONFLICT',
+								'revision_conflict',
 								'Vault state changed during the transaction.',
 							)
 						const state: NamespaceState = {
@@ -933,7 +933,7 @@ export class VaultService {
 				const names = this.listNames(id, scope)
 				const start = lowerBound(names, prefix)
 				if (names[start + 1000]?.startsWith(prefix))
-					throw new VaultError('INVALID_CONFIG', 'Vault watch prefix exceeds 1000 initial records.')
+					throw new VaultError('invalid_config', 'Vault watch prefix exceeds 1000 initial records.')
 				return Object.freeze({
 					snapshots: Object.freeze(
 						page(names, { prefix, limit: 1000 }).map((key) => this.snapshot(id, scope.state, key)),
@@ -1005,14 +1005,14 @@ export class VaultService {
 						try {
 							return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 						} catch {
-							throw new VaultError('INVALID_FORMAT', 'Vault blob is not valid UTF-8.')
+							throw new VaultError('invalid_format', 'Vault blob is not valid UTF-8.')
 						} finally {
 							bytes.fill(0)
 						}
 					},
 					writeBytes: (bytes, options) =>
 						write(options, (writable) => writable.putBlob(id, name, bytes, options?.signal)),
-					remove: (options) =>
+					delete: (options) =>
 						write(options, (writable) => writable.removeBlob(id, name, options?.signal)),
 				}
 			},

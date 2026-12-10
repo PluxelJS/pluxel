@@ -60,7 +60,7 @@ export interface StateHostService {
 }
 
 /** Host policy for managed state. */
-export type StateOptions = Readonly<{
+export type StateConfig = Readonly<{
 	/** Maximum UTF-8 bytes per complete envelope, including identity. @defaultValue 8388608 */
 	maxSnapshotBytes?: number
 }>
