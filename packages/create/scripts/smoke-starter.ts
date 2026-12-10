@@ -58,6 +58,7 @@ try {
 
 	await runVp(['install', '--no-frozen-lockfile'], generatedRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], generatedRoot)
+	await verifyPackedToolchain(generatedRoot, overrides)
 	await verifyCatalogExample(generatedRoot)
 	await verifyWorkspaceRepairs(generatedRoot)
 	await verifySourceInspection(generatedRoot)
@@ -73,6 +74,63 @@ try {
 	} else {
 		await rm(temporaryRoot, { recursive: true, force: true })
 	}
+}
+
+async function verifyPackedToolchain(root: string, overrides: Record<string, string>) {
+	const noRuntime = `
+import { registerHooks } from 'node:module'
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    if (/^(@pluxel\\/(?:host|host-vite|services|test)|drizzle-kit|drizzle-orm|libpg-query)(?:$|\\/)/.test(specifier))
+      throw new Error('Vite source compiler loaded ' + specifier)
+    return next(specifier, context)
+  }
+})
+try {
+  const { pluxel } = await import('@pluxel/rolldown/vite')
+  const { resolveConfig } = await import('vite')
+  await resolveConfig({ configFile: false, plugins: [pluxel()] }, 'build')
+} finally {
+  hook.deregister()
+}
+`
+	await runVp(['exec', 'node', '--input-type=module', '-e', noRuntime], join(root, 'host'))
+
+	const destination = join(temporaryRoot, 'standalone')
+	await runVp(
+		['exec', 'pluxel', 'new', destination, '--name', '@example/orders', '--no-install'],
+		root,
+	)
+	const plugin = join(destination, 'orders')
+	await appendOverrides(join(plugin, 'pnpm-workspace.yaml'), overrides)
+	await runVp(['install', '--no-frozen-lockfile', '--prefer-offline'], plugin)
+	const entry = join(plugin, 'src/orders.ts')
+	const source = await readFile(entry, 'utf8')
+	const broken = source.replace(/^@Plugin\(\)\r?\n/m, '')
+	assert.notEqual(broken, source)
+	await writeFile(entry, broken)
+	await mkdir(join(plugin, 'dist'), { recursive: true })
+	const previousOutput = join(plugin, 'dist/previous.txt')
+	await writeFile(previousOutput, 'previous build')
+
+	const directPreset = `
+import { pluginPackage } from '@pluxel/rolldown/build'
+import { build } from 'vite-plus/pack'
+import config from './tsdown.config.ts'
+const { bundles } = await build({ ...config, ...pluginPackage({ root: process.cwd() }), config: false })
+for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+`
+	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]
+	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	await assert.rejects(runVpCapture(['exec', 'pluxel', 'build'], plugin), missingMarker)
+	await assert.rejects(runVpCapture(directBuild, plugin), missingMarker)
+	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
+	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
+	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
+	await runVp(['run', 'check'], plugin)
+	await runVp(['exec', 'pluxel', 'build'], plugin)
+	await runVp(directBuild, plugin)
+	await access(join(plugin, 'dist/index.mjs'))
 }
 
 async function verifyCatalogExample(root: string): Promise<void> {

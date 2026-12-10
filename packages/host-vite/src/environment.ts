@@ -3,6 +3,8 @@ import { pathToFileURL } from 'node:url'
 import { clearOxcResolutionCache } from '@pluxel/rolldown/resolver/oxc'
 import {
 	createRunnableDevEnvironment,
+	defaultClientConditions,
+	defaultServerConditions,
 	normalizePath,
 	type DevEnvironment,
 	type Plugin,
@@ -12,6 +14,7 @@ import {
 } from 'vite'
 import type { ModuleRunner } from 'vite/module-runner'
 import { createHostModuleClassifier } from './host-modules'
+import { hostViteProfile } from './profile'
 
 export const HOST_VITE_ENVIRONMENT = 'pluxel'
 
@@ -34,11 +37,26 @@ export function hostEnvironment(): Plugin {
 					'[host-vite] The pluxel environment is owned by host(); remove its custom createEnvironment factory',
 				)
 			}
+			const sourceConditions =
+				hostViteProfile(config.plugins ?? []) === 'development'
+					? ['@pluxel/hmr', '@pluxel/source']
+					: []
 			return {
+				resolve: { tsconfigPaths: config.resolve?.tsconfigPaths ?? true },
 				environments: {
+					client: {
+						resolve: { conditions: [...sourceConditions, ...defaultClientConditions] },
+					},
 					[HOST_VITE_ENVIRONMENT]: {
 						consumer: 'server',
 						dev: { createEnvironment: createHostEnvironment },
+						resolve: {
+							conditions: [...sourceConditions, ...defaultServerConditions],
+							externalConditions: ['node', 'import', 'default'],
+							preserveSymlinks: false,
+							noExternal: true,
+							external: [],
+						},
 					},
 				},
 			}

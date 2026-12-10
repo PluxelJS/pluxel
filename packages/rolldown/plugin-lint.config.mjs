@@ -1,23 +1,12 @@
 import { fileURLToPath } from 'node:url'
-import {
-	createPluxelJsPluginEntry,
-	pluxelOxlintIgnorePatterns,
-	pluxelRules,
-	prefixPluxelRuleSet,
-} from '@pluxel/rolldown/oxlint'
+import { pluxelFixableRuleNames } from '#oxlint-plugin'
 
 export default {
 	lint: {
 		categories: { correctness: 'off' },
 		jsPlugins: [
-			createPluxelJsPluginEntry(fileURLToPath(import.meta.resolve('@pluxel/rolldown/oxlint'))),
+			{ name: 'pluxel', specifier: fileURLToPath(import.meta.resolve('#oxlint-plugin')) },
 		],
-		rules: prefixPluxelRuleSet(pluxelRules),
-		ignorePatterns: [
-			...pluxelOxlintIgnorePatterns,
-			'**/*.d.{ts,cts,mts}',
-			'**/.pluxel/**',
-			'**/coverage/**',
-		],
+		rules: Object.fromEntries(pluxelFixableRuleNames.map((name) => [`pluxel/${name}`, 'error'])),
 	},
 }

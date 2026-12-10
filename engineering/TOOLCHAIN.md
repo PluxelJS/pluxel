@@ -71,11 +71,13 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 ## Plugin package build
 
-`pluxel build` 编排本地 `vite-plus/pack` tsdown API，公开 preset 是 `@pluxel/rolldown/build` 的 `pluginPackage`。`tsdown.config.ts` 保留字段/hooks，普通包由 `vite.config.ts.pack` 引入同一配置供 vp pack 使用；独立配置的选择由 runner 拥有。lint guard 使用本包 `vite-plus/bin` 的 lint -c，读取 `oxlint.build.config.ts` 的 lint 块，缺专用配置则使用 Vite+ 原生发现。
+`pluxel build` 与 `@pluxel/rolldown/build` 的 `pluginPackage()` 对同一个插件包执行相同的检查。预设以 `root/package.json` 为包身份，在 tsdown `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。
 
-pluginPackage/pluxel 共用 `createPluginBuildPipeline`：preprocessor、macro、legacy decorator、Plugin/Part semantics、lint、owner-scoped config metadata、Workbench lowering 和 output guard。CLI 从 internal/cli allowlist 取 resolveBuildContext/pluginPackage/runWithTsdown，不另加 compiler plugins。runner 的 onSuccess 顺序为基础→preset metadata→用户；非 watch 等待 hooks 后逐 bundles 清理，聚合原错/清理错，watch 的 watcher/config restart/stdin 由 tsdown 管理。程序工具使用公开 preset 和自己的构建宿主。
+`pluginPackage()` 同时负责生成前的目标分析、每项输出的最终 chunk 审计和 `build:done` 的制品声明核对。一次性构建的多个输出共用预检得到的源码引用链。静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
 
-`pluxel lint` 和 `pluxel build` 共用 `analyzePluginTargets`，从公开运行时源码入口按目标分别解析依赖，复用同一物理文件的导入事实。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。生成的 i18n 与独立 Node 制品留在各自的构建流程。CLI runner 在编译前校验 `pluxel.targets`，并在最终 chunk 扫描静态导入。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。清单修复由 `pluxel lint --fix` 的 `ManifestIssue` 管道提交。[目标平台契约](../docs/development/plugin-package.md#插件目标平台)
+watch 启动和配置重载时先做完整包检查。每轮构建用当前清单和可达源码重算目标，在读取时登记 watch 路径。tsdown 看到已监听清单变更会重载配置。如果由清单触发的重载只遇到目标检查失败，本轮在重新登记引用图后报告冲突，保留下一次更新的机会。首次启动的预检失败，以及配置或本包清单无法加载，修正输入后须重新启动。本轮加载的作者源码由 transform 检查。修复已监听文件会触发重建，变更安装或新增监听外的解析候选后需要重启。要检查模块图之外的作者文件，可运行完整包检查。[目标平台](../docs/development/plugin-package.md#插件目标平台)
+
+`analyzePluginTargets` 从公开运行时源码入口按目标分别解析，复用同一物理文件的导入事实。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。框架包若仅在 `./plugins` 暴露 `@pluxel/hmr`，且另外声明框架 `@pluxel/source` 入口，源码分析从该伴生入口开始，输出审计沿其 chunk 静态引用继续。生成的 i18n 与独立 Node 制品拥有各自构建流程。
 
 semantic pass 在 TS 擦除前建立 root named export table并提取：
 
@@ -90,11 +92,13 @@ package plan 将可信根映为 package entry，其余源码用 native realpath�
 
 provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v3 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
 
-Oxlint、源码 inspection 和配置降级共用 `config-declarations.ts` 判定配置字段、调用位置与可证明的 schema 类型。工作区治理按源码导入绑定识别具体插件，框架库允许 `./plugins` companion，应用模板的共享库将插件放入独立成员。
+### 作者规则
 
-工作区模式从 `pnpm-workspace.yaml` 成员中选择已声明 `@pluxel/hmr` 插件源码条件的包。包内公开插件及重导出由编译器判定。文件发现先排除嵌套包、依赖、软链接和声明的产物目录，再按 Oxlint 的忽略规则选择待检查源码。
+包检查选择全部 14 条规则，源码 transform 选择 11 条 correctness。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式和精确文本有界复用，对改写后的源码和最终输出分别取树。路径豁免、条件解析和依赖目标仍由当前调用决定。[共享检查](../packages/rolldown/src/workspace/oxlint/authoring.ts) · [解析入口](../packages/rolldown/src/rolldown/plugins/pluginUtils.ts)
 
-`pluxel lint` 在源码上运行包内置的 Pluxel Oxlint 规则，再用离线 inspection 和构建共用的可达依赖收集器检查 peer。`--fix` 先修源码，再重新分析，用相同的字段诊断修复清单。build 只验证作者字段并写生成事实。源码移除关系只清理旧生成 mapping，作者 peer 留待审查。 [检查与修复](../docs/development/plugin-package.md#检查与修复)
+工作区模式从 `pnpm-workspace.yaml` 的成员中选择公开运行时导出含 `@pluxel/hmr` 的包。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
+
+`lint --fix` 调用包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。以新文本复检，再用现有原子写入协议修复清单。只读 lint 以及包构建、应用编译、Vite 开发和 Vitest 的作者检查均在进程内执行。[公开规则参考](../docs/reference/oxlint.md)
 
 多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 

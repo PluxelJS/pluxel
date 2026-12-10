@@ -30,6 +30,7 @@
 	},
 	"devDependencies": {
 		"@pluxel/host-vite": "workspace:*",
+		"@pluxel/rolldown": "workspace:*",
 		"@types/node": "catalog:types",
 		"@types/react": "catalog:types",
 		"@types/react-dom": "catalog:types",

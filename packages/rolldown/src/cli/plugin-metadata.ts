@@ -3,7 +3,7 @@ import { relative, dirname } from 'node:path'
 import type { ResolvedConfig } from 'vite-plus/pack'
 import { runRules } from './rules'
 import { validateWorkbenchCapnwebPeer } from './workbench-peer'
-import type { BuildLogger, BuildSuccessHook } from './types'
+import type { BuildLogger } from './types'
 
 export interface PluginDependencyMetadataOptions {
 	packageJsonPath: string
@@ -13,18 +13,14 @@ export interface PluginDependencyMetadataOptions {
 	workbenchArtifacts: boolean
 }
 
-export function createPluginDependencyMetadataHook(
-	options: PluginDependencyMetadataOptions,
-): BuildSuccessHook {
-	return async (config: ResolvedConfig, signal: AbortSignal) => {
+export function createPluginDependencyMetadataHook(options: PluginDependencyMetadataOptions) {
+	return async (config: ResolvedConfig) => {
 		const plugins = options.collectPlugins()
-		if (signal.aborted) return
 		let version: string | undefined
 		if (await options.collectWorkbenchTargets()) {
 			version = await validateWorkbenchCapnwebPeer(options.packageJsonPath)
 			options.log(`[build] Workbench capnweb target boundary verified at ${version}`)
 		}
-		if (signal.aborted) return
 		const updates = await runRules({
 			packageJsonPath: options.packageJsonPath,
 			pluginUsages: plugins,

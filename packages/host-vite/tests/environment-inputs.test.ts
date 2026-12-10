@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { checkProjectScript } from '@pluxel/rolldown/scripts'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
 import {
@@ -91,7 +91,6 @@ export class AuditPlugin extends BasePlugin {
 	const pipeline = createPluginSourceVitePipeline({
 		root: web,
 		environment: HOST_VITE_ENVIRONMENT,
-		lintGuard: false,
 	})
 	const server = await createServer({
 		root: web,

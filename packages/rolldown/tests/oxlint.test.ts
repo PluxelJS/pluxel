@@ -1,6 +1,18 @@
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vitest'
-import { pluxelRulePolicy, pluxelRules, type OxRule } from '../src/workspace/oxlint/index.ts'
+import { parseSync, visitorKeys } from 'oxc-parser'
+import { analyzeConfigDeclarations } from '../src/config-declarations.ts'
+import {
+	checkAuthoring,
+	collectAuthoringFindings,
+	formatAuthoringDiagnostic,
+} from '../src/workspace/oxlint/authoring.ts'
+import {
+	pluxelRulePolicy,
+	pluxelRules,
+	type PluxelRuleName,
+} from '../src/workspace/oxlint/plugin.ts'
+import type { OxNode, OxRule } from '../src/workspace/oxlint/types.ts'
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -28,8 +40,27 @@ const tester = new RuleTester({
 	},
 })
 
-function runRule(name: string, rule: OxRule, tests: TestedCases) {
-	tester.run(name, rule as unknown as TestedRule, tests)
+function runRule(name: PluxelRuleName, implementation: OxRule, tests: TestedCases) {
+	tester.run(name, implementation as unknown as TestedRule, tests)
+	it(`${name} shares acceptance and rejection with authoring checks`, () => {
+		function rejects(code: string, filename = 'test.ts') {
+			const { program, errors } = parseSync(filename, code, { lang: 'ts', sourceType: 'module' })
+			expect(errors).toEqual([])
+			return checkAuthoring(program, code, filename, 'all').some(({ rule }) => rule === name)
+		}
+		const cases: { code: string; filename?: string; expected: boolean }[] = []
+		for (const input of tests.valid ?? []) {
+			const { code, filename } = typeof input === 'string' ? { code: input } : input
+			cases.push({ code, filename, expected: false })
+		}
+		for (const { code, filename, output } of tests.invalid ?? []) {
+			cases.push({ code, filename, expected: true })
+			if (typeof output === 'string') cases.push({ code: output, filename, expected: false })
+		}
+		for (const { code, filename, expected } of cases) {
+			expect({ code, rejected: rejects(code, filename) }).toEqual({ code, rejected: expected })
+		}
+	})
 }
 
 runRule('log-no-rendered-error', pluxelRules['log-no-rendered-error'], {
@@ -66,6 +97,23 @@ runRule('log-canonical-error-prop', pluxelRules['log-canonical-error-prop'], {
 		{ code: "logger.error('failed', () => ({ error, debug: details() }))" },
 	],
 	invalid: [
+		{
+			code: "logger.error('failed', { e })",
+			output: "logger.error('failed', { error: e })",
+			errors: [
+				{
+					messageId: 'alias',
+					suggestions: [
+						{ messageId: 'renameToError', output: "logger.error('failed', { error: e })" },
+					],
+				},
+			],
+		},
+		{
+			code: "logger.error('failed', { reason: error, cause: err })",
+			output: null,
+			errors: [{ messageId: 'alias' }, { messageId: 'alias' }],
+		},
 		{
 			code: "logger.error('failed', { exception: error })",
 			output: "logger.error('failed', { error: error })",
@@ -161,6 +209,7 @@ runRule('configs-use-no-private-field', pluxelRules['configs-use-no-private-fiel
 
 runRule('configs-use-no-early-read', pluxelRules['configs-use-no-early-read'], {
 	valid: [
+		"import { Plugin } from '@pluxel/core'; @Plugin() class P { cfg = this.configs.use(schema); deferred = () => this.cfg }",
 		{
 			code: `
 				class PluginA extends BasePlugin {
@@ -265,6 +314,10 @@ runRule('configs-use-no-redefault', pluxelRules['configs-use-no-redefault'], {
 
 runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 	valid: [
+		"import { Plugin } from 'another-framework'; @Plugin() class Other { stop() { process.exit(0) } }",
+		"import { Plugin as Mark } from '@pluxel/core'; function nested(Mark) { @Mark() class Other { stop() { process.exit(0) } } }",
+		"import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { run(process) { process.exit(0) } }",
+		"import { Plugin as Mark } from '@pluxel/core'; @Mark() class P { run() { if (cond) { var process = other }; process.exit(0) } }",
 		{
 			code: `
 				process.exit(1)
@@ -281,7 +334,8 @@ runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 		},
 		{
 			code: `
-				@Plugin({ displayName: 'Plugin P' })
+				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
+				@Mark({ displayName: 'Plugin P' })
 				class P extends BasePlugin {
 					override init() {
 						throw new Error('not ready')
@@ -292,8 +346,13 @@ runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 	],
 	invalid: [
 		{
+			code: "import * as core from '@pluxel/core'; class P extends core.PluginPart { run() { process['exit'](0) } }",
+			errors: [{ messageId: 'exit' }],
+		},
+		{
 			code: `
-				@Plugin({ displayName: 'Plugin P' })
+				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
+				@Mark({ displayName: 'Plugin P' })
 				class P extends BasePlugin {
 					override init() {
 						process.exit(1)
@@ -304,7 +363,8 @@ runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 		},
 		{
 			code: `
-				@Plugin({ displayName: 'Plugin P' })
+				import { BasePlugin, Plugin as Mark } from '@pluxel/core'
+				@Mark({ displayName: 'Plugin P' })
 				class P extends BasePlugin {
 					override init() {
 						setTimeout(() => process.exit(1), 10)
@@ -318,6 +378,13 @@ runRule('plugin-no-process-exit', pluxelRules['plugin-no-process-exit'], {
 
 runRule('no-direct-logtape-get-logger', pluxelRules['no-direct-logtape-get-logger'], {
 	valid: [
+		"import { type getLogger } from '@logtape/logtape'",
+		"import * as lt from '@logtape/logtape'; function local(lt) { return lt.getLogger() }",
+		"import * as lt from '@logtape/logtape'; 'lt'.getLogger()",
+		{
+			filename: '/repo/packages/core/src/logging/debug.ts',
+			code: "import * as lt from '@logtape/logtape'; lt.getLogger()",
+		},
 		{
 			filename: '/repo/packages/core/src/logger/debug.ts',
 			code: "import { getLogger } from '@logtape/logtape'",
@@ -328,6 +395,10 @@ runRule('no-direct-logtape-get-logger', pluxelRules['no-direct-logtape-get-logge
 		},
 	],
 	invalid: [
+		{
+			code: "import * as lt from '@logtape/logtape'; lt['getLogger']('orders')",
+			errors: [{ messageId: 'direct' }],
+		},
 		{
 			filename: '/repo/packages/runtime/src/services/Foo.ts',
 			code: "import { getLogger } from '@logtape/logtape'",
@@ -447,9 +518,11 @@ runRule(
 	pluxelRules['plugin-constructor-canonical-dependencies'],
 	{
 		valid: [
+			"import { Plugin } from 'another-framework'; @Plugin() class Other { constructor(key: string) {} }",
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import { PluginB } from '@pluxel/plugin-b/backend'
 
 					@Plugin({ displayName: 'Plugin A' })
@@ -464,6 +537,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import { PluginB } from '@pluxel/plugin-b'
 
 					@Plugin({ displayName: 'Plugin A' })
@@ -478,6 +552,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import { PluginB as Dependency } from '@pluxel/plugin-b'
 
 					@Plugin({ displayName: 'Plugin A' })
@@ -492,6 +567,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					abstract class PluginBackend extends BasePlugin {}
 
 					@Plugin({ displayName: 'Plugin B' })
@@ -522,8 +598,13 @@ runRule(
 		],
 		invalid: [
 			{
+				code: "import { PluginPart as Part } from '@pluxel/core'; import type { Provider } from 'providers'; class P extends Part { constructor(provider: Provider) { super() } }",
+				errors: [{ messageId: 'typeOnly' }],
+			},
+			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import type { PluginB } from '@pluxel/plugin-b'
 
 					@Plugin({ displayName: 'Plugin A' })
@@ -539,6 +620,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import { PluginB } from '@pluxel/plugin-b'
 					type Dependency = PluginB
 
@@ -555,6 +637,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					import { PluginB } from '@pluxel/plugin-b'
 					import { PluginC } from '@pluxel/plugin-c'
 
@@ -571,6 +654,7 @@ runRule(
 			{
 				filename: '/repo/packages/core/tests/plugin-a.ts',
 				code: `
+					import { BasePlugin, Plugin } from '@pluxel/core'
 					interface PluginDependency {}
 
 					@Plugin({ displayName: 'Plugin A' })
@@ -591,6 +675,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 	valid: [
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class CachePart extends PluginPart {}
 				@Plugin() class Owner extends BasePlugin {
 					readonly cache = this.parts.use(CachePart)
@@ -599,6 +684,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 		},
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class LeafPart extends PluginPart {}
 				class BranchPart extends PluginPart {
 					readonly leaf = this.parts.use(LeafPart)
@@ -609,6 +695,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 	invalid: [
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class CachePart extends PluginPart {}
 				@Plugin() class Owner extends BasePlugin {
 					make() { return this.parts.use(CachePart) }
@@ -618,6 +705,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 		},
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class CachePart extends PluginPart {}
 				class Helper { readonly cache = this.parts.use(CachePart) }
 			`,
@@ -625,6 +713,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 		},
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				class CachePart extends PluginPart {}
 				@Plugin() class Owner extends BasePlugin {
 					readonly cache = this.parts.use(makePart())
@@ -634,6 +723,7 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 		},
 		{
 			code: `
+				import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
 				function defineOwner() {
 					@Plugin() class Owner extends BasePlugin {
 						readonly cache = this.parts.use(CachePart)
@@ -647,18 +737,20 @@ runRule('plugin-part-static-occurrences', pluxelRules['plugin-part-static-occurr
 
 runRule('plugin-part-class-contract', pluxelRules['plugin-part-class-contract'], {
 	valid: [
-		{ code: 'class CachePart extends PluginPart { override init() {} }' },
 		{
-			code: 'class CachePart extends PluginPart { constructor(readonly cache: CachePlugin) { super() } }',
+			code: "import { PluginPart } from '@pluxel/core'; class CachePart extends PluginPart { override init() {} }",
+		},
+		{
+			code: "import { PluginPart } from '@pluxel/core'; class CachePart extends PluginPart { constructor(readonly cache: CachePlugin) { super() } }",
 		},
 	],
 	invalid: [
 		{
-			code: 'abstract class CachePart extends PluginPart {}',
+			code: "import { PluginPart as Part } from '@pluxel/core'; abstract class CachePart extends Part {}",
 			errors: [{ messageId: 'abstract' }],
 		},
 		{
-			code: '@Plugin() class CachePart extends PluginPart {}',
+			code: "import * as core from '@pluxel/core'; @core.Plugin() class CachePart extends core.PluginPart {}",
 			errors: [{ messageId: 'marked' }],
 		},
 	],
@@ -713,4 +805,56 @@ runRule('configs-use-single-object-schema', pluxelRules['configs-use-single-obje
 			errors: [{ messageId: 'nonObject' }],
 		},
 	],
+})
+
+it('dispatches rules and collects config facts in one traversal', () => {
+	const code = String.raw`
+		import { Plugin } from '@pluxel/core'
+		import { getLogger } from '@logtape/logtape'
+		@Plugin()
+		class A {
+			cfg = this.confi\u0067s.use(schema)
+			value = this.cfg
+		}
+	`
+	const filename = '/repo/orders/src/a.ts'
+	const { program, errors } = parseSync(filename, code, { lang: 'ts' })
+	expect(errors).toEqual([])
+	let programTraversals = 0
+	const keys = {
+		...visitorKeys,
+		get Program() {
+			programTraversals++
+			return visitorKeys.Program
+		},
+	}
+	const ast = program as unknown as OxNode
+	const findings = collectAuthoringFindings(ast, code, filename, 'all', keys)
+	expect(findings.map((finding) => finding.rule)).toEqual([
+		'no-direct-logtape-get-logger',
+		'configs-use-no-early-read',
+	])
+	expect(
+		collectAuthoringFindings(ast, code, filename, 'correctness', keys).map(({ rule }) => rule),
+	).toEqual(['configs-use-no-early-read'])
+	expect(analyzeConfigDeclarations(ast, keys).fields.map(({ fieldName }) => fieldName)).toEqual([
+		'cfg',
+	])
+	expect(programTraversals).toBe(1)
+})
+
+it('preserves UTF-16 ranges and applies filename-specific diagnostics per filename', () => {
+	const code = "const label = '中文😀'; import { getLogger } from '@logtape/logtape'"
+	const filename = '/repo/packages/orders/a.tsx'
+	const { program, errors } = parseSync(filename, code, { lang: 'tsx' })
+	expect(errors).toEqual([])
+	const findings = checkAuthoring(program, code, filename, 'all')
+	const start = code.indexOf('getLogger')
+	expect(findings).toEqual([
+		expect.objectContaining({ rule: 'no-direct-logtape-get-logger', start, end: start + 9 }),
+	])
+	expect(formatAuthoringDiagnostic(findings[0]!, code, filename)).toContain(
+		`${filename}:1:${start + 1} [pluxel/no-direct-logtape-get-logger]`,
+	)
+	expect(checkAuthoring(program, code, '/repo/packages/core/src/logging/a.tsx', 'all')).toEqual([])
 })

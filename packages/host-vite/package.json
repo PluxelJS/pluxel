@@ -27,10 +27,6 @@
 			"@pluxel/source": "./src/internal.ts",
 			"default": "./dist/internal.mjs"
 		},
-		"./modules": {
-			"@pluxel/source": "./src/modules.ts",
-			"default": "./dist/modules.mjs"
-		},
 		"./run": {
 			"@pluxel/source": "./src/run.ts",
 			"default": "./dist/run.mjs"
@@ -42,7 +38,6 @@
 			".": "./dist/index.mjs",
 			"./hmr": "./dist/hmr.mjs",
 			"./internal": "./dist/internal.mjs",
-			"./modules": "./dist/modules.mjs",
 			"./run": "./dist/run.mjs",
 			"./package.json": "./package.json"
 		},

@@ -26,6 +26,8 @@ it('builds the current project through the CLI bin and preserves its input optio
 			include: ['src'],
 		}),
 		'tsdown.config.ts': `
+import { appendFile } from 'node:fs/promises'
+await appendFile(new URL('./config-loads.txt', import.meta.url), 'x')
 export default {
 	entry: 'src/index.ts', format: 'esm', dts: false, minify: false,
 	inputOptions(options) {
@@ -62,7 +64,12 @@ export const inputOverride = __FIXTURE_INPUT__
 	delete env.NODE_PATH
 	const packageJson = resolve(fixture.path, 'package.json')
 	const original = await readFile(packageJson, 'utf8')
-	await exec(process.execPath, [bin, 'build'], { cwd: fixture.path, env, timeout: 60_000 })
+	await exec(process.execPath, [bin, 'build'], {
+		cwd: resolve(fixture.path, 'src'),
+		env,
+		timeout: 60_000,
+	})
+	expect(await readFile(resolve(fixture.path, 'config-loads.txt'), 'utf8')).toBe('x')
 	const { stdout } = await exec(
 		process.execPath,
 		[

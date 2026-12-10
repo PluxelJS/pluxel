@@ -14,7 +14,6 @@ describe('application', () => {
 		const config = application({
 			cwd: '/tmp/pluxel-static-private-postgres',
 			entry: './src/pluxel.static.ts',
-			lint: false,
 		})
 		const plugin = (
 			config.plugins as Array<{
@@ -118,7 +117,6 @@ describe('application', () => {
 				cwd: root,
 				entry: 'app.ts',
 				variant: 'headless',
-				lint: false,
 				residualDependencies: { packages: ['fixture-runtime'] },
 			})
 			const plugins = config.plugins as Array<{

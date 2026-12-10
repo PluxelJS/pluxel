@@ -22,7 +22,6 @@ import {
 	type AstNode,
 	normalizePatterns,
 	parseStandaloneWithLang as parseCachedStandaloneWithLang,
-	parseWithLang,
 	readIdentifier,
 	readLiteralString,
 	walkAst,
@@ -518,7 +517,7 @@ export function createPluginSemanticsPlugin(
 					clearModule(id, update)
 					return null
 				}
-				const ast = parseWithLang(this, code, id)
+				const ast = parseStandaloneWithLang(code, id)
 				if (!ast) this.error(`[pluxel:plugin-semantics] failed to parse ${id}`)
 				if (mightContainBuiltFacts) {
 					const builtDefinitions = extractPreloweredDefinitions(ast)

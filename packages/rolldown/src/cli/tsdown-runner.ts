@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
-import { isAbsolute, resolve } from 'pathe'
-import { build as runTsdown, defineConfig, type InlineConfig } from 'vite-plus/pack'
-import { pluginPackageTargets } from '../plugin-targets/build'
+import {
+	build as runTsdown,
+	type InlineConfig,
+	type ResolvedConfig,
+	type TsdownPlugin,
+} from 'vite-plus/pack'
 import type { BuildLogger, BuildRuntimeConfig, BuildSuccessHook } from './types'
 
 type SuccessArgs = Parameters<BuildSuccessHook>
@@ -19,32 +21,67 @@ export interface TsdownRunnerOptions {
  * One-shot builds settle success hooks and release their bundles before returning.
  */
 export async function runWithTsdown(options: TsdownRunnerOptions): Promise<void> {
-	const debugEnabled = Boolean(options.context.debug)
-	const sources = await resolveConfigSources(options)
-	const mergedOverrides = mergeInlineConfigs(sources.userOverrides ?? {}, sources.cliOverrides)
-	const configPlan = buildInlineConfig(mergedOverrides, options, sources)
-
-	emitDebugInfo({
-		enabled: debugEnabled,
-		log: options.log,
-		context: options.context,
-		hasUserOverrides: Boolean(sources.userOverrides),
-		hasCliOverrides: Boolean(sources.cliOverrides),
-		userSource: sources.userSource,
-		inlineConfig: configPlan.inlineConfig,
-		plugins: configPlan.plugins,
-		hasUserOnSuccess: configPlan.hasUserOnSuccess,
-		hasCombinedOnSuccess: configPlan.hasCombinedOnSuccess,
-		hasBaseOnSuccess: Boolean(options.onSuccess),
+	const { context, log } = options
+	const overlay = (await resolveOverride(options.extraConfig, context)) ?? {}
+	const configGroups = new WeakMap<ResolvedConfig['runBuild'], TsdownPlugin>()
+	const successHooks = new WeakMap<ResolvedConfig, BuildSuccessHook>()
+	const baseSuccess = combineOnSuccess([options.onSuccess, overlay.onSuccess], log)
+	const bridge: TsdownPlugin = {
+		name: 'pluxel:cli-config',
+		tsdownConfig(config) {
+			// tsdown owns loading and dependency watching. Merge the preset into the
+			// newly loaded config on every startup and native restart.
+			const userSuccess = config.onSuccess
+			const combinedSuccess = userSuccess
+				? combineOnSuccess([baseSuccess, userSuccess], log)
+				: baseSuccess
+			const merged = mergeInlineConfigs(config, overlay)
+			const group: TsdownPlugin = {
+				name: 'pluxel:cli-config-resolved',
+				tsdownConfigResolved(resolved) {
+					const previous = configGroups.get(resolved.runBuild)
+					if (previous && previous !== group)
+						throw new Error('tsdown override must export a single config object or async function')
+					configGroups.set(resolved.runBuild, group)
+					if (combinedSuccess) successHooks.set(resolved, combinedSuccess)
+				},
+			}
+			const userPlugins = Array.isArray(config.plugins)
+				? config.plugins.filter((plugin) => plugin !== bridge && plugin !== overlay.plugins)
+				: []
+			Object.assign(config, merged, {
+				plugins: [group, userPlugins, overlay.plugins],
+				watch: context.watch,
+				onSuccess: context.watch ? combinedSuccess : undefined,
+			})
+			emitDebugInfo({
+				enabled: context.debug,
+				log,
+				context,
+				hasUserOverrides: Boolean(context.tsdownConfigPath),
+				hasCliOverrides: Boolean(options.extraConfig),
+				userSource: context.tsdownConfigPath,
+				inlineConfig: config,
+				plugins: config.plugins,
+				hasUserOnSuccess: Boolean(userSuccess),
+				hasCombinedOnSuccess: Boolean(combinedSuccess),
+				hasBaseOnSuccess: Boolean(options.onSuccess),
+			})
+		},
+	}
+	const { bundles } = await runTsdown({
+		config: context.tsdownConfigPath ?? false,
+		...(context.tsdownConfigPath ? {} : { cwd: context.projectRoot }),
+		watch: context.watch,
+		plugins: [bridge, overlay.plugins],
 	})
 
-	const { bundles } = await runTsdown(configPlan.inlineConfig)
-
 	try {
-		if (!options.context.watch && configPlan.onSuccess) {
+		if (!context.watch) {
 			const controller = new AbortController()
 			for (const bundle of bundles) {
-				await configPlan.onSuccess(bundle.config, controller.signal)
+				const onSuccess = successHooks.get(bundle.config) ?? baseSuccess
+				await onSuccess?.(bundle.config, controller.signal)
 				if (controller.signal.aborted) break
 			}
 		}
@@ -70,101 +107,6 @@ export async function runWithTsdown(options: TsdownRunnerOptions): Promise<void>
 	}
 }
 
-interface ResolvedConfigSources {
-	userOverrides?: InlineConfig
-	userSource?: string
-	cliOverrides?: InlineConfig
-}
-
-async function resolveConfigSources(options: TsdownRunnerOptions): Promise<ResolvedConfigSources> {
-	const userConfig = await loadUserOverrides(options.context, options.log)
-	return {
-		userOverrides: userConfig?.config,
-		userSource: userConfig?.source,
-		cliOverrides: await resolveOverride(options.extraConfig, options.context),
-	}
-}
-
-interface InlineConfigBuildResult {
-	inlineConfig: InlineConfig
-	plugins?: InlineConfig['plugins']
-	onSuccess?: BuildSuccessHook
-	hasUserOnSuccess: boolean
-	hasCombinedOnSuccess: boolean
-}
-
-function buildInlineConfig(
-	mergedOverrides: InlineConfig,
-	options: TsdownRunnerOptions,
-	sources: ResolvedConfigSources,
-): InlineConfigBuildResult {
-	const {
-		onSuccess: _mergedOnSuccess,
-		watch: _overrideWatch,
-		plugins,
-		...restOverrides
-	} = mergedOverrides
-	const combinedOnSuccess = combineOnSuccess(
-		[options.onSuccess, sources.cliOverrides?.onSuccess, sources.userOverrides?.onSuccess],
-		options.log,
-	)
-	const mergedPlugins = mergePlugins(
-		plugins,
-		pluginPackageTargets(options.context.packageJsonPath, options.log),
-	)
-
-	return {
-		inlineConfig: defineConfig({
-			...restOverrides,
-			plugins: mergedPlugins,
-			cwd: restOverrides.cwd ?? options.context.projectRoot,
-			watch: options.context.watch,
-			...(options.context.watch && combinedOnSuccess ? { onSuccess: combinedOnSuccess } : {}),
-		}),
-		plugins: mergedPlugins,
-		onSuccess: combinedOnSuccess,
-		hasUserOnSuccess: Boolean(sources.userOverrides?.onSuccess),
-		hasCombinedOnSuccess: Boolean(combinedOnSuccess),
-	}
-}
-
-interface LoadedUserConfig {
-	source: string
-	config: InlineConfig
-}
-
-async function loadUserOverrides(
-	context: BuildRuntimeConfig,
-	log: BuildLogger,
-): Promise<LoadedUserConfig | undefined> {
-	const overridePath = context.tsdownConfigPath
-	if (!overridePath) return undefined
-
-	const resolved = isAbsolute(overridePath)
-		? overridePath
-		: resolve(context.projectRoot, overridePath)
-	const moduleUrl = pathToFileURL(resolved).href
-
-	try {
-		const mod = await import(moduleUrl)
-		const source = normalizeOverride(mod?.default ?? mod?.config ?? mod?.tsdown ?? mod)
-		if (!source) {
-			throw new Error('tsdown override must export a single config object or async function')
-		}
-		const resolvedConfig = await resolveOverride(source, context)
-		if (resolvedConfig && isPlainObject(resolvedConfig)) {
-			log(`[build] loaded tsdown overrides from ${resolved}`)
-			return { source: resolved, config: resolvedConfig }
-		}
-		throw new Error('tsdown override must resolve to a single plain config object')
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error)
-		throw new Error(`Failed to load tsdown override at ${resolved}: ${reason}`, {
-			cause: error,
-		})
-	}
-}
-
 type TsdownOverride =
 	| InlineConfig
 	| ((context: BuildRuntimeConfig) => InlineConfig | Promise<InlineConfig>)
@@ -178,13 +120,6 @@ type BundleMatchFn = Extract<BundleMatchValue, (...args: any[]) => unknown>
 type BundlePatternValue = Exclude<BundleMatchValue, BundleMatchFn | undefined>
 type BundlePatternList = Exclude<BundlePatternValue, true>
 const DEPRECATED_DEPS_KEYS = ['external', 'noExternal', 'inlineOnly'] as const
-
-function normalizeOverride(input: unknown): TsdownOverride | undefined {
-	if (!input) return undefined
-	if (typeof input === 'function') return input as TsdownOverride
-	if (isPlainObject(input)) return input as InlineConfig
-	return undefined
-}
 
 async function resolveOverride(
 	override: TsdownOverride | undefined,
@@ -203,7 +138,6 @@ function mergeInlineConfigs(user: InlineConfig, overlay: InlineConfig | undefine
 	assertNoDeprecatedDepsKeys(overlay, 'tsdown overlay')
 	const merged: InlineConfig = { ...user }
 	applyOverlay(merged as Record<string, unknown>, overlay as Record<string, unknown>)
-	merged.plugins = mergePlugins(user.plugins, overlay.plugins)
 	merged.deps = mergeDeps(user.deps, overlay.deps)
 	merged.inputOptions = mergeInputOptions(user.inputOptions, overlay.inputOptions)
 	return merged
@@ -244,18 +178,6 @@ function mergeDeps(
 		alwaysBundle: mergeBundleMatchers(userDeps.alwaysBundle, overlayDeps.alwaysBundle),
 		onlyBundle: mergeOnlyBundle(userDeps.onlyBundle, overlayDeps.onlyBundle),
 	}
-}
-
-function mergePlugins(
-	...sources: Array<InlineConfig['plugins'] | undefined>
-): InlineConfig['plugins'] | undefined {
-	const list: any[] = []
-	for (const source of sources) {
-		if (!source) continue
-		if (Array.isArray(source)) list.push(...source)
-		else list.push(source)
-	}
-	return list.length > 0 ? list : undefined
 }
 
 type InputOptionsOverride = NonNullable<InlineConfig['inputOptions']>
@@ -397,16 +319,18 @@ function normalizeOnSuccess(
 ): BuildSuccessHook | undefined {
 	if (!hook) return undefined
 	if (typeof hook === 'string') {
-		return (_config: SuccessArgs[0], signal: SuccessArgs[1]) => runShellCommand(hook, signal, log)
+		return (config: SuccessArgs[0], signal: SuccessArgs[1]) =>
+			runShellCommand(hook, config.cwd, signal, log)
 	}
 
 	return hook
 }
 
-function runShellCommand(command: string, signal: AbortSignal, log: BuildLogger) {
+function runShellCommand(command: string, cwd: string, signal: AbortSignal, log: BuildLogger) {
 	log(`[build] exec: ${command}`)
 	return new Promise<void>((resolvePromise, reject) => {
 		const child = spawn(command, {
+			cwd,
 			shell: true,
 			stdio: 'inherit',
 			env: process.env,

@@ -73,11 +73,11 @@ vp exec pluxel lint
 vp exec pluxel lint --fix
 ```
 
-`lint` 先检查源码，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。
+`lint` 先执行作者规则，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出规则 ID、声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。
 
-修复覆盖缺失的装饰器、只用于可选引用的类型导入和外部插件的 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
+源码修复包括缺失的装饰器、只用于可选引用的类型导入、配置重复默认值和结构化日志字段。另可修复可确定的外部插件 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
 
-已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。`pluxel lint` 会在同一轮检查中汇总源码与清单的全部问题（peer、`pluxel.pluginPackages`、`pluxel.targets` 与 `#i18n` 映射）；`--fix` 先落盘源码修复，待本包全部清单问题均可确定修复时再一次性原子写入 `package.json`。查看 diff 后用 `vp install` 同步变动的依赖。[插件国际化](../plugin-development/i18n.md)
+已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。`pluxel lint` 通过源码检查后会汇总可判定的清单问题（peer、`pluxel.pluginPackages`、`pluxel.targets` 与 `#i18n` 映射）；`--fix` 先落盘源码修复，待本包全部清单问题均可确定修复时再一次性原子写入 `package.json`。查看 diff 后用 `vp install` 同步变动的依赖。[插件国际化](../plugin-development/i18n.md)
 
 `pluxel build` 只读校验清单和依赖角色，并报告发布声明的差异。新增、删除依赖关系时，用 `pluxel lint --fix` 同步 `pluxel.pluginPackages`。构造注入、可选读取和接入的生命周期区别见[依赖与拓扑](../plugin-development/model.md)。
 
@@ -86,6 +86,8 @@ vp exec pluxel lint --fix
 可移植插件省略 `pluxel.targets`。依赖特定引擎或运行模型时，在 `package.json` 中声明支持的 Host 入口，例如 `"pluxel": { "targets": ["node"] }`。支持的值为 `node`、`embedded` 和 `cloudflare`。声明须为非空、无重复的包级白名单。即使列出当前全部目标，也只允许列出的入口。[跨平台宿主契约](../host/runtime-portability.md#选择宿主入口)
 
 `pluxel lint` 在构建前沿所有公开运行时源码入口检查依赖，按各目标的条件导出解析实际引用的必需依赖（跳过 `optionalDependencies`、`peerDependencies`、独立 Node 制品与受管 `#i18n` 入口，不触发磁盘生成）。诊断包含从源码入口到平台依赖的完整引用链。`pluxel lint --fix` 可为尚未声明且检测到可行目标子集的包写入推断值；已有合法声明保持原值字节不变。原生模块、平台专用模块和缺失的条件入口可能造成硬冲突并直接报错；声明支持 Cloudflare 或嵌入引擎时，静态 Node builtin 触发警告，应在对应引擎验证实际使用的兼容能力。`pluxel build` 复用同一源码校验，并在打包后复核最终产物的静态导入与 `require(...)`，绝不自动修改 `package.json`。消费应用侧的目标校验装配见[跨平台开发与交付](../host/runtime-portability.md#开发与交付)。
+
+框架库将伴生 Plugin 放在 `./plugins`。当该入口是唯一具有 `@pluxel/hmr` 的导出，其他入口以 `@pluxel/source` 暴露框架源码时，包的作者与清单检查仍照常执行，目标审计沿 `./plugins` 的可达图和对应产物执行。
 
 文件与状态持久性、Vault 和独立 Node Worker 制品由宿主装配提供。用相应 Pluxel API 申请能力，并处理宿主返回的失败。[跨平台持久能力](../host/runtime-portability.md#重开后还要保留什么)
 
@@ -98,6 +100,20 @@ vp exec pluxel lint --fix
 <span id="构建与发布检查"></span>
 
 ## 构建与发布检查清单
+
+需要直接定制 tsdown 时，从同一个包根使用预设。它与 CLI 执行相同的预检、目标审计和制品声明核对。
+
+```ts
+import { pluginPackage } from '@pluxel/rolldown/build'
+import { defineConfig } from 'vite-plus/pack'
+
+export default defineConfig({
+	...pluginPackage({ root: import.meta.dirname }),
+	entry: { index: './src/index.ts' },
+})
+```
+
+预检失败会保留旧输出。构建过程中的输出审计或写入后核对失败时，按报告的文件和阶段修复。watch 启动时执行完整预检，后续重算目标依赖并检查重新编译的模块。打包前用一次普通构建确认整个交付范围。
 
 ```sh
 vp run verify

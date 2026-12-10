@@ -1,8 +1,4 @@
-import {
-	configSourcePlugin,
-	createPluginSemanticsPlugin,
-	lintGuardPlugin,
-} from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { defineConfig } from 'vitest/config'
 
 const pluxelConditions = ['@pluxel/source', 'node', 'development', 'default']
@@ -20,23 +16,7 @@ export default defineConfig({
 			externalConditions,
 		},
 	},
-	plugins: [
-		createPluginSemanticsPlugin({
-			root: import.meta.dirname,
-		}).plugin,
-		lintGuardPlugin({ cwd: import.meta.dirname }),
-		configSourcePlugin({
-			include: [
-				'**/src/**/*.ts',
-				'**/src/**/*.tsx',
-				'**/tests/**/*.ts',
-				'**/tests/**/*.tsx',
-				'**/parts/**/*.ts',
-				'**/parts/**/*.tsx',
-			],
-			exclude: ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**'],
-		}),
-	],
+	plugins: [pluxel({ exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'] })],
 	test: {
 		environment: 'node',
 		exclude: ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**'],

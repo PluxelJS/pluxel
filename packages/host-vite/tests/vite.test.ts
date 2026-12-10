@@ -5,16 +5,18 @@ import type { ConcretePluginDefinitionDeclaration } from '@pluxel/core/internal'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { describe, expect, it } from 'vitest'
 import {
+	build,
 	createServer,
 	createRunnableDevEnvironment,
 	type RunnableDevEnvironment,
 	type InlineConfig,
 	type ViteDevServer,
 } from 'vite'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 
 import { host, hostSingletons } from '../src/index'
 import { createHostModuleClassifier } from '../src/host-modules'
+import { PRODUCTION_SESSION_PLUGIN } from '../src/profile'
 import {
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
@@ -47,13 +49,30 @@ async function withTestViteServer<T>(
 	}
 }
 
-function hostSourcePlugins(options: Parameters<typeof createPluginSourceVitePipeline>[0] = {}) {
+function hostSourcePlugins(packageMode: 'development' | 'distribution' = 'development') {
 	return [
-		...createPluginSourceVitePipeline({ ...options, environment: HOST_VITE_ENVIRONMENT }).plugins,
+		...(packageMode === 'distribution' ? [{ name: PRODUCTION_SESSION_PLUGIN }] : []),
+		...createPluginSourceVitePipeline({ environment: HOST_VITE_ENVIRONMENT }).plugins,
 	]
 }
 
 describe('host-vite Vite plugin stack', () => {
+	it('builds a client app using a config that also registers a development Host', async () => {
+		await using fixture = await createDiskFixture({
+			'index.html': '<script type="module" src="/entry.ts"></script>',
+			'entry.ts': "document.title = 'built client'",
+		})
+		await expect(
+			build({
+				root: fixture.path,
+				configFile: false,
+				logLevel: 'silent',
+				plugins: host({ entry: './host.ts' }),
+				build: { write: false },
+			}),
+		).resolves.toBeDefined()
+	})
+
 	it('rejects unknown Host options rather than silently ignoring misspelled configuration', () => {
 		const options = { entry: 'app.ts', devConsol: true }
 		expect(() => host(options)).toThrow('[host-vite] unsupported devConsol')
@@ -195,11 +214,7 @@ describe('host-vite Vite plugin stack', () => {
 		await withTestViteServer(
 			{
 				root,
-				plugins: hostSourcePlugins({
-					packageMode: 'distribution',
-					lintGuard: false,
-					configSource: false,
-				}),
+				plugins: hostSourcePlugins('distribution'),
 			},
 			async (server) => {
 				const mod = await importHostModule<{ branch: string; selected: string }>(server, modulePath)
@@ -244,12 +259,7 @@ describe('host-vite Vite plugin stack', () => {
 				environments: {
 					[HOST_VITE_ENVIRONMENT]: { resolve: { external: ['fixture-bundler-condition'] } },
 				},
-				plugins: [
-					...hostSourcePlugins({
-						lintGuard: false,
-						configSource: false,
-					}),
-				],
+				plugins: [...hostSourcePlugins()],
 			},
 			async (server) => {
 				const mod = await importHostModule<{ selected: string }>(server, entryPath)
@@ -351,7 +361,7 @@ describe('host-vite Vite plugin stack', () => {
 		await withTestViteServer(
 			{
 				root,
-				plugins: hostSourcePlugins({ lintGuard: false, configSource: false }),
+				plugins: hostSourcePlugins(),
 			},
 			async (server) => {
 				const mod = await importHostModule<{ answer: number }>(server, entryPath)
@@ -459,11 +469,7 @@ describe('host-vite Vite plugin stack', () => {
 								expect(mod.name).toBe('value')
 							},
 						},
-						...hostSourcePlugins({
-							packageMode,
-							lintGuard: false,
-							configSource: false,
-						}),
+						...hostSourcePlugins(packageMode),
 					],
 				},
 				async (server) => {
@@ -480,7 +486,7 @@ describe('host-vite Vite plugin stack', () => {
 			{
 				root,
 				resolve: { tsconfigPaths: false, alias: { 'node:path': join(root, 'browser-path.ts') } },
-				plugins: hostSourcePlugins({ lintGuard: false, configSource: false }),
+				plugins: hostSourcePlugins(),
 			},
 			async (server) => {
 				await expect(importHostModule(server, entryPath)).rejects.toThrow(/local-commonjs/)
@@ -570,7 +576,7 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 		await withTestViteServer(
 			{
 				root: fixture.path,
-				plugins: [hostSingletons(), ...hostSourcePlugins({ lintGuard: false })],
+				plugins: [hostSingletons(), ...hostSourcePlugins()],
 			},
 			async (server) => {
 				const { readDeclaration } = await importHostModule<{

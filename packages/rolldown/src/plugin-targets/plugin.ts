@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import {
 	isCompatibleWithTarget,
 	parsePluginTargets,
@@ -11,6 +11,7 @@ import type { WorkspacePackageJson } from '../workspace/package-json'
 import { readTargetImports, runtimeCodeFile, targetConditions } from './analysis'
 
 type TargetResolveContext = {
+	addWatchFile(file: string): void
 	resolve(
 		source: string,
 		importer: string | undefined,
@@ -61,16 +62,19 @@ export function createTargetsPlugin(
 		return physical
 	}
 
-	function packageOf(dir: string): WorkspacePackageJson | undefined {
+	function packageOf(dir: string, watch: (file: string) => void): WorkspacePackageJson | undefined {
 		if (packages.has(dir)) return packages.get(dir)
+		const file = join(dir, 'package.json')
 		let manifest: WorkspacePackageJson | undefined
 		try {
-			manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+			const raw = readFileSync(file, 'utf8')
+			watch(file)
+			manifest = JSON.parse(raw)
 		} catch (error) {
 			if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-				throw new Error(`Cannot read ${join(dir, 'package.json')}`, { cause: error })
+				throw new Error(`Cannot read ${file}`, { cause: error })
 			const parent = dirname(dir)
-			if (parent !== dir) manifest = packageOf(parent)
+			if (parent !== dir) manifest = packageOf(parent, watch)
 		}
 		packages.set(dir, manifest)
 		return manifest
@@ -86,12 +90,12 @@ export function createTargetsPlugin(
 		return [...chain].toReversed().join(' → ')
 	}
 
-	function check(file: string, importer?: string) {
+	function check(file: string, importer: string | undefined, watch: (file: string) => void) {
 		const id = moduleId(file)
 		if (!firstImporter.has(id)) firstImporter.set(id, importer ? moduleId(importer) : '')
 		if (!isAbsolute(id)) return id
 		try {
-			const pkg = packageOf(dirname(id))
+			const pkg = packageOf(dirname(id), watch)
 			if (!pkg || checkedPackages.has(pkg)) return id
 			let targets: ReturnType<typeof parsePluginTargets>
 			try {
@@ -116,31 +120,52 @@ export function createTargetsPlugin(
 		return resolver.sync(dirname(importer), specifier).path
 	}
 
-	function traceExternal(file: string, importer?: string) {
+	function traceExternal(
+		file: string,
+		importer: string | undefined,
+		watch: (file: string) => void,
+	) {
 		const queue = [{ file, importer }]
+		const inspected = new Set<string>()
 		for (let index = 0; index < queue.length; index++) {
 			const entry = queue[index]!
-			const id = check(entry.file, entry.importer)
-			if (externalFiles.has(id) || !isAbsolute(id) || !runtimeCodeFile.test(id)) continue
-			externalFiles.add(id)
+			const id = check(entry.file, entry.importer, watch)
+			if (
+				externalFiles.has(id) ||
+				inspected.has(id) ||
+				!isAbsolute(id) ||
+				!runtimeCodeFile.test(id)
+			)
+				continue
+			inspected.add(id)
+			watch(id)
 			for (const { specifier, require } of readTargetImports(id)) {
 				const resolved = installedEntry(specifier, id, require ? requireResolver : importResolver)
 				if (resolved && !externalFiles.has(resolved)) queue.push({ file: resolved, importer: id })
 			}
 		}
+		// A rejected graph must be inspected again on a retry.
+		for (const id of inspected) externalFiles.add(id)
+	}
+
+	function reset() {
+		firstImporter.clear()
+		packages.clear()
+		checkedPackages.clear()
+		externalFiles.clear()
+		realPaths.clear()
+		importResolver = makeResolver(false)
+		requireResolver = makeResolver(true)
 	}
 
 	return {
 		name: 'pluxel:targets',
 		enforce: 'pre' as const,
-		buildStart() {
-			firstImporter.clear()
-			packages.clear()
-			checkedPackages.clear()
-			externalFiles.clear()
-			realPaths.clear()
-			importResolver = makeResolver(false)
-			requireResolver = makeResolver(true)
+		buildStart: reset,
+		watchChange(file: string) {
+			if (basename(file) === 'package.json' || externalFiles.has(realPaths.get(file) ?? file)) {
+				reset()
+			}
 		},
 		resolveId: {
 			order: 'pre' as const,
@@ -150,9 +175,10 @@ export function createTargetsPlugin(
 				importer: string | undefined,
 				options: object,
 			) {
+				const watch = (file: string) => this.addWatchFile(file)
 				if (externalize?.(source)) {
 					const file = importer && installedEntry(source, importer, importResolver)
-					if (file) traceExternal(file, importer)
+					if (file) traceExternal(file, importer, watch)
 					return { id: source, external: true }
 				}
 				const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
@@ -163,9 +189,9 @@ export function createTargetsPlugin(
 						: importer &&
 							readPackageName(resolved.id) &&
 							installedEntry(resolved.id, importer, importResolver)
-					if (file) traceExternal(file, importer)
+					if (file) traceExternal(file, importer, watch)
 				} else {
-					check(resolved.id, importer)
+					check(resolved.id, importer, watch)
 				}
 				return resolved
 			},

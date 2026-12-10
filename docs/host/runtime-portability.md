@@ -103,7 +103,7 @@ const worker = createWorkerHost(application, {
 
 ## 开发与交付
 
-固定插件随应用发布。替换浏览器或扩展中的插件代码时，发布新的应用版本。Cloudflare 部署新的 Worker 版本。开发时可让 Node 的 Vite Host 用 `sources` 联调插件源码，Worker 用对应 Vite environment 的 `@pluxel/hmr` 解析条件、`pluginModules` 和接受更新的入口。发布时通过包的公开入口加载编译后的插件，整个依赖树都须能在目标引擎执行。Worker 和 workerd 的 Vite 配置见 `projects/host-targets/vite.dev.ts`。[插件包开发与交付](../development/plugin-package.md)
+固定插件随应用发布。替换浏览器或扩展中的插件代码时，发布新的应用版本。Cloudflare 部署新的 Worker 版本。开发时可让 Node 的 Vite Host 用 `sources` 联调插件源码，Worker 用对应 Vite environment 的 `@pluxel/hmr` 解析条件、`@pluxel/rolldown/vite` 的 `pluxel()` 和接受更新的入口。发布时通过包的公开入口加载编译后的插件，整个依赖树都须能在目标引擎执行。Worker 和 workerd 的 Vite 配置见 `projects/host-targets/vite.dev.ts`。[插件包开发与交付](../development/plugin-package.md)
 
 应用发布后仍要安装插件时，由宿主决定何时加载新文件。
 
@@ -111,7 +111,7 @@ const worker = createWorkerHost(application, {
 - Rust/LLRT 示例把可信的本地插件文件装入应用目录，关闭 Host 并排空 VM，再在同一 Rust 进程创建新 VM 读取插件。构建和安装步骤见 `projects/host-llrt/README.md`。
 - Expo 的 Android 示例通过系统文件选择器安装可信的独立制品，由 Hermes 在 JS 运行时重载后读取。应用私有目录保存安装包，插件的会话文件和托管状态快照仍使用示例的内存后端。构建和安装步骤见 `projects/host-expo/README.md`。
 
-Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.targets`。使用 Vite 构建其他宿主时，从 `@pluxel/rolldown/vite` 导入 `pluxelTargetsPlugin`，在 Dedicated Worker 的 `worker.plugins` 注册 `pluxelTargetsPlugin({ target: 'embedded' })`，在 workerd 的 Vite environment 注册 `pluxelTargetsPlugin({ target: 'cloudflare' })`。Rolldown 配置可从 `@pluxel/rolldown/plugins` 导入同一插件。不兼容的直接或传递依赖会在解析时返回从应用入口出发的引用链。声明的消费者是应用构建和安装预检。[插件目标平台](../development/plugin-package.md#插件目标平台)
+Node 的 `standalone` 和 `modules` 应用构建会检查可达包的 `pluxel.targets`。使用 Vite 构建其他宿主时，从 `@pluxel/rolldown/vite` 导入 `pluxel`。Dedicated Worker 的插件工厂使用 `worker.plugins: () => [pluxel({ target: 'embedded' })]`。在 workerd 环境使用 `pluxel({ environments: ['cloudflare'], target: 'cloudflare' })`，将 `cloudflare` 替换为实际环境名。已有源码编译的配置可从 `@pluxel/rolldown/plugins` 单独导入 `pluxelTargetsPlugin`。目标检查沿构建器提供的导入边审计直接和传递依赖，冲突会带上从应用入口出发的引用链。Vite 把模块交给原生 SSR 加载且未把该边交给插件时，完整 Node 交付检查由 `standalone` 或 `modules` 构建执行。声明的消费者是应用构建和安装预检。[插件目标平台](../development/plugin-package.md#插件目标平台)
 
 ## 发布前确定哪些输入
 

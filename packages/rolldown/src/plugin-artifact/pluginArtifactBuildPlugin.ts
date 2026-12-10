@@ -21,7 +21,7 @@ import type {
 	WorkbenchSemanticProducerCompilation,
 } from '../workbench/semantic-lowering.ts'
 import { allowOptionalQuerySuffix, type ViteCompatPlugin } from '../rolldown/plugins/compat.ts'
-import { normalizePatterns, parseWithLang } from '../rolldown/plugins/pluginUtils.ts'
+import { normalizePatterns, parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
 import { normalizeViteId } from '../rolldown/plugins/viteNormalizeId.ts'
 import { resolveNodeModuleArtifactKey, resolveNodeModuleBuildSignature } from './declaration.ts'
 import type { NodeModuleNativeResidual } from './node-module.ts'
@@ -141,7 +141,7 @@ export function pluginArtifactBuildPlugin(
 					return { meta: { [NODE_MODULE_SOURCE_ARTIFACT_KEYS]: [] } }
 				}
 				const id = normalizeViteId(rawId)
-				const ast = parseWithLang(this, code, id)
+				const ast = parseStandaloneWithLang(code, id)
 				if (!ast) this.error(`[pluxel] failed to parse declaration module: ${id}`)
 				const extractedNode = extractNodeModuleDeclarations(ast, code, id, root, rawId)
 				const databaseDeclarations = extractDatabaseDeclarations(ast, code, id)

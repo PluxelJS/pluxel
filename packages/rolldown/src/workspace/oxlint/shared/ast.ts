@@ -61,32 +61,28 @@ export function getStaticPropertyName(node: unknown, computed = false): string |
 	return null
 }
 
-export function walkNode(
-	node: unknown,
-	visitorKeys: Readonly<Record<string, readonly string[]>>,
-	visit: (node: OxNode) => void | false,
-	options: { root?: OxNode | null; skipNestedExecution?: boolean } = {},
+export type VisitorKeys = Readonly<Record<string, readonly string[]>>
+
+/** Walk one parsed tree. Ancestors belong to the traversal and are valid during callbacks. */
+export function visitAst(
+	node: OxNode,
+	visitorKeys: VisitorKeys,
+	ancestors: OxNode[],
+	enter: (node: OxNode) => void,
+	leave?: (node: OxNode) => void,
 ): void {
-	if (!isNodeLike(node)) return
-	if (visit(node) === false) return
-	if (
-		options.skipNestedExecution &&
-		node !== options.root &&
-		(node.type === 'FunctionDeclaration' ||
-			node.type === 'FunctionExpression' ||
-			node.type === 'ArrowFunctionExpression' ||
-			node.type === 'ClassDeclaration' ||
-			node.type === 'ClassExpression')
-	) {
-		return
-	}
-	const keys = visitorKeys[node.type] ?? []
-	for (const key of keys) {
+	enter(node)
+	ancestors.push(node)
+	for (const key of visitorKeys[node.type] ?? []) {
 		const value = node[key]
 		if (Array.isArray(value)) {
-			for (const child of value) walkNode(child, visitorKeys, visit, options)
-			continue
+			for (const child of value) {
+				if (isNodeLike(child)) visitAst(child, visitorKeys, ancestors, enter, leave)
+			}
+		} else if (isNodeLike(value)) {
+			visitAst(value, visitorKeys, ancestors, enter, leave)
 		}
-		walkNode(value, visitorKeys, visit, options)
 	}
+	ancestors.pop()
+	leave?.(node)
 }

@@ -1,20 +1,21 @@
 import { getNodeArrayField, getNodeField, getStaticPropertyName } from '../shared/ast.ts'
 import {
-	importsOf,
 	authoringBinding,
+	authoringClass,
+	constructorParameters,
 	constructorTypeName,
-	findPluginMarker,
-	topLevelClasses,
 	type Binding,
 } from '../../../plugin-authoring.ts'
-import { createRule, report } from '../shared/rule.ts'
-import type { OxNode, OxRuleContext } from '../types.ts'
+import { createRule, report, type AdaptFinding } from '../shared/rule.ts'
+import type { OxDiagnostic, OxNode, OxRuleContext } from '../types.ts'
+
+type Source = OxRuleContext['sourceCode']
 
 // A manually applied Plugin(options)(Class) needs an author to relocate its options.
-function manuallyDecorated(node: OxNode, context: OxRuleContext, imports: Map<string, Binding>) {
-	return context.sourceCode.getDeclaredVariables(node).some(({ references }) =>
+function manuallyDecorated(node: OxNode, source: Source, imports: ReadonlyMap<string, Binding>) {
+	return source.getDeclaredVariables(node).some(({ references }) =>
 		references.some(({ identifier }) => {
-			const use = context.sourceCode.getAncestors(identifier).at(-1)
+			const use = source.getAncestors(identifier).at(-1)
 			if (use?.type !== 'CallExpression' || getNodeArrayField(use, 'arguments')[0] !== identifier)
 				return false
 			const factory = getNodeField(use, 'callee')
@@ -24,6 +25,39 @@ function manuallyDecorated(node: OxNode, context: OxRuleContext, imports: Map<st
 			)
 		}),
 	)
+}
+
+function addPluginDecorator(
+	node: OxNode,
+	base: Binding,
+	imports: ReadonlyMap<string, Binding>,
+): AdaptFinding {
+	return (finding, source) => {
+		const marker = [...imports.values()].find(
+			(binding) =>
+				binding.source === base.source && !binding.typeOnly && binding.imported === 'Plugin',
+		)
+		const local = marker?.local ?? (base.namespace ? `${base.local}.Plugin` : 'Plugin')
+		const addImport = !marker && !base.namespace
+		if (addImport) {
+			const scope = source.getScope(base.declaration)
+			if (
+				scope.set.has('Plugin') ||
+				scope.through.some(({ identifier }) => identifier.name === 'Plugin')
+			)
+				return finding
+		}
+		if (manuallyDecorated(node, source, imports)) return finding
+		const parent = source.getAncestors(node).at(-1)
+		const statement = parent?.type.startsWith('Export') ? parent : node
+		return {
+			...finding,
+			fix: (fixer) => [
+				...(addImport ? [fixer.insertTextAfter(base.specifier, ', Plugin')] : []),
+				fixer.insertTextBefore(statement, `@${local}()\n`),
+			],
+		}
+	}
 }
 
 const pluginRegistration = createRule(
@@ -36,69 +70,24 @@ const pluginRegistration = createRule(
 	(context) => ({
 		Program(program) {
 			if (/\.d\.[cm]?ts$/i.test(context.filename)) return
-			const imports = importsOf(program)
-			for (const node of topLevelClasses(program)) {
+			const { classes, imports } = context.module
+			for (const node of classes) {
 				if (node.abstract || node.declare || !node.id) continue
-				const base = authoringBinding(getNodeField(node, 'superClass'), 'BasePlugin', imports)
-				if (!base || findPluginMarker(node, imports)) continue
-				const parent = context.sourceCode.getAncestors(node).at(-1)
-				const statement = parent?.type.startsWith('Export') ? parent : node
-				const marker = [...imports.values()].find(
-					(binding) =>
-						binding.source === base.source && !binding.typeOnly && binding.imported === 'Plugin',
-				)
-				const namespace = base.specifier.type === 'ImportNamespaceSpecifier'
-				const local = marker?.local ?? (namespace ? `${base.local}.Plugin` : 'Plugin')
-				const addImport = !marker && !namespace
-				const scope = context.sourceCode.getScope(base.declaration)
-				const collision =
-					scope.set.has('Plugin') ||
-					scope.through.some(({ identifier }) => identifier.name === 'Plugin')
+				const { base, marker } = authoringClass(program, node, context.ancestors)
+				if (!base || marker) continue
 				report(
 					context,
 					node,
 					'missing',
 					{ name: getStaticPropertyName(node.id), source: base.source },
-					{
-						fix:
-							(addImport && collision) || manuallyDecorated(node, context, imports)
-								? undefined
-								: (fixer) => [
-										...(addImport ? [fixer.insertTextAfter(base.specifier, ', Plugin')] : []),
-										fixer.insertTextBefore(statement, `@${local}()\n`),
-									],
-					},
+					addPluginDecorator(node, base, imports),
 				)
 			}
 		},
 	}),
 )
 
-function requiredConstructorTypes(program: OxNode, imports: Map<string, Binding>) {
-	const required = new Set<string>()
-	for (const node of topLevelClasses(program)) {
-		if (node.abstract || node.declare) continue
-		const base = getNodeField(node, 'superClass')
-		if (
-			!findPluginMarker(node, imports) &&
-			!authoringBinding(base, 'BasePlugin', imports) &&
-			!authoringBinding(base, 'PluginPart', imports)
-		)
-			continue
-		const body = getNodeField(node, 'body')
-		for (const member of body ? getNodeArrayField(body, 'body') : []) {
-			if (member.kind !== 'constructor') continue
-			const value = getNodeField(member, 'value')
-			for (const param of value ? getNodeArrayField(value, 'params') : []) {
-				const name = constructorTypeName(param)
-				if (name) required.add(name)
-			}
-		}
-	}
-	return required
-}
-
-function optionalTypeBindings(program: OxNode, imports: Map<string, Binding>) {
+function optionalTypeBindings(program: OxNode, imports: ReadonlyMap<string, Binding>) {
 	const targets = new Set<Binding>()
 	for (const declaration of getNodeArrayField(program, 'body')) {
 		if (declaration.type !== 'VariableDeclaration' || declaration.kind !== 'const') continue
@@ -130,13 +119,13 @@ function optionalTypeBindings(program: OxNode, imports: Map<string, Binding>) {
 	return targets
 }
 
-function onlyTypeReferences(binding: Binding, context: OxRuleContext) {
-	const [variable] = context.sourceCode.getDeclaredVariables(binding.specifier)
+function onlyTypeReferences(binding: Binding, source: Source) {
+	const [variable] = source.getDeclaredVariables(binding.specifier)
 	return (
 		variable &&
 		variable.references.length > 0 &&
 		variable.references.every(({ identifier }) => {
-			const ancestors = context.sourceCode.getAncestors(identifier)
+			const ancestors = source.getAncestors(identifier)
 			let name = identifier
 			let parent = ancestors.pop()
 			while (parent?.type === 'TSQualifiedName' && parent.left === name) {
@@ -155,6 +144,62 @@ function onlyTypeReferences(binding: Binding, context: OxRuleContext) {
 	)
 }
 
+function missingTypeImports(bindings: readonly Binding[]) {
+	return new Set(
+		bindings.filter((binding) => !binding.typeOnly).map((binding) => binding.specifier),
+	)
+}
+
+function canEraseDeclaration(specifiers: readonly OxNode[], missing: ReadonlySet<OxNode>) {
+	// With verbatimModuleSyntax, all-inline "import { type T }" can still load the package.
+	return specifiers.every((specifier) => specifier.importKind === 'type' || missing.has(specifier))
+}
+
+function fixOptionalTypeImports(
+	declaration: OxNode,
+	specifiers: readonly OxNode[],
+	group: readonly Binding[],
+): AdaptFinding {
+	return (finding, source) => {
+		const diagnostics: OxDiagnostic[] = []
+		const safe = []
+		for (const binding of group) {
+			if (binding.typeOnly || onlyTypeReferences(binding, source)) safe.push(binding)
+			else
+				diagnostics.push({
+					node: binding.specifier,
+					messageId: 'mixed',
+					data: { name: binding.local },
+				})
+		}
+		const missing = missingTypeImports(safe)
+		const whole = canEraseDeclaration(specifiers, missing)
+		if (!whole && missing.size === 0) return diagnostics
+		diagnostics.push({
+			...finding,
+			data: { names: safe.map(({ local }) => local).join(', ') },
+			fix(fixer) {
+				if (!whole)
+					return [...missing].map((specifier) => fixer.insertTextBefore(specifier, 'type '))
+				const keyword = source.getFirstToken(declaration)!
+				const fixes = [fixer.insertTextAfter(keyword, ' type')]
+				for (const specifier of specifiers) {
+					if (specifier.importKind !== 'type') continue
+					const token = source.getFirstToken(specifier)!
+					const spaces =
+						source
+							.getText(specifier)
+							.slice(4)
+							.match(/^[ \t]*/)?.[0].length ?? 0
+					fixes.push(fixer.removeRange([token.range[0], token.range[1] + spaces]))
+				}
+				return fixes
+			},
+		})
+		return diagnostics
+	}
+}
+
 const optionalPluginTypeImport = createRule(
 	{
 		type: 'problem',
@@ -168,16 +213,22 @@ const optionalPluginTypeImport = createRule(
 	},
 	(context) => ({
 		Program(program) {
-			const imports = importsOf(program)
+			const { classes, imports } = context.module
 			const targets = optionalTypeBindings(program, imports)
 			if (targets.size === 0) return
-			const required = requiredConstructorTypes(program, imports)
+			const required = new Set<string>()
+			for (const node of classes) {
+				if (node.abstract || node.declare) continue
+				const { base, marker, part } = authoringClass(program, node, context.ancestors)
+				if (!base && !marker && !part) continue
+				for (const parameter of constructorParameters(node)) {
+					const name = constructorTypeName(parameter)
+					if (name) required.add(name)
+				}
+			}
 			const byDeclaration = new Map<OxNode, Binding[]>()
 			for (const binding of targets) {
-				if (
-					!binding.typeOnly &&
-					(required.has(binding.local) || !onlyTypeReferences(binding, context))
-				) {
+				if (!binding.typeOnly && required.has(binding.local)) {
 					report(context, binding.specifier, 'mixed', { name: binding.local })
 					continue
 				}
@@ -187,37 +238,14 @@ const optionalPluginTypeImport = createRule(
 			}
 			for (const [declaration, group] of byDeclaration) {
 				const specifiers = getNodeArrayField(declaration, 'specifiers')
-				const missing = new Set(
-					group.filter((binding) => !binding.typeOnly).map((binding) => binding.specifier),
-				)
-				// With verbatimModuleSyntax, an all-inline "import { type T }" can still load the package.
-				const whole = specifiers.every(
-					(specifier) => specifier.importKind === 'type' || missing.has(specifier),
-				)
-				if (!whole && missing.size === 0) continue
+				const missing = missingTypeImports(group)
+				if (missing.size === 0 && !canEraseDeclaration(specifiers, missing)) continue
 				report(
 					context,
 					declaration,
 					'typeOnly',
 					{ names: group.map(({ local }) => local).join(', ') },
-					{
-						fix(fixer) {
-							if (!whole)
-								return [...missing].map((specifier) => fixer.insertTextBefore(specifier, 'type '))
-							const keyword = context.sourceCode.getFirstToken(declaration)!
-							const fixes = [fixer.insertTextAfter(keyword, ' type')]
-							for (const specifier of specifiers.filter((item) => item.importKind === 'type')) {
-								const token = context.sourceCode.getFirstToken(specifier)!
-								const spaces =
-									context.sourceCode
-										.getText(specifier)
-										.slice(4)
-										.match(/^[ \t]*/)?.[0].length ?? 0
-								fixes.push(fixer.removeRange([token.range[0], token.range[1] + spaces]))
-							}
-							return fixes
-						},
-					},
+					fixOptionalTypeImports(declaration, specifiers, group),
 				)
 			}
 		},

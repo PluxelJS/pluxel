@@ -33,8 +33,7 @@ __setPluginDefinition(Built, ${JSON.stringify({ abiVersion: PLUGIN_LOWERING_ABI_
 	})
 	const pipeline = createPluginSourceVitePipeline({
 		root: fixture.path,
-		lintGuard: false,
-		configSource: false,
+		environment: 'ssr',
 	})
 	const server = await createServer({
 		root: fixture.path,

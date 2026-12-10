@@ -49,7 +49,6 @@ export type StaticApplicationBuildOptions = {
 	sourcemap?: boolean
 	/** Keep mappings and source paths without embedding full source text. @default false */
 	sourcemapExcludeSources?: boolean
-	lint?: boolean
 	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 }
 
@@ -126,7 +125,6 @@ export function createStaticApplicationConfig(
 	const sourcePipeline = createPluginBuildPipeline(
 		{
 			root: cwd,
-			lint: options.lint,
 			commandSdk: options.commandSdk,
 			artifactBuildDir: buildDir,
 			workbench: variant === 'workbench' ? { buildDir, minify: options.minify ?? true } : false,

@@ -1,8 +1,8 @@
 import { copyFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { configSourcePlugin, createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { chromium } from 'playwright-core'
-import { build, type Plugin } from 'vite-plus'
+import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
 
@@ -22,8 +22,7 @@ it('restores built-in config, native Stores and owner files in a browser and a W
 		oxc: { decorator: { legacy: true } },
 		resolve: { conditions: ['@pluxel/source', 'browser', 'module', 'production'] },
 		plugins: [
-			createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin,
-			configSourcePlugin() as unknown as Plugin,
+			pluxel(),
 			{
 				name: 'observe-browser-storage-closure',
 				generateBundle() {

@@ -1,33 +1,40 @@
-import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectImportSpecifiers } from '../rolldown/plugins/importCollector'
+import { visitorKeys } from 'oxc-parser'
+import { analyzeConfigDeclarations, mayUseConfigs } from '../config-declarations'
 import {
 	isPluxelParaglideImport,
 	paraglideImportIssue,
 	readParaglideManifestIssues,
 } from '../i18n/manifest'
+import { analyzePluginTargets, type Witness } from '../plugin-targets/analysis'
 import {
 	assertConfigDeclarationContracts,
 	createConfigSchemaSourceResolver,
 	extractConfigDeclarationFacts,
 } from '../rolldown/plugins/configSourcePlugin'
-import {
-	parseStandaloneWithLang,
-	readLiteralString,
-	walkAst,
-} from '../rolldown/plugins/pluginUtils'
+import { collectImportSpecifiers } from '../rolldown/plugins/importCollector'
 import { inspectPluginPackage } from '../rolldown/plugins/pluginSemanticsPlugin'
-import { runOxlint } from '../rolldown/plugins/lintGuardPlugin'
+import { parseSource, readLiteralString, walkAst } from '../rolldown/plugins/pluginUtils'
 import { hasPluginHmrExport, readSourceExportEntries } from '../source-exports'
 import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
+import {
+	authoringLocation,
+	checkAuthoring,
+	formatAuthoringDiagnostic,
+} from '../workspace/oxlint/authoring'
+import { pluxelRulePolicy } from '../workspace/oxlint/rule-set'
+import type { OxNode } from '../workspace/oxlint/types'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 import { discoverDefaultTsdownConfig } from './config'
-import { assertControlExport, controlEntry } from './control-exports'
+import { assertPluginControlExports, controlEntry } from './control-exports'
+import { listLintSources } from './lint-sources'
 import {
 	assertManifestIssues,
 	resolveWritableManifest,
@@ -35,11 +42,10 @@ import {
 	type ManifestIssue,
 } from './manifest-issues'
 import { pluginDependencyIssues, pluginPublicationDependencyIssues } from './rules/plugin-deps'
-import { analyzePluginTargets } from '../plugin-targets/analysis'
 import { collectPluginTargetIssues } from './rules/plugin-targets'
 import type { BuildLogger } from './types'
 
-function collectI18nImports(ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>) {
+function collectI18nImports(ast: NonNullable<ReturnType<typeof parseSource>['program']>) {
 	const specifiers = new Set(
 		collectImportSpecifiers(ast)
 			.map(({ specifier }) => specifier)
@@ -52,7 +58,7 @@ function collectI18nImports(ast: NonNullable<ReturnType<typeof parseStandaloneWi
 		if (
 			node.type === 'CallExpression' &&
 			(node.callee as { type?: string; name?: string } | undefined)?.type === 'Identifier' &&
-			(node.callee as { name?: string }).name === 'require' &&
+			(node.callee as { type?: string; name?: string }).name === 'require' &&
 			Array.isArray(node.arguments)
 		) {
 			source = node.arguments[0]
@@ -64,98 +70,102 @@ function collectI18nImports(ast: NonNullable<ReturnType<typeof parseStandaloneWi
 	return specifiers
 }
 
-function listLintSources(root: string, config: string, outputDir: string | undefined): string[] {
-	const candidates = new Set<string>()
-	const ignored = new Set<string>(['node_modules', 'dist', 'coverage'])
-	function exclude(path: string) {
-		const name = relative(root, path).split(sep).join('/')
-		ignored.add('/' + name.replaceAll(/[\\*?[\]{}]/g, '\\$&'))
-	}
-	function visit(dir: string) {
-		const entries = readdirSync(dir, { withFileTypes: true })
-		if (dir !== root && entries.some((entry) => entry.name === 'package.json')) {
-			exclude(dir)
-			return
+async function inspectAuthoringSources(sources: readonly string[], root: string, fix: boolean) {
+	const diagnostics: string[] = []
+	const fixCandidates = new Map<string, string>()
+	const configDeclarations: ReturnType<typeof extractConfigDeclarationFacts>[] = []
+	const invalidImports: ManifestIssue[] = []
+	let usesI18n = false
+	for (const file of sources) {
+		const code = await readFile(file, 'utf8')
+		const { program, error } = parseSource(code, file)
+		if (error) {
+			const { line, column } = authoringLocation(code, error.start)
+			diagnostics.push(`${file}:${line}:${column + 1} ${error.message}`)
+			continue
 		}
-		for (const entry of entries) {
-			if (ignored.has(entry.name)) continue
-			const file = join(dir, entry.name)
-			if (
-				entry.isSymbolicLink() ||
-				(entry.isDirectory() && (entry.name.startsWith('.') || file === outputDir))
-			) {
-				exclude(file)
-			} else if (entry.isDirectory()) {
-				visit(file)
-			} else if (
-				entry.isFile() &&
-				/\.[cm]?[jt]sx?$/.test(entry.name) &&
-				!/\.d\.[cm]?ts$/.test(entry.name)
-			) {
-				candidates.add(file)
+
+		const ast = program as unknown as OxNode
+		const issues = checkAuthoring(ast, code, file, 'all')
+		if (issues.length > 0) {
+			for (const issue of issues) diagnostics.push(formatAuthoringDiagnostic(issue, code, file))
+			if (fix && issues.some(({ rule }) => pluxelRulePolicy[rule].remediation === 'fix'))
+				fixCandidates.set(file, code)
+			continue
+		}
+		if (code.includes('#i18n') || code.includes('\\')) {
+			for (const specifier of collectI18nImports(program)) {
+				usesI18n = true
+				const issue = paraglideImportIssue(specifier)
+				if (issue) invalidImports.push({ message: `${relative(root, file)}: ${issue}` })
 			}
 		}
-	}
-	visit(root)
-	if (candidates.size === 0) return []
 
-	// Directory traversal honors ignores that explicit file arguments override. Prune
-	// ownership boundaries first because Oxlint follows symlinks during discovery.
-	const ignoreFile = join(root, '.gitignore')
-	const listing = runOxlint(root, [
-		'-c',
-		config,
-		'--debug=files',
-		...(existsSync(ignoreFile) ? ['--ignore-path', ignoreFile] : []),
-		...[...ignored].flatMap((pattern) => ['--ignore-pattern', pattern]),
-		'.',
-	])
-	return listing
-		.split(/\r?\n/)
-		.map((file) => resolve(root, file))
-		.filter((file) => candidates.has(file))
+		// Authoring already populated this Program's structural config facts.
+		if (mayUseConfigs(code) && analyzeConfigDeclarations(ast, visitorKeys).fields.length > 0) {
+			configDeclarations.push(
+				extractConfigDeclarationFacts(program, code, file, (message) => {
+					throw new TypeError(message)
+				}),
+			)
+		}
+	}
+	return { diagnostics, fixCandidates, configDeclarations, invalidImports, usesI18n }
 }
 
-function lintSources(
+function runAuthoringFixer(root: string, files: readonly string[]): string | undefined {
+	const config = fileURLToPath(
+		new URL('plugin-lint.config.mjs', import.meta.resolve('@pluxel/rolldown/package.json')),
+	)
+	const vitePlusBin = fileURLToPath(import.meta.resolve('vite-plus/bin'))
+	const result = spawnSync(
+		process.execPath,
+		[vitePlusBin, 'lint', '-c', config, '--quiet', '--fix', ...files],
+		{ cwd: root, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
+	)
+	if (result.error)
+		throw new Error('Could not run the Pluxel source fixer', { cause: result.error })
+	if (result.status !== 0)
+		return (
+			[result.stderr.trim(), result.stdout.trim()].filter(Boolean).join('\n') ||
+			`Pluxel source fixer exited with ${result.signal ?? result.status}`
+		)
+	return undefined
+}
+
+async function checkAuthoringSources(
 	root: string,
-	config: string,
-	sources: string[],
+	sources: readonly string[],
 	fix: boolean,
 	log: BuildLogger,
-): void {
-	const args = ['-c', config, '--quiet']
-	if (!fix) {
-		runOxlint(root, [...args, ...sources])
-		return
-	}
-	// Oxlint applies a single pass. Import/decorator edits can overlap another rule's edit,
-	// and diagnostics on the old class can survive a successful decorator fix.
-	const fingerprints = () =>
-		sources.map((file) => createHash('sha256').update(readFileSync(file)).digest('hex'))
-	let previous = fingerprints()
+) {
 	const seen = new Set<string>()
 	const changed = new Set<string>()
 	for (;;) {
-		const state = previous.join('')
-		if (seen.has(state)) throw new Error(`Plugin lint fixes did not converge in ${root}`)
+		const facts = await inspectAuthoringSources(sources, root, fix)
+		if (facts.diagnostics.length === 0) return facts
+		const diagnostics = facts.diagnostics.join('\n')
+		const candidates = [...facts.fixCandidates]
+		if (candidates.length === 0) throw new Error(diagnostics)
+
+		// An import edit and a decorator edit can overlap. Inspect the written text
+		// again before attempting additional edits to the same file.
+		const state = createHash('sha256').update(JSON.stringify(candidates)).digest('hex')
+		if (seen.has(state))
+			throw new Error(`Plugin lint fixes did not converge in ${root}\n${diagnostics}`)
 		seen.add(state)
-		let failure: unknown
-		try {
-			runOxlint(root, [...args, '--fix', ...sources])
-		} catch (cause) {
-			failure = cause
-		}
-		const current = fingerprints()
-		const edited = sources.filter((_, index) => current[index] !== previous[index])
-		if (edited.length === 0) {
-			if (failure) throw failure
-			return
-		}
-		for (const file of edited) {
+		const fixerFailure = runAuthoringFixer(
+			root,
+			candidates.map(([file]) => file),
+		)
+		let edited = false
+		for (const [file, previous] of candidates) {
+			if ((await readFile(file, 'utf8')) === previous) continue
+			edited = true
 			if (!changed.has(file)) log(`Fixed ${relative(root, file)}`)
 			changed.add(file)
 		}
-		previous = current
+		if (!edited) throw new Error(diagnostics, { cause: fixerFailure && new Error(fixerFailure) })
 	}
 }
 
@@ -175,7 +185,7 @@ export async function lintPluginWorkspace(
 					: readRawManifest(resolve(dir, 'package.json')).data
 			if (!hasPluginHmrExport(pkg.exports)) continue
 			log(`[lint] Checking ${pkg.name ?? dir}`)
-			await lintPluginPackage(dir, fix, log)
+			await lintPluginPackage({ root: dir, fix, log })
 			checked++
 		} catch (cause) {
 			failures.push(`${dir}: ${cause instanceof Error ? cause.message : String(cause)}`)
@@ -185,12 +195,33 @@ export async function lintPluginWorkspace(
 	return checked
 }
 
-/** Check one authoring package using the same declaration inventory as the build. */
-export async function lintPluginPackage(
-	root: string,
-	fix: boolean,
-	log: BuildLogger,
-): Promise<void> {
+export type CheckedPluginPackage = Readonly<{
+	manifest: WorkspacePackageJson
+	sourceWitnesses: readonly Witness[]
+	companionEntries?: ReadonlySet<string>
+}>
+
+export class PluginPackageTargetError extends Error {
+	constructor(
+		readonly manifest: WorkspacePackageJson,
+		cause: unknown,
+	) {
+		super(cause instanceof Error ? cause.message : String(cause), { cause })
+	}
+}
+
+/** Read-only preflight shared by CLI lint and the package preset; only explicit fix writes. */
+export async function lintPluginPackage({
+	root,
+	fix = false,
+	log,
+	outDir,
+}: {
+	root: string
+	fix?: boolean
+	log: BuildLogger
+	outDir?: string
+}): Promise<CheckedPluginPackage> {
 	root = resolve(root)
 	const packageJsonPath = resolve(root, 'package.json')
 	const { data: pkg, raw } = readRawManifest(packageJsonPath)
@@ -203,26 +234,28 @@ export async function lintPluginPackage(
 		throw new Error(`${packageJsonPath}: expected public Plugin source exports`)
 	if (fix) await resolveWritableManifest(packageJsonPath)
 
-	const marker = (pkg.pluxel as { control?: unknown } | undefined)?.control
-	const expected = (await discoverDefaultTsdownConfig(root))
-		? undefined
-		: controlEntry('./dist/control')
-	assertControlExport(pkg.exports, marker, 'exports', expected)
-	assertControlExport(
-		(pkg.publishConfig as { exports?: unknown } | undefined)?.exports,
-		marker,
-		'publishConfig.exports',
-		expected,
+	const output =
+		outDir ?? ((await discoverDefaultTsdownConfig(root)) ? undefined : resolve(root, 'dist'))
+	const artifactRoot = (pkg.pluxel as { artifactRoot?: unknown } | undefined)?.artifactRoot
+	const outputDirectories = new Set<string>()
+	if (output) outputDirectories.add(output)
+	if (typeof artifactRoot === 'string') outputDirectories.add(resolve(root, artifactRoot))
+	const artifactPath = output && relative(root, output).replaceAll('\\', '/')
+	assertPluginControlExports(
+		pkg,
+		artifactPath === undefined
+			? undefined
+			: controlEntry(artifactPath ? `./${artifactPath}/control` : './control'),
 	)
 
-	const config = fileURLToPath(
-		new URL('plugin-lint.config.mjs', import.meta.resolve('@pluxel/rolldown/package.json')),
-	)
-	const artifactRoot = (pkg.pluxel as { artifactRoot?: unknown } | undefined)?.artifactRoot
-	const outputDir = typeof artifactRoot === 'string' ? resolve(root, artifactRoot) : undefined
-	const sources = listLintSources(root, config, outputDir)
+	const sources = listLintSources(root, outputDirectories)
 	if (sources.length === 0) throw new Error(`${packageJsonPath}: no Plugin source files to lint`)
-	lintSources(root, config, sources, fix, log)
+	const { configDeclarations, invalidImports, usesI18n } = await checkAuthoringSources(
+		root,
+		sources,
+		fix,
+		log,
+	)
 
 	const resolver = createConfigSchemaSourceResolver({
 		async resolve(source, importer) {
@@ -246,42 +279,50 @@ export async function lintPluginPackage(
 			return id ? { id, external: false, moduleSideEffects: null, meta: {} } : null
 		},
 	})
-	let usesI18n = false
-	const invalidImports: ManifestIssue[] = []
-	for (const file of sources) {
-		const code = await readFile(file, 'utf8')
-		const ast = parseStandaloneWithLang(code, file)
-		if (!ast)
-			throw new TypeError(`${file}: cannot inspect package imports or configuration declarations.`)
-		for (const specifier of collectI18nImports(ast)) {
-			usesI18n = true
-			const issue = paraglideImportIssue(specifier)
-			if (issue) invalidImports.push({ message: `${relative(root, file)}: ${issue}` })
-		}
-		if (!code.includes('configs') && !code.includes('CONFIG_SCHEMA')) continue
-		const { module, declarations } = extractConfigDeclarationFacts(ast, code, file, (message) => {
-			throw new TypeError(message)
-		})
+	for (const { module, declarations } of configDeclarations)
 		await assertConfigDeclarationContracts(module, declarations, resolver)
-	}
+
 	const semantic = await inspectPluginPackage({ packageJsonPath })
 	if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
 		throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)
-	// The semantic pass knows which imports are Plugin peers. A misplaced dependency
-	// should be repairable before that peer has a built production entry.
+	// Diagnose a misplaced Plugin dependency before its peer has a built entry.
 	const dependencies = { ...pkg.dependencies }
 	for (const name of semantic.packageDependencies.keys()) delete dependencies[name]
-	const targetAnalysis = analyzePluginTargets(packageJsonPath, { ...pkg, dependencies })
-	for (const notice of collectPluginTargetIssues(pkg, targetAnalysis).notices)
-		log(`[lint] ${notice}`)
-	const collect = async (manifest: WorkspacePackageJson) => [
+	const collectOtherIssues = async (manifest: WorkspacePackageJson) => [
 		...invalidImports,
 		...(await readParaglideManifestIssues(root, manifest.imports, usesI18n)),
 		...pluginDependencyIssues(manifest, semantic.packageDependencies, true),
 		...pluginPublicationDependencyIssues(manifest, semantic.packageDependencies),
+	]
+	const otherIssues = await collectOtherIssues(pkg)
+	let targetAnalysis
+	try {
+		targetAnalysis = analyzePluginTargets(packageJsonPath, { ...pkg, dependencies }, { outDir })
+		if (!fix && otherIssues.length === 0)
+			assertManifestIssues(
+				packageJsonPath,
+				collectPluginTargetIssues(pkg, targetAnalysis).issues,
+				false,
+			)
+	} catch (cause) {
+		if (otherIssues.length === 0) throw new PluginPackageTargetError(pkg, cause)
+		throw cause
+	}
+	const targetIssue = collectPluginTargetIssues(pkg, targetAnalysis)
+	const issues = [...otherIssues, ...targetIssue.issues]
+	const collect = async (manifest: WorkspacePackageJson) => [
+		...(await collectOtherIssues(manifest)),
 		...collectPluginTargetIssues(manifest, targetAnalysis).issues,
 	]
-	const issues = await collect(pkg)
 	assertManifestIssues(packageJsonPath, issues, fix)
-	if (fix) await writeManifestIssues({ file: packageJsonPath, raw, issues, collect, log })
+	if (fix && issues.length > 0) {
+		await writeManifestIssues({ file: packageJsonPath, raw, issues, collect, log })
+		return lintPluginPackage({ root, log, outDir })
+	}
+	for (const notice of targetIssue.notices) log(`[lint] ${notice}`)
+	return {
+		manifest: pkg,
+		sourceWitnesses: targetAnalysis.witnesses,
+		companionEntries: targetAnalysis.companionEntries,
+	}
 }

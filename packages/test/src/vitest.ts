@@ -1,11 +1,5 @@
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
-import {
-	configSourcePlugin,
-	createPluginSemanticsPlugin,
-	lintGuardPlugin,
-} from '@pluxel/rolldown/plugins'
-import { databaseSourceVitePlugin } from '@pluxel/rolldown/vite'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { mergeConfig, type ViteUserConfig } from 'vitest/config'
 
 /**
@@ -23,7 +17,7 @@ export type PluxelVitestToolchainConfig = Readonly<{
 	 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
 	 *
 	 * Useful when your test suite needs an additional transform that should apply to source
-	 * before `configSourcePlugin` runs.
+	 * before Pluxel checks authoring contracts and extracts metadata.
 	 */
 	prePlugins?: NonNullable<ViteUserConfig['plugins']>
 }>
@@ -109,15 +103,20 @@ function normalizeGlobs(patterns: string[]): string[] {
 /**
  * Opinionated Vitest preset for Pluxel monorepo tests:
  * - resolves plugin, neutral-development, then framework-source entries in that order
- * - installs lint guard + configSource Vite plugins (source-policy enforcement + metadata extraction)
+ * - installs the source compiler and database metadata extraction
  */
 export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteUserConfig {
-	const { pluxel = {}, ...overrides } = config
+	const { pluxel: toolchain = {}, ...overrides } = config
 	const include = normalizeGlobs(
-		toArray(pluxel.include) ?? ['src/**/*.ts', 'src/**/*.tsx', 'tests/**/*.ts', 'tests/**/*.tsx'],
+		toArray(toolchain.include) ?? [
+			'src/**/*.ts',
+			'src/**/*.tsx',
+			'tests/**/*.ts',
+			'tests/**/*.tsx',
+		],
 	)
 	const exclude = normalizeGlobs([
-		...(toArray(pluxel.exclude) ?? ['**/node_modules/**', '**/*.d.ts']),
+		...(toArray(toolchain.exclude) ?? ['**/node_modules/**', '**/*.d.ts']),
 		...COMPILE_ONLY_TYPECHECK_EXCLUDES,
 	])
 	const baseConditions = buildPluxelResolveConditions()
@@ -131,7 +130,6 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 			: []
 
 	const base: ViteUserConfig = {
-		oxc: { decorator: { legacy: true } },
 		ssr: {
 			noExternal: inlineServices,
 		},
@@ -149,13 +147,9 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	const overridePlugins = asPluginArray(overrides.plugins)
 	const { plugins: _ignored, ...rest } = overrides
 	const merged = mergeConfig(base, rest as ViteUserConfig) as ViteUserConfig
-	const projectRoot = resolve(merged.root ?? process.cwd())
 	const toolchainPlugins: NonNullable<ViteUserConfig['plugins']> = [
-		...asPluginArray(pluxel.prePlugins),
-		databaseSourceVitePlugin({ root: projectRoot }),
-		createPluginSemanticsPlugin({ root: projectRoot, include, exclude }).plugin,
-		lintGuardPlugin({ cwd: projectRoot }),
-		configSourcePlugin({ include, exclude }),
+		...asPluginArray(toolchain.prePlugins),
+		pluxel({ include, exclude, database: true }),
 	]
 
 	// Keep Pluxel resolution deterministic: internal packages use @pluxel/source,

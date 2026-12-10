@@ -25,7 +25,11 @@ export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 // filesystem analysis and transforms can alternate between revisions of the same module.
 // A global entry bound limits retention across both modules and revisions in watch mode.
 const PARSED_PROGRAM_CACHE_LIMIT = 256
-const parsedProgramCache = new Map<string, Program>()
+type SourceParse =
+	| { program: Program; error?: undefined }
+	| { program?: undefined; error: { message: string; start: number; end: number } }
+
+const parsedSources = new Map<string, SourceParse>()
 
 export function getLangFromId(id: string): Lang {
 	if (id.endsWith('.tsx')) return 'tsx'
@@ -43,65 +47,50 @@ export function normalizePatterns(
 	return fallback
 }
 
-export function parseWithLang(ctx: unknown, code: string, id: string): Program | null {
+export function parseSource(
+	code: string,
+	id: string,
+	options: { cache?: boolean } = {},
+): SourceParse {
 	const lang = getLangFromId(id)
-	const cached = readCachedProgram(id, lang, code)
-	if (cached) return cached
-	const parse = (ctx as { parse?: (code: string, opts?: unknown) => Program } | null)?.parse
-	if (typeof parse === 'function') {
-		try {
-			return cacheProgram(id, lang, code, parse.call(ctx, code, { lang }) as Program)
-		} catch {
-			// Rolldown supports lang and throws on syntax errors. Do not retry invalid
-			// source under different parser options or accept a recovery AST.
-			return null
+	const sourceType = /\.c[jt]s$/.test(id) ? 'commonjs' : 'module'
+	const key = options.cache === false ? undefined : `${lang}\0${sourceType}\0${id}\0${code}`
+	if (key !== undefined) {
+		const hit = parsedSources.get(key)
+		if (hit) {
+			parsedSources.delete(key)
+			parsedSources.set(key, hit)
+			return hit
 		}
 	}
 
-	return parseStandaloneWithLang(code, id)
+	const parsed = parseSync(id, code, { lang, sourceType })
+	const problem = parsed.errors[0]
+	const result: SourceParse = problem
+		? {
+				error: {
+					message: problem.message,
+					start: problem.labels[0]?.start ?? 0,
+					end: problem.labels[0]?.end ?? 0,
+				},
+			}
+		: { program: parsed.program }
+
+	if (key !== undefined) {
+		parsedSources.set(key, result)
+		if (parsedSources.size > PARSED_PROGRAM_CACHE_LIMIT) {
+			parsedSources.delete(parsedSources.keys().next().value!)
+		}
+	}
+	return result
 }
 
 export function parseStandaloneWithLang(
 	code: string,
 	id: string,
-	options: { cache?: boolean } = {},
+	options?: { cache?: boolean },
 ): Program | null {
-	const lang = getLangFromId(id)
-	const cached = options.cache === false ? undefined : readCachedProgram(id, lang, code)
-	if (cached) return cached
-
-	try {
-		const { program, errors } = parseSync(id, code, { sourceType: 'module', lang })
-		return program && errors.length === 0
-			? options.cache === false
-				? program
-				: cacheProgram(id, lang, code, program)
-			: null
-	} catch {
-		return null
-	}
-}
-
-function readCachedProgram(id: string, lang: Lang, code: string): Program | undefined {
-	const key = `${lang}\0${id}\0${code}`
-	const cached = parsedProgramCache.get(key)
-	if (!cached) return undefined
-	// Refresh insertion order so active modules survive bounded eviction.
-	parsedProgramCache.delete(key)
-	parsedProgramCache.set(key, cached)
-	return cached
-}
-
-function cacheProgram(id: string, lang: Lang, code: string, program: Program): Program {
-	const key = `${lang}\0${id}\0${code}`
-	parsedProgramCache.delete(key)
-	parsedProgramCache.set(key, program)
-	while (parsedProgramCache.size > PARSED_PROGRAM_CACHE_LIMIT) {
-		const oldest = parsedProgramCache.keys().next().value
-		if (oldest === undefined) break
-		parsedProgramCache.delete(oldest)
-	}
-	return program
+	return parseSource(code, id, options).program ?? null
 }
 
 export function walkAst(value: unknown, visit: (node: AstNode) => void): void {

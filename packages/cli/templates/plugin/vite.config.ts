@@ -10,7 +10,7 @@ export default defineConfig({
 			compile: {
 				command: 'pluxel build',
 				cache: {
-					input: [{ auto: true }, 'mise.toml', '.ci/pluxel/pnpm-lock.yaml'],
+					input: [{ auto: true }, '**/.gitignore', 'mise.toml', '.ci/pluxel/pnpm-lock.yaml'],
 					env: ['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE'],
 					output: ['dist/**'],
 				},

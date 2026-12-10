@@ -14,7 +14,7 @@ import {
 	readLiteralString,
 	walkAst,
 } from '../rolldown/plugins/pluginUtils'
-import { readSourceExportEntries } from '../source-exports'
+import { hasPluginHmrExport, readSourceExportEntries } from '../source-exports'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 
@@ -33,6 +33,8 @@ export type Witness = Readonly<{
 export type PluginTargetAnalysis = Readonly<{
 	compatibleTargets: readonly HostTarget[]
 	witnesses: readonly Witness[]
+	/** Framework libraries that publish Plugins only through their companion export. */
+	companionEntries?: ReadonlySet<string>
 }>
 
 export const targetConditions: Record<HostTarget, string[]> = {
@@ -121,6 +123,26 @@ type ImportEntry = {
 	evaluations: Evaluation[]
 }
 
+function companionExports(value: unknown): Record<string, unknown> | undefined {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+	const entries = Object.entries(value)
+	const pluginEntry = entries.find(([name]) => name === './plugins')
+	if (!pluginEntry || !hasPluginHmrExport(pluginEntry[1])) return undefined
+	const library = entries.some(
+		([name, target]) =>
+			name !== './plugins' &&
+			target &&
+			typeof target === 'object' &&
+			Object.hasOwn(target, '@pluxel/source'),
+	)
+	if (
+		!library ||
+		entries.some(([name, target]) => name !== './plugins' && hasPluginHmrExport(target))
+	)
+		return undefined
+	return Object.fromEntries([pluginEntry])
+}
+
 /**
  * Inspect executable source exports and their installed dependency closure. The graph
  * uses physical paths and fresh per-target resolvers. It never loads modules or creates artifacts.
@@ -128,9 +150,18 @@ type ImportEntry = {
 export function analyzePluginTargets(
 	packageJsonPath: string,
 	manifest = readRawManifest(packageJsonPath).data,
+	options: { outDir?: string; watchFile?: (path: string) => void } = {},
 ): PluginTargetAnalysis {
+	const watched = new Set<string>()
+	function watch(file: string) {
+		if (!options.watchFile || watched.has(file)) return
+		watched.add(file)
+		options.watchFile(file)
+	}
+	watch(packageJsonPath)
 	const owner = realpathSync(packageJsonPath)
 	const root = dirname(owner)
+	watch(owner)
 	let declared: readonly HostTarget[] | undefined
 	try {
 		declared = parsePluginTargets((manifest.pluxel as { targets?: unknown })?.targets)
@@ -164,15 +195,21 @@ export function analyzePluginTargets(
 	}))
 
 	function readManifest(path: string) {
+		watch(path)
 		let value = manifestCache.get(path)
 		if (!value) {
-			value = readRawManifest(path).data
+			try {
+				value = readRawManifest(path).data
+			} catch (cause) {
+				throw new Error(`[pluxel:targets] Cannot read package manifest ${path}`, { cause })
+			}
 			manifestCache.set(path, value)
 		}
 		return value
 	}
 
 	function manifestPath(path: string) {
+		watch(path)
 		let canonical = canonicalPaths.get(path)
 		if (!canonical) {
 			canonical = realpathSync(path)
@@ -185,7 +222,9 @@ export function analyzePluginTargets(
 		const key = `${directory}\0${name}`
 		let installed = installationCache.get(key)
 		if (installed === undefined) {
-			installed = findInstalledPackageRoot(directory, name) !== null
+			const installedRoot = findInstalledPackageRoot(directory, name)
+			installed = installedRoot !== null
+			if (installedRoot) watch(resolve(installedRoot, 'package.json'))
 			installationCache.set(key, installed)
 		}
 		return installed
@@ -205,6 +244,7 @@ export function analyzePluginTargets(
 
 	function visit(entry: ImportEntry, chain: readonly string[]): void {
 		const { file, owner: path, hops } = entry
+		watch(file)
 		const pkg = readManifest(path)
 		const active = new Map<Evaluation, PackageState>()
 		for (const evaluation of entry.evaluations) {
@@ -250,6 +290,7 @@ export function analyzePluginTargets(
 					continue
 				const directory = dirname(file)
 				const hit = resolver.sync(directory, specifier)
+				if (hit.packageJsonPath) watch(hit.packageJsonPath)
 				if (!hit.path) {
 					if (external && isInstalled(directory, name))
 						record({ target, kind: 'missing-entry', chain: importChain }, state)
@@ -278,10 +319,11 @@ export function analyzePluginTargets(
 		}
 	}
 
+	const companion = companionExports(manifest.exports)
 	const entries = new Map<string, ImportEntry>()
 	for (const evaluation of evaluations) {
 		const sources = readSourceExportEntries(
-			manifest.exports,
+			companion ?? manifest.exports,
 			root,
 			(message) => {
 				throw new Error(`${packageJsonPath}: ${message}`)
@@ -290,10 +332,15 @@ export function analyzePluginTargets(
 			targetConditions[evaluation.target],
 		)
 		for (const [subpath, file] of sources) {
-			if (subpath === './control' || (output !== root && file.startsWith(output + sep))) continue
+			if (
+				subpath === './control' ||
+				[output, options.outDir].some((dir) => dir && dir !== root && file.startsWith(dir + sep))
+			)
+				continue
 			const source = relative(root, file)
 			if (isAbsolute(source) || source === '..' || source.startsWith(`..${sep}`))
 				throw new Error(`[pluxel:targets] Public source export escapes its package: ${subpath}`)
+			watch(file)
 			const physical = realpathSync(file)
 			const entry = entries.get(physical)
 			if (entry) {
@@ -304,5 +351,9 @@ export function analyzePluginTargets(
 		}
 	}
 	for (const entry of entries.values()) visit(entry, [relative(root, entry.file)])
-	return { compatibleTargets: hostTargets.filter((target) => !excluded.has(target)), witnesses }
+	return {
+		compatibleTargets: hostTargets.filter((target) => !excluded.has(target)),
+		witnesses,
+		companionEntries: companion ? new Set(entries.keys()) : undefined,
+	}
 }

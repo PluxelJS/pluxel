@@ -1,16 +1,11 @@
-import {
-	authoringBinding,
-	findPluginMarker,
-	importsOf,
-	topLevelClasses,
-} from './plugin-authoring.ts'
+import { authoringClass, indexAuthoringModule, type Binding } from './plugin-authoring.ts'
 import {
 	getNodeArrayField,
 	getNodeField,
 	getStaticPropertyName,
-	isNodeLike,
 	unwrapExpression,
-	walkNode,
+	visitAst,
+	type VisitorKeys,
 } from './workspace/oxlint/shared/ast.ts'
 import type { OxNode } from './workspace/oxlint/types.ts'
 
@@ -66,8 +61,8 @@ const nonObjectFactories = new Set([
 
 function nonObjectSchema(
 	value: OxNode,
-	imports: ReturnType<typeof importsOf>,
-	constants: Map<string, OxNode>,
+	imports: ReadonlyMap<string, Binding>,
+	constants: ReadonlyMap<string, OxNode>,
 ): boolean {
 	let schema = unwrapExpression(value)
 	const seen = new Set<string>()
@@ -90,7 +85,7 @@ function nonObjectSchema(
 	return name !== null && nonObjectFactories.has(name)
 }
 
-type ConfigIssue = {
+export type ConfigIssue = {
 	node: OxNode
 	id: 'topLevel' | 'privateField' | 'nonObject' | 'multiple'
 	message: string
@@ -103,80 +98,88 @@ type ConfigField = {
 	schema: OxNode
 }
 
-/** Structural declaration facts shared by Oxlint, source inspection and config lowering. */
-export function analyzeConfigDeclarations(
-	program: OxNode,
-	visitorKeys: Readonly<Record<string, readonly string[]>>,
-) {
-	const imports = importsOf(program)
-	const topLevel = new Set(topLevelClasses(program))
-	const constants = new Map<string, OxNode>()
-	for (const statement of getNodeArrayField(program, 'body')) {
-		const decl =
-			statement.type === 'ExportNamedDeclaration'
-				? getNodeField(statement, 'declaration')
-				: statement
-		if (decl?.type !== 'VariableDeclaration' || decl.kind !== 'const') continue
-		for (const item of getNodeArrayField(decl, 'declarations')) {
-			const name = getStaticPropertyName(item.id)
-			if (name && isNodeLike(item.init)) constants.set(name, item.init)
-		}
-	}
+type ConfigDeclarations = {
+	readonly fields: readonly ConfigField[]
+	readonly issues: readonly ConfigIssue[]
+}
 
+const declarationsByProgram = new WeakMap<OxNode, ConfigDeclarations>()
+const configFieldsByBody = new WeakMap<
+	OxNode,
+	{
+		calls: ReadonlyMap<OxNode, OxNode>
+		names: ReadonlyMap<string, OxNode>
+	}
+>()
+
+/** Class-local config fields, shared by declaration, read and default checks. */
+export function configFieldsOf(body: OxNode) {
+	const cached = configFieldsByBody.get(body)
+	if (cached) return cached
+	const calls = new Map<OxNode, OxNode>()
+	const names = new Map<string, OxNode>()
+	for (const member of getNodeArrayField(body, 'body')) {
+		if (member.type !== 'PropertyDefinition') continue
+		const call = configUse(member.value)
+		if (!call) continue
+		calls.set(member, call)
+		const name = getStaticPropertyName(member.key, Boolean(member.computed))
+		if (name) names.set(name, member)
+	}
+	const facts = { calls, names }
+	configFieldsByBody.set(body, facts)
+	return facts
+}
+
+/** Locate a class member's value subtree, excluding its key and decorators. */
+export function classValueSite(node: OxNode, ancestors: readonly OxNode[]) {
+	for (let index = ancestors.length - 1; index >= 1; index--) {
+		const body = ancestors[index]!
+		if (body.type === 'ClassDeclaration' || body.type === 'ClassExpression') return undefined
+		if (body.type !== 'ClassBody') continue
+		const owner = ancestors[index - 1]!
+		const member = ancestors[index + 1]
+		if (!member) return undefined
+		const value = getNodeField(member, 'value')
+		const rootIndex = value ? index + 2 : index + 1
+		const root = ancestors[rootIndex] ?? node
+		if (root !== (value ?? member)) return undefined
+		return { owner, body, member, root, rootIndex, classIndex: index - 1 }
+	}
+	return undefined
+}
+
+/** Attach declaration collection to an existing traversal. Commit only after it finishes. */
+export function collectConfigDeclarations(program: OxNode) {
+	const cached = declarationsByProgram.get(program)
+	if (cached) return { result: cached }
 	const fields: ConfigField[] = []
 	const issues: ConfigIssue[] = []
-	walkNode(program, visitorKeys, (owner) => {
-		if (owner.type !== 'ClassDeclaration' && owner.type !== 'ClassExpression') return
-		const className = getStaticPropertyName(owner.id)
+	const result = { fields, issues }
+	const { imports, constants, classSet } = indexAuthoringModule(program)
+
+	function inspectClass(owner: OxNode, ancestors: readonly OxNode[]) {
 		const body = getNodeField(owner, 'body')
 		if (!body) return
-		const base = getNodeField(owner, 'superClass')
-		const target = findPluginMarker(owner, imports)
-			? 'plugin'
-			: authoringBinding(base, 'PluginPart', imports)
-				? 'part'
-				: undefined
-		const frameworkClass = target || authoringBinding(base, 'BasePlugin', imports)
-		const declared: OxNode[] = []
-		for (const member of getNodeArrayField(body, 'body')) {
-			const field = member.type === 'PropertyDefinition'
-			const direct = field && configUse(member.value)
-			const root = getNodeField(member, 'value') ?? member
-			if (frameworkClass) {
-				walkNode(root, visitorKeys, (node): false | void => {
-					// Arrows retain the class receiver. Nested classes and ordinary functions own theirs.
-					if (
-						node.type === 'ClassExpression' ||
-						node.type === 'ClassDeclaration' ||
-						node.type === 'FunctionDeclaration' ||
-						(node.type === 'FunctionExpression' &&
-							!(node === root && member.type === 'MethodDefinition'))
-					)
-						return false
-					if (node !== direct && node.type === 'CallExpression' && configUse(node))
-						issues.push({
-							node,
-							id: 'topLevel',
-							message: 'configs.use(ObjectSchema) must directly initialize an instance field.',
-						})
-				})
-			}
-			if (!direct) continue
-			declared.push(member)
-			if (!topLevel.has(owner) || !className || !target || owner.abstract || owner.declare) {
+		const { calls } = configFieldsOf(body)
+		if (calls.size === 0) return
+		const { marker, part } = authoringClass(program, owner, ancestors)
+		const target = marker ? 'plugin' : part ? 'part' : undefined
+		const className = getStaticPropertyName(owner.id)
+		for (const [member, call] of calls) {
+			if (!classSet.has(owner) || !className || !target || owner.abstract || owner.declare)
 				issues.push({
-					node: direct,
+					node: call,
 					id: 'topLevel',
 					message: `${className ?? 'Class'} declares config but is not a concrete @Plugin or PluginPart declared at module top level.`,
 				})
-			}
 			if (member.static)
 				issues.push({
 					node: member,
 					id: 'topLevel',
 					message: 'configs.use(ObjectSchema) must initialize an instance field.',
 				})
-			const fieldName = getStaticPropertyName(member.key, !!member.computed)
+			const fieldName = getStaticPropertyName(member.key, Boolean(member.computed))
 			if (getNodeField(member, 'key')?.type === 'PrivateIdentifier')
 				issues.push({
 					node: member,
@@ -190,11 +193,11 @@ export function analyzeConfigDeclarations(
 					id: 'topLevel',
 					message: 'The config field name must be static.',
 				})
-			const args = getNodeArrayField(direct, 'arguments')
+			const args = getNodeArrayField(call, 'arguments')
 			const schema = args[0]
 			if (args.length !== 1 || !schema || schema.type === 'SpreadElement') {
 				issues.push({
-					node: direct,
+					node: call,
 					id: 'nonObject',
 					message: 'Expected configs.use(ObjectSchema) with one schema argument.',
 				})
@@ -210,13 +213,66 @@ export function analyzeConfigDeclarations(
 			if (className && target && fieldName)
 				fields.push({ className, target, member, fieldName, schema })
 		}
-		if (declared.length > 1)
-			for (const node of declared)
+		if (calls.size > 1)
+			for (const node of calls.keys())
 				issues.push({
 					node,
 					id: 'multiple',
-					message: `${className ?? 'Class'} declares ${declared.length} configs.use() fields. Each Plugin or PluginPart may declare at most one ObjectSchema.`,
+					message: `${className ?? 'Class'} declares ${calls.size} configs.use() fields. Each Plugin or PluginPart may declare at most one ObjectSchema.`,
 				})
-	})
-	return { fields, issues }
+	}
+
+	function inspectCall(node: OxNode, ancestors: readonly OxNode[]) {
+		if (!configUse(node)) return
+		const site = classValueSite(node, ancestors)
+		if (!site || configFieldsOf(site.body).calls.get(site.member) === node) return
+		for (let index = site.rootIndex; index < ancestors.length; index++) {
+			const ancestor = ancestors[index]!
+			// Arrows retain the class receiver. A regular local function owns its receiver.
+			if (
+				ancestor.type === 'FunctionDeclaration' ||
+				(ancestor.type === 'FunctionExpression' &&
+					!(ancestor === site.root && site.member.type === 'MethodDefinition'))
+			)
+				return
+		}
+		const { marker, part, base } = authoringClass(
+			program,
+			site.owner,
+			ancestors.slice(0, site.classIndex),
+		)
+		if (!marker && !part && !base) return
+		issues.push({
+			node,
+			id: 'topLevel',
+			message: 'configs.use(ObjectSchema) must directly initialize an instance field.',
+		})
+	}
+
+	return {
+		result,
+		visit(node: OxNode, ancestors: readonly OxNode[]) {
+			if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression')
+				inspectClass(node, ancestors)
+			else if (node.type === 'CallExpression') inspectCall(node, ancestors)
+		},
+		finish() {
+			declarationsByProgram.set(program, result)
+		},
+	}
+}
+
+/** Structural declaration facts shared by authoring checks, source inspection and config lowering. */
+export function analyzeConfigDeclarations(
+	program: OxNode,
+	visitorKeys: VisitorKeys,
+): ConfigDeclarations {
+	const analysis = collectConfigDeclarations(program)
+	if (analysis.visit) {
+		const ancestors: OxNode[] = []
+		const visit = analysis.visit
+		visitAst(program, visitorKeys, ancestors, (node) => visit(node, ancestors))
+		analysis.finish()
+	}
+	return analysis.result
 }

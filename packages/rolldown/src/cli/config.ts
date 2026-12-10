@@ -1,5 +1,5 @@
 import { access } from 'node:fs/promises'
-import { resolve } from 'pathe'
+import { dirname, resolve } from 'pathe'
 import { resolvePackageJsonPath } from './package-json'
 import type { BuildRuntimeConfig } from './types'
 
@@ -21,8 +21,8 @@ export interface BuildCommandArgsShape {
 export async function resolveBuildContext(
 	values: BuildCommandArgsShape,
 ): Promise<BuildRuntimeConfig> {
-	const projectRoot = process.cwd()
-	const packageJsonPath = await resolveProjectPackageJsonPath(projectRoot)
+	const packageJsonPath = await resolveProjectPackageJsonPath(process.cwd())
+	const projectRoot = dirname(packageJsonPath)
 	const tsdownConfigPath = await discoverDefaultTsdownConfig(projectRoot)
 
 	const context: BuildRuntimeConfig = {

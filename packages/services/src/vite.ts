@@ -16,7 +16,7 @@ export function vitePreset(options: HostViteOptions): PluginOption[] {
 		{
 			...perEnvironmentPlugin('pluxel:database-source', async (environment) => {
 				if (environment.name !== HOST_VITE_ENVIRONMENT) return false
-				const { databaseSourceVitePlugin } = await import('@pluxel/rolldown/vite')
+				const { databaseSourceVitePlugin } = await import('@pluxel/rolldown/internal/vite-database')
 				return databaseSourceVitePlugin({ root: environment.config.root })
 			}),
 			enforce: 'pre',

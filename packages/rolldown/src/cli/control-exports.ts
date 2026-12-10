@@ -16,6 +16,20 @@ export const controlEntry = (directory: string) => ({
 	default: `${directory}/index.mjs`,
 })
 
+export function assertPluginControlExports(
+	pkg: WorkspacePackageJson,
+	expected?: ReturnType<typeof controlEntry>,
+): void {
+	const marker = (pkg.pluxel as { control?: unknown } | undefined)?.control
+	assertControlExport(pkg.exports, marker, 'exports', expected)
+	assertControlExport(
+		(pkg.publishConfig as { exports?: unknown } | undefined)?.exports,
+		marker,
+		'publishConfig.exports',
+		expected,
+	)
+}
+
 function controlDirectory(manifest: unknown): string | undefined {
 	if (
 		typeof manifest !== 'string' ||

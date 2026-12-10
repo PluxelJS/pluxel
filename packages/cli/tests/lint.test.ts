@@ -54,6 +54,16 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		'consumer/example/package.json': '{}',
 		'consumer/example/index.ts': source,
 		'external/index.ts': source,
+		'.gitignore': '/consumer/lib/from-parent.ts\n',
+		'consumer/.gitignore': '*.ignored.ts\n!lib/reincluded.ignored.ts\n',
+		'consumer/lib/local/.gitignore': '/ignored-here.ts\n',
+		'consumer/lib/local/ignored-here.ts': source,
+		'consumer/lib/excluded.ignored.ts': source,
+		'consumer/lib/reincluded.ignored.ts':
+			"import { BasePlugin } from '@pluxel/core'; export class Kept extends BasePlugin {}",
+		'consumer/lib/from-parent.ts': source,
+		'consumer/lib/deliberate.typecheck.ts': source,
+		'consumer/lib/fixture.d.ts': 'export const doesNotParse =',
 		'consumer/output/bundle.js':
 			'import { BasePlugin } from "@pluxel/core"; class Generated extends BasePlugin {}',
 	})
@@ -80,6 +90,15 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	expect(await read('example/index.ts')).toBe(source)
 	expect(await readFile(join(tree.path, 'external/index.ts'), 'utf8')).toBe(source)
 	expect(await read('output/bundle.js')).not.toContain('@Plugin')
+	expect(await read('lib/reincluded.ignored.ts')).toContain('@Plugin()')
+	for (const file of [
+		'lib/deliberate.typecheck.ts',
+		'lib/excluded.ignored.ts',
+		'lib/from-parent.ts',
+		'lib/local/ignored-here.ts',
+	])
+		expect(await read(file)).toBe(source)
+
 	const fixed = await read('package.json')
 	expect(JSON.parse(fixed)).toEqual({
 		...manifest,

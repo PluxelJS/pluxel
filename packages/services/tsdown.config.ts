@@ -1,16 +1,8 @@
 import { pluginPackage } from '@pluxel/rolldown/build'
 import { defineConfig } from 'vite-plus/pack'
 
-const pluginBuild = pluginPackage({
-	root: import.meta.dirname,
-	packageMetadata: {
-		packageJsonPath: `${import.meta.dirname}/package.json`,
-		log: console.log,
-	},
-})
-
 export default defineConfig({
-	...pluginBuild,
+	...pluginPackage({ root: import.meta.dirname }),
 	deps: {
 		// Keep the namespace target as an ESM module for consumer-side member tree shaking.
 		neverBundle: [/^@pluxel\//, './permissions/define.mjs'],

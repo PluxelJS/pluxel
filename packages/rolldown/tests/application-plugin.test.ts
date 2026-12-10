@@ -64,6 +64,47 @@ describe('tsdown application plugin', () => {
 	})
 })
 
+it.each(['standalone', 'modules'] as const)(
+	'rejects invalid Plugin source in %s delivery without a lint config',
+	async (delivery) => {
+		const { build } = await import('vite-plus/pack')
+		await using fixture = await createDiskFixture({
+			'package.json': JSON.stringify({ name: 'authoring-application', type: 'module' }),
+			'app.ts': `
+import { BasePlugin, Plugin as Mark } from '@pluxel/core'
+import { defineHostApplication, plugin } from '@pluxel/host'
+
+@Mark()
+export class Orders extends BasePlugin {
+  init() {
+    // oxlint-disable-next-line pluxel/plugin-no-process-exit
+    process.exit(1)
+  }
+}
+
+export default defineHostApplication(() => ({ plugins: [plugin(Orders)] }))
+`,
+		})
+		const scope = join(fixture.path, 'node_modules/@pluxel')
+		await mkdir(scope, { recursive: true })
+		for (const name of ['core', 'host']) {
+			await symlink(
+				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
+				join(scope, name),
+				'dir',
+			)
+		}
+		await expect(
+			build({
+				cwd: fixture.path,
+				entry: './app.ts',
+				config: false,
+				plugins: [pluxel({ delivery, variant: 'headless' })],
+			}),
+		).rejects.toThrow(/pluxel\/plugin-no-process-exit/)
+	},
+)
+
 it.each([
 	['pglite', 'pglite', '@electric-sql/pglite', 'pg'],
 	['nodePostgres', 'node-postgres', 'pg', '@electric-sql/pglite'],
@@ -78,7 +119,7 @@ import { ${driver} } from '@pluxel/services/pg/${entry}'
 export default defineHostApplication(() => ({ services: [postgres(${driver}())] }))`,
 			'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
 import { pluxel } from '@pluxel/rolldown'
-await build({ entry: 'app.ts', plugins: [pluxel({ variant: 'headless', lint: false })], config: false })`,
+await build({ entry: 'app.ts', plugins: [pluxel({ variant: 'headless' })], config: false })`,
 		})
 		const scope = join(fixture.path, 'node_modules/@pluxel')
 		await mkdir(scope, { recursive: true })
@@ -135,7 +176,7 @@ export default defineHostApplication(() => ({
 		}),
 		'build.mjs': `import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
 import { pluxel } from '@pluxel/rolldown'
-await build({entry:'app.ts', plugins:[pluxel({variant:'headless',lint:false})], config:false})`,
+await build({entry:'app.ts', plugins:[pluxel({variant:'headless'})], config:false})`,
 	})
 	const modules = join(fixture.path, 'node_modules')
 	await mkdir(join(modules, '@pluxel'), { recursive: true })
@@ -201,7 +242,7 @@ export default defineHostApplication(async ({env}) => {
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
 import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({variant:'headless',lint:false})],config:false});`,
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), script], {
 			timeout: 30000,
@@ -277,7 +318,7 @@ export default defineHostApplication(() => {
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
 import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless',lint:false})],config:false});`,
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false});`,
 		)
 		const built = await promisify(execFile)(
 			process.execPath,
@@ -362,7 +403,7 @@ export default defineHostApplication(() => ({
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
 import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless',lint:false})],config:false});`,
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), script], {
 			timeout: 30000,

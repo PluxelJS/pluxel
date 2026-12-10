@@ -5,6 +5,7 @@ export function bindingNames(node: AstNode | undefined, names = new Set<string>(
 	const name = readIdentifier(node)
 	if (name) names.add(name)
 	else if (node.type === 'AssignmentPattern') bindingNames(node.left as AstNode, names)
+	else if (node.type === 'TSParameterProperty') bindingNames(node.parameter as AstNode, names)
 	else if (node.type === 'RestElement') bindingNames(node.argument as AstNode, names)
 	else if (node.type === 'ArrayPattern')
 		nodes(node.elements).forEach((item) => bindingNames(item as AstNode, names))
@@ -60,7 +61,8 @@ export function isFunctionOrClass(node: AstNode): boolean {
 }
 
 export function astChildren(node: AstNode): AstNode[] {
-	return Object.values(node).flatMap((value) => {
+	return Object.entries(node).flatMap(([key, value]) => {
+		if (key === 'parent') return []
 		const values = Array.isArray(value) ? value : [value]
 		return values.filter((item): item is AstNode =>
 			Boolean(item && typeof item === 'object' && 'type' in item),

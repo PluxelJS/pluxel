@@ -28,7 +28,6 @@ export async function createModulesApplicationConfig(options: {
 	variant?: 'headless' | 'workbench'
 	minify?: boolean
 	sourcemap?: boolean
-	lint?: boolean
 	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 }): Promise<UserConfig> {
 	const root = resolve(options.cwd ?? process.cwd())
@@ -36,7 +35,6 @@ export async function createModulesApplicationConfig(options: {
 	const outDir = resolve(root, options.outDir ?? 'dist')
 	const pipeline = createPluginBuildPipeline({
 		root,
-		lint: options.lint,
 		commandSdk: options.commandSdk,
 		artifactBuildDir: relative(root, outDir),
 		workbench:

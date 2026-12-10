@@ -9,15 +9,8 @@ const require = createRequire(import.meta.url)
 function examplePlugins(): Plugin[] {
 	// Task discovery precedes compiler artifacts. Fumapress invokes this factory after
 	// closing its config module runner, so use Node's ESM-capable loader here.
-	const { configSourcePlugin, createPluginSemanticsPlugin } =
-		require('@pluxel/rolldown/plugins') as typeof import('@pluxel/rolldown/plugins')
-	return [
-		exampleThemeVariants(),
-		createPluginSemanticsPlugin({
-			root: fileURLToPath(new URL('.', import.meta.url)),
-		}).plugin,
-		configSourcePlugin(),
-	] as Plugin[]
+	const { pluxel } = require('@pluxel/rolldown/vite') as typeof import('@pluxel/rolldown/vite')
+	return [exampleThemeVariants(), ...pluxel()]
 }
 
 function bundleModernMonacoTypeScriptWorker(): Plugin {

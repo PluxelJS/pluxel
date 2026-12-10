@@ -1,169 +1,271 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { build, createServer } from 'vite'
-import { describe, expect, it, vi } from 'vitest'
-import {
-	pluginSourceVitePlugins,
-	createPluginSourceVitePipeline,
-	type PluginSourceVitePluginsOptions,
-} from '../../src/vite/plugin-source.ts'
+import { writeFile } from 'node:fs/promises'
+import { runInNewContext } from 'node:vm'
+import { createFixture } from 'fs-fixture'
+import { build, createServer, resolveConfig } from 'vite'
+import { expect, it } from 'vitest'
+import { pluxel } from '../../src/vite/plugin-source.ts'
 
-type PluginSourceConfig = Readonly<{
-	server?: Readonly<{
-		watch?: Readonly<{ ignored?: readonly string[] }>
-	}>
-}>
-
-function pluginSourceConfig(
-	options: PluginSourceVitePluginsOptions = {},
-	input: { server?: { watch?: null } } = {},
-): PluginSourceConfig {
-	const plugins = pluginSourceVitePlugins({
-		...options,
-		lintGuard: false,
-		configSource: false,
-	}) as unknown as Array<{
-		name?: string
-		config?: (config: typeof input) => PluginSourceConfig
-	}>
-	const plugin = plugins.find((candidate) => candidate.name === 'pluxel:plugin-source')
-	if (!plugin?.config) throw new Error('plugin source config plugin was not created')
-	return plugin.config(input)
+const fixtureCore = {
+	'package.json': JSON.stringify({
+		name: '@pluxel/core',
+		type: 'module',
+		exports: { '.': './index.mjs', './toolchain': './toolchain.mjs' },
+	}),
+	'index.mjs': `
+		export class BasePlugin {}
+		export const Plugin = () => (_plugin, context) => {
+			if (context !== undefined) throw new Error('Expected a legacy decorator')
+		}
+	`,
+	'toolchain.mjs': `
+		export const __setPluginDefinition = (_, facts) => { globalThis.fixtureDefinition = facts }
+	`,
 }
 
-describe('Pluxel Plugin source Vite watcher policy', () => {
-	it('ignores generated files by default while preserving an explicitly disabled watcher', () => {
-		expect(pluginSourceConfig()).toMatchObject({
-			server: { watch: { ignored: ['**/.pluxel/**'] } },
-		})
-		expect(pluginSourceConfig({}, { server: { watch: null } })).not.toHaveProperty('server')
-	})
+it('ignores generated files while preserving an explicitly disabled watcher', async () => {
+	const watch = await resolveConfig({ configFile: false, plugins: [pluxel()] }, 'serve')
+	expect(watch.server.watch).toMatchObject({ ignored: ['**/.pluxel/**'] })
+	const off = await resolveConfig(
+		{ configFile: false, plugins: [pluxel()], server: { watch: null } },
+		'serve',
+	)
+	expect(off.server.watch).toBeNull()
 })
 
-it.each(['development', 'distribution'] as const)(
-	'keeps browser, SSR and production exports distinct in %s mode',
-	async (packageMode) => {
-		const root = await mkdtemp(join(tmpdir(), 'pluxel-vite-conditions-'))
-		const packageRoot = join(root, 'node_modules', 'conditional-package')
-		try {
-			await mkdir(packageRoot, { recursive: true })
-			await writeFile(
-				join(packageRoot, 'package.json'),
-				JSON.stringify({
+it('validates the environment list against Vite config', async () => {
+	expect(() => pluxel({ environments: [] })).toThrow('at least one Vite environment')
+	await expect(
+		resolveConfig({ configFile: false, plugins: [pluxel({ environments: ['missing'] })] }, 'serve'),
+	).rejects.toThrow(/Unknown Vite environments missing.*client.*ssr/)
+})
+
+it('checks only the selected dev graph and maps a diagnostic to author source', async () => {
+	await using fixture = await createFixture({
+		'entry.ts': [
+			"import { BasePlugin } from '@pluxel/core'",
+			'// #if VITE_ALLOW_DECLARATION',
+			'export class Missing extends BasePlugin {}',
+			'// #endif',
+		].join('\n'),
+		'.env.probe': 'VITE_ALLOW_DECLARATION=true\n',
+		node_modules: { '@pluxel': { core: fixtureCore } },
+	})
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		mode: 'probe',
+		logLevel: 'silent',
+		optimizeDeps: { noDiscovery: true },
+		server: { middlewareMode: true, watch: null },
+		plugins: [pluxel({ environments: ['client'] })],
+	})
+	try {
+		// A deliberate violation is kept in the transform by the environment-aware preprocessor.
+		await expect(server.environments.client.transformRequest('/entry.ts')).rejects.toMatchObject({
+			message: expect.stringContaining('[pluxel/plugin-base-class-requires-plugin-registration]'),
+			loc: expect.objectContaining({ line: 3 }),
+		})
+		await expect(server.environments.ssr.transformRequest('/entry.ts')).resolves.toMatchObject({
+			code: expect.stringContaining('class Missing'),
+		})
+	} finally {
+		await server.close()
+	}
+})
+
+it('honors Vite resolver conditions and supports aliases for browser builtins', async () => {
+	await using fixture = await createFixture({
+		'entry.js': "export { value } from 'conditional-package'; export { portable } from 'node:path'",
+		'browser-path.js': "export const portable = 'browser-alias'",
+		node_modules: {
+			'conditional-package': {
+				'package.json': JSON.stringify({
 					name: 'conditional-package',
 					type: 'module',
-					exports: {
-						'.': {
-							node: './node.js',
-							development: './development.js',
-							default: './browser.js',
-						},
-						'./source': { '@pluxel/source': './source.js', default: './browser.js' },
-					},
+					exports: { workerd: './worker.js', default: './browser.js' },
 				}),
-			)
-			await writeFile(join(packageRoot, 'node.js'), "export { createRequire } from 'node:module'")
-			await writeFile(
-				join(packageRoot, 'development.js'),
-				"export const marker = 'browser-development'",
-			)
-			await writeFile(join(packageRoot, 'browser.js'), "export const marker = 'browser-production'")
-			await writeFile(join(packageRoot, 'source.js'), "export const marker = 'pluxel-source'")
-			await writeFile(
-				join(root, 'entry.js'),
-				"export { marker } from 'conditional-package'; export { marker as sourceMarker } from 'conditional-package/source'",
-			)
-			const config = {
-				root,
-				configFile: false as const,
-				logLevel: 'silent' as const,
-				optimizeDeps: { noDiscovery: true },
-				plugins: pluginSourceVitePlugins({ packageMode, lintGuard: false, configSource: false }),
-			}
-			vi.stubEnv('NODE_ENV', 'development')
-			const server = await createServer({
-				...config,
-				server: { middlewareMode: true, watch: null },
-			})
-			try {
-				const browser = await server.environments.client!.pluginContainer.resolveId(
-					'conditional-package',
-					join(root, 'entry.js'),
-				)
-				expect(browser?.id).toBe(join(packageRoot, 'development.js'))
-				const node = await server.ssrLoadModule('conditional-package')
-				expect(node.createRequire).toBeTypeOf('function')
-			} finally {
-				await server.close()
-			}
-			vi.stubEnv('NODE_ENV', 'production')
-			const output = await build({
-				...config,
-				build: {
-					write: false,
-					minify: false,
-					lib: { entry: join(root, 'entry.js'), formats: ['es'] },
-				},
-			})
-			const outputs = Array.isArray(output) ? output : [output]
-			const code = outputs
-				.flatMap((result) => {
-					if (!('output' in result)) throw new Error('Expected an immediate Vite build result')
-					return result.output
-				})
-				.filter((chunk) => chunk.type === 'chunk')
-				.map((chunk) => chunk.code)
-				.join('\n')
-			expect(code).toContain('browser-production')
-			expect(code).not.toContain('browser-development')
-			expect(code.includes('pluxel-source')).toBe(packageMode === 'development')
-		} finally {
-			vi.unstubAllEnvs()
-			await rm(root, { recursive: true, force: true })
-		}
-	},
-)
-
-it('uses resolved Vite mode variables in environment-scoped preprocessing', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'pluxel-vite-preprocessor-'))
-	try {
-		await writeFile(join(root, '.env.probe'), 'VITE_PLUXEL_PREPROCESS_PROBE=true\n')
-		await writeFile(
-			join(root, 'entry.js'),
-			[
-				'// #if VITE_PLUXEL_PREPROCESS_PROBE',
-				"export const marker = 'configured-branch'",
-				'// #else',
-				"export const marker = 'unconfigured-branch'",
-				'// #endif',
-			].join('\n'),
-		)
-		const pipeline = createPluginSourceVitePipeline({ root, lintGuard: false, configSource: false })
-		const output = await build({
-			root,
-			configFile: false,
-			mode: 'probe',
-			logLevel: 'silent',
-			plugins: [...pipeline.plugins],
-			build: {
-				write: false,
-				minify: false,
-				lib: { entry: join(root, 'entry.js'), formats: ['es'] },
+				'worker.js': "export const value = 'native-workerd'",
+				'browser.js': "export const value = 'browser-default'",
 			},
-		})
-		const outputs = Array.isArray(output) ? output : [output]
-		const code = outputs
-			.flatMap((result) => {
-				if (!('output' in result)) throw new Error('Expected an immediate Vite build result')
-				return result.output
-			})
-			.filter((chunk) => chunk.type === 'chunk')
-			.map((chunk) => chunk.code)
-			.join('\n')
-		expect(code).toContain('configured-branch')
-		expect(code).not.toContain('unconfigured-branch')
+		},
+	})
+	const output = await build({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		plugins: [pluxel()],
+		resolve: {
+			conditions: ['workerd'],
+			alias: { 'node:path': fixture.getPath('browser-path.js') },
+		},
+		build: {
+			write: false,
+			minify: false,
+			lib: { entry: 'entry.js', formats: ['es'] },
+		},
+	})
+	const bundle = Array.isArray(output) ? output[0] : output
+	if (!bundle || !('output' in bundle)) throw new Error('Expected a Vite build result')
+	const entry = bundle.output.filter((item) => item.type === 'chunk').find((item) => item.isEntry)
+	expect(entry?.code).toContain('native-workerd')
+	expect(entry?.code).toContain('browser-alias')
+})
+
+it('applies Plugin identities from a manifest resolved relative to the Vite project', async () => {
+	await using fixture = await createFixture({
+		'author/package.json': JSON.stringify({
+			name: 'fixture-author',
+			type: 'module',
+			exports: { '.': './plugin.ts' },
+		}),
+		'author/plugin.ts': `
+			import { BasePlugin, Plugin } from '@pluxel/core'
+			@Plugin() export class Owner extends BasePlugin {}
+		`,
+		node_modules: { '@pluxel': { core: fixtureCore } },
+	})
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		optimizeDeps: { noDiscovery: true },
+		server: { middlewareMode: true, watch: null },
+		environments: { edge: { consumer: 'server' } },
+		plugins: [
+			pluxel({ packageJsonPath: './author/package.json', environments: ['client', 'edge'] }),
+		],
+	})
+	try {
+		for (const environment of [server.environments.client, server.environments.edge]) {
+			const module = await environment.transformRequest('/author/plugin.ts')
+			expect(module?.code).toContain('package-root')
+			expect(module?.code).toContain('fixture-author')
+		}
 	} finally {
-		await rm(root, { recursive: true, force: true })
+		await server.close()
+	}
+})
+
+it('checks a Dedicated Worker in its own registration and preserves its target diagnostics', async () => {
+	await using fixture = await createFixture({
+		'index.html': '<script type="module" src="./main.ts"></script>',
+		'main.ts': "new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })",
+		'worker.ts':
+			"import { BasePlugin } from '@pluxel/core'; export class Missing extends BasePlugin {}",
+		node_modules: {
+			'@pluxel': { core: fixtureCore },
+			'node-only': {
+				'package.json': JSON.stringify({
+					name: 'node-only',
+					type: 'module',
+					exports: './index.mjs',
+					pluxel: { targets: ['node'] },
+				}),
+				'index.mjs': 'export const marker = "node"',
+			},
+		},
+	})
+	const inline = {
+		root: fixture.path,
+		configFile: false as const,
+		logLevel: 'silent' as const,
+		build: { write: false, minify: false },
+	}
+	await expect(build({ ...inline, plugins: [pluxel()] })).resolves.toBeDefined()
+
+	const worker = { format: 'es' as const, plugins: () => [pluxel({ target: 'embedded' })] }
+
+	await writeFile(
+		fixture.getPath('worker.ts'),
+		"import { marker } from 'node-only'; console.log(marker)",
+	)
+	await expect(build({ ...inline, worker })).rejects.toThrow(
+		/\[pluxel:targets\] embedded: node-only.*\n.*worker\.ts → /,
+	)
+
+	await writeFile(
+		fixture.getPath('worker.ts'),
+		`import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class Embedded extends BasePlugin {}`,
+	)
+	const output = await build({ ...inline, worker })
+	const bundle = Array.isArray(output) ? output[0] : output
+	if (!bundle || !('output' in bundle)) throw new Error('Expected a Vite build result')
+	const result = bundle.output
+		.filter((item) => item.type === 'asset')
+		.find((item) => /worker-.*\.js$/.test(item.fileName))
+	expect(result?.source).toBeTypeOf('string')
+	const sandbox: { fixtureDefinition?: unknown } = {}
+	runInNewContext(String(result?.source), sandbox)
+	expect(sandbox.fixtureDefinition).toMatchObject({ definition: { exportName: 'Embedded' } })
+
+	await writeFile(
+		fixture.getPath('worker.ts'),
+		"import { BasePlugin } from '@pluxel/core'; export class Missing extends BasePlugin {}",
+	)
+	await expect(build({ ...inline, worker })).rejects.toThrow(
+		'[pluxel/plugin-base-class-requires-plugin-registration]',
+	)
+})
+
+it('rechecks a failed external graph and observes manifest updates in dev', async () => {
+	await using fixture = await createFixture({
+		'entry.ts': "export { value } from 'wrapper'",
+		node_modules: {
+			wrapper: {
+				'package.json': JSON.stringify({
+					name: 'wrapper',
+					type: 'module',
+					exports: './index.mjs',
+				}),
+				'index.mjs': "export { value } from 'target-library'",
+			},
+			'target-library': {
+				'package.json': JSON.stringify({
+					name: 'target-library',
+					type: 'module',
+					exports: './index.mjs',
+					pluxel: { targets: ['node'] },
+				}),
+				'index.mjs': 'export const value = 1',
+			},
+		},
+	})
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true, watch: null },
+		plugins: [
+			pluxel({ environments: ['ssr'], target: 'cloudflare' }),
+			{
+				name: 'test:external-wrapper',
+				enforce: 'pre',
+				resolveId(source) {
+					return source === 'wrapper' ? { id: source, external: true } : null
+				},
+			},
+		],
+	})
+	try {
+		const { pluginContainer } = server.environments.ssr
+		const resolve = () => pluginContainer.resolveId('wrapper', fixture.getPath('entry.ts'))
+		await expect(resolve()).rejects.toThrow(/\[pluxel:targets\] cloudflare: target-library/)
+		await expect(resolve()).rejects.toThrow(/\[pluxel:targets\] cloudflare: target-library/)
+		const manifest = fixture.getPath('node_modules/target-library/package.json')
+		expect(pluginContainer.watchFiles.has(manifest)).toBe(true)
+		await writeFile(
+			manifest,
+			JSON.stringify({
+				name: 'target-library',
+				type: 'module',
+				exports: './index.mjs',
+				pluxel: { targets: ['cloudflare'] },
+			}),
+		)
+		await pluginContainer.watchChange(manifest, { event: 'update' })
+		await expect(resolve()).resolves.toMatchObject({ external: true })
+	} finally {
+		await server.close()
 	}
 })

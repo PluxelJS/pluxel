@@ -1,72 +1,19 @@
 import {
+	authoringClass,
+	constructorParameters,
 	constructorTypeName,
-	topLevelClasses,
-	importsOf,
-	findPluginMarker,
+	isModuleBindingVisible,
 } from '../../../plugin-authoring.ts'
 import { pluginBindingRules } from './plugin-bindings.ts'
-import {
-	getNodeArrayField,
-	getNodeField,
-	getStaticPropertyName,
-	isNodeLike,
-	unwrapExpression,
-} from '../shared/ast.ts'
-import { createRule, report } from '../shared/rule.ts'
-import type { OxNode, OxRule } from '../types.ts'
-
-function decoratorName(node: unknown): string | null {
-	if (!isNodeLike(node)) return null
-	const expression = unwrapExpression(node.expression)
-	if (!expression) return null
-	const callee =
-		expression.type === 'CallExpression' ? unwrapExpression(expression.callee) : expression
-	if (callee?.type === 'Identifier' && typeof callee.name === 'string') return callee.name
-	if (callee?.type !== 'MemberExpression') return null
-	return getStaticPropertyName(callee.property, Boolean(callee.computed))
-}
-
-function isPluginClass(node: unknown): node is OxNode {
-	return (
-		isNodeLike(node) &&
-		(node.type === 'ClassDeclaration' || node.type === 'ClassExpression') &&
-		Array.isArray(node.decorators) &&
-		node.decorators.some((decorator) => decoratorName(decorator) === 'Plugin')
-	)
-}
-
-function className(node: OxNode): string {
-	const id = getNodeField(node, 'id')
-	return id?.type === 'Identifier' && typeof id.name === 'string' ? id.name : '<anonymous>'
-}
-
-function isAbstract(node: OxNode): boolean {
-	return node.abstract === true
-}
-
-function directPluginBase(node: OxNode): boolean {
-	const base = unwrapExpression(node.superClass)
-	if (base?.type === 'Identifier') return base.name === 'BasePlugin'
-	if (base?.type !== 'MemberExpression') return false
-	const name = getStaticPropertyName(base.property, Boolean(base.computed))
-	return name === 'BasePlugin'
-}
-
-function directPluginPart(node: OxNode): boolean {
-	const base = unwrapExpression(node.superClass)
-	if (base?.type === 'Identifier') return base.name === 'PluginPart'
-	return (
-		base?.type === 'MemberExpression' &&
-		getStaticPropertyName(base.property, Boolean(base.computed)) === 'PluginPart'
-	)
-}
+import { getStaticPropertyName, unwrapExpression } from '../shared/ast.ts'
+import { createRule, report, type AuthoringRule } from '../shared/rule.ts'
 
 const pluginConstructorCanonicalDependencies = createRule(
 	{
 		type: 'problem',
 		docs: {
 			description:
-				'Require Plugin constructor dependencies to use direct value imports from canonical public entries',
+				'Require Plugin and Part constructor dependencies to use direct value imports from canonical public entries',
 		},
 		messages: {
 			typeOnly:
@@ -76,39 +23,24 @@ const pluginConstructorCanonicalDependencies = createRule(
 		},
 	},
 	(context) => ({
-		Program(node) {
-			const imports = importsOf(node)
-			const marked = (candidate: OxNode) =>
-				isPluginClass(candidate) || findPluginMarker(candidate, imports)
-			const localPluginTypes = new Set(
-				topLevelClasses(node)
-					.filter(
-						(candidate) =>
-							marked(candidate) || (isAbstract(candidate) && directPluginBase(candidate)),
-					)
-					.map(className),
-			)
-			for (const plugin of topLevelClasses(node).filter(marked)) {
-				const body = getNodeField(plugin, 'body')
-				for (const member of body ? getNodeArrayField(body, 'body') : []) {
-					if (member.type !== 'MethodDefinition' || member.kind !== 'constructor') continue
-					const value = getNodeField(member, 'value')
-					for (const parameter of value ? getNodeArrayField(value, 'params') : []) {
-						const name = constructorTypeName(parameter)
-						if (!name) {
-							report(context, parameter, 'unprovable')
-							continue
-						}
-						const imported = imports.get(name)
-						if (!imported) {
-							if (localPluginTypes.has(name)) continue
-							report(context, parameter, 'unprovable')
-							continue
-						}
-						if (imported.typeOnly) {
-							report(context, imported.declaration, 'typeOnly', { name })
-						}
-					}
+		Program(program) {
+			const { classes, imports } = context.module
+			const localPluginTypes = new Set<string>()
+			const owners = []
+			for (const owner of classes) {
+				const { marker, base, part } = authoringClass(program, owner, context.ancestors)
+				const name = getStaticPropertyName(owner.id)
+				if (name && (marker || (base && owner.abstract))) localPluginTypes.add(name)
+				if ((marker || part) && !owner.abstract && !owner.declare) owners.push(owner)
+			}
+			for (const owner of owners) {
+				for (const parameter of constructorParameters(owner)) {
+					const name = constructorTypeName(parameter)
+					const imported = name ? imports.get(name) : undefined
+					if (name && imported?.typeOnly)
+						report(context, imported.declaration, 'typeOnly', { name })
+					else if (!imported && (!name || !localPluginTypes.has(name)))
+						report(context, parameter, 'unprovable')
 				}
 			}
 		},
@@ -118,7 +50,7 @@ const pluginConstructorCanonicalDependencies = createRule(
 const pluginNoProcessExit = createRule(
 	{
 		type: 'problem',
-		docs: { description: 'Disallow process.exit(...) inside @Plugin classes' },
+		docs: { description: 'Disallow process.exit(...) inside Plugin and PluginPart classes' },
 		messages: {
 			exit: 'Plugins must not call process.exit(...). Throw a lifecycle error and let the host decide process policy.',
 		},
@@ -130,19 +62,31 @@ const pluginNoProcessExit = createRule(
 			if (getStaticPropertyName(callee.property, Boolean(callee.computed)) !== 'exit') return
 			const object = unwrapExpression(callee.object)
 			if (object?.type !== 'Identifier' || object.name !== 'process') return
+			const { ancestors, module, program } = context
+			const binding = module.imports.get('process')
 			if (
-				context.sourceCode
-					.getAncestors(node)
-					.some((ancestor) => isPluginClass(ancestor) || directPluginPart(ancestor))
-			) {
-				report(context, node, 'exit')
+				module.locals.has('process') ||
+				(binding &&
+					!binding.typeOnly &&
+					binding.source !== 'node:process' &&
+					binding.source !== 'process')
+			)
+				return
+			for (let index = ancestors.length - 1; index >= 0; index--) {
+				const owner = ancestors[index]!
+				if (owner.type !== 'ClassDeclaration' && owner.type !== 'ClassExpression') continue
+				const { marker, part } = authoringClass(program, owner, ancestors.slice(0, index))
+				if (marker || part) {
+					if (isModuleBindingVisible('process', ancestors)) report(context, node, 'exit')
+					return
+				}
 			}
 		},
 	}),
 )
 
-export const pluginsRules: Record<string, OxRule> = {
+export const pluginsRules = {
 	...pluginBindingRules,
 	'plugin-no-process-exit': pluginNoProcessExit,
 	'plugin-constructor-canonical-dependencies': pluginConstructorCanonicalDependencies,
-}
+} satisfies Record<string, AuthoringRule>

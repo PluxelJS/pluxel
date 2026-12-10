@@ -13,8 +13,9 @@ const inlineRuntimeDeps = [
 export default defineConfig({
 	exports: {
 		customExports(exports, { isPublish }) {
+			const { './oxlint-plugin': _fixer, ...publicEntries } = exports
 			return {
-				...exports,
+				...publicEntries,
 				'./distribution/schema.json': isPublish
 					? './dist/schemas/pluxel-distribution-v1.schema.json'
 					: './schemas/pluxel-distribution-v1.schema.json',
@@ -35,6 +36,8 @@ export default defineConfig({
 		scripts: 'src/scripts.ts',
 		build: 'src/cli/index.ts',
 		'internal/cli': 'src/internal-cli.ts',
+		'internal/vite': 'src/vite/internal.ts',
+		'internal/vite-database': 'src/vite/database-source.ts',
 		database: 'src/database/index.ts',
 		distribution: 'src/distribution/index.ts',
 		plugins: 'src/rolldown/index.ts',
@@ -51,7 +54,7 @@ export default defineConfig({
 		'workspace/info': 'src/workspace/info-entry.ts',
 		'workspace/starter': 'src/workspace/starter.ts',
 		'workspace/vite': 'src/workspace/vite.ts',
-		oxlint: 'src/workspace/oxlint/index.ts',
+		'oxlint-plugin': 'src/workspace/oxlint/plugin.ts',
 	},
 	copy: ['schemas'],
 	dts: {

@@ -5,6 +5,8 @@ type Task = Exclude<NonNullable<NonNullable<UserConfig['run']>['tasks']>[string]
 export const checkCache = {
 	input: [
 		{ auto: true },
+		{ pattern: '.gitignore', base: 'workspace' },
+		'**/.gitignore',
 		{ pattern: 'tsconfig.base.json', base: 'workspace' },
 		{ pattern: 'mise.toml', base: 'workspace' },
 		{ pattern: '.ci/pluxel/pnpm-lock.yaml', base: 'workspace' },

@@ -7,7 +7,7 @@ import {
 	type ServiceControlMaterial,
 } from '@pluxel/host/internal'
 import { generatePluginControl } from '@pluxel/rolldown/control'
-import type { PluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import type { PluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { getInstalledServiceDefinitions, readServiceDefinition } from '@pluxel/core/internal'
 import { collectHostEvaluatedInputs } from './environment'

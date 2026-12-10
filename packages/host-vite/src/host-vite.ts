@@ -43,7 +43,7 @@ import {
 	createViteDiagnostics,
 	createHostDiagnostics,
 } from './internal/update-error'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type Plugin, type PluginOption, type ViteDevServer } from 'vite'
 import {
 	createHostViteDriver,
@@ -122,9 +122,6 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const pipeline = createPluginSourceVitePipeline({
 		environment: HOST_VITE_ENVIRONMENT,
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
-		get packageMode() {
-			return profile === 'production' ? 'distribution' : 'development'
-		},
 	})
 	const driver = createHostViteDriver({
 		apply: async (batch) => {

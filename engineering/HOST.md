@@ -104,7 +104,7 @@ Services label 缓存属于 root，按 catalog、state、sessionIntents、desire
 
 精确查询用稳定 `HostStateSnapshot` 的 WeakMap 索引。新 state 枚举 auto-start/forks 并创建集合。完整 SDK readCommitted 还读取所提交图的节点和当前运行状态。热索引命中与完整调用成本分别测量。
 
-Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Services 的 `bench/management-status.bench.mjs` 测实际 Management DTO。构建所属包后用 `vp exec node <path>` 执行，历史数值与范围见[测量记录](records/host-deployment.md#状态投影测量2026-11-15)。
+Host 的 `bench/status.bench.mjs` 比较 overview/find 与精确投影；Services 的 `bench/native/management-status.bench.mjs` 测实际 Management DTO。构建所属包后用 `vp exec node <path>` 执行，历史数值与范围见[测量记录](records/host-deployment.md#状态投影测量2026-11-15)。
 
 回归入口是 Host `graph/status.test.ts`、Services `management/catalog-navigation.test.ts` 与 `management/control-receipts.test.ts`。它们分别验证状态投影、精确节点读取和并发操作回执。
 

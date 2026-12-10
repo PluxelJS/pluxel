@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
@@ -68,7 +68,6 @@ export class Sibling extends BasePlugin {
 	const pipeline = createPluginSourceVitePipeline({
 		root: directory,
 		environment: HOST_VITE_ENVIRONMENT,
-		lintGuard: false,
 	})
 	const server = await createServer({
 		root: directory,

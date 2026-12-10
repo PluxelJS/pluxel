@@ -106,7 +106,10 @@ const checkServiceDeclarations = async (root, optional = false) => {
 
 const checkInstalledBrowserFs = async (root) => {
 	const fixture = join(root, 'browser-fs.mjs')
-	await writeFile(fixture, await readFile(new URL('./fs-browser.mjs', import.meta.url), 'utf8'))
+	await writeFile(
+		fixture,
+		await readFile(new URL('./native/fs-browser.mjs', import.meta.url), 'utf8'),
+	)
 	const result = await build({
 		root,
 		configFile: false,

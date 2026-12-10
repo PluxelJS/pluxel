@@ -1,15 +1,4 @@
 import { createModulesApplicationConfig } from './cli/modules-application'
-export { pluxelTargetsPlugin } from './plugin-targets/plugin'
-export {
-	analyzePluginTargets,
-	type PluginTargetAnalysis,
-	type Witness,
-} from './plugin-targets/analysis'
-export {
-	isCompatibleWithTarget,
-	parsePluginTargets,
-	type HostTarget,
-} from '@pluxel/core/plugin-targets'
 import type { CommandSdkOptions } from './commands/sdk'
 import type { TsdownPlugin, TsdownPluginOption, UserConfig } from 'vite-plus/pack'
 import {
@@ -19,15 +8,11 @@ import {
 } from './cli/static-application'
 
 export type PluxelApplicationBuildOptions =
-	| (Pick<
-			StaticApplicationBuildOptions,
-			'variant' | 'residualDependencies' | 'lint' | 'commandSdk'
-	  > &
+	| (Pick<StaticApplicationBuildOptions, 'variant' | 'residualDependencies' | 'commandSdk'> &
 			Readonly<{ delivery?: 'standalone' }>)
 	| Readonly<{
 			delivery: 'modules'
 			variant?: 'headless' | 'workbench'
-			lint?: boolean
 			commandSdk?: CommandSdkOptions
 			residualDependencies?: never
 	  }>
@@ -41,7 +26,7 @@ export function pluxel(options: PluxelApplicationBuildOptions = {}): TsdownPlugi
 	)
 		throw new TypeError('[pluxel:application] delivery must be standalone or modules')
 	for (const key of Object.keys(options))
-		if (!['delivery', 'variant', 'residualDependencies', 'lint', 'commandSdk'].includes(key))
+		if (!['delivery', 'variant', 'residualDependencies', 'commandSdk'].includes(key))
 			throw new TypeError(`[pluxel:application] unsupported ${key}`)
 	if (
 		options.variant !== undefined &&
@@ -49,8 +34,6 @@ export function pluxel(options: PluxelApplicationBuildOptions = {}): TsdownPlugi
 		options.variant !== 'workbench'
 	)
 		throw new TypeError('[pluxel:application] variant must be headless or workbench')
-	if (options.lint !== undefined && typeof options.lint !== 'boolean')
-		throw new TypeError('[pluxel:application] lint must be a boolean')
 	if (options.delivery === 'modules' && Object.hasOwn(options, 'residualDependencies'))
 		throw new TypeError(
 			'[pluxel:application] modules includes standalone-only residualDependencies',

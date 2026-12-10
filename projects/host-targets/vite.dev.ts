@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { host, type HostViteOptions } from '@pluxel/host-vite'
-import { pluginModules } from '@pluxel/host-vite/modules'
+import { pluxel } from '@pluxel/rolldown/vite'
 import {
 	defaultClientConditions,
 	type NormalizedHotChannel,
@@ -11,7 +11,7 @@ import { demoUpdateEvent, type DemoResult, type DemoUpdate } from './src/protoco
 
 const pluginPackage = '@pluxel-example/host-targets-plugins'
 
-function sourcePlugins(root: string): Plugin[] {
+function sourcePlugins(root: string): PluginOption[] {
 	const packageRoot = resolve(root, 'plugins')
 	return [
 		{
@@ -26,8 +26,7 @@ function sourcePlugins(root: string): Plugin[] {
 				}
 			},
 		},
-		pluginModules({
-			root: packageRoot,
+		pluxel({
 			packageJsonPath: resolve(packageRoot, 'package.json'),
 			environments: ['client', 'cloudflare'],
 		}),

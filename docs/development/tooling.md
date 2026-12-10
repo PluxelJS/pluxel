@@ -80,20 +80,21 @@ vp exec pluxel new --template ./templates/custom-plugin --name @acme/orders
 
 ## 源码转换与环境边界
 
-在 Vite 开发环境中，`@pluxel/host-vite` 通过专用的 Vite 插件链完成以下操作：
+Host 的 Vite 配置用 `host({ entry: './src/app.ts' })` 装配专用环境，Vitest 用 `@pluxel/test/vitest` 的 `definePluxelVitestConfig()`。两种预设都检查实际加载的作者源码并生成 Plugin、Part 和配置事实。
 
-1. **语义降阶（Semantic Lowering）**：识别 `@Plugin` 装饰器，提取构造函数依赖参数与 Part 树元数据。
-2. **多环境隔离**：将 Pluxel 服务端代码运行在专用 Vite 环境中，与普通的前端浏览器代码解耦。
-3. **逻辑源空间（Source Spaces）**：支持将外部目录映射为逻辑插件命名空间。
+普通 Vite 应用使用同一套源码编译。指定 `environments` 时，名称必须来自本次 Vite 配置。插件包直接用 Vite 编译时传 `packageJsonPath` 以使用清单的公开导出身份。应用可用 `sourceSpaces` 为额外源码根指定逻辑名称。
 
-```ts no-twoslash
-import { pluginSourceVitePlugins } from '@pluxel/rolldown/vite'
+```ts
+import { pluxel } from '@pluxel/rolldown/vite'
+import { defineConfig } from 'vite'
 
-const plugins = pluginSourceVitePlugins({
-	root: '/srv/my-app',
-	sourceSpaces: [{ name: 'managed', root: 'plugins/managed' }],
+export default defineConfig({
+	plugins: [pluxel()],
+	worker: { format: 'es', plugins: () => [pluxel({ target: 'embedded' })] },
 })
 ```
+
+顶层注册处理应用图，`worker.plugins` 为每个 Dedicated Worker 构建创建独立实例。启用数据库迁移源码集成时传 `database: true`。包源码的解析条件由所属环境配置，开发联调通常启用 `@pluxel/hmr`。[Worker 与目标平台](../host/runtime-portability.md#开发与交付)
 
 <span id="hmr-失败与自动恢复"></span>
 

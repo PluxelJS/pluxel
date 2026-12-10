@@ -82,7 +82,6 @@ it('rejects public export collisions, reserved application entry and sources out
 					entry: 'src/app.ts',
 					cwd: root,
 					variant: 'headless',
-					lint: false,
 				}),
 			).rejects.toThrow(message)
 		}
@@ -114,7 +113,6 @@ it('uses package source conditions and excludes declaration files and built Java
 			entry: 'src/app.ts',
 			cwd: root,
 			variant: 'headless',
-			lint: false,
 		})
 		const { app: _app, ...publicEntries } = config.entry as Record<string, string>
 		expect(publicEntries).toEqual({
@@ -152,7 +150,6 @@ it('rejects malformed package manifest fields before constructing output entries
 					entry: 'src/app.ts',
 					cwd: root,
 					variant: 'headless',
-					lint: false,
 				}),
 			).rejects.toThrow(message)
 		}
@@ -248,7 +245,7 @@ export class Owner extends BasePlugin {
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({ cwd: ${JSON.stringify(root)}, entry: 'src/app.ts', plugins: [pluxel({ delivery: 'modules', variant: process.argv[2], lint: false })], config: false });`,
+			`import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({ cwd: ${JSON.stringify(root)}, entry: 'src/app.ts', plugins: [pluxel({ delivery: 'modules', variant: process.argv[2] })], config: false });`,
 		)
 		const build = (variant: 'workbench' | 'headless') =>
 			promisify(execFile)(
@@ -362,9 +359,9 @@ export default defineHostApplication(async startup=>({
 			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
 import {createPluginBuildPipeline} from ${JSON.stringify(new URL('../src/cli/plugin-build.ts', import.meta.url).href)};
 import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-const pipeline=createPluginBuildPipeline({root:${JSON.stringify(owner)},lint:false,workbench:false});
+const pipeline=createPluginBuildPipeline({root:${JSON.stringify(owner)},workbench:false});
 await build({cwd:${JSON.stringify(owner)},entry:{index:'src/external.ts'},format:'esm',fixedExtension:true,dts:false,deps:{neverBundle:[/^@pluxel\\//]},plugins:pipeline.plugins,inputOptions:pipeline.inputOptions,config:false});
-await build({cwd:${JSON.stringify(application)},entry:'src/app.ts',plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});`,
+await build({cwd:${JSON.stringify(application)},entry:'src/app.ts',plugins:[pluxel({delivery:'modules',variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -469,7 +466,7 @@ it('preserves public and private identities, named product, minified artifacts a
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; const options={delivery:'modules',variant:'headless',lint:false}; const application=pluxel(options); options.delivery='standalone'; options.variant='workbench'; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',plugins:[application],config:false});`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; const options={delivery:'modules',variant:'headless'}; const application=pluxel(options); options.delivery='standalone'; options.variant='workbench'; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',plugins:[application],config:false});`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -614,7 +611,7 @@ it('compiles package-local imports and records actual entry names in relocatable
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',outputOptions:{entryFileNames:process.argv[2]??'entries/[name]-[hash].mjs'},plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',outputOptions:{entryFileNames:process.argv[2]??'entries/[name]-[hash].mjs'},plugins:[pluxel({delivery:'modules',variant:'headless'})],config:false});`,
 		)
 		await expect(
 			promisify(execFile)(

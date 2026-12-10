@@ -3,9 +3,9 @@ export type DiagnosticData = Record<string, string | number | boolean | bigint |
 export type OxRange = [number, number]
 
 export type OxNode = {
-	type: string
-	range?: OxRange
-	[key: string]: unknown
+	readonly type: string
+	readonly range?: readonly [number, number]
+	readonly [key: string]: unknown
 }
 
 export type OxFix = {
@@ -57,11 +57,6 @@ export type OxDiagnostic = {
 
 export type OxVisitor = Record<string, ((node: OxNode) => void) | undefined>
 
-export type OxVisitorWithHooks = OxVisitor & {
-	Program?: (node: OxNode) => void
-	'Program:exit'?: (node: OxNode) => void
-}
-
 export type OxRuleMeta = {
 	type?: 'problem' | 'suggestion' | 'layout'
 	docs?: {
@@ -82,6 +77,7 @@ export type OxRuleContext = {
 	cwd: string
 	options: readonly unknown[]
 	sourceCode: {
+		readonly text: string
 		getAncestors(node: OxNode): OxNode[]
 		getDeclaredVariables(node: OxNode): { references: { identifier: OxNode }[] }[]
 		getScope(node: OxNode): {
@@ -95,16 +91,10 @@ export type OxRuleContext = {
 	report(diagnostic: OxDiagnostic): void
 }
 
-export type OxRule =
-	| {
-			meta?: OxRuleMeta
-			create(context: OxRuleContext): OxVisitor
-	  }
-	| {
-			meta?: OxRuleMeta
-			create?: (context: OxRuleContext) => OxVisitor
-			createOnce(context: OxRuleContext): OxVisitorWithHooks
-	  }
+export interface OxRule {
+	meta: OxRuleMeta
+	create(context: OxRuleContext): OxVisitor
+}
 
 export interface OxPlugin {
 	meta: {

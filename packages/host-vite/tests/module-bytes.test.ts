@@ -13,7 +13,7 @@ import {
 	HOST_VITE_ENVIRONMENT,
 } from '../src/environment'
 import { createHostModuleBytes } from '../src/module-bytes'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createPluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { hostSingletons } from '../src/singletons'
 
 it('tracks the original Plugin bytes and dependency bytes across Vite cache replacement', async () => {
@@ -44,7 +44,6 @@ export const value = offset
 	const pipeline = createPluginSourceVitePipeline({
 		root: fixture.path,
 		environment: HOST_VITE_ENVIRONMENT,
-		lintGuard: false,
 	})
 	const server = await createServer({
 		root: fixture.path,

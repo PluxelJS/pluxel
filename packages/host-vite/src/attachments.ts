@@ -1,7 +1,7 @@
 import { type PluginDefinitionAddress, type PluginConstructor } from '@pluxel/core'
 import type { HostViteProfile } from './profile'
 import type { PluginHost, HostStartupContext } from '@pluxel/host'
-import type { PluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import type { PluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import type { ViteDevServer } from 'vite'
 import type { HostViteBatch } from './driver'
 

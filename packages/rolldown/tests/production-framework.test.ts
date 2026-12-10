@@ -84,7 +84,7 @@ export default defineHostApplication(() => ({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({delivery:'standalone',variant:'headless',lint:false,residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({delivery:'standalone',variant:'headless',residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
 		)
 		const entry = join(root, 'app.ts')
 		const appSource = await readFile(entry, 'utf8')
@@ -229,7 +229,7 @@ export default defineHostApplication(startup => {
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
 import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({delivery:'modules',variant:'headless'})],config:false});
 `,
 		)
 		await promisify(execFile)(
@@ -306,7 +306,7 @@ export default defineHostApplication(startup=>({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless',lint:false})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless'})],config:false})`,
 		)
 		await promisify(execFile)(
 			process.execPath,

@@ -30,7 +30,7 @@ For Git source development or archive CI, follow the installation procedure for 
 
 Export concrete `BasePlugin` classes with `@Plugin()`. The generated control entry uses the same Core peer. For required and optional providers, follow the [dependency example](./docs/pluxel/development/plugin-package.md#声明插件与依赖).
 
-Run `vp run check` to validate source and package peers. Use `vp run fix` to repair, review the diff and run `vp install` if dependencies changed. `vp run verify` also tests and builds this package. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
+Run `vp run check` to validate authoring rules and package peers. The build checks the same package before cleaning its output directory. Use `vp run fix` to repair, review the diff and run `vp install` if dependencies changed. `vp run verify` also tests and builds this package. [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
 
 The template declares the default build and control paths in `package.json`. If you change your output layout, update those declarations before packaging. [Plugin package builds](./docs/pluxel/development/plugin-package.md#插件控制声明)
 

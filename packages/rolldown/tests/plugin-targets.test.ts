@@ -12,6 +12,26 @@ import { pluxelTargetsPlugin } from '../src/plugin-targets/plugin'
 
 const manifest = (value: Record<string, unknown>) => JSON.stringify({ type: 'module', ...value })
 
+it('checks only the explicit Plugin companion graph of a framework source library', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({
+			exports: {
+				'./plugins': { '@pluxel/hmr': './plugins.ts', default: './dist/plugins.mjs' },
+				'./node': { '@pluxel/source': './node.ts', default: './dist/node.mjs' },
+			},
+		}),
+		'plugins.ts': 'export const plugin = 1',
+		'node.ts': "export { readFileSync } from 'node:fs'",
+	})
+	const result = analyzePluginTargets(join(fixture.path, 'package.json'))
+	expect(result.compatibleTargets).toEqual(['node', 'embedded', 'cloudflare'])
+	expect(result.companionEntries?.size).toBe(1)
+	await writeFile(join(fixture.path, 'plugins.ts'), "export * from './node'")
+	const linked = analyzePluginTargets(join(fixture.path, 'package.json'))
+	expect(linked.compatibleTargets).toEqual(['node'])
+	expect(linked.witnesses[0]?.chain).toEqual(['plugins.ts', 'node.ts', 'node:fs'])
+})
+
 it('walks public source subpaths and only required, statically imported dependencies', async () => {
 	await using fixture = await createDiskFixture({
 		'package.json': manifest({
@@ -219,7 +239,7 @@ export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }
 				cwd: fixture.path,
 				entry: 'app.ts',
 				config: false,
-				plugins: [pluxel({ delivery, variant: 'headless', lint: false })],
+				plugins: [pluxel({ delivery, variant: 'headless' })],
 			}),
 		).rejects.toThrow(
 			/node: edge-only declares pluxel\.targets \["cloudflare"\][\s\S]*app\.ts → .*wrapper\/entry\.js → .*edge-only\/entry\.js/,

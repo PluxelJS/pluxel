@@ -25,4 +25,4 @@ HMR、工厂重建、恢复和关闭约束见 [HMR.md](../../engineering/HMR.md)
 
 生产需新 NODE_ENV=production 进程；会话启动等待准备、启动报告和 listener，close/abort 排空更新并释放资源。原生一次扫描使用 `@pluxel/host`，见 [Host 配置](../../docs/host/configuration.md#动态来源)。
 
-浏览器 Worker 或 Cloudflare 应用可在 Vite 配置中使用 `@pluxel/host-vite/modules` 的 `pluginModules({ root, environments })`。每个选中的 Vite environment 单独编译插件与配置声明。源插件包通过 `packageJsonPath` 提供公开导出身份。HMR 接受边界由持有 Host 或当前计划的模块定义。 [Market 的 workerd 配置](../../projects/plugin-market/vite.dev.ts) · [三端示例](../../projects/host-targets/vite.dev.ts)
+浏览器 Worker 或 Cloudflare 应用可在 Vite 配置中使用 `@pluxel/rolldown/vite` 的 `pluxel({ root, environments })`。每个选中的 Vite environment 单独编译插件与配置声明。源插件包通过 `packageJsonPath` 提供公开导出身份。HMR 接受边界由持有 Host 或当前计划的模块定义。 [Market 的 workerd 配置](../../projects/plugin-market/vite.dev.ts) · [三端示例](../../projects/host-targets/vite.dev.ts)

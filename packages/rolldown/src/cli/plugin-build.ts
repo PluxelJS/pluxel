@@ -1,9 +1,9 @@
-import type { InlineConfig, TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
-import { dirname, relative, resolve } from 'node:path'
+import type { InlineConfig, ResolvedConfig, TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
+import { basename, relative, resolve } from 'node:path'
 import Macros from 'unplugin-macros/rolldown'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
 import { configSourcePlugin } from '../rolldown/plugins/configSourcePlugin'
-import { lintGuardPlugin } from '../rolldown/plugins/lintGuardPlugin'
+import { authoringSourcePlugin } from '../rolldown/plugins/authoringSourcePlugin'
 import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils'
 import { pluginArtifactBuildPlugin } from '../plugin-artifact/pluginArtifactBuildPlugin'
 import { createPluginSemanticsPlugin } from '../rolldown/plugins/pluginSemanticsPlugin'
@@ -11,10 +11,15 @@ import { createPluginDependencyMetadataHook } from './plugin-metadata'
 import type { BuildLogger } from './types'
 import type { OutputChunk, Plugin } from 'rolldown'
 import { createPluginControlPlugin } from '../control/plugin'
-import { assertControlCorePeer, assertControlExport, controlEntry } from './control-exports'
+import { assertPluginControlExports, controlEntry } from './control-exports'
 import { paraglideBuildPlugin } from '../i18n/bundler'
 import { createCommandSdkPlugin, type CommandSdkOptions } from '../commands/sdk'
-import { readRawManifest } from '../workspace/manifest'
+import {
+	lintPluginPackage,
+	PluginPackageTargetError,
+	type CheckedPluginPackage,
+} from './plugin-lint'
+import { pluginPackageTargets } from '../plugin-targets/build'
 
 type TsdownInputOptions = Exclude<
 	NonNullable<InlineConfig['inputOptions']>,
@@ -24,7 +29,6 @@ type TsdownTransformOptions = NonNullable<TsdownInputOptions['transform']>
 
 export type PluginBuildPipelineOptions = {
 	root: string
-	lint?: boolean
 	artifactBuildDir?: string
 	commandSdk?: CommandSdkOptions
 	node?: {
@@ -46,10 +50,7 @@ export type PluginBuildPipelineOptions = {
 }
 
 export type PluginPackageOptions = PluginBuildPipelineOptions & {
-	packageMetadata: {
-		packageJsonPath: string
-		log: BuildLogger
-	}
+	log?: BuildLogger
 }
 
 export type PluginBuildPipeline = {
@@ -70,12 +71,13 @@ export function createPluginBuildPipeline(
 	selectWorkbenchDefinitions?: () => ReadonlySet<string>,
 ): PluginBuildPipeline {
 	const semantics = createPluginSemanticsPlugin({ root: options.root })
-	return createPipeline(options, semantics, selectWorkbenchDefinitions)
+	return createPipeline(options, semantics, 'closure', selectWorkbenchDefinitions)
 }
 
 function createPipeline(
 	options: PluginBuildPipelineOptions,
 	semantics: ReturnType<typeof createPluginSemanticsPlugin>,
+	typeImports: 'package' | 'closure',
 	selectWorkbenchDefinitions?: () => ReadonlySet<string>,
 ): PluginBuildPipeline {
 	const workbench = options.workbench ?? {}
@@ -85,9 +87,9 @@ function createPipeline(
 		plugins: [
 			paraglideBuildPlugin(options.root),
 			PreprocessorDirectives(),
-			semantics.plugin,
 			Macros(),
-			options.lint === false ? undefined : lintGuardPlugin({ cwd: options.root }),
+			authoringSourcePlugin(),
+			semantics.plugin,
 			configSourcePlugin(),
 			options.commandSdk === undefined
 				? undefined
@@ -95,7 +97,7 @@ function createPipeline(
 			createPluginControlPlugin({
 				root: options.root,
 				semantics,
-				typeImports: 'packageMetadata' in options ? 'package' : 'closure',
+				typeImports,
 				bundleServices: options.node?.nativeDependencyRoot !== undefined,
 			}),
 			pluginArtifactBuildPlugin({
@@ -121,60 +123,117 @@ function createPipeline(
 	}
 }
 
+// Native invalidation precedes tsdown's package.json restart, which reuses its
+// inline config. Consume the signal once so a separate build still preflights.
+const pendingPackageWatchRestarts = new WeakMap<InlineConfig, Set<string>>()
+
 /** Standard tsdown overlay for independently published plugin packages. */
 export function pluginPackage(
 	options: PluginPackageOptions,
 ): Omit<InlineConfig, 'inputOptions' | 'plugins'> & Omit<PluginBuildPipeline, 'semantics'> {
-	const semantics = createPluginSemanticsPlugin({
-		root: options.root,
-		packageJsonPath: options.packageMetadata.packageJsonPath,
+	const root = resolve(options.root)
+	const packageJsonPath = resolve(root, 'package.json')
+	const log = options.log ?? console.log
+	const semantics = createPluginSemanticsPlugin({ root, packageJsonPath })
+	const { semantics: _collector, ...pipeline } = createPipeline(
+		{ ...options, root },
+		semantics,
+		'package',
+	)
+	const metadata = createPluginDependencyMetadataHook({
+		packageJsonPath,
+		workbenchArtifacts: options.workbench !== false,
+		log,
+		collectPlugins: () => semantics.snapshot(),
+		async collectWorkbenchTargets() {
+			const targets = await semantics.workbenchCompilations()
+			return targets.length > 0
+		},
 	})
-	const { semantics: _collector, ...pipeline } = createPipeline(options, semantics)
 
-	pipeline.plugins.unshift(pluginControlExportsPlugin(options))
 	return {
 		exports: false,
-		deps: {
-			neverBundle: [/^@pluxel\//],
-		},
+		deps: { neverBundle: [/^@pluxel\//] },
 		...pipeline,
-		onSuccess: createPluginDependencyMetadataHook({
-			packageJsonPath: options.packageMetadata.packageJsonPath,
-			workbenchArtifacts: options.workbench !== false,
-			log: options.packageMetadata.log,
-			collectPlugins: () => semantics.snapshot(),
+		plugins: [
+			{
+				name: 'pluxel:plugin-package',
+				tsdownConfig(config, inline) {
+					const restarting = pendingPackageWatchRestarts.get(inline)?.delete(root) === true
+					config.exports = false
+					config.cwd ??= root
+					const checkedByConfig = new WeakMap<ResolvedConfig, CheckedPluginPackage>()
+					const notices = new Set<string>()
+					let preflight: Promise<CheckedPluginPackage> | undefined
+					const prepare: TsdownPlugin = {
+						name: 'pluxel:plugin-package-preflight',
+						async tsdownConfigResolved(resolved) {
+							let manifest
+							try {
+								const checked = await (preflight ??= lintPluginPackage({
+									root,
+									log,
+									outDir: resolved.outDir,
+								}))
+								checkedByConfig.set(resolved, checked)
+								manifest = checked.manifest
+							} catch (cause) {
+								if (!restarting || !resolved.watch || !(cause instanceof PluginPackageTargetError))
+									throw cause
+								// A target-only failure belongs to the watched buildStart.
+								// It registers the graph again before reporting the conflict.
+								manifest = cause.manifest
+							}
+							const artifactPath = relative(root, resolved.outDir).replaceAll('\\', '/')
+							assertPluginControlExports(
+								manifest,
+								controlEntry(artifactPath ? `./${artifactPath}/control` : './control'),
+							)
+						},
+					}
+					config.plugins = [config.plugins, prepare]
 
-			collectWorkbenchTargets: async () => {
-				const targets = await semantics.workbenchCompilations()
-				return targets.length > 0
+					const userHooks = config.hooks
+					config.hooks = async (hooks) => {
+						hooks.hook('build:done', ({ options: resolved }) => metadata(resolved))
+						if (typeof userHooks === 'function') await userHooks(hooks)
+						else if (userHooks) hooks.addHooks(userHooks)
+						hooks.hook('build:before', ({ options: resolved, buildOptions }) => {
+							const checked = checkedByConfig.get(resolved)
+							if (!checked && !resolved.watch)
+								throw new Error(`[pluxel:build] Package preflight is missing for ${root}`)
+							if (resolved.watch && buildOptions.watch !== false) {
+								const watch = buildOptions.watch ?? {}
+								const onInvalidate = watch.onInvalidate
+								buildOptions.watch = {
+									...watch,
+									onInvalidate(file) {
+										if (basename(file) === 'package.json') {
+											const pending = pendingPackageWatchRestarts.get(inline) ?? new Set<string>()
+											pending.add(root)
+											pendingPackageWatchRestarts.set(inline, pending)
+										}
+										onInvalidate?.(file)
+									},
+								}
+							}
+							buildOptions.plugins = [
+								buildOptions.plugins,
+								pluginPackageTargets({
+									packageJsonPath,
+									checked,
+									watch: Boolean(resolved.watch),
+									outDir: resolved.outDir,
+									log,
+									notices: resolved.watch ? new Set() : notices,
+								}),
+							]
+						})
+					}
+				},
 			},
-		}),
-	}
-}
-
-/** Validate authored entry points before running the compiler. */
-function pluginControlExportsPlugin(options: PluginPackageOptions): TsdownPlugin {
-	return {
-		name: 'pluxel:plugin-control-exports',
-		tsdownConfig(config) {
-			config.exports = false
-			const { data: pkg } = readRawManifest(options.packageMetadata.packageJsonPath)
-			assertControlCorePeer(pkg, options.packageMetadata.packageJsonPath)
-			const outDir = resolve(config.cwd ?? options.root, config.outDir ?? 'dist')
-			const artifactRoot = relative(
-				dirname(options.packageMetadata.packageJsonPath),
-				outDir,
-			).replaceAll('\\', '/')
-			const entry = controlEntry(artifactRoot ? `./${artifactRoot}/control` : './control')
-			const marker = (pkg.pluxel as { control?: unknown } | undefined)?.control
-			assertControlExport(pkg.exports, marker, 'exports', entry)
-			assertControlExport(
-				(pkg.publishConfig as { exports?: unknown } | undefined)?.exports,
-				marker,
-				'publishConfig.exports',
-				entry,
-			)
-		},
+			...pipeline.plugins,
+		],
 	}
 }
 

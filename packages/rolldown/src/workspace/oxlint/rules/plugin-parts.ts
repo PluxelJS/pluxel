@@ -1,44 +1,8 @@
 import { ALLOWED_TOP_LEVEL_CLASS_WRAPPERS } from '../shared/constants.ts'
 import { getNodeField, getStaticPropertyName, isNodeLike, unwrapExpression } from '../shared/ast.ts'
-import { createRule, report } from '../shared/rule.ts'
-import { authoringBinding, findPluginMarker, importsOf } from '../../../plugin-authoring.ts'
-import type { OxNode, OxRule } from '../types.ts'
-
-function decoratorName(node: unknown): string | null {
-	if (!isNodeLike(node)) return null
-	const expression = unwrapExpression(node.expression)
-	const callee =
-		expression?.type === 'CallExpression' ? unwrapExpression(expression.callee) : expression
-	if (callee?.type === 'Identifier' && typeof callee.name === 'string') return callee.name
-	return callee?.type === 'MemberExpression'
-		? getStaticPropertyName(callee.property, Boolean(callee.computed))
-		: null
-}
-
-function isPluginOwner(node: OxNode): boolean {
-	return (
-		Array.isArray(node.decorators) &&
-		node.decorators.some((decorator) => decoratorName(decorator) === 'Plugin')
-	)
-}
-
-function isPluginPartClass(node: OxNode): boolean {
-	const base = unwrapExpression(node.superClass)
-	if (base?.type === 'Identifier') return base.name === 'PluginPart'
-	return (
-		base?.type === 'MemberExpression' &&
-		getStaticPropertyName(base.property, Boolean(base.computed)) === 'PluginPart'
-	)
-}
-
-function isPartOwner(node: OxNode, program: OxNode): boolean {
-	if (isPluginOwner(node) || isPluginPartClass(node)) return true
-	const imports = importsOf(program)
-	return (
-		Boolean(findPluginMarker(node, imports)) ||
-		Boolean(authoringBinding(getNodeField(node, 'superClass'), 'PluginPart', imports))
-	)
-}
+import { createRule, report, type AuthoringRule } from '../shared/rule.ts'
+import { authoringClass } from '../../../plugin-authoring.ts'
+import type { OxNode } from '../types.ts'
 
 function isPartsUse(node: OxNode): boolean {
 	const callee = unwrapExpression(node.callee)
@@ -67,12 +31,13 @@ const pluginPartStaticOccurrences = createRule(
 	(context) => ({
 		CallExpression(node) {
 			if (!isPartsUse(node)) return
-			const ancestors = context.sourceCode.getAncestors(node)
+			const { ancestors, program } = context
 			const classIndex = ancestors.findLastIndex(
 				(ancestor) => ancestor.type === 'ClassDeclaration' || ancestor.type === 'ClassExpression',
 			)
 			const owner = classIndex === -1 ? undefined : ancestors[classIndex]
-			if (!owner || !isPartOwner(owner, ancestors[0]!)) {
+			const facts = owner && authoringClass(program, owner, ancestors.slice(0, classIndex))
+			if (!owner || owner.abstract || owner.declare || (!facts?.marker && !facts?.part)) {
 				report(context, node, 'owner')
 			}
 			if (
@@ -111,16 +76,18 @@ const pluginPartClassContract = createRule(
 			marked: 'PluginPart must not use @Plugin; it is owned by a Plugin and has no graph identity.',
 		},
 	},
-	(context) => ({
-		ClassDeclaration(node) {
-			if (!isPluginPartClass(node)) return
+	(context) => {
+		function inspect(node: OxNode) {
+			const { marker, part } = authoringClass(context.program, node, context.ancestors)
+			if (!part) return
 			if (node.abstract === true) report(context, node, 'abstract')
-			if (isPluginOwner(node)) report(context, node, 'marked')
-		},
-	}),
+			if (marker) report(context, node, 'marked')
+		}
+		return { ClassDeclaration: inspect, ClassExpression: inspect }
+	},
 )
 
-export const pluginPartsRules: Record<string, OxRule> = {
+export const pluginPartsRules = {
 	'plugin-part-static-occurrences': pluginPartStaticOccurrences,
 	'plugin-part-class-contract': pluginPartClassContract,
-}
+} satisfies Record<string, AuthoringRule>

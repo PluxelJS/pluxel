@@ -1,12 +1,12 @@
+import { isModuleBindingVisible } from '../../../plugin-authoring.ts'
 import { ALLOWED_GET_LOGGER_PATHS } from '../shared/constants.ts'
 import {
+	getNodeArrayField,
 	getNodeField,
 	getStaticPropertyName,
-	isNodeLike,
-	normalizeFilename,
+	unwrapExpression,
 } from '../shared/ast.ts'
-import { createRule, report } from '../shared/rule.ts'
-import type { OxRule } from '../types.ts'
+import { createRule, report, type AuthoringRule } from '../shared/rule.ts'
 
 const noDirectLogtapeGetLogger = createRule(
 	{
@@ -14,25 +14,51 @@ const noDirectLogtapeGetLogger = createRule(
 		docs: { description: 'Keep direct getLogger() usage inside logger infrastructure only' },
 		messages: {
 			direct:
-				'Use `ctx.logger`, its `getDebugChannel(...)`, or pluxel logger helpers instead of importing `getLogger()` directly here.',
+				'Use `ctx.logger`, its `getDebugChannel(...)`, or pluxel logger helpers instead of using LogTape `getLogger()` directly here.',
 		},
 	},
-	(context) => ({
-		ImportDeclaration(node) {
-			const source = getNodeField(node, 'source')
-			if (source?.value !== '@logtape/logtape') return
-			const filename = normalizeFilename(context.filename)
-			if (ALLOWED_GET_LOGGER_PATHS.some((segment) => filename.includes(segment))) return
-			const specifiers = Array.isArray(node.specifiers) ? node.specifiers : []
-			for (const specifier of specifiers) {
-				if (!isNodeLike(specifier) || specifier.type !== 'ImportSpecifier') continue
-				if (getStaticPropertyName(specifier.imported) !== 'getLogger') continue
-				report(context, specifier, 'direct')
-			}
-		},
-	}),
+	(context) => {
+		if (ALLOWED_GET_LOGGER_PATHS.some((segment) => context.filename.includes(segment))) return {}
+		const { imports } = context.module
+		const hasNamespace = [...imports.values()].some(
+			(binding) => binding.source === '@logtape/logtape' && binding.namespace && !binding.typeOnly,
+		)
+		return {
+			ImportDeclaration(node) {
+				if (
+					node.importKind === 'type' ||
+					getNodeField(node, 'source')?.value !== '@logtape/logtape'
+				)
+					return
+				for (const specifier of getNodeArrayField(node, 'specifiers')) {
+					if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') continue
+					if (getStaticPropertyName(specifier.imported) === 'getLogger')
+						report(context, specifier, 'direct')
+				}
+			},
+			MemberExpression: hasNamespace
+				? (node) => {
+						if (getStaticPropertyName(node.property, Boolean(node.computed)) !== 'getLogger') return
+						const receiver = unwrapExpression(node.object)
+						const local =
+							receiver?.type === 'Identifier' && typeof receiver.name === 'string'
+								? receiver.name
+								: undefined
+						const binding = local ? imports.get(local) : undefined
+						if (
+							local &&
+							binding?.source === '@logtape/logtape' &&
+							binding.namespace &&
+							!binding.typeOnly &&
+							isModuleBindingVisible(local, context.ancestors)
+						)
+							report(context, node, 'direct')
+					}
+				: undefined,
+		}
+	},
 )
 
-export const importsRules: Record<string, OxRule> = {
+export const importsRules = {
 	'no-direct-logtape-get-logger': noDirectLogtapeGetLogger,
-}
+} satisfies Record<string, AuthoringRule>

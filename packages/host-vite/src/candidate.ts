@@ -1,4 +1,4 @@
-import type { PluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import type { PluginSourceVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { ViteApplicationRecovery } from './internal/vite-application-recovery'
 
 /** One evaluation generation. Acceptance follows Host's catalog PONR, including later lifecycle errors. */

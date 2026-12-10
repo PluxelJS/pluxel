@@ -973,6 +973,9 @@ catalogs:
     gunshi:
       specifier: ^0.37.3
       version: 0.37.3
+    ignore:
+      specifier: 7.0.14
+      version: 7.0.14
     jiti:
       specifier: ^2.7.0
       version: 2.7.0
@@ -1706,6 +1709,9 @@ importers:
       drizzle-orm:
         specifier: catalog:backend
         version: 0.45.4(@cloudflare/workers-types@5.20261117.1)(@electric-sql/pglite@0.6.0)(@libsql/client@0.18.0)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(bun-types@1.4.5)(kysely@0.28.19)(pg@8.23.1)
+      ignore:
+        specifier: catalog:prod
+        version: 7.0.14
       jsonc-parser:
         specifier: catalog:prod
         version: 3.3.1
@@ -3650,6 +3656,9 @@ importers:
       '@pluxel/host-vite':
         specifier: workspace:*
         version: link:../../packages/host-vite
+      '@pluxel/rolldown':
+        specifier: workspace:*
+        version: link:../../packages/rolldown
       '@types/node':
         specifier: catalog:types
         version: 26.6.6
@@ -9877,6 +9886,10 @@ packages:
   ignore-walk@9.0.0:
     resolution: {integrity: sha512-tCBEZV2z2FNpIDl2vrhiWzIHzs4qOAuIDEO85eS02vZ3L1U3P56qpPL8GuGGAijDktAEaq2swMkO/Fmbo7YmfQ==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+
+  ignore@7.0.14:
+    resolution: {integrity: sha512-wCBiZ77u1tuWde6G/nfOtLaCTYcFDU5yCzARzK10y+rLhzYoL7a7yEemcopcc2Mzow7gZOIjnV2ym1NYmdiJOQ==}
+    engines: {node: '>= 4'}
 
   immutable@5.1.9:
     resolution: {integrity: sha512-m8nVez3rwrgmWxtLMt1ZYXB2Lv7OKYn/disyxAlSDYAlKSlFoPPfIAmAM/M5xqL4m4C/wAPw7S2/CNaUii1Hxg==}
@@ -17039,6 +17052,8 @@ snapshots:
   ignore-walk@9.0.0:
     dependencies:
       minimatch: 10.2.6
+
+  ignore@7.0.14: {}
 
   immutable@5.1.9: {}
 

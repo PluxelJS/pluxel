@@ -14,6 +14,12 @@
 		"!**/*.map"
 	],
 	"type": "module",
+	"imports": {
+		"#oxlint-plugin": {
+			"@pluxel/source": "./src/workspace/oxlint/plugin.ts",
+			"default": "./dist/oxlint-plugin.mjs"
+		}
+	},
 	"exports": {
 		".": {
 			"@pluxel/source": "./src/application.ts",
@@ -47,9 +53,13 @@
 			"@pluxel/source": "./src/control/inspection.ts",
 			"default": "./dist/internal/control-inspection.mjs"
 		},
-		"./oxlint": {
-			"@pluxel/source": "./src/workspace/oxlint/index.ts",
-			"default": "./dist/oxlint.mjs"
+		"./internal/vite": {
+			"@pluxel/source": "./src/vite/internal.ts",
+			"default": "./dist/internal/vite.mjs"
+		},
+		"./internal/vite-database": {
+			"@pluxel/source": "./src/vite/database-source.ts",
+			"default": "./dist/internal/vite-database.mjs"
 		},
 		"./plugins": {
 			"@pluxel/source": "./src/rolldown/index.ts",
@@ -124,7 +134,8 @@
 			"./internal/agent": "./dist/internal/agent.mjs",
 			"./internal/cli": "./dist/internal/cli.mjs",
 			"./internal/control-inspection": "./dist/internal/control-inspection.mjs",
-			"./oxlint": "./dist/oxlint.mjs",
+			"./internal/vite": "./dist/internal/vite.mjs",
+			"./internal/vite-database": "./dist/internal/vite-database.mjs",
 			"./plugins": "./dist/plugins.mjs",
 			"./resolver/oxc": "./dist/resolver/oxc.mjs",
 			"./scripts": "./dist/scripts.mjs",
@@ -159,6 +170,7 @@
 		"@types/node": "catalog:types",
 		"drizzle-kit": "catalog:backend",
 		"drizzle-orm": "catalog:backend",
+		"ignore": "catalog:prod",
 		"jsonc-parser": "catalog:prod",
 		"libpg-query": "catalog:backend",
 		"magic-string": "catalog:prod",

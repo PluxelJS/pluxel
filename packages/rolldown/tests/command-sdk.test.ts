@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { rolldown } from 'rolldown'
 import { API } from 'typescript/unstable/sync'
 import { expect, it } from 'vitest'
-import { createCommandSdkPlugin } from '../src/cli'
+import { createCommandSdkPlugin } from '../src/commands/sdk'
 
 const exec = promisify(execFile)
 const require = createRequire(import.meta.url)

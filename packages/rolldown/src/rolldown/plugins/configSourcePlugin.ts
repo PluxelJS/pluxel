@@ -23,7 +23,6 @@ import {
 	type AstNode,
 	normalizePatterns,
 	parseStandaloneWithLang,
-	parseWithLang,
 	readIdentifier,
 	readLiteralString,
 } from './pluginUtils.ts'
@@ -150,7 +149,7 @@ export function configSourcePlugin(options: ConfigSourcePluginOptions = {}): Vit
 					return null
 				}
 				const id = stripQuery(rawId)
-				const ast = parseWithLang(this, code, id)
+				const ast = parseStandaloneWithLang(code, id)
 				if (!ast) this.error(`[pluxel-config] failed to parse ${id}`)
 				const declarations = await extractConfigDeclarations(
 					ast,

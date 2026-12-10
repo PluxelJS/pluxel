@@ -117,10 +117,7 @@ it('does not apply the Workbench peer policy to a package with private RPC only'
 		collectPlugins: () => new Map(),
 		collectWorkbenchTargets: async () => false,
 	})
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
-	)
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
 	const manifest = JSON.parse(await readFile(packageJsonPath, 'utf8')) as {
 		peerDependencies?: Record<string, string>
 		pluxel?: { workbenchCapnweb?: string }
@@ -141,10 +138,7 @@ it('reports the Workbench publication fact and its removal without writing packa
 		collectPlugins: () => new Map(),
 		collectWorkbenchTargets: async () => publishes,
 	})
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
-	)
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
 	expect(logs).toContainEqual(
 		expect.stringContaining('Declare pluxel.workbenchCapnweb as "0.12.0"'),
 	)
@@ -155,10 +149,7 @@ it('reports the Workbench publication fact and its removal without writing packa
 		pluxel: { workbenchCapnweb: '0.12.0' },
 	})
 	await writeFile(packageJsonPath, declared)
-	await hook(
-		{ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0],
-		new AbortController().signal,
-	)
+	await hook({ outDir: join(dirname(packageJsonPath), 'dist') } as Parameters<typeof hook>[0])
 	expect(logs).toContainEqual(expect.stringContaining('Remove the stale pluxel.workbenchCapnweb'))
 	expect(await readFile(packageJsonPath, 'utf8')).toBe(declared)
 })

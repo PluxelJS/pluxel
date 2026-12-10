@@ -6,7 +6,11 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			'prepare-dev': {
 				command: [],
-				dependsOn: ['@pluxel/host-vite#compile', 'valibot-form#compile'],
+				dependsOn: [
+					'@pluxel/host-vite#compile',
+					'@pluxel/rolldown#compile',
+					'valibot-form#compile',
+				],
 			},
 			compile: { command: 'wxt build', cache: { output: ['.output/chrome-mv3/**'] } },
 			'check-types': 'wxt prepare && tsc --noEmit',

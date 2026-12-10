@@ -1,117 +1,40 @@
-import { configsRules } from './rules/configs.ts'
-import { importsRules } from './rules/imports.ts'
-import { loggingRules } from './rules/logging.ts'
-import { pluginsRules } from './rules/plugins.ts'
-import { pluginPartsRules } from './rules/plugin-parts.ts'
-import type { OxPlugin } from './types.ts'
+import { collectAuthoringFindings } from './authoring.ts'
+import { authoringRules, pluxelRuleNames, type PluxelRuleName } from './rule-set.ts'
+import type { OxPlugin, OxRule } from './types.ts'
 
-export const pluxelRules = {
-	...loggingRules,
-	...configsRules,
-	...importsRules,
-	...pluginsRules,
-	...pluginPartsRules,
+export { pluxelFixableRuleNames, pluxelRulePolicy, type PluxelRuleName } from './rule-set.ts'
+
+function adaptRule(name: PluxelRuleName): OxRule {
+	return {
+		meta: authoringRules[name].meta,
+		create(context) {
+			return {
+				Program(program) {
+					const source = context.sourceCode
+					for (const { rule, finding, adapt } of collectAuthoringFindings(
+						program,
+						source.text,
+						context.filename,
+						'all',
+						source.visitorKeys,
+					)) {
+						if (name !== rule) continue
+						const result = adapt?.(finding, source) ?? finding
+						if (Array.isArray(result)) {
+							for (const diagnostic of result) context.report(diagnostic)
+						} else {
+							context.report(result)
+						}
+					}
+				},
+			}
+		},
+	}
 }
 
-export type PluxelRuleCategory = 'correctness' | 'logging'
-export type PluxelRuleRemediation = 'fix' | 'suggestion' | 'diagnostic'
-export type PluxelRuleName = keyof typeof pluxelRules
-
-export const pluxelRulePolicy = {
-	'log-no-rendered-error': {
-		category: 'logging',
-		buildCritical: false,
-		remediation: 'diagnostic',
-	},
-	'log-canonical-error-prop': {
-		category: 'logging',
-		buildCritical: false,
-		remediation: 'fix',
-	},
-	'configs-use-top-level-class': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'configs-use-no-private-field': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'configs-use-no-early-read': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'configs-use-no-redefault': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'fix',
-	},
-	'configs-use-single-object-schema': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'no-direct-logtape-get-logger': {
-		category: 'logging',
-		buildCritical: false,
-		remediation: 'diagnostic',
-	},
-	'plugin-base-class-requires-plugin-registration': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'fix',
-	},
-	'plugin-optional-type-import': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'fix',
-	},
-	'plugin-no-process-exit': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'plugin-constructor-canonical-dependencies': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'plugin-part-static-occurrences': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-	'plugin-part-class-contract': {
-		category: 'correctness',
-		buildCritical: true,
-		remediation: 'diagnostic',
-	},
-} as const satisfies Record<
-	keyof typeof pluxelRules,
-	{
-		category: PluxelRuleCategory
-		buildCritical: boolean
-		remediation: PluxelRuleRemediation
-	}
->
-
-export const pluxelCorrectnessRuleNames = Object.freeze(
-	Object.entries(pluxelRulePolicy)
-		.filter(([, policy]) => policy.buildCritical)
-		.map(([name]) => name as PluxelRuleName),
-)
-
-export const pluxelFixableRuleNames = Object.freeze(
-	Object.entries(pluxelRulePolicy)
-		.filter(([, policy]) => policy.remediation === 'fix')
-		.map(([name]) => name as PluxelRuleName),
-)
-
-export const pluxelCorrectnessRules = Object.fromEntries(
-	pluxelCorrectnessRuleNames.map((name) => [name, pluxelRules[name]]),
-) as Pick<typeof pluxelRules, (typeof pluxelCorrectnessRuleNames)[number]>
+export const pluxelRules = Object.fromEntries(
+	pluxelRuleNames.map((name) => [name, adaptRule(name)]),
+) as Record<PluxelRuleName, OxRule>
 
 const pluxelOxlintPlugin: OxPlugin = {
 	meta: { name: 'pluxel' },

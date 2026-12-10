@@ -11,8 +11,8 @@ import {
 	isNodeLike,
 	unwrapExpression,
 } from '../shared/ast.ts'
-import { createRule, report } from '../shared/rule.ts'
-import type { OxFixFn, OxNode, OxRule, OxSuggestion } from '../types.ts'
+import { createRule, report, type AuthoringRule } from '../shared/rule.ts'
+import type { OxFixFn, OxNode, OxRuleContext } from '../types.ts'
 
 function isErrorLikeIdentifier(node: unknown): boolean {
 	return isNodeLike(node) && node.type === 'Identifier' && typeof node.name === 'string'
@@ -217,25 +217,14 @@ function getPreferredCanonicalErrorKey(value: OxNode | null): 'error' | 'err' {
 	return value?.type === 'Identifier' && value.name === 'err' ? 'err' : 'error'
 }
 
-function buildAliasSuggestions(property: OxNode, preferredKey: 'error' | 'err'): OxSuggestion[] {
-	if (!isNodeLike(property.key) || property.computed) return []
-	const propertyKey = getNodeField(property, 'key')
-	if (!propertyKey) return []
-	const currentKey = getStaticPropertyName(property.key, false)
-	if (!currentKey || CANONICAL_ERROR_KEYS.has(currentKey)) return []
-	return [
-		{
-			messageId: preferredKey === 'err' ? 'renameToErr' : 'renameToError',
-			fix: (fixer) => fixer.replaceText(propertyKey, preferredKey),
-		},
-	]
-}
-
-function buildAliasFix(property: OxNode, preferredKey: 'error' | 'err'): OxFixFn | undefined {
-	if (!isNodeLike(property.key) || property.computed) return undefined
-	const propertyKey = getNodeField(property, 'key')
-	if (!propertyKey) return undefined
-	return (fixer) => fixer.replaceText(propertyKey, preferredKey)
+function renameErrorProp(
+	property: OxNode,
+	key: OxNode,
+	preferredKey: 'error' | 'err',
+	source: OxRuleContext['sourceCode'],
+): OxFixFn {
+	const replacement = property.shorthand ? `${preferredKey}: ${source.getText(key)}` : preferredKey
+	return (fixer) => fixer.replaceText(key, replacement)
 }
 
 const logNoRenderedError = createRule(
@@ -328,9 +317,7 @@ const logCanonicalErrorProp = createRule(
 			}
 			for (const { property, value } of aliasProps) {
 				const preferredKey = getPreferredCanonicalErrorKey(value)
-				const canFix = canonicalProps.length === 0
-				const suggest = canFix ? buildAliasSuggestions(property, preferredKey) : undefined
-				const fix = canFix ? buildAliasFix(property, preferredKey) : undefined
+				const canFix = canonicalProps.length === 0 && aliasProps.length === 1 && !property.computed
 				const propertyKey = getNodeField(property, 'key')
 				if (!propertyKey) continue
 				report(
@@ -338,7 +325,18 @@ const logCanonicalErrorProp = createRule(
 					propertyKey,
 					'alias',
 					{ key: getStaticPropertyName(property.key) ?? '' },
-					{ fix, suggest },
+					canFix
+						? (finding, source) => {
+								const fix = renameErrorProp(property, propertyKey, preferredKey, source)
+								return {
+									...finding,
+									fix,
+									suggest: [
+										{ messageId: preferredKey === 'err' ? 'renameToErr' : 'renameToError', fix },
+									],
+								}
+							}
+						: undefined,
 				)
 			}
 			for (const duplicate of canonicalProps.slice(1)) {
@@ -365,7 +363,7 @@ const logCanonicalErrorProp = createRule(
 	},
 )
 
-export const loggingRules: Record<string, OxRule> = {
+export const loggingRules = {
 	'log-no-rendered-error': logNoRenderedError,
 	'log-canonical-error-prop': logCanonicalErrorProp,
-}
+} satisfies Record<string, AuthoringRule>

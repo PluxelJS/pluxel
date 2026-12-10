@@ -27,7 +27,7 @@ export const lintCommand = define({
 			ctx.log(`[lint] Verified ${count} Plugin package${count === 1 ? '' : 's'} in ${root}`)
 			return
 		}
-		await lintPluginPackage(root, Boolean(ctx.values.fix), ctx.log)
+		await lintPluginPackage({ root, fix: Boolean(ctx.values.fix), log: ctx.log })
 		ctx.log(`[lint] Verified Plugin source and peer declarations in ${root}`)
 	},
 })

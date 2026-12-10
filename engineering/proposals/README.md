@@ -12,4 +12,3 @@
 | [表单适配器与远程校验](schema-form/README.md)          | 哪些真实调用方需要自有控件、独立源码投影或失焦时的服务端校验                                                       |
 | [Plugin fork 的取舍](REMOVE_PLUGIN_FORKS.md)           | 哪些实际部署依赖独立节点，收缩身份后现有持久数据和控制调用如何处理                                                 |
 | [Elysia 外部承载](NATIVE_ELYSIA_APPLICATION.md)        | 等价路由冲突、包版本准入和外部应用生命周期各需要什么依据                                                           |
-| [工具链收敛与强制契约](TOOLCHAIN_CONSOLIDATION.md)     | `@pluxel/rolldown/vite` 统一插件命名，以及其余官方内部子路径是否在 Phase 1 同步收归 `./internal/*`                 |

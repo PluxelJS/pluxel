@@ -1,9 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { build } from 'vite-plus/pack'
 import { createDiskFixture as createFixture } from '@pluxel/test/fixtures'
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'pathe'
-import { pluginPackage, resolveBuildContext, type BuildRuntimeConfig } from '../src/cli'
+import { pluginPackage } from '../src/cli'
+import { resolveBuildContext } from '../src/cli/config'
+import type { BuildRuntimeConfig } from '../src/cli/types'
 import { createPluginBuildPipeline } from '../src/cli/plugin-build'
 import { runWithTsdown } from '../src/internal-cli'
 import { runRules } from '../src/cli/rules'
@@ -19,13 +24,7 @@ afterEach(async () => {
 }, 120_000)
 
 const pluginPackageOverlay = (context: BuildRuntimeConfig) =>
-	pluginPackage({
-		root: context.projectRoot,
-		packageMetadata: {
-			packageJsonPath: context.packageJsonPath,
-			log: () => {},
-		},
-	})
+	pluginPackage({ root: context.projectRoot, log: () => {} })
 
 function fixturePackage(name: string, version: string, exports: readonly string[]) {
 	return {
@@ -91,7 +90,7 @@ export declare function Plugin(options?:unknown):ClassDecorator
 				optionalDependencies: {},
 				pluxel: {
 					pluginPackages: {
-						'pluxel-plugin-stale': 'required',
+						'pluxel-plugin-alpha': 'required',
 						'pluxel-plugin-beta': 'optional',
 					},
 				},
@@ -352,12 +351,215 @@ describe('plugin package build', () => {
 				expect.arrayContaining([
 					expect.stringContaining('pluxel.artifactRoot'),
 					expect.stringContaining('pluxel.control'),
-					expect.stringContaining('pluxel.pluginPackages'),
 				]),
 			)
 			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
+
+	it('preflights a direct package preset before cleaning output or executing build hooks', async () => {
+		await using fixture = await createFixture({
+			...buildFixtures.basic,
+			'dist/previous.mjs': 'old successful build',
+			'tests/unmarked.ts': [
+				"import { BasePlugin } from '@pluxel/core'",
+				'// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration',
+				'export class Missing extends BasePlugin {}',
+			].join('\n'),
+		})
+		const buildPrepare = vi.fn()
+		await expect(
+			build({
+				...pluginPackage({ root: fixture.path, log: () => {} }),
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks: { 'build:prepare': buildPrepare },
+			}),
+		).rejects.toThrow(
+			/unmarked\.ts:3:\d+ \[pluxel\/plugin-base-class-requires-plugin-registration\]/,
+		)
+		expect(buildPrepare).not.toHaveBeenCalled()
+		expect(await readFile(resolve(fixture.path, 'dist/previous.mjs'), 'utf8')).toBe(
+			'old successful build',
+		)
+	})
+
+	it('audits imports the caller adds to final chunks and blocks success hooks', async () => {
+		await using fixture = await createFixture(buildFixtures.basic)
+		const onSuccess = vi.fn()
+		const buildDone = vi.fn()
+		await expect(
+			build({
+				...pluginPackage({
+					root: fixture.path,
+					log: () => {},
+					additionalPlugins: [
+						{
+							name: 'fixture:emit-incompatible-target',
+							generateBundle: {
+								order: 'post',
+								handler(_, bundle) {
+									for (const chunk of Object.values(bundle))
+										if (chunk.type === 'chunk') chunk.code += "\nimport 'cloudflare:workers';"
+								},
+							},
+						},
+					],
+				}),
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks(hooks) {
+					hooks.hook('build:done', buildDone)
+				},
+				onSuccess,
+			}),
+		).rejects.toThrow(
+			/Generated output requires pluxel.targets:[\s\S]*index\.mjs → cloudflare:workers/,
+		)
+		expect(buildDone).not.toHaveBeenCalled()
+		expect(onSuccess).not.toHaveBeenCalled()
+	})
+
+	it('fails a direct build when its written Workbench output has an invalid runtime peer', async () => {
+		const pkg = JSON.parse(buildFixtures.runtimeUi['package.json'])
+		delete pkg.peerDependencies.capnweb
+		await using fixture = await createFixture({
+			...buildFixtures.runtimeUi,
+			'package.json': JSON.stringify(pkg),
+		})
+		const onSuccess = vi.fn()
+		const buildDone = vi.fn()
+		await expect(
+			build({
+				...pluginPackage({ root: fixture.path, log: () => {} }),
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks: { 'build:done': buildDone },
+				onSuccess,
+			}),
+		).rejects.toThrow(/peerDependencies\.capnweb/)
+		const output = await stat(resolve(fixture.path, 'dist/index.mjs'))
+		expect(output.isFile()).toBe(true)
+		expect(buildDone).not.toHaveBeenCalled()
+		expect(onSuccess).not.toHaveBeenCalled()
+	}, 120_000)
+
+	it.each([
+		{ scenario: 'missing target export', malformedManifest: false },
+		{ scenario: 'unreadable dependency manifest', malformedManifest: true },
+	])(
+		'rejects and recovers a watched dependency with $scenario',
+		async ({ malformedManifest }) => {
+			const pkg = JSON.parse(buildFixtures.basic['package.json'])
+			const dependency = 'fixture-conditional-runtime'
+			pkg.dependencies = { [dependency]: '1.0.0' }
+			pkg.pluxel.targets = ['embedded']
+			const good = JSON.stringify({
+				name: dependency,
+				exports: { types: './index.d.ts', default: './index.js' },
+			})
+			const bad = malformedManifest
+				? '{"name":'
+				: JSON.stringify({
+						name: dependency,
+						exports: { types: './index.d.ts', node: './index.js' },
+					})
+			const depManifest = `node_modules/${dependency}/package.json`
+			await using fixture = await createFixture({
+				...buildFixtures.basic,
+				'package.json': JSON.stringify(pkg),
+				'src/index.ts': `import '${dependency}'\n${buildFixtures.basic['src/index.ts']}`,
+				[depManifest]: good,
+				[`node_modules/${dependency}/index.js`]: 'export {}',
+				[`node_modules/${dependency}/index.d.ts`]: 'export {}',
+			})
+			const script = `
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
+import { pluginPackage } from ${JSON.stringify(new URL('../src/cli/plugin-build.ts', import.meta.url))}
+let first = Promise.withResolvers()
+const failed = Promise.withResolvers()
+const recovered = Promise.withResolvers()
+let builds = 0
+let configurations = 0
+let invalidations = 0
+const errors = []
+const logger = {
+  level: 'info',
+  info() {}, warn() {}, warnOnce() {}, success() {}, clearScreen() {},
+  error(error) {
+    console.error(error)
+    errors.push(String(error))
+    if (configurations >= 2 && /embedded \\(missing-entry\\)|Cannot read package manifest/.test(String(error))) failed.resolve()
+  },
+}
+const manifest = ${JSON.stringify(depManifest)}
+const preset = pluginPackage({ root: process.cwd(), log() {} })
+const config = {
+  ...preset,
+  inputOptions: {
+    ...preset.inputOptions,
+    watch: { onInvalidate(file) { if (file.endsWith('package.json')) invalidations++ } },
+  },
+  config: false, watch: true, entry: 'src/index.ts', dts: false,
+  deps: { neverBundle: true },
+  customLogger: logger,
+  hooks: {
+    'build:before'() { configurations++ },
+    'build:done'() {
+      builds++
+      if (builds === 1) first.resolve()
+      else recovered.resolve()
+    },
+  },
+}
+let handle = await build(config)
+await first.promise
+if (${JSON.stringify(!malformedManifest)}) {
+  await handle.watch.close()
+  const before = await readFile('dist/index.mjs', 'utf8')
+  await writeFile(manifest, ${JSON.stringify(bad)})
+  await assert.rejects(build(config), /embedded.*missing-entry/)
+  assert.equal(await readFile('dist/index.mjs', 'utf8'), before)
+  assert.equal(invalidations, 0)
+  await writeFile(manifest, ${JSON.stringify(good)})
+  first = Promise.withResolvers()
+  configurations = 0
+  builds = 0
+  handle = await build(config)
+  await first.promise
+}
+await writeFile(manifest, ${JSON.stringify(bad)})
+await failed.promise
+await writeFile(manifest, ${JSON.stringify(good)})
+await recovered.promise
+assert.equal(builds, 2)
+assert.ok(configurations >= 3)
+assert.ok(invalidations >= 2)
+assert.ok(errors.some(message => message.includes(${JSON.stringify(dependency)})))
+await handle.watch.close()
+process.stdout.write('recovered\\n', () => process.exit(0))
+`
+			const result = await promisify(execFile)(
+				process.execPath,
+				[
+					'--import',
+					import.meta.resolve('tsx'),
+					'--conditions=@pluxel/source',
+					'--input-type=module',
+					'-e',
+					script,
+				],
+				{ cwd: fixture.path, timeout: 25_000 },
+			)
+			expect(result.stdout).toContain('recovered')
+		},
+		40_000,
+	)
 
 	it('rejects an incorrect Plugin dependency role without writing any manifest field', async () => {
 		await using fixture = await createFixture({
@@ -568,7 +770,7 @@ describe('plugin package build', () => {
 			message: 'tsdown user override must use deps.* keys only; found deprecated keys: external',
 		},
 		{
-			config: "[{ entry: 'src/index.ts' }]",
+			config: "[{ entry: 'src/index.ts' }, { entry: 'src/index.ts' }]",
 			message: 'tsdown override must export a single config object or async function',
 		},
 	])('rejects an invalid tsdown override: $config', async ({ config, message }) => {
@@ -596,7 +798,6 @@ describe('plugin package build', () => {
 				const context = await resolveBuildContext({})
 				const { inputOptions, plugins } = createPluginBuildPipeline({
 					root: context.projectRoot,
-					lint: false,
 					workbench: false,
 					additionalPlugins: [
 						{

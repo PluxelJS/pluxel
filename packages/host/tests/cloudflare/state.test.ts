@@ -1,8 +1,8 @@
 import { cp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { Miniflare, type Request as WorkerRequest, Response as WorkerResponse } from 'miniflare'
-import { build, type Plugin } from 'vite-plus'
+import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
 
@@ -20,7 +20,7 @@ it('drains event and stream writes to KV and shared D1 documents and restores th
 		logLevel: 'silent',
 		oxc: { decorator: { legacy: true } },
 		resolve: { conditions: ['@pluxel/source', 'workerd', 'worker', 'browser', 'production'] },
-		plugins: [createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin],
+		plugins: [pluxel()],
 		build: {
 			write: false,
 			target: 'esnext',

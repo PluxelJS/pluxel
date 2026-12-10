@@ -1,8 +1,8 @@
 import { cp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
-import { build, type Plugin } from 'vite-plus'
+import { pluxel } from '@pluxel/rolldown/vite'
+import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
 import type * as fixture from './fixtures/runtime/entry'
@@ -23,7 +23,7 @@ it('runs the lowered dependency graph and drains it without Node globals', async
 		resolve: {
 			conditions: ['@pluxel/source', 'source', 'browser', 'module', 'production'],
 		},
-		plugins: [createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin],
+		plugins: [pluxel()],
 		build: {
 			write: false,
 			minify: false,

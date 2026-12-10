@@ -199,7 +199,7 @@ Backend 的 provenance 继续使用实际 SDK Git HEAD：主仓先提交，再�
 
 WeakMap 以稳定 `HostStateSnapshot` 为 key；新 state 冷索引仍扫描 auto-start/forks，创建两个 Set、definition-to-forks Map 和数组。上表排除协调排队、Core 图读取、诊断、RPC，status 数也不是全部堆分配。完整 SDK 的 readCommitted 仍读取/排序 Core adjacency，不能据此推断完整 SDK O(1)。
 
-构建 Services 后，`vp exec node packages/services/bench/management-status.bench.mjs` 经真实 `RuntimeManagementTargetImpl.pluginStatusDto()` 测量协调、Core 读取、DTO 校验，排除连接、网络和序列化。每种规模用新 Host，预热 5 次，再取 20 个样本，每样本顺序查询 100 次。同日同机结果：
+构建 Services 后，`vp exec node packages/services/bench/native/management-status.bench.mjs` 经真实 `RuntimeManagementTargetImpl.pluginStatusDto()` 测量协调、Core 读取、DTO 校验，排除连接、网络和序列化。每种规模用新 Host，预热 5 次，再取 20 个样本，每样本顺序查询 100 次。同日同机结果：
 
 | 停止的配置 forks | 热 DTO 均值 | 热 DTO 中位数 |
 | ---------------- | ----------- | ------------- |

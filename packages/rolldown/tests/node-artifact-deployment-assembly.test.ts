@@ -191,7 +191,6 @@ describe('static Node artifact deployment assembly', () => {
 				cwd: root,
 				entry: './src/app.ts',
 				variant: 'headless',
-				lint: false,
 			})
 			const configuredPlugins = config.plugins as Plugin[]
 			const compilerPlugins = [
@@ -368,7 +367,6 @@ const config = createStaticApplicationConfig({
 	cwd: root,
 	entry: './src/app.ts',
 	variant: 'headless',
-	lint: false,
 })
 const compilerPlugins = [
 	'pluxel-static-application-declaration',

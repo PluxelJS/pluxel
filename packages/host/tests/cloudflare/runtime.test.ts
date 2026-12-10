@@ -1,8 +1,8 @@
 import { cp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxel } from '@pluxel/rolldown/vite'
 import { Miniflare, Request as WorkerRequest, Response as WorkerResponse } from 'miniflare'
-import { build, type Plugin } from 'vite-plus'
+import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
 
@@ -22,7 +22,7 @@ it('reuses the isolate Host and isolates concurrent event IO, cancellation and r
 		resolve: {
 			conditions: ['workerd', 'worker', 'browser', 'module', 'production'],
 		},
-		plugins: [createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin],
+		plugins: [pluxel()],
 		build: {
 			write: false,
 			target: 'esnext',

@@ -1,12 +1,15 @@
 // Run after building Core, Host and Services:
-// vp exec node packages/services/bench/management-status.bench.mjs
+// vp exec node packages/services/bench/native/management-status.bench.mjs
 import { deepStrictEqual, equal } from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import { BasePlugin, Plugin } from '../../core/dist/index.mjs'
-import { __setPluginDefinition, PLUGIN_LOWERING_ABI_VERSION } from '../../core/dist/toolchain.mjs'
-import { requirePluginHostCoordinator } from '../../host/dist/internal.mjs'
-import { createServiceInternalTestHarness } from '../dist/internal/test.mjs'
-import { RuntimeManagementTargetImpl } from '../dist/management/internal/test.mjs'
+import { BasePlugin, Plugin } from '../../../core/dist/index.mjs'
+import {
+	__setPluginDefinition,
+	PLUGIN_LOWERING_ABI_VERSION,
+} from '../../../core/dist/toolchain.mjs'
+import { requirePluginHostCoordinator } from '../../../host/dist/internal.mjs'
+import { createServiceInternalTestHarness } from '../../dist/internal/test.mjs'
+import { RuntimeManagementTargetImpl } from '../../dist/management/internal/test.mjs'
 
 // Register the decorator and definition explicitly for native Node.
 class StatusProvider extends BasePlugin {}
