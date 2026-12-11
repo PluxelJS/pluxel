@@ -1,8 +1,19 @@
 import { parsePluginDefinitionAddress, type PluginDefinitionAddress } from '@pluxel/core'
-import { requireFields, requireText } from './codec.ts'
-import { createContextFromScopes, readContextScopes } from './context.ts'
+import { requireFields, requireRecord, requireText } from './codec.ts'
+import {
+	createContextFromScopeValues,
+	emptyScopeValues,
+	readContextScopes,
+	ScopeValues,
+} from './context.ts'
 import { formatPermissionScopeId, type ScopeIdentity } from './definition.ts'
-import { encodeScopeResource, readScopeEntry, type ScopeValueCell } from './scope-entry.ts'
+import {
+	cellScope,
+	cellValue,
+	encodeScopeResource,
+	readScopeEntry,
+	ScopeValueCell,
+} from './scope-entry.ts'
 import { createSelector, MAX_SCOPE_VALUES, readSelector, type ScopeTerm } from './selector.ts'
 import type { Perm, PermissionEngine } from './token.ts'
 
@@ -21,7 +32,6 @@ interface CatalogScope {
 	readonly entry: PermissionEngine.ScopeCatalogEntry
 }
 
-const scopeResourceFields = ['definition', 'key', 'value'] as const
 const scopeTermFields = ['definition', 'key', 'values'] as const
 const emptySelector: PermissionEngine.ScopeSelectorDto = /* @__PURE__ */ Object.freeze([])
 
@@ -29,52 +39,89 @@ function compareScopeId(first: { scopeId: string }, second: { scopeId: string })
 	return first.scopeId < second.scopeId ? -1 : first.scopeId > second.scopeId ? 1 : 0
 }
 
+function requireScopeResourceFields(input: unknown): void {
+	requireRecord(input, 'permission scope resource')
+	const keys = Reflect.ownKeys(input)
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index]!
+		if (key !== 'definition' && key !== 'key' && key !== 'value') {
+			throw new TypeError(`Unexpected permission scope resource field: ${String(key)}`)
+		}
+	}
+}
+
+class ResolvedCell implements PermissionEngine.ResolvedScopeValue {
+	constructor(
+		readonly ordinal: number,
+		readonly value: Perm.ScopeValue,
+	) {}
+}
+
 class OrdinalScopeValues implements PermissionEngine.ScopeContextValues {
-	readonly #values: readonly PermissionEngine.ResolvedScopeValue[]
+	readonly size: number
+	readonly #first: ResolvedCell | undefined
+	readonly #second: ResolvedCell | undefined
+	readonly #rest: readonly ResolvedCell[] | undefined
 	#byOrdinal: ReadonlyMap<number, Perm.ScopeValue> | undefined
 
-	constructor(values: readonly PermissionEngine.ResolvedScopeValue[]) {
-		this.#values = values
-		Object.freeze(this)
+	constructor(
+		first: ResolvedCell | undefined,
+		second: ResolvedCell | undefined,
+		rest: readonly ResolvedCell[] | undefined,
+	) {
+		this.#first = first
+		this.#second = second
+		this.#rest = rest
+		this.size = rest ? rest.length + 2 : second ? 2 : first ? 1 : 0
 	}
 
 	static {
 		Object.freeze(this.prototype)
 	}
 
-	get size(): number {
-		return this.#values.length
-	}
-
 	at(index: number): PermissionEngine.ResolvedScopeValue {
-		return this.#values[index]!
+		if (index === 0) return this.#first!
+		if (index === 1) return this.#second!
+		return this.#rest![index - 2]!
 	}
 
 	get(ordinal: number): Perm.ScopeValue | undefined {
-		const values = this.#values
-		if (values.length > 8) {
-			this.#byOrdinal ??= new Map(values.map((value) => [value.ordinal, value.value]))
-			return this.#byOrdinal.get(ordinal)
+		const first = this.#first
+		if (first === undefined) return undefined
+		if (first.ordinal === ordinal) return first.value
+		const second = this.#second
+		if (second === undefined) return undefined
+		if (second.ordinal === ordinal) return second.value
+		const rest = this.#rest
+		if (rest === undefined) return undefined
+		if (rest.length > 6) {
+			let byOrdinal = this.#byOrdinal
+			if (byOrdinal === undefined) {
+				const map = new Map<number, Perm.ScopeValue>()
+				for (let index = 0; index < rest.length; index++) {
+					const cell = rest[index]!
+					map.set(cell.ordinal, cell.value)
+				}
+				this.#byOrdinal = byOrdinal = map
+			}
+			return byOrdinal.get(ordinal)
 		}
-		for (let index = 0; index < values.length; index++) {
-			const cell = values[index]!
+		for (let index = 0; index < rest.length; index++) {
+			const cell = rest[index]!
 			if (cell.ordinal === ordinal) return cell.value
 		}
 		return undefined
 	}
 }
 
-const emptyValues = /* @__PURE__ */ new OrdinalScopeValues([])
+const emptyValues = /* @__PURE__ */ new OrdinalScopeValues(undefined, undefined, undefined)
 
 /** A Host's committed scope definitions, with ordinals local to that Host. */
 export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 	readonly #scopes = new Map<string, CatalogScope>()
+	readonly #byIdentity = new Map<ScopeIdentity, number>()
 	readonly #byDefinition = new WeakMap<PluginDefinitionAddress, Map<string, CatalogScope>>()
 	readonly #list: ReturnType<PermissionEngine.ScopeCatalog['list']>
-	readonly #contextValues = new WeakMap<
-		readonly ScopeValueCell[],
-		PermissionEngine.ScopeContextValues
-	>()
 
 	constructor(registrations: ReadonlyMap<string, CommittedScope>) {
 		const list: PermissionEngine.ScopeCatalogListEntry[] = []
@@ -91,6 +138,7 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 			const entry = Object.freeze({ ...metadata, ordinal, codec })
 			const record: CatalogScope = { scope, entry }
 			this.#scopes.set(scopeId, record)
+			this.#byIdentity.set(scope, ordinal)
 			if (definition !== undefined) {
 				let byKey = this.#byDefinition.get(definition)
 				if (!byKey) this.#byDefinition.set(definition, (byKey = new Map()))
@@ -160,10 +208,10 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 	resource(input: Perm.ScopeEntry | Perm.ScopeResource): Perm.ScopeResource {
 		const cell = readScopeEntry(input)
 		if (cell !== undefined) {
-			this.#resolveScope(cell.scope)
+			this.#resolveOrdinal(cellScope(cell))
 			return encodeScopeResource(cell)
 		}
-		requireFields(input, scopeResourceFields, 'permission scope resource')
+		requireScopeResourceFields(input)
 		const { definition: rawDefinition, key, value: rawValue } = input as Perm.ScopeResource
 		const definition =
 			rawDefinition === undefined ? undefined : parsePluginDefinitionAddress(rawDefinition)
@@ -178,35 +226,90 @@ export class CommittedScopeCatalog implements PermissionEngine.ScopeCatalog {
 		scopes?: readonly Perm.ScopeResource[],
 		signal?: AbortSignal,
 	): Perm.Context {
-		const values: ScopeValueCell[] = []
-		if (scopes !== undefined) {
-			if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
-			const seen = new Set<string>()
-			for (let index = 0; index < scopes.length; index++) {
-				const input: Perm.ScopeResource = scopes[index]!
-				requireFields(input, scopeResourceFields, 'permission scope resource')
-				const { scope, entry } = this.#requireScope(input.definition, input.key, seen)
-				values.push({ scope, value: entry.codec.decodeText(input.value) })
+		if (scopes === undefined) {
+			return createContextFromScopeValues(subjectKey, emptyScopeValues, signal)
+		}
+		if (!Array.isArray(scopes)) throw new TypeError('Permission scopes must be an array')
+		const count = scopes.length
+		if (count === 0) {
+			return createContextFromScopeValues(subjectKey, emptyScopeValues, signal)
+		}
+		let first: ScopeValueCell | undefined
+		let second: ScopeValueCell | undefined
+		let rest: ScopeValueCell[] | undefined
+		let rFirst: ResolvedCell | undefined
+		let rSecond: ResolvedCell | undefined
+		let rRest: ResolvedCell[] | undefined
+		let firstScopeId: string | undefined
+		const seen = count > 2 ? new Set<string>() : undefined
+		for (let index = 0; index < count; index++) {
+			const input: Perm.ScopeResource = scopes[index]!
+			requireScopeResourceFields(input)
+			let record: CatalogScope
+			if (seen) {
+				record = this.#requireScope(input.definition, input.key, seen)
+			} else {
+				const found = this.#lookupScope(input.definition, input.key)
+				if (!found) {
+					throw new TypeError(
+						`Unknown permission scope key: ${formatPermissionScopeId(input.definition, input.key)}`,
+					)
+				}
+				const { scopeId } = found.entry
+				if (scopeId === firstScopeId) throw new TypeError(`Duplicate scope key: ${scopeId}`)
+				firstScopeId = scopeId
+				record = found
+			}
+			const value = record.entry.codec.decodeText(input.value)
+			const cell = new ScopeValueCell(record.scope, value)
+			const resolved = new ResolvedCell(record.entry.ordinal, value)
+			if (index === 0) {
+				first = cell
+				rFirst = resolved
+			} else if (index === 1) {
+				second = cell
+				rSecond = resolved
+			} else {
+				;(rest ??= []).push(cell)
+				;(rRest ??= []).push(resolved)
 			}
 		}
-		return createContextFromScopes(subjectKey, values, signal)
+		const scopeValues = new ScopeValues(
+			first,
+			second,
+			rest,
+			this,
+			new OrdinalScopeValues(rFirst, rSecond, rRest),
+		)
+		return createContextFromScopeValues(subjectKey, scopeValues, signal)
 	}
 
 	contextValues(context: Perm.Context): PermissionEngine.ScopeContextValues {
 		const values = readContextScopes(context)
-		if (values.length === 0) return emptyValues
-		const cached = this.#contextValues.get(values)
+		const size = values.size
+		if (size === 0) return emptyValues
+		const cached = values.cached(this)
 		if (cached !== undefined) return cached
-		const resolved: PermissionEngine.ResolvedScopeValue[] = []
-		for (const cell of values) {
-			const scope = this.#resolveScope(cell.scope)
-			if (scope !== undefined) {
-				resolved.push(Object.freeze({ ordinal: scope.entry.ordinal, value: cell.value }))
-			}
+		let first: ResolvedCell | undefined
+		let second: ResolvedCell | undefined
+		let rest: ResolvedCell[] | undefined
+		for (let index = 0; index < size; index++) {
+			const cell = values.at(index)
+			const ordinal = this.#resolveOrdinal(cellScope(cell))
+			if (ordinal === undefined) continue
+			const resolved = new ResolvedCell(ordinal, cellValue(cell))
+			if (first === undefined) first = resolved
+			else if (second === undefined) second = resolved
+			else (rest ??= []).push(resolved)
 		}
-		const result = resolved.length === 0 ? emptyValues : new OrdinalScopeValues(resolved)
-		this.#contextValues.set(values, result)
-		return result
+		const result = first === undefined ? emptyValues : new OrdinalScopeValues(first, second, rest)
+		return values.cache(this, result)
+	}
+
+	#resolveOrdinal(scope: ScopeIdentity): number | undefined {
+		const ordinal = this.#byIdentity.get(scope)
+		if (ordinal !== undefined) return ordinal
+		return this.#resolveScope(scope)?.entry.ordinal
 	}
 
 	#resolveScope(scope: ScopeIdentity): CatalogScope | undefined {

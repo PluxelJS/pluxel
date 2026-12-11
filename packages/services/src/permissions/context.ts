@@ -1,7 +1,13 @@
-import { requireFields, requireText } from './codec.ts'
-import { readScopeDefMeta, scopeIdentity } from './definition.ts'
-import { encodeScopeResource, requireScopeEntry, type ScopeValueCell } from './scope-entry.ts'
-import type { contextBrand, Perm } from './token.ts'
+import { requireRecord, requireText } from './codec.ts'
+import { readScopeDefMeta, scopeIdentity, type ScopeIdentity } from './definition.ts'
+import {
+	cellScope,
+	cellValue,
+	encodeScopeResource,
+	requireScopeEntry,
+	ScopeValueCell,
+} from './scope-entry.ts'
+import type { contextBrand, Perm, PermissionEngine } from './token.ts'
 
 const contextIssuer = Symbol('Permission context issuer')
 const getSignalAborted =
@@ -12,45 +18,150 @@ const getSignalReason =
 	typeof AbortSignal === 'function'
 		? /* @__PURE__ */ Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason')?.get
 		: undefined
-const emptyValues: readonly ScopeValueCell[] = /* @__PURE__ */ Object.freeze([])
 const emptyResources: readonly Perm.ScopeResource[] = /* @__PURE__ */ Object.freeze([])
-let readContext: (context: unknown) => readonly ScopeValueCell[]
+let readContext: (context: unknown) => ScopeValues
 
-function appendScopes(
-	current: readonly ScopeValueCell[],
-	additions: readonly ScopeValueCell[],
-): readonly ScopeValueCell[] {
-	let next: ScopeValueCell[] | undefined
-	const byId =
-		additions.length > 1 && current.length + additions.length > 8
-			? new Map(current.map((cell) => [cell.scope.scopeId, cell]))
-			: undefined
-	for (const entry of additions) {
-		const scopeId = entry.scope.scopeId
-		const existing = byId
-			? byId.get(scopeId)
-			: (next ?? current).find((cell) => cell.scope.scopeId === scopeId)
-		if (existing !== undefined) {
-			if (existing.scope.codec.name !== entry.scope.codec.name || existing.value !== entry.value) {
-				throw new TypeError(`Conflicting value for permission scope ${scopeId}`)
-			}
-			continue
+function findCell(
+	scopeId: string,
+	first: ScopeValueCell | undefined,
+	second: ScopeValueCell | undefined,
+	rest: readonly ScopeValueCell[] | undefined,
+): ScopeValueCell | undefined {
+	if (first !== undefined && cellScope(first).scopeId === scopeId) return first
+	if (second !== undefined && cellScope(second).scopeId === scopeId) return second
+	if (rest !== undefined) {
+		for (let index = 0; index < rest.length; index++) {
+			const cell = rest[index]!
+			if (cellScope(cell).scopeId === scopeId) return cell
 		}
-		next ??= current.slice()
-		next.push(entry)
-		byId?.set(scopeId, entry)
 	}
-	return next ?? current
+	return undefined
 }
+
+/** Most incoming events carry at most two dimensions. Holds a 1-slot per-catalog resolution cache. */
+export class ScopeValues {
+	readonly size: number
+	readonly #first: ScopeValueCell | undefined
+	readonly #second: ScopeValueCell | undefined
+	readonly #rest: readonly ScopeValueCell[] | undefined
+	#lastCatalog: object | undefined
+	#lastResolved: PermissionEngine.ScopeContextValues | undefined
+
+	constructor(
+		first: ScopeValueCell | undefined,
+		second: ScopeValueCell | undefined,
+		rest: readonly ScopeValueCell[] | undefined,
+		lastCatalog?: object,
+		lastResolved?: PermissionEngine.ScopeContextValues,
+	) {
+		this.#first = first
+		this.#second = second
+		this.#rest = rest
+		this.#lastCatalog = lastCatalog
+		this.#lastResolved = lastResolved
+		this.size = rest ? rest.length + 2 : second ? 2 : first ? 1 : 0
+	}
+
+	static {
+		Object.freeze(this.prototype)
+	}
+
+	at(index: number): ScopeValueCell {
+		if (index === 0) return this.#first!
+		if (index === 1) return this.#second!
+		return this.#rest![index - 2]!
+	}
+
+	find(scopeId: string): ScopeValueCell | undefined {
+		return findCell(scopeId, this.#first, this.#second, this.#rest)
+	}
+
+	cached(catalog: object): PermissionEngine.ScopeContextValues | undefined {
+		return this.#lastCatalog === catalog ? this.#lastResolved : undefined
+	}
+
+	cache(
+		catalog: object,
+		resolved: PermissionEngine.ScopeContextValues,
+	): PermissionEngine.ScopeContextValues {
+		this.#lastCatalog = catalog
+		this.#lastResolved = resolved
+		return resolved
+	}
+
+	appendOne(scope: ScopeIdentity, value: Perm.ScopeValue): ScopeValues {
+		const existing = findCell(scope.scopeId, this.#first, this.#second, this.#rest)
+		if (existing !== undefined) {
+			if (cellScope(existing).codec.name !== scope.codec.name || cellValue(existing) !== value) {
+				throw new TypeError(`Conflicting value for permission scope ${scope.scopeId}`)
+			}
+			return this
+		}
+		const cell = new ScopeValueCell(scope, value)
+		if (this.#first === undefined) return new ScopeValues(cell, undefined, undefined)
+		if (this.#second === undefined) return new ScopeValues(this.#first, cell, undefined)
+		const rest = this.#rest ? [...this.#rest, cell] : [cell]
+		return new ScopeValues(this.#first, this.#second, rest)
+	}
+
+	appendEntries(entries: ArrayLike<unknown>): ScopeValues {
+		const count = entries.length
+		if (count === 0) return this
+		let first = this.#first
+		let second = this.#second
+		let rest: ScopeValueCell[] | undefined
+		let changed = false
+		let byId: Map<string, ScopeValueCell> | undefined
+		if (count > 1 && this.size + count > 8) {
+			byId = new Map()
+			for (let index = 0; index < this.size; index++) {
+				const cell = this.at(index)
+				byId.set(cellScope(cell).scopeId, cell)
+			}
+		}
+		for (let index = 0; index < count; index++) {
+			const cell = requireScopeEntry(entries[index])
+			const scope = cellScope(cell)
+			const scopeId = scope.scopeId
+			const existing = byId
+				? byId.get(scopeId)
+				: findCell(scopeId, first, second, rest ?? this.#rest)
+			if (existing !== undefined) {
+				if (
+					cellScope(existing).codec.name !== scope.codec.name ||
+					cellValue(existing) !== cellValue(cell)
+				) {
+					throw new TypeError(`Conflicting value for permission scope ${scopeId}`)
+				}
+				continue
+			}
+			changed = true
+			if (first === undefined) first = cell
+			else if (second === undefined) second = cell
+			else {
+				rest ??= this.#rest ? this.#rest.slice() : []
+				rest.push(cell)
+			}
+			byId?.set(scopeId, cell)
+		}
+		return changed ? new ScopeValues(first, second, rest ?? this.#rest) : this
+	}
+}
+
+export const emptyScopeValues: ScopeValues = /* @__PURE__ */ new ScopeValues(
+	undefined,
+	undefined,
+	undefined,
+)
 
 class NativeContext implements Perm.Context {
 	declare readonly [contextBrand]: true
-	readonly #values: readonly ScopeValueCell[]
+	readonly #values: ScopeValues
 
 	constructor(
 		issuer: symbol,
 		readonly subjectKey: string,
-		values: readonly ScopeValueCell[],
+		values: ScopeValues,
 		readonly signal: AbortSignal | undefined,
 	) {
 		if (issuer !== contextIssuer) {
@@ -72,38 +183,58 @@ class NativeContext implements Perm.Context {
 
 	with<Value extends Perm.ScopeValue>(scope: Perm.Scope<Value>, value: NoInfer<Value>): Perm.Context
 	with(...entries: readonly Perm.ScopeEntry[]): Perm.Context
-	with(...args: readonly unknown[]): Perm.Context {
-		const [scope, value] = args
-		const meta = readScopeDefMeta(scope)
-		const additions =
-			meta && args.length === 2
-				? [
-						{
-							scope: scopeIdentity(scope as Perm.Scope<any>, meta),
-							value: meta.codec.normalize(value),
-						},
-					]
-				: args.map(requireScopeEntry)
-		const next = appendScopes(this.#values, additions)
-		return next === this.#values
+	with(first?: unknown, value?: unknown): Perm.Context {
+		const count = arguments.length
+		if (count === 0) return this
+		const values = this.#values
+		let next: ScopeValues
+		if (count === 2) {
+			const meta = readScopeDefMeta(first)
+			next = meta
+				? values.appendOne(
+						scopeIdentity(first as Perm.Scope<any>, meta),
+						meta.codec.normalize(value),
+					)
+				: values.appendEntries(arguments)
+		} else {
+			next = values.appendEntries(arguments)
+		}
+		return next === values
 			? this
 			: new NativeContext(contextIssuer, this.subjectKey, next, this.signal)
 	}
 
 	get<Value extends Perm.ScopeValue>(scope: Perm.Scope<Value>): Value | undefined {
 		const { scopeId, codec } = scopeIdentity(scope)
-		const cell = this.#values.find((entry) => entry.scope.scopeId === scopeId)
+		const cell = this.#values.find(scopeId)
 		if (cell === undefined) return undefined
-		if (cell.scope.codec.name !== codec.name)
+		if (cellScope(cell).codec.name !== codec.name)
 			throw new TypeError(`Conflicting codec for permission scope: ${scopeId}`)
-		return cell.value as Value
+		return cellValue(cell) as Value
 	}
 
 	toScopes(): readonly Perm.ScopeResource[] {
-		if (this.#values.length === 0) return emptyResources
-		const entries = this.#values
-			.map((cell) => [cell.scope.scopeId, encodeScopeResource(cell)] as const)
-			.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+		const values = this.#values
+		const size = values.size
+		if (size === 0) return emptyResources
+		if (size === 1) return Object.freeze([encodeScopeResource(values.at(0))])
+		if (size === 2) {
+			const first = values.at(0)
+			const second = values.at(1)
+			const firstResource = encodeScopeResource(first)
+			const secondResource = encodeScopeResource(second)
+			return Object.freeze(
+				cellScope(first).scopeId <= cellScope(second).scopeId
+					? [firstResource, secondResource]
+					: [secondResource, firstResource],
+			)
+		}
+		const entries: [string, Perm.ScopeResource][] = []
+		for (let index = 0; index < size; index++) {
+			const cell = values.at(index)
+			entries.push([cellScope(cell).scopeId, encodeScopeResource(cell)])
+		}
+		entries.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
 		return Object.freeze(entries.map(([, resource]) => resource))
 	}
 
@@ -141,34 +272,37 @@ function requireAbortSignal(signal: AbortSignal): void {
 
 /** Build the identity of a call from authenticated or configured subject data. */
 export function createPermContext(subjectKey: string, options?: Perm.ContextOptions): Perm.Context {
-	if (options !== undefined)
-		requireFields(options, ['scopes', 'signal'], 'permission context option')
-	const { scopes, signal } = options ?? {}
-	if (scopes !== undefined && !Array.isArray(scopes)) throw new TypeError('scopes must be an array')
-	const additions: ScopeValueCell[] = []
-	if (scopes !== undefined) {
-		for (let index = 0; index < scopes.length; index++) {
-			additions.push(requireScopeEntry(scopes[index]))
+	requireText(subjectKey, 'subjectKey')
+	if (options === undefined) {
+		return new NativeContext(contextIssuer, subjectKey, emptyScopeValues, undefined)
+	}
+	requireRecord(options, 'permission context option')
+	const keys = Reflect.ownKeys(options)
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index]!
+		if (key !== 'scopes' && key !== 'signal') {
+			throw new TypeError(`Unexpected permission context option field: ${String(key)}`)
 		}
 	}
-	const values = appendScopes(emptyValues, additions)
-	return createContextFromScopes(subjectKey, values, signal)
+	const { scopes, signal } = options
+	if (signal !== undefined) requireAbortSignal(signal)
+	if (scopes !== undefined && !Array.isArray(scopes)) throw new TypeError('scopes must be an array')
+	const values =
+		scopes === undefined || scopes.length === 0
+			? emptyScopeValues
+			: emptyScopeValues.appendEntries(scopes)
+	return new NativeContext(contextIssuer, subjectKey, values, signal)
 }
 
 /** Build a native context using dimension values already checked by the caller. */
-export function createContextFromScopes(
+export function createContextFromScopeValues(
 	subjectKey: string,
-	values: readonly ScopeValueCell[],
+	values: ScopeValues,
 	signal: AbortSignal | undefined,
 ): Perm.Context {
 	requireText(subjectKey, 'subjectKey')
 	if (signal !== undefined) requireAbortSignal(signal)
-	return new NativeContext(
-		contextIssuer,
-		subjectKey,
-		values.length === 0 ? emptyValues : values,
-		signal,
-	)
+	return new NativeContext(contextIssuer, subjectKey, values, signal)
 }
 
 /** Replace the signal on a native context when the caller already composed its original signal. */
@@ -183,6 +317,6 @@ export function assertPermissionContext(context: unknown): asserts context is Pe
 	readContext(context)
 }
 
-export function readContextScopes(context: Perm.Context): readonly ScopeValueCell[] {
+export function readContextScopes(context: Perm.Context): ScopeValues {
 	return readContext(context)
 }

@@ -8,16 +8,31 @@ export interface ScopeTerm {
 
 export const MAX_SCOPE_VALUES = 128
 
-const selectorTerms = /* @__PURE__ */ new WeakMap<Perm.ScopeSelector, readonly ScopeTerm[]>()
+let readTerms: (selector: unknown) => readonly ScopeTerm[] | undefined
+
+class NativeScopeSelector {
+	readonly #terms: readonly ScopeTerm[]
+
+	constructor(terms: readonly ScopeTerm[]) {
+		this.#terms = terms
+		Object.freeze(this)
+	}
+
+	static {
+		Object.freeze(this.prototype)
+		readTerms = (selector) =>
+			selector && typeof selector === 'object' && #terms in selector
+				? (selector as NativeScopeSelector).#terms
+				: undefined
+	}
+}
 
 export function createSelector(terms: readonly ScopeTerm[]): Perm.ScopeSelector {
-	const token = Object.freeze({}) as Perm.ScopeSelector
-	selectorTerms.set(token, terms)
-	return token
+	return new NativeScopeSelector(terms) as unknown as Perm.ScopeSelector
 }
 
 export function readSelector(selector: Perm.ScopeSelector): readonly ScopeTerm[] {
-	const terms = selectorTerms.get(selector)
+	const terms = readTerms(selector)
 	if (!terms) throw new TypeError('Expected a native permission scope selector')
 	return terms
 }

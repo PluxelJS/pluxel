@@ -1706,3 +1706,76 @@ it('recognizes a tagged permission denial with an undefined retryable field', ()
 	}> {}
 	expect(ForbiddenError.is(new Denied({ message: 'Denied', retryable: undefined }))).toBe(true)
 })
+
+it('reuses contexts cleanly across hosts with different scope ordinals and handles high-arity scopes', async () => {
+	const alpha = defineRootPermissionScope('multi.alpha', String)
+	const beta = defineRootPermissionScope('multi.beta', Number)
+	const extraScopes = Array.from({ length: 9 }, (_, i) =>
+		defineRootPermissionScope(`multi.extra_${i}`, Number),
+	)
+
+	// Host A registers [alpha, beta, ...extraScopes]; Host B reverses [beta, alpha] so ordinals differ.
+	await using hostA = await createServiceInternalTestHarness({
+		services: [permissions({ scopes: [alpha, beta, ...extraScopes] })],
+	})
+	await using hostB = await createServiceInternalTestHarness({
+		services: [permissions({ scopes: [beta, alpha] })],
+	})
+	hostA.add(EngineFixture).start(EngineFixture)
+	hostB.add(EngineFixture).start(EngineFixture)
+	await hostA.commit()
+	await hostB.commit()
+
+	const catalogA = hostA.require(EngineFixture).slot.catalog
+	const catalogB = hostB.require(EngineFixture).slot.catalog
+	const alphaA = catalogA.scopes.scope(alpha.scopeId)!.ordinal
+	const betaA = catalogA.scopes.scope(beta.scopeId)!.ordinal
+	const alphaB = catalogB.scopes.scope(alpha.scopeId)!.ordinal
+	const betaB = catalogB.scopes.scope(beta.scopeId)!.ordinal
+	expect(alphaA).not.toBe(alphaB)
+	expect(betaA).not.toBe(betaB)
+
+	// ScopeEntry tokens expose no own properties and reject forged objects.
+	const entry = alpha.of('a1')
+	expect(Reflect.ownKeys(entry)).toEqual([])
+	expect(() => createPermContext('user:1', { scopes: [{} as never] })).toThrow(TypeError)
+
+	// Same context (and DTO-derived context pre-cached for Host A) resolves correctly on both Hosts.
+	const nativeCtx = createPermContext('user:1', { scopes: [beta.of(7), alpha.of('a1')] })
+	expect(nativeCtx.toScopes()).toEqual([
+		{ key: 'multi.alpha', value: 'a1' },
+		{ key: 'multi.beta', value: '7' },
+	])
+	expect(nativeCtx.with(alpha, 'a1')).toBe(nativeCtx)
+	expect(() => nativeCtx.with(alpha, 'a2')).toThrow(/Conflicting value/)
+
+	const dtoCtx = catalogA.scopes.contextFromDto('user:1', nativeCtx.toScopes())
+	for (const ctx of [nativeCtx, dtoCtx]) {
+		const valsA1 = catalogA.scopes.contextValues(ctx)
+		expect(valsA1.get(alphaA)).toBe('a1')
+		expect(valsA1.get(betaA)).toBe(7)
+		expect(catalogA.scopes.contextValues(ctx)).toBe(valsA1)
+
+		const valsB = catalogB.scopes.contextValues(ctx)
+		expect(valsB.get(alphaB)).toBe('a1')
+		expect(valsB.get(betaB)).toBe(7)
+
+		const valsA2 = catalogA.scopes.contextValues(ctx)
+		expect(valsA2.get(alphaA)).toBe('a1')
+		expect(valsA2.get(betaA)).toBe(7)
+	}
+
+	// High-arity (>8) scopes exercise Map dedup in ScopeValues and #byOrdinal lookup in OrdinalScopeValues.
+	const wideCtx = nativeCtx.with(...extraScopes.map((scope, i) => scope.of(i + 10)))
+	const wideVals = catalogA.scopes.contextValues(wideCtx)
+	expect(wideVals.size).toBe(11)
+	expect(wideVals.get(alphaA)).toBe('a1')
+	expect(wideVals.get(betaA)).toBe(7)
+	for (let i = 0; i < extraScopes.length; i++) {
+		const ordinal = catalogA.scopes.scope(extraScopes[i]!.scopeId)!.ordinal
+		expect(wideVals.get(ordinal)).toBe(i + 10)
+	}
+	expect(wideCtx.toScopes().map((item) => item.key)).toEqual(
+		[alpha.scopeId, beta.scopeId, ...extraScopes.map((s) => s.scopeId)].sort(),
+	)
+})
