@@ -23,7 +23,21 @@ type TargetResolveContext = {
 export function targetResolvePlugin(
 	target: HostTarget,
 	externalize?: (specifier: string) => boolean,
-) {
+): {
+	name: string
+	enforce: 'pre'
+	buildStart: () => void
+	watchChange(file: string): void
+	resolveId: {
+		order: 'pre'
+		handler(
+			this: TargetResolveContext,
+			source: string,
+			importer: string | undefined,
+			options: object,
+		): Promise<{ id: string; external: boolean | 'absolute' } | null>
+	}
+} {
 	const firstImporter = new Map<string, string>()
 	const packages = new Map<string, WorkspacePackageJson | undefined>()
 	const checkedPackages = new Set<WorkspacePackageJson>()
@@ -144,7 +158,7 @@ export function targetResolvePlugin(
 		for (const id of inspected) externalFiles.add(id)
 	}
 
-	function reset() {
+	function reset(): void {
 		firstImporter.clear()
 		packages.clear()
 		checkedPackages.clear()

@@ -34,7 +34,22 @@ export type {
 }
 
 export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 21 as const
-export const RUNTIME_MANAGEMENT_CAPABILITIES = Object.freeze([
+export const RUNTIME_MANAGEMENT_CAPABILITIES: readonly [
+	'plugin-catalog',
+	'plugins.status',
+	'runtime.updates',
+	'plugins.lifecycle',
+	'plugins.config',
+	'plugins.control-materials',
+	'host.policy',
+	'host.deployment',
+	'plugins.dependencies',
+	'plugins.forks',
+	'logging',
+	'outbound-http',
+	'security',
+	'vault',
+] = Object.freeze([
 	'plugin-catalog',
 	'plugins.status',
 	'runtime.updates',

@@ -16,7 +16,7 @@ import {
 	type WorkbenchShellFacade,
 } from './react-context.tsx'
 
-const BRIDGE_METADATA = Symbol.for('pluxel.workbench.bridge.provider.profile1')
+const BRIDGE_METADATA: unique symbol = Symbol.for('pluxel.workbench.bridge.provider.profile1')
 const BRIDGE_PAYLOAD_FIELD = '__pluxelWorkbench' as const
 
 type WorkbenchBridgeMetadata = Readonly<{

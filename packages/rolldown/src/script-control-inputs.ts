@@ -2,6 +2,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import {
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
+	type PluginControlManifest,
 } from '@pluxel/core/internal/control-manifest'
 import type { ScriptInputs } from './script-inputs'
 
@@ -15,7 +16,17 @@ export async function readScriptControlModule(
 }
 
 /** The exact verified entry also supplies service contracts for erased type-only references. */
-export async function readScriptControlMaterial(inputs: ScriptInputs, id: string) {
+export async function readScriptControlMaterial(
+	inputs: ScriptInputs,
+	id: string,
+): Promise<
+	| {
+			code: string
+			manifest: PluginControlManifest
+			module: string
+	  }
+	| undefined
+> {
 	if (!isAbsolute(id) || !id.endsWith('.mjs')) return undefined
 	let directory = dirname(id)
 	while (true) {

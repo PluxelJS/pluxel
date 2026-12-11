@@ -4,7 +4,7 @@ import { EffectsService, type EffectsScope } from '../services/effects/EffectsSe
 import { EventsServiceView, type createEventsBackend } from '../services/events/EventsService'
 import type { ConfigService } from '../services/config/ConfigService'
 import type { PluginService } from '../plugins/runtime/PluginService'
-import type { FsPromises, FsRequirement } from '../fs/service'
+import type { FsPromises, FsRequirement, FsService } from '../fs/service'
 import type { StateRuntime } from '../state/service'
 import type { VaultRuntime } from '../vault/runtime'
 import type { RuntimeLogging } from '../logging/logging'
@@ -43,7 +43,7 @@ export function requireCoreRuntime(ctx: Context): CoreRuntime {
 	return runtime
 }
 
-export function requireCoreFilesystem(ctx: Context) {
+export function requireCoreFilesystem(ctx: Context): FsService {
 	const files = requireCoreRuntime(ctx).storage.files
 	if (!files) throw withErrno('ENOTSUP', 'This Host does not provide a plugin filesystem')
 	return files

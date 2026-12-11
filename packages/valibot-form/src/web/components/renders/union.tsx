@@ -1,7 +1,7 @@
 import { SecretFields } from '../internal/secretDraft'
 import { readPath } from '../internal/fieldPath'
 import { Card, Radio, Select, Stack, Switch, Text } from '@mantine/core'
-import { useContext, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useContext, useMemo, useRef, useState, type ChangeEvent, type ReactElement } from 'react'
 import { fieldContains, type UnionBranch, type UnionFieldNode } from '../../../core/fields'
 import { cleanProps } from '../../utils/propHelpers'
 import { FormResetVersion } from '../internal/formContext'
@@ -65,7 +65,7 @@ function renderEmptyBranch() {
 	)
 }
 
-export function UnionField(props: RendererProps) {
+export function UnionField(props: RendererProps): ReactElement {
 	const resetVersion = useContext(FormResetVersion)
 	const node = props.node as UnionFieldNode
 	// Drafts belong to the editable branch structure. Equivalent projections,

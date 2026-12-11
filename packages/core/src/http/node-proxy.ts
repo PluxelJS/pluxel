@@ -14,4 +14,5 @@ async function createProxyDispatcher(url: string): Promise<Dispatcher> {
 		: agent
 }
 
-export const nativeProxyDispatcherFactory = isNode && !isWorkerd ? createProxyDispatcher : undefined
+export const nativeProxyDispatcherFactory: ((url: string) => Promise<Dispatcher>) | undefined =
+	isNode && !isWorkerd ? createProxyDispatcher : undefined

@@ -83,6 +83,14 @@ type CommandHandlers<T> = T extends
 
 type DefinitionMetadata = NonNullable<ReturnType<typeof readCommandDefinition>>
 
+export interface Commands {
+	[executeCommandApi](
+		command: CommandApiDefinition,
+		input: unknown,
+		call: HostCommandCallOptions,
+	): Promise<Result<unknown, AnyTaggedError>>
+}
+
 /** Owner-bound access to the Host command catalog. */
 export class Commands {
 	declare readonly ctx: Context
@@ -344,13 +352,24 @@ export class Commands {
 			: this.#directory.execute(target as CommandAddress, input, call)
 	}
 
-	[executeCommandApi](command: CommandApiDefinition, input: unknown, call: HostCommandCallOptions) {
-		const definition = readCommandDefinition(command)
-		if (!definition)
-			return Promise.resolve(
-				Result.err(new CommandNotFoundError({ message: 'Invalid static command definition' })),
-			)
-		return this.#executeDefinition(definition, input, call)
+	static {
+		Object.defineProperty(Commands.prototype, executeCommandApi, {
+			value(
+				this: Commands,
+				command: CommandApiDefinition,
+				input: unknown,
+				call: HostCommandCallOptions,
+			): Promise<Result<unknown, AnyTaggedError>> {
+				const definition = readCommandDefinition(command)
+				if (!definition)
+					return Promise.resolve(
+						Result.err(new CommandNotFoundError({ message: 'Invalid static command definition' })),
+					)
+				return this.#executeDefinition(definition, input, call)
+			},
+			writable: true,
+			configurable: true,
+		})
 	}
 
 	#executeDefinition(

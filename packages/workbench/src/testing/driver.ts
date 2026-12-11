@@ -15,7 +15,7 @@ export function createWorkbenchTestDriver({
 }: {
 	ctx: RootContext
 	resolveTarget(target: PluginTestTarget): PluginNodeAddress
-}) {
+}): { workbench: WorkbenchTestDriver; dispose: () => Promise<void> } {
 	const gate = new PluginTestOperationGate()
 	const leases = new Map<Disposable, string>()
 	const pending = new Set<AbortController>()

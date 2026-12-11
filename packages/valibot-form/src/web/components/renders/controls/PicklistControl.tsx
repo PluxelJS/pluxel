@@ -1,5 +1,5 @@
 import { Autocomplete, MultiSelect, Radio, Select, Stack, TagsInput, Text } from '@mantine/core'
-import { useMemo } from 'react'
+import { useMemo, type ReactElement } from 'react'
 import type { PicklistFieldNode } from '../../../../core/fields'
 import { SegmentedButtons } from '../../SegmentedButtons'
 
@@ -99,7 +99,7 @@ export function PicklistControl({
 	'aria-invalid': ariaInvalid,
 	'aria-describedby': ariaDescribedBy,
 	error,
-}: PicklistControlProps) {
+}: PicklistControlProps): ReactElement {
 	const accessibilityProps = {
 		id: inputId,
 		'aria-invalid': ariaInvalid,

@@ -615,7 +615,7 @@ async function validateConfigNode(
 	return issues.length > 0 ? { issues: Object.freeze(issues) } : { value: Object.freeze(output) }
 }
 
-const PLUGIN_REF = Symbol('PluginRef')
+const PLUGIN_REF: unique symbol = Symbol('PluginRef')
 
 export type PluginRef<T> = Readonly<{
 	readonly definition: PluginDefinitionAddress

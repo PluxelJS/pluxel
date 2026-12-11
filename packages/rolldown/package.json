@@ -211,6 +211,7 @@
 		"node": ">=24"
 	},
 	"inlinedDependencies": {
+		"fdir": "6.5.0",
 		"pathe": "2.0.3"
 	}
 }

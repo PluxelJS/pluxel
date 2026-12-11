@@ -21,6 +21,7 @@ import type {
 	WorkbenchSemanticProducerCompilation,
 } from '../workbench/semantic-lowering.ts'
 import { allowOptionalQuerySuffix, type ViteCompatPlugin } from '../compiler/compat.ts'
+import { isArtifactCacheDisabled } from '../cache/artifact-store.ts'
 import { normalizePatterns, parseStandaloneWithLang } from '../compiler/ast.ts'
 import { normalizeViteId } from '../compiler/module-id.ts'
 import { resolveNodeModuleArtifactKey, resolveNodeModuleBuildSignature } from './declaration.ts'
@@ -343,7 +344,9 @@ async function buildProductionProducer(
 		root: sourceRoot,
 		applicationRoot: deploymentRoot,
 		packageMode: 'source',
-		artifactCacheDir: resolve(sourceRoot, '.pluxel/plugin-artifacts/workbench'),
+		artifactCacheDir: isArtifactCacheDisabled()
+			? undefined
+			: resolve(sourceRoot, '.pluxel/plugin-artifacts/workbench'),
 		i18n,
 		plan,
 		outDir,
@@ -403,7 +406,7 @@ async function buildProductionNodeModule(
 	let build = productionBuilds.get(cachedFile)
 	if (!build) {
 		const task = (async () => {
-			let reusable = existsSync(cachedFile)
+			let reusable = !isArtifactCacheDisabled() && existsSync(cachedFile)
 			if (reusable) {
 				try {
 					await buildTools.validateNodeModuleArtifact(cachedFile)

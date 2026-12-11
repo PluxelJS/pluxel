@@ -59,6 +59,6 @@ const noDirectLogtapeGetLogger = createRule(
 	},
 )
 
-export const importsRules = {
+export const importsRules: Record<'no-direct-logtape-get-logger', SourceLintRule> = {
 	'no-direct-logtape-get-logger': noDirectLogtapeGetLogger,
-} satisfies Record<string, SourceLintRule>
+}

@@ -30,7 +30,9 @@ export default defineConfig({
 	platform: 'neutral',
 	fixedExtension: true,
 	deps: { neverBundle: [/^node:/] },
-	dts: { eager: true },
+	dts: {
+		tsconfig: './tsconfig.build.json',
+	},
 	clean: true,
 	treeshake: true,
 })

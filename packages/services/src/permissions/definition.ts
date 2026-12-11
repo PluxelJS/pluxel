@@ -121,10 +121,20 @@ export interface PluginDeclarationMeta {
 	readonly owner: () => ResolvedOwner
 }
 
-export const scopeDefinitions = /* @__PURE__ */ new WeakMap<object, ScopeDefMeta>()
-export const actionDefs = /* @__PURE__ */ new WeakMap<object, ActionDefMeta>()
-export const actionPatternDefs = /* @__PURE__ */ new WeakMap<object, ActionPatternMeta>()
-export const pluginDeclarations = /* @__PURE__ */ new WeakMap<object, PluginDeclarationMeta>()
+export const scopeDefinitions: WeakMap<object, ScopeDefMeta> = /* @__PURE__ */ new WeakMap<
+	object,
+	ScopeDefMeta
+>()
+export const actionDefs: WeakMap<object, ActionDefMeta> = /* @__PURE__ */ new WeakMap<
+	object,
+	ActionDefMeta
+>()
+export const actionPatternDefs: WeakMap<object, ActionPatternMeta> = /* @__PURE__ */ new WeakMap<
+	object,
+	ActionPatternMeta
+>()
+export const pluginDeclarations: WeakMap<object, PluginDeclarationMeta> =
+	/* @__PURE__ */ new WeakMap<object, PluginDeclarationMeta>()
 
 export function readScopeDefMeta(definition: unknown): ScopeDefMeta | undefined {
 	if (!definition || typeof definition !== 'object') return undefined
@@ -147,7 +157,7 @@ export function definitionCodec(definition: unknown): ScopeCodec {
 
 export function scopeIdentity(
 	scope: Perm.Scope<any>,
-	meta = requireScopeDefMeta(scope),
+	meta: ScopeDefMeta = requireScopeDefMeta(scope),
 ): ScopeIdentity {
 	return (meta.identity ??= Object.freeze({
 		scopeId: scope.scopeId,

@@ -6,13 +6,16 @@ import type {
 	WorkbenchLayoutInput,
 	WorkbenchLayout,
 	WorkbenchOpenEntryInput,
+	WorkbenchInternalOpenEntryResult,
 	WorkbenchInternalSessionApi,
 } from '../../workbench/client-protocol.ts'
 import { assertWorkbenchPortableValue } from '../../workbench/portable-value.ts'
 import { OpenedEntryLease, WorkbenchRegistry } from './WorkbenchRegistry.ts'
 
-const EXPIRE = Symbol('pluxel.workbench.session.expire')
-const SIGNAL = Symbol('pluxel.workbench.session.signal')
+const sessionControls = new WeakMap<
+	WorkbenchSessionTarget,
+	{ expire(cause: unknown): void; signal: AbortSignal }
+>()
 
 export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchInternalSessionApi {
 	readonly #controller = new AbortController()
@@ -26,6 +29,10 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 		private readonly initialShortcuts: readonly WorkbenchEntryLink[] = [],
 	) {
 		super()
+		sessionControls.set(this, {
+			expire: (cause) => this.#expire(cause),
+			signal: this.#controller.signal,
+		})
 	}
 
 	layoutDto(input: WorkbenchLayoutInput): WorkbenchLayout {
@@ -38,7 +45,7 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 		return layout
 	}
 
-	async openEntry(input: WorkbenchOpenEntryInput) {
+	async openEntry(input: WorkbenchOpenEntryInput): Promise<WorkbenchInternalOpenEntryResult> {
 		this.#assertActive()
 		return await this.registry.openEntry(
 			this.principal,
@@ -48,7 +55,7 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 		)
 	}
 
-	[EXPIRE](cause: unknown): void {
+	#expire(cause: unknown): void {
 		if (!this.#active) return
 		this.#active = false
 		this.#controller.abort(cause)
@@ -58,12 +65,8 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 		this.onDispose()
 	}
 
-	[SIGNAL](): AbortSignal {
-		return this.#controller.signal
-	}
-
 	[Symbol.dispose](): void {
-		this[EXPIRE](new Error('Workbench session closed'))
+		this.#expire(new Error('Workbench session closed'))
 	}
 
 	#assertActive(): void {
@@ -72,11 +75,15 @@ export class WorkbenchSessionTarget extends RpcTarget implements WorkbenchIntern
 }
 
 export function expireWorkbenchSession(target: WorkbenchSessionTarget, cause: unknown): void {
-	target[EXPIRE](cause)
+	const control = sessionControls.get(target)
+	if (!control) throw new TypeError('[workbench] invalid session target')
+	control.expire(cause)
 }
 
 export function workbenchSessionSignal(target: WorkbenchSessionTarget): AbortSignal {
-	return target[SIGNAL]()
+	const control = sessionControls.get(target)
+	if (!control) throw new TypeError('[workbench] invalid session target')
+	return control.signal
 }
 
 function parseLayoutInput(input: unknown): WorkbenchLayoutInput {

@@ -412,11 +412,14 @@ export function createSemanticsPlugin(
 	const clearModule = (
 		id: string,
 		update?: ReturnType<WorkbenchSemanticLowering['beginUpdate']>,
+		clearSourceOverride = false,
 	): void => {
 		if (update) {
 			if (!update.remove()) return
 		} else currentWorkbench().remove(id)
-		currentArtifactFacts().sourceContents.delete(semanticModuleKey(id))
+		if (clearSourceOverride) {
+			currentArtifactFacts().sourceContents.delete(semanticModuleKey(id))
+		}
 		currentArtifactFacts().serviceDefinitionsByModule.delete(semanticModuleKey(id))
 		mutateArtifactModuleFacts(
 			id,
@@ -424,6 +427,14 @@ export function createSemanticsPlugin(
 				clearArtifactModuleFacts(definitions, builtDefinitions, id),
 			[],
 		)
+	}
+
+	const recordSourceOverride = async (id: string, code: string): Promise<void> => {
+		if (/(?:^|\/)node_modules\//.test(id)) return
+		const key = semanticModuleKey(id)
+		const disk = await readFile(id, 'utf8').catch((): undefined => undefined)
+		if (disk !== code) currentArtifactFacts().sourceContents.set(key, code)
+		else currentArtifactFacts().sourceContents.delete(key)
 	}
 
 	const plugin: ViteCompatPlugin = {
@@ -458,7 +469,7 @@ export function createSemanticsPlugin(
 		watchChange(id, change) {
 			// Invalidate both transformed definitions and lazily read imports. Deletion also
 			// withdraws ownership; ordinary changes retain it until a successful transform.
-			if (change.event === 'delete') clearModule(id)
+			if (change.event === 'delete') clearModule(id, undefined, true)
 			else {
 				currentWorkbench().invalidate(id)
 				mutateArtifactModuleFacts(id, () => {})
@@ -470,7 +481,6 @@ export function createSemanticsPlugin(
 			},
 			async handler(code, rawId) {
 				const id = stripQuery(rawId)
-				currentArtifactFacts().sourceContents.set(semanticModuleKey(id), code)
 				if (!includedPluginModule(id) || excludedPluginModule(id)) {
 					if (
 						!/\b(?:defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b/.test(
@@ -478,6 +488,7 @@ export function createSemanticsPlugin(
 						)
 					)
 						return null
+					await recordSourceOverride(id, code)
 					resolvedSourceSpaces ??= resolveSourceSpaces(sourceRoot, options.sourceSpaces)
 					const lowered = await lowerServiceModule({
 						code,
@@ -511,6 +522,7 @@ export function createSemanticsPlugin(
 				}
 
 				// Reserve before any asynchronous provenance/resolution work, not just collect().
+				await recordSourceOverride(id, code)
 				const update = currentWorkbench().beginUpdate(id)
 				const mightContainBuiltFacts = code.includes('__setPluginDefinition')
 				// Installed JavaScript may carry our compiled ABI. Observe those exact facts without
@@ -2699,7 +2711,7 @@ function isInside(root: string, file: string): boolean {
 export async function inspectSourceSpaces(
 	root: string,
 	configured?: PluginSemanticsPluginOptions['sourceSpaces'],
-) {
+): Promise<Array<{ name: string; root: string }>> {
 	const spaces = await resolveSourceSpaces(root, configured)
 	return spaces.map((space) => ({
 		name: space.name,

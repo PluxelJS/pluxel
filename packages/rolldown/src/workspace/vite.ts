@@ -28,7 +28,9 @@ export const PLUXEL_UI_OPTIMIZE_DEPS_INCLUDE = [
 export const PLUXEL_TABLER_ICONS_ESM_ENTRY_SPECIFIER =
 	'@tabler/icons-react/dist/esm/icons/index.mjs' as const
 
-export function createPluxelUiResolveConditions(env = process.env.NODE_ENV): string[] {
+export function createPluxelUiResolveConditions(
+	env: string | undefined = process.env.NODE_ENV,
+): string[] {
 	const extras =
 		env &&
 		!DEFAULT_FRONTEND_RESOLVE_CONDITIONS.includes(
@@ -46,7 +48,12 @@ export function createPluxelUiResolveConditions(env = process.env.NODE_ENV): str
 	]
 }
 
-export function createPluxelUiChunkGroups() {
+export function createPluxelUiChunkGroups(): readonly {
+	readonly name: string
+	readonly test: RegExp
+	readonly priority: number
+	readonly minSize?: number
+}[] {
 	return [
 		{
 			name: 'react',

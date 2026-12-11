@@ -588,6 +588,11 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	}
 }
 
+export interface EffectsService {
+	/** @internal Create a child scope whose diagnostics and nested registrations retain owner ctx. */
+	[EFFECTS_CHILD_SCOPE](ctx: PluxelContext, meta?: EffectsMeta): EffectsScope
+}
+
 export class EffectsService implements EffectsScope {
 	protected readonly impl: EffectsImpl
 	constructor(
@@ -615,9 +620,14 @@ export class EffectsService implements EffectsScope {
 		return this.impl.scope(meta)
 	}
 
-	/** @internal Create a child scope whose diagnostics and nested registrations retain owner ctx. */
-	[EFFECTS_CHILD_SCOPE](ctx: PluxelContext, meta?: EffectsMeta): EffectsScope {
-		return this.impl.scope(meta, undefined, ctx)
+	static {
+		Object.defineProperty(EffectsService.prototype, EFFECTS_CHILD_SCOPE, {
+			value(this: EffectsService, ctx: PluxelContext, meta?: EffectsMeta): EffectsScope {
+				return this.impl.scope(meta, undefined, ctx)
+			},
+			configurable: true,
+			writable: true,
+		})
 	}
 	transaction<R>(fn: (tx: Effects) => R | Promise<R>): Promise<R> {
 		return this.impl.transaction(fn)

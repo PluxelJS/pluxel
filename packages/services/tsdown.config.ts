@@ -45,7 +45,7 @@ export default defineConfig({
 		'permissions/define': './src/permissions/define.mts',
 	},
 	format: ['esm'],
-	dts: { eager: true },
+	dts: { tsconfig: './tsconfig.build.json' },
 	clean: true,
 	treeshake: true,
 })

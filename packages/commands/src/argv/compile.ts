@@ -60,7 +60,7 @@ function shellWord(word: string): string {
 export function compileLayout<I>(
 	command: CommandDescriptor,
 	binding: ArgvBinding<I>,
-	description = command.description,
+	description: string = command.description,
 	absolutePath?: readonly string[],
 ): CompiledLayout {
 	checkFields(command.name, 'cli', binding, ['routes', 'options', 'positionals', 'tail'])

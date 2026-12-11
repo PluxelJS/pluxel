@@ -59,7 +59,11 @@ export function readRawManifest(path: string): { data: WorkspacePackageJson; raw
 	return { data, raw }
 }
 
-export function writeManifest(path: string, manifest: WorkspacePackageJson, original?: string) {
+export function writeManifest(
+	path: string,
+	manifest: WorkspacePackageJson,
+	original?: string,
+): void {
 	const indent = detectIndent(original) ?? '\t'
 	const contents = `${JSON.stringify(manifest, null, indent)}\n`
 	writeFileSync(path, contents, 'utf8')

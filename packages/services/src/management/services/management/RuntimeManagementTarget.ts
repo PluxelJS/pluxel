@@ -27,6 +27,8 @@ import {
 } from '@pluxel/host/internal'
 import type {
 	ConfigRevisionNotice,
+	HostConfigState,
+	HostPendingDeployment,
 	HostPolicy,
 	HostPolicyResetTarget,
 	HostPolicyResult,
@@ -89,7 +91,13 @@ import {
 	type RuntimePluginLogLevel,
 	type VersionedPluginLogPolicySnapshot,
 } from '@pluxel/core/logging'
-import { type VaultAdmin, type VaultAdminState, type VaultKeyPair } from '@pluxel/core/vault'
+import {
+	type VaultAdmin,
+	type VaultAdminState,
+	type VaultKeyPair,
+	type VaultMetadata,
+	type VaultScopeUsage,
+} from '@pluxel/core/vault'
 import {
 	VAULT_PROVISION_BYTES,
 	type SecurityOverview,
@@ -314,14 +322,14 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		)
 	}
 
-	deploymentStatusDto(owner?: unknown) {
+	deploymentStatusDto(owner?: unknown): HostConfigState {
 		this.signal?.throwIfAborted()
 		const address = owner === undefined ? undefined : parseRpcNode(owner)
 		if (owner !== undefined && !address) throw new TypeError('Invalid Plugin node address')
 		return checkedDto(readHostConfigState(this.ctx, address))
 	}
 
-	async previewPendingDeploymentDto() {
+	async previewPendingDeploymentDto(): Promise<HostPendingDeployment | null> {
 		this.signal?.throwIfAborted()
 		return checkedDto(await previewPendingDeployment(this.ctx, this.#admission))
 	}
@@ -907,14 +915,14 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		return checkedDto(Object.freeze(listSecurityEvents(this.ctx, parseSecurityEventLimit(limit))))
 	}
 
-	async vaultScopesDto() {
+	async vaultScopesDto(): Promise<readonly VaultScopeUsage[]> {
 		this.signal?.throwIfAborted()
 		const catalog = await readPluginCatalog(this.ctx, this.#admission)
 		const owners = catalog.plugins.map((entry) => entry.address)
 		return checkedDto(await requireVaultHost(this.ctx.root).summarizeScopes(owners, this.signal))
 	}
 
-	async vaultMetadataDto(input: unknown, options?: unknown) {
+	async vaultMetadataDto(input: unknown, options?: unknown): Promise<VaultMetadata> {
 		this.signal?.throwIfAborted()
 		const scope = readRpcRecord(input)
 		const owner = parseRpcNode(scope?.owner)

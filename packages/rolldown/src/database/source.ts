@@ -48,7 +48,10 @@ export async function resolveDatabaseArtifact(
 	}
 }
 
-export async function publishDatabaseArtifact(source: DatabaseSourceArtifact, target: string) {
+export async function publishDatabaseArtifact(
+	source: DatabaseSourceArtifact,
+	target: string,
+): Promise<void> {
 	await mkdir(dirname(target), { recursive: true })
 	const stagingRoot = await mkdtemp(join(dirname(target), '.pluxel-database-'))
 	const staged = join(stagingRoot, 'migrations')

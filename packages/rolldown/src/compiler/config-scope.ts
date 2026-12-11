@@ -1,6 +1,9 @@
 import { type AstNode, readIdentifier, readLiteralString } from './ast.ts'
 
-export function bindingNames(node: AstNode | undefined, names = new Set<string>()): Set<string> {
+export function bindingNames(
+	node: AstNode | undefined,
+	names: Set<string> = new Set<string>(),
+): Set<string> {
 	if (!node) return names
 	const name = readIdentifier(node)
 	if (name) names.add(name)

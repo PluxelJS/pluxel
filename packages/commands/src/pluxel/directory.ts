@@ -136,7 +136,7 @@ export class CommandDirectory {
 		)
 	}
 
-	register(owner: Context, member: Member) {
+	register(owner: Context, member: Member): { published: () => boolean; dispose: () => void } {
 		if (!isPluginInitializing(owner) || ownerInvocationLifetime(owner).closed)
 			throw new CommandConfigError({ message: 'Register commands during Plugin or Part init()' })
 		const generation = coreContextScope(owner)

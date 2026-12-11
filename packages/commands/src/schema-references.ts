@@ -72,7 +72,10 @@ function indexSchema(root: JsonSchema) {
 	return targets
 }
 
-export function schemaReferences(root: JsonSchema) {
+export function schemaReferences(root: JsonSchema): {
+	resolve: (reference: string) => JsonSchema
+	chain: (node: JsonSchema) => readonly JsonSchema[]
+} {
 	// The MCP projection rewrites mutable IDs in place after capturing its resolver.
 	let targets = isStrictJsonSnapshot(root) ? undefined : indexSchema(root)
 	function resolve(reference: string): JsonSchema {

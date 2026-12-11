@@ -9,8 +9,7 @@ export default defineConfig({
 		internal: './src/internal.ts',
 	},
 	dts: {
-		sourcemap: true,
-		eager: true,
+		tsconfig: './tsconfig.build.json',
 	},
 	format: ['esm', 'cjs'],
 	sourcemap: true,

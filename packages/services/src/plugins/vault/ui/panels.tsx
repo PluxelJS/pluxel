@@ -21,7 +21,7 @@ import {
 import { formatPluginNodeReference, parsePluginNodeReference } from '@pluxel/core'
 import type { VaultAdminState, VaultKeyPair, VaultScope, VaultScopeUsage } from '@pluxel/core/vault'
 import type { WorkbenchQueryResult } from '@pluxel/workbench/react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { VAULT_PROVISION_BYTES, type RuntimeSecurityClient } from '../../../management/web/security'
 import type { VaultUiLocale } from './model.ts'
 import type { VaultPluginOption } from './scope.ts'
@@ -50,7 +50,7 @@ export function DeployKeyPanel({
 	onSave(): void
 	onAppend(): void
 	onDismiss(): void
-}) {
+}): ReactElement {
 	const isEn = locale === 'en'
 	const editable = vault.writable && vault.unlocked
 	const recipientCount = parseRecipientsCount(recipients)
@@ -210,7 +210,7 @@ export function VaultReadError({
 	title: string
 	query: WorkbenchQueryResult<unknown>
 	locale: VaultUiLocale
-}) {
+}): ReactElement {
 	return (
 		<Alert color="red" role="alert" title={title}>
 			<Text size="sm">
@@ -275,7 +275,7 @@ export function ScopedVaultPanel({
 	api: RuntimeSecurityClient['vault']
 	queries: VaultCredentialQueries
 	locale: VaultUiLocale
-}) {
+}): ReactElement {
 	const isEn = locale === 'en'
 	const [source, setSource] = useState<'existing' | 'provision'>('existing')
 	const [scopeId, setScopeId] = useState<string | null>(null)

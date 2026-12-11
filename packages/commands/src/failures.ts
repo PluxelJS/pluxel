@@ -35,7 +35,10 @@ export interface CommandConfigErrorDetails {
 	readonly path?: readonly (string | number)[]
 }
 
-export class ArgumentSyntaxError extends TaggedError('ArgumentSyntaxError')<{
+const ArgumentSyntaxErrorBase: ReturnType<typeof TaggedError<'ArgumentSyntaxError'>> =
+	/* @__PURE__ */ TaggedError('ArgumentSyntaxError')
+
+export class ArgumentSyntaxError extends ArgumentSyntaxErrorBase<{
 	readonly message: string
 	readonly details: ArgumentSyntaxDetails
 	readonly cause?: unknown
@@ -44,7 +47,10 @@ export class ArgumentSyntaxError extends TaggedError('ArgumentSyntaxError')<{
 	readonly code = 'argument_syntax'
 }
 
-export class CommandConfigError extends TaggedError('CommandConfigError')<{
+const CommandConfigErrorBase: ReturnType<typeof TaggedError<'CommandConfigError'>> =
+	/* @__PURE__ */ TaggedError('CommandConfigError')
+
+export class CommandConfigError extends CommandConfigErrorBase<{
 	readonly message: string
 	readonly details?: CommandConfigErrorDetails
 	readonly cause?: unknown
@@ -53,7 +59,10 @@ export class CommandConfigError extends TaggedError('CommandConfigError')<{
 	readonly code = 'command_config'
 }
 
-export class InputValidationError extends TaggedError('InputValidationError')<{
+const InputValidationErrorBase: ReturnType<typeof TaggedError<'InputValidationError'>> =
+	/* @__PURE__ */ TaggedError('InputValidationError')
+
+export class InputValidationError extends InputValidationErrorBase<{
 	readonly message: string
 	readonly issues: readonly {
 		readonly path?: readonly (string | number)[]
@@ -87,7 +96,10 @@ export { ForbiddenError } from '@pluxel/core/better-result'
 
 type ForbiddenFailure = AnyTaggedError & RetryableFailureProps & { readonly _tag: 'ForbiddenError' }
 
-export class ContextRequiredError extends TaggedError('ContextRequiredError')<{
+const ContextRequiredErrorBase: ReturnType<typeof TaggedError<'ContextRequiredError'>> =
+	/* @__PURE__ */ TaggedError('ContextRequiredError')
+
+export class ContextRequiredError extends ContextRequiredErrorBase<{
 	readonly message: string
 	readonly missing: readonly string[]
 }> {
@@ -105,7 +117,10 @@ export function isCommandReason(value: unknown): value is string {
 	return typeof value === 'string' && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(value)
 }
 
-export class CommandRejectedError extends TaggedError('CommandRejectedError')<CommandRejection> {
+const CommandRejectedErrorBase: ReturnType<typeof TaggedError<'CommandRejectedError'>> =
+	/* @__PURE__ */ TaggedError('CommandRejectedError')
+
+export class CommandRejectedError extends CommandRejectedErrorBase<CommandRejection> {
 	override readonly name = 'CommandRejectedError'
 	readonly code = 'command_rejected'
 
@@ -116,14 +131,20 @@ export class CommandRejectedError extends TaggedError('CommandRejectedError')<Co
 	}
 }
 
-export class CommandNotFoundError extends TaggedError('CommandNotFoundError')<{
+const CommandNotFoundErrorBase: ReturnType<typeof TaggedError<'CommandNotFoundError'>> =
+	/* @__PURE__ */ TaggedError('CommandNotFoundError')
+
+export class CommandNotFoundError extends CommandNotFoundErrorBase<{
 	readonly message: string
 }> {
 	override readonly name = 'CommandNotFoundError'
 	readonly code = 'command_not_found'
 }
 
-export class DependencyError extends TaggedError('DependencyError')<
+const DependencyErrorBase: ReturnType<typeof TaggedError<'DependencyError'>> =
+	/* @__PURE__ */ TaggedError('DependencyError')
+
+export class DependencyError extends DependencyErrorBase<
 	RetryableFailureProps & { readonly cause?: unknown }
 > {
 	override readonly name = 'DependencyError'
@@ -140,7 +161,10 @@ export class DependencyError extends TaggedError('DependencyError')<
 	}
 }
 
-export class TimeoutError extends TaggedError('TimeoutError')<{
+const TimeoutErrorBase: ReturnType<typeof TaggedError<'TimeoutError'>> =
+	/* @__PURE__ */ TaggedError('TimeoutError')
+
+export class TimeoutError extends TimeoutErrorBase<{
 	readonly message: string
 	readonly retryable?: boolean | undefined
 	readonly cause?: unknown
@@ -149,7 +173,10 @@ export class TimeoutError extends TaggedError('TimeoutError')<{
 	readonly code = 'timeout'
 }
 
-export class AbortedError extends TaggedError('AbortedError')<{
+const AbortedErrorBase: ReturnType<typeof TaggedError<'AbortedError'>> =
+	/* @__PURE__ */ TaggedError('AbortedError')
+
+export class AbortedError extends AbortedErrorBase<{
 	readonly message: string
 	readonly cause?: unknown
 }> {
@@ -157,7 +184,10 @@ export class AbortedError extends TaggedError('AbortedError')<{
 	readonly code = 'aborted'
 }
 
-export class PublicationGoneError extends TaggedError('PublicationGoneError')<{
+const PublicationGoneErrorBase: ReturnType<typeof TaggedError<'PublicationGoneError'>> =
+	/* @__PURE__ */ TaggedError('PublicationGoneError')
+
+export class PublicationGoneError extends PublicationGoneErrorBase<{
 	readonly message: string
 	readonly expectedDigest?: string
 }> {
@@ -165,7 +195,10 @@ export class PublicationGoneError extends TaggedError('PublicationGoneError')<{
 	readonly code = 'publication_gone'
 }
 
-export class InternalCommandError extends TaggedError('InternalCommandError')<{
+const InternalCommandErrorBase: ReturnType<typeof TaggedError<'InternalCommandError'>> =
+	/* @__PURE__ */ TaggedError('InternalCommandError')
+
+export class InternalCommandError extends InternalCommandErrorBase<{
 	readonly message: string
 	readonly cause?: unknown
 }> {
@@ -173,7 +206,10 @@ export class InternalCommandError extends TaggedError('InternalCommandError')<{
 	readonly code = 'internal_command'
 }
 
-export class OutputEncodingError extends TaggedError('OutputEncodingError')<{
+const OutputEncodingErrorBase: ReturnType<typeof TaggedError<'OutputEncodingError'>> =
+	/* @__PURE__ */ TaggedError('OutputEncodingError')
+
+export class OutputEncodingError extends OutputEncodingErrorBase<{
 	readonly message: string
 	readonly cause?: unknown
 }> {

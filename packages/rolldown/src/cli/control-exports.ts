@@ -49,7 +49,7 @@ export function assertControlExport(
 	marker: unknown,
 	field: string,
 	expected?: ReturnType<typeof controlEntry>,
-) {
+): void {
 	const previous = controlDirectory(marker)
 	if (marker !== undefined && !previous)
 		throw new Error('pluxel.control must name the generated control/manifest.json')

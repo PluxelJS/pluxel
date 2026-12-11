@@ -78,8 +78,8 @@ export function attachDispose<T extends () => void>(unsub: T): T & Unsubscribe {
 }
 
 // Both package entry points can observe a handle created by the other.
-const LIFETIME = Symbol.for('eventure:lifetime')
-const CHANGE_LIFETIME = Symbol.for('eventure:change-lifetime')
+const LIFETIME: unique symbol = Symbol.for('eventure:lifetime') as never
+const CHANGE_LIFETIME: unique symbol = Symbol.for('eventure:change-lifetime') as never
 export type Subscription = Unsubscribe & {
 	[LIFETIME](command: typeof CHANGE_LIFETIME, observer?: () => void): void
 }

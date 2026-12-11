@@ -1,8 +1,8 @@
 import type { Logger } from '../logger'
 import type { ErrorPolicy, EventureOptions } from '../types'
 
-export const ORIGFUNC = Symbol.for('eventure:orig')
-export const CAPTURED_ERROR = Symbol.for('eventure:captured_error')
+export const ORIGFUNC: unique symbol = Symbol.for('eventure:orig') as never
+export const CAPTURED_ERROR: unique symbol = Symbol.for('eventure:captured_error') as never
 export const EMPTY_LISTENERS: readonly never[] = []
 
 export type CapturedError = {
@@ -79,7 +79,9 @@ export function resolveEventureOptions(options: EventureOptions = {}): Required<
 	return { captureRejections, errorPolicy, logger }
 }
 
-export function createWrapHelper(options: Required<EventureOptions>) {
+export function createWrapHelper(
+	options: Required<EventureOptions>,
+): <T extends (...args: any[]) => any>(listener: T) => T {
 	if (options.captureRejections === 'none') {
 		return function identity<T extends (...args: any[]) => any>(listener: T): T {
 			return listener

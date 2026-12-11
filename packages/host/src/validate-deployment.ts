@@ -163,7 +163,7 @@ export function validateDeploymentFile(
 /** The caller supplies the candidate bytes as YAML text. The file only identifies diagnostics. */
 export function validateDeploymentText(
 	options: DeploymentValidationOptions & Readonly<{ text: string }>,
-) {
+): Promise<DeploymentValidationReport> {
 	if (typeof options.text !== 'string') throw new TypeError('Expected deployment YAML text')
 	return validateDeployment(options, () => options.text)
 }

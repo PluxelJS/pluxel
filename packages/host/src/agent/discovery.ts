@@ -132,7 +132,12 @@ export function scriptPluginList(
 }
 
 /** @internal Capture and validate caller-owned query input before asynchronous admission. */
-export function captureScriptPluginListOptions(input: ScriptPluginListOptions = {}) {
+export function captureScriptPluginListOptions(input: ScriptPluginListOptions = {}): Readonly<{
+	packageName?: string
+	definition?: PluginDefinitionAddress
+	limit: number
+	cursor: string | undefined
+}> {
 	if (!input || typeof input !== 'object' || Array.isArray(input))
 		throw new TypeError('Plugin discovery requires an options object')
 	for (const key of Object.keys(input)) {

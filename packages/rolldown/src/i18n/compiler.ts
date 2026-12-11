@@ -5,6 +5,7 @@ import { findPackageJSON } from 'node:module'
 import type { CatalogInput, CompilerOptions } from '@inlang/paraglide-js'
 import type { InlangPlugin } from '@inlang/sdk'
 import { basename, dirname, isAbsolute, normalize, relative, resolve } from 'pathe'
+import { createJsonArtifactStore } from '../cache/artifact-store'
 import {
 	isParaglideConfigName,
 	isPluxelParaglideImport,
@@ -33,16 +34,54 @@ export function paraglideGeneratedModule(file: string): { root: string; name: st
 	}
 }
 
-export const pluxelParaglideCompilerOptions = {
+export const pluxelParaglideCompilerOptions: Pick<
+	CompilerOptions,
+	'strategy' | 'disableAsyncLocalStorage' | 'emitGitIgnore' | 'emitPrettierIgnore' | 'emitReadme'
+> = {
 	strategy: ['baseLocale'],
 	disableAsyncLocalStorage: true,
 	emitGitIgnore: false,
 	emitPrettierIgnore: false,
 	emitReadme: false,
-} satisfies Partial<CompilerOptions>
+}
 
 const MESSAGE_FORMAT_KEY = 'plugin.inlang.messageFormat'
 const LOCALE_PLACEHOLDER = /\{(?:locale|languageTag)\}/g
+const I18N_CACHE_VERSION = 1
+
+type CachedParaglidePayload = Readonly<{
+	inputsFingerprint: string
+	outputFingerprint: string
+	projectFingerprint: string
+	localeFiles: Record<string, string>
+	rolldownModules?: Record<string, string>
+	catalog: CatalogInput
+}>
+
+let cachedToolVersions: Promise<{ paraglide: string; sdk: string }> | undefined
+
+async function readParaglideToolVersions(): Promise<{ paraglide: string; sdk: string }> {
+	cachedToolVersions ??= (async () => {
+		const readVersion = async (pkg: string): Promise<string> => {
+			const manifestPath = findPackageJSON(pkg, import.meta.url)
+			if (!manifestPath) return 'unknown'
+			try {
+				const parsed = JSON.parse(await files.readFile(manifestPath, 'utf8')) as {
+					version?: unknown
+				}
+				return typeof parsed.version === 'string' ? parsed.version : 'unknown'
+			} catch {
+				return 'unknown'
+			}
+		}
+		const [paraglide, sdk] = await Promise.all([
+			readVersion('@inlang/paraglide-js'),
+			readVersion('@inlang/sdk'),
+		])
+		return { paraglide, sdk }
+	})()
+	return cachedToolVersions
+}
 
 export type PluxelParaglideProject = Readonly<{
 	packageRoot: string
@@ -79,6 +118,10 @@ type PreparedPackage = {
 	output: string
 	project: CompiledPluxelParaglideProject
 	catalog: CatalogInput
+	cacheDir?: string
+	cacheKey?: string
+	localeFiles: Record<string, string>
+	rolldownModules?: Record<string, string>
 }
 
 const pending = new Map<string, Promise<PreparedPackage | undefined>>()
@@ -151,9 +194,18 @@ export async function ensureParaglideForImport(
 }
 
 /** Rolldown can read per-message modules directly from the same validated catalog as the declarations. */
-export async function compileParaglideForRolldown(packageRoot: string) {
+export async function compileParaglideForRolldown(packageRoot: string): Promise<
+	| {
+			project: CompiledPluxelParaglideProject
+			modules: Record<string, string>
+	  }
+	| undefined
+> {
 	const prepared = await prepareParaglidePackage(packageRoot)
 	if (!prepared) return undefined
+	if (prepared.rolldownModules) {
+		return { project: prepared.project, modules: prepared.rolldownModules }
+	}
 	const { compileCatalog } = await import('@inlang/paraglide-js')
 	const modules = await compileCatalog({
 		catalog: prepared.catalog,
@@ -163,11 +215,29 @@ export async function compileParaglideForRolldown(packageRoot: string) {
 			isDevelopment: 'false',
 		},
 	})
+	prepared.rolldownModules = modules
+	if (prepared.cacheDir && prepared.cacheKey) {
+		const store = createJsonArtifactStore<CachedParaglidePayload>({
+			dir: prepared.cacheDir,
+			version: I18N_CACHE_VERSION,
+		})
+		await store.write(prepared.cacheKey, {
+			inputsFingerprint: prepared.inputs,
+			outputFingerprint: prepared.output,
+			projectFingerprint: prepared.project.fingerprint,
+			localeFiles: prepared.localeFiles,
+			rolldownModules: modules,
+			catalog: prepared.catalog,
+		})
+	}
 	return { project: prepared.project, modules }
 }
 
 /** The Vite plugin accepts an inlang project. Feed it the same detached catalog as the declarations. */
-export function createParaglideCatalogFs({ settings, bundles }: CatalogInput, logicalRoot: string) {
+export function createParaglideCatalogFs(
+	{ settings, bundles }: CatalogInput,
+	logicalRoot: string,
+): typeof fs {
 	const messages = bundles.flatMap((bundle) => bundle.messages)
 	const rows = {
 		bundles: bundles.map(({ id, declarations, description }) => ({
@@ -244,12 +314,60 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 		}
 		const inputsFingerprint = fingerprintFiles(packageRoot, inputs)
 		const previousOutput = await readGeneratedFiles(config.outdir)
+		const previousOutputFingerprint = fingerprintFiles(config.outdir, previousOutput)
 		const previous = compiled.get(packageRoot)
-		if (
-			previous?.inputs === inputsFingerprint &&
-			previous.output === fingerprintFiles(config.outdir, previousOutput)
-		) {
+		if (previous?.inputs === inputsFingerprint && previous.output === previousOutputFingerprint) {
 			return previous
+		}
+
+		const versions = await readParaglideToolVersions()
+		const sources = [...config.sourcePaths].filter((file) => inputs.get(file) !== undefined)
+		const cacheDir = resolve(packageRoot, '.pluxel/plugin-artifacts/i18n')
+		const cacheKey = createHash('sha256')
+			.update(
+				JSON.stringify({
+					versions,
+					inputsFingerprint,
+					compilerOptions: pluxelParaglideCompilerOptions,
+					indexJavaScript,
+					indexDeclaration,
+				}),
+			)
+			.digest('hex')
+
+		{
+			const store = createJsonArtifactStore<CachedParaglidePayload>({
+				dir: cacheDir,
+				version: I18N_CACHE_VERSION,
+			})
+			const cached = await store.read(cacheKey)
+			if (
+				cached &&
+				cached.inputsFingerprint === inputsFingerprint &&
+				cached.localeFiles &&
+				typeof cached.localeFiles === 'object' &&
+				cached.catalog
+			) {
+				if (previousOutputFingerprint !== cached.outputFingerprint) {
+					await publishGeneratedFiles(config.outdir, cached.localeFiles, previousOutput)
+				}
+				const project = Object.freeze({
+					...describeProject(config, sources),
+					fingerprint: cached.projectFingerprint,
+				})
+				const restored: PreparedPackage = {
+					inputs: inputsFingerprint,
+					output: cached.outputFingerprint,
+					project,
+					catalog: cached.catalog,
+					cacheDir,
+					cacheKey,
+					localeFiles: cached.localeFiles,
+					rolldownModules: cached.rolldownModules,
+				}
+				compiled.set(packageRoot, restored)
+				return restored
+			}
 		}
 
 		const observed = new Set<string>()
@@ -286,26 +404,37 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 		generated['index.d.ts'] = indexDeclaration
 		generated['package.json'] = '{ "type": "module" }\n'
 		const outputFingerprint = fingerprintFiles(config.outdir, Object.entries(generated))
-		const sources = [...config.sourcePaths].filter((file) => inputs.get(file) !== undefined)
-		// The Vite backend can change between releases even if the physical locale files are identical.
-		const compilerManifest = findPackageJSON('@inlang/paraglide-js', import.meta.url)!
-		const { version } = JSON.parse(await files.readFile(compilerManifest, 'utf8')) as {
-			version: string
-		}
+		const projectFingerprint = createHash('sha256')
+			.update(`paraglide-vite:${versions.paraglide}\n`)
+			.update(inputsFingerprint)
+			.update(outputFingerprint)
+			.digest('hex')
 		const project = Object.freeze({
 			...describeProject(config, sources),
-			fingerprint: createHash('sha256')
-				.update(`paraglide-vite:${version}\n`)
-				.update(inputsFingerprint)
-				.update(outputFingerprint)
-				.digest('hex'),
+			fingerprint: projectFingerprint,
 		})
 		await publishGeneratedFiles(config.outdir, generated, previousOutput)
-		const prepared = {
+		const prepared: PreparedPackage = {
 			inputs: inputsFingerprint,
 			output: outputFingerprint,
 			project,
 			catalog: input,
+			cacheDir,
+			cacheKey,
+			localeFiles: generated,
+		}
+		if (cacheDir && cacheKey) {
+			const store = createJsonArtifactStore<CachedParaglidePayload>({
+				dir: cacheDir,
+				version: I18N_CACHE_VERSION,
+			})
+			await store.write(cacheKey, {
+				inputsFingerprint,
+				outputFingerprint,
+				projectFingerprint,
+				localeFiles: generated,
+				catalog: input,
+			})
 		}
 		compiled.set(packageRoot, prepared)
 		return prepared
@@ -505,8 +634,13 @@ async function publishGeneratedFiles(
 		await files.mkdir(parent, { recursive: true })
 		const stage = await files.mkdtemp(resolve(parent, 'i18n-write-'))
 		try {
-			const { writeOutput } = await import('@inlang/paraglide-js')
-			await writeOutput({ directory: stage, output: Object.fromEntries(changed), fs: files })
+			await Promise.all(
+				changed.map(async ([file, contents]) => {
+					const staged = resolve(stage, file)
+					await files.mkdir(dirname(staged), { recursive: true })
+					await files.writeFile(staged, contents, 'utf8')
+				}),
+			)
 			for (const [file] of changed) {
 				const destination = resolve(outdir, file)
 				await files.mkdir(dirname(destination), { recursive: true })

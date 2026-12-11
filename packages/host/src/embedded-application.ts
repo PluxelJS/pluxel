@@ -1,7 +1,7 @@
 import { startHostApplication } from './application-start'
 import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
 import { assertDataObject } from './config-records'
-import { createResolvedHost } from './host'
+import { createResolvedHost, type PluginHost } from './host'
 import { captureEnv } from './input-refs'
 import { resolveApplicationBindings } from './input-bindings'
 import {
@@ -15,7 +15,7 @@ export async function startApplicationRoot(
 	application: PortableApplication,
 	facilities: SnapshotCoreFacilities,
 	env: Env,
-) {
+): Promise<PluginHost> {
 	const startup = Object.freeze({ env })
 	const declaration = await application(startup)
 	assertApplicationShape(declaration, 'direct')
@@ -38,7 +38,7 @@ export async function startEmbeddedApplication(
 	application: PortableApplication,
 	facilities: SnapshotCoreFacilities,
 	input: HostStartInputs = {},
-) {
+): Promise<PluginHost> {
 	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
 	assertDataObject(input, 'startEmbeddedHost inputs', ['env'])
 	return startApplicationRoot(application, facilities, captureEnv(input.env))

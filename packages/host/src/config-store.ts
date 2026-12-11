@@ -81,7 +81,18 @@ export type ManagedConfigTransaction = Readonly<{
 	desiredChanged: boolean
 }>
 
-export function configRevisionConflict(managedRevision: string, expected: string | undefined) {
+export function configRevisionConflict(
+	managedRevision: string,
+	expected: string | undefined,
+):
+	| Readonly<{
+			ok: false
+			code: 'revision_conflict'
+			state: 'unchanged'
+			message: 'Managed config changed; refresh before editing.'
+			managedRevision: string
+	  }>
+	| undefined {
 	if (expected === undefined || expected === managedRevision) return undefined
 	return {
 		ok: false,
@@ -137,7 +148,7 @@ export class HostConfigStore extends ConfigService {
 		ctx: Context,
 		private readonly options: ResolvedHostConfigOptions = snapshotHostConfig(),
 		private readonly documents: ResolvedHostStoreStorageOptions = {},
-		private readonly deployment = documents.storage
+		private readonly deployment: DeploymentFile | undefined = documents.storage
 			? new DeploymentFile(documents.storage)
 			: undefined,
 	) {
@@ -276,7 +287,12 @@ export class HostConfigStore extends ConfigService {
 		authority: Validation['authority'],
 		managed: Readonly<Record<string, unknown>> | null = this.getManagedInput(owner),
 		snapshot = false,
-	) {
+	): Promise<{
+		effective: Record<string, unknown>
+		secrets: HostConfigSecret[]
+		shadowedPaths: (readonly string[])[]
+		layers: ConfigSecretLayers
+	}> {
 		const plain = this.composeConfig(owner, managed)
 		if (managed) {
 			assertNoPlaintextSecrets(authority.schema, managed, managed)
@@ -337,7 +353,7 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		output: Readonly<Record<string, unknown>>,
 		managed?: Readonly<Record<string, unknown>> | null,
-	) {
+	): Readonly<Record<string, unknown>> {
 		const authority = this.secretAuthorities.get(pluginNodeIndexKey(owner))?.authority
 		return authority
 			? redactConfig(authority.schema, output, this.composeConfig(owner, managed))
@@ -370,7 +386,7 @@ export class HostConfigStore extends ConfigService {
 		refresh: (
 			nodes: readonly { owner: PluginNodeAddress; authority: Validation['authority'] }[],
 		) => void,
-	) {
+	): void {
 		const vault = requireVaultHost(this.ctx.root)
 		this.ctx.effects.defer(
 			vault.admin.onUnlock(() => {
@@ -387,7 +403,7 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		authority: Validation['authority'],
 		effective: Readonly<Record<string, unknown>>,
-	) {
+	): boolean {
 		return (
 			!!this.tryGetValidatedConfig(owner, authority) &&
 			configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective)
@@ -399,7 +415,10 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		authority: Validation['authority'],
 		effective: Readonly<Record<string, unknown>>,
-	) {
+	): Promise<
+		| { ok: true; output: Readonly<Record<string, unknown>> }
+		| { ok: false; errors: ReturnType<typeof groupConfigIssues> }
+	> {
 		await prepareConfigValue(effective)
 		const cached = this.tryGetValidatedConfig(owner, authority)
 		if (cached && configValueEqual(this.validatedInputs.get(pluginNodeIndexKey(owner)), effective))
@@ -581,7 +600,7 @@ export class HostConfigStore extends ConfigService {
 		owner: PluginNodeAddress,
 		authority: Validation['authority'],
 		managed: Readonly<Record<string, unknown>> | null,
-	) {
+	): Promise<void> {
 		const key = pluginNodeIndexKey(owner)
 		const layers = this.secretLayers.get(key)
 		if (!layers?.writable || layers.saved.size === 0) return
@@ -615,7 +634,7 @@ export class HostConfigStore extends ConfigService {
 		return result
 	}
 
-	async checkForkSecretRemoval(owner: PluginNodeAddress) {
+	async checkForkSecretRemoval(owner: PluginNodeAddress): Promise<ConfigSecretLayers> {
 		const layers = await readConfigSecrets(this.ctx, owner, undefined, 'saved-first', {}, [])
 		if (layers.unavailable || layers.saved.size > 0)
 			requireWritableConfigVault(layers, 'saved-first')
@@ -686,7 +705,7 @@ export class HostConfigStore extends ConfigService {
 	get observation(): DeploymentObservation {
 		return this.deployment?.observation ?? { state: 'session' }
 	}
-	rejectExternal(error: unknown) {
+	rejectExternal(error: unknown): void {
 		this.deployment?.reject(error)
 	}
 	observe(reload: () => Promise<unknown>): Promise<void> {
@@ -733,16 +752,22 @@ export class HostConfigStore extends ConfigService {
 			)
 		)
 	}
-	async readExternal(explicit: boolean, initial: boolean, expectedRevision?: string) {
+	async readExternal(
+		explicit: boolean,
+		initial: boolean,
+		expectedRevision?: string,
+	): Promise<(DeploymentDocument & { readonly text: string | undefined }) | undefined> {
 		if (this.disposed || !this.deployment) return undefined
 		return initial
 			? this.deployment.loaded()
 			: this.deployment.readExternal(explicit, expectedRevision)
 	}
-	previewPendingDeployment() {
+	previewPendingDeployment(): ReturnType<DeploymentFile['previewPendingDeployment']> | undefined {
 		return this.deployment?.previewPendingDeployment()
 	}
-	async assertExternalCurrent(document: DeploymentDocument & { text: string | undefined }) {
+	async assertExternalCurrent(
+		document: DeploymentDocument & { text: string | undefined },
+	): Promise<void> {
 		await this.deployment?.assertCurrent(document)
 	}
 	acceptExternal(

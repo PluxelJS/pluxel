@@ -25,8 +25,8 @@ export type {
 
 const definitions = new WeakMap<object, WorkbenchDefinitionMetadata>()
 const descriptors = new WeakMap<object, 'unbound' | WorkbenchDescriptorMetadata>()
-const DATA_SLOT = Symbol('pluxel.workbench.content-data')
-const ACTION_SLOT = Symbol('pluxel.workbench.content-action')
+const DATA_SLOT: unique symbol = Symbol('pluxel.workbench.content-data')
+const ACTION_SLOT: unique symbol = Symbol('pluxel.workbench.content-action')
 const canonicalContentSlots = new WeakSet<object>()
 
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
@@ -679,7 +679,14 @@ export function readWorkbenchContentSlot(slot: WorkbenchContentSlot): WorkbenchC
 	return readContentSlotMetadata(slot)
 }
 
-export const workbench = Object.freeze({
+export const workbench: Readonly<{
+	define: typeof define
+	view: typeof view
+	content: typeof content
+	attachment: typeof attachment
+	data: typeof data
+	action: typeof action
+}> = Object.freeze({
 	define,
 	view,
 	content,

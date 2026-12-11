@@ -5,6 +5,7 @@ import {
 	isSeq,
 	LineCounter,
 	parseDocument,
+	type Document,
 	type Node,
 	type Pair,
 	type YAMLMap,
@@ -21,7 +22,15 @@ import {
 import { dumpDeploymentYaml, isDeploymentMapping } from './deployment-yaml'
 
 /** Only writes and diagnostics need a concrete syntax tree. Loading uses js-yaml's value reader. */
-export function deploymentSyntax(text: string, lineEndingsFrom = text) {
+export function deploymentSyntax(
+	text: string,
+	lineEndingsFrom: string = text,
+): {
+	text: string
+	doc: Document.Parsed
+	lineCounter: LineCounter
+	eol: '\r\n' | '\n'
+} {
 	const lineCounter = new LineCounter()
 	const doc = parseDocument(text, {
 		lineCounter,
@@ -116,7 +125,10 @@ function mappingLine(text: string, event: Event): number | undefined {
 }
 
 /** Each block entry ends at its next sibling, or inherits the enclosing entry's end. */
-export function* deploymentEntryRanges(text: string, path: readonly string[]) {
+export function* deploymentEntryRanges(
+	text: string,
+	path: readonly string[],
+): Generator<{ start: number; end: number; value: Event; block: boolean }, void, undefined> {
 	const events = parseEvents(text, { filename: 'pluxel.yaml' })
 	const doc = events[0]
 	if (doc?.type !== EVENT_ID.DOCUMENT || doc.explicitEnd || doc.directives.length > 0) return
@@ -414,7 +426,7 @@ export function locateDeploymentField(
 	syntax: ReturnType<typeof deploymentSyntax>,
 	path: readonly (string | number)[],
 	keyLocation = false,
-) {
+): { line: number; column: number; locatedPath?: (string | number)[] } | undefined {
 	let current = syntax.doc.contents as Node | null
 	const locatedPath: (string | number)[] = []
 	for (const [index, key] of path.entries()) {
@@ -440,7 +452,10 @@ export function locateDeploymentField(
 }
 
 /** Reverse source lookup is only needed when the YAML constructor reports a marked parse error. */
-export function deploymentPathAt(syntax: ReturnType<typeof deploymentSyntax>, offset: number) {
+export function deploymentPathAt(
+	syntax: ReturnType<typeof deploymentSyntax>,
+	offset: number,
+): (string | number)[] {
 	const path: (string | number)[] = []
 	let current = syntax.doc.contents
 	while (isMap(current) || isSeq(current)) {

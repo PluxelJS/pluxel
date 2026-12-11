@@ -19,8 +19,10 @@ import {
 import type { WorkbenchDescriptorApi, WorkbenchDescriptorState } from './definition.ts'
 import type { WorkbenchPortableValue, WorkbenchSnapshot } from './portable-value.ts'
 
-const OPENED = Symbol('pluxel.workbench.opened-entry')
-const CREATE = Symbol('pluxel.workbench.create-opened-entry')
+const openedViewStates = new WeakMap<WorkbenchOpenedViewHandle, WorkbenchOpenedFederatedState>()
+const openedContentStates = new WeakMap<WorkbenchOpenedContentHandle, WorkbenchOpenedContentState>()
+let createViewHandle!: (state: WorkbenchOpenedFederatedState) => WorkbenchOpenedViewHandle
+let createContentHandle!: (state: WorkbenchOpenedContentState) => WorkbenchOpenedContentHandle
 
 type DisposableValue = Readonly<{ [Symbol.dispose](): void }>
 
@@ -100,26 +102,25 @@ export class WorkbenchOpenedViewHandle implements Disposable {
 	readonly kind: WorkbenchOpenedFederatedClientValue['kind']
 	readonly params: Readonly<Record<string, string>>
 	readonly federatedViewRef: WorkbenchFederatedViewRef
-	readonly [OPENED]: WorkbenchOpenedFederatedState
+
+	static {
+		createViewHandle = (state) => new WorkbenchOpenedViewHandle(state)
+	}
 
 	private constructor(state: WorkbenchOpenedFederatedState) {
 		this.kind = state.value.kind
 		this.params = state.value.params
 		this.federatedViewRef = state.value.federatedViewRef
-		this[OPENED] = state
+		openedViewStates.set(this, state)
 		Object.freeze(this)
 	}
 
-	static [CREATE](state: WorkbenchOpenedFederatedState): WorkbenchOpenedViewHandle {
-		return new WorkbenchOpenedViewHandle(state)
-	}
-
 	get active(): boolean {
-		return this[OPENED].active
+		return openedViewStates.get(this)!.active
 	}
 
 	[Symbol.dispose](): void {
-		const state = this[OPENED]
+		const state = openedViewStates.get(this)!
 		if (!state.active) return
 		state.active = false
 		state.lifetime.abort()
@@ -135,7 +136,10 @@ export class WorkbenchOpenedContentHandle implements Disposable {
 	readonly plan: WorkbenchContentPlan
 	readonly mode: OpenedContentValue['mode']
 	readonly presentation: WorkbenchContentPresentation | null
-	readonly [OPENED]: WorkbenchOpenedContentState
+
+	static {
+		createContentHandle = (state) => new WorkbenchOpenedContentHandle(state)
+	}
 
 	private constructor(state: WorkbenchOpenedContentState) {
 		this.params = state.value.params
@@ -143,16 +147,12 @@ export class WorkbenchOpenedContentHandle implements Disposable {
 		this.plan = state.value.plan
 		this.mode = state.value.mode
 		this.presentation = state.value.mode === 'interactive' ? state.value.presentation : null
-		this[OPENED] = state
+		openedContentStates.set(this, state)
 		Object.freeze(this)
 	}
 
-	static [CREATE](state: WorkbenchOpenedContentState): WorkbenchOpenedContentHandle {
-		return new WorkbenchOpenedContentHandle(state)
-	}
-
 	get active(): boolean {
-		return this[OPENED].active
+		return openedContentStates.get(this)!.active
 	}
 
 	async subscribe(observer: WorkbenchContentObserver): Promise<WorkbenchContentDataOutcome> {
@@ -174,14 +174,14 @@ export class WorkbenchOpenedContentHandle implements Disposable {
 	}
 
 	[Symbol.dispose](): void {
-		const state = this[OPENED]
+		const state = openedContentStates.get(this)!
 		if (!state.active) return
 		state.active = false
 		state.result[Symbol.dispose]()
 	}
 
 	#interactiveRoot(): RpcStub<WorkbenchContentRoot> {
-		const state = this[OPENED]
+		const state = openedContentStates.get(this)!
 		if (!state.active) throw new Error('[workbench/client] opened Content handle is closed')
 		if (state.value.mode !== 'interactive') {
 			throw new Error('[workbench/client] static Content has no interaction root')
@@ -193,19 +193,19 @@ export class WorkbenchOpenedContentHandle implements Disposable {
 export function createWorkbenchOpenedViewHandle(
 	state: WorkbenchOpenedFederatedState,
 ): WorkbenchOpenedViewHandle {
-	return WorkbenchOpenedViewHandle[CREATE](state)
+	return createViewHandle(state)
 }
 
 /** @internal The state transport can end an already opened View. */
 export function workbenchOpenedViewSignal(handle: WorkbenchOpenedViewHandle): AbortSignal {
-	return handle[OPENED].lifetime.signal
+	return openedViewStates.get(handle)!.lifetime.signal
 }
 
 export function bindWorkbenchOpenedViewOwner(
 	handle: WorkbenchOpenedViewHandle,
 	ownerSignal: AbortSignal,
 ): void {
-	const { lifetime, value } = handle[OPENED]
+	const { lifetime, value } = openedViewStates.get(handle)!
 	const revoke = () => {
 		lifetime.abort(ownerSignal.reason)
 		// Normal teardown releases the RPC result after the facade. An independently
@@ -219,7 +219,7 @@ export function bindWorkbenchOpenedViewOwner(
 export function createWorkbenchOpenedContentHandle(
 	state: WorkbenchOpenedContentState,
 ): WorkbenchOpenedContentHandle {
-	return WorkbenchOpenedContentHandle[CREATE](state)
+	return createContentHandle(state)
 }
 
 export function readWorkbenchOpenedViewHandle(
@@ -228,7 +228,7 @@ export function readWorkbenchOpenedViewHandle(
 	if (!(handle instanceof WorkbenchOpenedViewHandle)) {
 		throw new TypeError('[workbench/client] invalid opened View handle')
 	}
-	const state = handle[OPENED]
+	const state = openedViewStates.get(handle)!
 	if (!state.active) throw new Error('[workbench/client] opened View handle is closed')
 	return state.value
 }
@@ -240,7 +240,7 @@ export function readWorkbenchOpenedContentHandle(
 	if (!(handle instanceof WorkbenchOpenedContentHandle)) {
 		throw new TypeError('[workbench/client] invalid opened Content handle')
 	}
-	const state = handle[OPENED]
+	const state = openedContentStates.get(handle)!
 	if (!state.active) throw new Error('[workbench/client] opened Content handle is closed')
 	return state.value
 }

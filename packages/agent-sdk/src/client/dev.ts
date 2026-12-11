@@ -350,7 +350,7 @@ export async function connectDevInstance(
 	}
 }
 
-export function publicInstance(instance: DevInstance) {
+export function publicInstance(instance: DevInstance): Omit<DevInstance, 'nonce' | 'socketPath'> {
 	return {
 		protocol: instance.protocol,
 		instanceId: instance.instanceId,

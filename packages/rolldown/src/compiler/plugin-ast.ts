@@ -7,7 +7,10 @@ import {
 	type EstreeNode,
 } from './ast.ts'
 
-export const pluginDeclarationPackages = new Set(['@pluxel/core', '@pluxel/core/internal/test'])
+export const pluginDeclarationPackages: Set<string> = new Set([
+	'@pluxel/core',
+	'@pluxel/core/internal/test',
+])
 
 type ImportedName = {
 	source: string
@@ -61,7 +64,7 @@ export function findPluginMarker(
 	node: unknown,
 	imports: ReadonlyMap<string, ImportedName>,
 	visible?: (local: string) => boolean,
-) {
+): EstreeNode | undefined {
 	if (!isNodeLike(node)) return undefined
 	return getNodeArrayField(node, 'decorators').find((decorator) => {
 		const expression = getNodeField(decorator, 'expression')
@@ -209,7 +212,11 @@ export function pluginClassBindings(
 	program: EstreeNode,
 	node: EstreeNode,
 	ancestors: readonly EstreeNode[],
-) {
+): {
+	marker: EstreeNode | undefined
+	base: Binding | undefined
+	part: Binding | undefined
+} {
 	const cached = classBindings.get(node)
 	if (cached) return cached
 	const { imports, classSet } = indexModule(program)

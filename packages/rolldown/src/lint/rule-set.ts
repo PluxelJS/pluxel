@@ -8,7 +8,10 @@ import { pluginPartsRules } from './rules/plugin-parts.ts'
 import { pluginsRules } from './rules/plugins.ts'
 import type { SourceLintRule } from './shared/rule.ts'
 
-const ruleGroups = {
+const ruleGroups: {
+	correctness: typeof configsRules & typeof pluginsRules & typeof pluginPartsRules
+	logging: typeof loggingRules & typeof importsRules
+} = {
 	correctness: { ...configsRules, ...pluginsRules, ...pluginPartsRules },
 	logging: { ...loggingRules, ...importsRules },
 }
@@ -27,7 +30,9 @@ type RulePolicy = Readonly<{
 }>
 
 const categories = Object.keys(ruleGroups) as PluxelRuleCategory[]
-export const configurableLintGroups = categories.filter((group) => group !== 'correctness')
+export const configurableLintGroups: ConfigurableLintGroup[] = categories.filter(
+	(group) => group !== 'correctness',
+)
 const ruleEntries = categories.flatMap((category) =>
 	Object.entries(ruleGroups[category]).map(([name, rule]) => {
 		const { meta } = rule
@@ -43,7 +48,7 @@ const ruleEntries = categories.flatMap((category) =>
 export const lintRules = Object.fromEntries(
 	ruleEntries.map(({ name, rule }) => [name, rule]),
 ) as Record<PluxelRuleName, SourceLintRule>
-export const pluxelRuleNames = ruleEntries.map(({ name }) => name)
+export const pluxelRuleNames: PluxelRuleName[] = ruleEntries.map(({ name }) => name)
 export const pluxelRulePolicy = Object.fromEntries(
 	ruleEntries.map(({ name, policy }) => [name, policy]),
 ) as Record<PluxelRuleName, RulePolicy>

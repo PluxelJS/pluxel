@@ -105,20 +105,20 @@ describe('workspace member discovery', () => {
 })
 
 describe('shared workspace and plugin presets', () => {
-	it('disables redundant dts and sourcemap emission in definePluxelPluginPack by default while preserving overrides', () => {
+	it('enables dts and disables sourcemap emission in definePluxelPluginPack by default while preserving overrides', () => {
 		const defaults = definePluxelPluginPack({ entry: { index: 'src/index.ts' } })
 		expect(defaults).toMatchObject({
 			tsconfig: './tsconfig.json',
 			entry: { index: 'src/index.ts' },
-			dts: false,
+			dts: true,
 			format: ['esm'],
 			sourcemap: false,
 			clean: true,
 			minify: true,
 			treeshake: true,
 		})
-		expect(definePluxelPluginPack({ dts: true, sourcemap: true })).toMatchObject({
-			dts: true,
+		expect(definePluxelPluginPack({ dts: false, sourcemap: true })).toMatchObject({
+			dts: false,
 			sourcemap: true,
 		})
 	})

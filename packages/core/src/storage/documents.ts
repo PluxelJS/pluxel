@@ -1,6 +1,6 @@
 import type { FsService } from '../fs/service'
 
-export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
+export const MAX_DOCUMENT_BYTES: number = 8 * 1024 * 1024
 const encoder = new TextEncoder()
 
 /** Borrowed storage for Host-owned config/state documents. The provider owns backend closure. */

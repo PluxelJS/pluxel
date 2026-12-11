@@ -72,7 +72,7 @@ export function triggerFormEvents<T>(
 	props: FormInputProps,
 	value: T,
 	options: TriggerOptions = {},
-) {
+): void {
 	if (props.disabled || props.readOnly) return
 	const { onChange, onBlur } = props
 	onChange?.(value)
@@ -81,7 +81,7 @@ export function triggerFormEvents<T>(
 	}
 }
 
-export function triggerFormBlur(props: FormInputProps) {
+export function triggerFormBlur(props: FormInputProps): void {
 	if (props.disabled || props.readOnly) return
 	const { onBlur } = props
 	onBlur?.()

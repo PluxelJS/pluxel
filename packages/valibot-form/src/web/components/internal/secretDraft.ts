@@ -1,4 +1,4 @@
-import { createContext } from 'react'
+import { createContext, type Context } from 'react'
 import type { SecretFieldNode } from '../../../core/fields'
 
 export type SecretFieldSource = Readonly<{
@@ -13,9 +13,11 @@ export type SecretFieldOptions = Readonly<{
 	writable: boolean
 	effectiveInput?: Readonly<Record<string, unknown>>
 }>
-export const SecretFields = createContext<SecretFieldOptions | undefined>(undefined)
+export const SecretFields: Context<SecretFieldOptions | undefined> = createContext<
+	SecretFieldOptions | undefined
+>(undefined)
 
-const DRAFT = Symbol('secret field draft')
+const DRAFT: unique symbol = Symbol('secret field draft')
 type Draft =
 	| Readonly<{ [DRAFT]: 'remove' }>
 	| Readonly<{ [DRAFT]: 'set'; text: string; value: unknown }>

@@ -68,14 +68,14 @@ export const HOST_EXECUTION_POLICY_FIELDS = [
 	'startConcurrency',
 	'stopConcurrency',
 ] as const
-export const HOST_POLICY_FIELDS = [
-	...HOST_GRAPH_POLICY_FIELDS,
-	...HOST_EXECUTION_POLICY_FIELDS,
-] as const
-export const HOST_GLOBAL_POLICY_FIELDS = [
+export const HOST_POLICY_FIELDS: readonly [
+	...typeof HOST_GRAPH_POLICY_FIELDS,
+	...typeof HOST_EXECUTION_POLICY_FIELDS,
+] = [...HOST_GRAPH_POLICY_FIELDS, ...HOST_EXECUTION_POLICY_FIELDS] as const
+export const HOST_GLOBAL_POLICY_FIELDS: readonly [
 	'providerDefaults',
-	...HOST_EXECUTION_POLICY_FIELDS,
-] as const
+	...typeof HOST_EXECUTION_POLICY_FIELDS,
+] = ['providerDefaults', ...HOST_EXECUTION_POLICY_FIELDS] as const
 export const HOST_NODE_POLICY_FIELDS = ['autoStart', 'forks', 'dependencyOverrides'] as const
 
 export type HostGraphPolicyVersion = Readonly<{

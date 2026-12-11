@@ -1,5 +1,5 @@
 import type { Context, PluginContext } from '../../context/Context'
-import { createErr, createOk } from 'option-t/plain_result'
+import { createErr, createOk, type Result } from 'option-t/plain_result'
 import {
 	DraftGraph,
 	factoryProvider,
@@ -134,7 +134,7 @@ export class PluginGenerationConstructionError extends Error {
 export class PluginDefinitions {
 	private readonly draft = new DraftGraph<PluginNodeRecord>()
 	private committedRuntime?: PluginRuntime
-	readonly slots = new PluginSlotRegistry()
+	readonly slots: PluginSlotRegistry = new PluginSlotRegistry()
 
 	private readonly definitions = new Map<PluginDefinitionSlot, ConcretePluginDefinitionRecord>()
 	private readonly nodes = new Map<PluginNodeSlot, PluginNodeRecord>()
@@ -410,7 +410,7 @@ export class PluginDefinitions {
 		this.clearPendingState()
 	}
 
-	build() {
+	build(): Result<BuildRet, { err: GraphBuildError; reset: () => void }> {
 		const structural = this.validateStructuralState()
 		if (structural) {
 			return createErr({ err: structural, reset: () => this.resetDraft() })

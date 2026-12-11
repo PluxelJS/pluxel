@@ -1,5 +1,5 @@
 import type { WorkbenchManagementOperations } from './management.ts'
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, type ReactElement, type ReactNode } from 'react'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { WorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import type { RpcStub, RpcTarget } from 'capnweb'
@@ -104,7 +104,7 @@ const WorkbenchReactContext = createContext<WorkbenchReactRuntime | null>(null)
 export function WorkbenchReactContextProvider({
 	value,
 	children,
-}: Readonly<{ value: WorkbenchReactRuntime; children: ReactNode }>) {
+}: Readonly<{ value: WorkbenchReactRuntime; children: ReactNode }>): ReactElement {
 	return <WorkbenchReactContext.Provider value={value}>{children}</WorkbenchReactContext.Provider>
 }
 

@@ -25,7 +25,7 @@ export type DatabaseArtifact = Readonly<{
 export function databaseSchema<D extends DatabaseDialect, Schema extends Record<string, unknown>>(
 	dialect: D,
 	input: { schema: Schema; evolution?: DatabaseEvolutionMode },
-) {
+): DatabaseSchema<D, Schema> {
 	if (!input?.schema || typeof input.schema !== 'object' || Array.isArray(input.schema)) {
 		throw new TypeError('[database] a database definition requires a schema object')
 	}

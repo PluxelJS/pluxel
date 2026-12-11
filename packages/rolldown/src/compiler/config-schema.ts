@@ -525,7 +525,10 @@ const symbolKey = (symbol: ConfigSourceSymbol): string => `${symbol.moduleId}\0$
 /** Value identity through ordinary imports, aliases and star exports. The caller owns module IO. */
 export function createSourceSymbolResolver(
 	resolveModule: (source: string, importer: string) => Promise<ConfigSchemaModule | undefined>,
-) {
+): {
+	local(module: ConfigSchemaModule, name: string): Promise<ConfigSourceSymbol | undefined>
+	exported(module: ConfigSchemaModule, name: string): Promise<ConfigSourceSymbol | undefined>
+} {
 	const resolveExportSymbol = async (
 		module: ConfigSchemaModule,
 		name: string,

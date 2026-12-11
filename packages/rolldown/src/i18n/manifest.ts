@@ -5,7 +5,10 @@ import type { ManifestIssue } from '../cli/manifest-issues'
 export const PLUXEL_PARAGLIDE_SETTINGS = 'project.inlang/settings.json'
 export const PLUXEL_PARAGLIDE_OUTDIR = '.pluxel/i18n'
 
-export const paraglideImports = {
+export const paraglideImports: {
+	readonly '#i18n': `./${typeof PLUXEL_PARAGLIDE_OUTDIR}/index.js`
+	readonly '#i18n/messages': `./${typeof PLUXEL_PARAGLIDE_OUTDIR}/messages.js`
+} = {
 	'#i18n': `./${PLUXEL_PARAGLIDE_OUTDIR}/index.js`,
 	'#i18n/messages': `./${PLUXEL_PARAGLIDE_OUTDIR}/messages.js`,
 } as const

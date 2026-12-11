@@ -456,6 +456,7 @@ describe('scaffold template rendering', () => {
 			'src/hello-world.ts',
 			'tests/hello-world.test.ts',
 			'tsconfig.json',
+			'tsconfig.build.json',
 			'tsdown.config.ts',
 		]) {
 			expect(fixture.fs.existsSync(resolve(targetDir, name))).toBe(true)
@@ -466,9 +467,12 @@ describe('scaffold template rendering', () => {
 		expect(manifest.peerDependenciesMeta).toBeUndefined()
 		expect(manifest.devDependencies).not.toHaveProperty('@pluxel/host')
 		expect(manifest.dependencies).toEqual({ valibot: 'catalog:' })
+		expect(manifest.types).toBe('./dist/index.d.mts')
 		expect(manifest.exports).toEqual({
 			'.': {
 				'@pluxel/hmr': './src/hello-world.ts',
+				types: './dist/index.d.mts',
+				import: './dist/index.mjs',
 				default: './dist/index.mjs',
 			},
 			'./control': {
@@ -477,6 +481,11 @@ describe('scaffold template rendering', () => {
 				default: './dist/control/index.mjs',
 			},
 			'./package.json': './package.json',
+		})
+		expect(manifest.publishConfig.exports['.']).toEqual({
+			types: './dist/index.d.mts',
+			import: './dist/index.mjs',
+			default: './dist/index.mjs',
 		})
 		expect(manifest.publishConfig.exports['./control']).toEqual(manifest.exports['./control'])
 		expect(manifest.pluxel).toMatchObject({

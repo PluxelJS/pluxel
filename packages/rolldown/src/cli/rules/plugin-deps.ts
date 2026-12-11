@@ -5,7 +5,7 @@ import type { ManifestIssue } from '../manifest-issues'
 import type { RuleContext } from './types'
 
 /** Build checks dependency roles and reports any drift from the compiled publication facts. */
-export function pluginDependencyRule(pkg: WorkspacePackageJson, context: RuleContext) {
+export function pluginDependencyRule(pkg: WorkspacePackageJson, context: RuleContext): string[] {
 	const issues = pluginDependencyIssues(pkg, context.pluginUsages)
 	if (issues.length > 0)
 		throw new Error(

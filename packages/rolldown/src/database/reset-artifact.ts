@@ -7,6 +7,7 @@ import {
 	readDatabaseHistory,
 	writeDatabaseLineage,
 	type DatabaseDialect,
+	type DatabaseHistory,
 } from './artifact.ts'
 import { runDrizzleKit } from './drizzle-kit.ts'
 
@@ -14,7 +15,7 @@ export async function generateResetDatabaseHistory(options: {
 	root: string
 	schema: string
 	dialect: DatabaseDialect
-}) {
+}): Promise<DatabaseHistory> {
 	const root = resolve(options.root)
 	const schema = resolve(root, options.schema)
 	if (!existsSync(schema)) throw new Error(`[database] schema module not found: ${schema}`)

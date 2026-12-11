@@ -120,7 +120,14 @@ const configsUseNoRedefault = createRule(
 	},
 )
 
-export const configsRules = {
+export const configsRules: Record<
+	| 'configs-use-top-level-class'
+	| 'configs-use-no-private-field'
+	| 'configs-use-no-early-read'
+	| 'configs-use-no-redefault'
+	| 'configs-use-single-object-schema',
+	SourceLintRule
+> = {
 	'configs-use-top-level-class': declarationRule(
 		'Require extractable Plugin and PluginPart instance fields',
 		'topLevel',
@@ -136,4 +143,4 @@ export const configsRules = {
 		'multiple',
 		'nonObject',
 	),
-} satisfies Record<string, SourceLintRule>
+}

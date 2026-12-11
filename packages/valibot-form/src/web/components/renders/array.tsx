@@ -27,7 +27,15 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactElement,
+	type ReactNode,
+} from 'react'
 import { FormResetVersion } from '../internal/formContext'
 import { DEFAULT_TEXTS, GRID_COLUMN_THRESHOLD } from '../../../core/constants'
 import type {
@@ -224,7 +232,7 @@ function ArrayFieldPicklist(props: ArrayFieldPicklistProps) {
 	)
 }
 
-export function ArrayField(props: RendererProps) {
+export function ArrayField(props: RendererProps): ReactElement {
 	const resetVersion = useContext(FormResetVersion)
 	const { node, errors, inputProps, value } = props
 	const info = node as ArrayFieldNode

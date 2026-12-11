@@ -13,7 +13,9 @@ export interface PluginDependencyMetadataOptions {
 	workbenchArtifacts: boolean
 }
 
-export function createPluginDependencyMetadataHook(options: PluginDependencyMetadataOptions) {
+export function createPluginDependencyMetadataHook(
+	options: PluginDependencyMetadataOptions,
+): (config: ResolvedConfig) => Promise<void> {
 	return async (config: ResolvedConfig) => {
 		const plugins = options.collectPlugins()
 		let version: string | undefined

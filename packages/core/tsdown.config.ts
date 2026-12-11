@@ -86,9 +86,6 @@ export default defineConfig({
 	},
 	dts: {
 		tsconfig: './tsconfig.build.json',
-		// Context declarations are bundled from workspace source outside Core's tsconfig root.
-		eager: true,
-		sourcemap: true,
 	},
 	format: ['esm', 'cjs'],
 	copy: ({ outDir }) => [

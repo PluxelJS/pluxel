@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import type { Project, Type } from 'typescript/unstable/sync'
+import type { Project, Symbol as TypeSymbol, Type } from 'typescript/unstable/sync'
 import {
 	SyntaxKind,
 	isGetAccessorDeclaration,
@@ -75,7 +75,17 @@ export function* publicInstanceMembers(
 	instance: Type,
 	selected?: string,
 	kind: 'plugin' | 'service' = 'plugin',
-) {
+): Generator<
+	{
+		property: TypeSymbol
+		declarations: (NamedMemberBase | ParameterDeclaration)[]
+		declaration: NamedMemberBase | ParameterDeclaration
+		name: string
+		display: string
+	},
+	void,
+	unknown
+> {
 	const checker = project.checker
 	const framework = new Set<string>()
 	const bases = kind === 'plugin' ? [...(instance.getBaseTypes() ?? [])] : []

@@ -81,7 +81,9 @@ const callFields = new Set<PropertyKey>(['signal', 'deadlineMs', 'cli', 'context
 const reservedFields = new Set<PropertyKey>(['signal', 'deadlineMs', 'cli', 'get'])
 const emptyValues: readonly CallContextValue[] = Object.freeze([])
 
-export function compileContextFields(context: ContextSpec | undefined) {
+export function compileContextFields(
+	context: ContextSpec | undefined,
+): (readonly [string, CallContextKey<any>])[] {
 	if (context === undefined) return []
 	if (!context || typeof context !== 'object' || Array.isArray(context))
 		throw new CommandConfigError({
@@ -108,7 +110,12 @@ export function compileContextFields(context: ContextSpec | undefined) {
 
 export type CompiledContextFields = ReturnType<typeof compileContextFields>
 
-export function readCommandCall(call: HostCommandCallOptions) {
+export function readCommandCall(call: HostCommandCallOptions): {
+	signal: AbortSignal | undefined
+	deadlineMs: number | undefined
+	cli: Readonly<{ route: string; raw: ArgvInput }> | undefined
+	values: readonly CallContextValue[]
+} {
 	if (
 		!call ||
 		typeof call !== 'object' ||
@@ -158,7 +165,7 @@ export function contextGetter(values: readonly CallContextValue[]): HostCommandC
 export function requireContexts(
 	fields: CompiledContextFields,
 	values: readonly CallContextValue[],
-) {
+): Result<never, ContextRequiredError> | undefined {
 	let missing: Set<string> | undefined
 	for (const [, key] of fields) {
 		if (!values.some((entry) => entry.key === key)) (missing ??= new Set()).add(key.name)

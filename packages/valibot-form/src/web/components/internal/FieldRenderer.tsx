@@ -1,5 +1,5 @@
 import { Button, Group, Text } from '@mantine/core'
-import { useContext } from 'react'
+import { useContext, type ReactElement } from 'react'
 import type { FieldNode } from '../../../core/fields'
 import { ArrayField } from '../renders/array'
 import { BooleanField } from '../renders/boolean'
@@ -15,14 +15,19 @@ import { triggerFormEvents, type RendererProps, type ScalarRenderers } from '../
 import { hasProtectedValue } from './fieldProtection'
 import { ScalarRenderersContext } from './fieldRendererContext'
 
-export const defaultScalarRenderers = Object.freeze({
+export const defaultScalarRenderers: Readonly<{
+	string: typeof StringField
+	number: typeof NumberField
+	boolean: typeof BooleanField
+	picklist: typeof PicklistField
+}> = Object.freeze({
 	string: StringField,
 	number: NumberField,
 	boolean: BooleanField,
 	picklist: PicklistField,
 })
 
-export function FieldRenderer(props: RendererProps) {
+export function FieldRenderer(props: RendererProps): ReactElement {
 	const renderers = useContext(ScalarRenderersContext)
 	const control = renderControl(props, renderers)
 	const { node, value, inputProps } = props

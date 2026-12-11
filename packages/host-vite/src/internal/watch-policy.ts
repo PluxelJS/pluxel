@@ -1,4 +1,9 @@
-const policy = Object.freeze({
+const policy: Readonly<{
+	backend: 'polling'
+	pollingInterval: 100
+	pollingBinaryInterval: 100
+	atomic: true
+}> = Object.freeze({
 	backend: 'polling',
 	pollingInterval: 100,
 	pollingBinaryInterval: 100,

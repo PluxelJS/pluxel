@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 
 import { getWebSocketHooks, setWebSocketHooks, type Hooks, type Peer } from 'crossws'
-import nodeWebSocketAdapter from 'crossws/adapters/node'
+import nodeWebSocketAdapter, { type NodeAdapter } from 'crossws/adapters/node'
 import type {
 	ElysiaCarrierMetadata,
 	ElysiaCarrierRequestAddress,
@@ -49,7 +49,7 @@ export class NodeElysiaApplicationCarrier implements ElysiaApplicationCarrier {
 	private readonly matchedUpgradeRequests = new WeakMap<IncomingMessage, Request>()
 	private accepting = true
 
-	readonly adapter = nodeWebSocketAdapter({
+	readonly adapter: NodeAdapter = nodeWebSocketAdapter({
 		resolve: (request) => this.resolve(request),
 	})
 

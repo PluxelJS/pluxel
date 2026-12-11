@@ -7,6 +7,7 @@ import {
 import type {
 	AnyWorkbenchDefinition,
 	WorkbenchEntryLink,
+	WorkbenchPublication,
 	WorkbenchPublishBindings,
 	WorkbenchPrincipal,
 } from '../workbench/definition.ts'
@@ -88,7 +89,7 @@ export class WorkbenchBackend {
 		owner: Context,
 		definition: Definition,
 		...bindings: WorkbenchPublishBindings<Definition>
-	) {
+	): WorkbenchPublication<Definition> {
 		return this.registry.publish(owner, definition, ...bindings)
 	}
 

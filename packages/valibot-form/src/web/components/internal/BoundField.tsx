@@ -1,4 +1,11 @@
-import { memo, useContext, useId, type ReactNode } from 'react'
+import {
+	memo,
+	useContext,
+	useId,
+	type MemoExoticComponent,
+	type ReactElement,
+	type ReactNode,
+} from 'react'
 import type { AnyFieldApi } from '@tanstack/react-form'
 import type { FieldNode } from '../../../core/fields'
 import { useAutoFormContext } from './formContext'
@@ -17,7 +24,7 @@ export interface BoundFieldProps {
 	children?: (props: RendererProps) => ReactNode
 }
 
-function BoundFieldImpl(props: BoundFieldProps) {
+function BoundFieldImpl(props: BoundFieldProps): ReactElement | null {
 	const { form } = useAutoFormContext()
 	if (props.node.meta.hidden) return null
 	const name = fieldName(props.path)
@@ -37,17 +44,18 @@ function BoundFieldImpl(props: BoundFieldProps) {
 	)
 }
 
-export const BoundField = memo(
-	BoundFieldImpl,
-	(a, b) =>
-		a.node === b.node &&
-		a.disabled === b.disabled &&
-		a.readOnly === b.readOnly &&
-		a.onChange === b.onChange &&
-		a.children === b.children &&
-		a.path.length === b.path.length &&
-		a.path.every((part, index) => part === b.path[index]),
-)
+export const BoundField: MemoExoticComponent<(props: BoundFieldProps) => ReactElement | null> =
+	memo(
+		BoundFieldImpl,
+		(a, b) =>
+			a.node === b.node &&
+			a.disabled === b.disabled &&
+			a.readOnly === b.readOnly &&
+			a.onChange === b.onChange &&
+			a.children === b.children &&
+			a.path.length === b.path.length &&
+			a.path.every((part, index) => part === b.path[index]),
+	)
 
 function BoundControl({ field, ...props }: BoundFieldProps & { field: AnyFieldApi }) {
 	const initializeUnion = useContext(UnionSelectionContext)

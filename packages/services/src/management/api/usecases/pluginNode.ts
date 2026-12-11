@@ -1,4 +1,5 @@
 import type { PluginNodeAddress } from '@pluxel/core'
+import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import {
 	listForkIds,
 	pluginCatalogEntry,
@@ -17,7 +18,7 @@ export class PluginNodeUnavailableError extends Error {
 export function requireAvailablePluginNode(
 	view: HostPluginGraphCommittedView,
 	address: PluginNodeAddress,
-) {
+): ConcretePluginDefinitionCandidate {
 	const entry = pluginCatalogEntry(view.catalog, address.definition)
 	if (!entry) throw new PluginNodeUnavailableError()
 	if (

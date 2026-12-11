@@ -413,7 +413,7 @@ export function attachNodeSourceCompiler(
 	ctx: Context,
 	options: NodeArtifactCompilerOptions,
 	observe?: (paths: readonly string[]) => void,
-) {
+): { compiler: NodeArtifactCompiler; dispose: () => Promise<void> } {
 	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
 	const backend = ctx.root.service(NodeModuleHost)
 	if (backend.hasArtifactConfiguration)

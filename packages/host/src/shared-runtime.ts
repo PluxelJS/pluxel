@@ -20,7 +20,7 @@ export type SharedRuntime = (typeof sharedRuntimes)[keyof typeof sharedRuntimes]
 /** The running Host owns the supported version. Builders pass the Host selected for their target. */
 export function assertWorkbenchApplicationRuntime(
 	applicationEntry: string,
-	hostManifest = resolveNativeImport(import.meta.dirname, '@pluxel/host/package.json'),
+	hostManifest: string = resolveNativeImport(import.meta.dirname, '@pluxel/host/package.json'),
 ): string {
 	const entry = realpathSync(applicationEntry)
 	const manifestPath = nearestPackageManifest(entry)

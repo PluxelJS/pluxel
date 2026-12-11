@@ -3,7 +3,7 @@ import { MAX_RELEASE_PLAIN_BYTES } from './options'
 
 const encoder = new TextEncoder()
 
-export function cloneJson<T>(value: T, maxBytes = MAX_RELEASE_PLAIN_BYTES): T {
+export function cloneJson<T>(value: T, maxBytes: number = MAX_RELEASE_PLAIN_BYTES): T {
 	const seen = new Set<object>()
 	let remaining = maxBytes
 	const consume = (bytes: number) => {

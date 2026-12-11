@@ -1,4 +1,4 @@
-export const CMD_BOOL_FLAGS = new Set([
+export const CMD_BOOL_FLAGS: Set<string> = new Set([
   'save-dev',
   'save-peer',
   'save-optional',
@@ -6,4 +6,4 @@ export const CMD_BOOL_FLAGS = new Set([
   'recursive',
 ])
 
-export const CMD_BOOL_SHORT_FLAGS = new Set(['D', 'P', 'O', 'E', 'r'])
+export const CMD_BOOL_SHORT_FLAGS: Set<string> = new Set(['D', 'P', 'O', 'E', 'r'])

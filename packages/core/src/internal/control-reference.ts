@@ -6,6 +6,7 @@ import type {
 	PluginInstanceNodeAddress,
 } from '../plugins/runtime/identity'
 
+import type { ServiceAccess, ServiceDefinition, ServiceRef } from '@pluxel/context'
 import { __defineServiceRef, createServiceDefinition } from '../services/definition'
 import { createPluginNodeAddressEvidence } from './plugin-address-evidence'
 import { parsePluginControlDescriptor, parseServiceControlDescriptor } from './control-manifest'
@@ -120,7 +121,9 @@ export function createPluginControlReference(data: unknown): PluginDescriptor {
 }
 
 /** Required service reference reconstructed with the receiver's native Context registry. */
-export function createServiceControlReference(data: unknown) {
+export function createServiceControlReference(
+	data: unknown,
+): ServiceDefinition<unknown, ServiceAccess> {
 	const descriptor = parseServiceControlDescriptor(data)
 	return createServiceDefinition({
 		definition: descriptor.definition,
@@ -130,7 +133,7 @@ export function createServiceControlReference(data: unknown) {
 }
 
 /** Optional lookup retains the same verified service identity and contract as its required form. */
-export function createServiceControlRef(data: unknown) {
+export function createServiceControlRef(data: unknown): ServiceRef<unknown, ServiceAccess> {
 	const descriptor = parseServiceControlDescriptor(data)
 	return __defineServiceRef({
 		format: 1,

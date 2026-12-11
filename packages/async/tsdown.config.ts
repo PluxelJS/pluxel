@@ -12,7 +12,7 @@ export default defineConfig({
 	platform: 'neutral',
 	target: 'es2022',
 	tsconfig: 'tsconfig.build.json',
-	dts: { eager: true },
+	dts: true,
 	format: ['esm'],
 	clean: true,
 	treeshake: true,

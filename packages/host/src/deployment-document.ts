@@ -4,6 +4,7 @@ import {
 	formatPluginNodeReference,
 	parsePluginDefinitionReference,
 	parsePluginNodeReference,
+	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import type { HostDocumentStorage } from '@pluxel/core/host'
@@ -51,13 +52,13 @@ export type DeploymentDocument = {
 	edit(next: DocumentTree, ref?: string): Promise<DeploymentDocument & { text: string }>
 }
 
-export function parseDeploymentNodeReference(ref: string) {
+export function parseDeploymentNodeReference(ref: string): PluginNodeAddress {
 	const owner = parsePluginNodeReference(ref)
 	if (formatPluginNodeReference(owner) !== ref)
 		throw new TypeError(`Noncanonical node reference: ${ref}`)
 	return owner
 }
-export function parseDeploymentDefinitionReference(ref: string) {
+export function parseDeploymentDefinitionReference(ref: string): PluginDefinitionAddress {
 	const owner = parsePluginDefinitionReference(ref)
 	if (formatPluginDefinitionReference(owner) !== ref)
 		throw new TypeError(`Noncanonical definition reference: ${ref}`)
@@ -356,24 +357,27 @@ export class DeploymentFile {
 			return this.confirm(data)
 		})
 	}
-	async loaded() {
+	async loaded(): Promise<ReadDocument & { readonly revision: string }> {
 		await this.ready
 		return this.accepted!
 	}
-	confirm(doc: ReadDocument) {
+	confirm(doc: ReadDocument): void {
 		const revision =
 			this.accepted && this.accepted.text === doc.text ? this.accepted.revision : hash(doc.text)
 		this.accepted = { ...doc, revision }
 		this.observation = { state: 'confirmed', revision }
 	}
-	reject(error: unknown) {
+	reject(error: unknown): void {
 		this.observation = {
 			...this.observation,
 			state: 'rejected',
 			error: error instanceof Error ? error.message : String(error),
 		}
 	}
-	async readExternal(explicit = false, expectedRevision?: string) {
+	async readExternal(
+		explicit = false,
+		expectedRevision?: string,
+	): Promise<ReadDocument | undefined> {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
 		const accepted = this.accepted!
 		if (text === accepted.text) {
@@ -391,7 +395,9 @@ export class DeploymentFile {
 			throw new DeploymentRevisionConflict(revision)
 		return !explicit && policyChanged ? undefined : doc
 	}
-	async previewPendingDeployment() {
+	async previewPendingDeployment(): Promise<
+		{ document: DeploymentDocument; revision: string } | undefined
+	> {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
 		if (text === this.accepted?.text) return undefined
 		const document = parseDeploymentDocument(text ?? emptyDeploymentText)
@@ -429,13 +435,13 @@ export class DeploymentFile {
 		}
 		this.confirm(draft)
 	}
-	async writeConfig(owner: PluginNodeAddress, config: Readonly<Fields> | null) {
+	async writeConfig(owner: PluginNodeAddress, config: Readonly<Fields> | null): Promise<void> {
 		await this.commit(
 			replaceDeploymentConfigs(this.accepted!.tree, [{ owner, config }]),
 			formatPluginNodeReference(owner),
 		)
 	}
-	async writePolicy(policy: HostPolicyInput, edit?: ConfigWrite) {
+	async writePolicy(policy: HostPolicyInput, edit?: ConfigWrite): Promise<void> {
 		const tree = replacePolicy(this.accepted!.tree, policy)
 		await this.commit(edit ? replaceDeploymentConfigs(tree, [edit]) : tree)
 	}

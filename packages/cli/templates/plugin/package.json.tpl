@@ -4,10 +4,13 @@
 	"description": {{json description}},
 	"version": "0.1.0",
 	"type": "module",
+	"types": "./dist/index.d.mts",
 	"packageManager": "pnpm@11.28.10",
 	"exports": {
 		".": {
 			"@pluxel/hmr": "./src/{{pluginName}}.ts",
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs",
 			"default": "./dist/index.mjs"
 		},
 		"./control": {
@@ -19,7 +22,11 @@
 	},
 	"publishConfig": {
 		"exports": {
-			".": "./dist/index.mjs",
+			".": {
+				"types": "./dist/index.d.mts",
+				"import": "./dist/index.mjs",
+				"default": "./dist/index.mjs"
+			},
 			"./control": {
 				"types": "./dist/control/index.d.mts",
 				"import": "./dist/control/index.mjs",

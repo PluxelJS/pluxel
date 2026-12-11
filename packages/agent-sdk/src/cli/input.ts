@@ -13,7 +13,10 @@ export class CliInputError extends Error {
 	}
 }
 
-export async function readBoundedFile(file: string, limit = MAX_JSON_BYTES): Promise<Buffer> {
+export async function readBoundedFile(
+	file: string,
+	limit: number = MAX_JSON_BYTES,
+): Promise<Buffer> {
 	await using handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
 	const stat = await handle.stat()
 	if (!stat.isFile()) throw new CliInputError('invalid_input', 'Expected a regular file')

@@ -9,7 +9,9 @@ export default defineConfig({
 	exports: { devExports: '@pluxel/source' },
 	deps: { neverBundle: [/^@pluxel\//] },
 	format: ['esm'],
-	dts: { eager: true, sourcemap: true },
+	dts: {
+		tsconfig: './tsconfig.build.json',
+	},
 	clean: true,
 	sourcemap: true,
 })

@@ -154,7 +154,14 @@ export function isCommandSpec(value: unknown): value is AnyCommandSpec {
 	return specFields.has(value as object)
 }
 
-export function prepareCommandSpec(name: string, spec: AnyCommandSpec) {
+export function prepareCommandSpec(
+	name: string,
+	spec: AnyCommandSpec,
+): ReturnType<
+	typeof preparePublishedCommand<CommandObjectSchema, CommandSchema, CommandRun, AnyTaggedError>
+> & {
+	fields: SpecFields
+} {
 	const { context: _context, ...config } = spec
 	const fields = specFields.get(spec)!
 	const plan = preparePublishedCommand<

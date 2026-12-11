@@ -1,17 +1,5 @@
 import { readFileSync, realpathSync, existsSync, globSync } from 'node:fs'
-import {
-	link,
-	mkdir,
-	mkdtemp,
-	readdir,
-	readFile,
-	rename,
-	rm,
-	stat,
-	symlink,
-	writeFile,
-} from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -42,6 +30,7 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
 import type { ConfigDeclarationFact } from '../compiler/config-schema.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
+import { createJsonArtifactStore } from '../cache/artifact-store.ts'
 import type {
 	ControlCatalogEntry,
 	PluginControlDependencies,
@@ -87,15 +76,12 @@ export type PluginControlGeneration = Readonly<{
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-const CONTROL_CACHE_VERSION = 1
-const CONTROL_CACHE_KEEP = 8
+const CONTROL_CACHE_VERSION = 2
 const fail = (message: string): never => {
 	throw new Error(`[pluxel:control] ${message}`)
 }
 
-type CachedControlEntry = Readonly<{
-	version: number
-	key: string
+type CachedControlPayload = Readonly<{
 	ambientFiles: readonly string[]
 	generation: {
 		format: PluginControlManifest['format']
@@ -127,17 +113,13 @@ async function readCachedControlGeneration(options: {
 	verifyPluginControlMaterial: CompilerContracts['verifyPluginControlMaterial']
 	controlSha256: CompilerContracts['controlSha256']
 }): Promise<PluginControlGeneration | undefined> {
-	const cacheFile = resolve(options.cacheDir, `${options.cacheKey.slice(0, 24)}.json`)
-	let parsed: CachedControlEntry
-	try {
-		parsed = JSON.parse(await readFile(cacheFile, 'utf8')) as CachedControlEntry
-	} catch {
-		return undefined
-	}
+	const store = createJsonArtifactStore<CachedControlPayload>({
+		dir: options.cacheDir,
+		version: CONTROL_CACHE_VERSION,
+	})
+	const parsed = await store.read(options.cacheKey)
 	if (
 		!parsed ||
-		parsed.version !== CONTROL_CACHE_VERSION ||
-		parsed.key !== options.cacheKey ||
 		!Array.isArray(parsed.ambientFiles) ||
 		parsed.ambientFiles.length !== options.ambientFiles.length ||
 		parsed.ambientFiles.some((file, index) => file !== options.ambientFiles[index]) ||
@@ -178,13 +160,11 @@ async function writeCachedControlGeneration(options: {
 	ambientFiles: readonly string[]
 	generation: PluginControlGeneration
 }): Promise<void> {
-	const fileName = `${options.cacheKey.slice(0, 24)}.json`
-	const cacheFile = resolve(options.cacheDir, fileName)
-	const staged = `${cacheFile}.tmp-${randomUUID()}`
-	await mkdir(options.cacheDir, { recursive: true })
-	const payload: CachedControlEntry = {
+	const store = createJsonArtifactStore<CachedControlPayload>({
+		dir: options.cacheDir,
 		version: CONTROL_CACHE_VERSION,
-		key: options.cacheKey,
+	})
+	await store.write(options.cacheKey, {
 		ambientFiles: options.ambientFiles,
 		generation: {
 			format: options.generation.format,
@@ -194,27 +174,7 @@ async function writeCachedControlGeneration(options: {
 			inputs: { ...options.generation.inputs },
 			definitionInputs: { ...options.generation.definitionInputs },
 		},
-	}
-	try {
-		await writeFile(staged, `${JSON.stringify(payload)}\n`, 'utf8')
-		await rename(staged, cacheFile)
-	} catch {
-		await rm(staged, { force: true }).catch((): undefined => undefined)
-		return
-	}
-	const entries = await readdir(options.cacheDir).catch((): string[] => [])
-	const cached: Array<{ name: string; mtime: number }> = []
-	for (const name of entries) {
-		if (name === fileName || !/^[a-f\d]{24}\.json$/.test(name)) continue
-		const info = await stat(resolve(options.cacheDir, name)).catch((): null => null)
-		if (info?.isFile()) cached.push({ name, mtime: info.mtimeMs })
-	}
-	cached.sort((a, b) => b.mtime - a.mtime)
-	for (const stale of cached.slice(Math.max(0, CONTROL_CACHE_KEEP - 1))) {
-		await rm(resolve(options.cacheDir, stale.name), { force: true }).catch(
-			(): undefined => undefined,
-		)
-	}
+	})
 }
 
 type ConfigSource = {

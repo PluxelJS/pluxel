@@ -85,8 +85,9 @@ const pluginNoProcessExit = createRule(
 	}),
 )
 
-export const pluginsRules = {
+export const pluginsRules: typeof pluginBindingRules &
+	Record<'plugin-no-process-exit' | 'plugin-constructor-canonical-dependencies', SourceLintRule> = {
 	...pluginBindingRules,
 	'plugin-no-process-exit': pluginNoProcessExit,
 	'plugin-constructor-canonical-dependencies': pluginConstructorCanonicalDependencies,
-} satisfies Record<string, SourceLintRule>
+}

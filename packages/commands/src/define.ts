@@ -26,6 +26,7 @@ import {
 	type CommandObjectSchema,
 	type CommandValidationIssue,
 	type CommandWire,
+	type PublishedCommandDescriptor,
 } from './types'
 
 const maxTimerDelayMs = 2_147_483_647
@@ -114,7 +115,16 @@ export function preparePublishedCommand<
 	SOut extends CommandSchema,
 	Ctx extends CommandContext,
 	E extends AnyTaggedError = never,
->(config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>) {
+>(
+	config: Omit<PublishedCommandConfig<SIn, SOut, Ctx, E>, 'execute'>,
+): {
+	descriptor: PublishedCommandDescriptor
+	invoke: (
+		candidate: CommandWire<SIn>,
+		context: Ctx,
+		implementation: Handler<SIn, Ctx>,
+	) => Promise<BetterResult<CommandWire<SOut>, CommandFailure | E>>
+} {
 	const { output, requiredContexts, errors, ...definition } = config
 	if (!output)
 		throw new CommandConfigError({

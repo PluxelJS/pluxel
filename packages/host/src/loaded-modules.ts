@@ -43,7 +43,11 @@ export function recordLoadedPluginModule(
 	)
 }
 
-export function readLoadedPluginModule(plugin: PluginConstructor) {
+export function readLoadedPluginModule(
+	plugin: PluginConstructor,
+):
+	| Readonly<{ module: string; package: InstalledPackageFacts; control: PluginControlMetadata }>
+	| undefined {
 	return owners.get(plugin)
 }
 

@@ -17,8 +17,6 @@ export default defineConfig({
 	dts: {
 		// Generate declarations from production source only.
 		tsconfig: './tsconfig.build.json',
-		sourcemap: true,
-		eager: true,
 	},
 	format: ['esm'],
 	sourcemap: true,

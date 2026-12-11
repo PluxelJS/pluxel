@@ -1046,7 +1046,11 @@ export class VaultService {
 		return Object.freeze({ kvCount, blobCount })
 	}
 
-	inventory(id: string, scope: Pick<VaultMetadataScope, 'kv' | 'blobs'>, signal: AbortSignal) {
+	inventory(
+		id: string,
+		scope: Pick<VaultMetadataScope, 'kv' | 'blobs'>,
+		signal: AbortSignal,
+	): Promise<Readonly<{ kv?: readonly string[]; blobs?: readonly string[] }>> {
 		return this.audited(
 			'metadata',
 			'Vault inventory names read.',

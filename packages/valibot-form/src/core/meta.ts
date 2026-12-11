@@ -225,4 +225,6 @@ export const recordMeta = createMetaFactory<'record'>('record') as <
 export const objectMeta = createMetaFactory<'object'>('object') as <TInput extends object = object>(
 	metadata: ObjectMeta,
 ) => FormMetadataAction<'object', TInput>
-export const unionMeta = createMetaFactory<'union'>('union')
+export const unionMeta: <TInput = unknown>(
+	metadata: UnionMeta,
+) => FormMetadataAction<'union', TInput> = createMetaFactory<'union'>('union')

@@ -12,6 +12,7 @@ const INTEGRATION_TESTS = [
 	'tests/command-sdk.test.ts',
 	'tests/control.test.ts',
 	'tests/distribution.test.ts',
+	'tests/dts-cache.test.ts',
 	'tests/elysia-singleton.test.ts',
 	'tests/headless-delivery.test.ts',
 	'tests/i18n/compiler.test.ts',

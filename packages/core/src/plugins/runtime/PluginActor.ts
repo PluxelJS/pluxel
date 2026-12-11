@@ -200,7 +200,9 @@ export class PluginLifecycleActor {
 		return this.snapshot
 	}
 
-	subscribe(observer: Observer<LifecycleSnapshot> | ((s: LifecycleSnapshot) => void)) {
+	subscribe(observer: Observer<LifecycleSnapshot> | ((s: LifecycleSnapshot) => void)): {
+		unsubscribe: () => void
+	} {
 		const obs: Observer<LifecycleSnapshot> =
 			typeof observer === 'function' ? { next: observer } : observer
 		this.listeners.add(obs)
@@ -373,19 +375,28 @@ type SnapshotLike = LifecycleSnapshot | undefined
 
 const isState =
 	<T extends LifecycleState>(target: T) =>
-	(s: SnapshotLike) =>
+	(s: SnapshotLike): boolean =>
 		!!s && s.value === target
 
-const isRunning = isState('running')
-const isStopped = (s: SnapshotLike) => !!s && (s.status === 'stopped' || s.value === 'stopped')
-const isStable = (s: SnapshotLike) => !!s && (isRunning(s) || s.value === 'failing' || isStopped(s))
+const isRunning: (s: SnapshotLike) => boolean = isState('running')
+const isStopped = (s: SnapshotLike): boolean =>
+	!!s && (s.status === 'stopped' || s.value === 'stopped')
+const isStable = (s: SnapshotLike): boolean =>
+	!!s && (isRunning(s) || s.value === 'failing' || isStopped(s))
 
-export const lifecycleSelectors = {
+export const lifecycleSelectors: {
+	isRunning: (s: SnapshotLike) => boolean
+	isStopped: (s: SnapshotLike) => boolean
+	isStable: (s: SnapshotLike) => boolean
+	lastError: <C extends LifecycleCtx>(s: { context: C }) => C['err']
+	uptime: <C extends LifecycleCtx>(s: { context: C }) => number | undefined
+	failedStep: <C extends LifecycleCtx>(s: { context: C }) => C['failedStep']
+} = {
 	isRunning,
 	isStopped,
 	isStable,
-	lastError: <C extends LifecycleCtx>(s: { context: C }) => s.context.err,
-	uptime: <C extends LifecycleCtx>(s: { context: C }) =>
+	lastError: <C extends LifecycleCtx>(s: { context: C }): C['err'] => s.context.err,
+	uptime: <C extends LifecycleCtx>(s: { context: C }): number | undefined =>
 		s.context.startedAt ? Date.now() - s.context.startedAt : undefined,
-	failedStep: <C extends LifecycleCtx>(s: { context: C }) => s.context.failedStep,
+	failedStep: <C extends LifecycleCtx>(s: { context: C }): C['failedStep'] => s.context.failedStep,
 }

@@ -1,9 +1,10 @@
 import { NumberInput, Text } from '@mantine/core'
+import type { ReactElement } from 'react'
 import { FieldChrome } from '../chrome/FieldChrome'
 import { cleanProps } from '../../utils/propHelpers'
 import { normalizeErrorMessages, type ScalarRendererProps, triggerFormEvents } from './types'
 
-export function NumberField(props: ScalarRendererProps<'number'>) {
+export function NumberField(props: ScalarRendererProps<'number'>): ReactElement {
 	const { node, errors, inputProps, value } = props
 	const info = node
 	const baseErrors = normalizeErrorMessages(errors)

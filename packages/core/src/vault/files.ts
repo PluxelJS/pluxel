@@ -3,7 +3,7 @@ import { syncFsDirectory, writeFileAtomic } from '../fs/atomic'
 import type { FsPromises } from '../fs/service'
 import { VaultError } from './error'
 
-export const CIPHER_OVERHEAD = 12 + 16
+export const CIPHER_OVERHEAD: number = 12 + 16
 
 export function fileError(error: unknown, ...codes: string[]): boolean {
 	return (

@@ -40,7 +40,7 @@ export const targetConditions: Record<HostTarget, string[]> = {
 }
 
 const NODE_FRAMEWORK_EXPORTS = new Set(['@pluxel/host/sources'])
-export const runtimeCodeFile = /\.[cm]?[jt]sx?$/
+export const runtimeCodeFile: RegExp = /\.[cm]?[jt]sx?$/
 const MAX_PACKAGE_HOPS = 3
 const MAX_PACKAGE_FILES = 200
 
@@ -200,7 +200,7 @@ function companionExports(value: unknown): Record<string, unknown> | undefined {
  */
 export function analyzePluginTargets(
 	packageJsonPath: string,
-	manifest = readRawManifest(packageJsonPath).data,
+	manifest: WorkspacePackageJson = readRawManifest(packageJsonPath).data,
 	options: {
 		outDir?: string
 		watchFile?: (path: string) => void

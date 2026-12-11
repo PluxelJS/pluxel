@@ -6,7 +6,11 @@ export function beginHostCandidate(options: {
 	entry: string
 	semantics: Pick<HostVitePipeline['semantics'], 'beginArtifactGeneration'>
 	recovery: ViteApplicationRecovery
-}) {
+}): Readonly<{
+	run<T>(work: () => Promise<T>): Promise<T>
+	accept(): Promise<void>
+	reject(): ReturnType<ViteApplicationRecovery['failed']>
+}> {
 	const generation = options.semantics.beginArtifactGeneration()
 	options.recovery.begin(options.entry)
 	let state: 'pending' | 'accepted' | 'rejected' = 'pending'

@@ -1,7 +1,8 @@
 // DebugValues.tsx
 import { Paper, Tabs } from '@mantine/core'
+import type { ReactElement } from 'react'
 
-export function DebugValues({ formValues }: { formValues: any }) {
+export function DebugValues({ formValues }: { formValues: any }): ReactElement {
 	const { values, errorMap, errors } = formValues
 
 	return (

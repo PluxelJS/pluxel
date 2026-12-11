@@ -27,8 +27,8 @@ export function combineGuardPredicate<D extends EventDescriptor>(
 }
 
 /** Result-aware dispatch distinguishes a skipped registration from a listener returning void. */
-export const SKIPPED = Symbol.for('eventure:skipped')
-export const DISPATCH = Symbol.for('eventure:dispatch')
+export const SKIPPED: unique symbol = Symbol.for('eventure:skipped') as never
+export const DISPATCH: unique symbol = Symbol.for('eventure:dispatch') as never
 
 type DispatchListener<D extends EventDescriptor> = (
 	...args: EventArgs<D>

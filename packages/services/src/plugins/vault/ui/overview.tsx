@@ -12,7 +12,8 @@ import {
 	Title,
 } from '@mantine/core'
 import { WorkbenchMantineProvider } from '@pluxel/workbench/mantine'
-import { useState, type FormEvent } from 'react'
+import type { WorkbenchZeroProps } from '@pluxel/workbench/react'
+import { useState, type ComponentType, type FormEvent, type ReactElement } from 'react'
 import type { VaultAdminState, VaultKeyPair } from '@pluxel/core/vault'
 import type { RuntimeSecurityClient } from '../../../management/web/security'
 import {
@@ -49,7 +50,7 @@ export function VaultPanel({
 	fetching?: boolean
 	credentials?: VaultCredentialQueries
 	locale?: string
-}) {
+}): ReactElement {
 	const locale = resolveVaultLocale(rawLocale)
 	const isEn = locale === 'en'
 	const [draft, setDraft] = useState<string | null>(null)
@@ -328,4 +329,5 @@ function Page() {
 		</WorkbenchMantineProvider>
 	)
 }
-export default vaultScope.render(Page)
+const VaultOverviewPage: ComponentType<WorkbenchZeroProps> = vaultScope.render(Page)
+export default VaultOverviewPage

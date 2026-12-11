@@ -200,7 +200,13 @@ export function selectPluginGraph(input: {
 	declarations: Declarations
 	graphPolicy: HostGraphPolicySnapshot
 	sessionIntents?: ReadonlyMap<string, HostPluginSessionEntry>
-}) {
+}): Readonly<{
+	nodes: Map<string, CandidateNode>
+	providerDefaults: Map<string, { token: PluginDefinitionAddress; provider: PluginNodeAddress }>
+	dependencyOverrides: Map<string, ResolvedOverride>
+	blocked: readonly PluginReconciliationIssue[]
+	desiredControl: Map<string, HostPluginDesiredControl>
+}> {
 	const issues: PluginReconciliationIssue[] = []
 	const issueKeys = new Set<string>()
 	const blocked = new Set<string>()
@@ -728,7 +734,7 @@ export function selectedRequiredBindings(
 	graph: Pick<AppliedPluginGraphSnapshot, 'dependencyOverrides' | 'providerDefaults'> & {
 		nodes: ReadonlyMap<string, { address: PluginNodeAddress }>
 	},
-) {
+): Map<string, ResolvedOverride> {
 	const bindings = new Map<string, ResolvedOverride>()
 	for (const { address: consumer } of graph.nodes.values()) {
 		const declaration = catalog.get(pluginDefinitionIndexKey(consumer.definition))!

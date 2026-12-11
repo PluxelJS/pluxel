@@ -6,7 +6,7 @@ import { configPathContains } from './config-paths'
 export function rawInputTarget(
 	definition: PluginConfigDefinition | undefined,
 	path: readonly string[],
-) {
+): { schema: FormSchema; path: string[] } | undefined {
 	const part = definition?.parts
 		.filter((item) => configPathContains(item.path, path))
 		.sort((a, b) => b.path.length - a.path.length)[0]

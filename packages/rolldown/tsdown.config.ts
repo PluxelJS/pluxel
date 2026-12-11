@@ -53,8 +53,6 @@ export default defineConfig({
 	copy: ['schemas'],
 	dts: {
 		tsconfig: '../../tsconfig.rolldown-build.json',
-		sourcemap: true,
-		eager: true,
 	},
 	env: {
 		BUILD: 'true',

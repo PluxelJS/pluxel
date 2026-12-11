@@ -12,8 +12,8 @@ import {
 } from './control-manifest'
 import type { PluginSourceDefinition } from './source-dependencies'
 
-export const controlManifestLimit = 4 * 1024 * 1024
-export const controlText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+export const controlManifestLimit: number = 4 * 1024 * 1024
+export const controlText: TextDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export function containedControlFile(root: string, file: string): string {
 	const path = realpathSync(file)

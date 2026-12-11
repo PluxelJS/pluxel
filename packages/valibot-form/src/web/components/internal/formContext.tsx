@@ -6,8 +6,9 @@ import {
 	type FormOptions,
 	type FormValidateOrFn,
 	type FormAsyncValidateOrFn,
+	type ReactFormExtendedApi,
 } from '@tanstack/react-form'
-import { createContext, useContext, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useMemo, useRef, useState, type Context } from 'react'
 
 /** Native TanStack options over unparsed draft values; validators do not transform submission. */
 export type AutoFormOptions<TValues> = FormOptions<
@@ -25,12 +26,31 @@ export type AutoFormOptions<TValues> = FormOptions<
 	unknown
 >
 
-export const FormResetVersion = createContext(0)
+type AppFormApi<TValues> = ReactFormExtendedApi<
+	TValues,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	unknown
+>
+
+export const FormResetVersion: Context<number> = createContext(0)
 
 export function useAppForm<TValues>(
 	defaultValues: TValues,
 	formOptions?: AutoFormOptions<TValues>,
-) {
+): {
+	form: AppFormApi<TValues>
+	resetVersion: number
+	baseline: TValues
+} {
 	const [resetVersion, setResetVersion] = useState(0)
 	const resetRef = useRef<AnyFormApi['reset'] | undefined>(undefined)
 	const providedDefaults = useRef(defaultValues)
@@ -86,7 +106,8 @@ export interface AutoFormContext<TValues extends Record<string, unknown>> {
 	submit: () => Promise<void>
 	reset: (values?: Record<string, unknown>) => void
 }
-export const AutoFormCtx = createContext<AutoFormContext<Record<string, unknown>> | null>(null)
+export const AutoFormCtx: Context<AutoFormContext<Record<string, unknown>> | null> =
+	createContext<AutoFormContext<Record<string, unknown>> | null>(null)
 
 export function useAutoFormContext<
 	TValues extends Record<string, unknown> = Record<string, unknown>,

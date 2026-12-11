@@ -91,17 +91,19 @@ type StoredRevision = Readonly<{
 	files: ReadonlyMap<string, StoredFile>
 }>
 
-const PREPARED = Symbol('pluxel.workbench.prepared-federation-artifact')
+const PREPARED: unique symbol = Symbol('pluxel.workbench.prepared-federation-artifact')
 
 /** @internal Package-private authority for the combined artifact transaction. */
-export const WORKBENCH_ARTIFACT_TRANSACTION = Symbol('pluxel.workbench.artifact-transaction')
+export const WORKBENCH_ARTIFACT_TRANSACTION: unique symbol = Symbol(
+	'pluxel.workbench.artifact-transaction',
+)
 
 /** @internal Validated immutable candidate; only its owning store can commit it. */
 export type WorkbenchPreparedArtifactCandidate = Readonly<{
 	[PREPARED]: StoredRevision
 }>
 
-const CHECKPOINT = Symbol('pluxel.workbench.federation-artifact-checkpoint')
+const CHECKPOINT: unique symbol = Symbol('pluxel.workbench.federation-artifact-checkpoint')
 
 /** @internal Rollback token used only by the combined Workbench artifact transaction. */
 export type WorkbenchArtifactCheckpoint = Readonly<{
@@ -114,7 +116,7 @@ export type WorkbenchArtifactCheckpoint = Readonly<{
 	}>
 }>
 
-const CURRENT_CHECKPOINT = Symbol('pluxel.workbench.federation-current-checkpoint')
+const CURRENT_CHECKPOINT: unique symbol = Symbol('pluxel.workbench.federation-current-checkpoint')
 
 /** @internal Current-pointer rollback token for an absent artifact in a full batch. */
 export type WorkbenchArtifactCurrentCheckpoint = Readonly<{

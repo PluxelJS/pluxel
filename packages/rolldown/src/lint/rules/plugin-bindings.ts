@@ -11,7 +11,7 @@ import {
 	constructorTypeName,
 	type Binding,
 } from '../../compiler/plugin-ast.ts'
-import { createRule, report, type AdaptFinding } from '../shared/rule.ts'
+import { createRule, report, type AdaptFinding, type SourceLintRule } from '../shared/rule.ts'
 import type { OxDiagnostic, OxRuleContext } from '../types.ts'
 
 type Source = OxRuleContext['sourceCode']
@@ -261,7 +261,10 @@ const optionalPluginTypeImport = createRule(
 	}),
 )
 
-export const pluginBindingRules = {
+export const pluginBindingRules: Record<
+	'plugin-base-class-requires-plugin-registration' | 'plugin-optional-type-import',
+	SourceLintRule
+> = {
 	'plugin-base-class-requires-plugin-registration': pluginRegistration,
 	'plugin-optional-type-import': optionalPluginTypeImport,
 }

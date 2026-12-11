@@ -1,4 +1,4 @@
-import { createClient, LibsqlError } from '@libsql/client/sqlite3'
+import { createClient, LibsqlError, type Client } from '@libsql/client/sqlite3'
 import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { DrizzleQueryError, sql } from 'drizzle-orm'
 import { LibSQLSession, LibSQLTransaction } from 'drizzle-orm/libsql/session'
+import type { LibSQLDatabase } from 'drizzle-orm/libsql'
 import { drizzle } from 'drizzle-orm/libsql/sqlite3'
 import { SQLiteAsyncDialect } from 'drizzle-orm/sqlite-core'
 import type { DatabaseArtifact } from '../artifact'
@@ -27,7 +28,11 @@ export async function openLocalDatabase<Schema extends Record<string, unknown>>(
 	ownerId: string,
 	schema: Schema,
 	artifact: DatabaseArtifact,
-) {
+): Promise<{
+	db: LibSQLDatabase<Schema> & { $client: Client }
+	supportsInteractiveTransactions: boolean
+	close: () => void
+}> {
 	validateMigrationArtifact(artifact)
 	await mkdir(directory, { recursive: true })
 	const file = createHash('sha256')

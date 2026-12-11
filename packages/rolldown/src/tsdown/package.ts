@@ -11,6 +11,11 @@ import {
 import { resolveLintGroups } from '../lint/rule-set'
 import { packageTargetsPlugin } from '../targets/package-plugin'
 import { applyCompilerInputOptions } from './input-options'
+import {
+	preparePluginDtsCache,
+	type DtsCacheController,
+	type RawDtsConfigSnapshot,
+} from './dts-cache'
 import { createPluginDependencyMetadataHook } from './package-metadata'
 import { createPipeline, type PluginBuildPipelineOptions } from './pipeline'
 import { replacePlugin } from './plugins'
@@ -64,7 +69,9 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 				},
 			})
 			const checkedByConfig = new WeakMap<ResolvedConfig, CheckedPluginPackage>()
+			const dtsCacheByConfig = new WeakMap<ResolvedConfig, DtsCacheController>()
 			const notices = new Set<string>()
+			let rawDtsConfig: RawDtsConfigSnapshot | undefined
 			let preflight: Promise<CheckedPluginPackage> | undefined
 			const prepare: TsdownPlugin = {
 				// Retain the preset identity after tsdown dispatches its config hook.
@@ -95,17 +102,32 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 						manifest,
 						controlEntry(artifactPath ? `./${artifactPath}/control` : './control'),
 					)
+					const dtsCache = await preparePluginDtsCache({
+						root,
+						packageJsonPath,
+						resolved,
+						rawConfig: rawDtsConfig,
+					})
+					if (dtsCache) dtsCacheByConfig.set(resolved, dtsCache)
 				},
 			}
 			config.exports = false
 			config.cwd ??= root
 			config.deps = { ...config.deps, neverBundle: externalizePluxel(config.deps?.neverBundle) }
+			rawDtsConfig = {
+				dts: config.dts,
+				deps: config.deps,
+				alias: config.alias,
+			}
 			config.inputOptions = applyCompilerInputOptions(config.inputOptions, pipeline.inputOptions)
 			config.plugins = await replacePlugin(config.plugins, plugin, [prepare, ...pipeline.plugins])
 
 			const userHooks = config.hooks
 			config.hooks = async (hooks) => {
-				hooks.hook('build:done', ({ options: resolved }) => metadata(resolved))
+				hooks.hook('build:done', async ({ options: resolved }) => {
+					await dtsCacheByConfig.get(resolved)?.commit()
+					await metadata(resolved)
+				})
 				if (typeof userHooks === 'function') await userHooks(hooks)
 				else if (userHooks) hooks.addHooks(userHooks)
 				hooks.hook('build:before', ({ options: resolved, buildOptions }) => {
@@ -127,8 +149,10 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 							},
 						}
 					}
+					const dtsCachePlugin = dtsCacheByConfig.get(resolved)?.plugin
 					buildOptions.plugins = [
 						buildOptions.plugins,
+						dtsCachePlugin,
 						packageTargetsPlugin({
 							packageJsonPath,
 							checked,

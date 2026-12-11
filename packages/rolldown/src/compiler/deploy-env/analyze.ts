@@ -539,7 +539,11 @@ export function readApplicationDeclaration(options: {
 	code: string
 	id: string
 	error: DeclarationError
-}) {
+}): {
+	module: SchemaModule
+	factory: AstNode
+	fields: ObjectFields
+} {
 	const { ast, code, id, error } = options
 	let module = collectConfigSchemaModule(ast, code, id)
 

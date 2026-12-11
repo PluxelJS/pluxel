@@ -13,7 +13,7 @@ import {
 	TextInput,
 } from '@mantine/core'
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { FormResetVersion } from '../internal/formContext'
 import { DEFAULT_TEXTS } from '../../../core/constants'
 import {
@@ -106,7 +106,7 @@ function inferValueKind(value: unknown): ValueKind {
 	return null
 }
 
-export function RecordField(props: RendererProps) {
+export function RecordField(props: RendererProps): ReactElement {
 	const resetVersion = useContext(FormResetVersion)
 	return <RecordFieldEditor key={resetVersion} {...props} />
 }

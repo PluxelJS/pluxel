@@ -29,7 +29,19 @@ export const devCommonArgs = {
 	},
 } as const
 
-const executionArgs = {
+const executionArgs: {
+	readonly detach: {
+		readonly type: 'boolean'
+		readonly default: false
+		readonly description: string
+	}
+	readonly 'receipt-file': typeof receiptFileArg
+	readonly timeout: {
+		readonly type: 'string'
+		readonly default: '30000'
+		readonly description: string
+	}
+} = {
 	detach: { type: 'boolean', default: false, description: 'Return the receipt without waiting' },
 	'receipt-file': receiptFileArg,
 	timeout: {
@@ -39,7 +51,13 @@ const executionArgs = {
 	},
 } as const
 
-export const hostTargetArgs = {
+export const hostTargetArgs: typeof devCommonArgs &
+	typeof scriptConnectionArgs & {
+		readonly endpoint: {
+			readonly type: 'string'
+			readonly description: string
+		}
+	} = {
 	...devCommonArgs,
 	...scriptConnectionArgs,
 	endpoint: {
@@ -48,7 +66,21 @@ export const hostTargetArgs = {
 	},
 } as const
 
-export const scriptRunArgs = {
+export const scriptRunArgs: typeof hostTargetArgs &
+	typeof executionArgs & {
+		readonly file: {
+			readonly type: 'positional'
+			readonly required: true
+			readonly description: string
+		}
+		readonly export: {
+			readonly type: 'string'
+			readonly default: 'default'
+			readonly description: string
+		}
+		readonly input: { readonly type: 'string'; readonly description: string }
+		readonly 'input-file': { readonly type: 'string'; readonly description: string }
+	} = {
 	...hostTargetArgs,
 	...executionArgs,
 	file: {
@@ -61,7 +93,17 @@ export const scriptRunArgs = {
 	input: { type: 'string', description: 'Explicit JSON input' },
 	'input-file': { type: 'string', description: 'Read explicit JSON input from this file' },
 } as const
-export const scriptReceiptArgs = {
+export const scriptReceiptArgs: typeof scriptConnectionArgs & {
+	readonly receipt: {
+		readonly type: 'positional'
+		readonly required: false
+		readonly description: string
+	}
+	readonly 'receipt-file': {
+		readonly type: 'string'
+		readonly description: string
+	}
+} = {
 	...scriptConnectionArgs,
 	receipt: {
 		type: 'positional',
@@ -73,12 +115,20 @@ export const scriptReceiptArgs = {
 		description: 'Read the original receipt from this file instead of the positional receipt',
 	},
 } as const
-export const scriptRunDefinition = {
+export const scriptRunDefinition: {
+	readonly name: 'run-script'
+	readonly description: string
+	readonly args: typeof scriptRunArgs
+} = {
 	name: 'run-script',
 	description: 'Execute on a local Vite console or upload to a trusted script endpoint',
 	args: scriptRunArgs,
 } as const
-export const controlSyncArgs = {
+export const controlSyncArgs: typeof hostTargetArgs & {
+	readonly 'package-name': { readonly type: 'string'; readonly description: string }
+	readonly definition: { readonly type: 'string'; readonly description: string }
+	readonly out: { readonly type: 'string'; readonly description: string }
+} = {
 	...hostTargetArgs,
 	'package-name': {
 		type: 'string',
@@ -94,22 +144,45 @@ export const controlSyncArgs = {
 			'Contract directory. Defaults to .pluxel/control under the selected Vite root locally or cwd for --endpoint.',
 	},
 } as const
-export const controlSyncDefinition = {
+export const controlSyncDefinition: {
+	readonly name: 'sync-control'
+	readonly description: string
+	readonly args: typeof controlSyncArgs
+} = {
 	name: 'sync-control',
 	description: 'Synchronize Plugin and service contracts from a local console or deployed Host',
 	args: controlSyncArgs,
 } as const
-export const scriptResultDefinition = {
+export const scriptResultDefinition: {
+	readonly name: 'get-script-result'
+	readonly description: string
+	readonly args: typeof scriptReceiptArgs
+} = {
 	name: 'get-script-result',
 	description: 'Query the original script owner without resubmitting',
 	args: scriptReceiptArgs,
 } as const
-export const scriptCancelDefinition = {
+export const scriptCancelDefinition: {
+	readonly name: 'cancel-script'
+	readonly description: string
+	readonly args: typeof scriptReceiptArgs
+} = {
 	name: 'cancel-script',
 	description: 'Request cooperative cancellation at the original script owner',
 	args: scriptReceiptArgs,
 } as const
-export const devHmrDefinition = {
+export const devHmrDefinition: {
+	readonly name: 'control-hmr'
+	readonly description: string
+	readonly args: typeof devCommonArgs &
+		typeof executionArgs & {
+			readonly action: {
+				readonly type: 'positional'
+				readonly required: true
+				readonly description: string
+			}
+		}
+} = {
 	name: 'control-hmr',
 	description: 'Control Host HMR batches without loading project code; return an operation receipt',
 	args: {
@@ -119,7 +192,7 @@ export const devHmrDefinition = {
 	},
 } as const
 
-export const agentHostCommands = new Map<string, SubCommandable>([
+export const agentHostCommands: Map<string, SubCommandable> = new Map<string, SubCommandable>([
 	[
 		devHmrDefinition.name,
 		lazy(

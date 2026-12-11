@@ -101,17 +101,21 @@ vp exec pluxel lint --fix
 
 ## 构建与发布检查清单
 
-需要直接定制 tsdown 时，从同一个包根使用预设。它与 CLI 执行相同的预检、目标审计和制品声明核对。
+需要直接定制 tsdown 时，推荐从 `@pluxel/rolldown` 使用 `definePluxelPluginPack` 预设；需要手动装配插件列表时，从同一个包根使用 `pluginPackage()`。它与 CLI 执行相同的预检、目标审计、内容寻址 DTS 缓存和制品声明核对。
 
 ```ts
-import { pluginPackage } from '@pluxel/rolldown'
+import { definePluxelPluginPack } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
-export default defineConfig({
-	plugins: [pluginPackage()],
-	entry: { index: './src/index.ts' },
-})
+export default defineConfig(
+	definePluxelPluginPack({
+		tsconfig: './tsconfig.build.json',
+		entry: { index: './src/index.ts' },
+	}),
+)
 ```
+
+独立发布插件默认通过 `tsconfig.build.json`（排除测试与独立 `src/ui/` 目录）产出 `dist/index.d.mts`，并在 `package.json` 的 `exports["."]` 与 `publishConfig.exports["."]` 显式声明 `types`。若插件的 `tsconfig.build.json` 开启 `isolatedDeclarations: true`，构建自动切到进程内 Oxc 生成器；未开启时由 `pluxel build` 自动缓存 `.pluxel/plugin-artifacts/dts/`，仅修改 UI 或测试文件时直接复用缓存声明。仅在同工作区源码消费的私有插件可显式传 `dts: false`。
 
 预检失败会保留旧输出。构建过程中的输出审计或写入后核对失败时，按报告的文件和阶段修复。watch 启动时执行完整预检，后续重算目标依赖并检查重新编译的模块。打包前用一次普通构建确认整个交付范围。
 

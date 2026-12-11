@@ -23,8 +23,7 @@ export default defineConfig({
 	},
 	alias: {},
 	dts: {
-		sourcemap: true,
-		eager: true,
+		tsconfig: './tsconfig.build.json',
 	},
 	format: ['esm'],
 	sourcemap: true,

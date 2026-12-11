@@ -113,7 +113,10 @@ const configFieldsByBody = new WeakMap<
 >()
 
 /** Class-local config fields, shared by declaration, read and default checks. */
-export function configFieldsOf(body: EstreeNode) {
+export function configFieldsOf(body: EstreeNode): {
+	calls: ReadonlyMap<EstreeNode, EstreeNode>
+	names: ReadonlyMap<string, EstreeNode>
+} {
 	const cached = configFieldsByBody.get(body)
 	if (cached) return cached
 	const calls = new Map<EstreeNode, EstreeNode>()
@@ -132,7 +135,19 @@ export function configFieldsOf(body: EstreeNode) {
 }
 
 /** Locate a class member's value subtree, excluding its key and decorators. */
-export function classValueSite(node: EstreeNode, ancestors: readonly EstreeNode[]) {
+export function classValueSite(
+	node: EstreeNode,
+	ancestors: readonly EstreeNode[],
+):
+	| {
+			owner: EstreeNode
+			body: EstreeNode
+			member: EstreeNode
+			root: EstreeNode
+			rootIndex: number
+			classIndex: number
+	  }
+	| undefined {
 	for (let index = ancestors.length - 1; index >= 1; index--) {
 		const body = ancestors[index]!
 		if (body.type === 'ClassDeclaration' || body.type === 'ClassExpression') return undefined
@@ -150,7 +165,17 @@ export function classValueSite(node: EstreeNode, ancestors: readonly EstreeNode[
 }
 
 /** Attach declaration collection to an existing traversal. Commit only after it finishes. */
-export function collectConfigDeclarations(program: EstreeNode) {
+export function collectConfigDeclarations(program: EstreeNode):
+	| {
+			result: ConfigDeclarations
+			visit?: undefined
+			finish?: undefined
+	  }
+	| {
+			result: ConfigDeclarations
+			visit(node: EstreeNode, ancestors: readonly EstreeNode[]): void
+			finish(): void
+	  } {
 	const cached = declarationsByProgram.get(program)
 	if (cached) return { result: cached }
 	const fields: ConfigField[] = []

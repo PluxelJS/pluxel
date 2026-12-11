@@ -90,7 +90,7 @@ export class FsService implements HostDocumentProvider {
 	}
 
 	/** Pure, borrowed Host document adapter; its first async operation prepares the same backend. */
-	open(path: string, maxBytes = MAX_DOCUMENT_BYTES): CoreDocumentStorage {
+	open(path: string, maxBytes: number = MAX_DOCUMENT_BYTES): CoreDocumentStorage {
 		validateDirectory(path)
 		this.assertOpen()
 		if (this.disposal) throw withErrno('EBADF', 'Host filesystem is closed')

@@ -41,7 +41,15 @@ const BATCH_WINDOW_MS = 25
 export function createHostViteDriver(options: {
 	apply(batch: HostViteBatch): Promise<void>
 	onError(error: unknown): void
-}) {
+}): Readonly<{
+	enqueue<T>(operation: () => Promise<T>): Promise<T>
+	status(): HostViteUpdateStatus
+	changed(change: HostViteChange): void
+	settled(): Promise<void>
+	assertApplied(): void
+	control(action: 'pause' | 'apply' | 'resume', signal: AbortSignal): Promise<void>
+	close(): Promise<void>
+}> {
 	let tail: Promise<void> = Promise.resolve()
 	let closed = false
 	let mode: 'auto' | 'paused' = 'auto'

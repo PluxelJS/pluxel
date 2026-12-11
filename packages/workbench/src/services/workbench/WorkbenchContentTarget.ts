@@ -18,7 +18,10 @@ import type {
 } from './WorkbenchContentPresentation.ts'
 import { waitForObserver } from './observer-delivery.ts'
 
-const ATTACH = Symbol('pluxel.workbench.content.attach')
+const contentTargetAttach = new WeakMap<
+	WorkbenchContentTarget,
+	(binding: WorkbenchContentRuntimeBinding) => void
+>()
 
 const MAX_ACTION_MESSAGE = 1_024
 const MAX_VALIDATION_ISSUES = 64
@@ -56,9 +59,10 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 		private readonly onFatalClose?: (reason: unknown) => void,
 	) {
 		super()
+		contentTargetAttach.set(this, (binding) => this.#attach(binding))
 	}
 
-	[ATTACH](binding: WorkbenchContentRuntimeBinding): void {
+	#attach(binding: WorkbenchContentRuntimeBinding): void {
 		if (!this.active || this.binding) {
 			throw new Error('[workbench] Content root cannot attach its binding')
 		}
@@ -425,5 +429,7 @@ export function attachWorkbenchContentTarget(
 	target: WorkbenchContentTarget,
 	binding: WorkbenchContentRuntimeBinding,
 ): void {
-	target[ATTACH](binding)
+	const attach = contentTargetAttach.get(target)
+	if (!attach) throw new TypeError('[workbench] invalid Content root target')
+	attach(binding)
 }

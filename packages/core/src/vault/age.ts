@@ -2,7 +2,7 @@ import { VaultError } from './error'
 import { VAULT_IDENTITY_ENV } from './options'
 import type { VaultKeyPair } from './types'
 
-export const MAX_IDENTITY_BYTES = 1024 * 1024
+export const MAX_IDENTITY_BYTES: number = 1024 * 1024
 const MAX_RECIPIENTS = 64
 
 /** Parse native age key files, including age-keygen headers and trailing newlines. */
@@ -55,7 +55,9 @@ export async function encryptAge(
 }
 
 /** Generate a native age deployment key. The private key is exposed only when explicitly read. */
-export async function generateVaultDeployKey(envName = VAULT_IDENTITY_ENV): Promise<VaultKeyPair> {
+export async function generateVaultDeployKey(
+	envName: string = VAULT_IDENTITY_ENV,
+): Promise<VaultKeyPair> {
 	const { generateIdentity } = await import('age-encryption')
 	const privateKey = await generateIdentity()
 	const recipients = await ageRecipients([privateKey])

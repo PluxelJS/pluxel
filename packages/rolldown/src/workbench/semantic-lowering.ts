@@ -1229,7 +1229,25 @@ export async function inspectWorkbenchPublication(options: {
 	owner: PluginOwner & { moduleId: string }
 	read: (file: string) => Promise<string>
 	resolve: (source: string, importer: string) => Promise<string | undefined>
-}) {
+}): Promise<{
+	localName: string
+	exportName: string
+	declaration: SourceRange
+	entries: (
+		| {
+				kind: 'attachment'
+				key: string
+				declaration: SourceRange
+				consumerApi: 'none' | 'required' | 'unknown'
+		  }
+		| {
+				kind: 'view' | 'content' | 'attachment-placement'
+				key: string
+				declaration: SourceRange
+				placement: WorkbenchPlacement
+		  }
+	)[]
+} | null> {
 	const getModule = createDefinitionModuleReader(new Map(), options.read, options.resolve, {
 		cache: false,
 	})

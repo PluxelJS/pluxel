@@ -92,7 +92,10 @@ const pluginPartClassContract = createRule(
 	},
 )
 
-export const pluginPartsRules = {
+export const pluginPartsRules: Record<
+	'plugin-part-static-occurrences' | 'plugin-part-class-contract',
+	SourceLintRule
+> = {
 	'plugin-part-static-occurrences': pluginPartStaticOccurrences,
 	'plugin-part-class-contract': pluginPartClassContract,
-} satisfies Record<string, SourceLintRule>
+}

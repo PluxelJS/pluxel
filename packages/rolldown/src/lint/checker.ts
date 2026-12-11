@@ -136,7 +136,7 @@ export function lintSource(
 	)
 }
 
-export function sourceLocation(code: string, index: number) {
+export function sourceLocation(code: string, index: number): { line: number; column: number } {
 	const lines = code.slice(0, index).split(/\r\n|[\r\n\u2028\u2029]/u)
 	return { line: lines.length, column: lines.at(-1)!.length }
 }

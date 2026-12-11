@@ -29,7 +29,12 @@ const bindings = new Map<string, { key: string; users: number; cached: boolean }
 export async function createNativeSourceLoader(options: {
 	root: string
 	sharedPackages?: readonly string[]
-}) {
+}): Promise<{
+	loadApplication(path: string): Promise<NodeApplication>
+	load(path: string): Promise<readonly PluginConstructor[]>
+	recordFixed(plugins: readonly PluginConstructor[]): Promise<void>
+	close(): void
+}> {
 	const shared = hostSharedPackages({ root: options.root, packages: options.sharedPackages })
 	const key = JSON.stringify([...shared].sort(([a], [b]) => a.localeCompare(b)))
 	const entries = new Set<string>()

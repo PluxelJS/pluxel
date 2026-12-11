@@ -102,7 +102,7 @@ export class HostPolicyStore {
 		private readonly options: ResolvedHostPolicy = snapshotHostPolicy(),
 		private readonly documents: ResolvedHostStoreStorageOptions = {},
 		declaredNodes: readonly PluginNodeAddress[] = [],
-		private readonly deployment = documents.storage
+		private readonly deployment: DeploymentFile | undefined = documents.storage
 			? new DeploymentFile(documents.storage)
 			: undefined,
 	) {
@@ -153,7 +153,7 @@ export class HostPolicyStore {
 		return graph
 	}
 
-	configurationSnapshot(input = this.managed): HostPolicySnapshot {
+	configurationSnapshot(input: HostPolicyInput = this.managed): HostPolicySnapshot {
 		if (input === this.managed && this.configuration) return this.configuration
 		const selections: HostNodePolicySelection[] = []
 		const effective = this.policyValues(input, selections)

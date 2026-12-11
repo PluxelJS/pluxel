@@ -967,8 +967,17 @@ const compileActivator = (
 	}
 }
 
-const graphSnapshotTables = Symbol('graphSnapshotTables')
-const graphSnapshotIndexes = Symbol('graphSnapshotIndexes')
+const graphSnapshotInternals = new WeakMap<
+	GraphSnapshot<any>,
+	{ tables: GraphSnapshotTables<any>; indexes: GraphSnapshotIndexes }
+>()
+
+function getGraphSnapshotInternals<M>(snapshot: GraphSnapshot<M>): {
+	tables: GraphSnapshotTables<M>
+	indexes: GraphSnapshotIndexes
+} {
+	return graphSnapshotInternals.get(snapshot)!
+}
 
 type GraphSnapshotTables<M> = Readonly<{
 	declarations: SlotTable<GraphDeclaration<M>>
@@ -1029,9 +1038,18 @@ export class GraphSnapshot<M = unknown> {
 		this.tokenOwnerSlotMap = args.tokenOwnerSlots
 		this.tokenConsumerSlotsMap = args.tokenConsumerSlots
 		this.optionalTokenConsumerSlotsMap = args.optionalTokenConsumerSlots
+		graphSnapshotInternals.set(this, {
+			tables: this.tables,
+			indexes: {
+				tokenConsumers: this.tokenConsumerSlotsMap,
+				optionalTokenConsumers: this.optionalTokenConsumerSlotsMap,
+			},
+		})
 	}
 
-	public static empty<M = unknown>(keySlots = new NodeKeySlotRegistry()): GraphSnapshot<M> {
+	public static empty<M = unknown>(
+		keySlots: NodeKeySlotRegistry = new NodeKeySlotRegistry(),
+	): GraphSnapshot<M> {
 		return new GraphSnapshot<M>({
 			revision: 0,
 			activeCount: 0,
@@ -1202,17 +1220,6 @@ export class GraphSnapshot<M = unknown> {
 
 	public optionalDependentsBySlot(): SlotTable<readonly Slot[]> {
 		return this.tables.optionalDependents
-	}
-
-	[graphSnapshotTables](): GraphSnapshotTables<M> {
-		return this.tables
-	}
-
-	[graphSnapshotIndexes](): GraphSnapshotIndexes {
-		return {
-			tokenConsumers: this.tokenConsumerSlotsMap,
-			optionalTokenConsumers: this.optionalTokenConsumerSlotsMap,
-		}
 	}
 
 	private depsOfSlot(slot: Slot): readonly NodeKey[] {
@@ -1804,8 +1811,7 @@ const buildIncrementalSnapshot = <M>(
 	)
 	collectAffectedSlots(prev, dirty, retargetedTokens, scratch)
 
-	const previousTables = prev[graphSnapshotTables]()
-	const previousIndexes = prev[graphSnapshotIndexes]()
+	const { tables: previousTables, indexes: previousIndexes } = getGraphSnapshotInternals(prev)
 	const declarationsBySlot = previousTables.declarations.mutate()
 	const createsBySlot = previousTables.creates.mutate()
 	const depsBySlot = previousTables.deps.mutate()
@@ -2086,7 +2092,7 @@ export class DraftGraph<M = unknown> {
 	private previewCache?: PreviewCache<M>
 	private planningCache?: PlanningCache<M>
 	private committedGraph = GraphSnapshot.empty<M>(this.keySlots)
-	public readonly instances = new InstanceStore<NodeKey, unknown>()
+	public readonly instances: InstanceStore<NodeKey, unknown> = new InstanceStore<NodeKey, unknown>()
 
 	public get graph(): GraphSnapshot<M> {
 		return this.committedGraph

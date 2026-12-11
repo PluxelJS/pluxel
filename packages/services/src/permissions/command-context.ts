@@ -1,4 +1,4 @@
-import { defineCallContext } from '@pluxel/core'
+import { defineCallContext, type CallContextKey } from '@pluxel/core'
 import { TaggedError } from '@pluxel/core/better-result'
 import { assertPermissionContext, replaceContextSignal } from './context'
 import { PermissionEngineError } from './errors'
@@ -13,12 +13,13 @@ class PermissionDependencyError extends TaggedError('DependencyError')<{
 }
 
 /** Bind an authenticated or configured permission context to a call. */
-export const permContext = /* @__PURE__ */ defineCallContext<Perm.Context>('permissions.context', {
-	validate: assertPermissionContext,
-	signal: (value) => value.signal,
-	bind: (value, { signal }) => replaceContextSignal(value, signal),
-	mapError: (error) =>
-		PermissionEngineError.is(error)
-			? new PermissionDependencyError({ message: 'Permission check unavailable', cause: error })
-			: undefined,
-})
+export const permContext: CallContextKey<Perm.Context> =
+	/* @__PURE__ */ defineCallContext<Perm.Context>('permissions.context', {
+		validate: assertPermissionContext,
+		signal: (value) => value.signal,
+		bind: (value, { signal }) => replaceContextSignal(value, signal),
+		mapError: (error) =>
+			PermissionEngineError.is(error)
+				? new PermissionDependencyError({ message: 'Permission check unavailable', cause: error })
+				: undefined,
+	})

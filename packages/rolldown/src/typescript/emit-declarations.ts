@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, type PromiseWithChild } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url)
 export function emitNativeDeclarations(
 	project: string,
 	options: { cwd: string; signal?: AbortSignal },
-) {
+): PromiseWithChild<{ stdout: string; stderr: string }> {
 	return exec(
 		process.execPath,
 		[

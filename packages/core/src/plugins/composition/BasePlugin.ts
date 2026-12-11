@@ -20,7 +20,11 @@ import {
 } from '../runtime/definition'
 import type { PluginPartDefinitionTree } from '../runtime/part-definition'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import { notifyPluginConfigFields, type ConfigFieldBinding } from './ConfigUpdate'
+import {
+	notifyPluginConfigFields,
+	type ConfigFieldBinding,
+	type PluginConfigNotificationResult,
+} from './ConfigUpdate'
 import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
 import {
@@ -269,7 +273,7 @@ export function assignValidatedPluginConfig(
 export function notifyPluginConfigGeneration(
 	plugin: BasePlugin,
 	desired: Readonly<Record<string, unknown>>,
-) {
+): Promise<PluginConfigNotificationResult> {
 	const state = stateOf(plugin)
 	return notifyPluginConfigFields(state.ctx, state.configFields, desired)
 }

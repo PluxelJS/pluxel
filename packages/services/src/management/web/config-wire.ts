@@ -15,7 +15,7 @@ import {
 
 // Tagged JSON can be larger than its deployment YAML. A result carries three independent
 // snapshots (normalized, saved, and effective) plus status metadata.
-export const CONFIG_WIRE_RECORD_BYTES = MAX_DOCUMENT_BYTES * 2
+export const CONFIG_WIRE_RECORD_BYTES: number = MAX_DOCUMENT_BYTES * 2
 const CONFIG_WIRE_RESULT_BYTES =
 	CONFIG_WIRE_RECORD_BYTES * 3 + RUNTIME_SESSION_RPC_PAYLOAD_BUDGET_BYTES
 

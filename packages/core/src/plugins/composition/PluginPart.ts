@@ -142,8 +142,11 @@ export interface PluginParts<Parent extends PluginPartParent> {
 	): P
 }
 
+interface PluginPartsRuntime<Parent extends PluginPartParent> {
+	readonly [PART_PARENT]: Parent
+}
+
 class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts<Parent> {
-	declare readonly [PART_PARENT]: Parent
 	readonly #entries: PartEntry[] = []
 	#cursor = 0
 
@@ -276,13 +279,19 @@ function pluginPartStateOf(part: PluginPart<any, any>): PluginPartState {
 	return state
 }
 
+export interface PluginPart<
+	Parent extends PluginPartParent = BasePlugin,
+	// oxlint-disable-next-line no-unused-vars -- Must match the merged abstract class type parameters.
+	C extends Context = PluginContext,
+> {
+	/** Type-only witness for checking the immediate parent at the mount. */
+	readonly [PART_PARENT]: Parent
+}
+
 export abstract class PluginPart<
 	Parent extends PluginPartParent = BasePlugin,
 	C extends Context = PluginContext,
 > {
-	/** Type-only witness for checking the immediate parent at the mount. */
-	declare readonly [PART_PARENT]: Parent
-
 	protected constructor() {
 		const frame = partConstructionStack.at(-1)
 		if (!frame || frame.consumed || new.target !== frame.expectedPart) {

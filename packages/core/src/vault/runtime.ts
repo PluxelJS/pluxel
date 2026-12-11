@@ -244,7 +244,11 @@ export class VaultRuntime {
 	}
 
 	/** Host configuration selects its reserved scope and composes saved and bound layers separately. */
-	config(owner: PluginNodeAddress) {
+	config(owner: PluginNodeAddress): {
+		saved: VaultKvHandle
+		present: () => Promise<boolean>
+		declared: (fallback: readonly ConfigOverlayRecord[]) => readonly ConfigOverlayRecord[]
+	} {
 		const namespace = CONFIG_NAMESPACE
 		const id = ownerNamespace(owner, namespace)
 		return {
@@ -415,7 +419,10 @@ export class VaultRuntime {
 	}
 
 	/** @internal Collect present names for one Host inventory scope. */
-	inventory(scope: VaultMetadataScope, signal: AbortSignal) {
+	inventory(
+		scope: VaultMetadataScope,
+		signal: AbortSignal,
+	): Promise<Readonly<{ kv?: readonly string[]; blobs?: readonly string[] }>> {
 		const options = { signal }
 		return runVaultOperation(
 			this.root,

@@ -1,10 +1,12 @@
 import { builtinModules } from 'node:module'
 import type { Program } from 'oxc-parser'
-import { collectImportSpecifiers } from '../compiler/imports.ts'
+import { collectImportSpecifiers, type CollectedImportSpecifier } from '../compiler/imports.ts'
 
-export const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
+export const builtins: Set<string> = new Set(
+	builtinModules.flatMap((name) => [name, `node:${name}`]),
+)
 
-export function collectNodeModuleImports(ast: Program) {
+export function collectNodeModuleImports(ast: Program): CollectedImportSpecifier[] {
 	const erased = new Set<number>()
 	for (const statement of ast.body) {
 		if (

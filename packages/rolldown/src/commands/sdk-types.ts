@@ -36,7 +36,14 @@ export function openCommandSdkProject(options: {
 	exportName: string
 	tsconfig: string | false | undefined
 	probeName: string
-}) {
+}): {
+	tsconfig: string | false
+	conditions: string[]
+	files: string[]
+	readSource(file: string): string | undefined
+	render(members: readonly CommandSdkMember[]): string
+	[Symbol.dispose](): void
+} {
 	const rootConfig = resolve(options.root, 'tsconfig.json')
 	const inherited =
 		options.tsconfig === false

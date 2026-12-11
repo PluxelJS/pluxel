@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { define } from 'gunshi'
+import { define, type Command } from 'gunshi'
 import { parsePluginDefinitionReference } from '@pluxel/core'
 import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
 import { HostClientError, syncControl } from '../client'
@@ -27,7 +27,9 @@ function parseControlSyncArgs(
 	return parseControlSyncSelection({ packageName: values['package-name'], definition })
 }
 
-export const controlSyncCommand = define({
+export const controlSyncCommand: Command<{ args: typeof controlSyncDefinition.args }> = define<{
+	args: typeof controlSyncDefinition.args
+}>({
 	...controlSyncDefinition,
 	async run(ctx) {
 		try {

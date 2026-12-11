@@ -1,10 +1,12 @@
-import type { HostDocumentStorage } from '../storage/documents'
+import type { HostDocumentStorage, HostPersistenceRetention } from '../storage/documents'
+import type { FsService } from '../fs/service'
 import { requireCoreFilesystem, requireCoreRuntime } from '../context/core-context'
 import type { RootContext } from '../context/Context'
 import type { StateHostService } from '../state/types'
+import type { VaultRuntime } from '../vault/runtime'
 
 /** @internal Borrow this root's fixed runtime data filesystem. */
-export function requireFs(root: RootContext) {
+export function requireFs(root: RootContext): FsService {
 	return requireCoreFilesystem(root)
 }
 
@@ -20,7 +22,10 @@ export function requireHostDocuments(root: RootContext, namespace: string): Host
 }
 
 /** @internal Retention is established by the root's document adapter. */
-export function requireHostDocumentRetention(root: RootContext, namespace: string) {
+export function requireHostDocumentRetention(
+	root: RootContext,
+	namespace: string,
+): HostPersistenceRetention {
 	return requireCoreRuntime(root).storage.documents.retention(hostDocumentDirectory(namespace))
 }
 
@@ -30,6 +35,6 @@ export function requireStateHost(root: RootContext): StateHostService {
 }
 
 /** @internal Root-owned credential administration and deployment injection. */
-export function requireVaultHost(root: RootContext) {
+export function requireVaultHost(root: RootContext): VaultRuntime {
 	return requireCoreRuntime(root).vault
 }

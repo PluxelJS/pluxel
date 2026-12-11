@@ -364,7 +364,10 @@ const logCanonicalErrorProp = createRule(
 	},
 )
 
-export const loggingRules = {
+export const loggingRules: Record<
+	'log-no-rendered-error' | 'log-canonical-error-prop',
+	SourceLintRule
+> = {
 	'log-no-rendered-error': logNoRenderedError,
 	'log-canonical-error-prop': logCanonicalErrorProp,
-} satisfies Record<string, SourceLintRule>
+}

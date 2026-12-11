@@ -79,7 +79,15 @@ export function pluxelTaskCache(
 	return {
 		...overrides,
 		input: [...baseInputs, ...(overrides.input ?? [])],
-		env: [...new Set(['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE', ...(overrides.env ?? [])])],
+		env: [
+			...new Set([
+				'CI',
+				'NODE_ENV',
+				'PLUXEL_SOURCE_MODE',
+				'PLUXEL_DISABLE_ARTIFACT_CACHE',
+				...(overrides.env ?? []),
+			]),
+		],
 		untrackedEnv: [...new Set([...PLUXEL_TASK_UNTRACKED_ENV, ...(overrides.untrackedEnv ?? [])])],
 		output: overrides.output ?? [],
 	}

@@ -1,7 +1,7 @@
 import type { VaultConfig, VaultStorageLimits } from './types'
 
-export const MAX_RELEASE_PLAIN_BYTES = 16 * 1024 * 1024
-export const MAX_RELEASE_CIPHER_BYTES = MAX_RELEASE_PLAIN_BYTES + 1024 * 1024
+export const MAX_RELEASE_PLAIN_BYTES: number = 16 * 1024 * 1024
+export const MAX_RELEASE_CIPHER_BYTES: number = MAX_RELEASE_PLAIN_BYTES + 1024 * 1024
 export const VAULT_IDENTITY_ENV = 'PLUXEL_VAULT_DEPLOY_IDENTITY'
 
 export function vaultLimits(input: VaultStorageLimits = {}): Required<VaultStorageLimits> {

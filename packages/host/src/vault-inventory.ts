@@ -27,7 +27,9 @@ export interface HostVaultInventory {
 	status(): HostVaultInventoryStatus
 }
 
-export function snapshotVaultInventory(input: readonly VaultMetadataScope[] | undefined) {
+export function snapshotVaultInventory(
+	input: readonly VaultMetadataScope[] | undefined,
+): readonly VaultMetadataScope[] | undefined {
 	if (input === undefined) return undefined
 	if (!Array.isArray(input)) throw new TypeError('vaultInventory must be an array of scopes')
 	const identities = new Set<string>()

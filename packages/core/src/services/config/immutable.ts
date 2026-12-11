@@ -5,7 +5,10 @@ export const MAX_CONFIG_KEY_LENGTH = 256
 
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype', '<<'])
 
-export function isConfigKey(key: unknown, maxLength = MAX_CONFIG_KEY_LENGTH): key is string {
+export function isConfigKey(
+	key: unknown,
+	maxLength: number = MAX_CONFIG_KEY_LENGTH,
+): key is string {
 	return (
 		typeof key === 'string' &&
 		key.length > 0 &&
@@ -52,7 +55,7 @@ export function exposeConfigRecord(value: Readonly<ConfigRecord>): Readonly<Conf
 
 export function cloneConfigValue(
 	value: unknown,
-	ancestors = new Set<object>(),
+	ancestors: Set<object> = new Set<object>(),
 	path = '$',
 	depth = 0,
 ): unknown {

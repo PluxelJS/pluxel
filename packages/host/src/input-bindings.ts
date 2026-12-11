@@ -210,7 +210,11 @@ async function resolveConfig(
 	node: NodeInputs,
 	definition: PluginConfigDefinition | undefined,
 	environment: Environment,
-) {
+): Promise<{
+	config: Readonly<Record<string, unknown>>
+	sources: ConfigDeclarationSource[]
+	secrets: readonly DeclaredConfigSecret[]
+}> {
 	const layers = await readLayers(node.config, environment)
 	const atomic = new Map<
 		string,
@@ -486,8 +490,8 @@ export async function resolveApplicationBindings(
 /** Materialize known inputs for offline inspection after source discovery. */
 export function resolvedConfigOptions(
 	options: ResolvedHostConfigOptions,
-	state = bindingStates.get(options),
-) {
+	state: BindingState | undefined = bindingStates.get(options),
+): ResolvedHostConfigOptions {
 	if (!state) return options
 	const records = new Map(
 		options.records.map((record) => [pluginNodeIndexKey(record.owner), record]),

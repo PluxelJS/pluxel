@@ -256,7 +256,10 @@ export async function readHostPluginStatusOverview(
 }
 
 /** Only materialize diagnostics when a desired node failed admission. */
-export function readUnreadyHostStatus(ctx: Context, recoverable: ReadonlySet<string>) {
+export function readUnreadyHostStatus(
+	ctx: Context,
+	recoverable: ReadonlySet<string>,
+): Promise<HostPluginStatusOverview | undefined> {
 	return requirePluginHostCoordinator(ctx).readCommitted((view) => {
 		const running = new Set(view.runningNodes.map(pluginNodeIndexKey))
 		for (const [key, node] of view.desiredControl) {

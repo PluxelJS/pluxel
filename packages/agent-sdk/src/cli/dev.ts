@@ -1,4 +1,4 @@
-import { define } from 'gunshi'
+import { define, type Command } from 'gunshi'
 import { devHmrDefinition } from './manifest'
 import { DevClientError } from '../client/dev'
 import { controlHmr } from '../client'
@@ -6,7 +6,9 @@ import { validateCommandOptions } from './options'
 import { printDevFailure, printRun, printRunProgress } from './output'
 import { savePreparedReceipt } from './receipt'
 
-export const devHmrCommand = define({
+export const devHmrCommand: Command<{ args: typeof devHmrDefinition.args }> = define<{
+	args: typeof devHmrDefinition.args
+}>({
 	...devHmrDefinition,
 	async run(ctx) {
 		try {

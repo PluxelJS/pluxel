@@ -1,5 +1,5 @@
 import { Button, Group, Text, TextInput } from '@mantine/core'
-import { useContext } from 'react'
+import { useContext, type ReactElement } from 'react'
 import type { SecretFieldNode } from '../../../core/fields'
 import { FieldChrome } from '../chrome/FieldChrome'
 import {
@@ -17,7 +17,7 @@ export function SecretField({
 	value,
 	errors,
 	inputProps,
-}: RendererProps<SecretFieldNode>) {
+}: RendererProps<SecretFieldNode>): ReactElement {
 	const settings = useContext(SecretFields)
 	const matches = (candidate: readonly string[]) =>
 		candidate.length === path.length && candidate.every((key, index) => key === path[index])

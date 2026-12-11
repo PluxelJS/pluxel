@@ -28,7 +28,7 @@ import type {
 	ScriptTargetDescription,
 } from '../script-control'
 
-export const SCRIPT_CONTROL_PROTOCOL = SCRIPT_PROTOCOL
+export const SCRIPT_CONTROL_PROTOCOL: typeof SCRIPT_PROTOCOL = SCRIPT_PROTOCOL
 const CONTROL_RESPONSE_LIMITS = {
 	bytes: 4 * SCRIPT_VALUE_BYTES,
 	depth: 68,

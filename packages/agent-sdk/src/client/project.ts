@@ -1,6 +1,6 @@
 import { access, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
-import { DevClientError, resolveDevRoot, selectDevInstance } from './dev'
+import { DevClientError, resolveDevRoot, selectDevInstance, type DevInstance } from './dev'
 import { checkAbort } from './signal'
 
 // eslint-disable-next-line no-control-regex -- Configuration and service metadata must not contain control characters.
@@ -135,7 +135,17 @@ export async function resolveDevProject(options: {
 	return { workspace: nearestPackage ?? start, root }
 }
 
-export async function resolveDevSelection(options: DevSelection) {
+export async function resolveDevSelection(options: DevSelection): Promise<
+	{
+		root: string
+		instance: string | undefined
+		project: DevProject
+	} & (
+		| { service: string; profile?: undefined; projectRoot?: undefined }
+		| { profile: string; projectRoot: string; service?: undefined }
+		| { service?: undefined; profile?: undefined; projectRoot?: undefined }
+	)
+> {
 	const project = await resolveDevProject(options)
 	return {
 		root: project.root,
@@ -149,7 +159,10 @@ export async function resolveDevSelection(options: DevSelection) {
 	}
 }
 
-export async function connectDevProject(options: DevSelection, signal?: AbortSignal) {
+export async function connectDevProject(
+	options: DevSelection,
+	signal?: AbortSignal,
+): Promise<DevInstance> {
 	checkAbort(signal)
 	const selection = await resolveDevSelection(options)
 	requireDevScripts(selection.project)

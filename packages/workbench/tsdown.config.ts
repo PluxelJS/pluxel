@@ -50,7 +50,7 @@ export default defineConfig({
 			'react-dom',
 		],
 	},
-	dts: { tsconfig: './tsconfig.build.json', eager: true },
+	dts: { tsconfig: './tsconfig.build.json' },
 	format: ['esm'],
 	clean: true,
 	sourcemap: true,

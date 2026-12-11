@@ -23,7 +23,7 @@ export type VaultProvisionWireChange = Pick<
 > &
 	({ action: 'delete' } | { action: 'set'; payload: ReadableStream<Uint8Array> })
 
-export const VAULT_PROVISION_BYTES = 16 * 1024 * 1024
+export const VAULT_PROVISION_BYTES: number = 16 * 1024 * 1024
 
 export type SecurityOverview = Readonly<{
 	managementAccess: ManagementAccessOverview

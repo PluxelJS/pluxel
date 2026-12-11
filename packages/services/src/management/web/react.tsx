@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useRef } from 'react'
+import { createContext, type ReactElement, type ReactNode, useContext, useRef } from 'react'
 import { type RuntimeManagementClient } from '../web/client'
 
 const RuntimeManagementClientContext = createContext<RuntimeManagementClient | null>(null)
@@ -12,7 +12,7 @@ export type RuntimeManagementClientProviderProps = {
 export function RuntimeManagementClientProvider({
 	client,
 	children,
-}: RuntimeManagementClientProviderProps) {
+}: RuntimeManagementClientProviderProps): ReactElement {
 	const ref = useRef<RuntimeManagementClient | null>(null)
 	if (!ref.current) ref.current = client
 	if (ref.current !== client) {

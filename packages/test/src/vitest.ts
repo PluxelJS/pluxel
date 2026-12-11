@@ -187,4 +187,6 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	return merged
 }
 
-export default definePluxelVitestConfig()
+const defaultPluxelVitestConfig: ViteUserConfig = definePluxelVitestConfig()
+
+export default defaultPluxelVitestConfig

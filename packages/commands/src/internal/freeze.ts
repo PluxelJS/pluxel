@@ -1,6 +1,6 @@
 const deepFrozenValues = new WeakSet<object>()
 
-export function deepFreeze<T>(value: T, visiting = new WeakSet<object>()): T {
+export function deepFreeze<T>(value: T, visiting: WeakSet<object> = new WeakSet<object>()): T {
 	if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value
 	if (deepFrozenValues.has(value)) return value
 	if (visiting.has(value)) return value

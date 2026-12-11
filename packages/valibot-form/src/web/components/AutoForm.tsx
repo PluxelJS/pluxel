@@ -62,13 +62,20 @@ export type AutoFormProps<
 	TValues extends Record<string, unknown> = InferInput<S> & Record<string, unknown>,
 > = AutoFormSchemaProps<S> | AutoFormPlanProps<TValues>
 
-export function AutoForm<S extends FormObjectSchema>(
-	props: AutoFormSchemaProps<S>,
-): React.ReactElement
-export function AutoForm<TValues extends Record<string, unknown>>(
+type AutoFormComponent = {
+	<S extends FormObjectSchema>(props: AutoFormSchemaProps<S>): React.ReactElement
+	<TValues extends Record<string, unknown>>(props: AutoFormPlanProps<TValues>): React.ReactElement
+	Fields: React.FC<AutoFormFieldsProps>
+	Actions: React.FC<AutoFormActionsProps>
+	DebugPanel: React.FC<AutoFormDebugPanelProps>
+	displayName?: string
+}
+
+function AutoFormImpl<S extends FormObjectSchema>(props: AutoFormSchemaProps<S>): React.ReactElement
+function AutoFormImpl<TValues extends Record<string, unknown>>(
 	props: AutoFormPlanProps<TValues>,
 ): React.ReactElement
-export function AutoForm<
+function AutoFormImpl<
 	S extends FormObjectSchema,
 	TValues extends Record<string, unknown> = InferInput<S> & Record<string, unknown>,
 >({
@@ -268,11 +275,7 @@ function SectionBlock({
 	)
 }
 
-AutoForm.Fields = memo(FieldsImpl) as React.FC<AutoFormFieldsProps>
-if (isDevelopmentEnvironment()) {
-	AutoForm.Fields.displayName = 'AutoForm.Fields'
-	AutoForm.displayName = 'AutoForm'
-}
+const AutoFormFields: React.FC<AutoFormFieldsProps> = memo(FieldsImpl)
 
 /* ───────── 子组件：动作（render-props，完全自定义外观/位置） ───────── */
 export interface AutoFormActionsRenderProps {
@@ -312,10 +315,7 @@ function ActionsImpl({ children }: AutoFormActionsProps) {
 		</form.Subscribe>
 	)
 }
-AutoForm.Actions = ActionsImpl as React.FC<AutoFormActionsProps>
-if (isDevelopmentEnvironment()) {
-	AutoForm.Actions.displayName = 'AutoForm.Actions'
-}
+const AutoFormActions: React.FC<AutoFormActionsProps> = ActionsImpl
 
 /* ───────── 子组件：调试（懒加载 + 类型稳） ───────── */
 const DebugValues = React.lazy(() =>
@@ -342,9 +342,18 @@ function DebugPanelImpl() {
 }
 
 export interface AutoFormDebugPanelProps {}
-AutoForm.DebugPanel = DebugPanelImpl as React.FC<AutoFormDebugPanelProps>
+const AutoFormDebugPanel: React.FC<AutoFormDebugPanelProps> = DebugPanelImpl
+
+export const AutoForm: AutoFormComponent = Object.assign(AutoFormImpl, {
+	Fields: AutoFormFields,
+	Actions: AutoFormActions,
+	DebugPanel: AutoFormDebugPanel,
+})
 if (isDevelopmentEnvironment()) {
+	AutoForm.Fields.displayName = 'AutoForm.Fields'
+	AutoForm.Actions.displayName = 'AutoForm.Actions'
 	AutoForm.DebugPanel.displayName = 'AutoForm.DebugPanel'
+	AutoForm.displayName = 'AutoForm'
 }
 
 function renderBoundField(props: React.ComponentProps<typeof BoundField>) {

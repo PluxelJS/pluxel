@@ -95,7 +95,11 @@ export function composeConfigSecrets(
 	merged: RecordInput,
 	mode: HostInputMode,
 	layers: ConfigSecretLayers,
-) {
+): {
+	effective: Record<string, unknown>
+	secrets: HostConfigSecret[]
+	shadowedPaths: (readonly string[])[]
+} {
 	const selected = new Map<string, { metadata: HostConfigSecret; value: unknown }>()
 	const declared = new Map(layers.declared.map((entry) => [configSecretKey(entry.path), entry]))
 	const active = activeSecrets(schema, merged)
@@ -310,7 +314,7 @@ export function configSecretChangeExists(change: ConfigSecretChange): boolean {
 	)
 }
 
-export function requireWritableConfigVault(layers: ConfigSecretLayers, mode: HostInputMode) {
+export function requireWritableConfigVault(layers: ConfigSecretLayers, mode: HostInputMode): void {
 	if (layers.locked)
 		throw new VaultError('missing_identity', 'Unlock the Vault to edit configuration credentials.')
 	if (!layers.writable || mode === 'declared-only')
@@ -380,7 +384,7 @@ export function collectConfigSecretOrphans(
 	schema: StandardSchemaV1,
 	plain: RecordInput,
 	layers: ConfigSecretLayers,
-) {
+): ConfigSecretChange {
 	const active = activeSecrets(schema, plain)
 	return {
 		before: layers.saved,

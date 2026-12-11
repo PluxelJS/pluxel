@@ -11,7 +11,10 @@ import {
 import { waitForObserver } from './observer-delivery.ts'
 
 type Frame = { revision: number; value: WorkbenchPortableValue }
-const START = Symbol('pluxel.workbench.state.start')
+const stateTargetStart = new WeakMap<
+	WorkbenchStateTarget,
+	(input: unknown) => WorkbenchPortableValue
+>()
 
 export function readWorkbenchStore(
 	input: unknown,
@@ -41,9 +44,10 @@ export class WorkbenchStateTarget extends RpcTarget implements WorkbenchInternal
 	constructor(onFailure: (error: unknown) => void) {
 		super()
 		this.#onFailure = onFailure
+		stateTargetStart.set(this, (input) => this.#start(input))
 	}
 
-	[START](input: unknown): WorkbenchPortableValue {
+	#start(input: unknown): WorkbenchPortableValue {
 		const store = readWorkbenchStore(input)
 		const subscription = store.subscribe({
 			next: (value) => {
@@ -111,8 +115,13 @@ export class WorkbenchStateTarget extends RpcTarget implements WorkbenchInternal
 	}
 }
 
-export function readInitialWorkbenchState(target: WorkbenchStateTarget, store: unknown) {
-	return target[START](store)
+export function readInitialWorkbenchState(
+	target: WorkbenchStateTarget,
+	store: unknown,
+): WorkbenchPortableValue {
+	const start = stateTargetStart.get(target)
+	if (!start) throw new TypeError('[workbench] invalid State View target')
+	return start(store)
 }
 
 function capture(value: unknown): WorkbenchPortableValue {
