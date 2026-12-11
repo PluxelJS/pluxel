@@ -42,6 +42,7 @@ type InspectionReadState = {
 	signal?: AbortSignal
 	maxFiles: number
 	maxSourceBytes: number
+	cacheAst?: boolean
 	readSource?(file: string): Promise<string>
 	failure?: Error
 }
@@ -114,7 +115,8 @@ async function readFile(path: string, encoding?: 'utf8'): Promise<string | Buffe
 }
 
 function parseStandaloneWithLang(code: string, id: string): Program | null {
-	return parseCachedStandaloneWithLang(code, id, { cache: !inspectionReads.getStore() })
+	const state = inspectionReads.getStore()
+	return parseCachedStandaloneWithLang(code, id, { cache: !state || state.cacheAst === true })
 }
 
 export type PluginDependencyMode = 'required' | 'optional'
@@ -468,7 +470,7 @@ export function createSemanticsPlugin(
 			},
 			async handler(code, rawId) {
 				const id = stripQuery(rawId)
-				const sourceKey = semanticModuleKey(id)
+				currentArtifactFacts().sourceContents.set(semanticModuleKey(id), code)
 				if (!includedPluginModule(id) || excludedPluginModule(id)) {
 					if (
 						!/\b(?:defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b/.test(
@@ -490,13 +492,10 @@ export function createSemanticsPlugin(
 						controlContracts: serviceControlContracts,
 						error: (message) => this.error(message),
 					})
-					currentArtifactFacts().serviceDefinitionsByModule.set(sourceKey, lowered.services)
-					// Keep exact transformed inputs only for modules that contribute control
-					// declarations. Ordinary service/source modules otherwise made every Vite
-					// transform permanently retain its complete source in the collector.
-					if (lowered.services.length > 0)
-						currentArtifactFacts().sourceContents.set(sourceKey, code)
-					else currentArtifactFacts().sourceContents.delete(sourceKey)
+					currentArtifactFacts().serviceDefinitionsByModule.set(
+						semanticModuleKey(id),
+						lowered.services,
+					)
 					if (lowered.replacements.length === 0) return null
 					const output = new MagicString(code)
 					for (const replacement of lowered.replacements)
@@ -527,7 +526,6 @@ export function createSemanticsPlugin(
 					const builtDefinitions = extractPreloweredDefinitions(ast)
 					if (builtDefinitions.size > 0) {
 						update.remove()
-						currentArtifactFacts().sourceContents.delete(sourceKey)
 						mutateArtifactModuleFacts(
 							id,
 							(definitions, currentBuiltDefinitions) =>
@@ -603,9 +601,6 @@ export function createSemanticsPlugin(
 					},
 				})
 				if (!accepted) return result.code === code ? null : { code: result.code, map: result.map }
-				if (result.definitions.length > 0 || result.services.length > 0)
-					currentArtifactFacts().sourceContents.set(sourceKey, code)
-				else currentArtifactFacts().sourceContents.delete(sourceKey)
 				mutateArtifactModuleFacts(
 					id,
 					(definitions, builtDefinitions) =>
@@ -1065,6 +1060,8 @@ type SourceInspectionOptions = {
 	signal?: AbortSignal
 	maxFiles?: number
 	maxSourceBytes?: number
+	/** Reuse the bounded read-only AST cache when called inside a build/lint pass. */
+	cacheAst?: boolean
 }
 
 export function inspectPluginPackage(
@@ -1083,6 +1080,7 @@ export async function inspectPluginSource(
 		signal: options.signal,
 		maxFiles: options.maxFiles ?? 4096,
 		maxSourceBytes: options.maxSourceBytes ?? 32 * 1024 * 1024,
+		cacheAst: options.cacheAst,
 		readSource: options.readSource,
 	}
 	return inspectionReads.run(reads, async () => {

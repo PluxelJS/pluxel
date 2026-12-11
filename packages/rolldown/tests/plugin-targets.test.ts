@@ -7,7 +7,7 @@ import { build } from 'vite'
 import { expect, it } from 'vitest'
 import { build as pack } from 'vite-plus/pack'
 import { pluxelApplication } from '../src/index'
-import { analyzePluginTargets } from '../src/targets/analysis'
+import { analyzePluginTargets, createTargetAnalysisSession } from '../src/targets/analysis'
 import { targetResolvePlugin } from '../src/targets/resolve-plugin'
 import { pluxelVite } from '../src/vite'
 
@@ -245,3 +245,49 @@ export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }
 		)
 	},
 )
+
+it('shares external node_modules verdicts across packages in a TargetAnalysisSession without leaking root overrides', async () => {
+	await using fixture = await createDiskFixture({
+		'node_modules/shared-node-lib/package.json': manifest({
+			name: 'shared-node-lib',
+			exports: './index.js',
+		}),
+		'node_modules/shared-node-lib/index.js': "import 'node:fs'; export const ok = true",
+		'plugins/a/package.json': manifest({
+			name: 'plugin-a',
+			exports: { '.': './src/index.ts' },
+			dependencies: { 'shared-node-lib': '1.0.0' },
+		}),
+		'plugins/a/src/index.ts': "export { ok } from 'shared-node-lib'",
+		'plugins/b/package.json': manifest({
+			name: 'plugin-b',
+			exports: { '.': './src/index.ts' },
+			dependencies: { 'shared-node-lib': '1.0.0' },
+		}),
+		'plugins/b/src/index.ts': "export { ok } from 'shared-node-lib'",
+	})
+	const session = createTargetAnalysisSession()
+	const first = analyzePluginTargets(join(fixture.path, 'plugins/a/package.json'), undefined, {
+		session,
+	})
+	expect(first.compatibleTargets).toEqual(['node'])
+	expect(session.externalVerdicts.size).toBeGreaterThan(0)
+	const second = analyzePluginTargets(join(fixture.path, 'plugins/b/package.json'), undefined, {
+		session,
+	})
+	expect(second.compatibleTargets).toEqual(['node'])
+	expect(second.witnesses).toEqual(
+		expect.arrayContaining([
+			{
+				target: 'embedded',
+				kind: 'node-builtin',
+				chain: ['src/index.ts', 'shared-node-lib', 'node:fs'],
+			},
+			{
+				target: 'cloudflare',
+				kind: 'node-builtin',
+				chain: ['src/index.ts', 'shared-node-lib', 'node:fs'],
+			},
+		]),
+	)
+})

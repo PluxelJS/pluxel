@@ -93,12 +93,65 @@ export function collectTargetImportsFromAst(
 	return imports
 }
 
+const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
+
 export function readTargetImports(
 	file: string,
 ): { specifier: string; dynamic: boolean; require?: true }[] {
-	const ast = parseStandaloneWithLang(readFileSync(file, 'utf8'), file)
+	// Third-party dependency files should not evict author source ASTs from the shared cache.
+	const ast = parseStandaloneWithLang(readFileSync(file, 'utf8'), file, {
+		cache: !file.includes(NODE_MODULES_SEGMENT),
+	})
 	if (!ast) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
 	return collectTargetImportsFromAst(ast, /\.[cm]?js$/.test(file))
+}
+
+type ExternalWitnessVerdict = Readonly<{
+	kind: Witness['kind']
+	relativeChain: readonly string[]
+}>
+
+/**
+ * Reusable session for workspace-wide target checks. Shares native OXC resolvers,
+ * physical file import facts, manifests, and immutable `node_modules` package verdicts
+ * across packages while keeping each package's own manifest overrides isolated.
+ */
+export type TargetAnalysisSession = Readonly<{
+	resolvers: Map<HostTarget, ResolverFactory>
+	importCache: Map<string, ReturnType<typeof readTargetImports>>
+	manifestCache: Map<string, WorkspacePackageJson>
+	canonicalPaths: Map<string, string>
+	installationCache: Map<string, boolean>
+	externalVerdicts: Map<string, readonly ExternalWitnessVerdict[]>
+}>
+
+export function createTargetAnalysisSession(): TargetAnalysisSession {
+	return Object.freeze({
+		resolvers: new Map(),
+		importCache: new Map(),
+		manifestCache: new Map(),
+		canonicalPaths: new Map(),
+		installationCache: new Map(),
+		externalVerdicts: new Map(),
+	})
+}
+
+function getTargetResolver(session: TargetAnalysisSession, target: HostTarget): ResolverFactory {
+	let resolver = session.resolvers.get(target)
+	if (!resolver) {
+		resolver = new ResolverFactory({
+			conditionNames: targetConditions[target],
+			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['module', 'main'],
+			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.node'],
+			extensionAlias: {
+				'.js': ['.js', '.ts', '.tsx'],
+				'.mjs': ['.mjs', '.mts'],
+				'.cjs': ['.cjs', '.cts'],
+			},
+		})
+		session.resolvers.set(target, resolver)
+	}
+	return resolver
 }
 
 type PackageState = {
@@ -110,35 +163,6 @@ type Evaluation = {
 	target: HostTarget
 	resolver: ResolverFactory
 	packages: Map<string, PackageState>
-}
-
-type TargetResolverOptions = ConstructorParameters<typeof ResolverFactory>[0]
-
-// Target graph passes often need the same resolver for import and require edges. Keep reuse
-// scoped to one analysis or one plugin instance so a changed package manifest cannot be hidden by
-// a resolver that retained metadata from an earlier build.
-const TARGET_RESOLVER_CACHE_LIMIT = 12
-
-export function createTargetResolverCache() {
-	const cache = new Map<string, ResolverFactory>()
-	return {
-		get(options: TargetResolverOptions): ResolverFactory {
-			const key = JSON.stringify(options)
-			const cached = cache.get(key)
-			if (cached) {
-				cache.delete(key)
-				cache.set(key, cached)
-				return cached
-			}
-			const resolver = new ResolverFactory(options)
-			cache.set(key, resolver)
-			while (cache.size > TARGET_RESOLVER_CACHE_LIMIT) cache.delete(cache.keys().next().value!)
-			return resolver
-		},
-		clear() {
-			cache.clear()
-		},
-	}
 }
 
 type ImportEntry = {
@@ -177,7 +201,11 @@ function companionExports(value: unknown): Record<string, unknown> | undefined {
 export function analyzePluginTargets(
 	packageJsonPath: string,
 	manifest = readRawManifest(packageJsonPath).data,
-	options: { outDir?: string; watchFile?: (path: string) => void } = {},
+	options: {
+		outDir?: string
+		watchFile?: (path: string) => void
+		session?: TargetAnalysisSession
+	} = {},
 ): PluginTargetAnalysis {
 	const watched = new Set<string>()
 	function watch(file: string) {
@@ -199,31 +227,22 @@ export function analyzePluginTargets(
 	const artifactRoot = (manifest.pluxel as { artifactRoot?: unknown })?.artifactRoot
 	const output =
 		typeof artifactRoot === 'string' ? resolve(root, artifactRoot) : resolve(root, 'dist')
+	const session = options.session ?? createTargetAnalysisSession()
+	const canCacheExternal = !options.watchFile
 	const witnesses: Witness[] = []
 	const excluded = new Set<HostTarget>()
 	const seenWitnesses = new Set<string>()
-	const importCache = new Map<string, ReturnType<typeof readTargetImports>>()
-	const manifestCache = new Map([[owner, manifest]])
-	const canonicalPaths = new Map<string, string>()
-	const installationCache = new Map<string, boolean>()
-	const targetResolvers = createTargetResolverCache()
+	const { importCache, manifestCache, canonicalPaths, installationCache, externalVerdicts } =
+		session
 	const evaluations = HOST_TARGETS.map((target): Evaluation => ({
 		target,
-		resolver: targetResolvers.get({
-			conditionNames: targetConditions[target],
-			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['module', 'main'],
-			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.node'],
-			extensionAlias: {
-				'.js': ['.js', '.ts', '.tsx'],
-				'.mjs': ['.mjs', '.mts'],
-				'.cjs': ['.cjs', '.cts'],
-			},
-		}),
+		resolver: getTargetResolver(session, target),
 		packages: new Map(),
 	}))
 
 	function readManifest(path: string) {
 		watch(path)
+		if (path === owner) return manifest
 		let value = manifestCache.get(path)
 		if (!value) {
 			try {
@@ -268,6 +287,115 @@ export function analyzePluginTargets(
 		// An authored compatibility claim can allow Node builtins. Continue through
 		// that branch to detect any hard conflict concealed by the first warning.
 		if (witness.kind !== 'node-builtin' || !declared?.includes(witness.target)) state.stopped = true
+	}
+
+	function evaluateExternalBoundary(
+		file: string,
+		boundaryOwner: string,
+		target: HostTarget,
+		resolver: ResolverFactory,
+		startHops: number,
+		stopOnNodeBuiltin: boolean,
+	): readonly ExternalWitnessVerdict[] {
+		const cacheKey = `${target}\0${file}\0${MAX_PACKAGE_HOPS - startHops}\0${stopOnNodeBuiltin ? '1' : '0'}`
+		const cached = externalVerdicts.get(cacheKey)
+		if (cached) return cached
+
+		const collected: ExternalWitnessVerdict[] = []
+		const seen = new Set<string>()
+		const packages = new Map<string, PackageState>()
+
+		function recordLocal(
+			kind: Witness['kind'],
+			relativeChain: readonly string[],
+			state: PackageState,
+		) {
+			const key = `${kind}\0${relativeChain.join('\0')}`
+			if (seen.has(key)) return
+			seen.add(key)
+			collected.push({ kind, relativeChain })
+			if (kind === 'dynamic-node-builtin') return
+			if (kind !== 'node-builtin' || stopOnNodeBuiltin) state.stopped = true
+		}
+
+		function walkExternal(
+			currentFile: string,
+			currentOwner: string,
+			hops: number,
+			relativeChain: readonly string[],
+		): void {
+			let state = packages.get(currentOwner)
+			if (!state) {
+				state = { files: new Map(), stopped: false }
+				packages.set(currentOwner, state)
+			}
+			const previousDepth = state.files.get(currentFile)
+			if (state.stopped || (previousDepth !== undefined && previousDepth <= hops)) return
+			if (previousDepth === undefined && state.files.size >= MAX_PACKAGE_FILES) return
+			state.files.set(currentFile, hops)
+			const pkg = readManifest(currentOwner)
+			if (target !== 'node' && (currentFile.endsWith('.node') || hasNativeMetadata(pkg))) {
+				recordLocal('native', relativeChain, state)
+				return
+			}
+			if (!runtimeCodeFile.test(currentFile)) return
+			let imports = importCache.get(currentFile)
+			if (!imports) {
+				imports = readTargetImports(currentFile)
+				importCache.set(currentFile, imports)
+			}
+			for (const { specifier, dynamic } of imports) {
+				if (state.stopped) break
+				if (specifier === '#i18n' || specifier === '#i18n/messages') continue
+				const nextChain = [...relativeChain, specifier]
+				const name = readPackageName(specifier)
+				const external = name !== null && name !== pkg.name
+				const witness = importTargetWitness(target, specifier, dynamic, nextChain)
+				if (witness) recordLocal(witness.kind, nextChain, state)
+				if (
+					witness ||
+					dynamic ||
+					specifier.includes(':') ||
+					builtins.has(specifier) ||
+					(external && (!isRequiredDependency(pkg, name) || hops === MAX_PACKAGE_HOPS))
+				)
+					continue
+				const directory = dirname(currentFile)
+				const hit = resolver.sync(directory, specifier)
+				if (!hit.path) {
+					if (external && isInstalled(directory, name))
+						recordLocal('missing-entry', nextChain, state)
+					continue
+				}
+				const nextOwner = hit.packageJsonPath ? manifestPath(hit.packageJsonPath) : currentOwner
+				const nextHops = hops + Number(currentOwner !== nextOwner)
+				if (nextHops > MAX_PACKAGE_HOPS) continue
+				if (!external && nextOwner !== currentOwner) {
+					const nextName = readManifest(nextOwner).name
+					if (!nextName || !isRequiredDependency(pkg, nextName)) continue
+				}
+				if (nextOwner !== currentOwner && nextOwner.includes(NODE_MODULES_SEGMENT)) {
+					const nested = evaluateExternalBoundary(
+						hit.path,
+						nextOwner,
+						target,
+						resolver,
+						nextHops,
+						stopOnNodeBuiltin,
+					)
+					for (const item of nested) {
+						recordLocal(item.kind, [...nextChain, ...item.relativeChain], state)
+						if (state.stopped) break
+					}
+					continue
+				}
+				walkExternal(hit.path, nextOwner, nextHops, nextChain)
+			}
+		}
+
+		walkExternal(file, boundaryOwner, startHops, [])
+		externalVerdicts.set(cacheKey, collected)
+		return collected
 	}
 
 	function visit(entry: ImportEntry, chain: readonly string[]): void {
@@ -330,6 +458,30 @@ export function analyzePluginTargets(
 				if (!external && nextOwner !== path) {
 					const nextName = readManifest(nextOwner).name
 					if (!nextName || !isRequiredDependency(pkg, nextName)) continue
+				}
+				if (canCacheExternal && nextOwner !== path && nextOwner.includes(NODE_MODULES_SEGMENT)) {
+					const stopOnNodeBuiltin = !declared?.includes(target)
+					const verdicts = evaluateExternalBoundary(
+						hit.path,
+						nextOwner,
+						target,
+						resolver,
+						nextHops,
+						stopOnNodeBuiltin,
+					)
+					let boundaryState = evaluation.packages.get(nextOwner)
+					if (!boundaryState) {
+						boundaryState = { files: new Map(), stopped: false }
+						evaluation.packages.set(nextOwner, boundaryState)
+					}
+					for (const verdict of verdicts) {
+						record(
+							{ target, kind: verdict.kind, chain: [...importChain, ...verdict.relativeChain] },
+							boundaryState,
+						)
+						if (boundaryState.stopped) break
+					}
+					continue
 				}
 				const child = children.get(hit.path)
 				if (child) child.evaluations.push(evaluation)

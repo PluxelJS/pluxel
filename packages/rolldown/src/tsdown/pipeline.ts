@@ -62,6 +62,7 @@ export function createPipeline(
 	semantics: ReturnType<typeof createSemanticsPlugin>,
 	typeImports: 'package' | 'closure',
 	selectWorkbenchDefinitions?: () => ReadonlySet<string>,
+	isSourceLintVerified?: (id: string, code: string) => boolean,
 ): PluginBuildPipeline {
 	const workbench = options.workbench ?? {}
 	const workbenchOptions = workbench === false ? {} : workbench
@@ -75,6 +76,7 @@ export function createPipeline(
 				get lint() {
 					return options.lint
 				},
+				isVerified: isSourceLintVerified,
 			}),
 			semantics.plugin,
 			configSchemaPlugin(),
@@ -141,6 +143,8 @@ function assertNoUnloweredDecorators(
 	context: { error(message: string): never },
 	chunk: OutputChunk,
 ): void {
+	// Decorators cannot appear in JS output without an `@` token.
+	if (!chunk.code.includes('@')) return
 	const ast = parseStandaloneWithLang(chunk.code, chunk.fileName)
 	if (!ast) context.error(`[pluxel:build] failed to validate generated chunk ${chunk.fileName}`)
 	if (hasUnloweredDecorators(ast)) {

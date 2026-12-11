@@ -77,7 +77,7 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 watch 启动和配置重载时先做完整包检查。每轮构建用当前清单和可达源码重算目标，在读取时登记 watch 路径。tsdown 看到已监听清单变更会重载配置。如果由清单触发的重载只遇到目标检查失败，本轮在重新登记引用图后报告冲突，保留下一次更新的机会。首次启动的预检失败，以及配置或本包清单无法加载，修正输入后须重新启动。本轮加载的作者源码由 transform 检查。修复已监听文件会触发重建，变更安装或新增监听外的解析候选后需要重启。要检查模块图之外的作者文件，可运行完整包检查。[目标平台](../docs/development/plugin-package.md#插件目标平台)
 
-`analyzePluginTargets` 从公开运行时源码入口按目标分别解析，复用同一物理文件的导入事实。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。框架包若仅在 `./plugins` 暴露 `@pluxel/hmr`，且另外声明框架 `@pluxel/source` 入口，源码分析从该伴生入口开始，输出审计沿其 chunk 静态引用继续。生成的 i18n 与独立 Node 制品拥有各自构建流程。
+`analyzePluginTargets` 从公开运行时源码入口按目标分别解析，复用同一物理文件的导入事实；工作区批量检查共用 `TargetAnalysisSession`，跨包复用目标 `ResolverFactory` 与只读 `node_modules` 边界结论，且第三方文件不污染作者源码 AST 缓存。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。框架包若仅在 `./plugins` 暴露 `@pluxel/hmr`，且另外声明框架 `@pluxel/source` 入口，源码分析从该伴生入口开始，输出审计沿其 chunk 静态引用继续。生成的 i18n 与独立 Node 制品拥有各自构建流程。
 
 semantic pass 在 TS 擦除前建立 root named export table并提取：
 
@@ -94,7 +94,7 @@ provider 按同次 facts 保持 external peer。optional type import 不生成�
 
 ### 作者规则
 
-`pluxel lint` 和源码 transform 共用 14 条规则，默认全量执行。`correctness` 的 11 条规则始终执行，`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式和精确文本有界复用，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
+`pluxel lint` 和源码 transform 共用 14 条规则，默认全量执行。`correctness` 的 11 条规则始终执行，`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择，并支持 `--scope plugins|applications|all` 筛选。非 watch 构建的预检已验证精确源码，未改写的模块在 transform 中跳过重复规则检查。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式保留每模块至多两份修订并用原文引用核对，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
 
 工作区模式按 `pnpm-workspace.yaml` 发现成员。公开运行时导出含 `@pluxel/hmr` 的包执行源码和插件清单检查。其余直接依赖 Core、Host 或 Host Vite 且无 `@pluxel/source` 导出的应用包执行源码检查。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
 

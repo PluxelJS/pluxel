@@ -585,6 +585,36 @@ export default () => ({ marker, async render() {}, destroy() {} })
 		).rejects.toThrow('immutable producer revision already exists')
 	}, 60_000)
 
+	it('reuses a validated producer from artifactCacheDir after outDir is cleaned', async () => {
+		await using fixture = await createFixture(producerFixtureFiles())
+		const plan = createPlan()
+		const outDir = join(fixture.path, 'dist/workbench')
+		const artifactCacheDir = join(fixture.path, '.pluxel/plugin-artifacts/workbench')
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			plan,
+			outDir,
+			artifactCacheDir,
+			minify: false,
+		})
+		const before = await readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')
+		await rm(outDir, { recursive: true, force: true })
+		// Overwrite source with a syntax/runtime error so a rebuild would fail if cache missed.
+		await writeFile(join(fixture.path, 'src/ui/manager.ts'), 'export const = invalid syntax\n')
+		await expect(
+			buildWorkbenchFederationProducer({
+				root: fixture.path,
+				plan,
+				outDir,
+				artifactCacheDir,
+				minify: false,
+			}),
+		).resolves.toMatchObject({ outDir })
+		await expect(readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')).resolves.toBe(
+			before,
+		)
+	}, 60_000)
+
 	it('rejects missing and escaping Manifest assets without scanning JavaScript source', async () => {
 		await using fixture = await createFixture(producerFixtureFiles())
 		const plan = createPlan()

@@ -23,13 +23,22 @@ it('keeps external CommonJS resolution native in a worker running the Pluxel pre
 	expect(new BoundPool().mode).toBe('require')
 })
 
-it('bounds the shared Vitest worker pool while preserving explicit package limits', () => {
-	const defaults = definePluxelVitestConfig()
-	expect(defaults.test?.maxWorkers).toBeGreaterThan(0)
-	expect(defaults.test?.maxWorkers).toBeLessThanOrEqual(2)
+it('scales default Vitest workers proportionally while honoring explicit overrides', () => {
+	const previous = process.env.PLUXEL_TEST_MAX_WORKERS
+	try {
+		delete process.env.PLUXEL_TEST_MAX_WORKERS
+		const defaults = definePluxelVitestConfig()
+		expect(defaults.test?.maxWorkers).toBeGreaterThan(0)
+		expect(defaults.test?.maxWorkers).toBeLessThanOrEqual(3)
 
-	const explicit = definePluxelVitestConfig({ test: { maxWorkers: 1 } })
-	expect(explicit.test?.maxWorkers).toBe(1)
+		process.env.PLUXEL_TEST_MAX_WORKERS = '5'
+		expect(definePluxelVitestConfig().test?.maxWorkers).toBe(5)
+
+		expect(definePluxelVitestConfig({ test: { maxWorkers: 1 } }).test?.maxWorkers).toBe(1)
+	} finally {
+		if (previous === undefined) delete process.env.PLUXEL_TEST_MAX_WORKERS
+		else process.env.PLUXEL_TEST_MAX_WORKERS = previous
+	}
 })
 
 async function withSourceGraph(

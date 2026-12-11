@@ -1255,4 +1255,25 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			before.manifest.definitions[0]!.contracts.config,
 		)
 	}, 30_000)
+
+	it('reuses cached control materials across identical inputs and invalidates on any source change', async () => {
+		const directory = await fixture()
+		const file = resolve(directory, 'counter.ts')
+		const cacheDir = resolve(directory, '.pluxel/plugin-artifacts/control')
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				cacheDir,
+				definitions: [{ moduleId: file, className: 'Counter', definition }],
+			})
+		const cold = await generate()
+		const warm = await generate()
+		expect(warm.snapshot).toBe(cold.snapshot)
+		expect(warm.files).toEqual(cold.files)
+
+		const original = await readFile(file, 'utf8')
+		await writeFile(file, `${original}\nexport type ExtraMarker = string\n`)
+		const invalidated = await generate()
+		expect(invalidated.inputs[file]).not.toBe(cold.inputs[file])
+	}, 30_000)
 })

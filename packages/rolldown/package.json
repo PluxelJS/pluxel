@@ -133,6 +133,8 @@
 	},
 	"scripts": {
 		"test": "vp run check-tests",
+		"test:unit": "vp test run --project unit",
+		"test:integration": "vp test run --project integration",
 		"build": "vp run compile",
 		"typecheck": "vp run check-types"
 	},

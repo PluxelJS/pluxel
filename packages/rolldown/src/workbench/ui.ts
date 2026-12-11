@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import {
 	WORKBENCH_FEDERATION_BUILD_CONTRACT_VERSION,
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
@@ -38,12 +38,15 @@ export type BuildWorkbenchFederationProducerOptions = Readonly<{
 	outDir?: string
 	/**
 	 * Root for Vite and declaration incremental caches.
-	 * Development defaults to `.pluxel/vite-workbench-ui-cache` under `root`.
-	 * Source compilation reuses the same persistent cache by default. Distribution uses an
-	 * ephemeral cache unless this is provided because it may be assembled from a different
-	 * package graph.
+	 * Development and source compilation default to `.pluxel/vite-workbench-ui-cache` under `root`.
+	 * Distribution uses an ephemeral cache unless this is provided.
 	 */
 	cacheDir?: string
+	/**
+	 * Optional persistent store for validated immutable producer revisions, allowing repeated
+	 * builds after `clean: true` to copy committed outputs without rerunning Vite or MF DTS.
+	 */
+	artifactCacheDir?: string
 	minify?: boolean
 	sourcemap?: boolean
 	/**
@@ -67,6 +70,7 @@ export type WorkbenchFederationProducerBuild = Readonly<{
 }>
 
 const PRODUCER_STAMP_FILE = 'pluxel-producer.json'
+const WORKBENCH_ARTIFACT_CACHE_KEEP = 3
 type ProducerStamp = Readonly<{
 	profile: typeof WORKBENCH_PROFILE_VERSION
 	buildContract: typeof WORKBENCH_FEDERATION_BUILD_CONTRACT_VERSION
@@ -107,61 +111,182 @@ export async function buildWorkbenchFederationProducer(
 			)
 		}
 
-		const buildId = randomUUID()
-		const candidateDir = `${outDir}.candidate-${buildId}`
-		const cache = resolveBuildCacheDir(root, plan, options, typeAssets, buildId)
-		try {
-			const viteBuild: WorkbenchViteBuildOptions = {
-				producerRoot: root,
-				applicationRoot,
-				packageMode: options.packageMode,
-				declarationRoot: commonDirectory(root, applicationRoot),
-				outDir: candidateDir,
-				producer: plan.producer,
-				exposes: Object.fromEntries(
-					plan.entries.map((entry) => [entry.expose, resolve(root, entry.bridgeEntryPath)]),
-				),
-				cacheDir: cache.dir,
-				shared: resolvedShared.shared,
-				bridgeReactEntry: resolveWorkbenchFederationBridgeEntry(),
+		if (options.artifactCacheDir) {
+			const cachedDir = resolveArtifactCacheDir(
+				root,
+				options.artifactCacheDir,
+				plan,
+				compatibilitySignature,
+				options,
+				typeAssets,
+			)
+			await runWorkbenchOutputTransaction(cachedDir, async () => {
+				if (
+					await isCommittedRevision(
+						cachedDir,
+						plan,
+						resolvedShared,
+						options.packageMode,
+						typeAssets,
+					)
+				) {
+					return
+				}
+				await rm(cachedDir, { recursive: true, force: true })
+				await buildAndCommitProducer({
+					root,
+					applicationRoot,
+					plan,
+					options,
+					typeAssets,
+					resolvedShared,
+					compatibilitySignature,
+					targetDir: cachedDir,
+				})
+			})
+			await copyAndCommitProducer(cachedDir, outDir)
+			await pruneArtifactCache(dirname(cachedDir), cachedDir)
+			return result
+		}
+
+		await buildAndCommitProducer({
+			root,
+			applicationRoot,
+			plan,
+			options,
+			typeAssets,
+			resolvedShared,
+			compatibilitySignature,
+			targetDir: outDir,
+		})
+		return result
+	})
+}
+
+async function buildAndCommitProducer(params: {
+	root: string
+	applicationRoot: string
+	plan: WorkbenchFederationProducerPlan
+	options: BuildWorkbenchFederationProducerOptions
+	typeAssets: WorkbenchFederationTypeAssetPolicy
+	resolvedShared: ResolvedFederationShared
+	compatibilitySignature: string
+	targetDir: string
+}): Promise<void> {
+	const {
+		root,
+		applicationRoot,
+		plan,
+		options,
+		typeAssets,
+		resolvedShared,
+		compatibilitySignature,
+		targetDir,
+	} = params
+	const buildId = randomUUID()
+	const candidateDir = `${targetDir}.candidate-${buildId}`
+	const cache = resolveBuildCacheDir(root, plan, options, typeAssets, buildId)
+	try {
+		const viteBuild: WorkbenchViteBuildOptions = {
+			producerRoot: root,
+			applicationRoot,
+			packageMode: options.packageMode,
+			declarationRoot: commonDirectory(root, applicationRoot),
+			outDir: candidateDir,
+			producer: plan.producer,
+			exposes: Object.fromEntries(
+				plan.entries.map((entry) => [entry.expose, resolve(root, entry.bridgeEntryPath)]),
+			),
+			cacheDir: cache.dir,
+			shared: resolvedShared.shared,
+			bridgeReactEntry: resolveWorkbenchFederationBridgeEntry(),
+			minify: options.minify ?? true,
+			sourcemap: options.sourcemap ?? false,
+			typeAssets,
+			i18n: options.i18n,
+		}
+		if (options.signal?.aborted) throw options.signal.reason
+		await runWorkbenchBuildCacheTransaction(cache.dir, () =>
+			runWorkbenchFederationBuild(applicationRoot, () => {
+				if (options.signal?.aborted) throw options.signal.reason
+				return runWorkbenchViteBuild(viteBuild)
+			}),
+		)
+		if (options.signal?.aborted) throw options.signal.reason
+		const validation = await validateWorkbenchFederationArtifact(candidateDir, {
+			plan,
+			compatibility: resolvedShared.compatibility,
+			typeAssets,
+		})
+		if (validation.valid === false) {
+			throw new Error(`[workbench-ui] invalid federation producer candidate: ${validation.reason}`)
+		}
+		await writeFile(
+			resolve(candidateDir, PRODUCER_STAMP_FILE),
+			`${JSON.stringify(createStamp(plan, compatibilitySignature, options.packageMode, typeAssets))}\n`,
+			'utf-8',
+		)
+		await mkdir(dirname(targetDir), { recursive: true })
+		await rename(candidateDir, targetDir)
+	} catch (error) {
+		await rm(candidateDir, { recursive: true, force: true })
+		throw error
+	} finally {
+		if (cache.ephemeral) await rm(cache.dir, { recursive: true, force: true })
+	}
+}
+
+async function copyAndCommitProducer(sourceDir: string, targetDir: string): Promise<void> {
+	const stagedDir = `${targetDir}.candidate-${randomUUID()}`
+	await mkdir(dirname(targetDir), { recursive: true })
+	try {
+		await cp(sourceDir, stagedDir, { recursive: true, force: true })
+		await rename(stagedDir, targetDir)
+	} catch (error) {
+		await rm(stagedDir, { recursive: true, force: true })
+		throw error
+	}
+}
+
+function resolveArtifactCacheDir(
+	root: string,
+	artifactCacheDir: string,
+	plan: WorkbenchFederationProducerPlan,
+	compatibilitySignature: string,
+	options: BuildWorkbenchFederationProducerOptions,
+	typeAssets: WorkbenchFederationTypeAssetPolicy,
+): string {
+	const digest = createHash('sha256')
+		.update(
+			JSON.stringify({
+				...createStamp(plan, compatibilitySignature, options.packageMode, typeAssets),
 				minify: options.minify ?? true,
 				sourcemap: options.sourcemap ?? false,
-				typeAssets,
-				i18n: options.i18n,
-			}
-			if (options.signal?.aborted) throw options.signal.reason
-			await runWorkbenchBuildCacheTransaction(cache.dir, () =>
-				runWorkbenchFederationBuild(applicationRoot, () => {
-					if (options.signal?.aborted) throw options.signal.reason
-					return runWorkbenchViteBuild(viteBuild)
-				}),
-			)
-			if (options.signal?.aborted) throw options.signal.reason
-			const validation = await validateWorkbenchFederationArtifact(candidateDir, {
-				plan,
-				compatibility: resolvedShared.compatibility,
-				typeAssets,
-			})
-			if (validation.valid === false) {
-				throw new Error(
-					`[workbench-ui] invalid federation producer candidate: ${validation.reason}`,
-				)
-			}
-			await writeFile(
-				resolve(candidateDir, PRODUCER_STAMP_FILE),
-				`${JSON.stringify(createStamp(plan, compatibilitySignature, options.packageMode, typeAssets))}\n`,
-				'utf-8',
-			)
-			await mkdir(dirname(outDir), { recursive: true })
-			await rename(candidateDir, outDir)
-			return result
-		} catch (error) {
-			await rm(candidateDir, { recursive: true, force: true })
-			throw error
-		} finally {
-			if (cache.ephemeral) await rm(cache.dir, { recursive: true, force: true })
-		}
-	})
+				i18n: (options.i18n ?? [])
+					.map(({ packageRoot, fingerprint }) => [packageRoot, fingerprint])
+					.sort(([left], [right]) => left.localeCompare(right)),
+			}),
+		)
+		.digest('hex')
+		.slice(0, 16)
+	return resolve(root, artifactCacheDir, plan.producer, `${plan.buildRevision}-${digest}`)
+}
+
+async function pruneArtifactCache(producerDir: string, currentDir: string): Promise<void> {
+	const currentName = currentDir.slice(producerDir.length + 1)
+	const entries = await readdir(producerDir).catch((): string[] => [])
+	const revisions: Array<{ name: string; mtime: number }> = []
+	for (const name of entries) {
+		if (name === currentName || name.includes('.candidate-')) continue
+		const info = await stat(resolve(producerDir, name)).catch((): null => null)
+		if (info?.isDirectory()) revisions.push({ name, mtime: info.mtimeMs })
+	}
+	revisions.sort((a, b) => b.mtime - a.mtime)
+	for (const stale of revisions.slice(Math.max(0, WORKBENCH_ARTIFACT_CACHE_KEEP - 1))) {
+		await rm(resolve(producerDir, stale.name), { recursive: true, force: true }).catch(
+			(): undefined => undefined,
+		)
+	}
 }
 
 function commonDirectory(left: string, right: string): string {
@@ -244,10 +369,6 @@ function resolveBuildCacheDir(
 	const cacheRoot = options.cacheDir
 		? resolve(root, options.cacheDir)
 		: resolve(root, '.pluxel/vite-workbench-ui-cache')
-	// Source builds are repeated for every workspace verification run. Keep their Vite and
-	// federation declaration caches warm while the keyed transaction queue prevents concurrent
-	// writers from sharing one compiler state. Distribution remains ephemeral by default because
-	// it can be assembled from a package graph that is not present in the source workspace.
 	const persistent = options.packageMode !== 'distribution' || Boolean(options.cacheDir)
 	if (persistent) {
 		return Object.freeze({

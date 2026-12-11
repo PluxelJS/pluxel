@@ -1,10 +1,191 @@
 import { existsSync, statSync } from 'node:fs'
 import { glob, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
+import type { UserConfig as VitePlusConfig } from 'vite-plus'
+import type { OxlintConfig } from 'vite-plus/lint'
 import { parse } from 'yaml'
 import { declaresConcretePlugin } from '../compiler/plugin-ast'
 import { loadWorkspaceInfo, type WorkspaceInfo } from './info'
 import { readRawManifest } from './manifest'
+
+type ViteTask = Exclude<
+	NonNullable<NonNullable<VitePlusConfig['run']>['tasks']>[string],
+	string | string[]
+>
+type ViteTaskCache = Exclude<ViteTask['cache'], boolean | undefined>
+
+export const PLUXEL_TASK_UNTRACKED_ENV = [
+	'CHOKIDAR_USEPOLLING',
+	'PLUXEL_TEST_MAX_WORKERS',
+	'PNPM_CONFIG_PM_ON_FAIL',
+	'PNPM_CONFIG_WORKSPACE_DIR',
+] as const
+
+const DEPENDENCY_BUILDS = [
+	{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+] satisfies ViteTask['dependsOn']
+
+/** Shared Oxlint baseline for Pluxel workspaces and standalone plugin packages. */
+export function definePluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}): OxlintConfig {
+	const baseIgnorePatterns = [
+		'**/dist/**',
+		'**/*.typecheck.{ts,tsx,mts,cts}',
+		'.ci/pluxel/**',
+		'.pnpmfile.cjs',
+		'pluxel.pnpmfile.cjs',
+	]
+	const baseRules: NonNullable<OxlintConfig['rules']> = {
+		'eslint/no-unused-vars': 'warn',
+		'import/no-unassigned-import': 'off',
+		'react/exhaustive-deps': 'error',
+		'react/react-in-jsx-scope': 'off',
+		'react/rules-of-hooks': 'error',
+	}
+	return {
+		env: { builtin: true, ...overrides.env },
+		plugins: overrides.plugins ?? ['typescript', 'unicorn', 'import', 'promise', 'react', 'vitest'],
+		categories: {
+			correctness: 'error',
+			suspicious: 'error',
+			perf: 'error',
+			...overrides.categories,
+		},
+		ignorePatterns: [...baseIgnorePatterns, ...(overrides.ignorePatterns ?? [])],
+		rules: {
+			...baseRules,
+			...overrides.rules,
+		},
+		...(overrides.options ? { options: overrides.options } : {}),
+		...(overrides.overrides ? { overrides: overrides.overrides } : {}),
+	} satisfies OxlintConfig
+}
+
+/** Shared Vite+ task cache inputs for workspace and standalone plugin packages. */
+export function pluxelTaskCache(
+	overrides: Partial<ViteTaskCache> = {},
+	options: { workspaceBase?: boolean } = {},
+): ViteTaskCache {
+	const workspaceBase = options.workspaceBase ?? true
+	const baseInputs: NonNullable<ViteTaskCache['input']> = workspaceBase
+		? [
+				{ auto: true },
+				{ pattern: '.gitignore', base: 'workspace' },
+				'**/.gitignore',
+				{ pattern: 'tsconfig*.json', base: 'workspace' },
+				{ pattern: 'mise.toml', base: 'workspace' },
+				{ pattern: '.ci/pluxel/pnpm-lock.yaml', base: 'workspace' },
+			]
+		: [{ auto: true }, '**/.gitignore', 'tsconfig*.json', 'mise.toml', '.ci/pluxel/pnpm-lock.yaml']
+	return {
+		...overrides,
+		input: [...baseInputs, ...(overrides.input ?? [])],
+		env: [...new Set(['CI', 'NODE_ENV', 'PLUXEL_SOURCE_MODE', ...(overrides.env ?? [])])],
+		untrackedEnv: [...new Set([...PLUXEL_TASK_UNTRACKED_ENV, ...(overrides.untrackedEnv ?? [])])],
+		output: overrides.output ?? [],
+	}
+}
+
+export type PluxelPluginTaskOptions = Readonly<{
+	/** Command for `compile`. @defaultValue 'pluxel build' */
+	buildCommand?: string
+	/** Additional tasks that must finish before `check-tests` runs. */
+	testPrerequisites?: readonly string[]
+	/**
+	 * Whether `check-tests` must build this package before running Vitest.
+	 * Defaults to `false` because Pluxel tests run directly against source via `@pluxel/hmr` / `@pluxel/source`.
+	 */
+	testDependsOnSelfCompile?: boolean
+	/** Output globs cached by `compile`. @defaultValue ['dist/**', 'web/dist/**'] */
+	buildOutput?: NonNullable<ViteTaskCache['output']>
+}>
+
+/** Standard Vite+ tasks (`compile`, `check-tests`, `check-types`) for a workspace package or plugin. */
+export function definePluxelPluginTasks(
+	options: PluxelPluginTaskOptions = {},
+): Record<string, ViteTask> {
+	const buildOutput = options.buildOutput ?? ['dist/**', 'web/dist/**']
+	const testDeps: NonNullable<ViteTask['dependsOn']> = [
+		...DEPENDENCY_BUILDS,
+		...(options.testDependsOnSelfCompile ? ['compile'] : []),
+		...(options.testPrerequisites ?? []),
+	]
+	return {
+		compile: {
+			command: options.buildCommand ?? 'pluxel build',
+			dependsOn: DEPENDENCY_BUILDS,
+			cache: pluxelTaskCache({ output: buildOutput }),
+		},
+		'check-tests': {
+			command: 'vp test run',
+			dependsOn: testDeps,
+			cache: pluxelTaskCache(),
+		},
+		'check-types': {
+			command: 'tsc --noEmit --pretty false',
+			dependsOn: DEPENDENCY_BUILDS,
+			cache: pluxelTaskCache(),
+		},
+	}
+}
+
+export type PluxelStandalonePluginConfigOptions = Readonly<{
+	fmt?: VitePlusConfig['fmt']
+	lint?: OxlintConfig
+	pack?: VitePlusConfig['pack']
+	/** Set true only if this package's tests consume compiled `dist/` outputs instead of source. */
+	testDependsOnSelfCompile?: boolean
+}>
+
+/**
+ * Standard root Vite+ configuration for a standalone publishable plugin repository.
+ *
+ * Uses Plan B single-pass verification: `compile` runs `lintPluginPackage`, `verify:checks`
+ * runs `vp fmt --check && vp lint --type-aware --type-check` after `compile` (without re-running
+ * `pluxel lint`), and `check-tests` runs directly against source without waiting on `compile`.
+ */
+export function definePluxelStandalonePluginConfig(
+	options: PluxelStandalonePluginConfigOptions = {},
+): VitePlusConfig {
+	const lintConfig = options.lint ?? definePluxelOxlintConfig()
+	return {
+		...(options.fmt ? { fmt: options.fmt } : {}),
+		...(options.pack ? { pack: options.pack } : {}),
+		lint: {
+			...lintConfig,
+			options: { typeAware: true, typeCheck: true, ...lintConfig.options },
+		},
+		run: {
+			cache: { scripts: false, tasks: true },
+			tasks: {
+				compile: {
+					command: 'pluxel build',
+					cache: pluxelTaskCache({ output: ['dist/**'] }, { workspaceBase: false }),
+				},
+				'check-tests': {
+					command: 'vp test run',
+					...(options.testDependsOnSelfCompile ? { dependsOn: ['compile'] } : {}),
+					cache: pluxelTaskCache({}, { workspaceBase: false }),
+				},
+				'check-types': {
+					command: 'tsc --noEmit --pretty false',
+					cache: pluxelTaskCache({}, { workspaceBase: false }),
+				},
+				// `compile` already runs `lintPluginPackage` and emits `dist/control/index.d.mts`.
+				'verify:checks': {
+					command: 'vp fmt --check && vp lint --type-aware --type-check',
+					dependsOn: ['compile'],
+					cache: false,
+				},
+				'governance:check': { command: 'pluxel workspace doctor', cache: false },
+				'workspace:verify': {
+					command: [],
+					cache: false,
+					dependsOn: ['governance:check', 'verify:checks', 'check-tests', 'compile'],
+				},
+			},
+		},
+	}
+}
 
 function workspaceMembers(workspace: WorkspaceInfo) {
 	return workspace.packageDirs

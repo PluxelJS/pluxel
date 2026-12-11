@@ -22,7 +22,7 @@ Core 拥有规范身份和精确地址值的弱证据注册。class/生成入口
 
 `controlPlugin` 接入唯一 `createPluginBuildPipeline`，在 generateBundle pre 阶段从本次 collector 的 sourceDefinitions/sourceContents 生成 `control/` 并登记 watch 依赖。tsdown exports hook 组合 customExports，同时生成开发/发布 `./control`；finalization 维护 `pluxel.control` 和原字段顺序。modules 与 standalone 使用相同格式。Standalone 按实际打包模块确定原生插件定义，从模块所属包读取并验证控制材料，再把原契约摘要与声明闭包写入应用的 `control/`。使用已安装插件 `/control` 编译的脚本可以在搬移后的制品中继续借用同一契约。[权限应用交付回归](../plugins/permissions/tests/host-delivery.test.ts)
 
-`generatePluginControl` 固定 native TypeScript 的源码、声明与设置，在镜像文件系统中 declaration-only emit，不求值插件。Schema 类型见证只用于 emit。分析和 emit 继承作者 target/lib/类型配置及原路径基址；构建使用 tsdownConfigResolved 的配置路径或 false，直接调用的 `tsconfig` 省略时从 root 查找，确无配置才用默认环境。整批程序由构建 owner 选择，临时目录不能增加 DOM globals 或改变 types 解析。
+`generatePluginControl` 固定 native TypeScript 的源码、声明与设置，在镜像文件系统中 declaration-only emit（未改动的已安装 `node_modules` 声明/JSON 以硬链或软链复用），再复用同一 native `API` 实例通过 `updateSnapshot` 切换至声明项目计算闭合图，不求值插件。构建期启用 `.pluxel/plugin-artifacts/control/` 内容寻址缓存，所有记录输入与 ambient 声明未变且材料校验通过时直接复用。Schema 类型见证只用于 emit。分析和 emit 继承作者 target/lib/类型配置及原路径基址；构建使用 tsdownConfigResolved 的配置路径或 false，直接调用的 `tsconfig` 省略时从 root 查找，确无配置才用默认环境。整批程序由构建 owner 选择，临时目录不能增加 DOM globals 或改变 types 解析。
 
 emit 镜像从作者已有 `export type *`、随后已有 import 的模块中，为经 native checker 确认的原导出类型身份追加本地 type-only import，避免较大程序将生产者的推导返回类型写成无法从生产者解析的下游重导出包。见证保留 type-only 模块属性，带属性的普通值 import 保留原生处理；本地别名避开作者标识符，不新增导出或任意跨模块依赖。原星号声明、歧义诊断、stripInternal 和冻结来源检查仍由原路径执行。
 

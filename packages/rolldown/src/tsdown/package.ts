@@ -39,6 +39,7 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 			const restarting = pendingPackageWatchRestarts.get(inline)?.delete(root) === true
 			const semantics = createSemanticsPlugin({ root, packageJsonPath })
 			let lint = lintOverride
+			let verifiedSources: ReadonlyMap<string, string> | undefined
 			const pipeline = createPipeline(
 				{
 					...pipelineOptions,
@@ -49,6 +50,8 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 				},
 				semantics,
 				'package',
+				undefined,
+				(id, code) => verifiedSources?.get(resolve(id)) === code,
 			)
 			const metadata = createPluginDependencyMetadataHook({
 				packageJsonPath,
@@ -78,6 +81,7 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 						checkedByConfig.set(resolved, checked)
 						manifest = checked.manifest
 						lint = checked.lint
+						verifiedSources = resolved.watch ? undefined : checked.verifiedSources
 					} catch (cause) {
 						if (!restarting || !resolved.watch || !(cause instanceof PluginPackageTargetError))
 							throw cause

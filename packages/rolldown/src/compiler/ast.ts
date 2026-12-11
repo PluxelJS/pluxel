@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { parseSync, type Program } from 'oxc-parser'
 
 export type AstNode = {
@@ -28,16 +27,17 @@ const AST_METADATA_KEYS = new Set([
 
 export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 
-// All Pluxel source passes consume read-only ASTs. Key revisions by a digest rather than by
-// embedding the complete source string in the Map key. The parsed Program already retains the
-// source ranges it needs, while a source-bearing key would keep a second copy of every large
-// module alive until eviction. A global entry bound limits retention across watch revisions.
+// All Pluxel source passes consume read-only ASTs. Key by (lang, sourceType, id) with a
+// tiny 2-revision ring per module so alternating pre/post-transform passes hit in O(1)
+// reference equality without copying full source text into Map keys or hashing every parse.
 const PARSED_PROGRAM_CACHE_LIMIT = 256
+const PARSED_REVISIONS_PER_MODULE = 2
 type SourceParse =
 	| { program: Program; error?: undefined }
 	| { program?: undefined; error: { message: string; start: number; end: number } }
+type CachedRevision = { code: string; result: SourceParse }
 
-const parsedSources = new Map<string, SourceParse>()
+const parsedSources = new Map<string, CachedRevision[]>()
 
 export function getLangFromId(id: string): Lang {
 	if (id.endsWith('.tsx')) return 'tsx'
@@ -62,16 +62,16 @@ export function parseSource(
 ): SourceParse {
 	const lang = getLangFromId(id)
 	const sourceType = /\.c[jt]s$/.test(id) ? 'commonjs' : 'module'
-	const key =
-		options.cache === false
-			? undefined
-			: `${lang}\0${sourceType}\0${id}\0${createHash('sha256').update(code).digest('hex')}`
+	const key = options.cache === false ? undefined : `${lang}\0${sourceType}\0${id}`
 	if (key !== undefined) {
-		const hit = parsedSources.get(key)
-		if (hit) {
-			parsedSources.delete(key)
-			parsedSources.set(key, hit)
-			return hit
+		const revisions = parsedSources.get(key)
+		if (revisions) {
+			const hit = revisions.find((entry) => entry.code === code)
+			if (hit) {
+				parsedSources.delete(key)
+				parsedSources.set(key, revisions)
+				return hit.result
+			}
 		}
 	}
 
@@ -88,7 +88,11 @@ export function parseSource(
 		: { program: parsed.program }
 
 	if (key !== undefined) {
-		parsedSources.set(key, result)
+		const existing = parsedSources.get(key) ?? []
+		parsedSources.delete(key)
+		existing.unshift({ code, result })
+		if (existing.length > PARSED_REVISIONS_PER_MODULE) existing.length = PARSED_REVISIONS_PER_MODULE
+		parsedSources.set(key, existing)
 		if (parsedSources.size > PARSED_PROGRAM_CACHE_LIMIT) {
 			parsedSources.delete(parsedSources.keys().next().value!)
 		}

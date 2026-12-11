@@ -5,14 +5,10 @@ import {
 	parsePluginTargets,
 	type HostTarget,
 } from '@pluxel/core/plugin-targets'
+import { ResolverFactory } from 'oxc-resolver'
 import { builtins, readPackageName } from '../artifacts/node-module-imports'
 import type { WorkspacePackageJson } from '../workspace/package-json'
-import {
-	createTargetResolverCache,
-	readTargetImports,
-	runtimeCodeFile,
-	targetConditions,
-} from './analysis'
+import { readTargetImports, runtimeCodeFile, targetConditions } from './analysis'
 
 type TargetResolveContext = {
 	addWatchFile(file: string): void
@@ -33,15 +29,14 @@ export function targetResolvePlugin(
 	const checkedPackages = new Set<WorkspacePackageJson>()
 	const externalFiles = new Set<string>()
 	const realPaths = new Map<string, string>()
-	const targetResolvers = createTargetResolverCache()
-	let importResolver: ReturnType<typeof targetResolvers.get>
-	let requireResolver: ReturnType<typeof targetResolvers.get>
+	let importResolver: ResolverFactory
+	let requireResolver: ResolverFactory
 
 	function makeResolver(require: boolean) {
 		const conditions = targetConditions[target].map((name) =>
 			name === 'import' && require ? 'require' : name,
 		)
-		return targetResolvers.get({
+		return new ResolverFactory({
 			conditionNames: target === 'node' ? ['node-addons', 'production', ...conditions] : conditions,
 			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['main'],
 			extensions: ['.js', '.mjs', '.cjs', '.json', '.node', '.ts', '.mts', '.cts', '.tsx'],
@@ -115,11 +110,7 @@ export function targetResolvePlugin(
 		return id
 	}
 
-	function installedEntry(
-		specifier: string,
-		importer: string,
-		resolver: ReturnType<typeof targetResolvers.get>,
-	) {
+	function installedEntry(specifier: string, importer: string, resolver: ResolverFactory) {
 		if (specifier.startsWith('node:') || builtins.has(specifier) || specifier.includes(':'))
 			return undefined
 		return resolver.sync(dirname(importer), specifier).path
@@ -154,7 +145,6 @@ export function targetResolvePlugin(
 	}
 
 	function reset() {
-		targetResolvers.clear()
 		firstImporter.clear()
 		packages.clear()
 		checkedPackages.clear()

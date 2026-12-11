@@ -4,5 +4,5 @@
 - `packages/` 放共享逻辑，`plugins/` 放示例插件。`vp exec node dev/inspect.mjs` 演示查询配置和应用绑定，使用的应用入口为 `{ root: 'host', entry: 'src/app.ts' }`。
 - Todo 使用 `ctx.state.open(initial)` 管理节点状态。Store 和派生读模型从 `@pluxel/core/store` 导入。
 - `vp run check` 和 `vp run fix` 会先构建共享 domain 包，再检查 `host/` 和插件包的源码及插件清单。规则组见[作者规则](./docs/pluxel/reference/oxlint.md)。
-- 新插件沿用 Todo 的包脚本和 `pluginConfig()`。`vp run test` 自动收集工作区成员的 `test` 脚本，Todo 定向测试用 `vp run @example/todo-plugin#check-tests tests/plugin.test.ts`。
+- 新插件沿用 Todo 的包脚本和 `pluginConfig()`。`vp run test` 自动收集工作区成员的 `test` 脚本；`check-tests` 直接对源码运行（不触发本包构建），Todo 定向测试用 `vp run @example/todo-plugin#check-tests tests/plugin.test.ts`。
 - `vp run dev` 使用 Pitchfork 的 `app` 服务，`vp run dev:local` 使用前台 profile `local`。两者默认共用数据目录，并行运行时分别设置 `PLUXEL_DATA_ROOT`。

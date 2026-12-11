@@ -24,6 +24,12 @@ export const lintCommandDefinition = {
 			type: 'boolean',
 			description: 'Check Plugin packages and applications in the workspace',
 		},
+		scope: {
+			type: 'enum',
+			default: 'all',
+			choices: ['all', 'plugins', 'applications'],
+			description: 'Limit workspace lint to plugins, applications, or all packages',
+		},
 		rules: { type: 'boolean', description: 'List Pluxel source rules and their remediation' },
 		fix: { type: 'boolean', description: 'Apply source and package.json repairs' },
 	},

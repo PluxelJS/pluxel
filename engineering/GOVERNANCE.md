@@ -81,7 +81,7 @@ Workbench target 和交换 RPC 能力的基础库使用精确的 Cap’n Web pee
 
 ### 治理与验证
 
-`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图，完整验收根入口限制包任务并发为 1。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果。
+`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果；全仓类型检查在 verify/CI 中以 `vp lint --type-aware --type-check` 为权威入口，仅对 oxlint 排除集合（`vendor/**`、含 `*.typecheck.*` 的包和 `scripts/tsconfig.json`）补充 `tsc --noEmit`，避免重复扫描已检查包。插件包已在 `compile` 预检完成 `lintPluginPackage`，verify/CI 仅通过 `lint:applications` 补充非插件应用源码检查。
 
 CI 以原生聚合任务和显式并发数执行，记录实际任务、缓存命中和日志；缓存位于当前 checkout 的 `node_modules/.vite/task-cache`，输入须涵盖影响产物的配置和环境。命令及工具 pin 见[工作区工具链](../docs/development/workspace-toolchain.md#统一命令入口)。Vite+ 按 `packageManager` 选择包管理器；CI 使用 `PNPM_CONFIG_PM_ON_FAIL=ignore`，任务透传已有 pnpm 上下文，跨仓库 source 将 `PNPM_CONFIG_WORKSPACE_DIR` 绑定当前 checkout。
 

@@ -31,7 +31,12 @@ import {
 	readParaglideManifestIssues,
 } from '../i18n/manifest'
 import { hasExportCondition, readSourceExportEntries } from '../source-exports'
-import { analyzePluginTargets, type Witness } from '../targets/analysis'
+import {
+	analyzePluginTargets,
+	createTargetAnalysisSession,
+	type TargetAnalysisSession,
+	type Witness,
+} from '../targets/analysis'
 import { discoverDefaultTsdownConfig } from '../tsdown/config'
 import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
@@ -83,6 +88,7 @@ async function inspectSources({
 }: SourceCheckOptions) {
 	const diagnostics: string[] = []
 	const fixCandidates = new Map<string, string>()
+	const verifiedSources = new Map<string, string>()
 	const configDeclarations: ReturnType<typeof extractConfigDeclarationFacts>[] = []
 	const invalidImports: ManifestIssue[] = []
 	let usesI18n = false
@@ -102,6 +108,7 @@ async function inspectSources({
 				fixCandidates.set(file, code)
 			continue
 		}
+		verifiedSources.set(resolve(file), code)
 		if (!inspectPluginFacts) continue
 		if (code.includes('#i18n') || code.includes('\\')) {
 			for (const specifier of collectI18nImports(program)) {
@@ -123,7 +130,14 @@ async function inspectSources({
 			)
 		}
 	}
-	return { diagnostics, fixCandidates, configDeclarations, invalidImports, usesI18n }
+	return {
+		diagnostics,
+		fixCandidates,
+		verifiedSources,
+		configDeclarations,
+		invalidImports,
+		usesI18n,
+	}
 }
 
 function runSourceFixer(
@@ -213,8 +227,17 @@ function lintOutputDirectories(
 	return directories
 }
 
-export async function lintWorkspace(root: string, fix: boolean, log: BuildLogger): Promise<number> {
+export type WorkspaceLintScope = 'all' | 'plugins' | 'applications'
+
+export async function lintWorkspace(
+	root: string,
+	fix: boolean,
+	log: BuildLogger,
+	options: { scope?: WorkspaceLintScope } = {},
+): Promise<number> {
+	const scope = options.scope ?? 'all'
 	const workspace = await loadWorkspaceInfo(root)
+	const targetSession = createTargetAnalysisSession()
 	const failures: string[] = []
 	let checked = 0
 	for (const dir of [...new Set([workspace.root, ...workspace.packageDirs])].sort()) {
@@ -223,10 +246,14 @@ export async function lintWorkspace(root: string, fix: boolean, log: BuildLogger
 			const pkg =
 				dir === workspace.root ? workspace.manifest : readRawManifest(packageJsonPath).data
 			const plugin = hasExportCondition(pkg.exports, '@pluxel/hmr')
-			if (!plugin && !isApplicationPackage(pkg)) continue
+			if (plugin) {
+				if (scope === 'applications') continue
+			} else {
+				if (scope === 'plugins' || !isApplicationPackage(pkg)) continue
+			}
 			log(`[lint] Checking ${pkg.name ?? dir}`)
 			if (plugin) {
-				await lintPluginPackage({ root: dir, fix, log })
+				await lintPluginPackage({ root: dir, fix, log, targetSession })
 			} else {
 				const lint = resolveLintGroups({ packageJsonPath, manifest: pkg })
 				const sources = listLintSources(dir, lintOutputDirectories(dir, pkg))
@@ -247,6 +274,8 @@ export type CheckedPluginPackage = Readonly<{
 	lint: PluxelLintGroups
 	sourceWitnesses: readonly Witness[]
 	companionEntries?: ReadonlySet<string>
+	/** Physical source files verified by `lintSource` during preflight; reused when unchanged. */
+	verifiedSources: ReadonlyMap<string, string>
 }>
 
 export class PluginPackageTargetError extends Error {
@@ -267,12 +296,14 @@ export async function lintPluginPackage({
 	log,
 	outDir,
 	lint: explicitLint,
+	targetSession,
 }: {
 	root: string
 	fix?: boolean
 	log: BuildLogger
 	outDir?: string
 	lint?: PluxelLintGroups
+	targetSession?: TargetAnalysisSession
 }): Promise<CheckedPluginPackage> {
 	root = resolve(root)
 	const packageJsonPath = resolve(root, 'package.json')
@@ -300,7 +331,7 @@ export async function lintPluginPackage({
 
 	const sources = listLintSources(root, outputDirectories)
 	if (sources.length === 0) throw new Error(`${packageJsonPath}: no Plugin source files to lint`)
-	const { configDeclarations, invalidImports, usesI18n } = await checkSources({
+	const { configDeclarations, invalidImports, usesI18n, verifiedSources } = await checkSources({
 		root,
 		sources,
 		fix,
@@ -334,7 +365,7 @@ export async function lintPluginPackage({
 	for (const { module, declarations } of configDeclarations)
 		await assertConfigDeclarationContracts(module, declarations, resolver)
 
-	const semantic = await inspectPluginPackage({ packageJsonPath })
+	const semantic = await inspectPluginPackage({ packageJsonPath, cacheAst: true })
 	if (!semantic.definitions.some(({ kind }) => kind === 'plugin'))
 		throw new Error(`${packageJsonPath}: public entries do not export a marked Plugin`)
 	// Diagnose a misplaced Plugin dependency before its peer has a built entry.
@@ -349,7 +380,11 @@ export async function lintPluginPackage({
 	const otherIssues = await collectOtherIssues(pkg)
 	let targetAnalysis
 	try {
-		targetAnalysis = analyzePluginTargets(packageJsonPath, { ...pkg, dependencies }, { outDir })
+		targetAnalysis = analyzePluginTargets(
+			packageJsonPath,
+			{ ...pkg, dependencies },
+			{ outDir, session: targetSession },
+		)
 		if (!fix && otherIssues.length === 0)
 			assertManifestIssues(
 				packageJsonPath,
@@ -369,7 +404,7 @@ export async function lintPluginPackage({
 	assertManifestIssues(packageJsonPath, issues, fix)
 	if (fix && issues.length > 0) {
 		await writeManifestIssues({ file: packageJsonPath, raw, issues, collect, log })
-		return lintPluginPackage({ root, log, outDir, lint: explicitLint })
+		return lintPluginPackage({ root, log, outDir, lint: explicitLint, targetSession })
 	}
 	for (const notice of targetIssue.notices) log(`[lint] ${notice}`)
 	return {
@@ -377,5 +412,6 @@ export async function lintPluginPackage({
 		lint,
 		sourceWitnesses: targetAnalysis.witnesses,
 		companionEntries: targetAnalysis.companionEntries,
+		verifiedSources,
 	}
 }

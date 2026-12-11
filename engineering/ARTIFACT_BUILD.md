@@ -62,7 +62,7 @@ Rolldown 发布制品内联 Workbench transport 规则和 Host shared-runtime me
 
 全部 fixed shared 为 `import: false`，无 producer fallback。MF Vite used-export facade 曾遗漏真实 Mantine named exports：builder 在 expose analysis 前加内部 marker 的 bare side-effect import，后置删除，完整 shared surface/marker 均不打包。移除适配须以真实 Mantine producer 验证，即使升级上游也保留此边界。
 
-Dynamic types 使用 MF 默认 tsc。开发默认省略，只验证 browser runtime；production/required 生成并验证 api/zip，缺 types/manifest/asset 即失败。required DTS 使用 producer-scoped `tsBuildInfoFile` 和串行 cache transaction。production 无 `sourcesContent` 内嵌源码 map，host-vite 保留开发 map。
+Dynamic types 使用 MF 默认 tsc。开发默认省略，只验证 browser runtime；production/required 生成并验证 api/zip，缺 types/manifest/asset 即失败。required DTS 使用 producer-scoped `tsBuildInfoFile` 和串行 cache transaction；源码编译构建默认复用持久化 Vite/MF 增量缓存，并将校验通过的不可变 producer 产出缓存在 `.pluxel/plugin-artifacts/workbench/`，在 `clean: true` 清空 `dist/` 后无需重跑嵌套 Vite 与 MF DTS。production 无 `sourcesContent` 内嵌源码 map，host-vite 保留开发 map。
 
 Fonts 根入口保留静态 definition/publication，server DTO 仅在 RPC 快照读取时加载。纯 snapshot 类型单独维护，声明 shared chunk 不连 RPC；Typst 的 Fonts required constructor 仍为 direct value import。
 

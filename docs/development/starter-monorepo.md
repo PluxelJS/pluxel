@@ -41,7 +41,7 @@ description: 定位 Todo 示例的修改入口、管理消费包依赖并验证�
 
 ## 测试分层
 
-领域函数直接用 Vitest。Todo 插件测试用 `createTestHost()` 验证状态持久化和审计缺席时的行为。HTTP 插件的 `tests/plugin.test.ts` 通过 `createElysiaHandler(host)` 请求真实路由，同时验证启动和停止后的响应。[插件测试](../plugin-development/testing.md)
+领域函数直接用 Vitest，Todo 与 HTTP 插件测试直接针对源码（`@pluxel/hmr` / `development` 条件）运行，不触发本包构建。Todo 插件测试用 `createTestHost()` 验证状态持久化和审计缺席时的行为。HTTP 插件的 `tests/plugin.test.ts` 通过 `createElysiaHandler(host)` 请求真实路由，同时验证启动和停止后的响应。[插件测试](../plugin-development/testing.md)
 
 ```sh
 vp run @example/todo-plugin#check-tests tests/plugin.test.ts

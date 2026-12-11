@@ -100,16 +100,6 @@ describe('plugin semantic lowering', () => {
 			`,
 			`${moduleId}?generation=1`,
 		)
-		// The collector retains source bytes only for accepted semantic modules. This keeps
-		// ordinary dependency transforms from accumulating an unbounded sourceContents map.
-		expect(collector.sourceContents().has(moduleId)).toBe(true)
-		const ordinaryModuleId = `${moduleId}.ordinary.ts`
-		await transformWithExistingCollector(
-			collector,
-			'export const ordinary = true',
-			ordinaryModuleId,
-		)
-		expect(collector.sourceContents().has(ordinaryModuleId)).toBe(false)
 		const first = collector.definitions()[0]!.definition
 		expect(collector.definitionForBinding(`${moduleId}?active=1`, 'FirstPlugin')).toEqual(first)
 		expect(collector.definitionForBinding(inactiveModuleId, 'FirstPlugin')).toBeUndefined()

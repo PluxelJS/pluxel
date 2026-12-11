@@ -142,7 +142,10 @@ export function configSchemaPlugin(options: ConfigSchemaPluginOptions = {}): Vit
 		name: 'pluxel:config-schema',
 		enforce: 'pre',
 		transform: {
-			filter: { id: { include, exclude } },
+			filter: {
+				id: { include, exclude },
+				code: /configs|CONFIG_SCHEMA|\\/,
+			},
 			async handler(this: TransformPluginContext, code, rawId) {
 				if (code.includes('// [pluxel:config-schema] Injected definition')) return null
 				if (!mayUseConfigs(code) && !code.includes('CONFIG_SCHEMA')) {

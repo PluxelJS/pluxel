@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import type { TsdownPlugin } from 'vite-plus/pack'
 import { generatePluginControl } from './generate-plugin.ts'
 import type { PluginControlGeneration } from './generate.ts'
@@ -71,6 +72,7 @@ export function controlPlugin(options: ControlPluginOptions): TsdownPlugin {
 								services,
 								sources: options.semantics.sourceContents(),
 								typeImports: options.typeImports,
+								cacheDir: resolve(options.root, '.pluxel/plugin-artifacts/control'),
 							})
 						: undefined
 				const generation = await mergeBundledControlMaterials(generated, dependencies)

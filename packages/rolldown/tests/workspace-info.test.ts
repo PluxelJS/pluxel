@@ -3,8 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
+import { definePluxelPluginPack } from '@pluxel/rolldown'
 import { crawlAbsoluteFiles } from '@pluxel/rolldown/workspace/fs'
 import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
+import {
+	definePluxelOxlintConfig,
+	definePluxelPluginTasks,
+	definePluxelStandalonePluginConfig,
+	PLUXEL_TASK_UNTRACKED_ENV,
+} from '@pluxel/rolldown/workspace/starter'
 
 const roots: string[] = []
 async function fixture() {
@@ -94,5 +101,56 @@ describe('workspace member discovery', () => {
 		await expect(loadWorkspaceInfo(root, fs)).rejects.toThrow(
 			'Cannot enumerate workspace directory',
 		)
+	})
+})
+
+describe('shared workspace and plugin presets', () => {
+	it('disables redundant dts and sourcemap emission in definePluxelPluginPack by default while preserving overrides', () => {
+		const defaults = definePluxelPluginPack({ entry: { index: 'src/index.ts' } })
+		expect(defaults).toMatchObject({
+			tsconfig: './tsconfig.json',
+			entry: { index: 'src/index.ts' },
+			dts: false,
+			format: ['esm'],
+			sourcemap: false,
+			clean: true,
+			minify: true,
+			treeshake: true,
+		})
+		expect(definePluxelPluginPack({ dts: true, sourcemap: true })).toMatchObject({
+			dts: true,
+			sourcemap: true,
+		})
+	})
+
+	it('keeps plugin check-tests decoupled from self compile and tracks worker env as untracked', () => {
+		const tasks = definePluxelPluginTasks({ testPrerequisites: ['api:check'] })
+		expect(tasks['check-tests']?.dependsOn).not.toContain('compile')
+		expect(tasks['check-tests']?.dependsOn).toContain('api:check')
+		expect(
+			typeof tasks['check-tests']?.cache === 'object'
+				? tasks['check-tests'].cache.untrackedEnv
+				: [],
+		).toEqual(expect.arrayContaining([...PLUXEL_TASK_UNTRACKED_ENV]))
+
+		const standalone = definePluxelStandalonePluginConfig()
+		expect(standalone.lint?.options).toMatchObject({ typeAware: true, typeCheck: true })
+		const standaloneTasks = standalone.run?.tasks as Record<
+			string,
+			{ command?: string | string[]; dependsOn?: unknown[] }
+		>
+		expect(standaloneTasks['check-tests']?.dependsOn).toBeUndefined()
+		expect(standaloneTasks['verify:checks']?.dependsOn).toEqual(['compile'])
+		expect(standaloneTasks['verify:checks']?.command).toBe(
+			'vp fmt --check && vp lint --type-aware --type-check',
+		)
+
+		const lint = definePluxelOxlintConfig({
+			ignorePatterns: ['custom/**'],
+			rules: { 'eslint/no-console': 'error' },
+		})
+		expect(lint.ignorePatterns).toContain('custom/**')
+		expect(lint.rules?.['eslint/no-console']).toBe('error')
+		expect(lint.rules?.['react/rules-of-hooks']).toBe('error')
 	})
 })

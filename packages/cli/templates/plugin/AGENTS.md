@@ -1,6 +1,6 @@
 # 插件包开发入口
 
-安装、消费方式和包入口见 [README](./README.md)。用 `vp run check-tests tests/<file>.test.ts` 运行单个测试。在线调试从安装本插件的消费应用选择实例。
+安装、消费方式和包入口见 [README](./README.md)。用 `vp run check-tests tests/<file>.test.ts` 直接对源码运行单个测试（不触发构建）；`vp run check` 做静态与类型检查，`vp run verify` 做完整构建与验收。在线调试从安装本插件的消费应用选择实例。
 
 构建会预检作者源码和 `package.json` 中的发布声明。在包内运行 `vp run fix` 可同步源码依赖和 i18n 映射。调整输出目录时同步清单中的制品和控制入口。
 

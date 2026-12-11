@@ -62,11 +62,16 @@ const COMPILE_ONLY_TYPECHECK_EXCLUDES = [
 	'**/*.typecheck.cts',
 ] as const
 
-// Each workspace test task can run alongside other package tasks. Keep the shared
-// default bounded so a full workspace verify does not multiply Vitest's worker
-// pool by the task graph's concurrency. Package config or the Vitest CLI can
-// explicitly raise the limit for a workload with a larger resource budget.
-const DEFAULT_MAX_WORKERS = Math.max(1, Math.min(2, availableParallelism()))
+// Keep the shared default worker pool proportional to CPU cores under concurrent workspace
+// task execution (default `vp run` runs up to 4 packages at once) while letting explicit
+// package config, Vitest CLI flags, or `PLUXEL_TEST_MAX_WORKERS` override it.
+function resolveDefaultMaxWorkers(): number {
+	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
+	if (Number.isInteger(explicit) && explicit > 0) return explicit
+	const cores = availableParallelism()
+	if (process.env.CI) return Math.max(1, Math.min(2, cores))
+	return Math.max(1, Math.min(3, Math.ceil(cores / 4)))
+}
 
 function buildPluxelResolveConditions(env = process.env.NODE_ENV): string[] {
 	const extras = env ? [env] : []
@@ -144,7 +149,7 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 		},
 		test: {
 			environment: 'node',
-			maxWorkers: DEFAULT_MAX_WORKERS,
+			maxWorkers: resolveDefaultMaxWorkers(),
 			// Monorepos commonly have packages without tests. Keep local runs friendly,
 			// but still allow CI to fail if a project unexpectedly has no tests.
 			passWithNoTests: !process.env.CI,

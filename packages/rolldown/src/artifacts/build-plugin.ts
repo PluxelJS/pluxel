@@ -343,6 +343,7 @@ async function buildProductionProducer(
 		root: sourceRoot,
 		applicationRoot: deploymentRoot,
 		packageMode: 'source',
+		artifactCacheDir: resolve(sourceRoot, '.pluxel/plugin-artifacts/workbench'),
 		i18n,
 		plan,
 		outDir,

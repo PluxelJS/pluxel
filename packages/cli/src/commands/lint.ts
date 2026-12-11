@@ -25,7 +25,9 @@ export const lintCommand = define({
 			return
 		}
 		if (ctx.values.workspace) {
-			const count = await lintWorkspace(root, Boolean(ctx.values.fix), ctx.log)
+			const count = await lintWorkspace(root, Boolean(ctx.values.fix), ctx.log, {
+				scope: ctx.values.scope,
+			})
 			ctx.log(`[lint] Verified ${count} package${count === 1 ? '' : 's'} in ${root}`)
 			return
 		}

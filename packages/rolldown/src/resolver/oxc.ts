@@ -56,9 +56,6 @@ const DEFAULT_EXTENSIONS = [
 	'.json',
 ] as const
 
-// ResolverFactory owns reusable package metadata, so share instances across callers. Keep the
-// cache bounded because tools can construct many condition/extension combinations in watch mode.
-const RESOLVER_CACHE_LIMIT = 32
 const resolverCache = new Map<string, OxcResolverFactory>()
 
 /** Discard cached package metadata and resolutions after a producer republishes installed packages. */
@@ -196,17 +193,11 @@ function getOxcResolver(
 	const normalized = normalizeOxcOptions(options)
 	const key = JSON.stringify(normalized)
 	const cached = resolverCache.get(key)
-	if (cached) {
-		resolverCache.delete(key)
-		resolverCache.set(key, cached)
-		return cached
-	}
+	if (cached) return cached
 
 	try {
 		const resolver = new ResolverFactory(normalized)
 		resolverCache.set(key, resolver)
-		while (resolverCache.size > RESOLVER_CACHE_LIMIT)
-			resolverCache.delete(resolverCache.keys().next().value!)
 		return resolver
 	} catch (cause) {
 		throw new Error(

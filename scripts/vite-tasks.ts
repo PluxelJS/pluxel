@@ -64,6 +64,7 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 						env: [...new Set(['NODE_ENV', 'CI', ...(overrides.env ?? [])])],
 						untrackedEnv: [
 							'CHOKIDAR_USEPOLLING',
+							'PLUXEL_TEST_MAX_WORKERS',
 							'PNPM_CONFIG_PM_ON_FAIL',
 							'PNPM_CONFIG_WORKSPACE_DIR',
 						],

@@ -13,6 +13,8 @@ export function sourceLintPlugin(
 		include?: string | string[]
 		exclude?: string | string[]
 		lint?: PluxelLintGroups
+		/** Skip re-linting exact source bytes already verified during package preflight. */
+		isVerified?: (id: string, code: string) => boolean
 	} = {},
 ): ViteCompatPlugin {
 	const includes =
@@ -43,6 +45,7 @@ export function sourceLintPlugin(
 					const params = new URLSearchParams(query)
 					if (resourceQueries.some((flag) => params.has(flag))) return
 				}
+				if (options.isVerified?.(id, code)) return
 
 				const { program, error } = parseSource(code, id)
 				if (error) this.error(`[pluxel] ${error.message}`, error.start)

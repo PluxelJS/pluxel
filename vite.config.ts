@@ -1,3 +1,4 @@
+import { globSync } from 'node:fs'
 import { defineConfig, type UserConfig } from 'vite-plus'
 import lint from './oxlint.config'
 import fmt from './oxfmt.config'
@@ -17,6 +18,19 @@ export default defineConfig(() => {
 	])
 	const ciPackages = packages.filter(({ manifest }) => !nativeConsumers.has(manifest.name))
 	const ciPlugins = ciPackages.filter(({ kind }) => kind === 'plugin')
+	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
+	// Only run supplemental `tsc --noEmit` for packages/files excluded by `oxlint.config.ts`
+	// (`vendor/**`, `**/*.typecheck.*`, non-default tsconfigs like `tsconfig.control.json`, and `scripts/tsconfig.json`).
+	const requiresSupplementalTypecheck = (pkg: (typeof packages)[number]) =>
+		pkg.kind === 'vendor' ||
+		globSync('**/*.typecheck.{ts,tsx,mts,cts}', {
+			cwd: pkg.packageRoot,
+			exclude: ['**/node_modules/**', '**/dist/**'],
+		}).length > 0
+	const supplementalTypecheckDeps = (selected: typeof packages) =>
+		selected
+			.filter((pkg) => pkg.manifest.scripts?.typecheck && requiresSupplementalTypecheck(pkg))
+			.map(({ manifest }) => `${manifest.name}#check-types`)
 	const nativeIgnoreFlags = packages
 		.filter(({ manifest }) => nativeConsumers.has(manifest.name))
 		.map(({ directory }) => `--ignore-pattern '${directory}/**'`)
@@ -93,45 +107,49 @@ export default defineConfig(() => {
 			dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
 			cache: false,
 		},
-		// Keep expensive workspace-wide phases observable and ordered. Package tests and
-		// typechecks both fan out over the same dependency graph, while typed lint needs
-		// the declarations produced by build; running all three roots together saturates
-		// CPU and memory without reducing the critical path.
-		'verify:build': {
-			command: [],
-			dependsOn: ['workspace:build'],
+		// Plugin builds already run `lintPluginPackage` in preflight; verify/CI only needs
+		// Pluxel author-source linting for non-plugin application packages.
+		'lint:applications': {
+			command: 'node packages/cli/bin/pluxel.mjs lint --workspace --scope applications',
+			dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
 			cache: false,
 		},
 		'verify:typecheck': {
-			command: [],
-			dependsOn: ['verify:build', 'workspace:typecheck'],
-			cache: false,
-		},
-		'verify:test': {
-			command: [],
-			dependsOn: ['verify:typecheck', 'workspace:test'],
-			cache: false,
-		},
-		'verify:lint': {
-			command: [],
-			dependsOn: ['verify:test', 'verify:checks'],
+			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
+			dependsOn: supplementalTypecheckDeps(packages),
 			cache: false,
 		},
 		'verify:checks': {
-			command: 'vp run check',
-			// Typed lint consumes package declarations, including generated Plugin exports.
-			dependsOn: ['workspace:build'],
+			command: 'vp fmt --check && vp lint --type-aware --type-check',
+			// Typed lint consumes package declarations, generated Plugin exports, and prepared i18n types.
+			dependsOn: [
+				'workspace:build',
+				'lint:applications',
+				'@pluxel/plugin-permissions#prepare-i18n',
+			],
 			cache: false,
 		},
 		'workspace:verify': {
 			command: [],
-			dependsOn: ['verify:lint', 'worksplit:native:check', 'governance:check'],
+			dependsOn: [
+				'verify:checks',
+				'verify:typecheck',
+				'worksplit:native:check',
+				'governance:check',
+				'workspace:build',
+				'workspace:test',
+			],
+			cache: false,
+		},
+		'ci:typecheck-extra': {
+			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
+			dependsOn: supplementalTypecheckDeps(ciPackages),
 			cache: false,
 		},
 		'ci:checks': {
 			// Formatting remains repository-wide. Typed lint needs the selected package declarations.
 			command: `vp fmt --check && vp lint --type-aware --type-check ${nativeIgnoreFlags}`,
-			dependsOn: ['ci:build', 'lint:plugins'],
+			dependsOn: ['ci:build', 'lint:applications', '@pluxel/plugin-permissions#prepare-i18n'],
 			cache: false,
 		},
 		'ci:smoke': {
@@ -147,10 +165,10 @@ export default defineConfig(() => {
 			command: [],
 			dependsOn: [
 				'ci:checks',
+				'ci:typecheck-extra',
 				'worksplit:native:check',
 				'governance:check',
 				'ci:build',
-				'ci:typecheck',
 				'ci:test',
 				'ci:smoke',
 			],
@@ -158,7 +176,7 @@ export default defineConfig(() => {
 		},
 		'plugins:checks': {
 			command: `vp fmt --check plugins && vp lint --type-aware --type-check plugins ${nativeIgnoreFlags}`,
-			dependsOn: ['plugins:build'],
+			dependsOn: ['plugins:build', '@pluxel/plugin-permissions#prepare-i18n'],
 			cache: false,
 		},
 		'plugins:ci': {
@@ -167,7 +185,6 @@ export default defineConfig(() => {
 				'plugins:checks',
 				'governance:check',
 				'plugins:build',
-				'plugins:typecheck',
 				'plugins:test',
 				'ci:smoke',
 			],

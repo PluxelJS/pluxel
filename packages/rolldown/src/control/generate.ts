@@ -1,5 +1,17 @@
-import { readFileSync, realpathSync, existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFileSync, realpathSync, existsSync, globSync } from 'node:fs'
+import {
+	link,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	stat,
+	symlink,
+	writeFile,
+} from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -74,8 +86,135 @@ export type PluginControlGeneration = Readonly<{
 
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
+const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
+const CONTROL_CACHE_VERSION = 1
+const CONTROL_CACHE_KEEP = 8
 const fail = (message: string): never => {
 	throw new Error(`[pluxel:control] ${message}`)
+}
+
+type CachedControlEntry = Readonly<{
+	version: number
+	key: string
+	ambientFiles: readonly string[]
+	generation: {
+		format: PluginControlManifest['format']
+		snapshot: string
+		manifest: PluginControlManifest
+		files: Record<string, string>
+		inputs: Record<string, string>
+		definitionInputs: Record<string, readonly string[]>
+	}
+}>
+
+function listAmbientDeclarationFiles(projectDir: string): string[] {
+	try {
+		return globSync('**/*.d.{ts,mts,cts}', {
+			cwd: projectDir,
+			exclude: ['**/node_modules/**', '**/dist/**', '**/.pluxel/**'],
+		})
+			.map((entry) => resolve(projectDir, entry))
+			.sort()
+	} catch {
+		return []
+	}
+}
+
+async function readCachedControlGeneration(options: {
+	cacheDir: string
+	cacheKey: string
+	ambientFiles: readonly string[]
+	verifyPluginControlMaterial: CompilerContracts['verifyPluginControlMaterial']
+	controlSha256: CompilerContracts['controlSha256']
+}): Promise<PluginControlGeneration | undefined> {
+	const cacheFile = resolve(options.cacheDir, `${options.cacheKey.slice(0, 24)}.json`)
+	let parsed: CachedControlEntry
+	try {
+		parsed = JSON.parse(await readFile(cacheFile, 'utf8')) as CachedControlEntry
+	} catch {
+		return undefined
+	}
+	if (
+		!parsed ||
+		parsed.version !== CONTROL_CACHE_VERSION ||
+		parsed.key !== options.cacheKey ||
+		!Array.isArray(parsed.ambientFiles) ||
+		parsed.ambientFiles.length !== options.ambientFiles.length ||
+		parsed.ambientFiles.some((file, index) => file !== options.ambientFiles[index]) ||
+		!parsed.generation?.inputs ||
+		!parsed.generation.manifest ||
+		!parsed.generation.files
+	) {
+		return undefined
+	}
+	for (const [filePath, expectedDigest] of Object.entries(parsed.generation.inputs)) {
+		const content = await readFile(filePath, 'utf8').catch((): undefined => undefined)
+		if (content === undefined || options.controlSha256(content) !== expectedDigest) {
+			return undefined
+		}
+	}
+	try {
+		await options.verifyPluginControlMaterial(parsed.generation.manifest, parsed.generation.files)
+	} catch {
+		return undefined
+	}
+	return Object.freeze({
+		format: parsed.generation.format,
+		snapshot: parsed.generation.snapshot,
+		manifest: Object.freeze(parsed.generation.manifest),
+		files: Object.freeze(parsed.generation.files),
+		inputs: Object.freeze(parsed.generation.inputs),
+		definitionInputs: Object.freeze(
+			Object.fromEntries(
+				Object.entries(parsed.generation.definitionInputs).map(([k, v]) => [k, Object.freeze(v)]),
+			),
+		),
+	})
+}
+
+async function writeCachedControlGeneration(options: {
+	cacheDir: string
+	cacheKey: string
+	ambientFiles: readonly string[]
+	generation: PluginControlGeneration
+}): Promise<void> {
+	const fileName = `${options.cacheKey.slice(0, 24)}.json`
+	const cacheFile = resolve(options.cacheDir, fileName)
+	const staged = `${cacheFile}.tmp-${randomUUID()}`
+	await mkdir(options.cacheDir, { recursive: true })
+	const payload: CachedControlEntry = {
+		version: CONTROL_CACHE_VERSION,
+		key: options.cacheKey,
+		ambientFiles: options.ambientFiles,
+		generation: {
+			format: options.generation.format,
+			snapshot: options.generation.snapshot,
+			manifest: options.generation.manifest,
+			files: { ...options.generation.files },
+			inputs: { ...options.generation.inputs },
+			definitionInputs: { ...options.generation.definitionInputs },
+		},
+	}
+	try {
+		await writeFile(staged, `${JSON.stringify(payload)}\n`, 'utf8')
+		await rename(staged, cacheFile)
+	} catch {
+		await rm(staged, { force: true }).catch((): undefined => undefined)
+		return
+	}
+	const entries = await readdir(options.cacheDir).catch((): string[] => [])
+	const cached: Array<{ name: string; mtime: number }> = []
+	for (const name of entries) {
+		if (name === fileName || !/^[a-f\d]{24}\.json$/.test(name)) continue
+		const info = await stat(resolve(options.cacheDir, name)).catch((): null => null)
+		if (info?.isFile()) cached.push({ name, mtime: info.mtimeMs })
+	}
+	cached.sort((a, b) => b.mtime - a.mtime)
+	for (const stale of cached.slice(Math.max(0, CONTROL_CACHE_KEEP - 1))) {
+		await rm(resolve(options.cacheDir, stale.name), { force: true }).catch(
+			(): undefined => undefined,
+		)
+	}
 }
 
 type ConfigSource = {
@@ -103,6 +242,8 @@ export async function generateControl(options: {
 	sources?: ReadonlyMap<string, string>
 	/** Standalone application materials carry declarations; package SDKs may anchor installed public types. */
 	typeImports?: 'closure' | 'package'
+	/** Optional persistent content-addressed cache directory for skipping unchanged TS7 control builds. */
+	cacheDir?: string
 	signal?: AbortSignal
 	pluginAnalysis?: readonly [
 		Pick<typeof import('../compiler/semantics.ts'), 'inspectPluginSource'>,
@@ -144,13 +285,60 @@ export async function generateControl(options: {
 	].sort((a, b) =>
 		pluginDefinitionIndexKey(a.definition).localeCompare(pluginDefinitionIndexKey(b.definition)),
 	)
-	const temporary = await mkdtemp(resolve(tmpdir(), 'pluxel-control-'))
-	const captured = new Map<string, string>(),
-		originals = new Map<string, string>(),
-		realpaths = new Map<string, string>()
 	const overrides = new Map(
 		[...(options.sources ?? [])].map(([path, code]) => [moduleFile(path), code]),
 	)
+	const projectConfig =
+		options.tsconfig === false
+			? undefined
+			: options.tsconfig === undefined
+				? findConfig(root)
+				: resolve(root, options.tsconfig)
+	const projectDir = projectConfig ? dirname(projectConfig) : root
+	const cacheDir = options.cacheDir ? resolve(root, options.cacheDir) : undefined
+	const ambientFiles = cacheDir ? listAmbientDeclarationFiles(projectDir) : []
+	const cacheKey = cacheDir
+		? controlSha256(
+				encodeControlData({
+					version: CONTROL_CACHE_VERSION,
+					format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
+					compiler: `typescript@${version}`,
+					root,
+					tsconfig: projectConfig ?? false,
+					typeImports: options.typeImports ?? 'closure',
+					definitions: definitions.map((entry) => ({
+						kind: entry.kind,
+						moduleId: moduleFile(entry.moduleId),
+						className: entry.className,
+						definition: entry.definition,
+						...(entry.kind === 'plugin' && entry.dependencies
+							? { dependencies: entry.dependencies }
+							: {}),
+						...(entry.kind === 'service' ? { access: entry.access } : {}),
+					})),
+					overrides: [...overrides.entries()]
+						.sort(([a], [b]) => a.localeCompare(b))
+						.map(([path, code]) => [path, controlSha256(code)]),
+				}),
+			)
+		: undefined
+	if (cacheDir && cacheKey) {
+		options.signal?.throwIfAborted()
+		const cached = await readCachedControlGeneration({
+			cacheDir,
+			cacheKey,
+			ambientFiles,
+			verifyPluginControlMaterial,
+			controlSha256,
+		})
+		if (cached) return cached
+	}
+	const temporaryParent = cacheDir ?? tmpdir()
+	if (cacheDir) await mkdir(cacheDir, { recursive: true })
+	const temporary = await mkdtemp(resolve(temporaryParent, 'pluxel-control-'))
+	const captured = new Map<string, string>(),
+		originals = new Map<string, string>(),
+		realpaths = new Map<string, string>()
 	const read = (path: string): string | null => {
 		const key = resolve(path)
 		if (captured.has(key)) return captured.get(key)!
@@ -167,47 +355,46 @@ export async function generateControl(options: {
 		captured.set(key, overrides.get(key) ?? content)
 		return captured.get(key)!
 	}
+	let activeReadFile: (path: string) => string | null = read
+	let activeRealpath: (path: string) => string = (path) => {
+		try {
+			const actual = realpathSync(path)
+			realpaths.set(resolve(path), actual)
+			return actual
+		} catch {
+			return path
+		}
+	}
 	const api = new API({
 		cwd: root,
 		fs: {
-			readFile: read,
-			realpath(path) {
-				try {
-					const actual = realpathSync(path)
-					realpaths.set(resolve(path), actual)
-					return actual
-				} catch {
-					return path
-				}
-			},
+			readFile: (path) => activeReadFile(path),
+			realpath: (path) => activeRealpath(path),
 		},
 	})
-	let declarationApi: API | undefined
 	let declarationSnapshot: ReturnType<API['updateSnapshot']> | undefined
 	try {
-		const projectConfig =
-			options.tsconfig === false
-				? undefined
-				: options.tsconfig === undefined
-					? findConfig(root)
-					: resolve(root, options.tsconfig)
 		// Type directives resolve from the project directory. Keep this virtual config
 		// there while all physical emitter inputs stay outside the watched workspace.
-		const config = resolve(
-			projectConfig ? dirname(projectConfig) : root,
-			`.tsconfig-${basename(temporary)}.json`,
-		)
+		const config = resolve(projectDir, `.tsconfig-${basename(temporary)}.json`)
 		const authorConfig = projectConfig ? api.parseConfigFile(projectConfig) : undefined
 		const ambientRoots = authorConfig?.fileNames.filter((path) => /\.d\.[cm]?ts$/.test(path)) ?? []
 		const owners = new Map<string, InspectedSemanticOwner>()
 		const configs = new Map<string, ConfigDeclarationFact>()
 		const helpers = new Map<string, string>()
 		const pluginAnalysis = options.pluginAnalysis
-		for (const source of definitions) {
-			if (source.kind === 'service') continue
+		const pluginModuleIds = [
+			...new Set(
+				definitions
+					.filter((source) => source.kind !== 'service')
+					.map((source) => moduleFile(source.moduleId)),
+			),
+		]
+		if (pluginModuleIds.length > 0) {
 			const inspected = await pluginAnalysis![0].inspectPluginSource({
-				moduleIds: [moduleFile(source.moduleId)],
+				moduleIds: pluginModuleIds,
 				root,
+				cacheAst: true,
 				readSource: async (path) => read(path) ?? fail(`Source disappeared: ${path}`),
 			})
 			for (const owner of inspected.owners)
@@ -288,6 +475,48 @@ export async function generateControl(options: {
 			}),
 		)
 		options.signal?.throwIfAborted()
+		const identities = new Map<string, string>()
+		const identify = (path: string): string => {
+			const physical = resolve(path)
+			let known = identities.get(physical)
+			if (known) return known
+			let directory = dirname(physical)
+			while (true) {
+				const manifestPath = resolve(directory, 'package.json')
+				const json = read(manifestPath)
+				if (json !== null) {
+					let manifest: { name?: string; version?: string }
+					try {
+						manifest = JSON.parse(json)
+					} catch {
+						fail(`Invalid package metadata: ${manifestPath}`)
+					}
+					if (manifest!.name) {
+						known = `${manifest!.name}@${manifest!.version ?? 'workspace'}/${posix(relative(directory, physical))}`
+						break
+					}
+				}
+				const parent = dirname(directory)
+				if (parent === directory) break
+				directory = parent
+			}
+			known ??= `source/${posix(relative(root, physical))}`
+			identities.set(physical, known)
+			return known
+		}
+		let names: readonly string[]
+		let jsonFiles: ReadonlySet<string>
+		let strictNullChecks: boolean
+		let projectTypeRoots: readonly string[] | undefined
+		let projectCustomConditions: readonly string[] | undefined
+		let emittedLocalTypeImports: ReadonlyMap<string, string>
+		type SourceDefinitionFacts = Readonly<{
+			fileName: string
+			keys: readonly string[]
+			shape: ConfigShape | undefined
+			classDocumentation: string
+		}>
+		const sourceFacts = new Map<(typeof definitions)[number], SourceDefinitionFacts>()
 		const snapshot = api.updateSnapshot({ openProjects: [config] })
 		try {
 			const project =
@@ -299,10 +528,13 @@ export async function generateControl(options: {
 				fail(
 					`Native TypeScript configuration failed:\n${configurationErrors.map((diagnostic) => `TS${diagnostic.code}: ${diagnostic.text}`).join('\n')}`,
 				)
-			const names = project.program.getSourceFileNames()
-			const jsonFiles = new Set(
+			names = project.program.getSourceFileNames()
+			jsonFiles = new Set(
 				names.filter((name) => project.program.getSourceFile(name)!.scriptKind === ScriptKind.JSON),
 			)
+			strictNullChecks = project.compilerOptions.strictNullChecks ?? false
+			projectTypeRoots = project.compilerOptions.typeRoots
+			projectCustomConditions = project.compilerOptions.customConditions
 			// Native standard-library and automatic type discovery may use its internal cache.
 			// Fetch every program source explicitly before constructing the emitter filesystem.
 			for (const name of names) {
@@ -311,207 +543,7 @@ export async function generateControl(options: {
 				captured.set(name, file!.text)
 				if (!originals.has(name)) originals.set(name, readFileSync(name, 'utf8'))
 			}
-			const identities = new Map<string, string>()
-			const identify = (path: string): string => {
-				const physical = resolve(path)
-				let known = identities.get(physical)
-				if (known) return known
-				let directory = dirname(physical)
-				while (true) {
-					const manifestPath = resolve(directory, 'package.json')
-					const json = read(manifestPath)
-					if (json !== null) {
-						let manifest: { name?: string; version?: string }
-						try {
-							manifest = JSON.parse(json)
-						} catch {
-							fail(`Invalid package metadata: ${manifestPath}`)
-						}
-						if (manifest!.name) {
-							known = `${manifest!.name}@${manifest!.version ?? 'workspace'}/${posix(relative(directory, physical))}`
-							break
-						}
-					}
-					const parent = dirname(directory)
-					if (parent === directory) break
-					directory = parent
-				}
-				known ??= `source/${posix(relative(root, physical))}`
-				identities.set(physical, known)
-				return known
-			}
-			const declarationFiles = await emitDeclarations({
-				temporary,
-				root,
-				projectConfig,
-				config,
-				names,
-				jsonFiles,
-				captured,
-				originals,
-				localTypeImports: localTypeImports(project, names),
-				realpaths,
-				typeRoots: project.compilerOptions.typeRoots,
-				customConditions: project.compilerOptions.customConditions,
-				signal: options.signal,
-			})
-			// Native emitted references exclude implementation imports that must not couple
-			// independent Plugins. Resolve them against the same frozen program inputs.
-			const declarationConfig = resolve(
-				dirname(config),
-				`.tsconfig-types-${basename(temporary)}.json`,
-			)
-			captured.set(
-				declarationConfig,
-				JSON.stringify({ ...JSON.parse(captured.get(config)!), files: names }),
-			)
-			declarationApi = new API({
-				cwd: root,
-				fs: {
-					readFile(path) {
-						const key = resolve(path)
-						return declarationFiles.get(key) ?? captured.get(key) ?? null
-					},
-					realpath(path) {
-						return realpaths.get(resolve(path)) ?? path
-					},
-				},
-			})
-			declarationSnapshot = declarationApi.updateSnapshot({ openProjects: [declarationConfig] })
-			const declarationProject =
-				declarationSnapshot.getProject(declarationConfig) ??
-				fail('Native TypeScript did not open the emitted declaration program')
-			const declarationGraph = createDeclarationGraph(
-				declarationProject,
-				declarationFiles,
-				ambientRoots,
-			)
-			const resolveDeclaration = (specifier: string, importer: string): string | undefined => {
-				if (!specifier.startsWith('.') && !isAbsolute(specifier)) return undefined
-				const candidate = resolve(dirname(importer), specifier)
-				const stem = candidate.replace(/\.(?:js|mjs|cjs)$/, '')
-				for (const file of [
-					candidate,
-					`${stem}.ts`,
-					`${stem}.mts`,
-					`${stem}.cts`,
-					`${stem}.d.ts`,
-					`${stem}.d.mts`,
-					`${stem}.d.cts`,
-					`${candidate}.ts`,
-					`${candidate}.mts`,
-					`${candidate}.d.ts`,
-					resolve(candidate, 'index.ts'),
-					resolve(candidate, 'index.d.ts'),
-				])
-					if (declarationFiles.has(file)) return file
-				return fail(
-					`Declaration dependency cannot be relocated: ${identify(importer)} -> ${specifier}`,
-				)
-			}
-			const selectedDeclarations = new Set<string>()
-			const visitDeclaration = (path: string) => {
-				if (selectedDeclarations.has(path)) return
-				selectedDeclarations.add(path)
-				const text = declarationFiles.get(path) ?? fail(`Missing declaration for ${identify(path)}`)
-				if (jsonFiles.has(path)) return
-				for (const reference of declarationReferences(text, path)) {
-					const target = resolveDeclaration(reference.specifier, path)
-					if (target) visitDeclaration(target)
-				}
-			}
-			for (const source of definitions) visitDeclaration(moduleFile(source.moduleId))
-			for (const path of ambientRoots) visitDeclaration(path)
-			const materials: Record<string, string> = {}
-			const declarationPaths = new Map<string, string>()
-			for (const original of selectedDeclarations)
-				declarationPaths.set(
-					original,
-					`types/${controlSha256(identify(original)).slice(0, 16)}/${basenameDeclaration(original)}`,
-				)
-			const locate = (specifier: string, importer: string): string | undefined => {
-				if (!specifier.startsWith('.') && !isAbsolute(specifier)) return undefined
-				const target = resolveDeclaration(specifier, importer)
-				if (target && !declarationPaths.has(target))
-					fail(`Type reference lies outside the emitted declaration closure: ${identify(target)}`)
-				return target
-			}
-			const rewriteImports = (
-				text: string,
-				importer: string,
-				output: string,
-				typeExpression = false,
-			): string => {
-				const prefix = typeExpression ? 'type __Control = ' : ''
-				let rewritten = text
-				for (const reference of declarationReferences(prefix + text, importer).sort(
-					(a, b) => b.start - a.start,
-				)) {
-					const target = locate(reference.specifier, importer)
-					if (!target) continue
-					let path = posix(relative(dirname(output), declarationPaths.get(target)!))
-					if (reference.kind === 'module')
-						path = path.replace(/\.d\.(ts|mts|cts)$/, (_, extension: string) =>
-							extension === 'mts' ? '.mjs' : extension === 'cts' ? '.cjs' : '.js',
-						)
-					if (!path.startsWith('.')) path = `./${path}`
-					rewritten =
-						rewritten.slice(0, reference.start - prefix.length) +
-						JSON.stringify(path) +
-						rewritten.slice(reference.end - prefix.length)
-				}
-				return rewritten
-			}
-			for (const original of selectedDeclarations) {
-				const text = declarationFiles.get(original)!
-				const destination = declarationPaths.get(original)!
-				materials[destination] = jsonFiles.has(original)
-					? text
-					: rewriteImports(text, original, destination)
-			}
-			const declarationHashes = new Map<string, string>()
-			const declarationContract = (paths: ReadonlySet<string>) =>
-				[...paths]
-					.map((path) => {
-						let sha256 = declarationHashes.get(path)
-						if (!sha256) {
-							const materialPath = declarationPaths.get(path)
-							sha256 = controlSha256(
-								materialPath && !jsonFiles.has(path)
-									? encodeControlData(normalizeDeclaration(materials[materialPath]!, materialPath))
-									: (declarationFiles.get(path) ?? fail(`Missing declaration input ${path}`)),
-							)
-							declarationHashes.set(path, sha256)
-						}
-						return { source: identify(path), sha256 }
-					})
-					.sort((a, b) => a.source.localeCompare(b.source))
-			const pathsByIdentity = new Map(
-				[...declarationFiles.keys()].map((path) => [identify(path), path]),
-			)
-			const definitionInputs: Record<string, readonly string[]> = {}
-			const sharedMetadata = [...originals.keys()].filter(
-				(path) =>
-					!jsonFiles.has(path) &&
-					!/\.[cm]?[jt]sx?$/.test(path) &&
-					!path.startsWith(temporary + sep),
-			)
-			const configurationSources: string[] = []
-			const declarations: string[] = [
-				...ambientRoots.map(
-					(path) =>
-						`/// <reference path=${JSON.stringify(`./${declarationPaths.get(path)!}`)} />\n`,
-				),
-				...(options.definitions.length > 0
-					? ["import type { PluginDescriptor } from '@pluxel/core/internal/control-reference'\n"]
-					: []),
-				"import type { ServiceDefinition } from '@pluxel/core'\n",
-				"type __ControlInput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['input']\ntype __ControlOutput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['output']\n",
-			]
-			const exported = new Set<string>(['PluginDescriptor', '__ControlInput', '__ControlOutput'])
-			const manifestDefinitions: PluginControlManifest['definitions'][number][] = []
-			const catalog: ControlCatalogEntry[] = []
-			const manifestServices: PluginControlManifest['services'][number][] = []
+			emittedLocalTypeImports = localTypeImports(project, names)
 			for (const source of definitions) {
 				options.signal?.throwIfAborted()
 				const file =
@@ -540,253 +572,440 @@ export async function generateControl(options: {
 								[],
 								identify,
 							)
-				let exportName = isControlExportName(source.definition.exportName)
-					? source.definition.exportName
-					: `Plugin_${controlSha256(pluginDefinitionIndexKey(source.definition)).slice(0, 16)}`
-				const exportedNames = (name: string): readonly string[] => [
-					name,
-					`${name}ConfigInput`,
-					`${name}ConfigOutput`,
-					`${name}ConfigDeclaration`,
-					`${name}Instance`,
-					`__${name}Class`,
-				]
-				if (exportedNames(exportName).some((name) => exported.has(name)))
-					exportName = `Plugin_${controlSha256(pluginDefinitionIndexKey(source.definition)).slice(0, 32)}`
-				if (exportedNames(exportName).some((name) => exported.has(name)))
-					fail(`Generated export name collision for ${pluginDefinitionIndexKey(source.definition)}`)
-				for (const name of exportedNames(exportName)) exported.add(name)
-				const canonicalClass =
-					options.typeImports !== 'package' || source.definition.entry.kind === 'source-entry'
-						? undefined
-						: `${source.definition.entry.packageName}${source.definition.entry.kind === 'package-subpath' ? source.definition.entry.subpath.slice(1) : ''}`
-				const localDeclaration =
-					declarationPaths.get(file.fileName) ??
-					fail(`No native declaration emitted for ${identify(file.fileName)}`)
-				const classImport =
-					canonicalClass ??
-					`./${localDeclaration.replace(/\.d\.(ts|mts|cts)$/, (_, extension: string) => (extension === 'mts' ? '.mjs' : extension === 'cts' ? '.cjs' : '.js'))}`
-				const className = canonicalClass
-					? source.definition.exportName
-					: instanceExports.get(`${moduleFile(source.moduleId)}#${source.className}`)!
-				let instanceType = `import(${JSON.stringify(classImport)}).${className}`
-				if (!isControlExportName(className)) {
-					instanceType = `__${exportName}Class`
-					declarations.push(
-						`import type { ${JSON.stringify(className)} as ${instanceType} } from ${JSON.stringify(classImport)}\n`,
-					)
-				}
-				const input = shape
-					? rewriteImports(shape.input, file.fileName, 'index.d.mts', true)
-					: 'never'
-				const output = shape
-					? rewriteImports(shape.output, file.fileName, 'index.d.mts', true)
-					: 'never'
-				const classDocumentation = originalDocumentation(klass)
-				const emittedFile = declarationProject.program.getSourceFile(file.fileName)
-				const emittedClass = emittedFile && findClass(emittedFile, source.className)
-				const emittedSymbol =
-					emittedClass?.name && declarationProject.checker.getSymbolAtLocation(emittedClass.name)
-				if (!emittedClass || !emittedSymbol)
-					throw new Error(
-						`Missing emitted control class ${source.className} in ${identify(file.fileName)}`,
-					)
-				const emittedInstance = declarationProject.checker.getDeclaredTypeOfSymbol(emittedSymbol)
-				const members = new Set<string>()
-				for (const member of publicInstanceMembers(
-					declarationProject,
-					emittedInstance,
-					undefined,
-					source.kind,
-				))
-					members.add(member.name)
-				const summary = readDocumentation([emittedClass], true)
-				catalog.push({
-					...(source.kind === 'service'
-						? { kind: 'service' as const, access: source.access }
-						: { kind: 'plugin' as const, hasConfig: shape !== undefined }),
-					reference: formatPluginDefinitionReference(source.definition),
-					exportName,
-					...(summary && { documentation: summary }),
-					members: [...members],
+				sourceFacts.set(source, {
+					fileName: file.fileName,
+					keys,
+					shape,
+					classDocumentation: originalDocumentation(klass),
 				})
-				if (source.kind === 'service') {
-					declarations.push(
-						`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
-						`${classDocumentation}export declare const ${exportName}: ServiceDefinition<${exportName}Instance, ${JSON.stringify(source.access)}>\n`,
+			}
+		} finally {
+			snapshot.dispose()
+		}
+		const declarationFiles = await emitDeclarations({
+			temporary,
+			root,
+			projectConfig,
+			config,
+			names,
+			jsonFiles,
+			captured,
+			originals,
+			localTypeImports: emittedLocalTypeImports,
+			realpaths,
+			typeRoots: projectTypeRoots,
+			customConditions: projectCustomConditions,
+			signal: options.signal,
+		})
+		// Native emitted references exclude implementation imports that must not couple
+		// independent Plugins. Reuse the same native TS7 process and already-loaded
+		// lib/node_modules declarations by switching the active project snapshot.
+		const declarationConfig = resolve(
+			dirname(config),
+			`.tsconfig-types-${basename(temporary)}.json`,
+		)
+		captured.set(
+			declarationConfig,
+			JSON.stringify({ ...JSON.parse(captured.get(config)!), files: names }),
+		)
+		const changedDeclarationFiles = [...declarationFiles.keys()].filter(
+			(path) => declarationFiles.get(path) !== captured.get(path),
+		)
+		activeReadFile = (path) => {
+			const key = resolve(path)
+			return declarationFiles.get(key) ?? captured.get(key) ?? null
+		}
+		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
+		api.clearSourceFileCache()
+		declarationSnapshot = api.updateSnapshot({
+			openProjects: [declarationConfig],
+			closeProjects: [config],
+			fileChanges: {
+				created: [declarationConfig],
+				changed: changedDeclarationFiles,
+			},
+		})
+		const declarationProject =
+			declarationSnapshot.getProject(declarationConfig) ??
+			fail('Native TypeScript did not open the emitted declaration program')
+		const declarationGraph = createDeclarationGraph(
+			declarationProject,
+			declarationFiles,
+			ambientRoots,
+		)
+		const resolveDeclaration = (specifier: string, importer: string): string | undefined => {
+			if (!specifier.startsWith('.') && !isAbsolute(specifier)) return undefined
+			const candidate = resolve(dirname(importer), specifier)
+			const stem = candidate.replace(/\.(?:js|mjs|cjs)$/, '')
+			for (const file of [
+				candidate,
+				`${stem}.ts`,
+				`${stem}.mts`,
+				`${stem}.cts`,
+				`${stem}.d.ts`,
+				`${stem}.d.mts`,
+				`${stem}.d.cts`,
+				`${candidate}.ts`,
+				`${candidate}.mts`,
+				`${candidate}.d.ts`,
+				resolve(candidate, 'index.ts'),
+				resolve(candidate, 'index.d.ts'),
+			])
+				if (declarationFiles.has(file)) return file
+			return fail(
+				`Declaration dependency cannot be relocated: ${identify(importer)} -> ${specifier}`,
+			)
+		}
+		const selectedDeclarations = new Set<string>()
+		const visitDeclaration = (path: string) => {
+			if (selectedDeclarations.has(path)) return
+			selectedDeclarations.add(path)
+			const text = declarationFiles.get(path) ?? fail(`Missing declaration for ${identify(path)}`)
+			if (jsonFiles.has(path)) return
+			for (const reference of declarationReferences(text, path)) {
+				const target = resolveDeclaration(reference.specifier, path)
+				if (target) visitDeclaration(target)
+			}
+		}
+		for (const source of definitions) visitDeclaration(moduleFile(source.moduleId))
+		for (const path of ambientRoots) visitDeclaration(path)
+		const materials: Record<string, string> = {}
+		const declarationPaths = new Map<string, string>()
+		for (const original of selectedDeclarations)
+			declarationPaths.set(
+				original,
+				`types/${controlSha256(identify(original)).slice(0, 16)}/${basenameDeclaration(original)}`,
+			)
+		const locate = (specifier: string, importer: string): string | undefined => {
+			if (!specifier.startsWith('.') && !isAbsolute(specifier)) return undefined
+			const target = resolveDeclaration(specifier, importer)
+			if (target && !declarationPaths.has(target))
+				fail(`Type reference lies outside the emitted declaration closure: ${identify(target)}`)
+			return target
+		}
+		const rewriteImports = (
+			text: string,
+			importer: string,
+			output: string,
+			typeExpression = false,
+		): string => {
+			const prefix = typeExpression ? 'type __Control = ' : ''
+			let rewritten = text
+			for (const reference of declarationReferences(prefix + text, importer).sort(
+				(a, b) => b.start - a.start,
+			)) {
+				const target = locate(reference.specifier, importer)
+				if (!target) continue
+				let path = posix(relative(dirname(output), declarationPaths.get(target)!))
+				if (reference.kind === 'module')
+					path = path.replace(/\.d\.(ts|mts|cts)$/, (_, extension: string) =>
+						extension === 'mts' ? '.mjs' : extension === 'cts' ? '.cjs' : '.js',
 					)
-					const instanceInputs = declarationGraph.closure([file.fileName])
-					definitionInputs[pluginDefinitionIndexKey(source.definition)] = Object.freeze(
-						[...new Set([...instanceInputs, ...sharedMetadata])].sort(),
-					)
-					manifestServices.push(
-						Object.freeze({
-							definition: source.definition,
-							module: 'index.mjs',
-							exportName,
-							access: source.access,
-							contract: `sha256:${controlSha256(encodeControlData({ environment: { format: 1, compiler: `typescript@${version}`, strictNullChecks: project.compilerOptions.strictNullChecks ?? false }, access: source.access, keys, declarations: declarationContract(instanceInputs) }))}`,
-							source: identify(file.fileName),
-						}),
-					)
-					continue
-				}
-				const configDocumentation =
-					shape?.sources
-						.filter((item) => item.documentation)
-						.map(
-							(item) =>
-								` * Original declaration at ${item.source} ${JSON.stringify(item.path)}:\n * ${escapeComment(item.documentation!)}\n`,
+				if (!path.startsWith('.')) path = `./${path}`
+				rewritten =
+					rewritten.slice(0, reference.start - prefix.length) +
+					JSON.stringify(path) +
+					rewritten.slice(reference.end - prefix.length)
+			}
+			return rewritten
+		}
+		for (const original of selectedDeclarations) {
+			const text = declarationFiles.get(original)!
+			const destination = declarationPaths.get(original)!
+			materials[destination] = jsonFiles.has(original)
+				? text
+				: rewriteImports(text, original, destination)
+		}
+		const declarationHashes = new Map<string, string>()
+		const declarationContract = (paths: ReadonlySet<string>) =>
+			[...paths]
+				.map((path) => {
+					let sha256 = declarationHashes.get(path)
+					if (!sha256) {
+						const materialPath = declarationPaths.get(path)
+						sha256 = controlSha256(
+							materialPath && !jsonFiles.has(path)
+								? encodeControlData(normalizeDeclaration(materials[materialPath]!, materialPath))
+								: (declarationFiles.get(path) ?? fail(`Missing declaration input ${path}`)),
 						)
-						.join('') ?? ''
-				if (shape) {
-					configurationSources.push(
-						`/** Original configuration expressions. These are source descriptions, never executable exports.\n${configDocumentation}${shape.sources.map((item) => ` * ${item.source} ${JSON.stringify(item.path)}\n * ${escapeComment(item.expression)}\n${item.dependencies.map((dependency) => ` * ${dependency.source} #${dependency.name}\n * ${escapeComment(dependency.declaration)}\n`).join('')}`).join('')} */\n`,
-						`export type ${exportName}ConfigDeclaration = ${readonlyLiteral(shape.sources)}\n`,
-					)
-					declarations.push(`export type { ${exportName}ConfigDeclaration } from "./config.mjs"\n`)
-				} else
-					declarations.push(
-						`/** This Plugin declares no managed configuration source. */\nexport type ${exportName}ConfigDeclaration = never\n`,
-					)
-				declarations.push(
-					`/** ${shape ? `Schema input before validation, defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration input.\n'} */\nexport type ${exportName}ConfigInput = ${input}\n`,
-					`/** ${shape ? `Validated Schema output after defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration output.\n'} */\nexport type ${exportName}ConfigOutput = ${output}\n`,
-					`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
-					`${classDocumentation}export declare const ${exportName}: PluginDescriptor<${exportName}ConfigInput, ${exportName}ConfigOutput, ${exportName}Instance>\n`,
-				)
-				const environment = {
-					format: 2,
-					compiler: `typescript@${version}`,
-					strictNullChecks: project.compilerOptions.strictNullChecks ?? false,
-				}
-				const schemaDeclarations = shape
-					? shape.sources.map((item) => {
-							const owner = [...owners.values()].find(
-								(candidate) =>
-									identify(candidate.moduleId) === item.source &&
-									candidate.className === item.className,
-							)!
-							const helper = helpers.get(`${owner.moduleId}#${owner.className}`)!
-							return {
-								source: item.source,
-								type: normalizeSchemaDeclaration(declarationFiles.get(owner.moduleId)!, helper),
-							}
-						})
-					: []
-				const instanceInputs = declarationGraph.closure([file.fileName])
-				const configTypes = shape
-					? shape.sources.map((item) => {
-							const owner =
-								pathsByIdentity.get(item.source) ??
-								fail(`Missing config declaration input ${item.source}`)
-							return schemaTypeDependencies(
-								declarationProject,
-								owner,
-								helpers.get(`${owner}#${item.className}`)!,
-							)
-						})
-					: []
-				const configInputs = declarationGraph.closure(
-					configTypes.flatMap((types) => [...types.files]),
-				)
-				const configSources =
-					shape?.sources
-						.flatMap((item) => [
-							item.source,
-							...item.dependencies.map((dependency) => dependency.source),
-						])
-						.map(
-							(identity) =>
-								pathsByIdentity.get(identity) ?? fail(`Missing config source input ${identity}`),
-						) ?? []
-				definitionInputs[pluginDefinitionIndexKey(source.definition)] = Object.freeze(
-					[
-						...new Set([...instanceInputs, ...configInputs, ...configSources, ...sharedMetadata]),
-					].sort(),
-				)
-				const contracts = Object.freeze({
-					config: shape
-						? `sha256:${controlSha256(encodeControlData({ environment, input: normalizeType(input), output: normalizeType(output), schemas: shape.sources.map((item) => ({ path: item.path, expression: normalizeExpression(item.expression), dependencies: item.dependencies.map((dependency) => ({ source: dependency.source, name: dependency.name, declaration: normalizeSource(dependency.declaration, dependency.source) })) })), schemaDeclarations, localTypes: configTypes.map((types) => types.local), dependencies: declarationContract(configInputs) }))}`
-						: null,
-					instance: `sha256:${controlSha256(encodeControlData({ environment, keys, declarations: declarationContract(instanceInputs) }))}`,
+						declarationHashes.set(path, sha256)
+					}
+					return { source: identify(path), sha256 }
 				})
-				manifestDefinitions.push(
+				.sort((a, b) => a.source.localeCompare(b.source))
+		const pathsByIdentity = new Map(
+			[...declarationFiles.keys()].map((path) => [identify(path), path]),
+		)
+		const definitionInputs: Record<string, readonly string[]> = {}
+		const sharedMetadata = [...originals.keys()].filter(
+			(path) =>
+				!jsonFiles.has(path) && !/\.[cm]?[jt]sx?$/.test(path) && !path.startsWith(temporary + sep),
+		)
+		const configurationSources: string[] = []
+		const declarations: string[] = [
+			...ambientRoots.map(
+				(path) => `/// <reference path=${JSON.stringify(`./${declarationPaths.get(path)!}`)} />\n`,
+			),
+			...(options.definitions.length > 0
+				? ["import type { PluginDescriptor } from '@pluxel/core/internal/control-reference'\n"]
+				: []),
+			"import type { ServiceDefinition } from '@pluxel/core'\n",
+			"type __ControlInput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['input']\ntype __ControlOutput<S extends { readonly '~standard': { readonly types?: { readonly input: unknown; readonly output: unknown } } }> = NonNullable<S['~standard']['types']>['output']\n",
+		]
+		const exported = new Set<string>(['PluginDescriptor', '__ControlInput', '__ControlOutput'])
+		const manifestDefinitions: PluginControlManifest['definitions'][number][] = []
+		const catalog: ControlCatalogEntry[] = []
+		const manifestServices: PluginControlManifest['services'][number][] = []
+		for (const source of definitions) {
+			options.signal?.throwIfAborted()
+			const { fileName, keys, shape, classDocumentation } = sourceFacts.get(source)!
+			let exportName = isControlExportName(source.definition.exportName)
+				? source.definition.exportName
+				: `Plugin_${controlSha256(pluginDefinitionIndexKey(source.definition)).slice(0, 16)}`
+			const exportedNames = (name: string): readonly string[] => [
+				name,
+				`${name}ConfigInput`,
+				`${name}ConfigOutput`,
+				`${name}ConfigDeclaration`,
+				`${name}Instance`,
+				`__${name}Class`,
+			]
+			if (exportedNames(exportName).some((name) => exported.has(name)))
+				exportName = `Plugin_${controlSha256(pluginDefinitionIndexKey(source.definition)).slice(0, 32)}`
+			if (exportedNames(exportName).some((name) => exported.has(name)))
+				fail(`Generated export name collision for ${pluginDefinitionIndexKey(source.definition)}`)
+			for (const name of exportedNames(exportName)) exported.add(name)
+			const canonicalClass =
+				options.typeImports !== 'package' || source.definition.entry.kind === 'source-entry'
+					? undefined
+					: `${source.definition.entry.packageName}${source.definition.entry.kind === 'package-subpath' ? source.definition.entry.subpath.slice(1) : ''}`
+			const localDeclaration =
+				declarationPaths.get(fileName) ??
+				fail(`No native declaration emitted for ${identify(fileName)}`)
+			const classImport =
+				canonicalClass ??
+				`./${localDeclaration.replace(/\.d\.(ts|mts|cts)$/, (_, extension: string) => (extension === 'mts' ? '.mjs' : extension === 'cts' ? '.cjs' : '.js'))}`
+			const className = canonicalClass
+				? source.definition.exportName
+				: instanceExports.get(`${moduleFile(source.moduleId)}#${source.className}`)!
+			let instanceType = `import(${JSON.stringify(classImport)}).${className}`
+			if (!isControlExportName(className)) {
+				instanceType = `__${exportName}Class`
+				declarations.push(
+					`import type { ${JSON.stringify(className)} as ${instanceType} } from ${JSON.stringify(classImport)}\n`,
+				)
+			}
+			const input = shape ? rewriteImports(shape.input, fileName, 'index.d.mts', true) : 'never'
+			const output = shape ? rewriteImports(shape.output, fileName, 'index.d.mts', true) : 'never'
+			const emittedFile = declarationProject.program.getSourceFile(fileName)
+			const emittedClass = emittedFile && findClass(emittedFile, source.className)
+			const emittedSymbol =
+				emittedClass?.name && declarationProject.checker.getSymbolAtLocation(emittedClass.name)
+			if (!emittedClass || !emittedSymbol)
+				throw new Error(
+					`Missing emitted control class ${source.className} in ${identify(fileName)}`,
+				)
+			const emittedInstance = declarationProject.checker.getDeclaredTypeOfSymbol(emittedSymbol)
+			const members = new Set<string>()
+			for (const member of publicInstanceMembers(
+				declarationProject,
+				emittedInstance,
+				undefined,
+				source.kind,
+			))
+				members.add(member.name)
+			const summary = readDocumentation([emittedClass], true)
+			catalog.push({
+				...(source.kind === 'service'
+					? { kind: 'service' as const, access: source.access }
+					: { kind: 'plugin' as const, hasConfig: shape !== undefined }),
+				reference: formatPluginDefinitionReference(source.definition),
+				exportName,
+				...(summary && { documentation: summary }),
+				members: [...members],
+			})
+			if (source.kind === 'service') {
+				declarations.push(
+					`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
+					`${classDocumentation}export declare const ${exportName}: ServiceDefinition<${exportName}Instance, ${JSON.stringify(source.access)}>\n`,
+				)
+				const instanceInputs = declarationGraph.closure([fileName])
+				definitionInputs[pluginDefinitionIndexKey(source.definition)] = Object.freeze(
+					[...new Set([...instanceInputs, ...sharedMetadata])].sort(),
+				)
+				manifestServices.push(
 					Object.freeze({
 						definition: source.definition,
 						module: 'index.mjs',
 						exportName,
-						contracts,
-						source: identify(file.fileName),
+						access: source.access,
+						contract: `sha256:${controlSha256(encodeControlData({ environment: { format: 1, compiler: `typescript@${version}`, strictNullChecks }, access: source.access, keys, declarations: declarationContract(instanceInputs) }))}`,
+						source: identify(fileName),
 					}),
 				)
+				continue
 			}
-			materials['index.d.mts'] = declarations.join('\n')
-			if (configurationSources.length > 0) materials['config.d.mts'] = configurationSources.join('')
-			materials['catalog.json'] = renderControlCatalog(catalog)
-			const dependencyDeclarations = definitions.flatMap((item) =>
-				item.kind === 'plugin' && item.dependencies
-					? [{ definition: item.definition, ...item.dependencies }]
-					: [],
+			const configDocumentation =
+				shape?.sources
+					.filter((item) => item.documentation)
+					.map(
+						(item) =>
+							` * Original declaration at ${item.source} ${JSON.stringify(item.path)}:\n * ${escapeComment(item.documentation!)}\n`,
+					)
+					.join('') ?? ''
+			if (shape) {
+				configurationSources.push(
+					`/** Original configuration expressions. These are source descriptions, never executable exports.\n${configDocumentation}${shape.sources.map((item) => ` * ${item.source} ${JSON.stringify(item.path)}\n * ${escapeComment(item.expression)}\n${item.dependencies.map((dependency) => ` * ${dependency.source} #${dependency.name}\n * ${escapeComment(dependency.declaration)}\n`).join('')}`).join('')} */\n`,
+					`export type ${exportName}ConfigDeclaration = ${readonlyLiteral(shape.sources)}\n`,
+				)
+				declarations.push(`export type { ${exportName}ConfigDeclaration } from "./config.mjs"\n`)
+			} else
+				declarations.push(
+					`/** This Plugin declares no managed configuration source. */\nexport type ${exportName}ConfigDeclaration = never\n`,
+				)
+			declarations.push(
+				`/** ${shape ? `Schema input before validation, defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration input.\n'} */\nexport type ${exportName}ConfigInput = ${input}\n`,
+				`/** ${shape ? `Validated Schema output after defaults and transforms, including managed Part paths.\n * See {@link ${exportName}ConfigDeclaration} for the original expressions and dependencies.\n${configDocumentation}` : 'This Plugin declares no managed configuration output.\n'} */\nexport type ${exportName}ConfigOutput = ${output}\n`,
+				`${classDocumentation}export type ${exportName}Instance = ${instanceType}\n`,
+				`${classDocumentation}export declare const ${exportName}: PluginDescriptor<${exportName}ConfigInput, ${exportName}ConfigOutput, ${exportName}Instance>\n`,
 			)
-			if (dependencyDeclarations.length > 0)
-				materials['dependencies.json'] =
-					encodeControlData({ format: 1, definitions: dependencyDeclarations }) + '\n'
-			materials['index.mjs'] = renderPluginDescriptors(
-				manifestDefinitions.map((entry) => ({
-					exportName: entry.exportName,
-					descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
-				})),
-				manifestServices.map((entry) => ({
-					exportName: entry.exportName,
-					descriptor: {
-						format: 1,
-						definition: entry.definition,
-						contract: entry.contract,
-						access: entry.access,
-					},
-				})),
-			)
-			const unsigned = {
-				format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
+			const environment = {
+				format: 2,
 				compiler: `typescript@${version}`,
-				definitions: manifestDefinitions,
-				services: manifestServices,
-				files: Object.entries(materials)
-					.sort(([a], [b]) => a.localeCompare(b))
-					.map(([path, text]) => ({
-						path,
-						size: Buffer.byteLength(text),
-						sha256: controlSha256(text),
-					})),
+				strictNullChecks,
 			}
-			const manifest: PluginControlManifest = Object.freeze({
-				...unsigned,
-				snapshot: `sha256:${controlSha256(encodeControlData(unsigned))}`,
+			const schemaDeclarations = shape
+				? shape.sources.map((item) => {
+						const owner = [...owners.values()].find(
+							(candidate) =>
+								identify(candidate.moduleId) === item.source &&
+								candidate.className === item.className,
+						)!
+						const helper = helpers.get(`${owner.moduleId}#${owner.className}`)!
+						return {
+							source: item.source,
+							type: normalizeSchemaDeclaration(declarationFiles.get(owner.moduleId)!, helper),
+						}
+					})
+				: []
+			const instanceInputs = declarationGraph.closure([fileName])
+			const configTypes = shape
+				? shape.sources.map((item) => {
+						const owner =
+							pathsByIdentity.get(item.source) ??
+							fail(`Missing config declaration input ${item.source}`)
+						return schemaTypeDependencies(
+							declarationProject,
+							owner,
+							helpers.get(`${owner}#${item.className}`)!,
+						)
+					})
+				: []
+			const configInputs = declarationGraph.closure(
+				configTypes.flatMap((types) => [...types.files]),
+			)
+			const configSources =
+				shape?.sources
+					.flatMap((item) => [
+						item.source,
+						...item.dependencies.map((dependency) => dependency.source),
+					])
+					.map(
+						(identity) =>
+							pathsByIdentity.get(identity) ?? fail(`Missing config source input ${identity}`),
+					) ?? []
+			definitionInputs[pluginDefinitionIndexKey(source.definition)] = Object.freeze(
+				[
+					...new Set([...instanceInputs, ...configInputs, ...configSources, ...sharedMetadata]),
+				].sort(),
+			)
+			const contracts = Object.freeze({
+				config: shape
+					? `sha256:${controlSha256(encodeControlData({ environment, input: normalizeType(input), output: normalizeType(output), schemas: shape.sources.map((item) => ({ path: item.path, expression: normalizeExpression(item.expression), dependencies: item.dependencies.map((dependency) => ({ source: dependency.source, name: dependency.name, declaration: normalizeSource(dependency.declaration, dependency.source) })) })), schemaDeclarations, localTypes: configTypes.map((types) => types.local), dependencies: declarationContract(configInputs) }))}`
+					: null,
+				instance: `sha256:${controlSha256(encodeControlData({ environment, keys, declarations: declarationContract(instanceInputs) }))}`,
 			})
-			materials['manifest.json'] = `${encodeControlData(manifest)}\n`
-			await verifyPluginControlMaterial(manifest, materials)
-			const inputs: Record<string, string> = {}
-			for (const [path, content] of originals) {
-				if (path.startsWith(temporary + sep)) continue
-				if ((await readFile(path, 'utf8').catch((): undefined => undefined)) !== content)
-					fail(`source_changed: ${identify(path)}`)
-				inputs[path] = controlSha256(content)
-			}
-			return Object.freeze({
-				format: manifest.format,
-				snapshot: manifest.snapshot,
-				manifest,
-				files: Object.freeze(materials),
-				inputs: Object.freeze(inputs),
-				definitionInputs: Object.freeze(definitionInputs),
-			})
-		} finally {
-			snapshot.dispose()
+			manifestDefinitions.push(
+				Object.freeze({
+					definition: source.definition,
+					module: 'index.mjs',
+					exportName,
+					contracts,
+					source: identify(fileName),
+				}),
+			)
 		}
+		materials['index.d.mts'] = declarations.join('\n')
+		if (configurationSources.length > 0) materials['config.d.mts'] = configurationSources.join('')
+		materials['catalog.json'] = renderControlCatalog(catalog)
+		const dependencyDeclarations = definitions.flatMap((item) =>
+			item.kind === 'plugin' && item.dependencies
+				? [{ definition: item.definition, ...item.dependencies }]
+				: [],
+		)
+		if (dependencyDeclarations.length > 0)
+			materials['dependencies.json'] =
+				encodeControlData({ format: 1, definitions: dependencyDeclarations }) + '\n'
+		materials['index.mjs'] = renderPluginDescriptors(
+			manifestDefinitions.map((entry) => ({
+				exportName: entry.exportName,
+				descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+			})),
+			manifestServices.map((entry) => ({
+				exportName: entry.exportName,
+				descriptor: {
+					format: 1,
+					definition: entry.definition,
+					contract: entry.contract,
+					access: entry.access,
+				},
+			})),
+		)
+		const unsigned = {
+			format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
+			compiler: `typescript@${version}`,
+			definitions: manifestDefinitions,
+			services: manifestServices,
+			files: Object.entries(materials)
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([path, text]) => ({
+					path,
+					size: Buffer.byteLength(text),
+					sha256: controlSha256(text),
+				})),
+		}
+		const manifest: PluginControlManifest = Object.freeze({
+			...unsigned,
+			snapshot: `sha256:${controlSha256(encodeControlData(unsigned))}`,
+		})
+		materials['manifest.json'] = `${encodeControlData(manifest)}\n`
+		await verifyPluginControlMaterial(manifest, materials)
+		const inputs: Record<string, string> = {}
+		for (const [path, content] of originals) {
+			if (path.startsWith(temporary + sep)) continue
+			if ((await readFile(path, 'utf8').catch((): undefined => undefined)) !== content)
+				fail(`source_changed: ${identify(path)}`)
+			inputs[path] = controlSha256(content)
+		}
+		const result: PluginControlGeneration = Object.freeze({
+			format: manifest.format,
+			snapshot: manifest.snapshot,
+			manifest,
+			files: Object.freeze(materials),
+			inputs: Object.freeze(inputs),
+			definitionInputs: Object.freeze(definitionInputs),
+		})
+		if (cacheDir && cacheKey) {
+			await writeCachedControlGeneration({
+				cacheDir,
+				cacheKey,
+				ambientFiles,
+				generation: result,
+			})
+		}
+		return result
 	} finally {
 		declarationSnapshot?.dispose()
-		declarationApi?.close()
 		api.close()
 		await rm(temporary, { recursive: true, force: true })
 	}
@@ -1340,39 +1559,50 @@ async function emitDeclarations(options: {
 	const mirror = resolve(options.temporary, 'fs'),
 		output = resolve(options.temporary, 'declarations')
 	const mirrorPath = (path: string) => resolve(mirror, posix(resolve(path)).replace(/^\/+/, ''))
-	const deferredLinks: Array<readonly [path: string, actual: string]> = []
-	for (const [path, content] of options.captured) {
-		const target = mirrorPath(path)
-		await mkdir(dirname(target), { recursive: true })
-		const unchanged = options.originals.get(path) === content && !options.localTypeImports.has(path)
-		if (unchanged) {
-			deferredLinks.push([path, options.realpaths.get(path) ?? path])
-			continue
+	const createdDirs = new Map<string, Promise<unknown>>()
+	const ensureDir = (dir: string) => {
+		let pending = createdDirs.get(dir)
+		if (!pending) {
+			pending = mkdir(dir, { recursive: true })
+			createdDirs.set(dir, pending)
 		}
-		await writeFile(target, content + (options.localTypeImports.get(path) ?? ''))
+		return pending
 	}
-	const deferredPaths = new Set(deferredLinks.map(([path]) => path))
+	const mirrorEntries = [...options.captured.entries()]
+	const BATCH = 64
+	for (let index = 0; index < mirrorEntries.length; index += BATCH) {
+		await Promise.all(
+			mirrorEntries.slice(index, index + BATCH).map(async ([path, content]) => {
+				const target = mirrorPath(path)
+				await ensureDir(dirname(target))
+				const actual = options.realpaths.get(path) ?? path
+				const unchangedInstalledReadOnly =
+					options.originals.get(path) === content &&
+					!options.localTypeImports.has(path) &&
+					path.includes(NODE_MODULES_SEGMENT) &&
+					actual.includes(NODE_MODULES_SEGMENT) &&
+					(/(?:\.d\.[cm]?ts|\.json)$/.test(path) || options.jsonFiles.has(path))
+				if (unchangedInstalledReadOnly) {
+					try {
+						await link(actual, target)
+						return
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+						// Never symlink outside `mirror`: escaping the mirror root creates duplicate
+						// module identities for libraries with `private`/`protected` class brands.
+					}
+				}
+				await writeFile(target, content + (options.localTypeImports.get(path) ?? ''))
+			}),
+		)
+	}
 	for (const [path, actual] of options.realpaths) {
-		if (path === actual || deferredPaths.has(path) || existsSync(mirrorPath(path))) continue
+		if (path === actual || existsSync(mirrorPath(path))) continue
 		const target = mirrorPath(path)
-		await mkdir(dirname(target), { recursive: true })
+		await ensureDir(dirname(target))
 		await symlink(mirrorPath(actual), target).catch((error) => {
 			if (error.code !== 'EEXIST') throw error
 		})
-	}
-	for (const [path, actual] of deferredLinks) {
-		const target = mirrorPath(path)
-		if (existsSync(mirrorPath(actual))) {
-			await symlink(mirrorPath(actual), target).catch((error) => {
-				if (error.code !== 'EEXIST') throw error
-			})
-			continue
-		}
-		// A realpath alias without a captured canonical target is rare, but it must still be
-		// frozen inside the mirror rather than linking back to a mutable workspace file.
-		const content =
-			options.captured.get(actual) ?? options.originals.get(actual) ?? readFileSync(actual, 'utf8')
-		await writeFile(target, content)
 	}
 	// Default type-reference roots follow the config directory. Preserve the analyzed
 	// project's location inside the frozen filesystem instead of resolving from tmpdir.
