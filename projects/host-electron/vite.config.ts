@@ -1,18 +1,13 @@
 import { defineConfig } from 'vite-plus'
+import { repositoryTasks } from '../../scripts/vite-tasks'
 import pack from './tsdown.config'
 
 export default defineConfig({
 	pack,
 	run: {
-		tasks: {
-			compile: {
-				command: 'pluxel build',
-				dependsOn: [
-					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
-				],
-				cache: { output: ['dist/**'] },
-			},
-			'check-types': { command: 'tsc --noEmit --pretty false', dependsOn: ['compile'] },
-		},
+		tasks: repositoryTasks({
+			compile: 'pluxel build',
+			'check-types': 'tsc --noEmit --pretty false',
+		}),
 	},
 })

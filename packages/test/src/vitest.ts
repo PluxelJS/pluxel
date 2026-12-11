@@ -62,10 +62,12 @@ const COMPILE_ONLY_TYPECHECK_EXCLUDES = [
 	'**/*.typecheck.cts',
 ] as const
 
-// Keep the shared default worker pool proportional to CPU cores under concurrent workspace
-// task execution (default `vp run` runs up to 4 packages at once) while letting explicit
-// package config, Vitest CLI flags, or `PLUXEL_TEST_MAX_WORKERS` override it.
-function resolveDefaultMaxWorkers(): number {
+/**
+ * Resolve the shared default Vitest worker cap proportional to CPU cores under concurrent
+ * workspace task execution (`vp run` runs up to 4 packages at once) while honoring
+ * `PLUXEL_TEST_MAX_WORKERS`.
+ */
+export function resolvePluxelVitestMaxWorkers(): number {
 	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
 	if (Number.isInteger(explicit) && explicit > 0) return explicit
 	const cores = availableParallelism()
@@ -149,7 +151,7 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 		},
 		test: {
 			environment: 'node',
-			maxWorkers: resolveDefaultMaxWorkers(),
+			maxWorkers: resolvePluxelVitestMaxWorkers(),
 			// Monorepos commonly have packages without tests. Keep local runs friendly,
 			// but still allow CI to fail if a project unexpectedly has no tests.
 			passWithNoTests: !process.env.CI,

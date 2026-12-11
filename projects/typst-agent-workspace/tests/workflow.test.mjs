@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import { onTestFinished, test } from 'vitest'
 import { createTypstSourceProject } from '@pluxel/plugin-typst/source'
 import { createTypstSourceEditor } from '@pluxel/plugin-typst/tiptap'
 import { bodyPaths, components, dataPath } from '../dist/model.mjs'
@@ -17,10 +17,10 @@ import {
 
 const packageRoot = resolve(import.meta.dirname, '..')
 const read = (root, path) => readFile(join(root, path), 'utf8')
-async function fixture(t) {
+async function fixture() {
 	await mkdir(join(packageRoot, '.artifacts'), { recursive: true })
 	const root = await mkdtemp(join(packageRoot, '.artifacts/test-'))
-	t.after(() => rm(root, { recursive: true, force: true }))
+	onTestFinished(() => rm(root, { recursive: true, force: true }))
 	const directory = join(root, 'report')
 	await initialize(directory)
 	await cp(join(packageRoot, 'tests/fixtures/report'), directory, { recursive: true })
@@ -61,14 +61,14 @@ test('the actual accepted report preserves every prose fragment, data value and 
 	assert.equal(tables[1].content[1].content[0].content.length, 2)
 })
 
-test('built public entries restore a report using only .typ, JSON and resources', async (t) => {
+test('built public entries restore a report using only .typ, JSON and resources', async () => {
 	for (const entry of [
 		'@pluxel/plugin-typst',
 		'@pluxel/plugin-typst/source',
 		'@pluxel/plugin-typst/tiptap',
 	])
 		assert.match(import.meta.resolve(entry), /\/dist\/[^/]+\.mjs$/)
-	const directory = await fixture(t)
+	const directory = await fixture()
 	const current = await openWorkspace(directory)
 	assert.equal(
 		Object.keys(current.files).some(
@@ -81,8 +81,8 @@ test('built public entries restore a report using only .typ, JSON and resources'
 	assert.equal(checked.valid, true, JSON.stringify(checked.diagnostics))
 })
 
-test('no-op opening and saving preserve exact source bytes, comments and unknown expressions', async (t) => {
-	const directory = await fixture(t)
+test('no-op opening and saving preserve exact source bytes, comments and unknown expressions', async () => {
+	const directory = await fixture()
 	const current = await openWorkspace(directory)
 	for (const path of bodyPaths) {
 		const projection = current.project.open(path)
@@ -105,8 +105,8 @@ test('no-op opening and saving preserve exact source bytes, comments and unknown
 	assert.match(await read(directory, bodyPaths[0]), /#for name in/)
 })
 
-test('Agent source edit, real Tiptap Chinese/caption/ref edit, source history, save and reopen', async (t) => {
-	const directory = await fixture(t)
+test('Agent source edit, real Tiptap Chinese/caption/ref edit, source history, save and reopen', async () => {
+	const directory = await fixture()
 	const original = await read(directory, bodyPaths[0])
 	await writeFile(
 		join(directory, bodyPaths[0]),
@@ -124,7 +124,7 @@ test('Agent source edit, real Tiptap Chinese/caption/ref edit, source history, s
 		path: bodyPaths[1],
 		onIssues: (value) => issues.push(...value),
 	})
-	t.after(() => {
+	onTestFinished(() => {
 		editor.destroy()
 		actions.destroy()
 	})
@@ -171,8 +171,8 @@ test('Agent source edit, real Tiptap Chinese/caption/ref edit, source history, s
 	assert.equal(reopened.files[dataPath], current.files[dataPath])
 })
 
-test('cross-file label rename and project undo/redo commit as one filesystem tree', async (t) => {
-	const directory = await fixture(t)
+test('cross-file label rename and project undo/redo commit as one filesystem tree', async () => {
+	const directory = await fixture()
 	const current = await openWorkspace(directory)
 	accepted(
 		current.project.renameLabel({
@@ -196,8 +196,8 @@ test('cross-file label rename and project undo/redo commit as one filesystem tre
 	assert.match(reopened.files[bodyPaths[1]], /@fig:sales/)
 })
 
-test('static figure move preserves label and resource, subtree copy rebinds only copied references', async (t) => {
-	const directory = await fixture(t)
+test('static figure move preserves label and resource, subtree copy rebinds only copied references', async () => {
+	const directory = await fixture()
 	const current = await openWorkspace(directory)
 	const source = current.project.open(bodyPaths[0])
 	const brand = source.labels.find((value) => value.label === 'fig:brand')
@@ -239,8 +239,8 @@ test('static figure move preserves label and resource, subtree copy rebinds only
 	assert.match(await read(directory, bodyPaths[1]), /<fig:brand-copy>/)
 })
 
-test('invalid later path rejects a whole staged save without modifying the first file', async (t) => {
-	const directory = await fixture(t)
+test('invalid later path rejects a whole staged save without modifying the first file', async () => {
+	const directory = await fixture()
 	const current = await snapshot(directory)
 	await assert.rejects(
 		commit(directory, {
@@ -252,8 +252,8 @@ test('invalid later path rejects a whole staged save without modifying the first
 	assert.equal(after.diskRevision, current.diskRevision)
 })
 
-test('external Agent changes reject both stale disk writes and old source projections', async (t) => {
-	const directory = await fixture(t)
+test('external Agent changes reject both stale disk writes and old source projections', async () => {
+	const directory = await fixture()
 	const current = await openWorkspace(directory)
 	const projection = current.project.open(bodyPaths[0])
 	await writeFile(
@@ -280,8 +280,8 @@ test('external Agent changes reject both stale disk writes and old source projec
 	assert.equal(stale.issues[0].code, 'conflict')
 })
 
-test('invalid Typst drafts remain exact on disk and become editable after explicit repair', async (t) => {
-	const directory = await fixture(t)
+test('invalid Typst drafts remain exact on disk and become editable after explicit repair', async () => {
+	const directory = await fixture()
 	const current = await snapshot(directory)
 	const invalid = '#text[未闭合😀'
 	await commit(directory, {
@@ -301,8 +301,8 @@ test('invalid Typst drafts remain exact on disk and become editable after explic
 	assert.equal(reopened.project.open(bodyPaths[1]).editable, true)
 })
 
-test('duplicate and unresolved static labels remain locatable diagnostics', async (t) => {
-	const directory = await fixture(t)
+test('duplicate and unresolved static labels remain locatable diagnostics', async () => {
+	const directory = await fixture()
 	const current = await snapshot(directory)
 	const files = changed(
 		current.files,
@@ -332,11 +332,10 @@ test('duplicate and unresolved static labels remain locatable diagnostics', asyn
 })
 
 const fonts = JSON.parse(process.env.TYPST_FONT_FILES ?? '[]')
-test(
+test.skipIf(fonts.length === 0)(
 	'same native session recompiles JSON-driven chart, retains failed revision identity, then recovers',
-	{ skip: fonts.length === 0 },
-	async (t) => {
-		const directory = await fixture(t)
+	async () => {
+		const directory = await fixture()
 		const initial = await snapshot(directory)
 		const updated = changed(
 			initial.files,
@@ -346,7 +345,7 @@ test(
 		const broken = changed(updated, bodyPaths[1], '#text[broken')
 		const recovered = changed(updated, bodyPaths[1], `${updated[bodyPaths[1]]}\n人工复核已通过。\n`)
 		const rendered = await renderSnapshots([initial.files, updated, broken, recovered], fonts)
-		t.after(() => rm(rendered.job, { recursive: true, force: true }))
+		onTestFinished(() => rm(rendered.job, { recursive: true, force: true }))
 		assert.deepEqual(
 			rendered.results.map((item) => item.ok),
 			[true, true, false, true],

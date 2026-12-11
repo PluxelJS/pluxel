@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { resolve } from 'pathe'
 import { describe, expect, it } from 'vitest'
 import { pluginPackage } from '../src/index'
 import { runWithTsdown } from '../src/internal-cli'
+import { PLUXEL_PARAGLIDE_SETTINGS } from '../src/i18n/compiler'
 import { resolveBuildContext } from '../src/tsdown/config'
 import { preparePluginDtsCache } from '../src/tsdown/dts-cache'
+import { hasAuthorTypeExports } from '../src/tsdown/package'
 
 function coreFixtureFiles(): Record<string, string> {
 	return {
@@ -245,7 +249,7 @@ export class CacheFixturePlugin extends BasePlugin {
 				dts: {},
 				tsconfig: './tsconfig.build.json',
 				outDir: resolve(fixture.path, 'dist'),
-				format: ['es'],
+				format: 'es',
 				entry: { index: resolve(fixture.path, 'src/index.ts') },
 			} as never,
 		})
@@ -313,7 +317,7 @@ export function make(): SharedPayload { return { v: 1 } }
 			dts: {},
 			tsconfig: './tsconfig.build.json',
 			outDir: resolve(pluginRoot, 'dist'),
-			format: ['es'],
+			format: 'es',
 			entry: { index: resolve(pluginRoot, 'src/index.ts') },
 		} as never
 
@@ -337,4 +341,300 @@ export function make(): SharedPayload { return { v: 1 } }
 		expect(after).toBeDefined()
 		expect(after!.key).not.toBe(before!.key)
 	})
+
+	it('skips CJS/isolatedDeclarations overrides and handles diamond extends, ${configDir}, excluded imports, and transitive workspace types', async () => {
+		await using fixture = await createDiskFixture({
+			'leaf-dep/package.json': JSON.stringify({
+				name: '@acme/leaf-types',
+				version: '1.0.0',
+				type: 'module',
+				types: './types/api.d.ts',
+				exports: {
+					'.': { types: './types/api.d.ts', default: './lib/index.js' },
+					'./package.json': './package.json',
+				},
+			}),
+			'leaf-dep/types/api.d.ts': 'export interface LeafShape { readonly id: string }\n',
+			'mid-dep/package.json': JSON.stringify({
+				name: '@acme/mid-types',
+				version: '1.0.0',
+				type: 'module',
+				dependencies: { '@acme/leaf-types': 'workspace:*' },
+				exports: {
+					'.': { types: './dist/index.d.mts', default: './dist/index.mjs' },
+					'./package.json': './package.json',
+				},
+			}),
+			'mid-dep/dist/index.d.mts': 'export type { LeafShape } from "@acme/leaf-types"\n',
+			'tsconfig.root.json': JSON.stringify({
+				compilerOptions: { target: 'ES2023', module: 'ESNext', moduleResolution: 'bundler' },
+				include: ['${configDir}/src'],
+				exclude: ['${configDir}/src/ui'],
+			}),
+			'tsconfig.a.json': JSON.stringify({ extends: './tsconfig.root.json' }),
+			'tsconfig.b.json': JSON.stringify({ extends: './tsconfig.root.json' }),
+			'plugin/package.json': JSON.stringify({
+				name: 'pluxel-plugin-diamond-fixture',
+				version: '1.0.0',
+				type: 'module',
+				dependencies: { '@acme/mid-types': 'workspace:*' },
+			}),
+			'plugin/tsconfig.build.json': JSON.stringify({
+				extends: ['../tsconfig.a.json', '../tsconfig.b.json'],
+			}),
+			'plugin/src/index.ts': `import type { PanelProps } from './ui/props'
+export type Props = PanelProps
+`,
+			'plugin/src/ui/props.ts': 'export interface PanelProps { readonly open: boolean }\n',
+		})
+
+		const pluginRoot = resolve(fixture.path, 'plugin')
+		await mkdir(resolve(fixture.path, 'mid-dep/node_modules/@acme'), { recursive: true })
+		await symlink(
+			resolve(fixture.path, 'leaf-dep'),
+			resolve(fixture.path, 'mid-dep/node_modules/@acme/leaf-types'),
+		)
+		await mkdir(resolve(pluginRoot, 'node_modules/@acme'), { recursive: true })
+		await symlink(
+			resolve(fixture.path, 'mid-dep'),
+			resolve(pluginRoot, 'node_modules/@acme/mid-types'),
+		)
+
+		const baseResolved = {
+			watch: false,
+			dts: {},
+			tsconfig: './tsconfig.build.json',
+			outDir: resolve(pluginRoot, 'dist'),
+			format: 'es' as const,
+			entry: { index: resolve(pluginRoot, 'src/index.ts') },
+		}
+
+		// CJS format and dts.compilerOptions.isolatedDeclarations both bypass the cache.
+		expect(
+			await preparePluginDtsCache({
+				root: pluginRoot,
+				packageJsonPath: resolve(pluginRoot, 'package.json'),
+				resolved: { ...baseResolved, format: 'cjs' } as never,
+			}),
+		).toBeUndefined()
+		expect(
+			await preparePluginDtsCache({
+				root: pluginRoot,
+				packageJsonPath: resolve(pluginRoot, 'package.json'),
+				resolved: {
+					...baseResolved,
+					dts: { compilerOptions: { isolatedDeclarations: true } },
+				} as never,
+			}),
+		).toBeUndefined()
+
+		// Diamond extends + ${configDir} succeeds and tracks imported excluded files + transitive workspace types.
+		const initial = await preparePluginDtsCache({
+			root: pluginRoot,
+			packageJsonPath: resolve(pluginRoot, 'package.json'),
+			resolved: baseResolved as never,
+		})
+		expect(initial).toBeDefined()
+
+		await writeFile(
+			resolve(pluginRoot, 'src/ui/props.ts'),
+			'export interface PanelProps { readonly open: boolean; readonly title: string }\n',
+			'utf8',
+		)
+		const afterExcludedImportEdit = await preparePluginDtsCache({
+			root: pluginRoot,
+			packageJsonPath: resolve(pluginRoot, 'package.json'),
+			resolved: baseResolved as never,
+		})
+		expect(afterExcludedImportEdit?.key).not.toBe(initial!.key)
+
+		await writeFile(
+			resolve(fixture.path, 'leaf-dep/types/api.d.ts'),
+			'export interface LeafShape { readonly id: number }\n',
+			'utf8',
+		)
+		const afterTransitiveDepEdit = await preparePluginDtsCache({
+			root: pluginRoot,
+			packageJsonPath: resolve(pluginRoot, 'package.json'),
+			resolved: baseResolved as never,
+		})
+		expect(afterTransitiveDepEdit?.key).not.toBe(afterExcludedImportEdit!.key)
+	})
+
+	it('disables implicit DTS when package.json only declares ./control types', async () => {
+		expect(
+			hasAuthorTypeExports({
+				exports: {
+					'.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' },
+					'./control': { types: './dist/control/index.d.mts', default: './dist/control/index.mjs' },
+				},
+			}),
+		).toBe(false)
+		expect(
+			hasAuthorTypeExports({
+				exports: {
+					'.': { types: './dist/index.d.mts', default: './dist/index.mjs' },
+				},
+			}),
+		).toBe(true)
+
+		await using fixture = await createDiskFixture({
+			...coreFixtureFiles(),
+			'package.json': JSON.stringify(
+				{
+					name: 'pluxel-private-control-only-fixture',
+					version: '1.0.0',
+					private: true,
+					type: 'module',
+					exports: {
+						'.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' },
+						'./control': {
+							types: './dist/control/index.d.mts',
+							import: './dist/control/index.mjs',
+							default: './dist/control/index.mjs',
+						},
+					},
+					peerDependencies: { '@pluxel/core': '^1.1.0' },
+					pluxel: {
+						control: './dist/control/manifest.json',
+						artifactRoot: 'dist',
+						nodeArtifacts: true,
+						workbenchArtifacts: false,
+					},
+				},
+				null,
+				2,
+			),
+			'tsconfig.json': JSON.stringify(
+				{
+					compilerOptions: {
+						target: 'ES2023',
+						module: 'ESNext',
+						moduleResolution: 'bundler',
+						strict: true,
+						noEmit: true,
+						skipLibCheck: true,
+						experimentalDecorators: true,
+					},
+					include: ['src'],
+				},
+				null,
+				2,
+			),
+			'tsdown.config.ts': `export default {
+	tsconfig: './tsconfig.json',
+	entry: { index: 'src/index.ts' },
+	format: ['esm'],
+	clean: true,
+}\n`,
+			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin({ displayName: 'Private Fixture' })
+export class PrivateFixturePlugin extends BasePlugin {}
+`,
+		})
+
+		await runPluginBuild(fixture.path)
+		expect(existsSync(resolve(fixture.path, 'dist/index.mjs'))).toBe(true)
+		expect(existsSync(resolve(fixture.path, 'dist/index.d.mts'))).toBe(false)
+		expect(existsSync(resolve(fixture.path, 'dist/control/index.d.mts'))).toBe(true)
+	}, 60_000)
+
+	it('prepares Paraglide i18n before DTS cache fingerprinting so clean rebuilds hit and message edits invalidate', async () => {
+		const messageFormat = fileURLToPath(import.meta.resolve('@inlang/plugin-message-format'))
+		await using fixture = await createDiskFixture({
+			...coreFixtureFiles(),
+			'package.json': JSON.stringify(
+				{
+					name: 'pluxel-plugin-i18n-dts-cache-fixture',
+					version: '1.0.0',
+					type: 'module',
+					types: './dist/index.d.mts',
+					imports: {
+						'#i18n': './.pluxel/i18n/index.js',
+						'#i18n/messages': './.pluxel/i18n/messages.js',
+					},
+					exports: {
+						'.': {
+							'@pluxel/hmr': './src/index.ts',
+							types: './dist/index.d.mts',
+							default: './dist/index.mjs',
+						},
+					},
+					peerDependencies: { '@pluxel/core': '^1.1.0' },
+					pluxel: {
+						artifactRoot: 'dist',
+						nodeArtifacts: true,
+						workbenchArtifacts: false,
+					},
+				},
+				null,
+				2,
+			),
+			[PLUXEL_PARAGLIDE_SETTINGS]: JSON.stringify({
+				baseLocale: 'en',
+				locales: ['en'],
+				modules: [messageFormat],
+				'plugin.inlang.messageFormat': { pathPattern: './messages/{locale}.json' },
+			}),
+			'messages/en.json': JSON.stringify({ hello: 'Hello {name}' }),
+			'tsconfig.json': JSON.stringify(
+				{
+					compilerOptions: {
+						target: 'ES2023',
+						module: 'ESNext',
+						moduleResolution: 'bundler',
+						strict: true,
+						noEmit: true,
+						skipLibCheck: true,
+						experimentalDecorators: true,
+					},
+					include: ['src'],
+				},
+				null,
+				2,
+			),
+			'tsdown.config.ts': `export default {
+	tsconfig: './tsconfig.json',
+	entry: { index: 'src/index.ts' },
+	dts: true,
+	format: ['esm'],
+	clean: true,
+}\n`,
+			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
+import { m } from '#i18n/messages'
+
+export const formatGreeting = m.hello
+
+@Plugin({ displayName: 'I18n DTS Fixture' })
+export class I18nDtsFixturePlugin extends BasePlugin {}
+`,
+		})
+
+		const dtsCacheDir = resolve(fixture.path, '.pluxel/plugin-artifacts/dts')
+		const dtsOutputPath = resolve(fixture.path, 'dist/index.d.mts')
+
+		// Build 1 on clean tree (no pre-existing .pluxel/i18n/) populates both i18n and DTS cache.
+		await runPluginBuild(fixture.path)
+		expect(await readFile(dtsOutputPath, 'utf8')).toContain('name:')
+		const rawFirstEntries = await readdir(dtsCacheDir)
+		const entriesAfterFirst = rawFirstEntries.filter((name) => name.endsWith('.json'))
+		expect(entriesAfterFirst).toHaveLength(1)
+
+		// Build 2 with unchanged messages must HIT the same DTS cache entry (no second entry created).
+		await runPluginBuild(fixture.path)
+		const rawSecondEntries = await readdir(dtsCacheDir)
+		const entriesAfterSecond = rawSecondEntries.filter((name) => name.endsWith('.json'))
+		expect(entriesAfterSecond).toEqual(entriesAfterFirst)
+
+		// Build 3 after editing messages/en.json must invalidate DTS cache and emit updated param type.
+		await writeFile(
+			resolve(fixture.path, 'messages/en.json'),
+			JSON.stringify({ hello: 'Hello {count}' }),
+			'utf8',
+		)
+		await runPluginBuild(fixture.path)
+		const updatedDts = await readFile(dtsOutputPath, 'utf8')
+		expect(updatedDts).toContain('count:')
+		expect(updatedDts).not.toContain('name:')
+	}, 60_000)
 })

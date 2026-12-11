@@ -57,28 +57,26 @@ function getWorker`,
 
 export default defineConfig({
 	run: {
-		tasks: {
-			...repositoryTasks({
-				compile: {
-					command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=production fumapress build',
-					dependsOn: ['prepare:docs'],
-					cache: {
-						input: [
-							{ pattern: 'docs/**', base: 'workspace' },
-							{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
-							'!dist/**',
-							'!.source/**',
-							'!.vercel/output/**',
-						],
-						output: ['dist/**', '.source/**', '.vercel/output/**'],
-						env: ['VERCEL*', 'VITE_MARKET_URL'],
-					},
+		tasks: repositoryTasks({
+			compile: {
+				command: 'cross-env DEBUG= DOCS_TWOSLASH_MODE=production fumapress build',
+				dependsOn: ['prepare:docs'],
+				cache: {
+					input: [
+						{ pattern: 'docs/**', base: 'workspace' },
+						{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
+						'!dist/**',
+						'!.source/**',
+						'!.vercel/output/**',
+					],
+					output: ['dist/**', '.source/**', '.vercel/output/**'],
+					env: ['VERCEL*', 'VITE_MARKET_URL'],
 				},
-				'check-types': {
-					command: 'tsc --noEmit',
-					dependsOn: ['prepare:docs', '@pluxel/rolldown#compile'],
-				},
-			}),
+			},
+			'check-types': {
+				command: 'tsc --noEmit --pretty false',
+				dependsOn: ['prepare:docs', '@pluxel/rolldown#compile'],
+			},
 			'generate:playground-types': {
 				command: 'node scripts/generate-playground-types.mjs',
 				cache: false,
@@ -91,6 +89,7 @@ export default defineConfig({
 						'src/examples/typst/document.ts',
 						'src/assets/fonts/LXGWWenKai-Regular.ttf',
 						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+						'!.cache/typst-example/**',
 					],
 					output: ['.cache/typst-example/**'],
 				},
@@ -117,7 +116,7 @@ export default defineConfig({
 				dependsOn: ['prepare:docs'],
 				cache: false,
 			},
-		},
+		}),
 	},
 	worker: {
 		format: 'es',

@@ -291,3 +291,49 @@ it('shares external node_modules verdicts across packages in a TargetAnalysisSes
 		]),
 	)
 })
+
+it('does not suppress sibling external dependency witnesses when an earlier nested dependency stops', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({
+			name: 'plugin-sibling',
+			exports: { '.': './src/index.ts' },
+			dependencies: { wrapper: '1.0.0' },
+		}),
+		'src/index.ts': "import 'wrapper'",
+		'node_modules/wrapper/package.json': manifest({
+			name: 'wrapper',
+			exports: './index.js',
+			dependencies: { 'dep-native': '1.0.0', 'dep-cf': '1.0.0' },
+		}),
+		'node_modules/wrapper/index.js': "import 'dep-native'; import 'dep-cf'",
+		'node_modules/dep-native/package.json': manifest({
+			name: 'dep-native',
+			exports: './index.js',
+			napi: {},
+		}),
+		'node_modules/dep-native/index.js': 'export {}',
+		'node_modules/dep-cf/package.json': manifest({
+			name: 'dep-cf',
+			exports: './index.js',
+		}),
+		'node_modules/dep-cf/index.js': "import 'cloudflare:workers'; export {}",
+	})
+	const session = createTargetAnalysisSession()
+	const result = analyzePluginTargets(join(fixture.path, 'package.json'), undefined, { session })
+	expect(result.compatibleTargets).toEqual([])
+	expect(result.witnesses).toEqual(
+		expect.arrayContaining([
+			{ target: 'embedded', kind: 'native', chain: ['src/index.ts', 'wrapper', 'dep-native'] },
+			{
+				target: 'embedded',
+				kind: 'cloudflare-builtin',
+				chain: ['src/index.ts', 'wrapper', 'dep-cf', 'cloudflare:workers'],
+			},
+			{
+				target: 'node',
+				kind: 'cloudflare-builtin',
+				chain: ['src/index.ts', 'wrapper', 'dep-cf', 'cloudflare:workers'],
+			},
+		]),
+	)
+})

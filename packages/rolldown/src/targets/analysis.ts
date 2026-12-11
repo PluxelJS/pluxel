@@ -111,6 +111,11 @@ type ExternalWitnessVerdict = Readonly<{
 	relativeChain: readonly string[]
 }>
 
+type ExternalBoundaryResult = Readonly<{
+	verdicts: readonly ExternalWitnessVerdict[]
+	stopped: boolean
+}>
+
 /**
  * Reusable session for workspace-wide target checks. Shares native OXC resolvers,
  * physical file import facts, manifests, and immutable `node_modules` package verdicts
@@ -121,8 +126,8 @@ export type TargetAnalysisSession = Readonly<{
 	importCache: Map<string, ReturnType<typeof readTargetImports>>
 	manifestCache: Map<string, WorkspacePackageJson>
 	canonicalPaths: Map<string, string>
-	installationCache: Map<string, boolean>
-	externalVerdicts: Map<string, readonly ExternalWitnessVerdict[]>
+	installationCache: Map<string, string | null>
+	externalVerdicts: Map<string, ExternalBoundaryResult>
 }>
 
 export function createTargetAnalysisSession(): TargetAnalysisSession {
@@ -267,17 +272,16 @@ export function analyzePluginTargets(
 
 	function isInstalled(directory: string, name: string) {
 		const key = `${directory}\0${name}`
-		let installed = installationCache.get(key)
-		if (installed === undefined) {
-			const installedRoot = findInstalledPackageRoot(directory, name)
-			installed = installedRoot !== null
-			if (installedRoot) watch(resolve(installedRoot, 'package.json'))
-			installationCache.set(key, installed)
+		let installedRoot = installationCache.get(key)
+		if (installedRoot === undefined) {
+			installedRoot = findInstalledPackageRoot(directory, name)
+			installationCache.set(key, installedRoot)
 		}
-		return installed
+		if (installedRoot !== null) watch(resolve(installedRoot, 'package.json'))
+		return installedRoot !== null
 	}
 
-	function record(witness: Witness, state: PackageState) {
+	function record(witness: Witness, state?: PackageState) {
 		const key = JSON.stringify(witness)
 		if (seenWitnesses.has(key)) return
 		seenWitnesses.add(key)
@@ -286,7 +290,8 @@ export function analyzePluginTargets(
 		excluded.add(witness.target)
 		// An authored compatibility claim can allow Node builtins. Continue through
 		// that branch to detect any hard conflict concealed by the first warning.
-		if (witness.kind !== 'node-builtin' || !declared?.includes(witness.target)) state.stopped = true
+		if (state && (witness.kind !== 'node-builtin' || !declared?.includes(witness.target)))
+			state.stopped = true
 	}
 
 	function evaluateExternalBoundary(
@@ -296,7 +301,7 @@ export function analyzePluginTargets(
 		resolver: ResolverFactory,
 		startHops: number,
 		stopOnNodeBuiltin: boolean,
-	): readonly ExternalWitnessVerdict[] {
+	): ExternalBoundaryResult {
 		const cacheKey = `${target}\0${file}\0${MAX_PACKAGE_HOPS - startHops}\0${stopOnNodeBuiltin ? '1' : '0'}`
 		const cached = externalVerdicts.get(cacheKey)
 		if (cached) return cached
@@ -308,14 +313,14 @@ export function analyzePluginTargets(
 		function recordLocal(
 			kind: Witness['kind'],
 			relativeChain: readonly string[],
-			state: PackageState,
+			state?: PackageState,
 		) {
 			const key = `${kind}\0${relativeChain.join('\0')}`
 			if (seen.has(key)) return
 			seen.add(key)
 			collected.push({ kind, relativeChain })
 			if (kind === 'dynamic-node-builtin') return
-			if (kind !== 'node-builtin' || stopOnNodeBuiltin) state.stopped = true
+			if (state && (kind !== 'node-builtin' || stopOnNodeBuiltin)) state.stopped = true
 		}
 
 		function walkExternal(
@@ -375,6 +380,8 @@ export function analyzePluginTargets(
 					if (!nextName || !isRequiredDependency(pkg, nextName)) continue
 				}
 				if (nextOwner !== currentOwner && nextOwner.includes(NODE_MODULES_SEGMENT)) {
+					let nestedState = packages.get(nextOwner)
+					if (nestedState?.stopped) continue
 					const nested = evaluateExternalBoundary(
 						hit.path,
 						nextOwner,
@@ -383,10 +390,14 @@ export function analyzePluginTargets(
 						nextHops,
 						stopOnNodeBuiltin,
 					)
-					for (const item of nested) {
-						recordLocal(item.kind, [...nextChain, ...item.relativeChain], state)
-						if (state.stopped) break
+					if (!nestedState) {
+						nestedState = { files: new Map(), stopped: false }
+						packages.set(nextOwner, nestedState)
 					}
+					for (const item of nested.verdicts) {
+						recordLocal(item.kind, [...nextChain, ...item.relativeChain])
+					}
+					if (nested.stopped) nestedState.stopped = true
 					continue
 				}
 				walkExternal(hit.path, nextOwner, nextHops, nextChain)
@@ -394,8 +405,12 @@ export function analyzePluginTargets(
 		}
 
 		walkExternal(file, boundaryOwner, startHops, [])
-		externalVerdicts.set(cacheKey, collected)
-		return collected
+		const result: ExternalBoundaryResult = {
+			verdicts: collected,
+			stopped: packages.get(boundaryOwner)?.stopped === true,
+		}
+		externalVerdicts.set(cacheKey, result)
+		return result
 	}
 
 	function visit(entry: ImportEntry, chain: readonly string[]): void {
@@ -460,8 +475,10 @@ export function analyzePluginTargets(
 					if (!nextName || !isRequiredDependency(pkg, nextName)) continue
 				}
 				if (canCacheExternal && nextOwner !== path && nextOwner.includes(NODE_MODULES_SEGMENT)) {
+					let boundaryState = evaluation.packages.get(nextOwner)
+					if (boundaryState?.stopped) continue
 					const stopOnNodeBuiltin = !declared?.includes(target)
-					const verdicts = evaluateExternalBoundary(
+					const boundary = evaluateExternalBoundary(
 						hit.path,
 						nextOwner,
 						target,
@@ -469,18 +486,18 @@ export function analyzePluginTargets(
 						nextHops,
 						stopOnNodeBuiltin,
 					)
-					let boundaryState = evaluation.packages.get(nextOwner)
 					if (!boundaryState) {
 						boundaryState = { files: new Map(), stopped: false }
 						evaluation.packages.set(nextOwner, boundaryState)
 					}
-					for (const verdict of verdicts) {
-						record(
-							{ target, kind: verdict.kind, chain: [...importChain, ...verdict.relativeChain] },
-							boundaryState,
-						)
-						if (boundaryState.stopped) break
+					for (const verdict of boundary.verdicts) {
+						record({
+							target,
+							kind: verdict.kind,
+							chain: [...importChain, ...verdict.relativeChain],
+						})
 					}
+					if (boundary.stopped) boundaryState.stopped = true
 					continue
 				}
 				const child = children.get(hit.path)

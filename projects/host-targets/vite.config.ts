@@ -7,47 +7,42 @@ export default defineConfig(({ command, isPreview, mode }) => {
 	return {
 		root: import.meta.dirname,
 		run: {
-			tasks: {
+			tasks: repositoryTasks({
 				'prepare-dev': {
 					command: [],
 					cache: false,
 					dependsOn: [
-						'@pluxel-example/host-targets-plugins#compile',
-						'@pluxel/agent-sdk#compile',
-						'@pluxel/host-vite#compile',
-						'@pluxel/rolldown#compile',
+						{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 					],
 				},
-				...repositoryTasks({
-					compile: {
-						command: [],
-						dependsOn: ['compile-web', 'compile-node'],
-						cache: false,
+				compile: {
+					command: [],
+					dependsOn: ['compile-web', 'compile-node'],
+					cache: false,
+				},
+				'compile-web': {
+					command: 'vp build',
+					dependsOn: ['prepare-dev'],
+					cache: {
+						env: ['VITE_GREETING_NAME'],
+						output: ['dist/client/**', 'dist/cloudflare/**', '.wrangler/deploy/config.json'],
 					},
-					'compile-web': {
-						command: 'vp build',
-						dependsOn: ['prepare-dev'],
-						cache: {
-							env: ['VITE_GREETING_NAME'],
-							output: ['dist/client/**', 'dist/cloudflare/**', '.wrangler/deploy/config.json'],
-						},
-					},
-					'compile-node': {
-						command: 'vp build --mode node',
-						dependsOn: ['prepare-dev'],
-						cache: { output: ['dist/node/**'] },
-					},
-					'check-smoke': {
-						command: 'node scripts/smoke.mjs',
-						dependsOn: ['prepare-dev'],
-						cache: false,
-					},
-					'check-types': {
-						command: 'tsc && tsc -p src/cloudflare',
-						dependsOn: ['prepare-dev'],
-					},
-				}),
-			},
+				},
+				'compile-node': {
+					command: 'vp build --mode node',
+					dependsOn: ['prepare-dev'],
+					cache: { output: ['dist/node/**'] },
+				},
+				'check-smoke': {
+					command: 'node scripts/smoke.mjs',
+					dependsOn: ['prepare-dev'],
+					cache: false,
+				},
+				'check-types': {
+					command: ['tsc --noEmit --pretty false', 'tsc --noEmit --pretty false -p src/cloudflare'],
+					dependsOn: ['prepare-dev'],
+				},
+			}),
 		},
 		build: {
 			target: 'esnext',

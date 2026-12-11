@@ -1,8 +1,10 @@
+import { readFile } from 'node:fs/promises'
 import { basename, relative, resolve } from 'node:path'
 import type { InlineConfig, ResolvedConfig, TsdownPlugin, UserConfig } from 'vite-plus/pack'
 import { assertPluginControlExports, controlEntry } from '../cli/control-exports'
 import type { BuildLogger } from '../cli/types'
 import { createSemanticsPlugin } from '../compiler/semantics'
+import { prepareParaglidePackage } from '../i18n/compiler'
 import {
 	lintPluginPackage,
 	PluginPackageTargetError,
@@ -11,11 +13,7 @@ import {
 import { resolveLintGroups } from '../lint/rule-set'
 import { packageTargetsPlugin } from '../targets/package-plugin'
 import { applyCompilerInputOptions } from './input-options'
-import {
-	preparePluginDtsCache,
-	type DtsCacheController,
-	type RawDtsConfigSnapshot,
-} from './dts-cache'
+import { preparePluginDtsCache, type DtsCacheController } from './dts-cache'
 import { createPluginDependencyMetadataHook } from './package-metadata'
 import { createPipeline, type PluginBuildPipelineOptions } from './pipeline'
 import { replacePlugin } from './plugins'
@@ -71,8 +69,8 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 			const checkedByConfig = new WeakMap<ResolvedConfig, CheckedPluginPackage>()
 			const dtsCacheByConfig = new WeakMap<ResolvedConfig, DtsCacheController>()
 			const notices = new Set<string>()
-			let rawDtsConfig: RawDtsConfigSnapshot | undefined
 			let preflight: Promise<CheckedPluginPackage> | undefined
+			let i18nPrepared: Promise<unknown> | undefined
 			const prepare: TsdownPlugin = {
 				// Retain the preset identity after tsdown dispatches its config hook.
 				name: packagePluginName,
@@ -102,23 +100,36 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 						manifest,
 						controlEntry(artifactPath ? `./${artifactPath}/control` : './control'),
 					)
+					await (i18nPrepared ??= prepareParaglidePackage(root))
 					const dtsCache = await preparePluginDtsCache({
 						root,
 						packageJsonPath,
 						resolved,
-						rawConfig: rawDtsConfig,
 					})
 					if (dtsCache) dtsCacheByConfig.set(resolved, dtsCache)
 				},
 			}
+			if (config.dts === undefined) {
+				const pkgRaw = await readFile(packageJsonPath, 'utf8').catch((): undefined => undefined)
+				if (pkgRaw !== undefined) {
+					try {
+						const pkg = JSON.parse(pkgRaw) as unknown
+						if (
+							pkg &&
+							typeof pkg === 'object' &&
+							!Array.isArray(pkg) &&
+							!hasAuthorTypeExports(pkg as Record<string, unknown>)
+						) {
+							config.dts = false
+						}
+					} catch {
+						// Let preflight report malformed package.json.
+					}
+				}
+			}
 			config.exports = false
 			config.cwd ??= root
 			config.deps = { ...config.deps, neverBundle: externalizePluxel(config.deps?.neverBundle) }
-			rawDtsConfig = {
-				dts: config.dts,
-				deps: config.deps,
-				alias: config.alias,
-			}
 			config.inputOptions = applyCompilerInputOptions(config.inputOptions, pipeline.inputOptions)
 			config.plugins = await replacePlugin(config.plugins, plugin, [prepare, ...pipeline.plugins])
 
@@ -167,6 +178,38 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 		},
 	}
 	return plugin
+}
+
+function hasTypesCondition(value: unknown): boolean {
+	if (!value || typeof value !== 'object') return false
+	if (Array.isArray(value)) return value.some(hasTypesCondition)
+	for (const [key, entry] of Object.entries(value)) {
+		if (key === 'types' && entry) return true
+		if (hasTypesCondition(entry)) return true
+	}
+	return false
+}
+
+function hasAuthorExportsTypes(exportsField: unknown): boolean {
+	if (!exportsField || typeof exportsField !== 'object') return false
+	if (Array.isArray(exportsField)) return exportsField.some(hasAuthorExportsTypes)
+	const entries = Object.entries(exportsField)
+	if (entries.some(([key]) => key.startsWith('.'))) {
+		return entries.some(([subpath, target]) => subpath !== './control' && hasTypesCondition(target))
+	}
+	return hasTypesCondition(exportsField)
+}
+
+/** Whether `package.json` declares non-`./control` type exports that warrant implicit DTS emission. */
+export function hasAuthorTypeExports(pkg: Record<string, unknown>): boolean {
+	if (typeof pkg.types === 'string' && pkg.types.length > 0) return true
+	if (typeof pkg.typings === 'string' && pkg.typings.length > 0) return true
+	if (hasAuthorExportsTypes(pkg.exports)) return true
+	const publishConfig = pkg.publishConfig
+	if (publishConfig && typeof publishConfig === 'object' && !Array.isArray(publishConfig)) {
+		if (hasAuthorExportsTypes((publishConfig as Record<string, unknown>).exports)) return true
+	}
+	return false
 }
 
 type NeverBundle = NonNullable<UserConfig['deps']>['neverBundle']

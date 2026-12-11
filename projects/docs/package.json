@@ -8,7 +8,6 @@
 		"build": "vp run compile",
 		"start": "fumapress start",
 		"typecheck": "vp run check-types",
-		"lint": "vp lint --tsconfig tsconfig.json --type-aware -A typescript/no-implied-eval src press.config.tsx source.config.ts vite.config.ts scripts",
 		"test:examples": "node tests/typst.browser.mjs"
 	},
 	"dependencies": {

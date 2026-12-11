@@ -12,7 +12,7 @@ import type {
 	ControlCatalogPluginEntry,
 	ControlCatalogServiceEntry,
 	PluginControlManifest,
-} from './manifest'
+} from '@pluxel/core/internal/control-manifest'
 import type { ControlInterface, createControlInspector } from './inspect-interface'
 
 export type {

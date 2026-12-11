@@ -67,7 +67,9 @@ export default defineConfig(() => {
 			tasks[`${scope}:${script}`] = {
 				command:
 					script === 'build'
-						? 'node scripts/check-source-declarations.mjs'
+						? scope === 'plugins'
+							? 'node scripts/check-source-declarations.mjs'
+							: 'node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs'
 						: script === 'typecheck' && scope !== 'plugins'
 							? 'tsc --noEmit --pretty false -p scripts/tsconfig.json'
 							: [],
@@ -100,6 +102,10 @@ export default defineConfig(() => {
 			command: 'node scripts/check-source-declarations.mjs',
 			cache: false,
 		},
+		'emitted-declarations:check': {
+			command: 'node scripts/check-emitted-declarations.mjs',
+			cache: false,
+		},
 		'bench:core:compare': { command: 'scripts/core-bench-compare.sh', cache: false },
 		tegami: { command: 'node scripts/tegami.mts', cache: false },
 		'lint:plugins': {
@@ -119,14 +125,24 @@ export default defineConfig(() => {
 			dependsOn: supplementalTypecheckDeps(packages),
 			cache: false,
 		},
-		'verify:checks': {
-			command: 'vp fmt --check && vp lint --type-aware --type-check',
-			// Typed lint consumes package declarations, generated Plugin exports, and prepared i18n types.
+		'verify:prep': {
+			command: [],
+			// Typed lint consumes framework/plugin declarations and lightweight project codegen,
+			// never full leaf app bundles such as the 690-page docs SSG build.
 			dependsOn: [
-				'workspace:build',
-				'lint:applications',
+				...packages
+					.filter(({ kind, manifest }) => kind !== 'project' && manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				'pluxel-docs#prepare:docs',
+				'@pluxel/plugins-host#compile-report-card-css',
+				'@pluxel-example/host-wxt#prepare',
 				'@pluxel/plugin-permissions#prepare-i18n',
 			],
+			cache: false,
+		},
+		'verify:checks': {
+			command: 'vp fmt --check && vp lint --type-aware --type-check',
+			dependsOn: ['verify:prep', 'lint:applications'],
 			cache: false,
 		},
 		'workspace:verify': {
@@ -146,10 +162,22 @@ export default defineConfig(() => {
 			dependsOn: supplementalTypecheckDeps(ciPackages),
 			cache: false,
 		},
+		'ci:prep': {
+			command: [],
+			dependsOn: [
+				...ciPackages
+					.filter(({ kind, manifest }) => kind !== 'project' && manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				'pluxel-docs#prepare:docs',
+				'@pluxel-example/host-wxt#prepare',
+				'@pluxel/plugin-permissions#prepare-i18n',
+			],
+			cache: false,
+		},
 		'ci:checks': {
 			// Formatting remains repository-wide. Typed lint needs the selected package declarations.
 			command: `vp fmt --check && vp lint --type-aware --type-check ${nativeIgnoreFlags}`,
-			dependsOn: ['ci:build', 'lint:applications', '@pluxel/plugin-permissions#prepare-i18n'],
+			dependsOn: ['ci:prep', 'lint:applications'],
 			cache: false,
 		},
 		'ci:smoke': {

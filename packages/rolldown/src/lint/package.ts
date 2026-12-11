@@ -237,7 +237,7 @@ export async function lintWorkspace(
 ): Promise<number> {
 	const scope = options.scope ?? 'all'
 	const workspace = await loadWorkspaceInfo(root)
-	const targetSession = createTargetAnalysisSession()
+	const targetSession = fix ? undefined : createTargetAnalysisSession()
 	const failures: string[] = []
 	let checked = 0
 	for (const dir of [...new Set([workspace.root, ...workspace.packageDirs])].sort()) {
@@ -404,7 +404,7 @@ export async function lintPluginPackage({
 	assertManifestIssues(packageJsonPath, issues, fix)
 	if (fix && issues.length > 0) {
 		await writeManifestIssues({ file: packageJsonPath, raw, issues, collect, log })
-		return lintPluginPackage({ root, log, outDir, lint: explicitLint, targetSession })
+		return lintPluginPackage({ root, log, outDir, lint: explicitLint, targetSession: undefined })
 	}
 	for (const notice of targetIssue.notices) log(`[lint] ${notice}`)
 	return {

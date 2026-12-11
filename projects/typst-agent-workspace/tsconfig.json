@@ -1,15 +1,10 @@
 {
+	"extends": "../../tsconfig.json",
 	"compilerOptions": {
-		"target": "ES2023",
-		"module": "ESNext",
-		"moduleResolution": "bundler",
-		"lib": ["ES2024", "DOM"],
-		"strict": true,
-		"noEmit": true,
-		"skipLibCheck": true,
 		"experimentalDecorators": true,
-		"allowImportingTsExtensions": true,
-		"verbatimModuleSyntax": true
+		"lib": ["ES2024", "DOM"],
+		"strictNullChecks": true,
+		"types": ["node"]
 	},
-	"include": ["src", "tsdown.config.ts", "vite.config.ts"]
+	"include": ["src", "*.config.ts"]
 }

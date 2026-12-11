@@ -12,8 +12,20 @@ export default defineConfig({
 					'valibot-form#compile',
 				],
 			},
-			compile: { command: 'wxt build', cache: { output: ['.output/chrome-mv3/**'] } },
-			'check-types': 'wxt prepare && tsc --noEmit',
+			prepare: {
+				command: 'wxt prepare',
+				dependsOn: [],
+				cache: { output: ['.wxt/**'] },
+			},
+			compile: {
+				command: 'wxt build',
+				dependsOn: ['prepare'],
+				cache: { output: ['.output/chrome-mv3/**'] },
+			},
+			'check-types': {
+				command: 'tsc --noEmit --pretty false',
+				dependsOn: ['prepare'],
+			},
 			'check-tests': { command: 'vp test run', dependsOn: [] },
 			'check-smoke': {
 				command: 'node scripts/smoke.mjs',

@@ -1,9 +1,11 @@
+import { definePluxelPluginPack } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
-export default defineConfig({
-	entry: { index: 'src/index.ts' },
-	platform: 'node',
-	target: 'es2024',
-	format: 'esm',
-	dts: true,
-})
+export default defineConfig(
+	definePluxelPluginPack({
+		entry: { index: 'src/index.ts' },
+		platform: 'node',
+		target: 'es2024',
+		dts: false,
+	}),
+)

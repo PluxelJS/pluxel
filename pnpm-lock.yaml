@@ -516,9 +516,6 @@ catalogs:
     sass-embedded:
       specifier: ^1.107.1
       version: 1.107.1
-    semver:
-      specifier: ^7.8.6
-      version: 7.8.6
     tinybench:
       specifier: ^6.2.5
       version: 6.2.5
@@ -3850,7 +3847,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/host
       capnweb:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 0.13.1
       drizzle-orm:
         specifier: catalog:backend
@@ -3862,7 +3859,7 @@ importers:
         specifier: catalog:prod
         version: 0.8.6
       semver:
-        specifier: catalog:dev
+        specifier: catalog:prod
         version: 7.8.6
       valibot:
         specifier: catalog:validation
@@ -3926,7 +3923,7 @@ importers:
         specifier: catalog:frontend
         version: 19.3.1(react@19.3.1)
       typescript:
-        specifier: catalog:tooling
+        specifier: catalog:dev
         version: 7.0.2
       vite:
         specifier: catalog:build

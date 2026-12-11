@@ -127,8 +127,8 @@ production macro evaluator 只用于 Rolldown。当前 unplugin-macros serve ada
 根 tsconfig 维护共用 noEmit 选项；包配置包含 src/tests/benchmark/config，工作区 vite 配置/helper 由 scripts/tsconfig 检查。框架实现以 `@pluxel/source` 检查源码，具体插件默认 `@pluxel/hmr`，仅将其他插件切到源码，Core/Host/toolchain 用公开 dist 声明。声明输出按三层分治：
 
 - **框架核心包与仓内 vendor 库（`packages/*`、`vendor/eventure`、`vendor/split-like-vscode`）**：通过 `tsconfig.build.json`（及内联跨包源码的根 `tsconfig.cli-build.json`、`tsconfig.rolldown-build.json`）启用 `isolatedDeclarations: true`，由 `rolldown-plugin-dts` 自动选择进程内 Oxc 生成器（毫秒级、无 `tsgo` 子进程），不输出未发布的 `.d.mts.map`。
-- **对外发布的插件包（`definePluxelPluginPack` 默认 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`pluxel build` 在非 watch 下经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译。
-- **应用内部私有插件与内部共享库（`"private": true`）**：工作区消费方直接经 `@pluxel/hmr` 或 `exports["."].types: "./src/index.ts"` 读取源码，构建期显式关闭 `dts: false`（`./control` 声明仍由 `pluxel:control` 独立维护）。
+- **对外发布的插件包（`definePluxelPluginPack` 默认 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`pluxel build` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译。`workspace:build` 与 `ci:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs` 单遍校验全部已构建公开发布包的 `dist` 声明。
+- **应用内部私有插件与内部共享库（`"private": true`）**：工作区消费方直接经 `@pluxel/hmr` 或 `exports["."].types: "./src/index.ts"` 读取源码，构建期显式关闭 `dts: false`（`./control` 声明仍由 `pluxel:control` 独立维护）；当配置省略 `dts` 且 `package.json` 仅声明 `./control` 类型导出时，`pluginPackage()` 自动设为 `dts: false` 以避免触发无用声明编译。
 
 构建顺序归 Vite Task。
 

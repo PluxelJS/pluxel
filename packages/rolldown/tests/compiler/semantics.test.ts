@@ -1226,4 +1226,44 @@ ${declaration}`
 			}).then((build) => build.generate({ format: 'esm' })),
 		).rejects.toThrow('multiple public names')
 	})
+
+	it('skips virtual, query, missing, and Paraglide files in sourceContents and clears overrides on watch update', async () => {
+		await using fixture = await createFixture({
+			'src/plugin.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class DemoPlugin extends BasePlugin {}
+`,
+			'.pluxel/i18n/messages.js': 'export const m = {}\n',
+		})
+		const collector = createSemanticsPlugin({ root: fixture.getPath() })
+		const pluginPath = fixture.getPath('src/plugin.ts')
+		const preprocessed = `import { BasePlugin, Plugin } from '@pluxel/core'
+// preprocessed
+@Plugin() export class DemoPlugin extends BasePlugin {}
+`
+		await transformWithExistingCollector(collector, 'export const a = 1', '\0virtual:entry.ts')
+		await transformWithExistingCollector(collector, 'export const b = 1', '/@id/virtual:entry.ts')
+		await transformWithExistingCollector(collector, 'export default "raw"', `${pluginPath}?raw`)
+		await transformWithExistingCollector(collector, 'export default "/url"', `${pluginPath}?url`)
+		await transformWithExistingCollector(
+			collector,
+			'export const missing = 1',
+			fixture.getPath('src/does-not-exist.ts'),
+		)
+		await transformWithExistingCollector(
+			collector,
+			'export const m = { changed: true }\n',
+			fixture.getPath('.pluxel/i18n/messages.js'),
+		)
+		expect(collector.sourceContents().size).toBe(0)
+
+		await transformWithExistingCollector(collector, preprocessed, pluginPath)
+		expect(collector.sourceContents().get(pluginPath)).toBe(preprocessed)
+
+		const watchChange = collector.plugin.watchChange as (
+			id: string,
+			change: { event: 'update' },
+		) => void
+		watchChange(pluginPath, { event: 'update' })
+		expect(collector.sourceContents().has(pluginPath)).toBe(false)
+	})
 })

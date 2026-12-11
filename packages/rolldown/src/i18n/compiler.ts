@@ -111,6 +111,7 @@ type ProjectConfiguration = {
 	messagePaths: readonly string[]
 	sourcePaths: ReadonlySet<string>
 	inputPaths: readonly string[]
+	hasRemoteModules: boolean
 }
 
 type PreparedPackage = {
@@ -125,6 +126,16 @@ type PreparedPackage = {
 }
 
 const pending = new Map<string, Promise<PreparedPackage | undefined>>()
+const pendingRolldown = new Map<
+	string,
+	Promise<
+		| {
+				project: CompiledPluxelParaglideProject
+				modules: Record<string, string>
+		  }
+		| undefined
+	>
+>()
 const compiled = new Map<string, PreparedPackage>()
 
 /** Reads inputs for build watchers without loading inlang modules or parsing message files. */
@@ -201,36 +212,47 @@ export async function compileParaglideForRolldown(packageRoot: string): Promise<
 	  }
 	| undefined
 > {
-	const prepared = await prepareParaglidePackage(packageRoot)
-	if (!prepared) return undefined
-	if (prepared.rolldownModules) {
-		return { project: prepared.project, modules: prepared.rolldownModules }
-	}
-	const { compileCatalog } = await import('@inlang/paraglide-js')
-	const modules = await compileCatalog({
-		catalog: prepared.catalog,
-		projectPath: dirname(prepared.project.settingsPath),
-		compilerOptions: {
-			...pluxelParaglideCompilerOptions,
-			isDevelopment: 'false',
-		},
-	})
-	prepared.rolldownModules = modules
-	if (prepared.cacheDir && prepared.cacheKey) {
-		const store = createJsonArtifactStore<CachedParaglidePayload>({
-			dir: prepared.cacheDir,
-			version: I18N_CACHE_VERSION,
-		})
-		await store.write(prepared.cacheKey, {
-			inputsFingerprint: prepared.inputs,
-			outputFingerprint: prepared.output,
-			projectFingerprint: prepared.project.fingerprint,
-			localeFiles: prepared.localeFiles,
-			rolldownModules: modules,
+	const root = await files.realpath(packageRoot)
+	const active = pendingRolldown.get(root)
+	if (active) return active
+	const task = (async () => {
+		const prepared = await prepareParaglidePackage(root)
+		if (!prepared) return undefined
+		if (prepared.rolldownModules) {
+			return { project: prepared.project, modules: prepared.rolldownModules }
+		}
+		const { compileCatalog } = await import('@inlang/paraglide-js')
+		const modules = await compileCatalog({
 			catalog: prepared.catalog,
+			projectPath: dirname(prepared.project.settingsPath),
+			compilerOptions: {
+				...pluxelParaglideCompilerOptions,
+				isDevelopment: 'false',
+			},
 		})
+		prepared.rolldownModules = modules
+		if (prepared.cacheDir && prepared.cacheKey) {
+			const store = createJsonArtifactStore<CachedParaglidePayload>({
+				dir: prepared.cacheDir,
+				version: I18N_CACHE_VERSION,
+			})
+			await store.write(prepared.cacheKey, {
+				inputsFingerprint: prepared.inputs,
+				outputFingerprint: prepared.output,
+				projectFingerprint: prepared.project.fingerprint,
+				localeFiles: prepared.localeFiles,
+				rolldownModules: modules,
+				catalog: prepared.catalog,
+			})
+		}
+		return { project: prepared.project, modules }
+	})()
+	pendingRolldown.set(root, task)
+	try {
+		return await task
+	} finally {
+		pendingRolldown.delete(root)
 	}
-	return { project: prepared.project, modules }
 }
 
 /** The Vite plugin accepts an inlang project. Feed it the same detached catalog as the declarations. */
@@ -315,7 +337,7 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 		const inputsFingerprint = fingerprintFiles(packageRoot, inputs)
 		const previousOutput = await readGeneratedFiles(config.outdir)
 		const previousOutputFingerprint = fingerprintFiles(config.outdir, previousOutput)
-		const previous = compiled.get(packageRoot)
+		const previous = config.hasRemoteModules ? undefined : compiled.get(packageRoot)
 		if (previous?.inputs === inputsFingerprint && previous.output === previousOutputFingerprint) {
 			return previous
 		}
@@ -335,7 +357,7 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 			)
 			.digest('hex')
 
-		{
+		if (!config.hasRemoteModules) {
 			const store = createJsonArtifactStore<CachedParaglidePayload>({
 				dir: cacheDir,
 				version: I18N_CACHE_VERSION,
@@ -371,7 +393,10 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 		}
 
 		const observed = new Set<string>()
-		const catalogFs = createSnapshotFileSystem(inputs, observed)
+		let hadUntrackedRead = false
+		const catalogFs = createSnapshotFileSystem(inputs, observed, () => {
+			hadUntrackedRead = true
+		})
 		const { createCatalogLoader } = await import('@inlang/sdk/catalog')
 		const catalog = await createCatalogLoader({
 			path: dirname(config.settingsPath),
@@ -414,16 +439,17 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 			fingerprint: projectFingerprint,
 		})
 		await publishGeneratedFiles(config.outdir, generated, previousOutput)
+		const cacheable = !config.hasRemoteModules && !hadUntrackedRead
 		const prepared: PreparedPackage = {
 			inputs: inputsFingerprint,
 			output: outputFingerprint,
 			project,
 			catalog: input,
-			cacheDir,
-			cacheKey,
+			cacheDir: cacheable ? cacheDir : undefined,
+			cacheKey: cacheable ? cacheKey : undefined,
 			localeFiles: generated,
 		}
-		if (cacheDir && cacheKey) {
+		if (cacheable) {
 			const store = createJsonArtifactStore<CachedParaglidePayload>({
 				dir: cacheDir,
 				version: I18N_CACHE_VERSION,
@@ -435,8 +461,10 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 				localeFiles: generated,
 				catalog: input,
 			})
+			compiled.set(packageRoot, prepared)
+		} else {
+			compiled.delete(packageRoot)
 		}
-		compiled.set(packageRoot, prepared)
 		return prepared
 	} catch (cause) {
 		compiled.delete(packageRoot)
@@ -507,6 +535,7 @@ async function readProjectConfiguration(
 			)
 		}
 		const descriptions = resolve(projectDir, 'descriptions.json')
+		const hasRemoteModules = modules.some((module) => module.startsWith('http'))
 		const localModules = modules
 			.filter((module) => !module.startsWith('http'))
 			.map((module) => resolve(root, module))
@@ -525,6 +554,7 @@ async function readProjectConfiguration(
 			messagePaths,
 			sourcePaths,
 			inputPaths,
+			hasRemoteModules,
 		}
 	} catch (cause) {
 		throw new Error(`[pluxel:i18n] Invalid ${settingsPath}: ${String(cause)}`, { cause })
@@ -553,6 +583,7 @@ function describeProject(config: ProjectConfiguration, sources: string[]): Pluxe
 function createSnapshotFileSystem(
 	inputs: ReadonlyMap<string, Buffer | undefined>,
 	observed?: Set<string>,
+	onUntrackedRead?: () => void,
 ): typeof fs {
 	// The SDK reads the same settings and resource bytes used for the revision.
 	const readFile = async (
@@ -560,7 +591,10 @@ function createSnapshotFileSystem(
 		options?: BufferEncoding | { encoding?: BufferEncoding | null } | null,
 	) => {
 		const path = typeof file === 'string' ? resolve(file) : undefined
-		if (!path || !inputs.has(path)) return files.readFile(file, options ?? null)
+		if (!path || !inputs.has(path)) {
+			onUntrackedRead?.()
+			return files.readFile(file, options ?? null)
+		}
 		observed?.add(path)
 		const contents = inputs.get(path)
 		if (!contents) throw Object.assign(new Error(`No such file: ${path}`), { code: 'ENOENT' })

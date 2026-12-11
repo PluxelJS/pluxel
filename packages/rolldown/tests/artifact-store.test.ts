@@ -31,7 +31,13 @@ describe('JsonArtifactStore', () => {
 		await writeFile(resolve(dir, `${k1.slice(0, 24)}.json`), '{bad-json', 'utf8')
 		expect(await store.read(k1)).toBeUndefined()
 
-		// LRU pruning keeps the 2 most recently modified entries.
+		// FIFO write-order pruning keeps the 2 most recently written entries and cleans stale .tmp files.
+		const staleTmp = resolve(dir, `${k1.slice(0, 24)}.json.tmp-999-stale`)
+		const freshTmp = resolve(dir, `${k1.slice(0, 24)}.json.tmp-999-fresh`)
+		await writeFile(staleTmp, 'orphan', 'utf8')
+		await utimes(staleTmp, new Date(1_000), new Date(1_000))
+		await writeFile(freshTmp, 'active', 'utf8')
+
 		await store.write(k1, { value: 10 })
 		await utimes(resolve(dir, `${k1.slice(0, 24)}.json`), new Date(1_000), new Date(1_000))
 		await store.write(k2, { value: 20 })
@@ -41,6 +47,8 @@ describe('JsonArtifactStore', () => {
 		const entries = await readdir(dir)
 		const remaining = entries.filter((name) => name.endsWith('.json')).sort()
 		expect(remaining).toEqual([`${k2.slice(0, 24)}.json`, `${k3.slice(0, 24)}.json`])
+		expect(entries).not.toContain(`${k1.slice(0, 24)}.json.tmp-999-stale`)
+		expect(entries).toContain(`${k1.slice(0, 24)}.json.tmp-999-fresh`)
 		expect(await store.read(k1)).toBeUndefined()
 		expect(await store.read(k2)).toEqual({ value: 20 })
 		expect(await store.read(k3)).toEqual({ value: 30 })

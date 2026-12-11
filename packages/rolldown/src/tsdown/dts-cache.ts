@@ -5,15 +5,19 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fdir } from 'fdir'
 import { parse as parseJsonc } from 'jsonc-parser'
+import { parseSync } from 'oxc-parser'
 import picomatch from 'picomatch'
 import type { Plugin } from 'rolldown'
-import type { ResolvedConfig, UserConfig } from 'vite-plus/pack'
+import type { ResolvedConfig } from 'vite-plus/pack'
 import { createJsonArtifactStore, isArtifactCacheDisabled } from '../cache/artifact-store'
+import { readLiteralString, walkAst } from '../compiler/ast'
+import { isParaglideGeneratedFile } from '../i18n/compiler'
 
-const DTS_CACHE_VERSION = 2
+const DTS_CACHE_VERSION = 3
 const CONTROL_DIR_PREFIX = 'control/'
 const DTS_FILE_RE = /\.d\.[cm]?ts(?:\.map)?$/
 const TS_SOURCE_EXT_RE = /\.(?:[cm]?tsx?|[cm]?jsx?|json)$/i
+const TS_CODE_TARGET_RE = /\.[cm]?tsx?$/i
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
 
 const requireFromHere = createRequire(import.meta.url)
@@ -51,17 +55,10 @@ export interface DtsCacheController {
 	commit(): Promise<void>
 }
 
-export interface RawDtsConfigSnapshot {
-	dts?: UserConfig['dts']
-	deps?: UserConfig['deps']
-	alias?: UserConfig['alias']
-}
-
 export interface PrepareDtsCacheOptions {
 	root: string
 	packageJsonPath: string
 	resolved: ResolvedConfig
-	rawConfig?: RawDtsConfigSnapshot
 	cacheDir?: string
 	controlDirectory?: string
 }
@@ -116,6 +113,16 @@ function toPosix(path: string): string {
 	return path.split(sep).join('/')
 }
 
+function isWithinDir(parentDir: string, candidate: string): boolean {
+	const rel = relative(parentDir, candidate)
+	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+function isStrictAncestor(ancestorDir: string, childDir: string): boolean {
+	const rel = relative(ancestorDir, childDir)
+	return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
 function isPlainSerializable(value: unknown, seen = new WeakSet<object>()): boolean {
 	if (
 		value === null ||
@@ -158,6 +165,14 @@ function isDirectoryPath(target: string): boolean {
 	}
 }
 
+function isRegularFile(target: string): boolean {
+	try {
+		return statSync(target).isFile()
+	} catch {
+		return false
+	}
+}
+
 function resolveExtendsPath(fromFile: string, specifier: string): string | undefined {
 	const fromDir = dirname(fromFile)
 	if (specifier.startsWith('.') || isAbsolute(specifier)) {
@@ -188,87 +203,114 @@ function resolveExtendsPath(fromFile: string, specifier: string): string | undef
 
 async function parseTsconfigLayer(
 	filePath: string,
-	visited: Set<string>,
+	visiting: Set<string>,
+	layerCache: Map<string, ParsedTsconfigLayer[]>,
 ): Promise<ParsedTsconfigLayer[] | undefined> {
 	const abs = resolve(filePath)
-	if (visited.has(abs)) return undefined
-	visited.add(abs)
-	let raw: string
+	const cached = layerCache.get(abs)
+	if (cached) return cached
+	if (visiting.has(abs)) return undefined
+	visiting.add(abs)
 	try {
-		raw = await readFile(abs, 'utf8')
-	} catch {
-		return undefined
-	}
-	const errors: Array<{ error: number; offset: number; length: number }> = []
-	const parsed = parseJsonc(raw, errors, { allowTrailingComma: true }) as
-		| Record<string, unknown>
-		| undefined
-	if (!parsed || typeof parsed !== 'object' || errors.length > 0) return undefined
+		let raw: string
+		try {
+			raw = await readFile(abs, 'utf8')
+		} catch {
+			return undefined
+		}
+		const errors: Array<{ error: number; offset: number; length: number }> = []
+		const parsed = parseJsonc(raw, errors, { allowTrailingComma: true }) as
+			| Record<string, unknown>
+			| undefined
+		if (!parsed || typeof parsed !== 'object' || errors.length > 0) return undefined
 
-	const layers: ParsedTsconfigLayer[] = []
-	const extendsField = parsed.extends
-	const extendsList =
-		typeof extendsField === 'string'
-			? [extendsField]
-			: Array.isArray(extendsField)
-				? extendsField.filter((item): item is string => typeof item === 'string')
-				: []
-	for (const parentSpec of extendsList) {
-		const parentPath = resolveExtendsPath(abs, parentSpec)
-		if (!parentPath) return undefined
-		const parentLayers = await parseTsconfigLayer(parentPath, visited)
-		if (!parentLayers) return undefined
-		layers.push(...parentLayers)
-	}
+		const layers: ParsedTsconfigLayer[] = []
+		const extendsField = parsed.extends
+		const extendsList =
+			typeof extendsField === 'string'
+				? [extendsField]
+				: Array.isArray(extendsField)
+					? extendsField.filter((item): item is string => typeof item === 'string')
+					: []
+		for (const parentSpec of extendsList) {
+			const parentPath = resolveExtendsPath(abs, parentSpec)
+			if (!parentPath) return undefined
+			const parentLayers = await parseTsconfigLayer(parentPath, visiting, layerCache)
+			if (!parentLayers) return undefined
+			layers.push(...parentLayers)
+		}
 
-	layers.push({
-		path: abs,
-		digest: sha256(raw),
-		hasReferences: Array.isArray(parsed.references) && parsed.references.length > 0,
-		compilerOptions:
-			parsed.compilerOptions && typeof parsed.compilerOptions === 'object'
-				? (parsed.compilerOptions as Record<string, unknown>)
+		layers.push({
+			path: abs,
+			digest: sha256(raw),
+			hasReferences: Array.isArray(parsed.references) && parsed.references.length > 0,
+			compilerOptions:
+				parsed.compilerOptions && typeof parsed.compilerOptions === 'object'
+					? (parsed.compilerOptions as Record<string, unknown>)
+					: undefined,
+			include: Array.isArray(parsed.include)
+				? parsed.include.filter((item): item is string => typeof item === 'string')
 				: undefined,
-		include: Array.isArray(parsed.include)
-			? parsed.include.filter((item): item is string => typeof item === 'string')
-			: undefined,
-		exclude: Array.isArray(parsed.exclude)
-			? parsed.exclude.filter((item): item is string => typeof item === 'string')
-			: undefined,
-		files: Array.isArray(parsed.files)
-			? parsed.files.filter((item): item is string => typeof item === 'string')
-			: undefined,
-	})
-	return layers
+			exclude: Array.isArray(parsed.exclude)
+				? parsed.exclude.filter((item): item is string => typeof item === 'string')
+				: undefined,
+			files: Array.isArray(parsed.files)
+				? parsed.files.filter((item): item is string => typeof item === 'string')
+				: undefined,
+		})
+		layerCache.set(abs, layers)
+		return layers
+	} finally {
+		visiting.delete(abs)
+	}
+}
+
+function expandConfigDir(value: string, configDirPosix: string): string {
+	return toPosix(value).replaceAll('${configDir}', configDirPosix)
 }
 
 async function loadEffectiveTsconfig(tsconfigPath: string): Promise<EffectiveTsconfig | undefined> {
-	const layers = await parseTsconfigLayer(tsconfigPath, new Set())
+	const layers = await parseTsconfigLayer(tsconfigPath, new Set(), new Map())
 	if (!layers || layers.length === 0) return undefined
+	const resolvedPath = resolve(tsconfigPath)
+	const configDir = dirname(resolvedPath)
+	const configDirPosix = toPosix(configDir)
 	const compilerOptions: Record<string, unknown> = {}
-	let hasReferences = false
 	let include: { baseDir: string; patterns: string[] } | undefined
 	let exclude: { baseDir: string; patterns: string[] } | undefined
 	let files: { baseDir: string; entries: string[] } | undefined
+	const seenConfigFiles = new Set<string>()
+	const configFiles: Array<{ path: string; digest: string }> = []
 	for (const layer of layers) {
-		if (layer.hasReferences) hasReferences = true
+		if (!seenConfigFiles.has(layer.path)) {
+			seenConfigFiles.add(layer.path)
+			configFiles.push({ path: layer.path, digest: layer.digest })
+		}
 		if (layer.compilerOptions) Object.assign(compilerOptions, layer.compilerOptions)
 		if (layer.include !== undefined) {
-			include = { baseDir: dirname(layer.path), patterns: layer.include }
+			include = {
+				baseDir: dirname(layer.path),
+				patterns: layer.include.map((pattern) => expandConfigDir(pattern, configDirPosix)),
+			}
 		}
 		if (layer.exclude !== undefined) {
-			exclude = { baseDir: dirname(layer.path), patterns: layer.exclude }
+			exclude = {
+				baseDir: dirname(layer.path),
+				patterns: layer.exclude.map((pattern) => expandConfigDir(pattern, configDirPosix)),
+			}
 		}
 		if (layer.files !== undefined) {
-			files = { baseDir: dirname(layer.path), entries: layer.files }
+			files = {
+				baseDir: dirname(layer.path),
+				entries: layer.files.map((entry) => expandConfigDir(entry, configDirPosix)),
+			}
 		}
 	}
-	const resolvedPath = resolve(tsconfigPath)
 	return {
 		configPath: resolvedPath,
-		configDir: dirname(resolvedPath),
-		configFiles: layers.map((layer) => ({ path: layer.path, digest: layer.digest })),
-		hasReferences,
+		configDir,
+		configFiles,
+		hasReferences: layers.at(-1)!.hasReferences,
 		compilerOptions,
 		include,
 		exclude,
@@ -276,74 +318,142 @@ async function loadEffectiveTsconfig(tsconfigPath: string): Promise<EffectiveTsc
 	}
 }
 
-function normalizeTsGlob(pattern: string, isExclude: boolean): string[] {
-	const cleaned = toPosix(pattern).replace(/^\.\//, '').replace(/\/+$/, '')
-	if (!cleaned) return ['**/*']
-	const hasWildcard = /[*?[]/.test(cleaned)
-	if (hasWildcard) {
-		return isExclude ? [cleaned, `${cleaned}/**`] : [cleaned]
+type CompiledPattern =
+	| { kind: 'file'; targetPath: string }
+	| { kind: 'prefix'; targetPath: string }
+	| { kind: 'glob'; anchorDir: string; tail: string }
+
+function compileTsPattern(
+	rawPattern: string,
+	baseDir: string,
+	isExclude: boolean,
+): CompiledPattern | undefined {
+	const trimmed = rawPattern.length > 1 ? rawPattern.replace(/\/+$/, '') : rawPattern
+	if (!trimmed || trimmed === '.') {
+		return { kind: 'glob', anchorDir: resolve(baseDir), tail: '**/*' }
 	}
-	const lastSegment = cleaned.split('/').at(-1) ?? cleaned
-	const hasExt = /\.[a-z0-9]+$/i.test(lastSegment)
-	if (hasExt) return [cleaned]
-	return isExclude ? [cleaned, `${cleaned}/**`] : [`${cleaned}/**/*`]
+	const isAbs = trimmed.startsWith('/')
+	const segments = trimmed.split('/').filter((segment, index) => segment.length > 0 || index === 0)
+	const wildcardIndex = segments.findIndex((segment) => /[*?[]/.test(segment))
+	if (wildcardIndex === -1) {
+		const targetPath = resolve(baseDir, trimmed)
+		if (isExclude) return { kind: 'prefix', targetPath }
+		if (isDirectoryPath(targetPath)) {
+			return { kind: 'glob', anchorDir: targetPath, tail: '**/*' }
+		}
+		const lastSegment = segments.at(-1) ?? trimmed
+		if (/\.[a-z0-9]+$/i.test(lastSegment)) {
+			return { kind: 'file', targetPath }
+		}
+		return { kind: 'glob', anchorDir: targetPath, tail: '**/*' }
+	}
+	const prefixSegments = segments.slice(0, wildcardIndex)
+	const tailSegments = segments.slice(wildcardIndex)
+	if (tailSegments.includes('..')) return undefined
+	const prefix =
+		prefixSegments.length === 0
+			? isAbs
+				? '/'
+				: '.'
+			: prefixSegments.join('/') || (isAbs ? '/' : '.')
+	return {
+		kind: 'glob',
+		anchorDir: resolve(baseDir, prefix),
+		tail: tailSegments.join('/'),
+	}
 }
 
-async function collectTsconfigSourceFiles(
+async function collectInitialSourceFiles(
 	tsconfig: EffectiveTsconfig,
 	root: string,
 	outDir: string,
 	entryFiles: readonly string[],
-): Promise<string[]> {
-	const baseDir = tsconfig.include?.baseDir ?? tsconfig.configDir
-	const excludeBaseDir = tsconfig.exclude?.baseDir ?? tsconfig.configDir
-	const outDirRel = toPosix(relative(baseDir, outDir))
-	const excludeMatchers: Array<(path: string) => boolean> = []
-	if (tsconfig.exclude) {
-		for (const raw of tsconfig.exclude.patterns) {
-			for (const glob of normalizeTsGlob(raw, true)) {
-				const matcher = picomatch(glob, { dot: true })
-				excludeMatchers.push((absPath) => {
-					const rel = toPosix(relative(excludeBaseDir, absPath))
-					return !rel.startsWith('..') && matcher(rel)
-				})
-			}
-		}
+): Promise<string[] | undefined> {
+	const resolvedRoot = resolve(root)
+	if (
+		tsconfig.include === undefined &&
+		tsconfig.files === undefined &&
+		tsconfig.configDir !== resolvedRoot
+	) {
+		return undefined
 	}
 
-	const includePatterns =
+	const excludeBaseDir = tsconfig.exclude?.baseDir ?? tsconfig.configDir
+	const excludeMatchers: Array<(absPath: string) => boolean> = []
+	for (const raw of tsconfig.exclude?.patterns ?? []) {
+		const compiled = compileTsPattern(raw, excludeBaseDir, true)
+		if (!compiled) return undefined
+		if (compiled.kind === 'prefix') {
+			const { targetPath } = compiled
+			excludeMatchers.push((absPath) => isWithinDir(targetPath, absPath))
+		} else if (compiled.kind === 'glob') {
+			const { anchorDir, tail } = compiled
+			const matcher = picomatch([tail, `${tail}/**`], { dot: true })
+			excludeMatchers.push((absPath) => {
+				const rel = toPosix(relative(anchorDir, absPath))
+				return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && matcher(rel)
+			})
+		}
+	}
+	const isExcluded = (absPath: string): boolean => excludeMatchers.some((match) => match(absPath))
+
+	const matched = new Set<string>()
+	const crawlGroups = new Map<string, Array<(relPosix: string) => boolean>>()
+	const includeBaseDir = tsconfig.include?.baseDir ?? tsconfig.configDir
+	const includeRawPatterns =
 		tsconfig.include !== undefined
-			? tsconfig.include.patterns.flatMap((pattern) => normalizeTsGlob(pattern, false))
+			? tsconfig.include.patterns
 			: tsconfig.files !== undefined
 				? []
 				: ['**/*']
-	const includeMatchers = includePatterns.map((glob) => picomatch(glob, { dot: true }))
 
-	const matched = new Set<string>()
-	if (includeMatchers.length > 0 && existsSync(baseDir)) {
+	for (const raw of includeRawPatterns) {
+		const compiled = compileTsPattern(raw, includeBaseDir, false)
+		if (!compiled) return undefined
+		if (compiled.kind === 'file') {
+			if (isRegularFile(compiled.targetPath) && !isExcluded(compiled.targetPath)) {
+				matched.add(compiled.targetPath)
+			}
+			continue
+		}
+		if (compiled.kind === 'glob') {
+			const { anchorDir, tail } = compiled
+			if (anchorDir === dirname(anchorDir)) return undefined
+			if (
+				isStrictAncestor(anchorDir, resolvedRoot) &&
+				(tail === '**' || tail.startsWith('**/') || tail.includes('/**'))
+			) {
+				return undefined
+			}
+			let matchers = crawlGroups.get(anchorDir)
+			if (!matchers) {
+				matchers = []
+				crawlGroups.set(anchorDir, matchers)
+			}
+			matchers.push(picomatch(tail, { dot: true }))
+		}
+	}
+
+	const resolvedOutDir = resolve(outDir)
+	for (const [anchorDir, matchers] of crawlGroups) {
+		if (!isDirectoryPath(anchorDir)) continue
 		const rawFiles = await new fdir()
 			.withFullPaths()
 			.exclude((dirName, dirPath) => {
 				if (dirName === 'node_modules' || dirName === '.git' || dirName === '.pluxel') return true
-				const rel = toPosix(relative(baseDir, dirPath))
-				if (
-					outDirRel &&
-					!outDirRel.startsWith('..') &&
-					(rel === outDirRel || rel.startsWith(`${outDirRel}/`))
-				) {
-					return true
-				}
-				return excludeMatchers.some((match) => match(dirPath))
+				const absDir = resolve(dirPath)
+				if (isWithinDir(resolvedOutDir, absDir)) return true
+				return isExcluded(absDir)
 			})
-			.crawl(baseDir)
+			.crawl(anchorDir)
 			.withPromise()
 		for (const filePath of rawFiles) {
 			const abs = resolve(filePath)
 			if (!TS_SOURCE_EXT_RE.test(abs)) continue
-			if (excludeMatchers.some((match) => match(abs))) continue
-			const rel = toPosix(relative(baseDir, abs))
-			if (rel.startsWith('..')) continue
-			if (includeMatchers.some((match) => match(rel))) matched.add(abs)
+			if (isWithinDir(resolvedOutDir, abs) || isExcluded(abs)) continue
+			const rel = toPosix(relative(anchorDir, abs))
+			if (rel.startsWith('..') || isAbsolute(rel)) continue
+			if (matchers.some((match) => match(rel))) matched.add(abs)
 		}
 	}
 
@@ -355,12 +465,12 @@ async function collectTsconfigSourceFiles(
 	}
 
 	for (const entry of entryFiles) {
-		const abs = resolve(root, entry)
+		const abs = resolve(resolvedRoot, entry)
 		if (existsSync(abs)) matched.add(abs)
 	}
 
-	const generatedI18nDir = resolve(root, '.pluxel/i18n')
-	if (existsSync(generatedI18nDir)) {
+	const generatedI18nDir = resolve(resolvedRoot, '.pluxel/i18n')
+	if (isDirectoryPath(generatedI18nDir)) {
 		const i18nFiles = await new fdir().withFullPaths().crawl(generatedI18nDir).withPromise()
 		for (const filePath of i18nFiles) {
 			const abs = resolve(filePath)
@@ -371,52 +481,184 @@ async function collectTsconfigSourceFiles(
 	return [...matched].sort()
 }
 
-function collectExportTargets(
-	exportsField: unknown,
-	customConditions: ReadonlySet<string>,
-	out: Set<string>,
-): void {
-	if (typeof exportsField === 'string') {
-		out.add(exportsField)
-		return
+function extractRelativeImportSpecifiers(filePath: string, code: string): string[] {
+	const parsed = parseSync(filePath, code)
+	const specifiers = new Set<string>()
+	for (const item of parsed.module.staticImports) {
+		const value = item.moduleRequest.value
+		if (value.startsWith('.')) specifiers.add(value)
 	}
-	if (!exportsField || typeof exportsField !== 'object') return
-	if (Array.isArray(exportsField)) {
-		for (const item of exportsField) collectExportTargets(item, customConditions, out)
-		return
-	}
-	for (const [key, value] of Object.entries(exportsField as Record<string, unknown>)) {
-		if (key.startsWith('.')) {
-			collectExportTargets(value, customConditions, out)
-		} else if (
-			key === 'types' ||
-			key === 'import' ||
-			key === 'default' ||
-			key === 'node' ||
-			customConditions.has(key)
-		) {
-			collectExportTargets(value, customConditions, out)
+	for (const item of parsed.module.staticExports) {
+		for (const entry of item.entries) {
+			const value = entry.moduleRequest?.value
+			if (value?.startsWith('.')) specifiers.add(value)
 		}
+	}
+	if (code.includes('import(')) {
+		walkAst(parsed.program, (node) => {
+			if (node.type !== 'TSImportType' && node.type !== 'ImportExpression') return
+			const value = readLiteralString(node.source)
+			if (value?.startsWith('.')) specifiers.add(value)
+		})
+	}
+	return [...specifiers]
+}
+
+function resolveLocalModulePath(fromDir: string, specifier: string): string | undefined {
+	const clean = specifier.split(/[?#]/, 1)[0]!
+	const base = resolve(fromDir, clean)
+	const candidates: string[] = []
+	if (/\.[jt]sx?$/i.test(base) && !/\.ts$/i.test(base) && !/\.tsx$/i.test(base)) {
+		const stem = base.replace(/\.[jt]sx?$/i, '')
+		candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`, base)
+	} else if (/\.mjs$/i.test(base)) {
+		const stem = base.slice(0, -4)
+		candidates.push(`${stem}.mts`, `${stem}.d.mts`, base)
+	} else if (/\.cjs$/i.test(base)) {
+		const stem = base.slice(0, -4)
+		candidates.push(`${stem}.cts`, `${stem}.d.cts`, base)
+	} else {
+		candidates.push(
+			base,
+			`${base}.ts`,
+			`${base}.tsx`,
+			`${base}.mts`,
+			`${base}.cts`,
+			`${base}.d.ts`,
+			`${base}.d.mts`,
+			`${base}.d.cts`,
+			`${base}.js`,
+			`${base}.jsx`,
+			`${base}.mjs`,
+			`${base}.cjs`,
+			resolve(base, 'index.ts'),
+			resolve(base, 'index.tsx'),
+			resolve(base, 'index.mts'),
+			resolve(base, 'index.cts'),
+			resolve(base, 'index.d.ts'),
+			resolve(base, 'index.d.mts'),
+			resolve(base, 'index.d.cts'),
+			resolve(base, 'index.js'),
+			resolve(base, 'index.mjs'),
+			resolve(base, 'index.cjs'),
+		)
+	}
+	for (const candidate of candidates) {
+		if (isRegularFile(candidate)) return candidate
+	}
+	return undefined
+}
+
+async function hashSourceClosure(
+	initialFiles: readonly string[],
+	root: string,
+	outDir: string,
+): Promise<{ sourceSet: Set<string>; sourceDigests: Array<[string, string]> } | undefined> {
+	const resolvedRoot = resolve(root)
+	const resolvedOutDir = resolve(outDir)
+	const visited = new Set<string>(initialFiles)
+	const digests = new Map<string, string>()
+	let frontier = [...initialFiles]
+
+	while (frontier.length > 0) {
+		const nextFrontier: string[] = []
+		const readResults = await Promise.all(
+			frontier.map(async (filePath) => ({
+				filePath,
+				content: await readFile(filePath).catch((): undefined => undefined),
+			})),
+		)
+		for (const { filePath, content } of readResults) {
+			if (content === undefined) return undefined
+			digests.set(filePath, sha256(content))
+			if (filePath.endsWith('.json') || !TS_SOURCE_EXT_RE.test(filePath)) continue
+			const specifiers = extractRelativeImportSpecifiers(filePath, content.toString('utf8'))
+			const fromDir = dirname(filePath)
+			for (const specifier of specifiers) {
+				const target = resolveLocalModulePath(fromDir, specifier)
+				if (!target || visited.has(target)) continue
+				if (!isWithinDir(resolvedRoot, target)) continue
+				if (target.includes(NODE_MODULES_SEGMENT) || isWithinDir(resolvedOutDir, target)) continue
+				visited.add(target)
+				nextFrontier.push(target)
+			}
+		}
+		frontier = nextFrontier
+	}
+
+	const sourceDigests = [...digests.entries()]
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([filePath, digest]): [string, string] => [
+			toPosix(relative(resolvedRoot, filePath)),
+			digest,
+		])
+	return { sourceSet: visited, sourceDigests }
+}
+
+function collectAllStringTargets(value: unknown, out: Set<string>): void {
+	if (typeof value === 'string') {
+		out.add(value)
+		return
+	}
+	if (!value || typeof value !== 'object') return
+	if (Array.isArray(value)) {
+		for (const item of value) collectAllStringTargets(item, out)
+		return
+	}
+	for (const entry of Object.values(value as Record<string, unknown>)) {
+		collectAllStringTargets(entry, out)
 	}
 }
 
 async function hashWorkspacePackageTypes(
 	depDir: string,
 	depPkg: Record<string, unknown>,
-	customConditions: ReadonlySet<string>,
-): Promise<Array<[string, string]>> {
+): Promise<Array<[string, string]> | undefined> {
 	const targets = new Set<string>()
-	collectExportTargets(depPkg.exports, customConditions, targets)
-	if (typeof depPkg.types === 'string') targets.add(depPkg.types)
-	if (typeof depPkg.typings === 'string') targets.add(depPkg.typings)
+	collectAllStringTargets(depPkg.exports, targets)
+	collectAllStringTargets(depPkg.typesVersions, targets)
+	for (const field of ['types', 'typings', 'main', 'module'] as const) {
+		if (typeof depPkg[field] === 'string') targets.add(depPkg[field])
+	}
 
-	const pointsToSrc = [...targets].some(
-		(target) => target.startsWith('./src/') || target === './src',
-	)
-	const results: Array<[string, string]> = []
-	const scanDir = async (subDir: string, filter: (path: string) => boolean): Promise<void> => {
+	const dirModes = new Map<string, 'dts' | 'source'>()
+	const exactFiles = new Set<string>()
+	for (const rawTarget of targets) {
+		const cleaned = toPosix(rawTarget).replace(/^\.\//, '')
+		if (!cleaned || cleaned.startsWith('..') || cleaned === 'package.json') continue
+		const segments = cleaned.split('/').filter(Boolean)
+		if (segments.length === 0) continue
+		if (segments.length === 1) {
+			if (!/[*?[]/.test(segments[0]!)) {
+				const candidate = resolve(depDir, segments[0]!)
+				if (TS_SOURCE_EXT_RE.test(candidate) || DTS_FILE_RE.test(candidate)) {
+					exactFiles.add(candidate)
+				}
+			}
+			continue
+		}
+		const topDir = segments[0]!
+		if (
+			/[*?[]/.test(topDir) ||
+			topDir === 'node_modules' ||
+			topDir === '.git' ||
+			topDir === '.pluxel'
+		) {
+			continue
+		}
+		const isTsSource = TS_CODE_TARGET_RE.test(cleaned) && !DTS_FILE_RE.test(cleaned)
+		const existing = dirModes.get(topDir)
+		dirModes.set(topDir, existing === 'source' || isTsSource ? 'source' : 'dts')
+	}
+
+	if (!dirModes.has('dist') && isDirectoryPath(resolve(depDir, 'dist'))) {
+		dirModes.set('dist', 'dts')
+	}
+
+	const hashedFiles = new Map<string, string>()
+	const scanDir = async (subDir: string, mode: 'dts' | 'source'): Promise<boolean> => {
 		const targetDir = resolve(depDir, subDir)
-		if (!existsSync(targetDir)) return
+		if (!isDirectoryPath(targetDir)) return true
 		const files = await new fdir()
 			.withFullPaths()
 			.exclude(
@@ -424,24 +666,45 @@ async function hashWorkspacePackageTypes(
 			)
 			.crawl(targetDir)
 			.withPromise()
+		const filter =
+			mode === 'source'
+				? (file: string) => TS_SOURCE_EXT_RE.test(file)
+				: (file: string) => DTS_FILE_RE.test(file) && !file.endsWith('.map')
 		const filtered = files
 			.map((file) => resolve(file))
 			.filter(filter)
 			.sort()
-		const digests = await Promise.all(
-			filtered.map(async (file): Promise<[string, string]> => [
-				toPosix(relative(depDir, file)),
-				sha256(await readFile(file)),
-			]),
+		const results = await Promise.all(
+			filtered.map(async (file) => ({
+				rel: toPosix(relative(depDir, file)),
+				content: await readFile(file).catch((): undefined => undefined),
+			})),
 		)
-		results.push(...digests)
+		for (const { rel, content } of results) {
+			if (content === undefined) return false
+			hashedFiles.set(rel, sha256(content))
+		}
+		return true
 	}
 
-	await scanDir('dist', (file) => DTS_FILE_RE.test(file) && !file.endsWith('.map'))
-	if (pointsToSrc || results.length === 0) {
-		await scanDir('src', (file) => TS_SOURCE_EXT_RE.test(file))
+	for (const [subDir, mode] of [...dirModes.entries()].sort(([a], [b]) =>
+		a < b ? -1 : a > b ? 1 : 0,
+	)) {
+		if (!(await scanDir(subDir, mode))) return undefined
 	}
-	return results
+
+	for (const file of [...exactFiles].sort()) {
+		if (!isRegularFile(file)) continue
+		const content = await readFile(file).catch((): undefined => undefined)
+		if (content === undefined) return undefined
+		hashedFiles.set(toPosix(relative(depDir, file)), sha256(content))
+	}
+
+	if (hashedFiles.size === 0 && !dirModes.has('src') && isDirectoryPath(resolve(depDir, 'src'))) {
+		if (!(await scanDir('src', 'source'))) return undefined
+	}
+
+	return [...hashedFiles.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
 function resolveDependencyPackageJson(
@@ -463,53 +726,97 @@ function resolveDependencyPackageJson(
 	}
 }
 
-async function collectDependencyFingerprint(
-	packageJsonPath: string,
+function collectDeclaredDependencyNames(
 	pkg: Record<string, unknown>,
-	customConditions: ReadonlySet<string>,
-): Promise<Array<unknown>> {
-	const depNames = new Set<string>()
-	for (const field of [
-		'dependencies',
-		'peerDependencies',
-		'devDependencies',
-		'optionalDependencies',
-	] as const) {
+	includeDev: boolean,
+): string[] {
+	const fields = includeDev
+		? (['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies'] as const)
+		: (['dependencies', 'peerDependencies', 'optionalDependencies'] as const)
+	const names = new Set<string>()
+	for (const field of fields) {
 		const record = pkg[field]
 		if (!record || typeof record !== 'object') continue
-		for (const name of Object.keys(record as Record<string, unknown>)) depNames.add(name)
+		for (const name of Object.keys(record as Record<string, unknown>)) names.add(name)
+	}
+	return [...names].sort()
+}
+
+async function collectDependencyFingerprint(
+	rootPackageJsonPath: string,
+	rootPkg: Record<string, unknown>,
+): Promise<Array<unknown> | undefined> {
+	const visitedRealPkgPaths = new Set<string>()
+	try {
+		visitedRealPkgPaths.add(realpathSync(rootPackageJsonPath))
+	} catch {
+		// Root package.json was already read; continue without realpath dedup for root.
 	}
 
-	return Promise.all(
-		[...depNames].sort().map(async (depName): Promise<unknown> => {
-			const resolvedPkgPath = resolveDependencyPackageJson(packageJsonPath, depName)
-			if (!resolvedPkgPath) return [depName, 'unresolved']
+	const entries: Array<unknown> = []
+	const queue: Array<{
+		ownerPkgJsonPath: string
+		pkg: Record<string, unknown>
+		includeDev: boolean
+	}> = [{ ownerPkgJsonPath: rootPackageJsonPath, pkg: rootPkg, includeDev: true }]
+
+	while (queue.length > 0) {
+		const current = queue.shift()!
+		const depNames = collectDeclaredDependencyNames(current.pkg, current.includeDev)
+		const toInspect: Array<{ depName: string; realPkgPath: string }> = []
+
+		for (const depName of depNames) {
+			const resolvedPkgPath = resolveDependencyPackageJson(current.ownerPkgJsonPath, depName)
+			if (!resolvedPkgPath) {
+				entries.push([current.ownerPkgJsonPath, depName, 'unresolved'])
+				continue
+			}
 			let realPkgPath: string
 			try {
 				realPkgPath = realpathSync(resolvedPkgPath)
 			} catch {
-				return [depName, 'missing']
+				entries.push([current.ownerPkgJsonPath, depName, 'missing'])
+				continue
 			}
-			const raw = await readFile(realPkgPath, 'utf8').catch((): undefined => undefined)
-			if (raw === undefined) return [depName, 'unreadable']
-			const pkgDigest = sha256(raw)
-			if (realPkgPath.includes(NODE_MODULES_SEGMENT)) {
-				return [depName, realPkgPath, pkgDigest]
+			if (visitedRealPkgPaths.has(realPkgPath)) {
+				entries.push([current.ownerPkgJsonPath, depName, realPkgPath, 'visited'])
+				continue
 			}
-			let depPkg: Record<string, unknown> = {}
-			try {
-				depPkg = JSON.parse(raw) as Record<string, unknown>
-			} catch {
-				// Keep pkgDigest as change signal.
-			}
-			const workspaceTypes = await hashWorkspacePackageTypes(
-				dirname(realPkgPath),
-				depPkg,
-				customConditions,
-			)
-			return [depName, realPkgPath, pkgDigest, workspaceTypes]
-		}),
-	)
+			visitedRealPkgPaths.add(realPkgPath)
+			toInspect.push({ depName, realPkgPath })
+		}
+
+		const inspected = await Promise.all(
+			toInspect.map(async ({ depName, realPkgPath }) => {
+				const raw = await readFile(realPkgPath, 'utf8').catch((): undefined => undefined)
+				if (raw === undefined) return undefined
+				const pkgDigest = sha256(raw)
+				if (realPkgPath.includes(NODE_MODULES_SEGMENT)) {
+					return { entry: [depName, realPkgPath, pkgDigest] as unknown }
+				}
+				let depPkg: Record<string, unknown> = {}
+				try {
+					depPkg = JSON.parse(raw) as Record<string, unknown>
+				} catch {
+					// Keep pkgDigest as change signal.
+				}
+				const workspaceTypes = await hashWorkspacePackageTypes(dirname(realPkgPath), depPkg)
+				if (workspaceTypes === undefined) return undefined
+				return {
+					entry: [depName, realPkgPath, pkgDigest, workspaceTypes] as unknown,
+					next: { ownerPkgJsonPath: realPkgPath, pkg: depPkg, includeDev: false },
+				}
+			}),
+		)
+
+		for (const item of inspected) {
+			if (item === undefined) return undefined
+			entries.push(item.entry)
+			if (item.next) queue.push(item.next)
+		}
+	}
+
+	return entries
 }
 
 function normalizeEntry(root: string, entry: ResolvedConfig['entry']): Record<string, string> {
@@ -541,18 +848,24 @@ function extractEntryFiles(entry: ResolvedConfig['entry']): string[] {
 
 function extractSerializableDtsOptions(
 	resolvedDts: ResolvedConfig['dts'],
-	rawDts: UserConfig['dts'],
 ): { ok: true; value: unknown } | { ok: false } {
 	if (!resolvedDts) return { ok: false }
-	const source = rawDts !== undefined ? rawDts : resolvedDts
-	if (typeof source === 'boolean') return { ok: true, value: source }
-	if (!source || typeof source !== 'object') return { ok: false }
-	if (source.generator === 'oxc') return { ok: false }
-	if ('customLanguages' in source && source.customLanguages) return { ok: false }
-	if ('vue' in source && source.vue) return { ok: false }
-	// Strip non-serializable logger/context properties if resolvedDts was passed directly.
+	if (typeof resolvedDts === 'boolean') return { ok: true, value: resolvedDts }
+	if (typeof resolvedDts !== 'object') return { ok: false }
+	if (resolvedDts.generator === 'oxc') return { ok: false }
+	if (resolvedDts.compilerOptions?.isolatedDeclarations === true) return { ok: false }
+	if (resolvedDts.customLanguages || resolvedDts.vue) return { ok: false }
+	if (
+		resolvedDts.emitDtsOnly ||
+		resolvedDts.dtsInput ||
+		resolvedDts.entry ||
+		resolvedDts.tsconfigRaw ||
+		resolvedDts.build
+	) {
+		return { ok: false }
+	}
 	const filtered: Record<string, unknown> = {}
-	for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
+	for (const [key, value] of Object.entries(resolvedDts as Record<string, unknown>)) {
 		if (key === 'logger') continue
 		filtered[key] = value
 	}
@@ -561,23 +874,38 @@ function extractSerializableDtsOptions(
 }
 
 function isCacheableBuild(
+	root: string,
 	resolved: ResolvedConfig,
-	rawConfig: RawDtsConfigSnapshot | undefined,
-): { ok: true; dtsOption: unknown; depsOption: unknown; aliasOption: unknown } | { ok: false } {
+): { ok: true; options: unknown } | { ok: false } {
 	if (isArtifactCacheDisabled()) return { ok: false }
 	if (resolved.watch) return { ok: false }
-	const dtsOption = extractSerializableDtsOptions(resolved.dts, rawConfig?.dts)
+	if (resolved.format !== 'es') return { ok: false }
+	if (typeof resolved.outExtensions === 'function') return { ok: false }
+	const dtsOption = extractSerializableDtsOptions(resolved.dts)
 	if (!dtsOption.ok) return { ok: false }
-	const depsSource = rawConfig?.deps
-	if (depsSource !== undefined && !isPlainSerializable(depsSource)) return { ok: false }
-	const aliasSource = rawConfig?.alias ?? resolved.alias
-	if (aliasSource !== undefined && !isPlainSerializable(aliasSource)) return { ok: false }
-	return {
-		ok: true,
-		dtsOption: dtsOption.value,
-		depsOption: depsSource !== undefined ? stableSerialize(depsSource) : undefined,
-		aliasOption: aliasSource !== undefined ? stableSerialize(aliasSource) : undefined,
+
+	const legacy = resolved as Record<string, unknown>
+	const optionsPayload = {
+		dts: dtsOption.value,
+		deps: resolved.deps,
+		noExternal: legacy.noExternal,
+		external: legacy.external,
+		alias: resolved.alias,
+		unbundle: resolved.unbundle,
+		fixedExtension: resolved.fixedExtension,
+		outExtensions: resolved.outExtensions,
+		hash: resolved.hash,
+		banner: resolved.banner,
+		footer: resolved.footer,
+		cjsDefault: resolved.cjsDefault,
+		sourcemap: resolved.sourcemap,
+		platform: resolved.platform,
+		root: typeof resolved.root === 'string' ? toPosix(relative(root, resolved.root)) : undefined,
+		inputOptions: resolved.inputOptions,
+		outputOptions: resolved.outputOptions,
 	}
+	if (!isPlainSerializable(optionsPayload)) return { ok: false }
+	return { ok: true, options: stableSerialize(optionsPayload) }
 }
 
 function resolveDtsTsconfigPath(root: string, resolved: ResolvedConfig): string | undefined {
@@ -632,18 +960,18 @@ function moduleFilePath(id: string): string | undefined {
 }
 
 /**
- * Content-addressed DTS cache for non-`isolatedDeclarations` plugin builds.
+ * Content-addressed DTS cache for non-`isolatedDeclarations` ESM plugin builds.
  *
  * Under TS7, `rolldown-plugin-dts` spawns a fresh uncached `tsgo` subprocess on every build.
- * When `tsconfig` enables `isolatedDeclarations`, Oxc runs in-process in milliseconds so this
- * cache stays out of the way. Otherwise, cache hits disable `resolved.dts` before tsdown
- * instantiates `rolldown-plugin-dts` and replay the verified declaration assets into the bundle.
+ * When `tsconfig` (or `dts.compilerOptions`) enables `isolatedDeclarations`, Oxc runs in-process
+ * in milliseconds so this cache stays out of the way. Otherwise, cache hits disable `resolved.dts`
+ * before tsdown instantiates `rolldown-plugin-dts` and replay the verified declaration assets.
  */
 export async function preparePluginDtsCache(
 	options: PrepareDtsCacheOptions,
 ): Promise<DtsCacheController | undefined> {
-	const { root, packageJsonPath, resolved, rawConfig } = options
-	const cacheable = isCacheableBuild(resolved, rawConfig)
+	const { root, packageJsonPath, resolved } = options
+	const cacheable = isCacheableBuild(root, resolved)
 	if (!cacheable.ok) return undefined
 
 	const tsconfigPath = resolveDtsTsconfigPath(root, resolved)
@@ -662,26 +990,21 @@ export async function preparePluginDtsCache(
 		return undefined
 	}
 
-	const customConditions = new Set<string>(
-		Array.isArray(tsconfig.compilerOptions.customConditions)
-			? tsconfig.compilerOptions.customConditions.filter(
-					(item): item is string => typeof item === 'string',
-				)
-			: [],
-	)
 	const entryFiles = extractEntryFiles(resolved.entry)
-	const sourceFiles = await collectTsconfigSourceFiles(tsconfig, root, resolved.outDir, entryFiles)
-	const sourceSet = new Set(sourceFiles)
+	const initialSourceFiles = await collectInitialSourceFiles(
+		tsconfig,
+		root,
+		resolved.outDir,
+		entryFiles,
+	)
+	if (!initialSourceFiles) return undefined
 
-	const [sourceDigests, dependencyFingerprint] = await Promise.all([
-		Promise.all(
-			sourceFiles.map(async (filePath): Promise<[string, string]> => [
-				toPosix(relative(root, filePath)),
-				sha256(await readFile(filePath)),
-			]),
-		),
-		collectDependencyFingerprint(packageJsonPath, pkg, customConditions),
+	const [sourceClosure, dependencyFingerprint] = await Promise.all([
+		hashSourceClosure(initialSourceFiles, root, resolved.outDir),
+		collectDependencyFingerprint(packageJsonPath, pkg),
 	])
+	if (!sourceClosure || !dependencyFingerprint) return undefined
+	const { sourceSet, sourceDigests } = sourceClosure
 
 	const cacheKey = sha256(
 		JSON.stringify({
@@ -691,9 +1014,7 @@ export async function preparePluginDtsCache(
 			outDir: toPosix(relative(root, resolved.outDir)),
 			format: resolved.format,
 			entry: normalizeEntry(root, resolved.entry),
-			dts: cacheable.dtsOption,
-			deps: cacheable.depsOption,
-			alias: cacheable.aliasOption,
+			options: cacheable.options,
 			tsconfigFiles: tsconfig.configFiles.map(({ path, digest }) => [
 				toPosix(relative(root, path)),
 				digest,
@@ -739,7 +1060,12 @@ export async function preparePluginDtsCache(
 			handler(_outputOptions, bundle) {
 				for (const moduleId of this.getModuleIds()) {
 					const filePath = moduleFilePath(moduleId)
-					if (!filePath || sourceSet.has(filePath) || filePath.includes(NODE_MODULES_SEGMENT)) {
+					if (
+						!filePath ||
+						sourceSet.has(filePath) ||
+						filePath.includes(NODE_MODULES_SEGMENT) ||
+						isParaglideGeneratedFile(filePath)
+					) {
 						continue
 					}
 					extraInputPaths.add(filePath)

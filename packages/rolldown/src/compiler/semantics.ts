@@ -33,6 +33,7 @@ import {
 	type WorkbenchSemanticProducerCompilation,
 	type WorkbenchSemanticLowering,
 } from '../workbench/semantic-lowering.ts'
+import { isParaglideGeneratedFile } from '../i18n/compiler.ts'
 import type { WorkbenchFederationProducerPlan } from '@pluxel/core/federation'
 
 // Inspection owns a bounded per-call read set. Builds retain their existing IO and AST cache.
@@ -348,13 +349,18 @@ export function createSemanticsPlugin(
 	let packagePlan: PackagePlan | undefined
 	let activeArtifactGeneration: ArtifactGenerationState | undefined
 
-	const mutateArtifactModuleFacts = (
+	const ambientFacts = {
+		definitionsByModule,
+		serviceDefinitionsByModule,
+		dependencyNodesByModule,
+		builtDefinitionsByModule,
+		sourceContents,
+	}
+
+	const withActiveArtifactFacts = (
 		moduleId: string,
-		mutation: (
-			definitions: Map<string, ReadonlyMap<string, PluginSemanticDefinition>>,
-			builtDefinitions: Map<string, ReadonlyMap<string, BuiltPluginDefinition>>,
-		) => void,
-		dependencyNodes?: readonly DependencyInventoryNode[],
+		fn: (facts: typeof ambientFacts, key: string) => void,
+		onlyIf?: (facts: typeof ambientFacts, key: string) => boolean,
 	): void => {
 		const key = semanticModuleKey(moduleId)
 		const generation = artifactGenerationContext.getStore()
@@ -362,36 +368,27 @@ export function createSemanticsPlugin(
 			// Async work may outlive settlement. It must never fall through into the ambient facts or
 			// a later generation merely because its original generation has already closed.
 			if (generation !== activeArtifactGeneration || generation.status !== 'active') return
-			mutation(generation.definitionsByModule, generation.builtDefinitionsByModule)
+			if (onlyIf && !onlyIf(generation, key)) return
+			fn(generation, key)
 			generation.touchedModules.add(key)
-		} else {
-			mutation(definitionsByModule, builtDefinitionsByModule)
-			artifactModuleVersions.set(key, (artifactModuleVersions.get(key) ?? 0) + 1)
+			return
 		}
-		if (dependencyNodes) {
-			const modules = generation?.dependencyNodesByModule ?? dependencyNodesByModule
-			if (dependencyNodes.length === 0) modules.delete(key)
-			else modules.set(key, dependencyNodes)
-		}
+		if (onlyIf && !onlyIf(ambientFacts, key)) return
+		fn(ambientFacts, key)
+		artifactModuleVersions.set(key, (artifactModuleVersions.get(key) ?? 0) + 1)
 	}
 
 	const currentArtifactFacts = (): Readonly<{
 		definitionsByModule: ReadonlyMap<string, ReadonlyMap<string, PluginSemanticDefinition>>
-		serviceDefinitionsByModule: Map<string, readonly ServiceSemanticDefinition[]>
+		serviceDefinitionsByModule: ReadonlyMap<string, readonly ServiceSemanticDefinition[]>
 		dependencyNodesByModule: ReadonlyMap<string, readonly DependencyInventoryNode[]>
 		builtDefinitionsByModule: ReadonlyMap<string, ReadonlyMap<string, BuiltPluginDefinition>>
-		sourceContents: Map<string, string>
+		sourceContents: ReadonlyMap<string, string>
 	}> => {
 		const generation = artifactGenerationContext.getStore()
 		return generation === activeArtifactGeneration && generation?.status === 'active'
 			? generation
-			: {
-					definitionsByModule,
-					serviceDefinitionsByModule,
-					dependencyNodesByModule,
-					builtDefinitionsByModule,
-					sourceContents,
-				}
+			: ambientFacts
 	}
 
 	const dependencyInventory = () => {
@@ -417,24 +414,45 @@ export function createSemanticsPlugin(
 		if (update) {
 			if (!update.remove()) return
 		} else currentWorkbench().remove(id)
-		if (clearSourceOverride) {
-			currentArtifactFacts().sourceContents.delete(semanticModuleKey(id))
-		}
-		currentArtifactFacts().serviceDefinitionsByModule.delete(semanticModuleKey(id))
-		mutateArtifactModuleFacts(
-			id,
-			(definitions, builtDefinitions) =>
-				clearArtifactModuleFacts(definitions, builtDefinitions, id),
-			[],
-		)
+		withActiveArtifactFacts(id, (facts, key) => {
+			if (clearSourceOverride) facts.sourceContents.delete(key)
+			facts.serviceDefinitionsByModule.delete(key)
+			clearArtifactModuleFacts(facts.definitionsByModule, facts.builtDefinitionsByModule, id)
+			facts.dependencyNodesByModule.delete(key)
+		})
 	}
 
-	const recordSourceOverride = async (id: string, code: string): Promise<void> => {
-		if (/(?:^|\/)node_modules\//.test(id)) return
-		const key = semanticModuleKey(id)
+	const recordSourceOverride = async (
+		rawId: string,
+		id: string,
+		code: string,
+		isStillCurrent?: () => boolean,
+	): Promise<void> => {
+		if (
+			rawId.startsWith('\0') ||
+			rawId.startsWith('/@id/') ||
+			!isAbsolute(id) ||
+			/(?:^|\/)node_modules\//.test(id) ||
+			/[?&](?:raw|url|worker|sharedworker)(?:&|$)/.test(rawId) ||
+			isParaglideGeneratedFile(id)
+		) {
+			return
+		}
 		const disk = await readFile(id, 'utf8').catch((): undefined => undefined)
-		if (disk !== code) currentArtifactFacts().sourceContents.set(key, code)
-		else currentArtifactFacts().sourceContents.delete(key)
+		if (isStillCurrent && !isStillCurrent()) return
+		if (disk !== undefined && disk !== code) {
+			withActiveArtifactFacts(id, (facts, key) => {
+				facts.sourceContents.set(key, code)
+			})
+		} else {
+			withActiveArtifactFacts(
+				id,
+				(facts, key) => {
+					facts.sourceContents.delete(key)
+				},
+				(facts, key) => facts.sourceContents.has(key),
+			)
+		}
 	}
 
 	const plugin: ViteCompatPlugin = {
@@ -468,11 +486,14 @@ export function createSemanticsPlugin(
 		},
 		watchChange(id, change) {
 			// Invalidate both transformed definitions and lazily read imports. Deletion also
-			// withdraws ownership; ordinary changes retain it until a successful transform.
+			// withdraws ownership; ordinary changes retain it until a successful transform, while
+			// clearing any preprocessed source override so type-only edits do not shadow disk.
 			if (change.event === 'delete') clearModule(id, undefined, true)
 			else {
 				currentWorkbench().invalidate(id)
-				mutateArtifactModuleFacts(id, () => {})
+				withActiveArtifactFacts(id, (facts, key) => {
+					facts.sourceContents.delete(key)
+				})
 			}
 		},
 		transform: {
@@ -488,7 +509,7 @@ export function createSemanticsPlugin(
 						)
 					)
 						return null
-					await recordSourceOverride(id, code)
+					await recordSourceOverride(rawId, id, code)
 					resolvedSourceSpaces ??= resolveSourceSpaces(sourceRoot, options.sourceSpaces)
 					const lowered = await lowerServiceModule({
 						code,
@@ -503,10 +524,10 @@ export function createSemanticsPlugin(
 						controlContracts: serviceControlContracts,
 						error: (message) => this.error(message),
 					})
-					currentArtifactFacts().serviceDefinitionsByModule.set(
-						semanticModuleKey(id),
-						lowered.services,
-					)
+					withActiveArtifactFacts(id, (facts, key) => {
+						if (lowered.services.length === 0) facts.serviceDefinitionsByModule.delete(key)
+						else facts.serviceDefinitionsByModule.set(key, lowered.services)
+					})
 					if (lowered.replacements.length === 0) return null
 					const output = new MagicString(code)
 					for (const replacement of lowered.replacements)
@@ -521,9 +542,9 @@ export function createSemanticsPlugin(
 					return { code: output.toString(), map: output.generateMap({ hires: true }) }
 				}
 
-				// Reserve before any asynchronous provenance/resolution work, not just collect().
-				await recordSourceOverride(id, code)
+				// Reserve before any asynchronous disk/provenance/resolution work, not just collect().
 				const update = currentWorkbench().beginUpdate(id)
+				await recordSourceOverride(rawId, id, code, update.isCurrent)
 				const mightContainBuiltFacts = code.includes('__setPluginDefinition')
 				// Installed JavaScript may carry our compiled ABI. Observe those exact facts without
 				// treating ordinary dependency source as a Plugin authoring compilation.
@@ -537,18 +558,17 @@ export function createSemanticsPlugin(
 				if (mightContainBuiltFacts) {
 					const builtDefinitions = extractPreloweredDefinitions(ast)
 					if (builtDefinitions.size > 0) {
-						update.remove()
-						mutateArtifactModuleFacts(
-							id,
-							(definitions, currentBuiltDefinitions) =>
-								replaceBuiltModuleDefinitions(
-									definitions,
-									currentBuiltDefinitions,
-									id,
-									builtDefinitions,
-								),
-							[],
-						)
+						if (!update.remove()) return null
+						withActiveArtifactFacts(id, (facts, key) => {
+							facts.serviceDefinitionsByModule.delete(key)
+							replaceBuiltModuleDefinitions(
+								facts.definitionsByModule,
+								facts.builtDefinitionsByModule,
+								id,
+								builtDefinitions,
+							)
+							facts.dependencyNodesByModule.delete(key)
+						})
 						return null
 					}
 				}
@@ -592,10 +612,6 @@ export function createSemanticsPlugin(
 						return resolved?.id ? stripQuery(resolved.id) : undefined
 					},
 				})
-				currentArtifactFacts().serviceDefinitionsByModule.set(
-					semanticModuleKey(id),
-					result.services,
-				)
 
 				const accepted = await update.collect({
 					id,
@@ -613,12 +629,18 @@ export function createSemanticsPlugin(
 					},
 				})
 				if (!accepted) return result.code === code ? null : { code: result.code, map: result.map }
-				mutateArtifactModuleFacts(
-					id,
-					(definitions, builtDefinitions) =>
-						replaceSourceModuleDefinitions(definitions, builtDefinitions, id, result.definitions),
-					result.dependencyInventory,
-				)
+				withActiveArtifactFacts(id, (facts, key) => {
+					if (result.services.length === 0) facts.serviceDefinitionsByModule.delete(key)
+					else facts.serviceDefinitionsByModule.set(key, result.services)
+					replaceSourceModuleDefinitions(
+						facts.definitionsByModule,
+						facts.builtDefinitionsByModule,
+						id,
+						result.definitions,
+					)
+					if (result.dependencyInventory.length === 0) facts.dependencyNodesByModule.delete(key)
+					else facts.dependencyNodesByModule.set(key, result.dependencyInventory)
+				})
 				if (result.requiredSources.size > 0) {
 					requiredImports.set(id, result.requiredSources)
 					requiredImports.set(rawId, result.requiredSources)

@@ -93,9 +93,19 @@ export function pluxelTaskCache(
 	}
 }
 
+/** Cached Paraglide i18n preparation task (`pluxel i18n`) for packages with `project.inlang`. */
+export function pluxelI18nTask(options: { workspaceBase?: boolean } = {}): ViteTask {
+	return {
+		command: 'pluxel i18n',
+		cache: pluxelTaskCache({ output: ['.pluxel/i18n/**'] }, options),
+	}
+}
+
 export type PluxelPluginTaskOptions = Readonly<{
 	/** Command for `compile`. @defaultValue 'pluxel build' */
 	buildCommand?: string
+	/** Generate and cache `.pluxel/i18n/**` via `prepare-i18n` before build/test/typecheck. */
+	i18n?: boolean
 	/** Additional tasks that must finish before `check-tests` runs. */
 	testPrerequisites?: readonly string[]
 	/**
@@ -112,15 +122,18 @@ export function definePluxelPluginTasks(
 	options: PluxelPluginTaskOptions = {},
 ): Record<string, ViteTask> {
 	const buildOutput = options.buildOutput ?? ['dist/**', 'web/dist/**']
+	const i18nDeps: NonNullable<ViteTask['dependsOn']> = options.i18n ? ['prepare-i18n'] : []
+	const baseDeps: NonNullable<ViteTask['dependsOn']> = [...i18nDeps, ...DEPENDENCY_BUILDS]
 	const testDeps: NonNullable<ViteTask['dependsOn']> = [
-		...DEPENDENCY_BUILDS,
+		...baseDeps,
 		...(options.testDependsOnSelfCompile ? ['compile'] : []),
 		...(options.testPrerequisites ?? []),
 	]
 	return {
+		...(options.i18n ? { 'prepare-i18n': pluxelI18nTask() } : {}),
 		compile: {
 			command: options.buildCommand ?? 'pluxel build',
-			dependsOn: DEPENDENCY_BUILDS,
+			dependsOn: baseDeps,
 			cache: pluxelTaskCache({ output: buildOutput }),
 		},
 		'check-tests': {
@@ -130,7 +143,7 @@ export function definePluxelPluginTasks(
 		},
 		'check-types': {
 			command: 'tsc --noEmit --pretty false',
-			dependsOn: DEPENDENCY_BUILDS,
+			dependsOn: baseDeps,
 			cache: pluxelTaskCache(),
 		},
 	}
@@ -140,6 +153,8 @@ export type PluxelStandalonePluginConfigOptions = Readonly<{
 	fmt?: VitePlusConfig['fmt']
 	lint?: OxlintConfig
 	pack?: VitePlusConfig['pack']
+	/** Generate and cache `.pluxel/i18n/**` via `prepare-i18n` before build/test/typecheck. */
+	i18n?: boolean
 	/** Set true only if this package's tests consume compiled `dist/` outputs instead of source. */
 	testDependsOnSelfCompile?: boolean
 }>
@@ -155,6 +170,8 @@ export function definePluxelStandalonePluginConfig(
 	options: PluxelStandalonePluginConfigOptions = {},
 ): VitePlusConfig {
 	const lintConfig = options.lint ?? definePluxelOxlintConfig()
+	const i18nDeps = options.i18n ? ['prepare-i18n'] : []
+	const testDeps = [...i18nDeps, ...(options.testDependsOnSelfCompile ? ['compile'] : [])]
 	return {
 		...(options.fmt ? { fmt: options.fmt } : {}),
 		...(options.pack ? { pack: options.pack } : {}),
@@ -165,23 +182,26 @@ export function definePluxelStandalonePluginConfig(
 		run: {
 			cache: { scripts: false, tasks: true },
 			tasks: {
+				...(options.i18n ? { 'prepare-i18n': pluxelI18nTask({ workspaceBase: false }) } : {}),
 				compile: {
 					command: 'pluxel build',
+					...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
 					cache: pluxelTaskCache({ output: ['dist/**'] }, { workspaceBase: false }),
 				},
 				'check-tests': {
 					command: 'vp test run',
-					...(options.testDependsOnSelfCompile ? { dependsOn: ['compile'] } : {}),
+					...(testDeps.length > 0 ? { dependsOn: testDeps } : {}),
 					cache: pluxelTaskCache({}, { workspaceBase: false }),
 				},
 				'check-types': {
 					command: 'tsc --noEmit --pretty false',
+					...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
 					cache: pluxelTaskCache({}, { workspaceBase: false }),
 				},
 				// `compile` already runs `lintPluginPackage` and emits `dist/control/index.d.mts`.
 				'verify:checks': {
 					command: 'vp fmt --check && vp lint --type-aware --type-check',
-					dependsOn: ['compile'],
+					dependsOn: ['compile', ...i18nDeps],
 					cache: false,
 				},
 				'governance:check': { command: 'pluxel workspace doctor', cache: false },
@@ -213,6 +233,19 @@ export async function workspaceTestTasks(root: string): Promise<string[]> {
 				? 'check-tests'
 				: 'test'
 		tasks.push(`${name}#${task}`)
+	}
+	return tasks
+}
+
+/** Select `prepare-i18n` tasks for every workspace member declaring `project.inlang/settings.json`. */
+export async function workspaceI18nTasks(root: string): Promise<string[]> {
+	const tasks: string[] = []
+	for (const { dir, manifest } of workspaceMembers(await loadWorkspaceInfo(root))) {
+		if (!existsSync(join(dir, 'project.inlang', 'settings.json'))) continue
+		if (!manifest.name) {
+			throw new Error(`Missing package name for i18n project in ${dir}/package.json`)
+		}
+		tasks.push(`${manifest.name}#prepare-i18n`)
 	}
 	return tasks
 }

@@ -239,6 +239,7 @@ export type WorkbenchSemanticLowering = Readonly<{
 	invalidate(id?: string): void
 	remove(id: string): void
 	beginUpdate(id: string): Readonly<{
+		isCurrent(): boolean
 		collect(input: WorkbenchSemanticModuleInput): Promise<boolean>
 		remove(): boolean
 	}>
@@ -350,6 +351,7 @@ function createWorkbenchModuleStore(
 		const token = Symbol()
 		collecting.set(id, token)
 		return Object.freeze({
+			isCurrent: () => collecting.get(id) === token,
 			collect: (input: WorkbenchSemanticModuleInput) => collect(input, token),
 			remove: () => {
 				if (collecting.get(id) !== token) return false

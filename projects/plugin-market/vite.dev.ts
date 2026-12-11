@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { pluxelVite } from '@pluxel/rolldown/vite'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite-plus'
 
 const root = import.meta.dirname
 export default defineConfig({
