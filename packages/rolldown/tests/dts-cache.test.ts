@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { resolve } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { pluginPackage } from '../src/index'
+import { build } from 'vite-plus/pack'
+import { definePluxelPluginPack, pluginPackage } from '../src/index'
 import { runWithTsdown } from '../src/internal-cli'
 import { PLUXEL_PARAGLIDE_SETTINGS } from '../src/i18n/compiler'
 import { resolveBuildContext } from '../src/tsdown/config'
@@ -636,5 +637,312 @@ export class I18nDtsFixturePlugin extends BasePlugin {}
 		const updatedDts = await readFile(dtsOutputPath, 'utf8')
 		expect(updatedDts).toContain('count:')
 		expect(updatedDts).not.toContain('name:')
+	}, 60_000)
+
+	it('bypasses DTS cache for custom user plugins and invalidates on paths aliases and hoisted @types', async () => {
+		await using fixture = await createDiskFixture({
+			...coreFixtureFiles(),
+			'node_modules/@types/demo-ambient/package.json': JSON.stringify({
+				name: '@types/demo-ambient',
+				version: '1.0.0',
+			}),
+			'node_modules/@types/demo-ambient/index.d.ts': 'declare global { type DemoAmbient = 1 }\n',
+			'package.json': JSON.stringify({
+				name: 'pluxel-plugin-custom-dts-fixture',
+				version: '1.0.0',
+				type: 'module',
+				types: './dist/index.d.mts',
+				peerDependencies: { '@pluxel/core': '^1.1.0' },
+			}),
+			'tsconfig.json': JSON.stringify({
+				compilerOptions: {
+					target: 'ES2023',
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					paths: {
+						'@extra/*': ['./extra/*'],
+					},
+				},
+				include: ['src'],
+			}),
+			'extra/types.ts': 'export interface ExtraShape { version: 1 }\n',
+			'src/index.ts': "export type { ExtraShape } from '@extra/types'\n",
+		})
+
+		const ownedPlugin = { name: 'pluxel:plugin-package' }
+		const baseResolved = {
+			watch: false,
+			format: 'es',
+			dts: true,
+			tsconfig: './tsconfig.json',
+			outDir: resolve(fixture.path, 'dist'),
+			entry: { index: 'src/index.ts' },
+			plugins: [ownedPlugin],
+		} as unknown as Parameters<typeof preparePluginDtsCache>[0]['resolved']
+
+		// Custom user plugin or fromVite must bypass the DTS cache.
+		expect(
+			await preparePluginDtsCache({
+				root: fixture.path,
+				packageJsonPath: resolve(fixture.path, 'package.json'),
+				resolved: {
+					...baseResolved,
+					plugins: [ownedPlugin, { name: 'user:custom-codegen' }],
+				} as typeof baseResolved,
+				ownedPlugins: new Set([ownedPlugin]),
+			}),
+		).toBeUndefined()
+		expect(
+			await preparePluginDtsCache({
+				root: fixture.path,
+				packageJsonPath: resolve(fixture.path, 'package.json'),
+				resolved: { ...baseResolved, fromVite: true } as typeof baseResolved,
+				ownedPlugins: new Set([ownedPlugin]),
+			}),
+		).toBeUndefined()
+
+		const initial = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		expect(initial).toBeDefined()
+
+		// Updating a tsconfig paths alias target outside `include` must invalidate the key.
+		await writeFile(
+			resolve(fixture.path, 'extra/types.ts'),
+			'export interface ExtraShape { version: 2 }\n',
+			'utf8',
+		)
+		const afterPathAliasEdit = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		expect(afterPathAliasEdit?.key).not.toBe(initial?.key)
+
+		// Updating a hoisted @types package (not declared in package.json) must invalidate the key.
+		await writeFile(
+			resolve(fixture.path, 'node_modules/@types/demo-ambient/package.json'),
+			JSON.stringify({ name: '@types/demo-ambient', version: '2.0.0' }),
+			'utf8',
+		)
+		const afterAmbientTypesEdit = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		expect(afterAmbientTypesEdit?.key).not.toBe(afterPathAliasEdit?.key)
+
+		// Framework workspace deps exposing `@pluxel/source` must NOT invalidate plugin DTS cache on src-only edits
+		// when the plugin's tsconfig uses `customConditions: ['@pluxel/hmr']`.
+		await mkdir(resolve(fixture.path, 'framework-dep/src'), { recursive: true })
+		await mkdir(resolve(fixture.path, 'framework-dep/dist'), { recursive: true })
+		await writeFile(
+			resolve(fixture.path, 'framework-dep/package.json'),
+			JSON.stringify({
+				name: '@acme/framework-dep',
+				version: '1.0.0',
+				exports: {
+					'.': {
+						'@pluxel/source': './src/index.ts',
+						types: './dist/index.d.mts',
+						default: './dist/index.mjs',
+					},
+				},
+			}),
+			'utf8',
+		)
+		await writeFile(
+			resolve(fixture.path, 'framework-dep/src/index.ts'),
+			'export const impl = 1\n',
+			'utf8',
+		)
+		await writeFile(
+			resolve(fixture.path, 'framework-dep/dist/index.d.mts'),
+			'export declare const impl: number\n',
+			'utf8',
+		)
+		await mkdir(resolve(fixture.path, 'node_modules/@acme'), { recursive: true })
+		await symlink(
+			resolve(fixture.path, 'framework-dep'),
+			resolve(fixture.path, 'node_modules/@acme/framework-dep'),
+			'junction',
+		)
+		await writeFile(
+			resolve(fixture.path, 'package.json'),
+			JSON.stringify({
+				name: 'pluxel-plugin-custom-dts-fixture',
+				version: '1.0.0',
+				type: 'module',
+				types: './dist/index.d.mts',
+				peerDependencies: { '@pluxel/core': '^1.1.0', '@acme/framework-dep': '^1.0.0' },
+			}),
+			'utf8',
+		)
+		await writeFile(
+			resolve(fixture.path, 'tsconfig.json'),
+			JSON.stringify({
+				compilerOptions: {
+					target: 'ES2023',
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					customConditions: ['@pluxel/hmr'],
+					paths: { '@extra/*': ['./extra/*'] },
+				},
+				include: ['src'],
+			}),
+			'utf8',
+		)
+		const beforeFrameworkSrcEdit = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		await writeFile(
+			resolve(fixture.path, 'framework-dep/src/index.ts'),
+			'export const impl = 2\n',
+			'utf8',
+		)
+		const afterFrameworkSrcEdit = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		expect(afterFrameworkSrcEdit?.key).toBe(beforeFrameworkSrcEdit?.key)
+
+		await writeFile(
+			resolve(fixture.path, 'framework-dep/dist/index.d.mts'),
+			'export declare const impl: string\n',
+			'utf8',
+		)
+		const afterFrameworkDtsEdit = await preparePluginDtsCache({
+			root: fixture.path,
+			packageJsonPath: resolve(fixture.path, 'package.json'),
+			resolved: baseResolved,
+			ownedPlugins: new Set([ownedPlugin]),
+		})
+		expect(afterFrameworkDtsEdit?.key).not.toBe(beforeFrameworkSrcEdit?.key)
+	})
+
+	it('honors tsconfig emitDecoratorMetadata and explicit transform overrides in direct definePluxelPluginPack builds', async () => {
+		await using fixture = await createDiskFixture({
+			...coreFixtureFiles(),
+			'package.json': JSON.stringify(
+				{
+					name: 'pluxel-plugin-decorator-metadata-fixture',
+					version: '1.0.0',
+					type: 'module',
+					exports: {
+						'.': {
+							'@pluxel/hmr': './src/index.ts',
+							default: './dist/index.mjs',
+						},
+					},
+					peerDependencies: { '@pluxel/core': '^1.1.0' },
+					pluxel: {
+						artifactRoot: 'dist',
+						nodeArtifacts: true,
+						workbenchArtifacts: false,
+					},
+				},
+				null,
+				2,
+			),
+			'tsconfig.json': JSON.stringify(
+				{
+					compilerOptions: {
+						target: 'ES2023',
+						module: 'ESNext',
+						moduleResolution: 'bundler',
+						strict: true,
+						noEmit: true,
+						skipLibCheck: true,
+						experimentalDecorators: true,
+						emitDecoratorMetadata: true,
+					},
+					include: ['src'],
+				},
+				null,
+				2,
+			),
+			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
+
+function Mark(): ClassDecorator {
+	return () => {}
+}
+
+class Token {}
+
+@Mark()
+export class DecoratedHelper {
+	constructor(public token: Token) {}
+}
+
+@Plugin({ displayName: 'Decorator Metadata Fixture' })
+export class DecoratorMetadataPlugin extends BasePlugin {}
+`,
+		})
+
+		// Direct tsdown build via definePluxelPluginPack (without pluxel CLI wrapper) runs pluginPackage()
+		// and inherits emitDecoratorMetadata: true from tsconfig.json without redundant conflict warnings.
+		const inheritedConflicts: string[] = []
+		await build({
+			config: false,
+			cwd: fixture.path,
+			...definePluxelPluginPack({
+				entry: { index: 'src/index.ts' },
+				dts: false,
+				minify: false,
+				inputOptions: {
+					onLog(level, log, defaultHandler) {
+						if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
+							inheritedConflicts.push(log.message)
+						}
+						defaultHandler(level, log)
+					},
+				},
+				pluxel: { root: fixture.path, log: () => {}, workbench: false },
+			}),
+		})
+		const inheritedJs = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
+		expect(inheritedJs).toContain('design:paramtypes')
+		expect(inheritedJs).toContain('__setPluginDefinition')
+		expect(inheritedConflicts).toEqual([])
+
+		// Explicit inputOptions.transform.decorator.emitDecoratorMetadata: false overrides tsconfig.json
+		// and preserves the real conflict warning for emitDecoratorMetadata while still suppressing experimentalDecorators.
+		const overrideConflicts: string[] = []
+		await build({
+			config: false,
+			cwd: fixture.path,
+			...definePluxelPluginPack({
+				entry: { index: 'src/index.ts' },
+				dts: false,
+				minify: false,
+				inputOptions: {
+					transform: {
+						decorator: { emitDecoratorMetadata: false },
+					},
+					onLog(level, log, defaultHandler) {
+						if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
+							overrideConflicts.push(log.message)
+						}
+						defaultHandler(level, log)
+					},
+				},
+				pluxel: { root: fixture.path, log: () => {}, workbench: false },
+			}),
+		})
+		const overriddenJs = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
+		expect(overriddenJs).not.toContain('design:paramtypes')
+		expect(overriddenJs).toContain('__setPluginDefinition')
+		expect(overrideConflicts).toHaveLength(1)
+		expect(overrideConflicts[0]).toContain('compilerOptions.emitDecoratorMetadata')
 	}, 60_000)
 })

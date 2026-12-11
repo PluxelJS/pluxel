@@ -101,7 +101,7 @@ vp exec pluxel lint --fix
 
 ## 构建与发布检查清单
 
-需要直接定制 tsdown 时，推荐从 `@pluxel/rolldown` 使用 `definePluxelPluginPack` 预设；需要手动装配插件列表时，从同一个包根使用 `pluginPackage()`。它与 CLI 执行相同的预检、目标审计、内容寻址 DTS 缓存和制品声明核对。
+需要直接定制 tsdown 时，推荐从 `@pluxel/rolldown` 使用 `definePluxelPluginPack` 预设；它保留所有原生 `vite-plus/pack` 字段，自动挂载 `pluginPackage()`（支持通过 `pluxel` 命名空间传入 `lint`、`workbench` 等包构建选项），使 `pluxel build` 与直接 `vp pack` 执行相同的预检、目标审计、内容寻址 DTS 缓存和制品声明核对。需要精细控制插件顺序时，也可直接在 `plugins` 中显式放置 `pluginPackage()`。
 
 ```ts
 import { definePluxelPluginPack } from '@pluxel/rolldown'
@@ -115,7 +115,7 @@ export default defineConfig(
 )
 ```
 
-独立发布插件默认通过 `tsconfig.build.json`（排除测试与独立 `src/ui/` 目录）产出 `dist/index.d.mts`，并在 `package.json` 的 `exports["."]` 与 `publishConfig.exports["."]` 显式声明 `types`。若插件的 `tsconfig.build.json` 开启 `isolatedDeclarations: true`，构建自动切到进程内 Oxc 生成器；未开启时由 `pluxel build` 自动缓存 `.pluxel/plugin-artifacts/dts/`，仅修改 UI 或测试文件时直接复用缓存声明。仅在同工作区源码消费的私有插件可显式传 `dts: false`。
+插件可以自由定制 `tsconfig.json` / `tsconfig.build.json`（包括 `emitDecoratorMetadata: true`、`jsx`、`paths` 等，工具链仅固定 `legacy: true` 装饰器不变量并保留用户的 `inputOptions.transform` 覆盖）以及自定义 Rolldown 插件（附加自定义插件时自动旁路 DTS 缓存以保证正确性）。独立发布插件模板通过 `tsconfig.build.json`（排除测试与独立 `src/ui/` 目录）产出 `dist/index.d.mts`，并在 `package.json` 的 `exports["."]` 与 `publishConfig.exports["."]` 显式声明 `types`。若插件的 `tsconfig.build.json` 开启 `isolatedDeclarations: true`，构建自动切到进程内 Oxc 生成器；未开启时自动缓存 `.pluxel/plugin-artifacts/dts/`，仅修改 UI 或测试文件时直接复用缓存声明。仅在同工作区源码消费的私有插件可显式传 `dts: false`。
 
 预检失败会保留旧输出。构建过程中的输出审计或写入后核对失败时，按报告的文件和阶段修复。watch 启动时执行完整预检，后续重算目标依赖并检查重新编译的模块。打包前用一次普通构建确认整个交付范围。
 

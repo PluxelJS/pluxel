@@ -1,5 +1,6 @@
 export declare const repositoryRoot: string
 export declare const officialPluginsRepository: string
+export declare const nativeConsumerPackages: Set<string>
 export declare function rootWorkspaceDependencyErrors(manifest: any, packages: any): string[]
 export declare function isPublishablePackage({
 	kind,

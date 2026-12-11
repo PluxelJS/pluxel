@@ -1,8 +1,9 @@
-import { globSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineConfig, type UserConfig } from 'vite-plus'
 import lint from './oxlint.config'
 import fmt from './oxfmt.config'
-import { repositoryPackages } from './scripts/repository-packages.mjs'
+import { nativeConsumerPackages, repositoryPackages } from './scripts/repository-packages.mjs'
 
 type Task = Exclude<NonNullable<NonNullable<UserConfig['run']>['tasks']>[string], string | string[]>
 
@@ -10,12 +11,7 @@ export default defineConfig(() => {
 	const packages = repositoryPackages.filter(({ kind }) => kind !== 'root')
 	// These tasks compile Typst's native binding or consume it in a full application.
 	// Keep their complete build/test/typecheck path in workspace:verify for local use.
-	const nativeConsumers = new Set([
-		'@pluxel/plugin-typst',
-		'@pluxel/plugin-takumi-markdown',
-		'@pluxel/plugins-host',
-		'@pluxel-example/typst-agent-workspace',
-	])
+	const nativeConsumers = nativeConsumerPackages
 	const ciPackages = packages.filter(({ manifest }) => !nativeConsumers.has(manifest.name))
 	const ciPlugins = ciPackages.filter(({ kind }) => kind === 'plugin')
 	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
@@ -26,7 +22,15 @@ export default defineConfig(() => {
 		globSync('**/*.typecheck.{ts,tsx,mts,cts}', {
 			cwd: pkg.packageRoot,
 			exclude: ['**/node_modules/**', '**/dist/**'],
+		}).length > 0 ||
+		globSync('tsconfig.*.json', {
+			cwd: pkg.packageRoot,
+			exclude: ['tsconfig.build.json', '**/node_modules/**', '**/dist/**'],
 		}).length > 0
+	const i18nPrepDeps = (selected: typeof packages) =>
+		selected
+			.filter(({ packageRoot }) => existsSync(resolve(packageRoot, 'project.inlang/settings.json')))
+			.map(({ manifest }) => `${manifest.name}#prepare-i18n`)
 	const supplementalTypecheckDeps = (selected: typeof packages) =>
 		selected
 			.filter((pkg) => pkg.manifest.scripts?.typecheck && requiresSupplementalTypecheck(pkg))
@@ -67,9 +71,7 @@ export default defineConfig(() => {
 			tasks[`${scope}:${script}`] = {
 				command:
 					script === 'build'
-						? scope === 'plugins'
-							? 'node scripts/check-source-declarations.mjs'
-							: 'node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs'
+						? `node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs --scope ${scope}`
 						: script === 'typecheck' && scope !== 'plugins'
 							? 'tsc --noEmit --pretty false -p scripts/tsconfig.json'
 							: [],
@@ -94,7 +96,7 @@ export default defineConfig(() => {
 		},
 		'governance:check': {
 			command:
-				'vp test run --dir scripts repository-packages.test.mjs prepare-npm-publishing.test.mjs check-source-declarations.test.mjs vite-tasks.test.mjs && node scripts/check-repository-governance.mjs',
+				'vp test run --dir scripts repository-packages.test.mjs prepare-npm-publishing.test.mjs check-source-declarations.test.mjs check-emitted-declarations.test.mjs vite-tasks.test.mjs && node scripts/check-repository-governance.mjs',
 			dependsOn: ['catalog:check'],
 			cache: false,
 		},
@@ -136,7 +138,7 @@ export default defineConfig(() => {
 				'pluxel-docs#prepare:docs',
 				'@pluxel/plugins-host#compile-report-card-css',
 				'@pluxel-example/host-wxt#prepare',
-				'@pluxel/plugin-permissions#prepare-i18n',
+				...i18nPrepDeps(packages),
 			],
 			cache: false,
 		},
@@ -170,7 +172,7 @@ export default defineConfig(() => {
 					.map(({ manifest }) => `${manifest.name}#compile`),
 				'pluxel-docs#prepare:docs',
 				'@pluxel-example/host-wxt#prepare',
-				'@pluxel/plugin-permissions#prepare-i18n',
+				...i18nPrepDeps(ciPackages),
 			],
 			cache: false,
 		},
@@ -204,7 +206,7 @@ export default defineConfig(() => {
 		},
 		'plugins:checks': {
 			command: `vp fmt --check plugins && vp lint --type-aware --type-check plugins ${nativeIgnoreFlags}`,
-			dependsOn: ['plugins:build', '@pluxel/plugin-permissions#prepare-i18n'],
+			dependsOn: ['plugins:build', ...i18nPrepDeps(ciPlugins)],
 			cache: false,
 		},
 		'plugins:ci': {

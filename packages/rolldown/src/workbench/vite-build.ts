@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { federation, type ModuleFederationOptions } from '@module-federation/vite'
@@ -143,10 +144,11 @@ async function writeDtsTsConfig(options: WorkbenchViteBuildOptions): Promise<str
 		resolve(nodeModulesDir, 'typescript'),
 		process.platform === 'win32' ? 'junction' : 'dir',
 	)
+	const producerTsconfig = resolve(options.producerRoot, 'tsconfig.json')
 	await writeFile(
 		path,
 		`${JSON.stringify({
-			extends: resolve(options.producerRoot, 'tsconfig.json'),
+			...(existsSync(producerTsconfig) ? { extends: producerTsconfig } : {}),
 			compilerOptions: {
 				allowImportingTsExtensions: true,
 				// TypeScript 7 requires an emit-safe companion for .ts imports. DTS generation must

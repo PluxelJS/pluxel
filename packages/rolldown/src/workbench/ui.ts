@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import {
 	WORKBENCH_FEDERATION_BUILD_CONTRACT_VERSION,
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
@@ -10,6 +12,7 @@ import {
 	type WorkbenchFederationTypeAssetPolicy,
 } from '@pluxel/core/federation'
 import { dirname, isAbsolute, relative, resolve } from 'pathe'
+import { findNearestTsconfig, loadEffectiveTsconfig } from '../typescript/tsconfig.ts'
 import {
 	assertWorkbenchFederationProducerCompatibility,
 	resolveWorkbenchFederationBridgeEntry,
@@ -71,6 +74,28 @@ export type WorkbenchFederationProducerBuild = Readonly<{
 
 const PRODUCER_STAMP_FILE = 'pluxel-producer.json'
 const WORKBENCH_ARTIFACT_CACHE_KEEP = 3
+const requireFromHere = createRequire(import.meta.url)
+let cachedWorkbenchToolVersions: string | undefined
+
+function workbenchToolVersions(): string {
+	if (cachedWorkbenchToolVersions !== undefined) return cachedWorkbenchToolVersions
+	const readVersion = (specifier: string): string => {
+		try {
+			const pkgPath = requireFromHere.resolve(`${specifier}/package.json`)
+			const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown }
+			return typeof parsed.version === 'string' ? parsed.version : 'unknown'
+		} catch {
+			return 'unknown'
+		}
+	}
+	cachedWorkbenchToolVersions = JSON.stringify({
+		vite: readVersion('vite'),
+		typescript: readVersion('typescript'),
+		moduleFederationVite: readVersion('@module-federation/vite'),
+	})
+	return cachedWorkbenchToolVersions
+}
+
 type ProducerStamp = Readonly<{
 	profile: typeof WORKBENCH_PROFILE_VERSION
 	buildContract: typeof WORKBENCH_FEDERATION_BUILD_CONTRACT_VERSION
@@ -79,6 +104,8 @@ type ProducerStamp = Readonly<{
 	buildRevision: string
 	exposes: readonly string[]
 	compatibilitySignature: string
+	minify: boolean
+	sourcemap: boolean
 	typeAssets?: WorkbenchFederationTypeAssetPolicy
 }>
 
@@ -101,8 +128,22 @@ export async function buildWorkbenchFederationProducer(
 		compatibilitySignature,
 	})
 
+	const minify = options.minify ?? true
+	const sourcemap = options.sourcemap ?? false
+	const declarationRoot = commonDirectory(root, applicationRoot)
+
 	return runWorkbenchOutputTransaction(outDir, async () => {
-		if (await isCommittedRevision(outDir, plan, resolvedShared, options.packageMode, typeAssets)) {
+		if (
+			await isCommittedRevision(
+				outDir,
+				plan,
+				resolvedShared,
+				options.packageMode,
+				typeAssets,
+				minify,
+				sourcemap,
+			)
+		) {
 			return result
 		}
 		if (await exists(outDir)) {
@@ -112,41 +153,56 @@ export async function buildWorkbenchFederationProducer(
 		}
 
 		if (options.artifactCacheDir) {
-			const cachedDir = resolveArtifactCacheDir(
-				root,
-				options.artifactCacheDir,
-				plan,
-				compatibilitySignature,
-				options,
-				typeAssets,
-			)
-			await runWorkbenchOutputTransaction(cachedDir, async () => {
-				if (
-					await isCommittedRevision(
-						cachedDir,
-						plan,
-						resolvedShared,
-						options.packageMode,
-						typeAssets,
-					)
-				) {
-					return
-				}
-				await rm(cachedDir, { recursive: true, force: true })
-				await buildAndCommitProducer({
+			const nearestTsconfig = findNearestTsconfig(root)
+			const tsconfig = nearestTsconfig ? await loadEffectiveTsconfig(nearestTsconfig) : undefined
+			// If a tsconfig exists on disk but fails to load/extend, bypass persistent artifact caching safely.
+			if (!nearestTsconfig || tsconfig) {
+				const tsconfigFiles = tsconfig?.configFiles.map(({ path, digest }): [string, string] => [
+					relative(root, path),
+					digest,
+				])
+				const cachedDir = resolveArtifactCacheDir(
 					root,
-					applicationRoot,
+					declarationRoot,
+					options.artifactCacheDir,
 					plan,
+					compatibilitySignature,
 					options,
 					typeAssets,
-					resolvedShared,
-					compatibilitySignature,
-					targetDir: cachedDir,
+					minify,
+					sourcemap,
+					tsconfigFiles,
+				)
+				await runWorkbenchOutputTransaction(cachedDir, async () => {
+					if (
+						await isCommittedRevision(
+							cachedDir,
+							plan,
+							resolvedShared,
+							options.packageMode,
+							typeAssets,
+							minify,
+							sourcemap,
+						)
+					) {
+						return
+					}
+					await rm(cachedDir, { recursive: true, force: true })
+					await buildAndCommitProducer({
+						root,
+						applicationRoot,
+						plan,
+						options,
+						typeAssets,
+						resolvedShared,
+						compatibilitySignature,
+						targetDir: cachedDir,
+					})
 				})
-			})
-			await copyAndCommitProducer(cachedDir, outDir)
-			await pruneArtifactCache(dirname(cachedDir), cachedDir)
-			return result
+				await copyAndCommitProducer(cachedDir, outDir)
+				await pruneArtifactCache(dirname(cachedDir), cachedDir)
+				return result
+			}
 		}
 
 		await buildAndCommitProducer({
@@ -223,7 +279,16 @@ async function buildAndCommitProducer(params: {
 		}
 		await writeFile(
 			resolve(candidateDir, PRODUCER_STAMP_FILE),
-			`${JSON.stringify(createStamp(plan, compatibilitySignature, options.packageMode, typeAssets))}\n`,
+			`${JSON.stringify(
+				createStamp(
+					plan,
+					compatibilitySignature,
+					options.packageMode,
+					typeAssets,
+					options.minify ?? true,
+					options.sourcemap ?? false,
+				),
+			)}\n`,
 			'utf-8',
 		)
 		await mkdir(dirname(targetDir), { recursive: true })
@@ -250,18 +315,30 @@ async function copyAndCommitProducer(sourceDir: string, targetDir: string): Prom
 
 function resolveArtifactCacheDir(
 	root: string,
+	declarationRoot: string,
 	artifactCacheDir: string,
 	plan: WorkbenchFederationProducerPlan,
 	compatibilitySignature: string,
 	options: BuildWorkbenchFederationProducerOptions,
 	typeAssets: WorkbenchFederationTypeAssetPolicy,
+	minify: boolean,
+	sourcemap: boolean,
+	tsconfigFiles?: Array<[string, string]>,
 ): string {
 	const digest = createHash('sha256')
 		.update(
 			JSON.stringify({
-				...createStamp(plan, compatibilitySignature, options.packageMode, typeAssets),
-				minify: options.minify ?? true,
-				sourcemap: options.sourcemap ?? false,
+				...createStamp(
+					plan,
+					compatibilitySignature,
+					options.packageMode,
+					typeAssets,
+					minify,
+					sourcemap,
+				),
+				tools: workbenchToolVersions(),
+				declarationOffset: relative(declarationRoot, root),
+				tsconfigFiles: tsconfigFiles ?? null,
 				i18n: (options.i18n ?? [])
 					.map(({ packageRoot, fingerprint }) => [packageRoot, fingerprint])
 					.sort(([left], [right]) => left.localeCompare(right)),
@@ -307,6 +384,8 @@ async function isCommittedRevision(
 	shared: ResolvedFederationShared,
 	packageMode: BuildWorkbenchFederationProducerOptions['packageMode'],
 	typeAssets: WorkbenchFederationTypeAssetPolicy,
+	minify: boolean,
+	sourcemap: boolean,
 ): Promise<boolean> {
 	let stamp: ProducerStamp
 	try {
@@ -318,7 +397,7 @@ async function isCommittedRevision(
 	}
 	if (
 		JSON.stringify(stamp) !==
-		JSON.stringify(createStamp(plan, shared.signature, packageMode, typeAssets))
+		JSON.stringify(createStamp(plan, shared.signature, packageMode, typeAssets, minify, sourcemap))
 	) {
 		return false
 	}
@@ -335,6 +414,8 @@ function createStamp(
 	compatibilitySignature: string,
 	packageMode: BuildWorkbenchFederationProducerOptions['packageMode'],
 	typeAssets: WorkbenchFederationTypeAssetPolicy,
+	minify: boolean,
+	sourcemap: boolean,
 ): ProducerStamp {
 	return {
 		profile: WORKBENCH_PROFILE_VERSION,
@@ -344,6 +425,8 @@ function createStamp(
 		buildRevision: plan.buildRevision,
 		exposes: plan.entries.map((entry) => entry.expose),
 		compatibilitySignature,
+		minify,
+		sourcemap,
 		...(typeAssets === 'required' ? {} : { typeAssets }),
 	}
 }

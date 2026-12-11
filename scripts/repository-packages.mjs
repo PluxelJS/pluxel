@@ -5,6 +5,14 @@ import { parse } from 'yaml'
 export const repositoryRoot = resolve(import.meta.dirname, '..')
 export const officialPluginsRepository = 'https://github.com/PluxelJS/plugins'
 
+/** Packages compiling Typst native bindings or consuming them in a full app (kept out of Linux-only CI). */
+export const nativeConsumerPackages = new Set([
+	'@pluxel/plugin-typst',
+	'@pluxel/plugin-takumi-markdown',
+	'@pluxel/plugins-host',
+	'@pluxel-example/typst-agent-workspace',
+])
+
 // Explicit workspace protocols also cover vendor packages outside the release inventory.
 export function rootWorkspaceDependencyErrors(manifest, packages) {
 	const names = new Set(

@@ -6,6 +6,11 @@ import { basename, dirname, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import type { TsdownPlugin } from 'vite-plus/pack'
+import {
+	createPluginTransformOptions,
+	isRedundantDecoratorConflictLog,
+} from '../tsdown/input-options'
+import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { emitNativeDeclarations } from '../typescript/emit-declarations'
 import type { CommandSdkMember } from './sdk-types'
 
@@ -122,9 +127,10 @@ import * as contract from ${JSON.stringify(options.entry)}
 const manifest = await createCommandManifest(contract[${JSON.stringify(options.exportName)}])
 await writeFile(process.argv[2], JSON.stringify(manifest, null, 2) + '\\n')
 `
-	const [{ rolldown }, { createSemanticsPlugin }] = await Promise.all([
+	const [{ rolldown }, { createSemanticsPlugin }, tsconfigDecorators] = await Promise.all([
 		import('rolldown'),
 		import('../compiler/semantics'),
+		resolveTsconfigDecoratorOptions(options.root, options.tsconfig),
 	])
 	const bundle = await rolldown({
 		cwd: options.root,
@@ -132,12 +138,20 @@ await writeFile(process.argv[2], JSON.stringify(manifest, null, 2) + '\\n')
 		platform: 'node',
 		tsconfig: options.tsconfig,
 		resolve: { conditionNames: [...options.conditions, 'node', 'import', 'default'] },
-		transform: {
-			assumptions: { setPublicClassFields: true },
-			decorator: { legacy: true, emitDecoratorMetadata: false },
-			typescript: { removeClassFieldsWithoutInitializer: true },
-		},
+		transform: createPluginTransformOptions({
+			emitDecoratorMetadata: tsconfigDecorators.emitDecoratorMetadata,
+		}),
 		onLog(level, log, handler) {
+			if (
+				isRedundantDecoratorConflictLog(
+					level,
+					log,
+					tsconfigDecorators,
+					tsconfigDecorators.emitDecoratorMetadata,
+				)
+			) {
+				return
+			}
 			handler(log.code === 'UNRESOLVED_IMPORT' ? 'error' : level, log)
 		},
 		plugins: [

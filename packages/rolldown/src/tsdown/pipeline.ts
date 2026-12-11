@@ -11,11 +11,18 @@ import { sourceLintPlugin } from '../compiler/source-lint'
 import { controlPlugin } from '../control/plugin'
 import { i18nRolldownPlugin } from '../i18n/rolldown-plugin'
 import type { PluxelLintGroups } from '../lint/rule-set'
-import type { CompilerInputOptions } from './input-options'
+import type { TsconfigDecoratorOptions } from '../typescript/tsconfig'
+import {
+	createPluginTransformOptions,
+	isRedundantDecoratorConflictLog,
+	type CompilerInputOptions,
+} from './input-options'
 
 export type PluginBuildPipelineOptions = {
 	root: string
 	lint?: PluxelLintGroups
+	/** @internal Resolved tsconfig decorator facts used to inherit metadata emission and silence redundant conflict logs. */
+	tsconfigDecorators?: TsconfigDecoratorOptions
 	artifactBuildDir?: string
 	commandSdk?: CommandSdkOptions
 	node?: {
@@ -104,32 +111,37 @@ export function createPipeline(
 				node: options.node,
 			}),
 			...toPluginArray(options.additionalPlugins),
-			decoratorOutputGuardPlugin(),
+			decoratorOutputGuardPlugin(options.tsconfigDecorators),
 		],
 		inputOptions: {
-			transform: createPluginTransformOptions(),
+			transform: createPluginTransformOptions({
+				emitDecoratorMetadata: options.tsconfigDecorators?.emitDecoratorMetadata,
+			}),
 		},
 	}
 }
 
-function createPluginTransformOptions(): CompilerInputOptions['transform'] {
-	return {
-		assumptions: {
-			setPublicClassFields: true,
-		},
-		decorator: {
-			legacy: true,
-			emitDecoratorMetadata: false,
-		},
-		typescript: {
-			removeClassFieldsWithoutInitializer: true,
-		},
-	}
-}
-
-function decoratorOutputGuardPlugin(): Plugin {
+function decoratorOutputGuardPlugin(tsconfigDecorators?: TsconfigDecoratorOptions): Plugin {
+	let finalEmitDecoratorMetadata = tsconfigDecorators?.emitDecoratorMetadata ?? false
 	return {
 		name: 'pluxel:decorator-output-guard',
+		options: {
+			order: 'post',
+			handler(inputOptions) {
+				finalEmitDecoratorMetadata =
+					inputOptions.transform?.decorator?.emitDecoratorMetadata ??
+					tsconfigDecorators?.emitDecoratorMetadata ??
+					false
+			},
+		},
+		onLog(level, log) {
+			if (
+				isRedundantDecoratorConflictLog(level, log, tsconfigDecorators, finalEmitDecoratorMetadata)
+			) {
+				return false
+			}
+			return undefined
+		},
 		generateBundle(_, bundle) {
 			for (const item of Object.values(bundle)) {
 				if (item.type !== 'chunk') continue

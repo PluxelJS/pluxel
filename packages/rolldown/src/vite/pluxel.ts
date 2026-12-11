@@ -15,6 +15,7 @@ import {
 	type PluginSemanticsPluginOptions,
 } from '../compiler/semantics.ts'
 import { resolveLintGroups, type PluxelLintGroups } from '../lint/rule-set.ts'
+import { resolveTsconfigEmitDecoratorMetadata } from '../typescript/tsconfig.ts'
 import { findNearestPackageJson } from '../workspace/manifest.ts'
 import { isBrowserConsumerEnvironment } from './environment.ts'
 
@@ -50,8 +51,6 @@ type HostSourceOptions = Readonly<{
 	watchParaglideInputs?: (files: readonly string[]) => Promise<void>
 	onCollector(collector: PluginSemanticsCollector): void
 }>
-
-const decorator = { legacy: true, emitDecoratorMetadata: false }
 
 /** Check and compile Pluxel source in selected Vite environments. */
 export function pluxelVite(options: PluxelViteOptions = {}): Plugin[] {
@@ -103,27 +102,85 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 	let root: string
 	let packageJsonPath: string | undefined
 	let lint: PluxelLintGroups
+	let explicitEmitDecoratorMetadata: boolean | undefined
 	const configPlugin: Plugin = {
 		name: 'pluxel:config',
-		config(config) {
+		async config(config) {
+			let oxcConfig:
+				| {
+						oxc: {
+							decorator: {
+								legacy: true
+								emitDecoratorMetadata: boolean
+							}
+						}
+				  }
+				| Record<string, never> = {}
+			if (config.oxc !== false) {
+				const userDecorator = config.oxc?.decorator
+				const explicitEmit = userDecorator?.emitDecoratorMetadata
+				explicitEmitDecoratorMetadata = explicitEmit
+				const configBase = resolve(config.root ?? process.cwd())
+				const targetPackageJson = options.packageJsonPath
+					? resolve(configBase, options.packageJsonPath)
+					: undefined
+				const targetRoot = resolve(
+					configBase,
+					options.root ?? (targetPackageJson ? dirname(targetPackageJson) : '.'),
+				)
+				const viteTsconfig =
+					typeof (config as { tsconfig?: unknown }).tsconfig === 'string'
+						? resolve(configBase, (config as { tsconfig: string }).tsconfig)
+						: undefined
+				const emitDecoratorMetadata =
+					explicitEmit !== undefined
+						? explicitEmit
+						: await resolveTsconfigEmitDecoratorMetadata(targetRoot, viteTsconfig)
+				oxcConfig = {
+					oxc: {
+						decorator: {
+							...userDecorator,
+							legacy: true,
+							emitDecoratorMetadata,
+						},
+					},
+				}
+			}
 			return {
-				...(config.oxc === false ? {} : { oxc: { decorator } }),
+				...oxcConfig,
 				...(config.server?.watch === null
 					? {}
 					: { server: { watch: { ignored: ['**/.pluxel/**'] } } }),
 			}
 		},
 		async configResolved(config) {
-			// A separate Worker build inherits the parent resolved OXC options after running its
-			// config hooks. The Worker owns this resolved config and its replacement decorator options.
-			if (config.isWorker && config.oxc !== false) {
-				Object.assign(config, { oxc: { ...config.oxc, decorator } })
-			}
 			packageJsonPath = options.packageJsonPath && resolve(config.root, options.packageJsonPath)
 			root = resolve(
 				config.root,
 				options.root ?? (packageJsonPath ? dirname(packageJsonPath) : '.'),
 			)
+			// A separate Worker build inherits the parent resolved OXC options after running its
+			// config hooks. The Worker owns this resolved config and its replacement decorator options.
+			if (config.isWorker && config.oxc !== false) {
+				const existingDecorator = config.oxc?.decorator
+				const viteTsconfig =
+					typeof (config as { tsconfig?: unknown }).tsconfig === 'string'
+						? resolve(config.root, (config as { tsconfig: string }).tsconfig)
+						: undefined
+				const emitDecoratorMetadata =
+					explicitEmitDecoratorMetadata ??
+					(await resolveTsconfigEmitDecoratorMetadata(root, viteTsconfig))
+				Object.assign(config, {
+					oxc: {
+						...config.oxc,
+						decorator: {
+							...existingDecorator,
+							legacy: true,
+							emitDecoratorMetadata,
+						},
+					},
+				})
+			}
 			lint = resolveLintGroups({
 				packageJsonPath: packageJsonPath ?? (await findNearestPackageJson(root)),
 				lint: explicitLint,

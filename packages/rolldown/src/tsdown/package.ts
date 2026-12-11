@@ -12,13 +12,17 @@ import {
 } from '../lint/package'
 import { resolveLintGroups } from '../lint/rule-set'
 import { packageTargetsPlugin } from '../targets/package-plugin'
+import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { applyCompilerInputOptions } from './input-options'
 import { preparePluginDtsCache, type DtsCacheController } from './dts-cache'
 import { createPluginDependencyMetadataHook } from './package-metadata'
 import { createPipeline, type PluginBuildPipelineOptions } from './pipeline'
-import { replacePlugin } from './plugins'
+import { flattenPlugins, replacePlugin } from './plugins'
 
-export type PluginPackageOptions = Omit<PluginBuildPipelineOptions, 'root'> & {
+export type PluginPackageOptions = Omit<
+	PluginBuildPipelineOptions,
+	'root' | 'tsconfigDecorators'
+> & {
 	/** Package root. Defaults to the tsdown working directory. */
 	root?: string
 	log?: BuildLogger
@@ -41,12 +45,14 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 			const packageJsonPath = resolve(root, 'package.json')
 			const restarting = pendingPackageWatchRestarts.get(inline)?.delete(root) === true
 			const semantics = createSemanticsPlugin({ root, packageJsonPath })
+			const tsconfigDecorators = await resolveTsconfigDecoratorOptions(root, config.tsconfig)
 			let lint = lintOverride
 			let verifiedSources: ReadonlyMap<string, string> | undefined
 			const pipeline = createPipeline(
 				{
 					...pipelineOptions,
 					root,
+					tsconfigDecorators,
 					get lint() {
 						return lint
 					},
@@ -56,6 +62,10 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 				undefined,
 				(id, code) => verifiedSources?.get(resolve(id)) === code,
 			)
+			const extraUserPlugins = new Set<unknown>(
+				await flattenPlugins(pipelineOptions.additionalPlugins),
+			)
+			const flattenedPipeline = await flattenPlugins(pipeline.plugins)
 			const metadata = createPluginDependencyMetadataHook({
 				packageJsonPath,
 				workbenchArtifacts: pipelineOptions.workbench !== false,
@@ -71,6 +81,7 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 			const notices = new Set<string>()
 			let preflight: Promise<CheckedPluginPackage> | undefined
 			let i18nPrepared: Promise<unknown> | undefined
+			let rawDepsSnapshot: UserConfig['deps']
 			const prepare: TsdownPlugin = {
 				// Retain the preset identity after tsdown dispatches its config hook.
 				name: packagePluginName,
@@ -105,10 +116,17 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 						root,
 						packageJsonPath,
 						resolved,
+						ownedPlugins,
+						rawDeps: rawDepsSnapshot,
+						...(pipelineOptions.commandSdk ? { excludedDtsFiles: ['commands.d.mts'] } : {}),
 					})
 					if (dtsCache) dtsCacheByConfig.set(resolved, dtsCache)
 				},
 			}
+			const ownedPlugins = new Set<unknown>([
+				prepare,
+				...flattenedPipeline.filter((entry) => !extraUserPlugins.has(entry)),
+			])
 			if (config.dts === undefined) {
 				const pkgRaw = await readFile(packageJsonPath, 'utf8').catch((): undefined => undefined)
 				if (pkgRaw !== undefined) {
@@ -130,6 +148,7 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 			config.exports = false
 			config.cwd ??= root
 			config.deps = { ...config.deps, neverBundle: externalizePluxel(config.deps?.neverBundle) }
+			rawDepsSnapshot = config.deps
 			config.inputOptions = applyCompilerInputOptions(config.inputOptions, pipeline.inputOptions)
 			config.plugins = await replacePlugin(config.plugins, plugin, [prepare, ...pipeline.plugins])
 

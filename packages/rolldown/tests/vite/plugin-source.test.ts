@@ -374,3 +374,56 @@ it('rechecks a failed external graph and observes manifest updates in dev', asyn
 		await server.close()
 	}
 })
+
+it('inherits tsconfig emitDecoratorMetadata and honors explicit oxc.decorator overrides while keeping legacy decorators', async () => {
+	const fixture = await createFixture({
+		'tsconfig.json': JSON.stringify({
+			compilerOptions: {
+				target: 'ES2023',
+				module: 'ESNext',
+				experimentalDecorators: true,
+				emitDecoratorMetadata: true,
+			},
+		}),
+		'decorated.ts': `
+function Mark(): ClassDecorator { return () => {} }
+class Dep {}
+@Mark()
+export class Subject {
+	constructor(public dep: Dep) {}
+}
+`,
+	})
+	try {
+		const inherited = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: [pluxelVite({ environments: ['ssr'] })],
+		})
+		try {
+			const result = await inherited.environments.ssr.transformRequest('/decorated.ts')
+			expect(result?.code).toContain('design:paramtypes')
+		} finally {
+			await inherited.close()
+		}
+
+		const disabled = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			oxc: { decorator: { emitDecoratorMetadata: false } },
+			plugins: [pluxelVite({ environments: ['ssr'] })],
+		})
+		try {
+			const result = await disabled.environments.ssr.transformRequest('/decorated.ts')
+			expect(result?.code).not.toContain('design:paramtypes')
+		} finally {
+			await disabled.close()
+		}
+	} finally {
+		await fixture.rm()
+	}
+})

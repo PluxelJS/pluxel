@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
-import { definePluxelPluginPack } from '@pluxel/rolldown'
+import { definePluxelPluginPack, pluginPackage } from '@pluxel/rolldown'
 import { crawlAbsoluteFiles } from '@pluxel/rolldown/workspace/fs'
 import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
 import {
@@ -105,7 +105,7 @@ describe('workspace member discovery', () => {
 })
 
 describe('shared workspace and plugin presets', () => {
-	it('enables dts and disables sourcemap emission in definePluxelPluginPack by default while preserving overrides', () => {
+	it('enables dts, attaches pluginPackage, and preserves native overrides in definePluxelPluginPack', () => {
 		const defaults = definePluxelPluginPack({ entry: { index: 'src/index.ts' } })
 		expect(defaults).toMatchObject({
 			tsconfig: './tsconfig.json',
@@ -117,13 +117,36 @@ describe('shared workspace and plugin presets', () => {
 			minify: true,
 			treeshake: true,
 		})
-		expect(definePluxelPluginPack({ dts: false, sourcemap: true })).toMatchObject({
+		expect(Array.isArray(defaults.plugins)).toBe(true)
+		expect((defaults.plugins as Array<{ name?: string }>).map((p) => p.name)).toEqual([
+			'pluxel:plugin-package',
+		])
+
+		const customPlugin = { name: 'custom:test' }
+		const withCustom = definePluxelPluginPack({
+			dts: false,
+			sourcemap: true,
+			plugins: [customPlugin],
+			pluxel: { workbench: false },
+		})
+		expect(withCustom).toMatchObject({
 			dts: false,
 			sourcemap: true,
 		})
+		expect(withCustom).not.toHaveProperty('pluxel')
+		expect(Array.isArray(withCustom.plugins)).toBe(true)
+		expect((withCustom.plugins as unknown[]).flat()).toHaveLength(2)
+
+		const explicitPkg = pluginPackage({ workbench: false })
+		const withExplicit = definePluxelPluginPack({ plugins: [explicitPkg, customPlugin] })
+		expect(withExplicit.plugins).toEqual([explicitPkg, customPlugin])
+
+		expect(() =>
+			definePluxelPluginPack({ plugins: [explicitPkg], pluxel: { workbench: false } }),
+		).toThrow(/Cannot combine `pluxel` preset options with an explicit `pluginPackage\(\)`/)
 	})
 
-	it('keeps plugin check-tests decoupled from self compile and tracks worker env as untracked', () => {
+	it('keeps plugin check-tests decoupled from self compile and preserves native standalone and oxlint overrides', () => {
 		const tasks = definePluxelPluginTasks({ testPrerequisites: ['api:check'] })
 		expect(tasks['check-tests']?.dependsOn).not.toContain('compile')
 		expect(tasks['check-tests']?.dependsOn).toContain('api:check')
@@ -132,6 +155,9 @@ describe('shared workspace and plugin presets', () => {
 				? tasks['check-tests'].cache.untrackedEnv
 				: [],
 		).toEqual(expect.arrayContaining([...PLUXEL_TASK_UNTRACKED_ENV]))
+		expect(typeof tasks.compile?.cache === 'object' ? tasks.compile.cache.input : []).toEqual(
+			expect.arrayContaining(['!dist/**', '!web/dist/**']),
+		)
 
 		const standalone = definePluxelStandalonePluginConfig()
 		expect(standalone.lint?.options).toMatchObject({ typeAware: true, typeCheck: true })
@@ -145,10 +171,36 @@ describe('shared workspace and plugin presets', () => {
 			'vp fmt --check && vp lint --type-aware --type-check',
 		)
 
+		const customizedStandalone = definePluxelStandalonePluginConfig({
+			pluxel: { i18n: true, testDependsOnSelfCompile: true },
+			staged: { '*.ts': 'vp fmt --write' },
+			run: {
+				tasks: {
+					'api:check': { command: 'node check.mjs', cache: false },
+				},
+			},
+		})
+		expect(customizedStandalone).not.toHaveProperty('pluxel')
+		expect(customizedStandalone.staged).toEqual({ '*.ts': 'vp fmt --write' })
+		const customizedTasks = customizedStandalone.run?.tasks as Record<
+			string,
+			{ command?: string | string[]; dependsOn?: unknown[] }
+		>
+		expect(customizedTasks['prepare-i18n']?.command).toBe('pluxel i18n')
+		expect(customizedTasks['check-tests']?.dependsOn).toEqual(['prepare-i18n', 'compile'])
+		expect(customizedTasks['api:check']?.command).toBe('node check.mjs')
+
+		const baseLint = { rules: { 'eslint/no-debugger': 'error' as const } }
 		const lint = definePluxelOxlintConfig({
+			extends: [baseLint],
+			globals: { CustomGlobal: 'readonly' },
+			settings: { react: { version: '19' } },
 			ignorePatterns: ['custom/**'],
 			rules: { 'eslint/no-console': 'error' },
 		})
+		expect(lint.extends).toEqual([baseLint])
+		expect(lint.globals).toEqual({ CustomGlobal: 'readonly' })
+		expect(lint.settings).toEqual({ react: { version: '19' } })
 		expect(lint.ignorePatterns).toContain('custom/**')
 		expect(lint.rules?.['eslint/no-console']).toBe('error')
 		expect(lint.rules?.['react/rules-of-hooks']).toBe('error')

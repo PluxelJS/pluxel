@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { TsdownPlugin } from 'vite-plus/pack'
+import { isArtifactCacheDisabled } from '../cache/artifact-store.ts'
 import { generatePluginControl } from './generate-plugin.ts'
 import type { PluginControlGeneration } from './generate.ts'
 import type { PluginSemanticsCollector } from '../compiler/semantics.ts'
@@ -72,7 +73,9 @@ export function controlPlugin(options: ControlPluginOptions): TsdownPlugin {
 								services,
 								sources: options.semantics.sourceContents(),
 								typeImports: options.typeImports,
-								cacheDir: resolve(options.root, '.pluxel/plugin-artifacts/control'),
+								cacheDir: isArtifactCacheDisabled()
+									? undefined
+									: resolve(options.root, '.pluxel/plugin-artifacts/control'),
 							})
 						: undefined
 				const generation = await mergeBundledControlMaterials(generated, dependencies)

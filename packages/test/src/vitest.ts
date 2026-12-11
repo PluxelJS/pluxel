@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
-import { pluxelVite, type PluxelLintGroups } from '@pluxel/rolldown/vite'
+import { pluxelVite, type PluxelViteOptions } from '@pluxel/rolldown/vite'
 import { mergeConfig, type ViteUserConfig } from 'vitest/config'
 
 /**
@@ -9,21 +9,23 @@ import { mergeConfig, type ViteUserConfig } from 'vitest/config'
  * They are supplied under `definePluxelVitestConfig({ pluxel: … })` and are consumed before
  * the resulting config reaches Vite/Vitest.
  */
-export type PluxelVitestToolchainConfig = Readonly<{
-	/** Include patterns for Pluxel semantic lowering and config extraction (default: src/tests). */
-	include?: string | readonly string[]
-	/** Exclude patterns for Pluxel semantic lowering and config extraction. */
-	exclude?: string | readonly string[]
-	/** Override declared lint groups for this test config. Defaults to the package manifest. */
-	lint?: PluxelLintGroups
-	/**
-	 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
-	 *
-	 * Useful when your test suite needs an additional transform that should apply to source
-	 * before Pluxel checks authoring contracts and extracts metadata.
-	 */
-	prePlugins?: NonNullable<ViteUserConfig['plugins']>
-}>
+export type PluxelVitestToolchainConfig = Pick<
+	PluxelViteOptions,
+	'root' | 'packageJsonPath' | 'sourceSpaces' | 'target' | 'lint' | 'database'
+> &
+	Readonly<{
+		/** Include patterns for Pluxel semantic lowering and config extraction (default: src/tests). */
+		include?: string | readonly string[]
+		/** Exclude patterns for Pluxel semantic lowering and config extraction. */
+		exclude?: string | readonly string[]
+		/**
+		 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
+		 *
+		 * Useful when your test suite needs an additional transform that should apply to source
+		 * before Pluxel checks authoring contracts and extracts metadata.
+		 */
+		prePlugins?: NonNullable<ViteUserConfig['plugins']>
+	}>
 
 /**
  * One Vitest/Vite config object with an explicit Pluxel-owned namespace.
@@ -166,7 +168,16 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	const merged = mergeConfig(base, rest as ViteUserConfig) as ViteUserConfig
 	const toolchainPlugins: NonNullable<ViteUserConfig['plugins']> = [
 		...asPluginArray(toolchain.prePlugins),
-		pluxelVite({ include, exclude, database: true, lint: toolchain.lint }),
+		pluxelVite({
+			root: toolchain.root,
+			packageJsonPath: toolchain.packageJsonPath,
+			sourceSpaces: toolchain.sourceSpaces,
+			target: toolchain.target,
+			include,
+			exclude,
+			database: toolchain.database ?? true,
+			lint: toolchain.lint,
+		}),
 	]
 
 	// Keep Pluxel resolution deterministic: internal packages use @pluxel/source,

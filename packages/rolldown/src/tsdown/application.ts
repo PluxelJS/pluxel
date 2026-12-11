@@ -1,6 +1,7 @@
 import type { TsdownPlugin, UserConfig } from 'vite-plus/pack'
 import type { CommandSdkOptions } from '../commands/sdk'
 import { resolveLintGroups, type PluxelLintGroups } from '../lint/rule-set'
+import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { applyCompilerInputOptions } from './input-options'
 import { createModulesApplicationConfig } from './modules'
 import { replacePlugin } from './plugins'
@@ -69,6 +70,10 @@ export function pluxelApplication(options: PluxelApplicationOptions = {}): Tsdow
 				!(Array.isArray(config.format) && config.format.length === 1 && config.format[0] === 'esm')
 			)
 				throw new TypeError('[pluxel:application] application deployment requires esm format')
+			const tsconfigDecorators = await resolveTsconfigDecoratorOptions(
+				config.cwd ?? process.cwd(),
+				config.tsconfig,
+			)
 			const preset =
 				options.delivery === 'modules'
 					? await createModulesApplicationConfig({
@@ -78,6 +83,7 @@ export function pluxelApplication(options: PluxelApplicationOptions = {}): Tsdow
 							outDir: config.outDir,
 							minify: config.minify === undefined ? true : Boolean(config.minify),
 							sourcemap: Boolean(config.sourcemap),
+							tsconfigDecorators,
 						})
 					: createStaticApplicationConfig({
 							...options,
@@ -86,6 +92,7 @@ export function pluxelApplication(options: PluxelApplicationOptions = {}): Tsdow
 							outDir: config.outDir,
 							minify: config.minify === undefined ? true : Boolean(config.minify),
 							sourcemap: Boolean(config.sourcemap),
+							tsconfigDecorators,
 						})
 			const { inputOptions, plugins, ...build } = preset
 			// tsdown appends the original plugin list when a hook returns plugins.

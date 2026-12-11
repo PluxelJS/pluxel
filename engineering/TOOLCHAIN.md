@@ -71,7 +71,7 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 ## Plugin package build
 
-`@pluxel/rolldown` 的 `pluginPackage()` 注册到 tsdown 的 `plugins`。它向配置追加运行时 external 和编译插件，合并 legacy decorator 设置，并保留调用方的其他选项与钩子。`pluxel build` 复用用户配置中声明的实例，或在配置省略该插件时注入一个实例。预设以包根的 `package.json` 为包身份，在 `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。[插件包构建](../docs/development/plugin-package.md#构建与发布检查清单)
+`@pluxel/rolldown` 的 `pluginPackage()` 注册到 tsdown 的 `plugins`（`definePluxelPluginPack()` 预设会自动附加它，使 `pluxel build` 与直接 `vp pack` 执行同一编译管线，并通过 `pluxel` 命名空间接收插件包选项）。它向配置追加运行时 external 和编译插件，固定 `legacy: true` 装饰器不变量，默认从 `tsconfig` 继承 `emitDecoratorMetadata` 并允许调用方通过 `inputOptions.transform` 覆盖默认 transform 选项，同时保留调用方的其他选项与钩子。`pluxel build` 复用用户配置中声明的实例，或在配置省略该插件时注入一个实例。预设以包根的 `package.json` 为包身份，在 `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。[插件包构建](../docs/development/plugin-package.md#构建与发布检查清单)
 
 `pluginPackage()` 同时负责生成前的目标分析、每项输出的最终 chunk 审计和 `build:done` 的制品声明核对。一次性构建的多个输出共用预检得到的源码引用链。静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
 
@@ -118,7 +118,7 @@ Vite 启动时准备根包，其他包在首次解析各自的 `#i18n` 或 `#i18
 
 ### Vite 与 TypeScript 配置
 
-Host-vite 自动组合 `@pluxel/rolldown/vite` adapter。preprocessor 参与 client 与选定 Host environment，semantic/lint/config 仅参与 Host server，legacy decorators 由 Vite/OXC 转换。`configResolved` 在顶层注册，transform 用 `applyToEnvironment` 布尔过滤，读取 Vite 已解析 mode/env。
+Host-vite 自动组合 `@pluxel/rolldown/vite` adapter。preprocessor 参与 client 与选定 Host environment，semantic/lint/config 仅参与 Host server，legacy decorators 由 Vite/OXC 转换（保留显式 `oxc.decorator.emitDecoratorMetadata`，省略时自动继承最近 `tsconfig.json` 的同名设置）。`configResolved` 在顶层注册，transform 用 `applyToEnvironment` 布尔过滤，读取 Vite 已解析 mode/env。
 
 source conditions 添加 @pluxel/hmr/@pluxel/source，其余遵循 Vite client/server 默认与实际 development/production。`resolve.tsconfigPaths` 默认开、保留显式 false；浏览器 builtin guard 使用 Vite 的解析结果，允许用户提供浏览器实现，其他被 Vite externalize 的 builtin 附 import/importer 报错。Host 专用 pluxel environment、singleton/classifier、观察和关闭由 [HMR](HMR.md#canonical-vite-module-graph)拥有；默认 SSR 与第三方环境保持自己的配置/缓存。
 
@@ -127,12 +127,12 @@ production macro evaluator 只用于 Rolldown。当前 unplugin-macros serve ada
 根 tsconfig 维护共用 noEmit 选项；包配置包含 src/tests/benchmark/config，工作区 vite 配置/helper 由 scripts/tsconfig 检查。框架实现以 `@pluxel/source` 检查源码，具体插件默认 `@pluxel/hmr`，仅将其他插件切到源码，Core/Host/toolchain 用公开 dist 声明。声明输出按三层分治：
 
 - **框架核心包与仓内 vendor 库（`packages/*`、`vendor/eventure`、`vendor/split-like-vscode`）**：通过 `tsconfig.build.json`（及内联跨包源码的根 `tsconfig.cli-build.json`、`tsconfig.rolldown-build.json`）启用 `isolatedDeclarations: true`，由 `rolldown-plugin-dts` 自动选择进程内 Oxc 生成器（毫秒级、无 `tsgo` 子进程），不输出未发布的 `.d.mts.map`。
-- **对外发布的插件包（`definePluxelPluginPack` 默认 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`pluxel build` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译。`workspace:build` 与 `ci:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs` 单遍校验全部已构建公开发布包的 `dist` 声明。
+- **对外发布的插件包（`definePluxelPluginPack` 默认 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`pluxel build` / `vp pack` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译；当配置包含自定义 Rolldown 插件或 `fromVite` 时自动旁路 DTS 缓存，且始终跳过 `commands.d.mts` 等伴生产物。`workspace:build`、`ci:build` 与 `plugins:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs --scope <scope>` 单遍校验全部已构建公开发布包的 `dist` 声明并拒绝缺失的声明目标。
 - **应用内部私有插件与内部共享库（`"private": true`）**：工作区消费方直接经 `@pluxel/hmr` 或 `exports["."].types: "./src/index.ts"` 读取源码，构建期显式关闭 `dts: false`（`./control` 声明仍由 `pluxel:control` 独立维护）；当配置省略 `dts` 且 `package.json` 仅声明 `./control` 类型导出时，`pluginPackage()` 自动设为 `dts: false` 以避免触发无用声明编译。
 
 构建顺序归 Vite Task。
 
-tsdown entry 是 subpath 的作者输入。framework 的 exports.devExports 为 `@pluxel/source`，`pluginPackage` 为 `@pluxel/hmr`，框架无关源码库用 development。成功构建生成 main/module/types/exports 与无源码条件的 publishConfig.exports，提交可审查生成物。开发解析顺序为 `@pluxel/hmr`、development、`@pluxel/source`；production external resolution 保留发布入口。
+tsdown entry 是 subpath 的作者输入。框架包使用 tsdown 的 `exports.devExports: '@pluxel/source'`（框架无关源码库用 `development`）生成 `main/module/types/exports` 与无源码条件的 `publishConfig.exports`，提交可审查生成物。插件包由 `pluginPackage()` 显式关闭 tsdown 自动 `exports` 改写（`config.exports = false`），由作者与 `pluxel lint --fix` 维护显式 `@pluxel/hmr` / `types` / `default` 与 `publishConfig.exports`，并在构建后核对一致性。开发解析顺序为 `@pluxel/hmr`、development、`@pluxel/source`；production external resolution 保留发布入口。
 
 ## 实现与验证
 

@@ -1275,5 +1275,30 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		await writeFile(file, `${original}\nexport type ExtraMarker = string\n`)
 		const invalidated = await generate()
 		expect(invalidated.inputs[file]).not.toBe(cold.inputs[file])
+
+		// Creating a new file that shadows a previously resolved directory index must invalidate.
+		const shadowRoot = await fixture()
+		const shadowCacheDir = resolve(shadowRoot, '.pluxel/plugin-artifacts/control')
+		await mkdir(resolve(shadowRoot, 'helper'), { recursive: true })
+		await writeFile(resolve(shadowRoot, 'helper/index.ts'), 'export type Mode = "v1"\n')
+		await writeFile(
+			resolve(shadowRoot, 'counter.ts'),
+			`${await readFile(resolve(shadowRoot, 'counter.ts'), 'utf8')}\nimport type { Mode } from './helper'\nexport type CounterMode = Mode\n`,
+		)
+		const shadowFile = resolve(shadowRoot, 'counter.ts')
+		const firstShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(firstShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeDefined()
+		await writeFile(resolve(shadowRoot, 'helper.ts'), 'export type Mode = "v2"\n')
+		const secondShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper.ts')]).toBeDefined()
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeUndefined()
 	}, 30_000)
 })

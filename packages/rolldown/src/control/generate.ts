@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, existsSync, globSync } from 'node:fs'
+import { readFileSync, realpathSync, existsSync, globSync, statSync } from 'node:fs'
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -76,13 +76,15 @@ export type PluginControlGeneration = Readonly<{
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-const CONTROL_CACHE_VERSION = 2
+const CONTROL_CACHE_VERSION = 3
+const MAX_TRACKED_MISSING_PATHS = 2048
 const fail = (message: string): never => {
 	throw new Error(`[pluxel:control] ${message}`)
 }
 
 type CachedControlPayload = Readonly<{
 	ambientFiles: readonly string[]
+	missingPaths: readonly string[]
 	generation: {
 		format: PluginControlManifest['format']
 		snapshot: string
@@ -93,17 +95,37 @@ type CachedControlPayload = Readonly<{
 	}
 }>
 
-function listAmbientDeclarationFiles(projectDir: string): string[] {
+function listAmbientDeclarationFiles(projectDir: string): string[] | undefined {
 	try {
 		return globSync('**/*.d.{ts,mts,cts}', {
 			cwd: projectDir,
-			exclude: ['**/node_modules/**', '**/dist/**', '**/.pluxel/**'],
+			exclude: ['**/node_modules/**', '**/dist/**', '**/.pluxel/**', '**/.git/**'],
 		})
 			.map((entry) => resolve(projectDir, entry))
 			.sort()
 	} catch {
-		return []
+		return undefined
 	}
+}
+
+function isWithinDirectory(parentDir: string, candidate: string): boolean {
+	const rel = relative(parentDir, candidate)
+	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+function shouldTrackMissingPath(
+	candidate: string,
+	root: string,
+	projectDir: string,
+	temporary: string,
+): boolean {
+	if (candidate.startsWith(temporary + sep) || candidate.includes(NODE_MODULES_SEGMENT)) {
+		return false
+	}
+	const inScope = isWithinDirectory(root, candidate) || isWithinDirectory(projectDir, candidate)
+	if (!inScope) return false
+	const segments = candidate.split(sep)
+	return !segments.includes('.pluxel') && !segments.includes('dist')
 }
 
 async function readCachedControlGeneration(options: {
@@ -121,8 +143,10 @@ async function readCachedControlGeneration(options: {
 	if (
 		!parsed ||
 		!Array.isArray(parsed.ambientFiles) ||
+		!Array.isArray(parsed.missingPaths) ||
 		parsed.ambientFiles.length !== options.ambientFiles.length ||
 		parsed.ambientFiles.some((file, index) => file !== options.ambientFiles[index]) ||
+		parsed.missingPaths.some((file) => existsSync(file)) ||
 		!parsed.generation?.inputs ||
 		!parsed.generation.manifest ||
 		!parsed.generation.files
@@ -158,6 +182,7 @@ async function writeCachedControlGeneration(options: {
 	cacheDir: string
 	cacheKey: string
 	ambientFiles: readonly string[]
+	missingPaths: readonly string[]
 	generation: PluginControlGeneration
 }): Promise<void> {
 	const store = createJsonArtifactStore<CachedControlPayload>({
@@ -166,6 +191,7 @@ async function writeCachedControlGeneration(options: {
 	})
 	await store.write(options.cacheKey, {
 		ambientFiles: options.ambientFiles,
+		missingPaths: options.missingPaths,
 		generation: {
 			format: options.generation.format,
 			snapshot: options.generation.snapshot,
@@ -255,34 +281,44 @@ export async function generateControl(options: {
 				? findConfig(root)
 				: resolve(root, options.tsconfig)
 	const projectDir = projectConfig ? dirname(projectConfig) : root
+	const nodeTypes = dirname(createRequire(import.meta.url).resolve('@types/node/package.json'))
+	const nodeTypesRealpath = (() => {
+		try {
+			return realpathSync(nodeTypes)
+		} catch {
+			return nodeTypes
+		}
+	})()
 	const cacheDir = options.cacheDir ? resolve(root, options.cacheDir) : undefined
-	const ambientFiles = cacheDir ? listAmbientDeclarationFiles(projectDir) : []
-	const cacheKey = cacheDir
-		? controlSha256(
-				encodeControlData({
-					version: CONTROL_CACHE_VERSION,
-					format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
-					compiler: `typescript@${version}`,
-					root,
-					tsconfig: projectConfig ?? false,
-					typeImports: options.typeImports ?? 'closure',
-					definitions: definitions.map((entry) => ({
-						kind: entry.kind,
-						moduleId: moduleFile(entry.moduleId),
-						className: entry.className,
-						definition: entry.definition,
-						...(entry.kind === 'plugin' && entry.dependencies
-							? { dependencies: entry.dependencies }
-							: {}),
-						...(entry.kind === 'service' ? { access: entry.access } : {}),
-					})),
-					overrides: [...overrides.entries()]
-						.sort(([a], [b]) => a.localeCompare(b))
-						.map(([path, code]) => [path, controlSha256(code)]),
-				}),
-			)
-		: undefined
-	if (cacheDir && cacheKey) {
+	const ambientFiles = cacheDir ? listAmbientDeclarationFiles(projectDir) : undefined
+	const cacheKey =
+		cacheDir && ambientFiles !== undefined
+			? controlSha256(
+					encodeControlData({
+						version: CONTROL_CACHE_VERSION,
+						format: options.contracts.PLUGIN_CONTROL_MANIFEST_FORMAT,
+						compiler: `typescript@${version}`,
+						nodeTypes: nodeTypesRealpath,
+						root,
+						tsconfig: projectConfig ?? false,
+						typeImports: options.typeImports ?? 'closure',
+						definitions: definitions.map((entry) => ({
+							kind: entry.kind,
+							moduleId: moduleFile(entry.moduleId),
+							className: entry.className,
+							definition: entry.definition,
+							...(entry.kind === 'plugin' && entry.dependencies
+								? { dependencies: entry.dependencies }
+								: {}),
+							...(entry.kind === 'service' ? { access: entry.access } : {}),
+						})),
+						overrides: [...overrides.entries()]
+							.sort(([a], [b]) => a.localeCompare(b))
+							.map(([path, code]) => [path, controlSha256(code)]),
+					}),
+				)
+			: undefined
+	if (cacheDir && cacheKey && ambientFiles !== undefined) {
 		options.signal?.throwIfAborted()
 		const cached = await readCachedControlGeneration({
 			cacheDir,
@@ -298,7 +334,15 @@ export async function generateControl(options: {
 	const temporary = await mkdtemp(resolve(temporaryParent, 'pluxel-control-'))
 	const captured = new Map<string, string>(),
 		originals = new Map<string, string>(),
-		realpaths = new Map<string, string>()
+		realpaths = new Map<string, string>(),
+		missingPaths = new Set<string>()
+	let missingPathsOverflow = false
+	const recordMissing = (key: string): void => {
+		if (!missingPathsOverflow && shouldTrackMissingPath(key, root, projectDir, temporary)) {
+			if (missingPaths.size >= MAX_TRACKED_MISSING_PATHS) missingPathsOverflow = true
+			else missingPaths.add(key)
+		}
+	}
 	const read = (path: string): string | null => {
 		const key = resolve(path)
 		if (captured.has(key)) return captured.get(key)!
@@ -306,8 +350,10 @@ export async function generateControl(options: {
 		try {
 			content = readFileSync(key, 'utf8')
 		} catch (error) {
-			if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'EISDIR')
+			if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'EISDIR') {
+				if (error.code === 'ENOENT') recordMissing(key)
 				return null
+			}
 			throw error
 		}
 		if (captured.size >= 16384) fail('TypeScript input file budget exceeded (16384 files)')
@@ -316,6 +362,18 @@ export async function generateControl(options: {
 		return captured.get(key)!
 	}
 	let activeReadFile: (path: string) => string | null = read
+	let activeFileExists: (path: string) => boolean | undefined = (path) => {
+		const key = resolve(path)
+		if (captured.has(key)) return true
+		if (!shouldTrackMissingPath(key, root, projectDir, temporary)) return undefined
+		try {
+			return statSync(key).isFile()
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code
+			if (code === 'ENOENT' || code === 'ENOTDIR') recordMissing(key)
+			return false
+		}
+	}
 	let activeRealpath: (path: string) => string = (path) => {
 		try {
 			const actual = realpathSync(path)
@@ -329,6 +387,7 @@ export async function generateControl(options: {
 		cwd: root,
 		fs: {
 			readFile: (path) => activeReadFile(path),
+			fileExists: (path) => activeFileExists(path),
 			realpath: (path) => activeRealpath(path),
 		},
 	})
@@ -407,7 +466,6 @@ export async function generateControl(options: {
 			instanceExports.set(key, name)
 			if (!named) captured.set(path, `${code}\nexport type ${name} = ${source.className};\n`)
 		}
-		const nodeTypes = dirname(createRequire(import.meta.url).resolve('@types/node/package.json'))
 		const configuredTypes = authorConfig?.options.types as readonly string[] | undefined
 		const configuredTypeRoots = authorConfig?.options.typeRoots as readonly string[] | undefined
 		captured.set(
@@ -574,6 +632,11 @@ export async function generateControl(options: {
 		activeReadFile = (path) => {
 			const key = resolve(path)
 			return declarationFiles.get(key) ?? captured.get(key) ?? null
+		}
+		activeFileExists = (path) => {
+			const key = resolve(path)
+			if (declarationFiles.has(key) || captured.has(key)) return true
+			return shouldTrackMissingPath(key, root, projectDir, temporary) ? false : undefined
 		}
 		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
 		api.clearSourceFileCache()
@@ -955,11 +1018,12 @@ export async function generateControl(options: {
 			inputs: Object.freeze(inputs),
 			definitionInputs: Object.freeze(definitionInputs),
 		})
-		if (cacheDir && cacheKey) {
+		if (cacheDir && cacheKey && ambientFiles !== undefined && !missingPathsOverflow) {
 			await writeCachedControlGeneration({
 				cacheDir,
 				cacheKey,
 				ambientFiles,
+				missingPaths: [...missingPaths].sort(),
 				generation: result,
 			})
 		}

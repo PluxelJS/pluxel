@@ -3,10 +3,7 @@ import { glob, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import type { UserConfig as VitePlusConfig } from 'vite-plus'
 import type { OxlintConfig } from 'vite-plus/lint'
-import { parse } from 'yaml'
-import { declaresConcretePlugin } from '../compiler/plugin-ast'
-import { loadWorkspaceInfo, type WorkspaceInfo } from './info'
-import { readRawManifest } from './manifest'
+import type { WorkspaceInfo } from './info'
 
 type ViteTask = Exclude<
 	NonNullable<NonNullable<VitePlusConfig['run']>['tasks']>[string],
@@ -42,6 +39,7 @@ export function definePluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}):
 		'react/rules-of-hooks': 'error',
 	}
 	return {
+		...overrides,
 		env: { builtin: true, ...overrides.env },
 		plugins: overrides.plugins ?? ['typescript', 'unicorn', 'import', 'promise', 'react', 'vitest'],
 		categories: {
@@ -55,8 +53,6 @@ export function definePluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}):
 			...baseRules,
 			...overrides.rules,
 		},
-		...(overrides.options ? { options: overrides.options } : {}),
-		...(overrides.overrides ? { overrides: overrides.overrides } : {}),
 	} satisfies OxlintConfig
 }
 
@@ -66,16 +62,41 @@ export function pluxelTaskCache(
 	options: { workspaceBase?: boolean } = {},
 ): ViteTaskCache {
 	const workspaceBase = options.workspaceBase ?? true
+	const outputInputs: NonNullable<ViteTaskCache['input']> = []
+	if (!overrides.input) {
+		for (const rule of overrides.output ?? []) {
+			if (typeof rule === 'string') {
+				if (!rule.startsWith('!')) outputInputs.push(`!${rule}`)
+			} else if ('pattern' in rule && !rule.pattern.startsWith('!')) {
+				outputInputs.push({
+					...rule,
+					pattern: `!${rule.pattern}`,
+				})
+			}
+		}
+	}
 	const baseInputs: NonNullable<ViteTaskCache['input']> = workspaceBase
 		? [
 				{ auto: true },
+				...outputInputs,
 				{ pattern: '.gitignore', base: 'workspace' },
 				'**/.gitignore',
 				{ pattern: 'tsconfig*.json', base: 'workspace' },
 				{ pattern: 'mise.toml', base: 'workspace' },
 				{ pattern: '.ci/pluxel/pnpm-lock.yaml', base: 'workspace' },
+				{ pattern: '!**/node_modules/.vite/**', base: 'workspace' },
+				{ pattern: '!**/node_modules/.vitest-cache/**', base: 'workspace' },
 			]
-		: [{ auto: true }, '**/.gitignore', 'tsconfig*.json', 'mise.toml', '.ci/pluxel/pnpm-lock.yaml']
+		: [
+				{ auto: true },
+				...outputInputs,
+				'**/.gitignore',
+				'tsconfig*.json',
+				'mise.toml',
+				'.ci/pluxel/pnpm-lock.yaml',
+				'!**/node_modules/.vite/**',
+				'!**/node_modules/.vitest-cache/**',
+			]
 	return {
 		...overrides,
 		input: [...baseInputs, ...(overrides.input ?? [])],
@@ -149,15 +170,28 @@ export function definePluxelPluginTasks(
 	}
 }
 
-export type PluxelStandalonePluginConfigOptions = Readonly<{
-	fmt?: VitePlusConfig['fmt']
-	lint?: OxlintConfig
-	pack?: VitePlusConfig['pack']
+/**
+ * Pluxel-owned task-graph knobs for standalone publishable plugin repositories.
+ *
+ * Supplied under `definePluxelStandalonePluginConfig({ pluxel: … })` and removed
+ * before Vite+ receives the resolved config.
+ */
+export type PluxelStandalonePluginToolchainOptions = Readonly<{
 	/** Generate and cache `.pluxel/i18n/**` via `prepare-i18n` before build/test/typecheck. */
 	i18n?: boolean
 	/** Set true only if this package's tests consume compiled `dist/` outputs instead of source. */
 	testDependsOnSelfCompile?: boolean
 }>
+
+/**
+ * Native Vite+ root config with an explicit Pluxel-owned namespace for standalone plugin repositories.
+ *
+ * Every top-level field (`fmt`, `lint`, `pack`, `run`, `plugins`, `test`, `staged`, …) retains
+ * native Vite+ semantics. Custom `run.tasks` entries merge on top of the Pluxel baseline tasks.
+ */
+export type PluxelStandalonePluginConfig = VitePlusConfig & {
+	pluxel?: PluxelStandalonePluginToolchainOptions
+}
 
 /**
  * Standard root Vite+ configuration for a standalone publishable plugin repository.
@@ -167,55 +201,61 @@ export type PluxelStandalonePluginConfigOptions = Readonly<{
  * `pluxel lint`), and `check-tests` runs directly against source without waiting on `compile`.
  */
 export function definePluxelStandalonePluginConfig(
-	options: PluxelStandalonePluginConfigOptions = {},
+	config: PluxelStandalonePluginConfig = {},
 ): VitePlusConfig {
-	const lintConfig = options.lint ?? definePluxelOxlintConfig()
-	const i18nDeps = options.i18n ? ['prepare-i18n'] : []
-	const testDeps = [...i18nDeps, ...(options.testDependsOnSelfCompile ? ['compile'] : [])]
+	const { pluxel = {}, lint, run, ...overrides } = config
+	const lintConfig = lint ?? definePluxelOxlintConfig()
+	const i18nDeps = pluxel.i18n ? ['prepare-i18n'] : []
+	const testDeps = [...i18nDeps, ...(pluxel.testDependsOnSelfCompile ? ['compile'] : [])]
+	const defaultTasks: NonNullable<NonNullable<VitePlusConfig['run']>['tasks']> = {
+		...(pluxel.i18n ? { 'prepare-i18n': pluxelI18nTask({ workspaceBase: false }) } : {}),
+		compile: {
+			command: 'pluxel build',
+			...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
+			cache: pluxelTaskCache({ output: ['dist/**'] }, { workspaceBase: false }),
+		},
+		'check-tests': {
+			command: 'vp test run',
+			...(testDeps.length > 0 ? { dependsOn: testDeps } : {}),
+			cache: pluxelTaskCache({}, { workspaceBase: false }),
+		},
+		'check-types': {
+			command: 'tsc --noEmit --pretty false',
+			...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
+			cache: pluxelTaskCache({}, { workspaceBase: false }),
+		},
+		// `compile` already runs `lintPluginPackage` and emits `dist/control/index.d.mts`.
+		'verify:checks': {
+			command: 'vp fmt --check && vp lint --type-aware --type-check',
+			dependsOn: ['compile', ...i18nDeps],
+			cache: false,
+		},
+		'governance:check': { command: 'pluxel workspace doctor', cache: false },
+		'workspace:verify': {
+			command: [],
+			cache: false,
+			dependsOn: ['governance:check', 'verify:checks', 'check-tests', 'compile'],
+		},
+	}
 	return {
-		...(options.fmt ? { fmt: options.fmt } : {}),
-		...(options.pack ? { pack: options.pack } : {}),
+		...overrides,
 		lint: {
 			...lintConfig,
 			options: { typeAware: true, typeCheck: true, ...lintConfig.options },
 		},
 		run: {
-			cache: { scripts: false, tasks: true },
+			...run,
+			cache: run?.cache ?? { scripts: false, tasks: true },
 			tasks: {
-				...(options.i18n ? { 'prepare-i18n': pluxelI18nTask({ workspaceBase: false }) } : {}),
-				compile: {
-					command: 'pluxel build',
-					...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
-					cache: pluxelTaskCache({ output: ['dist/**'] }, { workspaceBase: false }),
-				},
-				'check-tests': {
-					command: 'vp test run',
-					...(testDeps.length > 0 ? { dependsOn: testDeps } : {}),
-					cache: pluxelTaskCache({}, { workspaceBase: false }),
-				},
-				'check-types': {
-					command: 'tsc --noEmit --pretty false',
-					...(i18nDeps.length > 0 ? { dependsOn: i18nDeps } : {}),
-					cache: pluxelTaskCache({}, { workspaceBase: false }),
-				},
-				// `compile` already runs `lintPluginPackage` and emits `dist/control/index.d.mts`.
-				'verify:checks': {
-					command: 'vp fmt --check && vp lint --type-aware --type-check',
-					dependsOn: ['compile', ...i18nDeps],
-					cache: false,
-				},
-				'governance:check': { command: 'pluxel workspace doctor', cache: false },
-				'workspace:verify': {
-					command: [],
-					cache: false,
-					dependsOn: ['governance:check', 'verify:checks', 'check-tests', 'compile'],
-				},
+				...defaultTasks,
+				...run?.tasks,
 			},
 		},
 	}
 }
 
-function workspaceMembers(workspace: WorkspaceInfo) {
+async function workspaceMembers(workspace: WorkspaceInfo) {
+	const { readRawManifest } = await import('./manifest')
 	return workspace.packageDirs
 		.filter((dir) => dir !== workspace.root)
 		.map((dir) => ({ dir, manifest: readRawManifest(join(dir, 'package.json')).data }))
@@ -223,8 +263,9 @@ function workspaceMembers(workspace: WorkspaceInfo) {
 
 /** Select test scripts from pnpm members, preserving package-specific commands and hooks. */
 export async function workspaceTestTasks(root: string): Promise<string[]> {
+	const { loadWorkspaceInfo } = await import('./info')
 	const tasks: string[] = []
-	for (const { dir, manifest } of workspaceMembers(await loadWorkspaceInfo(root))) {
+	for (const { dir, manifest } of await workspaceMembers(await loadWorkspaceInfo(root))) {
 		const { name, scripts } = manifest
 		if (!scripts?.test) continue
 		if (!name) throw new Error(`Missing package name for test script in ${dir}/package.json`)
@@ -239,8 +280,9 @@ export async function workspaceTestTasks(root: string): Promise<string[]> {
 
 /** Select `prepare-i18n` tasks for every workspace member declaring `project.inlang/settings.json`. */
 export async function workspaceI18nTasks(root: string): Promise<string[]> {
+	const { loadWorkspaceInfo } = await import('./info')
 	const tasks: string[] = []
-	for (const { dir, manifest } of workspaceMembers(await loadWorkspaceInfo(root))) {
+	for (const { dir, manifest } of await workspaceMembers(await loadWorkspaceInfo(root))) {
 		if (!existsSync(join(dir, 'project.inlang', 'settings.json'))) continue
 		if (!manifest.name) {
 			throw new Error(`Missing package name for i18n project in ${dir}/package.json`)
@@ -255,6 +297,7 @@ export async function checkStarterWorkspace(
 	root: string,
 	additionalPatterns: readonly string[] = [],
 ): Promise<number> {
+	const [{ loadWorkspaceInfo }, { parse }] = await Promise.all([import('./info'), import('yaml')])
 	const workspace = await loadWorkspaceInfo(root)
 	root = workspace.root
 	const errors: string[] = []
@@ -292,7 +335,10 @@ export async function checkStarterWorkspace(
 		}
 	}
 	if (entries.size === 0) errors.push('pnpm-workspace.yaml must define catalogs')
-	const packages = [{ dir: root, manifest: workspace.manifest }, ...workspaceMembers(workspace)]
+	const packages = [
+		{ dir: root, manifest: workspace.manifest },
+		...(await workspaceMembers(workspace)),
+	]
 	const names = new Set(packages.map(({ manifest }) => manifest.name))
 	for (const { dir, manifest } of packages) {
 		const file = relative(root, join(dir, 'package.json'))
@@ -319,7 +365,10 @@ export async function checkStarterWorkspace(
 }
 
 async function checkLibrary(root: string, dir: string) {
-	const { parseSync } = await import('oxc-parser')
+	const [{ parseSync }, { declaresConcretePlugin }] = await Promise.all([
+		import('oxc-parser'),
+		import('../compiler/plugin-ast'),
+	])
 	const issues: string[] = []
 	for await (const item of glob('src/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}', {
 		cwd: dir,

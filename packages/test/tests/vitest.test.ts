@@ -91,3 +91,36 @@ it('keeps correctness rules in the Vitest source graph when logging is disabled'
 		)
 	})
 })
+
+it('forwards target and database options from the pluxel namespace into pluxelVite', async () => {
+	await using fixture = await createDiskFixture({
+		node_modules: {
+			'node-only-lib': {
+				'package.json': JSON.stringify({
+					name: 'node-only-lib',
+					type: 'module',
+					exports: './index.mjs',
+					pluxel: { targets: ['node'] },
+				}),
+				'index.mjs': 'export const ok = true\n',
+			},
+		},
+		src: {
+			'entry.ts': "import { ok } from 'node-only-lib'\nexport { ok }\n",
+		},
+	})
+	const vitest = await createVitest(
+		{ root: fixture.path, watch: false },
+		definePluxelVitestConfig({
+			logLevel: 'silent',
+			pluxel: { target: 'cloudflare', database: false },
+		}),
+	)
+	try {
+		await expect(vitest.vite.environments.ssr.transformRequest('/src/entry.ts')).rejects.toThrow(
+			/\[pluxel:targets\] cloudflare: node-only-lib/,
+		)
+	} finally {
+		await vitest.close()
+	}
+})

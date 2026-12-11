@@ -35,6 +35,7 @@ export async function createModulesApplicationConfig(options: {
 	sourcemap?: boolean
 	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 	lint?: PluginBuildPipelineOptions['lint']
+	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }): Promise<Omit<UserConfig, 'inputOptions'> & Pick<PluginBuildPipeline, 'inputOptions'>> {
 	const root = resolve(options.cwd ?? process.cwd())
 	const entry = resolve(root, options.entry)
@@ -91,6 +92,7 @@ export async function createModulesApplicationConfig(options: {
 		root,
 		commandSdk: options.commandSdk,
 		lint,
+		tsconfigDecorators: options.tsconfigDecorators,
 		artifactBuildDir: relative(root, outDir),
 		workbench:
 			options.variant === 'headless'

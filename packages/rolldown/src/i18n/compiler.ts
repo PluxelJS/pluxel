@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as files from 'node:fs/promises'
 import { findPackageJSON } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import type { CatalogInput, CompilerOptions } from '@inlang/paraglide-js'
 import type { InlangPlugin } from '@inlang/sdk'
 import { basename, dirname, isAbsolute, normalize, relative, resolve } from 'pathe'
@@ -47,7 +48,7 @@ export const pluxelParaglideCompilerOptions: Pick<
 
 const MESSAGE_FORMAT_KEY = 'plugin.inlang.messageFormat'
 const LOCALE_PLACEHOLDER = /\{(?:locale|languageTag)\}/g
-const I18N_CACHE_VERSION = 1
+const I18N_CACHE_VERSION = 2
 
 type CachedParaglidePayload = Readonly<{
 	inputsFingerprint: string
@@ -60,10 +61,20 @@ type CachedParaglidePayload = Readonly<{
 
 let cachedToolVersions: Promise<{ paraglide: string; sdk: string }> | undefined
 
+const REMOTE_MODULE_URL_RE = /^https?:\/\//i
+
+function tryFindPackageJSON(specifier: string, base: string | URL): string | undefined {
+	try {
+		return findPackageJSON(specifier, base)
+	} catch {
+		return undefined
+	}
+}
+
 async function readParaglideToolVersions(): Promise<{ paraglide: string; sdk: string }> {
 	cachedToolVersions ??= (async () => {
 		const readVersion = async (pkg: string): Promise<string> => {
-			const manifestPath = findPackageJSON(pkg, import.meta.url)
+			const manifestPath = tryFindPackageJSON(pkg, import.meta.url)
 			if (!manifestPath) return 'unknown'
 			try {
 				const parsed = JSON.parse(await files.readFile(manifestPath, 'utf8')) as {
@@ -111,6 +122,7 @@ type ProjectConfiguration = {
 	messagePaths: readonly string[]
 	sourcePaths: ReadonlySet<string>
 	inputPaths: readonly string[]
+	npmModules: readonly string[]
 	hasRemoteModules: boolean
 }
 
@@ -343,12 +355,14 @@ async function compilePackage(packageRoot: string): Promise<PreparedPackage | un
 		}
 
 		const versions = await readParaglideToolVersions()
+		const moduleVersions = await readInstalledInlangModuleVersions(packageRoot, config.npmModules)
 		const sources = [...config.sourcePaths].filter((file) => inputs.get(file) !== undefined)
 		const cacheDir = resolve(packageRoot, '.pluxel/plugin-artifacts/i18n')
 		const cacheKey = createHash('sha256')
 			.update(
 				JSON.stringify({
 					versions,
+					moduleVersions,
 					inputsFingerprint,
 					compilerOptions: pluxelParaglideCompilerOptions,
 					indexJavaScript,
@@ -535,10 +549,26 @@ async function readProjectConfiguration(
 			)
 		}
 		const descriptions = resolve(projectDir, 'descriptions.json')
-		const hasRemoteModules = modules.some((module) => module.startsWith('http'))
-		const localModules = modules
-			.filter((module) => !module.startsWith('http'))
-			.map((module) => resolve(root, module))
+		const hasRemoteModules = modules.some(
+			(module) =>
+				REMOTE_MODULE_URL_RE.test(module) ||
+				(/^[a-z][a-z0-9+.-]*:/i.test(module) && !module.startsWith('file:')),
+		)
+		const localModules: string[] = []
+		const npmModules: string[] = []
+		for (const module of modules) {
+			if (REMOTE_MODULE_URL_RE.test(module)) continue
+			if (module.startsWith('file:')) {
+				localModules.push(resolve(fileURLToPath(module)))
+			} else if (/^[a-z][a-z0-9+.-]*:/i.test(module)) {
+				continue
+			} else if (module.startsWith('.') || isAbsolute(module)) {
+				localModules.push(resolve(root, module))
+			} else {
+				npmModules.push(module)
+			}
+		}
+		npmModules.sort()
 		const sourcePaths = new Set([
 			settingsPath,
 			descriptions,
@@ -554,11 +584,43 @@ async function readProjectConfiguration(
 			messagePaths,
 			sourcePaths,
 			inputPaths,
+			npmModules,
 			hasRemoteModules,
 		}
 	} catch (cause) {
 		throw new Error(`[pluxel:i18n] Invalid ${settingsPath}: ${String(cause)}`, { cause })
 	}
+}
+
+async function readInstalledInlangModuleVersions(
+	packageRoot: string,
+	modules: readonly string[],
+): Promise<Array<[string, string, string]>> {
+	if (modules.length === 0) return []
+	const fromManifest = resolve(packageRoot, 'package.json')
+	return Promise.all(
+		modules.map(async (specifier): Promise<[string, string, string]> => {
+			const pkgName = specifier.startsWith('@')
+				? specifier.split('/').slice(0, 2).join('/')
+				: specifier.split('/', 1)[0]!
+			const manifestPath =
+				tryFindPackageJSON(pkgName, fromManifest) ?? tryFindPackageJSON(pkgName, import.meta.url)
+			if (!manifestPath) return [specifier, 'unresolved', 'unresolved']
+			try {
+				const realManifest = await files.realpath(manifestPath)
+				const parsed = JSON.parse(await files.readFile(realManifest, 'utf8')) as {
+					version?: unknown
+				}
+				return [
+					specifier,
+					realManifest,
+					typeof parsed.version === 'string' ? parsed.version : 'unknown',
+				]
+			} catch {
+				return [specifier, manifestPath, 'unknown']
+			}
+		}),
+	)
 }
 
 function describeProject(config: ProjectConfiguration, sources: string[]): PluxelParaglideProject {

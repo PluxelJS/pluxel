@@ -52,6 +52,8 @@ export type StaticApplicationBuildOptions = {
 	sourcemapExcludeSources?: boolean
 	commandSdk?: PluginBuildPipelineOptions['commandSdk']
 	lint?: PluginBuildPipelineOptions['lint']
+	/** @internal */
+	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }
 
 export type StaticApplicationResidualDependencies = {
@@ -133,6 +135,7 @@ export function createStaticApplicationConfig(
 			root: cwd,
 			commandSdk: options.commandSdk,
 			lint,
+			tsconfigDecorators: options.tsconfigDecorators,
 			artifactBuildDir: buildDir,
 			workbench: variant === 'workbench' ? { buildDir, minify: options.minify ?? true } : false,
 			node: {
