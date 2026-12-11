@@ -43,6 +43,8 @@ vp run hooks:install
 
 `package.json` 提供 `build`、`test`、`typecheck` 入口，包的 `vite.config.ts` 通过 `run.tasks` 声明命令、`dependsOn` 和缓存的输入输出。生成的应用按工作区成员的 `test` 脚本收集测试。新插件沿用示例的 `pluginConfig()`，需要先校验 API 时写 `pluginConfig('api:check')`。目录与测试分工见[应用脚手架](./starter-monorepo.md)。
 
+`workspace:verify` 按构建、类型检查、测试、检查的顺序结算阶段。这样完整验证不会同时启动多个重型编译图。使用 `definePluxelVitestConfig` 的测试预设默认把单个包的 worker 数限制在可用并行度的两个以内，包级配置仍可显式覆盖这个值。
+
 ## 局部验证
 
 在所属包运行受影响的测试文件。需要按用例名筛选时加 `-t <pattern>`。
@@ -54,7 +56,7 @@ vp test run tests/plugins/PluginIdentity.test.ts
 
 需要先构建依赖时，从仓库根运行 `vp run @pluxel/core#check-tests tests/plugins/PluginIdentity.test.ts`。类型或公开入口变化时，加跑该包的 `check-types` 和直接调用方的测试。文档改动检查格式、示例和链接。
 
-全仓测试用 `vp run test`，完整验收用 `vp run verify`。资源受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，把并发参数传给执行任务图的进程。
+全仓测试用 `vp run test`，完整验收用 `vp run verify`。构建、类型检查和测试入口默认把包任务并发限制为 2，完整验收入口使用 1，避免文档和应用编译同时占满内存。资源更受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，把并发参数传给执行任务图的进程。
 
 ### 编辑器测试发现
 

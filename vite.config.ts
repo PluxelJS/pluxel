@@ -93,6 +93,30 @@ export default defineConfig(() => {
 			dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
 			cache: false,
 		},
+		// Keep expensive workspace-wide phases observable and ordered. Package tests and
+		// typechecks both fan out over the same dependency graph, while typed lint needs
+		// the declarations produced by build; running all three roots together saturates
+		// CPU and memory without reducing the critical path.
+		'verify:build': {
+			command: [],
+			dependsOn: ['workspace:build'],
+			cache: false,
+		},
+		'verify:typecheck': {
+			command: [],
+			dependsOn: ['verify:build', 'workspace:typecheck'],
+			cache: false,
+		},
+		'verify:test': {
+			command: [],
+			dependsOn: ['verify:typecheck', 'workspace:test'],
+			cache: false,
+		},
+		'verify:lint': {
+			command: [],
+			dependsOn: ['verify:test', 'verify:checks'],
+			cache: false,
+		},
 		'verify:checks': {
 			command: 'vp run check',
 			// Typed lint consumes package declarations, including generated Plugin exports.
@@ -101,14 +125,7 @@ export default defineConfig(() => {
 		},
 		'workspace:verify': {
 			command: [],
-			dependsOn: [
-				'verify:checks',
-				'worksplit:native:check',
-				'governance:check',
-				'workspace:build',
-				'workspace:typecheck',
-				'workspace:test',
-			],
+			dependsOn: ['verify:lint', 'worksplit:native:check', 'governance:check'],
 			cache: false,
 		},
 		'ci:checks': {

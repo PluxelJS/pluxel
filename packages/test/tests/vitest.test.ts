@@ -23,6 +23,15 @@ it('keeps external CommonJS resolution native in a worker running the Pluxel pre
 	expect(new BoundPool().mode).toBe('require')
 })
 
+it('bounds the shared Vitest worker pool while preserving explicit package limits', () => {
+	const defaults = definePluxelVitestConfig()
+	expect(defaults.test?.maxWorkers).toBeGreaterThan(0)
+	expect(defaults.test?.maxWorkers).toBeLessThanOrEqual(2)
+
+	const explicit = definePluxelVitestConfig({ test: { maxWorkers: 1 } })
+	expect(explicit.test?.maxWorkers).toBe(1)
+})
+
 async function withSourceGraph(
 	lint: PluxelVitestToolchainConfig['lint'],
 	run: (vitest: Vitest) => Promise<void>,

@@ -468,7 +468,7 @@ export function createSemanticsPlugin(
 			},
 			async handler(code, rawId) {
 				const id = stripQuery(rawId)
-				currentArtifactFacts().sourceContents.set(semanticModuleKey(id), code)
+				const sourceKey = semanticModuleKey(id)
 				if (!includedPluginModule(id) || excludedPluginModule(id)) {
 					if (
 						!/\b(?:defineServiceRef|installRootService|installScopeService|installOwnerViewService)\b/.test(
@@ -490,10 +490,13 @@ export function createSemanticsPlugin(
 						controlContracts: serviceControlContracts,
 						error: (message) => this.error(message),
 					})
-					currentArtifactFacts().serviceDefinitionsByModule.set(
-						semanticModuleKey(id),
-						lowered.services,
-					)
+					currentArtifactFacts().serviceDefinitionsByModule.set(sourceKey, lowered.services)
+					// Keep exact transformed inputs only for modules that contribute control
+					// declarations. Ordinary service/source modules otherwise made every Vite
+					// transform permanently retain its complete source in the collector.
+					if (lowered.services.length > 0)
+						currentArtifactFacts().sourceContents.set(sourceKey, code)
+					else currentArtifactFacts().sourceContents.delete(sourceKey)
 					if (lowered.replacements.length === 0) return null
 					const output = new MagicString(code)
 					for (const replacement of lowered.replacements)
@@ -524,6 +527,7 @@ export function createSemanticsPlugin(
 					const builtDefinitions = extractPreloweredDefinitions(ast)
 					if (builtDefinitions.size > 0) {
 						update.remove()
+						currentArtifactFacts().sourceContents.delete(sourceKey)
 						mutateArtifactModuleFacts(
 							id,
 							(definitions, currentBuiltDefinitions) =>
@@ -599,6 +603,9 @@ export function createSemanticsPlugin(
 					},
 				})
 				if (!accepted) return result.code === code ? null : { code: result.code, map: result.map }
+				if (result.definitions.length > 0 || result.services.length > 0)
+					currentArtifactFacts().sourceContents.set(sourceKey, code)
+				else currentArtifactFacts().sourceContents.delete(sourceKey)
 				mutateArtifactModuleFacts(
 					id,
 					(definitions, builtDefinitions) =>

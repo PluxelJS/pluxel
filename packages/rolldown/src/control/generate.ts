@@ -348,6 +348,7 @@ export async function generateControl(options: {
 				names,
 				jsonFiles,
 				captured,
+				originals,
 				localTypeImports: localTypeImports(project, names),
 				realpaths,
 				typeRoots: project.compilerOptions.typeRoots,
@@ -1329,6 +1330,7 @@ async function emitDeclarations(options: {
 	names: readonly string[]
 	jsonFiles: ReadonlySet<string>
 	captured: ReadonlyMap<string, string>
+	originals: ReadonlyMap<string, string>
 	localTypeImports: ReadonlyMap<string, string>
 	realpaths: ReadonlyMap<string, string>
 	typeRoots?: readonly string[]
@@ -1338,18 +1340,39 @@ async function emitDeclarations(options: {
 	const mirror = resolve(options.temporary, 'fs'),
 		output = resolve(options.temporary, 'declarations')
 	const mirrorPath = (path: string) => resolve(mirror, posix(resolve(path)).replace(/^\/+/, ''))
+	const deferredLinks: Array<readonly [path: string, actual: string]> = []
 	for (const [path, content] of options.captured) {
 		const target = mirrorPath(path)
 		await mkdir(dirname(target), { recursive: true })
+		const unchanged = options.originals.get(path) === content && !options.localTypeImports.has(path)
+		if (unchanged) {
+			deferredLinks.push([path, options.realpaths.get(path) ?? path])
+			continue
+		}
 		await writeFile(target, content + (options.localTypeImports.get(path) ?? ''))
 	}
+	const deferredPaths = new Set(deferredLinks.map(([path]) => path))
 	for (const [path, actual] of options.realpaths) {
-		if (path === actual || existsSync(mirrorPath(path))) continue
+		if (path === actual || deferredPaths.has(path) || existsSync(mirrorPath(path))) continue
 		const target = mirrorPath(path)
 		await mkdir(dirname(target), { recursive: true })
 		await symlink(mirrorPath(actual), target).catch((error) => {
 			if (error.code !== 'EEXIST') throw error
 		})
+	}
+	for (const [path, actual] of deferredLinks) {
+		const target = mirrorPath(path)
+		if (existsSync(mirrorPath(actual))) {
+			await symlink(mirrorPath(actual), target).catch((error) => {
+				if (error.code !== 'EEXIST') throw error
+			})
+			continue
+		}
+		// A realpath alias without a captured canonical target is rare, but it must still be
+		// frozen inside the mirror rather than linking back to a mutable workspace file.
+		const content =
+			options.captured.get(actual) ?? options.originals.get(actual) ?? readFileSync(actual, 'utf8')
+		await writeFile(target, content)
 	}
 	// Default type-reference roots follow the config directory. Preserve the analyzed
 	// project's location inside the frozen filesystem instead of resolving from tmpdir.

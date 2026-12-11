@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { parseSync, type Program } from 'oxc-parser'
 
 export type AstNode = {
@@ -27,9 +28,10 @@ const AST_METADATA_KEYS = new Set([
 
 export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 
-// All Pluxel source passes consume read-only ASTs. Include the exact source in the key:
-// filesystem analysis and transforms can alternate between revisions of the same module.
-// A global entry bound limits retention across both modules and revisions in watch mode.
+// All Pluxel source passes consume read-only ASTs. Key revisions by a digest rather than by
+// embedding the complete source string in the Map key. The parsed Program already retains the
+// source ranges it needs, while a source-bearing key would keep a second copy of every large
+// module alive until eviction. A global entry bound limits retention across watch revisions.
 const PARSED_PROGRAM_CACHE_LIMIT = 256
 type SourceParse =
 	| { program: Program; error?: undefined }
@@ -60,7 +62,10 @@ export function parseSource(
 ): SourceParse {
 	const lang = getLangFromId(id)
 	const sourceType = /\.c[jt]s$/.test(id) ? 'commonjs' : 'module'
-	const key = options.cache === false ? undefined : `${lang}\0${sourceType}\0${id}\0${code}`
+	const key =
+		options.cache === false
+			? undefined
+			: `${lang}\0${sourceType}\0${id}\0${createHash('sha256').update(code).digest('hex')}`
 	if (key !== undefined) {
 		const hit = parsedSources.get(key)
 		if (hit) {

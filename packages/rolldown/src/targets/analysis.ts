@@ -112,6 +112,35 @@ type Evaluation = {
 	packages: Map<string, PackageState>
 }
 
+type TargetResolverOptions = ConstructorParameters<typeof ResolverFactory>[0]
+
+// Target graph passes often need the same resolver for import and require edges. Keep reuse
+// scoped to one analysis or one plugin instance so a changed package manifest cannot be hidden by
+// a resolver that retained metadata from an earlier build.
+const TARGET_RESOLVER_CACHE_LIMIT = 12
+
+export function createTargetResolverCache() {
+	const cache = new Map<string, ResolverFactory>()
+	return {
+		get(options: TargetResolverOptions): ResolverFactory {
+			const key = JSON.stringify(options)
+			const cached = cache.get(key)
+			if (cached) {
+				cache.delete(key)
+				cache.set(key, cached)
+				return cached
+			}
+			const resolver = new ResolverFactory(options)
+			cache.set(key, resolver)
+			while (cache.size > TARGET_RESOLVER_CACHE_LIMIT) cache.delete(cache.keys().next().value!)
+			return resolver
+		},
+		clear() {
+			cache.clear()
+		},
+	}
+}
+
 type ImportEntry = {
 	file: string
 	owner: string
@@ -177,9 +206,10 @@ export function analyzePluginTargets(
 	const manifestCache = new Map([[owner, manifest]])
 	const canonicalPaths = new Map<string, string>()
 	const installationCache = new Map<string, boolean>()
+	const targetResolvers = createTargetResolverCache()
 	const evaluations = HOST_TARGETS.map((target): Evaluation => ({
 		target,
-		resolver: new ResolverFactory({
+		resolver: targetResolvers.get({
 			conditionNames: targetConditions[target],
 			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['module', 'main'],
 			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.node'],

@@ -39,7 +39,9 @@ export type BuildWorkbenchFederationProducerOptions = Readonly<{
 	/**
 	 * Root for Vite and declaration incremental caches.
 	 * Development defaults to `.pluxel/vite-workbench-ui-cache` under `root`.
-	 * Source compilation and distribution use an ephemeral cache unless this is provided.
+	 * Source compilation reuses the same persistent cache by default. Distribution uses an
+	 * ephemeral cache unless this is provided because it may be assembled from a different
+	 * package graph.
 	 */
 	cacheDir?: string
 	minify?: boolean
@@ -242,7 +244,11 @@ function resolveBuildCacheDir(
 	const cacheRoot = options.cacheDir
 		? resolve(root, options.cacheDir)
 		: resolve(root, '.pluxel/vite-workbench-ui-cache')
-	const persistent = options.packageMode === 'development' || Boolean(options.cacheDir)
+	// Source builds are repeated for every workspace verification run. Keep their Vite and
+	// federation declaration caches warm while the keyed transaction queue prevents concurrent
+	// writers from sharing one compiler state. Distribution remains ephemeral by default because
+	// it can be assembled from a package graph that is not present in the source workspace.
+	const persistent = options.packageMode !== 'distribution' || Boolean(options.cacheDir)
 	if (persistent) {
 		return Object.freeze({
 			dir: resolve(cacheRoot, options.packageMode, typeAssets, plan.producer),
