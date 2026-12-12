@@ -4,7 +4,8 @@ import { definePluxelVitestConfig } from '@pluxel/test/vitest'
 function resolveMaxWorkers(): number {
 	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
 	if (Number.isInteger(explicit) && explicit > 0) return explicit
-	return Math.max(1, Math.min(4, availableParallelism()))
+	const cap = process.env.CI ? 2 : 4
+	return Math.max(1, Math.min(cap, availableParallelism()))
 }
 
 export default definePluxelVitestConfig({

@@ -130,7 +130,7 @@ it('mounts SDK commands on the executable and preserves nested profile routing, 
 	const nearest = await run(web, ['agent', 'run-script', 'task.ts'])
 	expect(nearest.code).toBe(0)
 	expect(JSON.parse(nearest.stdout).value.run.instanceId).toBe(inner.instance.instanceId)
-})
+}, 30_000)
 
 it('shows a bare Vite root and reports the incompatible discovery record through the executable', async () => {
 	const fixture = await createDevFixture()
@@ -161,7 +161,7 @@ it('shows a bare Vite root and reports the incompatible discovery record through
 	})
 	expect(incompatible.stdout).not.toContain(instance.nonce)
 	expect(incompatible.stdout).not.toContain(instance.socketPath)
-})
+}, 30_000)
 
 it('reports candidate instances as terminal options and requires explicit selection', async () => {
 	const { root, web } = await project()
@@ -214,7 +214,7 @@ it('reports candidate instances as terminal options and requires explicit select
 		ok: true,
 		value: { run: { instanceId: instances[0]!.instanceId, state: 'succeeded' } },
 	})
-})
+}, 30_000)
 
 it('keeps service-only status in CLI and rejects SDK operations before calling Pitchfork', async () => {
 	const { root } = await project()

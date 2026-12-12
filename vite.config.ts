@@ -141,6 +141,7 @@ export default defineConfig(() => {
 				...packages
 					.filter(({ kind, manifest }) => kind !== 'project' && manifest.scripts?.build)
 					.map(({ manifest }) => `${manifest.name}#compile`),
+				'@pluxel-example/host-targets-plugins#compile',
 				'pluxel-docs#prepare:docs',
 				'@pluxel/plugins-host#compile-report-card-css',
 				'@pluxel-example/host-wxt#prepare',
@@ -176,6 +177,7 @@ export default defineConfig(() => {
 				...ciPackages
 					.filter(({ kind, manifest }) => kind !== 'project' && manifest.scripts?.build)
 					.map(({ manifest }) => `${manifest.name}#compile`),
+				'@pluxel-example/host-targets-plugins#compile',
 				'pluxel-docs#prepare:docs',
 				'@pluxel-example/host-wxt#prepare',
 				...i18nPrepDeps(ciPackages),
