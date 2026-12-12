@@ -97,6 +97,6 @@ export function planFieldSections(fields: readonly FieldNode[]): FieldPlanResult
 	}
 }
 
-export function planSchemaFields(schema: FormObjectSchema): FieldPlanResult {
-	return planFieldSections(extractFormFields(schema as any))
+export function planSchemaFields(schema: FormObjectSchema, locale?: string): FieldPlanResult {
+	return planFieldSections(extractFormFields(schema as any, locale ? { locale } : undefined))
 }

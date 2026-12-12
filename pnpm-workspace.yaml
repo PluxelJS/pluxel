@@ -220,7 +220,6 @@ catalogs:
     '@formatjs/intl-pluralrules': 7.0.2
     '@tanstack/store': ^0.11.2
     ignore: 7.0.14
-    lru-cache: 11.5.3
     magic-string: ^0.30.21
     modern-tar: ^0.8.6
     '@noble/hashes': 2.4.0

@@ -37,7 +37,8 @@ import {
 	type ReactNode,
 } from 'react'
 import { FormResetVersion } from '../internal/formContext'
-import { DEFAULT_TEXTS, GRID_COLUMN_THRESHOLD } from '../../../core/constants'
+import { GRID_COLUMN_THRESHOLD } from '../../../core/constants'
+import { useFormTexts } from '../internal/formTexts'
 import type {
 	ArrayFieldNode,
 	FieldNode,
@@ -272,6 +273,7 @@ function ArrayFieldMain(
 	const { node, errors, inputProps, value } = props
 	const info = node as ArrayFieldNode
 	const renderField = useFieldRenderer()
+	const texts = useFormTexts()
 	const items = Array.isArray(value) ? (value as unknown[]) : EMPTY_ARRAY_ITEMS
 	const itemNode = info.item ?? null
 
@@ -292,12 +294,13 @@ function ArrayFieldMain(
 		info.addable !== false && !isLocked && (maxItems === undefined || items.length < maxItems)
 	const canRemove = info.removable !== false
 	const canReorder = info.reorderable !== false && items.length > 1
-	const itemLabel = info.itemLabel ?? node.meta.label ?? DEFAULT_TEXTS.array.itemLabel
-	const addLabel = info.addLabel ?? (itemLabel ? `添加${itemLabel}` : DEFAULT_TEXTS.array.addItem)
+	const itemLabel = info.itemLabel ?? node.meta.label ?? texts.array.itemLabel
+	const addLabel =
+		info.addLabel ?? (itemLabel ? texts.array.addNamedItem(itemLabel) : texts.array.addItem)
 
 	const baseErrors = normalizeErrorMessages(errors)
 
-	const [jsonParseErrors, setJsonParseErrors] = useState<Record<string, string | undefined>>({})
+	const [jsonParseErrors, setJsonParseErrors] = useState<Record<string, boolean | undefined>>({})
 	const itemKeyIdRef = useRef(0)
 	const itemKeysRef = useRef<string[]>([])
 
@@ -426,7 +429,7 @@ function ArrayFieldMain(
 										autosize
 										error={joinErrorMessages([
 											...(bound.errors ?? []),
-											...(jsonParseErrors[itemKey] ? [jsonParseErrors[itemKey]!] : []),
+											...(jsonParseErrors[itemKey] ? [texts.validation.jsonError] : []),
 										])}
 										onBlur={(event) => {
 											if (isLocked) return
@@ -440,7 +443,7 @@ function ArrayFieldMain(
 											} catch {
 												setJsonParseErrors((prev) => ({
 													...prev,
-													[itemKey]: DEFAULT_TEXTS.validation.jsonError,
+													[itemKey]: true,
 												}))
 											}
 										}}
@@ -464,7 +467,7 @@ function ArrayFieldMain(
 						variant="subtle"
 						onClick={() => handleMove(idx, -1)}
 						disabled={idx === 0 || isLocked}
-						aria-label="上移"
+						aria-label={texts.actions.moveUp}
 						type="button"
 					>
 						<IconArrowUp size={16} />
@@ -473,7 +476,7 @@ function ArrayFieldMain(
 						variant="subtle"
 						onClick={() => handleMove(idx, 1)}
 						disabled={idx === items.length - 1 || isLocked}
-						aria-label="下移"
+						aria-label={texts.actions.moveDown}
 						type="button"
 					>
 						<IconArrowDown size={16} />
@@ -486,7 +489,7 @@ function ArrayFieldMain(
 					color="red"
 					onClick={() => handleRemove(idx)}
 					disabled={isLocked || items.length <= minItems}
-					aria-label="删除"
+					aria-label={texts.actions.remove}
 					type="button"
 				>
 					<IconTrash size={16} />
@@ -508,7 +511,7 @@ function ArrayFieldMain(
 		<tr>
 			<td style={{ width: 56 }}>
 				<Text size="xs" c="dimmed">
-					新增
+					{texts.array.newRow}
 				</Text>
 			</td>
 			<td>
@@ -526,7 +529,7 @@ function ArrayFieldMain(
 						variant="light"
 						onClick={handleInlineAdd}
 						disabled={isLocked}
-						aria-label="添加"
+						aria-label={texts.actions.add}
 						type="button"
 					>
 						<IconPlus size={16} />
@@ -612,7 +615,7 @@ function ArrayFieldMain(
 			<DragOverlay>
 				<Card shadow="lg" padding="md" radius="sm">
 					<Text size="sm" c="dimmed">
-						拖拽以调整顺序...
+						{texts.array.dragToReorder}
 					</Text>
 				</Card>
 			</DragOverlay>
@@ -672,7 +675,7 @@ function ArrayFieldMain(
 						<Table.Th w={56}>#</Table.Th>
 						<Table.Th>{itemLabel}</Table.Th>
 						<Table.Th w={120} ta="end">
-							操作
+							{texts.actions.actionsHeader}
 						</Table.Th>
 					</Table.Tr>
 				</Table.Thead>
@@ -685,7 +688,7 @@ function ArrayFieldMain(
 		) : items.length === 0 ? (
 			<Card withBorder shadow="xs" p="md">
 				<Text size="sm" c="dimmed">
-					{info.emptyHint ?? DEFAULT_TEXTS.array.emptyHint}
+					{info.emptyHint ?? texts.array.emptyHint}
 				</Text>
 			</Card>
 		) : layout === 'grid' ? (

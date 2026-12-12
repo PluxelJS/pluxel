@@ -11,9 +11,12 @@ vp add {{packageName}} @pluxel/core
 Register the public named export in your application's plugin list.
 
 ```ts
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { {{className}}Plugin } from '{{packageName}}'
 
-export const plugins = [{{className}}Plugin]
+export default defineHostApplication(() => ({
+	plugins: [plugin({{className}}Plugin)],
+}))
 ```
 
 ## Develop

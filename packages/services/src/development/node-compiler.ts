@@ -1,7 +1,7 @@
 import type { Context } from '@pluxel/core'
 import { NodeModuleHost } from '../node/token'
 import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/internal/node-artifact'
-import { watch, type FSWatcher } from 'chokidar'
+import type { FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readdir, rm, stat } from 'node:fs/promises'
@@ -303,6 +303,12 @@ export class NodeArtifactCompiler {
 	): Promise<void> {
 		this.observe?.(paths)
 		if (!this.watchSources) return
+		if (entry.watcher) {
+			entry.watcher.add([...paths])
+			return
+		}
+		const { watch } = await import('chokidar')
+		if (!this.isActive(entry)) return
 		if (entry.watcher) {
 			entry.watcher.add([...paths])
 			return

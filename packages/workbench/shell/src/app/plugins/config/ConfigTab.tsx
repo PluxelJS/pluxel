@@ -75,8 +75,8 @@ export function ConfigTabContent({
 		setScrollHost(node)
 	}, [])
 	const editableFields = useMemo(
-		() => prepareEditableConfigFields(fields, baseline),
-		[fields, baseline],
+		() => prepareEditableConfigFields(fields, baseline, { locale }),
+		[fields, baseline, locale],
 	)
 	const savedOverridePaths = useMemo(
 		() =>
@@ -167,6 +167,7 @@ export function ConfigTabContent({
 		<AutoForm
 			fields={displayedFields}
 			formOptions={opts}
+			locale={locale}
 			renderers={configRenderers}
 			secretFields={secretFields}
 			formProps={{ className: 'plx-pluginWorkbench__configSectionForm' }}

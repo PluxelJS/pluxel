@@ -15,7 +15,7 @@ import {
 } from '@pluxel/workbench/client'
 import {
 	createWorkbenchViewShell,
-	openFederatedWorkbenchView,
+	openWorkbenchFederatedView,
 	type WorkbenchFederatedView,
 	type WorkbenchViewShellHandle,
 	type WorkbenchConfirmInput,
@@ -496,7 +496,7 @@ function ReadyFederatedWorkbenchEntryView({
 			})
 			activation.host = host
 			try {
-				const result = await openFederatedWorkbenchView({
+				const result = await openWorkbenchFederatedView({
 					session: openingSession,
 					entry: openingEntry,
 					layoutRevision: openingRevision,

@@ -61,6 +61,11 @@ export type CommandEndpointMember = {
 export type CommandSessionOptions<ContextEntry = unknown> = {
 	readonly context?: readonly ContextEntry[]
 	readonly signal?: AbortSignal
+	/**
+	 * Filters visible endpoint members for this session.
+	 * Must be deterministic for the lifetime of the session because the visible manifest
+	 * digest is computed once per session when `expectedDigest` is checked.
+	 */
 	readonly allow?: (member: CommandEndpointMember) => boolean
 	/** Digest of the manifest visible to this session. */
 	readonly expectedDigest?: string

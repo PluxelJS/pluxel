@@ -14,6 +14,7 @@ import { UnsupportedField } from '../renders/unsupported'
 import { triggerFormEvents, type RendererProps, type ScalarRenderers } from '../renders/types'
 import { hasProtectedValue } from './fieldProtection'
 import { ScalarRenderersContext } from './fieldRendererContext'
+import { useFormTexts } from './formTexts'
 
 export const defaultScalarRenderers: Readonly<{
 	string: typeof StringField
@@ -29,6 +30,7 @@ export const defaultScalarRenderers: Readonly<{
 
 export function FieldRenderer(props: RendererProps): ReactElement {
 	const renderers = useContext(ScalarRenderersContext)
+	const texts = useFormTexts()
 	const control = renderControl(props, renderers)
 	const { node, value, inputProps } = props
 	if (node.kind === 'secret') return control
@@ -42,7 +44,7 @@ export function FieldRenderer(props: RendererProps): ReactElement {
 				<Group gap="xs" mt="xs">
 					{value === null ? (
 						<Text size="xs" c="dimmed">
-							当前输入为 null
+							{texts.nullable.currentNull}
 						</Text>
 					) : null}
 					{canSetNull ? (
@@ -50,10 +52,10 @@ export function FieldRenderer(props: RendererProps): ReactElement {
 							type="button"
 							variant="subtle"
 							size="compact-xs"
-							aria-label={`${node.meta.label} · 设为 null`}
+							aria-label={texts.nullable.setNullAria(node.meta.label)}
 							onClick={() => triggerFormEvents(inputProps, null, { blur: true })}
 						>
-							设为 null
+							{texts.nullable.setNull}
 						</Button>
 					) : null}
 					{empty !== undefined ? (
@@ -61,10 +63,10 @@ export function FieldRenderer(props: RendererProps): ReactElement {
 							type="button"
 							variant="subtle"
 							size="compact-xs"
-							aria-label={`${node.meta.label} · 设置空值`}
+							aria-label={texts.nullable.setEmptyAria(node.meta.label)}
 							onClick={() => triggerFormEvents(inputProps, empty, { blur: true })}
 						>
-							{Array.isArray(empty) ? '设为空列表' : '设为空对象'}
+							{Array.isArray(empty) ? texts.nullable.setEmptyList : texts.nullable.setEmptyObject}
 						</Button>
 					) : null}
 				</Group>

@@ -3,6 +3,7 @@ import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { useMemo, useState, type ReactElement } from 'react'
 import type { FieldNode, ObjectFieldNode } from '../../../core/fields'
 import { useFieldRenderer } from '../internal/fieldRendererContext'
+import { useFormTexts } from '../internal/formTexts'
 import { alignToCss, resolveFieldSpan } from '../internal/layout'
 import { planFieldSections } from '../internal/fieldPlanner'
 import { joinErrorMessages, normalizeErrorMessages, type RendererProps } from './types'
@@ -11,6 +12,7 @@ export function ObjectField(props: RendererProps): ReactElement {
 	const { node, errors, inputProps } = props
 	const info = node as ObjectFieldNode
 	const renderFieldNode = useFieldRenderer()
+	const texts = useFormTexts()
 	const baseErrors = normalizeErrorMessages(errors)
 
 	const sections = useMemo(() => planFieldSections(info.fields), [info.fields])
@@ -75,7 +77,7 @@ export function ObjectField(props: RendererProps): ReactElement {
 					<ActionIcon
 						variant="subtle"
 						onClick={() => setCollapsed((prev) => !prev)}
-						aria-label={collapsed ? '展开' : '折叠'}
+						aria-label={collapsed ? texts.actions.expand : texts.actions.collapse}
 						type="button"
 					>
 						{collapsed ? <IconChevronRight size={16} /> : <IconChevronDown size={16} />}

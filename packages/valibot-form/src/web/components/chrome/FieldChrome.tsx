@@ -1,6 +1,7 @@
 import { ActionIcon, Badge, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
 import type { ReactElement, ReactNode } from 'react'
+import { useFormTexts } from '../internal/formTexts'
 
 export interface FieldChromeProps {
 	label: string
@@ -47,6 +48,7 @@ export function FieldChrome({
 	hideLabel,
 	hideRequired,
 }: FieldChromeProps): ReactElement {
+	const texts = useFormTexts()
 	const errorText = (errors ?? [])
 		.map((e) => e?.trim())
 		.filter(Boolean)
@@ -67,7 +69,13 @@ export function FieldChrome({
 			<BadgeNode badge={badge} />
 			{hint ? (
 				<Tooltip label={hint}>
-					<ActionIcon size="sm" variant="subtle" color="gray" aria-label="字段提示" type="button">
+					<ActionIcon
+						size="sm"
+						variant="subtle"
+						color="gray"
+						aria-label={texts.fieldHintAria}
+						type="button"
+					>
 						<IconInfoCircle size={14} />
 					</ActionIcon>
 				</Tooltip>

@@ -4,7 +4,7 @@ import {
 	type FieldData,
 	type ResolvedMetaValueMap,
 } from './fieldData'
-import type { ExtractFormFieldsOptions } from './localizedText'
+import { resolveFormLocale, type ExtractFormFieldsOptions } from './localizedText'
 import {
 	FORM_META_TYPES,
 	type ArrayMeta,
@@ -240,11 +240,18 @@ function normalizeBaseMeta(
 	meta: ResolvedMetaValueMap['form'],
 	standard: StandardSchemaMetadata,
 	fieldName?: string,
+	locale?: string,
 ): FieldMeta {
 	const { title: _title, description: _description, section, ...rest } = meta
 	return {
 		...rest,
-		label: standard.title ?? (fieldName ? fieldNameToLabel(fieldName) : '未命名字段'),
+		label:
+			standard.title ??
+			(fieldName
+				? fieldNameToLabel(fieldName)
+				: resolveFormLocale(locale) === 'en'
+					? 'Untitled field'
+					: '未命名字段'),
 		...(standard.description !== undefined ? { description: standard.description } : {}),
 		...(section === undefined ? {} : { section: normalizeSection(section) }),
 	}
@@ -310,7 +317,12 @@ function fieldBase(schema: FormSchema, ctx: ExtractFieldOptions): Omit<FieldNode
 		...(ctx.fieldName === undefined ? {} : { name: ctx.fieldName }),
 		path,
 		depth: ctx.depth ?? 0,
-		meta: normalizeBaseMeta(meta, readStandardSchemaMetadata(schema, ctx.locale), ctx.fieldName),
+		meta: normalizeBaseMeta(
+			meta,
+			readStandardSchemaMetadata(schema, ctx.locale),
+			ctx.fieldName,
+			ctx.locale,
+		),
 		required: !optionalEntry.has(declared.type) && declared.fallback === undefined,
 		nullable: acceptsNull(schema),
 	}

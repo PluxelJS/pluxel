@@ -1,6 +1,14 @@
 import { basename, dirname, join } from 'pathe'
 import type { FsPromises } from './service'
 
+type SyncPath = (path: string, directory: boolean) => Promise<void>
+const nativeSyncPaths = new WeakMap<FsPromises, SyncPath>()
+
+/** @internal Register a backend's native sync boundary without exposing it on `FsPromises`. */
+export function registerFsSyncPath(fs: FsPromises, syncPath: SyncPath): void {
+	if (!nativeSyncPaths.has(fs)) nativeSyncPaths.set(fs, syncPath)
+}
+
 /** Commit one complete file by replacing it with a closed, same-directory temporary file. */
 export async function writeFileAtomic(
 	fs: FsPromises,
@@ -19,7 +27,7 @@ export async function writeFileAtomic(
 			await handle.writeFile(content)
 			if (options?.durable) await handle.sync?.()
 		}
-		if (options?.durable) await fs.syncPath?.(temporary, false)
+		if (options?.durable) await nativeSyncPaths.get(fs)?.(temporary, false)
 		await fs.rename(temporary, path)
 		created = false
 		if (options?.durable) {
@@ -59,5 +67,5 @@ export async function writeFileAtomic(
 
 /** Sync a directory entry after a durable rename or unlink if the backend supports it. */
 export async function syncFsDirectory(fs: FsPromises, path: string): Promise<void> {
-	await fs.syncPath?.(path, true)
+	await nativeSyncPaths.get(fs)?.(path, true)
 }

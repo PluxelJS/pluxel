@@ -249,7 +249,7 @@ async function runProcess(
 	await new Promise<void>((accept, reject) => {
 		const child = spawn(command, args, {
 			cwd,
-			stdio: 'inherit',
+			stdio: ['ignore', 'inherit', 'inherit'],
 			env: { ...process.env, ...environment },
 		})
 		child.once('error', reject)

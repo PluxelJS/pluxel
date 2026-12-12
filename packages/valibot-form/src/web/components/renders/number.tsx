@@ -1,11 +1,13 @@
 import { NumberInput, Text } from '@mantine/core'
 import type { ReactElement } from 'react'
 import { FieldChrome } from '../chrome/FieldChrome'
+import { useFormLocale } from '../internal/formTexts'
 import { cleanProps } from '../../utils/propHelpers'
 import { normalizeErrorMessages, type ScalarRendererProps, triggerFormEvents } from './types'
 
 export function NumberField(props: ScalarRendererProps<'number'>): ReactElement {
 	const { node, errors, inputProps, value } = props
+	const locale = useFormLocale()
 	const info = node
 	const baseErrors = normalizeErrorMessages(errors)
 	const parsed =
@@ -13,7 +15,7 @@ export function NumberField(props: ScalarRendererProps<'number'>): ReactElement 
 	const currentValue = Number.isNaN(parsed) ? '' : parsed
 	const formatted =
 		info.format && typeof value === 'number' && Number.isFinite(value)
-			? new Intl.NumberFormat(undefined, info.format).format(value)
+			? new Intl.NumberFormat(locale, info.format).format(value)
 			: undefined
 
 	return (

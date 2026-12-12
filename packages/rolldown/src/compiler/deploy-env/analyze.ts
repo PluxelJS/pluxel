@@ -135,11 +135,14 @@ export async function parseStaticRuntimeDeclaration(
 					inspectSecret: true,
 				})
 				if (projection.ok && projection.secret && input.source === 'literal')
-					error(`literal_secret_in_config at ${at}`, {
-						code: 'literal_secret_in_config',
-						node: input.node,
-						file,
-					})
+					error(
+						`Literal secret at ${at} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
+						{
+							code: 'literal_secret_in_config',
+							node: input.node,
+							file,
+						},
+					)
 				if (projection.ok && !projection.secret && input.source === 'code')
 					error(`[static-application] fromSecret() requires a secret() path at ${at}`, {
 						node: input.node,

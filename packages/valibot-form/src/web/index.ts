@@ -24,7 +24,13 @@ export {
 	buildEditableConfigPatch,
 	editableConfigPaths,
 	prepareEditableConfigFields,
+	type PrepareEditableConfigFieldsOptions,
 } from './configPatch'
+export {
+	resolveAutoFormTexts,
+	type AutoFormTexts,
+	type AutoFormTextsOverrides,
+} from './components/internal/formTexts'
 
 export {
 	hasInvalidSecretDraft,

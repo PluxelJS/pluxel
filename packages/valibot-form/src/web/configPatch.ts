@@ -7,8 +7,18 @@ import {
 	hasUnsupportedField,
 	isProtectedField,
 } from './components/internal/fieldProtection'
+import {
+	resolveAutoFormTexts,
+	type AutoFormTexts,
+	type AutoFormTextsOverrides,
+} from './components/internal/formTexts'
 
 type ConfigInput = Readonly<Record<string, unknown>>
+
+export type PrepareEditableConfigFieldsOptions = Readonly<{
+	locale?: string
+	texts?: AutoFormTextsOverrides
+}>
 
 /** Diff sparse raw inputs within the field tree's writable scope. Apply remove before set. */
 export function buildEditableConfigPatch(
@@ -164,12 +174,14 @@ export function editableConfigPaths(
 export function prepareEditableConfigFields(
 	fields: readonly FieldNode[],
 	current: ConfigInput,
+	options?: PrepareEditableConfigFieldsOptions,
 ): readonly FieldNode[] {
+	const locks = resolveAutoFormTexts(options?.locale, options?.texts).locks
 	function prepare(nodes: readonly FieldNode[], saved: ConfigInput, root: boolean) {
 		return nodes.map((node): FieldNode => {
 			if (node.name === undefined || isProtectedField(node)) return node
 			const value = own(saved, node.name)
-			const reason = configLockReason(node, node.name, value, root)
+			const reason = configLockReason(node, node.name, value, root, locks)
 			if (reason) {
 				if (node.kind === 'union') {
 					return {
@@ -206,6 +218,7 @@ function configLockReason(
 	name: string,
 	saved: unknown,
 	root: boolean,
+	locks: AutoFormTexts['locks'],
 ): string | undefined {
 	if (
 		!name ||
@@ -214,12 +227,12 @@ function configLockReason(
 		['__proto__', 'constructor', 'prototype'].includes(name) ||
 		(root && fieldName([name]) === undefined)
 	)
-		return '此属性名无法通过配置编辑器安全写入。'
+		return locks.unsafePropertyName
 
 	const collection = node.kind === 'array' || node.kind === 'record'
-	if (collection && hasUnsupportedField(node)) return '此字段包含无法编辑的子项，已保留原有值。'
+	if (collection && hasUnsupportedField(node)) return locks.unsupportedCollectionItems
 	if ((collection || node.kind === 'union') && hasProtectedValue(node, saved))
-		return '此字段包含受保护的保存值，无法整项替换。'
+		return locks.protectedCollectionValues
 	return undefined
 }
 

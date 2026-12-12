@@ -1,5 +1,6 @@
 import { createContext, type Context } from 'react'
 import type { SecretFieldNode } from '../../../core/fields'
+import { resolveAutoFormTexts, type AutoFormTexts } from './formTexts'
 
 export type SecretFieldSource = Readonly<{
 	path: readonly string[]
@@ -33,18 +34,31 @@ export function secretDraftAction(value: Draft): Draft[typeof DRAFT] {
 	return value[DRAFT]
 }
 
-export function editSecretDraft(text: string, node: SecretFieldNode): Draft | undefined {
+export type SecretDraftMessages = Pick<
+	AutoFormTexts['secret'],
+	'minLengthError' | 'invalidJsonError' | 'invalidBase64Error'
+>
+
+const defaultSecretDraftMessages: SecretDraftMessages = resolveAutoFormTexts().secret
+
+export function editSecretDraft(
+	text: string,
+	node: SecretFieldNode,
+	messages: SecretDraftMessages = defaultSecretDraftMessages,
+): Draft | undefined {
 	if (!text) return undefined
 	const invalid = (message: string): Draft => ({ [DRAFT]: 'invalid', text, message })
 	if (node.minLength !== undefined && text.length < node.minLength)
-		return invalid(`至少输入 ${node.minLength} 个字符。`)
+		return invalid(messages.minLengthError(node.minLength))
 	let value: unknown = text
 	try {
 		if (node.valueKind === 'json') value = JSON.parse(text)
 		if (node.valueKind === 'binary')
 			value = Uint8Array.from(atob(text), (character) => character.charCodeAt(0))
 	} catch {
-		return invalid(node.valueKind === 'json' ? '请输入有效的 JSON。' : '请输入有效的 Base64。')
+		return invalid(
+			node.valueKind === 'json' ? messages.invalidJsonError : messages.invalidBase64Error,
+		)
 	}
 	return { [DRAFT]: 'set', text, value }
 }

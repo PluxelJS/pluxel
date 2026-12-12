@@ -8,16 +8,13 @@ import {
 import { InMemory, PassthroughFS, type BoundContext, type FileSystem } from '@zenfs/core'
 import { withErrno } from 'kerium'
 import { dirname, join, resolve } from 'pathe'
-import { syncFsDirectory } from './atomic'
+import { registerFsSyncPath, syncFsDirectory } from './atomic'
 import { FsDocuments } from './documents'
 import { FsMounts, type ResolvedZenFsConfig } from './config'
 
 export { snapshotZenFsConfig } from './config'
 export type { ZenFsConfig } from './config'
-export type FsPromises = BoundContext['fs']['promises'] & {
-	/** @internal Force data or directory metadata through a backend's native sync boundary. */
-	syncPath?(path: string, directory: boolean): Promise<void>
-}
+export type FsPromises = BoundContext['fs']['promises']
 
 export interface FsRequirement {
 	durable?: boolean
@@ -207,38 +204,35 @@ export class FsService implements HostDocumentProvider {
 
 	private installNativeSync(context: BoundContext, base: string): FsPromises {
 		const promises: FsPromises = context.fs.promises
-		if (promises.syncPath) return promises
-		Object.defineProperty(promises, 'syncPath', {
-			value: async (path: string, directory: boolean) => {
-				const fullPath = join(base, resolve('/', path))
-				const [[mount, fs]] = this.relevantMounts(fullPath)
-				const native = nativePassthrough(fs)
-				if (!native) return
-				let relative = fullPath.slice(mount === '/' ? 0 : mount.length) || '/'
-				const fold = fs.attributes.get('case_fold')
-				if (fold === 'lower') relative = relative.toLowerCase()
-				if (fold === 'upper') relative = relative.toUpperCase()
+		registerFsSyncPath(promises, async (path: string, directory: boolean) => {
+			const fullPath = join(base, resolve('/', path))
+			const [[mount, fs]] = this.relevantMounts(fullPath)
+			const native = nativePassthrough(fs)
+			if (!native) return
+			let relative = fullPath.slice(mount === '/' ? 0 : mount.length) || '/'
+			const fold = fs.attributes.get('case_fold')
+			if (fold === 'lower') relative = relative.toLowerCase()
+			if (fold === 'upper') relative = relative.toUpperCase()
+			try {
+				const handle = await native.nodeFS.promises.open(native.path(relative), 'r')
 				try {
-					const handle = await native.nodeFS.promises.open(native.path(relative), 'r')
-					try {
-						await handle.sync?.()
-					} finally {
-						await handle.close()
-					}
-				} catch (error) {
-					const code = error && typeof error === 'object' && 'code' in error && error.code
-					if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') return
-					if (directory && (code === 'EINVAL' || code === 'EISDIR')) return
-					if (
-						directory &&
-						typeof process !== 'undefined' &&
-						process.platform === 'win32' &&
-						(code === 'EPERM' || code === 'EACCES')
-					)
-						return
-					throw error
+					await handle.sync?.()
+				} finally {
+					await handle.close()
 				}
-			},
+			} catch (error) {
+				const code = error && typeof error === 'object' && 'code' in error && error.code
+				if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') return
+				if (directory && (code === 'EINVAL' || code === 'EISDIR')) return
+				if (
+					directory &&
+					typeof process !== 'undefined' &&
+					process.platform === 'win32' &&
+					(code === 'EPERM' || code === 'EACCES')
+				)
+					return
+				throw error
+			}
 		})
 		return promises
 	}

@@ -22,6 +22,11 @@ import { alignToCss, resolveFieldSpan } from './internal/layout'
 import { BoundField } from './internal/BoundField'
 import { FieldRenderer } from './internal/FieldRenderer'
 import { FieldRendererProvider } from './internal/fieldRendererContext'
+import {
+	FormLocaleProvider,
+	resolveAutoFormTexts,
+	type AutoFormTextsOverrides,
+} from './internal/formTexts'
 import { SecretFields, type SecretFieldOptions } from './internal/secretDraft'
 import type { ScalarRenderers } from './renders/types'
 
@@ -41,6 +46,10 @@ type AutoFormSharedProps = {
 	/** Replace scalar controls within this form, including scalar rows. */
 	renderers?: ScalarRenderers
 	secretFields?: SecretFieldOptions
+	/** BCP-47 locale tag for built-in UI chrome and schema metadata (defaults to `'zh-CN'`). */
+	locale?: string
+	/** Optional partial overrides for built-in UI strings. */
+	texts?: AutoFormTextsOverrides
 }
 
 export type AutoFormSchemaProps<S extends FormObjectSchema> = AutoFormSharedProps & {
@@ -87,6 +96,8 @@ function AutoFormImpl<
 	formProps,
 	renderers,
 	secretFields,
+	locale,
+	texts,
 }: AutoFormProps<S, TValues>) {
 	const defaultValues = useMemo(
 		() =>
@@ -105,9 +116,17 @@ function AutoFormImpl<
 
 	const fieldPlan = useMemo(() => {
 		if (fields) return planFieldSections(fields)
-		if (schema) return planSchemaFields(schema)
+		if (schema) return planSchemaFields(schema, locale)
 		throw new Error('AutoForm requires either schema or fields')
-	}, [fields, schema])
+	}, [fields, locale, schema])
+
+	const localeContext = useMemo(
+		() => ({
+			locale,
+			texts: resolveAutoFormTexts(locale, texts),
+		}),
+		[locale, texts],
+	)
 
 	const ctx = useMemo<ReturnType<typeof useAutoFormContext>>(
 		() => ({
@@ -144,7 +163,9 @@ function AutoFormImpl<
 						renderValue={renderFieldValue}
 						renderers={renderers}
 					>
-						<SecretFields.Provider value={secretFields}>{children}</SecretFields.Provider>
+						<FormLocaleProvider value={localeContext}>
+							<SecretFields.Provider value={secretFields}>{children}</SecretFields.Provider>
+						</FormLocaleProvider>
 					</FieldRendererProvider>
 				</FormResetVersion.Provider>
 			</AutoFormCtx.Provider>

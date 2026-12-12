@@ -170,7 +170,12 @@ export function ConfigYamlEditor({
 					return
 				}
 
-				const secretErrors = yamlCredentialDiagnostics(currentText, syntax.value, sections)
+				const secretErrors = yamlCredentialDiagnostics(
+					currentText,
+					syntax.value,
+					sections,
+					m['config.yamlSecretInPlaintext']({}, { locale }),
+				)
 				if (secretErrors.length > 0) {
 					setDiagnostics(secretErrors)
 					setValidationStatus('invalid')
@@ -217,7 +222,7 @@ export function ConfigYamlEditor({
 			clearTimeout(syntaxTimer)
 			if (serverTimer) clearTimeout(serverTimer)
 		}
-	}, [baseline, currentText, dirty, management.config, owner, sections])
+	}, [baseline, currentText, dirty, locale, management.config, owner, sections])
 
 	const formatYaml = useCallback(async () => {
 		if (!baseline || snapshot.readonly || pending) return
@@ -261,7 +266,12 @@ export function ConfigYamlEditor({
 					setMessage(syntax.diagnostics.map((d) => `L${d.line}: ${d.message}`).join('\n'))
 					return
 				}
-				const secretErrors = yamlCredentialDiagnostics(draft!, syntax.value, sections)
+				const secretErrors = yamlCredentialDiagnostics(
+					draft!,
+					syntax.value,
+					sections,
+					m['config.yamlSecretInPlaintext']({}, opts),
+				)
 				if (secretErrors.length > 0) {
 					setDiagnostics(secretErrors)
 					setValidationStatus('invalid')
@@ -664,11 +674,12 @@ function yamlCredentialDiagnostics(
 	text: string,
 	input: Readonly<Record<string, unknown>>,
 	sections: readonly PluginConfigSection[],
+	message: string,
 ) {
 	const errors: Array<{ path: string[]; message: string }> = []
 	function visit(node: FieldNode, value: unknown, path: string[]) {
 		if (node.kind === 'secret') {
-			errors.push({ path, message: 'SECRET_IN_PLAINTEXT_CONFIG' })
+			errors.push({ path, message })
 			return
 		}
 		if (!yamlRecord(value)) return

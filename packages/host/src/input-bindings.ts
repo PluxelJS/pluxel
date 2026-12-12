@@ -252,7 +252,7 @@ async function resolveConfig(
 				if (!ref && !layer.file)
 					throw new InputBindingError(
 						'literal_secret_in_config',
-						`literal_secret_in_config at ${configSecretKey(path)}.`,
+						`Literal secret at ${configSecretKey(path)} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
 						path,
 					)
 			} else if (ref && inputRefKind(ref) === 'code') {
@@ -353,7 +353,7 @@ async function resolveConfig(
 				if (!binding)
 					throw new InputBindingError(
 						'literal_secret_in_config',
-						`literal_secret_in_config at ${key}.`,
+						`Literal secret at ${key} is not allowed in code configuration; provide it via fromEnv(), fromFile(), or fromSecret().`,
 						path,
 					)
 				atomic.set(key, { path, schema })

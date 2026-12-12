@@ -132,7 +132,7 @@ describe('static application configuration', () => {
 			] })],
 		`),
 			),
-		).rejects.toThrow('literal_secret_in_config at bots.support.token')
+		).rejects.toThrow('Literal secret at bots.support.token is not allowed in code configuration')
 		await expect(
 			parse(
 				entry(

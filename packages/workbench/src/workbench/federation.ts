@@ -221,7 +221,7 @@ export function createWorkbenchViewShell(input: WorkbenchViewShellInput): Workbe
 	return new WorkbenchViewShellHandle(input)
 }
 
-export type OpenFederatedWorkbenchViewInput = Readonly<{
+export type OpenWorkbenchFederatedViewInput = Readonly<{
 	session: RpcStub<WorkbenchSessionApi>
 	entry: WorkbenchFederatedLayoutEntry
 	layoutRevision: number
@@ -230,7 +230,7 @@ export type OpenFederatedWorkbenchViewInput = Readonly<{
 	host: WorkbenchViewShellHandle
 }>
 
-export type OpenFederatedWorkbenchViewResult =
+export type OpenWorkbenchFederatedViewResult =
 	| Readonly<{ ok: true; view: WorkbenchFederatedView }>
 	| Exclude<WorkbenchClientFederatedOpenResult, { ok: true }>
 
@@ -314,9 +314,9 @@ type RenderInfo = Parameters<WorkbenchBridgeApplication['render']>[0] &
  * Profile 1's complete activation transaction: open exact roots, load the pinned Manifest expose,
  * validate the generated Bridge identity, and publish only after first render succeeds.
  */
-export async function openFederatedWorkbenchView(
-	input: OpenFederatedWorkbenchViewInput,
-): Promise<OpenFederatedWorkbenchViewResult> {
+export async function openWorkbenchFederatedView(
+	input: OpenWorkbenchFederatedViewInput,
+): Promise<OpenWorkbenchFederatedViewResult> {
 	if (!(input.dom instanceof HTMLElement)) {
 		throw new TypeError('[workbench/federation] dom must be an HTMLElement')
 	}

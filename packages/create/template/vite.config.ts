@@ -26,10 +26,8 @@ export default defineConfig({
 				cache: false,
 			},
 			'verify:checks': {
-				// `workspace:build` already builds and preflights every workspace plugin package.
-				command:
-					'pluxel lint --workspace --scope applications && node scripts/check-workspace-governance.mjs && pluxel workspace doctor && vp check',
-				dependsOn: ['workspace:build'],
+				command: 'pluxel lint --workspace && vp check',
+				dependsOn: ['workspace:build', 'governance:check'],
 				cache: false,
 			},
 			'workspace:build': { command: [], dependsOn: ['@example/host#compile'] },

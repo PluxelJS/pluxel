@@ -1,11 +1,21 @@
 export type LocalizedText = string | Readonly<Record<string, string>> | ((locale: string) => string)
 
+export type FormBuiltInLocale = 'zh-CN' | 'en'
+
 export type ExtractFormFieldsOptions = Readonly<{
 	locale?: string
 }>
 
 function normalizeLocaleTag(tag: string): string {
 	return tag.trim().replaceAll('_', '-').toLowerCase()
+}
+
+/** Resolve a BCP-47 locale tag to a built-in UI locale, defaulting to `'zh-CN'`. */
+export function resolveFormLocale(locale?: string): FormBuiltInLocale {
+	if (!locale) return 'zh-CN'
+	const normalized = normalizeLocaleTag(locale)
+	if (!normalized || normalized === 'zh' || normalized.startsWith('zh-')) return 'zh-CN'
+	return 'en'
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

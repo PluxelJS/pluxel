@@ -20,9 +20,9 @@
 
 ## 离线配置校验
 
-需要在启动 Host 前检查配置时，先确认部署环境能取得哪些 Plugin 定义、原始配置和环境输入。若目标环境能加载原 Schema，直接复用它。若交付流程需要独立制品，再评估从原 Schema 生成 validator。用相同输入比对离线结果与 Host 对完整配置的校验，缺少动态定义、环境或 Schema 时列出未校验的节点和原因。依赖网络或凭据的检查由获授权的部署环境显式执行，回执展示引用及可用性。
+应用侧的离线校验、有效配置预览、Schema 导出及未校验节点/凭据回执已由 `@pluxel/agent-sdk`（`validateDeploymentFile`、`validateDeploymentText`、`readDeploymentConfigSchema`）与 `pluxel agent validate-config` / `show-effective-config` / `show-config-schema` 提供。见 [Agent SDK](../../docs/development/agent-sdk.md) · [配置架构](../CONFIG.md) · [Host 配置指南](../../docs/host/configuration.md#部署凭据与-vault-绑定)。
 
-部署变量与 Vault 记录的绑定和启动错误由 [Host 配置指南](../../docs/host/configuration.md#部署凭据与-vault-绑定)维护。
+若后续交付流程需要在无法加载应用原 Schema 的独立制品环境中离线校验配置，再评估从原 Schema 预生成独立 validator，并用相同输入与当前离线/Host 校验结果对照。
 
 ## 控制材料的维护
 

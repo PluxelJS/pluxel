@@ -13,6 +13,7 @@ import type { FormFieldError, RendererProps } from '../renders/types'
 import { FieldRenderer } from './FieldRenderer'
 import { UnionSelectionContext } from './unionSelectionContext'
 import { fieldName, readPath, writePath, type FormFieldPath } from './fieldPath'
+import { useFormTexts } from './formTexts'
 
 export interface BoundFieldProps {
 	node: FieldNode
@@ -135,6 +136,7 @@ function BoundControl({ field, ...props }: BoundFieldProps & { field: AnyFieldAp
  */
 function LiteralField(props: BoundFieldProps) {
 	const { form } = useAutoFormContext()
+	const texts = useFormTexts()
 	const initializeUnion = useContext(UnionSelectionContext)
 	const id = useId()
 	let prefixLength = props.path.length - 1
@@ -175,8 +177,7 @@ function LiteralField(props: BoundFieldProps) {
 									...props.node,
 									kind: 'unsupported',
 									readOnly: true,
-									reason:
-										'此顶层字段名无法通过表单路径表示。请重命名字段，或将它放入普通命名的对象或记录中再编辑。',
+									reason: texts.locks.unaddressableRootKey,
 								}
 							: props.node,
 					path: props.path,

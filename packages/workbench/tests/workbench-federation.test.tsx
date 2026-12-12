@@ -14,7 +14,7 @@ import type {
 import {
 	createWorkbenchViewShell,
 	type WorkbenchManagementOperations,
-	openFederatedWorkbenchView,
+	openWorkbenchFederatedView,
 } from '@pluxel/workbench/federation'
 import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'
 
@@ -111,9 +111,9 @@ describe('Workbench Federation activation', () => {
 		})
 		const dom = document.createElement('div')
 
-		let opened: Awaited<ReturnType<typeof openFederatedWorkbenchView>> | undefined
+		let opened: Awaited<ReturnType<typeof openWorkbenchFederatedView>> | undefined
 		await act(async () => {
-			opened = await openFederatedWorkbenchView({
+			opened = await openWorkbenchFederatedView({
 				session,
 				entry,
 				layoutRevision: 1,
@@ -201,7 +201,7 @@ describe('Workbench Federation activation', () => {
 				confirm: async () => true,
 			})
 
-		const first = await openFederatedWorkbenchView({
+		const first = await openWorkbenchFederatedView({
 			session,
 			entry,
 			layoutRevision: 1,
@@ -216,7 +216,7 @@ describe('Workbench Federation activation', () => {
 			federatedViewRef: changedRef,
 		} satisfies WorkbenchFederatedLayoutEntry
 		await expect(
-			openFederatedWorkbenchView({
+			openWorkbenchFederatedView({
 				session,
 				entry: changedEntry,
 				layoutRevision: 2,
@@ -247,7 +247,7 @@ describe('Workbench Federation activation', () => {
 		} as unknown as RpcStub<WorkbenchSessionApi>
 
 		await expect(
-			openFederatedWorkbenchView({
+			openWorkbenchFederatedView({
 				session,
 				entry,
 				layoutRevision: 1,
@@ -275,7 +275,7 @@ describe('Workbench Federation activation', () => {
 			notify() {},
 			confirm: async () => true,
 		})
-		const opening = openFederatedWorkbenchView({
+		const opening = openWorkbenchFederatedView({
 			session,
 			entry,
 			layoutRevision: 1,

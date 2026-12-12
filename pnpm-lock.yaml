@@ -985,9 +985,6 @@ catalogs:
     kerium:
       specifier: ^1.5.0
       version: 1.5.0
-    lru-cache:
-      specifier: 11.5.3
-      version: 11.5.3
     magic-string:
       specifier: ^0.30.21
       version: 0.30.21
@@ -2608,9 +2605,6 @@ importers:
 
   plugins/permissions:
     dependencies:
-      lru-cache:
-        specifier: catalog:prod
-        version: 11.5.3
       mutative:
         specifier: catalog:frontend
         version: 2.0.2

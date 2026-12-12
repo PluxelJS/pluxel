@@ -2,6 +2,7 @@ import { Button, Group, Text, TextInput } from '@mantine/core'
 import { useContext, type ReactElement } from 'react'
 import type { SecretFieldNode } from '../../../core/fields'
 import { FieldChrome } from '../chrome/FieldChrome'
+import { useFormTexts } from '../internal/formTexts'
 import {
 	SecretFields,
 	editSecretDraft,
@@ -19,6 +20,7 @@ export function SecretField({
 	inputProps,
 }: RendererProps<SecretFieldNode>): ReactElement {
 	const settings = useContext(SecretFields)
+	const texts = useFormTexts()
 	const matches = (candidate: readonly string[]) =>
 		candidate.length === path.length && candidate.every((key, index) => key === path[index])
 	const saved = settings?.secrets.find((entry) => matches(entry.path))
@@ -31,13 +33,13 @@ export function SecretField({
 	const clearing = draft && secretDraftAction(draft) === 'remove'
 	const error = draft && 'message' in draft ? draft.message : undefined
 	const description = !saved
-		? '未设置'
+		? texts.secret.unset
 		: saved.source === 'saved'
-			? '已保存'
+			? texts.secret.saved
 			: saved.source === 'sealed'
-				? '来自密封 Vault'
+				? texts.secret.sealedVault
 				: saved.source === 'code'
-					? '来自宿主声明'
+					? texts.secret.hostDeclared
 					: (saved.name ?? saved.source)
 	return (
 		<FieldChrome
@@ -63,7 +65,10 @@ export function SecretField({
 					value={draft && 'text' in draft ? draft.text : ''}
 					onBlur={inputProps.onBlur}
 					onChange={(event) =>
-						triggerFormEvents(inputProps, editSecretDraft(event.currentTarget.value, node))
+						triggerFormEvents(
+							inputProps,
+							editSecretDraft(event.currentTarget.value, node, texts.secret),
+						)
 					}
 				/>
 				{!disabled && (saved?.source === 'saved' || draft) && (
@@ -78,12 +83,12 @@ export function SecretField({
 							)
 						}
 					>
-						{clearing || saved?.source !== 'saved' ? '撤销' : '清除'}
+						{clearing || saved?.source !== 'saved' ? texts.secret.undo : texts.secret.clear}
 					</Button>
 				)}
 			</Group>
 			<Text c="dimmed" size="xs">
-				{clearing ? '保存时清除' : description}
+				{clearing ? texts.secret.clearOnSave : description}
 			</Text>
 		</FieldChrome>
 	)
