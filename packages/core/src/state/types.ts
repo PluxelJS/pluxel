@@ -33,7 +33,7 @@ export interface StateService {
 		initial: StateInitial<StandardSchemaV1.InferInput<TSchema>>,
 		options: OpenStateOptions<TSchema> & { readonly schema: TSchema },
 	): Promise<Store<StandardSchemaV1.InferOutput<TSchema>>>
-	/** Wait for persistence of the latest revision at this call. Reject with NOT_OPEN before open. */
+	/** Wait for persistence of the latest revision at this call. Reject with StateError('not_open') before open. */
 	flush(): Promise<void>
 }
 

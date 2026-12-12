@@ -287,16 +287,17 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `MISSING_INPUT` 或 `FILE_READ_FAILED`，可用 `optional: true` 保留前一层。解码失败报 `invalid_input`。
+`config` 接受对象、JSON 文件或按从左到右顺序合并的数组。普通对象递归合并，数组和 `secret()` 节点整项覆盖。托管 Node 相对应用根读取文件，直接 Node 入口相对当前目录读取。叶子字段按 schema 推断文本或 JSON，也可指定 `format`。二进制字段使用 `fromFile(path, { format: 'binary' })`，字段可选时也适用。文本文件默认去除末尾一个换行。可用 `trimTrailingNewline: false` 保留它，该选项只适用于文本或省略格式的文件引用。缺失默认报 `missing_input` 或 `file_read_failed`，可用 `optional: true` 保留前一层。解码失败报 `invalid_input`。
 
 `createHost({ env })` 和 `startHost(application, { env })` 读取显式部署变量，Cloudflare 在 `worker.run` 的事件选项传递 `env`。未传入时使用空环境。Embedded 和 Cloudflare 支持 `fromEnv()` 和 `fromSecret()`；Node 另提供 `fromFile()`。
 
 <span id="可选管理页面与服务配套插件"></span>
 <span id="部署凭据"></span>
+<span id="部署凭据与-vault-绑定"></span>
 
 ### 配置凭据与 Vault
 
-配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `literal_secret_in_config`，部署 YAML 中的凭据键触发 `SECRET_IN_PLAINTEXT_CONFIG`。
+配置中的 `secret()` 字段用 `fromEnv()`、`fromFile()` 或 `fromSecret()` 提供。整个外部 JSON 文件层中的凭据同样进入配置 Vault。对象声明中的裸凭据触发 `literal_secret_in_config`，部署 YAML 中的凭据键触发 `secret_in_plaintext_config`。
 
 节点的 `vault` 声明供 `ctx.vault.kv()` 使用的独立业务键。文件和环境变量默认读作文本，对象可显式选择 `{ format: 'json' }`。测试和自定义密钥服务可用 `fromSecret(value)` 注入已取得的值。值缺失时省略该绑定，传入 `undefined` 会在声明时抛出 `InputBindingError`。fork 省略 `config` 时继承默认节点的声明层，显式写 `config: {}` 时从空层起算。每个 fork 持有自己的 Vault，`vault` 声明需要逐节点提供。
 
@@ -433,7 +434,7 @@ vp exec pluxel agent show-config-schema --application ./dist/app.mjs --node 'pac
 
 `validate-config` 默认输出 JSON。无效结果退出码为 1，`--strict` 也将未验证结果视为失败。`--no-env` 关闭进程环境继承，`--env-file` 提供显式覆盖。`show-effective-config` 输出所选节点的合并输入、来源与被遮盖路径，富类型沿用 Management 的 JSON 编码。`show-config-schema` 为可表达的 Valibot 或 Standard JSON Schema 输入生成 Draft 2020-12 文档。遇到无法投影的配置时，命令会给出错误。
 
-预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文档结构有效时，整文件预检覆盖每个含 `config` 的已保存节点。未部署的 fork 保留输入并返回 `unverified`，原因为 `Fork is not deployed`。预检也会检查未部署 fork 的配置，发现凭据键即报告 `SECRET_IN_PLAINTEXT_CONFIG`。已停用且只含策略的 fork 由策略报告覆盖。在 `nodes` 中按地址核对本次修改的节点，即可区分已验证、无效和仍待验证的改动。诊断给出阶段、原因及可定位的节点、字段和行列，缺少应用或绑定时也会给出未验证原因。
+预检输出的 `status` 汇总整份报告，`document.status` 说明文件结构是否有效，`nodes[].status` 说明各节点 schema 验证结果。文档结构有效时，整文件预检覆盖每个含 `config` 的已保存节点。未部署的 fork 保留输入并返回 `unverified`，原因为 `Fork is not deployed`。预检也会检查未部署 fork 的配置，发现凭据键即报告 `secret_in_plaintext_config`。已停用且只含策略的 fork 由策略报告覆盖。在 `nodes` 中按地址核对本次修改的节点，即可区分已验证、无效和仍待验证的改动。诊断给出阶段、原因及可定位的节点、字段和行列，缺少应用或绑定时也会给出未验证原因。
 
 文件保存原始输入，Valibot 的默认值和 transform 只进入运行快照。可用 `!!timestamp`、`!!omap`、`!!set`、`!!binary`、`!bigint`、`!undefined`、`!blob`、`!file` 表达原生值。配置的输入、监听与条件写入见[插件配置](../plugin-development/configuration.md)。
 

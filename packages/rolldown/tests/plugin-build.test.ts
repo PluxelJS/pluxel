@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { build, defineConfig } from 'vite-plus/pack'
-import { createDiskFixture as createMemoryFixture } from '@pluxel/test/fixtures'
+import { createDiskFixture } from '@pluxel/test/fixtures'
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'pathe'
@@ -290,7 +290,7 @@ function withBuildFixture<T>(
 	run: (dir: string) => Promise<T>,
 ) {
 	const completion = (async () => {
-		await using fixture = await createMemoryFixture(
+		await using fixture = await createDiskFixture(
 			typeof source === 'string' ? buildFixtures[source] : source,
 		)
 		const originalCwd = process.cwd()
@@ -351,7 +351,7 @@ describe('plugin package build', () => {
 	it.each(['object', 'hook'] as const)(
 		'composes an authored tsdown config with %s input options',
 		async (inputKind) => {
-			await using fixture = await createMemoryFixture({
+			await using fixture = await createDiskFixture({
 				...buildFixtures.basic,
 				...fixturePackage('extra-dep', '1.0.0', ['.']),
 				...fixturePackage('@pluxel/extra-fixture', '1.0.0', ['.']),
@@ -424,7 +424,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 	)
 
 	it('preflights a direct package preset before cleaning output or executing build hooks', async () => {
-		await using fixture = await createMemoryFixture({
+		await using fixture = await createDiskFixture({
 			...buildFixtures.basic,
 			'dist/previous.mjs': 'old successful build',
 			'tests/unmarked.ts': [
@@ -452,7 +452,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 	})
 
 	it('audits imports the caller adds to final chunks and blocks success hooks', async () => {
-		await using fixture = await createMemoryFixture(buildFixtures.basic)
+		await using fixture = await createDiskFixture(buildFixtures.basic)
 		const onSuccess = vi.fn()
 		const buildDone = vi.fn()
 		await expect(
@@ -488,7 +488,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 	it('fails a direct build when its written Workbench output has an invalid runtime peer', async () => {
 		const pkg = JSON.parse(buildFixtures.runtimeUi['package.json'])
 		delete pkg.peerDependencies.capnweb
-		await using fixture = await createMemoryFixture({
+		await using fixture = await createDiskFixture({
 			...buildFixtures.runtimeUi,
 			'package.json': JSON.stringify(pkg),
 		})
@@ -531,7 +531,7 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 						exports: { types: './index.d.ts', node: './index.js' },
 					})
 			const depManifest = `node_modules/${dependency}/package.json`
-			await using fixture = await createMemoryFixture({
+			await using fixture = await createDiskFixture({
 				...buildFixtures.basic,
 				'package.json': JSON.stringify(pkg),
 				'src/index.ts': `import '${dependency}'\n${buildFixtures.basic['src/index.ts']}`,
@@ -623,7 +623,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 	)
 
 	it('rejects an incorrect Plugin dependency role without writing any manifest field', async () => {
-		await using fixture = await createMemoryFixture({
+		await using fixture = await createDiskFixture({
 			'package.json': buildFixtures.basic['package.json'],
 		})
 		const packageJsonPath = resolve(fixture.path, 'package.json')
@@ -649,7 +649,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 			exports: { types: './dist/index.d.mts', import: './dist/index.mjs' },
 			publishConfig: { exports: { '.': './dist/index.mjs', './extra': './dist/extra.mjs' } },
 		})
-		await using fixture = await createMemoryFixture({ 'package.json': original })
+		await using fixture = await createDiskFixture({ 'package.json': original })
 		const packageJsonPath = resolve(fixture.path, 'package.json')
 		const messages = await runRules({
 			packageJsonPath,
@@ -667,7 +667,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 			peerDependencies: { '@pluxel/core': '^1.1.0' },
 			exports: { '.': './dist/index.mjs', './control': './author.mjs' },
 		})
-		await using fixture = await createMemoryFixture({ 'package.json': original })
+		await using fixture = await createDiskFixture({ 'package.json': original })
 		const packageJsonPath = resolve(fixture.path, 'package.json')
 		await expect(
 			runRules({ packageJsonPath, pluginUsages: new Map(), artifactRoot: 'dist', control: true }),
@@ -683,7 +683,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 				peerDependencies: { '@pluxel/core': '^1.1.0', '@pluxel/host': '^1.1.0' },
 				peerDependenciesMeta: { '@pluxel/host': { optional } },
 			}
-			await using fixture = await createMemoryFixture({
+			await using fixture = await createDiskFixture({
 				'package.json': JSON.stringify(declaration),
 			})
 			const packageJsonPath = resolve(fixture.path, 'package.json')
@@ -716,7 +716,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 		'rejects undeclared or nested Core runtime ownership without writing the package: %j',
 		async (fields) => {
 			const original = JSON.stringify({ name: 'missing-control-core-peer', ...fields })
-			await using fixture = await createMemoryFixture({ 'package.json': original })
+			await using fixture = await createDiskFixture({ 'package.json': original })
 			const packageJsonPath = resolve(fixture.path, 'package.json')
 			await expect(
 				runRules({ packageJsonPath, pluginUsages: new Map(), artifactRoot: 'dist', control: true }),

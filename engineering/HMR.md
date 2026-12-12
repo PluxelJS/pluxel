@@ -97,7 +97,7 @@ SDK 初始 epoch 收入口事件，ready 后在原队列验证完整来源。后
 
 校验失败合回该批并保留同路径新事件，只有新观察/显式读取再试。entries() 串行取得一批、重验 physical owner 后返回，期间新通知留后批；不等待全局空闲。工厂独立重评也须 await entries，不以缓存旧/空 catalog 掩盖坏发布。close 丢未开始 pending，释放 timer，drain 已接纳 IO。
 
-Host discovery 拒绝声明根/命中 entry 的 symlink，不遍历 symlink 子目录；允许父别名，open 时固定 canonical path 并传覆盖事实。materialized ancestor 改指路径报 `PLUGIN_SOURCE_PATH_CHANGED/file`，同声明 Host replacement 不重新绑定；恢复原路径或重启 Vite 会话可恢复，fresh Native 可解析现有别名。
+Host discovery 拒绝声明根/命中 entry 的 symlink，不遍历 symlink 子目录；允许父别名，open 时固定 canonical path 并传覆盖事实。materialized ancestor 改指路径报 `plugin_source_path_changed/file`，同声明 Host replacement 不重新绑定；恢复原路径或重启 Vite 会话可恢复，fresh Native 可解析现有别名。
 
 私有 source/dependency/recovery watchers 统一 100 ms polling/atomic，不用 awaitWriteFinish。Chokidar 环境覆盖只允许 USEPOLLING 省略/true/1、INTERVAL 省略/100，冲突明确拒绝，不改进程环境。关闭停止接纳、drain callback/discovery、释放 polling。
 

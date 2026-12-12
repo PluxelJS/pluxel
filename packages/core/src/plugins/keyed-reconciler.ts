@@ -188,8 +188,8 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		await drain(attempt)
 		if (entry.attempt === attempt) entry.attempt = undefined
 		if (!current()) return
-		if (drift?.state === 'error') publish(entry, statusOf(drift))
-		else if (result.state !== 'ready') publish(entry, statusOf(result))
+		// Error drift was already published in setStatus() before aborting the run.
+		if (drift?.state !== 'error' && result.state !== 'ready') publish(entry, statusOf(result))
 	}
 
 	function schedule(id: string, entry: Item): Promise<void> {

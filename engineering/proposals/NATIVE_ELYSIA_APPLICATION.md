@@ -4,7 +4,7 @@ Node 生产与 Vite 开发共用按 Plugin generation 发布路由的机制。�
 
 ## 发布 Plugin 的版本准入
 
-先确定哪些发布包需要声明 `elysia` peer，特别是只通过 `ElysiaApp` 注册路由的 Plugin 是否纳入。再确定接受精确版本还是 semver 范围，以及宿主实际加载预发布版时如何匹配。静态构建已经固定 Elysia 的模块身份，现有 Workbench Cap’n Web 准入要求精确版本。[静态 Elysia 解析](../../packages/rolldown/src/cli/elysia-singleton.ts)、[Host 共享运行时准入](../../packages/host/src/shared-runtime.ts)
+先确定哪些发布包需要声明 `elysia` peer，特别是只通过 `ElysiaApp` 注册路由的 Plugin 是否纳入。再确定接受精确版本还是 semver 范围，以及宿主实际加载预发布版时如何匹配。静态构建已经固定 Elysia 的模块身份，现有 Workbench Cap’n Web 准入要求精确版本。[静态 Elysia 解析](../../packages/rolldown/src/tsdown/elysia-singleton.ts)、[Host 共享运行时准入](../../packages/host/src/shared-runtime.ts)
 
 拟由构建或加载计划从发布包自己的清单读取兼容声明，Native 与 Vite 在开始 Plugin 生命周期前按同一规则校验。制品可以在模块求值前检查，直接传入的 constructor 可能已经求值。应用内源码继续由应用 lockfile 管理。验收覆盖缺声明、非法声明、兼容与不兼容版本、同版本多份实例，并核对两种 Host 对同一包的诊断。
 

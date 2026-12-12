@@ -52,14 +52,18 @@ export default defineConfig(({ command, isPreview, mode }) => {
 			format: 'es',
 			plugins() {
 				return [
-					import('@pluxel/rolldown/vite').then(({ pluxelVite }) =>
-						pluxelVite({ target: 'embedded' }),
-					),
+					(
+						import(import.meta.resolve('@pluxel/rolldown/vite')) as Promise<
+							typeof import('@pluxel/rolldown/vite')
+						>
+					).then(({ pluxelVite }) => pluxelVite({ target: 'embedded' })),
 				]
 			},
 		},
 		plugins: lazyPlugins(async () => {
-			const { pluxelVite } = await import('@pluxel/rolldown/vite')
+			const { pluxelVite } = (await import(
+				import.meta.resolve('@pluxel/rolldown/vite')
+			)) as typeof import('@pluxel/rolldown/vite')
 			if (node) return [pluxelVite({ environments: ['ssr'], target: 'node' })]
 
 			const { cloudflare } = await import('@cloudflare/vite-plugin')

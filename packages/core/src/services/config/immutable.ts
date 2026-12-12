@@ -53,6 +53,41 @@ export function exposeConfigRecord(value: Readonly<ConfigRecord>): Readonly<Conf
 	return mutable.has(value) ? immutableConfigRecord(value) : value
 }
 
+/**
+ * Produce a distinct-identity immutable config record for one owner field slice.
+ * Already-frozen plain snapshots skip recursive cloning and validation.
+ */
+export function sliceImmutableConfigRecord(
+	record: Readonly<ConfigRecord>,
+	excludedKeys?: Readonly<Record<string, true>>,
+): Readonly<ConfigRecord> {
+	if (snapshots.has(record) && !mutable.has(record)) {
+		const copy: ConfigRecord = {}
+		const hasExcluded = excludedKeys !== undefined
+		for (const key in record) {
+			if (!Object.hasOwn(record, key)) continue
+			if (hasExcluded && Object.hasOwn(excludedKeys, key)) continue
+			Object.defineProperty(copy, key, {
+				value: record[key],
+				enumerable: true,
+				writable: false,
+				configurable: false,
+			})
+		}
+		Object.freeze(copy)
+		snapshots.add(copy)
+		snapshotHeights.set(copy, snapshotHeights.get(record) ?? 1)
+		return copy
+	}
+	if (!excludedKeys) return immutableConfigRecord({ ...record })
+	const filtered: ConfigRecord = {}
+	for (const key in record) {
+		if (!Object.hasOwn(record, key) || Object.hasOwn(excludedKeys, key)) continue
+		filtered[key] = record[key]
+	}
+	return immutableConfigRecord(filtered)
+}
+
 export function cloneConfigValue(
 	value: unknown,
 	ancestors: Set<object> = new Set<object>(),

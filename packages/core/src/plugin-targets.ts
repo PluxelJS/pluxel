@@ -15,7 +15,7 @@ export function parsePluginTargets(value: unknown): readonly HostTarget[] | unde
 			`pluxel.targets must be a non-empty array of unique targets (node, embedded, cloudflare); received ${JSON.stringify(value)}.`,
 		)
 	}
-	return value
+	return Object.freeze([...value])
 }
 
 export function isCompatibleWithHostTarget(

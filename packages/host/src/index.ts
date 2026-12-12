@@ -73,7 +73,8 @@ export type {
 	HostPluginConfigResultErr,
 } from './config'
 export type { HostDocumentProvider, HostDocumentStorage } from '@pluxel/core/host'
-export type { HostDocumentOptions } from './document-storage'
+export { DeploymentRevisionConflict, type HostDocumentOptions } from './document-storage'
+export { DeploymentDocumentError } from './deployment-document'
 export type { ConfigRevisionNotice, HostConfigSource } from './config-store'
 export type { HostPolicySnapshot, HostNodePolicySelection } from './state-store'
 export type { HostPolicy, HostPolicyResult } from './policy-management'

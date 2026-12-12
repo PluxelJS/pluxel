@@ -25,8 +25,8 @@ import { readDeploymentText } from './deployment-text'
 import { DeploymentRevisionConflict } from './document-storage'
 import type { DeploymentValidationOptions } from './validate-deployment'
 
-export type { DeploymentRevisionConflict } from './document-storage'
-export type { DeploymentDocumentError } from './deployment-document'
+export { DeploymentRevisionConflict } from './document-storage'
+export { DeploymentDocumentError } from './deployment-document'
 
 type SavedInput = Readonly<Record<string, unknown>>
 type Location = Readonly<{ line: number; column: number }>
@@ -268,8 +268,16 @@ async function commit(draft: DeploymentConfigDraft, snapshot: DeploymentFileSnap
 			await rename(temporary, file)
 			created = false
 		}
-	} finally {
-		if (created) await unlink(temporary)
+	} catch (error) {
+		if (created) {
+			await unlink(temporary).catch(() => {})
+		}
+		throw error
+	}
+	if (created) {
+		await unlink(temporary).catch((cause: unknown) => {
+			if (!hasCode(cause, 'ENOENT')) throw cause
+		})
 	}
 }
 

@@ -427,6 +427,44 @@ for (const { packageRoot, kind, manifest } of packageManifests) {
 	}
 }
 
+// Vite+ task discovery evaluates every workspace vite.config.ts before any compile task runs.
+// Reject static runtime imports of built workspace packages (directly or via relative files such as ./tsdown.config).
+const builtWorkspaceNames = new Set(
+	repositoryPackages
+		.filter(({ kind, manifest }) => kind !== 'root' && typeof manifest.scripts?.build === 'string')
+		.map(({ manifest }) => manifest.name),
+)
+for (const { packageRoot } of repositoryPackages) {
+	const viteConfigPath = resolve(packageRoot, 'vite.config.ts')
+	if (!statSync(viteConfigPath, { throwIfNoEntry: false })?.isFile()) continue
+	const seen = new Set()
+	const stack = [[viteConfigPath, [relative(viteConfigPath)]]]
+	while (stack.length > 0) {
+		const [filePath, chain] = stack.pop()
+		if (seen.has(filePath)) continue
+		seen.add(filePath)
+		const parsed = parseSync(filePath, await readFile(filePath, 'utf8'))
+		if (parsed.errors.length > 0) {
+			errors.push(
+				`${relative(filePath)}: config scan failed: ${parsed.errors.map((error) => error.message).join('; ')}`,
+			)
+			continue
+		}
+		for (const specifier of staticRuntimeImports(parsed.program)) {
+			if (specifier.startsWith('.')) {
+				const target = resolveRelativeConfigModule(filePath, specifier)
+				if (target) stack.push([target, [...chain, relative(target)]])
+				continue
+			}
+			const name = packageName(specifier)
+			if (!builtWorkspaceNames.has(name)) continue
+			errors.push(
+				`${chain.join(' -> ')} statically imports built workspace package ${specifier}; Vite+ loads all workspace vite.config.ts files before compile tasks run (keep pack configs out of vite.config.ts or lazy-load via dynamic import(import.meta.resolve(...)))`,
+			)
+		}
+	}
+}
+
 if (errors.length > 0) {
 	console.error(`Repository governance failed:\n- ${errors.join('\n- ')}`)
 	process.exitCode = 1
@@ -498,6 +536,36 @@ function sourceImports(program) {
 		TSImportType: add,
 	}).visit(program)
 	return imports
+}
+
+function staticRuntimeImports(program) {
+	const imports = new Set()
+	function add(node) {
+		if (node.importKind === 'type' || node.exportKind === 'type') return
+		if (typeof node.source?.value === 'string') imports.add(node.source.value)
+	}
+	new Visitor({
+		ImportDeclaration: add,
+		ExportNamedDeclaration: add,
+		ExportAllDeclaration: add,
+	}).visit(program)
+	return imports
+}
+
+function resolveRelativeConfigModule(importer, specifier) {
+	const base = resolve(dirname(importer), specifier)
+	const candidates = [
+		base,
+		`${base}.ts`,
+		`${base}.mts`,
+		`${base}.js`,
+		`${base}.mjs`,
+		resolve(base, 'index.ts'),
+		resolve(base, 'index.mts'),
+		resolve(base, 'index.js'),
+		resolve(base, 'index.mjs'),
+	]
+	return candidates.find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile())
 }
 
 async function readOptionalFile(path) {

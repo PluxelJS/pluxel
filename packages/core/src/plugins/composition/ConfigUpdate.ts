@@ -5,6 +5,7 @@ import {
 	immutableConfigRecord,
 	configValueEqual,
 	exposeConfigRecord,
+	sliceImmutableConfigRecord,
 } from '../../services/config/immutable'
 import type { Context } from '../../context/Context'
 import { enterOwnerInvocation, openOwnerInvocationSignal } from '../../internal/owner-invocations'
@@ -136,7 +137,10 @@ export function assignPluginConfigField(input: {
 	childKeys: Readonly<Record<string, true>>
 }): ConfigFieldBinding {
 	const target = input.target as Record<string, unknown>
-	const current = immutableConfigRecord(copyConfigField(input.value, input.childKeys))
+	const current = sliceImmutableConfigRecord(
+		input.value,
+		input.childKeys === NO_CONFIG_PARTS ? undefined : input.childKeys,
+	)
 	const exposed = exposeConfigRecord(current)
 	target[input.fieldName] = exposed
 	const binding: ConfigFieldBinding = {
@@ -234,7 +238,7 @@ function copyConfigField(record: ConfigRecord, childKeys: Readonly<Record<string
 }
 
 function publishConfigField(binding: ConfigFieldBinding, value: ConfigRecord): void {
-	binding.current = immutableConfigRecord(copyConfigField(value, NO_CONFIG_PARTS))
+	binding.current = sliceImmutableConfigRecord(value)
 	const exposed = exposeConfigRecord(binding.current)
 	binding.target[binding.fieldName] = exposed
 	fieldByValue.set(exposed, binding)

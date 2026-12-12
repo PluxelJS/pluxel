@@ -173,7 +173,7 @@ export async function readConfigSecrets(
 	const saved = new Map<string, unknown>()
 	let after: string | undefined
 	do {
-		const keys = await config.saved.keys({ after })
+		const keys = await config.saved.keys({ after, limit: 1000 })
 		for (const key of keys) {
 			configSecretPath(key)
 			const record = await config.saved.get(key)
@@ -377,7 +377,16 @@ export async function persistConfigSecrets(
 		}
 		throw error
 	}
-	if (removed.length > 0) await write([], removed)
+	if (removed.length > 0) {
+		try {
+			await write([], removed)
+		} catch (error) {
+			ctx.logger.warn(
+				'Deployment was saved, but orphaned configuration credentials could not be deleted.',
+				{ error },
+			)
+		}
+	}
 }
 
 export function collectConfigSecretOrphans(

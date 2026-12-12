@@ -9,8 +9,14 @@ import {
 	__setPluginDefinition,
 	PLUGIN_LOWERING_ABI_VERSION,
 } from '@pluxel/core/toolchain'
-import { plugin, createHost } from '@pluxel/host'
+import * as hostApi from '@pluxel/host'
 import * as v from 'valibot'
+
+const { createHost } = hostApi
+const declarePlugin = (target, options) =>
+	typeof hostApi.plugin === 'function'
+		? hostApi.plugin(target, options)
+		: { plugin: target, ...options }
 
 const [mode, prefix, nodes, entries, shape = 'array'] = process.argv.slice(2)
 assert.ok(mode === 'seed' || mode === 'measure')
@@ -65,7 +71,7 @@ const [target, ...peers] = records
 const updated = { ...target.config, label: 'bench-updated' }
 const options = {
 	plugins: [
-		plugin(Configured, {
+		declarePlugin(Configured, {
 			autoStart: true,
 			forks: Object.fromEntries(peers.map(({ owner }) => [owner.forkId, { autoStart: false }])),
 		}),

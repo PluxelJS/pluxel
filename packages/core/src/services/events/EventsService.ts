@@ -16,7 +16,7 @@ import {
 } from 'eventure'
 import {
 	createEventChannel,
-	groupEvtChannels,
+	groupEventChannels,
 	type EventChannel,
 	type EventChannelFields,
 } from './EventChannel'
@@ -69,7 +69,7 @@ export class EventsServiceView implements EventsService {
 	}
 
 	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
-		return groupEvtChannels(define(this.channel))
+		return groupEventChannels(define(this.channel))
 	}
 
 	private get owner(): PluxelContext {

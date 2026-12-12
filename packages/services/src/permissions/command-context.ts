@@ -7,6 +7,7 @@ import type { Perm } from './token'
 class PermissionDependencyError extends TaggedError('DependencyError')<{
 	readonly message: string
 	readonly cause: PermissionEngineError
+	readonly retryable: boolean
 }> {
 	override readonly name = 'DependencyError'
 	readonly code = 'dependency'
@@ -20,6 +21,10 @@ export const permContext: CallContextKey<Perm.Context> =
 		bind: (value, { signal }) => replaceContextSignal(value, signal),
 		mapError: (error) =>
 			PermissionEngineError.is(error)
-				? new PermissionDependencyError({ message: 'Permission check unavailable', cause: error })
+				? new PermissionDependencyError({
+						message: 'Permission check unavailable',
+						cause: error,
+						retryable: error.reason !== 'not_ready',
+					})
 				: undefined,
 	})

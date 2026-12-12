@@ -967,16 +967,17 @@ const compileActivator = (
 	}
 }
 
-const graphSnapshotInternals = new WeakMap<
-	GraphSnapshot<any>,
-	{ tables: GraphSnapshotTables<any>; indexes: GraphSnapshotIndexes }
->()
+let readSnapshotTables: <M>(snapshot: GraphSnapshot<M>) => GraphSnapshotTables<M>
+let readSnapshotIndexes: (snapshot: GraphSnapshot<any>) => GraphSnapshotIndexes
 
 function getGraphSnapshotInternals<M>(snapshot: GraphSnapshot<M>): {
 	tables: GraphSnapshotTables<M>
 	indexes: GraphSnapshotIndexes
 } {
-	return graphSnapshotInternals.get(snapshot)!
+	return {
+		tables: readSnapshotTables(snapshot),
+		indexes: readSnapshotIndexes(snapshot),
+	}
 }
 
 type GraphSnapshotTables<M> = Readonly<{
@@ -1038,12 +1039,13 @@ export class GraphSnapshot<M = unknown> {
 		this.tokenOwnerSlotMap = args.tokenOwnerSlots
 		this.tokenConsumerSlotsMap = args.tokenConsumerSlots
 		this.optionalTokenConsumerSlotsMap = args.optionalTokenConsumerSlots
-		graphSnapshotInternals.set(this, {
-			tables: this.tables,
-			indexes: {
-				tokenConsumers: this.tokenConsumerSlotsMap,
-				optionalTokenConsumers: this.optionalTokenConsumerSlotsMap,
-			},
+	}
+
+	static {
+		readSnapshotTables = (snapshot) => snapshot.tables
+		readSnapshotIndexes = (snapshot) => ({
+			tokenConsumers: snapshot.tokenConsumerSlotsMap,
+			optionalTokenConsumers: snapshot.optionalTokenConsumerSlotsMap,
 		})
 	}
 

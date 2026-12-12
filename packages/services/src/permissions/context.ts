@@ -46,6 +46,7 @@ export class ScopeValues {
 	readonly #rest: readonly ScopeValueCell[] | undefined
 	#lastCatalog: object | undefined
 	#lastResolved: PermissionEngine.ScopeContextValues | undefined
+	#more: WeakMap<object, PermissionEngine.ScopeContextValues> | undefined
 
 	constructor(
 		first: ScopeValueCell | undefined,
@@ -77,13 +78,26 @@ export class ScopeValues {
 	}
 
 	cached(catalog: object): PermissionEngine.ScopeContextValues | undefined {
-		return this.#lastCatalog === catalog ? this.#lastResolved : undefined
+		if (this.#lastCatalog === catalog) return this.#lastResolved
+		const hit = this.#more?.get(catalog)
+		if (hit !== undefined) {
+			this.#lastCatalog = catalog
+			this.#lastResolved = hit
+		}
+		return hit
 	}
 
 	cache(
 		catalog: object,
 		resolved: PermissionEngine.ScopeContextValues,
 	): PermissionEngine.ScopeContextValues {
+		if (this.#lastCatalog !== undefined && this.#lastCatalog !== catalog) {
+			const more = (this.#more ??= new WeakMap())
+			if (this.#lastResolved !== undefined) more.set(this.#lastCatalog, this.#lastResolved)
+			more.set(catalog, resolved)
+		} else if (this.#more !== undefined) {
+			this.#more.set(catalog, resolved)
+		}
 		this.#lastCatalog = catalog
 		this.#lastResolved = resolved
 		return resolved

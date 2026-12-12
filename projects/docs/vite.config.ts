@@ -64,6 +64,7 @@ export default defineConfig({
 				cache: {
 					input: [
 						{ pattern: 'docs/**', base: 'workspace' },
+						{ pattern: 'packages/valibot-form/src/**', base: 'workspace' },
 						{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
 						'!dist/**',
 						'!.source/**',
@@ -75,7 +76,7 @@ export default defineConfig({
 			},
 			'check-types': {
 				command: 'tsc --noEmit --pretty false',
-				dependsOn: ['prepare:docs', '@pluxel/rolldown#compile'],
+				dependsOn: ['prepare:docs'],
 			},
 			'generate:playground-types': {
 				command: 'node scripts/generate-playground-types.mjs',
@@ -101,6 +102,7 @@ export default defineConfig({
 					'generate:typst-preview',
 					'@pluxel/core#compile',
 					'@pluxel/host#compile',
+					'@pluxel/rolldown#compile',
 					'@pluxel/services#compile',
 					// The docs server renders the public Marketplace package before hydration.
 					'@pluxel/plugin-package-manager#compile',

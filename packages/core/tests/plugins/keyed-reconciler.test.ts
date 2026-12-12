@@ -147,6 +147,11 @@ it('drains an explicitly failed attempt while its run is still settling', async 
 				return { state: 'ready', handle: spec }
 			},
 		})
+		const notifications: string[] = []
+		const unsubscribe = items.subscribe(() => {
+			const status = items.status('key')
+			if (status) notifications.push(status.state)
+		})
 		try {
 			const report = items.reconcile({ key: 1 })
 			const attempt = await started.promise
@@ -154,7 +159,9 @@ it('drains an explicitly failed attempt while its run is still settling', async 
 			expect(attempt.signal.aborted).toBe(true)
 			await expect(report).resolves.toMatchObject({ failed: [{ id: 'key', code: 'REVOKED' }] })
 			expect(items.get('key')).toBeUndefined()
+			expect(notifications).toEqual(['starting', 'error'])
 		} finally {
+			unsubscribe()
 			drained.resolve()
 		}
 	})

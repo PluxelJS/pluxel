@@ -31,6 +31,7 @@ type ContextState = {
 	readonly owner: Context
 	logger?: ContextLogger
 	effects?: EffectsScope
+	events?: EventsServiceView
 	fs?: (requirement?: FsRequirement) => Promise<FsPromises>
 }
 
@@ -67,6 +68,15 @@ const properties: PropertyDescriptorMap = {
 			const state = stateOf(this)
 			return (state.effects ??=
 				state.owner === this ? new EffectsService(this) : state.owner.effects)
+		},
+	},
+	events: {
+		get(this: Context) {
+			const state = stateOf(this)
+			return (state.events ??= new EventsServiceView(
+				this,
+				requireCoreRuntime(this).getEventsBackend,
+			))
 		},
 	},
 }
@@ -116,10 +126,8 @@ export function initializeCoreContext(
 	values?: OwnerValues,
 ): Context {
 	if (contexts.has(ctx)) throw new TypeError('[core] Context is already initialized')
-	const { getEventsBackend } = requireCoreRuntime(ctx)
 	contexts.set(ctx, { scope, owner, ...values })
 	for (const [key, descriptor] of rootFields) Object.defineProperty(ctx, key, descriptor)
-	Object.defineProperty(ctx, 'events', { value: new EventsServiceView(ctx, getEventsBackend) })
 	if (ctx !== ctx.root) {
 		for (const [key, descriptor] of pluginFields) Object.defineProperty(ctx, key, descriptor)
 	}

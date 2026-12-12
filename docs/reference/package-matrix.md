@@ -40,16 +40,20 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 
 - **`@pluxel/services`**：
   - `@pluxel/commands/pluxel` 提供 Host 命令目录，按插件定义与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
+  - `@pluxel/services/permissions` 提供独立于命令层的 Host 权限决策服务（`permissions()`、`Perm`、`PermissionEngine`、`permContext`）。[权限体系](../plugins/permissions.md)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
   - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `pg(driver)` 安装器。
   - `@pluxel/services/sqlite` 提供 SQLite schema 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。[数据库装配](../host/configuration.md#数据库服务后端选择)
-  - `@pluxel/services/management`：管理端点与客户端会话；
+  - `@pluxel/services/management` 与 `@pluxel/services/management/endpoint`：管理服务安装、端点暴露与客户端会话；
   - `@pluxel/services/preset`：常用基础服务的一站式集成预设。
 - **脚本执行**：`@pluxel/agent-sdk/host` 提供 Node/Vite 共用的 Script SDK、Context 与实例借用，`@pluxel/host-vite` 负责 Vite 项目装载，`@pluxel/rolldown/scripts` 提供作者侧编译；见[自动化脚本](../development/scripts.md)。
 - **`@pluxel/core`**：
+  - `@pluxel/core/store`：原生 TanStack Store 导出（`Store`、`batch`、`createStore`），配合 `ctx.state`；
+  - `@pluxel/core/vault`：内置加密/密封 Vault 凭据类型、`VaultError` 与发布封包工具；
   - `@pluxel/core/fs`：文件系统抽象与存储后端；
-  - `@pluxel/core/better-result`：标准类型化 Result 错误处理库；
-  - `@pluxel/core/logging`：日志捕获与流式游标查询。
+  - `@pluxel/core/better-result`：标准类型化 Result 错误处理库与 `ForbiddenError`；
+  - `@pluxel/core/logging`：日志捕获与流式游标查询；
+  - `@pluxel/core/plugin-targets`：插件目标平台（`node` / `embedded` / `cloudflare`）契约与校验。
 
 <span id="workspace-only-能力"></span>
 

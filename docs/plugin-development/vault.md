@@ -85,11 +85,11 @@ await blob.writeBytes(certBytes)
 const savedBytes = await blob.readBytes()
 ```
 
-`exists()` 查询是否存储，`readText()` 校验 UTF-8，`writeText()` 写入 UTF-8，`remove()` 删除。`blobs().list({ prefix, after, limit })` 使用与 KV 相同的分页规则。默认 KV 单值、每个命名空间的 KV 快照和单个 Blob 分别上限 16 MiB。可用 `coreConfig.vault.limits` 为加密后端设置更低的预算。
+`exists()` 查询是否存储，`readText()` 校验 UTF-8，`writeText()` 写入 UTF-8，`delete()` 删除。`blobs().list({ prefix, after, limit })` 使用与 KV 相同的分页规则。默认 KV 单值、每个命名空间的 KV 快照和单个 Blob 分别上限 16 MiB。可用 `coreConfig.vault.limits` 为加密后端设置更低的预算。
 
 ## Host 后端与部署输入
 
-默认 Host 从应用声明的 env/file 绑定读取只读 KV。选择 `sealed` 可以发布带小型 blob 的完整加密制品；选择 `encrypted` 允许应用在配置的文件后端持久写入。三个入口的绑定都整条覆盖同名 KV，即使绑定值缺失也保持只读。精确 get 或 watch 命中绑定时直接读取根的部署快照。 [绑定部署输入](../host/configuration.md#绑定部署环境与-json-文件)
+默认 Host 从应用声明的 env/file 绑定读取只读 KV。选择 `sealed` 可以发布带小型 blob 的完整加密制品；选择 `encrypted` 允许应用在配置的文件后端持久写入。三个入口的绑定都整条覆盖同名 KV，即使绑定值缺失也保持只读。精确 get 或 watch 命中绑定时直接读取根的部署快照。 [声明配置与凭据](../host/configuration.md#声明配置与凭据)
 
 ### 发布一个加密文件
 

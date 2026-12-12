@@ -126,7 +126,7 @@ function bindDispatch<D extends EventDescriptor>(source: ManagedChannel<D>) {
 	} satisfies Omit<BindableChannel<D>, (typeof registrationMethods)[number]>)
 }
 
-export function groupEvtChannels<const T extends EventChannelFields<T>>(fields: T): Readonly<T> {
+export function groupEventChannels<const T extends EventChannelFields<T>>(fields: T): Readonly<T> {
 	if (channelGroups.has(fields)) return fields
 	if (!fields || typeof fields !== 'object') {
 		throw new TypeError('events.group expects a plain object of channels')

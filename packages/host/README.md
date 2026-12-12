@@ -19,6 +19,8 @@ export default defineHostApplication(() => ({ plugins: [plugin(MyPlugin, { autoS
 | `/cloudflare`            | `createWorkerHost(application)` 在 isolate 内复用 Host，`worker.run(event, callback)` 借给当前事件                                |
 | `@pluxel/agent-sdk/host` | Script 类型与借用 Host 的 `createScriptScope`。[Agent SDK](../../docs/development/agent-sdk.md)                                   |
 | `/sources`               | `PluginSource`、producer 检查 `requirePluginSource()` 和 consumption policy                                                       |
+| `/config-yaml`           | 规范 YAML 部署文档读写（`parseConfigYaml` / `stringifyConfigYaml`）与原生类型标签                                                 |
+| `/script-control`        | 外部控制客户端与脚本控制目标契约类型                                                                                              |
 | `/internal/protocol`     | 框架共享的无 IO 执行和更新协议                                                                                                    |
 
 从旧版本升级时，把 `@pluxel/host/browser` 的导入路径改为 `@pluxel/host/embedded`。把启动参数中的 `coreConfig` 移入应用工厂的返回值。旧的顶层 `inputMode` 分别迁移到 `config.mode` 和 `policy.mode`。

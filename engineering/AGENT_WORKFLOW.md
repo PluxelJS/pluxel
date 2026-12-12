@@ -30,7 +30,7 @@ Host 拥有装配、catalog、运行意图和持久策略，coordinator 调用 C
 
 根入口按实际操作加载源码分析、部署编辑或连接实现。源码发现按 import 图返回定义，运行列表按 committed catalog 返回节点，两者与部署文档使用同一套地址。 [源码分析](TOOLCHAIN.md#offline-plugin-inspection) · [部署文档](CONFIG.md) · [控制材料](PLUGIN_CONTROL.md)
 
-`/host` 的运行时值来自 Host 的 `internal/agent/host` 命名空间。Node 工厂直接绑定它；Vite 单例解析映射到驱动采用的同一 Host 并核对版本。生成声明引用 Host 的 `internal/agent-types`，插件无需引入编译器。可移植 runtime 的闭包不含 Node builtin、Vite、Services、编译器和平台加载器，transport/socket 从各自叶子入口选择。没有 Services 的 Host 也可直接使用 `createScriptScope({ ctx, signal })`。
+`/host` 的运行时值来自 Host 的 `internal/agent/host` 命名空间。Node 工厂直接绑定它；Vite 单例解析映射到驱动采用的同一 Host 并核对版本。生成声明引用 Core 的 `internal/control-reference`，插件无需引入编译器或 Host。可移植 runtime 的闭包不含 Node builtin、Vite、Services、编译器和平台加载器，transport/socket 从各自叶子入口选择。没有 Services 的 Host 也可直接使用 `createScriptScope({ ctx, signal })`。
 
 ## 外部客户端
 

@@ -37,7 +37,9 @@ export function createScopeEntry(
 	value: Perm.ScopeValue,
 ): Perm.ScopeEntry {
 	const scope = scopeIdentity(definition)
-	return new ScopeValueCell(scope, scope.codec.normalize(value)) as unknown as Perm.ScopeEntry
+	return Object.freeze(
+		new ScopeValueCell(scope, scope.codec.normalize(value)),
+	) as unknown as Perm.ScopeEntry
 }
 
 export function readScopeEntry(entry: unknown): ScopeValueCell | undefined {

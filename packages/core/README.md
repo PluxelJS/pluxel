@@ -13,13 +13,16 @@ Pluxel 的 Plugin 内核，拥有依赖图、Plugin/Part 组成、配置事实�
 
 ## 入口边界
 
-- `@pluxel/core` 提供 Plugin 作者 API、Context、地址、生命周期和 `CoreFacilitiesConfig`、`CoreHostConfig`、`CoreExecutionConfig` 类型。
-- `/host`：独立 Core 宿主与服务安装器；配置日志后须先等待 `prepareCoreContext(root)`，生产 Host 自动执行此准备。
+- `@pluxel/core` 提供 Plugin 作者 API、Context、地址、生命周期、`secret()`、`createKeyedReconciler()`、`defineCallContext()` 和 `CoreFacilitiesConfig`、`CoreHostConfig`、`CoreExecutionConfig` 类型。
+- `/host`：独立 Core 宿主、文档存储契约（`HostDocumentProvider` / `HostDocumentStorage`）与服务安装器；配置日志后须先等待 `prepareCoreContext(root)`，生产 Host 自动执行此准备。
 - `/services`：effects 类型、错误与 guard、config helpers 和具名通道的 `EventChannel<T>` 类型；内建能力直接通过 `ctx` 使用。
-- `/logging` 提供 `LogTapeConfig`、日志运行时类型、policy、store 与查询。已配置的运行时通过 `root.logging` 读取。`/logging/protocol` 提供浏览器安全的 DTO 和 filter，`/logging/internal` 供框架集成。
+- `/store`：原生 `@tanstack/store`（`Store`、`batch`、`createStore`），配合 `ctx.state` 实现可持久化状态管理。
+- `/better-result`：Better Result 组合原语与跨包共享的 `ForbiddenError`。
+- `/plugin-targets`：`HOST_TARGETS`、`parsePluginTargets()` 与 `isCompatibleWithHostTarget()` 目标平台契约。
+- `/logging` 提供 `LogTapeConfig`、日志运行时类型、浏览器安全 DTO/filter、policy、store 与查询。已配置的运行时通过 `root.logging` 读取。`/logging/internal` 供框架集成。
 - `/logging/pretty`：按需使用的 console sink，保留插件身份与 Context 展示；文件输出直接使用 `@logtape/file`。
 - `/fs`、`/fs/browser`：原生文件后端、借用类型与浏览器 IndexedDB 后端。
-- `/vault` 提供内建凭据存储的配置、记录、管理状态类型与 `VaultError`。插件直接使用 `ctx.vault`，应用通过 `coreConfig.vault` 配置后端。
+- `/vault` 提供内建凭据存储的配置、记录、管理状态类型、`VaultError` 以及 `sealVault`、`inspectVaultRelease`、`generateVaultDeployKey`。插件直接使用 `ctx.vault`，应用通过 `coreConfig.vault` 配置后端。
 - 插件直接使用原生 `ctx.wretch` 和受管的 `ctx.fetch`。应用通过 `coreConfig.http` 配置策略和传输。 [出站 HTTP](../../engineering/OUTBOUND_HTTP.md)
 - `/internal/test`：Core 白盒测试；普通 Plugin 测试使用 `@pluxel/test`。
 

@@ -1,4 +1,5 @@
 import type { AnyTaggedError } from 'better-result'
+import { assertCoreConfigObject } from '../context/core-config-object'
 
 declare const entryBrand: unique symbol
 declare const valueType: unique symbol
@@ -30,6 +31,8 @@ export interface CallContextValue {
 const keys = new WeakSet<object>()
 const entries = new WeakMap<CallContextEntry, CallContextValue>()
 
+const callContextOptionFields = new Set(['validate', 'signal', 'bind', 'mapError'])
+
 /** Define a reusable key for trusted values issued by the server. */
 export function defineCallContext<T, const Name extends string = string>(
 	name: Name,
@@ -37,6 +40,7 @@ export function defineCallContext<T, const Name extends string = string>(
 ): CallContextKey<T, Name> {
 	if (typeof name !== 'string' || !name || name.trim() !== name)
 		throw new TypeError('Expected a nonempty call context name without surrounding whitespace')
+	assertCoreConfigObject(options, `[core] call context ${name} options`, callContextOptionFields)
 	const hooks = Object.freeze({ ...options })
 	for (const hook of [hooks.validate, hooks.signal, hooks.bind, hooks.mapError]) {
 		if (hook !== undefined && typeof hook !== 'function')

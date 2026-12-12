@@ -19,12 +19,18 @@ export default defineConfig({
 			},
 			compile: {
 				command: 'wxt build',
-				dependsOn: ['prepare'],
+				dependsOn: [
+					'prepare',
+					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+				],
 				cache: { output: ['.output/chrome-mv3/**'] },
 			},
 			'check-types': {
 				command: 'tsc --noEmit --pretty false',
-				dependsOn: ['prepare'],
+				dependsOn: [
+					'prepare',
+					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+				],
 			},
 			'check-tests': { command: 'vp test run', dependsOn: [] },
 			'check-smoke': {

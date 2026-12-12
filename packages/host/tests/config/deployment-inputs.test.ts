@@ -263,3 +263,34 @@ it('rejects YAML credentials and keeps fork credentials scoped and cleared on re
 
 	await expect(host.config.reload()).rejects.toMatchObject({ code: 'secret_in_plaintext_config' })
 })
+
+it('reads more than 100 saved secret config entries without truncation', async () => {
+	const document = createDocumentStorage()
+	const owner = Configured.nodeAddress()
+	const bots: Record<string, { token: string }> = {}
+	for (let index = 0; index < 105; index++) {
+		bots[`bot-${String(index).padStart(3, '0')}`] = { token: `secret-token-${index}` }
+	}
+	await using host = await createHost({
+		document: { storage: () => document },
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [plugin(Configured, { autoStart: true })],
+	})
+	await host.start()
+	await expect(host.config.patch(owner, { set: { bots } })).resolves.toMatchObject({
+		ok: true,
+		application: 'applied',
+	})
+	const saved = await host.config.get(owner)
+	expect(saved.ok).toBe(true)
+	expect(saved.ok ? saved.secrets : []).toHaveLength(105)
+	const instance = requirePluginService(host.ctx).getInstance(Configured)!
+	expect(Object.keys(instance.settings.bots ?? {})).toHaveLength(105)
+	expect(instance.settings.bots?.['bot-104']?.token).toBe('secret-token-104')
+
+	// Reload from persisted YAML + Vault to verify readConfigSecrets paginates past 100 keys.
+	await host.config.reload()
+	const reloaded = requirePluginService(host.ctx).getInstance(Configured)!
+	expect(Object.keys(reloaded.settings.bots ?? {})).toHaveLength(105)
+	expect(reloaded.settings.bots?.['bot-104']?.token).toBe('secret-token-104')
+})
