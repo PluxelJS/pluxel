@@ -129,6 +129,7 @@ export function ConfigTabContent({
 
 	useEffect(() => {
 		if (!pendingFieldJump || !scrollHost) return
+		let flashTimer: number | undefined
 		const frame = requestAnimationFrame(() => {
 			const anchors = Array.from(scrollHost.querySelectorAll<HTMLElement>('[data-config-anchor]'))
 			const target =
@@ -149,10 +150,17 @@ export function ConfigTabContent({
 					Number.parseFloat(getComputedStyle(target).scrollMarginTop || '0') || 0
 				const targetBox = target.getBoundingClientRect()
 				const hostBox = scrollHost.getBoundingClientRect()
-				const top = targetBox.top - hostBox.top + scrollHost.scrollTop - scrollMarginTop
-				scrollHost.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+				const clampedTop = Math.max(
+					0,
+					targetBox.top - hostBox.top + scrollHost.scrollTop - scrollMarginTop,
+				)
+				if (typeof scrollHost.scrollTo === 'function') {
+					scrollHost.scrollTo({ top: clampedTop, behavior: 'smooth' })
+				} else {
+					scrollHost.scrollTop = clampedTop
+				}
 				target.setAttribute('data-config-anchor-flash', 'true')
-				window.setTimeout(() => {
+				flashTimer = window.setTimeout(() => {
 					if (target.getAttribute('data-config-anchor-flash') === 'true') {
 						target.removeAttribute('data-config-anchor-flash')
 					}
@@ -160,7 +168,10 @@ export function ConfigTabContent({
 			}
 			onPendingFieldJumpHandled?.()
 		})
-		return () => cancelAnimationFrame(frame)
+		return () => {
+			cancelAnimationFrame(frame)
+			if (flashTimer !== undefined) window.clearTimeout(flashTimer)
+		}
 	}, [fieldIdPrefix, onPendingFieldJumpHandled, pendingFieldJump, scrollHost])
 
 	return (
