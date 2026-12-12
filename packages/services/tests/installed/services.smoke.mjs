@@ -328,6 +328,12 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-fs-consumer-'))
 	try {
 		const dependencies = await packBaseServices()
+		const nodeTypes = JSON.parse(
+			await readFile(
+				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
+				'utf8',
+			),
+		).version
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({
@@ -335,6 +341,7 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 				private: true,
 				type: 'module',
 				dependencies,
+				devDependencies: { '@types/node': nodeTypes },
 			}),
 		)
 		await writeFile(
@@ -402,6 +409,7 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 				private: true,
 				type: 'module',
 				dependencies: { ...dependencies, '@zenfs/core': nativeVersion },
+				devDependencies: { '@types/node': nodeTypes },
 			}),
 		)
 		await run(

@@ -79,6 +79,8 @@ export type HostViteOptions = Readonly<{
 	entry: string
 	/** Enable the local TypeScript console. @default false */
 	scripts?: boolean
+	/** Prepare source Plugin control declarations eagerly even without scripts or Management. @default false */
+	controls?: boolean
 	/** Shallow immutable startup bindings shared by the application factory and prepare; omitted means an empty record. */
 	bindings?: Readonly<Record<string, unknown>>
 	/** Observe each settled Vite update, including initial evaluation and Host replacement. */
@@ -98,11 +100,12 @@ class HostInitializationError extends Error {
 /** Host Vite assembly owning one runner, source evaluator and candidate protocol. */
 export function hostVite(options: HostViteOptions): PluginOption[] {
 	for (const key of Object.keys(options))
-		if (!['entry', 'scripts', 'bindings', 'onUpdateSettled'].includes(key))
+		if (!['entry', 'scripts', 'controls', 'bindings', 'onUpdateSettled'].includes(key))
 			throw new TypeError(`[host-vite] unsupported ${key}`)
 	const {
 		entry: inputEntry,
 		scripts: enableScripts,
+		controls: enableControls,
 		bindings: inputBindings,
 		onUpdateSettled,
 	} = options
@@ -110,6 +113,8 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		throw new TypeError('[host-vite] entry is required')
 	if (enableScripts !== undefined && typeof enableScripts !== 'boolean')
 		throw new TypeError('[host-vite] scripts must be a boolean')
+	if (enableControls !== undefined && typeof enableControls !== 'boolean')
+		throw new TypeError('[host-vite] controls must be a boolean')
 	if (onUpdateSettled !== undefined && typeof onUpdateSettled !== 'function')
 		throw new TypeError('[host-vite] onUpdateSettled must be a function')
 	if (
@@ -505,10 +510,14 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					entry,
 					plugins: next.plugins,
 					semantics: pipeline.semantics,
-					analyzeSources: enableScripts === true || hasControlConsumerService(next.services),
+					analyzeSources:
+						enableControls === true ||
+						enableScripts === true ||
+						hasControlConsumerService(next.services),
 				})
+				const eagerControls = profile === 'production' || enableControls === true
 				nextControls =
-					profile === 'production' && capturedControls.needsSourceAnalysis
+					eagerControls && capturedControls.needsSourceAnalysis
 						? await prepareHostPluginControls({
 								captured: capturedControls,
 								previous: completedControls,
@@ -598,7 +607,12 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				provenance = nextProvenance
 				acceptedCatalog = nextCatalog
 				files = sourceCandidate.files
-				if (profile === 'development' && capturedControls && nextBaseProvenance) {
+				if (
+					profile === 'development' &&
+					enableControls !== true &&
+					capturedControls &&
+					nextBaseProvenance
+				) {
 					scheduleBackgroundControls(capturedControls, next.plugins, nextBaseProvenance)
 				} else {
 					cancelPendingControls()
@@ -621,7 +635,12 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					provenance = nextProvenance
 					acceptedCatalog = nextCatalog
 					files = sourceCandidate.files
-					if (profile === 'development' && capturedControls && nextBaseProvenance) {
+					if (
+						profile === 'development' &&
+						enableControls !== true &&
+						capturedControls &&
+						nextBaseProvenance
+					) {
 						scheduleBackgroundControls(
 							capturedControls,
 							sourceCandidate.application.plugins,

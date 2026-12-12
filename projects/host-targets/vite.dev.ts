@@ -111,6 +111,7 @@ export function demoDevelopment(root: string): PluginOption[] {
 		node.plugin,
 		hostVite({
 			entry: './src/node-app.ts',
+			controls: true,
 			bindings: { serve: node.serve },
 			onUpdateSettled: node.onUpdateSettled,
 		}),

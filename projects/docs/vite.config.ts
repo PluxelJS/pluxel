@@ -75,7 +75,11 @@ export default defineConfig({
 						'press.config.tsx',
 						'tsconfig.json',
 						{ pattern: 'docs/**', base: 'workspace' },
-						{ pattern: 'packages/*/dist/**', base: 'workspace' },
+						{
+							pattern:
+								'packages/{context,core,commands,host,rolldown,services,test,valibot-form}/dist/**',
+							base: 'workspace',
+						},
 						{ pattern: 'packages/valibot-form/src/**', base: 'workspace' },
 						{ pattern: 'plugins/package-manager/src/**', base: 'workspace' },
 						{ pattern: 'plugins/package-manager/dist/**', base: 'workspace' },

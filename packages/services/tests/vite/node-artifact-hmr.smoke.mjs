@@ -148,9 +148,19 @@ async function describe() {
 	return instances[0]
 }
 
+const lastWriteByFile = new Map()
+
 async function observe(file, content) {
+	// Chokidar v5 throttles duplicate EV.CHANGE events per path for 50ms. Wait past that window
+	// when a fast artifact-only apply (<50ms) immediately precedes another write to the same file.
+	const lastWrite = lastWriteByFile.get(file)
+	if (lastWrite !== undefined) {
+		const waitMs = 75 - (Date.now() - lastWrite)
+		if (waitMs > 0) await delay(waitMs)
+	}
 	const { hmr } = await describe()
 	await writeFile(file, content)
+	lastWriteByFile.set(file, Date.now())
 	const deadline = Date.now() + 8_000
 	while (Date.now() < deadline) {
 		const current = await describe()
