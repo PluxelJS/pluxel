@@ -18,10 +18,16 @@ export function nodeArtifacts(options: NodeArtifactsOptions = {}): Plugin<HostVi
 					if (backend.hasArtifactConfiguration) return undefined
 					const { host, server, catalog } = input
 					backend.installLoadedArtifacts(await readLoadedNodeArtifacts(catalog.plugins))
+					const watched = new Set<string>()
 					const { compiler, dispose } = attachNodeSourceCompiler(
 						host.ctx,
 						{ ...options, root: server.config.root, watch: false },
-						(paths) => server.watcher.add([...paths]),
+						(paths) => {
+							const fresh = paths.filter((path) => !watched.has(path))
+							if (fresh.length === 0) return
+							for (const path of fresh) watched.add(path)
+							server.watcher.add(fresh)
+						},
 					)
 					const prepareCandidate = async (
 						candidate: typeof catalog,

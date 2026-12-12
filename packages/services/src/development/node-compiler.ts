@@ -33,6 +33,7 @@ type NodeModuleCompileEntry = {
 	key: string
 	entryPath: string
 	watchFiles: Set<string>
+	observedPaths: Set<string>
 	i18nProjects: Map<string, NodeModuleSourceAnalysis['i18nProjects'][number]>
 	listeners: Set<NodeModuleListener>
 	watcher?: FSWatcher
@@ -143,6 +144,7 @@ export class NodeArtifactCompiler {
 				key,
 				entryPath,
 				watchFiles: new Set([entryPath]),
+				observedPaths: new Set(),
 				i18nProjects: new Map(),
 				listeners: new Set(),
 				dirty: true,
@@ -301,19 +303,24 @@ export class NodeArtifactCompiler {
 		entry: NodeModuleCompileEntry,
 		paths: readonly string[],
 	): Promise<void> {
-		this.observe?.(paths)
+		const added = [...new Set(paths.map((path) => normalize(path)))].filter(
+			(path) => !entry.observedPaths.has(path),
+		)
+		if (added.length === 0) return
+		for (const path of added) entry.observedPaths.add(path)
+		this.observe?.(added)
 		if (!this.watchSources) return
 		if (entry.watcher) {
-			entry.watcher.add([...paths])
+			entry.watcher.add(added)
 			return
 		}
 		const { watch } = await import('chokidar')
 		if (!this.isActive(entry)) return
 		if (entry.watcher) {
-			entry.watcher.add([...paths])
+			entry.watcher.add(added)
 			return
 		}
-		const watcher = watch([...paths], {
+		const watcher = watch(added, {
 			ignoreInitial: true,
 			awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
 			ignored: (file) => /(?:^|\/)(?:\.git|\.pluxel|node_modules)(?:\/|$)/.test(normalize(file)),
