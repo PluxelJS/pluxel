@@ -123,14 +123,14 @@ export async function verifyAuthCrypto() {
 	)
 	const browser = join(directory, 'src/browser.worker.ts')
 	const browserEntry = await readFile(browser, 'utf8')
-	const startup = 'const ready = startHost(demoApplication(plugins), { env })'
+	const startup = 'const ready = startEmbeddedHost(demoApplication(plugins), { env })'
 	assert.ok(browserEntry.includes(startup))
 	await writeFile(
 		browser,
 		"import { verifyAuthCrypto } from './auth/verify'\n" +
 			browserEntry.replace(
 				startup,
-				'const ready = verifyAuthCrypto().then(() => startHost(demoApplication(plugins), { env }))',
+				'const ready = verifyAuthCrypto().then(() => startEmbeddedHost(demoApplication(plugins), { env }))',
 			),
 	)
 	const worker = join(directory, 'src/cloudflare/entry.ts')

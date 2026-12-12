@@ -260,7 +260,11 @@ it('persists native Stores through independent tarballs and keeps native browser
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: dependencies }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
@@ -337,7 +341,11 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: dependencies }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
@@ -396,7 +404,11 @@ it('ships the patched filesystem to independent Node and browser consumers with 
 				dependencies: { ...dependencies, '@zenfs/core': nativeVersion },
 			}),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(
 			join(root, 'consumer.ts'),
 			`
@@ -500,7 +512,11 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		for (const name of Object.keys(dependencies))
 			expect(await realpath(join(root, 'node_modules', name))).not.toContain(workspace)
 		const installed = await readdir(join(root, 'node_modules/.pnpm'))
@@ -571,7 +587,11 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(join(root, 'node-test.mjs'), nodeTestConsumer)
 		const nodeTestResult = await run(process.execPath, ['node-test.mjs'], root)
 		expect(nodeTestResult.stdout).toContain('ISOLATED_NODE_TEST_OK')
@@ -585,7 +605,11 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 			join(root, 'pnpm-workspace.yaml'),
 			JSON.stringify({ packages: ['.'], overrides: { ...dependencies, typebox: typeboxVersion } }),
 		)
-		await run('pnpm', ['--dir', root, 'install', '--prefer-offline', '--ignore-scripts'], workspace)
+		await run(
+			'pnpm',
+			['--dir', root, 'install', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts'],
+			workspace,
+		)
 		await writeFile(join(root, 'bare-console.mjs'), bareConsoleConsumer)
 		const bareConsoleResult = await run(process.execPath, ['bare-console.mjs'], root)
 		expect(bareConsoleResult.stdout).toContain('ISOLATED_BARE_CONSOLE_OK')

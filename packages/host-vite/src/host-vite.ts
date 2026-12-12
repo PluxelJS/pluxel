@@ -231,6 +231,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					captured,
 					previous,
 					signal: abort.signal,
+					offload: true,
 				})
 				if (closing || abort.signal.aborted || controlRevision !== revision) return
 				await driver.enqueue(async () => {

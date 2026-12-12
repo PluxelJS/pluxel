@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import { pluginDefinitionIndexKey, type PluginConstructor, type RootContext } from '@pluxel/core'
 import {
 	readLoadedPluginModule,
@@ -10,6 +13,7 @@ import {
 } from '@pluxel/host/internal'
 import {
 	generatePluginControl,
+	type PluginControlGeneration,
 	type PluginControlSource,
 	type ServiceControlSource,
 } from '@pluxel/rolldown/control'
@@ -137,6 +141,11 @@ export type PrepareHostPluginControlsOptions =
 			captured: CapturedHostPluginControlInputs
 			previous: HostPluginControls
 			signal?: AbortSignal
+			/**
+			 * Run TS7 control analysis off the Vite main event loop inside a `worker_threads` Worker
+			 * so synchronous TS7 SyncRpcChannel work never blocks HTTP, HMR, or dev-console probes.
+			 */
+			offload?: boolean
 	  }>
 	| Readonly<{
 			server: ViteDevServer
@@ -146,7 +155,106 @@ export type PrepareHostPluginControlsOptions =
 			previous: HostPluginControls
 			analyzeSources?: boolean
 			signal?: AbortSignal
+			offload?: boolean
 	  }>
+
+const CONTROL_WORKER_BOOTSTRAP = `
+const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+	try {
+		const { generatePluginControl } = await import(workerData.controlModuleUrl);
+		const result = await generatePluginControl(workerData.input);
+		parentPort.postMessage({ ok: true, result });
+	} catch (error) {
+		parentPort.postMessage({
+			ok: false,
+			error: error instanceof Error
+				? { name: error.name, message: error.message, stack: error.stack }
+				: { message: String(error) },
+		});
+	}
+})();
+`
+
+type ControlWorkerInput = Readonly<{
+	root: string
+	definitions: readonly PluginControlSource[]
+	services: readonly ServiceControlSource[]
+	sources: ReadonlyMap<string, string>
+	cacheDir: string
+}>
+
+type ControlWorkerMessage =
+	| { readonly ok: true; readonly result: PluginControlGeneration }
+	| {
+			readonly ok: false
+			readonly error: Readonly<{ name?: string; message: string; stack?: string }>
+	  }
+
+let cachedControlModuleUrl: string | null | undefined
+
+function resolveControlModuleUrl(): string | null {
+	if (cachedControlModuleUrl !== undefined) return cachedControlModuleUrl
+	try {
+		const resolved = createRequire(import.meta.url).resolve('@pluxel/rolldown/control')
+		cachedControlModuleUrl = /\.(?:mjs|cjs|js)$/.test(resolved)
+			? pathToFileURL(resolved).href
+			: null
+	} catch {
+		cachedControlModuleUrl = null
+	}
+	return cachedControlModuleUrl
+}
+
+function generatePluginControlOffThread(
+	input: ControlWorkerInput,
+	signal?: AbortSignal,
+): Promise<PluginControlGeneration> {
+	const controlModuleUrl = resolveControlModuleUrl()
+	if (!controlModuleUrl) return generatePluginControl({ ...input, signal })
+	signal?.throwIfAborted()
+	return new Promise<PluginControlGeneration>((resolvePromise, rejectPromise) => {
+		let settled = false
+		const worker = new Worker(CONTROL_WORKER_BOOTSTRAP, {
+			eval: true,
+			workerData: { controlModuleUrl, input },
+		})
+		const cleanup = (): void => {
+			signal?.removeEventListener('abort', onAbort)
+		}
+		const finish = (outcome: () => void): void => {
+			if (settled) return
+			settled = true
+			cleanup()
+			void worker.terminate()
+			outcome()
+		}
+		const onAbort = (): void => {
+			finish(() => rejectPromise(signal?.reason ?? new DOMException('Aborted', 'AbortError')))
+		}
+		signal?.addEventListener('abort', onAbort, { once: true })
+		worker.once('message', (message: ControlWorkerMessage) => {
+			if (message.ok === true) {
+				finish(() => resolvePromise(message.result))
+				return
+			}
+			const { error: failure } = message
+			const error = new Error(failure.message)
+			if (failure.name) error.name = failure.name
+			if (failure.stack) error.stack = failure.stack
+			finish(() => rejectPromise(error))
+		})
+		worker.once('error', (error) => {
+			finish(() => rejectPromise(error))
+		})
+		worker.once('exit', (code) => {
+			if (settled) return
+			finish(() =>
+				rejectPromise(new Error(`Control generation worker exited unexpectedly with code ${code}`)),
+			)
+		})
+	})
+}
 
 /** Prepare one control attachment alongside the exact evaluated catalog candidate. */
 export async function prepareHostPluginControls(
@@ -182,14 +290,19 @@ export async function prepareHostPluginControls(
 				)
 		}
 		options.signal?.throwIfAborted()
-		const generation = await generatePluginControl({
+		const generationInput = {
 			root: captured.root,
 			definitions: sources,
 			services,
 			sources: captured.sourceContents,
 			cacheDir: captured.cacheDir,
-			signal: options.signal,
-		})
+		}
+		const generation = options.offload
+			? await generatePluginControlOffThread(generationInput, options.signal)
+			: await generatePluginControl({
+					...generationInput,
+					signal: options.signal,
+				})
 		options.signal?.throwIfAborted()
 		const hash = (content: string) => createHash('sha256').update(content).digest('hex')
 		for (const source of allSources) {
