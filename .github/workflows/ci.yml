@@ -31,6 +31,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
       - name: Setup environment
         id: setup
         uses: ./.github/actions/setup-ci
@@ -54,7 +61,7 @@ jobs:
           vp run --concurrency-limit=2 -v ci:core
 
       - name: Upload report and save caches
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/finish-ci
         with:
           scope: core
@@ -77,6 +84,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
       - name: Setup environment
         id: setup
         uses: ./.github/actions/setup-ci
@@ -95,7 +109,7 @@ jobs:
           PLUXEL_TEST_MAX_WORKERS=2 vp run --concurrency-limit=1 -v ci:rolldown
 
       - name: Upload report and save caches
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/finish-ci
         with:
           scope: rolldown
@@ -112,6 +126,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
       - name: Setup environment
         id: setup
         uses: ./.github/actions/setup-ci
@@ -130,7 +151,7 @@ jobs:
           PLUXEL_TEST_MAX_WORKERS=2 vp run --concurrency-limit=1 -v ci:services-vite
 
       - name: Upload report and save caches
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/finish-ci
         with:
           scope: services-vite
@@ -157,6 +178,13 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
       - name: Setup environment
         id: setup
         uses: ./.github/actions/setup-ci
@@ -178,7 +206,7 @@ jobs:
           vp run --concurrency-limit=2 -v ci:plugins-checks
 
       - name: Upload report and save caches
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/finish-ci
         with:
           scope: plugins-checks
@@ -197,6 +225,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
       - name: Setup environment
         id: setup
         uses: ./.github/actions/setup-ci
@@ -217,7 +252,7 @@ jobs:
           vp run --concurrency-limit=2 -v ci:apps-docs
 
       - name: Upload report and save caches
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/finish-ci
         with:
           scope: apps-docs
