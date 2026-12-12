@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import {
@@ -11,7 +12,7 @@ import { ScriptInputs } from '../src/script-inputs'
 import { compileScript } from '../src/scripts'
 
 async function fixture() {
-	const directory = await mkdtemp(join(import.meta.dirname, '.script-inputs-'))
+	const directory = await mkdtemp(join(tmpdir(), 'pluxel-script-inputs-'))
 	for (const name of ['a', 'b']) await mkdir(join(directory, name))
 	await writeFile(
 		join(directory, 'package.json'),

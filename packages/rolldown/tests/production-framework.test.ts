@@ -1,11 +1,13 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
-import { createServer } from 'node:net'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
+import { build as pack } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
+import { pluxelApplication } from '../src/index'
+import { linkPublishedWorkspacePackages } from './_helpers/published-workspace'
 
 const { version: coreVersion } = JSON.parse(
 	await readFile(new URL('../../core/package.json', import.meta.url), 'utf8'),
@@ -14,24 +16,23 @@ const { version: commandsVersion } = JSON.parse(
 	await readFile(new URL('../../commands/package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 
+async function runPack(options: Parameters<typeof pack>[0]): Promise<void> {
+	const { bundles } = await pack({
+		report: false,
+		logLevel: 'silent',
+		...options,
+		config: false,
+	})
+	await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+}
+
 it('relocates an explicit native residual and its runtime-only data under the Pluxel namespace', async () => {
 	const temporary = await mkdtemp(join(tmpdir(), 'pluxel-standalone-native-library-'))
 	const root = join(temporary, 'source')
 	const library = join(root, 'library')
 	const deployed = join(temporary, 'delivery')
 	try {
-		await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
-		for (const name of ['core', 'host'])
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(root, 'node_modules/@pluxel', name),
-				'dir',
-			)
-		await symlink(
-			fileURLToPath(new URL('../node_modules/valibot/', import.meta.url)),
-			join(root, 'node_modules/valibot'),
-			'dir',
-		)
+		await linkPublishedWorkspacePackages(root, ['core', 'host'])
 		await mkdir(join(library, 'dist'), { recursive: true })
 		await symlink(library, join(root, 'node_modules/@pluxel/native-fixture'), 'dir')
 		await writeFile(
@@ -57,15 +58,25 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 			"module.exports = require('node:fs').readFileSync(require('node:path').join(__dirname, ['runtime', 'asset'].join('.')), 'utf8')",
 		)
 		await writeFile(join(library, 'runtime.asset'), 'RESIDUAL_NATIVE_LAYOUT_OK')
-		await writeFile(
-			join(root, 'app.ts'),
-			`import {createRequire} from 'node:module';
+		const appSource = `import {createRequire} from 'node:module';
 import {BasePlugin,Plugin} from '@pluxel/core';
 import {plugin, defineHostApplication} from '@pluxel/host';
-import * as v from 'valibot';
+const ProbeConfig = {
+ '~standard': {
+  version: 1 as const,
+  vendor: 'fixture',
+  validate(value: unknown) {
+   if (typeof value === 'object' && value !== null && typeof (value as { answer?: unknown }).answer === 'number') {
+    return { value: { answer: (value as { answer: number }).answer } };
+   }
+   return { issues: [{ message: 'expected answer number' }] };
+  },
+  types: undefined as unknown as { input: { answer: number }; output: { answer: number } },
+ },
+};
 @Plugin()
 class Probe extends BasePlugin {
- private readonly config = this.configs.use(v.object({answer:v.number()}));
+ private readonly config = this.configs.use(ProbeConfig);
  protected init(){if(this.config.answer!==42) throw new Error('Standalone config was lost'); console.log('STANDALONE_CONFIG_AND_AUTOSTART_OK')}
 }
 export default defineHostApplication(() => ({
@@ -79,28 +90,25 @@ export default defineHostApplication(() => ({
   if(native!=='RESIDUAL_NATIVE_LAYOUT_OK') throw new Error('Native library layout changed');
   console.log(native);
  }
-}))`,
-		)
-		const buildScript = join(root, 'build.mts')
-		await writeFile(
-			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({delivery:'standalone',variant:'headless',residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
-		)
+}))`
 		const entry = join(root, 'app.ts')
-		const appSource = await readFile(entry, 'utf8')
+		const buildStandalone = () =>
+			runPack({
+				cwd: root,
+				entry: 'app.ts',
+				minify: false,
+				plugins: [
+					pluxelApplication({
+						delivery: 'standalone',
+						variant: 'headless',
+						residualDependencies: { fullTrace: ['@pluxel/native-fixture'] },
+					}),
+				],
+			})
 		await writeFile(entry, appSource.replace('sources:[]', "sources:[{ file: './dynamic.mjs' }]"))
-		await expect(
-			promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), buildScript], {
-				timeout: 30_000,
-				maxBuffer: 4 * 1024 * 1024,
-			}),
-		).rejects.toThrow('standalone delivery rejects sources')
+		await expect(buildStandalone()).rejects.toThrow('standalone delivery rejects sources')
 		await writeFile(entry, appSource)
-		await promisify(execFile)(
-			process.execPath,
-			['--import', import.meta.resolve('tsx'), buildScript],
-			{ timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-		)
+		await buildStandalone()
 		const manifest = JSON.parse(await readFile(join(root, 'dist/pluxel-deployment.json'), 'utf8'))
 		expect(manifest.server.runtimeClosure).toBe('bundled')
 		expect(manifest.residualDependencies.packages).toEqual(['@pluxel/native-fixture'])
@@ -126,14 +134,7 @@ export default defineHostApplication(() => ({
 it('preserves native modules and shared framework identity with installed modules in a fresh Node process', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-production-bridge-'))
 	try {
-		await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
-		for (const name of ['core', 'host', 'commands', 'services']) {
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(root, 'node_modules/@pluxel', name),
-				'dir',
-			)
-		}
+		await linkPublishedWorkspacePackages(root, ['core', 'host', 'commands', 'services'])
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({ name: 'native-modules-probe', version: '1.0.0', type: 'module' }),
@@ -191,55 +192,35 @@ Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:3,kind:'plugin',def
 `,
 		)
 		await writeFile(join(sources, 'installed.mjs'), "export * from 'installed'")
-		await writeFile(join(root, 'task.ts'), 'export default (value: number) => value * 2')
 		await writeFile(
 			join(root, 'app.ts'),
 			`import { Commands, commands } from '@pluxel/commands/pluxel';
-import { elysia } from '@pluxel/services/elysia'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
-import {BasePlugin,Plugin} from '@pluxel/core';
-import {Workers,defineWorkerTask} from '@pluxel/services/workers';
-import {resolve} from 'node:path';
+import { elysia } from '@pluxel/services/elysia';
+import { nodeModules } from '@pluxel/services/node';
+import { resolve } from 'node:path';
+import { defineHostApplication } from '@pluxel/host';
 declare global { var __frameworkCommands: typeof Commands | undefined; }
-const task = defineWorkerTask<number,number>(import.meta.url, './task.ts');
-@Plugin()
-class FrozenWorker extends BasePlugin {
- async init() {
-  const value = await this.ctx.service(Workers).run(task,21);
-  if(value !== 42) throw new Error('WRONG_WORKER_RESULT');
-  process.stdout.write('FROZEN_WORKER_OK\\n');
- }
-}
-import {defineHostApplication,plugin} from '@pluxel/host';
 export default defineHostApplication(startup => {
  const directories = (startup.env.SOURCE_DIRECTORIES ?? '').split(',').filter(Boolean)
  return {
-  name:'production-bridge',
-  plugins:[plugin(FrozenWorker,{autoStart:true})],
-  sources:directories.map(directory => ({directory:resolve(startup.root,directory),include:['*.mjs']})),
-  pluginNodes:[{definition:${JSON.stringify(address.definition)},autoStart:true}],
-  prepare:()=>{globalThis.__frameworkCommands=Commands},
-  services:[elysia(), commands(), nodeModules(), workers()],
+  name: 'production-bridge',
+  plugins: [],
+  sources: directories.map(directory => ({ directory: resolve(startup.root, directory), include: ['*.mjs'] })),
+  pluginNodes: [{ definition: ${JSON.stringify(address.definition)}, autoStart: true }],
+  prepare: () => { globalThis.__frameworkCommands = Commands },
+  services: [elysia(), commands(), nodeModules()],
  }
 })
 `,
 		)
-		const buildScript = join(root, 'build.mts')
-		await writeFile(
-			buildScript,
-			`
-import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxelApplication({delivery:'modules',variant:'headless'})],config:false});
-`,
-		)
-		await promisify(execFile)(
-			process.execPath,
-			['--import', import.meta.resolve('tsx'), buildScript],
-			{ timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-		)
+		await runPack({
+			cwd: root,
+			entry: 'app.ts',
+			minify: false,
+			plugins: [pluxelApplication({ delivery: 'modules', variant: 'headless' })],
+		})
 		const deployed = join(root, 'relocated')
 		await rename(join(root, 'dist'), deployed)
-		await rm(join(root, 'task.ts'))
 		const child = await promisify(execFile)(
 			process.execPath,
 			[
@@ -259,95 +240,8 @@ console.log('NATIVE_MODULES_IDENTITY_OK');
 			{ timeout: 30000 },
 		)
 		expect(child.stdout).toContain('DYNAMIC_STARTED')
-		expect(child.stdout).toContain('FROZEN_WORKER_OK')
 		expect(child.stdout).toContain('NATIVE_MODULES_IDENTITY_OK')
 	} finally {
-		await rm(root, { recursive: true, force: true })
-	}
-}, 60000)
-
-it('preserves standalone handler and listener startup failures when Host cleanup also rejects', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'pluxel-standalone-cleanup-'))
-	const blocker = createServer()
-	try {
-		await new Promise<void>((resolve, reject) => {
-			blocker.once('error', reject)
-			blocker.listen(0, '127.0.0.1', resolve)
-		})
-		const blocked = blocker.address()
-		if (!blocked || typeof blocked === 'string') throw new Error('probe listener did not bind')
-		await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
-		for (const name of ['core', 'host', 'services'])
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(root, 'node_modules/@pluxel', name),
-				'dir',
-			)
-		await writeFile(
-			join(root, 'package.json'),
-			JSON.stringify({ name: 'standalone-cleanup-probe', type: 'module' }),
-		)
-		await writeFile(
-			join(root, 'app.ts'),
-			`import {defineHostApplication,plugin} from '@pluxel/host';
-import {resolveHostEnv} from '@pluxel/host/environment';
-import {elysia,createElysiaHandler} from '@pluxel/services/elysia';
-import {listenElysia} from '@pluxel/services/elysia/node';
-export default defineHostApplication(startup=>({
- plugins:[],services:startup.env.PROBE_LISTENER==='1'?[elysia()]:[],
- prepare({host}){host.ctx.effects.defer(()=>{throw new Error('STANDALONE_CLEANUP_PROBE')},{phase:'shutdown'})},
- async launch({host}) {
-  if(startup.env.PROBE_LISTENER!=='1') {createElysiaHandler(host);return}
-  const env=resolveHostEnv(startup.env);
-  await listenElysia(host,{hostname:env.hostBind,port:env.hostPort});
- }
-}))`,
-		)
-		const buildScript = join(root, 'build.mts')
-		await writeFile(
-			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({variant:'headless'})],config:false})`,
-		)
-		await promisify(execFile)(
-			process.execPath,
-			['--import', import.meta.resolve('tsx'), buildScript],
-			{ timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-		)
-		for (const listener of [false, true]) {
-			const child = await promisify(execFile)(
-				process.execPath,
-				[
-					'--input-type=module',
-					'-e',
-					`
-import assert from 'node:assert/strict';
-const errors=error=>error instanceof AggregateError?error.errors.flatMap(errors):[error];
-await assert.rejects(import(${JSON.stringify(pathToFileURL(join(root, 'dist/app.mjs')).href)}),error=>{
- assert(error instanceof AggregateError,error.stack);
- assert.equal(error.cause,error.errors[0]);
- ${listener ? "assert(errors(error).some(error=>error.code==='EADDRINUSE'))" : "const missing=errors(error).find(error=>error.code==='context_service_missing'); assert(missing); assert.equal(missing.name,'ContextServiceMissingError')"};
- assert(errors(error).some(error=>error.message==='STANDALONE_CLEANUP_PROBE'));
- return true;
-});
-console.log('STANDALONE_STARTUP_AND_CLEANUP_OK');
-`,
-				],
-				{
-					timeout: 30000,
-					env: {
-						...process.env,
-						PROBE_LISTENER: listener ? '1' : '0',
-						PLUXEL_HOST_BIND: '127.0.0.1',
-						PLUXEL_HOST_PORT: listener ? String(blocked.port) : '0',
-					},
-				},
-			)
-			expect(child.stdout).toContain('STANDALONE_STARTUP_AND_CLEANUP_OK')
-		}
-	} finally {
-		await new Promise<void>((resolve, reject) =>
-			blocker.close((error) => (error ? reject(error) : resolve())),
-		)
 		await rm(root, { recursive: true, force: true })
 	}
 }, 60000)

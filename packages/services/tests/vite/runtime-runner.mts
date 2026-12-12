@@ -50,6 +50,7 @@ const server = await createServer({
 	plugins,
 	server: {
 		host: '127.0.0.1',
+		port: 0,
 		strictPort: false,
 		perEnvironmentWatchChangeDuringDev: true,
 	},

@@ -55,6 +55,14 @@ class Owner extends BasePlugin {
 	}
 }
 
+let relationHandle!: Pg.Handle<typeof definition>
+@Plugin({ startTimeoutMs: 15_000 })
+class RelationOwner extends BasePlugin {
+	async init() {
+		relationHandle = await this.ctx.service(Pg).use(definition)
+	}
+}
+
 let pgService!: Pg
 @Plugin()
 class DeferredOwner extends BasePlugin {
@@ -64,6 +72,40 @@ class DeferredOwner extends BasePlugin {
 
 	get sqlite() {
 		return this.ctx.service(Sqlite)
+	}
+}
+
+async function verifyRelationalQueriesOnBorrowedClient(borrowedClient: PGlite) {
+	// Reuse the live borrowed PGlite instance to verify declared tables, relations, and owner isolation.
+	const relationHost = await createHost({
+		plugins: [plugin(RelationOwner), plugin(DeferredOwner)],
+		services: [pg(pglite(borrowedClient))],
+	})
+	try {
+		await relationHost.startNode(RelationOwner.nodeAddress())
+		await relationHost.startNode(DeferredOwner.nodeAddress())
+		const other = await pgService.use(
+			compiledDatabase({ inventory: items, labels, itemRelations, labelRelations }),
+		)
+		await relationHandle.transaction(async (tx) => {
+			await tx.insert(items).values({ id: 'left' })
+			await tx.insert(labels).values({ id: 'tag', itemId: 'left' })
+		})
+		const left = await relationHandle.read((db) =>
+			db.query.items.findMany({ with: { labels: true } }),
+		)
+		expectTypeOf(left).toEqualTypeOf<{ id: string; labels: { id: string; itemId: string }[] }[]>()
+		expect(left).toEqual([{ id: 'left', labels: [{ id: 'tag', itemId: 'left' }] }])
+
+		const right = await other.transaction(async (tx) => {
+			await tx.insert(items).values({ id: 'right' })
+			return tx.query.inventory.findMany({ with: { labels: true } })
+		})
+		expectTypeOf(right).toEqualTypeOf<typeof left>()
+		expect(right).toEqual([{ id: 'right', labels: [] }])
+		expect(await relationHandle.read((db) => db.query.items.findMany())).toEqual([{ id: 'left' }])
+	} finally {
+		await relationHost.close()
 	}
 }
 
@@ -106,6 +148,9 @@ it.each(['owned', 'borrowed'] as const)(
 			await expect(handle.read((db) => db.select().from(items))).rejects.toThrow(
 				/stopped|closed|withdrawn|inactive/i,
 			)
+			if (borrowedClient) {
+				await verifyRelationalQueriesOnBorrowedClient(borrowedClient)
+			}
 		} finally {
 			release.resolve()
 			await host.close()
@@ -138,37 +183,6 @@ it('requires a Drizzle release before either service opens a database', async ()
 	// @ts-expect-error PostgreSQL and SQLite definitions belong to different services.
 	await expect(owner.sqlite.use(definition)).rejects.toThrow('compiled sqlite')
 })
-
-it('queries declared tables and relations in each owner read and transaction callback', async () => {
-	const host = await createHost({
-		plugins: [plugin(Owner), plugin(DeferredOwner)],
-		services: [pg(pglite())],
-	})
-	try {
-		await host.startNode(Owner.nodeAddress())
-		await host.startNode(DeferredOwner.nodeAddress())
-		const other = await pgService.use(
-			compiledDatabase({ inventory: items, labels, itemRelations, labelRelations }),
-		)
-		await handle.transaction(async (tx) => {
-			await tx.insert(items).values({ id: 'left' })
-			await tx.insert(labels).values({ id: 'tag', itemId: 'left' })
-		})
-		const left = await handle.read((db) => db.query.items.findMany({ with: { labels: true } }))
-		expectTypeOf(left).toEqualTypeOf<{ id: string; labels: { id: string; itemId: string }[] }[]>()
-		expect(left).toEqual([{ id: 'left', labels: [{ id: 'tag', itemId: 'left' }] }])
-
-		const right = await other.transaction(async (tx) => {
-			await tx.insert(items).values({ id: 'right' })
-			return tx.query.inventory.findMany({ with: { labels: true } })
-		})
-		expectTypeOf(right).toEqualTypeOf<typeof left>()
-		expect(right).toEqual([{ id: 'right', labels: [] }])
-		expect(await handle.read((db) => db.query.items.findMany())).toEqual([{ id: 'left' }])
-	} finally {
-		await host.close()
-	}
-}, 30_000)
 
 it.each(['driver', 'metadata'] as const)(
 	'allows another use after a transient %s initialization failure in the same Host',

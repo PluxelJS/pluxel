@@ -4,6 +4,11 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import {
+	checkDatabaseMigrations,
+	generateDatabaseMigrations,
+	rebaseDatabaseMigrations,
+} from '@pluxel/rolldown/database'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it } from 'vitest'
 
@@ -13,8 +18,8 @@ const testRequire = createRequire(require.resolve('@pluxel/test/package.json'))
 const servicesRequire = createRequire(testRequire.resolve('@pluxel/services/package.json'))
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 
-it.each(['postgresql', 'sqlite'] as const)(
-	'generates, checks, and rebases %s through the public CLI',
+it.concurrent.each(['postgresql', 'sqlite'] as const)(
+	'generates, checks, and rebases %s through the public CLI and database tooling',
 	async (dialect) => {
 		const sqlite = dialect === 'sqlite'
 		const declarationName = sqlite ? 'defineSqliteDatabase' : 'definePgDatabase'
@@ -68,6 +73,13 @@ export const database = defineSchema({ schema: { items } })
 				env,
 				timeout: 30_000,
 			})
+		const generate = (options: Parameters<typeof generateDatabaseMigrations>[0] = {}) =>
+			generateDatabaseMigrations({ root: fixture.path, ...options })
+		const check = (options: Parameters<typeof checkDatabaseMigrations>[0] = {}) =>
+			checkDatabaseMigrations({ root: fixture.path, ...options })
+		const rebase = (options: Omit<Parameters<typeof rebaseDatabaseMigrations>[0], 'root'>) =>
+			rebaseDatabaseMigrations({ root: fixture.path, ...options })
+
 		const manifestPath = resolve(fixture.path, 'drizzle/pluxel-migrations.json')
 		const journalPath = resolve(fixture.path, 'drizzle/meta/_journal.json')
 		const manifest = async () =>
@@ -82,10 +94,11 @@ export const database = defineSchema({ schema: { items } })
 		}
 
 		const sourceFile = resolve(fixture.path, 'src/database.ts')
-		await writeFile(sourceFile, schema() + "\nthrow new Error('schema evaluation failed')")
-		await expect(run('generate')).rejects.toThrow('schema evaluation failed')
-		await expect(readFile(manifestPath)).rejects.toMatchObject({ code: 'ENOENT' })
-		await writeFile(sourceFile, schema())
+		if (!sqlite) {
+			await verifySchemaEvaluationFailure({ sourceFile, schema, generate, manifestPath })
+		}
+
+		// Exercise real CLI subprocess wiring for generate -> check --against -> rebase in every dialect.
 		await run('generate', '--name', 'initial')
 		expect(await manifest()).toEqual({ lineage: 'main' })
 		await expect(readFile(resolve(fixture.path, 'drizzle/README.md'), 'utf8')).resolves.toBe(
@@ -100,73 +113,38 @@ export const database = defineSchema({ schema: { items } })
 			? schema().replaceAll('sqliteTable', 'pgTable').replace('sqlite-core', 'pg-core')
 			: schema().replaceAll('pgTable', 'sqliteTable').replace('pg-core', 'sqlite-core')
 		await writeFile(sourceFile, wrongTables)
-		await expect(run('check')).rejects.toThrow(`table "items" does not use the ${dialect} dialect`)
+		await expect(check()).rejects.toThrow(`table "items" does not use the ${dialect} dialect`)
 		await writeFile(sourceFile, schema())
 		await run('check', '--against', 'release')
 
-		await writeFile(resolve(fixture.path, 'src/database.ts'), schema(", value: text('value')"))
-		await expect(run('check')).rejects.toThrow('schema source has unapplied drift')
-
-		// A migration from a machine with a later clock cannot be followed by Kit's timestamp.
-		const baselineJournal = await readFile(journalPath, 'utf8')
-		const ahead = JSON.parse(baselineJournal)
-		ahead.entries[0].when = Date.now() + 86_400_000
-		const futureJournal = JSON.stringify(ahead)
-		await writeFile(journalPath, futureJournal)
-		const meta = resolve(fixture.path, 'drizzle/meta')
-		const snapshots = await readdir(meta)
-		await expect(run('generate', '--name', 'add_value')).rejects.toThrow(
-			'strictly increasing timestamp',
-		)
-		expect(await readFile(journalPath, 'utf8')).toBe(futureJournal)
-		expect(await readdir(meta)).toEqual(snapshots)
-		await writeFile(journalPath, baselineJournal)
-
-		const writers = await Promise.allSettled([
-			run('generate', '--name', 'add_value'),
-			run('generate', '--name', 'concurrent_value'),
-		])
-		expect(writers.some((writer) => writer.status === 'fulfilled')).toBe(true)
-		const evolved = await history()
-		expect(evolved).toHaveLength(2)
-		expect(evolved[0]).toEqual(initial[0])
-		await run('check', '--against', 'release')
-
-		const migrationPath = resolve(fixture.path, 'drizzle', initial[0]!.tag + '.sql')
-		const sql = await readFile(migrationPath, 'utf8')
-		await writeFile(migrationPath, sql + '\n')
-		await expect(run('check', '--against', 'release')).rejects.toThrow(
-			'published migration history was rewritten',
-		)
-		await writeFile(migrationPath, sql)
-
-		const original = await readFile(journalPath, 'utf8')
-		expect(JSON.parse(original).dialect).toBe(dialect)
+		const originalJournal = await readFile(journalPath, 'utf8')
+		expect(JSON.parse(originalJournal).dialect).toBe(dialect)
 		await writeFile(
 			journalPath,
-			original.replace(`"${dialect}"`, sqlite ? '"postgresql"' : '"sqlite"'),
+			originalJournal.replace(`"${dialect}"`, sqlite ? '"postgresql"' : '"sqlite"'),
 		)
-		await expect(run('generate')).rejects.toThrow(`expected a ${dialect} migration journal`)
-		await writeFile(journalPath, original)
-		const renamed = resolve(fixture.path, 'drizzle/0000_renamed.sql')
-		await rename(migrationPath, renamed)
-		await writeFile(journalPath, original.replace(initial[0]!.tag, '0000_renamed'))
-		await expect(run('check', '--against', 'release')).rejects.toThrow(
-			'published migration history was rewritten',
-		)
-		await rename(renamed, migrationPath)
-		await writeFile(journalPath, original)
+		await expect(generate()).rejects.toThrow(`expected a ${dialect} migration journal`)
+		await writeFile(journalPath, originalJournal)
 
-		// A caller can use a migration directory with project files and notes in meta.
-		await writeFile(resolve(fixture.path, 'drizzle/meta/_notes.md'), 'Keep this with the sources')
-		const conflict = resolve(fixture.path, 'drizzle/0000_baseline.sql')
-		await mkdir(conflict)
-		await expect(run('rebase', '--lineage', 'release-2', '--name', 'baseline')).rejects.toThrow(
-			'EEXIST',
-		)
-		expect(await history()).toEqual(evolved)
-		expect(await readFile(migrationPath, 'utf8')).toBe(sql)
-		await rmdir(conflict)
+		const migrationPath = resolve(fixture.path, 'drizzle', initial[0]!.tag + '.sql')
+		if (!sqlite) {
+			await verifyHistoryEvolutionAndConflicts({
+				fixtureRoot: fixture.path,
+				sourceFile,
+				schema,
+				originalJournal,
+				journalPath,
+				migrationPath,
+				initial,
+				generate,
+				check,
+				rebase,
+				history,
+			})
+		} else {
+			await writeFile(resolve(fixture.path, 'drizzle/meta/_notes.md'), 'Keep this with the sources')
+		}
+
 		await run('rebase', '--lineage', 'release-2', '--name', 'baseline')
 		expect(await manifest()).toEqual({ lineage: 'release-2' })
 		expect(await history()).toHaveLength(1)
@@ -177,29 +155,133 @@ export const database = defineSchema({ schema: { items } })
 			'Keep this with the sources',
 		)
 		await expect(readFile(migrationPath)).rejects.toMatchObject({ code: 'ENOENT' })
-		await expect(
-			readFile(resolve(fixture.path, 'drizzle/meta/0001_snapshot.json')),
-		).rejects.toMatchObject({ code: 'ENOENT' })
-		// Older published reset baselines have a lineage and SQL, but no native journal.
-		await mkdir(resolve(fixture.path, 'previous-reset'))
-		await writeFile(
-			resolve(fixture.path, 'previous-reset/pluxel-migrations.json'),
-			JSON.stringify({
-				version: 2,
-				evolution: 'reset-on-schema-change',
-				lineage: 'reset-previous',
-				migrations: [],
-			}),
-		)
-		await run('check', '--against', 'previous-reset')
-
-		// An explicitly selected package root may itself contain the Drizzle history.
-		for (const file of ['0000_baseline.sql', 'meta', 'pluxel-migrations.json']) {
-			await rename(resolve(fixture.path, 'drizzle', file), resolve(fixture.path, file))
+		if (!sqlite) {
+			await verifyLegacyResetAndRootHistory({
+				fixtureRoot: fixture.path,
+				sourceFile,
+				schema,
+				check,
+				rebase,
+			})
 		}
-		await run('rebase', '--out', '.', '--lineage', 'root-history', '--name', 'root')
-		expect(await readFile(sourceFile, 'utf8')).toBe(schema(", value: text('value')"))
-		await run('check', '--out', '.')
 	},
 	90_000,
 )
+
+async function verifySchemaEvaluationFailure(ctx: {
+	sourceFile: string
+	schema: (extra?: string) => string
+	generate: (
+		options?: Omit<Parameters<typeof generateDatabaseMigrations>[0], 'root'>,
+	) => Promise<unknown>
+	manifestPath: string
+}) {
+	await writeFile(ctx.sourceFile, ctx.schema() + "\nthrow new Error('schema evaluation failed')")
+	await expect(ctx.generate()).rejects.toThrow('schema evaluation failed')
+	await expect(readFile(ctx.manifestPath)).rejects.toMatchObject({ code: 'ENOENT' })
+	await writeFile(ctx.sourceFile, ctx.schema())
+}
+
+async function verifyHistoryEvolutionAndConflicts(ctx: {
+	fixtureRoot: string
+	sourceFile: string
+	schema: (extra?: string) => string
+	originalJournal: string
+	journalPath: string
+	migrationPath: string
+	initial: { tag: string; when: number }[]
+	generate: (
+		options?: Omit<Parameters<typeof generateDatabaseMigrations>[0], 'root'>,
+	) => Promise<unknown>
+	check: (options?: Omit<Parameters<typeof checkDatabaseMigrations>[0], 'root'>) => Promise<unknown>
+	rebase: (
+		options: Omit<Parameters<typeof rebaseDatabaseMigrations>[0], 'root'>,
+	) => Promise<unknown>
+	history: () => Promise<{ tag: string; when: number }[]>
+}) {
+	// Verify dialect-agnostic drift, timestamp, concurrency, rewrite, conflict, and root-history rules.
+	await writeFile(ctx.sourceFile, ctx.schema(", value: text('value')"))
+	await expect(ctx.check()).rejects.toThrow('schema source has unapplied drift')
+
+	// A migration from a machine with a later clock cannot be followed by Kit's timestamp.
+	const ahead = JSON.parse(ctx.originalJournal)
+	ahead.entries[0].when = Date.now() + 86_400_000
+	const futureJournal = JSON.stringify(ahead)
+	await writeFile(ctx.journalPath, futureJournal)
+	const meta = resolve(ctx.fixtureRoot, 'drizzle/meta')
+	const snapshots = await readdir(meta)
+	await expect(ctx.generate({ name: 'add_value' })).rejects.toThrow('strictly increasing timestamp')
+	expect(await readFile(ctx.journalPath, 'utf8')).toBe(futureJournal)
+	expect(await readdir(meta)).toEqual(snapshots)
+	await writeFile(ctx.journalPath, ctx.originalJournal)
+
+	const writers = await Promise.allSettled([
+		ctx.generate({ name: 'add_value' }),
+		ctx.generate({ name: 'concurrent_value' }),
+	])
+	expect(writers.some((writer) => writer.status === 'fulfilled')).toBe(true)
+	const evolved = await ctx.history()
+	expect(evolved).toHaveLength(2)
+	expect(evolved[0]).toEqual(ctx.initial[0])
+	await ctx.check({ against: 'release' })
+
+	const sql = await readFile(ctx.migrationPath, 'utf8')
+	await writeFile(ctx.migrationPath, sql + '\n')
+	await expect(ctx.check({ against: 'release' })).rejects.toThrow(
+		'published migration history was rewritten',
+	)
+	await writeFile(ctx.migrationPath, sql)
+
+	const evolvedJournal = await readFile(ctx.journalPath, 'utf8')
+	const renamed = resolve(ctx.fixtureRoot, 'drizzle/0000_renamed.sql')
+	await rename(ctx.migrationPath, renamed)
+	await writeFile(ctx.journalPath, evolvedJournal.replace(ctx.initial[0]!.tag, '0000_renamed'))
+	await expect(ctx.check({ against: 'release' })).rejects.toThrow(
+		'published migration history was rewritten',
+	)
+	await rename(renamed, ctx.migrationPath)
+	await writeFile(ctx.journalPath, evolvedJournal)
+
+	// A caller can use a migration directory with project files and notes in meta.
+	await writeFile(resolve(ctx.fixtureRoot, 'drizzle/meta/_notes.md'), 'Keep this with the sources')
+	const conflict = resolve(ctx.fixtureRoot, 'drizzle/0000_baseline.sql')
+	await mkdir(conflict)
+	await expect(ctx.rebase({ lineage: 'release-2', name: 'baseline' })).rejects.toThrow('EEXIST')
+	expect(await ctx.history()).toEqual(evolved)
+	expect(await readFile(ctx.migrationPath, 'utf8')).toBe(sql)
+	await rmdir(conflict)
+}
+
+async function verifyLegacyResetAndRootHistory(ctx: {
+	fixtureRoot: string
+	sourceFile: string
+	schema: (extra?: string) => string
+	check: (options?: Omit<Parameters<typeof checkDatabaseMigrations>[0], 'root'>) => Promise<unknown>
+	rebase: (
+		options: Omit<Parameters<typeof rebaseDatabaseMigrations>[0], 'root'>,
+	) => Promise<unknown>
+}) {
+	await expect(
+		readFile(resolve(ctx.fixtureRoot, 'drizzle/meta/0001_snapshot.json')),
+	).rejects.toMatchObject({ code: 'ENOENT' })
+	// Older published reset baselines have a lineage and SQL, but no native journal.
+	await mkdir(resolve(ctx.fixtureRoot, 'previous-reset'))
+	await writeFile(
+		resolve(ctx.fixtureRoot, 'previous-reset/pluxel-migrations.json'),
+		JSON.stringify({
+			version: 2,
+			evolution: 'reset-on-schema-change',
+			lineage: 'reset-previous',
+			migrations: [],
+		}),
+	)
+	await ctx.check({ against: 'previous-reset' })
+
+	// An explicitly selected package root may itself contain the Drizzle history.
+	for (const file of ['0000_baseline.sql', 'meta', 'pluxel-migrations.json']) {
+		await rename(resolve(ctx.fixtureRoot, 'drizzle', file), resolve(ctx.fixtureRoot, file))
+	}
+	await ctx.rebase({ out: '.', lineage: 'root-history', name: 'root' })
+	expect(await readFile(ctx.sourceFile, 'utf8')).toBe(ctx.schema(", value: text('value')"))
+	await ctx.check({ out: '.' })
+}

@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { packLocalPackages } from '../../../../scripts/pack-local-packages.mjs'
 
 const execFile = promisify(execFileCallback)
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -80,23 +81,27 @@ async function main() {
 	try {
 		await mkdir(author)
 		await mkdir(receiver)
-		const packages = {}
-		for (const name of [
-			'core',
-			'host',
-			'agent-sdk',
-			'commands',
-			'services',
-			'rolldown',
-			'cli',
-			'valibot-form',
-		]) {
-			const tarball = join(root, `${name}.tgz`)
-			await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name), {
-				PNPM_CONFIG_WORKSPACE_DIR: workspace,
-			})
-			packages[name === 'valibot-form' ? name : `@pluxel/${name}`] = `file:${tarball}`
-		}
+		const packed = await packLocalPackages(
+			[
+				'@pluxel/core',
+				'@pluxel/host',
+				'@pluxel/agent-sdk',
+				'@pluxel/commands',
+				'@pluxel/services',
+				'@pluxel/rolldown',
+				'@pluxel/cli',
+				'valibot-form',
+			],
+			{
+				outDir: root,
+				includeClosure: false,
+				concurrency: 4,
+				tarballName: (manifest) => `${manifest.name.replace(/^@pluxel\//, '')}.tgz`,
+			},
+		)
+		const packages = Object.fromEntries(
+			packed.map((entry) => [entry.name, `file:${entry.tarball}`]),
+		)
 		const elysiaEntry = pathToFileURL(
 			await realpath(new URL('../../node_modules/elysia/dist/index.mjs', import.meta.url)),
 		)
@@ -199,7 +204,9 @@ async function main() {
 				'req',
 				'-x509',
 				'-newkey',
-				'rsa:2048',
+				'ec',
+				'-pkeyopt',
+				'ec_paramgen_curve:prime256v1',
 				'-nodes',
 				'-keyout',
 				'tls.key',
@@ -329,14 +336,6 @@ async function main() {
 				`import type { TallyInstance } from ${JSON.stringify(tally.module)};`,
 				`import type { CounterActionsInstance } from ${JSON.stringify(actions.module)};`,
 			].join('\n') + '\n'
-		const synchronizedAgain = await cli([
-			'sync-control',
-			'--endpoint',
-			ready.endpoint,
-			'--out',
-			'control',
-		])
-		assert.equal(synchronizedAgain.snapshot, synchronized.snapshot)
 		await writeFile(join(author, 'task.ts'), controlImport + task)
 		const first = await cli([
 			'run-script',
@@ -362,18 +361,6 @@ async function main() {
 			count: 1,
 			same: true,
 			owner: { serial: 1, count: 1, same: true },
-			http: true,
-			vault: { same: true, exists: false, writable: false },
-		})
-		const second = await cli(['run-script', 'task.ts', '--endpoint', ready.endpoint])
-		assert.equal(second.run.state, 'succeeded')
-		assert.equal(second.run.value.moduleRuns, 1)
-		assert.equal(second.run.value.actual.config.count, 8)
-		assert.deepEqual(second.run.value.business, { calls: 3, count: 8 })
-		assert.deepEqual(second.run.value.service, {
-			count: 2,
-			same: true,
-			owner: { serial: 2, count: 1, same: true },
 			http: true,
 			vault: { same: true, exists: false, writable: false },
 		})
@@ -406,12 +393,14 @@ async function main() {
 			'waiting.receipt',
 		])
 		assert.ok(!['failed', 'cancelled', 'succeeded'].includes(waiting.run.state))
-		await cli(['cancel-script', '--receipt-file', 'waiting.receipt'], null)
-		let cancelled
-		for (let attempt = 0; attempt < 20; attempt++) {
+		let cancelled = await cli(['cancel-script', '--receipt-file', 'waiting.receipt'], null)
+		for (
+			let attempt = 0;
+			attempt < 20 && !['succeeded', 'failed', 'cancelled'].includes(cancelled?.run?.state);
+			attempt++
+		) {
+			await delay(100)
 			cancelled = await cli(['get-script-result', '--receipt-file', 'waiting.receipt'], null)
-			if (['succeeded', 'failed', 'cancelled'].includes(cancelled.run.state)) break
-			await delay(25)
 		}
 		assert.equal(cancelled.run.state, 'cancelled')
 		// Plain Node consumes the installed SDK; CLI is only another caller of these operations.
@@ -432,6 +421,8 @@ const target = {endpoint:process.argv[2],credentials}
 const materials = await syncControl({target,out:'sdk-control'})
 assert.equal(materials.definitions.length, ${synchronized.definitions.length})
 assert.equal(materials.services.length, ${synchronized.services.length})
+const materialsAgain = await syncControl({target,out:'sdk-control'})
+assert.equal(materialsAgain.snapshot, materials.snapshot)
 const selected = await syncControl({target,out:materials.out,definition:${JSON.stringify(counter[0].definition)}})
 assert.equal(selected.definitions.length,1)
 assert.equal(selected.definitions[0].exportName,'Counter')
@@ -446,6 +437,12 @@ assert.equal(completed.receipt,await readFile('sdk-receipt','utf8'))
 assert.equal(completed.run.state,'succeeded')
 assert.equal(completed.run.value.config.count,11)
 assert.equal((await getScriptResult(completed.receipt,{credentials})).run.runId,completed.run.runId)
+const second = await runScript({target,file:'task.ts'})
+assert.equal(second.run.state,'succeeded')
+assert.equal(second.run.value.moduleRuns,1)
+assert.equal(second.run.value.actual.config.count,22)
+assert.deepEqual(second.run.value.business,{calls:3,count:22})
+assert.deepEqual(second.run.value.service,{count:2,same:true,owner:{serial:2,count:1,same:true},http:true,vault:{same:true,exists:false,writable:false}})
 const waiting = await runScript({target,file:'wait.ts',detach:true,timeoutMs:120000})
 let cancelled = await cancelScript(waiting.receipt,{credentials})
 for(let attempt=0;attempt<20 && cancelled.run.state==='cancelling';attempt++) {

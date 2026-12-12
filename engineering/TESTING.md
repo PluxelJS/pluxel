@@ -61,7 +61,7 @@ SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需
 
 ## CI scheduling and cache
 
-CI 在同一台 runner 上依次调度包任务，避免 Services 与 Rolldown 的原生编译器和 Vite 子进程同时占用内存。包自行控制测试 worker。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
+CI 将 `workspace:ci` 按资源画像拆为 5 个并行 shard（`ci:core`、`ci:rolldown`、`ci:services-vite`、`ci:plugins-checks`、`ci:apps-docs`），再由轻量的 `Verify` 作业统一聚合结果。每个 shard 按自身内存预算设置 `--concurrency-limit` 与 `PLUXEL_TEST_MAX_WORKERS`（重集成测试在独立 runner 上独占 16 GiB 内存，避免多组原生编译器与 Vite 子进程同时竞争），并使用隔离的 `vp-task-v3-<scope>` 缓存键防止并行作业互相覆盖。`rolldown`、`services`、`host-vite` 将 Vitest 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 与独立缓存任务执行，单包内由 `pool: 'forks'` 保证进程级状态隔离。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
 
 ### 缓存输入与输出
 

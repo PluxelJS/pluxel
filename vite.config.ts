@@ -14,6 +14,12 @@ export default defineConfig(() => {
 	const nativeConsumers = nativeConsumerPackages
 	const ciPackages = packages.filter(({ manifest }) => !nativeConsumers.has(manifest.name))
 	const ciPlugins = ciPackages.filter(({ kind }) => kind === 'plugin')
+	const ciProjects = ciPackages.filter(({ kind }) => kind === 'project')
+	const ciDedicatedPackages = new Set(['@pluxel/rolldown', '@pluxel/services', '@pluxel/host-vite'])
+	const ciCorePackages = ciPackages.filter(
+		({ kind, manifest }) =>
+			(kind === 'package' || kind === 'vendor') && !ciDedicatedPackages.has(manifest.name),
+	)
 	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
 	// Only run supplemental `tsc --noEmit` for packages/files excluded by `oxlint.config.ts`
 	// (`vendor/**`, `**/*.typecheck.*`, non-default tsconfigs like `tsconfig.control.json`, and `scripts/tsconfig.json`).
@@ -191,16 +197,62 @@ export default defineConfig(() => {
 			].join(' '),
 			cache: false,
 		},
+		'ci:core': {
+			command: [],
+			dependsOn: [
+				'governance:check',
+				'worksplit:native:check',
+				'ci:typecheck-extra',
+				...ciCorePackages
+					.filter(({ manifest }) => manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				...ciCorePackages
+					.filter(({ manifest }) => manifest.scripts?.test)
+					.map(({ manifest }) => `${manifest.name}#check-tests`),
+			],
+			cache: false,
+		},
+		'ci:rolldown': {
+			command: [],
+			dependsOn: ['@pluxel/rolldown#compile', '@pluxel/rolldown#check-tests'],
+			cache: false,
+		},
+		'ci:services-vite': {
+			command: [],
+			dependsOn: [
+				'@pluxel/services#compile',
+				'@pluxel/services#check-tests',
+				'@pluxel/host-vite#compile',
+				'@pluxel/host-vite#check-tests',
+			],
+			cache: false,
+		},
+		'ci:plugins-checks': {
+			command:
+				'node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs --scope ci',
+			dependsOn: ['ci:checks', 'plugins:test', 'ci:smoke'],
+			cache: false,
+		},
+		'ci:apps-docs': {
+			command: [],
+			dependsOn: [
+				...ciProjects
+					.filter(({ manifest }) => manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				...ciProjects
+					.filter(({ manifest }) => manifest.scripts?.test)
+					.map(({ manifest }) => `${manifest.name}#check-tests`),
+			],
+			cache: false,
+		},
 		'workspace:ci': {
 			command: [],
 			dependsOn: [
-				'ci:checks',
-				'ci:typecheck-extra',
-				'worksplit:native:check',
-				'governance:check',
-				'ci:build',
-				'ci:test',
-				'ci:smoke',
+				'ci:core',
+				'ci:rolldown',
+				'ci:services-vite',
+				'ci:plugins-checks',
+				'ci:apps-docs',
 			],
 			cache: false,
 		},

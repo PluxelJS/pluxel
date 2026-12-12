@@ -25,7 +25,10 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 	const tasks: Record<string, Task> = {}
 	for (const [name, definition] of Object.entries(definitions)) {
 		const task = typeof definition === 'string' ? { command: definition } : definition
-		const base = defaults[name] ?? {}
+		const base =
+			defaults[name] ??
+			(name.startsWith('check-tests-') ? defaults['check-tests'] : undefined) ??
+			{}
 		const baseCache = typeof base.cache === 'object' ? base.cache : {}
 		const overrides = typeof task.cache === 'object' ? task.cache : {}
 		// A task's own outputs must be restorable into a clean checkout. Keep
@@ -51,15 +54,21 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 							{ auto: true },
 							...outputInputs,
 							{ pattern: 'tsconfig.json', base: 'workspace' },
-							...(name === 'check-tests'
+							...(name === 'check-tests' || name.startsWith('check-tests-')
 								? [{ pattern: 'oxlint.config.ts', base: 'workspace' as const }]
 								: []),
+							...(name === 'check-types'
+								? [{ pattern: '!**/tsconfig.tsbuildinfo', base: 'workspace' as const }]
+								: []),
 							...(overrides.input ?? []),
+							{ pattern: '!**/.pluxel/plugin-artifacts/**', base: 'workspace' },
 							{ pattern: '!**/node_modules/.vite/**', base: 'workspace' },
 							{ pattern: '!**/node_modules/.vitest-cache/**', base: 'workspace' },
 							{ pattern: 'mise.toml', base: 'workspace' },
 							{ pattern: 'scripts/vite-tasks.ts', base: 'workspace' },
-							{ pattern: 'scripts/pack.mjs', base: 'workspace' },
+							...(name.startsWith('compile')
+								? [{ pattern: 'scripts/pack.mjs', base: 'workspace' as const }]
+								: []),
 						],
 						env: [
 							...new Set([

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { copyFile, cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -26,7 +26,19 @@ async function installCli(root: string): Promise<string> {
 	await mkdir(cli, { recursive: true })
 	await copyFile(resolve(cliSource, 'package.json'), resolve(cli, 'package.json'))
 	await cp(resolve(cliSource, 'bin'), resolve(cli, 'bin'), { recursive: true })
-	await cp(resolve(cliSource, 'dist'), resolve(cli, 'dist'), { recursive: true })
+	// Copy only the tiny dist entry files so realpath stays in the fixture (release mode),
+	// while symlinking the large read-only dist/resources tree instead of copying it 6 times.
+	const distDest = resolve(cli, 'dist')
+	await mkdir(distDest, { recursive: true })
+	for (const entry of await readdir(resolve(cliSource, 'dist'), { withFileTypes: true })) {
+		const from = resolve(cliSource, 'dist', entry.name)
+		const to = resolve(distDest, entry.name)
+		if (entry.name === 'resources') {
+			await symlink(from, to, 'dir')
+		} else {
+			await cp(from, to, { recursive: true })
+		}
+	}
 	await symlink(resolve(cliSource, 'node_modules'), resolve(cli, 'node_modules'), 'dir')
 	return resolve(cli, 'bin/pluxel.mjs')
 }

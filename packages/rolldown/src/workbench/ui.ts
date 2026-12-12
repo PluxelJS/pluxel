@@ -292,7 +292,27 @@ async function buildAndCommitProducer(params: {
 			'utf-8',
 		)
 		await mkdir(dirname(targetDir), { recursive: true })
-		await rename(candidateDir, targetDir)
+		try {
+			await rename(candidateDir, targetDir)
+		} catch (renameError) {
+			const code = (renameError as NodeJS.ErrnoException)?.code
+			if (
+				(code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'EPERM') &&
+				(await isCommittedRevision(
+					targetDir,
+					plan,
+					resolvedShared,
+					options.packageMode,
+					typeAssets,
+					options.minify ?? true,
+					options.sourcemap ?? false,
+				))
+			) {
+				await rm(candidateDir, { recursive: true, force: true })
+				return
+			}
+			throw renameError
+		}
 	} catch (error) {
 		await rm(candidateDir, { recursive: true, force: true })
 		throw error

@@ -377,10 +377,10 @@ describe('DatabaseService', () => {
 		expect(host.isRunning(DisabledDatabasePlugin)).toBe(false)
 	})
 
-	it('reuses persisted PGlite instance metadata on a clean root restart', async () => {
+	it('creates a nested PGlite directory and reuses persisted instance metadata on a clean root restart', async () => {
 		const definition = databaseFixture('persistent')
 		const root = await mkdtemp(join(tmpdir(), 'pluxel-database-instance-'))
-		const dataDir = join(root, 'pglite')
+		const dataDir = join(root, 'nested', 'persistence', 'pglite')
 		let instanceId: string
 		try {
 			{
@@ -430,33 +430,6 @@ describe('DatabaseService', () => {
 				{ id: 'kept', value: 'persisted' },
 			])
 		} finally {
-			await rm(root, { recursive: true, force: true })
-		}
-	}, 30_000)
-
-	it('creates the explicitly selected PGlite directory under a new persistence root', async () => {
-		const definition = databaseFixture('default-persistence')
-		const root = await mkdtemp(join(tmpdir(), 'pluxel-database-default-'))
-		const persistence = join(root, 'nested', 'persistence')
-		const host = await createServiceInternalTestHarness({
-			workbench: false,
-			services: [pg(pglite({ dataDir: join(persistence, 'database') }))],
-		})
-		try {
-			@Plugin({ displayName: 'DefaultPersistenceDatabasePlugin' })
-			class DefaultPersistenceDatabasePlugin extends BasePlugin {
-				override async init() {
-					await this.ctx.service(Pg).use(definition.database)
-				}
-			}
-			lowerTestPlugin(DefaultPersistenceDatabasePlugin)
-			host.add(DefaultPersistenceDatabasePlugin)
-			host.cfg(DefaultPersistenceDatabasePlugin).setAutoStart(true)
-			host.start(DefaultPersistenceDatabasePlugin)
-			await host.commit()
-			expect(host.isRunning(DefaultPersistenceDatabasePlugin)).toBe(true)
-		} finally {
-			await host.dispose()
 			await rm(root, { recursive: true, force: true })
 		}
 	}, 30_000)

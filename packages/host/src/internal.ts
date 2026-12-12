@@ -22,7 +22,13 @@ export {
 export { discoverPluginSources, resolvePluginSourcePath } from './source-discovery'
 export { collectPluginModuleExports } from './module'
 
-export { planHostServices, prepareHostServices, createHostServiceLifecycle } from './services'
+export {
+	planHostServices,
+	prepareHostServices,
+	createHostServiceLifecycle,
+	markControlConsumerService,
+	hasControlConsumerService,
+} from './services'
 export {
 	lookupPluginConfig,
 	pluginConfigGet,

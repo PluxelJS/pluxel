@@ -57,10 +57,13 @@ it('observes an installation after overlapping missing-package search roots fini
 })
 
 it('closes the recovery observer and drains a rejected hook accepted before update admission', async () => {
-	await using fixture = await createDiskFixture({
-		'src/entry.ts': '',
-		'node_modules/recovery-close-test/package.json': '{}',
-	})
+	await using fixture = await createDiskFixture(
+		{
+			'src/entry.ts': '',
+			'node_modules/recovery-close-test/package.json': '{}',
+		},
+		{ tempDir: fileURLToPath(new URL('.', import.meta.url)) },
+	)
 	const root = fixture.path
 	const entry = resolve(root, 'src/entry.ts')
 	const manifest = resolve(root, 'node_modules/recovery-close-test/package.json')

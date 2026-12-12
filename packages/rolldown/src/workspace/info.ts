@@ -54,6 +54,56 @@ export async function loadWorkspaceInfo(
 	return info
 }
 
+/** Check whether one concrete directory is a member of `root`'s pnpm workspace without scanning siblings. */
+export async function isWorkspaceMember(
+	root: string,
+	candidateDir: string,
+	fs: WorkspaceFs = nodeWorkspaceFs,
+): Promise<boolean> {
+	const resolvedRoot = normalize(resolve(root)).replaceAll('\\', '/').replace(/\/+$/, '')
+	const resolvedCandidate = normalize(resolve(candidateDir))
+		.replaceAll('\\', '/')
+		.replace(/\/+$/, '')
+	const rootManifest = await safeReadManifest(resolvedRoot, fs)
+	if (!rootManifest)
+		throw new Error(
+			`Workspace root must contain package.json: ${resolve(resolvedRoot, 'package.json')}`,
+		)
+	if (rootManifest.workspaces !== undefined)
+		throw new Error(
+			`Workspace membership belongs in pnpm-workspace.yaml, not ${resolve(resolvedRoot, 'package.json')}`,
+		)
+	const pnpmWorkspacePath = resolve(resolvedRoot, 'pnpm-workspace.yaml')
+	let contents: string | undefined
+	try {
+		contents = await readTextFile(fs, pnpmWorkspacePath)
+	} catch (cause) {
+		if (isMissing(cause)) return false
+		throw new Error(`Cannot read workspace declaration ${pnpmWorkspacePath}`, { cause })
+	}
+	const patterns = parsePnpmWorkspace(contents, pnpmWorkspacePath)
+	for (const pattern of patterns) validateWorkspacePattern(pattern, pnpmWorkspacePath)
+	if (resolvedCandidate !== resolvedRoot && !resolvedCandidate.startsWith(`${resolvedRoot}/`)) {
+		return false
+	}
+	const rel =
+		resolvedCandidate === resolvedRoot ? '' : resolvedCandidate.slice(resolvedRoot.length + 1)
+	if (rel.split('/').some(shouldSkipGlobDir)) return false
+	const includePatterns = patterns
+		.map((p) => p.trim())
+		.filter((p) => !p.startsWith('!'))
+		.map((p) => normalizeWorkspacePattern(p))
+		.map((p) => (p === '.' ? '' : p))
+	const excludePatterns = patterns
+		.map((p) => p.trim())
+		.filter((p) => p.startsWith('!'))
+		.map((p) => normalizeWorkspacePattern(p.slice(1)))
+		.map((p) => (p === '.' ? '' : p))
+	if (!matchesAnyWorkspacePattern(rel, includePatterns)) return false
+	if (matchesAnyWorkspacePattern(rel, excludePatterns)) return false
+	return (await safeReadManifest(resolvedCandidate, fs)) !== null
+}
+
 async function collectPackageDirs(
 	root: string,
 	patterns: string[],

@@ -134,7 +134,7 @@
 	"scripts": {
 		"test": "vp run check-tests",
 		"test:unit": "vp test run --project unit",
-		"test:integration": "vp test run --project integration",
+		"test:integration": "vp test run --project integration-core --project integration-workbench",
 		"build": "vp run compile",
 		"typecheck": "vp run check-types"
 	},

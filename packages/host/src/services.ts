@@ -68,11 +68,25 @@ export function defineHostService<
 		throw new TypeError(`[host] service ${service.name} has an invalid lifecycle factory`)
 	if (service.prepare !== undefined && typeof service.prepare !== 'function')
 		throw new TypeError(`[host] service ${service.name} has an invalid prepare callback`)
-	return Object.freeze({
+	const frozen = Object.freeze({
 		...service,
 		provides: Object.freeze([...service.provides]) as unknown as TProvides,
 		...(service.requires ? { requires: Object.freeze({ ...service.requires }) } : {}),
 	})
+	if (controlConsumerServices.has(service)) controlConsumerServices.add(frozen)
+	return frozen
+}
+
+const controlConsumerServices = new WeakSet<HostService<any, any>>()
+
+/** Mark a HostService as a consumer of plugin/service control materials (e.g. Management). */
+export function markControlConsumerService<T extends HostService<any, any>>(service: T): T {
+	controlConsumerServices.add(service)
+	return service
+}
+
+export function hasControlConsumerService(services?: readonly HostService<any, any>[]): boolean {
+	return services?.some((service) => controlConsumerServices.has(service)) ?? false
 }
 
 export class HostServicePlanError extends Error {

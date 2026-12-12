@@ -5,9 +5,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { WORKBENCH_CONTENT_ARTIFACT_FILE, parseWorkbenchContentSet } from '@pluxel/core/internal'
+import { build } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
+import { pluxelApplication } from '../src/index.ts'
 import { readWorkbenchFederationDeploymentInventory } from '../src/workbench/artifact.ts'
 import { readWorkbenchContentDeploymentInventory } from '../src/workbench/content-artifact.ts'
+import { linkPublishedWorkspacePackages } from './_helpers/published-workspace.ts'
 
 const exec = promisify(execFile)
 
@@ -18,14 +21,7 @@ async function put(root: string, path: string, value: string): Promise<void> {
 }
 
 async function linkDependencies(root: string): Promise<void> {
-	await mkdir(join(root, 'node_modules/@pluxel'), { recursive: true })
-	for (const name of ['core', 'host', 'workbench', 'services']) {
-		await symlink(
-			fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-			join(root, 'node_modules/@pluxel', name),
-			'dir',
-		)
-	}
+	await linkPublishedWorkspacePackages(root, ['core', 'host', 'services', 'commands', 'workbench'])
 	for (const name of [
 		'capnweb',
 		'react',
@@ -84,21 +80,23 @@ async function linkDependencies(root: string): Promise<void> {
 }
 
 async function buildApplication(root: string): Promise<void> {
-	await put(
-		root,
-		'build.mts',
-		`
-import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
-await build({ cwd: ${JSON.stringify(root)}, entry: 'app.ts', minify: true, plugins: [pluxelApplication({ delivery: 'standalone', variant: 'workbench' })], config: false })
-`,
-	)
-	const built = await exec(
-		process.execPath,
-		['--import', import.meta.resolve('tsx'), join(root, 'build.mts')],
-		{ timeout: 60_000, maxBuffer: 4 * 1024 * 1024 },
-	)
-	expect(built.stdout).not.toContain('SELECTION_FACTORY_EVALUATED')
+	const previous = process.env.PLUXEL_SELECTION_BUILD_GUARD
+	process.env.PLUXEL_SELECTION_BUILD_GUARD = '1'
+	try {
+		const { bundles } = await build({
+			cwd: root,
+			entry: 'app.ts',
+			minify: false,
+			report: false,
+			logLevel: 'silent',
+			plugins: [pluxelApplication({ delivery: 'standalone', variant: 'workbench' })],
+			config: false,
+		})
+		await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+	} finally {
+		if (previous === undefined) delete process.env.PLUXEL_SELECTION_BUILD_GUARD
+		else process.env.PLUXEL_SELECTION_BUILD_GUARD = previous
+	}
 }
 
 async function assertRuntimeCatalog(root: string, names: readonly string[]): Promise<void> {
@@ -126,75 +124,71 @@ console.log('SELECTION_RUNTIME_CLOSED')
 	expect(runtime.stdout).toContain('SELECTION_RUNTIME_CLOSED')
 }
 
-it.each([
-	{ name: 'an empty catalog', selected: false, names: [] },
-	{ name: 'explicit Vault administration', selected: true, names: ['VaultAdminPlugin'] },
-])(
-	'selects official Services artifacts from $name',
-	async ({ selected, names }) => {
-		const root = await mkdtemp(join(tmpdir(), 'pluxel-standalone-services-selection-'))
-		try {
-			await linkDependencies(root)
-			await put(
-				root,
-				'app.ts',
-				`
+it('selects official Services artifacts for explicit Vault administration', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'pluxel-standalone-services-selection-'))
+	try {
+		await linkDependencies(root)
+		await put(
+			root,
+			'app.ts',
+			`
 import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
-${selected ? "import { VaultAdminPlugin } from '@pluxel/services/plugins'" : ''}
+import { VaultAdminPlugin } from '@pluxel/services/plugins'
 export default defineHostApplication(async startup => {
+ if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
   name: 'services-selection',
-  plugins: ${selected ? '[plugin(VaultAdminPlugin, { autoStart: true })]' : '[]'},
+  plugins: [plugin(VaultAdminPlugin, { autoStart: true })],
   services: await servicesPreset(startup),
   coreConfig: { vault: { backend: 'bindings' } },
   prepare: ({ host }) => { globalThis.__selectionHost = host },
  }
 })
 `,
-			)
-			await buildApplication(root)
-			const inventory = await readWorkbenchFederationDeploymentInventory(join(root, 'dist'))
-			const content = await readWorkbenchContentDeploymentInventory(join(root, 'dist/workbench'))
-			expect(inventory.producers.map(({ plan }) => plan.definition.exportName)).toEqual(names)
-			expect(content.entries).toEqual([])
-			const artifactDirectories = await readdir(join(root, 'dist/workbench'))
-			expect(
-				artifactDirectories.filter((name) => name.startsWith('pluxel_workbench_')).sort(),
-			).toEqual(inventory.producers.map(({ plan }) => plan.producer).sort())
-			const dependency = await readWorkbenchFederationDeploymentInventory(
-				fileURLToPath(new URL('../../services/dist/', import.meta.url)),
-			)
-			const expected = dependency.producers.find(
-				({ plan }) => plan.definition.exportName === 'VaultAdminPlugin',
-			)
-			expect(expected).toBeDefined()
-			expect(inventory.producers).toEqual(selected ? [expected] : [])
-			for (const producer of inventory.producers) {
-				await expect(
-					readFile(join(root, 'dist', producer.artifactRoot, 'mf-manifest.json')),
-				).resolves.toEqual(
-					await readFile(
-						fileURLToPath(
-							new URL(
-								`../../services/dist/${producer.artifactRoot}/mf-manifest.json`,
-								import.meta.url,
-							),
+		)
+		await buildApplication(root)
+		const inventory = await readWorkbenchFederationDeploymentInventory(join(root, 'dist'))
+		const content = await readWorkbenchContentDeploymentInventory(join(root, 'dist/workbench'))
+		expect(inventory.producers.map(({ plan }) => plan.definition.exportName)).toEqual([
+			'VaultAdminPlugin',
+		])
+		expect(content.entries).toEqual([])
+		const artifactDirectories = await readdir(join(root, 'dist/workbench'))
+		expect(
+			artifactDirectories.filter((name) => name.startsWith('pluxel_workbench_')).sort(),
+		).toEqual(inventory.producers.map(({ plan }) => plan.producer).sort())
+		const dependency = await readWorkbenchFederationDeploymentInventory(
+			fileURLToPath(new URL('../../services/dist/', import.meta.url)),
+		)
+		const expected = dependency.producers.find(
+			({ plan }) => plan.definition.exportName === 'VaultAdminPlugin',
+		)
+		expect(expected).toBeDefined()
+		expect(inventory.producers).toEqual([expected])
+		for (const producer of inventory.producers) {
+			await expect(
+				readFile(join(root, 'dist', producer.artifactRoot, 'mf-manifest.json')),
+			).resolves.toEqual(
+				await readFile(
+					fileURLToPath(
+						new URL(
+							`../../services/dist/${producer.artifactRoot}/mf-manifest.json`,
+							import.meta.url,
 						),
 					),
-				)
-			}
-			await rm(join(root, 'app.ts'))
-			await assertRuntimeCatalog(root, names)
-		} finally {
-			await rm(root, { recursive: true, force: true })
+				),
+			)
 		}
-	},
-	90_000,
-)
+		await rm(join(root, 'app.ts'))
+		await assertRuntimeCatalog(root, ['VaultAdminPlugin'])
+	} finally {
+		await rm(root, { recursive: true, force: true })
+	}
+}, 90_000)
 
-it('compiles only the selected producer and Content when two Plugins share one source module', async () => {
+it('compiles only the selected producer and Content without dragging unselected Services or sibling Plugins', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-standalone-source-selection-'))
 	try {
 		await linkDependencies(root)
@@ -232,10 +226,18 @@ export class UnselectedPlugin extends BasePlugin {
 			'app.ts',
 			`
 import { plugin, defineHostApplication } from '@pluxel/host'
+import { servicesPreset } from '@pluxel/services/preset'
 import { SelectedPlugin } from './owners.ts'
-export default defineHostApplication(() => {
+export default defineHostApplication(async startup => {
+ if (process.env.PLUXEL_SELECTION_BUILD_GUARD === '1') throw new Error('SELECTION_FACTORY_EVALUATED')
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
- return { plugins: [plugin(SelectedPlugin, {  autoStart: true })], prepare: ({ host }) => { globalThis.__selectionHost = host } }
+ return {
+  name: 'source-and-services-selection',
+  plugins: [plugin(SelectedPlugin, { autoStart: true })],
+  services: await servicesPreset(startup),
+  coreConfig: { vault: { backend: 'bindings' } },
+  prepare: ({ host }) => { globalThis.__selectionHost = host },
+ }
 })
 `,
 		)

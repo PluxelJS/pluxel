@@ -54,7 +54,7 @@ vp test run tests/plugins/PluginIdentity.test.ts
 
 需要先构建依赖时，从仓库根运行 `vp run @pluxel/core#check-tests tests/plugins/PluginIdentity.test.ts`。类型或公开入口变化时，加跑该包的 `check-types` 和直接调用方的测试。文档改动检查格式、示例和链接。
 
-全仓测试用 `vp run test`，完整验收用 `vp run verify`。`workspace:verify` / `workspace:ci` 以 `vp lint --type-aware --type-check` 作为全仓类型检查权威，仅对 `oxlint.config.ts` 忽略范围（`vendor/**`、`*.typecheck.*`、`scripts/tsconfig.json`）补充 `tsc --noEmit`；插件包已在 `compile` 预检通过，验收阶段只对非插件应用包追加 `lint:applications`。`packages/rolldown` 可用 `vp run test:unit` / `vp run test:integration` 分层运行。资源受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，或用 `PLUXEL_TEST_MAX_WORKERS` 调整测试 worker 数。
+全仓测试用 `vp run test`，完整验收用 `vp run verify`。`workspace:verify` / `workspace:ci` 以 `vp lint --type-aware --type-check` 作为全仓类型检查权威，仅对 `oxlint.config.ts` 忽略范围（`vendor/**`、`*.typecheck.*`、`scripts/tsconfig.json`）补充 `tsc --noEmit`；插件包已在 `compile` 预检通过，验收阶段只对非插件应用包追加 `lint:applications`。`packages/rolldown`、`packages/services`、`packages/host-vite` 均按 `unit` / `integration` 分层运行并独立缓存（其中 `rolldown` 将依赖真实 Workbench Shell 产物的集成测拆入 `integration-workbench`）。资源受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，或用 `PLUXEL_TEST_MAX_WORKERS` 调整测试 worker 数。
 
 ### 编辑器测试发现
 
@@ -64,7 +64,15 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 
 ## GitHub Actions CI 配置
 
-`Verify` 使用 Redis 和 Playwright Chromium，执行 `vp run --concurrency-limit=1 workspace:ci`。在 Actions 的任务报告中可查看失败任务与缓存命中情况。CI 运行 Typst WASM、预览与源码定位短测，原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
+CI 将 `workspace:ci` 拆为 5 个并行作业并由最终门禁 `Verify` 汇总：
+
+- `Core, CLI & Workbench`（`ci:core`）：安装 Playwright Chromium，运行工具配置校验、治理检查、补充类型检查以及核心包/CLI/Workbench/Worksplit 测试。
+- `Rolldown`（`ci:rolldown`）：编译前置并以受控并发运行 `@pluxel/rolldown` 单元、核心集成与 Workbench 集成测试。
+- `Services & Host Vite`（`ci:services-vite`）：运行 `@pluxel/services` 与 `@pluxel/host-vite` 分层测试。
+- `Plugins & Repo Checks`（`ci:plugins-checks`）：启动 Redis，并行构建插件与准备依赖后执行格式、类型检查、插件测试、Typst WASM 短测与源码/声明完整性校验。
+- `Apps & Docs`（`ci:apps-docs`）：构建与测试示例应用、Plugin Market 和文档站。
+
+各作业使用独立的 Vite+ 任务缓存分区（`vp-task-v3-<scope>-*`）并各自上传 `ci-task-report-<scope>` 任务耗时与缓存报告。本地仍可用 `vp run workspace:ci` 执行完整等价集合；原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
 
 文档站通过 `prepare:docs` 准备示例的类型依赖。Vercel 的 Vite+ 安装版本与 `mise.toml`、catalog 保持一致。
 

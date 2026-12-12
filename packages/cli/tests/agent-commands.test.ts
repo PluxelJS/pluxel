@@ -309,7 +309,20 @@ throw new Error('Author module was evaluated')`,
 		'--',
 		'./plugins/Search/src',
 	]
-	const compact = await run(web, args)
+	const [compact, result, emptyCompact, emptyJson, ...invalidResults] = await Promise.all([
+		run(web, args),
+		run(web, [...args.slice(0, 2), '--json', ...args.slice(2)]),
+		run(root, ['agent', 'find-plugin-sources', './web']),
+		run(root, ['agent', 'find-plugin-sources', './web', '--json']),
+		...[
+			[],
+			['--typo', '.'],
+			['--root'],
+			['.', '--root='],
+			['--app-entry'],
+			['.', '--app-entry='],
+		].map((invalidArgs) => run(root, ['agent', 'find-plugin-sources', ...invalidArgs])),
+	])
 	expect(compact).toMatchObject({
 		code: 0,
 		stderr: '',
@@ -319,7 +332,6 @@ throw new Error('Author module was evaluated')`,
 			'',
 		].join('\n'),
 	})
-	const result = await run(web, [...args.slice(0, 2), '--json', ...args.slice(2)])
 	expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' })
 	const { findPluginSources } = await import('@pluxel/agent-sdk')
 	expect(JSON.parse(result.stdout)).toEqual(
@@ -339,26 +351,17 @@ throw new Error('Author module was evaluated')`,
 			}
 		}),
 	)
-	const empty = ['agent', 'find-plugin-sources', './web']
-	expect(await run(root, empty)).toMatchObject({
+	expect(emptyCompact).toMatchObject({
 		code: 0,
 		stdout: 'No plugin declarations found.\n',
 	})
-	expect(await run(root, [...empty, '--json'])).toMatchObject({ code: 0, stdout: '[]\n' })
-	for (const invalidArgs of [
-		[],
-		['--typo', '.'],
-		['--root'],
-		['.', '--root='],
-		['--app-entry'],
-		['.', '--app-entry='],
-	]) {
-		const failure = await run(root, ['agent', 'find-plugin-sources', ...invalidArgs])
+	expect(emptyJson).toMatchObject({ code: 0, stdout: '[]\n' })
+	for (const failure of invalidResults) {
 		expect(failure.code).toBe(1)
 		expect(failure.stdout).toBe('')
 		expect(failure.stderr.trim()).not.toBe('')
 	}
-})
+}, 30_000)
 
 it('shows the selected source root and reports how to choose a nested application', async () => {
 	const { root, web } = await project()
@@ -370,27 +373,21 @@ it('shows the selected source root and reports how to choose a nested applicatio
 	)
 	await writeFile(join(root, 'app.ts'), "throw new Error('Author module was evaluated')")
 	const command = ['agent', 'find-plugin-sources']
-	const ambiguous = await run(root, [...command, './web/src'])
+	const [ambiguous, compact, selected] = await Promise.all([
+		run(root, [...command, './web/src']),
+		run(root, [...command, '--root', web, './src']),
+		run(web, [...command, '--root', root, '--app-entry', 'app.ts', '--json', './web/src']),
+	])
 	expect(ambiguous).toMatchObject({ code: 1, stdout: '' })
 	expect(ambiguous.stderr).toContain(file)
 	expect(ambiguous.stderr).toContain(`--root ${web}`)
 	expect(ambiguous.stderr).toContain('--app-entry')
-	const compact = await run(root, [...command, '--root', web, './src'])
 	expect(compact).toMatchObject({
 		code: 0,
 		stderr: '',
 		stdout: `src/local.ts:2:18  plugin  app-root=${web}  source:app/src/local.ts::Local\n`,
 	})
 	const { findPluginSources, inspectPlugin } = await import('@pluxel/agent-sdk')
-	const selected = await run(web, [
-		...command,
-		'--root',
-		root,
-		'--app-entry',
-		'app.ts',
-		'--json',
-		'./web/src',
-	])
 	expect(selected).toMatchObject({ code: 0, stderr: '' })
 	const rows = JSON.parse(selected.stdout)
 	expect(rows).toEqual(
@@ -402,7 +399,7 @@ it('shows the selected source root and reports how to choose a nested applicatio
 	})
 	const report = await inspectPlugin(rows[0])
 	expect(report.data.summary).toEqual(rows[0])
-})
+}, 30_000)
 
 it('renders command discovery and leaf help without loading clients or compilers', async () => {
 	const { root } = await project()
@@ -416,8 +413,23 @@ registerHooks({resolve(specifier, context, next) {
 }})
 `,
 	)
-	const agentHelp = await run(root, ['agent', '--help'], {}, ['--import', guard])
-	expect(await run(root, ['agent'], {}, ['--import', guard])).toEqual(agentHelp)
+	const [agentHelp, agentBare, ...leafHelps] = await Promise.all([
+		run(root, ['agent', '--help'], {}, ['--import', guard]),
+		run(root, ['agent'], {}, ['--import', guard]),
+		...[
+			[],
+			['agent', 'find-plugin-sources'],
+			['dev'],
+			['agent', 'sync-control'],
+			['agent', 'run-script'],
+			['agent', 'validate-config'],
+			['agent', 'show-config-schema'],
+			['agent', 'show-dev-status'],
+			['agent', 'control-hmr'],
+			['docs'],
+		].map((args) => run(root, [...args, '--help'], {}, ['--import', guard])),
+	])
+	expect(agentBare).toEqual(agentHelp)
 	expect(agentHelp.stdout).toMatch(/@pluxel\/agent-sdk\b(?!\/)/)
 	expect(agentHelp.stdout).toContain('@pluxel/agent-sdk/host')
 	for (const name of [
@@ -433,20 +445,8 @@ registerHooks({resolve(specifier, context, next) {
 		'cancel-script',
 	])
 		expect(agentHelp.stdout).toContain(name)
-	for (const args of [
-		[],
-		['agent', 'find-plugin-sources'],
-		['dev'],
-		['agent', 'sync-control'],
-		['agent', 'run-script'],
-		['agent', 'validate-config'],
-		['agent', 'show-config-schema'],
-		['agent', 'show-dev-status'],
-		['agent', 'control-hmr'],
-		['docs'],
-	]) {
-		const result = await run(root, [...args, '--help'], {}, ['--import', guard])
+	for (const result of leafHelps) {
 		expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' })
 		expect(result.stdout).toContain('USAGE:')
 	}
-})
+}, 30_000)

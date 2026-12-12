@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url)
 const toolchainRequire = createRequire(require.resolve('@pluxel/rolldown/package.json'))
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 
-it.each(['CLI', 'authored'] as const)(
+it.concurrent.each(['CLI', 'authored'] as const)(
 	'builds with the %s package preset and preserves input options',
 	async (preset) => {
 		const authored = preset === 'authored'
@@ -196,26 +196,28 @@ export class FixturePlugin extends BasePlugin {
 		roots.map((cwd) => exec(process.execPath, [bin, 'build'], { cwd, env, timeout: 60_000 })),
 	)
 	for (const result of builds) if (result.status === 'rejected') throw result.reason
-	for (const [index, root] of roots.entries()) {
-		expect(await readFile(resolve(root, 'package.json'), 'utf8')).toBe(manifests[index])
-		await checkTypes(root)
-		const artifact = await readFile(resolve(root, 'dist/index.mjs'), 'utf8')
-		expect(artifact).toContain(`${names[index]} in Chinese`)
-		expect(artifact).not.toMatch(/UNUSED_LOCALE_BODY|node:async_hooks|#i18n/)
-		const otherName = names[1 - index]
-		expect(artifact).not.toContain(`${otherName} in Chinese`)
-		await rm(resolve(root, '.pluxel'), { recursive: true })
-		await rm(resolve(root, 'messages'), { recursive: true })
-		const { stdout } = await exec(
-			process.execPath,
-			[
-				'--input-type=module',
-				'-e',
-				`const { FixturePlugin } = await import('./dist/index.mjs')
+	await Promise.all(
+		roots.map(async (root, index) => {
+			expect(await readFile(resolve(root, 'package.json'), 'utf8')).toBe(manifests[index])
+			await checkTypes(root)
+			const artifact = await readFile(resolve(root, 'dist/index.mjs'), 'utf8')
+			expect(artifact).toContain(`${names[index]} in Chinese`)
+			expect(artifact).not.toMatch(/UNUSED_LOCALE_BODY|node:async_hooks|#i18n/)
+			const otherName = names[1 - index]
+			expect(artifact).not.toContain(`${otherName} in Chinese`)
+			await rm(resolve(root, '.pluxel'), { recursive: true })
+			await rm(resolve(root, 'messages'), { recursive: true })
+			const { stdout } = await exec(
+				process.execPath,
+				[
+					'--input-type=module',
+					'-e',
+					`const { FixturePlugin } = await import('./dist/index.mjs')
 				console.log(FixturePlugin.prototype.format(5, 'zh_cn'))`,
-			],
-			{ cwd: root, env, timeout: 10_000 },
-		)
-		expect(stdout.trim()).toBe(`${names[index]} in Chinese 5`)
-	}
+				],
+				{ cwd: root, env, timeout: 10_000 },
+			)
+			expect(stdout.trim()).toBe(`${names[index]} in Chinese 5`)
+		}),
+	)
 }, 90_000)

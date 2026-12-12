@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { publishPackageClosure, repositoryPackages } from '../../../scripts/repository-packages.mjs'
+import { packRequiredLocalPackages } from './_helpers/published-workspace.ts'
 import * as controlContracts from '../src/control/manifest'
 import { compileScript } from '../src/scripts'
 import { lowerServiceModule } from '../src/service-semantics'
@@ -120,13 +120,14 @@ type Chunk = { code: string; bytes: number; modules: string[]; imports: string[]
 it('consumes the Permissions ESM, native brands, and service contracts from real tarballs', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-published-permissions-'))
 	try {
-		const selected = publishPackageClosure(repositoryPackages, ['@pluxel/services'])
+		const packed = await packRequiredLocalPackages(['@pluxel/services'], {
+			outDir: root,
+			concurrency: 4,
+		})
 		const overrides: Record<string, string> = {}
 		const dependencies: Record<string, string> = {}
-		for (const { packageRoot, manifest } of selected) {
-			const archive = join(root, `${manifest.name.replace(/^@/, '').replaceAll('/', '-')}.tgz`)
-			await run('pnpm', ['pack', '--out', archive], packageRoot)
-			overrides[manifest.name] = `file:${archive}`
+		for (const { manifest, tarball } of packed) {
+			overrides[manifest.name] = `file:${tarball}`
 			dependencies[manifest.name] = manifest.version
 		}
 		const { version: nodeTypes } = JSON.parse(
@@ -210,44 +211,33 @@ it('consumes the Permissions ESM, native brands, and service contracts from real
 		)
 		await writeFile(join(root, 'typecheck.ts'), typeProbe)
 		await writeFile(
+			join(root, 'declarations.ts'),
+			`import type { BasePlugin } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
+		)
+		await writeFile(
 			join(root, 'tsconfig.json'),
 			JSON.stringify({
 				compilerOptions: {
 					target: 'ESNext',
 					module: 'NodeNext',
-					noEmit: true,
+					noEmit: false,
+					declaration: true,
+					emitDeclarationOnly: true,
+					outDir: './emitted',
 					strict: true,
 					isolatedModules: true,
 					verbatimModuleSyntax: true,
 				},
-				files: ['typecheck.ts', ...Object.keys(sources).map((name) => `${name}.ts`)],
+				files: [
+					'typecheck.ts',
+					'declarations.ts',
+					...Object.keys(sources).map((name) => `${name}.ts`),
+				],
 			}),
 		)
 		await run(
 			join(workspace, 'node_modules/.bin/tsc'),
 			['-p', 'tsconfig.json', '--pretty', 'false'],
-			root,
-		)
-		await writeFile(
-			join(root, 'declarations.ts'),
-			`import type { BasePlugin } from '@pluxel/core'\nimport { createPermContext, definePermissionSubject, defineRootPermissionScope, definePluginPermissions, permContext } from '${permissions}'\ndeclare class ReportPlugin extends BasePlugin {}\nexport const channel = defineRootPermissionScope('discord.channel', BigInt)\nexport const subject = definePermissionSubject('discord', BigInt)\nexport const perms = definePluginPermissions(ReportPlugin, { scopes: { 'project': { type: String } }, actions: { read: { defaultEffect: 'allow', description: 'Read', scopes: ['project'] } } })\nexport const ownedScope = perms.scopes.project\nexport const actions = perms.actions\nexport const context = createPermContext('job:nightly')\nexport const entry = permContext.of(context)\n`,
-		)
-		await writeFile(
-			join(root, 'tsconfig.emit.json'),
-			JSON.stringify({
-				extends: './tsconfig.json',
-				compilerOptions: {
-					noEmit: false,
-					declaration: true,
-					emitDeclarationOnly: true,
-					outDir: './emitted',
-				},
-				files: ['declarations.ts'],
-			}),
-		)
-		await run(
-			join(workspace, 'node_modules/.bin/tsc'),
-			['-p', 'tsconfig.emit.json', '--pretty', 'false'],
 			root,
 		)
 		const declarations = await readFile(join(root, 'emitted/declarations.d.ts'), 'utf8')

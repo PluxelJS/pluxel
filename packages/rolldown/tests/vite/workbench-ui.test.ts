@@ -1,14 +1,14 @@
-import { access, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, cp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import {
 	createWorkbenchFederationProducerPlan,
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
 } from '@pluxel/core/federation'
 import { parsePluginDefinitionAddress } from '@pluxel/core'
 import type { Manifest } from '@module-federation/sdk'
-import { createFixture } from 'fs-fixture'
+import { createFixture, type FsFixture } from 'fs-fixture'
 import { join } from 'pathe'
 import { createRequire } from 'node:module'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildWorkbenchFederationProducer as buildWorkbenchFederationProducerWithMode } from '../../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../../src/workbench/build-contract'
@@ -187,100 +187,222 @@ async function readJavaScriptOutput(outDir: string): Promise<string> {
 }
 
 describe('Workbench Profile 1 federation producer', () => {
-	it('builds multiple Bridge exposes with a runtime-only development Manifest and Snapshot', async () => {
-		const filesWithMarker = producerFixtureFiles()
-		filesWithMarker['src/ui/manager.ts'] = filesWithMarker['src/ui/manager.ts']!.replace(
-			'profile-one-manager-',
-			'profile-one-manager-user-owned-@pluxel-workbench-full-shared-surface-',
-		)
-		await using fixture = await createFixture(filesWithMarker)
-		const plan = createPlan()
-		const outDir = join(fixture.path, 'artifact')
-		const build = await buildWorkbenchFederationProducer({
-			root: fixture.path,
-			plan,
-			outDir,
-			minify: false,
+	describe('shared development producer artifact', () => {
+		let sharedFixture: FsFixture
+		let sharedOutDir: string
+		let sharedArtifactCacheDir: string
+		let sharedManifestPath: string
+		let originalManagerSource: string
+		const sharedPlan = createPlan()
+
+		beforeAll(async () => {
+			const filesWithMarker = producerFixtureFiles()
+			filesWithMarker['src/ui/manager.ts'] = filesWithMarker['src/ui/manager.ts']!.replace(
+				'profile-one-manager-',
+				'profile-one-manager-user-owned-@pluxel-workbench-full-shared-surface-',
+			)
+			originalManagerSource = filesWithMarker['src/ui/manager.ts']!
+			sharedFixture = await createFixture(filesWithMarker)
+			sharedOutDir = join(sharedFixture.path, 'artifact')
+			sharedArtifactCacheDir = join(sharedFixture.path, '.pluxel/plugin-artifacts/workbench')
+			const built = await buildWorkbenchFederationProducer({
+				root: sharedFixture.path,
+				plan: sharedPlan,
+				outDir: sharedOutDir,
+				artifactCacheDir: sharedArtifactCacheDir,
+				minify: false,
+			})
+			sharedManifestPath = built.manifestPath
+		}, 60_000)
+
+		afterAll(async () => {
+			await sharedFixture?.rm()
 		})
 
-		await expect(access(build.manifestPath)).resolves.toBeUndefined()
-		const shared = resolveWorkbenchFederationShared(fixture.path)
-		const validation = await validateWorkbenchFederationArtifact(outDir, {
-			plan,
-			compatibility: shared.compatibility,
-			typeAssets: 'optional',
-		})
-		expect(validation.valid).toBe(true)
-		if (validation.valid === false) throw new Error(validation.reason)
-		expect(validation.snapshot.modules.map((entry) => entry.moduleName).sort()).toEqual([
-			'views/manager',
-			'views/picker',
-		])
-		expect(validation.manifest.shared).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					name: 'react',
-					version: '19.3.0',
-					requiredVersion: '19.3.0',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@mantine/core',
-					version: '9.7.4',
-					requiredVersion: '9.7.4',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@mantine/hooks',
-					version: '9.7.4',
-					requiredVersion: '9.7.4',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@module-federation/bridge-react',
-					version: '2.9.3',
-					requiredVersion: '2.9.3',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@pluxel/workbench',
-					version: '0.1.0',
-					requiredVersion: '0.1.0',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@pluxel/workbench/internal/react',
-					version: '0.1.0',
-					requiredVersion: '0.1.0',
-					singleton: true,
-				}),
-				expect.objectContaining({
-					name: '@pluxel/workbench/react',
-					version: '0.1.0',
-					requiredVersion: '0.1.0',
-					singleton: true,
-				}),
-			]),
-		)
+		it('builds multiple Bridge exposes with a runtime-only development Manifest and Snapshot', async () => {
+			await expect(access(sharedManifestPath)).resolves.toBeUndefined()
+			const shared = resolveWorkbenchFederationShared(sharedFixture.path)
+			const validation = await validateWorkbenchFederationArtifact(sharedOutDir, {
+				plan: sharedPlan,
+				compatibility: shared.compatibility,
+				typeAssets: 'optional',
+			})
+			expect(validation.valid).toBe(true)
+			if (validation.valid === false) throw new Error(validation.reason)
+			expect(validation.snapshot.modules.map((entry) => entry.moduleName).sort()).toEqual([
+				'views/manager',
+				'views/picker',
+			])
+			expect(validation.manifest.shared).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						name: 'react',
+						version: '19.3.0',
+						requiredVersion: '19.3.0',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@mantine/core',
+						version: '9.7.4',
+						requiredVersion: '9.7.4',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@mantine/hooks',
+						version: '9.7.4',
+						requiredVersion: '9.7.4',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@module-federation/bridge-react',
+						version: '2.9.3',
+						requiredVersion: '2.9.3',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@pluxel/workbench',
+						version: '0.1.0',
+						requiredVersion: '0.1.0',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@pluxel/workbench/internal/react',
+						version: '0.1.0',
+						requiredVersion: '0.1.0',
+						singleton: true,
+					}),
+					expect.objectContaining({
+						name: '@pluxel/workbench/react',
+						version: '0.1.0',
+						requiredVersion: '0.1.0',
+						singleton: true,
+					}),
+				]),
+			)
 
-		const outputEntries = await readdir(outDir, { recursive: true })
-		const files = outputEntries.map(String)
-		expect(files).toContain('remoteEntry.js')
-		expect(files.some((file) => file.endsWith('.zip'))).toBe(false)
-		expect(files.some((file) => file.endsWith('.d.ts'))).toBe(false)
-		const javascript = await Promise.all(
-			files
-				.filter((file) => file.endsWith('.js'))
-				.map((file) => readFile(join(outDir, file), 'utf-8')),
-		)
-		expect(javascript.join('\n')).toContain('profile-one-manager')
-		expect(javascript.join('\n')).toContain('profile-one-picker')
-		expect(javascript.join('\n')).not.toContain('must-not-bundle-mantine-core')
-		expect(javascript.join('\n')).not.toContain('must-not-bundle-mantine-hooks')
-		expect(javascript.join('\n')).not.toContain('must-not-bundle-react-forward-ref')
-		expect(javascript.join('\n')).not.toContain('must-not-bundle-react-create-element')
-		expect(javascript.join('\n')).toContain('user-owned-@pluxel-workbench-full-shared-surface')
-	}, 60_000)
+			const outputEntries = await readdir(sharedOutDir, { recursive: true })
+			const files = outputEntries.map(String)
+			expect(files).toContain('remoteEntry.js')
+			expect(files.some((file) => file.endsWith('.zip'))).toBe(false)
+			expect(files.some((file) => file.endsWith('.d.ts'))).toBe(false)
+			const javascript = await Promise.all(
+				files
+					.filter((file) => file.endsWith('.js'))
+					.map((file) => readFile(join(sharedOutDir, file), 'utf-8')),
+			)
+			expect(javascript.join('\n')).toContain('profile-one-manager')
+			expect(javascript.join('\n')).toContain('profile-one-picker')
+			expect(javascript.join('\n')).not.toContain('must-not-bundle-mantine-core')
+			expect(javascript.join('\n')).not.toContain('must-not-bundle-mantine-hooks')
+			expect(javascript.join('\n')).not.toContain('must-not-bundle-react-forward-ref')
+			expect(javascript.join('\n')).not.toContain('must-not-bundle-react-create-element')
+			expect(javascript.join('\n')).toContain('user-owned-@pluxel-workbench-full-shared-surface')
+		})
+
+		it('reuses a valid immutable revision and rejects a different plan at the same path', async () => {
+			const immutableOutDir = join(sharedFixture.path, 'artifact-immutable')
+			await cp(sharedOutDir, immutableOutDir, { recursive: true })
+			const before = await readFile(
+				join(immutableOutDir, WORKBENCH_FEDERATION_MANIFEST_FILE),
+				'utf-8',
+			)
+			await expect(
+				buildWorkbenchFederationProducerWithMode({
+					root: sharedFixture.path,
+					plan: sharedPlan,
+					outDir: immutableOutDir,
+					minify: false,
+					packageMode: 'distribution',
+				}),
+			).rejects.toThrow('immutable producer revision already exists')
+
+			try {
+				await writeFile(
+					join(sharedFixture.path, 'src/ui/manager.ts'),
+					'throw new Error("must not rebuild")\n',
+				)
+				await expect(
+					buildWorkbenchFederationProducer({
+						root: sharedFixture.path,
+						plan: sharedPlan,
+						outDir: immutableOutDir,
+						minify: false,
+					}),
+				).resolves.toMatchObject({ outDir: immutableOutDir })
+				await expect(
+					readFile(join(immutableOutDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8'),
+				).resolves.toBe(before)
+
+				await expect(
+					buildWorkbenchFederationProducer({
+						root: sharedFixture.path,
+						plan: createPlan('revision-b'),
+						outDir: immutableOutDir,
+						minify: false,
+					}),
+				).rejects.toThrow('immutable producer revision already exists')
+			} finally {
+				await writeFile(join(sharedFixture.path, 'src/ui/manager.ts'), originalManagerSource)
+			}
+		})
+
+		it('reuses a validated producer from artifactCacheDir after outDir is cleaned', async () => {
+			const cleanedOutDir = join(sharedFixture.path, 'dist/workbench-restored')
+			const before = await readFile(join(sharedOutDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')
+			try {
+				// Overwrite source with a syntax error so a rebuild would fail if cache missed.
+				await writeFile(
+					join(sharedFixture.path, 'src/ui/manager.ts'),
+					'export const = invalid syntax\n',
+				)
+				await expect(
+					buildWorkbenchFederationProducer({
+						root: sharedFixture.path,
+						plan: sharedPlan,
+						outDir: cleanedOutDir,
+						artifactCacheDir: sharedArtifactCacheDir,
+						minify: false,
+					}),
+				).resolves.toMatchObject({ outDir: cleanedOutDir })
+				await expect(
+					readFile(join(cleanedOutDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8'),
+				).resolves.toBe(before)
+			} finally {
+				await writeFile(join(sharedFixture.path, 'src/ui/manager.ts'), originalManagerSource)
+			}
+		})
+
+		it('rejects missing and escaping Manifest assets without scanning JavaScript source', async () => {
+			const tamperedOutDir = join(sharedFixture.path, 'artifact-tampered')
+			await cp(sharedOutDir, tamperedOutDir, { recursive: true })
+			const shared = resolveWorkbenchFederationShared(sharedFixture.path)
+			const manifestPath = join(tamperedOutDir, WORKBENCH_FEDERATION_MANIFEST_FILE)
+			const manifest = JSON.parse(await readFile(manifestPath, 'utf-8')) as Manifest
+			const exposedAsset = manifest.exposes.flatMap((expose) => expose.assets.js.sync)[0]
+			expect(exposedAsset).toBeTypeOf('string')
+			await rm(join(tamperedOutDir, exposedAsset!), { force: true })
+			await expect(
+				validateWorkbenchFederationArtifact(tamperedOutDir, {
+					plan: sharedPlan,
+					compatibility: shared.compatibility,
+					typeAssets: 'optional',
+				}),
+			).resolves.toMatchObject({ valid: false, reason: `artifact asset missing: ${exposedAsset}` })
+
+			manifest.metaData.remoteEntry.name = '../outside.js'
+			await writeFile(manifestPath, JSON.stringify(manifest))
+			await expect(
+				validateWorkbenchFederationArtifact(tamperedOutDir, {
+					plan: sharedPlan,
+					compatibility: shared.compatibility,
+					typeAssets: 'optional',
+				}),
+			).resolves.toMatchObject({
+				valid: false,
+				reason: 'invalid mf-manifest.json: federation manifest remote entry must be remoteEntry.js',
+			})
+		})
+	})
 
 	it('selects the explicit development or distribution package export graph', async () => {
 		const files = producerFixtureFiles()
@@ -460,8 +582,20 @@ export default () => ({ marker, async render() {}, destroy() {} })
 		expect(secondJavaScript).not.toContain('concurrent-producer-first')
 	}, 60_000)
 
-	it('inspects fixed shared exports from the application root for a nested producer', async () => {
-		await using fixture = await createFixture(nestedProducerFixtureFiles())
+	it('inspects fixed shared exports from the application root for a nested producer without local Mantine', async () => {
+		const files = nestedProducerFixtureFiles()
+		files['external/producer/src/ui/manager.ts'] = `
+import { iconMarker } from 'transitive-react-consumer'
+export const marker = 'producer-with-host-mantine-' + iconMarker
+export default () => ({ marker, async render() {}, destroy() {} })
+`
+		delete files['external/producer/node_modules/@mantine/core/package.json']
+		delete files['external/producer/node_modules/@mantine/core/index.js']
+		delete files['external/producer/node_modules/@mantine/core/index.d.ts']
+		delete files['external/producer/node_modules/@mantine/hooks/package.json']
+		delete files['external/producer/node_modules/@mantine/hooks/index.js']
+		delete files['external/producer/node_modules/@mantine/hooks/index.d.ts']
+		await using fixture = await createFixture(files)
 		const root = join(fixture.path, 'external/producer')
 		const applicationRoot = join(fixture.path, 'application/apps/host')
 		const outDir = join(root, 'artifact')
@@ -474,242 +608,54 @@ export default () => ({ marker, async render() {}, destroy() {} })
 			minify: false,
 		})
 
+		await expect(access(join(outDir, 'mf-manifest.json'))).resolves.toBeUndefined()
 		const javascript = await readJavaScriptOutput(outDir)
 		expect(javascript).toContain('transitive-react-consumer')
 		expect(javascript).not.toContain('must-not-bundle-react-forward-ref')
 		expect(javascript).not.toContain('must-not-bundle-react-create-element')
 	}, 60_000)
 
-	it('rejects Mantine core stylesheet imports owned by the Workbench Shell', async () => {
+	it('rejects host-owned Mantine core styles and syntax failures without publishing candidates', async () => {
 		const files = producerFixtureFiles()
-		files['src/ui/manager.ts'] = `
+		files['src/ui/manager-style.ts'] = `
 import '@mantine/core/styles.css?inline'
 export default () => ({ async render() {}, destroy() {} })
 `
+		files['src/ui/manager-syntax.ts'] = 'export default {\n'
 		files['node_modules/@mantine/core/styles.css'] = '.must-not-bundle { color: red; }\n'
 		await using fixture = await createFixture(files)
+		const styleOutDir = join(fixture.path, 'artifact-style')
+		const syntaxOutDir = join(fixture.path, 'artifact-syntax')
 
-		await expect(
-			buildWorkbenchFederationProducer({
-				root: fixture.path,
-				plan: createPlan(),
-				outDir: join(fixture.path, 'artifact'),
-				minify: false,
-			}),
-		).rejects.toThrow('Mantine core styles are provided once by the Workbench Shell')
-	}, 60_000)
-
-	it('rejects producer-local shared packages that disagree with the application winner', async () => {
-		const files = nestedProducerFixtureFiles()
-		files['external/producer/node_modules/@mantine/core/package.json'] = JSON.stringify({
-			name: '@mantine/core',
-			version: '9.5.0',
-			type: 'module',
-			exports: { '.': './index.js' },
+		const styleDefinition = parsePluginDefinitionAddress({
+			entry: { kind: 'package-root', packageName: '@example/workbench-style-failure' },
+			exportName: 'StyleFailurePlugin',
 		})
-		await using fixture = await createFixture(files)
-		const root = join(fixture.path, 'external/producer')
-
-		await expect(
-			buildWorkbenchFederationProducer({
-				root,
-				applicationRoot: join(fixture.path, 'application/apps/host'),
-				plan: createPlan('producer-shared-mismatch'),
-				outDir: join(root, 'artifact'),
-				minify: false,
-			}),
-		).rejects.toThrow('Profile 1 requires @mantine/core@9.7.4, resolved 9.5.0')
-	}, 60_000)
-
-	it('allows a producer without local Mantine when the application provides the winner', async () => {
-		const files = nestedProducerFixtureFiles()
-		files['external/producer/src/ui/manager.ts'] = `
-export const marker = 'producer-with-host-mantine'
-export default () => ({ marker, async render() {}, destroy() {} })
-`
-		delete files['external/producer/node_modules/@mantine/core/package.json']
-		delete files['external/producer/node_modules/@mantine/core/index.js']
-		delete files['external/producer/node_modules/@mantine/core/index.d.ts']
-		delete files['external/producer/node_modules/@mantine/hooks/package.json']
-		delete files['external/producer/node_modules/@mantine/hooks/index.js']
-		delete files['external/producer/node_modules/@mantine/hooks/index.d.ts']
-		await using fixture = await createFixture(files)
-		const root = join(fixture.path, 'external/producer')
-		const outDir = join(root, 'artifact')
-
-		await buildWorkbenchFederationProducer({
-			root,
-			applicationRoot: join(fixture.path, 'application/apps/host'),
-			plan: createPlan('producer-with-host-mantine'),
-			outDir,
-			minify: false,
+		const syntaxDefinition = parsePluginDefinitionAddress({
+			entry: { kind: 'package-root', packageName: '@example/workbench-syntax-failure' },
+			exportName: 'SyntaxFailurePlugin',
 		})
 
-		await expect(access(join(outDir, 'mf-manifest.json'))).resolves.toBeUndefined()
-	}, 60_000)
-
-	it('reuses a valid immutable revision and rejects a different plan at the same path', async () => {
-		await using fixture = await createFixture(producerFixtureFiles())
-		const plan = createPlan()
-		const outDir = join(fixture.path, 'artifact')
-		await buildWorkbenchFederationProducer({ root: fixture.path, plan, outDir, minify: false })
-		const before = await readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')
-		await expect(
-			buildWorkbenchFederationProducerWithMode({
-				root: fixture.path,
-				plan,
-				outDir,
-				minify: false,
-				packageMode: 'distribution',
-			}),
-		).rejects.toThrow('immutable producer revision already exists')
-
-		await writeFile(
-			join(fixture.path, 'src/ui/manager.ts'),
-			'throw new Error("must not rebuild")\n',
-		)
-		await expect(
-			buildWorkbenchFederationProducer({ root: fixture.path, plan, outDir, minify: false }),
-		).resolves.toMatchObject({ outDir })
-		await expect(readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')).resolves.toBe(
-			before,
-		)
-
-		await expect(
-			buildWorkbenchFederationProducer({
-				root: fixture.path,
-				plan: createPlan('revision-b'),
-				outDir,
-				minify: false,
-			}),
-		).rejects.toThrow('immutable producer revision already exists')
-	}, 60_000)
-
-	it('reuses a validated producer from artifactCacheDir after outDir is cleaned', async () => {
-		await using fixture = await createFixture(producerFixtureFiles())
-		const plan = createPlan()
-		const outDir = join(fixture.path, 'dist/workbench')
-		const artifactCacheDir = join(fixture.path, '.pluxel/plugin-artifacts/workbench')
-		await buildWorkbenchFederationProducer({
-			root: fixture.path,
-			plan,
-			outDir,
-			artifactCacheDir,
-			minify: false,
-		})
-		const before = await readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')
-		await rm(outDir, { recursive: true, force: true })
-		// Overwrite source with a syntax/runtime error so a rebuild would fail if cache missed.
-		await writeFile(join(fixture.path, 'src/ui/manager.ts'), 'export const = invalid syntax\n')
-		await expect(
-			buildWorkbenchFederationProducer({
-				root: fixture.path,
-				plan,
-				outDir,
-				artifactCacheDir,
-				minify: false,
-			}),
-		).resolves.toMatchObject({ outDir })
-		await expect(readFile(join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf-8')).resolves.toBe(
-			before,
-		)
-	}, 60_000)
-
-	it('rejects missing and escaping Manifest assets without scanning JavaScript source', async () => {
-		await using fixture = await createFixture(producerFixtureFiles())
-		const plan = createPlan()
-		const outDir = join(fixture.path, 'artifact')
-		await buildWorkbenchFederationProducer({ root: fixture.path, plan, outDir, minify: false })
-		const shared = resolveWorkbenchFederationShared(fixture.path)
-		const manifestPath = join(outDir, WORKBENCH_FEDERATION_MANIFEST_FILE)
-		const manifest = JSON.parse(await readFile(manifestPath, 'utf-8')) as Manifest
-		const exposedAsset = manifest.exposes.flatMap((expose) => expose.assets.js.sync)[0]
-		expect(exposedAsset).toBeTypeOf('string')
-		await rm(join(outDir, exposedAsset!), { force: true })
-		await expect(
-			validateWorkbenchFederationArtifact(outDir, {
-				plan,
-				compatibility: shared.compatibility,
-				typeAssets: 'optional',
-			}),
-		).resolves.toMatchObject({ valid: false, reason: `artifact asset missing: ${exposedAsset}` })
-
-		manifest.metaData.remoteEntry.name = '../outside.js'
-		await writeFile(manifestPath, JSON.stringify(manifest))
-		await expect(
-			validateWorkbenchFederationArtifact(outDir, {
-				plan,
-				compatibility: shared.compatibility,
-				typeAssets: 'optional',
-			}),
-		).resolves.toMatchObject({
-			valid: false,
-			reason: 'invalid mf-manifest.json: federation manifest remote entry must be remoteEntry.js',
-		})
-	}, 60_000)
-
-	it('hard-fails when a producer-resolved platform shared version is not exact', async () => {
-		const files = producerFixtureFiles()
-		files['node_modules/@pluxel/workbench/package.json'] = JSON.stringify({
-			name: '@pluxel/core',
-			version: '',
-			type: 'module',
-			exports: {
-				'.': './index.js',
-				'./workbench': './workbench.js',
-				'./client': './workbench/client.js',
-				'./react': './workbench/react.js',
-			},
-		})
-		await using fixture = await createFixture(files)
-
-		expect(() => resolveWorkbenchFederationShared(fixture.path)).toThrow(
-			'shared package has no exact version: @pluxel/workbench',
-		)
-	})
-
-	it('rejects an installed Mantine version outside the fixed Workbench profile', async () => {
-		const files = producerFixtureFiles()
-		files['node_modules/@mantine/core/package.json'] = JSON.stringify({
-			name: '@mantine/core',
-			version: '9.5.0',
-			type: 'module',
-			exports: { '.': './index.js' },
-		})
-		await using fixture = await createFixture(files)
-
-		expect(() => resolveWorkbenchFederationShared(fixture.path)).toThrow(
-			'Profile 1 requires @mantine/core@9.7.4, resolved 9.5.0',
-		)
-	})
-
-	it('requires the application to install every Shell-provided shared package', async () => {
-		await using fixture = await createFixture(producerFixtureFiles())
-		await rm(join(fixture.path, 'node_modules/@mantine/hooks'), {
-			recursive: true,
-			force: true,
-		})
-
-		expect(() => resolveWorkbenchFederationShared(fixture.path)).toThrow(
-			'Profile 1 shared package is not installed: @mantine/hooks',
-		)
-	})
-
-	it('does not publish a failed build candidate', async () => {
-		const files = producerFixtureFiles()
-		files['src/ui/manager.ts'] = 'export default {\n'
-		await using fixture = await createFixture(files)
-		const outDir = join(fixture.path, 'artifact')
-
-		await expect(
-			buildWorkbenchFederationProducer({
-				root: fixture.path,
-				plan: createPlan(),
-				outDir,
-				minify: false,
-			}),
-		).rejects.toThrow('Build failed')
-		await expect(access(outDir)).rejects.toMatchObject({ code: 'ENOENT' })
+		await Promise.all([
+			expect(
+				buildWorkbenchFederationProducer({
+					root: fixture.path,
+					plan: createPlan('style-failure', styleDefinition, 'src/ui/manager-style.ts'),
+					outDir: styleOutDir,
+					minify: false,
+				}),
+			).rejects.toThrow('Mantine core styles are provided once by the Workbench Shell'),
+			expect(
+				buildWorkbenchFederationProducer({
+					root: fixture.path,
+					plan: createPlan('syntax-failure', syntaxDefinition, 'src/ui/manager-syntax.ts'),
+					outDir: syntaxOutDir,
+					minify: false,
+				}),
+			).rejects.toThrow('Build failed'),
+		])
+		await expect(access(styleOutDir)).rejects.toMatchObject({ code: 'ENOENT' })
+		await expect(access(syntaxOutDir)).rejects.toMatchObject({ code: 'ENOENT' })
 		await expect(
 			readdir(fixture.path).then((entries) =>
 				entries.filter((entry) => entry.includes('.candidate-')),

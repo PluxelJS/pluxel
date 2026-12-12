@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { safeReadManifest } from '@pluxel/rolldown/workspace/fs'
-import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
+import { isWorkspaceMember } from '@pluxel/rolldown/workspace/info'
 
 // The project CLI uses these boundaries for installed executable lookup.
 const projectBoundaries = [
@@ -47,11 +47,11 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 	}
 	if (gitContainer) {
 		// A Git checkout can contain packages owned by an enclosing pnpm workspace.
-		const workspace =
-			boundary && existsSync(resolve(boundary, 'pnpm-workspace.yaml'))
-				? await loadWorkspaceInfo(boundary)
-				: undefined
-		if (!workspace?.packageDirs.some((member) => resolve(member) === cliOwner)) {
+		const member =
+			cliOwner && boundary && existsSync(resolve(boundary, 'pnpm-workspace.yaml'))
+				? await isWorkspaceMember(boundary, cliOwner)
+				: false
+		if (!member) {
 			boundary = gitContainer.directory
 			root = gitContainer.configuredRoot
 		}

@@ -13,7 +13,10 @@ export default defineConfig({
 			compile: {
 				command: 'wrangler deploy --dry-run --outdir dist/deploy',
 				dependsOn: ['compile-web', 'compile-worker'],
-				cache: { output: ['dist/deploy/**'] },
+				cache: {
+					input: ['!dist/deploy', '!dist/deploy/**'],
+					output: ['dist/deploy/**'],
+				},
 			},
 			'compile-worker': {
 				command: 'node dev/build-worker.ts',

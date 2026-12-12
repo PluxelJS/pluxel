@@ -23,8 +23,16 @@ export default defineConfig({
 					].map((pattern) => ({ pattern, base: 'workspace' as const })),
 				},
 			},
-			'check-tests': {
-				command: 'vp test run',
+			'check-tests-unit': {
+				command: 'vp test run --project unit',
+				dependsOn: [
+					'compile',
+					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+					'@pluxel/test#compile',
+				],
+			},
+			'check-tests-integration': {
+				command: 'vp test run --project integration',
 				// The independently installed CLI fixture must honor the caller’s temporary filesystem.
 				cache: { env: ['TMPDIR', 'TEMP', 'TMP'] },
 				dependsOn: [
@@ -33,6 +41,11 @@ export default defineConfig({
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 					'@pluxel/test#compile',
 				],
+			},
+			'check-tests': {
+				command: [],
+				dependsOn: ['check-tests-unit', 'check-tests-integration'],
+				cache: false,
 			},
 			'check-types': 'tsc --noEmit --pretty false',
 		}),

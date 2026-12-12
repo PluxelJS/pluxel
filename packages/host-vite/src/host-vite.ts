@@ -20,6 +20,7 @@ import {
 } from '@pluxel/host'
 import {
 	createResolvedHost,
+	hasControlConsumerService,
 	loadNativeHostServiceControls,
 	installPluginSources,
 	setHostCatalogProvenance,
@@ -418,6 +419,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					plugins: next.plugins,
 					semantics: pipeline.semantics,
 					previous: controls,
+					analyzeSources: enableScripts === true || hasControlConsumerService(next.services),
 				})
 				nextProvenance = new Map(
 					next.plugins.map((plugin) => {

@@ -19,11 +19,21 @@ import { hostViteSingletons } from '../src/singletons'
 it('binds app imports and independent Plugin sources to the evaluated definitions', async () => {
 	const original = `
 import { BasePlugin, Plugin } from '@pluxel/core'
-import * as v from 'valibot'
 import type { Payload } from './payload.ts'
+const schema = {
+	'~standard': {
+		version: 1 as const,
+		vendor: 'control-fixture',
+		types: undefined as { input: { count?: number }; output: { count: number } } | undefined,
+		validate(value: unknown) {
+			const count = (value as { count?: number } | undefined)?.count ?? 2
+			return { value: { count } }
+		},
+	},
+}
 @Plugin()
 export class Owner extends BasePlugin {
-	private readonly config = this.configs.use(v.object({ count: v.optional(v.number(), 2) }))
+	private readonly config = this.configs.use(schema)
 	value(input: Payload): Payload { return input }
 	count() { return this.config.count }
 }
@@ -37,6 +47,7 @@ export class Owner extends BasePlugin {
 				module: 'ESNext',
 				moduleResolution: 'bundler',
 				experimentalDecorators: true,
+				skipLibCheck: true,
 				strict: true,
 				types: ['node'],
 			},
@@ -56,7 +67,6 @@ export class Sibling extends BasePlugin {
 	for (const [name, from] of [
 		['@pluxel/core', '../../core'],
 		['@types/node', '../../../node_modules/@types/node'],
-		['valibot', '../../rolldown/node_modules/valibot'],
 	]) {
 		const target = resolve(directory, 'node_modules', name)
 		await mkdir(dirname(target), { recursive: true })

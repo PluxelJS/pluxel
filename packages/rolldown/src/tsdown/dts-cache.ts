@@ -18,7 +18,7 @@ import {
 } from '../typescript/tsconfig'
 import { flattenPlugins } from './plugins'
 
-const DTS_CACHE_VERSION = 4
+const DTS_CACHE_VERSION = 5
 const CONTROL_DIR_PREFIX = 'control/'
 const COMMAND_SDK_DTS_FILE = 'commands.d.mts'
 const CLI_CONFIG_RESOLVED_PLUGIN_NAME = 'pluxel:cli-config-resolved'
@@ -560,17 +560,42 @@ function resolvePackageImportsTargets(
 	return found
 }
 
+function barePackageName(specifier: string): string | undefined {
+	if (
+		!specifier ||
+		specifier.startsWith('.') ||
+		specifier.startsWith('#') ||
+		specifier.startsWith('/')
+	) {
+		return undefined
+	}
+	if (specifier.startsWith('node:') || specifier.startsWith('virtual:')) return undefined
+	const parts = specifier.split('/')
+	if (specifier.startsWith('@')) {
+		return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : undefined
+	}
+	return parts[0]
+}
+
 async function hashSourceClosure(
 	initialFiles: readonly string[],
 	root: string,
 	outDir: string,
 	tsconfig?: EffectiveTsconfig,
 	pkgImports?: unknown,
-): Promise<{ sourceSet: Set<string>; sourceDigests: Array<[string, string]> } | undefined> {
+): Promise<
+	| {
+			sourceSet: Set<string>
+			sourceDigests: Array<[string, string]>
+			barePackages: Set<string>
+	  }
+	| undefined
+> {
 	const resolvedRoot = resolve(root)
 	const resolvedOutDir = resolve(outDir)
 	const visited = new Set<string>(initialFiles)
 	const digests = new Map<string, string>()
+	const barePackages = new Set<string>()
 	let frontier = [...initialFiles]
 
 	while (frontier.length > 0) {
@@ -596,8 +621,10 @@ async function hashSourceClosure(
 					const pkgTargets = resolvePackageImportsTargets(specifier, resolvedRoot, pkgImports)
 					if (pkgTargets.length > 0) targets.push(...pkgTargets)
 					else if (tsconfig) targets.push(...resolveTsconfigPathTargets(specifier, tsconfig))
-				} else if (tsconfig) {
-					targets.push(...resolveTsconfigPathTargets(specifier, tsconfig))
+				} else {
+					const pkgName = barePackageName(specifier)
+					if (pkgName) barePackages.add(pkgName)
+					if (tsconfig) targets.push(...resolveTsconfigPathTargets(specifier, tsconfig))
 				}
 				for (const target of targets) {
 					if (visited.has(target)) continue
@@ -618,7 +645,7 @@ async function hashSourceClosure(
 			toPosix(relative(resolvedRoot, filePath)),
 			digest,
 		])
-	return { sourceSet: visited, sourceDigests }
+	return { sourceSet: visited, sourceDigests, barePackages }
 }
 
 function collectAllStringTargets(value: unknown, out: Set<string>): void {
@@ -677,6 +704,33 @@ function activeTsconfigExportConditions(tsconfig: EffectiveTsconfig): ReadonlySe
 	])
 }
 
+function resolveConcreteWorkspaceTarget(depDir: string, cleaned: string): string | undefined {
+	const candidate = resolve(depDir, cleaned)
+	if (TS_CODE_TARGET_RE.test(cleaned) || DTS_FILE_RE.test(cleaned)) {
+		return isRegularFile(candidate) ? candidate : undefined
+	}
+	if (/\.mjs$/i.test(cleaned)) {
+		const stem = candidate.slice(0, -4)
+		for (const ext of ['.d.mts', '.d.ts']) {
+			if (isRegularFile(`${stem}${ext}`)) return `${stem}${ext}`
+		}
+		return undefined
+	}
+	if (/\.cjs$/i.test(cleaned)) {
+		const stem = candidate.slice(0, -4)
+		for (const ext of ['.d.cts', '.d.ts']) {
+			if (isRegularFile(`${stem}${ext}`)) return `${stem}${ext}`
+		}
+		return undefined
+	}
+	if (/\.jsx?$/i.test(cleaned)) {
+		const stem = candidate.replace(/\.jsx?$/i, '')
+		if (isRegularFile(`${stem}.d.ts`)) return `${stem}.d.ts`
+		return undefined
+	}
+	return undefined
+}
+
 async function hashWorkspacePackageTypes(
 	depDir: string,
 	depPkg: Record<string, unknown>,
@@ -697,13 +751,10 @@ async function hashWorkspacePackageTypes(
 		if (!cleaned || cleaned.startsWith('..') || cleaned === 'package.json') continue
 		const segments = cleaned.split('/').filter(Boolean)
 		if (segments.length === 0) continue
-		if (segments.length === 1) {
-			if (!/[*?[]/.test(segments[0]!)) {
-				const candidate = resolve(depDir, segments[0]!)
-				if (TS_SOURCE_EXT_RE.test(candidate) || DTS_FILE_RE.test(candidate)) {
-					exactFiles.add(candidate)
-				}
-			}
+		// Resolve concrete file exports directly without readdir() on sibling dist/ subdirs.
+		if (!/[*?[]/.test(cleaned)) {
+			const exact = resolveConcreteWorkspaceTarget(depDir, cleaned)
+			if (exact) exactFiles.add(exact)
 			continue
 		}
 		const topDir = segments[0]!
@@ -720,7 +771,7 @@ async function hashWorkspacePackageTypes(
 		dirModes.set(topDir, existing === 'source' || isTsSource ? 'source' : 'dts')
 	}
 
-	if (!dirModes.has('dist') && isDirectoryPath(resolve(depDir, 'dist'))) {
+	if (exactFiles.size === 0 && dirModes.size === 0 && isDirectoryPath(resolve(depDir, 'dist'))) {
 		dirModes.set('dist', 'dts')
 	}
 
@@ -731,7 +782,14 @@ async function hashWorkspacePackageTypes(
 		const files = await new fdir()
 			.withFullPaths()
 			.exclude(
-				(dirName) => dirName === 'node_modules' || dirName === '.git' || dirName === '.pluxel',
+				(dirName) =>
+					dirName === 'node_modules' ||
+					dirName === '.git' ||
+					dirName === '.pluxel' ||
+					dirName === 'public' ||
+					dirName === 'workbench' ||
+					dirName === '@mf-types' ||
+					dirName === 'assets',
 			)
 			.crawl(targetDir)
 			.withPromise()
@@ -762,7 +820,7 @@ async function hashWorkspacePackageTypes(
 		if (!(await scanDir(subDir, mode))) return undefined
 	}
 
-	const existingExactFiles = [...exactFiles].filter(isRegularFile).sort()
+	const existingExactFiles = [...exactFiles].sort()
 	if (existingExactFiles.length > 0) {
 		const closure = await hashSourceClosure(
 			existingExactFiles,
@@ -806,15 +864,28 @@ function resolveDependencyPackageJson(
 function collectDeclaredDependencyNames(
 	pkg: Record<string, unknown>,
 	includeDev: boolean,
+	referencedDevPackages?: ReadonlySet<string>,
 ): string[] {
-	const fields = includeDev
-		? (['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies'] as const)
-		: (['dependencies', 'peerDependencies', 'optionalDependencies'] as const)
+	const runtimeFields = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const
 	const names = new Set<string>()
-	for (const field of fields) {
+	for (const field of runtimeFields) {
 		const record = pkg[field]
 		if (!record || typeof record !== 'object') continue
 		for (const name of Object.keys(record as Record<string, unknown>)) names.add(name)
+	}
+	if (includeDev) {
+		const devRecord = pkg.devDependencies
+		if (devRecord && typeof devRecord === 'object') {
+			for (const name of Object.keys(devRecord as Record<string, unknown>)) {
+				if (
+					!referencedDevPackages ||
+					referencedDevPackages.has(name) ||
+					name.startsWith('@types/')
+				) {
+					names.add(name)
+				}
+			}
+		}
 	}
 	return [...names].sort()
 }
@@ -952,6 +1023,7 @@ async function collectDependencyFingerprint(
 	rootPackageJsonPath: string,
 	rootPkg: Record<string, unknown>,
 	activeConditions: ReadonlySet<string>,
+	referencedDevPackages?: ReadonlySet<string>,
 ): Promise<Array<unknown> | undefined> {
 	const visitedRealPkgPaths = new Set<string>()
 	try {
@@ -969,7 +1041,11 @@ async function collectDependencyFingerprint(
 
 	while (queue.length > 0) {
 		const current = queue.shift()!
-		const depNames = collectDeclaredDependencyNames(current.pkg, current.includeDev)
+		const depNames = collectDeclaredDependencyNames(
+			current.pkg,
+			current.includeDev,
+			current.includeDev ? referencedDevPackages : undefined,
+		)
 		const toInspect: Array<{ depName: string; realPkgPath: string }> = []
 
 		for (const depName of depNames) {
@@ -1266,14 +1342,29 @@ export async function preparePluginDtsCache(
 	if (!initialSourceFiles) return undefined
 
 	const activeConditions = activeTsconfigExportConditions(tsconfig)
-	const [sourceClosure, dependencyFingerprint, lockfileFingerprint, ambientTypesFingerprint] =
-		await Promise.all([
-			hashSourceClosure(initialSourceFiles, root, resolved.outDir, tsconfig, pkg.imports),
-			collectDependencyFingerprint(root, packageJsonPath, pkg, activeConditions),
-			collectLockfileFingerprint(root),
-			collectAmbientTypesFingerprint(root, tsconfig),
-		])
-	if (!sourceClosure || !dependencyFingerprint) return undefined
+	const [sourceClosure, lockfileFingerprint, ambientTypesFingerprint] = await Promise.all([
+		hashSourceClosure(initialSourceFiles, root, resolved.outDir, tsconfig, pkg.imports),
+		collectLockfileFingerprint(root),
+		collectAmbientTypesFingerprint(root, tsconfig),
+	])
+	if (!sourceClosure) return undefined
+	const referencedDevPackages = new Set(sourceClosure.barePackages)
+	if (Array.isArray(tsconfig.compilerOptions.types)) {
+		for (const item of tsconfig.compilerOptions.types) {
+			if (typeof item === 'string') {
+				referencedDevPackages.add(item)
+				referencedDevPackages.add(`@types/${item}`)
+			}
+		}
+	}
+	const dependencyFingerprint = await collectDependencyFingerprint(
+		root,
+		packageJsonPath,
+		pkg,
+		activeConditions,
+		referencedDevPackages,
+	)
+	if (!dependencyFingerprint) return undefined
 	const { sourceSet, sourceDigests } = sourceClosure
 	const canonicalSourceSet = new Set<string>(sourceSet)
 	for (const filePath of sourceSet) {

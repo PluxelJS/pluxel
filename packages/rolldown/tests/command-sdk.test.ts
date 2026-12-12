@@ -254,11 +254,17 @@ it('terminates a static contract evaluation that leaves an open handle', async (
 		const bundle = await rolldown({
 			cwd: temporary,
 			input: resolve(temporary, 'entry.mjs'),
-			plugins: [createCommandSdkPlugin({ root: temporary, entry: 'contract.ts' })],
+			plugins: [
+				createCommandSdkPlugin({
+					root: temporary,
+					entry: 'contract.ts',
+					evaluationTimeoutMs: 500,
+				}),
+			],
 		})
 		try {
 			await expect(bundle.generate({ format: 'esm' })).rejects.toThrow(
-				/timed out after 15s.*open handle/i,
+				/timed out after 500ms.*open handle/i,
 			)
 		} finally {
 			await bundle.close()

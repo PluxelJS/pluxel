@@ -6,17 +6,50 @@ export default defineConfig({
 	pack: packConfig,
 	run: {
 		tasks: repositoryTasks({
-			'check-tests': {
-				command: 'vp test run',
+			'check-tests-unit': {
+				command: 'vp test run --project unit',
 				dependsOn: [
 					'compile',
-					{
-						task: 'compile',
-						from: ['dependencies', 'devDependencies', 'peerDependencies'],
-					},
+					'@pluxel/core#compile',
+					'@pluxel/host#compile',
+					'valibot-form#compile',
+					'@pluxel/test#compile',
+				],
+				cache: { output: [] },
+			},
+			'check-tests-core': {
+				command: 'vp test run --project integration-core',
+				dependsOn: [
+					'compile',
+					'@pluxel/core#compile',
+					'@pluxel/host#compile',
+					'@pluxel/host-vite#compile',
+					'@pluxel/commands#compile',
+					'@pluxel/services#compile',
+					'@pluxel/agent-sdk#compile',
+					'valibot-form#compile',
+					'@pluxel/test#compile',
 				],
 				// Container bind mounts must see the caller's temporary directory too.
-				cache: { env: ['PLUXEL_HEADLESS_IMAGE', 'TMPDIR'] },
+				cache: { env: ['PLUXEL_HEADLESS_IMAGE', 'TMPDIR'], output: [] },
+			},
+			'check-tests-workbench': {
+				command: 'vp test run --project integration-workbench',
+				dependsOn: [
+					'compile',
+					'@pluxel/core#compile',
+					'@pluxel/host#compile',
+					'@pluxel/commands#compile',
+					'@pluxel/services#compile',
+					'@pluxel/workbench#compile',
+					'@pluxel/test#compile',
+				],
+				cache: { output: [] },
+			},
+			'check-tests': {
+				command: [],
+				dependsOn: ['check-tests-unit', 'check-tests-core', 'check-tests-workbench'],
+				cache: false,
 			},
 			compile: {
 				command: 'vp pack',

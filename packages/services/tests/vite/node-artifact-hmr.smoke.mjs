@@ -217,7 +217,9 @@ try {
 	await observe(messages, '{"label":"second"}')
 	const appliedSecond = await action('apply')
 	assert.equal(appliedSecond.state, 'succeeded')
-	const second = await readWorker('second:one', 'before')
+	assert.equal(state.starts.length, 2)
+	const second = state.starts[1]
+	assert.equal(state.outputs.at(-1), 'second:one')
 	assert.notEqual(second, first)
 
 	await observe(messages, '{"label":')
@@ -264,7 +266,8 @@ try {
 	assert.equal(result.state, 'succeeded', JSON.stringify(result))
 	assert.equal(result.value.hmr.mode, 'paused')
 	assert.deepEqual(result.value.hmr.pending, { files: 0, full: false })
-	assert.equal(await readWorker('final:two', 'after'), state.starts[2])
+	assert.equal(state.outputs.at(-1), 'final:two')
+	assert.equal(state.starts.length, 3)
 	assert.equal(await count(), 3)
 
 	// Prepared bytes can be reused when settling a failed consumer is retried.

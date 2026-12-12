@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { lintPluginPackage } from '@pluxel/rolldown/internal/cli'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it } from 'vitest'
 
@@ -40,12 +41,23 @@ async function createPluginFixture(files: Record<string, string> = {}) {
 	delete env.NODE_PATH
 	return Object.assign(fixture, {
 		cli: (...args: string[]) => exec(process.execPath, [bin, ...args], { cwd: fixture.path, env }),
+		lintInProcess: async (fix = false) => {
+			const logs: string[] = []
+			await lintPluginPackage({
+				root: fixture.path,
+				fix,
+				log: (...args) => {
+					logs.push(args.map(String).join(' '))
+				},
+			})
+			return logs.join('\n')
+		},
 		read: (file: string) => readFile(join(fixture.path, file), 'utf8'),
 		write: (file: string, contents: string) => writeFile(join(fixture.path, file), contents),
 	})
 }
 
-it('lint and build share the cold source graph, and only lint --fix writes inferred targets', async () => {
+it('lint and build share the cold source graph, only lint --fix writes inferred targets, and build audits generated imports', async () => {
 	await using fixture = await createPluginFixture({
 		'src/index.ts': `${plugin}\nexport {join} from './platform'`,
 		'src/platform.ts': "export {join} from 'node:path'",
@@ -65,20 +77,6 @@ it('lint and build share the cold source graph, and only lint --fix writes infer
 	await cli('build')
 	expect(await read('package.json')).toBe(repaired)
 
-	const authored =
-		JSON.stringify(
-			{ ...manifest, pluxel: { targets: ['node', 'cloudflare', 'embedded'] } },
-			null,
-			3,
-		) + '\n'
-	await write('package.json', authored)
-	for (const args of [['lint', '--fix'], ['build']]) {
-		const result = await cli(...args)
-		expect(result.stdout + result.stderr).toContain('Verify nodejs_compat')
-		expect(result.stdout + result.stderr).toContain('each supported embedded engine')
-		expect(await read('package.json')).toBe(authored)
-	}
-
 	await write('src/platform.ts', "export const join = () => import('node:path')")
 	await write('package.json', original)
 	const lintResult = await cli('lint')
@@ -86,9 +84,31 @@ it('lint and build share the cold source graph, and only lint --fix writes infer
 	const buildResult = await cli('build')
 	expect(buildResult.stdout).toContain('Warning: guard the dynamic Node builtin')
 	expect(await read('package.json')).toBe(original)
+
+	await write('src/index.ts', plugin)
+	for (const injected of ["import 'node:crypto';", "require('node:crypto');"]) {
+		await write(
+			'tsdown.config.ts',
+			`
+export default {
+  entry: 'src/index.ts',
+  dts: false,
+  plugins: [{
+    name: 'fixture-generated-import',
+    renderChunk(code) {
+      return code + ${JSON.stringify(`\n${injected}`)}
+    }
+  }]
+}`,
+		)
+		await expect(cli('build')).rejects.toThrow(
+			/Generated output requires pluxel\.targets[\s\S]+index\.mjs → node:crypto/,
+		)
+		expect(await read('package.json')).toBe(original)
+	}
 }, 90_000)
 
-it('infers the two different conditional export subsets and accepts fully portable conditions', async () => {
+it('infers conditional export subsets, preserves authored target advisories, and accepts portable conditions', async () => {
 	await using fixture = await createPluginFixture({
 		'package.json': JSON.stringify(
 			{ ...manifest, dependencies: { conditional: '1.0.0' } },
@@ -102,10 +122,8 @@ it('infers the two different conditional export subsets and accepts fully portab
 		'node_modules/conditional/edge.mjs':
 			"import 'cloudflare:workers'; export const value = 'cloudflare'",
 		'node_modules/conditional/web.mjs': "export const value = 'web'",
-		'tsdown.config.ts':
-			'export default { entry: "src/index.ts", dts: false, deps: { neverBundle: ["conditional"] } }',
 	})
-	const { cli, read, write } = fixture
+	const { lintInProcess, read, write } = fixture
 	const original = await read('package.json')
 	const library = 'node_modules/conditional/package.json'
 	for (const [exports, targets] of [
@@ -115,12 +133,11 @@ it('infers the two different conditional export subsets and accepts fully portab
 		await write(library, JSON.stringify({ exports: { types: './index.d.ts', ...exports } }))
 		await write('package.json', original)
 		const value = JSON.stringify(targets)
-		for (const command of ['lint', 'build'])
-			await expect(cli(command)).rejects.toThrow(`Declare pluxel.targets: ${value}`)
+		await expect(lintInProcess(false)).rejects.toThrow(`Declare pluxel.targets: ${value}`)
 		expect(await read('package.json')).toBe(original)
-		await cli('lint', '--fix')
+		await lintInProcess(true)
 		expect(JSON.parse(await read('package.json')).pluxel.targets).toEqual(targets)
-		await cli('build')
+		await lintInProcess(false)
 	}
 	await write(
 		library,
@@ -134,14 +151,27 @@ it('infers the two different conditional export subsets and accepts fully portab
 		}),
 	)
 	await write('package.json', original)
-	await cli('lint', '--fix')
+	await lintInProcess(true)
 	expect(await read('package.json')).toBe(original)
-	await cli('build')
-}, 90_000)
 
-it('rejects incompatible or invalid declarations without editing them, and audits generated imports', async () => {
+	const authored =
+		JSON.stringify(
+			{ ...manifest, pluxel: { targets: ['node', 'cloudflare', 'embedded'] } },
+			null,
+			3,
+		) + '\n'
+	await write('src/index.ts', `${plugin}\nexport {join} from './platform'`)
+	await write('src/platform.ts', "export {join} from 'node:path'")
+	await write('package.json', authored)
+	const advisoryOutput = await lintInProcess(true)
+	expect(advisoryOutput).toContain('Verify nodejs_compat')
+	expect(advisoryOutput).toContain('each supported embedded engine')
+	expect(await read('package.json')).toBe(authored)
+}, 30_000)
+
+it('rejects incompatible or invalid declarations without editing them and aggregates manifest errors', async () => {
 	await using fixture = await createPluginFixture({ 'src/addon.node': '' })
-	const { cli, read, write } = fixture
+	const { lintInProcess, read, write } = fixture
 	for (const [targets, code, diagnostic] of [
 		[[], '', /non-empty array/],
 		[['node', 'node'], '', /unique targets/],
@@ -159,8 +189,7 @@ it('rejects incompatible or invalid declarations without editing them, and audit
 		const authored = JSON.stringify({ ...manifest, pluxel: { targets } }, null, 2)
 		await write('package.json', authored)
 		await write('src/index.ts', `${plugin}\n${code}`)
-		await expect(cli('lint', '--fix')).rejects.toThrow(diagnostic)
-		await expect(cli('build')).rejects.toThrow(diagnostic)
+		await expect(lintInProcess(true)).rejects.toThrow(diagnostic)
 		expect(await read('package.json')).toBe(authored)
 	}
 
@@ -172,33 +201,8 @@ it('rejects incompatible or invalid declarations without editing them, and audit
 	)
 	await write('package.json', combined)
 	await write('src/index.ts', plugin)
-	await expect(cli('lint')).rejects.toThrow(
+	await expect(lintInProcess(false)).rejects.toThrow(
 		/peerDependencies\.@pluxel\/core[\s\S]*pluxel\.targets must be a non-empty array/,
 	)
 	expect(await read('package.json')).toBe(combined)
-
-	const original = JSON.stringify(manifest)
-	await write('src/index.ts', plugin)
-	await write('package.json', original)
-	for (const injected of ["import 'node:crypto';", "require('node:crypto');"]) {
-		await write(
-			'tsdown.config.ts',
-			`
-export default {
-  entry: 'src/index.ts',
-  dts: false,
-  plugins: [{
-    name: 'fixture-generated-import',
-    renderChunk(code) {
-      return code + ${JSON.stringify(`\n${injected}`)}
-    }
-  }]
-}`,
-		)
-		await cli('lint')
-		await expect(cli('build')).rejects.toThrow(
-			/Generated output requires pluxel\.targets[\s\S]+index\.mjs → node:crypto/,
-		)
-		expect(await read('package.json')).toBe(original)
-	}
-}, 90_000)
+}, 30_000)

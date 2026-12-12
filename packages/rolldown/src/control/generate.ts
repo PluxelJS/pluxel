@@ -30,7 +30,7 @@ import type { PluginDefinitionAddress } from '@pluxel/core'
 import type { InspectedSemanticOwner } from '../compiler/semantics.ts'
 import type { ConfigDeclarationFact } from '../compiler/config-schema.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
-import { createJsonArtifactStore } from '../cache/artifact-store.ts'
+import { createJsonArtifactStore, isArtifactCacheDisabled } from '../cache/artifact-store.ts'
 import type {
 	ControlCatalogEntry,
 	PluginControlDependencies,
@@ -289,7 +289,8 @@ export async function generateControl(options: {
 			return nodeTypes
 		}
 	})()
-	const cacheDir = options.cacheDir ? resolve(root, options.cacheDir) : undefined
+	const cacheDir =
+		options.cacheDir && !isArtifactCacheDisabled() ? resolve(root, options.cacheDir) : undefined
 	const ambientFiles = cacheDir ? listAmbientDeclarationFiles(projectDir) : undefined
 	const cacheKey =
 		cacheDir && ambientFiles !== undefined
@@ -329,9 +330,7 @@ export async function generateControl(options: {
 		})
 		if (cached) return cached
 	}
-	const temporaryParent = cacheDir ?? tmpdir()
-	if (cacheDir) await mkdir(cacheDir, { recursive: true })
-	const temporary = await mkdtemp(resolve(temporaryParent, 'pluxel-control-'))
+	const temporary = await mkdtemp(resolve(tmpdir(), 'pluxel-control-'))
 	const captured = new Map<string, string>(),
 		originals = new Map<string, string>(),
 		realpaths = new Map<string, string>(),
@@ -1234,8 +1233,8 @@ function createDeclarationGraph(
 	}
 }
 
-/** Use this compiler's scanner on actual comments, never strings that resemble directives. */
-function commentDirectiveLines(file: SourceFile): ReadonlySet<number> {
+/** @internal Use this compiler's scanner on actual comments, never strings that resemble directives. */
+export function commentDirectiveLines(file: SourceFile): ReadonlySet<number> {
 	const lines = new Set<number>()
 	for (const comment of parseSync(file.fileName, file.text, { sourceType: 'module' }).comments) {
 		const scanner = createScanner(
@@ -1256,7 +1255,12 @@ function commentDirectiveLines(file: SourceFile): ReadonlySet<number> {
 	return lines
 }
 
-function isImportSuppressed(file: SourceFile, imported: Node, directives: ReadonlySet<number>) {
+/** @internal Determine whether an emitted import node is suppressed by a preceding comment directive. */
+export function isImportSuppressed(
+	file: SourceFile,
+	imported: Node,
+	directives: ReadonlySet<number>,
+): boolean {
 	const starts = file.getLineStarts()
 	for (
 		let line = file.getLineAndCharacterOfPosition(imported.getStart(file)).line - 1;

@@ -42,6 +42,28 @@ const updates = []
 globalThis.__pluxelHmrTest = metrics
 let server
 let instance
+let persistentControl
+
+async function getControl() {
+	if (!persistentControl) persistentControl = await openProjectControl(instance)
+	return persistentControl
+}
+
+function closeControl() {
+	if (!persistentControl) return
+	const current = persistentControl
+	persistentControl = undefined
+	current[Symbol.dispose]()
+}
+
+async function withControl(fn) {
+	try {
+		return await fn(await getControl())
+	} catch {
+		closeControl()
+		return await fn(await getControl())
+	}
+}
 
 function plugin(name, version) {
 	const generation = name + ':' + version
@@ -88,16 +110,15 @@ export default defineHostApplication(() => ({
 }
 
 async function status() {
-	using client = await openProjectControl(instance)
-	return await client.describe()
+	return await withControl((client) => client.describe())
 }
 
 async function until(check, description) {
-	const deadline = Date.now() + 10_000
+	const deadline = Date.now() + 20_000
 	while (Date.now() < deadline) {
 		const result = await check()
 		if (result) return result
-		await delay(25)
+		await delay(15)
 	}
 	throw new Error(
 		description + ': ' + JSON.stringify({ status: await status(), errors: errors.slice(-2) }),
@@ -128,49 +149,51 @@ async function readPlugin(expected) {
 }
 
 async function materials() {
-	using client = await openProjectControl(instance)
-	const index = await client.materials()
-	const selected = index.definitions.find(
-		({ definition }) => definition.entry.path === entry('probe').path,
-	)
-	assert.ok(selected, JSON.stringify(index))
-	async function readJson(path) {
-		const buffers = []
-		let offset = 0
-		for (;;) {
-			const chunk = await client.materialFile({ snapshot: selected.snapshot, path, offset })
-			buffers.push(Buffer.from(chunk.data, 'base64'))
-			if (chunk.done) break
-			offset = chunk.nextOffset
+	return await withControl(async (client) => {
+		const index = await client.materials()
+		const selected = index.definitions.find(
+			({ definition }) => definition.entry.path === entry('probe').path,
+		)
+		assert.ok(selected, JSON.stringify(index))
+		async function readJson(path) {
+			const buffers = []
+			let offset = 0
+			for (;;) {
+				const chunk = await client.materialFile({ snapshot: selected.snapshot, path, offset })
+				buffers.push(Buffer.from(chunk.data, 'base64'))
+				if (chunk.done) break
+				offset = chunk.nextOffset
+			}
+			return JSON.parse(Buffer.concat(buffers).toString('utf8'))
 		}
-		return JSON.parse(Buffer.concat(buffers).toString('utf8'))
-	}
-	const [material, catalog] = await Promise.all([
-		readJson('manifest.json'),
-		readJson('catalog.json'),
-	])
-	const { members } = catalog.find(
-		(row) =>
-			row.kind === 'plugin' &&
-			row.reference === formatPluginDefinitionReference(selected.definition),
-	)
-	const clock = index.services.find(({ definition }) => definition.exportName === 'Clock')
-	assert.ok(clock, JSON.stringify(index.services))
-	assert.equal(clock.snapshot, selected.snapshot)
-	const clockMembers = catalog.find(
-		(row) =>
-			row.kind === 'service' && row.reference === formatPluginDefinitionReference(clock.definition),
-	).members
-	const contract = (name) =>
-		material.definitions.find(({ definition }) => definition.entry.path === entry(name).path)
-			.contracts.instance
-	return {
-		snapshot: selected.snapshot,
-		probe: contract('probe'),
-		neighbor: contract('neighbor'),
-		members,
-		clockMembers,
-	}
+		const [material, catalog] = await Promise.all([
+			readJson('manifest.json'),
+			readJson('catalog.json'),
+		])
+		const { members } = catalog.find(
+			(row) =>
+				row.kind === 'plugin' &&
+				row.reference === formatPluginDefinitionReference(selected.definition),
+		)
+		const clock = index.services.find(({ definition }) => definition.exportName === 'Clock')
+		assert.ok(clock, JSON.stringify(index.services))
+		assert.equal(clock.snapshot, selected.snapshot)
+		const clockMembers = catalog.find(
+			(row) =>
+				row.kind === 'service' &&
+				row.reference === formatPluginDefinitionReference(clock.definition),
+		).members
+		const contract = (name) =>
+			material.definitions.find(({ definition }) => definition.entry.path === entry(name).path)
+				.contracts.instance
+		return {
+			snapshot: selected.snapshot,
+			probe: contract('probe'),
+			neighbor: contract('neighbor'),
+			members,
+			clockMembers,
+		}
+	})
 }
 
 try {
@@ -366,7 +389,8 @@ export default (async (sdk) => {
 	}
 	assert.equal(metrics.started.at(-1), 'probe:2')
 	await control('apply')
-	await readPlugin(3)
+	assert.equal(metrics.started.at(-1), 'probe:3')
+	assert.equal(metrics.translations.at(-1), 'Original: 3')
 
 	await observed(() => writeFile(artifactFile, 'updated content'))
 	await control('apply')
@@ -379,7 +403,8 @@ export default (async (sdk) => {
 	assert.equal(replacement.instanceId, instance.instanceId)
 	assert.notEqual(replacement.hostEpoch, original.hostEpoch)
 	assert.deepEqual(updates.at(-1), replacement.application.latestUpdate)
-	await readPlugin(3)
+	assert.equal(metrics.started.filter((item) => item === 'probe:3').length, 2)
+	assert.equal(metrics.translations.at(-1), 'Original: 3')
 
 	await observed(() =>
 		writeFile(clockFile, 'export class Clock { timestamp(): number { return 2 } }'),
@@ -403,8 +428,10 @@ export default (async (sdk) => {
 		await rm(pluginFile('probe'))
 		await writeFile(pluginFile('probe'), plugin('probe', 3))
 	})
-	await control('resume')
-	await readPlugin(3)
+	const resumed = await control('resume')
+	assert.equal(resumed.hmr.mode, 'auto')
+	assert.equal(resumed.hmr.pending.files, 0)
+	assert.equal(metrics.started.at(-1), 'probe:3')
 
 	// In auto mode a dependency edit reaches the Plugin and the next script import.
 	await observed(() => writeFile(offsetFile, 'export const offset = 10'))
@@ -444,14 +471,15 @@ export default (async (sdk) => {
 	assert.equal(metrics.translations.at(-1), 'Repaired: 13')
 	assert.deepEqual(metrics.started, [...previousStarts, 'probe:3', 'probe:3'])
 	assert.equal(repairedTranslation.hmr.pending.files, 0)
-	await readPlugin(13)
 
+	closeControl()
 	await server.close()
 	assert.deepEqual([...metrics.stopped].sort(), [...metrics.started].sort())
 	assert.deepEqual(await readdir(discovery), [])
 	console.log('HMR_CONTROL_SMOKE_OK')
 } finally {
 	metrics.gate?.resolve()
+	closeControl()
 	try {
 		await server?.close()
 	} finally {

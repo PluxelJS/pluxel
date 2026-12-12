@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { pluginDefinitionIndexKey, type PluginConstructor, type RootContext } from '@pluxel/core'
 import {
 	readLoadedPluginModule,
@@ -34,6 +36,7 @@ export async function prepareHostPluginControls(options: {
 	plugins: readonly PluginConstructor[]
 	semantics: HostVitePipeline['semantics']
 	previous: HostPluginControls
+	analyzeSources?: boolean
 }): Promise<HostPluginControls> {
 	const selected = new Set(
 		options.plugins.map((plugin) => pluginDefinitionIndexKey(plugin.address())),
@@ -54,15 +57,9 @@ export async function prepareHostPluginControls(options: {
 		const loaded = readLoadedPluginModule(plugin)
 		if (loaded) metadata.set(pluginDefinitionIndexKey(plugin.address()), loaded.control)
 	}
-	if (allSources.length === 0)
+	if (options.analyzeSources === false || allSources.length === 0)
 		return { metadata, dependencies: new Set(), owners: new Map(), implementations }
 	try {
-		const generation = await generatePluginControl({
-			root: options.server.config.root,
-			definitions: sources,
-			services,
-			sources: options.semantics.sourceContents(),
-		})
 		// Directory/file sources are independent ModuleRunner roots. Their constructors need
 		// the same evidence as Plugins imported directly by the application factory.
 		const evaluated = new Map<string, string>()
@@ -73,6 +70,21 @@ export async function prepareHostPluginControls(options: {
 				evaluated.set(path, content)
 			}
 		}
+		for (const source of allSources) {
+			const actual = evaluated.get(normalizePath(source.moduleId))
+			const disk = await readFile(source.moduleId, 'utf8').catch((): undefined => undefined)
+			if (actual === undefined || disk === undefined || actual !== disk)
+				throw new Error(
+					`source_changed: evaluated Plugin input cannot be matched: ${source.moduleId}`,
+				)
+		}
+		const generation = await generatePluginControl({
+			root: options.server.config.root,
+			definitions: sources,
+			services,
+			sources: options.semantics.sourceContents(),
+			cacheDir: resolve(options.server.config.cacheDir, 'pluxel-control'),
+		})
 		const hash = (content: string) => createHash('sha256').update(content).digest('hex')
 		for (const source of allSources) {
 			const actual = evaluated.get(normalizePath(source.moduleId))

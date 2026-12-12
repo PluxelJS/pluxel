@@ -4,12 +4,33 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { lintPluginPackage, lintWorkspace } from '@pluxel/rolldown/internal/cli'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it } from 'vitest'
 
 const exec = promisify(execFile)
 const bin = fileURLToPath(new URL('../bin/pluxel.mjs', import.meta.url))
 const toolchain = dirname(createRequire(import.meta.url).resolve('@pluxel/rolldown/package.json'))
+
+async function runLintPackage(root: string, fix = false) {
+	const logs: string[] = []
+	await lintPluginPackage({
+		root,
+		fix,
+		log: (...args) => {
+			logs.push(args.map(String).join(' '))
+		},
+	})
+	return logs.join('\n')
+}
+
+async function runLintWorkspace(root: string, fix = false) {
+	const logs: string[] = []
+	const checked = await lintWorkspace(root, fix, (...args) => {
+		logs.push(args.map(String).join(' '))
+	})
+	return { checked, output: logs.join('\n') }
+}
 
 it('checks, fixes and rechecks the authored package through the CLI, without building it', async () => {
 	const source = `import { BasePlugin, definePluginRef } from '@pluxel/core'
@@ -131,7 +152,7 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		},
 	})
 	await lint()
-	await lint('--fix')
+	await runLintPackage(root, true)
 	expect(await read('package.json')).toBe(fixed)
 	expect(await read('lib/index.ts')).toBe(fixedSource)
 	expect(await readdir(root)).not.toContain('dist')
@@ -146,8 +167,10 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 		2,
 	)
 	await writeFile(join(root, 'package.json'), ambiguous)
-	await expect(lint()).rejects.toThrow(/peerDependencies\.@fixture\/extra/)
-	await expect(lint('--fix')).rejects.toThrow(/Declare a compatible peer range explicitly/)
+	await expect(runLintPackage(root, false)).rejects.toThrow(/peerDependencies\.@fixture\/extra/)
+	await expect(runLintPackage(root, true)).rejects.toThrow(
+		/Declare a compatible peer range explicitly/,
+	)
 	expect(await read('package.json')).toBe(ambiguous)
 
 	for (const invalid of [
@@ -162,7 +185,9 @@ export class Child extends PluginPart { constructor(readonly dep: Required) { su
 	]) {
 		const input = JSON.stringify(invalid)
 		await writeFile(join(root, 'package.json'), input)
-		await expect(lint('--fix')).rejects.toThrow(/Declare a compatible peer range explicitly/)
+		await expect(runLintPackage(root, true)).rejects.toThrow(
+			/Declare a compatible peer range explicitly/,
+		)
 		expect(await read('package.json')).toBe(input)
 	}
 }, 60_000)
@@ -181,10 +206,6 @@ it('validates the required Core peer and control export ownership without evalua
 			"import { BasePlugin, Plugin } from '@pluxel/core'; @Plugin() export class P extends BasePlugin {}",
 	})
 	const root = tree.path
-	const scope = join(root, 'node_modules/@pluxel')
-	await mkdir(scope, { recursive: true })
-	await symlink(toolchain, join(scope, 'rolldown'))
-	const lint = (...args: string[]) => exec(process.execPath, [bin, 'lint', ...args], { cwd: root })
 	const read = (path: string) => readFile(join(root, path), 'utf8')
 	for (const field of ['exports', 'publishConfig.exports']) {
 		const collision = { ...canonical.exports, './control': './owned.mjs' }
@@ -194,7 +215,9 @@ it('validates the required Core peer and control export ownership without evalua
 				: { ...canonical, publishConfig: { exports: collision } }
 		const input = JSON.stringify(pkg)
 		await writeFile(join(root, 'package.json'), input)
-		await expect(lint('--fix')).rejects.toThrow(`${field}['./control'] belongs to the author`)
+		await expect(runLintPackage(root, true)).rejects.toThrow(
+			`${field}['./control'] belongs to the author`,
+		)
 		expect(await read('package.json')).toBe(input)
 	}
 	// The output directory can come from executable build configuration. Lint only reads declarations.
@@ -212,22 +235,24 @@ it('validates the required Core peer and control export ownership without evalua
 		exports: { ...canonical.exports, './control': customControl },
 	})
 	await writeFile(join(root, 'package.json'), custom)
-	await lint()
+	await runLintPackage(root, false)
 	expect(await read('package.json')).toBe(custom)
 	const invalidMarker = JSON.stringify({
 		...canonical,
 		pluxel: { control: './author/manifest.json' },
 	})
 	await writeFile(join(root, 'package.json'), invalidMarker)
-	await expect(lint('--fix')).rejects.toThrow(/pluxel.control must name the generated control/)
+	await expect(runLintPackage(root, true)).rejects.toThrow(
+		/pluxel.control must name the generated control/,
+	)
 	expect(await read('package.json')).toBe(invalidMarker)
 	const { '@pluxel/core': _peer, ...peers } = canonical.peerDependencies
 	const { '@pluxel/core': _install, ...dev } = canonical.devDependencies
 	const noCore = JSON.stringify({ ...canonical, peerDependencies: peers, devDependencies: dev })
 	await writeFile(join(root, 'package.json'), noCore)
-	await expect(lint('--fix')).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
+	await expect(runLintPackage(root, true)).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
 	expect(await read('package.json')).toBe(noCore)
-}, 60_000)
+}, 30_000)
 
 it('discovers public Plugins across actual workspace members and fixes an unmarked re-export', async () => {
 	const flawed =
@@ -265,8 +290,8 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 	await expect(lint()).rejects.toThrow(/plugin-base-class-requires-plugin-registration/)
 	const repaired = await lint('--fix')
 	expect(repaired.stdout).toContain('Verified 1 package')
-	const clean = await lint()
-	expect(clean.stdout).toContain('Verified 1 package')
+	const verifiedAfterFix = await runLintWorkspace(tree.path, false)
+	expect(verifiedAfterFix.checked).toBe(1)
 	expect(await readFile(join(tree.path, 'features/enabled/lib/plugin.ts'), 'utf8')).toContain(
 		'@Plugin()',
 	)
@@ -279,9 +304,9 @@ it('discovers public Plugins across actual workspace members and fixes an unmark
 	])
 		expect(await readFile(join(tree.path, path), 'utf8')).toBe(flawed)
 	await writeFile(join(tree.path, 'pnpm-workspace.yaml'), "packages: ['lib', 'bundle']")
-	const empty = await lint('--fix')
-	expect(empty.stdout).toContain('Verified 0 packages')
-}, 60000)
+	const verifiedEmpty = await runLintWorkspace(tree.path, true)
+	expect(verifiedEmpty.checked).toBe(0)
+}, 60_000)
 
 it('checks and repairs application packages using their lint groups', async () => {
 	const logging = "logger.error('failed', { reason: error })\n"
@@ -312,20 +337,15 @@ it('checks and repairs application packages using their lint groups', async () =
 		}),
 		'framework/index.ts': logging,
 	})
-	const scope = join(tree.path, 'node_modules/@pluxel')
-	await mkdir(scope, { recursive: true })
-	await symlink(toolchain, join(scope, 'rolldown'))
 	const hostSource = join(tree.path, 'applications/host/app.ts')
 	const optOutSource = join(tree.path, 'applications/opt-out/app.ts')
-	const lint = (...args: string[]) =>
-		exec(process.execPath, [bin, 'lint', '--workspace', ...args], { cwd: tree.path })
 
-	await expect(lint()).rejects.toThrow(
+	await expect(runLintWorkspace(tree.path, false)).rejects.toThrow(
 		/host[\\/]app\.ts.*log-canonical-error-prop[\s\S]*opt-out[\\/]app\.ts.*plugin-base-class-requires-plugin-registration/,
 	)
 	expect(await readFile(hostSource, 'utf8')).toBe(logging)
-	const { stdout } = await lint('--fix')
-	expect(stdout).toContain('Verified 2 packages')
+	const { checked } = await runLintWorkspace(tree.path, true)
+	expect(checked).toBe(2)
 	expect(await readFile(hostSource, 'utf8')).toBe("logger.error('failed', { error: error })\n")
 	const fixedOptOut = await readFile(optOutSource, 'utf8')
 	expect(fixedOptOut).toContain('@Plugin()')
@@ -333,11 +353,11 @@ it('checks and repairs application packages using their lint groups', async () =
 	expect(await readFile(join(tree.path, 'applications/host/package.json'), 'utf8')).toBe(host)
 	expect(await readFile(join(tree.path, 'applications/opt-out/package.json'), 'utf8')).toBe(optOut)
 	expect(await readFile(join(tree.path, 'framework/index.ts'), 'utf8')).toBe(logging)
-	await lint()
+	await runLintWorkspace(tree.path, false)
 
 	await writeFile(hostSource, '// oxlint-disable\n' + logging)
-	await expect(lint()).rejects.toThrow(/log-canonical-error-prop/)
-}, 60_000)
+	await expect(runLintWorkspace(tree.path, false)).rejects.toThrow(/log-canonical-error-prop/)
+}, 30_000)
 
 it('repairs canonical i18n imports together with dependency declarations only on explicit request', async () => {
 	const imports: Record<string, unknown> = {
@@ -363,17 +383,13 @@ it('repairs canonical i18n imports together with dependency declarations only on
 		'plugin.ts': source,
 	})
 	const root = tree.path
-	const scope = join(root, 'node_modules/@pluxel')
-	await mkdir(scope, { recursive: true })
-	await symlink(toolchain, join(scope, 'rolldown'))
-	const lint = (...args: string[]) => exec(process.execPath, [bin, 'lint', ...args], { cwd: root })
 	const file = join(root, 'package.json')
-	await expect(lint()).rejects.toThrow('imports["#i18n/*"]')
+	await expect(runLintPackage(root, false)).rejects.toThrow('imports["#i18n/*"]')
 	expect(await readFile(file, 'utf8')).toBe(original)
-	const { stdout } = await lint('--fix')
-	expect(stdout).toContain('- package.json["imports"]["#i18n/*"]')
-	expect(stdout).toContain('+ package.json["imports"]["#i18n/messages"]')
-	expect(stdout).toContain('+ package.json["peerDependencies"]["@pluxel/core"]')
+	const output = await runLintPackage(root, true)
+	expect(output).toContain('- package.json["imports"]["#i18n/*"]')
+	expect(output).toContain('+ package.json["imports"]["#i18n/messages"]')
+	expect(output).toContain('+ package.json["peerDependencies"]["@pluxel/core"]')
 	const canonical = await readFile(file, 'utf8')
 	expect(JSON.parse(canonical)).toEqual({
 		...manifest,
@@ -384,29 +400,29 @@ it('repairs canonical i18n imports together with dependency declarations only on
 		},
 		peerDependencies: { '@pluxel/core': '^1.1.0' },
 	})
-	await lint()
-	await lint('--fix')
+	await runLintPackage(root, false)
+	await runLintPackage(root, true)
 	expect(await readFile(file, 'utf8')).toBe(canonical)
 	expect(await readdir(root)).not.toContain('.pluxel')
 
 	await writeFile(join(root, 'plugin.ts'), source.replace('#i18n/messages', '#i18n/unsupported'))
 	await writeFile(join(root, 'project.inlang/paraglide.config.cts'), '')
-	await expect(lint('--fix')).rejects.toThrow(
+	await expect(runLintPackage(root, true)).rejects.toThrow(
 		/Unsupported i18n import[\s\S]*paraglide\.config\.cts/,
 	)
 	expect(await readFile(file, 'utf8')).toBe(canonical)
 
 	await tree.fsp.rm(tree.getPath('project.inlang'), { recursive: true })
 	await writeFile(join(root, 'plugin.ts'), source)
-	await expect(lint('--fix')).rejects.toThrow('settings.json')
+	await expect(runLintPackage(root, true)).rejects.toThrow('settings.json')
 	expect(await readFile(file, 'utf8')).toBe(canonical)
 	await writeFile(
 		join(root, 'plugin.ts'),
 		`export type Messages = typeof import('#i18n/messages'); ${plugin}`,
 	)
-	await expect(lint('--fix')).rejects.toThrow('settings.json')
+	await expect(runLintPackage(root, true)).rejects.toThrow('settings.json')
 	expect(await readFile(file, 'utf8')).toBe(canonical)
 	await writeFile(join(root, 'plugin.ts'), plugin)
-	await lint('--fix')
+	await runLintPackage(root, true)
 	expect(JSON.parse(await readFile(file, 'utf8')).imports).toEqual({ '#keep': './internal.js' })
-}, 60_000)
+}, 30_000)

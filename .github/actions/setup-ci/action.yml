@@ -1,0 +1,93 @@
+name: Setup CI Environment
+description: Checkout repository, install toolchain and dependencies, and restore scoped pnpm + Vite+ caches.
+
+inputs:
+  scope:
+    description: Scoped cache partition identifier for this CI job.
+    required: true
+  cache-paths:
+    description: Multiline list of Vite task and plugin artifact cache paths to restore.
+    required: true
+  chromium:
+    description: Whether to install Playwright Chromium headless shell for browser tests.
+    required: false
+    default: 'false'
+
+outputs:
+  pnpm-store-path:
+    description: Resolved pnpm store path.
+    value: ${{ steps.pnpm-store.outputs.path }}
+  pnpm-store-cache-hit:
+    description: Whether pnpm store cache restored an exact hit.
+    value: ${{ steps.pnpm-store-cache.outputs.cache-hit }}
+  pnpm-store-cache-key:
+    description: Primary cache key for pnpm store.
+    value: ${{ steps.pnpm-store-cache.outputs.cache-primary-key }}
+  pnpm-store-cache-outcome:
+    description: Outcome of pnpm store restore step.
+    value: ${{ steps.pnpm-store-cache.outcome }}
+  install-outcome:
+    description: Outcome of vp install step.
+    value: ${{ steps.install.outcome }}
+  task-cache-hit:
+    description: Whether Vite task cache restored an exact hit.
+    value: ${{ steps.task-cache.outputs.cache-hit }}
+  task-cache-key:
+    description: Primary cache key for Vite task cache.
+    value: ${{ steps.task-cache.outputs.cache-primary-key }}
+  task-cache-outcome:
+    description: Outcome of Vite task cache restore step.
+    value: ${{ steps.task-cache.outcome }}
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        submodules: recursive
+
+    - name: Install toolchain
+      uses: jdx/mise-action@v5
+      with:
+        cache: true
+        install: true
+
+    - name: Resolve pnpm store
+      id: pnpm-store
+      shell: bash
+      run: echo "path=$(vp exec pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore pnpm store
+      id: pnpm-store-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ${{ steps.pnpm-store.outputs.path }}/files
+          ${{ steps.pnpm-store.outputs.path }}/index.db
+        key: ${{ runner.os }}-pnpm-files-v3-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          ${{ runner.os }}-pnpm-files-v3-
+
+    - name: Install dependencies
+      id: install
+      shell: bash
+      run: vp install --frozen-lockfile
+
+    - name: Install Chromium for browser and Worker storage tests
+      if: inputs.chromium == 'true'
+      shell: bash
+      run: vp exec --filter @pluxel/host playwright-core install --with-deps --only-shell chromium
+
+    - name: Restore Vite task cache
+      id: task-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ inputs.cache-paths }}
+        # Cache entries are immutable and scoped per job so parallel shards never shadow each other.
+        key: ${{ runner.os }}-vp-task-v3-${{ inputs.scope }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ runner.os }}-vp-task-v3-${{ inputs.scope }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-
+          ${{ runner.os }}-vp-task-v3-${{ inputs.scope }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          ${{ runner.os }}-vp-task-v3-${{ inputs.scope }}-

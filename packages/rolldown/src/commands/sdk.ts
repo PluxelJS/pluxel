@@ -15,7 +15,7 @@ import { emitNativeDeclarations } from '../typescript/emit-declarations'
 import type { CommandSdkMember } from './sdk-types'
 
 const exec = promisify(execFile)
-const evaluationTimeoutMs = 15_000
+const DEFAULT_EVALUATION_TIMEOUT_MS = 15_000
 
 export type CommandSdkOptions = Readonly<{
 	/** Module exporting a static command API. It is evaluated during the build to produce the manifest. */
@@ -26,13 +26,14 @@ export type CommandSdkOptions = Readonly<{
 
 /** Emit independent commands.d.mts and commands.json assets from an explicit static API module. */
 export function createCommandSdkPlugin(
-	options: CommandSdkOptions & { root: string },
+	options: CommandSdkOptions & { root: string; evaluationTimeoutMs?: number },
 ): TsdownPlugin {
 	if (typeof options.entry !== 'string' || !options.entry.trim())
 		throw new TypeError('Command SDK entry must name a static TypeScript module')
 	const exportName = options.exportName === undefined ? 'default' : options.exportName
 	if (typeof exportName !== 'string' || !exportName.trim())
 		throw new TypeError('Command SDK exportName must be a non-empty export name')
+	const evaluationTimeoutMs = options.evaluationTimeoutMs ?? DEFAULT_EVALUATION_TIMEOUT_MS
 	const root = resolve(options.root)
 	const modulePath = resolve(root, options.entry)
 	let tsconfig: string | false | undefined
@@ -54,7 +55,13 @@ export function createCommandSdkPlugin(
 					this.error(
 						'[pluxel:command-sdk] Build output already owns commands.d.mts or commands.json',
 					)
-				generation ??= generateCommandSdk(root, modulePath, exportName, tsconfig)
+				generation ??= generateCommandSdk(
+					root,
+					modulePath,
+					exportName,
+					tsconfig,
+					evaluationTimeoutMs,
+				)
 				const sdk = await generation
 				for (const file of sdk.files) this.addWatchFile(file)
 				this.emitFile({ type: 'asset', fileName: 'commands.d.mts', source: sdk.declarations })
@@ -69,6 +76,7 @@ async function generateCommandSdk(
 	modulePath: string,
 	exportName: string,
 	tsconfig: string | false | undefined,
+	evaluationTimeoutMs: number,
 ) {
 	const temporary = await mkdtemp(resolve(tmpdir(), 'pluxel-command-sdk-'))
 	try {
@@ -92,6 +100,7 @@ async function generateCommandSdk(
 			readSource: project.readSource,
 			probeName,
 			temporary,
+			evaluationTimeoutMs,
 		})
 		const declarations = await emitCommandDeclarations(entry, temporary, project.render(members))
 		return {
@@ -118,6 +127,7 @@ async function evaluateCommandManifest(options: {
 	readSource(file: string): string | undefined
 	probeName: string
 	temporary: string
+	evaluationTimeoutMs: number
 }): Promise<{ manifest: string; members: readonly CommandSdkMember[]; files: string[] }> {
 	const virtual = resolve(dirname(options.entry), `${options.probeName}-evaluation.mts`)
 	const manifestPath = resolve(options.temporary, 'commands.json')
@@ -180,15 +190,20 @@ await writeFile(process.argv[2], JSON.stringify(manifest, null, 2) + '\\n')
 		try {
 			await exec(process.execPath, [evaluationFile, manifestPath], {
 				cwd: options.root,
-				timeout: evaluationTimeoutMs,
+				timeout: options.evaluationTimeoutMs,
 				killSignal: 'SIGKILL',
 			})
 		} catch (error) {
-			if (error.killed && error.signal === 'SIGKILL')
+			if (error.killed && error.signal === 'SIGKILL') {
+				const duration =
+					options.evaluationTimeoutMs % 1000 === 0
+						? `${options.evaluationTimeoutMs / 1000}s`
+						: `${options.evaluationTimeoutMs}ms`
 				throw new Error(
-					'Static contract evaluation timed out after 15s. The contract entry or its imports may have a pending side effect or an open handle.',
+					`Static contract evaluation timed out after ${duration}. The contract entry or its imports may have a pending side effect or an open handle.`,
 					{ cause: error },
 				)
+			}
 			throw new Error(
 				`Static contract evaluation failed. The entry must only declare the API and its dependencies.\n${String(error.stderr || error.stdout || error.message).trim()}`,
 				{ cause: error },

@@ -31,15 +31,10 @@ try {
 				'retained-previous',
 			)
 		})
-	for (const [kind, version] of [
-		['view', 'view-first'],
-		['content', 'content-return'],
-		['view', 'view-second'],
-	] as const) {
-		await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition(kind, version))
-		await eventually(() => assertRunningVersion(version))
-	}
-	// Renderer-only changes must rebuild the producer even though the Plugin source is untouched.
+	// Transition content -> view (MF build #1).
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'view-first'))
+	await eventually(() => assertRunningVersion('view-first'))
+	// Renderer-only changes must rebuild the producer even though the Plugin source is untouched (MF build #2).
 	const beforeRenderer = backend().artifacts.getCurrent(owner.definition)
 	assert.ok(
 		beforeRenderer,
@@ -54,22 +49,28 @@ try {
 		const current = backend().artifacts.getCurrent(owner.definition)
 		assert.ok(current)
 		assert.notEqual(current.buildRevision, beforeRenderer.buildRevision)
-		await assertRunningVersion('view-second')
+		await assertRunningVersion('view-first')
 	})
+	// Transition view -> content.
+	await writeFile(
+		resolve(root, 'src/workbench.ts'),
+		workbenchDefinition('content', 'content-return'),
+	)
+	await eventually(() => assertRunningVersion('content-return'))
 	await writeFile(resolve(root, 'src/workbench.ts'), 'export const UI =')
 	await retainedPrevious()
-	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'syntax-fixed'))
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'syntax-fixed'))
 	await eventually(() => assertRunningVersion('syntax-fixed'))
 	const deleted = once(server.watcher, 'unlink', { signal: AbortSignal.timeout(25_000) })
 	await unlink(resolve(root, 'src/workbench.ts'))
 	const [deletedFile] = await deleted
 	assert.equal(deletedFile, resolve(root, 'src/workbench.ts'))
 	await retainedPrevious()
-	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('view', 'recreated'))
+	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'recreated'))
 	await eventually(() => assertRunningVersion('recreated'))
 	await writeFile(
 		resolve(root, 'src/workbench.ts'),
-		workbenchDefinition('view', 'init-broken', true),
+		workbenchDefinition('content', 'init-broken', true),
 	)
 	await eventually(async () => {
 		assert.equal(service().isRunning(owner), false)

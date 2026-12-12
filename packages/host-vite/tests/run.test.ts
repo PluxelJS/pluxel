@@ -8,21 +8,12 @@ import { expect, it } from 'vitest'
 it('owns startup failure cleanup and rejects conflicting production configuration', async () => {
 	const root = await mkdtemp(resolve(tmpdir(), 'pluxel-vite-run-'))
 	const entry = new URL('../dist/index.mjs', import.meta.url).href
+	const runEntry = new URL('../dist/run.mjs', import.meta.url).href
 	const sourceShell = new URL('../../workbench/dist/vite.mjs', import.meta.url).href
-	const run = (options: Record<string, unknown> = {}, nodeEnv = 'production', prefix = '') =>
-		promisify(execFile)(
-			process.execPath,
-			[
-				'--input-type=module',
-				'-e',
-				`${prefix}; const {runViteApplication}=await import(${JSON.stringify(new URL('../dist/run.mjs', import.meta.url).href)}); const session=await runViteApplication(${JSON.stringify({ root, configFile: 'vite.config.mjs', ...options })}); await session[Symbol.asyncDispose](); await session.close(); console.log('CLOSED')`,
-			],
-			{ env: { ...process.env, NODE_ENV: nodeEnv }, timeout: 12000 },
-		)
-	const config = (expression: string, extra = '') =>
+	const writeConfig = (file: string, expression: string, extra = '', rootLine = '') =>
 		writeFile(
-			resolve(root, 'vite.config.mjs'),
-			`import {hostVite} from ${JSON.stringify(entry)}; ${extra}; export default {logLevel:'silent',plugins:${expression}}`,
+			resolve(root, file),
+			`import {hostVite} from ${JSON.stringify(entry)}; ${extra}; export default {${rootLine}logLevel:'silent',plugins:${expression}}`,
 		)
 	try {
 		await symlink(
@@ -30,38 +21,74 @@ it('owns startup failure cleanup and rejects conflicting production configuratio
 			resolve(root, 'node_modules'),
 			'dir',
 		)
-		await writeFile(resolve(root, 'app.mjs'), 'export default () => ({plugins:[],document: false})')
-		await config('[hostVite({entry:"app.mjs"})]')
-		const started = await run()
-		expect(started.stdout).toContain('CLOSED')
-		await expect(run({}, 'development')).rejects.toThrow('fresh NODE_ENV=production')
-		await expect(run({ runtime: 'node' })).rejects.toThrow('unsupported runtime')
-		await expect(run({ root: '.' })).rejects.toThrow('root must be absolute')
-		await config('[]')
-		await expect(run()).rejects.toThrow('exactly one hostVite()')
-		await config('[hostVite({entry:"app.mjs"}),hostVite({entry:"app.mjs"})]')
-		await expect(run()).rejects.toThrow(/exactly one hostVite\(\)|environment is owned by hostVite/)
-		await config('[hostVite({entry:"app.mjs",scripts:true})]')
-		await expect(run()).rejects.toThrow('scripts is available only in development')
-		await config(
-			'[hostVite({entry:"app.mjs"}),workbenchSourceShell({entry:"browser.tsx"})]',
-			`import {workbenchSourceShell} from ${JSON.stringify(sourceShell)}`,
+		await Promise.all([
+			writeFile(resolve(root, 'app.mjs'), 'export default () => ({plugins:[],document: false})'),
+			writeFile(
+				resolve(root, 'app-fail.mjs'),
+				'export default () => ({plugins:[],document: false,prepare({host}){host.ctx.effects.defer(()=>console.log("DRAINED"));throw new Error("STARTUP_REJECTED")}})',
+			),
+			writeConfig('vite.config.mjs', '[hostVite({entry:"app.mjs"})]'),
+			writeConfig('vite.config.empty.mjs', '[]'),
+			writeConfig(
+				'vite.config.dup.mjs',
+				'[hostVite({entry:"app.mjs"}),hostVite({entry:"app.mjs"})]',
+			),
+			writeConfig('vite.config.scripts.mjs', '[hostVite({entry:"app.mjs",scripts:true})]'),
+			writeConfig(
+				'vite.config.shell.mjs',
+				'[hostVite({entry:"app.mjs"}),workbenchSourceShell({entry:"browser.tsx"})]',
+				`import {workbenchSourceShell} from ${JSON.stringify(sourceShell)}`,
+			),
+			writeConfig(
+				'vite.config.root.mjs',
+				'[hostVite({entry:"app.mjs"})]',
+				'',
+				`root:${JSON.stringify(tmpdir())},`,
+			),
+			writeConfig('vite.config.fail.mjs', '[hostVite({entry:"app-fail.mjs"})]'),
+		])
+
+		// Reject non-production NODE_ENV in its own process so process.env is genuinely development.
+		await expect(
+			promisify(execFile)(
+				process.execPath,
+				[
+					'--input-type=module',
+					'-e',
+					`const {runViteApplication}=await import(${JSON.stringify(runEntry)}); await runViteApplication(${JSON.stringify({ root, configFile: 'vite.config.mjs' })})`,
+				],
+				{ env: { ...process.env, NODE_ENV: 'development' }, timeout: 12000 },
+			),
+		).rejects.toThrow('fresh NODE_ENV=production')
+
+		// Batch the valid startup, stateless config rejections, and startup-failure drain into one production process.
+		const result = await promisify(execFile)(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`import assert from 'node:assert/strict';
+const {runViteApplication}=await import(${JSON.stringify(runEntry)});
+const root=${JSON.stringify(root)};
+const session=await runViteApplication({root,configFile:'vite.config.mjs'});
+await session[Symbol.asyncDispose]();
+await session.close();
+console.log('CLOSED');
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.mjs',runtime:'node'}),/unsupported runtime/);
+await assert.rejects(()=>runViteApplication({root:'.',configFile:'vite.config.mjs'}),/root must be absolute/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.empty.mjs'}),/exactly one hostVite\\(\\)/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.dup.mjs'}),/exactly one hostVite\\(\\)|environment is owned by hostVite/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.scripts.mjs'}),/scripts is available only in development/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.shell.mjs'}),/source Shell is available only in development/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.root.mjs'}),/conflicts with the execution root/);
+await assert.rejects(()=>runViteApplication({root,configFile:'vite.config.fail.mjs'}),/STARTUP_REJECTED/);
+console.log('ALL_CHECKS_PASSED');`,
+			],
+			{ env: { ...process.env, NODE_ENV: 'production' }, timeout: 30000 },
 		)
-		await expect(run()).rejects.toThrow('source Shell is available only in development')
-		await writeFile(
-			resolve(root, 'vite.config.mjs'),
-			`import {hostVite} from ${JSON.stringify(entry)}; export default {root:${JSON.stringify(tmpdir())},logLevel:'silent',plugins:[hostVite({entry:"app.mjs"})]}`,
-		)
-		await expect(run()).rejects.toThrow('conflicts with the execution root')
-		await config('[hostVite({entry:"app.mjs"})]')
-		await writeFile(
-			resolve(root, 'app.mjs'),
-			'export default () => ({plugins:[],document: false,prepare({host}){host.ctx.effects.defer(()=>console.log("DRAINED"));throw new Error("STARTUP_REJECTED")}})',
-		)
-		await expect(run()).rejects.toMatchObject({
-			stdout: expect.stringContaining('DRAINED'),
-			stderr: expect.stringContaining('STARTUP_REJECTED'),
-		})
+		expect(result.stdout).toContain('CLOSED')
+		expect(result.stdout).toContain('DRAINED')
+		expect(result.stdout).toContain('ALL_CHECKS_PASSED')
 	} finally {
 		await rm(root, { recursive: true, force: true })
 	}

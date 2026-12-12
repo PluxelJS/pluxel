@@ -63,11 +63,32 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 		join(directory, 'node_modules'),
 		'dir',
 	)
+	const counterFixture = join(directory, 'control-sync-counter.ts')
+	await writeFile(
+		counterFixture,
+		await readFile(resolve(import.meta.dirname, 'fixtures/control-sync-counter.ts'), 'utf8'),
+	)
+	await writeFile(
+		join(directory, 'tsconfig.json'),
+		JSON.stringify({
+			compilerOptions: {
+				target: 'ES2023',
+				module: 'ESNext',
+				moduleResolution: 'Bundler',
+				strict: true,
+				skipLibCheck: true,
+				noEmit: true,
+				experimentalDecorators: true,
+				types: ['node'],
+			},
+			include: ['*.ts'],
+		}),
+	)
 	const generation = await generatePluginControl({
-		root: resolve(import.meta.dirname, '../..'),
+		root: directory,
 		definitions: [
 			{
-				moduleId: resolve(import.meta.dirname, 'fixtures/control-sync-counter.ts'),
+				moduleId: counterFixture,
 				className: 'ScriptCounter',
 				definition: ScriptCounter.address(),
 			},
@@ -339,7 +360,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 					credentials,
 				],
 				{
-					cwd: resolve(import.meta.dirname, '../../../cli'),
+					cwd: directory,
 					env: { ...process.env, NODE_EXTRA_CA_CERTS: certificate },
 					timeout: 60_000,
 				},
