@@ -1,18 +1,11 @@
 import { createHash } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
-import {
-	Pg,
-	defineDatabase,
-	postgres,
-	type PgDriver,
-	type DatabaseDefinition,
-	type PluginDatabaseHandle,
-} from '@pluxel/services/pg'
+import { plugin, createHost } from '@pluxel/host'
+import { Pg, definePgDatabase, pg, type PgDriver } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 import { nodePostgres } from '@pluxel/services/pg/node-postgres'
-import { sqlite, Sqlite, defineDatabase as defineSqliteDatabase } from '@pluxel/services/sqlite'
+import { sqlite, Sqlite, defineSqliteDatabase } from '@pluxel/services/sqlite'
 import { d1 } from '@pluxel/services/sqlite/d1'
 import { createTestHost } from '@pluxel/test'
 import { relations } from 'drizzle-orm'
@@ -49,14 +42,11 @@ const artifact: DatabaseArtifact = {
 }
 function compiledDatabase<Schema extends Record<string, unknown>>(
 	schema: Schema,
-): DatabaseDefinition<Schema> {
-	return Reflect.apply(defineDatabase, undefined, [
-		{ schema },
-		artifact,
-	]) as DatabaseDefinition<Schema>
+): Pg.Definition<Schema> {
+	return Reflect.apply(definePgDatabase, undefined, [{ schema }, artifact]) as Pg.Definition<Schema>
 }
 const definition = compiledDatabase({ items, labels, itemRelations, labelRelations })
-let handle!: PluginDatabaseHandle<typeof definition>
+let handle!: Pg.Handle<typeof definition>
 // PGlite cold-start includes WASM compilation; this test measures draining, not startup latency.
 @Plugin({ startTimeoutMs: 15_000 })
 class Owner extends BasePlugin {
@@ -65,11 +55,11 @@ class Owner extends BasePlugin {
 	}
 }
 
-let pg!: Pg
+let pgService!: Pg
 @Plugin()
 class DeferredOwner extends BasePlugin {
 	override init() {
-		pg = this.ctx.service(Pg)
+		pgService = this.ctx.service(Pg)
 	}
 
 	get sqlite() {
@@ -85,8 +75,8 @@ it.each(['owned', 'borrowed'] as const)(
 		const options = { extensions: { probe: { name: 'probe', setup } } }
 		const borrowedClient = ownership === 'borrowed' ? await PGlite.create(options) : undefined
 		const host = await createHost({
-			plugins: [{ plugin: Owner }],
-			services: [postgres(pglite(borrowedClient ?? options))],
+			plugins: [plugin(Owner)],
+			services: [pg(pglite(borrowedClient ?? options))],
 		})
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
@@ -130,20 +120,18 @@ it('rejects installing both drivers for Pg', async () => {
 	expectTypeOf(nodePostgres).returns.toEqualTypeOf<PgDriver>()
 	expectTypeOf(d1).returns.not.toMatchTypeOf<PgDriver>()
 	expectTypeOf(pglite).returns.not.toMatchTypeOf<Parameters<typeof sqlite>[0]>()
-	await expect(
-		createHost({ services: [postgres(pglite()), postgres(nodePostgres())] }),
-	).rejects.toMatchObject({
-		code: 'DUPLICATE_SERVICE',
+	await expect(createHost({ services: [pg(pglite()), pg(nodePostgres())] })).rejects.toMatchObject({
+		code: 'duplicate_service',
 	})
 })
 
 it('requires a Drizzle release before either service opens a database', async () => {
-	await using host = await createTestHost({ services: [postgres(pglite()), sqlite(d1({}))] })
+	await using host = await createTestHost({ services: [pg(pglite()), sqlite(d1({}))] })
 	const owner = await host.start(DeferredOwner.nodeAddress())
 	// Plain evaluation is how Drizzle Kit discovers tables before generating the release.
-	await expect(pg.use(Reflect.apply(defineDatabase, undefined, [{ schema: {} }]))).rejects.toThrow(
-		'compiled postgresql',
-	)
+	await expect(
+		pgService.use(Reflect.apply(definePgDatabase, undefined, [{ schema: {} }])),
+	).rejects.toThrow('compiled postgresql')
 	await expect(
 		owner.sqlite.use(Reflect.apply(defineSqliteDatabase, undefined, [{ schema: {} }])),
 	).rejects.toThrow('compiled sqlite')
@@ -153,13 +141,13 @@ it('requires a Drizzle release before either service opens a database', async ()
 
 it('queries declared tables and relations in each owner read and transaction callback', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: Owner }, { plugin: DeferredOwner }],
-		services: [postgres(pglite())],
+		plugins: [plugin(Owner), plugin(DeferredOwner)],
+		services: [pg(pglite())],
 	})
 	try {
 		await host.startNode(Owner.nodeAddress())
 		await host.startNode(DeferredOwner.nodeAddress())
-		const other = await pg.use(
+		const other = await pgService.use(
 			compiledDatabase({ inventory: items, labels, itemRelations, labelRelations }),
 		)
 		await handle.transaction(async (tx) => {
@@ -190,17 +178,20 @@ it.each(['driver', 'metadata'] as const)(
 		const client = stage === 'metadata' ? await PGlite.create() : undefined
 		if (client) vi.spyOn(client, 'query').mockRejectedValueOnce(failure)
 		const host = await createHost({
-			plugins: [{ plugin: DeferredOwner }],
-			services: [postgres(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
+			plugins: [plugin(DeferredOwner)],
+			services: [pg(pglite(client ?? { extensions: { probe: { name: 'probe', setup } } }))],
 		})
 		try {
 			await host.startNode(DeferredOwner.nodeAddress())
-			const failures = await Promise.allSettled([pg.use(definition), pg.use(definition)])
+			const failures = await Promise.allSettled([
+				pgService.use(definition),
+				pgService.use(definition),
+			])
 			expect(failures).toEqual([
 				{ status: 'rejected', reason: expect.objectContaining({ cause: failure }) },
 				{ status: 'rejected', reason: expect.objectContaining({ cause: failure }) },
 			])
-			const database = await pg.use(definition)
+			const database = await pgService.use(definition)
 			expect(await database.read((db) => db.select().from(items))).toEqual([])
 			expect(setup).toHaveBeenCalledTimes(stage === 'driver' ? 2 : 0)
 		} finally {

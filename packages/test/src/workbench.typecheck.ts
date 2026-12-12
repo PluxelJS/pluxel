@@ -1,7 +1,7 @@
 import type { BasePlugin } from '@pluxel/core'
 import type { RpcStub, RpcTarget } from 'capnweb'
 import type { TestHost } from './index'
-import type { OpenedLocalWorkbenchEntry } from '@pluxel/workbench/test'
+import type { WorkbenchOpenedLocalEntry } from '@pluxel/workbench/test'
 import type { RuntimeClientBootstrap } from '@pluxel/services/management/session'
 import type { WorkbenchSessionApi } from '@pluxel/workbench/client'
 import type {
@@ -58,7 +58,7 @@ const providerAndConsumerLease = host.workbench.open({
 	principal,
 })
 
-type ViewLease = Assert<Equal<Awaited<typeof viewLease>, OpenedLocalWorkbenchEntry<typeof view>>>
+type ViewLease = Assert<Equal<Awaited<typeof viewLease>, WorkbenchOpenedLocalEntry<typeof view>>>
 type ViewApi = Assert<Equal<Awaited<typeof viewLease>['api'], RpcStub<ProviderApi>>>
 type ProviderOnlyApi = Assert<
 	Equal<Awaited<typeof providerOnlyLease>['provider'], RpcStub<ProviderApi>>

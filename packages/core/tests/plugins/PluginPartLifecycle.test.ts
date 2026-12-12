@@ -64,9 +64,9 @@ it('starts nested Parts before their owner and releases them after the owner sto
 })
 
 it.each([
-	{ phase: 'construction', kind: 'resolve-failed' },
-	{ phase: 'init', kind: 'start-failed' },
-	{ phase: 'close', kind: 'drain-failed' },
+	{ phase: 'construction', kind: 'resolve_failed' },
+	{ phase: 'init', kind: 'start_failed' },
+	{ phase: 'close', kind: 'drain_failed' },
 ] as const)(
 	'reports an index $phase failure on the owning Plugin and releases the index',
 	async ({ phase, kind }) => {

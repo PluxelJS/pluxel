@@ -3,12 +3,7 @@ title: 编写第一个插件
 description: 从零构建一个包含业务方法、Valibot 配置校验、结构化日志与生命周期清理的独立插件。
 ---
 
-本篇教程带你从零实现一个独立的状态采样插件（`StatusPlugin`）。通过这个例子，你将掌握 Pluxel 插件最核心的四个机制：
-
-1. 使用 `@Plugin()` 装饰器声明插件身份；
-2. 使用 Valibot 定义并注入强类型配置；
-3. 在 `init()` 钩子中启动后台工作并输出日志；
-4. 使用 `ctx.effects.defer()` 登记资源清理回调，确保插件停止时无泄漏。
+下面的 `StatusPlugin` 从 `@pluxel/core` 导入 `BasePlugin` 和 `Plugin`，用 Valibot 校验配置，并在停止时释放定时器。模板已把 Core 声明为必需 peer。接入其他插件时，按必需或可选关系选择导入写法和清单字段。[插件声明与依赖](../development/plugin-package.md#声明插件与依赖)
 
 ## 初始化插件包
 

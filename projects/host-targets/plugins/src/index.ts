@@ -26,11 +26,10 @@ export class Provider extends BasePlugin {
 			throw new Error(`Greeting source returned ${response.status}`)
 		}
 		const { source } = v.parse(SourcePayload, await response.json())
-		const store = await this.ctx.tinybase.open()
-		const previous = store.getValue('visits')
-		const visits = (typeof previous === 'number' ? previous : 0) + 1
-		store.setValue('visits', visits)
-		await this.ctx.tinybase.flush()
+		const store = await this.ctx.state.open({ visits: 0 })
+		const visits = store.state.visits + 1
+		store.setState(() => ({ visits }))
+		await this.ctx.state.flush()
 		return { message: `Hello, ${this.config.name}!`, source, visits, generation: this.generation }
 	}
 }

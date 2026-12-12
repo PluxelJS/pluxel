@@ -88,7 +88,7 @@ export function sourceFor(sources: readonly RegistrySource[], base: string): Reg
 	const source = sources.find((item) => item.registry === base)
 	if (!source)
 		throw new MarketError(
-			'unconfigured-registry',
+			'unconfigured_registry',
 			'The registry is not configured by this market',
 			422,
 		)

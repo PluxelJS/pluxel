@@ -5,7 +5,12 @@ import { normalizePath, type Plugin } from 'vite'
 import { HOST_VITE_ENVIRONMENT } from './environment'
 
 /** Remember bytes at Vite load, so republishing a wrapper never evicts unchanged shared modules. */
-export function createHostModuleBytes() {
+export function createHostModuleBytes(): {
+	plugin: Plugin
+	snapshot(files: Iterable<string>): ReadonlyMap<string, string>
+	unchanged(file: string, snapshot?: ReadonlyMap<string, string>): Promise<boolean>
+	changed(files: Iterable<string>): Promise<string[]>
+} {
 	const loaded = new Map<string, string>()
 	const digest = async (file: string) =>
 		createHash('sha256')

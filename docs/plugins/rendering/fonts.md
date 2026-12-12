@@ -101,19 +101,16 @@ for (const font of snapshot.fonts) {
 
 ## 宿主配置与环境变量绑定
 
-在 FontsPlugin 节点的 `envBindings` 中指定静态字体文件与默认字体族。
+在 `FontsPlugin` 节点声明字体文件和默认字体族。
 
 ```ts no-twoslash
-import { envBinding } from '@pluxel/host'
-import { FontsConfig } from '@pluxel/plugin-fonts'
+import { fromEnv, plugin } from '@pluxel/host'
+import { FontsPlugin } from '@pluxel/plugin-fonts'
 
-envBinding({
+plugin(FontsPlugin, {
 	config: {
-		schema: FontsConfig,
-		mapping: {
-			files: 'FONT_FILES',
-			defaultFamily: 'FONT_FAMILY',
-		},
+		files: fromEnv('FONT_FILES'),
+		defaultFamily: fromEnv('FONT_FAMILY', { optional: true }),
 	},
 })
 ```
@@ -191,10 +188,10 @@ export async function registerBrandFont(
 	try {
 		return Result.ok(await fonts.register(input))
 	} catch (error) {
-		if (error instanceof FontsError && error.code === 'INVALID_FONT') {
+		if (error instanceof FontsError && error.code === 'invalid_font') {
 			return Result.err(new FontRejected({ reason: 'invalid_font' }))
 		}
-		if (error instanceof FontsError && error.code === 'FONT_TOO_LARGE') {
+		if (error instanceof FontsError && error.code === 'font_too_large') {
 			return Result.err(new FontRejected({ reason: 'too_large' }))
 		}
 		throw error

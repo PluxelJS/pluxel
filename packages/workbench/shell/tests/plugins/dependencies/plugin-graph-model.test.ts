@@ -100,6 +100,36 @@ describe('plugin graph visual model', () => {
 			state: 'running',
 			stateLabel: '运行中',
 			policyLabel: '本次会话启动',
+			hasBlockingIssue: false,
+		})
+	})
+
+	it('distinguishes blocking lifecycle failures from non-blocking assembly notices on running nodes', () => {
+		const failedNode: PluginStatusSnapshot = {
+			...status(consumer, false, true),
+			issues: [{ id: 'start', code: 'start_failed', message: 'boom' }],
+		}
+		const healthyWithNotice: PluginStatusSnapshot = {
+			...status(provider, true, true),
+			issues: [{ id: 'dts', code: 'control_analysis_failed', message: 'dts failed' }],
+		}
+		const graph = buildPluginDependencyGraphProjection({
+			nodes: [
+				{ status: healthyWithNotice, effective: true },
+				{ status: failedNode, effective: true },
+			],
+			edges: [resolvedEdge(consumer, provider, 'required', true)],
+		})
+		const model = buildPluginGraphVisualModel(graph, 'effective', 'all')
+		const failedVisual = model.byId.get(pluginGraphPluginNodeId(consumer))!
+		const healthyVisual = model.byId.get(pluginGraphPluginNodeId(provider))!
+		expect(describePluginGraphNode(failedVisual, 'en')).toMatchObject({
+			state: 'error',
+			hasBlockingIssue: true,
+		})
+		expect(describePluginGraphNode(healthyVisual, 'en')).toMatchObject({
+			state: 'running',
+			hasBlockingIssue: false,
 		})
 	})
 

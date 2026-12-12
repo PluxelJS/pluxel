@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
-import { host, type HostViteOptions } from '@pluxel/host-vite'
-import { pluginModules } from '@pluxel/host-vite/modules'
+import { hostVite, type HostViteOptions } from '@pluxel/host-vite'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import {
 	defaultClientConditions,
 	type NormalizedHotChannel,
@@ -11,8 +11,8 @@ import { demoUpdateEvent, type DemoResult, type DemoUpdate } from './src/protoco
 
 const pluginPackage = '@pluxel-example/host-targets-plugins'
 
-function sourcePlugins(root: string): Plugin[] {
-	const packageRoot = resolve(root, 'plugins')
+function sourcePlugins(root: string): PluginOption[] {
+	const packageJsonPath = resolve(root, 'plugins/package.json')
 	return [
 		{
 			name: 'host-targets:source-conditions',
@@ -26,10 +26,14 @@ function sourcePlugins(root: string): Plugin[] {
 				}
 			},
 		},
-		pluginModules({
-			root: packageRoot,
-			packageJsonPath: resolve(packageRoot, 'package.json'),
-			environments: ['client', 'cloudflare'],
+		pluxelVite({
+			packageJsonPath,
+			environments: ['client'],
+		}),
+		pluxelVite({
+			packageJsonPath,
+			environments: ['cloudflare'],
+			target: 'cloudflare',
 		}),
 	]
 }
@@ -105,7 +109,7 @@ export function demoDevelopment(root: string): PluginOption[] {
 		...sourcePlugins(root),
 		forwardCloudflareUpdates(),
 		node.plugin,
-		host({
+		hostVite({
 			entry: './src/node-app.ts',
 			bindings: { serve: node.serve },
 			onUpdateSettled: node.onUpdateSettled,

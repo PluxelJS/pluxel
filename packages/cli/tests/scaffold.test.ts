@@ -2,7 +2,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { delimiter } from 'node:path'
-import { createFixture } from '@pluxel/test/fixtures'
+import { createMemoryFixture } from '@pluxel/test/fixtures'
 import { resolve } from 'pathe'
 import fs from 'node:fs'
 import {
@@ -229,7 +229,7 @@ describe('scaffold template rendering', () => {
 				schemaVersion: 2,
 				id: 'fixture',
 			}),
-		).toThrow('TEMPLATE_SCHEMA_UNSUPPORTED')
+		).toThrow('template_schema_unsupported')
 		expect(() =>
 			validateTemplateContract({
 				schemaVersion: 1,
@@ -245,7 +245,7 @@ describe('scaffold template rendering', () => {
 			}),
 		).toThrow('must be a template variable identifier')
 
-		await using fixture = await createFixture({
+		await using fixture = await createMemoryFixture({
 			template: {
 				'pluxel-template.jsonc': JSON.stringify({
 					schemaVersion: 1,
@@ -324,7 +324,7 @@ describe('scaffold template rendering', () => {
 	})
 
 	it('materializes the byte snapshot captured by the plan', async () => {
-		await using fixture = await createFixture({
+		await using fixture = await createMemoryFixture({
 			template: {
 				'pluxel-template.jsonc': JSON.stringify({
 					schemaVersion: 1,
@@ -358,7 +358,7 @@ describe('scaffold template rendering', () => {
 	})
 
 	it('requires exact overwrite authorization and rejects rendered collisions', async () => {
-		await using fixture = await createFixture({
+		await using fixture = await createMemoryFixture({
 			template: {
 				'pluxel-template.jsonc': JSON.stringify({
 					schemaVersion: 1,
@@ -383,7 +383,7 @@ describe('scaffold template rendering', () => {
 				install: false,
 				fs: fixture.fs as unknown as typeof fs,
 			}),
-		).rejects.toThrow('TEMPLATE_OUTPUT_CONFLICT')
+		).rejects.toThrow('template_output_conflict')
 
 		fixture.fs.rmSync(resolve(templateRoot, '{{ second }}.tpl'))
 		await expect(
@@ -420,7 +420,7 @@ describe('scaffold template rendering', () => {
 	})
 
 	it('generates a self-contained publishable plugin package', async () => {
-		await using fixture = await createFixture()
+		await using fixture = await createMemoryFixture()
 		const targetDir = resolve(fixture.path, 'hello-world')
 		const plan = await generateTemplate({
 			templateBase: resolve(import.meta.dirname, '../templates/plugin'),
@@ -456,28 +456,47 @@ describe('scaffold template rendering', () => {
 			'src/hello-world.ts',
 			'tests/hello-world.test.ts',
 			'tsconfig.json',
+			'tsconfig.build.json',
 			'tsdown.config.ts',
 		]) {
 			expect(fixture.fs.existsSync(resolve(targetDir, name))).toBe(true)
 		}
 		expect(manifest.peerDependencies).toEqual({
 			'@pluxel/core': 'catalog:',
-			'@pluxel/host': 'catalog:',
 		})
-		expect(manifest.peerDependenciesMeta).toEqual({ '@pluxel/host': { optional: true } })
+		expect(manifest.peerDependenciesMeta).toBeUndefined()
+		expect(manifest.devDependencies).not.toHaveProperty('@pluxel/host')
 		expect(manifest.dependencies).toEqual({ valibot: 'catalog:' })
+		expect(manifest.types).toBe('./dist/index.d.mts')
 		expect(manifest.exports).toEqual({
 			'.': {
 				'@pluxel/hmr': './src/hello-world.ts',
+				types: './dist/index.d.mts',
+				import: './dist/index.mjs',
 				default: './dist/index.mjs',
 			},
+			'./control': {
+				types: './dist/control/index.d.mts',
+				import: './dist/control/index.mjs',
+				default: './dist/control/index.mjs',
+			},
+			'./package.json': './package.json',
+		})
+		expect(manifest.publishConfig.exports['.']).toEqual({
+			types: './dist/index.d.mts',
+			import: './dist/index.mjs',
+			default: './dist/index.mjs',
+		})
+		expect(manifest.publishConfig.exports['./control']).toEqual(manifest.exports['./control'])
+		expect(manifest.pluxel).toMatchObject({
+			artifactRoot: 'dist',
+			control: './dist/control/manifest.json',
 		})
 		expect(manifest.files).toEqual(['dist', '!**/*.map'])
 		expect(manifest.devDependencies).toMatchObject({
 			'@pluxel/agent-sdk': 'catalog:',
 			'@pluxel/cli': 'catalog:',
 			'@pluxel/core': 'catalog:',
-			'@pluxel/host': 'catalog:',
 			'@pluxel/rolldown': 'catalog:',
 			'@pluxel/test': 'catalog:',
 			'vite-plus': 'catalog:',

@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import {
 	resolveHostApplication,
 	prepareHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
 	type ResolvedHostApplication,
 	type PluginHost,
 	type PluginApplyReport,
@@ -43,7 +43,7 @@ import {
 	createViteDiagnostics,
 	createHostDiagnostics,
 } from './internal/update-error'
-import { createPluginSourceVitePipeline } from '@pluxel/rolldown/vite'
+import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type Plugin, type PluginOption, type ViteDevServer } from 'vite'
 import {
 	createHostViteDriver,
@@ -62,7 +62,7 @@ import {
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
 } from './environment'
-import { hostSingletons } from './singletons'
+import { hostViteSingletons } from './singletons'
 import { attachHostVitePlugins, type HostViteCandidate, type HostViteCatalog } from './attachments'
 import {
 	emptyHostPluginControls,
@@ -85,13 +85,15 @@ export type HostViteOptions = Readonly<{
 }>
 
 class HostInitializationError extends Error {
+	override readonly name = 'HostInitializationError'
+	readonly code = 'host_initialization_failed'
 	constructor(cause: unknown) {
 		super('[host-vite] Host initialization failed', { cause })
 	}
 }
 
 /** Host Vite assembly owning one runner, source evaluator and candidate protocol. */
-export function host(options: HostViteOptions): PluginOption[] {
+export function hostVite(options: HostViteOptions): PluginOption[] {
 	for (const key of Object.keys(options))
 		if (!['entry', 'scripts', 'bindings', 'onUpdateSettled'].includes(key))
 			throw new TypeError(`[host-vite] unsupported ${key}`)
@@ -119,17 +121,14 @@ export function host(options: HostViteOptions): PluginOption[] {
 	const moduleBytes = createHostModuleBytes()
 	let profile: HostViteProfile = 'development'
 	let translationsWatch: ReturnType<typeof createHostDependencyWatch> | undefined
-	const pipeline = createPluginSourceVitePipeline({
+	const pipeline = createHostVitePipeline({
 		environment: HOST_VITE_ENVIRONMENT,
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
-		get packageMode() {
-			return profile === 'production' ? 'distribution' : 'development'
-		},
 	})
 	const driver = createHostViteDriver({
 		apply: async (batch) => {
 			if (batch.full || batch.changes.some((change) => change.kind === 'source')) await apply(batch)
-			else await updateArtifacts(batch.changes[0]?.file)
+			else await updateArtifacts(batch)
 		},
 		onError: (error) => report(error),
 	})
@@ -139,7 +138,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	let sources: ReturnType<typeof createHostSourceEvaluator>
 	let active: PluginHost | undefined
 	let application: ResolvedHostApplication | undefined
-	let applicationFactory: HostApplicationFactory | undefined
+	let applicationFactory: NodeApplication | undefined
 	let fixedApplication: ResolvedHostApplication | undefined
 	let provenance = new Map<PluginConstructor, PluginCatalogProvenance>()
 	let controls = emptyHostPluginControls()
@@ -250,8 +249,9 @@ export function host(options: HostViteOptions): PluginOption[] {
 				changes.push(change)
 			}
 			if (!batch.full && changes.length === 0) {
-				if (batch.changes.some((change) => change.kind === 'artifact'))
-					await updateArtifacts(batch.changes[0]?.file)
+				const attachment = active ? attachments.get(active) : undefined
+				if (batch.changes.some(({ kind, file }) => kind === 'artifact' || attachment?.tracks(file)))
+					await updateArtifacts(batch)
 				return
 			}
 			const sourceChanges = changes.filter(
@@ -305,7 +305,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 		let restored = false
 		let replacement = false
 		let compensation: ResolvedHostApplication | undefined
-		let nextFactory: HostApplicationFactory | undefined
+		let nextFactory: NodeApplication | undefined
 		let nextFixed: ResolvedHostApplication | undefined
 		let lifecycle: PluginApplyReport | undefined
 		let updateError: RuntimeUpdateError | null = null
@@ -317,6 +317,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 				: null,
 		)
 		let artifactCandidate: HostViteCandidate | undefined
+		let artifactSettlement: Promise<void> | undefined
 		const settle = async (accept: boolean): Promise<void> => {
 			if (accept && sourceCandidate && nextSourceBytes)
 				acceptedSources = { entries: sourceCandidate.sourceFiles, bytes: nextSourceBytes }
@@ -351,7 +352,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 					throw new TypeError(
 						'[host-vite] Application must default-export defineHostApplication(factory)',
 					)
-				nextFactory = namespace.default as HostApplicationFactory
+				nextFactory = namespace.default as NodeApplication
 				// Source-only changes reuse this Host's startup snapshot and fixed assembly.
 				// A re-evaluated application factory is a new assembly, including its closures.
 				const declared =
@@ -482,7 +483,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						installHostServiceControls(active!.ctx, nextControls)
 						setHostCatalogProvenance(active!.ctx, nextProvenance)
 						recentUpdates.updatePhase('artifacts')
-						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog)
+						artifactCandidate = await attachments.get(active!)?.prepareCandidate(nextCatalog, batch)
 						recentUpdates.updatePhase('commit')
 						lifecycle = await active!.updateCatalog(next.plugins, {
 							onGraphCommitted() {
@@ -512,6 +513,8 @@ export function host(options: HostViteOptions): PluginOption[] {
 							!pipeline.paraglide.tracks(file),
 					),
 				)
+				artifactSettlement = artifactCandidate?.afterCommit?.()
+				await artifactSettlement
 			})
 		} catch (error) {
 			let failure = error
@@ -543,6 +546,17 @@ export function host(options: HostViteOptions): PluginOption[] {
 					'[host-vite] update settlement failed',
 					{ cause: error },
 				)
+			}
+			if (accepted && !artifactSettlement) {
+				try {
+					await artifactCandidate?.afterCommit?.()
+				} catch (settlementError) {
+					failure = new AggregateError(
+						[failure, settlementError],
+						'[host-vite] artifact settlement failed',
+						{ cause: failure },
+					)
+				}
 			}
 			// Compensation borrows only committed semantic facts, outside the rejected candidate scope.
 			if (!accepted && compensation && !closing) {
@@ -629,24 +643,31 @@ export function host(options: HostViteOptions): PluginOption[] {
 		}
 	}
 
-	const updateArtifacts = async (file?: string): Promise<void> => {
+	const updateArtifacts = async (batch: HostViteBatch): Promise<void> => {
 		if (!active || closing) return
 		const candidate = beginHostCandidate({ entry, semantics: pipeline.semantics, recovery })
 		let prepared: HostViteCandidate | undefined
 		let committed = false
+		let artifactSettlement: Promise<void> | undefined
 		let updateError: RuntimeUpdateError | null = null
 		const started = performance.now()
-		recentUpdates.beginUpdate(file ? portableUpdatePath(file, server.config.root) : null)
+		recentUpdates.beginUpdate(
+			batch.changes.length === 1
+				? portableUpdatePath(batch.changes[0]!.file, server.config.root)
+				: null,
+		)
 		recentUpdates.updatePhase('artifacts')
 		try {
 			await candidate.run(async () => {
-				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!)
+				prepared = await attachments.get(active!)?.prepareCandidate(acceptedCatalog!, batch)
 			})
 			if (closing) throw new HostViteClosedError()
 			committed = true
 			prepared?.commit()
 			recentUpdates.updatePhase('commit')
 			await candidate.accept()
+			artifactSettlement = prepared?.afterCommit?.()
+			await artifactSettlement
 		} catch (error) {
 			let failure = error
 			const results = await Promise.allSettled([
@@ -654,6 +675,9 @@ export function host(options: HostViteOptions): PluginOption[] {
 					return !committed ? prepared?.rollback() : undefined
 				}),
 				committed ? candidate.accept() : candidate.reject(),
+				committed && !artifactSettlement
+					? Promise.resolve().then(() => prepared?.afterCommit?.())
+					: undefined,
 			])
 			const errors = results.flatMap((result) =>
 				result.status === 'rejected' ? [result.reason] : [],
@@ -842,6 +866,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 						return { hmr: driver.status(), application: applicationStatus() }
 					},
 					prepare: async (_file, signal) => {
+						if (driver.status().mode === 'paused') driver.assertApplied()
 						await driver.settled()
 						signal.throwIfAborted()
 						driver.assertApplied()
@@ -854,7 +879,10 @@ export function host(options: HostViteOptions): PluginOption[] {
 			async handler(context) {
 				if (this.environment.name !== HOST_VITE_ENVIRONMENT || closing) return undefined
 				try {
-					if (pipeline.paraglide.tracks(context.file)) return []
+					if (pipeline.paraglide.tracks(context.file)) {
+						if (!translationsWatch?.covers(context.file)) await update(context.file, context.type)
+						return []
+					}
 					scripts?.observed(context.file)
 					if (sources.covers(context.file)) return undefined
 					if (dependencies?.covers(context.file)) return undefined
@@ -886,7 +914,7 @@ export function host(options: HostViteOptions): PluginOption[] {
 	}
 	return [
 		lifecycle,
-		hostSingletons(),
+		hostViteSingletons(),
 		hostEnvironment(),
 		moduleBytes.plugin,
 		...pipeline.plugins,

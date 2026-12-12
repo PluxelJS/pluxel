@@ -8,7 +8,7 @@ export type CoreExecutionConfig = Readonly<{
 	stopConcurrency?: number
 }>
 
-export const DEFAULT_PLUGIN_EXECUTION = Object.freeze({
+export const DEFAULT_PLUGIN_EXECUTION: Readonly<Required<CoreExecutionConfig>> = Object.freeze({
 	startTimeoutMs: 1500,
 	drainTimeoutMs: 3000,
 	startConcurrency: 8,

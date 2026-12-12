@@ -10,13 +10,14 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 - **创建脚手架工程**：`vp create @pluxel [directory]`
 - **查阅项目离线文档**：`pluxel docs [path]`
 - **生成新插件包**：`pluxel new --name @scope/plugin [dir]`
+- **插件声明与 peer 检查**　`pluxel lint [--workspace] [--root <目录>] [--fix]`。[检查与修复](./plugin-package.md#检查与修复)
 - **构建插件包**：`pluxel build`
 - **准备词条与生成类型**　`pluxel i18n [--root <package>]`。 [插件国际化](../plugin-development/i18n.md)
 - **数据库迁移维护**：`pluxel database generate/check/rebase`（见 [数据库开发](../plugin-development/database.md)）
 - **应用发行物打包与校验**：`pluxel distribution create/inspect/verify`
 - **发布 npm 包并同步市场**：`pluxel publish --webhook`
-- **开发控制台与 HMR 批次管理**：`pluxel dev status/instances/hmr/run`；凭原 receipt 查询和取消使用 `pluxel script result/cancel`（见 [开发控制台](./dev-console.md)）
-- **从插件地址查询作者源码**：直接调用 `@pluxel/agent-sdk/source` 的函数；见[源码查询](./inspection.md)
+- **Agent 终端操作**　`vp exec pluxel agent --help` 按名称列出源码发现、配置预检、开发实例、HMR 与脚本操作。 [命令与 SDK 对照](./agent-sdk.md#终端命令)
+- **调用已导出的业务命令**　`vp exec pluxel cmd --contract @my-app/commands/commands.json --help` 离线查看方法和参数，调用时用 `--endpoint` 指向业务端点。[契约包与调用示例](../plugin-development/commands.md#调用已导出的方法)
 - **本地多仓联调管理**：`pluxel source register/list/unregister/doctor/build/install`
 - **工作区依赖治理与 Catalog 同步**：`pluxel pncat add/remove/migrate/clean` 与 `pluxel workspace sync`
 
@@ -38,7 +39,7 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 ## 构建与打包
 
 - **独立插件构建**：在插件子包目录执行 `pluxel build`。工具链会自动调用 `@pluxel/rolldown` 提取依赖元数据清单（Metadata）、执行 TypeScript 编译并生成符合 ESM 规范的交付产物。
-- **宿主应用构建**：宿主工程在 `tsdown.config.ts` 中配置 `pluxel()` 插件，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物。
+- **宿主应用构建**：宿主工程在 `tsdown.config.ts` 中配置 `pluxelApplication()` 插件，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物。
 
 <span id="自定义本地-plugin-模板"></span>
 
@@ -79,20 +80,21 @@ vp exec pluxel new --template ./templates/custom-plugin --name @acme/orders
 
 ## 源码转换与环境边界
 
-在 Vite 开发环境中，`@pluxel/host-vite` 通过专用的 Vite 插件链完成以下操作：
+Host 的 Vite 配置用 `hostVite({ entry: './src/app.ts' })` 装配专用环境，Vitest 用 `@pluxel/test/vitest` 的 `definePluxelVitestConfig()`。两种预设都检查实际加载的作者源码并生成 Plugin、Part 和配置事实。
 
-1. **语义降阶（Semantic Lowering）**：识别 `@Plugin` 装饰器，提取构造函数依赖参数与 Part 树元数据。
-2. **多环境隔离**：将 Pluxel 服务端代码运行在专用 Vite 环境中，与普通的前端浏览器代码解耦。
-3. **逻辑源空间（Source Spaces）**：支持将外部目录映射为逻辑插件命名空间。
+普通 Vite 应用使用同一套源码编译。指定 `environments` 时，名称必须来自本次 Vite 配置。插件包直接用 Vite 编译时传 `packageJsonPath` 以使用清单的公开导出身份。应用可用 `sourceSpaces` 为额外源码根指定逻辑名称。
 
-```ts no-twoslash
-import { pluginSourceVitePlugins } from '@pluxel/rolldown/vite'
+```ts
+import { pluxelVite } from '@pluxel/rolldown/vite'
+import { defineConfig } from 'vite'
 
-const plugins = pluginSourceVitePlugins({
-	root: '/srv/my-app',
-	sourceSpaces: [{ name: 'managed', root: 'plugins/managed' }],
+export default defineConfig({
+	plugins: [pluxelVite()],
+	worker: { format: 'es', plugins: () => [pluxelVite({ target: 'embedded' })] },
 })
 ```
+
+顶层注册处理应用图，`worker.plugins` 为每个 Dedicated Worker 构建创建独立实例。启用数据库迁移源码集成时传 `database: true`。包源码的解析条件由所属环境配置，开发联调通常启用 `@pluxel/hmr`。[Worker 与目标平台](../host/runtime-portability.md#开发与交付)
 
 <span id="hmr-失败与自动恢复"></span>
 

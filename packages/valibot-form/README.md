@@ -11,20 +11,20 @@ Use the default entry for startup configuration, plugin configuration, CLI promp
 
 ```ts
 import * as v from 'valibot'
-import * as f from 'valibot-form'
+import { formMeta, numberMeta, picklistMeta } from 'valibot-form'
 
 export const configSchema = v.object({
 	port: v.pipe(
 		v.number(),
 		v.minValue(1),
 		v.maxValue(65535),
-		f.formMeta({ title: 'Port', description: 'HTTP listen port' }),
-		f.numberMeta({ step: 1 }),
+		formMeta({ title: 'Port', description: 'HTTP listen port' }),
+		numberMeta({ step: 1 }),
 	),
 	mode: v.pipe(
 		v.picklist(['development', 'production'] as const),
-		f.formMeta({ title: 'Mode' }),
-		f.picklistMeta({
+		formMeta({ title: 'Mode' }),
+		picklistMeta({
 			control: 'segmented',
 			labels: {
 				development: 'Development',
@@ -85,10 +85,10 @@ vp add valibot-form valibot react react-dom @mantine/core @mantine/hooks @tansta
 ```tsx
 import { MantineProvider } from '@mantine/core'
 import '@mantine/core/styles.css'
-import { AutoForm, webRenderers, type ScalarRendererProps } from 'valibot-form/web'
+import { AutoForm, defaultScalarRenderers, type ScalarRendererProps } from 'valibot-form/web'
 
 function PortControl({ node, ...props }: ScalarRendererProps<'number'>) {
-	return <webRenderers.number {...props} node={{ ...node, step: 10 }} />
+	return <defaultScalarRenderers.number {...props} node={{ ...node, step: 10 }} />
 }
 
 export function ConfigEditor() {
@@ -111,6 +111,6 @@ export function ConfigEditor() {
 
 `renderers` applies to the instance's string, number, boolean, and picklist controls, including collection rows. Each receives a kind-specific `node`, raw `value`, actual typed `path`, `errors`, and `inputProps` for changes, blur, locking and accessibility. A pending collection input uses an empty path until confirmation. Forward its `inputProps.onKeyDown` from a custom text or number input to support Enter to add the row. The built-in multi-select picker owns the entire array value. Explicit null controls preserve a raw `null`, and number format metadata displays a formatted value alongside the raw editor.
 
-Schema mode takes `formOpts.defaultValues` or uses `getDefaults(schema)` and edits `InferInput`. Assign validators and submit logic through `formOpts`. Plan mode takes `fields` and explicit draft defaults, with validation and submission owned by the caller.
+Schema mode takes `formOptions.defaultValues` or uses `getDefaults(schema)` and edits `InferInput`. Assign validators and submit logic through `formOptions`. Plan mode takes `fields` and explicit draft defaults, with validation and submission owned by the caller.
 
 For sparse configuration editors, pass the saved raw input to `prepareEditableConfigFields(fields, saved)` before rendering. Use `buildEditableConfigPatch(fields, draft, saved)` to save and `editableConfigPaths(fields, saved)` for a scoped reset. Apply `remove` before merging `set`. A draft key whose value is `undefined` removes that override. `null`, `false` and an empty object are explicit saved values. The helper preserves unprojected or protected saved values, including collections unsafe to replace.

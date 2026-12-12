@@ -12,7 +12,7 @@ for (const stage of ['service', 'application']) {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-initial-host-failure-'))
 	try {
 		await symlink(new URL('../node_modules', import.meta.url), join(root, 'node_modules'), 'dir')
-		const prepare = `effects.defer(() => console.log('RESOURCE_DRAINED')); throw Object.assign(new Error('Unsupported vault snapshot version.'), {code:'INVALID_FORMAT'})`
+		const prepare = `effects.defer(() => console.log('RESOURCE_DRAINED')); throw Object.assign(new Error('Unsupported vault snapshot version.'), {code:'invalid_format'})`
 		await writeFile(
 			join(root, 'app.mjs'),
 			stage === 'service'
@@ -21,7 +21,7 @@ for (const stage of ['service', 'application']) {
 		)
 		await writeFile(
 			join(root, 'vite.config.mjs'),
-			`import {host} from ${JSON.stringify(host)}; export default {plugins:host({entry:'app.mjs',scripts:true})}`,
+			`import {hostVite} from ${JSON.stringify(host)}; export default {plugins:hostVite({entry:'app.mjs',scripts:true})}`,
 		)
 		await assert.rejects(
 			promisify(execFile)(

@@ -1,5 +1,5 @@
 import { MantineProvider } from '@mantine/core'
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { workbenchTheme } from './theme.ts'
 
 export type WorkbenchMantineProviderProps = Readonly<{
@@ -13,7 +13,10 @@ export type WorkbenchMantineProviderProps = Readonly<{
  * and leaves CSS variables and global classes to the Shell: a second set would override the
  * Shell's accent and surfaces for the whole document.
  */
-export function WorkbenchMantineProvider({ colorScheme, children }: WorkbenchMantineProviderProps) {
+export function WorkbenchMantineProvider({
+	colorScheme,
+	children,
+}: WorkbenchMantineProviderProps): ReactElement {
 	return (
 		<MantineProvider
 			theme={workbenchTheme}

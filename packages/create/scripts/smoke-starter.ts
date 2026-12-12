@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -58,17 +58,127 @@ try {
 
 	await runVp(['install', '--no-frozen-lockfile'], generatedRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], generatedRoot)
+	await verifyPackedToolchain(generatedRoot, overrides)
+	await verifyCatalogExample(generatedRoot)
+	await verifyWorkspaceRepairs(generatedRoot)
 	await verifySourceInspection(generatedRoot)
 	await runVp(['run', 'verify'], generatedRoot, { CI: '1' })
+	await verifyDocumentedPaths(generatedRoot)
 	await verifyModulesApplicationDistribution(generatedRoot)
 	await verifyProductionViteApplication(generatedRoot)
 	await verifyViteApplication(generatedRoot)
+	await verifyDocumentedPluginExample(generatedRoot)
 } finally {
 	if (process.env.PLUXEL_KEEP_TEMPLATE_SMOKE) {
 		console.info(`Create smoke workspace kept at ${temporaryRoot}`)
 	} else {
 		await rm(temporaryRoot, { recursive: true, force: true })
 	}
+}
+
+async function verifyPackedToolchain(root: string, overrides: Record<string, string>) {
+	const noRuntime = `
+import { registerHooks } from 'node:module'
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    if (/^(@pluxel\\/(?:host|host-vite|services|test)|drizzle-kit|drizzle-orm|libpg-query)(?:$|\\/)/.test(specifier))
+      throw new Error('Vite source compiler loaded ' + specifier)
+    return next(specifier, context)
+  }
+})
+try {
+  const { pluxelVite } = await import('@pluxel/rolldown/vite')
+  const { resolveConfig } = await import('vite')
+  await resolveConfig({ configFile: false, plugins: [pluxelVite()] }, 'build')
+} finally {
+  hook.deregister()
+}
+`
+	await runVp(['exec', 'node', '--input-type=module', '-e', noRuntime], join(root, 'host'))
+
+	const destination = join(temporaryRoot, 'standalone')
+	await runVp(
+		['exec', 'pluxel', 'new', destination, '--name', '@example/orders', '--no-install'],
+		root,
+	)
+	const plugin = join(destination, 'orders')
+	await appendOverrides(join(plugin, 'pnpm-workspace.yaml'), overrides)
+	await runVp(['install', '--no-frozen-lockfile', '--prefer-offline'], plugin)
+	const entry = join(plugin, 'src/orders.ts')
+	const source = await readFile(entry, 'utf8')
+	const broken = source.replace(/^@Plugin\(\)\r?\n/m, '')
+	assert.notEqual(broken, source)
+	await writeFile(entry, broken)
+	await mkdir(join(plugin, 'dist'), { recursive: true })
+	const previousOutput = join(plugin, 'dist/previous.txt')
+	await writeFile(previousOutput, 'previous build')
+
+	const directPreset = `
+import { pluginPackage } from '@pluxel/rolldown'
+import { build } from 'vite-plus/pack'
+import config from './tsdown.config.ts'
+const { bundles } = await build({ ...config, plugins: [config.plugins, pluginPackage()], config: false })
+for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+`
+	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]
+	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	await assert.rejects(runVpCapture(['exec', 'pluxel', 'build'], plugin), missingMarker)
+	await assert.rejects(runVpCapture(directBuild, plugin), missingMarker)
+	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
+	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
+	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
+	await runVp(['run', 'check'], plugin)
+	await runVp(['exec', 'pluxel', 'build'], plugin)
+	await runVp(directBuild, plugin)
+	await access(join(plugin, 'dist/index.mjs'))
+}
+
+async function verifyCatalogExample(root: string): Promise<void> {
+	const workspacePath = join(root, 'pnpm-workspace.yaml')
+	const catalogs = parse(await readFile(workspacePath, 'utf8')).catalogs
+	const http = join(root, 'plugins/http')
+	const manifest = await readFile(join(root, 'package.json'), 'utf8')
+	// An explicit range also exercises the template's grouping rule for this dependency.
+	await runVp(
+		[
+			'exec',
+			'pluxel',
+			'pncat',
+			'add',
+			`valibot@${catalogs.validation.valibot}`,
+			'--yes',
+			'--no-install',
+		],
+		http,
+	)
+	assert.equal(
+		JSON.parse(await readFile(join(http, 'package.json'), 'utf8')).dependencies.valibot,
+		'catalog:validation',
+	)
+	assert.equal(await readFile(join(root, 'package.json'), 'utf8'), manifest)
+	assert.deepEqual(parse(await readFile(workspacePath, 'utf8')).catalogs, catalogs)
+	await runVp(['install', '--no-frozen-lockfile'], root)
+}
+
+async function verifyWorkspaceRepairs(root: string): Promise<void> {
+	const path = join(root, 'plugins/http/package.json')
+	const manifest = JSON.parse(await readFile(path, 'utf8'))
+	const peer = manifest.peerDependencies['@example/todo-plugin']
+	assert.equal(peer, '*')
+	delete manifest.peerDependencies['@example/todo-plugin']
+	manifest.dependencies['@example/todo-plugin'] = peer
+	const broken = JSON.stringify(manifest, null, '\t') + '\n'
+	await writeFile(path, broken)
+	await assert.rejects(
+		runVpCapture(['run', 'check'], root),
+		/peerDependencies\.@example\/todo-plugin/,
+	)
+	assert.equal(await readFile(path, 'utf8'), broken)
+	await runVp(['run', 'fix'], root)
+	const repaired = JSON.parse(await readFile(path, 'utf8'))
+	assert.equal(repaired.peerDependencies['@example/todo-plugin'], peer)
+	assert.equal(repaired.dependencies['@example/todo-plugin'], undefined)
+	assert.equal(repaired.peerDependencies['@pluxel/host'], undefined)
 }
 
 async function assertGeneratedFrameworkVersions(root: string): Promise<void> {
@@ -129,6 +239,55 @@ async function verifyDocumentationLink(generated: string): Promise<void> {
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
 	}
+}
+
+async function verifyDocumentedPaths(root: string): Promise<void> {
+	const readme = await readFile(join(root, 'README.md'), 'utf8')
+	for (const [, target] of readme.matchAll(/\]\(\.\/([^#)\s]+)/g)) {
+		await access(join(root, target))
+	}
+	// These guides name files in the generated application, including production output.
+	for (const guide of ['getting-started/index.md', 'development/starter-monorepo.md']) {
+		const markdown = await readFile(join(root, 'docs/pluxel', guide), 'utf8')
+		for (const [, target] of markdown.matchAll(
+			/`((?:host|plugins|packages)\/[\w./-]+\.[cm]?[jt]sx?)`/g,
+		)) {
+			await access(join(root, target))
+		}
+	}
+}
+
+async function verifyDocumentedPluginExample(root: string): Promise<void> {
+	const guide = await readFile(join(root, 'docs/pluxel/development/plugin-package.md'), 'utf8')
+	const section = guide.split('## 声明插件与依赖')[1]?.split('\n## ')[0]
+	const source = section?.match(/^```ts no-twoslash\r?\n([\s\S]*?)\r?\n```/m)?.[1]
+	const peers = section?.match(/^```json\r?\n([\s\S]*?)\r?\n```/m)?.[1]
+	assert.ok(
+		source && peers,
+		'The plugin authoring guide must include its source and peer declarations',
+	)
+	// Resolve the same Todo and Audit packages installed by the generated application.
+	const example = join(root, 'host/guide-example')
+	await mkdir(example)
+	await writeFile(join(example, 'index.ts'), source + '\n')
+	await writeFile(
+		join(example, 'package.json'),
+		JSON.stringify({
+			name: '@example/summary-plugin',
+			type: 'module',
+			exports: { '.': { '@pluxel/hmr': './index.ts', default: './dist/index.mjs' } },
+			...JSON.parse(peers),
+		}),
+	)
+	await writeFile(
+		join(example, 'tsconfig.json'),
+		JSON.stringify({
+			extends: '../../tsconfig.base.json',
+			files: ['index.ts'],
+		}),
+	)
+	await runVp(['exec', 'pluxel', 'lint', '--root', example], root)
+	await runVp(['exec', 'tsc', '--project', join(example, 'tsconfig.json')], root)
 }
 
 async function verifyModulesApplicationDistribution(root: string): Promise<void> {
@@ -285,11 +444,11 @@ async function verifyViteApplication(root: string): Promise<void> {
 		await verifyWorkbenchNavigation(`http://127.0.0.1:${port}`)
 		const discovered = JSON.parse(
 			await runVpCapture(
-				['exec', 'pluxel', 'dev', 'instances', '--profile', 'local', '--root', consoleRoot],
+				['exec', 'pluxel', 'agent', 'show-dev-status', '--profile', 'local', '--root', consoleRoot],
 				root,
 			),
 		)
-		if (!discovered.ok || discovered.value.length !== 1) {
+		if (!discovered.ok || discovered.value.instances?.length !== 1) {
 			throw new Error(`Expected one starter development console: ${JSON.stringify(discovered)}`)
 		}
 		const status = JSON.parse(
@@ -297,15 +456,15 @@ async function verifyViteApplication(root: string): Promise<void> {
 				[
 					'exec',
 					'pluxel',
-					'dev',
-					'run',
+					'agent',
+					'run-script',
 					statusFile,
 					'--profile',
 					'local',
 					'--root',
 					consoleRoot,
 					'--instance',
-					discovered.value[0].instanceId,
+					discovered.value.instances[0].instanceId,
 				],
 				root,
 			),

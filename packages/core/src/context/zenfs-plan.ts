@@ -1,6 +1,7 @@
+import type { ContextHost } from '@pluxel/context'
 import { nativeProxyDispatcherFactory } from '../http/node-proxy'
 import { snapshotZenFsCoreFacilitiesConfig } from '../internal/zenfs'
-import type { CoreFacilitiesConfig, CoreHostConfig, RootContext } from './Context'
+import type { Context, CoreFacilitiesConfig, CoreHostConfig, RootContext } from './Context'
 import { assertCoreConfigObject } from './core-config-object'
 import type { PreparedCoreFacilities } from './core-facilities'
 import { createCoreContextHostWithFacilities, type CoreContextPlanConfig } from './core-plan'
@@ -11,11 +12,13 @@ export function snapshotCoreFacilitiesConfig(
 	return snapshotZenFsCoreFacilitiesConfig(input, nativeProxyDispatcherFactory)
 }
 
+export type CoreContextHostConfig = CoreHostConfig & CoreContextPlanConfig
+
 /** Prepare a direct Core plan with its original per-root ZenFS defaults. */
 export function createCoreContextHost(
-	config: CoreHostConfig & CoreContextPlanConfig = {},
+	config: CoreContextHostConfig = {},
 	preparedFacilities?: PreparedCoreFacilities,
-) {
+): ContextHost<Context, RootContext> {
 	assertCoreConfigObject(config, '[core] Host configuration')
 	const {
 		name,

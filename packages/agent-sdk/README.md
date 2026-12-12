@@ -1,21 +1,26 @@
 # @pluxel/agent-sdk
 
-Agent 和自动化调用方使用具名入口选择所需环境：
-
-- `/source`：普通 Node 函数 `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject`，直接查询磁盘源码。
-- `/control` 在 Node 打开已构建或同步的控制材料。用 `openControl` 按成员名筛选插件或服务，用 `inspectPlugin` 或 `inspectService` 查签名及关联类型，用 `inspectConfig` 查插件配置。见[按需浏览业务接口](../../docs/development/plugin-control.md#按需浏览业务接口)。
-- `/host`：Node/Vite 共用的 `Script`、`ScriptSdk`、`ScriptError` 及 `createScriptScope`，操作进程内已启动的 Host。SDK 控制操作成功直接返回值，失败抛错；`sdk.ctx` 直接提供当前根 Context 的 logger、effects、events 和可选 logging；`plugin.context()` 取得当前 generation 的 fs、tinybase、vault 等内建能力，额外安装的依赖才使用 `ctx.service(...)`。脚本 effects 随 run 释放，借用的 Context 与能力在 run 或 generation 结束后失效。
-- `/client`：普通 Node 函数，发现现有 Host、执行脚本、查询/取消原 receipt、控制 HMR 和同步控制材料。终端命令也使用这些函数。
-
-官方 CLI 通过内部 `/internal/cli` 入口按需挂载 agent 命令；唯一可执行入口 `pluxel` 由 `@pluxel/cli` 提供。普通 Node 调用继续使用上述公共函数，完整说明见 [终端命令](../../docs/development/agent-sdk.md#终端命令)。
+在终端用 `vp exec pluxel agent find-plugin-sources @example/mail` 逐行查看插件文件、行列、类型和地址。追加 `--json` 可取得完整条目。在普通 Node 24+ 脚本中，从包根导入 `findPluginSources`，传入相同包名或目录即可直接使用条目。 [从包名或目录找到插件](../../docs/development/agent-sdk.md#从包名或目录找到插件)
 
 ```js
-import { inspectPlugin } from '@pluxel/agent-sdk/source'
+import { findPluginSources, inspectPlugin, readDeploymentFile } from '@pluxel/agent-sdk'
 
-const report = await inspectPlugin('package:@example/mail::MailPlugin', {
-	root: process.cwd(),
-})
-console.log(report.data.summary.declaration)
+const file = await readDeploymentFile('./pluxel.yaml')
+for (const plugin of await findPluginSources(['@example/mail'])) {
+	const source = await inspectPlugin(plugin, { include: ['config'] })
+	console.dir(
+		{
+			plugin: plugin.declaration,
+			schema: source.data.sections.config,
+			nodes: file.nodesFor(plugin.definition).map((node) => node.address),
+		},
+		{ depth: null },
+	)
+}
 ```
 
-源码查询无需 CLI、Host 或资源会话。源码与 Host 共享标准 definition/node 地址，各入口按需要加载依赖；包不提供混合根入口。完整用法见 [Agent SDK](../../docs/development/agent-sdk.md)、[源码查询](../../docs/development/inspection.md) 与[自动化脚本](../../docs/development/scripts.md)。
+修改默认节点用具体插件的 `plugin.nodeAddress`。从 YAML 字段反查时，用 `file.nodes.filter(node => node.locate(['字段名']))` 取得匹配的节点，把 `node.address` 交给 patch。用 `patchDeploymentConfig` 预览差异，`validateDeploymentFile` 校验草案，`writeDeploymentFile` 一次保存。 [多包定位和批量编辑示例](../../docs/development/agent-sdk.md#按包名定位插件和已保存的配置)
+
+本地构建的 control 材料可用 `openControl(directory)` 查业务签名。从 Host 同步后，用 `using catalog = await openControl(result.snapshotRoot)` 打开本次同步的版本。显式连接实例时，使用根入口的 `runScript({ target, file })` 提交任务，随后凭原 receipt 查询或取消。 [控制材料](../../docs/development/plugin-control.md) · [从 Node 连接现有 Host](../../docs/development/agent-sdk.md#从-node-连接现有-host)
+
+由 Host 执行的函数从 `@pluxel/agent-sdk/host` 导入 `Script`、`ScriptError` 等可移植契约，通过传入的 `sdk` 操作插件、服务和当前运行代。 [Host 脚本](../../docs/development/scripts.md)

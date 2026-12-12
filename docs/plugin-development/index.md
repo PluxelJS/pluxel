@@ -12,10 +12,10 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 - **[依赖与拓扑](./model.md)**：通过构造函数注入必需依赖、用 `optional` 读取初始化所需的可选依赖，用 `attachTo` 登记独立回收的资源，并按生命周期耦合度在抽象令牌、桥接插件与中心注册表（`declare module`）等协作模式间选型。
 - **[生命周期与清理](./lifecycle.md)**：通过 `init()` 钩子启动后台任务，使用 `ctx.effects.defer()` 登记资源释放回调，确保热重载与退出时无泄漏。
 - **[配置模型](./configuration.md)**：使用 Valibot Schema 统一定义配置类型、默认值、运行时校验与 Workbench 管理表单。
-- **[事件通知](./events.md)**：利用 `ctx.events` 广播或订阅跨插件事件，松耦合串联业务流程。
+- **事件通知**　用 `ctx.events.channel()` 或 `ctx.events.group(...)` 声明提供方的具名通道。宿主范围的通知用 `ctx.events.emit(name, ...)` 广播。 [事件指南](./events.md)
 - **[结构化日志](./logging.md)**：使用 `ctx.logger` 输出携带上下文的结构化日志，方便本地调试与运维排查。
 - **[受管出站 HTTP](./outbound-http.md)**：通过 `ctx.wretch` 或 `ctx.fetch` 请求外部服务，沿用宿主的代理和出站限制。
-- **插件状态与文件**　用 TinyBase 保存节点状态，用 `ctx.fs()` 读写文件。需要跨重启恢复时，在打开资源时请求持久后端。 [TinyBase](./tinybase.md) · [文件系统](./fs.md)
+- **插件状态与文件**　用 `ctx.state` 保存节点状态，用 `ctx.fs()` 读写文件。需要跨重启恢复时，在打开资源时请求持久后端。 [插件状态](./state.md) · [文件系统](./fs.md)
 - **部署凭据**　用 `ctx.vault` 读取部署方注入的记录。需要在运行中修改凭据时，由宿主提供可写的加密后端。 [Vault](./vault.md)
 - **[拆分内部逻辑（PluginPart）](./parts.md)**：对于逻辑庞大的插件，使用 `PluginPart` 拆分子模块与局部配置，随父插件统一启停。
 - **[插件测试](./testing.md)**：借助 `@pluxel/test` 在纯内存测试宿主中进行端到端隔离验证。
@@ -26,7 +26,7 @@ description: 掌握 Pluxel 插件的核心模型、依赖注入、生命周期�
 应用按业务需要安装以下服务。
 
 - **网络接口**：[HTTP / WebSocket](./http.md) 将路由挂载到宿主的 Elysia 引擎中。
-- **指令系统**：[Commands](./commands.md) 定义控制台命令、MCP 工具或文本交互指令。
+- **业务命令**　插件在自己的节点登记命令，应用读取快照并选择要通过 Cap’n Web 导出的成员。独立 CLI 和聊天机器人各自挂载命令。[Commands 用法与示例](./commands.md)
 - **关系型数据**　通过宿主安装的数据库服务执行 SQL 查询与迁移。 [SQL 数据库](./database.md)
 - **Node 任务与 Worker**：[Node 制品与任务](./node-artifacts.md) 执行后台工作线程与计算密集型逻辑。
 - **可视化界面**：[Workbench 工作台](../workbench/index.md) 为插件定制可视化管理面板与交互视图。

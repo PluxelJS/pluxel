@@ -4,7 +4,7 @@ import { getServiceDefinitionKey } from '@pluxel/context/internal'
 import {
 	__defineServiceDefinition,
 	__defineServiceRef,
-	createServiceReference,
+	createServiceDefinition,
 	defineServiceRef,
 	readServiceDefinition,
 	setServiceControlContract,
@@ -32,7 +32,7 @@ it('binds native declarations and generated required/optional references to one 
 	const lowered = __defineServiceDefinition(Clock, { format: 1, definition })
 	expect(lowered).toBe(Clock)
 	setServiceControlContract(Clock, contract)
-	const required = createServiceReference<Clock, 'all'>({ definition, access: 'all', contract })
+	const required = createServiceDefinition<Clock, 'all'>({ definition, access: 'all', contract })
 	const optional = __defineServiceRef<Clock>({ format: 1, definition, contract })
 	const host = createContextHost({
 		name: 'service-control',
@@ -84,7 +84,7 @@ it('requires compiler evidence and rejects conflicting identities or invalid con
 	expect(() => __defineServiceRef({ format: 1, definition, contract: 'invalid' })).toThrow(
 		'Invalid service control contract',
 	)
-	expect(() => createServiceReference({ definition, access: 'all', contract: 'invalid' })).toThrow(
+	expect(() => createServiceDefinition({ definition, access: 'all', contract: 'invalid' })).toThrow(
 		'Invalid service control contract',
 	)
 	expect(() => setServiceControlContract(OwnerClock, 'invalid')).toThrow(

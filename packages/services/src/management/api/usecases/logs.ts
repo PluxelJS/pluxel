@@ -7,14 +7,14 @@ import {
 	type LogStreamMeta,
 	type RuntimeLogEvent,
 	type RuntimeLogLine,
-} from '@pluxel/core/logging/protocol'
+	type RuntimeLogStore,
+} from '@pluxel/core/logging'
 import { pluginNodeAddressEqual, type Context } from '@pluxel/core'
 import { requireOutboundHttp } from '@pluxel/core/host'
 import {
 	getContextRuntimeLogging,
 	requireContextRuntimeLogging,
 } from '@pluxel/core/logging/internal'
-import type { RuntimeLogStore } from '@pluxel/core/logging'
 
 export type LogsMetaInput = {
 	streamId?: string

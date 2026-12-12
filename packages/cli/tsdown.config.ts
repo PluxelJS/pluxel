@@ -13,6 +13,7 @@ export default defineConfig({
 		neverBundle: [
 			'@pluxel/agent-sdk',
 			'@pluxel/agent-sdk/*',
+			'@pluxel/commands/*',
 			'@pluxel/core',
 			'@pluxel/core/*',
 			'@pluxel/rolldown',
@@ -26,11 +27,9 @@ export default defineConfig({
 		onlyBundle: false,
 	},
 	dts: {
-		entry: ['src/cli.ts', 'src/workspace/pncat-config.ts'],
+		entry: ['src/workspace/pncat-config.ts'],
 		// The native generator overrides rootDir with the config directory; bundled pncat is a sibling.
 		tsconfig: '../../tsconfig.cli-build.json',
-		sourcemap: true,
-		eager: true,
 	},
 	env: {
 		BUILD: 'true',

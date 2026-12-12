@@ -1,5 +1,7 @@
 import {
 	mkdtempSync,
+	existsSync,
+	cpSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -27,19 +29,55 @@ afterEach(() => {
 })
 it('links one upstream source, preserves project instructions and is repeatable', () => {
 	const root = fixture()
+	const manifest = JSON.stringify({ scripts: { check: 'vp check', fix: 'vp check --fix' } })
+	writeFileSync(resolve(root, 'package.json'), manifest)
 	writeFileSync(resolve(root, 'AGENTS.md'), '# Business rules\nKeep data.\n')
 	setupDevelopmentWorkspace(root)
 	const agents = readFileSync(resolve(root, 'AGENTS.md'), 'utf8')
 	setupDevelopmentWorkspace(root)
 	expect(readFileSync(resolve(root, 'AGENTS.md'), 'utf8')).toBe(agents)
 	expect(agents).toContain('Keep data.')
-	expect(agents).toContain('docs/pluxel/development/workspace-toolchain.md#统一命令入口')
-	for (const topic of ['inspection', 'scripts', 'dev-console', 'plugin-control'])
-		expect(agents).toContain(`docs/pluxel/development/${topic}.md`)
+	expect(readFileSync(resolve(root, 'package.json'), 'utf8')).toBe(manifest)
+	expect(agents).toContain('vp exec pluxel lint --root')
+	expect(agents).toContain('--fix')
+	expect(agents).toContain('PLUXEL_SOURCE_MODE=archive')
+	expect(agents).toContain('.agents/skills/pluxel-development/SKILL.md')
 	expect(realpathSync(resolve(root, 'docs/pluxel'))).toBe(resolve(developmentSource().root, 'docs'))
 	expect(diagnoseDevelopmentWorkspace(root)).toEqual([])
 	rmSync(resolve(root, '.agents/skills/pluxel-development'))
 	expect(diagnoseDevelopmentWorkspace(root).join()).toContain('resource mismatch')
+})
+it('refreshes only the managed block and preserves the surrounding bytes and CRLF', () => {
+	const root = fixture()
+	const path = resolve(root, 'AGENTS.md')
+	const before = '# Business  \r\n\r\n'
+	const after = '\r\nCustom trailing text  \r\n'
+	writeFileSync(
+		path,
+		before + '<!-- pluxel:development -->\r\noutdated\r\n<!-- /pluxel:development -->' + after,
+	)
+	setupDevelopmentWorkspace(root)
+	const expected = readFileSync(path, 'utf8')
+	expect(expected.startsWith(before)).toBe(true)
+	expect(expected.endsWith(after)).toBe(true)
+	expect(expected.replaceAll('\r\n', '')).not.toContain('\n')
+	writeFileSync(path, expected.replace('pluxel-development skill', 'outdated instructions'))
+	expect(diagnoseDevelopmentWorkspace(root).join()).toMatch(/Managed instructions need refresh/)
+	setupDevelopmentWorkspace(root)
+	expect(readFileSync(path, 'utf8')).toBe(expected)
+	writeFileSync(path, before + after)
+	expect(diagnoseDevelopmentWorkspace(root).join()).toMatch(/Managed instructions need refresh/)
+})
+it.each([
+	'<!-- /pluxel:development --><!-- pluxel:development -->',
+	'<!-- pluxel:development -->',
+	'<!-- pluxel:development --><!-- /pluxel:development --><!-- pluxel:development --><!-- /pluxel:development -->',
+])('rejects ambiguous ownership before setup writes anything: %s', (markers) => {
+	const root = fixture()
+	writeFileSync(resolve(root, 'AGENTS.md'), markers)
+	expect(() => setupDevelopmentWorkspace(root)).toThrow(/Malformed Pluxel AGENTS block/)
+	expect(readFileSync(resolve(root, 'AGENTS.md'), 'utf8')).toBe(markers)
+	expect(existsSync(resolve(root, '.pluxel'))).toBe(false)
 })
 it('refuses unowned files and links without creating setup state', () => {
 	const root = fixture()
@@ -68,4 +106,14 @@ it('uses packaged resources without a Git checkout', () => {
 	const source = { kind: 'release' as const, root: pkg, version: '1.0.0' }
 	setupDevelopmentWorkspace(root, source)
 	expect(diagnoseDevelopmentWorkspace(root, source)).toEqual([])
+	const peerCopy = fixture()
+	cpSync(resolve(pkg, 'dist'), resolve(peerCopy, 'dist'), { recursive: true })
+	const caller = { ...source, root: peerCopy }
+	expect(diagnoseDevelopmentWorkspace(root, caller)).toEqual([])
+	expect(diagnoseDevelopmentWorkspace(root, { ...caller, version: '2.0.0' }).join()).toMatch(
+		/need refresh/,
+	)
+	rmSync(resolve(root, 'docs/pluxel'))
+	symlinkSync(resolve(peerCopy, 'dist/resources/docs'), resolve(root, 'docs/pluxel'), 'dir')
+	expect(diagnoseDevelopmentWorkspace(root, caller).join()).toMatch(/resource mismatch/)
 })

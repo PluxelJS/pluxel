@@ -5,7 +5,7 @@ import {
 	WORKBENCH_FEDERATION_SHARED_MODULES,
 	createWorkbenchFederationProducerPlan,
 	workbenchFederationProducerName,
-	type WorkbenchFederationDescriptorIdentity,
+	type WorkbenchDeclarationIdentity,
 	type WorkbenchFederationProducerPlan,
 } from '@pluxel/core/federation'
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
@@ -18,18 +18,16 @@ import {
 import type { Program } from 'oxc-parser'
 import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
 import {
-	isParaglideGeneratedFile,
-	paraglideImportPackageRoot,
-	requireParaglideSettingsForImport,
-} from '../i18n/bundler.ts'
-import {
 	compilePluxelParaglide,
+	ensureParaglideForImport,
+	isParaglideGeneratedFile,
 	isPluxelParaglideImport,
+	paraglideImportPackageRoot,
 	type CompiledPluxelParaglideProject,
-} from '../i18n/paraglide.ts'
+} from '../i18n/compiler.ts'
 import { resolvePackageJsonPathWithOxc, resolveWithOxc } from '../resolver/oxc.ts'
-import { collectImportSpecifiers } from '../rolldown/plugins/importCollector.ts'
-import { parseStandaloneWithLang } from '../rolldown/plugins/pluginUtils.ts'
+import { collectImportSpecifiers } from '../compiler/imports.ts'
+import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
 
 type Node = {
@@ -158,7 +156,7 @@ const WORKBENCH_REACT_IMPORTS = new Set(['@pluxel/workbench/react'])
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'then'])
 const GENERATED_ABI_VERSION = 4
-const BUILD_REVISION_VERSION = 5
+const BUILD_REVISION_VERSION = 6
 const FIXED_SHARED_PACKAGES = new Set(
 	WORKBENCH_FEDERATION_SHARED_MODULES.map(packageNameFromSpecifier),
 )
@@ -241,6 +239,7 @@ export type WorkbenchSemanticLowering = Readonly<{
 	invalidate(id?: string): void
 	remove(id: string): void
 	beginUpdate(id: string): Readonly<{
+		isCurrent(): boolean
 		collect(input: WorkbenchSemanticModuleInput): Promise<boolean>
 		remove(): boolean
 	}>
@@ -352,6 +351,7 @@ function createWorkbenchModuleStore(
 		const token = Symbol()
 		collecting.set(id, token)
 		return Object.freeze({
+			isCurrent: () => collecting.get(id) === token,
 			collect: (input: WorkbenchSemanticModuleInput) => collect(input, token),
 			remove: () => {
 				if (collecting.get(id) !== token) return false
@@ -461,22 +461,13 @@ async function compileWorkbenchSnapshot(
 		for (const [key, publication] of module.publications)
 			if (definitions === undefined || definitions.has(key)) publications.set(key, publication)
 	}
-	const paraglide = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
-	const prepareParaglide = (root: string) => {
-		let prepared = paraglide.get(root)
-		if (!prepared) {
-			prepared = compilePluxelParaglide(root)
-			paraglide.set(root, prepared)
-		}
-		return prepared
-	}
+	const cache = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
 	// In-flight reads and failures belong only to this snapshot; only successful facts may commit.
 	const getModule = createDefinitionModuleReader(
 		modules,
 		(id) => readFile(id, 'utf8'),
 		async (source, importer) => {
-			const root = paraglideImportPackageRoot(source, importer)
-			if (root && !(await prepareParaglide(root))) await requireParaglideSettingsForImport(root)
+			await ensureParaglideForImport(source, importer, { cache })
 			return resolveImport(importer, source)?.path
 		},
 	)
@@ -539,7 +530,7 @@ async function compileWorkbenchSnapshot(
 				publication.owner.definition,
 				definition,
 				entries,
-				prepareParaglide,
+				cache,
 			)
 			const generatedEntries = await Promise.all(
 				entries.map(async (entry) => ({
@@ -1240,7 +1231,25 @@ export async function inspectWorkbenchPublication(options: {
 	owner: PluginOwner & { moduleId: string }
 	read: (file: string) => Promise<string>
 	resolve: (source: string, importer: string) => Promise<string | undefined>
-}) {
+}): Promise<{
+	localName: string
+	exportName: string
+	declaration: SourceRange
+	entries: (
+		| {
+				kind: 'attachment'
+				key: string
+				declaration: SourceRange
+				consumerApi: 'none' | 'required' | 'unknown'
+		  }
+		| {
+				kind: 'view' | 'content' | 'attachment-placement'
+				key: string
+				declaration: SourceRange
+				placement: WorkbenchPlacement
+		  }
+	)[]
+} | null> {
 	const getModule = createDefinitionModuleReader(new Map(), options.read, options.resolve, {
 		cache: false,
 	})
@@ -1581,7 +1590,7 @@ async function writeBridgeEntry(input: {
 	root: string
 	producer: string
 	buildRevision: string
-	identity: WorkbenchFederationDescriptorIdentity
+	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
 }): Promise<string> {
@@ -1612,7 +1621,7 @@ async function writeBridgeEntry(input: {
 
 async function writeProjectedRenderer(input: {
 	generatedDir: string
-	identity: WorkbenchFederationDescriptorIdentity
+	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
 }): Promise<string> {
@@ -1647,6 +1656,12 @@ async function writeProjectedRenderer(input: {
 		const replacements: Array<Readonly<{ start: number; end: number; value: string }>> = []
 		for (const item of module.imports) {
 			if (!item.target) continue
+			if (
+				isPluxelParaglideImport(item.specifier) &&
+				paraglideImportPackageRoot(path) === paraglideImportPackageRoot(clonePath)
+			) {
+				continue
+			}
 			let replacementTarget: string | undefined
 			if (item.target === projectionGraph.definitionPath && !item.typeOnly) {
 				replacementTarget = projectionPath
@@ -1693,11 +1708,9 @@ async function writeProjectedRenderer(input: {
 		if (previous !== projected) await writeFile(clonePath, projected, 'utf-8')
 	}
 	const renderer = JSON.stringify(`./${input.identity.key}.renderer${extension}`)
-	// Keep the runtime graph browser-only while deriving the invariant API brands from the author's
-	// exact descriptor. `typeof import(...)` exists only in TypeScript's type graph, so Vite never
-	// executes the server definition module. Indexing the final definition also works when the entry
-	// was produced through helper composition and preserves both Attachment API parameters without
-	// trying to recover their source-level generic syntax.
+	// The type-only lookup keeps the authored View API and state or both Attachment APIs.
+	// Index the final definition so imported types, aliases and composed descriptors work without
+	// introducing the server definition into the browser runtime graph.
 	const sourceDefinitionImport = declarationImport(
 		projectionPath,
 		input.definition.binding.moduleId,
@@ -1728,7 +1741,7 @@ async function collectRendererProjectionGraph(
 	rendererPath: string,
 	definitionPath: string,
 	definitionObject: Definition,
-	identity: WorkbenchFederationDescriptorIdentity,
+	identity: WorkbenchDeclarationIdentity,
 ): Promise<
 	| Readonly<{
 			modules: ReadonlyMap<string, RendererGraphModule>
@@ -1899,7 +1912,7 @@ function rendererScopeError(
 	input: Readonly<{
 		rendererPath: string
 		definition: Definition
-		identity: WorkbenchFederationDescriptorIdentity
+		identity: WorkbenchDeclarationIdentity
 		message: string
 	}>,
 ): Error {
@@ -1996,7 +2009,7 @@ function rendererImportStatement(
 			return false
 		}
 		const source = object(statement.source)
-		return source?.start === item.start && source.end === item.end
+		return source !== null && source.start === item.start && source.end === item.end
 	})
 }
 
@@ -2066,10 +2079,10 @@ async function buildRevisionFor(
 	owner: PluginDefinitionAddress,
 	definition: Definition,
 	entries: readonly Readonly<{
-		descriptor: WorkbenchFederationDescriptorIdentity
+		descriptor: WorkbenchDeclarationIdentity
 		renderer: string
 	}>[],
-	prepareParaglide: (root: string) => Promise<CompiledPluxelParaglideProject | undefined>,
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
 ): Promise<WorkbenchSourceGraph & Readonly<{ revision: string }>> {
 	const hash = createHash('sha256')
 	hash.update(`workbench-semantic-abi:${GENERATED_ABI_VERSION}\n`)
@@ -2085,7 +2098,7 @@ async function buildRevisionFor(
 	const roots = [
 		...new Set([definition.binding.moduleId, ...entries.map((entry) => entry.renderer)]),
 	].sort()
-	const graph = await hashSourceGraph(hash, root, roots, prepareParaglide)
+	const graph = await hashSourceGraph(hash, root, roots, cache)
 	return Object.freeze({ revision: hash.digest('hex').slice(0, 24), ...graph })
 }
 
@@ -2093,7 +2106,7 @@ async function hashSourceGraph(
 	hash: ReturnType<typeof createHash>,
 	root: string,
 	entryPaths: readonly string[],
-	prepareParaglide: (root: string) => Promise<CompiledPluxelParaglideProject | undefined>,
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
 ): Promise<WorkbenchSourceGraph> {
 	const queue = [...entryPaths]
 	const visited = new Set<string>()
@@ -2102,13 +2115,13 @@ async function hashSourceGraph(
 	const dependencyQueue: PackageFingerprint[] = []
 	const expandedDependencies = new Set<string>()
 	const projects = new Set<CompiledPluxelParaglideProject>()
-	const includeParaglide = async (packageRoot: string) => {
-		const project = await prepareParaglide(packageRoot)
-		if (project) projects.add(project)
-		return project
+	let rootProject = cache.get(root)
+	if (!rootProject) {
+		rootProject = compilePluxelParaglide(root)
+		cache.set(root, rootProject)
 	}
-	// The generated package imports must exist before OXC walks the source graph.
-	await includeParaglide(root)
+	const preparedRoot = await rootProject
+	if (preparedRoot) projects.add(preparedRoot)
 	const rootPackageJson = resolve(root, 'package.json')
 	if (existsSync(rootPackageJson)) await readPackageFingerprint(rootPackageJson, packageMetadata)
 	while (queue.length > 0 || dependencyQueue.length > 0) {
@@ -2128,12 +2141,11 @@ async function hashSourceGraph(
 					dependencyPackage.resolutions.add(`${dependency}-><optional-uninstalled>`)
 					continue
 				}
-				// Declared dependencies may export only subpaths or declarations. Neither has a
-				// package-root runtime import; their manifests still contribute to the revision.
-				const hit =
-					installedPackage?.subpathOnly || installedPackage?.declarationOnly
-						? null
-						: resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
+				// A dependency declaration identifies a package, including CLI-only packages
+				// and native payloads. Only a package with a runtime root promises a root import.
+				const hit = installedPackage?.manifestOnly
+					? null
+					: resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
 				const childPackageJson =
 					hit?.packageJsonPath ??
 					installedManifest ??
@@ -2170,13 +2182,9 @@ async function hashSourceGraph(
 			: undefined
 		hash.update(`file:${normalizeGraphPath(root, file, content, sourcePackage)}\n`)
 		hash.update(content)
-		const imports = sourceImports(file, content)
-		if (sourcePackage && imports.some(isPluxelParaglideImport)) {
-			if (!(await includeParaglide(sourcePackage.root))) {
-				await requireParaglideSettingsForImport(sourcePackage.root)
-			}
-		}
-		for (const specifier of imports) {
+		for (const specifier of sourceImports(file, content)) {
+			const project = await ensureParaglideForImport(specifier, file, { cache })
+			if (project) projects.add(project)
 			const hit = resolveImport(file, specifier)
 			if (!hit || isParaglideGeneratedFile(hit.path)) continue
 			let dependencyPackage: PackageFingerprint | undefined
@@ -2246,8 +2254,7 @@ type PackageFingerprint = {
 	name: string
 	identity: string
 	metadata: string
-	subpathOnly: boolean
-	declarationOnly: boolean
+	manifestOnly: boolean
 	dependencies: readonly string[]
 	optionalDependencies: ReadonlySet<string>
 	resolutions: Set<string>
@@ -2299,30 +2306,33 @@ async function readPackageFingerprint(
 		Object.keys(exports).length > 0 &&
 		Object.keys(exports).every((key) => key.startsWith('./')) &&
 		!Object.hasOwn(exports, '.')
-	// A declaration entry with no runtime root entry contributes its manifest to the
-	// revision, but cannot be imported as a runtime module.
 	const packageRoot = dirname(canonicalPath)
-	const declarationOnly =
-		typeof parsed.types === 'string' &&
-		/\.d\.(?:ts|mts|cts)$/.test(parsed.types) &&
-		existsSync(resolve(packageRoot, parsed.types)) &&
-		(parsed.main === '' || !Object.hasOwn(parsed, 'main')) &&
-		(!Object.hasOwn(parsed, 'exports') || declarationOnlyRootExport(parsed.exports)) &&
-		!Object.hasOwn(parsed, 'module') &&
-		!Object.hasOwn(parsed, 'browser') &&
-		!SOURCE_RESOLVE_OPTIONS.extensions.some((extension) =>
-			existsSync(resolve(packageRoot, `index${extension}`)),
-		)
+	const manifestOnly =
+		exports != null
+			? subpathOnly || declarationOnlyRootExport(exports)
+			: !['main', 'module', 'browser'].some(
+					(field) => typeof parsed[field] === 'string' && parsed[field] !== '',
+				) &&
+				!SOURCE_RESOLVE_OPTIONS.extensions.some((extension) =>
+					existsSync(resolve(packageRoot, `index${extension}`)),
+				)
+	const optionalDependencies = new Set(recordKeys(parsed.optionalDependencies))
+	const peers = parsed.peerDependenciesMeta
+	if (peers && typeof peers === 'object') {
+		for (const [peer, meta] of Object.entries(peers)) {
+			if (meta?.optional === true && !recordKeys(parsed.dependencies).includes(peer))
+				optionalDependencies.add(peer)
+		}
+	}
 	const fingerprint: PackageFingerprint = {
 		path: canonicalPath,
 		root: dirname(canonicalPath),
 		name,
 		identity: `${name}@${version}`,
 		metadata,
-		subpathOnly,
-		declarationOnly,
+		manifestOnly,
 		dependencies,
-		optionalDependencies: new Set(recordKeys(parsed.optionalDependencies)),
+		optionalDependencies,
 		resolutions: new Set(),
 	}
 	packages.set(canonicalPath, fingerprint)
@@ -2399,10 +2409,12 @@ function canonicalPackageMetadata(manifest: Record<string, unknown>): string {
 		'main',
 		'module',
 		'browser',
+		'bin',
 		'sideEffects',
 		'dependencies',
 		'optionalDependencies',
 		'peerDependencies',
+		'peerDependenciesMeta',
 	] as const
 	return JSON.stringify(
 		Object.fromEntries(
@@ -2537,7 +2549,7 @@ function isImportMetaUrl(node: Node): boolean {
 
 function isDescriptor(value: SemanticValue): value is Descriptor {
 	return (
-		Boolean(value) &&
+		value !== null &&
 		typeof value === 'object' &&
 		'kind' in value &&
 		(value.kind === 'view' ||

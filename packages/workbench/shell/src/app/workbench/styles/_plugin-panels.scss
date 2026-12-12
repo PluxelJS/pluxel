@@ -19,6 +19,24 @@
 	padding: 8px;
 }
 
+.plx-pluginWorkbench__statusIssues[data-severity='error'] {
+	background: color-mix(in srgb, var(--mantine-color-red-6) 8%, transparent);
+	border-color: color-mix(in srgb, var(--mantine-color-red-6) 36%, var(--plx-border));
+}
+
+.plx-pluginWorkbench__issueBlock {
+	background: color-mix(in srgb, var(--mantine-color-gray-5) 8%, transparent);
+	border: 1px solid var(--plx-border);
+	border-radius: var(--mantine-radius-sm);
+	padding: 8px;
+}
+
+.plx-pluginWorkbench__issueScroll {
+	max-height: 160px;
+	overflow: auto;
+	padding-inline-end: 2px;
+}
+
 .plx-pluginDependencyDetail {
 	display: flex;
 	flex-direction: column;
@@ -38,7 +56,8 @@
 .plx-pluginDependencyDetail__sectionHeader {
 	align-items: center;
 	display: flex;
-	gap: 8px;
+	flex-wrap: wrap;
+	gap: 2px 8px;
 	justify-content: space-between;
 	min-height: 22px;
 	min-width: 0;
@@ -75,6 +94,7 @@
 	border: 1px solid color-mix(in srgb, var(--plx-border) 84%, transparent);
 	border-radius: var(--mantine-radius-md);
 	margin-top: 4px;
+	min-width: 0;
 	overflow: hidden;
 }
 
@@ -168,61 +188,57 @@
 	outline: 2px solid transparent;
 }
 
-.plx-pluginPanel {
-	background: var(--plx-raised);
-	border-radius: var(--mantine-radius-md);
-	box-shadow: none;
+/* Compact DocumentTabs chrome & config shell, toolbar, section nav, horizontal TOC & YAML editor */
+
+.plx-document-tabs--compact .plx-document-tabs__heading {
+	padding-block: 6px 4px;
 }
 
-.plx-pluginPanel {
-	border: 1px solid var(--plx-border);
+.plx-document-tabs--compact .plx-document-tabs__title {
+	line-height: 1.25;
 }
 
-.plx-pluginPanel__stack {
+.plx-document-tabs--compact .plx-document-tabs__list .mantine-Tabs-tab {
+	padding: 6px 10px;
+}
+
+.plx-document-tabs--compact > .plx-document-tabs__panel:has(.plx-pluginWorkbench__configShell) {
+	padding-bottom: 0;
+	padding-top: var(--mantine-spacing-xs);
+}
+
+@container plx-document-tabs (max-height: 360px) {
+	.plx-document-tabs--compact .plx-document-tabs__heading {
+		padding-block: 4px 2px;
+	}
+}
+
+.plx-pluginWorkbench__configShell {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
-	gap: var(--plx-plugin-panel-gap, 8px);
+	height: 100%;
 	min-height: 0;
-}
-
-.plx-pluginPanel__header {
-	align-items: flex-start;
-	display: flex;
-	gap: 12px;
-	justify-content: space-between;
 	min-width: 0;
-}
-
-.plx-pluginPanel__heading {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	min-width: 0;
-}
-
-.plx-pluginPanel__title {
-	font-size: var(--mantine-font-size-lg);
-	font-weight: 600;
-	line-height: 1.2;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
-.plx-pluginPanel__description {
-	color: var(--mantine-color-dimmed);
-	font-size: var(--mantine-font-size-md);
-	line-height: 1.35;
-}
-
-.plx-pluginPanel__aside {
+.plx-pluginWorkbench__configApplyBanner {
+	border-bottom: 1px solid color-mix(in srgb, var(--plx-border) 78%, transparent);
 	flex: 0 0 auto;
+	padding-bottom: 6px;
 }
 
-/* Config action dock */
+.plx-pluginWorkbench__configNotices {
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	gap: 2px;
+	padding-bottom: 6px;
+}
 
 .plx-pluginWorkbench__configForm {
+	container: plx-config-form / inline-size;
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -233,17 +249,57 @@
 
 .plx-pluginWorkbench__configToolbar {
 	align-items: center;
-	background: color-mix(in srgb, var(--mantine-color-body) 96%, transparent);
-	border-bottom: 1px solid color-mix(in srgb, var(--plx-border) 82%, transparent);
+	background: var(--mantine-color-body);
+	border-bottom: 1px solid var(--plx-border);
 	display: flex;
 	flex: 0 0 auto;
-	padding-block: var(--mantine-spacing-xs);
+	padding-bottom: 6px;
 	position: relative;
 	z-index: 2;
 }
 
+.plx-pluginWorkbench__configToolbar:has(
+	.plx-pluginWorkbench__configActionDock[data-compact='true']
+) {
+	padding-bottom: 4px;
+}
+
+.plx-pluginWorkbench__configBody {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-pluginWorkbench__configMain {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-pluginWorkbench__configSectionPane {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-pluginWorkbench__configSectionForm {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
 .plx-pluginWorkbench__configScrollArea {
-	padding-top: var(--mantine-spacing-sm);
 	flex: 1;
 	min-height: 0;
 	min-width: 0;
@@ -253,40 +309,207 @@
 	scroll-padding-top: 12px;
 }
 
+.plx-pluginWorkbench__configFieldsContainer {
+	padding-block: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+.plx-pluginWorkbench__filterEmpty {
+	align-items: center;
+	background: var(--plx-raised);
+	border: 1px dashed var(--plx-border);
+	border-radius: var(--mantine-radius-sm);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	justify-content: space-between;
+	padding: 10px 12px;
+}
+
 .plx-pluginWorkbench__configActionDock {
 	align-items: center;
 	display: flex;
 	flex: 0 0 auto;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: 4px 8px;
 	justify-content: space-between;
 	min-width: 0;
 	width: 100%;
 }
 
+.plx-pluginWorkbench__configActionDock[data-compact='true'] {
+	min-height: 26px;
+}
+
 .plx-pluginWorkbench__configActionSummary {
 	align-items: center;
 	display: flex;
-	flex: 1 1 300px;
+	flex: 1 1 140px;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: 5px;
 	min-width: 0;
-}
-
-.plx-pluginWorkbench__configActionSelect {
-	flex: 0 1 auto;
-	max-width: 100%;
-	min-width: 0;
-	overflow: hidden;
-	width: 152px;
-}
-
-.plx-pluginWorkbench__configActionSelect .mantine-Select-section {
-	color: var(--mantine-color-dimmed);
 }
 
 .plx-pluginWorkbench__configActionKey {
-	max-width: 140px;
+	max-width: 180px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-pluginWorkbench__configInfoBtn {
+	flex: 0 0 auto;
+}
+
+.plx-pluginWorkbench__dirtyTrigger {
+	appearance: none;
+	background: transparent;
+	border: 0;
+	border-radius: var(--mantine-radius-sm);
+	cursor: pointer;
+	display: inline-flex;
+	padding: 0;
+}
+
+.plx-pluginWorkbench__dirtyTrigger:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: 2px;
+}
+
+.plx-pluginWorkbench__dirtyPopover {
+	max-width: min(420px, 92vw);
+}
+
+.plx-pluginWorkbench__dirtyList {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-height: 320px;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+.plx-pluginWorkbench__dirtySection {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.plx-pluginWorkbench__dirtySection + .plx-pluginWorkbench__dirtySection {
+	border-top: 1px solid color-mix(in srgb, var(--plx-border) 72%, transparent);
+	padding-top: 6px;
+}
+
+.plx-pluginWorkbench__dirtyRow {
+	align-items: center;
+	display: flex;
+	gap: 4px;
+}
+
+.plx-pluginWorkbench__dirtyDiffList {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding-inline: 4px;
+}
+
+.plx-pluginWorkbench__dirtyDiffRow {
+	background: var(--plx-raised);
+	border: 1px solid color-mix(in srgb, var(--plx-border) 78%, transparent);
+	border-radius: var(--mantine-radius-xs);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 4px 6px;
+}
+
+.plx-pluginWorkbench__dirtyDiffPath {
+	color: var(--mantine-color-text);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.3;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-pluginWorkbench__dirtyDiffValues {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	min-width: 0;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore,
+.plx-pluginWorkbench__dirtyDiffAfter {
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 11px;
+	line-height: 1.3;
+	max-width: 100%;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore {
+	color: var(--mantine-color-dimmed);
+	text-decoration: line-through;
+}
+
+.plx-pluginWorkbench__dirtyDiffBefore[data-inherited='true'] {
+	font-family: inherit;
+	font-style: italic;
+	text-decoration: none;
+}
+
+.plx-pluginWorkbench__dirtyDiffArrow {
+	color: var(--mantine-color-dimmed);
+	flex: 0 0 auto;
+}
+
+.plx-pluginWorkbench__dirtyDiffAfter {
+	color: var(--mantine-color-green-text);
+	font-weight: 500;
+}
+
+.plx-pluginWorkbench__dirtyDiffAfter--removed {
+	color: var(--mantine-color-orange-text);
+	font-family: inherit;
+}
+
+.plx-pluginWorkbench__dirtyJump {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 0;
+	border-radius: var(--mantine-radius-xs);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: flex;
+	flex: 1 1 auto;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	gap: 8px;
+	min-width: 0;
+	padding: 5px 6px;
+	text-align: left;
+}
+
+.plx-pluginWorkbench__dirtyJump:hover {
+	background: var(--plx-hover-bg);
+}
+
+.plx-pluginWorkbench__dirtyLabelWrap {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.plx-pluginWorkbench__dirtyLabel {
+	font-weight: 500;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -297,14 +520,693 @@
 	min-width: 0;
 }
 
+.plx-pluginWorkbench__configModeControl {
+	border-left: 1px solid var(--plx-border);
+	margin-left: 2px;
+	padding-left: 8px;
+}
+
+@container plx-config-form (max-width: 560px) {
+	.plx-pluginWorkbench__configModeControl {
+		border-left: 0;
+		margin-left: 0;
+		padding-left: 0;
+	}
+}
+
+@container plx-yaml-editor (max-width: 680px) {
+	.plx-pluginWorkbench__configModeControl {
+		border-left: 0;
+		margin-left: 0;
+		padding-left: 0;
+	}
+}
+
 .plx-pluginWorkbench__configActionDock .mantine-Badge-root {
 	flex: 0 0 auto;
+}
+
+/* Multi-section navigation: horizontal pills & adaptive wide-screen Part tree rail */
+
+.plx-configSectionNav__dot {
+	border-radius: 999px;
+	flex: 0 0 auto;
+	height: 6px;
+	width: 6px;
+}
+
+.plx-configSectionNav__dot--dirty {
+	background: var(--mantine-color-yellow-filled);
+}
+
+.plx-configSectionNav__dot--override {
+	background: var(--mantine-primary-color-filled);
+	opacity: 0.7;
+}
+
+.plx-configSectionStrip {
+	align-items: center;
+	background: var(--plx-raised);
+	border-bottom: 1px solid var(--plx-border);
+	display: flex;
+	flex: 0 0 auto;
+	gap: 4px;
+	min-width: 0;
+	padding: 3px 4px;
+	position: relative;
+}
+
+.plx-configSectionStrip__track {
+	align-items: center;
+	display: flex;
+	flex: 1;
+	gap: 4px;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.plx-configSectionStrip__track::-webkit-scrollbar {
+	display: none;
+}
+
+.plx-configSectionStrip[data-overflow-left='true'] .plx-configSectionStrip__track {
+	mask-image: linear-gradient(to right, transparent, black 16px, black 100%);
+}
+
+.plx-configSectionStrip[data-overflow-right='true'] .plx-configSectionStrip__track {
+	mask-image: linear-gradient(to right, black 0, black calc(100% - 16px), transparent);
+}
+
+.plx-configSectionStrip[data-overflow-left='true'][data-overflow-right='true']
+	.plx-configSectionStrip__track {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		black 16px,
+		black calc(100% - 16px),
+		transparent
+	);
+}
+
+.plx-configSectionStrip__tab {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-dimmed);
+	cursor: pointer;
+	display: inline-flex;
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	gap: 6px;
+	line-height: 1.3;
+	max-width: 220px;
+	padding: 3px 8px;
+	user-select: none;
+	white-space: nowrap;
+}
+
+.plx-configSectionStrip__tab:hover:not([data-active='true']) {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+
+.plx-configSectionStrip__tab[data-active='true'] {
+	background: var(--plx-selected-bg);
+	border-color: var(--plx-selected-border);
+	color: var(--mantine-color-text);
+	font-weight: 600;
+}
+
+.plx-configSectionStrip__tab:focus-visible,
+.plx-configSectionStrip__pickerBtn:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -2px;
+}
+
+.plx-configSectionStrip__label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.plx-configSectionStrip__pickerBtn {
+	align-items: center;
+	appearance: none;
+	background: var(--mantine-color-body);
+	border: 1px solid var(--mantine-color-default-border);
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: inline-flex;
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 600;
+	gap: 3px;
+	padding: 3px 7px;
+}
+
+.plx-configSectionStrip__pickerBtn:hover {
+	background: var(--plx-hover-bg);
+}
+
+.plx-configSectionStrip__pickerList {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-height: 260px;
+	overflow: auto;
+}
+
+.plx-configSectionRail {
+	background: transparent;
+	border-right: 1px solid var(--plx-border);
+	display: none;
+	flex: 0 0 196px;
+	flex-direction: column;
+	gap: 6px;
+	min-height: 0;
+	overflow: hidden;
+	padding: 8px 10px 8px 0;
+}
+
+.plx-configSectionRail__header {
+	align-items: center;
+	display: flex;
+	flex: 0 0 auto;
+	justify-content: space-between;
+	padding-inline: 6px;
+}
+
+.plx-configSectionRail__search {
+	flex: 0 0 auto;
+}
+
+.plx-configSectionRail__list {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+	min-height: 0;
+	overflow: auto;
+}
+
+.plx-configSectionRail__branch,
+.plx-configSectionRail__children {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.plx-configSectionRail__group {
+	align-items: center;
+	color: var(--mantine-color-dimmed);
+	display: flex;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 600;
+	gap: 6px;
+	padding: 4px 8px;
+	user-select: none;
+}
+
+.plx-configSectionRail__folderIcon {
+	flex: 0 0 auto;
+	opacity: 0.7;
+}
+
+.plx-configSectionRail__item {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: flex;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	gap: 6px;
+	padding: 5px 8px;
+	text-align: left;
+	user-select: none;
+	width: 100%;
+}
+
+.plx-configSectionRail__item:hover:not([data-active='true']) {
+	background: var(--plx-hover-bg);
+}
+
+.plx-configSectionRail__item[data-active='true'] {
+	background: var(--plx-selected-bg);
+	border-color: var(--plx-selected-border);
+	font-weight: 600;
+}
+
+.plx-configSectionRail__item:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -2px;
+}
+
+.plx-configSectionRail__labelWrap {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.plx-configSectionRail__label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-configSectionRail__subpath {
+	color: var(--mantine-color-dimmed);
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 10.5px;
+	line-height: 1.2;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-configSectionRail__count {
+	color: var(--mantine-color-dimmed);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+@container plx-config-form (min-width: 820px) {
+	.plx-configSectionStrip[data-fallback='true'] {
+		display: none;
+	}
+
+	.plx-configSectionRail {
+		display: flex;
+	}
+
+	.plx-pluginWorkbench__configBody[data-has-rail='true'] .plx-pluginWorkbench__configMain {
+		padding-left: var(--mantine-spacing-sm);
+	}
+}
+
+/* Sticky horizontal FormToc strip & expandable search popover */
+
+.plx-configTocBar {
+	align-items: center;
+	background: var(--mantine-color-body);
+	border-bottom: 1px solid color-mix(in srgb, var(--plx-border) 82%, transparent);
+	display: flex;
+	flex: 0 0 auto;
+	gap: 6px;
+	min-width: 0;
+	padding: 3px 0;
+}
+
+.plx-configTocBar__track {
+	align-items: center;
+	display: flex;
+	flex: 1;
+	gap: 4px;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.plx-configTocBar__track::-webkit-scrollbar {
+	display: none;
+}
+
+.plx-configTocBar[data-overflow-left='true'] .plx-configTocBar__track {
+	mask-image: linear-gradient(to right, transparent, black 16px, black 100%);
+}
+
+.plx-configTocBar[data-overflow-right='true'] .plx-configTocBar__track {
+	mask-image: linear-gradient(to right, black 0, black calc(100% - 16px), transparent);
+}
+
+.plx-configTocBar[data-overflow-left='true'][data-overflow-right='true'] .plx-configTocBar__track {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		black 16px,
+		black calc(100% - 16px),
+		transparent
+	);
+}
+
+.plx-configTocBar__pill {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	color: var(--mantine-color-dimmed);
+	cursor: pointer;
+	display: inline-flex;
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	line-height: 1.3;
+	max-width: 200px;
+	overflow: hidden;
+	padding: 2px 8px;
+	text-overflow: ellipsis;
+	user-select: none;
+	white-space: nowrap;
+}
+
+.plx-configTocBar__pill:hover:not([data-active='true']) {
+	background: var(--plx-hover-bg);
+	color: var(--mantine-color-text);
+}
+
+.plx-configTocBar__pill[data-active='true'] {
+	background: var(--plx-selected-bg);
+	border-color: var(--plx-selected-border);
+	color: var(--mantine-color-text);
+	font-weight: 600;
+}
+
+.plx-configTocBar__pill:focus-visible,
+.plx-configTocBar__expandBtn:focus-visible,
+.plx-configTocBar__treeNode:focus-visible,
+.plx-configTocBar__searchRow:focus-visible {
+	outline: 2px solid var(--mantine-primary-color-filled);
+	outline-offset: -2px;
+}
+
+.plx-configTocBar__expandBtn {
+	align-items: center;
+	appearance: none;
+	background: var(--plx-raised);
+	border: 1px solid var(--mantine-color-default-border);
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: inline-flex;
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	font-weight: 500;
+	gap: 4px;
+	line-height: 1.3;
+	padding: 2px 7px;
+	user-select: none;
+	white-space: nowrap;
+}
+
+.plx-configTocBar__expandBtn:hover:not([data-active='true']) {
+	background: var(--plx-hover-bg);
+}
+
+.plx-configTocBar__expandBtn[data-active='true'] {
+	background: var(--plx-selected-bg);
+	border-color: var(--plx-selected-border);
+}
+
+.plx-configTocBar__count {
+	color: var(--mantine-color-dimmed);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.plx-configTocBar__popoverList {
+	max-height: 320px;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+.plx-configTocBar__treeNode {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 0;
+	border-radius: var(--mantine-radius-sm);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: flex;
+	font-family: inherit;
+	gap: 8px;
+	padding: 5px 8px;
+	width: 100%;
+}
+
+.plx-configTocBar__treeNode:hover:not([data-active='true']) {
+	background: var(--plx-hover-bg);
+}
+
+.plx-configTocBar__treeNode[data-active='true'] {
+	background: var(--plx-selected-bg);
+}
+
+.plx-configTocBar__searchRow {
+	appearance: none;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--mantine-radius-sm);
+	color: inherit;
+	cursor: pointer;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px 8px;
+	text-align: left;
+	width: 100%;
+}
+
+.plx-configTocBar__searchRow:hover {
+	background: var(--plx-hover-bg);
+	border-color: var(--plx-border);
+}
+
+[data-config-anchor-flash='true'] {
+	background: color-mix(in srgb, var(--plx-selected-bg) 85%, transparent);
+	border-radius: var(--mantine-radius-sm);
+	transition: background-color 0.25s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-config-anchor-flash='true'] {
+		transition: none;
+	}
+}
+
+/* CodeMirror 6 YAML editor & syntax theme tokens */
+
+:root,
+[data-mantine-color-scheme='light'] {
+	--plx-code-key: #0550ae;
+	--plx-code-string: #0a3069;
+	--plx-code-number: #953800;
+	--plx-code-bool: #8250df;
+	--plx-code-null: #6e7781;
+	--plx-code-tag: #cf222e;
+	--plx-code-comment: #6e7781;
+	--plx-code-punct: #57606a;
+}
+
+[data-mantine-color-scheme='dark'] {
+	--plx-code-key: #79c0ff;
+	--plx-code-string: #a5d6ff;
+	--plx-code-number: #ffa657;
+	--plx-code-bool: #d2a8ff;
+	--plx-code-null: #8b949e;
+	--plx-code-tag: #ff7b72;
+	--plx-code-comment: #8b949e;
+	--plx-code-punct: #c9d1d9;
+}
+
+.plx-yamlEditor {
+	container: plx-yaml-editor / inline-size;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-yamlEditor__workspace {
+	display: grid;
+	flex: 1;
+	gap: 8px;
+	grid-template-columns: minmax(0, 1fr);
+	margin-top: 8px;
+	min-height: 220px;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-yamlEditor__workspace[data-split='true'] {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+}
+
+@container plx-yaml-editor (max-width: 720px) {
+	.plx-yamlEditor__workspace[data-split='true'] {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(180px, 1fr) minmax(140px, 0.75fr);
+	}
+}
+
+.plx-yamlEditor__pane,
+.plx-yamlEditor__previewPane {
+	border: 1px solid var(--mantine-color-default-border);
+	border-radius: var(--mantine-radius-sm);
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-yamlEditor__pane:focus-within {
+	border-color: var(--mantine-primary-color-filled);
+}
+
+.plx-yamlEditor__cmHost {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.plx-yamlEditor__previewHeader {
+	align-items: center;
+	background: var(--plx-raised);
+	border-bottom: 1px solid var(--plx-border);
+	display: flex;
+	flex: 0 0 auto;
+	gap: 8px;
+	justify-content: space-between;
+	padding: 4px 10px;
+}
+
+.plx-yamlEditor__previewBody {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.plx-yamlEditor__previewFallback {
+	flex: 1;
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 12px;
+	margin: 0;
+	overflow: auto;
+	padding: 8px 10px;
+}
+
+.plx-yamlEditor__diagnostics {
+	background: var(--plx-raised);
+	border: 1px solid var(--plx-border);
+	border-radius: var(--mantine-radius-sm);
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	gap: 2px;
+	margin-top: 8px;
+	max-height: 132px;
+	overflow: auto;
+	padding: 4px;
+}
+
+.plx-yamlEditor__diagRow {
+	align-items: center;
+	appearance: none;
+	background: transparent;
+	border: 0;
+	border-radius: var(--mantine-radius-xs);
+	color: var(--mantine-color-text);
+	cursor: pointer;
+	display: flex;
+	font-family: inherit;
+	font-size: var(--mantine-font-size-xs);
+	gap: 8px;
+	padding: 4px 6px;
+	text-align: left;
+	width: 100%;
+}
+
+.plx-yamlEditor__diagRow:hover {
+	background: var(--plx-hover-bg);
+}
+
+.plx-yamlEditor__diagLoc {
+	color: var(--mantine-color-dimmed);
+	flex: 0 0 auto;
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 11px;
+}
+
+.plx-yamlEditor__diagMsg {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.plx-yamlEditor__statusMessage {
+	flex: 0 0 auto;
+	margin-top: 6px;
+	white-space: pre-line;
+}
+
+.plx-yamlEditor__hoverCard {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	max-width: 320px;
+	padding: 8px 10px;
+}
+
+.plx-yamlEditor__hoverHeader {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+	justify-content: space-between;
+}
+
+.plx-yamlEditor__hoverType {
+	background: var(--plx-raised);
+	border: 1px solid var(--plx-border);
+	border-radius: var(--mantine-radius-xs);
+	color: var(--mantine-color-dimmed);
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 10.5px;
+	padding: 1px 5px;
+}
+
+.plx-yamlEditor__hoverPath {
+	color: var(--mantine-color-dimmed);
+	font-family: var(--mantine-font-family-monospace);
+	font-size: 11px;
+}
+
+.plx-yamlEditor__hoverDesc {
+	color: var(--mantine-color-text);
+	font-size: 12px;
+	line-height: 1.45;
 }
 
 /* Document outline */
 
 .plx-pluginWorkbench__outline {
 	align-self: stretch;
+	flex: 1;
+	height: 100%;
 	min-height: 0;
 	min-width: 0;
 	width: 100%;
@@ -396,12 +1298,12 @@
 .plx-pluginWorkbench__actionBar {
 	align-items: center;
 	display: flex;
-	gap: 8px;
+	gap: 6px;
 	min-width: 0;
 }
 
 .plx-pluginWorkbench__actionButton {
-	min-height: 32px;
+	min-height: 26px;
 	padding-inline: 8px;
 }
 
@@ -430,4 +1332,15 @@
 	.plx-pluginWorkbench__actionBar {
 		flex-wrap: wrap;
 	}
+}
+
+.plx-logRow__highlight {
+	background: color-mix(in srgb, var(--mantine-color-yellow-4) 55%, transparent);
+	border-radius: 2px;
+	color: inherit;
+	padding: 0 1px;
+}
+
+[data-mantine-color-scheme='dark'] .plx-logRow__highlight {
+	background: color-mix(in srgb, var(--mantine-color-yellow-5) 38%, transparent);
 }

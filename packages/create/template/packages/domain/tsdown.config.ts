@@ -2,8 +2,8 @@ import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
 	entry: { index: 'src/index.ts' },
-	dts: true,
+	dts: false,
 	format: ['esm'],
-	sourcemap: true,
+	sourcemap: false,
 	clean: true,
 })

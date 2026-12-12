@@ -138,7 +138,7 @@ describe('public page HTTP hook ownership', () => {
 		)
 		await act(async () => requests[0].resolve(new Response(null, { status: 503 })))
 		expect(current.isFetching).toBe(false)
-		expect(current.data).toMatchObject({ ok: false, error: { code: 'MARKET_UNAVAILABLE' } })
+		expect(current.data).toMatchObject({ ok: false, error: { code: 'market_unavailable' } })
 		let retry!: Promise<unknown>
 		await act(() => {
 			retry = current.refetch()

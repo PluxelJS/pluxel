@@ -1,7 +1,7 @@
 import { normalize, resolve } from 'pathe'
 import YAML from 'yaml'
 import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs'
-import { safeReadManifestWithFs } from './manifest'
+import { safeReadManifest } from './manifest'
 import type { WorkspacePackageJson } from './package-json'
 
 export interface WorkspaceInfo {
@@ -13,16 +13,12 @@ export interface WorkspaceInfo {
 	isMonorepo: boolean
 }
 
-export async function loadWorkspaceInfo(root: string): Promise<WorkspaceInfo> {
-	return await loadWorkspaceInfoWithFs(root, nodeWorkspaceFs)
-}
-
-export async function loadWorkspaceInfoWithFs(
+export async function loadWorkspaceInfo(
 	root: string,
 	fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<WorkspaceInfo> {
 	root = resolve(root)
-	const manifest = await safeReadManifestWithFs(root, fs)
+	const manifest = await safeReadManifest(root, fs)
 	const manifestPath = resolve(root, 'package.json')
 	if (!manifest)
 		throw new Error(`Workspace root must contain package.json: ${resolve(root, 'package.json')}`)
@@ -45,7 +41,7 @@ export async function loadWorkspaceInfoWithFs(
 		patterns = parsePnpmWorkspace(contents, pnpmWorkspacePath)
 	}
 	for (const pattern of patterns) validateWorkspacePattern(pattern, pnpmWorkspacePath)
-	const packageDirs = await collectPackageDirsWithFs(root, patterns, fs)
+	const packageDirs = await collectPackageDirs(root, patterns, fs)
 
 	const info: WorkspaceInfo = {
 		root: normalize(root),
@@ -58,7 +54,7 @@ export async function loadWorkspaceInfoWithFs(
 	return info
 }
 
-async function collectPackageDirsWithFs(
+async function collectPackageDirs(
 	root: string,
 	patterns: string[],
 	fs: WorkspaceFs,
@@ -75,7 +71,7 @@ async function collectPackageDirsWithFs(
 			const normalized = normalize(pkgDir)
 			if (matchesAnyWorkspacePattern(relativeWorkspacePath(root, normalized), excludePatterns))
 				continue
-			const manifest = await safeReadManifestWithFs(normalized, fs)
+			const manifest = await safeReadManifest(normalized, fs)
 			if (!manifest) {
 				if (!pattern.includes('*')) {
 					throw new Error(`Declared workspace member has no package.json: ${normalized}`)

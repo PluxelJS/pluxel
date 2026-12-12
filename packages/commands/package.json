@@ -1,7 +1,7 @@
 {
 	"name": "@pluxel/commands",
 	"version": "1.1.0",
-	"description": "Typed command kernel for CLIs and transport adapters",
+	"description": "Typed command kernel, transport adapters, and Pluxel integration",
 	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
@@ -34,22 +34,32 @@
 			"import": "./dist/capnweb.mjs",
 			"require": "./dist/capnweb.cjs"
 		},
-		"./internal": {
-			"@pluxel/source": "./src/internal.ts",
-			"import": "./dist/internal.mjs",
-			"require": "./dist/internal.cjs"
+		"./manifest": {
+			"@pluxel/source": "./src/manifest.ts",
+			"import": "./dist/manifest.mjs",
+			"require": "./dist/manifest.cjs"
 		},
 		"./mcp": {
 			"@pluxel/source": "./src/mcp.ts",
 			"import": "./dist/mcp.mjs",
 			"require": "./dist/mcp.cjs"
 		},
+		"./pluxel": {
+			"@pluxel/source": "./src/pluxel.ts",
+			"import": "./dist/pluxel.mjs",
+			"require": "./dist/pluxel.cjs"
+		},
 		"./typebox": {
 			"@pluxel/source": "./src/typebox.ts",
 			"import": "./dist/typebox.mjs",
 			"require": "./dist/typebox.cjs"
 		},
-		"./package.json": "./package.json"
+		"./package.json": "./package.json",
+		"./control": {
+			"types": "./dist/control/index.d.mts",
+			"import": "./dist/control/index.mjs",
+			"default": "./dist/control/index.mjs"
+		}
 	},
 	"publishConfig": {
 		"exports": {
@@ -65,19 +75,28 @@
 				"import": "./dist/capnweb.mjs",
 				"require": "./dist/capnweb.cjs"
 			},
-			"./internal": {
-				"import": "./dist/internal.mjs",
-				"require": "./dist/internal.cjs"
+			"./manifest": {
+				"import": "./dist/manifest.mjs",
+				"require": "./dist/manifest.cjs"
 			},
 			"./mcp": {
 				"import": "./dist/mcp.mjs",
 				"require": "./dist/mcp.cjs"
 			},
+			"./pluxel": {
+				"import": "./dist/pluxel.mjs",
+				"require": "./dist/pluxel.cjs"
+			},
 			"./typebox": {
 				"import": "./dist/typebox.mjs",
 				"require": "./dist/typebox.cjs"
 			},
-			"./package.json": "./package.json"
+			"./package.json": "./package.json",
+			"./control": {
+				"types": "./dist/control/index.d.mts",
+				"import": "./dist/control/index.mjs",
+				"default": "./dist/control/index.mjs"
+			}
 		},
 		"access": "public"
 	},
@@ -92,26 +111,27 @@
 		"better-result": "catalog:prod"
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/sdk": "catalog:prod",
+		"@pluxel/core": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@sinclair/parsebox": "catalog:dev",
 		"@types/node": "catalog:types",
 		"capnweb": "catalog:dev",
+		"typescript": "catalog:dev",
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
-		"@modelcontextprotocol/sdk": "catalog:prod",
+		"@pluxel/core": "workspace:^",
 		"capnweb": "catalog:prod"
 	},
 	"peerDependenciesMeta": {
-		"@modelcontextprotocol/sdk": {
-			"optional": true
-		},
 		"capnweb": {
 			"optional": true
 		}
 	},
 	"engines": {
 		"node": ">=24"
+	},
+	"pluxel": {
+		"control": "./dist/control/manifest.json"
 	}
 }

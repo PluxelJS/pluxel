@@ -1,5 +1,5 @@
-const DEFINITION_SLOT = Symbol('PluginDefinitionSlot')
-const NODE_SLOT = Symbol('PluginNodeSlot')
+const DEFINITION_SLOT: unique symbol = Symbol('PluginDefinitionSlot')
+const NODE_SLOT: unique symbol = Symbol('PluginNodeSlot')
 
 const ADDRESS_CODEC_VERSION = 1
 const MAX_PACKAGE_NAME_BYTES = 214

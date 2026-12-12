@@ -18,7 +18,7 @@ export type OutboundHttpSettings = Readonly<{
 }>
 
 /** Settings supplied by the Host before any saved policy is loaded. */
-export type OutboundHttpOptions =
+export type OutboundHttpConfig =
 	| Readonly<{
 			/** Keep lifecycle cancellation and use Fetch directly. */
 			managed: false

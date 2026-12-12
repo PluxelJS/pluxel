@@ -33,11 +33,11 @@ const commit: CommitSummary = {
 	lifecycleReport: {
 		ok: false,
 		issues: [
-			{ plugin: slots[1]!, phase: 'start', kind: 'start-failed', message: 'could not connect' },
+			{ plugin: slots[1]!, phase: 'start', kind: 'start_failed', message: 'could not connect' },
 			{
 				plugin: slots[2]!,
 				phase: 'dependency',
-				kind: 'dependency-blocked',
+				kind: 'dependency_blocked',
 				message: 'provider unavailable',
 				blockedBy: slots[1]!,
 			},
@@ -61,7 +61,7 @@ describe('route update history attribution', () => {
 		})
 		expect(history.resolveRecentUpdate(healthy)?.lifecycle).toEqual({ issues: [] })
 		expect(history.resolveRecentUpdate(failed)?.lifecycle?.issues).toEqual([
-			{ phase: 'start', kind: 'start-failed', message: 'could not connect', blockedBy: null },
+			{ phase: 'start', kind: 'start_failed', message: 'could not connect', blockedBy: null },
 		])
 		expect(history.resolveRecentUpdate(dependent)?.lifecycle?.issues[0]?.blockedBy).toBe(
 			formatPluginNodeReference(failed),
@@ -117,7 +117,7 @@ describe('route update history attribution', () => {
 							{
 								plugin: slots[1]!,
 								phase: 'drain',
-								kind: 'drain-failed',
+								kind: 'drain_failed',
 								message: 'cleanup failed',
 							},
 						],
@@ -193,7 +193,7 @@ it('attaches one diagnostic without discarding node-specific lifecycle attributi
 	history.beginUpdate('service.ts')
 	history.record({ definitionKeys: [], batch, lifecycle: { commit, addressOf } })
 	history.finishUpdate({ message: 'Commit completion failed', file: 'service.ts', importChain: [] })
-	expect(history.resolveRecentUpdate(failed)?.lifecycle?.issues[0]?.kind).toBe('start-failed')
+	expect(history.resolveRecentUpdate(failed)?.lifecycle?.issues[0]?.kind).toBe('start_failed')
 	expect(history.resolveRecentUpdate(healthy)?.lifecycle?.issues).toEqual([])
 	expect(history.resolveRecentUpdate(dependent)?.lifecycle?.issues[0]?.blockedBy).toBe(
 		formatPluginNodeReference(failed),

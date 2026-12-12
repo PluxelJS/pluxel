@@ -1,368 +1,377 @@
-import { type Context } from '@pluxel/core'
-import { readNodeModuleDeclaration } from '../node/declaration'
-import type { NodeModuleSourceSubscription } from '../node/service'
-import type { NodeModuleDeclaration } from '../node'
-import { createHash } from 'node:crypto'
-import { existsSync, type Dirent } from 'node:fs'
-import { readdir, readFile, rm, stat } from 'node:fs/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { collectSourceGraphFiles } from '@pluxel/rolldown/vite/source-graph'
-import {
-	resolveNodeModuleArtifactKey,
-	resolveNodeModuleBuildSignature,
-} from '@pluxel/rolldown/vite/declaration'
+import type { Context } from '@pluxel/core'
+import { NodeModuleHost } from '../node/token'
+import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/internal/node-artifact'
 import { watch, type FSWatcher } from 'chokidar'
-import { join, resolve } from 'pathe'
-import type { ViteDevServer } from 'vite'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readdir, rm, stat } from 'node:fs/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join, normalize, resolve } from 'pathe'
+import { readNodeModuleDeclaration, type NodeModuleDeclaration } from '../node/declaration'
+import type { NodeModuleSourceSubscription } from '../node/service'
 
 export type NodeArtifactCompilerOptions = Readonly<{
+	root?: string
 	cacheDir?: string
-	/** Disable filesystem watching for isolated, one-shot test hosts. Defaults to true. */
+	/** Watch and reconcile automatically for standalone hosts. Defaults to true. */
 	watch?: boolean
-	viteServer?: {
-		config: Pick<ViteDevServer['config'], 'root'>
-		environments?: ViteDevServer['environments']
-		watcher?: Pick<ViteDevServer['watcher'], 'add'>
-	}
 }>
+
+/** Prepared Node artifacts are committed synchronously before their consumers are notified. */
+export type NodeArtifactCandidate = Readonly<{
+	commit(): undefined
+	afterCommit(): Promise<void>
+	rollback(): undefined
+}>
+
 type NodeModuleListener = {
 	onUpdate: (url: URL) => void | Promise<void>
 	onError: (error: unknown) => void
+	url?: URL
 }
-
 type NodeModuleCompileEntry = {
 	key: string
 	entryPath: string
-	sourceFiles: string[]
+	watchFiles: Set<string>
+	i18nProjects: Map<string, NodeModuleSourceAnalysis['i18nProjects'][number]>
 	listeners: Set<NodeModuleListener>
-	watcher?: FSWatcher | null
+	watcher?: FSWatcher
+	finishWatch?: () => void
 	activeUrl?: URL
-	active: boolean
 	dirty: boolean
-	compileTask?: Promise<void>
+	task?: Promise<void>
+}
+type PreparedNodeModule = {
+	entry: NodeModuleCompileEntry
+	url: URL
+	watchFiles: Set<string>
+	i18nProjects: NodeModuleSourceAnalysis['i18nProjects']
 }
 
-const WATCHER_IGNORED_GLOBS: string[] = [
-	'**/node_modules/**',
-	'**/.git/**',
-	'**/.turbo/**',
-	'**/.pluxel/**',
-	'**/dist/**',
-	'**/build/**',
-	'**/.*',
-	'**/*.swp',
-	'**/*.swo',
-	'**/*.tmp',
-	'**/*~',
-]
-
-const HASH_IGNORED_SEGMENTS = [
-	'node_modules',
-	'.git',
-	'.turbo',
-	'.pluxel',
-	'dist',
-	'build',
-	'.next',
-] as const
-
-const HASH_ALLOWED_EXTENSIONS = [
-	'.ts',
-	'.tsx',
-	'.js',
-	'.jsx',
-	'.mjs',
-	'.cjs',
-	'.css',
-	'.scss',
-	'.sass',
-	'.less',
-	'.json',
-] as const
-
 const NODE_ARTIFACT_BUILD_CONCURRENCY = 2
-
 const ARTIFACT_CACHE_KEEP = 5
+
 /** Shared Node source compiler used by standalone Host and Runtime development assemblies. */
 export class NodeArtifactCompiler {
 	private readonly nodeEntries = new Map<string, NodeModuleCompileEntry>()
 	private activeNodeBuilds = 0
 	private readonly nodeBuildWaiters: Array<() => void> = []
-	private readonly compileTasks = new Set<Promise<void>>()
-	private readonly watcherClosures = new Set<Promise<void>>()
-	private closed = false
+	private readonly tasks = new Set<Promise<unknown>>()
 	private closeTask?: Promise<void>
+	private readonly root: string
 	private readonly cacheDir: string
 	private readonly watchSources: boolean
-	private readonly viteServer: NodeArtifactCompilerOptions['viteServer']
+
 	constructor(
 		private readonly ctx: Context,
 		options: NodeArtifactCompilerOptions = {},
+		private readonly observe?: (paths: readonly string[]) => void,
 	) {
-		this.viteServer = options.viteServer
+		this.root = resolve(options.root ?? process.cwd())
+		this.cacheDir = resolve(options.cacheDir ?? resolve(this.root, '.pluxel/plugin-artifacts'))
 		this.watchSources = options.watch ?? true
-		this.cacheDir = resolve(options.cacheDir ?? resolve(process.cwd(), '.pluxel/plugin-artifacts'))
 	}
+
 	dispose(): Promise<void> {
 		if (this.closeTask) return this.closeTask
-		this.closed = true
-		for (const entry of this.nodeEntries.values()) {
-			entry.active = false
-			this.disposeNodeWatcher(entry)
-			entry.listeners.clear()
-		}
-		this.nodeEntries.clear()
 		this.closeTask = (async () => {
-			await Promise.allSettled(this.compileTasks)
-			await Promise.all(this.watcherClosures)
+			const entries = [...this.nodeEntries.values()]
+			const closing = Promise.allSettled(entries.map((entry) => this.release(entry)))
+			await Promise.allSettled(this.tasks)
+			for (const result of await closing) {
+				if (result.status === 'rejected') throw result.reason
+			}
 		})()
 		return this.closeTask
 	}
+
+	tracks(file: string): boolean {
+		const path = normalize(file)
+		return [...this.nodeEntries.values()].some((entry) => this.tracksEntry(entry, path))
+	}
+
+	async prepareCandidate(): Promise<NodeArtifactCandidate> {
+		const candidates = await settleAll(
+			[...this.nodeEntries.values()].map(async (entry) => {
+				await entry.task
+				return this.isActive(entry) ? this.prepare(entry) : undefined
+			}),
+			'Node module build failed',
+		)
+		const prepared = candidates.filter((candidate) => candidate !== undefined)
+		let state: 'prepared' | 'committed' | 'discarded' = 'prepared'
+		let settlement: Promise<void> | undefined
+		return {
+			commit: () => {
+				if (state !== 'prepared') return
+				state = 'committed'
+				for (const candidate of prepared) this.commit(candidate)
+			},
+			afterCommit: async () => {
+				if (state !== 'committed') return
+				settlement ??= settleAll(
+					prepared.map((candidate) => this.settle(candidate)),
+					'Node module update failed',
+				).then((): undefined => undefined)
+				await settlement
+			},
+			rollback: () => {
+				if (state === 'prepared') state = 'discarded'
+			},
+		}
+	}
+
 	async watchNodeModule(
 		declaration: NodeModuleDeclaration,
 		onUpdate: (url: URL) => void | Promise<void>,
 		onError: (error: unknown) => void,
 	): Promise<NodeModuleSourceSubscription> {
-		if (this.closed) throw new Error('[services/node/vite] Node artifact compiler is disposed')
+		const { resolveNodeModuleArtifactKey } = await import('@pluxel/rolldown/internal/node-artifact')
+		if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
 		const descriptor = readNodeModuleDeclaration(declaration)
 		const declarationFile = fileURLToPath(descriptor.moduleUrl)
-		const entryPath = fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl))
-		const root = resolve(this.viteServer?.config.root ?? process.cwd())
+		const entryPath = normalize(fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl)))
 		const key =
 			descriptor.artifactKey ??
-			resolveNodeModuleArtifactKey(root, declarationFile, descriptor.entryPath)
-		const listener: NodeModuleListener = { onUpdate, onError }
+			resolveNodeModuleArtifactKey(this.root, declarationFile, descriptor.entryPath)
 		let entry = this.nodeEntries.get(key)
 		if (entry && entry.entryPath !== entryPath) {
-			throw new Error(`[services/node/vite] Node module declaration key collision: ${key}`)
+			throw new Error(`[services/node] Node module declaration key collision: ${key}`)
 		}
 		if (!entry) {
 			entry = {
 				key,
 				entryPath,
-				sourceFiles: [entryPath],
+				watchFiles: new Set([entryPath]),
+				i18nProjects: new Map(),
 				listeners: new Set(),
-				active: true,
 				dirty: true,
-				watcher: null,
 			}
 			this.nodeEntries.set(key, entry)
 		}
-		entry.listeners.add(listener)
+		const current = entry
+		const listener: NodeModuleListener = { onUpdate, onError }
+		const dispose = async () => {
+			if (current.listeners.delete(listener) && current.listeners.size === 0) {
+				await this.release(current)
+			}
+		}
+		current.listeners.add(listener)
 		try {
-			if (!entry.activeUrl) await this.compileNodeEntry(entry, true)
-			const url = entry.activeUrl
-			if (!entry.active || !url)
-				throw new Error(`[services/node/vite] Node module build produced no artifact: ${key}`)
-			let active = true
-			return {
-				url,
-				dispose: async () => {
-					if (!active) return
-					active = false
-					entry!.listeners.delete(listener)
-					if (entry!.listeners.size > 0) return
-					entry!.active = false
-					this.disposeNodeWatcher(entry!)
-					if (this.nodeEntries.get(key) === entry) this.nodeEntries.delete(key)
-				},
-			}
+			if (!current.activeUrl) await this.reconcile(current)
+			const url = current.activeUrl
+			if (!this.isActive(current) || !url)
+				throw new Error(`[services/node] Node module build produced no artifact: ${key}`)
+			listener.url = url
+			return { url, dispose }
 		} catch (error) {
-			entry.listeners.delete(listener)
-			if (entry.listeners.size === 0) {
-				entry.active = false
-				this.disposeNodeWatcher(entry)
-				this.nodeEntries.delete(key)
-			}
+			await dispose()
 			throw error
 		}
 	}
-	private async compileNodeEntry(entry: NodeModuleCompileEntry, initial: boolean): Promise<void> {
-		if (entry.compileTask) return entry.compileTask
-		const task = this.performNodeCompile(entry, initial)
-		entry.compileTask = task
-		this.compileTasks.add(task)
+
+	private isActive(entry: NodeModuleCompileEntry): boolean {
+		return this.nodeEntries.get(entry.key) === entry
+	}
+
+	private tracksEntry(entry: NodeModuleCompileEntry, file: string): boolean {
+		return (
+			entry.watchFiles.has(file) ||
+			[...entry.i18nProjects.values()].some((project) => project.matchesSource(file))
+		)
+	}
+
+	private async release(entry: NodeModuleCompileEntry): Promise<void> {
+		if (this.isActive(entry)) this.nodeEntries.delete(entry.key)
+		entry.listeners.clear()
+		entry.finishWatch?.()
+		await entry.watcher?.close()
+	}
+
+	private async reconcile(entry: NodeModuleCompileEntry): Promise<void> {
+		if (entry.task) return entry.task
+		const task = (async () => {
+			do {
+				entry.dirty = false
+				try {
+					const candidate = await this.prepare(entry).catch((error) => {
+						if (entry.activeUrl) {
+							for (const listener of entry.listeners) this.notifyError(entry, listener, error)
+						}
+						throw error
+					})
+					this.commit(candidate)
+					await this.settle(candidate)
+				} catch (error) {
+					if (!entry.activeUrl) throw error
+					this.report(entry, error)
+				}
+			} while (this.isActive(entry) && entry.dirty)
+		})()
+		entry.task = task
+		this.tasks.add(task)
 		try {
 			await task
 		} finally {
-			this.compileTasks.delete(task)
-			if (entry.compileTask === task) entry.compileTask = undefined
+			this.tasks.delete(task)
+			entry.task = undefined
 		}
 	}
 
-	private async performNodeCompile(entry: NodeModuleCompileEntry, initial: boolean): Promise<void> {
-		do {
-			entry.dirty = false
-			try {
-				await this.refreshNodeSourceFiles(entry)
-				const sourceHash = await this.computeNodeSourceHash(entry)
-				const outDir = join(this.cacheDir, 'node', entry.key)
-				const outFile = join(outDir, `${sourceHash}.mjs`)
-				const { buildNodeModule, validateNodeModuleArtifact } =
-					await import('@pluxel/rolldown/vite/node-module')
-				let reusable = existsSync(outFile)
-				if (reusable) {
-					try {
-						await validateNodeModuleArtifact(outFile, {
-							root: resolve(this.viteServer?.config.root ?? process.cwd()),
-							entryPath: entry.entryPath,
-						})
-					} catch {
-						reusable = false
-						await rm(outFile, { force: true })
-					}
-				}
-				if (!reusable) {
-					await this.withNodeBuildSlot(async () => {
-						if (!entry.active) return
-						await buildNodeModule({
-							root: resolve(this.viteServer?.config.root ?? process.cwd()),
-							entryPath: entry.entryPath,
-							outFile,
-							minify: false,
-						})
-					})
-				}
-				if (!entry.active) return
-				const nextUrl = pathToFileURL(outFile)
-				const previous = entry.activeUrl?.href
-				entry.activeUrl = nextUrl
-				this.setupNodeWatcher(entry)
-				await this.cleanupNodeCache(outDir, sourceHash)
-				if (previous && previous !== nextUrl.href) {
-					await Promise.all(
-						[...entry.listeners].map((listener) =>
-							Promise.resolve(listener.onUpdate(nextUrl)).catch(listener.onError),
-						),
-					)
-				}
-			} catch (error) {
-				if (initial && !entry.activeUrl) throw error
-				this.ctx.logger.error('failed to rebuild Node module', {
-					artifactKey: entry.key,
-					consumers: entry.listeners.size,
-					error,
-				})
-				for (const listener of entry.listeners) {
-					try {
-						listener.onError(error)
-					} catch (listenerError) {
-						this.ctx.logger.error('failed to report Node module rebuild error', {
-							artifactKey: entry.key,
-							listenerError,
-						})
-					}
+	private async prepare(entry: NodeModuleCompileEntry): Promise<PreparedNodeModule> {
+		const tools = await import('@pluxel/rolldown/internal/node-artifact')
+		const analysis = await tools.analyzeNodeModuleSourceGraph(entry.entryPath, this.root)
+		const watchFiles = new Set([
+			...analysis.sourceFiles,
+			...analysis.i18nProjects.flatMap((project) => project.watchFiles),
+		])
+		if (this.isActive(entry)) {
+			for (const file of watchFiles) entry.watchFiles.add(file)
+			for (const project of analysis.i18nProjects)
+				entry.i18nProjects.set(project.packageRoot, project)
+			await this.observeSources(entry, [
+				...watchFiles,
+				...analysis.i18nProjects.flatMap((project) => project.watchRoots),
+			])
+		}
+		const hash = createHash('sha256')
+		hash.update('node-module-compiler:2')
+		hash.update(entry.key)
+		hash.update(tools.resolveNodeModuleBuildSignature({ minify: false }))
+		tools.hashNodeModuleSources(hash, analysis)
+		const sourceHash = hash.digest('hex').slice(0, 16)
+		const outFile = join(this.cacheDir, 'node', entry.key, `${sourceHash}.mjs`)
+		const url = pathToFileURL(outFile)
+		if (this.isActive(entry) && (entry.activeUrl?.href !== url.href || !existsSync(outFile))) {
+			let reusable = existsSync(outFile)
+			if (reusable) {
+				try {
+					await tools.validateNodeModuleArtifact(outFile)
+				} catch {
+					reusable = false
 				}
 			}
-		} while (entry.active && entry.dirty)
+			if (!reusable) {
+				await this.withNodeBuildSlot(async () => {
+					if (!this.isActive(entry)) return
+					await tools.buildNodeModule({
+						root: this.root,
+						entryPath: entry.entryPath,
+						outFile,
+						minify: false,
+						analysis,
+					})
+				})
+			}
+		}
+		return { entry, url, watchFiles, i18nProjects: analysis.i18nProjects }
 	}
 
-	private async refreshNodeSourceFiles(entry: NodeModuleCompileEntry): Promise<void> {
-		if (!this.viteServer?.environments) return
-		const { HOST_VITE_ENVIRONMENT } = await import('@pluxel/host-vite/internal')
-		const environment = this.viteServer?.environments?.[HOST_VITE_ENVIRONMENT]
-		if (!environment) return
-		let url = entry.entryPath
-		const root = resolve(environment.config.root)
-		if (url.startsWith(root)) url = url.slice(root.length)
-		if (!url.startsWith('/')) url = `/${url}`
-		await environment.transformRequest(url)
-		const rootModule = await environment.moduleGraph.getModuleByUrl(url)
-		if (!rootModule) return
-		const files = collectSourceGraphFiles(rootModule)
-		if (files.length > 0) entry.sourceFiles = files
+	private commit({ entry, url, watchFiles, i18nProjects }: PreparedNodeModule): void {
+		if (!this.isActive(entry)) return
+		entry.activeUrl = url
+		entry.watchFiles = watchFiles
+		entry.i18nProjects = new Map(i18nProjects.map((project) => [project.packageRoot, project]))
 	}
 
-	private setupNodeWatcher(entry: NodeModuleCompileEntry): void {
-		this.disposeNodeWatcher(entry)
-		if (!this.watchSources || !entry.active || entry.sourceFiles.length === 0) return
-		const watcher = watch(entry.sourceFiles, {
+	private async settle({ entry, url }: PreparedNodeModule): Promise<void> {
+		if (!this.isActive(entry) || entry.activeUrl?.href !== url.href) return
+		await settleAll(
+			[...entry.listeners].map(async (listener) => {
+				if (listener.url?.href === url.href) return
+				// The first binding takes the committed URL directly.
+				if (listener.url) {
+					try {
+						await listener.onUpdate(url)
+					} catch (error) {
+						this.notifyError(entry, listener, error)
+						throw error
+					}
+				}
+				listener.url = url
+			}),
+			`Failed to switch Node module consumers for ${entry.key}`,
+		)
+		await this.cleanupNodeCache(url).catch((error) => {
+			this.ctx.logger.warn('failed to prune Node module cache', { artifactKey: entry.key, error })
+		})
+	}
+
+	private async observeSources(
+		entry: NodeModuleCompileEntry,
+		paths: readonly string[],
+	): Promise<void> {
+		this.observe?.(paths)
+		if (!this.watchSources) return
+		if (entry.watcher) {
+			entry.watcher.add([...paths])
+			return
+		}
+		const watcher = watch([...paths], {
 			ignoreInitial: true,
 			awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
-			ignored: WATCHER_IGNORED_GLOBS,
+			ignored: (file) => /(?:^|\/)(?:\.git|\.pluxel|node_modules)(?:\/|$)/.test(normalize(file)),
 		})
-		const invalidate = () => {
-			if (!entry.active) return
+		entry.watcher = watcher
+		watcher.on('all', (event, file) => {
+			if (
+				event.endsWith('Dir') ||
+				!this.isActive(entry) ||
+				!this.tracksEntry(entry, normalize(file))
+			)
+				return
 			entry.dirty = true
-			void this.compileNodeEntry(entry, false).catch((error) => {
-				this.ctx.logger.error('failed to schedule Node module rebuild', {
-					artifactKey: entry.key,
-					error,
-				})
+			void this.reconcile(entry).catch((error) => this.report(entry, error))
+		})
+		const ready = Promise.withResolvers<void>()
+		entry.finishWatch = ready.resolve
+		watcher.once('ready', ready.resolve)
+		watcher.on('error', (error) => {
+			if (entry.finishWatch) ready.reject(error)
+			else this.report(entry, error)
+		})
+		try {
+			await ready.promise
+		} finally {
+			entry.finishWatch = undefined
+		}
+	}
+
+	private report(entry: NodeModuleCompileEntry, error: unknown): void {
+		this.ctx.logger.error('failed to rebuild Node module', { artifactKey: entry.key, error })
+	}
+
+	private notifyError(
+		entry: NodeModuleCompileEntry,
+		listener: NodeModuleListener,
+		error: unknown,
+	): void {
+		try {
+			listener.onError(error)
+		} catch (reportError) {
+			this.ctx.logger.error('failed to report Node module update error', {
+				artifactKey: entry.key,
+				error: reportError,
 			})
 		}
-		watcher.on('change', invalidate)
-		watcher.on('unlink', invalidate)
-		watcher.on('add', invalidate)
-		entry.watcher = watcher
 	}
 
-	private disposeNodeWatcher(entry: NodeModuleCompileEntry): void {
-		const watcher = entry.watcher
-		entry.watcher = null
-		if (watcher) {
-			const task = watcher.close()
-			this.watcherClosures.add(task)
-			void task.then(
-				() => this.watcherClosures.delete(task),
-				(): undefined => undefined,
-			)
-		}
-	}
-
-	private async cleanupNodeCache(dir: string, currentHash: string): Promise<void> {
-		const files = await readdir(dir, { withFileTypes: true }).catch((): Dirent[] => [])
+	private async cleanupNodeCache(url: URL): Promise<void> {
+		const current = fileURLToPath(url)
+		const dir = dirname(current)
+		const files = await readdir(dir, { withFileTypes: true })
 		const builds: Array<{ path: string; mtime: number }> = []
 		for (const file of files) {
-			if (!file.isFile() || file.name === `${currentHash}.mjs`) continue
-			if (!/^[a-f\d]{16}\.mjs$/.test(file.name)) continue
+			if (!file.isFile() || !/^[a-f\d]{16}\.mjs$/.test(file.name)) continue
 			const path = join(dir, file.name)
-			const info = await stat(path).catch((): null => null)
+			if (path === normalize(current)) continue
+			const info = await stat(path).catch((): undefined => undefined)
 			if (info) builds.push({ path, mtime: info.mtimeMs })
 		}
 		builds.sort((a, b) => b.mtime - a.mtime)
-		for (const stale of builds.slice(Math.max(0, ARTIFACT_CACHE_KEEP - 1))) {
+		for (const stale of builds.slice(ARTIFACT_CACHE_KEEP - 1)) {
 			await rm(stale.path, { force: true })
 		}
-	}
-
-	private async computeNodeSourceHash(entry: NodeModuleCompileEntry): Promise<string> {
-		const hash = createHash('sha256')
-		hash.update('node-module-compiler:1')
-		hash.update(entry.key)
-		hash.update(resolveNodeModuleBuildSignature({ minify: false }))
-		const files = await this.expandHashTargets(entry.sourceFiles)
-		for (const file of files.sort()) {
-			hash.update(file)
-			hash.update(await readFile(file).catch(() => Buffer.alloc(0)))
-		}
-		return hash.digest('hex').slice(0, 16)
-	}
-
-	private async expandHashTargets(files: string[]): Promise<string[]> {
-		const collected: string[] = []
-		const visited = new Set<string>()
-		const queue = [...files]
-		for (const target of queue) {
-			if (!target || visited.has(target)) continue
-			visited.add(target)
-			const info = await stat(target).catch((): null => null)
-			if (!info) continue
-			if (info.isDirectory()) {
-				for (const entry of await readdir(target)) {
-					if (entry.startsWith('.') || /(?:~|\.swp|\.swo|\.tmp)$/.test(entry)) continue
-					const path = join(target, entry)
-					if (hasIgnoredHashPathSegment(path)) continue
-					const nested = await stat(path).catch((): null => null)
-					if (!nested) continue
-					if (nested.isDirectory()) queue.push(path)
-					else if (isHashableSourceFile(path)) collected.push(path)
-				}
-			} else if (isHashableSourceFile(target)) {
-				collected.push(target)
-			}
-		}
-		return collected
 	}
 
 	private async withNodeBuildSlot<T>(build: () => Promise<T>): Promise<T> {
@@ -379,21 +388,49 @@ export class NodeArtifactCompiler {
 	}
 }
 
-function hasIgnoredHashPathSegment(filePath: string): boolean {
-	const segments = filePath.replaceAll('\\', '/').toLowerCase().split('/')
-	return HASH_IGNORED_SEGMENTS.some((segment) => segments.includes(segment))
+async function settleAll<T>(tasks: readonly Promise<T>[], message: string): Promise<T[]> {
+	const settled = await Promise.allSettled(tasks)
+	const errors = settled.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
+	if (errors.length === 1) throw errors[0]
+	if (errors.length > 1) throw new AggregateError(errors, message, { cause: errors[0] })
+	return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
 }
 
-function isHashableSourceFile(filePath: string): boolean {
-	const lower = filePath.toLowerCase()
-	if (hasIgnoredHashPathSegment(lower)) return false
-	if (
-		lower.endsWith('.d.ts') ||
-		lower.endsWith('.d.mts') ||
-		lower.endsWith('.d.cts') ||
-		lower.endsWith('.map')
-	) {
-		return false
+export interface NodeArtifactCompilerAttachment {
+	dispose(): Promise<void>
+}
+
+/** Attaches one shared source compiler to an installed NodeModules backend. The caller owns disposal. */
+export function attachNodeArtifactCompiler(
+	ctx: Context,
+	options: NodeArtifactCompilerOptions = {},
+): NodeArtifactCompilerAttachment {
+	const { dispose } = attachNodeSourceCompiler(ctx, options)
+	return Object.freeze({ dispose })
+}
+
+export function attachNodeSourceCompiler(
+	ctx: Context,
+	options: NodeArtifactCompilerOptions,
+	observe?: (paths: readonly string[]) => void,
+): { compiler: NodeArtifactCompiler; dispose: () => Promise<void> } {
+	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
+	const backend = ctx.root.service(NodeModuleHost)
+	if (backend.hasArtifactConfiguration)
+		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
+	const compiler = new NodeArtifactCompiler(ctx, options, observe)
+	const detach = backend.attachSourceBinder((declaration, onUpdate, onError) =>
+		compiler.watchNodeModule(declaration, onUpdate, onError),
+	)
+	let closeTask: Promise<void> | undefined
+	return {
+		compiler,
+		dispose: () => {
+			if (!closeTask) {
+				detach()
+				closeTask = compiler.dispose()
+			}
+			return closeTask
+		},
 	}
-	return HASH_ALLOWED_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }

@@ -1,59 +1,38 @@
 import type { CoreFacilitiesConfig, RootContext } from './Context'
 import { resolveLogTapeConfig, type ResolvedLogTapeConfig } from '../logging/config'
-import type { EventsServiceConfig } from '../services/events/EventsService'
-import { resolveTinyBaseOptions } from '../tinybase/options'
-import type { TinyBaseOptions } from '../tinybase/types'
+import { assertEventsConfig } from '../services/events/options'
+import type { EventsConfig } from '../services/events/EventsService'
+import { resolveStateConfig } from '../state/options'
+import type { StateConfig } from '../state/types'
 import { snapshotVaultConfig } from '../vault/options'
-import type { VaultServiceConfig } from '../vault/types'
+import type { VaultConfig } from '../vault/types'
 import { assertCoreConfigObject } from './core-config-object'
 import {
-	snapshotOutboundHttpOptions,
+	snapshotOutboundHttpConfig,
 	type ProxyDispatcherFactory,
-	type ResolvedOutboundHttpOptions,
+	type ResolvedOutboundHttpConfig,
 } from '../http/options'
-import type { CoreStorage } from '../storage/documents'
+import type { CoreStorage, HostDocumentProvider } from '../storage/documents'
 import { createMemoryStorage } from '../storage/memory'
 
-const facilityFields = new Set(['logtape', 'zenfs', 'tinybase', 'vault', 'events', 'http'])
-const workerFacilityFields = new Set(['tinybase', 'vault', 'events', 'http'])
-const eventFields = new Set([
-	'events',
-	'catchPromiseError',
-	'checkSyncFuncReturnPromise',
-	'errorPolicy',
-])
+const facilityFields = new Set(['logtape', 'zenfs', 'state', 'vault', 'events', 'http'])
+const workerFacilityFields = new Set(['state', 'vault', 'events', 'http'])
 
-function snapshotEvents(config: EventsServiceConfig | undefined): EventsServiceConfig | undefined {
+function snapshotEvents(config: EventsConfig | undefined): EventsConfig | undefined {
 	if (config === undefined) return undefined
-	assertCoreConfigObject(config, '[core.events] options', eventFields)
-	const { events, errorPolicy, catchPromiseError, checkSyncFuncReturnPromise } = config
-	if (
-		events !== undefined &&
-		(!Array.isArray(events) ||
-			events.some((event) => !['string', 'number', 'symbol'].includes(typeof event)))
-	)
-		throw new TypeError('[core.events] events must be an array of event keys')
-	if (errorPolicy !== undefined && !['silent', 'log', 'throw'].includes(errorPolicy))
-		throw new TypeError('[core.events] errorPolicy must be silent, log or throw')
-	if (catchPromiseError !== undefined && typeof catchPromiseError !== 'boolean')
-		throw new TypeError('[core.events] catchPromiseError must be a boolean')
-	if (checkSyncFuncReturnPromise !== undefined && typeof checkSyncFuncReturnPromise !== 'boolean')
-		throw new TypeError('[core.events] checkSyncFuncReturnPromise must be a boolean')
-	return Object.freeze({
-		...config,
-		...(events === undefined ? {} : { events: Object.freeze([...events]) }),
-	})
+	assertEventsConfig(config)
+	return Object.freeze({ ...config })
 }
 
 type CoreStorageFactory = (root: RootContext) => CoreStorage
 
 export type PreparedCoreFacilities = Readonly<{
 	logtape?: ResolvedLogTapeConfig
-	events?: EventsServiceConfig
-	tinybase: Required<TinyBaseOptions>
+	events?: EventsConfig
+	state: Required<StateConfig>
 	createStorage: CoreStorageFactory
-	vault: Readonly<VaultServiceConfig>
-	http: ResolvedOutboundHttpOptions
+	vault: Readonly<VaultConfig>
+	http: ResolvedOutboundHttpConfig
 }>
 
 const snapshots = new WeakSet<PreparedCoreFacilities>()
@@ -65,7 +44,7 @@ function prepareFacilities(
 	const snapshot = Object.freeze({
 		logtape: resolveLogTapeConfig(input.logtape),
 		events: snapshotEvents(input.events),
-		tinybase: resolveTinyBaseOptions(input.tinybase),
+		state: resolveStateConfig(input.state),
 		...resolved,
 	})
 	snapshots.add(snapshot)
@@ -82,22 +61,23 @@ export function snapshotCoreFacilities(
 	return prepareFacilities(input, {
 		createStorage: prepareStorage(input.zenfs),
 		vault: snapshotVaultConfig(input.vault),
-		http: snapshotOutboundHttpOptions(input.http, { createDispatcher: createProxyDispatcher }),
+		http: snapshotOutboundHttpConfig(input.http, { createDispatcher: createProxyDispatcher }),
 	})
 }
 
-/** A Worker root owns session documents and reads deployment Vault bindings. */
+/** A Worker root uses the supplied document adapter or owns session documents. */
 export function snapshotWorkerCoreFacilitiesConfig(
 	input: CoreFacilitiesConfig = {},
+	documents?: HostDocumentProvider,
 ): PreparedCoreFacilities {
 	assertCoreConfigObject(input, '[core] Worker Host facilities', workerFacilityFields)
 	const vault = snapshotVaultConfig(input.vault)
-	if (vault.backend === 'encrypted' || vault.deployIdentity !== undefined || vault.durable)
-		throw new TypeError('[core.vault] Worker Host supports only deployment bindings')
+	if (vault.backend === 'encrypted')
+		throw new TypeError('[core.vault] Worker Host supports sealed Vaults and deployment bindings')
 	return prepareFacilities(input, {
-		createStorage: createMemoryStorage,
-		vault: Object.freeze({ backend: 'bindings' }),
-		http: snapshotOutboundHttpOptions(input.http),
+		createStorage: documents ? () => ({ documents }) : createMemoryStorage,
+		vault,
+		http: snapshotOutboundHttpConfig(input.http),
 	})
 }
 

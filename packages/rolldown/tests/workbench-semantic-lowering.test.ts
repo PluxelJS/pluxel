@@ -7,10 +7,10 @@ import { createFixture } from 'fs-fixture'
 import { dirname, resolve } from 'pathe'
 import { rolldown } from 'rolldown'
 import { describe, expect, it } from 'vitest'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
-import { pluginArtifactBuildPlugin } from '../src/plugin-artifact/pluginArtifactBuildPlugin'
-import { parseStandaloneWithLang } from '../src/rolldown/plugins/pluginUtils'
-import { buildWorkbenchFederationProducer } from '../src/vite/workbench-ui'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
+import { artifactBuildPlugin } from '../src/artifacts/build-plugin'
+import { parseStandaloneWithLang } from '../src/compiler/ast'
+import { buildWorkbenchFederationProducer } from '../src/workbench/ui'
 import { validateWorkbenchFederationArtifact } from '../src/workbench/artifact'
 import { resolveWorkbenchFederationShared } from '../src/workbench/build-contract'
 import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lowering'
@@ -129,6 +129,7 @@ export declare class Workbench {
 }
 declare const apiType: unique symbol
 declare const consumerApiType: unique symbol
+declare const stateType: unique symbol
 declare const owner: unique symbol
 export type Owned<Entry = unknown> = Entry & { readonly [owner]: true }
 export type Definition<Entries> = { readonly [K in keyof Entries]: Owned<Entries[K]> }
@@ -137,6 +138,7 @@ type DescriptorBrand<Api, ConsumerApi = never> = Readonly<{
 	[consumerApiType]: (value: ConsumerApi) => ConsumerApi
 }>
 export type Entry<Api> = Readonly<{ renderer: string }> & DescriptorBrand<Api>
+export type View<Api, State = never> = Entry<Api> & Readonly<{ [stateType]: (value: State) => State }>
 export type Attachment<Api, ConsumerApi = never> = Entry<Api> &
 	DescriptorBrand<Api, ConsumerApi> & { place(placement: unknown): unknown }
 export type WorkbenchRenderableDescriptor = Readonly<{ renderer: string }>
@@ -146,8 +148,11 @@ export type WorkbenchDescriptorApi<Descriptor> = Descriptor extends Readonly<{
 export type WorkbenchDescriptorConsumerApi<Descriptor> = Descriptor extends Readonly<{
 	[consumerApiType]: (value: infer Api) => unknown
 }> ? Api : never
+export type WorkbenchDescriptorState<Descriptor> = Descriptor extends Readonly<{
+	[stateType]: (value: infer State) => unknown
+}> ? State : never
 export declare const workbench: {
-	view<Api>(value: Readonly<{ renderer: string }> & Record<string, unknown>): Entry<Api>
+	view<Api, State = never>(value: Readonly<{ renderer: string }> & Record<string, unknown>): View<Api, State>
 	content(value: Record<string, unknown>): unknown
 	attachment<Api, ConsumerApi = never>(
 		value: Readonly<{ renderer: string }> & Record<string, unknown>,
@@ -172,10 +177,14 @@ export function createWorkbenchRenderer() {
 import type {
 	WorkbenchDescriptorApi,
 	WorkbenchDescriptorConsumerApi,
+	WorkbenchDescriptorState,
 	WorkbenchRenderableDescriptor,
 } from './index.js'
 type WorkbenchHookValue<Descriptor> = [WorkbenchDescriptorConsumerApi<Descriptor>] extends [never]
-	? { api: WorkbenchDescriptorApi<Descriptor> }
+	? { api: WorkbenchDescriptorApi<Descriptor> } &
+		([WorkbenchDescriptorState<Descriptor>] extends [never] ? {} : {
+			store: { get(): WorkbenchDescriptorState<Descriptor> }
+		})
 	: {
 		api: WorkbenchDescriptorApi<Descriptor>
 		provider: WorkbenchDescriptorApi<Descriptor>
@@ -679,9 +688,12 @@ import { type SettingsChange as Change, SemanticWorkbench as Editor, type Settin
 export type EditorChange = Change
 const settings = createWorkbenchRenderer(Editor.settings)
 export default settings.render(function Settings() {
-	const { api } = settings.useWorkbench()
+	const { api, store } = settings.useWorkbench()
 	const state: ReturnType<SettingsApi['snapshot']> = api.snapshot()
 	const edit: Change = { enabled: state.enabled }
+	const current: boolean = store.get().settings.enabled
+	// @ts-expect-error the browser projection must retain the exact View state
+	const invalidState: string = store.get().settings.enabled
 	// @ts-expect-error Change must retain the author's exact property type
 	const invalid: Change = { enabled: 'yes' }
 	// @ts-expect-error the browser projection must retain the exact View API
@@ -714,6 +726,9 @@ export default picker.render(function Picker() {
 export interface SettingsApi extends RpcTarget {
 	snapshot(): { enabled: boolean }
 }
+export interface SettingsState {
+	settings: { enabled: boolean }
+}
 export type PickerApi = RpcTarget & {
 	select(id: string): Promise<void>
 }
@@ -725,14 +740,14 @@ export interface PickerConsumerApi extends RpcTarget {
 		)
 		await writeFile(
 			resolve(fixture.path, 'src/protocol-index.ts'),
-			`export type { PickerApi, PickerConsumerApi, SettingsApi } from './protocol.ts'\n`,
+			`export type { PickerApi, PickerConsumerApi, SettingsApi, SettingsState } from './protocol.ts'\n`,
 			'utf-8',
 		)
 		const code = `
 import { defineServiceRef } from '@pluxel/core'
 
 import { workbench } from '@pluxel/workbench'
-import type { PickerApi, PickerConsumerApi, SettingsApi } from './protocol-index.ts'
+import type { PickerApi, PickerConsumerApi, SettingsApi, SettingsState } from './protocol-index.ts'
 import type { Workbench } from '@pluxel/workbench'
 export type { SettingsApi } from './protocol-index.ts'
 export interface SettingsChange { enabled: boolean }
@@ -742,7 +757,7 @@ const WorkbenchRef = defineServiceRef<Workbench>()
 const renderer = './settings.tsx'
 function entries(viewRenderer: string) {
 	return {
-		settings: workbench.view<SettingsApi>({
+		settings: workbench.view<SettingsApi, SettingsState>({
 			renderer: viewRenderer,
 			placement: { kind: 'tab', label: 'Settings' },
 		}),
@@ -1248,7 +1263,7 @@ class SemanticPlugin {
 		expect(generated).toContain('../../../../src/settings.tsx')
 		expect(generated).not.toContain('plugin.ts')
 
-		const artifactPlugin = pluginArtifactBuildPlugin({
+		const artifactPlugin = artifactBuildPlugin({
 			root: fixture.path,
 			buildDir: 'host-dist',
 			workbench: { compilations: async () => [compilation!] },
@@ -1588,7 +1603,7 @@ export class SemanticPlugin extends BasePlugin {
 }
 `
 		await using fixture = await createFixture(files)
-		const collector = createPluginSemanticsPlugin({ root: fixture.path })
+		const collector = createSemanticsPlugin({ root: fixture.path })
 		const bundle = await rolldown({
 			input: resolve(fixture.path, 'src/plugin.ts'),
 			external: ['@pluxel/core', '@pluxel/core/toolchain', '@pluxel/workbench'],
@@ -1674,7 +1689,8 @@ class SemanticPlugin {
 			})
 		}
 		files['packages/nested/src/settings.tsx'] = `
-import { m, resolveLocale } from '#i18n'
+import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
 import { settingsLabel } from '../../shared/label.ts'
 export default function Settings() { return m.heading({}, { locale: resolveLocale('zh-CN') }) + settingsLabel() }
 `
@@ -1791,10 +1807,20 @@ class SemanticPlugin {
 				name: '@example/registry-ui',
 				type: 'module',
 				exports: './index.js',
-				dependencies: { '@example/theme': '^1.0.0' },
+				dependencies: { '@example/theme': '^1.0.0', '@example/cli': '1' },
+				peerDependencies: { '@example/optional-peer': '1' },
+				peerDependenciesMeta: { '@example/optional-peer': { optional: true } },
 				optionalDependencies: { '@example/native': '^1.0.0' },
 			}),
 			[registry + '/index.js']: "export { label } from '@example/theme/label'",
+			['node_modules/@example/cli/package.json']: JSON.stringify({
+				name: '@example/cli',
+				version: '1.0.0',
+				bin: './bin.js',
+				dependencies: { '@example/payload': '1' },
+			}),
+			'node_modules/@example/cli/bin.js': 'process.exit(0)',
+			'node_modules/@example/payload/package.json': '{"name":"@example/payload","version":"1.0.0"}',
 			[dependency + '/package.json']: manifest('1.0.0'),
 			[dependency + '/label.js']: "export const label = 'Settings'",
 			'src/settings.tsx': `import { label } from '@example/registry-ui'
@@ -1803,6 +1829,11 @@ export default function Settings() { return label }`,
 		await symlink(
 			resolve(fixture.path, 'uninstalled-platform-package'),
 			resolve(fixture.path, 'node_modules/@example/native'),
+			'dir',
+		)
+		await symlink(
+			resolve(fixture.path, 'uninstalled-peer'),
+			resolve(fixture.path, 'node_modules/@example/optional-peer'),
 			'dir',
 		)
 		const code = `
@@ -1828,7 +1859,18 @@ class SemanticPlugin {
 		)
 		expect(await revision()).toBe(before)
 		await writeFile(resolve(fixture.path, dependency, 'package.json'), manifest('1.1.0'))
-		expect(await revision()).not.toBe(before)
+		const updatedTheme = await revision()
+		expect(updatedTheme).not.toBe(before)
+		await writeFile(
+			resolve(fixture.path, 'node_modules/@example/payload/package.json'),
+			'{"name":"@example/payload","version":"1.1.0"}',
+		)
+		expect(await revision()).not.toBe(updatedTheme)
+		await writeFile(
+			resolve(fixture.path, 'src/settings.tsx'),
+			"import '@example/cli'; export default () => null",
+		)
+		await expect(revision()).rejects.toThrow('@example/cli')
 
 		await writeFile(
 			resolve(fixture.path, 'src/settings.tsx'),

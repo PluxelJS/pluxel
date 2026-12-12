@@ -50,7 +50,7 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 						input: [
 							{ auto: true },
 							...outputInputs,
-							{ pattern: 'tsconfig*.json', base: 'workspace' },
+							{ pattern: 'tsconfig.json', base: 'workspace' },
 							...(name === 'check-tests'
 								? [{ pattern: 'oxlint.config.ts', base: 'workspace' as const }]
 								: []),
@@ -61,9 +61,17 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 							{ pattern: 'scripts/vite-tasks.ts', base: 'workspace' },
 							{ pattern: 'scripts/pack.mjs', base: 'workspace' },
 						],
-						env: [...new Set(['NODE_ENV', 'CI', ...(overrides.env ?? [])])],
+						env: [
+							...new Set([
+								'NODE_ENV',
+								'CI',
+								'PLUXEL_DISABLE_ARTIFACT_CACHE',
+								...(overrides.env ?? []),
+							]),
+						],
 						untrackedEnv: [
 							'CHOKIDAR_USEPOLLING',
+							'PLUXEL_TEST_MAX_WORKERS',
 							'PNPM_CONFIG_PM_ON_FAIL',
 							'PNPM_CONFIG_WORKSPACE_DIR',
 						],

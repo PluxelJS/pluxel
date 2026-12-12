@@ -19,9 +19,9 @@ vp run @pluxel-example/host-llrt#check-smoke
 | 安装 TicketDesk，启动新 VM | `tickets` 为 `["desk-1", "desk-2"]`。插件将第二张票写入加密 Vault，读回并按 revision 删除 |
 | 卸载 TicketDesk，启动新 VM | `ticket` 再次为 `target_unavailable`，Rust 出票次数为 0                                   |
 
-三个 VM 各有自己的 generation 和 TinyBase 会话计数，每轮读数都是 1、2。每个 VM 发出的四个 HTTP 请求由同一个 Rust loopback 端点接收。共享探针同时检查构造器注入、配置、`ctx.fetch`、`ctx.wretch`、Vault 只读绑定、会话文件、事件、作用域清理和插件日志的 LogTape 归属。每轮退出时 JS 依次关闭 SDK 作用域与 Host，Rust 排空 VM 后才处理下一项操作。[共享探针](../host-targets/plugins/src/probe.ts)
+三个 VM 各有自己的 generation 和托管状态会话计数，每轮读数都是 1、2。每个 VM 发出的四个 HTTP 请求由同一个 Rust loopback 端点接收。共享探针同时检查构造器注入、配置、`ctx.fetch`、`ctx.wretch`、Vault 只读绑定、会话文件、事件、作用域清理和插件日志的 LogTape 归属。每轮退出时 JS 依次关闭 SDK 作用域与 Host，Rust 排空 VM 后才处理下一项操作。[共享探针](../host-targets/plugins/src/probe.ts)
 
-框架回归还在独立 VM 里用内存文档运行同一组探针，验证读取部署绑定、保存 TinyBase 和文件请求返回 `ENOTSUP`。应用接入使用上面的 `@pluxel/host/embedded` 示例。[内部验收用例](scripts/fixtures/session.ts)
+框架回归还在独立 VM 里用内存文档运行同一组探针，验证读取部署绑定、保存托管状态和文件请求返回 `ENOTSUP`。应用接入使用上面的 `@pluxel/host/embedded` 示例。[内部验收用例](scripts/fixtures/session.ts)
 
 ## 单独发布并安装插件
 
@@ -44,7 +44,7 @@ cargo run --locked --manifest-path native/Cargo.toml -- \
 
 本例只支持一个已知插件。Rust 对照预期 SHA-256 校验本地文件，将原始字节原子替换到应用目录的 `installed/ticket.mjs`。这个文件同时记录安装选择。每个新 VM 启动时按磁盘状态装配插件和 Rust 服务。只执行 `install FILE SHA256` 会保留选择，下次单独启动可继续使用；执行 `uninstall` 会删除文件并启动基础插件集。损坏的模块会让启动失败，仍可单独执行 `uninstall` 恢复。示例直接从本地可信产物计算摘要，采用外部发行源的应用应从受信发布信息取得预期值。
 
-安装选择保存在 Rust 管理的可写应用目录。插件自己的会话文件、TinyBase 状态和加密 Vault 密钥及记录使用本轮 VM 的 ZenFS 内存挂载。需要保存用户数据的应用应配置自己的持久介质，并在重开应用后读回验证。[跨平台宿主契约](../../docs/host/runtime-portability.md)
+安装选择保存在 Rust 管理的可写应用目录。插件自己的会话文件、托管状态状态和加密 Vault 密钥及记录使用本轮 VM 的 ZenFS 内存挂载。需要保存用户数据的应用应配置自己的持久介质，并在重开应用后读回验证。[跨平台宿主契约](../../docs/host/runtime-portability.md)
 
 ## 复制与开发
 

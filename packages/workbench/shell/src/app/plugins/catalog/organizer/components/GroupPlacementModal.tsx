@@ -1,5 +1,7 @@
+import { m } from '#i18n/messages'
 import { Button, Group, Modal, Select, Stack, Text } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
 
 type GroupPlacementOption = {
 	value: string
@@ -23,6 +25,8 @@ export function GroupPlacementModal({
 	onClose,
 	onSubmit,
 }: GroupPlacementModalProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const [value, setValue] = useState<string | null>(initialValue ?? options[0]?.value ?? null)
 
 	useEffect(() => {
@@ -31,7 +35,13 @@ export function GroupPlacementModal({
 	}, [initialValue, opened, options])
 
 	return (
-		<Modal opened={opened} onClose={onClose} title="移动到分组" centered size="sm">
+		<Modal
+			opened={opened}
+			onClose={onClose}
+			title={m['catalog.groupPlacementTitle']({}, opts)}
+			centered
+			size="sm"
+		>
 			<form
 				onSubmit={(event) => {
 					event.preventDefault()
@@ -41,11 +51,11 @@ export function GroupPlacementModal({
 			>
 				<Stack gap="sm">
 					<Text size="sm" c="dimmed">
-						将当前选中的 {count} 个插件移动到目标分组。移动后会保持选中状态，便于继续批量操作。
+						{m['catalog.moveSelectedPluginsToThe']({ count }, { locale })}
 					</Text>
 					<Select
 						autoFocus
-						label="目标分组"
+						label={m['catalog.targetGroup']({}, { locale })}
 						data={options}
 						value={value}
 						onChange={setValue}
@@ -53,10 +63,10 @@ export function GroupPlacementModal({
 					/>
 					<Group justify="flex-end" gap="xs">
 						<Button variant="default" onClick={onClose}>
-							取消
+							{m['actions.cancel']({}, opts)}
 						</Button>
 						<Button type="submit" disabled={!value}>
-							移动
+							{m['catalog.move']({}, { locale })}
 						</Button>
 					</Group>
 				</Stack>

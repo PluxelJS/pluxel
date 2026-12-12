@@ -8,7 +8,7 @@ import { ContentOutline } from '../../src/app/plugins/detail/workbench/ContentOu
 import { FormToc } from '../../src/app/plugins/config/components/FormToc'
 import { OutlineNavigator } from '../../src/app/plugins/detail/workbench/OutlineNavigator'
 
-vi.mock('valibot-form/web', () => ({ useAutoFormCtx: () => ({ sections: [] }) }))
+vi.mock('valibot-form/web', () => ({ useAutoFormContext: () => ({ sections: [] }) }))
 
 beforeAll(prepareReactDom)
 const cleanups: (() => void)[] = []

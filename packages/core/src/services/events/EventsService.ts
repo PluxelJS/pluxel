@@ -2,18 +2,30 @@ import type { Context as PluxelContext } from '../../context/Context'
 import {
 	Eventure,
 	type EmitSettledRecord,
-	type ErrorPolicy,
+	type EventureOptions,
+	type EventurePosition,
+	type EventureScope,
+	type SubscriptionOptions,
 	type EventArgs,
 	type EventDescriptor,
 	type EventListener,
 	type EventResult,
-	type EventureOptions,
-	type EventureWaitForOptions,
-	type EventureWaitForPromise,
+	type WaitForOptions,
+	type WaitForPromise,
 	type Unsubscribe,
 } from 'eventure'
-import { pinOwnerContext } from '../../context/owner-view'
-import { deferEventCleanup, ownEventWaiter, withEventLogger } from './event-support'
+import {
+	createEventChannel,
+	groupEventChannels,
+	type EventChannel,
+	type EventChannelFields,
+} from './EventChannel'
+import {
+	ownEventScope,
+	ownEventSubscription,
+	ownEventWaiter,
+	withEventLogger,
+} from './event-support'
 
 /**
  * Ambient event vocabulary shared by a Core host.
@@ -22,255 +34,127 @@ import { deferEventCleanup, ownEventWaiter, withEventLogger } from './event-supp
  */
 export interface Events {}
 
-export type EventsServiceConfig = Readonly<{
-	readonly events?: readonly (keyof Events)[]
-	readonly catchPromiseError?: boolean
-	readonly checkSyncFuncReturnPromise?: boolean
-	readonly errorPolicy?: ErrorPolicy
-}>
+export type EventsConfig = Readonly<Omit<EventureOptions, 'logger'>>
 
-type OnOptions = Readonly<{ prepend?: boolean; signal?: AbortSignal }>
+type CreateChannel = <D extends EventDescriptor>(config?: EventsConfig) => EventChannel<D>
 
-type EventPredicate<D extends EventDescriptor> = (...args: EventArgs<D>) => boolean | void
-
-export interface EventsWhenGuard<D extends EventDescriptor> {
-	once(listener: EventListener<D>): Unsubscribe
-	onceFront(listener: EventListener<D>): Unsubscribe
-	many(times: number, listener: EventListener<D>): Unsubscribe
-	manyFront(times: number, listener: EventListener<D>): Unsubscribe
-}
-export interface EventsService {
+export interface EventsService extends Pick<
+	Eventure<Events>,
+	'on' | 'off' | 'once' | 'many' | 'at' | 'when' | 'waitFor' | 'emit' | 'emitAll' | 'emitSettled'
+> {
 	readonly ctx: PluxelContext
-	on<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		opts?: OnOptions,
-	): Unsubscribe
-	onFront<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		opts?: Omit<OnOptions, 'prepend'>,
-	): Unsubscribe
-	onAt<K extends keyof Events>(
-		event: K,
-		options: {
-			at: number | ((ctx: { count: number; event: K }) => number)
-			signal?: AbortSignal
-		},
-		listener: EventListener<Events[K]>,
-	): Unsubscribe
-	off<K extends keyof Events>(event: K, listener: EventListener<Events[K]>): boolean
-	once<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe
-	onceFront<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe
-	many<K extends keyof Events>(
-		event: K,
-		times: number,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe
-	manyFront<K extends keyof Events>(
-		event: K,
-		times: number,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe
-	when<K extends keyof Events>(
-		event: K,
-		predicate?: EventPredicate<Events[K]>,
-	): EventsWhenGuard<Events[K]>
-	waitFor<K extends keyof Events>(
-		event: K,
-		options?: EventureWaitForOptions<Events, K>,
-	): EventureWaitForPromise<Events, K>
-	emit<K extends keyof Events>(event: K, ...args: EventArgs<Events[K]>): number
-	emitAll<K extends keyof Events>(
-		event: K,
-		...args: EventArgs<Events[K]>
-	): Promise<Awaited<EventResult<Events[K]>>[]>
-	emitSettled<K extends keyof Events>(
-		event: K,
-		...args: EventArgs<Events[K]>
-	): Promise<EmitSettledRecord<EventListener<Events[K]>, Awaited<EventResult<Events[K]>>>[]>
+	/** Create an independent provider channel on this Context. The factory can be passed by value. */
+	readonly channel: CreateChannel
+	/** Build a named group once using the same Context-bound channel factory. */
+	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T>
 }
 
 /**
- * One owner-bound view over the root ambient event bus.
- *
- * Emission is host-wide; every subscription is owned by the registering Context effects scope.
+ * @internal Context-bound creation of provider channels and access to the root ambient event bus.
  */
-class EventsServiceView implements EventsService {
-	readonly ctx!: PluxelContext
-	readonly #backend: Eventure<Events>
+export class EventsServiceView implements EventsService {
+	readonly ctx: PluxelContext
+	readonly #getBackend: () => Eventure<Events>
+	#channel?: CreateChannel
 
-	constructor(ctx: PluxelContext, backend: Eventure<Events>) {
-		pinOwnerContext(this, ctx)
-		this.#backend = backend
-		Object.preventExtensions(this)
+	constructor(ctx: PluxelContext, getBackend: () => Eventure<Events>) {
+		this.ctx = ctx
+		this.#getBackend = getBackend
+		Object.freeze(this)
+	}
+
+	get channel(): CreateChannel {
+		return (this.#channel ??= <D extends EventDescriptor>(config?: EventsConfig) =>
+			createEventChannel<D>(this.ctx, config))
+	}
+
+	group<const T extends EventChannelFields<T>>(define: (channel: CreateChannel) => T): Readonly<T> {
+		return groupEventChannels(define(this.channel))
+	}
+
+	private get owner(): PluxelContext {
+		return this.ctx.caller ?? this.ctx
 	}
 
 	on<K extends keyof Events>(
 		event: K,
 		listener: EventListener<Events[K]>,
-		opts?: OnOptions,
+		options?: SubscriptionOptions,
 	): Unsubscribe {
-		return opts?.prepend
-			? this.onFront(event, listener, { signal: opts.signal })
-			: this.ownSubscription(this.#backend.on(event, listener, opts))
-	}
-
-	onFront<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		opts?: Omit<OnOptions, 'prepend'>,
-	): Unsubscribe {
-		return this.ownSubscription(this.#backend.at(event, 'front').on(listener, opts))
-	}
-
-	onAt<K extends keyof Events>(
-		event: K,
-		options: {
-			at: number | ((ctx: { count: number; event: K }) => number)
-			signal?: AbortSignal
-		},
-		listener: EventListener<Events[K]>,
-	): Unsubscribe {
-		return this.ownSubscription(
-			this.#backend.at(event, options.at).on(listener, { signal: options.signal }),
-		)
+		return ownEventSubscription(this.owner, this.#getBackend().on(event, listener, options))
 	}
 
 	off<K extends keyof Events>(event: K, listener: EventListener<Events[K]>): boolean {
-		return this.#backend.off(event, listener)
+		return this.#getBackend().off(event, listener)
 	}
 
 	once<K extends keyof Events>(
 		event: K,
 		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
+		options?: SubscriptionOptions,
 	): Unsubscribe {
-		return this.ownSubscription(
-			predicate
-				? this.#backend.when(event, predicate).once(listener)
-				: this.#backend.once(event, listener),
-		)
-	}
-
-	onceFront<K extends keyof Events>(
-		event: K,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe {
-		const scope = this.#backend.at(event, 'front')
-		return this.ownSubscription(
-			predicate ? scope.when(predicate).once(listener) : scope.once(listener),
-		)
+		return ownEventSubscription(this.owner, this.#getBackend().once(event, listener, options))
 	}
 
 	many<K extends keyof Events>(
 		event: K,
 		times: number,
 		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
+		options?: SubscriptionOptions,
 	): Unsubscribe {
-		return this.ownSubscription(
-			predicate
-				? this.#backend.when(event, predicate).many(times, listener)
-				: this.#backend.many(event, times, listener),
-		)
-	}
-
-	manyFront<K extends keyof Events>(
-		event: K,
-		times: number,
-		listener: EventListener<Events[K]>,
-		predicate?: EventPredicate<Events[K]>,
-	): Unsubscribe {
-		const scope = this.#backend.at(event, 'front')
-		return this.ownSubscription(
-			predicate ? scope.when(predicate).many(times, listener) : scope.many(times, listener),
+		return ownEventSubscription(
+			this.owner,
+			this.#getBackend().many(event, times, listener, options),
 		)
 	}
 
 	when<K extends keyof Events>(
 		event: K,
-		predicate?: EventPredicate<Events[K]>,
-	): EventsWhenGuard<Events[K]> {
-		const condition = predicate ?? (() => true)
-		return Object.freeze({
-			once: (listener: EventListener<Events[K]>) =>
-				this.ownSubscription(this.#backend.when(event, condition).once(listener)),
-			onceFront: (listener: EventListener<Events[K]>) =>
-				this.ownSubscription(this.#backend.at(event, 'front').when(condition).once(listener)),
-			many: (times: number, listener: EventListener<Events[K]>) =>
-				this.ownSubscription(this.#backend.when(event, condition).many(times, listener)),
-			manyFront: (times: number, listener: EventListener<Events[K]>) =>
-				this.ownSubscription(
-					this.#backend.at(event, 'front').when(condition).many(times, listener),
-				),
-		})
+		predicate: (...args: EventArgs<Events[K]>) => boolean | void,
+	): EventureScope<Events, K> {
+		return ownEventScope<Events[K], EventurePosition<Events, K>>(
+			this.owner,
+			this.#getBackend().when(event, predicate),
+		)
+	}
+
+	at<K extends keyof Events>(
+		event: K,
+		position: EventurePosition<Events, K>,
+	): EventureScope<Events, K> {
+		return ownEventScope<Events[K], EventurePosition<Events, K>>(
+			this.owner,
+			this.#getBackend().at(event, position),
+		)
 	}
 
 	waitFor<K extends keyof Events>(
 		event: K,
-		options?: EventureWaitForOptions<Events, K>,
-	): EventureWaitForPromise<Events, K> {
-		return ownEventWaiter(this.ctx.caller ?? this.ctx, this.#backend.waitFor(event, options))
+		options?: WaitForOptions<Events[K]>,
+	): WaitForPromise<Events[K]> {
+		return ownEventWaiter(this.owner, this.#getBackend().waitFor(event, options))
 	}
 
 	emit<K extends keyof Events>(event: K, ...args: EventArgs<Events[K]>): number {
-		return this.#backend.emit(event, ...args)
+		return this.#getBackend().emit(event, ...args)
 	}
 
 	emitAll<K extends keyof Events>(
 		event: K,
 		...args: EventArgs<Events[K]>
 	): Promise<Awaited<EventResult<Events[K]>>[]> {
-		return this.#backend.emitAll(event, ...args)
+		return this.#getBackend().emitAll(event, ...args)
 	}
 
 	emitSettled<K extends keyof Events>(
 		event: K,
 		...args: EventArgs<Events[K]>
 	): Promise<EmitSettledRecord<EventListener<Events[K]>, Awaited<EventResult<Events[K]>>>[]> {
-		return this.#backend.emitSettled(event, ...args)
-	}
-
-	private ownSubscription(unsubscribe: Unsubscribe): Unsubscribe {
-		deferEventCleanup(this.ctx.caller ?? this.ctx, unsubscribe)
-		return unsubscribe
+		return this.#getBackend().emitSettled(event, ...args)
 	}
 }
 
 /** @internal Root backing factory used by the compiled Core Context plan. */
-export function createEventsBackend(
-	ctx: PluxelContext,
-	config?: EventsServiceConfig,
-): Eventure<Events> {
-	let backendConfig: EventureOptions<Events> | undefined
-	if (config) {
-		const { events, catchPromiseError, checkSyncFuncReturnPromise, ...options } = config
-		backendConfig = {
-			...options,
-			captureRejections: catchPromiseError,
-			captureReturnedPromises: checkSyncFuncReturnPromise,
-			...(events ? { preallocateEvents: [...events] } : {}),
-		}
-	}
-	return new Eventure(withEventLogger(ctx, backendConfig))
-}
-
-/** @internal Owner-view factory used by the compiled Core Context plan. */
-export function createEventsServiceView(
-	backend: Eventure<Events>,
-	ctx: PluxelContext,
-): EventsService {
-	return new EventsServiceView(ctx, backend)
+export function createEventsBackend(ctx: PluxelContext, config?: EventsConfig): Eventure<Events> {
+	return new Eventure(withEventLogger(ctx, config))
 }

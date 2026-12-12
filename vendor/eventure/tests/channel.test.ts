@@ -1,4 +1,4 @@
-import { EvtChannel } from 'eventure'
+import { fireFrom, fireAsyncFrom, waterfallFrom, EvtChannel } from 'eventure'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { silentLogger } from './testUtils'
@@ -100,7 +100,7 @@ describe('EvtChannel fire & waterfall helpers', () => {
 		chan.on(boomFn)
 
 		const subset = chan.listeners().slice(0, 2)
-		const subsetRecords = Array.from(chan.fireFrom(subset, 'hi'))
+		const subsetRecords = Array.from(fireFrom(subset, 'hi'))
 
 		expect(subsetRecords).toHaveLength(2)
 		expect(subsetRecords[0]).toMatchObject({
@@ -114,11 +114,11 @@ describe('EvtChannel fire & waterfall helpers', () => {
 		}
 		await expect(second.promise).resolves.toBe('hihi')
 
-		const gen = chan.fireFrom(chan.listeners(), 'ok')
+		const gen = fireFrom(chan.listeners(), 'ok')
 		expect(Array.from(gen)).toHaveLength(3)
 
 		const asyncTypes: string[] = []
-		for await (const record of chan.fireAsync('zz')) {
+		for await (const record of fireAsyncFrom(chan.listeners(), 'zz')) {
 			asyncTypes.push(record.type)
 			if (record.type === 'error') break
 		}
@@ -136,11 +136,11 @@ describe('EvtChannel fire & waterfall helpers', () => {
 		expect(ok).toEqual({ ok: true, value: 6 })
 
 		pipeline.on((value) => value - 10)
-		const interrupted = pipeline.waterfall(3)
+		const interrupted = pipeline.waterfall(3, (value) => value)
 		expect(interrupted).toEqual({ ok: false, value: -2 })
 
 		const snapshot = pipeline.listeners().slice(0, 2)
-		const withInner = pipeline.waterfallFrom(snapshot, 1, (final: number) => final * 10)
+		const withInner = waterfallFrom(snapshot, 1, (final: number) => final * 10)
 		expect(withInner).toEqual({ ok: true, value: 40 })
 	})
 

@@ -8,7 +8,6 @@ import {
 } from '@pluxel/host/internal'
 import {
 	assertSharedRuntimeAdmission,
-	admitSharedRuntimeOwner,
 	installedSharedRuntimeVersion,
 	participatesInSharedRuntime,
 	readSharedRuntimePackage,
@@ -20,12 +19,14 @@ import { registerHostSingleton, HOST_VITE_ENVIRONMENT } from './environment'
 
 const directory = dirname(fileURLToPath(import.meta.url))
 
+export type HostViteSingletonsOptions = Readonly<{ packages?: readonly string[] }>
+
 /**
  * Pin Core/Host to this driver and explicitly selected packages to the application installation.
- * Use with host() or the Services Vite preset. Package names include exported subpaths.
+ * Use with hostVite() or the Services Vite preset. Package names include exported subpaths.
  * Omitted packages selects only Core/Host.
  */
-export function hostSingletons(options: Readonly<{ packages?: readonly string[] }> = {}): Plugin {
+export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plugin {
 	let shared = hostSharedPackages({ root: directory, packages: options.packages })
 	const packages = Object.freeze([...shared.keys()])
 	let root = directory
@@ -56,11 +57,7 @@ export function hostSingletons(options: Readonly<{ packages?: readonly string[] 
 					const conditions = {
 						conditionNames: [resolveOptions?.ssr ? 'node' : 'browser', 'import', 'default'],
 					}
-					const owner = resolveWithOxc(
-						shared.get(runtime.owner) ?? root,
-						runtime.name === 'tinybase' ? `${runtime.owner}/package.json` : runtime.entry,
-						conditions,
-					)
+					const owner = resolveWithOxc(shared.get(runtime.owner) ?? root, runtime.entry, conditions)
 					if (!owner)
 						throw new Error(
 							`[host/vite] Cannot resolve ${runtime.owner} for shared ${runtime.name} in ${publisher.owner}`,
@@ -71,12 +68,7 @@ export function hostSingletons(options: Readonly<{ packages?: readonly string[] 
 					assertSharedRuntimeAdmission({
 						runtime,
 						package: publisher,
-						supportedVersion: admitSharedRuntimeOwner(
-							owner.path,
-							canonical.path,
-							runtime,
-							'host/vite',
-						),
+						supportedVersion: installedSharedRuntimeVersion(canonical.path, runtime),
 						actualVersion: actual ? installedSharedRuntimeVersion(actual.path, runtime) : undefined,
 						actualEntry: actual?.path,
 						development: publisher.dev !== undefined || publisher.marker === undefined,

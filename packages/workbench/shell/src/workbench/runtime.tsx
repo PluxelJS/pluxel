@@ -14,10 +14,10 @@ import {
 	type WorkbenchUnavailableFederatedLayoutEntry,
 } from '@pluxel/workbench/client'
 import {
-	createWorkbenchViewHost,
+	createWorkbenchViewShell,
 	openFederatedWorkbenchView,
-	type FederatedWorkbenchView,
-	type WorkbenchViewHostHandle,
+	type WorkbenchFederatedView,
+	type WorkbenchViewShellHandle,
 	type WorkbenchConfirmInput,
 	type WorkbenchNotificationInput,
 } from '@pluxel/workbench/federation'
@@ -71,8 +71,8 @@ type WorkbenchRuntimeContextValue = WorkbenchBrowserHost & {
 type WorkbenchFederatedEntryActivation = {
 	signal?: AbortSignal
 	appearanceDirty: boolean
-	host?: WorkbenchViewHostHandle
-	opened?: FederatedWorkbenchView
+	host?: WorkbenchViewShellHandle
+	opened?: WorkbenchFederatedView
 }
 
 type WorkbenchContentEntryActivation = {
@@ -142,6 +142,20 @@ export function useWorkbenchTargetSnapshot(target: WorkbenchTargetId) {
 		(listener) => runtime.subscribe(target, listener),
 		() => runtime.getSnapshot(target),
 		() => runtime.getSnapshot(target),
+	)
+}
+
+const NOOP_SUBSCRIBE = () => () => {}
+const NULL_SNAPSHOT = () => null
+
+export function useOptionalWorkbenchTargetSnapshot(target: WorkbenchTargetId) {
+	const value = useContext(WorkbenchRuntimeContext)
+	const runtime = value?.runtime
+	useEffect(() => (runtime ? runtime.retain(target) : undefined), [runtime, target])
+	return useSyncExternalStore(
+		runtime ? (listener) => runtime.subscribe(target, listener) : NOOP_SUBSCRIBE,
+		runtime ? () => runtime.getSnapshot(target) : NULL_SNAPSHOT,
+		runtime ? () => runtime.getSnapshot(target) : NULL_SNAPSHOT,
 	)
 }
 
@@ -404,7 +418,7 @@ function ReadyFederatedWorkbenchEntryView({
 				? openingWorkspace?.workbench.getDocument(openingTabId)
 				: undefined
 			let originalPresentation: { helpText?: string } | undefined
-			const host = createWorkbenchViewHost({
+			const host = createWorkbenchViewShell({
 				management,
 				locale: localeRef.current,
 				colorScheme: colorSchemeRef.current,
@@ -506,6 +520,22 @@ function ReadyFederatedWorkbenchEntryView({
 					releaseLate()
 					return
 				}
+				const closed = result.view.signal
+				const reportClose = () => {
+					if (signal.aborted || activation.opened !== result.view) return
+					try {
+						release()
+					} catch (cause) {
+						reportActivationCleanup(cause)
+					}
+					setOpening(false)
+					setError(toWorkbenchError(closed.reason, 'Workbench View was closed'))
+				}
+				closed.addEventListener('abort', reportClose, { once: true, signal })
+				if (closed.aborted) {
+					reportClose()
+					return
+				}
 				if (activation.appearanceDirty) {
 					activation.appearanceDirty = false
 					await activation.opened.update()
@@ -514,8 +544,7 @@ function ReadyFederatedWorkbenchEntryView({
 			} catch (cause) {
 				if (signal.aborted) {
 					// The SDK closes an in-flight View when this effect releases its host.
-					if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED')
-						return
+					if (isExpectedViewCloseError(cause)) return
 					throw cause
 				}
 				setOpening(false)
@@ -555,8 +584,7 @@ function ReadyFederatedWorkbenchEntryView({
 		}
 		void opened.update().catch((cause: unknown) => {
 			if (activation.signal?.aborted) {
-				if (cause instanceof WorkbenchRendererError && cause.code === 'WORKBENCH_RENDERER_CLOSED')
-					return
+				if (isExpectedViewCloseError(cause)) return
 				reportActivationCleanup(cause)
 				return
 			}
@@ -700,6 +728,13 @@ export function WorkbenchContentEntryView({
 			) : null}
 		</WorkbenchErrorBoundary>
 	)
+}
+
+function isExpectedViewCloseError(cause: unknown): boolean {
+	if (cause instanceof WorkbenchRendererError && cause.code === 'workbench_renderer_closed') {
+		return true
+	}
+	return cause instanceof Error && cause.message === 'Workbench View host closed'
 }
 
 function reportActivationCleanup(cause: unknown) {

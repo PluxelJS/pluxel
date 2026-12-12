@@ -1,17 +1,18 @@
+import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
 import { pluginNodeIndexKey, type Context, type PluginNodeAddress } from '@pluxel/core'
 import { DEFAULT_PLUGIN_EXECUTION } from '@pluxel/core/internal'
-import { SuperJSON } from 'superjson'
-import { HostStateMutationRejectedError } from './mutation'
-import { applyHostStatePatch, type HostStatePatch } from './state'
+import { DeploymentFile } from './deployment-document'
+import { HostPolicyMutationRejectedError } from './mutation'
+import { applyHostGraphPolicyPatch, type HostGraphPolicyPatch } from './state'
 import {
-	HostStateRevisionConflictError,
-	freezeTrustedHostStateSnapshot,
+	HostGraphPolicyRevisionConflictError,
+	freezeTrustedHostGraphPolicy,
 	HOST_POLICY_FIELDS,
 	HOST_GRAPH_POLICY_FIELDS,
 	HOST_GLOBAL_POLICY_FIELDS,
 	HOST_EXECUTION_POLICY_FIELDS,
-	type HostStateSnapshot,
-	type HostStateVersionedSnapshot,
+	type HostGraphPolicySnapshot,
+	type HostGraphPolicyVersion,
 	type HostPolicyInput,
 	type HostPolicyValues,
 	type HostPolicyField,
@@ -31,20 +32,20 @@ import {
 	type ResolvedHostPolicy,
 } from './policy-input'
 import {
+	DeploymentRevisionConflict,
 	assertResolvedHostStoreStorage,
 	type ResolvedHostStoreStorageOptions,
 } from './document-storage'
 import { hostInputSource, type HostInputMode, type HostInputSource } from './input-mode'
 import type { HostPersistenceRetention, HostPersistenceResult } from './persistence'
 
-export type HostStateFile = Readonly<{ version: 8 }> & HostPolicyInput
 export type HostNodePolicySelection = Readonly<{
 	target: HostNodePolicyTarget
 	mode: HostInputMode
 	source: HostInputSource
 	shadowed: boolean
 }>
-export type HostStateConfigurationSnapshot = Readonly<{
+export type HostPolicySnapshot = Readonly<{
 	readonly: boolean
 	managedInput: HostPolicyInput
 	effective: HostPolicyValues
@@ -60,21 +61,21 @@ export type HostStateConfigurationSnapshot = Readonly<{
 }>
 
 export class HostPolicyRevisionConflictError extends Error {
+	override readonly name = 'HostPolicyRevisionConflictError'
 	readonly code = 'revision_conflict' as const
 	constructor(public readonly managedRevision: string) {
 		super('[host:policy] Managed input changed; refresh the policy before editing')
-		this.name = 'HostPolicyRevisionConflictError'
 	}
 }
-export class HostPolicyMutationRejectedError extends Error {
+export class HostPolicyReadOnlyError extends Error {
+	override readonly name = 'HostPolicyReadOnlyError'
 	readonly code = 'mutation_rejected' as const
 	constructor() {
 		super('[host:policy] Management writes are disabled by readOnly')
-		this.name = 'HostPolicyMutationRejectedError'
 	}
 }
 
-export class HostStateStore {
+export class HostPolicyStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes: ReadonlyMap<string, PluginNodeAddress>
 	isReady = false
@@ -83,13 +84,17 @@ export class HostStateStore {
 	private readonly identity = crypto.randomUUID()
 	private readonly nodeModes: ReadonlyMap<string, HostNodePolicyMode>
 	private effective!: HostPolicyValues
-	private configuration?: HostStateConfigurationSnapshot
-	private graph!: HostStateSnapshot
-	private versioned!: HostStateVersionedSnapshot
+	private configuration?: HostPolicySnapshot
+	private graph!: HostGraphPolicySnapshot
+	private versioned!: HostGraphPolicyVersion
 	private appliedExecution!: HostExecutionPolicy
+	private forkConfigEdit?: {
+		owner: PluginNodeAddress
+		config: PluginConfigRecordSnapshot['config'] | null
+	}
 	private disposed = false
 	private closing?: Promise<void>
-	private activeCommit?: Promise<HostStateVersionedSnapshot>
+	private activeCommit?: Promise<HostGraphPolicyVersion>
 	readonly retention: HostPersistenceRetention
 
 	constructor(
@@ -97,12 +102,15 @@ export class HostStateStore {
 		private readonly options: ResolvedHostPolicy = snapshotHostPolicy(),
 		private readonly documents: ResolvedHostStoreStorageOptions = {},
 		declaredNodes: readonly PluginNodeAddress[] = [],
+		private readonly deployment: DeploymentFile | undefined = documents.storage
+			? new DeploymentFile(documents.storage)
+			: undefined,
 	) {
 		this.nodeModes = indexChoices(options.nodeModes)
 		this.declaredNodes = new Map(declaredNodes.map((node) => [pluginNodeIndexKey(node), node]))
 		assertResolvedHostStoreStorage(documents)
 		this.retention = documents.retention ?? (documents.storage ? 'unknown' : 'session')
-		ctx.effects.defer(() => this.dispose(), { tag: 'HostStateStore' })
+		ctx.effects.defer(() => this.dispose(), { tag: 'HostPolicyStore' })
 		const finish = () => {
 			this.refresh()
 			this.appliedExecution = executionValues(this.effective)
@@ -111,13 +119,13 @@ export class HostStateStore {
 		this.ready = (documents.storage ? this.loadFromDisk() : Promise.resolve()).then(finish)
 	}
 
-	snapshot(): HostStateSnapshot {
+	snapshot(): HostGraphPolicySnapshot {
 		return this.graph
 	}
 	managedSnapshot(): HostPolicyInput {
 		return this.managed
 	}
-	versionedSnapshot(): HostStateVersionedSnapshot {
+	versionedSnapshot(): HostGraphPolicyVersion {
 		return this.versioned
 	}
 	managedRevision(): string {
@@ -135,99 +143,17 @@ export class HostStateStore {
 		saved: HostPolicyInput,
 		selections?: HostNodePolicySelection[],
 	): HostPolicyValues {
-		const declared = this.options.declared
-		const graph = freezeTrustedHostStateSnapshot({
-			autoStart: this.resolveNodeChoices(
-				declared.autoStart,
-				saved.autoStart,
-				({ node }) => ({ field: 'autoStart', node }),
-				selections,
-			).flatMap(({ node, autoStart }) => (autoStart ? [node] : [])),
-			forks: this.resolveNodeChoices(
-				declared.forks,
-				saved.forks,
-				({ node }) => ({ field: 'forks', node }),
-				selections,
-			).flatMap(({ node, deploy }) => (deploy ? [node] : [])),
-			dependencyOverrides: this.resolveNodeChoices(
-				declared.dependencyOverrides,
-				saved.dependencyOverrides,
-				({ consumerAddress, requirementAddress }) => ({
-					field: 'dependencyOverrides',
-					consumerAddress,
-					requirementAddress,
-				}),
-				selections,
-			).flatMap(({ consumerAddress, requirementAddress, providerAddress }) =>
-				providerAddress === null ? [] : [{ consumerAddress, requirementAddress, providerAddress }],
-			),
-			providerDefaults: this.globalChoice(saved, 'providerDefaults'),
-		})
-		const execution = Object.fromEntries(
-			HOST_EXECUTION_POLICY_FIELDS.map((field) => [field, this.globalChoice(saved, field)]),
-		) as HostExecutionPolicy
-		return Object.freeze({ ...graph, ...execution })
+		return resolveHostPolicyValues(this.options, saved, selections, this.nodeModes)
 	}
 
-	private resolveNodeChoices<T extends Parameters<typeof nodePolicyKey>[0]>(
-		declared: readonly T[] | undefined,
-		saved: readonly T[] | undefined,
-		targetOf: (item: T) => HostNodePolicyTarget,
-		selections: HostNodePolicySelection[] | undefined,
-	): T[] {
-		const declaredByKey = indexChoices(declared)
-		const savedByKey = indexChoices(saved)
-		const keys = new Set([...declaredByKey.keys(), ...savedByKey.keys()])
-		const chosen: T[] = []
-		for (const key of keys) {
-			const declaredChoice = declaredByKey.get(key)
-			const managedChoice = savedByKey.get(key)
-			const target = targetOf((declaredChoice ?? managedChoice)!)
-			const mode =
-				this.nodeModes.get(
-					pluginNodeIndexKey('node' in target ? target.node : target.consumerAddress),
-				)?.mode ?? this.options.mode[target.field]
-			const source = hostInputSource(mode, declaredChoice, managedChoice)
-			const selection =
-				source === 'declared' ? declaredChoice : source === 'saved' ? managedChoice : undefined
-			if (selection !== undefined) chosen.push(selection)
-			if (selections)
-				selections.push(
-					Object.freeze({
-						target: Object.freeze(target),
-						mode,
-						source,
-						shadowed: managedChoice !== undefined && source !== 'saved',
-					}),
-				)
-		}
-		return chosen
-	}
-
-	private globalChoice<K extends HostGlobalPolicyField>(
-		saved: HostPolicyInput,
-		field: K,
-	): HostPolicyValues[K] {
-		const declaredValue = this.options.declared[field]
-		const savedValue = saved[field]
-		const source = hostInputSource(this.options.mode[field], declaredValue, savedValue)
-		return (
-			source === 'declared'
-				? declaredValue
-				: source === 'saved'
-					? savedValue
-					: POLICY_DEFAULTS[field]
-		) as HostPolicyValues[K]
-	}
-
-	effectiveSnapshot(input: HostPolicyInput): HostStateSnapshot {
+	effectiveSnapshot(input: HostPolicyInput): HostGraphPolicySnapshot {
 		if (input === this.managed) return this.graph
 		const graph = graphState(this.policyValues(input))
 		assertPolicyGraphReferences(graph)
 		return graph
 	}
 
-	configurationSnapshot(input = this.managed): HostStateConfigurationSnapshot {
+	configurationSnapshot(input: HostPolicyInput = this.managed): HostPolicySnapshot {
 		if (input === this.managed && this.configuration) return this.configuration
 		const selections: HostNodePolicySelection[] = []
 		const effective = this.policyValues(input, selections)
@@ -239,13 +165,13 @@ export class HostStateStore {
 					hostInputSource(this.options.mode[field], this.options.declared[field], input[field]),
 				]),
 			),
-		) as HostStateConfigurationSnapshot['sources']
+		) as HostPolicySnapshot['sources']
 		const pendingExecutionFields = Object.freeze(
 			HOST_EXECUTION_POLICY_FIELDS.filter(
 				(field) => effective[field] !== this.appliedExecution[field],
 			),
 		)
-		const configuration: HostStateConfigurationSnapshot = Object.freeze({
+		const configuration: HostPolicySnapshot = Object.freeze({
 			readonly: this.documents.readOnly ?? false,
 			managedInput: input,
 			effective,
@@ -271,9 +197,9 @@ export class HostStateStore {
 	}
 
 	/** Apply a command to its raw choice keys and admit the intended effective graph. */
-	prepareAction(patch: HostStatePatch | undefined): HostPolicyInput {
+	prepareAction(patch: HostGraphPolicyPatch | undefined): HostPolicyInput {
 		if (!patch || patch.operations.length === 0) return this.managed
-		const target = applyHostStatePatch(this.graph, patch)
+		const target = applyHostGraphPolicyPatch(this.graph, patch)
 		const input = applyManagedPolicyAction(
 			this.managed,
 			this.options.declared,
@@ -286,7 +212,7 @@ export class HostStateStore {
 			(field) => !equalValue(effective[field], target[field]),
 		)
 		if (shadowed !== undefined)
-			throw new HostStateMutationRejectedError(
+			throw new HostPolicyMutationRejectedError(
 				Object.freeze({
 					code: 'policy_shadowed',
 					field: shadowed,
@@ -296,13 +222,13 @@ export class HostStateStore {
 		if (!hostPolicyInputEqual(input, this.managed)) this.assertMutable()
 		return input
 	}
-	assertPatchMutable(patch: HostStatePatch | undefined): void {
+	assertPatchMutable(patch: HostGraphPolicyPatch | undefined): void {
 		this.prepareAction(patch)
 	}
 	assertMutable(): void {
-		if (!this.isReady) throw new Error('[HostStateStore] Policy is not ready')
-		if (this.disposed) throw new Error('[HostStateStore] Policy is closed')
-		if (this.documents.readOnly) throw new HostPolicyMutationRejectedError()
+		if (!this.isReady) throw new Error('[HostPolicyStore] Policy is not ready')
+		if (this.disposed) throw new Error('[HostPolicyStore] Policy is closed')
+		if (this.documents.readOnly) throw new HostPolicyReadOnlyError()
 	}
 	persistence(changed: boolean): HostPersistenceResult {
 		return Object.freeze(
@@ -312,20 +238,22 @@ export class HostStateStore {
 	async commitVersioned(
 		expectedRevision: number,
 		input: HostPolicyInput,
-	): Promise<HostStateVersionedSnapshot> {
+	): Promise<HostGraphPolicyVersion> {
 		this.assertMutable()
-		if (this.activeCommit) throw new Error('[HostStateStore] Nested policy commit is not allowed')
+		if (this.activeCommit) throw new Error('[HostPolicyStore] Nested policy commit is not allowed')
 		if (expectedRevision !== this.revision)
-			throw new HostStateRevisionConflictError(expectedRevision, this.revision)
+			throw new HostGraphPolicyRevisionConflictError(expectedRevision, this.revision)
 		const normalized = canonicalHostPolicyInput(input)
 		this.effectiveSnapshot(normalized)
 		if (hostPolicyInputEqual(this.managed, normalized)) return this.versioned
 		const commit = (async () => {
-			if (this.documents.storage)
-				await this.documents.storage.put(
-					'state.json',
-					SuperJSON.stringify({ version: 8, ...normalized } satisfies HostStateFile),
-				)
+			try {
+				await this.deployment?.writePolicy(normalized, this.forkConfigEdit)
+			} catch (error) {
+				if (error instanceof DeploymentRevisionConflict)
+					throw new HostPolicyRevisionConflictError(this.managedRevision())
+				throw error
+			}
 			this.managed = normalized
 			this.revision++
 			this.refresh()
@@ -350,29 +278,140 @@ export class HostStateStore {
 		this.effective = this.policyValues(this.managed)
 		this.graph = graphState(this.effective)
 		assertPolicyGraphReferences(this.graph)
-		this.versioned = Object.freeze({ revision: this.revision, state: this.graph })
+		this.versioned = Object.freeze({ revision: this.revision, snapshot: this.graph })
 	}
 	private async loadFromDisk(): Promise<void> {
-		const text = await this.documents.storage!.getText('state.json')
-		if (text === undefined) return
+		const document = await this.deployment!.loaded()
+		this.managed = document.policy
+		if (Object.keys(this.managed).length > 0) this.revision++
+	}
+	async withInitialForkConfig<T>(
+		record: PluginConfigRecordSnapshot,
+		run: () => Promise<T>,
+	): Promise<T> {
+		this.forkConfigEdit = record
 		try {
-			const raw = SuperJSON.parse(text) as Record<string, unknown>
-			if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-				throw new HostPolicyInputError('[host] persisted policy must be an object')
-			if (raw.version !== 8)
-				throw new HostPolicyInputError(
-					`[host] unsupported persisted state version: ${String(raw.version)}`,
-				)
-			const { version: _, ...input } = raw
-			this.managed = canonicalHostPolicyInput(input as HostPolicyInput, false)
-			this.revision++
-		} catch (cause) {
-			throw new Error(
-				'[HostStateStore] Cannot load state.json; existing document unchanged; repair it before restarting',
-				{ cause },
-			)
+			return await run()
+		} finally {
+			this.forkConfigEdit = undefined
 		}
 	}
+	async withRemovedForkConfig<T>(owner: PluginNodeAddress, run: () => Promise<T>): Promise<T> {
+		this.forkConfigEdit = { owner, config: null }
+		try {
+			return await run()
+		} finally {
+			this.forkConfigEdit = undefined
+		}
+	}
+
+	stageExternalPolicy(
+		expectedRevision: number,
+		input: HostPolicyInput,
+	): () => HostGraphPolicyVersion {
+		if (expectedRevision !== this.revision)
+			throw new HostGraphPolicyRevisionConflictError(expectedRevision, this.revision)
+		const effective = this.policyValues(input)
+		const graph = graphState(effective)
+		assertPolicyGraphReferences(graph)
+		return () => {
+			this.configuration = undefined
+			this.managed = input
+			this.effective = effective
+			this.graph = graph
+			this.versioned = Object.freeze({ revision: ++this.revision, snapshot: graph })
+			return this.versioned
+		}
+	}
+}
+
+export function resolveHostPolicyValues(
+	options: ResolvedHostPolicy,
+	saved: HostPolicyInput,
+	selections?: HostNodePolicySelection[],
+	nodeModes: ReadonlyMap<string, HostNodePolicyMode> = indexChoices(options.nodeModes),
+): HostPolicyValues {
+	const declared = options.declared
+	const modeForNode = (target: HostNodePolicyTarget) =>
+		nodeModes.get(pluginNodeIndexKey('node' in target ? target.node : target.consumer))?.mode ??
+		options.mode[target.field]
+	const globalChoice = <K extends HostGlobalPolicyField>(field: K): HostPolicyValues[K] => {
+		const source = hostInputSource(options.mode[field], declared[field], saved[field])
+		return (
+			source === 'declared'
+				? declared[field]
+				: source === 'saved'
+					? saved[field]
+					: POLICY_DEFAULTS[field]
+		) as HostPolicyValues[K]
+	}
+	const graph = freezeTrustedHostGraphPolicy({
+		autoStart: resolveNodeChoices(
+			declared.autoStart,
+			saved.autoStart,
+			({ node }) => ({ field: 'autoStart', node }),
+			selections,
+			modeForNode,
+		).flatMap(({ node, autoStart }) => (autoStart ? [node] : [])),
+		forks: resolveNodeChoices(
+			declared.forks,
+			saved.forks,
+			({ node }) => ({ field: 'forks', node }),
+			selections,
+			modeForNode,
+		).flatMap(({ node, deploy }) => (deploy ? [node] : [])),
+		dependencyOverrides: resolveNodeChoices(
+			declared.dependencyOverrides,
+			saved.dependencyOverrides,
+			({ consumer, requirement }) => ({
+				field: 'dependencyOverrides',
+				consumer,
+				requirement,
+			}),
+			selections,
+			modeForNode,
+		).flatMap(({ consumer, requirement, provider }) =>
+			provider === null ? [] : [{ consumer, requirement, provider }],
+		),
+		providerDefaults: globalChoice('providerDefaults'),
+	})
+	const execution = Object.fromEntries(
+		HOST_EXECUTION_POLICY_FIELDS.map((field) => [field, globalChoice(field)]),
+	) as HostExecutionPolicy
+	return Object.freeze({ ...graph, ...execution })
+}
+
+function resolveNodeChoices<T extends Parameters<typeof nodePolicyKey>[0]>(
+	declared: readonly T[] | undefined,
+	saved: readonly T[] | undefined,
+	targetOf: (item: T) => HostNodePolicyTarget,
+	selections: HostNodePolicySelection[] | undefined,
+	modeForNode: (target: HostNodePolicyTarget) => HostInputMode,
+): T[] {
+	const declaredByKey = indexChoices(declared)
+	const savedByKey = indexChoices(saved)
+	const keys = new Set([...declaredByKey.keys(), ...savedByKey.keys()])
+	const chosen: T[] = []
+	for (const key of keys) {
+		const declaredChoice = declaredByKey.get(key)
+		const managedChoice = savedByKey.get(key)
+		const target = targetOf((declaredChoice ?? managedChoice)!)
+		const mode = modeForNode(target)
+		const source = hostInputSource(mode, declaredChoice, managedChoice)
+		const selection =
+			source === 'declared' ? declaredChoice : source === 'saved' ? managedChoice : undefined
+		if (selection !== undefined) chosen.push(selection)
+		if (selections)
+			selections.push(
+				Object.freeze({
+					target: Object.freeze(target),
+					mode,
+					source,
+					shadowed: managedChoice !== undefined && source !== 'saved',
+				}),
+			)
+	}
+	return chosen
 }
 
 const POLICY_DEFAULTS = Object.freeze({
@@ -385,7 +424,7 @@ function graphState({
 	forks,
 	providerDefaults,
 	dependencyOverrides,
-}: HostPolicyValues): HostStateSnapshot {
+}: HostPolicyValues): HostGraphPolicySnapshot {
 	return Object.freeze({ autoStart, forks, providerDefaults, dependencyOverrides })
 }
 
@@ -395,9 +434,9 @@ function executionValues(values: HostPolicyValues): HostExecutionPolicy {
 	) as HostExecutionPolicy
 }
 
-export function assertPolicyGraphReferences(state: HostStateSnapshot): void {
+export function assertPolicyGraphReferences(state: HostGraphPolicySnapshot): void {
 	const forks = new Set(state.forks.map(pluginNodeIndexKey))
-	const assertNode = (node: HostStateSnapshot['autoStart'][number], field: string) => {
+	const assertNode = (node: HostGraphPolicySnapshot['autoStart'][number], field: string) => {
 		if (node.variant === 'fork' && !forks.has(pluginNodeIndexKey(node)))
 			throw new HostPolicyInputError(
 				`[host] policy.${field} references a fork absent from policy.forks`,
@@ -406,8 +445,8 @@ export function assertPolicyGraphReferences(state: HostStateSnapshot): void {
 	for (const node of state.autoStart) assertNode(node, 'autoStart')
 	for (const item of state.providerDefaults) assertNode(item.provider, 'providerDefaults')
 	for (const item of state.dependencyOverrides) {
-		assertNode(item.consumerAddress, 'dependencyOverrides')
-		assertNode(item.providerAddress, 'dependencyOverrides')
+		assertNode(item.consumer, 'dependencyOverrides')
+		assertNode(item.provider, 'dependencyOverrides')
 	}
 }
 
@@ -427,14 +466,15 @@ function equalValue(left: unknown, right: unknown): boolean {
 function applyManagedPolicyAction(
 	current: HostPolicyInput,
 	declared: HostPolicyInput,
-	previous: HostStateSnapshot,
-	target: HostStateSnapshot,
-	patch: HostStatePatch,
+	previous: HostGraphPolicySnapshot,
+	target: HostGraphPolicySnapshot,
+	patch: HostGraphPolicyPatch,
 ): HostPolicyInput {
 	const autoStart = indexChoices(current.autoStart)
 	const forks = indexChoices(current.forks)
 	const dependencyOverrides = indexChoices(current.dependencyOverrides)
 	const declaredAutoStart = indexChoices(declared.autoStart)
+	const declaredForks = indexChoices(declared.forks)
 	const declaredOverrides = indexChoices(declared.dependencyOverrides)
 	const deployed = new Set(previous.forks.map(pluginNodeIndexKey))
 	const started = new Set(previous.autoStart.map(pluginNodeIndexKey))
@@ -460,14 +500,18 @@ function applyManagedPolicyAction(
 			}
 			case 'remove-fork': {
 				const key = pluginNodeIndexKey(operation.node)
-				if (deployed.delete(key)) forks.set(key, { node: operation.node, deploy: false })
+				if (deployed.delete(key)) {
+					if (declaredForks.get(key)?.deploy === true)
+						forks.set(key, { node: operation.node, deploy: false })
+					else forks.delete(key)
+				}
 				break
 			}
 			case 'set-dependency-override': {
 				const choice = {
-					consumerAddress: operation.consumer,
-					requirementAddress: operation.requirement,
-					providerAddress: operation.provider,
+					consumer: operation.consumer,
+					requirement: operation.requirement,
+					provider: operation.provider,
 				}
 				dependencyOverrides.set(nodePolicyKey(choice), choice)
 				break
@@ -479,10 +523,10 @@ function applyManagedPolicyAction(
 				if (declaredAutoStart.get(key)?.autoStart === true)
 					autoStart.set(key, { node: operation.node, autoStart: false })
 				for (const [id, choice] of dependencyOverrides)
-					if (pluginNodeIndexKey(choice.consumerAddress) === key) dependencyOverrides.delete(id)
+					if (pluginNodeIndexKey(choice.consumer) === key) dependencyOverrides.delete(id)
 				for (const [id, choice] of declaredOverrides)
-					if (choice.providerAddress !== null && pluginNodeIndexKey(choice.consumerAddress) === key)
-						dependencyOverrides.set(id, { ...choice, providerAddress: null })
+					if (choice.provider !== null && pluginNodeIndexKey(choice.consumer) === key)
+						dependencyOverrides.set(id, { ...choice, provider: null })
 				break
 			}
 		}

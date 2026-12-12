@@ -16,7 +16,7 @@ import {
 	readLiteralString,
 	walkAst,
 	type AstNode,
-} from './rolldown/plugins/pluginUtils'
+} from './compiler/ast'
 
 /** Build-only service facts. This leaf does not load Core, Host, or an application module. */
 export type ServiceSemanticDefinition = Readonly<{
@@ -79,7 +79,11 @@ function analyze(ast: Program): Module {
 					})
 			}
 		}
-		if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+		if (
+			statement.type === 'ExportAllDeclaration' &&
+			statement.exported == null &&
+			statement.exportKind !== 'type'
+		) {
 			const source = readLiteralString(statement.source)
 			if (source) stars.push(source)
 		}
@@ -512,9 +516,9 @@ export async function lowerServiceModule(options: {
 		return (
 			initializer?.type === 'CallExpression' &&
 			(authoring(initializer, '__defineServiceDefinition', ['@pluxel/core/toolchain']) ||
-				authoring(initializer, 'createServiceReference', ['@pluxel/core/internal']) ||
+				authoring(initializer, 'createServiceDefinition', ['@pluxel/core/internal']) ||
 				authoring(initializer, 'createServiceControlReference', [
-					'@pluxel/host/internal/control-reference',
+					'@pluxel/core/internal/control-reference',
 				]))
 		)
 	}

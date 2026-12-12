@@ -1,14 +1,14 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import type { AdminAccess } from '@pluxel/services/management/access'
+import type { ManagementAccessAuthority } from '@pluxel/services/management/access'
 import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { BasePlugin, Plugin, defineServiceRef } from '@pluxel/core'
 
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { expect, it } from 'vitest'
 import { ElysiaApp, elysia } from '../src/elysia'
 import { ElysiaRuntime } from '@pluxel/services/internal'
 
-const AdminAccessRef = defineServiceRef<AdminAccess>()
+const ManagementAccessAuthorityRef = defineServiceRef<ManagementAccessAuthority>()
 const WorkbenchHostRef = defineServiceRef<WorkbenchHost>()
 
 @Plugin()
@@ -26,7 +26,7 @@ class ConflictingRoutes extends BasePlugin {
 
 it('publishes and withdraws business routes through the standalone Host commit without management', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: Routes }, { plugin: ConflictingRoutes }],
+		plugins: [plugin(Routes), plugin(ConflictingRoutes)],
 		services: [elysia()],
 	})
 	try {
@@ -40,7 +40,7 @@ it('publishes and withdraws business routes through the standalone Host commit w
 		await host.startNode(ConflictingRoutes.nodeAddress())
 		const conflict = await server.fetch(request())
 		expect(await conflict.text()).toBe('hello')
-		expect(host.ctx.service(AdminAccessRef)).toBeUndefined()
+		expect(host.ctx.service(ManagementAccessAuthorityRef)).toBeUndefined()
 		expect(host.ctx.service(WorkbenchHostRef)).toBeUndefined()
 		await host.stopNode(ConflictingRoutes.nodeAddress())
 		await host.stopNode(Routes.nodeAddress())

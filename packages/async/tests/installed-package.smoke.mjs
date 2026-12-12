@@ -28,13 +28,13 @@ try {
 	writeFileSync(
 		join(directory, 'consumer.mts'),
 		`
-import { grfn } from '@pluxel/async/grfn';
+import { graph } from '@pluxel/async/graph';
 import { mapConcurrent, SKIP, toArray, reduce } from '@pluxel/async/iter';
 import { limit, keyedLimit } from '@pluxel/async/limit';
 import { retry } from '@pluxel/async/retry';
 import { singleflight } from '@pluxel/async/singleflight';
 import { sleep, until, waitFor } from '@pluxel/async/wait';
-const g = grfn<number>();
+const g = graph<number>();
 const run = g.compile(g.task({ input: g.input }, ({ input }) => input + 1));
 const value: number = await run(2);
 const values: number[] = await toArray(mapConcurrent([1, 2, 3], n => n === 2 ? SKIP : n * 2, { concurrency: 2 }));

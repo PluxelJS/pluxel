@@ -7,12 +7,12 @@ import {
 } from '@pluxel/core'
 import {
 	PluginGraphRejectedError,
-	HostStateMutationRejectedError,
-	HostStatePersistenceError,
+	HostPolicyReadOnlyError,
+	HostPolicyPersistenceError,
 	HostPolicyRevisionConflictError,
 	HostPolicyMutationRejectedError,
 	requirePluginHostCoordinator,
-	hostStatePatch,
+	hostGraphPolicyPatch,
 	listForkIds,
 	type HostPluginGraphCommittedView,
 	type HostOperationOptions,
@@ -31,18 +31,18 @@ function consumerOverride(
 	consumer: PluginNodeAddress,
 	requirement: PluginDefinitionAddress,
 ): PluginNodeAddress | undefined {
-	return view.runtimeState.state.dependencyOverrides.find(
+	return view.graphPolicy.snapshot.dependencyOverrides.find(
 		(entry) =>
-			pluginNodeAddressEqual(entry.consumerAddress, consumer) &&
-			pluginDefinitionAddressEqual(entry.requirementAddress, requirement),
-	)?.providerAddress
+			pluginNodeAddressEqual(entry.consumer, consumer) &&
+			pluginDefinitionAddressEqual(entry.requirement, requirement),
+	)?.provider
 }
 
 function configuredProviderDefault(
 	view: HostPluginGraphCommittedView,
 	token: PluginDefinitionAddress,
 ): PluginNodeAddress | undefined {
-	return view.runtimeState.state.providerDefaults.find((entry) =>
+	return view.graphPolicy.snapshot.providerDefaults.find((entry) =>
 		pluginDefinitionAddressEqual(entry.token, token),
 	)?.provider
 }
@@ -51,7 +51,7 @@ function providerOptions(
 	view: HostPluginGraphCommittedView,
 	token: PluginDefinitionAddress,
 ): PluginProviderOption[] {
-	const state = view.runtimeState.state
+	const state = view.graphPolicy.snapshot
 	const output: PluginProviderOption[] = []
 	for (const entry of view.catalog.entries) {
 		const declaration = entry.candidate.declaration
@@ -116,8 +116,8 @@ export async function setPluginConsumerOverride(
 	options?: HostOperationOptions,
 ): Promise<PluginDependencyMutationResult> {
 	try {
-		const report = await requirePluginHostCoordinator(ctx).updateRuntimeState(
-			hostStatePatch({
+		const report = await requirePluginHostCoordinator(ctx).updateGraphPolicy(
+			hostGraphPolicyPatch({
 				type: 'set-dependency-override',
 				consumer,
 				requirement,
@@ -175,8 +175,8 @@ export async function setPluginProviderDefault(
 	options?: HostOperationOptions,
 ): Promise<PluginDependencyMutationResult> {
 	try {
-		const report = await requirePluginHostCoordinator(ctx).updateRuntimeState(
-			hostStatePatch({ type: 'set-provider-default', token, provider }),
+		const report = await requirePluginHostCoordinator(ctx).updateGraphPolicy(
+			hostGraphPolicyPatch({ type: 'set-provider-default', token, provider }),
 			'provider-default',
 			options,
 		)
@@ -189,11 +189,11 @@ export async function setPluginProviderDefault(
 function dependencyMutationFailure(error: unknown): PluginDependencyMutationResult {
 	if (
 		error instanceof HostPolicyRevisionConflictError ||
-		error instanceof HostPolicyMutationRejectedError
+		error instanceof HostPolicyReadOnlyError
 	) {
 		return { ok: false, code: error.code, state: 'unchanged', error: error.message }
 	}
-	if (error instanceof HostStateMutationRejectedError) {
+	if (error instanceof HostPolicyMutationRejectedError) {
 		switch (error.code) {
 			case 'policy_shadowed':
 			case 'consumer_unavailable':
@@ -221,7 +221,7 @@ function dependencyMutationFailure(error: unknown): PluginDependencyMutationResu
 			error: error.message,
 		}
 	}
-	if (error instanceof HostStatePersistenceError) {
+	if (error instanceof HostPolicyPersistenceError) {
 		return {
 			ok: false,
 			code: 'persistence_failed',

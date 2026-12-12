@@ -12,7 +12,12 @@ export type {
 	RuntimeLogError,
 	RuntimeLogLine,
 } from './protocol'
-export { compileLogFilter, matchesLogFilter, matchesLogFilterCompiled } from './protocol'
+export {
+	compileLogFilter,
+	matchesLogFilter,
+	matchesLogFilterCompiled,
+	OUTBOUND_HTTP_LOG_STREAM_ID,
+} from './protocol'
 
 export {
 	DEFAULT_PLUGIN_LOG_POLICY,
@@ -46,7 +51,7 @@ export type {
 	RuntimeLoggingState,
 } from './logging'
 
-export type { LoggingOptions } from './service'
+export type { RuntimeLoggingHostOptions } from './service'
 export type { LogTapeConfig } from './config'
 export {
 	markLogs,

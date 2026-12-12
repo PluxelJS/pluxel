@@ -6,10 +6,10 @@ import {
 	runScript,
 	getScriptResult,
 	cancelScript,
-	syncPluginControl,
+	syncControl,
 	listHosts,
 	HostClientError,
-} from '@pluxel/agent-sdk/client'
+} from '@pluxel/agent-sdk'
 import { decodeScriptReceipt } from '../src/client/receipt'
 import { createDevFixture } from './helpers/dev-fixture'
 
@@ -67,7 +67,7 @@ it('retains structured failure facts through a socket response and the public cl
 		},
 	})
 	await expect(
-		syncPluginControl({ target: dev.target, out: join(dev.root, 'control') }),
+		syncControl({ target: dev.target, out: join(dev.root, 'control') }),
 	).rejects.toMatchObject({
 		code: 'typecheck_failed',
 		failure: facts,
@@ -76,13 +76,26 @@ it('retains structured failure facts through a socket response and the public cl
 
 it('reports the invalid input location before connecting or preparing a receipt', async () => {
 	const dev = await fixture()
-	await expect(
-		runScript({ target: dev.target, file: dev.file, input: { payload: { count: 1n } } }),
-	).rejects.toMatchObject({
+	const input = { payload: { count: 1n as bigint | number } }
+	const pending = runScript({ target: dev.target, file: dev.file, input })
+	input.payload.count = 1
+	await expect(pending).rejects.toMatchObject({
 		code: 'invalid_input',
 		failure: { context: { path: '$.payload.count', valueKind: 'bigint' } },
 	})
 	expect(dev.requests).toHaveLength(0)
+})
+
+it('uses the target and nested script input captured before the call returns', async () => {
+	const dev = await fixture()
+	const input = { names: ['original'] }
+	const target = { ...dev.target }
+	const pending = runScript({ target, file: dev.file, input })
+	Object.assign(target, { endpoint: 'https://unused.invalid' })
+	input.names[0] = 'replacement'
+	const { receipt, run } = await pending
+	expect(decodeScriptReceipt(receipt).instanceId).toBe(dev.instance.instanceId)
+	expect(run).toMatchObject({ state: 'succeeded', value: { input: { names: ['original'] } } })
 })
 
 it('captures options and persists the receipt before admitting one operation', async () => {

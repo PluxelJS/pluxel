@@ -1,15 +1,20 @@
-import { readArrayMetadata, readFieldMetadata, type FieldData } from './fieldData'
 import {
-	META_TYPES,
+	readArrayMetadata,
+	readFieldMetadata,
+	type FieldData,
+	type ResolvedMetaValueMap,
+} from './fieldData'
+import type { ExtractFormFieldsOptions } from './localizedText'
+import {
+	FORM_META_TYPES,
 	type ArrayMeta,
-	type FormMeta,
 	type ObjectMeta,
 	type PicklistMeta,
 	type RecordMeta,
 	type StringMeta,
 	type UnionMeta,
 } from './meta'
-import { readMeta, type Schema } from './schema'
+import { readFormMeta, type FormSchema } from './schema'
 import { readStandardSchemaMetadata, type StandardSchemaMetadata } from './schemaMetadata'
 import {
 	collectRawValidationActions,
@@ -17,10 +22,11 @@ import {
 	pipeRoot,
 	type SchemaRecord,
 } from './schemaStructure'
-import { collectObjectEntries, type ObjectEntry } from './utils/objectEntries'
+import { collectObjectEntries, type FormObjectEntry } from './utils/objectEntries'
 
 export type FieldKind =
 	| 'string'
+	| 'secret'
 	| 'number'
 	| 'boolean'
 	| 'picklist'
@@ -39,10 +45,10 @@ export interface NormalizedSectionMeta {
 }
 
 export type FieldMeta = Readonly<
-	Omit<FormMeta, 'title' | 'description' | 'section' | 'badge' | 'layout'>
+	Omit<ResolvedMetaValueMap['form'], 'title' | 'description' | 'section' | 'badge' | 'layout'>
 > & {
-	readonly badge?: string | Readonly<Exclude<FormMeta['badge'], string>>
-	readonly layout?: Readonly<FormMeta['layout']>
+	readonly badge?: string | Readonly<{ label: string; color?: string }>
+	readonly layout?: Readonly<ResolvedMetaValueMap['form']['layout']>
 	readonly label: string
 	readonly description?: string
 	readonly section?: NormalizedSectionMeta
@@ -69,6 +75,14 @@ export interface StringFieldNode extends FieldNodeBase {
 	readonly format?: string
 }
 
+export interface SecretFieldNode extends FieldNodeBase {
+	readonly kind: 'secret'
+	readonly valueKind: 'string' | 'json' | 'binary'
+	readonly minLength?: number
+	readonly maxLength?: number
+	readonly format?: string
+}
+
 export interface NumberFieldNode extends FieldNodeBase {
 	readonly kind: 'number'
 	readonly literal?: number
@@ -89,8 +103,10 @@ export interface BooleanFieldNode extends FieldNodeBase {
 export interface PicklistFieldNode extends FieldNodeBase {
 	readonly kind: 'picklist'
 	readonly options?: readonly (string | number)[]
-	readonly entries?: readonly Readonly<NonNullable<PicklistMeta['entries']>[number]>[]
-	readonly labels?: Readonly<PicklistMeta['labels']>
+	readonly entries?: readonly Readonly<
+		NonNullable<ResolvedMetaValueMap['picklist']['entries']>[number]
+	>[]
+	readonly labels?: Readonly<ResolvedMetaValueMap['picklist']['labels']>
 	readonly disabled?: PicklistMeta['disabled']
 	readonly placeholder?: string
 	readonly searchable?: boolean
@@ -128,8 +144,8 @@ export interface RecordFieldNode extends FieldNodeBase {
 	readonly removable?: boolean
 	readonly reorderable?: boolean
 	readonly editableKey?: boolean
-	readonly key?: Readonly<RecordMeta['key']>
-	readonly valueMeta?: Readonly<RecordMeta['value']>
+	readonly key?: Readonly<ResolvedMetaValueMap['record']['key']>
+	readonly valueMeta?: Readonly<ResolvedMetaValueMap['record']['value']>
 	readonly addLabel?: string
 	readonly emptyHint?: string
 }
@@ -165,8 +181,8 @@ export interface UnionFieldNode extends FieldNodeBase {
 	readonly discriminator?: string
 	readonly discriminatorField?: UnionBranchField
 	readonly control: NonNullable<UnionMeta['control']>
-	readonly labels?: Readonly<UnionMeta['labels']>
-	readonly descriptions?: Readonly<UnionMeta['descriptions']>
+	readonly labels?: Readonly<ResolvedMetaValueMap['union']['labels']>
+	readonly descriptions?: Readonly<ResolvedMetaValueMap['union']['descriptions']>
 	readonly placeholder?: string
 	readonly searchable?: boolean
 	readonly expose?: UnionMeta['expose']
@@ -182,6 +198,7 @@ export interface UnsupportedFieldNode extends FieldNodeBase {
 
 export type FieldNode =
 	| StringFieldNode
+	| SecretFieldNode
 	| NumberFieldNode
 	| BooleanFieldNode
 	| PicklistFieldNode
@@ -191,13 +208,16 @@ export type FieldNode =
 	| UnionFieldNode
 	| UnsupportedFieldNode
 
-type ExtractCtx = {
+export type ExtractFieldOptions = {
 	fieldName?: string
 	path?: string
 	depth?: number
+	locale?: string
 }
 
-function normalizeSection(section?: FormMeta['section']): NormalizedSectionMeta | undefined {
+function normalizeSection(
+	section?: ResolvedMetaValueMap['form']['section'],
+): NormalizedSectionMeta | undefined {
 	if (section === undefined) return undefined
 	if (typeof section === 'string') return { id: section, title: section }
 	return { ...section, id: section.id ?? section.title ?? section.description ?? 'section' }
@@ -217,7 +237,7 @@ function fieldNameToLabel(fieldName: string): string {
 }
 
 function normalizeBaseMeta(
-	meta: FormMeta,
+	meta: ResolvedMetaValueMap['form'],
 	standard: StandardSchemaMetadata,
 	fieldName?: string,
 ): FieldMeta {
@@ -240,8 +260,8 @@ const wrappers = new Set([
 	'non_nullish',
 ])
 
-function inputSchema(schema: Schema): SchemaRecord {
-	const seen = new Set<Schema>()
+function inputSchema(schema: FormSchema): SchemaRecord {
+	const seen = new Set<FormSchema>()
 	let current = pipeRoot(schema)
 	while (wrappers.has(current.type) && isSchema(current.wrapped) && !seen.has(current)) {
 		seen.add(current)
@@ -250,7 +270,7 @@ function inputSchema(schema: Schema): SchemaRecord {
 	return current
 }
 
-function acceptsNull(schema: Schema, ancestors = new Set<Schema>()): boolean {
+function acceptsNull(schema: FormSchema, ancestors = new Set<FormSchema>()): boolean {
 	if (ancestors.has(schema)) return false
 	const current = pipeRoot(schema)
 	if (
@@ -277,15 +297,20 @@ function acceptsNull(schema: Schema, ancestors = new Set<Schema>()): boolean {
 	}
 }
 
-function fieldBase(schema: Schema, ctx: ExtractCtx): Omit<FieldNodeBase, 'kind'> {
+function fieldBase(schema: FormSchema, ctx: ExtractFieldOptions): Omit<FieldNodeBase, 'kind'> {
 	const path = ctx.path ?? ctx.fieldName ?? ''
-	const meta = readFieldMetadata('form', readMeta(schema, META_TYPES.FORM), path)
+	const meta = readFieldMetadata(
+		'form',
+		readFormMeta(schema, FORM_META_TYPES.FORM),
+		path,
+		ctx.locale,
+	)
 	const declared = schema as SchemaRecord & { fallback?: unknown }
 	return {
 		...(ctx.fieldName === undefined ? {} : { name: ctx.fieldName }),
 		path,
 		depth: ctx.depth ?? 0,
-		meta: normalizeBaseMeta(meta, readStandardSchemaMetadata(schema), ctx.fieldName),
+		meta: normalizeBaseMeta(meta, readStandardSchemaMetadata(schema, ctx.locale), ctx.fieldName),
 		required: !optionalEntry.has(declared.type) && declared.fallback === undefined,
 		nullable: acceptsNull(schema),
 	}
@@ -331,11 +356,21 @@ function stringConstraints(validations: readonly Validation[]) {
 	}
 }
 
-function childContext(fieldName: string, parentPath: string, depth: number): ExtractCtx {
-	return { fieldName, path: parentPath ? `${parentPath}.${fieldName}` : fieldName, depth }
+function childContext(
+	fieldName: string,
+	parentPath: string,
+	depth: number,
+	locale?: string,
+): ExtractFieldOptions {
+	return {
+		fieldName,
+		path: parentPath ? `${parentPath}.${fieldName}` : fieldName,
+		depth,
+		...(locale === undefined ? {} : { locale }),
+	}
 }
 
-function extractObjectEntry(entry: ObjectEntry, ctx: ExtractCtx): FieldNode {
+function extractObjectEntry(entry: FormObjectEntry, ctx: ExtractFieldOptions): FieldNode {
 	if (entry.duplicate) {
 		return unsupported(
 			fieldBase(entry.schema, ctx),
@@ -354,7 +389,10 @@ function isDiscriminatorValue(input: unknown): input is DiscriminatorValue {
 	)
 }
 
-function discriminatorValues(schema: Schema, ancestors = new Set<Schema>()): DiscriminatorValue[] {
+function discriminatorValues(
+	schema: FormSchema,
+	ancestors = new Set<FormSchema>(),
+): DiscriminatorValue[] {
 	if (ancestors.has(schema)) return []
 	const current = pipeRoot(schema)
 	if (current.type === 'literal')
@@ -380,13 +418,13 @@ function discriminatorValues(schema: Schema, ancestors = new Set<Schema>()): Dis
 	return []
 }
 
-function discriminatorEntry(entries: readonly ObjectEntry[] | undefined, key: string) {
+function discriminatorEntry(entries: readonly FormObjectEntry[] | undefined, key: string) {
 	return entries?.find((entry) => entry.name === key && !entry.duplicate)?.schema
 }
 
 const booleanish = new Set<unknown>([true, false, 'true', 'false', 1, 0, '1', '0'])
 
-function inferDiscriminatorKey(branches: readonly (readonly ObjectEntry[] | undefined)[]) {
+function inferDiscriminatorKey(branches: readonly (readonly FormObjectEntry[] | undefined)[]) {
 	const first = branches[0]
 	if (!first || branches.length < 2) return undefined
 	const possibilities = first.flatMap(({ name }) => {
@@ -409,9 +447,9 @@ function inferDiscriminatorKey(branches: readonly (readonly ObjectEntry[] | unde
 	)
 }
 
-type BranchSchema = { schema: Schema; entries?: readonly ObjectEntry[] }
+type BranchSchema = { schema: FormSchema; entries?: readonly FormObjectEntry[] }
 
-function variantBranches(schema: SchemaRecord, ancestors = new Set<Schema>()): BranchSchema[] {
+function variantBranches(schema: SchemaRecord, ancestors = new Set<FormSchema>()): BranchSchema[] {
 	if (ancestors.has(schema)) return []
 	ancestors.add(schema)
 	try {
@@ -426,13 +464,15 @@ function variantBranches(schema: SchemaRecord, ancestors = new Set<Schema>()): B
 
 function extractUnionNode(
 	schema: SchemaRecord,
-	metadataSource: Schema,
+	metadataSource: FormSchema,
 	base: Omit<FieldNodeBase, 'kind'>,
+	locale?: string,
 ): UnionFieldNode | UnsupportedFieldNode {
 	const { discriminator: hintedDiscriminator, ...meta } = readFieldMetadata(
 		'union',
-		readMeta(metadataSource, META_TYPES.UNION),
+		readFormMeta(metadataSource, FORM_META_TYPES.UNION),
 		base.path,
+		locale,
 	)
 	const declaredDiscriminator =
 		schema.type === 'variant' ? (schema as SchemaRecord & { key: string }).key : undefined
@@ -483,7 +523,10 @@ function extractUnionNode(
 						: [
 								{
 									key: entry.name,
-									node: extractObjectEntry(entry, childContext(entry.name, base.path, depth)),
+									node: extractObjectEntry(
+										entry,
+										childContext(entry.name, base.path, depth, locale),
+									),
 								},
 							],
 				)
@@ -494,6 +537,7 @@ function extractUnionNode(
 							fieldName: base.name ?? 'value',
 							path: base.path,
 							depth,
+							...(locale === undefined ? {} : { locale }),
 						}),
 						replaceValue: true,
 					},
@@ -527,7 +571,19 @@ function extractUnionNode(
 	}
 }
 
-export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
+const SECRET_SCHEMA = Symbol.for('@pluxel/core/secret')
+
+function secretFieldSchema(schema: FormSchema): boolean {
+	const node = schema as SchemaRecord & { [SECRET_SCHEMA]?: true }
+	const root = pipeRoot(node)
+	return (
+		node[SECRET_SCHEMA] === true ||
+		(root !== node && secretFieldSchema(root)) ||
+		(isSchema(node.wrapped) && secretFieldSchema(node.wrapped))
+	)
+}
+
+export function extractField(schema: FormSchema, ctx: ExtractFieldOptions = {}): FieldNode {
 	const input = inputSchema(schema)
 	const base = fieldBase(schema, ctx)
 	const { path, depth } = base
@@ -537,6 +593,20 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 		input.type === 'literal' ? { ...base, meta: { ...base.meta, readOnly: true } } : base
 	const validations = () => collectRawValidationActions(schema).actions
 
+	if (secretFieldSchema(schema)) {
+		const binary =
+			kind === 'blob' ||
+			kind === 'file' ||
+			kind === 'bytes' ||
+			(kind === 'instance' && (input as { class?: unknown }).class === Uint8Array)
+		return {
+			...base,
+			kind: 'secret',
+			valueKind: kind === 'string' ? 'string' : binary ? 'binary' : 'json',
+			...(kind === 'string' ? stringConstraints(validations()) : {}),
+		}
+	}
+
 	switch (kind) {
 		case 'string':
 			return {
@@ -544,7 +614,12 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 				kind,
 				...(typeof literal === 'string' ? { literal } : {}),
 				control: 'text',
-				...readFieldMetadata('string', readMeta(schema, META_TYPES.STRING), path),
+				...readFieldMetadata(
+					'string',
+					readFormMeta(schema, FORM_META_TYPES.STRING),
+					path,
+					ctx.locale,
+				),
 				...stringConstraints(validations()),
 			}
 		case 'number': {
@@ -556,7 +631,12 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 				...presentation,
 				kind,
 				...(typeof literal === 'number' ? { literal } : {}),
-				...readFieldMetadata('number', readMeta(schema, META_TYPES.NUMBER), path),
+				...readFieldMetadata(
+					'number',
+					readFormMeta(schema, FORM_META_TYPES.NUMBER),
+					path,
+					ctx.locale,
+				),
 				...bounds(actions, 'min_value', 'max_value'),
 				...(actions.some((action) => action.type === 'integer') ? { integer: true } : {}),
 			}
@@ -580,12 +660,21 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 				...base,
 				kind,
 				control: 'select',
-				...readFieldMetadata('picklist', readMeta(schema, META_TYPES.PICKLIST), path),
+				...readFieldMetadata(
+					'picklist',
+					readFormMeta(schema, FORM_META_TYPES.PICKLIST),
+					path,
+					ctx.locale,
+				),
 				...(choices === undefined ? {} : { options: choices }),
 			}
 		}
 		case 'array': {
-			const { options, reason } = readArrayMetadata(readMeta(schema, META_TYPES.ARRAY), path)
+			const { options, reason } = readArrayMetadata(
+				readFormMeta(schema, FORM_META_TYPES.ARRAY),
+				path,
+				ctx.locale,
+			)
 			if (reason) return unsupported(base, reason)
 			return {
 				...base,
@@ -595,6 +684,7 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 							fieldName: base.name ? `${base.name}_item` : 'item',
 							path: path ? `${path}[]` : 'item',
 							depth: depth + 1,
+							...(ctx.locale === undefined ? {} : { locale: ctx.locale }),
 						})
 					: null,
 				...options,
@@ -604,8 +694,9 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 		case 'record': {
 			const { value: valueMeta, ...options } = readFieldMetadata(
 				'record',
-				readMeta(schema, META_TYPES.RECORD),
+				readFormMeta(schema, FORM_META_TYPES.RECORD),
 				path,
+				ctx.locale,
 			)
 			return {
 				...base,
@@ -615,6 +706,7 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 							fieldName: base.name ? `${base.name}_value` : 'value',
 							path: path ? `${path}.*` : 'value',
 							depth: depth + 1,
+							...(ctx.locale === undefined ? {} : { locale: ctx.locale }),
 						})
 					: null,
 				...(valueMeta === undefined ? {} : { valueMeta }),
@@ -630,26 +722,55 @@ export function extractField(schema: Schema, ctx: ExtractCtx = {}): FieldNode {
 			return {
 				...base,
 				kind: 'object',
-				...readFieldMetadata('object', readMeta(schema, META_TYPES.OBJECT), path),
+				...readFieldMetadata(
+					'object',
+					readFormMeta(schema, FORM_META_TYPES.OBJECT),
+					path,
+					ctx.locale,
+				),
 				fields: entries.map((entry) =>
-					extractObjectEntry(entry, childContext(entry.name, path, depth + 1)),
+					extractObjectEntry(entry, childContext(entry.name, path, depth + 1, ctx.locale)),
 				),
 			}
 		}
 		case 'union':
 		case 'variant':
-			return extractUnionNode(input, schema, base)
+			return extractUnionNode(input, schema, base, ctx.locale)
 		default:
 			return unsupported(base, `Unsupported schema type: ${input.type}`)
 	}
 }
 
-export function extractFormFields(schema: Schema): readonly FieldNode[] {
+export function extractFormFields(
+	schema: FormSchema,
+	options?: ExtractFormFieldsOptions,
+): readonly FieldNode[] {
 	const entries = collectObjectEntries(schema)
 	if (!entries) {
 		throw new TypeError(
 			'Form root must be an object, a strict object, or an intersection of those schemas',
 		)
 	}
-	return entries.map((entry) => extractObjectEntry(entry, childContext(entry.name, '', 0)))
+	return entries.map((entry) =>
+		extractObjectEntry(entry, childContext(entry.name, '', 0, options?.locale)),
+	)
+}
+
+/** Walk the presentation tree without opening the contents of atomic fields. */
+export function fieldContains(node: FieldNode, predicate: (field: FieldNode) => boolean): boolean {
+	if (predicate(node)) return true
+	switch (node.kind) {
+		case 'object':
+			return node.fields.some((field) => fieldContains(field, predicate))
+		case 'record':
+			return !!node.value && fieldContains(node.value, predicate)
+		case 'array':
+			return !!node.item && fieldContains(node.item, predicate)
+		case 'union':
+			return [...node.sharedFields, ...node.branches.flatMap((branch) => branch.fields)].some(
+				({ node: field }) => fieldContains(field, predicate),
+			)
+		default:
+			return false
+	}
 }

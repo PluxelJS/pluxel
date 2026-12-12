@@ -6,7 +6,8 @@ import type {
 	HostPluginConfigResultOk,
 } from '../config'
 import type { HostPolicyResult } from '../policy-management'
-import type { PluginApplyReportSnapshot } from '../apply-report'
+import type { DeploymentReloadFailure, PluginApplyReportSnapshot } from '../apply-report'
+import type { VaultError } from '@pluxel/core/vault'
 import type { PluginReconciliationIssue } from '../reconcile'
 import { pluginApplyReportOutcome } from '../report-protocol'
 import type { ScriptPluginListError } from './discovery'
@@ -108,6 +109,8 @@ export type ScriptLogError =
 /** Expected control failure facts. Each domain retains its original discriminant and reports. */
 export type ScriptErrorDetails =
 	| ScriptConfigError
+	| DeploymentReloadFailure
+	| Readonly<{ code: 'vault_provision_failed'; vaultCode: VaultError['code']; message: string }>
 	| ScriptPolicyError
 	| ScriptInstanceError
 	| ScriptLifecycleError
@@ -116,11 +119,11 @@ export type ScriptErrorDetails =
 
 /** One throwing contract for SDK control operations, in-process and in execution receipts. */
 export class ScriptError extends Error {
+	override readonly name = 'ScriptError'
 	readonly details: ScriptErrorDetails
 
 	constructor(details: ScriptErrorDetails, options?: ErrorOptions) {
 		super(details.message, options)
-		this.name = 'ScriptError'
 		this.details = Object.freeze({ ...details })
 	}
 

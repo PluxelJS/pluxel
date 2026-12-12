@@ -11,15 +11,15 @@ import { build as pack, type TsdownPlugin } from 'vite-plus/pack'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { generatePluginControl } from '../src/control/generate-plugin'
 import { openControl } from '../src/control/inspection'
-import { createPluginControlPlugin } from '../src/control/plugin'
+import { controlPlugin } from '../src/control/plugin'
 import {
 	parseControlCatalog,
 	parsePluginControlDependencies,
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
 } from '../src/control/manifest'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
-import { configSourcePlugin } from '../src/rolldown/plugins/configSourcePlugin'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
+import { configSchemaPlugin } from '../src/compiler/config-schema'
 
 const run = promisify(execFile)
 const fixtures: string[] = []
@@ -77,7 +77,7 @@ import * as v from 'valibot'
 import type { Counter } from './counter.ts'
 export class CounterPart extends PluginPart<Counter> {
  private readonly config = this.configs.use(v.object({enabled:v.optional(v.boolean(),true)}))
- owner(): Counter { return this.host }
+ owner(): Counter { return this.parent }
  enabled(): boolean { return this.config.enabled }
 }`,
 	)
@@ -373,7 +373,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 		configured.compilerOptions.types = ['missing-root-environment']
 		await writeFile(resolve(directory, 'tsconfig.json'), JSON.stringify(configured))
 		for (const tsconfig of ['control.build.json', false] as const) {
-			const semantics = createPluginSemanticsPlugin({ root: directory })
+			const semantics = createSemanticsPlugin({ root: directory })
 			const semanticPlugin = semantics.plugin as TsdownPlugin
 			let inputs: readonly string[] = []
 			await pack({
@@ -388,7 +388,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 				external: ['@pluxel/core'],
 				plugins: [
 					semanticPlugin,
-					createPluginControlPlugin({
+					controlPlugin({
 						root: directory,
 						semantics,
 						onGenerated: (generation) => {
@@ -496,7 +496,7 @@ export class Plain extends BasePlugin { readonly value = 1n }`,
 			declaration,
 			'// @ts-expect-error optional dependency\n\n// retained comment\n' + body,
 		)
-		await expect(generate()).resolves.toHaveProperty('format', 3)
+		await expect(generate()).resolves.toHaveProperty('format', 4)
 		await writeFile(declaration, ignored)
 		const installed = resolve(directory, 'node_modules/control-test-electron')
 		await mkdir(installed)
@@ -1054,7 +1054,10 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		const counterSource = await readFile(file, 'utf8')
 		await writeFile(
 			file,
-			counterSource.replace(/const CounterConfig = [^\n]+/, 'const CounterConfig = v.string()'),
+			counterSource.replace(
+				/const CounterConfig = [^\n]+/,
+				"const CounterConfig = v.pipe(v.object({}), v.transform(() => 'scalar'))",
+			),
 		)
 		await expect(
 			generatePluginControl({
@@ -1101,14 +1104,14 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 
 	it('routes control generation through the real Rolldown Plugin pipeline', async () => {
 		const directory = await fixture()
-		const semantics = createPluginSemanticsPlugin({ root: directory })
+		const semantics = createSemanticsPlugin({ root: directory })
 		const build = await rolldown({
 			input: resolve(directory, 'counter.ts'),
 			external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
 			plugins: [
 				semantics.plugin,
-				configSourcePlugin(),
-				createPluginControlPlugin({ root: directory, semantics }),
+				configSchemaPlugin(),
+				controlPlugin({ root: directory, semantics }),
 			],
 			transform: {
 				decorator: { legacy: true, emitDecoratorMetadata: false },
@@ -1189,7 +1192,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			}
 		`,
 		)
-		const semantics = createPluginSemanticsPlugin({ root: directory, packageJsonPath })
+		const semantics = createSemanticsPlugin({ root: directory, packageJsonPath })
 		await pack({
 			config: false,
 			cwd: directory,
@@ -1198,10 +1201,7 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 			logLevel: 'silent',
 			dts: false,
 			external: [/^@pluxel\//],
-			plugins: [
-				semantics.plugin as TsdownPlugin,
-				createPluginControlPlugin({ root: directory, semantics }),
-			],
+			plugins: [semantics.plugin as TsdownPlugin, controlPlugin({ root: directory, semantics })],
 		})
 		const manifest = parsePluginControlManifest(
 			JSON.parse(await readFile(resolve(directory, 'dist/control/manifest.json'), 'utf8')),
@@ -1254,5 +1254,51 @@ void [same,self,inherited,exact,text,number,input,output,forged,missing]
 		expect(changed.manifest.definitions[0]!.contracts.config).toBe(
 			before.manifest.definitions[0]!.contracts.config,
 		)
+	}, 30_000)
+
+	it('reuses cached control materials across identical inputs and invalidates on any source change', async () => {
+		const directory = await fixture()
+		const file = resolve(directory, 'counter.ts')
+		const cacheDir = resolve(directory, '.pluxel/plugin-artifacts/control')
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				cacheDir,
+				definitions: [{ moduleId: file, className: 'Counter', definition }],
+			})
+		const cold = await generate()
+		const warm = await generate()
+		expect(warm.snapshot).toBe(cold.snapshot)
+		expect(warm.files).toEqual(cold.files)
+
+		const original = await readFile(file, 'utf8')
+		await writeFile(file, `${original}\nexport type ExtraMarker = string\n`)
+		const invalidated = await generate()
+		expect(invalidated.inputs[file]).not.toBe(cold.inputs[file])
+
+		// Creating a new file that shadows a previously resolved directory index must invalidate.
+		const shadowRoot = await fixture()
+		const shadowCacheDir = resolve(shadowRoot, '.pluxel/plugin-artifacts/control')
+		await mkdir(resolve(shadowRoot, 'helper'), { recursive: true })
+		await writeFile(resolve(shadowRoot, 'helper/index.ts'), 'export type Mode = "v1"\n')
+		await writeFile(
+			resolve(shadowRoot, 'counter.ts'),
+			`${await readFile(resolve(shadowRoot, 'counter.ts'), 'utf8')}\nimport type { Mode } from './helper'\nexport type CounterMode = Mode\n`,
+		)
+		const shadowFile = resolve(shadowRoot, 'counter.ts')
+		const firstShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(firstShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeDefined()
+		await writeFile(resolve(shadowRoot, 'helper.ts'), 'export type Mode = "v2"\n')
+		const secondShadow = await generatePluginControl({
+			root: shadowRoot,
+			cacheDir: shadowCacheDir,
+			definitions: [{ moduleId: shadowFile, className: 'Counter', definition }],
+		})
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper.ts')]).toBeDefined()
+		expect(secondShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeUndefined()
 	}, 30_000)
 })

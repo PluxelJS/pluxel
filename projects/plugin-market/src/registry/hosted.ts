@@ -18,7 +18,7 @@ type HostedRelease = typeof hostedReleases.$inferSelect
 
 function badPublish(): never {
 	throw new MarketError(
-		'invalid-publish',
+		'invalid_publish',
 		'Expected one scoped package version, dist-tag and tarball',
 	)
 }
@@ -62,7 +62,7 @@ function publishInput(input: unknown, name: string) {
 	if (bytes.byteLength === 0 || attachment.length !== bytes.byteLength) return badPublish()
 	if (bytes.byteLength > archiveLimit)
 		throw new MarketError(
-			'archive-too-large',
+			'archive_too_large',
 			'Hosted archives may contain at most 4 MiB compressed',
 			413,
 		)
@@ -127,7 +127,7 @@ export class HostedRegistry {
 	private async dispatch(request: Request, storage: HostedStorage) {
 		const { db, archives, readToken } = storage
 		const url = new URL(request.url)
-		const notFound = () => new MarketError('not-found', 'Package or release not found', 404)
+		const notFound = () => new MarketError('not_found', 'Package or release not found', 404)
 		if (url.origin !== new URL(this.url).origin || !url.pathname.startsWith('/npm/'))
 			throw notFound()
 		let path: string
@@ -143,7 +143,7 @@ export class HostedRegistry {
 		if (request.method === 'PUT' && !tags && rest === undefined)
 			return this.publish(request, name, storage)
 		if (request.method !== 'GET' && request.method !== 'HEAD')
-			throw new MarketError('method-not-allowed', 'Registry method not supported', 405)
+			throw new MarketError('method_not_allowed', 'Registry method not supported', 405)
 		if (readToken && request.headers.get('Authorization') !== `Bearer ${readToken}`)
 			throw new MarketError('unauthorized', 'Registry reads require a read credential', 401)
 		const releaseKey = and(eq(hostedReleases.registry, this.url), eq(hostedReleases.name, name))
@@ -164,7 +164,7 @@ export class HostedRegistry {
 					: await archives.get(row.archiveKey)
 			if (!body)
 				throw new MarketError(
-					'archive-unavailable',
+					'archive_unavailable',
 					'The committed package archive is unavailable',
 					503,
 				)

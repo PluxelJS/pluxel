@@ -1,4 +1,4 @@
-import type { PlannedField, SectionPlan } from './fieldPlanner'
+import type { AutoFormPlannedField, AutoFormSectionPlan } from './fieldPlanner'
 import { DEFAULT_TEXTS } from '../../../core/constants'
 import {
 	useForm,
@@ -6,8 +6,9 @@ import {
 	type FormOptions,
 	type FormValidateOrFn,
 	type FormAsyncValidateOrFn,
+	type ReactFormExtendedApi,
 } from '@tanstack/react-form'
-import { createContext, useContext, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useMemo, useRef, useState, type Context } from 'react'
 
 /** Native TanStack options over unparsed draft values; validators do not transform submission. */
 export type AutoFormOptions<TValues> = FormOptions<
@@ -25,9 +26,31 @@ export type AutoFormOptions<TValues> = FormOptions<
 	unknown
 >
 
-export const FormResetVersion = createContext(0)
+type AppFormApi<TValues> = ReactFormExtendedApi<
+	TValues,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	undefined | FormAsyncValidateOrFn<TValues>,
+	unknown
+>
 
-export function useAppForm<TValues>(defaultValues: TValues, formOpts?: AutoFormOptions<TValues>) {
+export const FormResetVersion: Context<number> = createContext(0)
+
+export function useAppForm<TValues>(
+	defaultValues: TValues,
+	formOptions?: AutoFormOptions<TValues>,
+): {
+	form: AppFormApi<TValues>
+	resetVersion: number
+	baseline: TValues
+} {
 	const [resetVersion, setResetVersion] = useState(0)
 	const resetRef = useRef<AnyFormApi['reset'] | undefined>(undefined)
 	const providedDefaults = useRef(defaultValues)
@@ -37,9 +60,9 @@ export function useAppForm<TValues>(defaultValues: TValues, formOpts?: AutoFormO
 	const baseline = resetDefaults.current?.values ?? defaultValues
 
 	const opts = useMemo(() => {
-		const listeners = formOpts?.listeners
+		const listeners = formOptions?.listeners
 		return {
-			...formOpts,
+			...formOptions,
 			defaultValues: baseline,
 			listeners: {
 				...listeners,
@@ -55,7 +78,7 @@ export function useAppForm<TValues>(defaultValues: TValues, formOpts?: AutoFormO
 				},
 			},
 		}
-	}, [baseline, formOpts])
+	}, [baseline, formOptions])
 
 	const form = useForm(opts)
 	const resetWithDrafts = useMemo(() => {
@@ -75,22 +98,23 @@ export function useAppForm<TValues>(defaultValues: TValues, formOpts?: AutoFormO
 }
 
 // -------- Context（暴露同一表单实例与渲染数据） ----------
-interface Ctx<TValues extends Record<string, unknown>> {
+export interface AutoFormContext<TValues extends Record<string, unknown>> {
 	form: ReturnType<typeof useAppForm<TValues>>['form']
-	sections: SectionPlan[]
-	hiddenFields: PlannedField[]
+	sections: AutoFormSectionPlan[]
+	hiddenFields: AutoFormPlannedField[]
 	defaultValues: Record<string, unknown>
 	submit: () => Promise<void>
 	reset: (values?: Record<string, unknown>) => void
 }
-export const AutoFormCtx = createContext<Ctx<Record<string, unknown>> | null>(null)
+export const AutoFormCtx: Context<AutoFormContext<Record<string, unknown>> | null> =
+	createContext<AutoFormContext<Record<string, unknown>> | null>(null)
 
-export function useAutoFormCtx<
+export function useAutoFormContext<
 	TValues extends Record<string, unknown> = Record<string, unknown>,
->() {
+>(): AutoFormContext<TValues> {
 	const ctx = useContext(AutoFormCtx)
 	if (!ctx) {
 		throw new Error(DEFAULT_TEXTS.errors.autoFormContextMissing)
 	}
-	return ctx as Ctx<TValues>
+	return ctx as AutoFormContext<TValues>
 }

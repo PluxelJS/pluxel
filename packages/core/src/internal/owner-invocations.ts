@@ -11,21 +11,36 @@ export type OwnerInvocationLease = {
  */
 export type OwnerInvocationAdmission = OwnerInvocationGate
 
+export type OwnerInvocationLifetime = {
+	readonly signal: AbortSignal
+	readonly closed: boolean
+}
+
 /** Internal admission token for calls initiated by one consumer generation. */
 export type ConsumerInvocationAdmission = OwnerInvocationGate
 
 class OwnerInvocationGate {
-	private readonly lifetime = new AbortController()
+	#controller: AbortController | undefined
+	readonly #signal: AbortSignal
 	private active = 0
 	private idle?: Deferred<void>
 
+	constructor() {
+		this.#controller = new AbortController()
+		this.#signal = this.#controller.signal
+	}
+
 	/** The owner lifetime signal is shared by every admission on this gate. */
 	get signal(): AbortSignal {
-		return this.lifetime.signal
+		return this.#signal
+	}
+
+	get closed(): boolean {
+		return this.#controller === undefined
 	}
 
 	assertOpen(callSignal?: AbortSignal): void {
-		if (this.lifetime.signal.aborted) throw abortReason(this.lifetime.signal)
+		if (this.closed) throw abortReason(this.#signal)
 		if (callSignal?.aborted) throw abortReason(callSignal)
 	}
 
@@ -51,16 +66,19 @@ class OwnerInvocationGate {
 
 		this.active += 1
 		const signal = callSignal
-			? callSignal === this.lifetime.signal
+			? callSignal === this.#signal
 				? callSignal
-				: AbortSignal.any([callSignal, this.lifetime.signal])
-			: this.lifetime.signal
+				: AbortSignal.any([callSignal, this.#signal])
+			: this.#signal
 		return new OwnerInvocationLeaseImpl(signal, this)
 	}
 
 	close(reason?: unknown): void | Promise<void> {
-		if (!this.lifetime.signal.aborted) {
-			this.lifetime.abort(reason === undefined ? new Error('Plugin owner stopped') : reason)
+		const controller = this.#controller
+		if (controller) {
+			// Abort listeners can reenter admission before abort() returns.
+			this.#controller = undefined
+			controller.abort(reason === undefined ? new Error('Plugin owner stopped') : reason)
 		}
 		return this.waitForIdle()
 	}
@@ -135,6 +153,18 @@ function requireOwnerInvocationGate(owner: Context): OwnerInvocationGate {
 /** The signal used for work admitted through this owner, even before the first call. */
 export function ownerInvocationSignal(owner: Context): AbortSignal {
 	return requireOwnerInvocationGate(owner).signal
+}
+
+/** A first access after withdrawal must not create a new lifetime for the stopped owner. */
+export function openOwnerInvocationSignal(owner: Context): AbortSignal | undefined {
+	if (closedOwners.has(owner)) return undefined
+	const gate = requireOwnerInvocationGate(owner)
+	return gate.closed ? undefined : gate.signal
+}
+
+/** Observe generation closure synchronously without taking a drain lease. */
+export function ownerInvocationLifetime(owner: Context): OwnerInvocationLifetime {
+	return requireOwnerInvocationGate(owner)
 }
 
 /** @internal Reject stale access without retaining a drain lease. */

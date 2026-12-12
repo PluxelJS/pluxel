@@ -3,11 +3,19 @@ export {
 	assertOwnerInvocationOpen,
 	closeOwnerInvocations,
 	enterOwnerInvocation,
+	ownerInvocationLifetime,
+	ownerInvocationSignal,
 	releaseOwnerInvocation,
 	type OwnerInvocationLease,
+	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
 
 export { PluginSlotRegistry } from './plugins/runtime/identity'
+export {
+	isCallContextKey,
+	readCallContextEntry,
+	type CallContextValue,
+} from './internal/call-context'
 export {
 	CorePluginGraphVerificationError,
 	PluginService,
@@ -38,10 +46,11 @@ export {
 	requireFs,
 	requireHostDocumentRetention,
 	requireHostDocuments,
-	requireTinyBaseHost,
+	requireStateHost,
 	requireVaultHost,
 } from './internal/storage'
 export { observeFile } from './fs/observe'
+export type { CoreDocumentStorage, CoreStorage } from './storage/documents'
 export { pluginNodePhysicalKey } from './internal/plugin-address'
 export {
 	installOwnerViewService,
@@ -66,7 +75,7 @@ export {
 } from '@pluxel/context/internal'
 export {
 	readServiceDefinition,
-	createServiceReference,
+	createServiceDefinition,
 	setServiceControlContract,
 } from './services/definition'
 export { createGenerationContext, createOwnerContext } from './context/context-factory'
@@ -115,7 +124,20 @@ export {
 	type WorkbenchContentTableCell,
 	type WorkbenchContentTableRow,
 } from './internal/workbench-content-artifact'
-export { immutableConfigRecord } from './services/config/immutable'
+export {
+	immutableConfigRecord,
+	cloneConfigValue,
+	configBytesToBase64,
+	duplicateConfigKeyIndex,
+	isConfigDate,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	MAX_CONFIG_KEY_LENGTH,
+	rememberConfigBlobBytes,
+	exposeConfigRecord,
+	prepareConfigValue,
+	configValueEqual,
+} from './services/config/immutable'
 
 export {
 	assertStartTimeoutMs,
@@ -129,7 +151,30 @@ export {
 
 export { recordSecurityEvent, listSecurityEvents, type SecurityEvent } from './internal/security'
 
-export { snapshotVaultBindings } from './vault/bindings'
+export { snapshotVaultBindings, snapshotVaultMetadataScope } from './vault/bindings'
 export { validateKey as validateVaultKey } from './vault/paths'
 
 export { snapshotVaultConfig } from './vault/options'
+
+export { coreContextScope } from './context/core-context'
+export { isPluginInitializing } from './plugins/composition/init-window'
+export {
+	installPluginConfigAccess,
+	type PluginConfigAccess,
+	type PluginConfigOperation,
+} from './plugins/composition/ConfigUpdate'
+
+export { MAX_DOCUMENT_BYTES } from './storage/documents'
+
+export {
+	assertConfigSecretPlacement,
+	configSecretKey,
+	configSchemaIsSecret,
+	hasConfigSecrets,
+	configSecretPath,
+	visitConfigSecrets,
+	type ConfigSecretNode,
+	type HostConfigSecret,
+	type HostInputMode,
+} from './services/config/secret'
+export type { VaultBindingRecord } from './vault/bindings'

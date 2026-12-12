@@ -1,7 +1,7 @@
 import { SHARE_ENV } from 'node:worker_threads'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { nodeModules } from '@pluxel/services/node'
-import { defineWorkerTask, workers, type WorkersConfig, Workers } from '@pluxel/services/workers'
+import { defineWorkerTask, workers, type WorkersOptions, Workers } from '@pluxel/services/workers'
 import { createTestHost } from '@pluxel/test'
 import { expect, it, vi } from 'vitest'
 import type { Input, Output } from './fixtures/worker-native-options'
@@ -24,7 +24,7 @@ it('uses native env, execArgv, argv, name, workerData and resource limits', asyn
 		name: 'pluxel-native-options',
 		workerData: new Map([['startup', 'native']]),
 		resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 8, stackSizeMb: 4 },
-	} satisfies NonNullable<WorkersConfig['worker']>
+	} satisfies NonNullable<WorkersOptions['worker']>
 	const service = workers({ maxThreads: 1, worker: native })
 	native.env[envKey] = 'changed after descriptor creation'
 	native.execArgv.push('--trace-warnings')
@@ -86,7 +86,7 @@ it('retains native creation failures and releases task admission for queued work
 	for (const attempt of attempts) {
 		expect(attempt).toMatchObject({
 			status: 'rejected',
-			reason: { code: 'TASK_FAILED', cause: { code: 'ERR_WORKER_INVALID_EXEC_ARGV' } },
+			reason: { code: 'task_failed', cause: { code: 'ERR_WORKER_INVALID_EXEC_ARGV' } },
 		})
 	}
 	await host.stop(Consumer.nodeAddress())

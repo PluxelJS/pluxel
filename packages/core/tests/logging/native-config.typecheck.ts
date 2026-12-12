@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { getConsoleSink, getJsonLinesFormatter, withFilter, type Config } from '@logtape/logtape'
 import type { CoreFacilitiesConfig, CoreHostConfig, RootContext } from '@pluxel/core'
-import type { LogTapeConfig, LoggingOptions, RuntimeLoggingInput } from '@pluxel/core/logging'
+import type {
+	LogTapeConfig,
+	RuntimeLoggingHostOptions,
+	RuntimeLoggingInput,
+} from '@pluxel/core/logging'
 
 const native: Config<'output', 'minimum'> = {
 	contextLocalStorage: new AsyncLocalStorage<Record<string, unknown>>(),
@@ -18,7 +22,7 @@ const native: Config<'output', 'minimum'> = {
 		},
 	],
 }
-const options: LoggingOptions = {
+const options: RuntimeLoggingHostOptions = {
 	profile: 'production',
 	debugTopics: ['cache:*'],
 	policyLoadFailure: 'fail',

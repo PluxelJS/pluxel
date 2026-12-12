@@ -1,27 +1,36 @@
 export { Result } from 'better-result'
 export { defineCommand } from './define'
-export { snapshotCommand } from './snapshot'
-export { createCommandRegistry } from './registry'
-export type { CommandCatalogSnapshot, CommandRegistry } from './registry'
-export { CommandError } from './types'
+export {
+	AbortedError,
+	ArgumentSyntaxError,
+	CommandConfigError,
+	CommandNotFoundError,
+	CommandRejectedError,
+	ContextRequiredError,
+	DependencyError,
+	ForbiddenError,
+	InputValidationError,
+	InternalCommandError,
+	OutputEncodingError,
+	PublicationGoneError,
+	TimeoutError,
+	type ArgumentSyntaxDetails,
+	type ArgumentSyntaxReason,
+	type CommandConfigErrorDetails,
+	type CommandFailure,
+} from './failures'
 export type {
-	ArgumentSyntaxReason,
 	AnyCommand,
 	Command,
+	CommandAnnotations,
 	CommandContext,
 	CommandContextArgs,
 	CommandDescriptor,
-	CommandErrorCode,
-	CommandErrorDetails,
-	CommandErrorKind,
-	CommandFailure,
-	CommandRegistration,
+	CommandJsonValue,
 	DefineCommandConfig,
-	DirectCommand,
-	Infer,
-	ObjectSchema,
-	Registration,
-	Schema,
-	ValidationIssue,
-	Wire,
+	CommandInfer,
+	CommandObjectSchema,
+	CommandSchema,
+	CommandValidationIssue,
+	CommandWire,
 } from './types'

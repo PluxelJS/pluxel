@@ -53,7 +53,7 @@ this.ctx.service(WorkbenchRef)?.publish(FontConsumerWorkbench, {
 
 同一个 renderer 用 `provider.listDto()` 读候选目录，用 `consumer.currentDto()` 读本消费方的选择，用 `consumer.set(ref)` 写回该消费方。例如 `sales` 和 `finance` 两个消费节点绑定同一个目录时，在 `sales` 选中字体只更新 `sales`。两份报表若属于同一消费节点，消费方还需按报表 ID 区分选择。 [选择器的查询与写入](https://github.com/PluxelJS/pluxel/blob/7ee930604cc3f0a4ba2d64040b335d4cb9894ee3/projects/plugin-host/src/demo/PluginContributionFontDemo/ui/selection.scope.ts)
 
-示例从部署配置初始化消费插件实例的 `fontSetRef`，之后的选择写在该实例中。关闭页面会释放本次打开的 RPC target，重新打开仍可读取同一实例的选择。插件重启时重新从配置初始化。业务需要跨重启保存时，由消费方在自己的写入方法中保存到节点存储或业务文档。 [插件状态存储](../plugin-development/tinybase.md)
+示例从部署配置初始化消费插件实例的 `fontSetRef`，之后的选择写在该实例中。关闭页面会释放本次打开的 RPC target，重新打开仍可读取同一实例的选择。插件重启时重新从配置初始化。业务需要跨重启保存时，由消费方在自己的写入方法中保存到节点存储或业务文档。 [插件状态存储](../plugin-development/state.md)
 
 在 Pluxel 源码仓库的 `projects/plugin-host` 目录，`src/demo/PluginContributionFontDemo.ts` 用 `@Plugin({ forkable: true })` 声明消费插件。执行 `vp test run src/demo/PluginContributionFontDemo.test.ts` 可启动两个隔离的消费节点，验证修改 `sales` 后重新打开仍能读到新值，`finance` 保留原值。此示例由测试装配。
 
@@ -93,6 +93,6 @@ function openEditor() {
 
 点开 Discord 的 `support` 后，编辑器从自己本次打开的 RPC target 读取并保存该机器人的通知频道。中心无需导入 Discord 的 definition、renderer 或 RPC 类型。通用机器人指令和通知频道分别在各自的文档保存。新增来源可以只注册数据，也可以自行决定表单字段、校验、错误显示和草稿策略。
 
-来源停止后，中心保留最后已知的机器人记录并撤回其编辑入口。Workbench 撤回已打开的来源页面与 RPC 租约。示例只把已保存的频道写入来源节点的 TinyBase，页面内尚未提交的输入在页面失效时会丢失。 [插件状态存储](../plugin-development/tinybase.md)
+来源停止后，中心保留最后已知的机器人记录并撤回其编辑入口。Workbench 撤回已打开的来源页面与 RPC 租约。来源节点通过 `ctx.state` 保存频道，已打开的编辑器通过只读 Store 同步。页面内尚未提交的输入随页面释放。 [插件状态存储](../plugin-development/state.md)
 
 在 Pluxel 源码仓库的 `projects/plugin-host/src/bot-lab/` 中，`BotSources.ts` 实现注册，`DiscordBot.workbench.ts` 声明来源页面，`BotWorkspacePlugin.ts` 提供中心契约。进入 `projects/plugin-host` 执行 `vp test run src/bot-lab/BotWorkspace.test.ts` 可验证注册、编辑和撤回。

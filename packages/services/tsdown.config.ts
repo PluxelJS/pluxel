@@ -1,26 +1,11 @@
-import { pluginPackage } from '@pluxel/rolldown/build'
+import { pluginPackage } from '@pluxel/rolldown'
 import { defineConfig } from 'vite-plus/pack'
 
-const pluginBuild = pluginPackage({
-	root: import.meta.dirname,
-	packageMetadata: {
-		packageJsonPath: `${import.meta.dirname}/package.json`,
-		log: console.log,
-	},
-})
-
 export default defineConfig({
-	...pluginBuild,
-	exports: {
-		devExports: '@pluxel/source',
-		customExports(exports, { isPublish }) {
-			if (!isPublish)
-				exports['./plugins'] = { '@pluxel/hmr': './src/plugins.ts', default: './dist/plugins.mjs' }
-			return exports
-		},
-	},
+	plugins: [pluginPackage()],
 	deps: {
-		neverBundle: [/^@pluxel\//],
+		// Keep the declarations in an ESM module for consumer-side tree shaking.
+		neverBundle: ['./permissions/define.mjs'],
 	},
 	entry: {
 		plugins: './src/plugins.ts',
@@ -31,9 +16,8 @@ export default defineConfig({
 		'management/session': './src/management/web/session/index.ts',
 		'management/product': './src/management/product-contract.ts',
 		'management/access': './src/management/access.ts',
-		'management/service': './src/management/service.ts',
+		'management/endpoint': './src/management/endpoint.ts',
 		'management/http': './src/management/http.ts',
-		'management/commands': './src/management/commands.ts',
 		'management/internal': './src/management/internal.ts',
 		'management/internal/http': './src/management/http-internal.ts',
 		'management/internal/test': './src/management/test-internal.ts',
@@ -57,10 +41,11 @@ export default defineConfig({
 		'elysia/node': './src/elysia-node.ts',
 		node: './src/node.ts',
 		workers: './src/workers.ts',
-		commands: './src/commands.ts',
+		permissions: './src/permissions.ts',
+		'permissions/define': './src/permissions/define.mts',
 	},
 	format: ['esm'],
-	dts: { eager: true },
+	dts: { tsconfig: './tsconfig.build.json' },
 	clean: true,
 	treeshake: true,
 })

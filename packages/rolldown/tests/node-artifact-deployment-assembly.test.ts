@@ -8,9 +8,9 @@ import { createDiskFixture } from '@pluxel/test/fixtures'
 import { rolldown, type Plugin } from 'rolldown'
 import { describe, expect, it } from 'vitest'
 
-import { createStaticApplicationConfig } from '../src/cli/static-application.ts'
-import { resolveNodeModuleArtifactKey } from '../src/plugin-artifact/declaration.ts'
-import { assembleNodeModuleDeploymentArtifacts } from '../src/plugin-artifact/deployment-assembly.ts'
+import { createStaticApplicationConfig } from '../src/tsdown/standalone.ts'
+import { resolveNodeModuleArtifactKey } from '../src/artifacts/declaration.ts'
+import { assembleNodeModuleDeploymentArtifacts } from '../src/artifacts/deployment-assembly.ts'
 
 const sourceKey = 'node-1111111111111111'
 const builtKey = 'node-2222222222222222'
@@ -191,13 +191,12 @@ describe('static Node artifact deployment assembly', () => {
 				cwd: root,
 				entry: './src/app.ts',
 				variant: 'headless',
-				lint: false,
 			})
 			const configuredPlugins = config.plugins as Plugin[]
 			const compilerPlugins = [
-				'pluxel-static-application-declaration',
-				'pluxel-plugin-artifact-build',
-				'pluxel-static-application-assembly',
+				'pluxel:deploy-env',
+				'pluxel:artifacts',
+				'pluxel:static-application-assembly',
 			].map((name) => {
 				const plugin = configuredPlugins.find((candidate) => candidate?.name === name)
 				if (!plugin) throw new Error('Missing compiler plugin: ' + name)
@@ -361,20 +360,19 @@ describe('static Node artifact deployment assembly', () => {
 		await writeFile(
 			buildScript,
 			String.raw`import { rolldown } from ${JSON.stringify(import.meta.resolve('rolldown'))}
-import { createStaticApplicationConfig } from ${JSON.stringify(new URL('../src/cli/static-application.ts', import.meta.url).href)}
+import { createStaticApplicationConfig } from ${JSON.stringify(new URL('../src/tsdown/standalone.ts', import.meta.url).href)}
 
 const root = process.cwd()
 const config = createStaticApplicationConfig({
 	cwd: root,
 	entry: './src/app.ts',
 	variant: 'headless',
-	lint: false,
 })
 const compilerPlugins = [
-	'pluxel-static-application-declaration',
-	'pluxel-plugin-artifact-build',
+	'pluxel:deploy-env',
+	'pluxel:artifacts',
 	'pluxel:nf3-externals',
-	'pluxel-static-application-assembly',
+	'pluxel:static-application-assembly',
 ].map((name) => {
 	const plugin = config.plugins.find((candidate) => candidate?.name === name)
 	if (!plugin) throw new Error('Missing compiler plugin: ' + name)

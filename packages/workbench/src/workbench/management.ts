@@ -40,13 +40,14 @@ export function bindWorkbenchManagement(
 			applyLifecycleCommands: method(input.plugins, 'applyLifecycleCommands'),
 		}),
 		config: Object.freeze({
-			status: method(input.config, 'status'),
 			presentation: method(input.config, 'presentation'),
 			get: method(input.config, 'get'),
 			patch: method(input.config, 'patch'),
 			validate: method(input.config, 'validate'),
 			reset: method(input.config, 'reset'),
 			patchField: method(input.config, 'patchField'),
+			apply: method(input.config, 'apply'),
+			follow: method(input.config, 'follow'),
 		}),
 		policy: Object.freeze({
 			get: method(input.policy, 'get'),
@@ -77,10 +78,15 @@ export function bindWorkbenchManagement(
 			readOverview: method(input.security, 'readOverview'),
 			listEvents: method(input.security, 'listEvents'),
 			vault: Object.freeze({
+				scopes: method(input.security.vault, 'scopes'),
+				metadata: method(input.security.vault, 'metadata'),
 				unlock: method(input.security.vault, 'unlock'),
 				ensureHostKey: method(input.security.vault, 'ensureHostKey'),
-				generateDeployKey: method(input.security.vault, 'generateDeployKey'),
+				generateVaultDeployKey: method(input.security.vault, 'generateVaultDeployKey'),
 				setDeployRecipients: method(input.security.vault, 'setDeployRecipients'),
+				rotateDataKey: method(input.security.vault, 'rotateDataKey'),
+				rotateHostKey: method(input.security.vault, 'rotateHostKey'),
+				provision: method(input.security.vault, 'provision'),
 			}),
 		}),
 	})

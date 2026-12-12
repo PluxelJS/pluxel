@@ -8,8 +8,8 @@ import { vitePreset } from '@pluxel/services/vite'
 it('loads checked database migration facts through the official Vite preset', async () => {
 	const sql = 'CREATE TABLE items (id text PRIMARY KEY);'
 	const checksum = createHash('sha256').update(sql).digest('hex')
-	const source = `import { defineDatabase } from '@pluxel/services/pg'
-export const database = defineDatabase({ schema: {} })`
+	const source = `import { definePgDatabase } from '@pluxel/services/pg'
+export const database = definePgDatabase({ schema: {} })`
 	await using fixture = await createDiskFixture({
 		'package.json': JSON.stringify({ name: 'database-source-fixture', type: 'module' }),
 		'app.ts':
@@ -28,7 +28,7 @@ export const database = defineDatabase({ schema: {} })`
 			exports: { './pg': './pg.js' },
 		}),
 		'node_modules/@pluxel/services/pg.js':
-			'export const defineDatabase = (_input, artifact) => artifact',
+			'export const definePgDatabase = (_input, artifact) => artifact',
 	})
 	const server = await createServer({
 		root: fixture.path,

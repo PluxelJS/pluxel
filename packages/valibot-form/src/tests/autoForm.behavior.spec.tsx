@@ -11,9 +11,10 @@ import {
 	editableConfigPaths,
 	type ScalarRendererProps,
 	type ScalarRenderers,
-	webRenderers,
+	type SecretFieldOptions,
+	defaultScalarRenderers,
 } from '../web'
-import { AutoForm, useAutoFormCtx } from '../web/components/AutoForm'
+import { AutoForm, useAutoFormContext } from '../web/components/AutoForm'
 import { FieldRenderer } from '../web/components/internal/FieldRenderer'
 
 vi.mock('../web/components/internal/FieldRenderer', async (importOriginal) => {
@@ -23,10 +24,10 @@ vi.mock('../web/components/internal/FieldRenderer', async (importOriginal) => {
 
 let container: HTMLDivElement
 let root: Root
-let ctx: ReturnType<typeof useAutoFormCtx>
+let ctx: ReturnType<typeof useAutoFormContext>
 
 function FormObserver(): null {
-	ctx = useAutoFormCtx()
+	ctx = useAutoFormContext()
 	return null
 }
 
@@ -71,6 +72,7 @@ async function mount(
 	onSubmit?: (formApi: AnyFormApi) => void,
 	onChange?: () => void,
 	renderers?: ScalarRenderers,
+	secretFields?: SecretFieldOptions,
 ) {
 	const schema = v.object({
 		database: v.object({ host: v.string(), user: v.string() }),
@@ -83,7 +85,8 @@ async function mount(
 				<AutoForm
 					fields={fields ?? extractFormFields(schema)}
 					renderers={renderers}
-					formOpts={{
+					secretFields={secretFields}
+					formOptions={{
 						defaultValues,
 						listeners: { onChange },
 						onSubmit: ({ value, formApi }: { value: unknown; formApi: AnyFormApi }) => {
@@ -411,7 +414,7 @@ it.each(['readOnly', 'disabled', 'hidden'] as const)(
 		const submitted = await mount({ setting: 'original' }, fields, undefined, undefined, {
 			string: (props) => (
 				<>
-					<webRenderers.string {...props} />
+					<defaultScalarRenderers.string {...props} />
 					<button type="button" onClick={() => props.inputProps.onChange?.('changed')}>
 						Change from renderer
 					</button>
@@ -749,7 +752,7 @@ it.each([false, true])(
 			<MantineProvider>
 				<AutoForm
 					schema={schema}
-					formOpts={explicitUndefined ? { defaultValues: undefined } : undefined}
+					formOptions={explicitUndefined ? { defaultValues: undefined } : undefined}
 				>
 					<AutoForm.Fields />
 					<FormObserver />
@@ -838,7 +841,7 @@ it('submits draft input without applying schema transforms and awaits the callba
 	})
 	await act(() =>
 		root.render(
-			<AutoForm schema={schema} formOpts={{ defaultValues: { count: '12' }, onSubmit }}>
+			<AutoForm schema={schema} formOptions={{ defaultValues: { count: '12' }, onSubmit }}>
 				<FormObserver />
 			</AutoForm>,
 		),
@@ -869,7 +872,7 @@ it('returns submission rejection to imperative callers', async () => {
 		root.render(
 			<AutoForm
 				fields={[]}
-				formOpts={{
+				formOptions={{
 					defaultValues: {},
 					onSubmit: async () => {
 						throw failure
@@ -891,7 +894,7 @@ it('uses an instance number renderer for confirmed and pending port rows', async
 	function PortControl(props: ScalarRendererProps<'number'>) {
 		return (
 			<div data-port-path={JSON.stringify(props.path)} data-integer={String(props.node.integer)}>
-				<webRenderers.number {...props} />
+				<defaultScalarRenderers.number {...props} />
 			</div>
 		)
 	}
@@ -1139,4 +1142,39 @@ it('preserves null collection seeds and uses only raw numeric input constraints'
 	await clickButton('Save')
 	expect(submitted).toHaveBeenCalledWith({ multiplier: 1, ports: [null] })
 	expect(v.parse(schema, submitted.mock.lastCall![0])).toEqual({ multiplier: 10, ports: [null] })
+})
+
+it('keeps, replaces, and clears an inherited variant credential with a sparse patch', async () => {
+	const token = Object.defineProperty(v.string(), Symbol.for('@pluxel/core/secret'), {
+		value: true,
+	})
+	const fields = extractFormFields(
+		v.object({
+			providers: v.record(
+				v.string(),
+				v.variant('kind', [
+					v.object({ kind: v.literal('local') }),
+					v.object({ kind: v.literal('remote'), token: v.optional(token) }),
+				]),
+			),
+		}),
+	)
+	const effectiveInput = { providers: { ops: { kind: 'remote' } } }
+	await mount({}, fields, undefined, undefined, undefined, {
+		writable: true,
+		effectiveInput,
+		secrets: [{ path: ['providers', 'ops', 'token'], source: 'saved', readonly: false }],
+	})
+	const password = container.querySelector<HTMLInputElement>('input[type="password"]')!
+	expect(password.value).toBe('')
+	const patch = () => buildEditableConfigPatch(fields, ctx.form.state.values, {}, effectiveInput)
+	expect(patch()).toEqual({})
+	await editElement(password, 'replacement')
+	expect(patch()).toEqual({ set: { providers: { ops: { token: 'replacement' } } } })
+	await editElement(password, '')
+	expect(patch()).toEqual({})
+	await clickButton('清除')
+	expect(patch()).toEqual({ remove: [['providers', 'ops', 'token']] })
+	await clickButton('撤销')
+	expect(patch()).toEqual({})
 })

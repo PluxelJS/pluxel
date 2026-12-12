@@ -904,7 +904,7 @@ const recordCycleIssue = (
 	}
 	const closing = keyOf(slot)
 	if (closing !== undefined) chain.push(closing)
-	if (chain.length > 0) issues.push({ kind: 'CircularDependency', chain })
+	if (chain.length > 0) issues.push({ kind: 'circular_dependency', chain })
 }
 
 const compileActivator = (
@@ -967,8 +967,18 @@ const compileActivator = (
 	}
 }
 
-const graphSnapshotTables = Symbol('graphSnapshotTables')
-const graphSnapshotIndexes = Symbol('graphSnapshotIndexes')
+let readSnapshotTables: <M>(snapshot: GraphSnapshot<M>) => GraphSnapshotTables<M>
+let readSnapshotIndexes: (snapshot: GraphSnapshot<any>) => GraphSnapshotIndexes
+
+function getGraphSnapshotInternals<M>(snapshot: GraphSnapshot<M>): {
+	tables: GraphSnapshotTables<M>
+	indexes: GraphSnapshotIndexes
+} {
+	return {
+		tables: readSnapshotTables(snapshot),
+		indexes: readSnapshotIndexes(snapshot),
+	}
+}
 
 type GraphSnapshotTables<M> = Readonly<{
 	declarations: SlotTable<GraphDeclaration<M>>
@@ -1031,7 +1041,17 @@ export class GraphSnapshot<M = unknown> {
 		this.optionalTokenConsumerSlotsMap = args.optionalTokenConsumerSlots
 	}
 
-	public static empty<M = unknown>(keySlots = new NodeKeySlotRegistry()): GraphSnapshot<M> {
+	static {
+		readSnapshotTables = (snapshot) => snapshot.tables
+		readSnapshotIndexes = (snapshot) => ({
+			tokenConsumers: snapshot.tokenConsumerSlotsMap,
+			optionalTokenConsumers: snapshot.optionalTokenConsumerSlotsMap,
+		})
+	}
+
+	public static empty<M = unknown>(
+		keySlots: NodeKeySlotRegistry = new NodeKeySlotRegistry(),
+	): GraphSnapshot<M> {
 		return new GraphSnapshot<M>({
 			revision: 0,
 			activeCount: 0,
@@ -1202,17 +1222,6 @@ export class GraphSnapshot<M = unknown> {
 
 	public optionalDependentsBySlot(): SlotTable<readonly Slot[]> {
 		return this.tables.optionalDependents
-	}
-
-	[graphSnapshotTables](): GraphSnapshotTables<M> {
-		return this.tables
-	}
-
-	[graphSnapshotIndexes](): GraphSnapshotIndexes {
-		return {
-			tokenConsumers: this.tokenConsumerSlotsMap,
-			optionalTokenConsumers: this.optionalTokenConsumerSlotsMap,
-		}
 	}
 
 	private depsOfSlot(slot: Slot): readonly NodeKey[] {
@@ -1392,7 +1401,7 @@ const buildFullSnapshot = <M>(
 		if (!decl) continue
 		if (decl.create.kind === 'value' && (decl.deps.length > 0 || decl.optionalDeps.length > 0)) {
 			issues.push({
-				kind: 'InvalidDeclaration',
+				kind: 'invalid_declaration',
 				nodeKey: decl.key,
 				message: 'value providers can not declare dependencies',
 			})
@@ -1404,7 +1413,7 @@ const buildFullSnapshot = <M>(
 				const ownerKey = keySlots.keyAt(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token,
 						owners: cloneArray([ownerKey, decl.key]),
 					})
@@ -1431,7 +1440,7 @@ const buildFullSnapshot = <M>(
 			} else tokenConsumerSlots.set(depToken, [slot])
 			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
 			if (depSlot === undefined) {
-				issues.push({ kind: 'MissingDependency', nodeKey: decl.key, token: depToken })
+				issues.push({ kind: 'missing_dependency', nodeKey: decl.key, token: depToken })
 				continue
 			}
 			resolvedDeps.push(depSlot)
@@ -1577,7 +1586,7 @@ const updateTokenOwnersForDirtySlots = <M>(args: {
 				const ownerKey = keyOfSlot(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token: after.key,
 						owners: cloneArray([ownerKey, after.key]),
 					})
@@ -1591,7 +1600,7 @@ const updateTokenOwnersForDirtySlots = <M>(args: {
 				const ownerKey = keyOfSlot(ownerSlot)
 				if (ownerKey !== undefined) {
 					issues.push({
-						kind: 'TokenConflict',
+						kind: 'token_conflict',
 						token,
 						owners: cloneArray([ownerKey, after.key]),
 					})
@@ -1631,7 +1640,7 @@ const validateDirtyDeclarations = <M>(
 		if (!after) continue
 		if (after.create.kind === 'value' && (after.deps.length > 0 || after.optionalDeps.length > 0)) {
 			issues.push({
-				kind: 'InvalidDeclaration',
+				kind: 'invalid_declaration',
 				nodeKey: after.key,
 				message: 'value providers can not declare dependencies',
 			})
@@ -1804,8 +1813,7 @@ const buildIncrementalSnapshot = <M>(
 	)
 	collectAffectedSlots(prev, dirty, retargetedTokens, scratch)
 
-	const previousTables = prev[graphSnapshotTables]()
-	const previousIndexes = prev[graphSnapshotIndexes]()
+	const { tables: previousTables, indexes: previousIndexes } = getGraphSnapshotInternals(prev)
 	const declarationsBySlot = previousTables.declarations.mutate()
 	const createsBySlot = previousTables.creates.mutate()
 	const depsBySlot = previousTables.deps.mutate()
@@ -1908,7 +1916,7 @@ const buildIncrementalSnapshot = <M>(
 			}
 			const depSlot = resolveTokenSlotFromTable(tokenOwnerSlots, slotOfKey, depToken)
 			if (depSlot === undefined) {
-				issues.push({ kind: 'MissingDependency', nodeKey: afterKey, token: depToken })
+				issues.push({ kind: 'missing_dependency', nodeKey: afterKey, token: depToken })
 				continue
 			}
 			resolvedDeps.push(depSlot)
@@ -2086,7 +2094,7 @@ export class DraftGraph<M = unknown> {
 	private previewCache?: PreviewCache<M>
 	private planningCache?: PlanningCache<M>
 	private committedGraph = GraphSnapshot.empty<M>(this.keySlots)
-	public readonly instances = new InstanceStore<NodeKey, unknown>()
+	public readonly instances: InstanceStore<NodeKey, unknown> = new InstanceStore<NodeKey, unknown>()
 
 	public get graph(): GraphSnapshot<M> {
 		return this.committedGraph

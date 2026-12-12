@@ -1,12 +1,9 @@
 {
+	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"target": "ES2024",
-		"module": "ESNext",
-		"moduleResolution": "bundler",
 		"experimentalDecorators": true,
-		"strict": true,
-		"noEmit": true,
-		"skipLibCheck": true,
+		"strictNullChecks": true,
 		"allowJs": true,
 		"checkJs": true,
 		"lib": ["ES2024", "ESNext.Disposable", "DOM"],

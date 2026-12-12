@@ -1,30 +1,30 @@
 import { DEFAULT_SECTION_ID } from '../../../core/constants'
 import { extractFormFields, type FieldNode, type NormalizedSectionMeta } from '../../../core/fields'
-import type { ObjectLikeSchema } from '../../../core'
+import type { FormObjectSchema } from '../../../core'
 import { countCompactFields, resolveSectionColumns } from './layout'
 
-export interface PlannedField {
+export interface AutoFormPlannedField {
 	name: string
 	node: FieldNode
 }
 
-export interface SectionPlan {
+export interface AutoFormSectionPlan {
 	id: string
 	title?: string
 	description?: string
 	order?: number
 	columns: number
-	fields: PlannedField[]
+	fields: AutoFormPlannedField[]
 }
 
 export interface FieldPlanResult {
-	sections: SectionPlan[]
-	hiddenFields: PlannedField[]
+	sections: AutoFormSectionPlan[]
+	hiddenFields: AutoFormPlannedField[]
 }
 
 interface SectionBucket {
 	id: string
-	fields: PlannedField[]
+	fields: AutoFormPlannedField[]
 	title?: string
 	description?: string
 	order?: number
@@ -40,7 +40,7 @@ function ensureBucket(buckets: Map<string, SectionBucket>, id: string) {
 	return bucket
 }
 
-function applySectionMeta(bucket: SectionBucket, field: PlannedField) {
+function applySectionMeta(bucket: SectionBucket, field: AutoFormPlannedField) {
 	const sectionMeta = field.node.meta.section as NormalizedSectionMeta | undefined
 	if (!sectionMeta) return
 
@@ -51,7 +51,7 @@ function applySectionMeta(bucket: SectionBucket, field: PlannedField) {
 	if (sectionMeta.columns && !bucket.explicitColumns) bucket.explicitColumns = sectionMeta.columns
 }
 
-function buildSections(fields: PlannedField[]): SectionPlan[] {
+function buildSections(fields: AutoFormPlannedField[]): AutoFormSectionPlan[] {
 	const buckets = new Map<string, SectionBucket>()
 	for (const field of fields) {
 		const sectionId = field.node.meta.section?.id ?? DEFAULT_SECTION_ID
@@ -82,11 +82,11 @@ function buildSections(fields: PlannedField[]): SectionPlan[] {
 }
 
 export function planFieldSections(fields: readonly FieldNode[]): FieldPlanResult {
-	const hiddenFields: PlannedField[] = []
-	const visibleFields: PlannedField[] = []
+	const hiddenFields: AutoFormPlannedField[] = []
+	const visibleFields: AutoFormPlannedField[] = []
 	for (const node of fields) {
 		if (node.name === undefined) continue
-		const planned: PlannedField = { name: node.name, node }
+		const planned: AutoFormPlannedField = { name: node.name, node }
 		if (node.meta.hidden) hiddenFields.push(planned)
 		else visibleFields.push(planned)
 	}
@@ -97,6 +97,6 @@ export function planFieldSections(fields: readonly FieldNode[]): FieldPlanResult
 	}
 }
 
-export function planSchemaFields(schema: ObjectLikeSchema): FieldPlanResult {
+export function planSchemaFields(schema: FormObjectSchema): FieldPlanResult {
 	return planFieldSections(extractFormFields(schema as any))
 }

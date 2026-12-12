@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { networkInterfaces, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
 import { requirePluginService } from '@pluxel/core/internal'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { setHostCatalogProvenance } from '@pluxel/host/internal'
 import { generatePluginControl } from '@pluxel/rolldown/control'
 import { createRuntimeManagementClient } from '@pluxel/services/management/client'
@@ -16,17 +16,15 @@ import {
 	type ScriptArtifact,
 	type ScriptRunSnapshot,
 } from '@pluxel/host/internal/agent/runtime'
-import {
-	createScriptControlClient,
-	type ScriptControlClient,
-} from '@pluxel/host/internal/agent/transport'
+import { createScriptControlClient } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlClient } from '@pluxel/host/script-control'
 import { listenElysia } from '@pluxel/services/elysia/node'
 import { servicesPreset } from '@pluxel/services/preset'
 import {
 	createRuntimeSessionClient,
 	readRuntimeAuthenticationStep,
 } from '@pluxel/services/management/session'
-import NativeWebSocket from 'crossws/websocket'
+import { createManagementTls } from './fixtures/management-tls'
 import { expect, it } from 'vitest'
 import {
 	ScriptCliAuthentication,
@@ -39,13 +37,6 @@ import {
 import { ScriptCounter } from './fixtures/control-sync-counter'
 
 const execute = promisify(execFile)
-const HeaderWebSocket = NativeWebSocket as typeof NativeWebSocket & {
-	new (
-		url: string,
-		protocols: string[],
-		options: { headers: Record<string, string>; ca: string },
-	): WebSocket
-}
 async function artifact(body: string): Promise<ScriptArtifact> {
 	const code = `return { default: async (sdk, run) => { ${body} } };`
 	return {
@@ -65,32 +56,8 @@ async function settled(control: ScriptControlClient, id: string): Promise<Script
 }
 
 it('executes authenticated uploads on a real TLS Host, retaining identity and real cancellation across connections', async () => {
-	const address = Object.values(networkInterfaces())
-		.flat()
-		.find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address
-	if (!address)
-		throw new Error('A non-loopback IPv4 interface is required to verify provider authentication')
 	const directory = await mkdtemp(join(tmpdir(), 'pluxel-script-ws-'))
-	const certificate = join(directory, 'certificate.pem'),
-		key = join(directory, 'key.pem')
-	await execute('openssl', [
-		'req',
-		'-x509',
-		'-newkey',
-		'rsa:2048',
-		'-nodes',
-		'-keyout',
-		key,
-		'-out',
-		certificate,
-		'-days',
-		'1',
-		'-subj',
-		'/CN=Pluxel Script Test',
-		'-addext',
-		`subjectAltName=IP:${address}`,
-	])
-	const cert = await readFile(certificate, 'utf8')
+	const { address, certificate, tls, socket } = await createManagementTls(directory)
 	await symlink(
 		resolve(import.meta.dirname, '../../node_modules'),
 		join(directory, 'node_modules'),
@@ -108,13 +75,12 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 	})
 	const makeHost = async (scripts: boolean) => {
 		const host = await createHost({
-			plugins: [{ plugin: ScriptCliAuthentication }, { plugin: ScriptCounter }],
+			plugins: [plugin(ScriptCliAuthentication), plugin(ScriptCounter)],
 			services: await servicesPreset(
 				{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
 				{ workbench: false, managementHttp: { scripts } },
 			),
-			config: { document: false },
-			policy: { document: false },
+			document: false,
 		})
 		setHostCatalogProvenance(
 			host.ctx,
@@ -138,14 +104,14 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 		const listener = await listenElysia(host, {
 			hostname: address,
 			port: 0,
-			tls: { cert, key: await readFile(key, 'utf8') },
+			tls,
 		})
 		return { host, endpoint: `https://${address}:${listener.address.port}` }
 	}
 	async function connect(endpoint: string, password = SCRIPT_TEST_PASSWORD) {
 		const session = createRuntimeSessionClient({
 			endpoint,
-			webSocket: (url) => new HeaderWebSocket(url, [], { headers: { origin: endpoint }, ca: cert }),
+			webSocket: (url) => socket(endpoint, url),
 		})
 		try {
 			let boot = await session.bootstrap(() => {})
@@ -205,8 +171,8 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 				process.execPath,
 				[
 					cli,
-					'script',
-					'sync',
+					'agent',
+					'sync-control',
 					'--endpoint',
 					disabled.endpoint,
 					'--credentials-file',
@@ -243,8 +209,8 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 					process.execPath,
 					[
 						cli,
-						'script',
-						'sync',
+						'agent',
+						'sync-control',
 						'--endpoint',
 						disabled.endpoint,
 						'--credentials-file',
@@ -362,7 +328,16 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			const cli = resolve(import.meta.dirname, '../../../cli/dist/cli.mjs')
 			const result = await execute(
 				process.execPath,
-				[cli, 'script', 'run', file, '--endpoint', endpoint, '--credentials-file', credentials],
+				[
+					cli,
+					'agent',
+					'run-script',
+					file,
+					'--endpoint',
+					endpoint,
+					'--credentials-file',
+					credentials,
+				],
 				{
 					cwd: resolve(import.meta.dirname, '../../../cli'),
 					env: { ...process.env, NODE_EXTRA_CA_CERTS: certificate },
@@ -388,7 +363,7 @@ it('executes authenticated uploads on a real TLS Host, retaining identity and re
 			).toEqual(['prepared', 'accepted'])
 			const queried = await execute(
 				process.execPath,
-				[cli, 'script', 'result', output.receipt, '--credentials-file', credentials],
+				[cli, 'agent', 'get-script-result', output.receipt, '--credentials-file', credentials],
 				{
 					env: { ...process.env, NODE_EXTRA_CA_CERTS: certificate },
 					timeout: 15_000,

@@ -46,13 +46,15 @@ Factory 失败由服务端记录原始异常、node/entry 与 `diagnosticId`，�
 
 ## Host HTTP 与 Shell 开发
 
-`workbenchService()` 拥有后端，`workbenchHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
+`workbenchService()` 拥有后端，`workbenchShellHttp()` 挂载 Shell fallback，`managementHttp()` 拥有认证、管理 session 与受保护制品。组合层通过 bindings 接入 handler，并声明服务准备依赖；Management 可独立启用。
 
-`@pluxel/workbench/dev` 的 `workbenchSourceShell({ entry })` 将源码 HTML 附加到现有 Vite 图，应用提供入口和 React/CSS 配置。组合示例见 [standalone host](../docs/workbench/standalone-host.md)。
+`@pluxel/workbench/vite` 的 `workbenchSourceShell({ entry })` 将源码 HTML 附加到现有 Vite 图，应用提供入口和 React/CSS 配置。组合示例见 [standalone host](../docs/workbench/standalone-host.md)。
 
 打包 Shell 的 HTML、chunk、CSS 和 assets 统一使用 `UI_PUBLIC_BASE`。构建验证固定入口 `shell/src/client.tsx` 的静态/动态 import 闭包和引用文件，HTML 只预加载静态 import；复制至 `dist/public` 后再次验证发行入口。源码读取包根 `public`，发行入口读取 `dist/public`，自定义 `publicDir` 只读取指定目录。
 
 Shell 服务首次静态请求才加载 packaged manifest，直接创建 packaged handler 则立即校验。后续每次 HTML 导航重新校验当前 manifest，重建产生无效 manifest 时明确失败。
+
+Shell 内置安全页从 Management 读取宿主访问与认证状态，静态入口指向应用目录。Vault 管理页由 `VaultAdminPlugin` 发布为普通 View，按打开文档借用 `host.management.security`。停用该插件时撤回页面和该代已打开的句柄，Management 的宿主状态与 Vault 接口继续由会话提供。[安全页](../packages/workbench/shell/src/app/security/SecurityScreen.tsx) · [Vault 发布](../packages/services/src/plugins/vault/workbench.ts)
 
 ## Session 与打开流程
 
@@ -69,13 +71,21 @@ Same-origin single-use ticket POST 写入 HttpOnly cookie，MF 静态资源通�
 1. `openEntry({ layoutRevision, target, descriptor, location? })` 校验 revision、identity、route 和 owner admission。
 2. 静态 Content 返回 pinned plan，立即释放短 admission，不占 retained quota。
 3. Interactive Content 返回 plan、portable presentation 和 fresh root；含 data 才订阅。
-4. View/Attachment 创建 fresh roots，加载 pinned manifest/expose，验证 Bridge。
+4. View/Attachment 创建 fresh roots。带 Store 的 View 同步建立订阅并返回首帧，客户端验证后创建只读镜像。随后加载 pinned manifest/expose 并验证 Bridge。
 5. 创建 per-open host facade，激活 Bridge；候选全部成功后才成为 active。
 6. 失败或关闭按 Bridge destroy → host facade close → opened handle dispose 释放。
 
 每 session 最多 64 个 retained interactive entries，factory 默认超时 15 秒。可预期 admission failure 使用封闭 code；编程和 transport failure 继续 reject。
 
 认证、owner/publication、producer/Content inventory 或 socket epoch 失效会撤回 opened entries。Shell 销毁旧 UI 并完整 reload，刷新预算见 [HMR](HMR.md#browser-update-policy)。
+
+### View Store 的首帧与撤回
+
+`openEntry` 接纳 `{ api, store }` 或纯状态的 `{ store }`。状态租约先订阅再读取快照，校验 portable 值与预算后，随根能力返回 revision 0。浏览器在 Bridge 挂载前通过 `consumeWorkbenchValue()` 接管首帧。内部 `attach` 接通前保存最新一帧，接通后以单飞推送合并中间版本。owner 撤回会释放原生订阅和保留的 RPC observer。无效投影、超预算或发送失败关闭本次租约并记录诊断。
+
+浏览器忽略已应用的 revision，验证并冻结后续帧，通过 `replaceEqualDeep()` 复用相等子树。React Context 保持同一个原生只读 Store；`useSelector()` 只在所选切片变化时驱动组件。更新使用已有命令 RPC。Workbench React 入口重导出 `useSelector`，由既有 federation singleton 提供。
+
+TanStack Store 0.11.2 在 `setState()` 或 `batch()` 的通知阶段重算已订阅的派生函数。此处的求值异常沿触发方抛出，框架只能在首帧读取、收到订阅错误通知或收到非法快照时将错误定位到对应租约。
 
 ## Content trust boundary
 
@@ -85,7 +95,7 @@ Publication 从 Valibot schema 提取共用 `FieldNode`，并核对 artifact、�
 
 `load()` 的 detached readonly snapshot 经再次验证后投影为 portable value；action 取得 parse 后 fresh mutable `InferOutput`。确认框只防误触，授权仍由 handler 根据 principal 和当前业务状态判断。
 
-Interactive Content 的同步 `subscribe(changed): Disposable` 在 factory 通过校验后注册一次，先订阅、再首次 load，关闭 root 时释放。失败或取消的 factory 不注册。`changed()` 置 dirty，框架串行 load、合并通知，推送递增 sequence 的完整最新状态。Load/action 共用有界 lane，handler 开始后总做 post-load；action-only 返回 `data: null` 且无订阅。
+Interactive Content 的 `{ store, actions? }` 由框架以原生 `get()` 和 `subscribe()` 实现。手写 `{ load, subscribe?, actions? }` 同样先订阅、再首次 load，并在关闭 root 时调用清理函数、`Symbol.dispose` 或 `unsubscribe()`。失败或取消的 factory 不注册。`changed()` 置 dirty，框架串行 load、合并通知，推送递增 sequence 的完整最新状态。Load/action 共用有界 lane，handler 开始后总做 post-load；action-only 返回 `data: null` 且无订阅。
 
 首次 load 失败可在同一 lease 重试，后续失败保留最近值并标 stale，两者保留订阅。Observer failure 关闭本 entry lease、abort signal 并归还 quota。纯 Markdown 仍要求 owning Plugin running，但没有 binding、RPC root、retained lease、MF 或 Bridge。
 
@@ -99,7 +109,7 @@ Static assembly、dynamic discovery 和 dev compiler 共用 artifact store。Mix
 
 一个 Plugin definition 的全部 renderers 合为一个 producer，每个 declaration 生成稳定 `./views/<key>` expose 和 Bridge wrapper。工具链拥有 remote name、shared、public path 与 manifest URL，构建实现见 [Artifact Build](ARTIFACT_BUILD.md#workbench-source-declaration)。
 
-需要 RPC、Host 或托管资源的 renderer graph 由一个模块直接导入 definition，以模块级 `const scope = createWorkbenchRenderer(Exact.entry)` 绑定唯一条目。默认入口导出 `scope.render(Page)`，其他组件使用同一个 scope 或其资源。纯展示 renderer 可以直接默认导出零参数组件。Toolchain 将该边界改写为 browser-only descriptor projection，保留类型且不执行 server definition；indirect/dynamic/re-export 和跨 renderer scope 均拒绝。
+需要 RPC、Host 或托管资源的 renderer graph 由一个模块直接导入 definition，以模块级 `const scope = createWorkbenchRenderer(Exact.entry)` 绑定唯一条目。默认入口导出 `scope.render(Page)`，其他组件使用同一个 scope 或其资源。纯展示 renderer 可以直接默认导出零参数组件。Toolchain 将该边界改写为 browser-only descriptor projection，保留 View 的 `Api`、`State` 和 Attachment 的双方 API 类型，server definition 只进入类型图；indirect/dynamic/re-export 和跨 renderer scope 均拒绝。
 
 Manifest 是浏览器模块信息的唯一来源，Snapshot 从标准 Manifest 生成。Host 只记录 definition/revision 到 immutable artifact root 的 inventory。Manifest、entry、exposes、types 和 shared versions 验证后才提交；HTTP 只提供冻结 regular-file digest inventory 中的文件，Manifest assets 字段本身不等于完整 import closure。
 
@@ -133,7 +143,7 @@ Host facade 提供 appearance、feedback、受限 relative navigation、document
 | Portable value / renderer owner        | 同目录 `portable-value.ts`、`renderer-scope.tsx`、`react-internal.tsx`              |
 | Registry / admission / Content         | `packages/workbench/src/services/workbench/`                                        |
 | Session auth / transport               | `packages/services/src/management/web/session/`                                     |
-| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`、`src/vite/workbench-ui.ts`                      |
+| Lowering / Content compiler / MF build | `packages/rolldown/src/workbench/`                                                  |
 | Shell activation / Content UI          | `packages/workbench/shell/src/app/workbench/`                                       |
 
 相关测试覆盖 exact identity、静态 Content 零 retained resource、fresh roots 与并行隔离、portable consumption/late results、Attachment 双 owner、Mixed artifact 原子提交、释放顺序和 disabled 零初始化。Socket、MF/browser 与发行制品的检查方法见 [Workbench 验收](WORKBENCH_FLEXLAYOUT_VALIDATION.md)。

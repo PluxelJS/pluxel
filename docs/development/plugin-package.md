@@ -1,120 +1,127 @@
 ---
 title: 开发和发布插件包
-description: 创建一个可以独立构建、测试和发布的 Pluxel 插件包。
+description: 创建独立插件包，检查和修复源码与依赖声明，验证发布产物。
 ---
 
-当需要将开发的插件分发给其他工程或发布至 npm 时，可以使用 CLI 生成标准的独立插件包结构。
-
-应用在开发机安装 npm 包，发布时从公开入口加载编译好的插件。联调源码可在 Node 的 Vite 环境选择 `@pluxel/hmr` 导出。面向 LLRT 或 React Native 时，可另行把插件打成适合目标引擎的 JS，交给应用安装并在下次启动时加载。 [开发与交付](../host/runtime-portability.md#开发与交付)
-
 ## 创建插件包工程
-
-使用官方模板生成一个独立的插件包：
 
 ```sh
 vp dlx @pluxel/cli@1 new --template plugin --name @acme/orders
 cd orders
-vp run verify
-vp pm pack --dry-run
+vp run setup
 ```
 
-- 该命令会自动规范化包名为 `@acme/pluxel-plugin-orders`。
-- 输出目录为 `orders/`，核心代码位于 `src/orders.ts`，主导出类为 `OrdersPlugin`。
-- 执行 `vp run verify` 可依次完成代码格式化、类型检查、测试与全量构建。
+模板生成 `@acme/pluxel-plugin-orders`。消费者从公开入口导入具名类 `OrdersPlugin`。包入口与导出名共同确定插件身份，`@pluxel/hmr` 指向开发源码，`default` 指向编译产物。服务附带的插件也可有独立的公开子路径，例如 `@pluxel/services/plugins`。
 
-## 标准目录组织
+## 声明插件与依赖
 
-```text
-src/
-  orders.ts            插件核心实现（继承 BasePlugin 并使用 @Plugin 装饰）
-  config.ts            服务与共享安全的配置 Schema
-  workbench.ts         可选的控制台面板声明（Workbench Definition）
-  ui/                  可选的控制台前端界面组件
-tests/
-  orders.test.ts       基于 @pluxel/test 的插件集成测试
-package.json           包清单与依赖声明
-tsconfig.json          TypeScript 编译配置
-tsdown.config.ts       tsdown 打包规则
-vite.config.ts         全包任务调度（Vite Task）
-```
+在公开入口具名导出继承 `BasePlugin` 的具体类，并写上 `@Plugin()`。必需的插件用值导入，放进构造函数。可选插件用 `import type`，在模块顶层用未导出的 `const` 声明 `definePluginRef<T>()`，在 `init()` 顶层用 `const` 接住可选实例。
 
-使用 Paraglide 的插件还在包根维护 `project.inlang/settings.json` 和消息文件。 `pluxel i18n` 在单独运行 TypeScript 检查前准备类型，`pluxel build` 自动编译消息。 [插件国际化](../plugin-development/i18n.md)
+```ts no-twoslash
+import { BasePlugin, definePluginRef, Plugin } from '@pluxel/core'
+import { TodoPlugin } from '@example/todo-plugin'
+import type { AuditPlugin } from '@example/audit-plugin'
 
-## 插件身份与导出规范
+const Audit = definePluginRef<AuditPlugin>()
 
-- **权威身份**：插件的全局身份由其公开的 npm 包入口与具名导出（Named Export）共同决定，而非类名或 `displayName`。
-- **调用约定**：消费者必须直接从该包的根入口引入插件，例如：
-  ```ts
-  import { OrdersPlugin } from '@acme/pluxel-plugin-orders'
-  ```
-- **服务配套插件**：如果一个服务包需要附带管理插件，可统一放在 `./plugins` 子路径导出（如 `@pluxel/services/plugins`），并在 `package.json` 的 `exports` 中显式声明该子路径。
+@Plugin()
+export class SummaryPlugin extends BasePlugin {
+	constructor(private readonly todos: TodoPlugin) {
+		super()
+	}
 
-## 包清单配置（`package.json`）
-
-```json
-{
-	"name": "@acme/pluxel-plugin-orders",
-	"version": "0.1.0",
-	"type": "module",
-	"exports": {
-		".": {
-			"@pluxel/hmr": "./src/orders.ts",
-			"default": "./dist/index.mjs"
-		}
-	},
-	"files": ["dist", "!**/*.map"],
-	"peerDependencies": {
-		"@pluxel/core": "catalog:"
+	protected override init() {
+		const audit = this.plugins.optional(Audit)
+		audit?.record(`Todo count: ${this.todos.snapshot().items.length}`)
 	}
 }
 ```
 
-- 核心框架库（如 `@pluxel/core`）及其他必需的上游插件通常声明在 `peerDependencies` 中。
-- `@pluxel/hmr` 条件用于在 Monorepo 源码联调时让 Vite 直接读取 TypeScript 源文件，`default` 则指向生产构建生成的 ESM 产物。
+把 `@pluxel/core` 和外部插件放进 `peerDependencies`。仅可选的提供方加 `peerDependenciesMeta[包名].optional: true`。同包有必需注入时按必需 peer 声明。用 `pluxel lint --fix` 将源码推导的外部插件依赖角色写入 `pluxel.pluginPackages`。示例沿用应用模板的 `catalog:pluxel` 和私有插件的 `*`。独立插件保留脚手架生成的 Core 范围，发布时为外部插件填写实际支持的版本范围。
+
+```json
+{
+	"peerDependencies": {
+		"@pluxel/core": "catalog:pluxel",
+		"@example/todo-plugin": "*",
+		"@example/audit-plugin": "*"
+	},
+	"peerDependenciesMeta": { "@example/audit-plugin": { "optional": true } },
+	"pluxel": {
+		"pluginPackages": {
+			"@example/audit-plugin": "optional",
+			"@example/todo-plugin": "required"
+		}
+	}
+}
+```
+
+编译和测试需要的副本可以同时列入 `devDependencies`。生成的 `./control` 复用同一个 Core peer。只有手写的公开入口使用 Host API 或类型时才为该入口声明 `@pluxel/host`。仅测试调用 `createHost()` 时，把 Host 放在 `devDependencies`。
 
 <span id="依赖-metadata-如何生成"></span>
 
-## 自动依赖元数据生成
+## 检查与修复
 
-执行 `pluxel build` 时，构建系统会静态分析插件及其包含的全部 Part 依赖拓扑，并在打包产物中自动写入依赖元数据清单（Metadata）：
+应用与插件脚手架用 `vp run check` 检查，`vp run fix` 修复，`vp run verify` 包含相同的只读检查。应用根用 `pluxel lint --workspace` 检查应用源码和公开导出含 `@pluxel/hmr` 的插件包，使用其他源码条件的插件可显式指定 `--root`。
 
-- 自动提取构造函数中的依赖注入标记；
-- 聚合 Part 树中的依赖，自动去重并确定必需（required）与可选（optional）边界；
-- 若代码中注入的外部插件未在 `package.json` 的 `peerDependencies` 中声明，构建时会报错提醒补齐依赖。
+`workspace setup` 保留已有项目的 scripts。升级后，旧插件模板的 `check` 可改为 `pluxel lint && vp check`，`fix` 可改为 `pluxel lint --fix && vp check --fix`。应用根在两条 `pluxel lint` 命令中加上 `--workspace`，保留项目已有的检查。
+
+在插件包内运行以下命令。从工作区根目录调用时，加上 `--root ./plugins/orders` 选择包。
+
+```sh
+vp exec pluxel lint
+vp exec pluxel lint --fix
+```
+
+`lint` 先执行源码规则，再按公开插件及其挂载的 Part 核对 `package.json`。检查失败会指出规则 ID、声明位置或依赖字段，并返回非零退出码。`--fix` 才写文件。[源码规则与分组设置](../reference/oxlint.md)
+
+源码修复包括缺失的装饰器、只用于可选引用的类型导入、配置重复默认值和结构化日志字段。另可修复可确定的外部插件 peer 字段。若同一绑定还参与运行时代码，诊断会指出需要拆开的引用。构建和 lint 都会报告作者已占用的 `./control` 导出。
+
+已有 peer 范围优先。缺少 peer 时，工具复用现有运行依赖范围，只有开发依赖时也可从中取得范围。用于编译和测试的 dev 副本可以与 peer 共存。移动可选提供方时，原来安装的版本会保留为 dev 副本。如果缺少范围、候选运行范围冲突或只有本地 `link:`，请填写插件支持的 peer 范围，再运行修复。`pluxel lint` 通过源码检查后会汇总可判定的清单问题（peer、`pluxel.pluginPackages`、`pluxel.targets` 与 `#i18n` 映射）；`--fix` 先落盘源码修复，待本包全部清单问题均可确定修复时再一次性原子写入 `package.json`。查看 diff 后用 `vp install` 同步变动的依赖。[插件国际化](../plugin-development/i18n.md)
+
+`pluxel build` 只读校验清单和依赖角色，并报告发布声明的差异。新增、删除依赖关系时，用 `pluxel lint --fix` 同步 `pluxel.pluginPackages`。构造注入、可选读取和接入的生命周期区别见[依赖与拓扑](../plugin-development/model.md)。
+
+## 插件目标平台
+
+可移植插件省略 `pluxel.targets`。依赖特定引擎或运行模型时，在 `package.json` 中声明支持的 Host 入口，例如 `"pluxel": { "targets": ["node"] }`。支持的值为 `node`、`embedded` 和 `cloudflare`。声明须为非空、无重复的包级白名单。即使列出当前全部目标，也只允许列出的入口。[跨平台宿主契约](../host/runtime-portability.md#选择宿主入口)
+
+`pluxel lint` 在构建前沿所有公开运行时源码入口检查依赖，按各目标的条件导出解析实际引用的必需依赖（跳过 `optionalDependencies`、`peerDependencies`、独立 Node 制品与受管 `#i18n` 入口，不触发磁盘生成）。诊断包含从源码入口到平台依赖的完整引用链。`pluxel lint --fix` 可为尚未声明且检测到可行目标子集的包写入推断值；已有合法声明保持原值字节不变。原生模块、平台专用模块和缺失的条件入口可能造成硬冲突并直接报错；声明支持 Cloudflare 或嵌入引擎时，静态 Node builtin 触发警告，应在对应引擎验证实际使用的兼容能力。`pluxel build` 复用同一源码校验，并在打包后复核最终产物的静态导入与 `require(...)`，绝不自动修改 `package.json`。消费应用侧的目标校验装配见[跨平台开发与交付](../host/runtime-portability.md#开发与交付)。
+
+框架库将伴生 Plugin 放在 `./plugins`。当该入口是唯一具有 `@pluxel/hmr` 的导出，其他入口以 `@pluxel/source` 暴露框架源码时，包的作者与清单检查仍照常执行，目标审计沿 `./plugins` 的可达图和对应产物执行。
+
+文件与状态持久性、Vault 和独立 Node Worker 制品由宿主装配提供。用相应 Pluxel API 申请能力，并处理宿主返回的失败。[跨平台持久能力](../host/runtime-portability.md#重开后还要保留什么)
 
 ## 插件控制声明
 
-同一次 `pluxel build` 使用正式 Rolldown 插件生成 `dist/control/`，并维护包的 `./control` 导出和 `pluxel.control` 标记。消费者从这个独立入口导入纯数据描述符，可以读取配置类型、Schema 源码表达式和 class 的方法、属性类型；生成过程不会加载插件实现。
+`pluxel build` 使用 tsdown 选定的 `tsconfig` 生成 `dist/control/`。独立插件模板已声明默认的制品目录、`./control` 导出和 `pluxel.control` 标记。已有包调整输出目录或发布能力后，按构建报告更新清单及 `publishConfig.exports`。构建环境须安装公开声明引用的类型包。例如使用 Elysia 时，作者可在 `devDependencies` 安装匹配的 `@types/bun`。消费者从 `./control` 导入描述符。消费生成入口和升级旧材料见[插件控制](./plugin-control.md)。
 
-控制生成沿用 tsdown 最终选定的 `tsconfig`，包含自定义路径或显式 `false`。直接使用 `@pluxel/rolldown/control` 的生成器或 Rolldown 插件时，可用同名选项指定配置；省略时从 `root` 查找项目配置，`false` 使用生成器的默认类型环境。整批声明使用构建所有者的配置，不从某个插件包推断。
-
-插件包的实例类型引用原公开包声明，保留与原 class 的名义兼容性；调用方安装该包及其公开类型依赖。应用和 Vite 的控制材料则携带本地应用声明闭包，适合没有应用源码的脚本作者，公开外部类型包仍由作者提供。两种模式的调用与材料同步见[插件控制类型](./plugin-control.md)。
-
-发布时将 `dist/control/` 与其他产物一起打包。生成失败、缺失类型或无法表达的公开声明会使构建失败，先修复后再发布。
-
-构建作者需要安装公开声明实际引用的类型依赖，包括上游标记为 optional peer 的类型包。例如使用 Elysia 时，作者环境须提供匹配的 `@types/bun`，才能完整分析它的公开声明；可放在作者工程的 `devDependencies`。
+直接使用 `@pluxel/rolldown/control` 时，`tsconfig` 支持指定路径，省略时从 `root` 查找，显式 `false` 使用生成器的默认类型环境。使用 Paraglide 的包可在独立类型检查前运行 `pluxel i18n`。[插件国际化](../plugin-development/i18n.md)
 
 <span id="构建与发布检查"></span>
 
 ## 构建与发布检查清单
 
-在执行 `vp pm publish` 或 `vp exec pluxel publish` 之前，执行以下验证步骤：
+需要直接定制 tsdown 时，推荐从 `@pluxel/rolldown` 使用 `definePluxelPluginPack` 预设；它保留所有原生 `vite-plus/pack` 字段，自动挂载 `pluginPackage()`（支持通过 `pluxel` 命名空间传入 `lint`、`workbench` 等包构建选项），使 `pluxel build` 与直接 `vp pack` 执行相同的预检、目标审计、内容寻址 DTS 缓存和制品声明核对。需要精细控制插件顺序时，也可直接在 `plugins` 中显式放置 `pluginPackage()`。
 
-```sh
-# 1. 运行完整代码门禁
-vp run verify
+```ts
+import { definePluxelPluginPack } from '@pluxel/rolldown'
+import { defineConfig } from 'vite-plus/pack'
 
-# 2. 模拟打包并检查打包文件列表
-vp pm pack --dry-run
-
-# 3. 发布并触发插件市场同步
-vp exec pluxel publish --webhook
+export default defineConfig(
+	definePluxelPluginPack({
+		tsconfig: './tsconfig.build.json',
+		entry: { index: './src/index.ts' },
+	}),
+)
 ```
 
-发布前确认项：
+插件可以自由定制 `tsconfig.json` / `tsconfig.build.json`（包括 `emitDecoratorMetadata: true`、`jsx`、`paths` 等，工具链仅固定 `legacy: true` 装饰器不变量并保留用户的 `inputOptions.transform` 覆盖）以及自定义 Rolldown 插件（附加自定义插件时自动旁路 DTS 缓存以保证正确性）。独立发布插件模板通过 `tsconfig.build.json`（排除测试与独立 `src/ui/` 目录）产出 `dist/index.d.mts`，并在 `package.json` 的 `exports["."]` 与 `publishConfig.exports["."]` 显式声明 `types`。若插件的 `tsconfig.build.json` 开启 `isolatedDeclarations: true`，构建自动切到进程内 Oxc 生成器；未开启时自动缓存 `.pluxel/plugin-artifacts/dts/`，仅修改 UI 或测试文件时直接复用缓存声明。仅在同工作区源码消费的私有插件可显式传 `dts: false`。
 
-- `dist/` 目录下正确生成了 `.mjs` 模块及 `.d.ts` 类型声明文件；
-- 临时文件、测试夹具、敏感凭据或源码映射未被误打包；
-- `peerDependencies` 版本范围符合目标运行环境的要求。
+预检失败会保留旧输出。构建过程中的输出审计或写入后核对失败时，按报告的文件和阶段修复。watch 启动时执行完整预检，后续重算目标依赖并检查重新编译的模块。打包前用一次普通构建确认整个交付范围。
 
-独立插件仓库可以调用 Pluxel 的可复用 GitHub Actions workflow 做 PR 构建、npm Trusted Publishing 和市场通知。见 [GitHub Actions 示例](./plugin-market.md#github-actions)。
+```sh
+vp run verify
+vp pm pack -- --dry-run
+```
+
+检查打包清单包含运行入口、类型和控制材料。确认 peer 范围与实际支持版本一致后，使用 `vp exec pluxel publish --webhook` 发布并通知市场。独立仓库也可使用[可复用的发布工作流](./plugin-market.md#github-actions)。

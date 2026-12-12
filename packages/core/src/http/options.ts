@@ -4,7 +4,7 @@ import type {
 	OutboundFetch,
 	OutboundHttpEffectiveSettings,
 	OutboundHttpLimits,
-	OutboundHttpOptions,
+	OutboundHttpConfig,
 	OutboundHttpRecords,
 	OutboundHttpSettings,
 } from './types'
@@ -53,7 +53,7 @@ export type ResolvedManagedOutboundHttpOptions = Readonly<{
 	createProxyDispatcher?: ProxyDispatcherFactory
 }>
 
-export type ResolvedOutboundHttpOptions =
+export type ResolvedOutboundHttpConfig =
 	| Readonly<{ managed: false; fetch?: OutboundFetch }>
 	| ResolvedManagedOutboundHttpOptions
 
@@ -133,10 +133,10 @@ export function normalizeOutboundHttpSettings(
 	})
 }
 
-export function snapshotOutboundHttpOptions(
-	input: OutboundHttpOptions = {},
+export function snapshotOutboundHttpConfig(
+	input: OutboundHttpConfig = {},
 	legacyProxy?: Readonly<{ createDispatcher?: ProxyDispatcherFactory }>,
-): ResolvedOutboundHttpOptions {
+): ResolvedOutboundHttpConfig {
 	const createProxyDispatcher = legacyProxy?.createDispatcher
 	const supportsManagedProxy = createProxyDispatcher !== undefined
 	assertCoreConfigObject(

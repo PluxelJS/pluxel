@@ -65,7 +65,7 @@ class CounterTile extends PluginPart<CounterPanel> {
 
 	read() {
 		const [source, value] = this.counter.next()
-		return { title: `${this.host.region} ${this.config.metric}`, source, value }
+		return { title: `${this.parent.region} ${this.config.metric}`, source, value }
 	}
 }
 
@@ -74,7 +74,7 @@ class CounterPanel extends PluginPart<Dashboard> {
 	private readonly refunds = this.parts.use(CounterTile)
 
 	get region() {
-		return this.host.region
+		return this.parent.region
 	}
 
 	read() {

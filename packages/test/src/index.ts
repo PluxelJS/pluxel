@@ -3,18 +3,18 @@ import type { WorkbenchTestDriver } from '@pluxel/workbench/test'
 
 export { PluginLifecycleAssertionError } from '@pluxel/core/internal/test'
 export type {
-	DependencyOverrideInput,
-	DependencyOverrideTarget,
-	ProviderDefaultInput,
+	PluginTestDependencyOverride,
+	PluginTestDependencyOverrideTarget,
+	PluginTestProviderDefault,
 	PluginInitialConfigOptions,
-	LifecycleFailureCommitSummary,
+	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,
 	PluginLifecycleAssertionOperation,
 	PluginTestCommitSummary,
 	PluginTestLifecycleIssue,
 	PluginTestTarget,
-	RawPluginConfig,
+	PluginTestRawConfig,
 } from '@pluxel/core/internal/test'
 export type {
 	ServicePluginStartOptions as PluginStartOptions,
@@ -48,7 +48,7 @@ export type TestHost<TWorkbench extends boolean = false> = ServiceTestHost &
 
 /**
  * Creates an isolated production Host. Services default to an empty list.
- * Owns test drivers and source compilers; await disposal even after a failed assertion.
+ * Owns test drivers and source compilers. Close it even after a failed assertion.
  */
 export async function createTestHost<const TWorkbench extends boolean = false>(
 	options: TestHostOptions<TWorkbench> = {},
@@ -75,13 +75,13 @@ export async function createTestHost<const TWorkbench extends boolean = false>(
 			})
 		}
 	} catch (error) {
-		await close([error])
+		await closeResources([error])
 		throw error
 	}
 
-	async function close(errors: unknown[] = []): Promise<void> {
+	async function closeResources(errors: unknown[] = []): Promise<void> {
 		try {
-			await internal.dispose()
+			await internal.close()
 		} catch (error) {
 			errors.push(error)
 		}
@@ -93,8 +93,8 @@ export async function createTestHost<const TWorkbench extends boolean = false>(
 		if (errors.length === 1) throw errors[0]
 		if (errors.length > 1) throw new AggregateError(errors, '[pluxel/test] Host cleanup failed')
 	}
-	let disposal: Promise<void> | undefined
-	const dispose = () => (disposal ??= close())
+	let closing: Promise<void> | undefined
+	const close = () => (closing ??= closeResources())
 	return Object.freeze({
 		config: internal.config,
 		http: internal.http,
@@ -108,7 +108,7 @@ export async function createTestHost<const TWorkbench extends boolean = false>(
 		require: internal.require,
 		isRunning: internal.isRunning,
 		...(driver ? { workbench: driver.workbench } : {}),
-		dispose,
-		[Symbol.asyncDispose]: dispose,
+		close,
+		[Symbol.asyncDispose]: close,
 	}) as unknown as TestHost<TWorkbench>
 }

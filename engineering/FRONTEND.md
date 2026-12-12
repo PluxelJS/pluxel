@@ -24,7 +24,7 @@ Shell 要求 bootstrap 包含 Workbench capability。认证、publication invent
 
 Shell 在 `App` 内创建 QueryClient，session epoch 结束时清空。Key 来自 `managementQueryKeys`，使用 canonical node。默认 `retry: false`、`networkMode: 'always'`、`refetchOnReconnect: false`；普通 snapshot 允许 stale window 和 window-focus refresh。
 
-Mutation 精确失效受影响的 read model。结果为 `unknown` 或提交后 transport 断开时，先取消旧 fetch，再等待权威 refetch，防止旧结果覆盖写入。Management 普通读取没有统一 change feed，当前更新来源为本地 mutation、显式刷新和 focus freshness；有权威变更源与单调 revision 的领域可提供 push invalidation。Plugin watch 使用 subscribe-before-read，有序流使用专用协议、gap recovery 和有界 buffer。
+Mutation 精确失效受影响的 read model。结果为 `unknown` 或提交后 transport 断开时，先取消旧 fetch，再等待权威 refetch，防止旧结果覆盖写入。Management 普通读取没有统一 change feed，当前更新来源为本地 mutation、显式刷新和 focus freshness；有权威变更源与单调 revision 的领域可提供 push invalidation。打开的插件配置订阅其节点的保存与采用修订，入订同时取得当前修订，变化时回读 Host。连接撤回时释放回调和订阅。Plugin watch 使用 subscribe-before-read，有序流使用专用协议、gap recovery 和有界 buffer。
 
 ## Layout 和 entry activation
 
@@ -72,7 +72,7 @@ Plugin route 在 match 的 `beforeLoad` 中保存 pathname 到 route context。�
 
 ### 动作与关闭
 
-Worksplit 提供上下文/溢出菜单、键盘操作、popup 关闭和焦点交接。Shell 的 `menus.transform` 添加中文、工具显隐/尺寸、移动目标和在右侧打开副本。布局修改经 `dispatch(Actions...)`，批量关闭经 `close(target)` 一次预检；拒绝保留布局，已成功的业务保存仍有效。
+Worksplit 提供上下文/溢出菜单、键盘操作、popup 关闭和焦点交接。Shell 的 `menus.transform` 按当前语言提供菜单文案、工具显隐/尺寸、移动目标和在右侧打开副本。布局修改经 `dispatch(Actions...)`，批量关闭经 `close(target)` 一次预检；拒绝保留布局，已成功的业务保存仍有效。
 
 `WorkbenchDocumentRoot` 用 `useContent()` 借用 handle，以单一 `useContentController()` 拥有离开、保存、标题和焦点。子 renderer 在 `content.runEffect(({ signal, defer }) => …)` 中获取资源，成功后立即 defer SDK 释放，await 后检查 signal，晚到结果只释放。
 
@@ -100,25 +100,25 @@ Remote 使用 CSS Flex/Grid、Mantine 和容器响应式布局，独立页面通
 
 ### 导航和目录
 
-ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置入口与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。
+ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 按当前 `locale` 解析的内置入口（插件入口实时显示需关注数量角标）与用户固定的 publication 页面。`border_left.config.shortcuts` 是唯一偏好存储，`initialShortcuts` 仅在缺失时初始化，`[]` 保持为空。名称、图标、frame 和可用性从当前 layout 解析，失效 target/entry 保留移除入口。
 
 点击插件传来的 entry link 时，`workbench/entry-link.ts` 核对链接中的入口键。文档恢复沿用保存的 URL 与当前路由表；同一节点若在新版本把同一路径分配给另一入口，恢复时显示新路由。
 
-`/apps` 展示 tab 与显式 navigation 的业务 route。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类。固定列读取自己的侧栏顺序。全局查找额外包含其他 route。`/plugins` 使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化。中央索引只提示选择。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。
+`/apps` 默认聚焦显式 navigation 的业务 route 应用，同时通过「插件标签」筛选与全局搜索保留对 `tab` 入口的发现与固定。目录从共享 Plugin Overview 读取已提交的插件组和组内顺序，按 canonical owner 匹配 publication，组内继续显示 publication 分类与 owner 消歧。固定列读取自己的侧栏顺序。全局查找额外包含其他 route，并在插件结果行提供行内启停/重启与日志入口。`/plugins` 左侧使用唯一 `PluginNavigation` / `PluginCatalog`，保持分组、DnD、多选和管理持久化；中央 `/plugins` 路由提供可筛选、可多选批量启停/重启的插件运维表格视图，与 `/` 首页值班台分工明确。`/apps` 本身不登记插件 owner。目录高亮比较 canonical plugin route，业务页同时比较 owner 和 exact entry key。分屏多文档下的 `/`、`Esc` 等局部快捷键经 `hotkeyScope.ts` 按当前焦点作用域隔离，避免跨面板抢焦点。
 
 命令面板直接出现并聚焦输入框，完整结果按当前查询随后渲染。[打开命令面板](../packages/workbench/shell/src/app/workbench/WorkbenchShell.tsx) · [渲染结果](../packages/workbench/shell/src/app/workbench/WorkspaceNavigation.tsx)
 
 ### 区域与可见性
 
-| 区域            | 官方工具                                      | 插件扩展                        |
-| --------------- | --------------------------------------------- | ------------------------------- |
-| `border_left`   | `navigation`，默认仅在插件管理展开            | 当前 owner 已打开的 left 面板   |
-| `border_right`  | `plugin-inspector`，内部“插件信息”/“最近日志” | 当前 owner 已打开的 right 面板  |
-| `border_bottom` | 无                                            | 当前 owner 已打开的 bottom 面板 |
+| 区域            | 官方工具                                                                             | 插件扩展                                                                                |
+| --------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `border_left`   | `navigation`（默认收起，由 `ActivityRail` 或 `Ctrl/⌘+B` 展开）                       | 当前 owner 已打开的 left 面板（经顶部水平 `LeftPanelHeader` 切换/关闭，不再出现双竖栏） |
+| `border_right`  | `plugin-inspector`（插件信息、依赖与扩展面板目录）                                   | 当前 owner 已打开的 right 面板                                                          |
+| `border_bottom` | `console-logs`（常驻底条的实时日志抽屉，默认自动追踪当前插件，非插件页显示全局实时） | 当前 owner 已打开的 bottom 面板                                                         |
 
-中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧只有官方目录时隐藏重复原生标签条，有插件面板时显示。
+中央 TabSet 只承载文档。官方工具固定、不可关闭或拖动；插件面板可关闭、在声明 region 内排序。`session.tsx` 对全部动作校验放置，禁止跨 Border 或移入中央。左侧始终隐藏 FlexLayout 原生竖向边条（由 `ActivityRail` 作为唯一左竖栏）；有左侧插件面板时由抽屉顶部水平 `LeftPanelHeader` 负责切换、关闭和收起，并在业务应用页隔离 `navigation` 避免串入。右侧与底部始终保留原生边条标签以便点击显隐与拖拽停靠。
 
-`show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
+`show` 表达区域有无适用内容，`selected: -1` 表达用户收起。收起保留标签，关闭移除插件节点；声明同步不重新补回已关闭节点。窄视口（`<= 900px`）下左右侧栏保持互斥展开，避免挤压中央文档。左 Border config 保存图标/文字模式，官方工具内部选择独立于插件原生标签。
 
 ### 插件上下文与面板资源
 
@@ -126,13 +126,13 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置
 
 `PluginPanelDirectory.tsx` 统一发现、排序和投影当前 owner 的面板，官方扩展列表和 `WorkspaceNavigation` 共用 `WorkspaceSession.openPanel(entry)`。面板按需打开，canonical owner + descriptor key 确定 identity，重复打开聚焦已有节点。停止插件的入口不可打开，已保存但撤回声明的节点标不可用且可关闭。
 
-`panelTabs.tsx` 定义 identity、原生节点和 activation，`session.tsx` 协调打开、放置与 owner 切换。活动布局由 Model 拥有，非活动 owner 的未关闭布局保存在 Border config archive。切换时卸载旧 activation、保存其布局并恢复新 owner；关闭会移除保存项。Snapshot 只保存 owner、entry key、region 和 UI 属性，恢复时重新匹配当前 committed declaration。
+`panelTabs.tsx` 定义 identity、原生节点和 activation，`session.tsx` 协调打开、放置与 owner 切换。活动布局由 Model 拥有，非活动 owner 的未关闭布局保存在 Border config archive（仅归档插件声明的扩展面板，不覆盖全局常驻的 `console-logs` 展开状态）。切换时卸载旧 activation、保存其布局并恢复新 owner；关闭会移除保存项。Snapshot 只保存 owner、entry key、region 和 UI 属性，恢复时重新匹配当前 committed declaration。
 
 面板沿用 `WorkbenchEntryView` activation，不创建文档 Router/history，也不取得中央文档的 `host.document` 或 bot/会话参数。隐藏、切换、关闭或 owner 变化释放 Bridge、opened handle 和 observer，再次显示 fresh open；业务实体输入和草稿归中央文档。
 
 ### 日志读取与展示
 
-右侧官方“最近日志”读取当前 owner 最近 10 条，标题、策略和完整页入口固定，仅记录区滚动。切换标签、收起或 owner 变化释放订阅。完整 `/logs?plugin=…` 文档保留 canonical reference/fork 与独立路由筛选；`router/logsSearch.ts` 拒绝非法引用，显式打开保留原配置文档。
+右侧官方 `plugin-inspector` 专注呈现插件运行摘要、依赖与扩展面板，并在标题栏提供日志策略与一键展开底部实时日志入口。底部 `ConsoleLogsTool` 常驻底条并默认自动追踪当前活跃插件（无插件上下文时显示全局实时），切插件自动切流并重置选中的日志详情与检索词；向上滚离底部自动停追并在列表底端浮现可点「回到最新」Tag（带新增行数），点一下即回底恢复追踪；看全部日志通过右上角入口优先打开独立 `/logs` 标签页（点击插件名 Tag 亦可将该插件拆为独立 `/logs?plugin=…` 标签页），`router/logsSearch.ts` 拒绝非法引用。
 
 `app/log_viewer/` 按以下所有者拆分：
 
@@ -150,9 +150,9 @@ ActivityRail 独立于可收起工具区，展示 `navigationItems.ts` 的内置
 
 ### 文档内编辑和滚动
 
-`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题和标签栏留在文档顶部，内容在分区面板内滚动。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
+`DocumentTabs` 通过当前文档的 Router 接纳分区切换。标题、操作栏和标签栏留在文档顶部，内容在分区面板内滚动。插件详情的 `DocumentTabs` 直接承载「插件配置」、该插件声明的全部 `kind: 'tab'` 扩展标签页与「出站 HTTP」，保持插件上下文与操作栏不丢失；单条业务 route 提供直达按钮。出站 HTTP 和认证与安全由父路由持有标签栏，子路由渲染面板内容。只有选中的面板挂载内容，离开时释放该面板拥有的编辑器和订阅。
 
-配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录在编辑器内按需展开。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
+配置编辑器归详情文档。`FormToc` / `ContentOutline` 读取本实例 anchors/headings，目录可用性取决于实际 anchors，滚动容器受所属文档尺寸约束；配置目录常驻为滚区上方的粘性横向条，完整目录树与跨分区搜索在浮层中按需展开；Markdown/Content 文档通过独立的 `.plx-documentOutline` 侧栏与 `.plx-workbenchContent__viewport` 正文滚区分别滚动，并在窄容器（`<= 780px`）自动收起侧栏目录。提交、baseline 和晚到结果见[配置实现](../packages/workbench/shell/src/app/plugins/config/README.md)，视觉状态见[视觉规则](../packages/workbench/shell/color-design.md)。
 
 ## React state correctness
 

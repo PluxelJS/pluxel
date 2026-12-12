@@ -1,10 +1,10 @@
 /** Small, pull-based async iteration. No private stream protocol or runtime dependencies. */
-export type Source<T> = Iterable<T> | AsyncIterable<T>
+export type IterSource<T> = Iterable<T> | AsyncIterable<T>
 
 /** Skip one output without confusing valid undefined/null values with a filter decision. */
 export const SKIP: unique symbol = Symbol('iter.skip')
 
-export interface ConcurrentOptions {
+export interface MapConcurrentOptions {
 	/** Required, finite, positive integer. Bounds all admitted-but-not-delivered items. */
 	readonly concurrency: number
 	/** Output order only; mapper side effects are never serialized. Default: input. */
@@ -12,7 +12,7 @@ export interface ConcurrentOptions {
 	readonly signal?: AbortSignal
 }
 
-export interface MapContext {
+export interface MapConcurrentContext {
 	/** Zero-based position in the input, independent of output order and skipped values. */
 	readonly index: number
 	/** Aborted on upstream cancellation, failure, or early iterator close. */
@@ -33,7 +33,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 	return { promise, resolve }
 }
 
-function iteratorOf<T>(source: Source<T>): Iterator<T> | AsyncIterator<T> {
+function iteratorOf<T>(source: IterSource<T>): Iterator<T> | AsyncIterator<T> {
 	const async = (source as AsyncIterable<T>)[Symbol.asyncIterator]
 	const iterator = async == null ? (source as Iterable<T>)[Symbol.iterator]() : async.call(source)
 	if (iterator == null || typeof iterator.next !== 'function') {
@@ -50,7 +50,7 @@ function assertResult(value: unknown): void {
 
 // Also close sync generators which yield a rejected Promise. Native for-await's
 // async-from-sync adapter does not guarantee that generator cleanup on this path.
-async function* valuesOf<T>(source: Source<T>): AsyncGenerator<Awaited<T>, void, unknown> {
+async function* valuesOf<T>(source: IterSource<T>): AsyncGenerator<Awaited<T>, void, unknown> {
 	const iterator = iteratorOf(source)
 	let done = false,
 		failed = false
@@ -88,12 +88,12 @@ async function* valuesOf<T>(source: Source<T>): AsyncGenerator<Awaited<T>, void,
  * external signal to interrupt a pending pull, then await its settlement and close.
  */
 export function mapConcurrent<T, R>(
-	source: Source<T>,
+	source: IterSource<T>,
 	mapper: (
 		value: Awaited<T>,
-		context: MapContext,
+		context: MapConcurrentContext,
 	) => R | typeof SKIP | PromiseLike<R | typeof SKIP>,
-	options: ConcurrentOptions,
+	options: MapConcurrentOptions,
 ): AsyncIterable<Exclude<Awaited<R>, typeof SKIP>> {
 	// Snapshot configuration; later mutations must not alter an existing recipe.
 	const { concurrency, order = 'input', signal: external } = options
@@ -233,7 +233,7 @@ export function mapConcurrent<T, R>(
 }
 
 /** At most count outputs; closes upstream on early termination. Zero never opens it. */
-export function take<T>(source: Source<T>, count: number): AsyncIterable<Awaited<T>> {
+export function take<T>(source: IterSource<T>, count: number): AsyncIterable<Awaited<T>> {
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new RangeError('iter: count must be a non-negative safe integer')
 	}
@@ -250,7 +250,7 @@ export function take<T>(source: Source<T>, count: number): AsyncIterable<Awaited
 }
 
 /** Contiguous batches, including a final partial batch; never reuses a yielded array. */
-export function batch<T>(source: Source<T>, size: number): AsyncIterable<Awaited<T>[]> {
+export function batch<T>(source: IterSource<T>, size: number): AsyncIterable<Awaited<T>[]> {
 	positiveInteger(size, 'batch size')
 	return {
 		async *[Symbol.asyncIterator]() {
@@ -268,7 +268,7 @@ export function batch<T>(source: Source<T>, size: number): AsyncIterable<Awaited
 }
 
 /** Explicit materialization. The returned array necessarily uses O(number of outputs) memory. */
-export async function toArray<T>(source: Source<T>): Promise<Awaited<T>[]> {
+export async function toArray<T>(source: IterSource<T>): Promise<Awaited<T>[]> {
 	const values: Awaited<T>[] = []
 	for await (const value of valuesOf(source)) values.push(value)
 	return values
@@ -276,7 +276,7 @@ export async function toArray<T>(source: Source<T>): Promise<Awaited<T>[]> {
 
 /** Consume in delivery order without collecting results. Each callback is awaited. */
 export async function forEach<T>(
-	source: Source<T>,
+	source: IterSource<T>,
 	visit: (value: Awaited<T>, index: number) => unknown,
 ): Promise<void> {
 	if (typeof visit !== 'function') throw new TypeError('iter: visit must be a function')
@@ -289,7 +289,7 @@ export async function forEach<T>(
  * Returns undefined if no match. A matching undefined value has the same result.
  */
 export async function find<T>(
-	source: Source<T>,
+	source: IterSource<T>,
 	predicate: (value: Awaited<T>, index: number) => boolean | PromiseLike<boolean>,
 ): Promise<Awaited<T> | undefined> {
 	if (typeof predicate !== 'function') throw new TypeError('iter: predicate must be a function')
@@ -302,7 +302,7 @@ export async function find<T>(
 
 /** True on the first match, including a matching undefined value. Empty source: false. */
 export async function some<T>(
-	source: Source<T>,
+	source: IterSource<T>,
 	predicate: (value: Awaited<T>, index: number) => boolean | PromiseLike<boolean>,
 ): Promise<boolean> {
 	if (typeof predicate !== 'function') throw new TypeError('iter: predicate must be a function')
@@ -315,7 +315,7 @@ export async function some<T>(
 
 /** False on the first non-match; close and drain upstream. Empty source: true. */
 export async function every<T>(
-	source: Source<T>,
+	source: IterSource<T>,
 	predicate: (value: Awaited<T>, index: number) => boolean | PromiseLike<boolean>,
 ): Promise<boolean> {
 	if (typeof predicate !== 'function') throw new TypeError('iter: predicate must be a function')
@@ -328,7 +328,7 @@ export async function every<T>(
 
 /** Sequential reduction in delivery order. An explicit initial value also defines the empty result. */
 export async function reduce<T, R>(
-	source: Source<T>,
+	source: IterSource<T>,
 	reducer: (
 		accumulator: Awaited<R>,
 		value: Awaited<T>,

@@ -32,6 +32,11 @@ export default defineConfig({
 			priority: 30,
 		},
 		{
+			name: 'validation',
+			match: ['valibot'],
+			priority: 34,
+		},
+		{
 			name: 'backend',
 			match: [
 				/^@discordjs\//,
@@ -47,8 +52,6 @@ export default defineConfig({
 				'graphql-yoga',
 				'nanoid',
 				'qrcode',
-				'tinybase',
-				'valibot',
 				'wretch',
 			],
 			priority: 40,

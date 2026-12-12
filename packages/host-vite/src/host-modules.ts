@@ -52,7 +52,7 @@ export function createHostModuleClassifier() {
 				}
 			})
 		},
-		clear() {
+		clear(): void {
 			fileCache.clear()
 			packageCache.clear()
 		},

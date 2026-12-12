@@ -116,14 +116,14 @@ it('delivers a native libSQL HTTP application through independent standalone and
 			join(source, 'build.mjs'),
 			`
 import {build} from 'vite-plus/pack';
-import {pluxel} from '@pluxel/rolldown';
+import {pluxelApplication} from '@pluxel/rolldown';
 import {createDistributionManifest} from '@pluxel/rolldown/distribution';
 import {cp} from 'node:fs/promises';
 for (const delivery of ['standalone', 'modules']) {
  const options = delivery === 'standalone'
   ? {delivery,variant:'headless',residualDependencies:{packages:['@libsql/client']}}
   : {delivery,variant:'headless'};
- await build({entry:'app.ts',outDir:delivery,plugins:[pluxel(options)],config:false});
+ await build({entry:'app.ts',outDir:delivery,plugins:[pluxelApplication(options)],config:false});
  await cp('public',delivery+'/public',{recursive:true});
  await cp('start.mjs',delivery+'/start.mjs');
  await createDistributionManifest(delivery);

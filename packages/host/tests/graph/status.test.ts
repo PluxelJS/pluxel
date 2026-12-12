@@ -106,7 +106,7 @@ describe('Host exact node status', () => {
 			runningNodeKeys: new Set([key]),
 			sessionIntents: new Map([[key, { address, intent: 'run' }]]),
 			desiredControl: new Map([[key, { address, activationReason: 'session' }]]),
-			lifecycleIssues: [{ plugin: address, kind: 'drain-failed', message: 'cleanup failed' }],
+			lifecycleIssues: [{ plugin: address, kind: 'drain_failed', message: 'cleanup failed' }],
 		}
 		const statuses = hostPluginStatusOverviewFromView(view).statuses
 		for (const status of statuses)

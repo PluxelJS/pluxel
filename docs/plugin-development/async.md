@@ -14,7 +14,7 @@ description: 轻量、零运行时依赖的并发控制、请求合并（Singlef
 | **`iter`**                 | 流式数据管道     | 支持带窗口缓冲、批量聚合（Batch）的 AsyncIterable 处理管道     |
 | **`retry`**                | 指数退避重试     | 网络瞬态波动时自动按步长或抖动重试，支持 AbortSignal 取消      |
 | **`wait`**                 | 可取消等待与轮询 | 优雅实现延时等待、条件轮询与信号超时监听                       |
-| **`grfn`**                 | 有向无环图执行器 | 将多个包含先后依赖的异步任务编译为高性能并发执行流             |
+| **`graph`**                | 有向无环图执行器 | 将多个包含先后依赖的异步任务编译为高性能并发执行流             |
 
 ## 实现前确定任务契约
 
@@ -35,7 +35,7 @@ const sf = singleflight()
 
 async function getArticle(id: string) {
 	// 若同一文章正在拉取中，后续调用会直接等待已有 Promise 完成并共享其结果
-	return sf.do(id, async () => {
+	return sf.run(id, async () => {
 		return fetchRemoteArticle(id)
 	})
 }

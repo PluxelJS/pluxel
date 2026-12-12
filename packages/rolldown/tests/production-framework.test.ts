@@ -10,8 +10,8 @@ import { expect, it } from 'vitest'
 const { version: coreVersion } = JSON.parse(
 	await readFile(new URL('../../core/package.json', import.meta.url), 'utf8'),
 ) as { version: string }
-const { version: servicesVersion } = JSON.parse(
-	await readFile(new URL('../../services/package.json', import.meta.url), 'utf8'),
+const { version: commandsVersion } = JSON.parse(
+	await readFile(new URL('../../commands/package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 
 it('relocates an explicit native residual and its runtime-only data under the Pluxel namespace', async () => {
@@ -61,7 +61,7 @@ it('relocates an explicit native residual and its runtime-only data under the Pl
 			join(root, 'app.ts'),
 			`import {createRequire} from 'node:module';
 import {BasePlugin,Plugin} from '@pluxel/core';
-import {defineHostApplication} from '@pluxel/host';
+import {plugin, defineHostApplication} from '@pluxel/host';
 import * as v from 'valibot';
 @Plugin()
 class Probe extends BasePlugin {
@@ -69,7 +69,7 @@ class Probe extends BasePlugin {
  protected init(){if(this.config.answer!==42) throw new Error('Standalone config was lost'); console.log('STANDALONE_CONFIG_AND_AUTOSTART_OK')}
 }
 export default defineHostApplication(() => ({
- plugins:[{plugin:Probe,autoStart:true,config:{answer:42}}],
+ plugins:[plugin(Probe, {autoStart:true,config:{answer:42}})],
  sources:[],
  policy:{execution:{startTimeoutMs:12345}},
  async prepare({host}) {
@@ -84,7 +84,7 @@ export default defineHostApplication(() => ({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({delivery:'standalone',variant:'headless',lint:false,residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({delivery:'standalone',variant:'headless',residualDependencies:{fullTrace:['@pluxel/native-fixture']}})],config:false})`,
 		)
 		const entry = join(root, 'app.ts')
 		const appSource = await readFile(entry, 'utf8')
@@ -155,19 +155,19 @@ it('preserves native modules and shared framework identity with installed module
 			join(root, 'mutable/node_modules/@pluxel/core/wrong.mjs'),
 			'throw new Error("WRONG_CORE_COPY")',
 		)
-		await mkdir(join(root, 'mutable/node_modules/@pluxel/services'), { recursive: true })
+		await mkdir(join(root, 'mutable/node_modules/@pluxel/commands'), { recursive: true })
 		await writeFile(
-			join(root, 'mutable/node_modules/@pluxel/services/package.json'),
+			join(root, 'mutable/node_modules/@pluxel/commands/package.json'),
 			JSON.stringify({
-				name: '@pluxel/services',
-				version: servicesVersion,
+				name: '@pluxel/commands',
+				version: commandsVersion,
 				type: 'module',
-				exports: { './commands': './wrong.mjs' },
+				exports: { './pluxel': './wrong.mjs' },
 			}),
 		)
 		await writeFile(
-			join(root, 'mutable/node_modules/@pluxel/services/wrong.mjs'),
-			'throw new Error("WRONG_SERVICE_COPY")',
+			join(root, 'mutable/node_modules/@pluxel/commands/wrong.mjs'),
+			'throw new Error("WRONG_COMMANDS_COPY")',
 		)
 		await writeFile(
 			join(root, 'mutable/node_modules/installed/package.json'),
@@ -185,8 +185,8 @@ it('preserves native modules and shared framework identity with installed module
 			`
 import {BasePlugin,Plugin} from '@pluxel/core';
 import {__setPluginDefinition} from '@pluxel/core/toolchain';
-import {Commands} from '@pluxel/services/commands';
-class Dynamic extends BasePlugin { init(){ if (!Array.isArray(this.ctx.service(Commands).list())) throw new Error('MISSING_COMMANDS'); if (Commands !== globalThis.__frameworkCommands) throw new Error('COMMANDS_IDENTITY_MISMATCH'); process.stdout.write('DYNAMIC_STARTED\\n') } }
+import {Commands} from '@pluxel/commands/pluxel';
+class Dynamic extends BasePlugin { init(){ if (!Array.isArray(this.ctx.service(Commands).snapshot().descriptors)) throw new Error('MISSING_COMMANDS'); if (Commands !== globalThis.__frameworkCommands) throw new Error('COMMANDS_IDENTITY_MISMATCH'); process.stdout.write('DYNAMIC_STARTED\\n') } }
 Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:3,kind:'plugin',definition:${JSON.stringify(address.definition)}}); export {Dynamic};
 `,
 		)
@@ -194,8 +194,8 @@ Plugin()(Dynamic); __setPluginDefinition(Dynamic,{abiVersion:3,kind:'plugin',def
 		await writeFile(join(root, 'task.ts'), 'export default (value: number) => value * 2')
 		await writeFile(
 			join(root, 'app.ts'),
-			`import {Commands} from '@pluxel/services/commands';
-import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
+			`import { Commands, commands } from '@pluxel/commands/pluxel';
+import { elysia } from '@pluxel/services/elysia'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
 import {BasePlugin,Plugin} from '@pluxel/core';
 import {Workers,defineWorkerTask} from '@pluxel/services/workers';
 import {resolve} from 'node:path';
@@ -209,12 +209,12 @@ class FrozenWorker extends BasePlugin {
   process.stdout.write('FROZEN_WORKER_OK\\n');
  }
 }
-import {defineHostApplication} from '@pluxel/host';
+import {defineHostApplication,plugin} from '@pluxel/host';
 export default defineHostApplication(startup => {
  const directories = (startup.env.SOURCE_DIRECTORIES ?? '').split(',').filter(Boolean)
  return {
   name:'production-bridge',
-  plugins:[{plugin:FrozenWorker,autoStart:true}],
+  plugins:[plugin(FrozenWorker,{autoStart:true})],
   sources:directories.map(directory => ({directory:resolve(startup.root,directory),include:['*.mjs']})),
   pluginNodes:[{definition:${JSON.stringify(address.definition)},autoStart:true}],
   prepare:()=>{globalThis.__frameworkCommands=Commands},
@@ -228,8 +228,8 @@ export default defineHostApplication(startup => {
 			buildScript,
 			`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+await build({cwd:${JSON.stringify(root)},entry:'app.ts',minify:false,plugins:[pluxelApplication({delivery:'modules',variant:'headless'})],config:false});
 `,
 		)
 		await promisify(execFile)(
@@ -289,7 +289,7 @@ it('preserves standalone handler and listener startup failures when Host cleanup
 		)
 		await writeFile(
 			join(root, 'app.ts'),
-			`import {defineHostApplication} from '@pluxel/host';
+			`import {defineHostApplication,plugin} from '@pluxel/host';
 import {resolveHostEnv} from '@pluxel/host/environment';
 import {elysia,createElysiaHandler} from '@pluxel/services/elysia';
 import {listenElysia} from '@pluxel/services/elysia/node';
@@ -306,7 +306,7 @@ export default defineHostApplication(startup=>({
 		const buildScript = join(root, 'build.mts')
 		await writeFile(
 			buildScript,
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxel({variant:'headless',lint:false})],config:false})`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'app.ts',plugins:[pluxelApplication({variant:'headless'})],config:false})`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -325,7 +325,7 @@ const errors=error=>error instanceof AggregateError?error.errors.flatMap(errors)
 await assert.rejects(import(${JSON.stringify(pathToFileURL(join(root, 'dist/app.mjs')).href)}),error=>{
  assert(error instanceof AggregateError,error.stack);
  assert.equal(error.cause,error.errors[0]);
- ${listener ? "assert(errors(error).some(error=>error.code==='EADDRINUSE'))" : "const missing=errors(error).find(error=>error.code==='CONTEXT_SERVICE_MISSING'); assert(missing); assert.equal(missing.name,'ContextServiceMissingError')"};
+ ${listener ? "assert(errors(error).some(error=>error.code==='EADDRINUSE'))" : "const missing=errors(error).find(error=>error.code==='context_service_missing'); assert(missing); assert.equal(missing.name,'ContextServiceMissingError')"};
  assert(errors(error).some(error=>error.message==='STANDALONE_CLEANUP_PROBE'));
  return true;
 });

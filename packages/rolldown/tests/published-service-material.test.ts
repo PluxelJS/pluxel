@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pluginDefinitionIndexKey, type PluginDefinitionAddress } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	encodeControlData,
 	parsePluginControlManifest,
 	parseControlCatalog,
@@ -15,8 +16,8 @@ import {
 import { createFixture } from 'fs-fixture'
 import { expect, it } from 'vitest'
 import {
-	collectBundledServiceMaterials,
-	mergeBundledServiceMaterials,
+	collectBundledControlMaterials,
+	mergeBundledControlMaterials,
 } from '../src/control/dependencies'
 import * as controlContracts from '../src/control/manifest'
 import { lowerServiceModule } from '../src/service-semantics'
@@ -38,11 +39,12 @@ const sha256 = (content: string | Uint8Array): string =>
 function sealMaterial(
 	files: Record<string, string>,
 	services: readonly ServiceControlManifestEntry[],
+	definitions: PluginControlManifest['definitions'] = [],
 ): Material {
 	const unsigned: Omit<PluginControlManifest, 'snapshot'> = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'typescript@published-service-fixture',
-		definitions: [],
+		definitions,
 		services,
 		files: Object.entries(files)
 			.filter(([path]) => path !== 'manifest.json')
@@ -101,7 +103,7 @@ export declare const Clock: ServiceDefinition<ClockInstance, ${JSON.stringify(ac
 }
 
 function publishedFiles(material: Material): Record<string, string> {
-	const access = material.manifest.services[0]!.access
+	const access = material.manifest.services[0]?.access ?? 'owner'
 	return {
 		'package.json': JSON.stringify({ name: 'published-service-consumer', type: 'module' }),
 		'entry.ts': '',
@@ -259,7 +261,7 @@ it.each(['snapshot', 'integrity', 'provider'] as const)(
 					: 'Control entry is not the deterministic provider emitter output: index.mjs'
 		await expect(lowerPublishedRef(fixture.path, true)).rejects.toThrow(diagnostic)
 		await expect(
-			collectBundledServiceMaterials([resolve(fixture.path, packagePath, 'dist/index.mjs')]),
+			collectBundledControlMaterials([resolve(fixture.path, packagePath, 'dist/index.mjs')]),
 		).rejects.toThrow(diagnostic)
 	},
 )
@@ -279,7 +281,7 @@ it('carries each bundled published service contract and its complete declaration
 	const material = materialFor()
 	await using fixture = await createFixture(publishedFiles(material))
 	const packageRoot = resolve(fixture.path, packagePath)
-	const collected = await collectBundledServiceMaterials([
+	const collected = await collectBundledControlMaterials([
 		'node:crypto',
 		'\0virtual:service',
 		resolve(packageRoot, 'dist/index.mjs'),
@@ -288,7 +290,7 @@ it('carries each bundled published service contract and its complete declaration
 	expect(collected).toHaveLength(1)
 	expect(collected[0]!.manifest).toEqual(material.manifest)
 	expect(collected[0]!.files).toEqual(material.files)
-	const merged = await mergeBundledServiceMaterials(undefined, collected)
+	const merged = await mergeBundledControlMaterials(undefined, collected)
 	expect(merged).toBeDefined()
 	const result = merged!
 	expect(verifyPluginControlMaterialSync(result.manifest, result.files, sha256)).toEqual(
@@ -338,12 +340,12 @@ it('preserves existing application services and dependency contracts when their 
 	}
 	const base = materialFor('root', applicationDefinition)
 	await using fixture = await createFixture(publishedFiles(material))
-	const dependencies = await collectBundledServiceMaterials([
+	const dependencies = await collectBundledControlMaterials([
 		resolve(fixture.path, packagePath, 'dist/index.mjs'),
 	])
-	const merged = await mergeBundledServiceMaterials(
+	const merged = await mergeBundledControlMaterials(
 		{
-			format: 3,
+			format: base.manifest.format,
 			snapshot: base.manifest.snapshot,
 			manifest: base.manifest,
 			files: base.files,
@@ -375,4 +377,62 @@ it('preserves existing application services and dependency contracts when their 
 	expect(result.files['index.d.mts']).toContain(base.files['index.d.mts'])
 	expect(result.files['index.mjs']).toContain(material.manifest.services[0]!.contract)
 	expect(result.files['index.mjs']).toContain(base.manifest.services[0]!.contract)
+})
+
+it('carries only proven native Plugin bindings and preserves their contracts across control export collisions', async () => {
+	const plugins = ['Clock', 'OtherClock'].map<PluginControlManifest['definitions'][number]>(
+		(exportName) => ({
+			definition: { ...definition, exportName },
+			module: 'index.mjs',
+			exportName,
+			contracts: { instance: `sha256:${sha256(exportName)}`, config: null },
+			source: 'dist/native.d.mts',
+		}),
+	)
+	const material = sealMaterial(
+		{
+			'index.mjs': renderPluginDescriptors(
+				plugins.map((entry) => ({
+					exportName: entry.exportName,
+					descriptor: { format: 2, definition: entry.definition, contracts: entry.contracts },
+				})),
+			),
+			'index.d.mts':
+				'export declare const Clock: unknown\nexport declare const OtherClock: unknown\n',
+		},
+		[],
+		plugins,
+	)
+	await using fixture = await createFixture(publishedFiles(material))
+	const module = resolve(fixture.path, packagePath, 'dist/native.mjs')
+	expect(await collectBundledControlMaterials([module])).toEqual([])
+	const dependencies = await collectBundledControlMaterials(
+		[module],
+		new Map([[module, new Set([pluginDefinitionIndexKey(definition)])]]),
+	)
+	const base = materialFor('root', {
+		entry: { kind: 'source-entry', sourceSpace: 'app', path: 'clock.ts' },
+		exportName: 'Clock',
+	})
+	const merged = (await mergeBundledControlMaterials(
+		{
+			format: base.manifest.format,
+			snapshot: base.manifest.snapshot,
+			manifest: base.manifest,
+			files: base.files,
+			inputs: {},
+			definitionInputs: {},
+		},
+		dependencies,
+	))!
+	expect(verifyPluginControlMaterialSync(merged.manifest, merged.files, sha256)).toEqual(
+		merged.manifest,
+	)
+	const [plugin] = merged.manifest.definitions
+	expect(merged.manifest.definitions).toEqual([
+		{ ...plugins[0], exportName: expect.stringMatching(/^Plugin_/) },
+	])
+	expect(merged.manifest.services).toEqual(base.manifest.services)
+	expect(merged.files['index.d.mts']).toContain(`export { Clock as ${plugin!.exportName} }`)
+	expect(merged.files['index.mjs']).not.toContain('OtherClock')
 })

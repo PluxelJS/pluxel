@@ -1,4 +1,4 @@
-export const EFFECTS_PART_PATH = Symbol('pluxel:effects:part-path')
+export const EFFECTS_PART_PATH: unique symbol = Symbol('pluxel:effects:part-path')
 
 type PartPathCarrier = Error & { partPath?: unknown; cause?: unknown }
 

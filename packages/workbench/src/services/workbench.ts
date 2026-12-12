@@ -6,10 +6,12 @@ import {
 } from '@pluxel/services/management/product'
 import type {
 	AnyWorkbenchDefinition,
+	WorkbenchEntryLink,
+	WorkbenchPublication,
 	WorkbenchPublishBindings,
 	WorkbenchPrincipal,
 } from '../workbench/definition.ts'
-import type { WorkbenchSessionApi, WorkbenchEntryLink } from '../workbench/client-protocol.ts'
+import type { WorkbenchSessionApi } from '../workbench/client-protocol.ts'
 import {
 	WorkbenchArtifactService,
 	type WorkbenchArtifactLookup,
@@ -45,7 +47,7 @@ export class WorkbenchBackend {
 
 	constructor(
 		root: Context,
-		private readonly options: WorkbenchInstallOptions,
+		private readonly options: WorkbenchServiceOptions,
 		registryArtifacts?: WorkbenchArtifactLookup,
 		registryContent?: WorkbenchContentArtifactLookup,
 	) {
@@ -87,7 +89,7 @@ export class WorkbenchBackend {
 		owner: Context,
 		definition: Definition,
 		...bindings: WorkbenchPublishBindings<Definition>
-	) {
+	): WorkbenchPublication<Definition> {
 		return this.registry.publish(owner, definition, ...bindings)
 	}
 
@@ -135,7 +137,7 @@ export class WorkbenchBackend {
 	}
 }
 
-export type WorkbenchInstallOptions = Readonly<{
+export type WorkbenchServiceOptions = Readonly<{
 	product?: ProductDescriptor | null
 	artifacts?: Readonly<{ root?: string }>
 	/** Used once when the browser workspace has no sidebar preference. Users may remove every shortcut. */

@@ -1,4 +1,4 @@
-name: Core Benchmarks
+name: Core and Host Benchmarks
 
 on:
   push:
@@ -15,6 +15,13 @@ on:
       - '!packages/context/**/*.spec.*'
       - '!packages/core/**/*.md'
       - '!packages/context/**/*.md'
+      - 'packages/host/src/**'
+      - '!packages/host/**/*.md'
+      - 'packages/host/bench/config-persistence.mjs'
+      - 'packages/host/package.json'
+      - 'packages/host/tsdown.config.ts'
+      - 'scripts/host-config-bench-compare.mjs'
+      - 'scripts/benchmark-report.mjs'
       - 'scripts/core-bench-compare.sh'
       - 'mise.toml'
       - 'pnpm-lock.yaml'
@@ -33,6 +40,13 @@ on:
       - '!packages/context/**/*.spec.*'
       - '!packages/core/**/*.md'
       - '!packages/context/**/*.md'
+      - 'packages/host/src/**'
+      - '!packages/host/**/*.md'
+      - 'packages/host/bench/config-persistence.mjs'
+      - 'packages/host/package.json'
+      - 'packages/host/tsdown.config.ts'
+      - 'scripts/host-config-bench-compare.mjs'
+      - 'scripts/benchmark-report.mjs'
       - 'scripts/core-bench-compare.sh'
       - 'mise.toml'
       - 'pnpm-lock.yaml'
@@ -45,12 +59,12 @@ on:
         type: string
         required: false
       fail_on_regression:
-        description: 'Fail workflow when regression exceeds tolerance'
+        description: 'Fail workflow when a reliable Core lifecycle regression exceeds tolerance'
         type: boolean
         default: false
 
 env:
-  BENCH_TOLERANCE: '5'
+  PLUXEL_BENCH_TOLERANCE: '5'
   PNPM_CONFIG_PM_ON_FAIL: 'ignore'
 
 concurrency:
@@ -107,13 +121,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-files-v3-
 
-      - name: Run base/head benchmark comparison
+      - name: Compare Core lifecycle and Host config persistence
         id: benchmark
         env:
           PLUXEL_BENCH_COMPARE_BASE: ${{ env.BASE_REF }}
           PLUXEL_BENCH_COMPARE_HEAD: ${{ env.HEAD_REF }}
           PLUXEL_BENCH_DEFAULT_BRANCH: ${{ env.DEFAULT_BRANCH }}
-          PLUXEL_BENCH_TOLERANCE: ${{ env.BENCH_TOLERANCE }}
           PLUXEL_BENCH_STRICT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fail_on_regression == 'true' && '1' || '0' }}
         # The comparison installs each revision before loading its build configuration.
         run: scripts/core-bench-compare.sh
@@ -129,7 +142,7 @@ jobs:
 
       - name: Upload benchmark artifacts
         if: always() && steps.benchmark.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: core-bench-run-${{ github.run_id }}
           path: |
@@ -141,49 +154,41 @@ jobs:
             .bench-results/core/head/plugin-lifecycle.md
             .bench-results/core/head/install.log
             .bench-results/core/head/bench.log
+            .bench-results/core/host-config.json
+            .bench-results/core/host-config.md
           include-hidden-files: true
           if-no-files-found: error
 
-      - name: Report benchmark results
+      - name: Summarize benchmark results
+        id: report
         if: always() && steps.benchmark.outcome != 'skipped'
-        uses: actions/github-script@v9
         env:
-          BASE_REF: ${{ env.BASE_REF }}
-          HEAD_REF: ${{ env.HEAD_REF }}
           BENCHMARK_OUTCOME: ${{ steps.benchmark.outcome }}
+        run: |
+          node scripts/benchmark-report.mjs > "$RUNNER_TEMP/benchmark-summary.md"
+          cat "$RUNNER_TEMP/benchmark-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Forks receive the same job summary. Only same-repository PRs can update the comment.
+      - name: Update benchmark comment
+        if: always() && steps.report.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v9.0.0
         with:
           script: |
-            const fs = require('fs')
-            const path = require('path')
+            const { readFileSync } = require('node:fs')
+            const { join } = require('node:path')
             const marker = '<!-- pluxel-core-bench -->'
-            const reportPath = path.join(process.cwd(), '.bench-results/core/head/plugin-lifecycle.md')
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
-            let body = fs.existsSync(reportPath)
-              ? fs.readFileSync(reportPath, 'utf8')
-              : `Benchmark ${process.env.BENCHMARK_OUTCOME}: comparison stopped before the head report was generated. See [run logs and partial benchmark artifacts](${runUrl}) for the failing stage.`
-            body = [
-              marker,
-              `Same runner: base \`${process.env.BASE_REF}\` -> head \`${process.env.HEAD_REF}\`.`,
-              '',
-              body,
-            ].join('\n')
-            await core.summary.addRaw(body).write()
-
-            // Fork pull requests have read-only tokens. Their report remains available in the
-            // job summary and artifacts without moving benchmark code into a trusted trigger.
-            const pullRequest = context.payload.pull_request
-            if (!pullRequest || pullRequest.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`) return
-
+            const body = marker + '\n\n' + readFileSync(join(process.env.RUNNER_TEMP, 'benchmark-summary.md'), 'utf8')
             const { owner, repo } = context.repo
             const issue_number = context.issue.number
             try {
-              const comments = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 })
-              const existing = comments.data.find((comment) => comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker))
-              if (existing) {
-                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body })
-              } else {
-                await github.rest.issues.createComment({ owner, repo, issue_number, body })
+              for await (const { data } of github.paginate.iterator(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 })) {
+                const existing = data.find((comment) => comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker))
+                if (existing) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body })
+                  return
+                }
               }
+              await github.rest.issues.createComment({ owner, repo, issue_number, body })
             } catch (error) {
               // Dependabot and repository policy may restrict even a same-repository token.
               // Comment permission does not determine whether the benchmark passed.

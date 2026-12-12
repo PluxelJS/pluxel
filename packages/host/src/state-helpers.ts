@@ -5,18 +5,18 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { HostStateDraft, HostStateSnapshot } from './policy'
+import type { HostGraphPolicyDraft, HostGraphPolicySnapshot } from './policy'
 
-export type HostStateReadIndex = Readonly<{
+export type HostGraphPolicyIndex = Readonly<{
 	autoStartKeys: ReadonlySet<string>
 	forkIdsByDefinition: ReadonlyMap<string, readonly string[]>
 	forkNodeKeys: ReadonlySet<string>
 }>
 
-const readIndexes = new WeakMap<HostStateSnapshot, HostStateReadIndex>()
+const readIndexes = new WeakMap<HostGraphPolicySnapshot, HostGraphPolicyIndex>()
 
 /** Builds immutable-state lookup indexes once per published snapshot identity. */
-export function hostStateReadIndex(state: HostStateSnapshot): HostStateReadIndex {
+export function indexHostGraphPolicy(state: HostGraphPolicySnapshot): HostGraphPolicyIndex {
 	const cached = readIndexes.get(state)
 	if (cached) return cached
 	const forkIdsByDefinition = new Map<string, string[]>()
@@ -27,7 +27,7 @@ export function hostStateReadIndex(state: HostStateSnapshot): HostStateReadIndex
 		ids.push(node.forkId)
 		forkIdsByDefinition.set(key, ids)
 	}
-	const index: HostStateReadIndex = Object.freeze({
+	const index: HostGraphPolicyIndex = Object.freeze({
 		autoStartKeys: new Set(state.autoStart.map(pluginNodeIndexKey)),
 		forkIdsByDefinition,
 		forkNodeKeys: new Set(state.forks.map(pluginNodeIndexKey)),
@@ -37,14 +37,14 @@ export function hostStateReadIndex(state: HostStateSnapshot): HostStateReadIndex
 }
 
 export function isPluginAutoStartEnabled(
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	node: PluginNodeAddress,
 ): boolean {
-	return hostStateReadIndex(state).autoStartKeys.has(pluginNodeIndexKey(node))
+	return indexHostGraphPolicy(state).autoStartKeys.has(pluginNodeIndexKey(node))
 }
 
 export function setPluginAutoStart(
-	draft: HostStateDraft,
+	draft: HostGraphPolicyDraft,
 	node: PluginNodeAddress,
 	autoStart: boolean,
 ): void {
@@ -57,7 +57,7 @@ export function setPluginAutoStart(
 }
 
 export function setPluginsAutoStart(
-	draft: HostStateDraft,
+	draft: HostGraphPolicyDraft,
 	nodes: Iterable<PluginNodeAddress>,
 	autoStart: boolean,
 ): void {
@@ -65,7 +65,7 @@ export function setPluginsAutoStart(
 }
 
 export function replaceAutoStartPlugins(
-	draft: HostStateDraft,
+	draft: HostGraphPolicyDraft,
 	nodes: Iterable<PluginNodeAddress>,
 ): void {
 	draft.autoStart.length = 0
@@ -73,10 +73,10 @@ export function replaceAutoStartPlugins(
 }
 
 export function listForkIds(
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	definition: PluginDefinitionAddress,
 ): readonly string[] {
 	return (
-		hostStateReadIndex(state).forkIdsByDefinition.get(pluginDefinitionIndexKey(definition)) ?? []
+		indexHostGraphPolicy(state).forkIdsByDefinition.get(pluginDefinitionIndexKey(definition)) ?? []
 	)
 }

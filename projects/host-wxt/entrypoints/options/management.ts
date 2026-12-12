@@ -1,6 +1,7 @@
-import { pluginDefinitionIndexKey } from '@pluxel/core'
-import type { HostConfigMutation, HostPluginConfigResult } from '@pluxel/host/embedded'
-import { extractFormFields, type Schema } from 'valibot-form'
+import { pluginDefinitionIndexKey, type PluginConfigChange } from '@pluxel/core'
+
+import type { HostPluginConfigResult } from '@pluxel/host/embedded'
+import { extractFormFields, type FormSchema } from 'valibot-form'
 import { readRuleStates, withHost } from '../../src/application'
 import type { RuleKey } from '../../src/rules'
 
@@ -19,7 +20,7 @@ function configError(result: Extract<HostPluginConfigResult, { ok: false }>) {
 	return new Error(result.message)
 }
 
-function isValibotSchema(schema: unknown): schema is Schema {
+function isValibotSchema(schema: unknown): schema is FormSchema {
 	return (
 		typeof schema === 'object' && schema !== null && 'kind' in schema && schema.kind === 'schema'
 	)
@@ -56,7 +57,7 @@ export async function readRules() {
 export type RuleView = Awaited<ReturnType<typeof readRules>>[number]
 export type RuleForm = NonNullable<RuleView['form']>
 
-export function writeRuleConfig(key: RuleKey, revision: string, change?: HostConfigMutation) {
+export function writeRuleConfig(key: RuleKey, revision: string, change?: PluginConfigChange) {
 	return withHost(async (host, rules) => {
 		const node = rules[key].nodeAddress()
 		const options = { expectedManagedRevision: revision }

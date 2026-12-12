@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { build, type TsdownBundle } from 'vite-plus/pack'
-import { runWithTsdown } from '../src/cli/tsdown-runner'
+import { build, type TsdownBundle, type TsdownPlugin, type UserConfig } from 'vite-plus/pack'
+import { runWithTsdown } from '../src/tsdown/runner'
 
 vi.mock('vite-plus/pack', async (importOriginal) => ({
 	...(await importOriginal<typeof import('vite-plus/pack')>()),
@@ -74,9 +74,14 @@ it('leaves native watch controls and success hooks with the CLI process', async 
 	const close = vi.fn()
 	const restart = vi.fn()
 	const hook = vi.fn()
-	vi.mocked(build).mockResolvedValue({
-		bundles: [{ config: {}, [Symbol.asyncDispose]: dispose }] as unknown as TsdownBundle[],
-		watch: { close, restart },
+	const native: UserConfig = {}
+	vi.mocked(build).mockImplementationOnce(async (inline = {}) => {
+		const [bridge] = inline.plugins as TsdownPlugin[]
+		await bridge!.tsdownConfig!(native, inline)
+		return {
+			bundles: [{ config: {}, [Symbol.asyncDispose]: dispose }] as unknown as TsdownBundle[],
+			watch: { close, restart },
+		}
 	})
 	await runWithTsdown({
 		context: {
@@ -88,9 +93,8 @@ it('leaves native watch controls and success hooks with the CLI process', async 
 		log: () => {},
 		onSuccess: hook,
 	})
-	expect(build).toHaveBeenLastCalledWith(
-		expect.objectContaining({ watch: true, onSuccess: expect.any(Function) }),
-	)
+	expect(build).toHaveBeenLastCalledWith(expect.objectContaining({ watch: true }))
+	expect(native.onSuccess).toBeTypeOf('function')
 	expect(hook).not.toHaveBeenCalled()
 	expect(dispose).not.toHaveBeenCalled()
 	expect(close).not.toHaveBeenCalled()

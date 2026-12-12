@@ -4,15 +4,19 @@ Rolldown 拥有 Plugin 源码分析、lowering ABI、静态查询和插件包构
 
 ## Offline plugin inspection
 
-`@pluxel/agent-sdk/source` 发布 `inspectPlugin`、`listPlugins`、`inspectFile`、`inspectProject` 普通函数，实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果，并在调用内释放资源；查询间无共享 watcher、队列或索引，取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
+`@pluxel/agent-sdk` 的源码查询实现与类型由 Rolldown `inspect/` 拥有。每次调用建立有界读取快照，复核文件后返回冻结结果。取消统一为 `InspectionError`。公开用法见[源码查询](../docs/development/inspection.md)。
 
-源码发现沿显式 source-spaces 中的静态 import 图查定义，动态来源保留 gaps。结果注明 current-disk/query-process/runtimeMatch: unverified；Host 的 committed catalog 和生成控制材料各由运行面维护。
+`findPluginSources` 与 CLI `pluxel agent find-plugin-sources` 共享一次定向查询。包使用编译器的公开入口，包内目录再按声明的真实路径筛选。应用目录按给定源码根与映射批量分析作者源码，可发现尚未导入的声明。默认内建 `app` 空间使用观察根，当实际发现的应用内声明属于嵌套包时，要求调用方选择源码根或提供应用入口。显式应用可拥有跨包源码。CLI 对源码地址显示所选根目录，`--json` 与 SDK 返回同一结构。
+
+条目将绝对观察根与显式应用选择放在 `context` 中，额外的 source-space 各自记录实际根目录。`inspectPlugin(row)` 用它重建查询并核对物理声明，序列化后的条目与当前进程内条目用法一致。具体声明返回普通默认节点地址，抽象 token 返回 `nodeAddress: null`。已配置的 fork 来自部署文件，运行实例采用的节点由 Host 报告。
+
+`listPlugins` 适合分页查询工作区，指定应用时沿 source-spaces 中的静态 import 图查定义，动态来源保留 gaps。源码位置和地址描述查询进程观察到的磁盘，运行实例接纳的定义由 Host catalog 确定。
 
 构建与查询共用以下分析入口：
 
-- `pluginSemanticsPlugin.ts`：`analyzeSemanticModule` 生成 definition、direct dependency、Part/mount 和源码范围，`lowerModule` 生成注入代码。
-- `configSourcePlugin.ts`：`extractConfigDeclarationFacts` 校验声明并确定 field/schema 范围，构建再 render/normalize。
-- `staticConfigEnvironment.ts` 解析 application factory、shadowing、binding helper 和 mapping。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
+- [`compiler/semantics.ts`](../packages/rolldown/src/compiler/semantics.ts) 的 `analyzeSemanticModule` 生成 definition、direct dependency、Part/mount 和源码范围，`lowerModule` 生成注入代码。
+- [`compiler/config-schema.ts`](../packages/rolldown/src/compiler/config-schema.ts) 的 `extractConfigDeclarationFacts` 校验声明并确定 field/schema 范围，构建时生成运行时元数据。
+- [`compiler/deploy-env/analyze.ts`](../packages/rolldown/src/compiler/deploy-env/analyze.ts) 解析 application factory、shadowing、binding helper 和 mapping。构建以原始表达式及引用出处解析目标路径，再用 `projectRawInput` 投影 transport。
 - Workbench 源码查询沿当前插件的 `publish` 追踪定义与条目。查询结果属于作者源码，实际被绑定的节点由 Workbench 在消费方发布时校验。见[查询 Workbench 入口](../docs/development/inspection.md#workbench-entries)。
 
 有 application 的查询在单次调用中固定 root/entry/sourceSpaces。package target 按该 entry 的上下文解析；source target 按正式 package、最具体 source root、native realpath/containment 选择。无 application 时 workspace 包优先。同 canonical definition 的物理来源冲突使查询失败；离线 resolver 不运行 Vite/custom hooks，定向 source-entry 查询也不扩张 plugins/file 的 workspace 发现范围。
@@ -39,11 +43,11 @@ OXC 对未安装包/相对文件返回正常未命中；已发现物理包时，
 
 ## Database migrations
 
-`pluxel database generate` 从 `defineDatabase` 的导入来源确定 `postgresql` 或 `sqlite`，在临时目录运行对应的 Drizzle Kit。SQL、journal 和 snapshots 属于 Drizzle，Pluxel 清单只记录 lineage。校验器检查 journal 方言、SQL 文件覆盖和时间戳顺序。PG 根据 snapshot 调整生成的外键、枚举和序列的默认 schema 限定名，保留字面量、注释与已发布历史。SQLite 保留 Kit 输出。
+`pluxel database generate` 从 `definePgDatabase` 或 `defineSqliteDatabase` 的导入确定 `postgresql` 或 `sqlite`，在临时目录运行对应的 Drizzle Kit。SQL、journal 和 snapshots 属于 Drizzle，Pluxel 清单只记录 lineage。校验器检查 journal 方言、SQL 文件覆盖和时间戳顺序。PG 根据 snapshot 调整生成的外键、枚举和序列的默认 schema 限定名，保留字面量、注释与已发布历史。SQLite 保留 Kit 输出。
 
 追加迁移和 `rebase --lineage <id>` 都在新历史通过校验后更新源文件。rebase 只替换迁移文件，保留同目录的其他内容。`check` 在隔离副本重新生成以检测 schema drift，`check --against <上一版迁移目录>` 核对同 lineage 已发布前缀的 tag、时间戳、breakpoints 和 SQL 原文哈希。
 
-Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFiles()` 的结果嵌入服务端的 `defineDatabase` 调用。独立包从这次读取的数据生成 `dist/database/migrations`，保留 journal 和 SQL 原文及已捕获的 snapshots。插件代码和发布目录对应同一份历史。浏览器图不携带 SQL 或 Drizzle。开发服务器跟踪声明使用的 journal、lineage 清单与 SQL 文件。
+Vite 和生产 compiler 都从声明所在包读取迁移，将 `readMigrationFiles()` 的结果嵌入所选方言的服务端声明调用。独立包从这次读取的数据生成 `dist/database/migrations`，保留 journal 和 SQL 原文及已捕获的 snapshots。插件代码和发布目录对应同一份历史。浏览器图不携带 SQL 或 Drizzle。开发服务器跟踪声明使用的 journal、lineage 清单与 SQL 文件。
 
 `reset-on-schema-change` 从空历史生成一个 baseline，以除去随机 identity 的规范化 Drizzle snapshot 计算 lineage。发布制品包含 SQL 和单条时间戳为 0 的原生 journal。临时目录在读取后释放。[服务端迁移](DATABASE.md#schema-evolution)
 
@@ -67,9 +71,13 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 ## Plugin package build
 
-`pluxel build` 编排本地 `vite-plus/pack` tsdown API，公开 preset 是 `@pluxel/rolldown/build` 的 `pluginPackage`。`tsdown.config.ts` 保留字段/hooks，普通包由 `vite.config.ts.pack` 引入同一配置供 vp pack 使用；独立配置的选择由 runner 拥有。lint guard 使用本包 `vite-plus/bin` 的 lint -c，读取 `oxlint.build.config.ts` 的 lint 块，缺专用配置则使用 Vite+ 原生发现。
+`@pluxel/rolldown` 的 `pluginPackage()` 注册到 tsdown 的 `plugins`（`definePluxelPluginPack()` 预设会自动附加它，使 `pluxel build` 与直接 `vp pack` 执行同一编译管线，并通过 `pluxel` 命名空间接收插件包选项）。它向配置追加运行时 external 和编译插件，固定 `legacy: true` 装饰器不变量，默认从 `tsconfig` 继承 `emitDecoratorMetadata` 并允许调用方通过 `inputOptions.transform` 覆盖默认 transform 选项，同时保留调用方的其他选项与钩子。`pluxel build` 复用用户配置中声明的实例，或在配置省略该插件时注入一个实例。预设以包根的 `package.json` 为包身份，在 `tsdownConfigResolved` 中执行只读包检查，使用实际 `outDir` 验证控制导出。预检出错早于 tsdown 清理旧输出。CLI 查找最近的包根和构建配置，并负责等待非 watch 的成功钩子与释放 bundle。[插件包构建](../docs/development/plugin-package.md#构建与发布检查清单)
 
-pluginPackage/pluxel 共用 `createPluginBuildPipeline`：preprocessor、macro、legacy decorator、Plugin/Part semantics、lint、owner-scoped config metadata、Workbench lowering 和 output guard。CLI 从 internal/cli allowlist 取 resolveBuildContext/pluginPackage/runWithTsdown，不另加 compiler plugins。runner 的 onSuccess 顺序为基础→preset metadata→用户；非 watch 等待 hooks 后逐 bundles 清理，聚合原错/清理错，watch 的 watcher/config restart/stdin 由 tsdown 管理。程序工具使用公开 preset 和自己的构建宿主。
+`pluginPackage()` 同时负责生成前的目标分析、每项输出的最终 chunk 审计和 `build:done` 的制品声明核对。一次性构建的多个输出共用预检得到的源码引用链。静态 import 或 require 引入不兼容目标时，报告 chunk 并阻止成功钩子。制品核对失败时本轮输出可能已写入。直接使用预设的调用方通过 tsdown 观察相同失败阶段。
+
+watch 启动和配置重载时先做完整包检查。每轮构建用当前清单和可达源码重算目标，在读取时登记 watch 路径。tsdown 看到已监听清单变更会重载配置。如果由清单触发的重载只遇到目标检查失败，本轮在重新登记引用图后报告冲突，保留下一次更新的机会。首次启动的预检失败，以及配置或本包清单无法加载，修正输入后须重新启动。本轮加载的作者源码由 transform 检查。修复已监听文件会触发重建，变更安装或新增监听外的解析候选后需要重启。要检查模块图之外的作者文件，可运行完整包检查。[目标平台](../docs/development/plugin-package.md#插件目标平台)
+
+`analyzePluginTargets` 从公开运行时源码入口按目标分别解析，复用同一物理文件的导入事实；工作区批量检查共用 `TargetAnalysisSession`，跨包复用目标 `ResolverFactory` 与只读 `node_modules` 边界结论，且第三方文件不污染作者源码 AST 缓存。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。框架包若仅在 `./plugins` 暴露 `@pluxel/hmr`，且另外声明框架 `@pluxel/source` 入口，源码分析从该伴生入口开始，输出审计沿其 chunk 静态引用继续。生成的 i18n 与独立 Node 制品拥有各自构建流程。
 
 semantic pass 在 TS 擦除前建立 root named export table并提取：
 
@@ -84,28 +92,48 @@ package plan 将可信根映为 package entry，其余源码用 native realpath�
 
 provider 按同次 facts 保持 external peer。optional type import 不生成实现 import，缺 provider 的 catalog 仍可加载 consumer。生成 `pluxel.pluginPackages` mapping 只遍历具体 Plugin 可达的本地 Part：多个来源去重、required 优先；外部/预编译 Part 的 peers 由它自己的包拥有。包级依赖将接入目标归为 optional peer。control 的 `attachments` 单列这些目标，源码 inspect 保留每次声明及 Part 路径。ABI v3 把接入声明的源码偏移传给 Core，用于区分同目标的多次注册并定位失败。
 
-作者维护 peer 范围和 optional 标记；build 验证 required/optional facts 与 peerDependencies 角色一致，不搬移依赖或猜版本。源码移除关系只清理旧生成 mapping，作者 peer 留待审查。多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
+### 作者规则
+
+`pluxel lint` 和源码 transform 共用 14 条规则，默认全量执行。`correctness` 的 11 条规则始终执行，`logging` 的 3 条规则可按组关闭。各入口用同一配置解析器校验 `package.json#pluxel.lint` 和编译选项，显式选项覆盖清单的同名组。Vite 按注册范围选择清单，工作区检查按包选择，并支持 `--scope plugins|applications|all` 筛选。非 watch 构建的预检已验证精确源码，未改写的模块在 transform 中跳过重复规则检查。规则分发接收只读 `Program`，用 visitor keys 驱动一次主遍历。从同一份树提取导入、类和配置声明，配置降阶继续消费同版本的结构事实。解析缓存按文件、语言、解析模式保留每模块至多两份修订并用原文引用核对，改写后的源码和最终输出分别取树。[规则策略](../packages/rolldown/src/lint/rule-set.ts) · [共享检查](../packages/rolldown/src/lint/checker.ts) · [解析入口](../packages/rolldown/src/compiler/ast.ts)
+
+工作区模式按 `pnpm-workspace.yaml` 发现成员。公开运行时导出含 `@pluxel/hmr` 的包执行源码和插件清单检查。其余直接依赖 Core、Host 或 Host Vite 且无 `@pluxel/source` 导出的应用包执行源码检查。包检查排除依赖、嵌套包、软链接、生成目录、声明和 typecheck 文件，再按 `.gitignore` 选择作者文件。清单指定的源码入口及依赖图由解析条件决定。编译期处理进入 transform 的源码，应用 include/exclude 和模块用途过滤。
+
+`lint --fix` 将已启用的可修复规则交给包内私有 Oxlint 适配器，使用原生作用域、token 和补丁信息修正可证明的源码改动。原生 checker 以新文本复检，再用现有原子写入协议修复插件清单。只读 lint、包构建、应用编译、Vite 和 Vitest 直接调用同一 checker。[公开规则参考](../docs/reference/oxlint.md)
+
+多格式输出共用一次 facts snapshot，buildStart 才重置；连续构建与 ESM/CJS 保持幂等，metadata transaction 失败则整次失败。
 
 交付 owner 决定拓扑：插件包保留 runtime peer/dts/exports，modules 保留包 imports 并导出应用工厂，standalone 添加 runtime closure、residual tracing 和部署装配。共享 source pipeline 只处理声明与编译，装配见 [Application Build](APPLICATION_BUILD.md)。
 
 ### Paraglide
 
-[包级编译器](../packages/rolldown/src/i18n/paraglide.ts)采用工作区固定的 Paraglide 3 与 inlang SDK，沿用 `project.inlang/settings.json` 的 locale、模块和 message-format 路径。编译器检查 inlang 加载诊断，用同一份输入快照编译并生成确定性的 ESM 和声明。并发按包的真实路径合并，内容相同的文件保留时间戳。开发和生产共用 `locale-modules`，减少生成文件数，Rolldown 可裁剪未调用的消息。生成运行时使用 `baseLocale` 策略，关闭 AsyncLocalStorage。
+包根的 `project.inlang/settings.json` 决定语言、inlang 模块和翻译文件。编译器对设置和词条取快照，检查 inlang 加载诊断，按包的真实路径合并并发编译，并通过共享内容寻址缓存 `.pluxel/plugin-artifacts/i18n/` 跨进程复用已校验的 locale 产物、catalog 与 Rolldown `message-modules`。Pluxel 统一提供编译选项，并拒绝项目内的 `paraglide.config.*`。生成运行时使用 `baseLocale` 策略并关闭 AsyncLocalStorage，业务调用显式传入语言。[包级编译器](../packages/rolldown/src/i18n/compiler.ts) · [共享制品缓存](../packages/rolldown/src/cache/artifact-store.ts)
 
-Rolldown 在构建开始以及解析所属包的 `#i18n` 时准备产物；Vite 开发以首次解析作为准备入口。解析仍由包的 `imports` 声明决定。 `pluxel i18n` 是独立 TypeScript 检查的显式入口。 [插件国际化](../docs/plugin-development/i18n.md)
+| 入口                                | 消息实现与类型                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Vite dev、Vitest、`pluxel i18n`     | 包内 `.pluxel/i18n/` 保存 `locale-modules` 和声明，供 Vite、脚本和独立 TypeScript 检查读取。内容相同的文件保留时间戳。             |
+| Vite build（含 Workbench producer） | 官方 Vite 插件从同一份词条快照生成 `virtual-modules`。每次构建在内存中解析自己的消息实现，IDE 和脚本继续读取包内的实体模块及声明。 |
+| `pluxel build` 的 Rolldown 入口     | 编译器按默认 `message-modules` 输出逐词条 JS，Rolldown 直接从内存打包并裁剪未引用的词条。                                          |
+
+Vite 启动时准备根包，其他包在首次解析各自的 `#i18n` 或 `#i18n/messages` 时准备。图前守卫验证包清单采用固定导入映射。原生 Vite 插件对直接从 `#i18n/messages` 导入的静态词条调用应用逐词条优化。Host 接纳翻译变更后更新生成文件并失效对应模块，Workbench 和 Node 将翻译输入纳入制品修订。[插件国际化](../docs/plugin-development/i18n.md) · [Host 热更新](HMR.md) · [Paraglide 编译选项](https://paraglidejs.com/en/compiler-options#outputstructure)
 
 ### Vite 与 TypeScript 配置
 
-Host-vite 自动组合 `@pluxel/rolldown/vite` adapter。preprocessor 参与 client 与选定 Host environment，semantic/lint/config 仅参与 Host server，legacy decorators 由 Vite/OXC 转换。`configResolved` 在顶层注册，transform 用 `applyToEnvironment` 布尔过滤，读取 Vite 已解析 mode/env。
+Host-vite 自动组合 `@pluxel/rolldown/vite` adapter。preprocessor 参与 client 与选定 Host environment，semantic/lint/config 仅参与 Host server，legacy decorators 由 Vite/OXC 转换（保留显式 `oxc.decorator.emitDecoratorMetadata`，省略时自动继承最近 `tsconfig.json` 的同名设置）。`configResolved` 在顶层注册，transform 用 `applyToEnvironment` 布尔过滤，读取 Vite 已解析 mode/env。
 
 source conditions 添加 @pluxel/hmr/@pluxel/source，其余遵循 Vite client/server 默认与实际 development/production。`resolve.tsconfigPaths` 默认开、保留显式 false；浏览器 builtin guard 使用 Vite 的解析结果，允许用户提供浏览器实现，其他被 Vite externalize 的 builtin 附 import/importer 报错。Host 专用 pluxel environment、singleton/classifier、观察和关闭由 [HMR](HMR.md#canonical-vite-module-graph)拥有；默认 SSR 与第三方环境保持自己的配置/缓存。
 
 production macro evaluator 只用于 Rolldown。当前 unplugin-macros serve adapter 安装进程级 sourcemap handler，会覆盖 `ModuleRunner` 映射；evaluator 隔离或上游有 cleanup 前，不装入开发服务。
 
-根 tsconfig 维护共用 noEmit 选项；包配置包含 src/tests/benchmark/config，工作区 vite 配置/helper 由 scripts/tsconfig 检查。框架实现以 `@pluxel/source` 检查源码，具体插件默认 `@pluxel/hmr`，仅将其他插件切到源码，Core/Host/toolchain 用公开 dist 声明。不同环境、严格度或声明输入才拆包内配置；CLI 内联 pncat、Rolldown 内联 Workbench transport 与 Host shared-runtime 时，native 声明编译器以配置目录为 rootDir，各用仓库根的 tsconfig.cli-build.json 和 tsconfig.rolldown-build.json。构建顺序归 Vite Task。
+根 tsconfig 维护共用 noEmit 选项；包配置包含 src/tests/benchmark/config，工作区 vite 配置/helper 由 scripts/tsconfig 检查。框架实现以 `@pluxel/source` 检查源码，具体插件默认 `@pluxel/hmr`，仅将其他插件切到源码，Core/Host/toolchain 用公开 dist 声明。声明输出按三层分治：
 
-tsdown entry 是 subpath 的作者输入。framework 的 exports.devExports 为 `@pluxel/source`，`pluginPackage` 为 `@pluxel/hmr`，框架无关源码库用 development。成功构建生成 main/module/types/exports 与无源码条件的 publishConfig.exports，提交可审查生成物。开发解析顺序为 `@pluxel/hmr`、development、`@pluxel/source`；production external resolution 保留发布入口。
+- **框架核心包与仓内 vendor 库（`packages/*`、`vendor/eventure`、`vendor/split-like-vscode`）**：通过 `tsconfig.build.json`（及内联跨包源码的根 `tsconfig.cli-build.json`、`tsconfig.rolldown-build.json`）启用 `isolatedDeclarations: true`，由 `rolldown-plugin-dts` 自动选择进程内 Oxc 生成器（毫秒级、无 `tsgo` 子进程），不输出未发布的 `.d.mts.map`。
+- **对外发布的插件包（`definePluxelPluginPack` 默认 `dts: true`）**：不强制插件作者启用 `isolatedDeclarations`（保留为零配置可选快车道）；用 `tsconfig.build.json` 收窄到生产源码并排除独立的 `src/ui/` 与测试，`pluxel build` / `vp pack` 在 `tsdownConfigResolved` 先准备 Paraglide 翻译产物再在非 watch ESM 构建中经共享 `JsonArtifactStore`（`.pluxel/plugin-artifacts/{control,dts,i18n}/`，FIFO 写入顺序裁剪并清理超时残留 `.tmp-*`，可用 `PLUXEL_DISABLE_ARTIFACT_CACHE=1` 统一关闭）按内容寻址缓存声明、控制面与翻译产物，命中时直接回放验证过的资产并跳过冷启动编译；当配置包含自定义 Rolldown 插件或 `fromVite` 时自动旁路 DTS 缓存，且始终跳过 `commands.d.mts` 等伴生产物。`workspace:build`、`ci:build` 与 `plugins:build`（及独立任务 `emitted-declarations:check`）通过 `scripts/check-emitted-declarations.mjs --scope <scope>` 单遍校验全部已构建公开发布包的 `dist` 声明并拒绝缺失的声明目标。
+- **应用内部私有插件与内部共享库（`"private": true`）**：工作区消费方直接经 `@pluxel/hmr` 或 `exports["."].types: "./src/index.ts"` 读取源码，构建期显式关闭 `dts: false`（`./control` 声明仍由 `pluxel:control` 独立维护）；当配置省略 `dts` 且 `package.json` 仅声明 `./control` 类型导出时，`pluginPackage()` 自动设为 `dts: false` 以避免触发无用声明编译。
+
+构建顺序归 Vite Task。
+
+tsdown entry 是 subpath 的作者输入。框架包使用 tsdown 的 `exports.devExports: '@pluxel/source'`（框架无关源码库用 `development`）生成 `main/module/types/exports` 与无源码条件的 `publishConfig.exports`，提交可审查生成物。插件包由 `pluginPackage()` 显式关闭 tsdown 自动 `exports` 改写（`config.exports = false`），由作者与 `pluxel lint --fix` 维护显式 `@pluxel/hmr` / `types` / `default` 与 `publishConfig.exports`，并在构建后核对一致性。开发解析顺序为 `@pluxel/hmr`、development、`@pluxel/source`；production external resolution 保留发布入口。
 
 ## 实现与验证
 
-[`packages/rolldown/src/rolldown/plugins/`](../packages/rolldown/src/rolldown/plugins/) 拥有共享 pass，[`inspect/`](../packages/rolldown/src/inspect/) 拥有查询。控制声明和材料见 [Plugin Control](PLUGIN_CONTROL.md)。验证合法/非法声明、构建与查询一致、ABI 缺失/冲突、真实 Vite namespace 及构建后的公开入口；metadata 还验证移除关系、连续构建和多格式幂等。
+[`compiler/`](../packages/rolldown/src/compiler/) 拥有共享编译阶段，[`tsdown/`](../packages/rolldown/src/tsdown/) 拥有构建装配，[`targets/`](../packages/rolldown/src/targets/) 拥有目标解析与审计，[`artifacts/`](../packages/rolldown/src/artifacts/) 拥有独立制品构建，[`inspect/`](../packages/rolldown/src/inspect/) 拥有查询。控制声明和材料见 [Plugin Control](PLUGIN_CONTROL.md)。验证合法与非法声明、构建和查询一致、ABI 缺失或冲突、真实 Vite namespace 及构建后的公开入口。Metadata 还验证移除关系、连续构建和多格式幂等。

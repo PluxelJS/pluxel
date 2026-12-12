@@ -38,7 +38,7 @@ export type PluginSourcePublication = Readonly<{ name: string; file: string }> &
 type MissingFact = Readonly<{
 	packageName: string
 	definition?: PluginDefinitionAddress
-	reason: 'exports' | 'dependencies' | 'forkability' | 'source-ownership'
+	reason: 'exports' | 'dependencies' | 'forkability' | 'source_ownership'
 }>
 
 /** Policy projection over declared package roots and retained catalog definitions. A newly introduced foreign re-export is discovered at load time. */
@@ -90,7 +90,7 @@ export function reviewSourceDependencies(
 				entry.address.entry.kind !== 'source-entry' && byName.get(entry.address.entry.packageName)
 			if (owner) owners.add(owner)
 			for (const { name } of owners)
-				missing.push({ packageName: name, definition: entry.address, reason: 'source-ownership' })
+				missing.push({ packageName: name, definition: entry.address, reason: 'source_ownership' })
 			if (owners.size > 0) next.delete(entry.indexKey)
 			continue
 		}
@@ -107,7 +107,7 @@ export function reviewSourceDependencies(
 				missing.push({
 					packageName: source.name,
 					definition: entry.address,
-					reason: 'source-ownership',
+					reason: 'source_ownership',
 				})
 			}
 		}
@@ -115,7 +115,7 @@ export function reviewSourceDependencies(
 	}
 	const proposed = new Map<string, PolicyDeclaration>()
 	const forks = new Set(
-		view.runtimeState.state.forks.map((node) => pluginDefinitionIndexKey(node.definition)),
+		view.graphPolicy.snapshot.forks.map((node) => pluginDefinitionIndexKey(node.definition)),
 	)
 	for (const source of sources) {
 		if (source.action === 'withdraw') continue
@@ -139,7 +139,7 @@ export function reviewSourceDependencies(
 				)
 			seen.add(key)
 			if (next.has(key))
-				missing.push({ packageName: source.name, definition, reason: 'source-ownership' })
+				missing.push({ packageName: source.name, definition, reason: 'source_ownership' })
 			if (dependencies === undefined) {
 				missing.push({ packageName: source.name, definition, reason: 'dependencies' })
 				continue
@@ -164,7 +164,7 @@ export function reviewSourceDependencies(
 	}
 	const projected = selectPluginGraph({
 		declarations: next,
-		runtimeState: view.runtimeState.state,
+		graphPolicy: view.graphPolicy.snapshot,
 		sessionIntents: view.sessionIntents,
 	})
 	const available = new Set(next.keys())

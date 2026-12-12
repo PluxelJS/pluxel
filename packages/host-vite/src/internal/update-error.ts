@@ -41,7 +41,11 @@ export function describeUpdateError(
 	error: unknown,
 	root: string,
 	imports: readonly { importer: string; source: string; resolved?: string; failed: boolean }[] = [],
-) {
+): {
+	message: string
+	file: string | null
+	importChain: string[]
+} {
 	const chain: string[] = []
 	const messages: string[] = []
 	const seen = new Set<unknown>()

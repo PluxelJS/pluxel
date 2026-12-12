@@ -10,7 +10,7 @@ import {
 	type RuntimeMeta,
 } from '@pluxel/services/management/client'
 import type { RpcStub } from 'capnweb'
-import type { ScriptControlTarget } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlTarget } from '@pluxel/host/script-control'
 import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
 
 import type { HostCredentials } from './contracts'

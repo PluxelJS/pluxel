@@ -33,6 +33,7 @@ import {
 	type WorkbenchOpenedViewHandle,
 } from './client.ts'
 import type { WorkbenchFederatedLayoutEntry, WorkbenchSessionApi } from './client-protocol.ts'
+import { bindWorkbenchOpenedViewOwner, workbenchOpenedViewSignal } from './opened-entry.ts'
 import { readWorkbenchEntryLink } from './shortcuts.ts'
 import * as WorkbenchReactInternal from './react-internal.tsx'
 import * as WorkbenchReact from './react.tsx'
@@ -46,14 +47,14 @@ import type {
 	WorkbenchConfirmInput,
 	WorkbenchDocumentInput,
 	WorkbenchDocumentTitle,
-	WorkbenchHostFacade,
+	WorkbenchShellFacade,
 	WorkbenchNavigation,
 	WorkbenchNotificationInput,
 } from './react-context.tsx'
 export type {
 	WorkbenchConfirmInput,
 	WorkbenchDocumentTitle,
-	WorkbenchHostFacade,
+	WorkbenchShellFacade,
 	WorkbenchNavigation,
 	WorkbenchNotificationInput,
 } from './react-context.tsx'
@@ -91,7 +92,7 @@ export type WorkbenchHostDocumentBindings = Readonly<{
 	reset(): void
 }>
 
-export type CreateWorkbenchViewHostInput = Readonly<{
+export type WorkbenchViewShellInput = Readonly<{
 	/** Explicitly borrow the authenticated session's unary management operations. Omitted means unavailable. */
 	management?: WorkbenchManagementOperations
 	locale: string
@@ -102,24 +103,24 @@ export type CreateWorkbenchViewHostInput = Readonly<{
 	document?: WorkbenchHostDocumentBindings
 }>
 
-const workbenchViewHostOwnerSignals = new WeakMap<WorkbenchViewHostHandle, AbortSignal>()
+const workbenchViewShellOwnerSignals = new WeakMap<WorkbenchViewShellHandle, AbortSignal>()
 
 /** Per-open host behavior scope, closed after Bridge destroy and before the Cap'n Web result. */
-export class WorkbenchViewHostHandle implements Disposable {
-	readonly facade: WorkbenchHostFacade
+export class WorkbenchViewShellHandle implements Disposable {
+	readonly facade: WorkbenchShellFacade
 	readonly #scope = new AbortController()
 	readonly #document?: WorkbenchHostDocumentBindings
 	#locale: string
 	#colorScheme: 'light' | 'dark'
 	#active = true
 
-	/** @internal Use `createWorkbenchViewHost()`. */
-	constructor(input: CreateWorkbenchViewHostInput) {
-		assertHostBindings(input)
+	/** @internal Use `createWorkbenchViewShell()`. */
+	constructor(input: WorkbenchViewShellInput) {
+		assertShellBindings(input)
 		this.#locale = readLocale(input.locale)
 		this.#colorScheme = readColorScheme(input.colorScheme)
 		this.#document = input.document
-		workbenchViewHostOwnerSignals.set(this, this.#scope.signal)
+		workbenchViewShellOwnerSignals.set(this, this.#scope.signal)
 		const navigation = input.navigation
 			? Object.freeze({
 					navigate: (path: string) => {
@@ -136,10 +137,13 @@ export class WorkbenchViewHostHandle implements Disposable {
 			? Object.freeze({
 					params: freezeParams(input.document.params),
 					setDirty: (dirty: boolean) => {
-						this.#assertActive()
 						if (typeof dirty !== 'boolean') {
 							throw new TypeError('[workbench/federation] dirty must be boolean')
 						}
+						// Clearing dirty during React's deferred unmount cleanup is an idempotent no-op
+						// because host disposal already resets dirty to false.
+						if (!this.#active && !dirty) return
+						this.#assertActive()
 						input.document!.setDirty(dirty)
 					},
 					setTitle: (value: WorkbenchDocumentTitle) => {
@@ -213,10 +217,8 @@ export class WorkbenchViewHostHandle implements Disposable {
 	}
 }
 
-export function createWorkbenchViewHost(
-	input: CreateWorkbenchViewHostInput,
-): WorkbenchViewHostHandle {
-	return new WorkbenchViewHostHandle(input)
+export function createWorkbenchViewShell(input: WorkbenchViewShellInput): WorkbenchViewShellHandle {
+	return new WorkbenchViewShellHandle(input)
 }
 
 export type OpenFederatedWorkbenchViewInput = Readonly<{
@@ -225,20 +227,20 @@ export type OpenFederatedWorkbenchViewInput = Readonly<{
 	layoutRevision: number
 	location?: string
 	dom: HTMLElement
-	host: WorkbenchViewHostHandle
+	host: WorkbenchViewShellHandle
 }>
 
 export type OpenFederatedWorkbenchViewResult =
-	| Readonly<{ ok: true; view: FederatedWorkbenchView }>
+	| Readonly<{ ok: true; view: WorkbenchFederatedView }>
 	| Exclude<WorkbenchClientFederatedOpenResult, { ok: true }>
 
 /** One exact MF Bridge application paired with one opened Cap'n Web result. */
-export class FederatedWorkbenchView implements Disposable {
+export class WorkbenchFederatedView implements Disposable {
 	readonly #application: WorkbenchBridgeApplication
 	readonly #dom: HTMLElement
 	readonly #moduleName: string
 	readonly #opened: WorkbenchOpenedViewHandle
-	readonly #host: WorkbenchViewHostHandle
+	readonly #host: WorkbenchViewShellHandle
 	#active = true
 
 	/** @internal Created only after the first Bridge render succeeds. */
@@ -247,7 +249,7 @@ export class FederatedWorkbenchView implements Disposable {
 		dom: HTMLElement
 		moduleName: string
 		opened: WorkbenchOpenedViewHandle
-		host: WorkbenchViewHostHandle
+		host: WorkbenchViewShellHandle
 	}) {
 		this.#application = input.application
 		this.#dom = input.dom
@@ -257,7 +259,11 @@ export class FederatedWorkbenchView implements Disposable {
 	}
 
 	get active(): boolean {
-		return this.#active
+		return this.#active && !this.signal.aborted
+	}
+
+	get signal(): AbortSignal {
+		return workbenchOpenedViewSignal(this.#opened)
 	}
 
 	async update(): Promise<void> {
@@ -297,6 +303,7 @@ export class FederatedWorkbenchView implements Disposable {
 
 	#assertActive(): void {
 		if (!this.#active) throw new Error('Federated Workbench View is closed')
+		this.signal.throwIfAborted()
 	}
 }
 
@@ -313,7 +320,7 @@ export async function openFederatedWorkbenchView(
 	if (!(input.dom instanceof HTMLElement)) {
 		throw new TypeError('[workbench/federation] dom must be an HTMLElement')
 	}
-	if (!(input.host instanceof WorkbenchViewHostHandle) || !input.host.active) {
+	if (!(input.host instanceof WorkbenchViewShellHandle) || !input.host.active) {
 		throw new TypeError('[workbench/federation] a fresh View host handle is required')
 	}
 	let opened: WorkbenchClientFederatedOpenResult
@@ -343,21 +350,25 @@ export async function openFederatedWorkbenchView(
 	if (!input.host.active) {
 		handle[Symbol.dispose]()
 		throw new WorkbenchReact.WorkbenchRendererError(
-			'WORKBENCH_RENDERER_CLOSED',
+			'workbench_renderer_closed',
 			'[workbench/federation] View host closed during activation',
 		)
 	}
 	let application: WorkbenchBridgeApplication | undefined
 	let moduleName = ''
 	try {
+		bindWorkbenchOpenedViewOwner(handle, workbenchViewShellOwnerSignals.get(input.host)!)
+		const signal = workbenchOpenedViewSignal(handle)
+		signal.throwIfAborted()
 		assertDocumentParams(input.host.facade, handle)
 		const provider = await loadBridgeProvider(handle)
 		if (!input.host.active) {
 			throw new WorkbenchReact.WorkbenchRendererError(
-				'WORKBENCH_RENDERER_CLOSED',
+				'workbench_renderer_closed',
 				'[workbench/federation] View host closed during activation',
 			)
 		}
+		signal.throwIfAborted()
 		application = provider()
 		if (
 			!application ||
@@ -374,13 +385,14 @@ export async function openFederatedWorkbenchView(
 		})
 		if (!input.host.active) {
 			throw new WorkbenchReact.WorkbenchRendererError(
-				'WORKBENCH_RENDERER_CLOSED',
+				'workbench_renderer_closed',
 				'[workbench/federation] View host closed during activation',
 			)
 		}
+		signal.throwIfAborted()
 		return Object.freeze({
 			ok: true as const,
-			view: new FederatedWorkbenchView({
+			view: new WorkbenchFederatedView({
 				application,
 				dom: input.dom,
 				moduleName,
@@ -508,21 +520,17 @@ function resolveSameOriginUrl(input: string): string {
 
 function bridgePayload(
 	handle: WorkbenchOpenedViewHandle,
-	host: WorkbenchViewHostHandle,
+	host: WorkbenchViewShellHandle,
 ): WorkbenchBridgePayload {
-	const ownerSignal = workbenchViewHostOwnerSignals.get(host)
-	if (!ownerSignal) {
-		throw new TypeError('[workbench/federation] invalid Workbench view host owner')
-	}
 	return Object.freeze({
 		profile: 1,
 		handle,
 		host: host.facade,
-		ownerSignal,
+		ownerSignal: workbenchOpenedViewSignal(handle),
 	})
 }
 
-function assertDocumentParams(host: WorkbenchHostFacade, handle: WorkbenchOpenedViewHandle): void {
+function assertDocumentParams(host: WorkbenchShellFacade, handle: WorkbenchOpenedViewHandle): void {
 	if (!host.document) return
 	const actual = host.document.params
 	const expected = handle.params
@@ -621,7 +629,7 @@ function normalizeNotification(input: unknown): WorkbenchNotificationInput {
 	}) as WorkbenchNotificationInput
 }
 
-function assertHostBindings(input: unknown): asserts input is CreateWorkbenchViewHostInput {
+function assertShellBindings(input: unknown): asserts input is WorkbenchViewShellInput {
 	const record = readExactInput(input, 'View host input', [
 		'management',
 		'locale',

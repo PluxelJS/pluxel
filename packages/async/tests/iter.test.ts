@@ -265,7 +265,7 @@ test('numeric bounds fail at declaration; take zero never opens its source', asy
 	)
 	const source: Iterable<number> = {
 		[Symbol.iterator]() {
-			assert.fail('Source opened')
+			assert.fail('IterSource opened')
 		},
 	}
 	assert.deepEqual(await toArray(take(source, 0)), [])

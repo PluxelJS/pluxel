@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import {
 	closestCenter,
 	DndContext,
@@ -14,13 +15,15 @@ import {
 	useSortable,
 	verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { ActionIcon, Button, Group, Stack, Text, Title } from '@mantine/core'
+import { ActionIcon, Button, Group, Stack, Text, Title, Tooltip } from '@mantine/core'
 import { formatPluginNodeRoute } from '@pluxel/core'
-import type { WorkbenchEntryLink } from '@pluxel/workbench/client'
-import { IconGripVertical } from '@tabler/icons-react'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
+import { IconExternalLink, IconGripVertical, IconTrash } from '@tabler/icons-react'
 import { useWorkbenchState } from '@worksplit/react'
 import { useWorkbenchTargetSnapshot } from '../../workbench/runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { usePluginOverview } from '../plugins/pluginOverview'
+import { pluginAttention } from '../plugins/pluginOverviewModel'
 import { useWorkbenchNavigation } from './context'
 import { PluginConfigurationButton } from './PluginConfigurationButton'
 import { SidebarPinButton } from './SidebarPinButton'
@@ -33,24 +36,39 @@ type ShortcutRow = {
 	shortcut: WorkbenchEntryLink
 	resolved: ReturnType<typeof resolveWorkbenchEntryLink>
 	pluginLabel?: string
+	statusTone?: string
 }
 
 export function PinnedApplications() {
+	const locale = useOptionalAppLocale()
 	const session = useWorkspaceSession()
 	const shortcuts = useWorkbenchState(session.workbench, () => session.sidebarShortcuts())
 	const snapshot = useWorkbenchTargetSnapshot(null)
 	const { overview } = usePluginOverview()
-	const pluginLabels = new Map(overview?.status.statuses.map(({ route, label }) => [route, label]))
+	const statusByRoute = new Map(overview?.status.statuses.map((entry) => [entry.route, entry]))
 	const sensors = useSensors(
 		useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
 		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
 	)
-	const rows = shortcuts.map((shortcut) => ({
-		id: sidebarShortcutId(shortcut),
-		shortcut,
-		resolved: resolveWorkbenchEntryLink(shortcut, snapshot),
-		pluginLabel: pluginLabels.get(formatPluginNodeRoute(shortcut.target)),
-	}))
+	const rows = shortcuts.map((shortcut) => {
+		const route = formatPluginNodeRoute(shortcut.target)
+		const status = statusByRoute.get(route)
+		const attention = status ? pluginAttention(status, locale) : null
+		const resolved = resolveWorkbenchEntryLink(shortcut, snapshot)
+		return {
+			id: sidebarShortcutId(shortcut),
+			shortcut,
+			resolved,
+			pluginLabel: status?.label,
+			statusTone: resolved.unavailable ? 'error' : (attention?.tone ?? status?.lifecycleState),
+		}
+	})
+	const staleRows = rows.filter((row) => Boolean(row.resolved.unavailable))
+	const clearStale = () => {
+		void Promise.all(staleRows.map((row) => session.setSidebarShortcut(row.shortcut, false))).catch(
+			(error: unknown) => session.report(error),
+		)
+	}
 	const rowIds = rows.map(({ id }) => id)
 	const move = ({ active, over }: DragEndEvent) => {
 		if (!over) return
@@ -60,14 +78,27 @@ export function PinnedApplications() {
 	}
 
 	return (
-		<section className="plx-apps__pinned" aria-label="已固定到侧栏">
-			<Title order={2} size="h4">
-				已固定到侧栏
-			</Title>
+		<section className="plx-apps__pinned" aria-label={m['apps.pinnedToSidebar']({}, { locale })}>
+			<Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+				<Title order={2} size="h4">
+					{m['apps.pinnedToSidebar']({}, { locale })}
+				</Title>
+				{staleRows.length > 0 && (
+					<Button
+						size="compact-xs"
+						variant="subtle"
+						color="orange"
+						leftSection={<IconTrash size={12} />}
+						onClick={clearStale}
+					>
+						{m['apps.cleanStale']({ count: staleRows.length }, { locale })}
+					</Button>
+				)}
+			</Group>
 			<div className="plx-apps__pinned-scroll">
 				{rows.length === 0 ? (
 					<Text size="sm" c="dimmed">
-						点击应用名称前的图钉，将应用固定到侧栏。
+						{m['apps.clickThePinIconNext']({}, { locale })}
 					</Text>
 				) : (
 					<DndContext
@@ -77,21 +108,34 @@ export function PinnedApplications() {
 						onDragEnd={move}
 						accessibility={{
 							screenReaderInstructions: {
-								draggable: '按空格键提起或放下，用上下方向键移动，按 Esc 取消。',
+								draggable: m['apps.pressSpaceToPickUp']({}, { locale }),
 							},
 							announcements: {
 								onDragStart: ({ active }) =>
-									`开始排序 ${rows.find((row) => row.id === active.id)?.resolved.label ?? ''}`,
+									m['apps.reordering'](
+										{ value: rows.find((row) => row.id === active.id)?.resolved.label ?? '' },
+										{ locale },
+									),
 								onDragOver: ({ over }) =>
-									over ? `移至第 ${rowIds.indexOf(String(over.id)) + 1} 项` : undefined,
+									over
+										? m['apps.movedToPosition'](
+												{ value: rowIds.indexOf(String(over.id)) + 1 },
+												{ locale },
+											)
+										: undefined,
 								onDragEnd: ({ over }) =>
-									over ? `已放在第 ${rowIds.indexOf(String(over.id)) + 1} 项` : '已取消排序',
-								onDragCancel: () => '已取消排序',
+									over
+										? m['apps.placedAtPosition'](
+												{ value: rowIds.indexOf(String(over.id)) + 1 },
+												{ locale },
+											)
+										: m['apps.reorderingCancelled']({}, { locale }),
+								onDragCancel: () => m['apps.reorderingCancelled']({}, { locale }),
 							},
 						}}
 					>
 						<SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-							<Stack role="list" aria-label="已固定的应用" gap={0}>
+							<Stack role="list" aria-label={m['apps.pinnedApps']({}, { locale })} gap={0}>
 								{rows.map((row) => (
 									<SortableShortcut
 										key={row.id}
@@ -114,7 +158,7 @@ export function PinnedApplications() {
 }
 
 function SortableShortcut({
-	row: { id, shortcut, resolved, pluginLabel },
+	row: { id, shortcut, resolved, pluginLabel, statusTone },
 	canReorder,
 	onRemove,
 }: {
@@ -122,6 +166,7 @@ function SortableShortcut({
 	canReorder: boolean
 	onRemove(): void
 }) {
+	const locale = useOptionalAppLocale()
 	const navigation = useWorkbenchNavigation()
 	const {
 		attributes,
@@ -167,30 +212,65 @@ function SortableShortcut({
 				{...attributes}
 				{...listeners}
 				disabled={!canReorder}
-				aria-label={`排序 ${label}`}
-				title={canReorder ? '拖动排序' : undefined}
+				aria-label={m['apps.reorder']({ label }, { locale })}
+				title={canReorder ? m['apps.dragToReorder']({}, { locale }) : undefined}
 			>
 				<IconGripVertical size={17} aria-hidden />
 			</ActionIcon>
-			<SidebarPinButton label={label} pinned onToggle={onRemove} />
-			{pluginLabel && <PluginConfigurationButton owner={shortcut.target} label={pluginLabel} />}
 			<Button
 				variant="subtle"
 				justify="start"
 				className="plx-apps__pinned-link"
 				aria-label={label}
 				aria-disabled={!href || undefined}
-				leftSection={<WorkbenchEntryIcon icon={icon} />}
+				leftSection={
+					<Group gap={6} wrap="nowrap">
+						{statusTone ? (
+							<span
+								className="plx-workspace-navigation__status"
+								data-tone={statusTone}
+								aria-hidden
+							/>
+						) : null}
+						<WorkbenchEntryIcon icon={icon} />
+					</Group>
+				}
 				title={[label, source, unavailable].filter(Boolean).join('\n')}
 				onClick={href ? () => navigation.navigate(href) : undefined}
 			>
 				<Text component="span" size="sm" display="block" truncate="end">
 					{label}
 				</Text>
-				<Text component="span" size="xs" c="dimmed" display="block" truncate="end">
-					{unavailable ?? source}
-				</Text>
+				{(unavailable ||
+					shortcut.location ||
+					(resolved.kind === 'tab' && resolved.ownerName && resolved.ownerName !== label)) && (
+					<Text
+						component="span"
+						size="xs"
+						c={unavailable ? 'orange' : 'dimmed'}
+						display="block"
+						truncate="end"
+					>
+						{unavailable ?? shortcut.location ?? resolved.ownerName}
+					</Text>
+				)}
 			</Button>
+			<SidebarPinButton label={label} pinned onToggle={onRemove} />
+			{href && (
+				<Tooltip label={m['apps.openInNewTab']({}, { locale })}>
+					<ActionIcon
+						size="sm"
+						variant="subtle"
+						color="gray"
+						className="plx-apps__pinned-newTab"
+						aria-label={m['apps.openInNewTab2']({ label }, { locale })}
+						onClick={() => navigation.openTab({ path: href, title: label })}
+					>
+						<IconExternalLink size={14} aria-hidden />
+					</ActionIcon>
+				</Tooltip>
+			)}
+			{pluginLabel && <PluginConfigurationButton owner={shortcut.target} label={pluginLabel} />}
 		</Group>
 	)
 }

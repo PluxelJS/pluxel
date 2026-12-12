@@ -1,20 +1,40 @@
-import type { HostConfigState, HostPolicyPatch, HostPolicyResetTarget } from '@pluxel/host'
+import { decodeConfigResult, encodeConfigMutation } from './config-wire'
+import type {
+	ConfigRevisionNotice,
+	HostConfigState,
+	HostPendingDeployment,
+	HostPolicyPatch,
+	HostPolicyResetTarget,
+	RuntimeUpdateSnapshot,
+} from '@pluxel/host'
+import type {
+	PluginControlFileChunk,
+	PluginControlFileRequest,
+	PluginControlManifestIndex,
+	PluginControlManifestRequest,
+} from '@pluxel/host/script-control'
+import { cloneRuntimeUpdateSnapshot } from '@pluxel/host/internal/protocol'
 import {
-	cloneRuntimeUpdateSnapshot,
-	type RuntimeUpdateSnapshot,
-} from '@pluxel/host/internal/protocol'
-import {
+	type PluginConfigChange,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import { type RpcStub } from 'capnweb'
+import type {
+	VaultListOptions,
+	VaultMetadataScope,
+	VaultProvisionChange,
+	VaultUnlockOptions,
+} from '@pluxel/core/vault'
 import {
 	type ConfigFieldMutation,
-	type ConfigPatch,
 	type ManagedInputMutationOptions,
+	type ForkMutationOptions,
+	type ConfigPresentationOptions,
 	type ConfigPresentationResult,
 	type ConfigResult,
+	type DeploymentReloadResult,
 	type PolicyResult,
 	type EnsureForkResult,
 	type LoggingHandleApi,
@@ -39,17 +59,16 @@ import {
 	type RuntimeLogStreamsIndex,
 	type RuntimeManagementTarget,
 } from './management-target'
-import {
-	type LogRangeResult,
-	type LogStreamMeta,
-	type RuntimeLogEvent,
-} from '@pluxel/core/logging/protocol'
-import { type RuntimeSecurityClient } from './security'
+import { type LogRangeResult, type LogStreamMeta, type RuntimeLogEvent } from '@pluxel/core/logging'
+import { VAULT_PROVISION_BYTES, type RuntimeSecurityClient } from './security'
+import { ManagementPayloadLimitError, streamManagementBytes } from './session/transfer'
 import {
 	parseConfigPresentationResult,
-	parseConfigResult,
 	parsePolicyResult,
 	parseConfigState,
+	parseDeploymentReload,
+	parsePendingDeployment,
+	parseConfigRevisionNotice,
 	parseEnsureForkResult,
 	parseLogRangeResult,
 	parseLogStreamMeta,
@@ -69,20 +88,22 @@ import {
 	parseRuntimeLogStreamsIndex,
 	parseSecurityAuditEvents,
 	parseSecurityOverview,
+	parseVaultMetadata,
+	parseVaultScopeUsages,
 	parseVaultAdminState,
 	parseVaultKeyPair,
 	parseVaultPublicKeyResult,
 	parseVersionedPluginLogPolicySnapshot,
 } from './management-validation'
-import { parseRuntimeMeta, validateRuntimePortableData } from './validation'
+import {
+	parseRuntimeMeta,
+	validateRuntimePortableData,
+	validateVaultProvisionValue,
+} from './validation'
 import {
 	parsePluginControlManifestIndex,
 	parsePluginControlFileChunk,
 	ScriptExecutionError,
-	type PluginControlManifestIndex,
-	type PluginControlManifestRequest,
-	type PluginControlFileRequest,
-	type PluginControlFileChunk,
 } from '@pluxel/host/internal/agent/runtime'
 
 export type { RuntimeLogFollowInput, RuntimeLogRangeQuery, RuntimeLogStreamsIndex }
@@ -124,18 +145,30 @@ export type RuntimeManagementClient = Readonly<{
 			items: readonly PluginLifecycleCommandBatchItem[],
 		): Promise<PluginControlBatchResult>
 	}>
+	deployment: Readonly<{
+		status(owner?: PluginNodeAddress): Promise<HostConfigState>
+		previewPendingDeployment(): Promise<HostPendingDeployment | null>
+		reload(expectedRevision: string): Promise<DeploymentReloadResult>
+	}>
 	config: Readonly<{
-		status(): Promise<HostConfigState>
-		presentation(owner: PluginNodeAddress): Promise<ConfigPresentationResult>
+		presentation(
+			owner: PluginNodeAddress,
+			options?: ConfigPresentationOptions,
+		): Promise<ConfigPresentationResult>
 		get(owner: PluginNodeAddress): Promise<ConfigResult>
+		follow(
+			owner: PluginNodeAddress,
+			observer: (notice: ConfigRevisionNotice) => void | Promise<void>,
+		): Promise<Disposable>
+		apply(owner: PluginNodeAddress, expectedDesiredRevision: number): Promise<ConfigResult>
 		validate(
 			owner: PluginNodeAddress,
-			patch: ConfigPatch,
+			patch: PluginConfigChange,
 			options?: ManagedInputMutationOptions,
 		): Promise<ConfigResult>
 		patch(
 			owner: PluginNodeAddress,
-			patch: ConfigPatch,
+			patch: PluginConfigChange,
 			options?: ManagedInputMutationOptions,
 		): Promise<ConfigResult>
 		reset(
@@ -187,17 +220,15 @@ export type RuntimeManagementClient = Readonly<{
 			input: {
 				fork: PluginForkNodeAddress
 				autoStart?: boolean
+				config?: Readonly<Record<string, unknown>>
 				selectFor?: {
 					consumer: PluginNodeAddress
 					requirement: PluginDefinitionAddress
 				}
 			},
-			options?: ManagedInputMutationOptions,
+			options?: ForkMutationOptions,
 		): Promise<EnsureForkResult>
-		remove(
-			fork: PluginForkNodeAddress,
-			options?: ManagedInputMutationOptions,
-		): Promise<RemoveForkResult>
+		remove(fork: PluginForkNodeAddress, options?: ForkMutationOptions): Promise<RemoveForkResult>
 	}>
 	logging: Readonly<LoggingHandleApi>
 	outboundHttp: OutboundHttpHandleApi
@@ -211,7 +242,7 @@ export function createRuntimeManagementClient(
 	assertManagementTarget(management)
 	const call = <T>(
 		run: (target: RpcStub<RuntimeManagementTarget>) => PromiseLike<unknown> | unknown,
-		parse: (input: unknown) => T,
+		parse: (input: unknown) => T | Promise<T>,
 	): Promise<T> => readPortableResult(run(management), parse)
 
 	const client: RuntimeManagementClient = {
@@ -272,19 +303,51 @@ export function createRuntimeManagementClient(
 					parsePluginControlBatchResult,
 				),
 		}),
+		deployment: Object.freeze({
+			status: (owner?: PluginNodeAddress) =>
+				call(
+					(root) =>
+						owner === undefined ? root.deploymentStatusDto() : root.deploymentStatusDto(owner),
+					parseConfigState,
+				),
+			previewPendingDeployment: () =>
+				call((root) => root.previewPendingDeploymentDto(), parsePendingDeployment),
+			reload: (revision: string) =>
+				call((root) => root.reloadDeploymentDto(revision), parseDeploymentReload),
+		}),
 		config: Object.freeze({
-			status: () => call((root) => root.configStateDto(), parseConfigState),
-			presentation: (owner) =>
-				call((root) => root.pluginConfigPresentationDto(owner), parseConfigPresentationResult),
-			get: (owner) => call((root) => root.pluginConfigDto(owner), parseConfigResult),
+			presentation: (owner, options) =>
+				call(
+					(root) =>
+						options?.locale === undefined
+							? root.pluginConfigPresentationDto(owner)
+							: root.pluginConfigPresentationDto(owner, options.locale),
+					parseConfigPresentationResult,
+				),
+			get: (owner) => call((root) => root.pluginConfigDto(owner), decodeConfigResult),
+			follow: async (owner, observer) => {
+				if (typeof observer !== 'function')
+					throw new TypeError('Config observer must be a function')
+				return await management.followPluginConfig(owner, async (notice) =>
+					observer(parseConfigRevisionNotice(notice)),
+				)
+			},
+			apply: (owner, revision) =>
+				call((root) => root.applyPluginConfigDto(owner, revision), decodeConfigResult),
 			validate: (owner, patch, options) =>
-				call((root) => root.validatePluginConfigDto(owner, patch, options), parseConfigResult),
+				encodeConfigMutation(patch).then((wire) =>
+					call((root) => root.validatePluginConfigDto(owner, wire, options), decodeConfigResult),
+				),
 			patch: (owner, patch, options) =>
-				call((root) => root.patchPluginConfigDto(owner, patch, options), parseConfigResult),
+				encodeConfigMutation(patch).then((wire) =>
+					call((root) => root.patchPluginConfigDto(owner, wire, options), decodeConfigResult),
+				),
 			reset: (owner, paths, options) =>
-				call((root) => root.resetPluginConfigDto(owner, paths, options), parseConfigResult),
+				call((root) => root.resetPluginConfigDto(owner, paths, options), decodeConfigResult),
 			patchField: (owner, input, options) =>
-				call((root) => root.patchPluginConfigFieldDto(owner, input, options), parseConfigResult),
+				encodeConfigMutation(input).then((wire) =>
+					call((root) => root.patchPluginConfigFieldDto(owner, wire, options), decodeConfigResult),
+				),
 		}),
 		policy: Object.freeze({
 			get: () => call((root) => root.hostPolicyDto(), parsePolicyResult),
@@ -319,8 +382,13 @@ export function createRuntimeManagementClient(
 				),
 		}),
 		forks: Object.freeze({
-			ensure: (input, options) =>
-				call((root) => root.ensurePluginForkDto(input, options), parseEnsureForkResult),
+			ensure: async (input, options) => {
+				const wire =
+					input.config === undefined
+						? input
+						: { ...input, config: await encodeConfigMutation(input.config) }
+				return call((root) => root.ensurePluginForkDto(wire, options), parseEnsureForkResult)
+			},
 			remove: (input, options) =>
 				call((root) => root.removePluginForkDto(input, options), parseRemoveForkResult),
 		}),
@@ -382,13 +450,49 @@ export function createRuntimeManagementClient(
 			listEvents: (limit) =>
 				call((root) => root.securityEventsDto(limit), parseSecurityAuditEvents),
 			vault: Object.freeze({
-				unlock: () => call((root) => root.vaultUnlockDto(), parseVaultAdminState),
+				scopes: () => call((root) => root.vaultScopesDto(), parseVaultScopeUsages),
+				metadata: (scope: VaultMetadataScope, options?: Omit<VaultListOptions, 'signal'>) =>
+					call((root) => root.vaultMetadataDto(scope, options), parseVaultMetadata),
+				unlock: (options?: Pick<VaultUnlockOptions, 'identity'>) =>
+					call((root) => root.vaultUnlockDto(options?.identity), parseVaultAdminState),
 				ensureHostKey: () =>
 					call((root) => root.vaultEnsureHostKeyDto(), parseVaultPublicKeyResult),
-				generateDeployKey: () =>
+				generateVaultDeployKey: () =>
 					call((root) => root.vaultGenerateDeployKeyDto(), parseVaultKeyPair),
 				setDeployRecipients: (publicKeys: readonly string[]) =>
 					call((root) => root.vaultSetDeployRecipientsDto([...publicKeys]), parseVaultAdminState),
+				rotateDataKey: () => call((root) => root.vaultRotateDataKeyDto(), parseVaultAdminState),
+				rotateHostKey: () => call((root) => root.vaultRotateHostKeyDto(), parseVaultAdminState),
+				async provision(change: VaultProvisionChange) {
+					const { owner, namespace, key, kind, action } = change
+					const scope = { owner, ...(namespace === undefined ? {} : { namespace }), key, kind }
+					if (action === 'delete') {
+						await management.vaultProvision({ ...scope, action })
+						return
+					}
+					let bytes: Uint8Array
+					if (change.kind === 'kv') {
+						validateVaultProvisionValue(change.value)
+						bytes = new TextEncoder().encode(JSON.stringify(change.value))
+					} else {
+						if (!(change.bytes instanceof Uint8Array))
+							throw new TypeError('Vault blob requires bytes')
+						bytes = change.bytes
+					}
+					if (bytes.byteLength > VAULT_PROVISION_BYTES)
+						throw new ManagementPayloadLimitError('Vault provisioning input', VAULT_PROVISION_BYTES)
+					const payload = bytes.slice()
+					try {
+						await management.vaultProvision({
+							...scope,
+							action,
+							payload: streamManagementBytes(payload),
+						})
+					} finally {
+						payload.fill(0)
+						if (change.kind === 'kv') bytes.fill(0)
+					}
+				},
 			}),
 		}),
 	}
@@ -425,7 +529,7 @@ function materialResponse<T>(input: unknown, parse: (value: unknown) => T): T {
 
 async function readPortableResult<T>(
 	resultPromise: PromiseLike<unknown> | unknown,
-	parse: (input: unknown) => T,
+	parse: (input: unknown) => T | Promise<T>,
 ): Promise<T> {
 	const result = await resultPromise
 	const dispose =
@@ -439,7 +543,7 @@ async function readPortableResult<T>(
 		) {
 			throw new TypeError('Management result disposer must be configurable')
 		}
-		return parse(result)
+		return await parse(result)
 	} finally {
 		if (typeof dispose === 'function') dispose.call(result)
 	}

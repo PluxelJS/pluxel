@@ -1,19 +1,58 @@
-import { Button, Center, Group, Loader, Menu, Text } from '@mantine/core'
-import { IconChevronDown, IconSettingsOff } from '@tabler/icons-react'
+import { m } from '#i18n/messages'
+import { useContext, useState } from 'react'
+import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query'
+import { pluginNodeIndexKey, type PluginNodeAddress } from '@pluxel/core'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
+import {
+	runtimeErrorMessage,
+	useOptionalRuntimeManagementClient,
+	useRuntimeManagementClient,
+} from '../../../runtime'
+import { ConfigYamlEditor } from '../config/ConfigYamlEditor'
+import {
+	Alert,
+	Button,
+	Center,
+	Group,
+	Loader,
+	Menu,
+	SegmentedControl,
+	Text,
+	Tooltip,
+} from '@mantine/core'
+import {
+	IconAlertTriangle,
+	IconChevronDown,
+	IconExternalLink,
+	IconKey,
+	IconRotateClockwise,
+	IconSettingsOff,
+	IconTerminal2,
+} from '@tabler/icons-react'
 import { EmptyState, ErrorState } from '../../../components'
 import {
+	useOptionalWorkbenchTargetSnapshot,
 	useResolvedWorkbenchRoute,
 	useWorkbenchTabs,
 	WorkbenchEntryView,
 } from '../../../workbench/runtime'
+import { resolveVaultEntryHref } from '../../../workbench/entry-link'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
-import { useOptionalWorkbenchDocument, useDocumentPlugin } from '../../workbench/document'
+import { WorkbenchEntryIcon } from '../../workbench/WorkbenchEntryIcon'
+import { useOptionalWorkspaceNavigation } from '../../workbench/context'
+import { useOptionalWorkbenchDocument } from '../../workbench/document'
 import { useCurrentPathname } from '../../router/useCurrentRoute'
 import { parsePluginDetailHref, buildPluginDetailHref } from '../../../workbench/paths'
+import { openConsoleLogsDrawer, openLogsTab } from '../../log_viewer/openLogs'
 import { WorkbenchRouteRenderer } from '../../router/workbench/WorkbenchRouteRenderer'
+import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { type PluginConfigState } from '../config/usePluginConfig'
 import { ConfigForm } from '../config/ConfigForm'
+import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
+import { isBlockingAttention, pluginAttention } from '../pluginOverviewModel'
+import { applyPluginLifecycleCommand } from '../pluginStatusActions'
 import { ActionBar } from './controls/ActionBar'
+import { describePluginLifecycleOutcome } from './controls/pluginControlModel'
 import { usePluginMeta } from './context'
 import { usePluginDetailSearch } from './pluginDetailSearchState'
 import { useWorkspaceSession } from '../../workbench/workspaceContext'
@@ -24,8 +63,82 @@ import { OutboundHttpSettings } from '../../outbound-http/OutboundHttpSettings'
 
 const EMPTY_PARAMS = Object.freeze({})
 
+function OptionalPluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
+	const client = useOptionalRuntimeManagementClient()
+	const queryClient = useContext(QueryClientContext)
+	if (!client || !queryClient) return null
+	return <PluginVaultButton owner={owner} />
+}
+
+function OptionalActionBar({ active }: { active: boolean }) {
+	const client = useOptionalRuntimeManagementClient()
+	const queryClient = useContext(QueryClientContext)
+	if (!client || !queryClient) return null
+	return <ActionBar active={active} />
+}
+
+function PluginVaultButton({ owner }: { owner: PluginNodeAddress }) {
+	const locale = useOptionalAppLocale()
+	const client = useOptionalRuntimeManagementClient()
+	const workbenchSnapshot = useOptionalWorkbenchTargetSnapshot(null)
+	const vaultEntry = resolveVaultEntryHref(workbenchSnapshot)
+	const scopesQuery = useQuery({
+		queryKey: ['management', 'security', 'vault', 'scopes'],
+		queryFn: () => client!.security.vault.scopes(),
+		enabled: Boolean(client),
+		staleTime: 30_000,
+	})
+	const ownerKey = pluginNodeIndexKey(owner)
+	const matching = (scopesQuery.data ?? []).filter(
+		(scope) => pluginNodeIndexKey(scope.owner) === ownerKey,
+	)
+	if (matching.length === 0) return null
+
+	let kvTotal = 0
+	let blobTotal = 0
+	let hasCounts = false
+	for (const scope of matching) {
+		if (scope.kvCount !== null) {
+			kvTotal += scope.kvCount
+			hasCounts = true
+		}
+		if (scope.blobCount !== null) {
+			blobTotal += scope.blobCount
+			hasCounts = true
+		}
+	}
+	const summary = hasCounts ? `Vault (${kvTotal + blobTotal})` : m['plugin.vault']({}, { locale })
+	return (
+		<Tooltip
+			label={
+				hasCounts
+					? m['plugin.openVaultCredentialsKvBlob']({ kvTotal, blobTotal }, { locale })
+					: m['plugin.openVaultCredentials']({}, { locale })
+			}
+		>
+			<Button
+				size="compact-sm"
+				variant="light"
+				color="indigo"
+				component={RouterLinkAdapter}
+				to={vaultEntry.href}
+				leftSection={<IconKey size={13} aria-hidden />}
+			>
+				{summary}
+			</Button>
+		</Tooltip>
+	)
+}
+
 export function RightPane({ config }: { config: PluginConfigState }) {
-	const { owner, pluginLabel } = usePluginMeta()
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const navigation = useOptionalWorkspaceNavigation()
+	const { owner, pluginLabel, pluginRoute, status } = usePluginMeta()
+	const blockingIssue = (() => {
+		const att = pluginAttention(status, locale)
+		return isBlockingAttention(att) && att?.message ? att : null
+	})()
 	const { entries, snapshot } = useWorkbenchTabs(owner)
 	const pathname = useCurrentPathname()
 	const restPath = parsePluginDetailHref(pathname)?.path ?? ''
@@ -38,21 +151,6 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 	const selectedEntry = search.entry
 		? entries.find((candidate) => candidate.descriptor.key === search.entry)
 		: undefined
-	useDocumentPlugin(isConfig ? owner : undefined, selectedEntry?.descriptor.key)
-	if (search.entry)
-		return selectedEntry ? (
-			<WorkbenchEntryView
-				entry={selectedEntry}
-				frame="shell"
-				layoutRevision={snapshot.layout?.revision ?? 0}
-				params={EMPTY_PARAMS}
-			/>
-		) : (
-			<EmptyState
-				title="入口不可用"
-				description={`未找到入口：${search.entry}。请检查插件权限和发布状态。`}
-			/>
-		)
 	if (!isConfig)
 		return (
 			<RouteContent
@@ -62,18 +160,118 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 				restPath={restPath}
 			/>
 		)
+	const publishedRoutes = (snapshot.routes ?? [])
+		.filter(
+			(candidate) =>
+				pluginNodeIndexKey(candidate.entry.target.node) === pluginNodeIndexKey(owner) &&
+				candidate.entry.placement.kind === 'route' &&
+				Boolean(candidate.entry.placement.navigation) &&
+				!candidate.compiled.segments.some((segment) => Boolean(segment.parameter)),
+		)
+		.flatMap((route) => {
+			const p = route.entry.placement
+			if (p.kind !== 'route') return []
+			return [
+				{
+					key: route.entry.descriptor.key,
+					label: p.navigation?.label ?? p.title ?? p.path,
+					to: p.path,
+				},
+			]
+		})
+	const detailHref = buildPluginDetailHref(owner)
+	const tabSections = entries.map((entry) => ({
+		value: `entry:${entry.descriptor.key}`,
+		label:
+			entry.placement.kind === 'tab'
+				? (entry.placement.label ?? entry.descriptor.key)
+				: entry.descriptor.key,
+		icon:
+			entry.placement.kind === 'tab' && entry.placement.icon ? (
+				<WorkbenchEntryIcon icon={entry.placement.icon} size={14} />
+			) : undefined,
+		to: detailHref,
+		search: { entry: entry.descriptor.key },
+	}))
+	const missingEntrySection =
+		search.entry && !selectedEntry
+			? [
+					{
+						value: `entry:${search.entry}`,
+						label: search.entry,
+						to: detailHref,
+						search: { entry: search.entry },
+					},
+				]
+			: []
+	const sections = [
+		{
+			value: 'config',
+			label: m['config.tabConfig']({}, opts),
+			to: detailHref,
+		},
+		...tabSections,
+		...missingEntrySection,
+		{
+			value: 'outbound-http',
+			label: m['config.tabOutboundHttp']({}, opts),
+			to: buildOutboundHttpNodeHref(owner),
+		},
+	]
+	const activeTabValue = search.entry
+		? `entry:${search.entry}`
+		: outboundHttp
+			? 'outbound-http'
+			: 'config'
+	const panelMode =
+		search.entry && selectedEntry
+			? selectedEntry.descriptor.kind === 'content'
+				? 'flush'
+				: 'flush-scroll'
+			: 'padded'
+	const pluginPages = [
+		...entries.map((entry) => ({
+			key: entry.descriptor.key,
+			label:
+				entry.placement.kind === 'tab'
+					? (entry.placement.label ?? entry.descriptor.key)
+					: entry.descriptor.key,
+			to: `${detailHref}?entry=${encodeURIComponent(entry.descriptor.key)}`,
+		})),
+		...publishedRoutes,
+	]
 	return (
 		<DocumentTabs
 			title={pluginLabel}
-			label="插件设置"
-			value={outboundHttp ? 'outbound-http' : 'config'}
-			sections={[
-				{ value: 'config', label: '插件配置', to: buildPluginDetailHref(owner) },
-				{ value: 'outbound-http', label: '出站 HTTP', to: buildOutboundHttpNodeHref(owner) },
-			]}
+			label={m['plugin.settingsAriaLabel']({}, opts)}
+			value={activeTabValue}
+			sections={sections}
+			panelMode={panelMode}
 			actions={
-				<Group gap="sm">
-					{entries.length > 0 && (
+				<Group gap={6} wrap="wrap">
+					<OptionalPluginVaultButton owner={owner} />
+					<Tooltip label={m['plugin.inspectorOpenConsoleLogs']({}, opts)}>
+						<Button
+							size="compact-sm"
+							variant="default"
+							leftSection={<IconTerminal2 size={14} aria-hidden />}
+							onClick={() => openConsoleLogsDrawer(session)}
+						>
+							{m['plugin.openLogsButton']({}, opts)}
+						</Button>
+					</Tooltip>
+					{publishedRoutes.length === 1 && (
+						<Button
+							size="compact-sm"
+							variant="light"
+							component={RouterLinkAdapter}
+							to={publishedRoutes[0]!.to}
+							rightSection={<IconExternalLink size={13} aria-hidden />}
+						>
+							{m['plugin.openRoutePage']({ label: publishedRoutes[0]!.label }, opts)}
+						</Button>
+					)}
+					{publishedRoutes.length > 1 && (
 						<Menu position="bottom-end">
 							<Menu.Target>
 								<Button
@@ -81,52 +279,113 @@ export function RightPane({ config }: { config: PluginConfigState }) {
 									variant="default"
 									rightSection={<IconChevronDown size={14} aria-hidden />}
 								>
-									插件页面
+									{m['config.pluginPages']({}, opts)}
 								</Button>
 							</Menu.Target>
 							<Menu.Dropdown>
-								{entries.map((entry) => (
-									<Menu.Item
-										key={entry.descriptor.key}
-										component={RouterLinkAdapter}
-										to={`${buildPluginDetailHref(owner)}?entry=${encodeURIComponent(entry.descriptor.key)}`}
-									>
-										{entry.placement.kind === 'tab'
-											? (entry.placement.label ?? entry.descriptor.key)
-											: entry.descriptor.key}
+								{publishedRoutes.map((route) => (
+									<Menu.Item key={route.key} component={RouterLinkAdapter} to={route.to}>
+										{route.label}
 									</Menu.Item>
 								))}
 							</Menu.Dropdown>
 						</Menu>
 					)}
-					<ActionBar active={active} />
+					<OptionalActionBar active={active} />
 				</Group>
 			}
 		>
-			{outboundHttp ? (
+			{!search.entry && blockingIssue && (
+				<Alert
+					color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
+					variant="light"
+					icon={<IconAlertTriangle size={15} />}
+					py="xs"
+					px="sm"
+					mb="xs"
+					radius="sm"
+				>
+					<Group justify="space-between" align="center" gap="xs" wrap="nowrap">
+						<Text size="xs" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+							<Text span fw={700}>
+								{blockingIssue.label}：
+							</Text>
+							{blockingIssue.message}
+						</Text>
+						{navigation && (
+							<Button
+								size="compact-xs"
+								variant="subtle"
+								color={blockingIssue.tone === 'error' ? 'red' : 'yellow'}
+								leftSection={<IconTerminal2 size={12} />}
+								onClick={() =>
+									openLogsTab(navigation, {
+										plugin: owner,
+										pluginLabel,
+										problemsOnly: true,
+										locale,
+									})
+								}
+							>
+								{m['plugin.problemLogs']({}, { locale })}
+							</Button>
+						)}
+					</Group>
+				</Alert>
+			)}
+			{search.entry ? (
+				selectedEntry ? (
+					<WorkbenchEntryView
+						entry={selectedEntry}
+						frame="shell"
+						layoutRevision={snapshot.layout?.revision ?? 0}
+						params={EMPTY_PARAMS}
+					/>
+				) : (
+					<EmptyState
+						title={m['plugin.entryUnavailableTitle']({}, opts)}
+						description={m['plugin.entryUnavailableDesc']({ entry: search.entry }, opts)}
+					/>
+				)
+			) : outboundHttp ? (
 				<OutboundHttpSettings owner={owner} />
 			) : (
-				<ConfigContent config={config} owner={owner} displayName={pluginLabel} active={active} />
+				<ConfigContent
+					key={pluginRoute}
+					config={config}
+					owner={owner}
+					displayName={pluginLabel}
+					active={active}
+					pluginPages={pluginPages}
+				/>
 			)}
 		</DocumentTabs>
 	)
 }
+
+const EMPTY_PLUGIN_PAGES: readonly { key: string; label: string; to: string }[] = []
 
 function ConfigContent({
 	config,
 	owner,
 	displayName,
 	active,
+	pluginPages = EMPTY_PLUGIN_PAGES,
 }: {
 	config: PluginConfigState
 	owner: import('@pluxel/core').PluginNodeAddress
 	displayName: string
 	active: boolean
+	pluginPages?: readonly { key: string; label: string; to: string }[]
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const [yaml, setYaml] = useState(false)
+	const [dirty, setDirty] = useState(false)
 	if (config.error)
 		return (
 			<ErrorState
-				title="加载配置失败"
+				title={m['config.loadErrorTitle']({}, opts)}
 				message={config.error.message}
 				onRetry={() => void config.refetch()}
 				minHeight={200}
@@ -136,26 +395,208 @@ function ConfigContent({
 		return (
 			<Center style={{ flex: 1, gap: 8 }}>
 				<Loader size="sm" />
-				<Text c="dimmed">加载配置中…</Text>
+				<Text c="dimmed">{m['config.loading']({}, opts)}</Text>
 			</Center>
 		)
-	if (!config.data?.snapshot || config.data.sections.every(({ fields }) => fields.length === 0))
+	if (!config.data?.snapshot)
 		return (
 			<EmptyState
 				icon={<IconSettingsOff size={28} />}
-				title="暂无可配置项"
-				description="该插件未声明可在 Workbench 中编辑的配置。"
+				title={m['config.emptyTitle']({}, opts)}
+				description={m['config.emptyDescription']({}, opts)}
+				action={
+					pluginPages.length > 0 ? (
+						<Group gap="xs" justify="center" wrap="wrap">
+							{pluginPages.map((page) => (
+								<Button
+									key={page.key}
+									size="xs"
+									variant="light"
+									component={RouterLinkAdapter}
+									to={page.to}
+								>
+									{m['plugin.open']({ label: page.label }, { locale })}
+								</Button>
+							))}
+						</Group>
+					) : undefined
+				}
 				minHeight={200}
 			/>
 		)
+	const snapshot = config.data.snapshot
+	const hasForm = config.data.sections.some(({ fields }) => fields.length > 0)
+	const modeControl = hasForm ? (
+		<Tooltip label={m['config.modeSwitchDirtyHint']({}, opts)} disabled={!dirty} withArrow>
+			<div>
+				<SegmentedControl
+					size="xs"
+					value={yaml ? 'yaml' : 'form'}
+					disabled={dirty}
+					onChange={(next) => setYaml(next === 'yaml')}
+					data={[
+						{ label: m['config.modeForm']({}, opts), value: 'form' },
+						{ label: m['config.modeYaml']({}, opts), value: 'yaml' },
+					]}
+					aria-label={m['config.modeAriaLabel']({}, opts)}
+				/>
+			</div>
+		</Tooltip>
+	) : undefined
+	const showRestartNotice = snapshot.ok && snapshot.applyFailure?.code === 'restart_required'
+	const showRetryApply =
+		snapshot.ok &&
+		snapshot.application === 'saved-not-applied' &&
+		snapshot.applyFailure?.code !== 'restart_required'
+
 	return (
-		<ConfigForm
-			owner={owner}
-			displayName={displayName}
-			snapshot={config.data.snapshot}
-			sections={config.data.sections}
-			active={active}
-		/>
+		<div className="plx-pluginWorkbench__configShell">
+			{showRestartNotice || showRetryApply ? (
+				<Group gap="xs" className="plx-pluginWorkbench__configApplyBanner">
+					{showRestartNotice ? (
+						<>
+							<Text size="xs" c="orange" role="status">
+								{m['config.restartRequired']({}, opts)}
+							</Text>
+							<RestartPluginNowButton
+								owner={owner}
+								displayName={displayName}
+								refetch={config.refetch}
+							/>
+						</>
+					) : null}
+					{showRetryApply ? (
+						<RetryConfigApply
+							owner={owner}
+							revision={snapshot.desiredRevision}
+							refetch={config.refetch}
+						/>
+					) : null}
+				</Group>
+			) : null}
+			{yaml || !hasForm ? (
+				<ConfigYamlEditor
+					owner={owner}
+					snapshot={snapshot}
+					sections={config.data.sections}
+					onDirtyChange={setDirty}
+					modeControl={modeControl}
+				/>
+			) : (
+				<ConfigForm
+					owner={owner}
+					displayName={displayName}
+					snapshot={snapshot}
+					sections={config.data.sections}
+					active={active}
+					onDirtyChange={setDirty}
+					modeControl={modeControl}
+				/>
+			)}
+		</div>
+	)
+}
+
+function RestartPluginNowButton({
+	owner,
+	displayName,
+	refetch,
+}: {
+	owner: import('@pluxel/core').PluginNodeAddress
+	displayName: string
+	refetch: PluginConfigState['refetch']
+}) {
+	const locale = useOptionalAppLocale()
+	const management = useRuntimeManagementClient()
+	const queryClient = useQueryClient()
+	const [restarting, setRestarting] = useState(false)
+
+	async function restartNow() {
+		setRestarting(true)
+		try {
+			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, 'restart')
+			if (batch.ok === false) {
+				const result = batch.results[0]
+				notifyAndRecord({
+					...(batch.status === 'applied-with-issues' &&
+					result?.ok === false &&
+					result.code === 'lifecycle_failed'
+						? describePluginLifecycleOutcome(displayName, 'restart', result, locale)
+						: describePluginControlBatchFailure('lifecycle', batch, () => displayName, locale)),
+					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
+				})
+			} else {
+				notifyAndRecord({
+					...describePluginLifecycleOutcome(displayName, 'restart', batch.results[0]!, locale),
+					diagnosticText: JSON.stringify({ command: 'restart', batch }, null, 2),
+				})
+			}
+			await refetch()
+		} catch (error: unknown) {
+			notifyAndRecord({
+				title: m['plugin.lifecycleFailedTitle']({}, { locale }),
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, { locale })),
+				color: 'red',
+			})
+		} finally {
+			setRestarting(false)
+		}
+	}
+
+	return (
+		<Button
+			size="compact-xs"
+			variant="light"
+			color="orange"
+			leftSection={<IconRotateClockwise size={13} />}
+			loading={restarting}
+			onClick={() => void restartNow()}
+		>
+			{m['plugin.restartNow']({}, { locale })}
+		</Button>
+	)
+}
+
+export function RetryConfigApply({
+	owner,
+	revision,
+	refetch,
+}: {
+	owner: import('@pluxel/core').PluginNodeAddress
+	revision: number
+	refetch: PluginConfigState['refetch']
+}) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const management = useRuntimeManagementClient()
+	const [retrying, setRetrying] = useState(false)
+	const [failure, setFailure] = useState('')
+	async function retry() {
+		setRetrying(true)
+		setFailure('')
+		try {
+			const result = await management.config.apply(owner, revision)
+			if (result.ok === false) setFailure(result.message)
+			else if (result.application === 'saved-not-applied')
+				setFailure(result.applyFailure?.message ?? m['config.applyFallbackError']({}, opts))
+			await refetch()
+		} catch (error) {
+			setFailure(error instanceof Error ? error.message : String(error))
+		} finally {
+			setRetrying(false)
+		}
+	}
+	return (
+		<>
+			<Button size="xs" variant="light" loading={retrying} onClick={() => void retry()}>
+				{m['config.retryApply']({}, opts)}
+			</Button>
+			{failure && (
+				<Text size="sm" c="red" role="alert">
+					{failure}
+				</Text>
+			)}
+		</>
 	)
 }
 

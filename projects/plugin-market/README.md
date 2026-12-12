@@ -68,7 +68,7 @@ Wrangler 的 D1 ID 默认只供本地运行。远程部署方创建独立 D1、�
 
 ### 部署自定义审核
 
-[`registry/review.ts`](src/registry/review.ts) 的审核函数用于自建 registry 发布以及手工和定时收录。部署可设置 `MARKET_REVIEW`，例如 `{"requireLicense":true,"maxArchiveBytes":2097152}`。许可证取包内声明，尺寸取实际压缩 tarball。规则以 `review-license-required` 或 `review-archive-size` 拒绝并保留原状态。制品身份、摘要、manifest、export 和 provenance 检查由已有链路统一执行。
+[`registry/review.ts`](src/registry/review.ts) 的审核函数用于自建 registry 发布以及手工和定时收录。部署可设置 `MARKET_REVIEW`，例如 `{"requireLicense":true,"maxArchiveBytes":2097152}`。许可证取包内声明，尺寸取实际压缩 tarball。规则以 `review_license_required` 或 `review_archive_size` 拒绝并保留原状态。制品身份、摘要、manifest、export 和 provenance 检查由已有链路统一执行。
 
 扩展同步规则时继续使用审核函数。需要独立调度的数据观测可以由单独的插件提供，目录和安装继续使用市场提交的精确版本与摘要。
 
@@ -96,7 +96,7 @@ Wrangler 的 D1 ID 默认只供本地运行。远程部署方创建独立 D1、�
 
 通知发送到 `POST /v1/notifications`，正文仍是 `{ registry, name, version }`。Worker 用 GitHub 的公开 JWKS 验证 JWT、有效期和 audience。Audience 使用该通知端点的完整 URL，例如 `https://market.example.com/v1/notifications`。授权核对调用方的两个数字 ID、`workflow_ref` 和实际 Git ref，并在配置了 `jobWorkflowRef` 时核对 SHA 固定的 `job_workflow_ref`。省略 `jobWorkflowRef` 表示只约束调用方 workflow。允许的 GitHub 事件是 `push`、`workflow_dispatch` 和 `release`。配置中的 workflow ref 按 GitHub claim 的实际拼写填写。
 
-登记过的包可使用 OIDC bearer。市场管理员和私源的专用通知 token 也可提交。公开来源里其余包仍可匿名提交。无效或缺少 JWT 返回 `401 github-oidc-invalid`，身份未授权返回 `403 github-oidc-publisher-denied`，无法读取验证密钥返回 `503 github-oidc-unavailable`。公开回执可匿名查询。私源 workflow 使用同一通知 audience 的 token 查询登记包的私有回执。管理 API 的 `githubPublisher` 记录首次接收时的 workflow ref、run ID 与 attempt，历史回执和通过其他凭据接收的记录为 `null`。同一坐标复用原记录。
+登记过的包可使用 OIDC bearer。市场管理员和私源的专用通知 token 也可提交。公开来源里其余包仍可匿名提交。无效或缺少 JWT 返回 `401 github_oidc_invalid`，身份未授权返回 `403 github_oidc_publisher_denied`，无法读取验证密钥返回 `503 github_oidc_unavailable`。公开回执可匿名查询。私源 workflow 使用同一通知 audience 的 token 查询登记包的私有回执。管理 API 的 `githubPublisher` 记录首次接收时的 workflow ref、run ID 与 attempt，历史回执和通过其他凭据接收的记录为 `null`。同一坐标复用原记录。
 
 调用方示例见 [GitHub Actions](../../docs/development/plugin-market.md#github-actions)。需先应用 D1 迁移再部署此 Worker。OIDC 处理通知者身份，发行的 npm provenance 由制品验证链处理。
 
@@ -148,7 +148,7 @@ node mirror.mjs serve ./catalog.sqlite
 
 ## HTTP 契约
 
-第三方市场从 [接入其他市场](../../docs/development/plugin-market.md#接入其他市场) 开始。参考实现的 DTO 位于 [src/protocol.ts](src/protocol.ts)。包名和精确版本各编码为单个路径段。列表默认 20 条，`limit` 为 1–50。错误使用 `application/problem+json` 与稳定 `code`。
+第三方市场从 [接入其他市场](../../docs/development/plugin-market.md#接入其他市场) 开始。参考实现的 DTO 位于 [src/protocol.ts](src/protocol.ts)。包名和精确版本各编码为单个路径段。列表默认 20 条，`limit` 为 1–50。错误使用 `application/problem+json`，`code` 采用 `snake_case`。
 
 | 操作                                                       | 返回与边界                                                                            |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -171,7 +171,7 @@ node mirror.mjs serve ./catalog.sqlite
 
 公共目录支持 `ETag` / `If-None-Match`，缓存最长 30 秒。认证响应、通知、管理和错误响应使用 `no-store`；目录返回 `Vary: Authorization`。隐藏不撤销已下载制品。时间戳为 Unix 毫秒。
 
-快照对应一个 D1 读事务，始终使用匿名可见性。编码后的响应上限为 16 MiB，超出响应预算时返回 `503 snapshot-too-large`。包列表、分面与发行接口共用主站的读取实现。镜像在 `GET /v1` 中声明 `notifications: false`。
+快照对应一个 D1 读事务，始终使用匿名可见性。编码后的响应上限为 16 MiB，超出响应预算时返回 `503 snapshot_too_large`。包列表、分面与发行接口共用主站的读取实现。镜像在 `GET /v1` 中声明 `notifications: false`。
 
 ## 市场管理
 
@@ -202,13 +202,13 @@ node examples/admin.ts notifications '{"status":"failed","limit":20}'
 
 **公开 npm 的 provenance 自动收录仍受运行时阻塞。** 原生 Sigstore 在 workerd 的 `nodejs_compat` 中未通过真实有效 npm provenance 正例。复现见 [Worker 可行性实验](../../engineering/spikes/plugin-market-worker/README.md#provenance-阻塞与最小复现)。
 
-`GET /v1` 返回 `capabilities.provenanceVerification: false`。要求 provenance 的自动收录及带 attestations 的发行以 `provenance-runtime-unsupported` 失败。通知接收返回 `202`，处理结果以回执为准。
+`GET /v1` 返回 `capabilities.provenanceVerification: false`。要求 provenance 的自动收录及带 attestations 的发行以 `provenance_runtime_unsupported` 失败。通知接收返回 `202`，处理结果以回执为准。
 
 手工 `refresh` 与允许无证明的自动收录都要求上游未声明 attestations。`observe` 可展示带证明的包的元数据。启用证明收录前，须验证真实 npm 签名、透明日志和篡改拒绝，并建立可信 TUF 根及其刷新路径。自动收录已用同一 D1 条件事务提交有效租约、目录和回执。
 
 ## 制品、容量与迁移
 
-- 精确元数据和包内 `package.json` 各最多 512 KiB，目录 packument 最多 2 MiB；README 预览有界，返回 `truncated`。压缩 tarball 最多 16 MiB，展开最多 64 MiB、2048 条。一次 npm 操作共用 30 秒超时，一个 isolate 同时检查一个制品，繁忙返回可重试的 `refresh-busy`。
+- 精确元数据和包内 `package.json` 各最多 512 KiB，目录 packument 最多 2 MiB；README 预览有界，返回 `truncated`。压缩 tarball 最多 16 MiB，展开最多 64 MiB、2048 条。一次 npm 操作共用 30 秒超时，一个 isolate 同时检查一个制品，繁忙返回可重试的 `refresh_busy`。
 - tar parser 拒绝越界、重复路径、链接、特殊文件和缺失公开目标，不执行脚本或导入 JavaScript。当前检查 `@pluxel/core` peer、显式 JavaScript exports、`pluxel.pluginPackages` 及 optional 标记；不支持通配 exports，不代表 Host 最终兼容或启用成功。
 - 通知正文最多 4 KiB，管理 batch 最多 64 KiB。通知最多保留 5000 条，每分钟最多 100 条新增，每来源内的包最多 10 条活跃任务；满额返回 `429`。重复坐标复用保留期内回执。
 - 租约 60 秒，最多三次尝试；过期执行不能提交。终态回执保留至少七天，定时清理最多 100 条。定时任务不扫描 npm 全站、不自动刷新 tags 或 GitHub；目录保存已检查发行事实。
@@ -222,4 +222,4 @@ vp run @pluxel-internal/plugin-market#compile-mirror
 
 测试使用本地 workerd、D1 和受控上游响应。镜像验收从 Worker 拉取快照，用仓库之外可运行的产物与本地 SQLite 验证目录一致性、同步回滚和离线读取。PNPR 验收另执行真实本地构建发布。
 
-Drizzle schema 维护结构，`vp run db:generate` 生成迁移；FTS5 由显式 custom SQL 迁移维护。Wrangler 拥有迁移应用；测试验证从有数据旧 schema 升级、外键及重复应用。Wrangler、Miniflare 和 Workers types 固定为经过验证的组合，升级时一起重跑。
+Drizzle schema 维护结构，`vp run db:generate` 生成迁移。FTS5 由显式 SQL 迁移维护，`0010_notification_error_codes.sql` 将现有通知回执的错误码改为 `snake_case`。Wrangler 应用迁移，测试验证从有数据旧 schema 升级、外键及重复应用。Wrangler、Miniflare 和 Workers types 固定为经过验证的组合，升级时一起重跑。

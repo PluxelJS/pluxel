@@ -1,5 +1,5 @@
 import { rolldown } from 'rolldown'
-import { createPluginSemanticsPlugin } from '../src/rolldown/plugins/pluginSemanticsPlugin'
+import { createSemanticsPlugin } from '../src/compiler/semantics'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -187,8 +187,8 @@ export const plan = install(Search, { create: () => new Search() })
 		directory,
 		'descriptor.ts',
 		`import { installRootService } from '@pluxel/core/host'
-import { createServiceReference } from '@pluxel/core/internal'
-const required = createServiceReference<{query():string},{ } extends never ? never : 'all'>({definition: {} as never, access:'all'})
+import { createServiceDefinition } from '@pluxel/core/internal'
+const required = createServiceDefinition<{query():string},{ } extends never ? never : 'all'>({definition: {} as never, access:'all'})
 export const installation = installRootService(required, { create: () => ({query:()=> 'ok'}) })`,
 	)
 	expect(descriptor.services).toEqual([])
@@ -221,7 +221,7 @@ it('generates service contracts and executes required and optional upload refere
 		})
 	const material = await generate('all')
 	expect(material.manifest).toMatchObject({
-		format: 3,
+		format: 4,
 		definitions: [],
 		services: [{ definition, access: 'all', contract: expect.stringMatching(/^sha256:/) }],
 	})
@@ -273,8 +273,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	await using host = await createHost({
 		plugins: [],
 		services: [installation],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -289,8 +288,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	expect(readServiceDefinition(NativeSearch).optional).toBe(false)
 	await using empty = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await empty.start()
 	await using emptyOwner = createNodeScriptOwner({ ctx: empty.ctx })
@@ -302,7 +300,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 	await emptyOwner.executor.submit({ runId: 'required', code: required }, 'author')
 	expect(await emptyOwner.executor.settled('required', 'author')).toMatchObject({
 		state: 'failed',
-		error: { code: 'CONTEXT_SERVICE_MISSING' },
+		error: { code: 'context_service_missing' },
 	})
 }, 60_000)
 
@@ -358,7 +356,7 @@ export const plan = installRootService(Search, {create: () => new Search()})`.re
 			'export function borrow(ctx:{ service(ref:typeof optional):unknown }) { return ctx.service(optional) }',
 		),
 	)
-	const semantics = createPluginSemanticsPlugin({
+	const semantics = createSemanticsPlugin({
 		root: directory,
 		include: ['**/plugins-only/**'],
 	})
@@ -447,7 +445,7 @@ it('binds private package installations without publishing them as service contr
 import { Private } from './private.ts'
 export const plan = installRootService(Private, {create: () => new Private()})`,
 	)
-	const semantics = createPluginSemanticsPlugin({ root: directory })
+	const semantics = createSemanticsPlugin({ root: directory })
 	const build = await rolldown({
 		input: entry,
 		plugins: [semantics.plugin],

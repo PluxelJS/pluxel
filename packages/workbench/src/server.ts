@@ -7,9 +7,6 @@ export { WorkbenchHost } from './token'
 export { openLocalWorkbenchEntry } from './local-entry'
 export type {
 	WorkbenchOpenableEntry,
-	LocalWorkbenchEntryOptions,
-	OpenedLocalWorkbenchEntry,
+	WorkbenchLocalEntryOptions,
+	WorkbenchOpenedLocalEntry,
 } from './local-entry'
-
-export { assertWorkbenchDto } from './workbench/portable-value'
-export { createWorkbenchWatch, type WorkbenchWatchOptions } from './workbench/watch'

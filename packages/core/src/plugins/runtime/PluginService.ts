@@ -6,6 +6,7 @@ import type { GraphBuildError } from '../../internal/di'
 import { createErr, createOk } from 'option-t/plain_result'
 import { requireConfigService } from '../../internal/config-service'
 import {
+	assignValidatedPluginConfig,
 	type BasePlugin,
 	getPluginGenerationContext,
 	type PluginCleanup,
@@ -47,7 +48,6 @@ import {
 	type CommitExecutionPlan,
 	type CommitSummary,
 } from './plugin-service/CommitPlan'
-import { assignValidatedPluginConfig } from './plugin-service/ConfigInjection'
 import { DependentClosureCollector } from './plugin-service/DependentClosureCollector'
 import { InstanceWatcherRegistry } from './plugin-service/InstanceWatcherRegistry'
 import { PluginAttachments, type AttachmentFailure } from './plugin-service/PluginAttachments'
@@ -135,12 +135,13 @@ function compareCommittedDependencyEdges(
 
 /** @internal Stable package-private signal for a rejected Core Plugin graph update. */
 export class CorePluginGraphVerificationError extends Error {
+	override readonly name = 'CorePluginGraphVerificationError'
+	readonly code = 'graph_verification_failed'
 	override readonly cause: GraphBuildError
 	readonly issues: GraphBuildError['issues']
 
 	constructor(cause: GraphBuildError) {
 		super(`Core Plugin graph verification failed:\n${cause.format()}`, { cause })
-		this.name = 'CorePluginGraphVerificationError'
 		this.cause = cause
 		this.issues = cause.issues
 		Object.setPrototypeOf(this, CorePluginGraphVerificationError.prototype)
@@ -384,7 +385,7 @@ export class PluginService {
 			recordLifecycleIssue(report, {
 				plugin,
 				phase: 'attachment',
-				kind: phase === 'setup' ? 'attachment-setup-failed' : 'attachment-cleanup-failed',
+				kind: phase === 'setup' ? 'attachment_setup_failed' : 'attachment_cleanup_failed',
 				message,
 				error: { ...serializeLifecycleError(error), partPath, attachment: { target, site } },
 			})

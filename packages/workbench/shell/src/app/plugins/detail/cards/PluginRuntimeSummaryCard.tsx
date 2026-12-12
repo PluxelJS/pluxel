@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import {
 	ActionIcon,
 	Badge,
@@ -10,8 +11,15 @@ import {
 	Text,
 	Tooltip,
 } from '@mantine/core'
-import { IconAlertTriangle, IconCheck, IconCopy } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import {
+	IconAlertTriangle,
+	IconCheck,
+	IconChevronDown,
+	IconChevronUp,
+	IconCopy,
+} from '@tabler/icons-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import type { PluginStatusEntry } from '../../pluginOverview'
 import { describePluginRuntime } from '../../pluginExecutionPresentation'
 import { describePluginControl } from '../controls/pluginControlModel'
@@ -27,6 +35,16 @@ const summaryStyles = {
 	itemValue: { flex: 1, minWidth: 0 },
 } as const
 
+const BLOCKING_ISSUE_CODES = new Set([
+	'resolve_failed',
+	'config_failed',
+	'start_failed',
+	'dependency_blocked',
+	'drain_failed',
+	'attachment_setup_failed',
+	'attachment_cleanup_failed',
+])
+
 export function PluginRuntimeSummaryCard({
 	status,
 	description,
@@ -34,9 +52,27 @@ export function PluginRuntimeSummaryCard({
 	status: PluginStatusEntry
 	description?: string
 }) {
-	const control = describePluginControl(status)
-	const { canonicalReference, definition, execution, recentUpdate } = describePluginRuntime(status)
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const sep = locale === 'en' ? '; ' : '；'
+	const control = describePluginControl(status, null, locale)
+	const { canonicalReference, definition, execution, recentUpdate } = describePluginRuntime(
+		status,
+		locale,
+	)
 	const updateWarning = recentUpdate.warning
+	const [noticesExpanded, setNoticesExpanded] = useState(false)
+	useEffect(() => {
+		setNoticesExpanded(false)
+	}, [canonicalReference])
+	const blockingIssues = status.issues.filter((issue) => BLOCKING_ISSUE_CODES.has(issue.code))
+	const nonBlockingIssues = status.issues.filter((issue) => !BLOCKING_ISSUE_CODES.has(issue.code))
+	const hasVerboseNotices = nonBlockingIssues.some(
+		(issue) => issue.message.length > 180 || issue.message.includes('\n'),
+	)
+	const copyableBlockingText = blockingIssues.map((issue) => issue.message).join('\n\n')
+	const copyableNoticeText = nonBlockingIssues.map((issue) => issue.message).join('\n\n')
+	const copyableUpdateText = recentUpdate.details.join('\n')
 	const diagnostic = JSON.stringify(
 		{
 			reference: canonicalReference,
@@ -66,8 +102,8 @@ export function PluginRuntimeSummaryCard({
 	)
 
 	return (
-		<Paper withBorder p="xs" bg="var(--plx-raised)">
-			<Stack gap="xs">
+		<Paper withBorder p="xs" bg="var(--plx-raised)" miw={0}>
+			<Stack gap="xs" miw={0}>
 				{description ? (
 					<Text size="xs" c="dimmed">
 						{description}
@@ -76,14 +112,14 @@ export function PluginRuntimeSummaryCard({
 				<DataList
 					size="xs"
 					gap={2}
-					labelWidth="2.25em"
+					labelWidth={locale === 'en' ? '3.5em' : '2.25em'}
 					styles={summaryStyles}
-					aria-label="运行摘要"
+					aria-label={m['plugin.summaryAria']({}, opts)}
 				>
-					<SummaryRow label="状态">
+					<SummaryRow label={m['plugin.summaryStatus']({}, opts)}>
 						<Group gap={0}>
 							<Tooltip
-								label={`${control.desiredStateLabel}；${control.sessionIntentLabel}；${control.activationReasonLabel}`}
+								label={`${control.desiredStateLabel}${sep}${control.sessionIntentLabel}${sep}${control.activationReasonLabel}`}
 							>
 								<Badge size="xs" variant="light" color={control.statusTone}>
 									{control.statusLabel}
@@ -91,7 +127,7 @@ export function PluginRuntimeSummaryCard({
 							</Tooltip>
 						</Group>
 					</SummaryRow>
-					<SummaryRow label="来源">
+					<SummaryRow label={m['plugin.summarySource']({}, opts)}>
 						<Group gap={4} wrap="nowrap">
 							<Tooltip label={definition.detailLabel} multiline maw={360}>
 								<Text size="xs" miw={0} truncate="end">
@@ -100,13 +136,19 @@ export function PluginRuntimeSummaryCard({
 							</Tooltip>
 							<CopyButton value={canonicalReference}>
 								{({ copied, copy }) => (
-									<Tooltip label={copied ? '已复制插件引用' : '复制插件引用'}>
+									<Tooltip
+										label={
+											copied
+												? m['plugin.summaryCopiedRef']({}, opts)
+												: m['plugin.summaryCopyRef']({}, opts)
+										}
+									>
 										<ActionIcon
 											size="xs"
 											variant="subtle"
 											color="gray"
 											style={{ flexShrink: 0 }}
-											aria-label="复制插件引用"
+											aria-label={m['plugin.summaryCopyRef']({}, opts)}
 											onClick={copy}
 										>
 											{copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
@@ -133,57 +175,190 @@ export function PluginRuntimeSummaryCard({
 					</Group>
 				) : null}
 				{recentUpdate.details.length > 0 ? (
-					<Stack gap={4}>
-						{recentUpdate.details.map((detail, index) => (
-							<Text key={index} size="xs">
-								{detail}
+					<div className="plx-pluginWorkbench__issueBlock" data-tone="warning">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Text size="xs" fw={600} c="dimmed">
+								{m['plugin.summaryLastUpdateNote']({}, opts)}
 							</Text>
-						))}
-						<Text size="xs" c="dimmed">
-							以上为上次更新记录；是否已恢复请看当前状态。
-						</Text>
-					</Stack>
+							<CopyButton value={copyableUpdateText}>
+								{({ copied, copy }) => (
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										aria-label={m['plugin.copyUpdateDetails']({}, { locale })}
+										onClick={copy}
+									>
+										{copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })}
+									</Button>
+								)}
+							</CopyButton>
+						</Group>
+						<div className="plx-pluginWorkbench__issueScroll">
+							<Stack gap={4}>
+								{recentUpdate.details.map((detail, index) => (
+									<Text
+										key={index}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{detail}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
 				) : null}
 
-				{status.issues.length > 0 ? (
-					<Stack gap={4} className="plx-pluginWorkbench__statusIssues">
-						{status.issues.map((issue) => (
-							<Text key={issue.id} size="xs">
-								{issue.message}
+				{blockingIssues.length > 0 ? (
+					<div className="plx-pluginWorkbench__statusIssues" data-severity="error">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Group gap={5} wrap="nowrap">
+								<IconAlertTriangle size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+								<Text size="xs" fw={650} c="red">
+									{blockingIssues.length > 1
+										? m['plugin.blockingErrorCount']({ count: blockingIssues.length }, opts)
+										: m['plugin.blockingError']({}, opts)}
+								</Text>
+							</Group>
+							<CopyButton value={copyableBlockingText}>
+								{({ copied, copy }) => (
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										aria-label={m['plugin.copyError']({}, { locale })}
+										onClick={copy}
+									>
+										{copied ? m['common.copied']({}, { locale }) : m['common.copy']({}, { locale })}
+									</Button>
+								)}
+							</CopyButton>
+						</Group>
+						<div className="plx-pluginWorkbench__issueScroll">
+							<Stack gap={4}>
+								{blockingIssues.map((issue) => (
+									<Text
+										key={issue.id}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{issue.message}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
+				) : null}
+
+				{nonBlockingIssues.length > 0 ? (
+					<div className="plx-pluginWorkbench__statusIssues">
+						<Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+							<Text size="xs" fw={600} c="dimmed">
+								{m['plugin.diagnostics']({ count: nonBlockingIssues.length }, { locale })}
 							</Text>
-						))}
-					</Stack>
+							<Group gap={4} wrap="nowrap">
+								{hasVerboseNotices && (
+									<Button
+										size="compact-xs"
+										variant="subtle"
+										color="gray"
+										rightSection={
+											noticesExpanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />
+										}
+										onClick={() => setNoticesExpanded((v) => !v)}
+									>
+										{noticesExpanded
+											? m['plugin.collapse']({}, { locale })
+											: m['plugin.expand']({}, { locale })}
+									</Button>
+								)}
+								<CopyButton value={copyableNoticeText}>
+									{({ copied, copy }) => (
+										<Button
+											size="compact-xs"
+											variant="subtle"
+											color="gray"
+											aria-label={m['notifications.copyDiagnostics']({}, { locale })}
+											onClick={copy}
+										>
+											{copied
+												? m['common.copied']({}, { locale })
+												: m['common.copy']({}, { locale })}
+										</Button>
+									)}
+								</CopyButton>
+							</Group>
+						</Group>
+						<div
+							className="plx-pluginWorkbench__issueScroll"
+							style={
+								hasVerboseNotices && !noticesExpanded
+									? { maxHeight: 72 }
+									: noticesExpanded
+										? { maxHeight: 320 }
+										: undefined
+							}
+						>
+							<Stack gap={4}>
+								{nonBlockingIssues.map((issue) => (
+									<Text
+										key={issue.id}
+										size="xs"
+										style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+									>
+										{issue.message}
+									</Text>
+								))}
+							</Stack>
+						</div>
+					</div>
 				) : null}
 
 				<details className="plx-pluginWorkbench__diagnostics" key={canonicalReference}>
-					<summary>调试信息</summary>
+					<summary>{m['plugin.summaryDiagnostics']({}, opts)}</summary>
 					<Stack gap="xs" mt="xs" align="flex-start">
-						<DataList size="xs" gap={4} labelWidth="4.25em" styles={diagnosticStyles} w="100%">
-							<SummaryRow label="引用">{canonicalReference}</SummaryRow>
-							<SummaryRow label="执行">
+						<DataList
+							size="xs"
+							gap={4}
+							labelWidth={locale === 'en' ? '5.5em' : '4.25em'}
+							styles={diagnosticStyles}
+							w="100%"
+						>
+							<SummaryRow label={m['plugin.summaryRef']({}, opts)}>{canonicalReference}</SummaryRow>
+							<SummaryRow label={m['plugin.summaryExecution']({}, opts)}>
 								{execution.currentLabel} · {execution.artifactLabel}
 							</SummaryRow>
-							<SummaryRow label="更新">{execution.updateLabel}</SummaryRow>
-							<SummaryRow label="会话">
+							<SummaryRow label={m['plugin.summaryUpdate']({}, opts)}>
+								{execution.updateLabel}
+							</SummaryRow>
+							<SummaryRow label={m['plugin.summarySession']({}, opts)}>
 								{control.sessionIntentLabel} · {control.activationReasonLabel}
 							</SummaryRow>
-							<SummaryRow label="启动">
-								自动启动{status.autoStart ? '已开启' : '已关闭'} · {control.desiredStateLabel}
+							<SummaryRow label={m['plugin.summaryBoot']({}, opts)}>
+								{status.autoStart
+									? m['plugin.summaryAutoStartOn']({}, opts)
+									: m['plugin.summaryAutoStartOff']({}, opts)}{' '}
+								· {control.desiredStateLabel}
 							</SummaryRow>
 							{status.recentUpdate ? (
-								<SummaryRow label="上次更新">
+								<SummaryRow label={m['plugin.summaryLastUpdate']({}, opts)}>
 									{recentUpdate.label}
 									{recentUpdate.meta ? ` · ${recentUpdate.meta}` : ''}
 								</SummaryRow>
 							) : null}
 							{recentUpdate.batchLabel ? (
-								<SummaryRow label="更新批次">{recentUpdate.batchLabel}</SummaryRow>
+								<SummaryRow label={m['plugin.summaryUpdateBatch']({}, opts)}>
+									{recentUpdate.batchLabel}
+								</SummaryRow>
 							) : null}
 						</DataList>
 						<CopyButton value={diagnostic}>
 							{({ copied, copy }) => (
 								<Button size="compact-xs" variant="subtle" onClick={copy}>
-									{copied ? '已复制诊断信息' : '复制诊断信息'}
+									{copied
+										? m['plugin.summaryCopiedDiag']({}, opts)
+										: m['plugin.summaryCopyDiag']({}, opts)}
 								</Button>
 							)}
 						</CopyButton>

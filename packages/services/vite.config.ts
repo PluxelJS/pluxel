@@ -18,12 +18,15 @@ export default defineConfig({
 						'packages/workbench/src/**',
 						'!packages/services/dist/**',
 						'!packages/services/public/**',
-						'!packages/services/tests/**',
+						'.gitignore',
+						'packages/services/**/.gitignore',
 					].map((pattern) => ({ pattern, base: 'workspace' as const })),
 				},
 			},
 			'check-tests': {
 				command: 'vp test run',
+				// The independently installed CLI fixture must honor the caller’s temporary filesystem.
+				cache: { env: ['TMPDIR', 'TEMP', 'TMP'] },
 				dependsOn: [
 					'compile',
 					'@pluxel/cli#compile',

@@ -17,15 +17,23 @@ vi.mock('../../src/app/log_viewer/LogPolicyPopover', () => ({ LogPolicyPopover: 
 vi.mock('../../src/app/plugins/pluginOverview', () => ({
 	usePluginOverview: () => ({ overview: undefined }),
 }))
-// Real row rendering/virtualization has its own suite; expose only selection and follow here.
+// Real row rendering/virtualization has its own suite; expose selection, follow, and scroll-away triggers here.
 vi.mock('../../src/app/log_viewer/LogList', () => ({
-	LogList: ({ store, onSelect, follow }: LogListProps) => (
+	LogList: ({ store, onSelect, follow, onFollowChange }: LogListProps) => (
 		<div aria-label="日志列表" data-follow={String(follow)}>
 			{store.toArray().map((entry) => (
 				<button type="button" key={`${entry.epoch}:${entry.seq}`} onClick={() => onSelect(entry)}>
 					{entry.msg}
 				</button>
 			))}
+			<button type="button" onClick={() => onFollowChange(false)}>
+				模拟向上滚动
+			</button>
+			{!follow && (
+				<button type="button" onClick={() => onFollowChange(true)}>
+					回到最新
+				</button>
+			)}
 		</div>
 	),
 }))
@@ -125,13 +133,13 @@ describe('log document reading interactions', () => {
 	it('keeps paused reading and details while new rows arrive, then resumes or clears only this display', async () => {
 		await mount()
 		await click('message-1')
-		await click('暂停跟随')
+		await click('模拟向上滚动')
 		expect(following()).toBe('false')
 		await act(async () => store.append([line(2)]))
 		expect(details()).not.toBeNull()
 		expect(host.textContent).toContain('已暂停跟随')
 		expect(host.textContent).toContain('message-2')
-		await click('回到最新 · 有新日志')
+		await click('回到最新')
 		expect(following()).toBe('true')
 		await click('清空显示')
 		expect(stream.clear).toHaveBeenCalledOnce()

@@ -9,7 +9,7 @@ import { useTheme } from 'next-themes'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as v from 'valibot'
 import * as f from 'valibot-form'
-import { AutoForm, useAutoFormCtx } from 'valibot-form/web'
+import { AutoForm, useAutoFormContext } from 'valibot-form/web'
 import { configurationSchema } from './configuration-schema'
 import { MantineThemeProvider } from './mantine-theme-provider'
 
@@ -257,7 +257,7 @@ function getTypeScriptLspOptions() {
 	}
 }
 
-function compileSchema(code: string): f.ObjectLikeSchema {
+function compileSchema(code: string): f.FormObjectSchema {
 	const executableCode = code
 		.replace(/^\s*import \* as v from ['"]valibot['"];?\s*$/m, '')
 		.replace(/^\s*import \* as f from ['"]valibot-form['"];?\s*$/m, '')
@@ -267,7 +267,7 @@ function compileSchema(code: string): f.ObjectLikeSchema {
 	const result = new Function('v', 'f', `"use strict";\n${executableCode}`)(
 		v,
 		f,
-	) as f.ObjectLikeSchema
+	) as f.FormObjectSchema
 	if (f.collectObjectEntries(result) === undefined) {
 		throw new Error('Playground 需要 object、strictObject 或这些对象的交集')
 	}
@@ -282,8 +282,8 @@ function JsonValue({ value }: { value: unknown }) {
 	)
 }
 
-function ValueInspector({ schema }: { schema: f.ObjectLikeSchema }) {
-	const { form } = useAutoFormCtx()
+function ValueInspector({ schema }: { schema: f.FormObjectSchema }) {
+	const { form } = useAutoFormContext()
 
 	return (
 		<form.Subscribe selector={(state) => state.values}>
@@ -317,7 +317,7 @@ export function ConfigurationPlayground() {
 	const codeRef = useRef(serviceTemplate)
 	const lastRunCodeRef = useRef(serviceTemplate)
 	const selectionRef = useRef<PlaygroundSelection>('service')
-	const [schema, setSchema] = useState<f.ObjectLikeSchema>(() => configurationSchema)
+	const [schema, setSchema] = useState<f.FormObjectSchema>(() => configurationSchema)
 	const [error, setError] = useState<string>()
 	const [status, setStatus] = useState('使用当前 schema 生成表单。')
 	const [revision, setRevision] = useState(0)
@@ -456,7 +456,7 @@ export function ConfigurationPlayground() {
 
 				<AutoForm
 					schema={schema}
-					formOpts={formOptions}
+					formOptions={formOptions}
 					resetKey={revision}
 					formProps={{ className: 'configuration-playground-form' }}
 				>

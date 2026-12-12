@@ -2,7 +2,7 @@ import { RpcSession, type RpcStub, type RpcTarget, type RpcTransport } from 'cap
 import { type Socket } from 'node:net'
 
 /** Transport budgets cover framing and queued bytes before Cap'n Web decodes a message. */
-export const SCRIPT_SOCKET_FRAME_BYTES = 4 * 1024 * 1024
+export const SCRIPT_SOCKET_FRAME_BYTES: number = 4 * 1024 * 1024
 const QUEUED_BYTES = 8 * 1024 * 1024
 
 /** Length-prefixed UTF-8 carrier. It contains no application command dispatch. */

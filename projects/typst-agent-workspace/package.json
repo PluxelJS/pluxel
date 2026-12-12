@@ -70,6 +70,7 @@
 		"vite-plus": "catalog:build"
 	},
 	"peerDependencies": {
+		"@pluxel/core": "workspace:^",
 		"@pluxel/host": "workspace:^",
 		"@pluxel/plugin-typst": "*"
 	},
@@ -80,6 +81,9 @@
 		"artifactRoot": "dist",
 		"nodeArtifacts": true,
 		"workbenchArtifacts": true,
-		"control": "./dist/control/manifest.json"
+		"control": "./dist/control/manifest.json",
+		"targets": [
+			"node"
+		]
 	}
 }

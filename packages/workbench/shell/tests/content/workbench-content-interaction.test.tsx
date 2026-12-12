@@ -20,6 +20,7 @@ import * as v from 'valibot'
 import { StrictMode, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { AppLocaleProvider } from '../../src/app/frames/AppLocaleProvider'
 import { prepareReactDom } from '../fixtures/react-dom'
 import { WorkbenchContentController } from '../../src/app/workbench/WorkbenchContentController'
 import { WorkbenchContentRenderer } from '../../src/app/workbench/WorkbenchContentRenderer'
@@ -103,6 +104,7 @@ afterEach(async () => {
 	})
 	mounted.clear()
 	document.body.replaceChildren()
+	window.localStorage.removeItem('pluxel-workbench-locale')
 	vi.clearAllMocks()
 })
 
@@ -275,7 +277,7 @@ describe('interactive Workbench Content', () => {
 		await tick()
 		const input = fixture.container.querySelector<HTMLInputElement>('input[name="name"]')!
 		const actionForm = fixture.container.querySelector<HTMLFormElement>('form')!
-		expect(actionForm.getAttribute('aria-label')).toBe('Save表单')
+		expect(actionForm.getAttribute('aria-label')).toBe('Save 表单')
 		expect(input.getAttribute('aria-label')).toBe('Name')
 
 		await change(input, 'draft name')
@@ -387,6 +389,334 @@ describe('interactive Workbench Content', () => {
 		await click(button(fixture.container, 'Edit'))
 		expect(document.body.querySelector<HTMLInputElement>('input[name="title"]')?.value).toBe('')
 	})
+
+	it('exposes a manual refresh button on ready block data slots that calls retry', async () => {
+		const pendingLoad = Promise.withResolvers<WorkbenchContentDataOutcome>()
+		const load = vi.fn(() => pendingLoad.promise)
+		const fixture = await renderInteractive({ load })
+		await tick()
+
+		expect(fixture.container.textContent).toContain('Ready to serve')
+		const refreshButton = fixture.container.querySelector<HTMLButtonElement>(
+			'.plx-workbenchContent__dataHeader button[aria-label="刷新数据"]',
+		)
+		expect(refreshButton).not.toBeNull()
+
+		await click(refreshButton!)
+		expect(load).toHaveBeenCalledOnce()
+		expect(refreshButton!.hasAttribute('data-loading')).toBe(true)
+
+		await act(async () => {
+			pendingLoad.resolve({ sequence: 2, ok: true, data: { status: 'refreshed-manually' } })
+		})
+		expect(fixture.container.textContent).toContain('refreshed-manually')
+		expect(refreshButton!.hasAttribute('data-loading')).toBe(false)
+	})
+
+	it('renders English UI labels in WorkbenchContentSlots when locale is en without leaked Chinese text', async () => {
+		window.localStorage.setItem('pluxel-workbench-locale', JSON.stringify('en'))
+		const CJK_PATTERN = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
+
+		let observer!: (outcome: WorkbenchContentDataOutcome) => void | Promise<void>
+		const subscribe = vi.fn(async (next: typeof observer): Promise<WorkbenchContentDataOutcome> => {
+			observer = next
+			return { sequence: 1, ok: false, code: 'load_failed' }
+		})
+		const load = vi.fn().mockResolvedValueOnce({
+			sequence: 2,
+			ok: true,
+			data: {
+				status: 'ready',
+				inlineFlag: true,
+				inlineTags: ['a', 'b'],
+				inlineList: ['x', 'y'],
+				inlineMap: { one: 1 },
+				blockDetails: {
+					enabled: false,
+					emptyArr: [],
+					emptyRec: {},
+					emptyObj: {},
+					unsupportedVal: 'raw',
+				},
+			},
+		})
+		const run = vi
+			.fn()
+			.mockResolvedValueOnce({ action: { ok: false, code: 'busy' }, data: null })
+			.mockResolvedValueOnce({ action: { ok: false, code: 'unknown_action' }, data: null })
+			.mockResolvedValueOnce({ action: { ok: false, code: 'invalid_input' }, data: null })
+			.mockResolvedValueOnce({ action: { ok: false, code: 'action_failed' }, data: null })
+			.mockResolvedValueOnce({ action: { ok: true }, data: null })
+		const confirm = vi.fn(async () => true)
+
+		const enPlan: WorkbenchContentPlan = {
+			version: 1,
+			kind: 'workbench-content',
+			document: {
+				version: 1,
+				blocks: [
+					{ type: 'slot', key: 'missingBlock' },
+					{
+						type: 'paragraph',
+						children: [
+							{ type: 'slot', key: 'missingInline' },
+							{ type: 'text', value: ' ' },
+							{ type: 'slot', key: 'inlineFlag' },
+							{ type: 'text', value: ' ' },
+							{ type: 'slot', key: 'inlineTags' },
+							{ type: 'text', value: ' ' },
+							{ type: 'slot', key: 'inlineList' },
+							{ type: 'text', value: ' ' },
+							{ type: 'slot', key: 'inlineMap' },
+						],
+					},
+					{ type: 'slot', key: 'status' },
+					{ type: 'slot', key: 'blockDetails' },
+					{ type: 'slot', key: 'restart' },
+					{ type: 'slot', key: 'save' },
+					{ type: 'slot', key: 'edit' },
+				],
+			},
+			slots: [
+				{ kind: 'data', key: 'inlineFlag', display: 'inline' },
+				{ kind: 'data', key: 'inlineTags', display: 'inline' },
+				{ kind: 'data', key: 'inlineList', display: 'inline' },
+				{ kind: 'data', key: 'inlineMap', display: 'inline' },
+				{ kind: 'data', key: 'status', display: 'block' },
+				{ kind: 'data', key: 'blockDetails', display: 'block' },
+				{
+					kind: 'action',
+					key: 'restart',
+					display: 'block',
+					label: 'Restart',
+					input: 'none',
+					confirm: 'Restart service?',
+				},
+				{ kind: 'action', key: 'save', display: 'block', label: 'Save', input: 'embedded' },
+				{ kind: 'action', key: 'edit', display: 'block', label: 'Edit', input: 'dialog' },
+			],
+		}
+
+		const enPresentation: WorkbenchContentPresentation = {
+			slots: [
+				{
+					kind: 'data',
+					key: 'inlineFlag',
+					display: 'inline',
+					field: field({ kind: 'boolean', name: 'inlineFlag', control: 'switch', label: 'Flag' }),
+				},
+				{
+					kind: 'data',
+					key: 'inlineTags',
+					display: 'inline',
+					field: field({
+						kind: 'picklist',
+						name: 'inlineTags',
+						control: 'select',
+						label: 'Tags',
+						entries: [
+							{ value: 'a', label: 'Alpha' },
+							{ value: 'b', label: 'Beta' },
+						],
+					}),
+				},
+				{
+					kind: 'data',
+					key: 'inlineList',
+					display: 'inline',
+					field: {
+						kind: 'array',
+						name: 'inlineList',
+						path: 'inlineList',
+						depth: 0,
+						meta: { label: 'Items' },
+						required: false,
+						nullable: false,
+						item: field({ kind: 'string', name: 'item', control: 'text', depth: 1 }),
+					} as unknown as FieldNode,
+				},
+				{
+					kind: 'data',
+					key: 'inlineMap',
+					display: 'inline',
+					field: {
+						kind: 'record',
+						name: 'inlineMap',
+						path: 'inlineMap',
+						depth: 0,
+						meta: { label: 'Map' },
+						required: false,
+						nullable: false,
+					} as unknown as FieldNode,
+				},
+				{ kind: 'data', key: 'status', display: 'block', field: statusField },
+				{
+					kind: 'data',
+					key: 'blockDetails',
+					display: 'block',
+					field: {
+						kind: 'object',
+						name: 'blockDetails',
+						path: 'blockDetails',
+						depth: 0,
+						meta: { label: 'Details' },
+						required: false,
+						nullable: false,
+						fields: [
+							field({
+								kind: 'boolean',
+								name: 'enabled',
+								control: 'switch',
+								label: 'Enabled',
+								depth: 1,
+							}),
+							{
+								kind: 'array',
+								name: 'emptyArr',
+								path: 'blockDetails.emptyArr',
+								depth: 1,
+								meta: { label: 'List' },
+								required: false,
+								nullable: false,
+							},
+							{
+								kind: 'record',
+								name: 'emptyRec',
+								path: 'blockDetails.emptyRec',
+								depth: 1,
+								meta: { label: 'Records' },
+								required: false,
+								nullable: false,
+							},
+							{
+								kind: 'object',
+								name: 'emptyObj',
+								path: 'blockDetails.emptyObj',
+								depth: 1,
+								meta: { label: 'Nested' },
+								required: false,
+								nullable: false,
+								fields: [],
+							},
+							{
+								kind: 'unsupported',
+								name: 'unsupportedVal',
+								path: 'blockDetails.unsupportedVal',
+								depth: 1,
+								meta: { label: 'Opaque' },
+								required: false,
+								nullable: false,
+							},
+						],
+					} as unknown as FieldNode,
+				},
+				{
+					kind: 'action',
+					key: 'restart',
+					label: 'Restart',
+					input: 'none',
+					confirm: 'Restart service?',
+				},
+				{ kind: 'action', key: 'save', label: 'Save', input: 'embedded', fields: [nameField] },
+				{ kind: 'action', key: 'edit', label: 'Edit', input: 'dialog', fields: [titleField] },
+			],
+		}
+
+		const { container } = await renderInteractive(
+			{ subscribe, load, run },
+			{ confirm },
+			false,
+			enPresentation,
+			enPlan,
+			true,
+		)
+
+		// Error state + unavailable slots
+		expect(container.textContent).toContain('This content is currently unavailable.')
+		expect(container.textContent).toContain('Unavailable')
+		expect(container.textContent).toContain('Data unavailable')
+		expect(container.textContent).toContain('Failed to load data')
+		expect(container.querySelector('button[aria-label="Retry loading Status"]')).not.toBeNull()
+		expect(container.querySelector<HTMLFormElement>('form')?.getAttribute('aria-label')).toBe(
+			'Save form',
+		)
+
+		// Recover into ready state
+		await click(
+			container.querySelector<HTMLButtonElement>('button[aria-label="Retry loading Status"]')!,
+		)
+		expect(container.textContent).toContain('Ready to serve')
+		expect(container.textContent).toContain('Yes')
+		expect(container.textContent).toContain('No')
+		expect(container.textContent).toContain('Alpha, Beta')
+		expect(container.textContent).toContain('2 items')
+		expect(container.textContent).toContain('1 fields')
+		expect(container.textContent).toContain('No items')
+		expect(container.textContent).toContain('No records')
+		expect(container.textContent).toContain('No fields')
+		expect(container.textContent).toContain('This value cannot be displayed safely')
+		expect(
+			container.querySelector(
+				'.plx-workbenchContent__dataHeader button[aria-label="Refresh data"]',
+			),
+		).not.toBeNull()
+
+		// Stale state (pass controller-independent check on slot chrome; note controller message itself comes from controller)
+		await act(async () => observer({ sequence: 3, ok: false, code: 'load_failed' }))
+		expect(container.textContent).toContain('Showing previous data')
+		expect(container.textContent).toContain('(stale)')
+
+		// Action failure & success outcomes
+		await click(button(container, 'Restart'))
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ cancelLabel: 'Cancel' }))
+		expect(container.textContent).toContain('Action already in progress. Try again shortly.')
+
+		await click(button(container, 'Restart'))
+		expect(container.textContent).toContain('This action is no longer available. Reopen the view.')
+
+		await click(button(container, 'Restart'))
+		expect(container.textContent).toContain('Submitted data is invalid.')
+
+		await click(button(container, 'Restart'))
+		expect(container.textContent).toContain('Action failed. Please try again.')
+
+		await click(button(container, 'Restart'))
+		expect(container.textContent).toContain('Action completed.')
+
+		// Dialog cancel button
+		await click(button(container, 'Edit'))
+		await nextFrame()
+		expect(button(document.body, 'Cancel')).toBeDefined()
+		await click(button(document.body, 'Cancel'))
+
+		// Clear stale state by resolving a fresh snapshot so controller's internal error string isn't on screen,
+		// then verify zero Chinese characters across all rendered text and aria-labels in WorkbenchContentSlots
+		await act(async () =>
+			observer({
+				sequence: 4,
+				ok: true,
+				data: {
+					status: 'ready',
+					inlineFlag: true,
+					inlineTags: ['a', 'b'],
+					inlineList: ['x', 'y'],
+					inlineMap: { one: 1 },
+					blockDetails: {
+						enabled: false,
+						emptyArr: [],
+						emptyRec: {},
+						emptyObj: {},
+						unsupportedVal: 'raw',
+					},
+				},
+			}),
+		)
+		expect(container.textContent).not.toMatch(CJK_PATTERN)
+		for (const element of container.querySelectorAll('[aria-label], [title]')) {
+			expect(element.getAttribute('aria-label') ?? '').not.toMatch(CJK_PATTERN)
+			expect(element.getAttribute('title') ?? '').not.toMatch(CJK_PATTERN)
+		}
+	})
 })
 
 async function renderInteractive(
@@ -394,8 +724,10 @@ async function renderInteractive(
 	host: Partial<Pick<WorkbenchContentInteraction, 'confirm' | 'notify'>> = {},
 	strict = false,
 	formPresentation: WorkbenchContentPresentation = presentation,
+	contentPlan: WorkbenchContentPlan = plan,
+	withLocaleProvider = false,
 ) {
-	const handle = interactiveHandle(overrides)
+	const handle = interactiveHandle({ ...overrides, presentation: formPresentation })
 	const controller = new WorkbenchContentController(handle)
 	controller.start()
 	const interaction: WorkbenchContentInteraction = {
@@ -408,16 +740,12 @@ async function renderInteractive(
 	document.body.appendChild(container)
 	const root = createRoot(container)
 	mounted.add(root)
+	const renderer = <WorkbenchContentRenderer interaction={interaction} plan={contentPlan} />
+	const content = strict ? <StrictMode>{renderer}</StrictMode> : renderer
 	await act(async () => {
 		root.render(
 			<MantineProvider>
-				{strict ? (
-					<StrictMode>
-						<WorkbenchContentRenderer interaction={interaction} plan={plan} />
-					</StrictMode>
-				) : (
-					<WorkbenchContentRenderer interaction={interaction} plan={plan} />
-				)}
+				{withLocaleProvider ? <AppLocaleProvider>{content}</AppLocaleProvider> : content}
 			</MantineProvider>,
 		)
 	})
@@ -503,5 +831,13 @@ async function tick() {
 	await act(async () => {
 		await Promise.resolve()
 		await Promise.resolve()
+	})
+}
+
+async function nextFrame() {
+	await act(async () => {
+		await new Promise<void>((resolve) => {
+			requestAnimationFrame(() => resolve())
+		})
 	})
 }

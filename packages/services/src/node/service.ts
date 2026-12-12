@@ -23,10 +23,10 @@ export type NodeModuleSourceBinder = (
 type RootState = {
 	sourceBinder?: NodeModuleSourceBinder
 	loadedArtifacts?: ReadonlyMap<string, ReadonlyMap<string, string>>
-	artifacts: NodeModuleArtifactHostOptions
+	artifacts: NodeModulesOptions
 }
 
-export type NodeModuleArtifactHostOptions = Readonly<{
+export type NodeModulesOptions = Readonly<{
 	root?: string
 	resolve?: (
 		root: CoreContext,
@@ -39,6 +39,7 @@ type ConsumerLease = {
 	active: boolean
 	generation: number
 	requested?: URL
+	applied?: string
 	activeCleanup?: NodeModuleCleanup
 	updateTask?: Promise<void>
 	sourceDispose?: () => void | Promise<void>
@@ -48,7 +49,7 @@ export class NodeModuleService {
 	private readonly shared: RootState
 	constructor(
 		public readonly ctx: CoreContext,
-		options?: NodeModuleArtifactHostOptions,
+		options?: NodeModulesOptions,
 		shared?: RootState,
 	) {
 		pinOwnerContext(this, ctx)
@@ -80,7 +81,7 @@ export class NodeModuleService {
 			if (binder && !loaded) {
 				const subscription = await binder(
 					declaration,
-					(url) => this.requestUpdate(lease, setup, url, false),
+					(url) => this.requestUpdate(lease, setup, url),
 					(error) => this.reportUpdateError(error),
 				)
 				if (!lease.active) {
@@ -88,12 +89,12 @@ export class NodeModuleService {
 					throw new Error('[pluxel/runtime] Node module owner stopped during setup')
 				}
 				lease.sourceDispose = subscription.dispose
-				await this.requestUpdate(lease, setup, subscription.url, true)
+				await this.requestUpdate(lease, setup, subscription.url)
 				return
 			}
 
 			const url = await this.resolvePackagedUrl(declaration)
-			await this.requestUpdate(lease, setup, url, true)
+			await this.requestUpdate(lease, setup, url)
 		} catch (error) {
 			const [cleanup] = await Promise.allSettled([guard.disposeAsync()])
 			if (cleanup.status === 'rejected')
@@ -167,28 +168,22 @@ export class NodeModuleService {
 		return pathToFileURL(file)
 	}
 
-	private requestUpdate(
-		lease: ConsumerLease,
-		setup: NodeModuleSetup,
-		url: URL,
-		initial: boolean,
-	): Promise<void> {
+	private requestUpdate(lease: ConsumerLease, setup: NodeModuleSetup, url: URL): Promise<void> {
 		if (!lease.active) return Promise.resolve()
+		if (!lease.updateTask && lease.applied === url.href) return Promise.resolve()
 		lease.requested = url
 		lease.generation++
 		if (!lease.updateTask) {
 			lease.updateTask = this.flushUpdates(lease, setup).finally(() => {
 				lease.updateTask = undefined
 				if (lease.active && lease.requested) {
-					void this.requestUpdate(lease, setup, lease.requested, false).catch((error) =>
+					void this.requestUpdate(lease, setup, lease.requested).catch((error) =>
 						this.reportUpdateError(error),
 					)
 				}
 			})
 		}
-		return initial
-			? lease.updateTask
-			: lease.updateTask.catch((error) => this.reportUpdateError(error))
+		return lease.updateTask
 	}
 
 	private async flushUpdates(lease: ConsumerLease, setup: NodeModuleSetup): Promise<void> {
@@ -203,6 +198,7 @@ export class NodeModuleService {
 			}
 			const previous = lease.activeCleanup
 			lease.activeCleanup = cleanup
+			lease.applied = url.href
 			await previous?.()
 		}
 	}

@@ -1,28 +1,33 @@
 #!/usr/bin/env node
 import { cli, define, lazy, type SubCommandable } from 'gunshi'
+import { agentHostCommands, printCommandFailure } from '@pluxel/agent-sdk/internal/cli'
 import pkg from '../package.json'
 import { renderCliHeader } from './render-header'
 import {
+	agentCommandDefinition,
 	buildCommandDefinition,
 	databaseCommandDefinition,
 	devCommandDefinition,
+	devStatusDefinition,
 	distributionCommandDefinition,
 	docsCommandDefinition,
 	i18nCommandDefinition,
+	lintCommandDefinition,
 	newCommandDefinition,
+	findPluginSourcesDefinition,
 	publishCommandDefinition,
 	sourceCommandDefinition,
 	workspaceCommandDefinition,
 } from './command-manifest'
-import {
-	scriptCommand,
-	normalizeDevArgs,
-	isControlCommandPath,
-	printCommandFailure,
-} from '@pluxel/agent-sdk/internal/cli'
+import { vaultCommandDefinition } from './vault-manifest'
 
 const commands = new Map<string, SubCommandable>([
-	['script', scriptCommand],
+	[agentCommandDefinition.name, define(agentCommandDefinition)],
+	['vault', define(vaultCommandDefinition)],
+	[
+		'cmd',
+		define({ name: 'cmd', description: 'Call an exported command at a business RPC endpoint' }),
+	],
 	[
 		'pncat',
 		define({ name: 'pncat', description: 'Run the bundled pncat CLI with its native arguments' }),
@@ -50,6 +55,13 @@ const commands = new Map<string, SubCommandable>([
 		lazy(
 			() => import('./commands/build').then((module) => module.buildCommand),
 			buildCommandDefinition,
+		),
+	],
+	[
+		'lint',
+		lazy(
+			() => import('./commands/lint').then((module) => module.lintCommand),
+			lintCommandDefinition,
 		),
 	],
 	[
@@ -105,38 +117,59 @@ const rootCommand = define({
 	},
 })
 
+function isHostAgentCommand(path: readonly string[]): boolean {
+	return (
+		path[0] === 'agent' &&
+		(path[1] === devStatusDefinition.name || agentHostCommands.has(path[1] ?? ''))
+	)
+}
+
 async function main() {
 	let failureReported = false
 	try {
 		const argv = process.argv.slice(2)
+		if (argv[0] === 'cmd') {
+			const { runCommandCli } = await import('./commands/cmd')
+			await runCommandCli(argv.slice(1))
+			return
+		}
 		if (argv[0] === 'pncat') {
 			const { runPncat } = await import('./commands/pncat')
 			await runPncat(argv.slice(1))
 			return
 		}
-		const nextArgv = argv.length === 0 ? ['--help'] : argv
-		await cli(normalizeDevArgs(nextArgv), rootCommand, {
+		if (argv.length === 0 || (argv.length === 1 && argv[0] === 'agent')) argv.push('--help')
+		await cli(argv, rootCommand, {
 			name: pkg.name ?? 'pluxel',
 			version: pkg.version,
+			strict: argv[0] === 'lint' || (argv[0] === 'agent' && !isHostAgentCommand(argv)),
 			renderHeader: renderCliHeader,
 			subCommands: commands,
 			onBeforeCommand(ctx) {
 				// Run before Gunshi's global decorator renders validation errors on stdout.
+				const [group, command] = ctx.commandPath
+				const acceptsNoOperands =
+					group === 'dev' ||
+					group === 'lint' ||
+					(group === 'agent' &&
+						!isHostAgentCommand(ctx.commandPath) &&
+						command !== findPluginSourcesDefinition.name)
 				if (
-					isControlCommandPath(ctx.commandPath, ctx.validationError) &&
-					!ctx.values.help &&
-					!ctx.values.version &&
-					ctx.validationError
+					acceptsNoOperands &&
+					(ctx.positionals.length > ctx.commandPath.length || ctx.rest.length > 0)
 				)
-					throw ctx.validationError
+					throw (
+						ctx.validationError?.errors[0] ??
+						new Error('Unexpected argument; check the selected command’s --help')
+					)
+				if (ctx.validationError && !ctx.values.help && !ctx.values.version) {
+					if (isHostAgentCommand(ctx.commandPath)) throw ctx.validationError
+					if (group === 'agent' || group === 'dev' || group === 'lint')
+						throw ctx.validationError.errors[0]
+				}
 			},
 			async onErrorCommand(ctx, error) {
-				if (
-					!isControlCommandPath(ctx.commandPath, ctx.validationError) ||
-					ctx.values.help ||
-					ctx.values.version
-				)
-					return
+				if (!isHostAgentCommand(ctx.commandPath) || ctx.values.help || ctx.values.version) return
 				await printCommandFailure(ctx.log, error, error === ctx.validationError)
 				failureReported = true
 			},

@@ -65,7 +65,8 @@ const writeTranslationSettings = (pathPattern) =>
 	)
 function viewSource(marker) {
 	return `import { createWorkbenchRenderer } from '@pluxel/workbench/react'
-import { m, resolveLocale } from '#i18n'
+import { resolveLocale } from '#i18n'
+import { m } from '#i18n/messages'
 import { UI } from './definition'
 const page = createWorkbenchRenderer(UI.page)
 export default page.render(function View() { return ${JSON.stringify(marker)} + m.heading({}, { locale: resolveLocale('zh-CN') }) })
@@ -98,7 +99,10 @@ try {
 			name: '@test/independent-workbench',
 			type: 'module',
 			exports: { '.': './plugin.ts' },
-			imports: { '#i18n': './.pluxel/i18n/index.js' },
+			imports: {
+				'#i18n': './.pluxel/i18n/index.js',
+				'#i18n/messages': './.pluxel/i18n/messages.js',
+			},
 			peerDependencies: { capnweb: capnwebPackage.version },
 			devDependencies: { capnweb: capnwebPackage.version },
 		}),
@@ -144,11 +148,11 @@ class Page extends RpcTarget {released=false;value(){return 42}isReleased(){retu
 	)
 	await write(
 		'host/app.ts',
-		`import { defineHostApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchHttp } from '@pluxel/workbench/http';import { elysia } from '@pluxel/services/elysia';
-export default defineHostApplication(({bindings}) => ({plugins:[{plugin:Viewer,autoStart:true}],coreConfig:{logtape:{input:{
+		`import { plugin, defineHostApplication } from '@pluxel/host';import { Viewer } from '../plugin';import { workbenchService } from '@pluxel/workbench/service';import { workbenchShellHttp } from '@pluxel/workbench/shell';import { elysia } from '@pluxel/services/elysia';
+export default defineHostApplication(({bindings}) => ({plugins:[plugin(Viewer, {autoStart:true})],coreConfig:{logtape:{input:{
  sinks:{capture:bindings.captureLog},
  loggers:[{category:['pluxel','runtime'],sinks:['capture'],lowestLevel:'error'},{category:['logtape','meta'],lowestLevel:null}]
-},options:{profile:'fixture'}}},services:[elysia(),workbenchService(),workbenchHttp({uiBasePath:'/admin'})]}))`,
+},options:{profile:'fixture'}}},services:[elysia(),workbenchService(),workbenchShellHttp({uiBasePath:'/admin'})]}))`,
 	)
 	server = await createServer({
 		root,

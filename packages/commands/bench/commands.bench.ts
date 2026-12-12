@@ -1,8 +1,8 @@
 import { afterAll, test } from 'vitest'
 import { Runtime } from '@sinclair/parsebox'
-import { createArgvRouter, toCli } from '../src/argv'
-import { createCommandRegistry, defineCommand, Result } from '../src/index'
-import { Type, obj } from '../src/typebox'
+import { createArgvRouter } from '../src/argv'
+import { defineCommand, Result } from '../src/index'
+import { Type } from '../src/typebox'
 
 const options = { time: 500, warmupTime: 100, iterations: 10, warmupIterations: 5 }
 let benchmarkSink: unknown
@@ -15,7 +15,7 @@ afterAll(() => {
 	void benchmarkSink
 })
 
-const inputSchema = obj({
+const inputSchema = Type.Object({
 	id: Type.String(),
 	count: Type.Integer(),
 	verbose: Type.Optional(Type.Boolean({ default: false })),
@@ -33,10 +33,8 @@ function defineUpdate(name = 'item.update') {
 
 const update = defineUpdate()
 const input = { id: 'item-42', count: 42, tags: ['stable', 'bench'] }
-const registry = createCommandRegistry()
-registry.register(update)
 const router = createArgvRouter()
-router.bind(toCli(update, { routes: ['item update'], positionals: ['id'] }))
+router.bind(update, { routes: ['item update'], cli: { positionals: ['id'] } })
 const largePayload = Array.from({ length: 100 }, (_, index) => ({
 	id: `item-${index}`,
 	labels: ['stable', 'bench', `group-${index % 10}`],
@@ -46,7 +44,7 @@ const smallPayload = largePayload.slice(0, 1)
 const bulk = defineCommand({
 	name: 'item.bulk.inspect',
 	description: 'Inspect a benchmark payload.',
-	input: obj({ items: Type.Array(Type.Unknown()) }),
+	input: Type.Object({ items: Type.Array(Type.Unknown()) }),
 	execute: ({ items }) => Result.ok({ items }),
 })
 
@@ -76,7 +74,7 @@ const querySchema = Type.Transform(Type.String())
 const searchPlayers = defineCommand({
 	name: 'players.search',
 	description: 'Search benchmark players with a shared DSL.',
-	input: obj({
+	input: Type.Object({
 		query: querySchema,
 		limit: Type.Optional(Type.Integer({ default: 100 })),
 	}),
@@ -87,10 +85,9 @@ const catalogRouter100 = createArgvRouter()
 const catalogRouter1000 = createArgvRouter()
 for (let index = 0; index < catalog.length; index += 1) {
 	const command = catalog[index]!
-	const binding = { routes: [`item update-${index}`], positionals: ['id'] } as const
-	const cli = toCli(command, binding)
-	if (index < 100) catalogRouter100.bind(cli)
-	catalogRouter1000.bind(cli)
+	const binding = { routes: [`item update-${index}`], cli: { positionals: ['id'] } } as const
+	if (index < 100) catalogRouter100.bind(command, binding)
+	catalogRouter1000.bind(command, binding)
 }
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
@@ -104,7 +101,7 @@ test('command definition', async ({ bench }) => {
 				defineCommand({
 					name: 'item.fresh',
 					description: 'Define one command with fresh schemas.',
-					input: obj({ value: Type.Integer() }),
+					input: Type.Object({ value: Type.Integer() }),
 					execute: ({ value }) => Result.ok({ value }),
 				}),
 			)
@@ -121,9 +118,6 @@ test('validated execution, small JSON', async ({ bench }) => {
 		}),
 		bench('direct execute with deadline, small JSON', async () => {
 			consume(await update.execute(input, { deadlineMs: Number.MAX_SAFE_INTEGER }))
-		}),
-		bench('registry execute, small JSON', async () => {
-			consume(await registry.execute('item.update', input))
 		}),
 		options,
 	)
@@ -146,15 +140,6 @@ test('validated execution, payload scaling', async ({ bench }) => {
 test('shared ParseBox DSL', async ({ bench }) => {
 	await bench('direct execute with ParseBox transform', async () => {
 		consume(await searchPlayers.execute({ query: 'warnings >= 3', limit: 25 }))
-	}).run(options)
-})
-
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
-test('catalog hot paths', async ({ bench }) => {
-	await bench('1,000 registry cached lists', () => {
-		let current
-		for (let index = 0; index < 1_000; index += 1) current = registry.list()
-		consume(current)
 	}).run(options)
 })
 
@@ -187,63 +172,35 @@ test('argv resolution scaling', async ({ bench }) => {
 })
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
-test('registry construction scaling', async ({ bench }) => {
-	await bench.compare(
-		bench('register 10 commands', () => {
-			const current = createCommandRegistry()
-			for (let index = 0; index < 10; index += 1) current.register(catalog[index]!)
-			consume(current)
-		}),
-		bench('register 100 commands', () => {
-			const current = createCommandRegistry()
-			for (let index = 0; index < 100; index += 1) current.register(catalog[index]!)
-			consume(current)
-		}),
-		bench('register 1,000 commands', () => {
-			const current = createCommandRegistry()
-			for (const command of catalog) current.register(command)
-			consume(current)
-		}),
-		options,
-	)
-})
-
-// oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('argv construction scaling', async ({ bench }) => {
 	await bench.compare(
 		bench('bind 10 argv routes transactionally', () => {
 			const current = createArgvRouter()
 			for (let index = 0; index < 10; index += 1) {
-				current.bind(
-					toCli(catalog[index]!, {
-						routes: [`item update-${index}`],
-						positionals: ['id'],
-					}),
-				)
+				current.bind(catalog[index]!, {
+					routes: [`item update-${index}`],
+					cli: { positionals: ['id'] },
+				})
 			}
 			consume(current)
 		}),
 		bench('bind 100 argv routes transactionally', () => {
 			const current = createArgvRouter()
 			for (let index = 0; index < 100; index += 1) {
-				current.bind(
-					toCli(catalog[index]!, {
-						routes: [`item update-${index}`],
-						positionals: ['id'],
-					}),
-				)
+				current.bind(catalog[index]!, {
+					routes: [`item update-${index}`],
+					cli: { positionals: ['id'] },
+				})
 			}
 			consume(current)
 		}),
 		bench('bind 1,000 argv routes transactionally', () => {
 			const current = createArgvRouter()
 			for (let index = 0; index < catalog.length; index += 1) {
-				current.bind(
-					toCli(catalog[index]!, {
-						routes: [`item update-${index}`],
-						positionals: ['id'],
-					}),
-				)
+				current.bind(catalog[index]!, {
+					routes: [`item update-${index}`],
+					cli: { positionals: ['id'] },
+				})
 			}
 			consume(current)
 		}),

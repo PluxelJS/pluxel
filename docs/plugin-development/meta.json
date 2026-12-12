@@ -7,7 +7,7 @@
 		"events",
 		"logging",
 		"outbound-http",
-		"tinybase",
+		"state",
 		"fs",
 		"vault",
 		"lifecycle",

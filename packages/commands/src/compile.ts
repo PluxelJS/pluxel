@@ -1,28 +1,27 @@
+import { compileLayout } from './argv/compile'
 import { deepFreeze } from './internal/freeze'
-import { assertJsonValue, markStrictJsonSnapshot } from './internal/json'
-import {
-	compileSchema,
-	SchemaCompilationError,
-	SchemaDefaultError,
-	SchemaReferenceError,
-	type CompiledSchema,
-} from './schema'
-import {
-	CommandError,
-	type CommandDescriptor,
-	type DefineCommandConfig,
-	type ObjectSchema,
+import { assertJsonValue, cloneJsonValue, markStrictJsonSnapshot } from './internal/json'
+import { compileSchema, type CompiledSchema } from './schema'
+import { schemaReferences } from './schema-references'
+import { commandAnnotations } from './internal/annotations'
+import { CommandConfigError } from './failures'
+import type {
+	CommandDescriptor,
+	CommandSchema,
+	DefineCommandConfig,
+	CommandObjectSchema,
 } from './types'
 
 const commandNamePattern = /^[A-Za-z0-9_.-]{1,128}$/
 
-export type CompiledCommand<SIn extends ObjectSchema> = {
+export type CompiledCommand<SIn extends CommandObjectSchema> = {
 	readonly descriptor: CommandDescriptor
 	readonly input: CompiledSchema<SIn>
 }
 
-export function compileCommand<SIn extends ObjectSchema>(
-	config: DefineCommandConfig<SIn, unknown, any>,
+export function compileCommand<SIn extends CommandObjectSchema>(
+	config: Omit<DefineCommandConfig<SIn, unknown>, 'execute'>,
+	published = false,
 ): CompiledCommand<SIn> {
 	if (typeof config.name !== 'string' || !commandNamePattern.test(config.name)) {
 		throw configError(
@@ -30,40 +29,18 @@ export function compileCommand<SIn extends ObjectSchema>(
 			'name',
 		)
 	}
-	const description = typeof config.description === 'string' ? config.description.trim() : ''
-	if (!description || description.length > 4_000) {
-		throw configError('Command description must contain 1-4000 characters', 'description')
-	}
-	if (typeof config.execute !== 'function')
-		throw configError('Command execute must be a function', 'execute')
+	const description = commandDescription(config.description)
 	const fields = Object.keys(config)
 	for (const field of fields) {
-		if (!['name', 'description', 'input', 'execute'].includes(field)) {
+		if (!['name', 'description', 'input', 'cli', 'annotations'].includes(field)) {
 			throw configError(`Unknown command definition field "${field}"`, field)
 		}
 	}
-	let input: CompiledSchema<SIn>
-	try {
-		input = compileSchema(config.input)
-	} catch (error) {
-		if (
-			error instanceof SchemaDefaultError ||
-			error instanceof SchemaReferenceError ||
-			error instanceof SchemaCompilationError
-		) {
-			throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
-				message: `Command "${config.name}" input schema could not be compiled: ${error.message}`,
-				cause: error,
-			})
-		}
-		throw new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
-			message: `Command "${config.name}" input must be a portable JSON Schema`,
-			cause: error,
-		})
-	}
-	if (input.jsonSchema.type !== 'object')
+	const input = compileCommandSchema(config.input, config.name, 'input', published)
+	const chain = schemaReferences(input.jsonSchema).chain(input.jsonSchema)
+	if (chain.at(-1)?.type !== 'object')
 		throw configError('Command input must be an object schema', 'input')
-	const examples = input.jsonSchema.examples
+	const examples = chain.find((schema) => Object.hasOwn(schema, 'examples'))?.examples
 	if (examples !== undefined) {
 		if (!Array.isArray(examples))
 			throw configError('Command input examples must be an array', 'input')
@@ -77,13 +54,51 @@ export function compileCommand<SIn extends ObjectSchema>(
 			}
 		}
 	}
-	const descriptor = { name: config.name, description, inputSchema: input.jsonSchema }
+	const descriptor = {
+		name: config.name,
+		description,
+		inputSchema: input.jsonSchema,
+		...(config.cli === undefined
+			? {}
+			: { cli: cloneJsonValue(config.cli) as NonNullable<CommandDescriptor['cli']> }),
+		...(config.annotations === undefined
+			? {}
+			: { annotations: commandAnnotations(config.annotations) }),
+	}
+	if (config.cli !== undefined) compileLayout(descriptor, config.cli)
 	assertJsonValue(descriptor)
 	return Object.freeze({ descriptor: markStrictJsonSnapshot(deepFreeze(descriptor)), input })
 }
 
-function configError(message: string, field: string): CommandError<'COMMAND_CONFIG'> {
-	return new CommandError('COMMAND_CONFIG', 'Invalid command configuration', {
+export function compileCommandSchema<S extends CommandSchema>(
+	schema: S,
+	command: string,
+	field: 'input' | 'output',
+	published: boolean,
+): CompiledSchema<S> {
+	try {
+		return compileSchema(schema, published ? { command, field } : undefined)
+	} catch (cause) {
+		if (CommandConfigError.is(cause)) throw cause
+		const reason = cause instanceof Error ? cause.message : String(cause)
+		throw new CommandConfigError({
+			message: `Command "${command}" ${field} schema could not be compiled: ${reason}`,
+			details: { command, field },
+			cause,
+		})
+	}
+}
+
+export function commandDescription(value: unknown): string {
+	const description = typeof value === 'string' ? value.trim() : ''
+	if (!description || description.length > 4_000) {
+		throw configError('Command description must contain 1-4000 characters', 'description')
+	}
+	return description
+}
+
+function configError(message: string, field: string): CommandConfigError {
+	return new CommandConfigError({
 		message,
 		details: { field },
 	})

@@ -1,10 +1,4 @@
-import {
-	Pg,
-	defineDatabase,
-	postgres,
-	type DatabaseDefinition,
-	type PluginDatabaseHandle,
-} from '@pluxel/services/pg'
+import { Pg, definePgDatabase, pg } from '@pluxel/services/pg'
 import { pglite } from '@pluxel/services/pg/pglite'
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
@@ -54,10 +48,10 @@ function migration(folderMillis: number, source: string) {
 }
 
 // The server compiler supplies the second argument at the plugin's declaration.
-const compiledDatabase = defineDatabase as <Schema extends Record<string, unknown>>(
-	input: Parameters<typeof defineDatabase<Schema>>[0],
+const compiledDatabase = definePgDatabase as <Schema extends Record<string, unknown>>(
+	input: Parameters<typeof definePgDatabase<Schema>>[0],
 	artifact: DatabaseArtifact,
-) => DatabaseDefinition<Schema>
+) => Pg.Definition<Schema>
 
 function databaseFixture(lineage = 'main', migrations = [migration(1000, migrationSql)]) {
 	const items = pgTable('items', {
@@ -122,7 +116,7 @@ describe('DatabaseService', () => {
 	beforeAll(async () => {
 		databaseHost = await createServiceInternalTestHarness({
 			workbench: false,
-			services: [postgres(pglite({ dataDir: 'memory://' }))],
+			services: [pg(pglite({ dataDir: 'memory://' }))],
 		})
 	})
 
@@ -151,7 +145,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'QueuedDatabasePlugin', startTimeoutMs: 30_000 })
 			class QueuedDatabasePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -197,7 +191,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'CachedDatabaseHandlePlugin' })
 			class CachedDatabaseHandlePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -244,7 +238,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'DatabaseLeft' })
 			class DatabaseLeft extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -252,7 +246,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'DatabaseRight' })
 			class DatabaseRight extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -338,7 +332,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'ReadOnlyDatabasePlugin' })
 			class ReadOnlyDatabasePlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -392,12 +386,12 @@ describe('DatabaseService', () => {
 			{
 				await using firstHost = await createServiceInternalTestHarness({
 					workbench: false,
-					services: [postgres(pglite({ dataDir }))],
+					services: [pg(pglite({ dataDir }))],
 				})
 
 				@Plugin({ displayName: 'PersistentDatabasePlugin' })
 				class FirstProcessPlugin extends BasePlugin {
-					db!: PluginDatabaseHandle<typeof definition.database>
+					db!: Pg.Handle<typeof definition.database>
 					override async init() {
 						this.db = await this.ctx.service(Pg).use(definition.database)
 						await this.db.transaction((tx) =>
@@ -415,12 +409,12 @@ describe('DatabaseService', () => {
 
 			await using secondHost = await createServiceInternalTestHarness({
 				workbench: false,
-				services: [postgres(pglite({ dataDir }))],
+				services: [pg(pglite({ dataDir }))],
 			})
 
 			@Plugin({ displayName: 'PersistentDatabasePlugin' })
 			class SecondProcessPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof definition.database>
+				db!: Pg.Handle<typeof definition.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(definition.database)
 				}
@@ -446,7 +440,7 @@ describe('DatabaseService', () => {
 		const persistence = join(root, 'nested', 'persistence')
 		const host = await createServiceInternalTestHarness({
 			workbench: false,
-			services: [postgres(pglite({ dataDir: join(persistence, 'database') }))],
+			services: [pg(pglite({ dataDir: join(persistence, 'database') }))],
 		})
 		try {
 			@Plugin({ displayName: 'DefaultPersistenceDatabasePlugin' })
@@ -474,7 +468,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'IncrementalDatabasePlugin' })
 			class InitialPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof initial.database>
+				db!: Pg.Handle<typeof initial.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(initial.database)
 					await this.db.transaction((tx) =>
@@ -502,9 +496,9 @@ describe('DatabaseService', () => {
 			host.cfg(UpgradedPlugin).setAutoStart(true)
 			host.start(UpgradedPlugin)
 			await host.commit()
-			const pg = host.require(UpgradedPlugin).pg
+			const databaseService = host.require(UpgradedPlugin).pg
 			const rewritten = databaseFixture('incremental', [migration(1000, migrationSql + '\n')])
-			await expect(pg.use(rewritten.database)).rejects.toThrow(/immutable prefix/)
+			await expect(databaseService.use(rewritten.database)).rejects.toThrow(/immutable prefix/)
 
 			// Installing a trigger for this absent table fails after Drizzle has executed and
 			// journaled the ALTER/UPDATE. Retrying must apply both exactly once.
@@ -513,8 +507,8 @@ describe('DatabaseService', () => {
 				{ schema: { items: upgraded.items, missing } },
 				upgraded.artifact,
 			)
-			await expect(pg.use(invalid)).rejects.toThrow(/missing/)
-			const beforeRetry = await pg.use(initial.database)
+			await expect(databaseService.use(invalid)).rejects.toThrow(/missing/)
+			const beforeRetry = await databaseService.use(initial.database)
 			await expect(beforeRetry.read((db) => db.query.items.findMany())).resolves.toEqual([
 				{ id: 'kept', value: 'before' },
 			])
@@ -534,7 +528,7 @@ describe('DatabaseService', () => {
 		const second = databaseFixture('release-b')
 		const client = await PGlite.create()
 		try {
-			const options = { workbench: false as const, services: [postgres(pglite(client))] }
+			const options = { workbench: false as const, services: [pg(pglite(client))] }
 			await using firstHost = await createServiceInternalTestHarness(options)
 			await using secondHost = await createServiceInternalTestHarness(options)
 			@Plugin()
@@ -596,7 +590,7 @@ describe('DatabaseService', () => {
 				}
 			}
 			lowerTestPlugin(ExtensionOwner)
-			await using host = await createTestHost({ services: [postgres(pglite(client))] })
+			await using host = await createTestHost({ services: [pg(pglite(client))] })
 			const [owner, fork, another] = await host.start([
 				ExtensionOwner.nodeAddress(),
 				ExtensionOwner.nodeAddress('tenant'),
@@ -651,7 +645,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'ResetDatabasePlugin' })
 			class InitialPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof initial.database>
+				db!: Pg.Handle<typeof initial.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(initial.database)
 					await this.db.transaction((tx) =>
@@ -670,7 +664,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'ResetDatabasePlugin' })
 			class RebuiltPlugin extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof rebuilt.database>
+				db!: Pg.Handle<typeof rebuilt.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(rebuilt.database)
 				}
@@ -697,7 +691,7 @@ describe('DatabaseService', () => {
 		try {
 			@Plugin({ displayName: 'AtomicReplacementPlugin' })
 			class StableRelease extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof stable.database>
+				db!: Pg.Handle<typeof stable.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(stable.database)
 					await this.db.transaction((tx) =>
@@ -730,7 +724,7 @@ describe('DatabaseService', () => {
 
 			@Plugin({ displayName: 'AtomicReplacementPlugin' })
 			class RecoveredRelease extends BasePlugin {
-				db!: PluginDatabaseHandle<typeof stable.database>
+				db!: Pg.Handle<typeof stable.database>
 				override async init() {
 					this.db = await this.ctx.service(Pg).use(stable.database)
 				}

@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { createDiskFixture as createFixture } from '@pluxel/test/fixtures'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { build, defineConfig } from 'vite-plus/pack'
+import { createDiskFixture } from '@pluxel/test/fixtures'
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'pathe'
-import { pluginPackage, resolveBuildContext, type BuildRuntimeConfig } from '../src/cli'
-import { createPluginBuildPipeline } from '../src/cli/plugin-build'
+import { pluginPackage } from '../src/index'
+import { resolveBuildContext } from '../src/tsdown/config'
+import type { BuildRuntimeConfig } from '../src/cli/types'
+import { createPluginBuildPipeline } from '../src/tsdown/pipeline'
 import { runWithTsdown } from '../src/internal-cli'
 import { runRules } from '../src/cli/rules'
 
@@ -18,14 +23,8 @@ afterEach(async () => {
 	await Promise.allSettled(fixtureRuns)
 }, 120_000)
 
-const pluginPackageOverlay = (context: BuildRuntimeConfig) =>
-	pluginPackage({
-		root: context.projectRoot,
-		packageMetadata: {
-			packageJsonPath: context.packageJsonPath,
-			log: () => {},
-		},
-	})
+const packagePlugin = (context: BuildRuntimeConfig) =>
+	pluginPackage({ root: context.projectRoot, log: () => {} })
 
 function fixturePackage(name: string, version: string, exports: readonly string[]) {
 	return {
@@ -79,20 +78,19 @@ export declare function Plugin(options?:unknown):ClassDecorator
 					'pluxel-plugin-beta': '^0.5.0',
 				},
 				peerDependencies: {
-					'@pluxel/host': '^1.1.0',
+					'@pluxel/core': '^1.1.0',
 					'pluxel-plugin-alpha': '^1.0.0',
 					'pluxel-plugin-beta': '^0.5.0',
 					'pluxel-plugin-stale': '^9.0.0',
 				},
 				peerDependenciesMeta: {
-					'@pluxel/host': { optional: true },
 					'pluxel-plugin-beta': { optional: true },
 					'pluxel-plugin-stale': { optional: true },
 				},
 				optionalDependencies: {},
 				pluxel: {
 					pluginPackages: {
-						'pluxel-plugin-stale': 'required',
+						'pluxel-plugin-alpha': 'required',
 						'pluxel-plugin-beta': 'optional',
 					},
 				},
@@ -122,6 +120,7 @@ export declare function Plugin(options?:unknown):ClassDecorator
 			"\tentry: 'src/index.ts',",
 			"\tformat: ['esm', 'cjs'],",
 			'\tdts: false,',
+			'\texports: true,',
 			'\tsourcemap: false,',
 			'\tclean: true,',
 			'\tdeps: { neverBundle: true },',
@@ -211,14 +210,12 @@ export function createWorkbenchBridge(identity, Renderer) {
 				dependencies: {
 					'@mantine/core': '9.7.4',
 					'@mantine/hooks': '9.7.4',
-					'@pluxel/core': '1.0.0',
 					'@pluxel/workbench': '0.1.0',
 					react: '19.3.1',
 					'react-dom': '19.3.1',
 				},
-				peerDependencies: { '@pluxel/host': '^1.1.0', capnweb: '0.12.0' },
-				peerDependenciesMeta: { '@pluxel/host': { optional: true } },
-				devDependencies: { capnweb: '0.12.0' },
+				peerDependencies: { '@pluxel/core': '^1.0.0', capnweb: '0.12.0' },
+				devDependencies: { '@pluxel/host': '1.0.0', capnweb: '0.12.0' },
 				exports: {
 					'.': { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' },
 				},
@@ -293,7 +290,7 @@ function withBuildFixture<T>(
 	run: (dir: string) => Promise<T>,
 ) {
 	const completion = (async () => {
-		await using fixture = await createFixture(
+		await using fixture = await createDiskFixture(
 			typeof source === 'string' ? buildFixtures[source] : source,
 		)
 		const originalCwd = process.cwd()
@@ -309,93 +306,324 @@ function withBuildFixture<T>(
 }
 
 describe('plugin package build', () => {
-	it('composes compiler metadata, all-external overrides and user hooks without rewriting author fields', async () => {
+	it('preserves the authored manifest and emits control materials with user build overrides', async () => {
 		await withBuildFixture('basic', async (fixtureDir) => {
 			const runtime = await resolveBuildContext({})
 			expect(runtime.projectRoot).toBe(fixtureDir)
 			expect(runtime.packageJsonPath).toBe(resolve(fixtureDir, 'package.json'))
-			await writeFile(resolve(fixtureDir, 'author.mjs'), 'export const author = true\n')
-			const options = {
+			const original = await readFile(runtime.packageJsonPath, 'utf8')
+			await runWithTsdown({
 				context: runtime,
 				log: () => {},
-				extraConfig: {
-					...pluginPackageOverlay(runtime),
-					exports: {
-						devExports: '@pluxel/source',
-						async customExports(
-							exports: Record<string, unknown>,
-							{ isPublish }: { isPublish: boolean },
-						) {
-							if (!isPublish)
-								exports['.'] = { '@pluxel/hmr': './src/index.ts', default: './dist/index.mjs' }
-							return { ...exports, './author': './author.mjs' }
-						},
-					},
-				},
-			}
-			await runWithTsdown(options)
-			expect(
-				await stat(resolve(fixtureDir, '.pluxel/workbench-build')).catch((): null => null),
-			).toBeNull()
-
-			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
-			expect(pkg.exports['.']).toEqual({
-				'@pluxel/hmr': './src/index.ts',
-				default: './dist/index.mjs',
+				packagePlugin: packagePlugin(runtime),
 			})
-			expect(pkg.exports['./author']).toBe('./author.mjs')
-			expect(pkg.publishConfig.exports['./author']).toBe('./author.mjs')
-			expect(pkg.exports['./control']).toEqual({
-				types: './dist/control/index.d.mts',
-				import: './dist/control/index.mjs',
-				default: './dist/control/index.mjs',
-			})
-			expect(pkg.publishConfig.exports['./control']).toEqual(pkg.exports['./control'])
-			expect(pkg.optionalDependencies?.['pluxel-plugin-alpha']).toBeUndefined()
-			expect(pkg.optionalDependencies?.['pluxel-plugin-beta']).toBeUndefined()
-			expect(pkg.peerDependencies?.['pluxel-plugin-alpha']).toBe('^1.0.0')
-			expect(pkg.peerDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
-			expect(pkg.peerDependencies?.['pluxel-plugin-stale']).toBe('^9.0.0')
-			expect(pkg.peerDependencies?.['@pluxel/host']).toBe('^1.1.0')
-			expect(pkg.peerDependenciesMeta?.['@pluxel/host']?.optional).toBe(true)
-			expect(pkg.peerDependenciesMeta?.['pluxel-plugin-stale']?.optional).toBe(true)
-			expect(pkg.dependencies?.['pluxel-plugin-alpha']).toBeUndefined()
-			expect(pkg.devDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
-			expect(pkg.peerDependenciesMeta?.['pluxel-plugin-beta']?.optional).toBe(true)
-			expect(pkg.pluxel?.pluginPackages).toEqual({
-				'pluxel-plugin-alpha': 'required',
-				'pluxel-plugin-beta': 'optional',
-			})
-
+			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
 			expect(await readFile(resolve(fixtureDir, 'user-success.txt'), 'utf8')).toBe('ok')
 			expect(await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf8')).toMatch(
 				/from ["']@pluxel\/core["']/,
 			)
-
-			const firstManifest = await readFile(runtime.packageJsonPath, 'utf8')
-			await runWithTsdown(options)
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(firstManifest)
-			// Writeback idempotence and removal belong to the manifest owner, not another compile.
-			await runRules({
+			expect(await readFile(resolve(fixtureDir, 'dist/control/manifest.json'), 'utf8')).toContain(
+				'pluxel-cli-build-fixture',
+			)
+			expect(
+				await stat(resolve(fixtureDir, '.pluxel/workbench-build')).catch((): null => null),
+			).toBeNull()
+			const messages = await runRules({
 				packageJsonPath: runtime.packageJsonPath,
+				artifactRoot: 'dist',
+				workbenchArtifacts: true,
+				control: true,
 				pluginUsages: new Map([
 					['pluxel-plugin-alpha', 'required'],
 					['pluxel-plugin-beta', 'optional'],
 				]),
 			})
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(firstManifest)
-			await runRules({ packageJsonPath: runtime.packageJsonPath, pluginUsages: new Map() })
-			const cleaned = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
-			expect(cleaned.peerDependencies?.['pluxel-plugin-alpha']).toBe('^1.0.0')
-			expect(cleaned.peerDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
-			expect(cleaned.peerDependenciesMeta?.['pluxel-plugin-beta']?.optional).toBe(true)
-			expect(cleaned.devDependencies?.['pluxel-plugin-beta']).toBe('^0.5.0')
-			expect(cleaned.pluxel?.pluginPackages).toBeUndefined()
+			expect(messages).toEqual(
+				expect.arrayContaining([
+					expect.stringContaining('pluxel.artifactRoot'),
+					expect.stringContaining('pluxel.control'),
+				]),
+			)
+			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
 
+	it.each(['object', 'hook'] as const)(
+		'composes an authored tsdown config with %s input options',
+		async (inputKind) => {
+			await using fixture = await createDiskFixture({
+				...buildFixtures.basic,
+				...fixturePackage('extra-dep', '1.0.0', ['.']),
+				...fixturePackage('@pluxel/extra-fixture', '1.0.0', ['.']),
+				'node_modules/extra-dep/index.js': "export const extra = 'bundled-extra'",
+				'node_modules/extra-dep/index.d.ts': 'export declare const extra: string',
+				'node_modules/@pluxel/extra-fixture/index.js': "export const peer = 'bundled-peer'",
+				'node_modules/@pluxel/extra-fixture/index.d.ts': 'export declare const peer: string',
+				'src/index.ts': `${buildFixtures.basic['src/index.ts']}
+import { extra } from 'extra-dep'
+import { peer } from '@pluxel/extra-fixture'
+declare const __FIXTURE_DEFINE__: string
+export const custom = [extra, peer, __FIXTURE_DEFINE__]
+`,
+			})
+			const input = {
+				transform: { define: { __FIXTURE_DEFINE__: '"retained-define"' } },
+			}
+			const userPlugin = {
+				name: 'fixture:transform',
+				transform(code: string, id: string) {
+					if (id !== resolve(fixture.path, 'src/index.ts')) return null
+					return `${code}\nexport const callerPlugin = 'retained-plugin'`
+				},
+			}
+			const prepare = vi.fn()
+			const done = vi.fn()
+			const { bundles } = await build({
+				...defineConfig({
+					cwd: fixture.path,
+					entry: 'src/index.ts',
+					dts: false,
+					plugins: [pluginPackage({ log: () => {} }), userPlugin],
+					deps: {
+						neverBundle: inputKind === 'object' ? ['extra-dep'] : '/^extra-dep$/',
+						alwaysBundle: ['unused-caller-dependency'],
+						onlyBundle: [],
+					},
+					inputOptions:
+						inputKind === 'object'
+							? input
+							: (options) => ({
+									...options,
+									transform: { ...options.transform, ...input.transform },
+								}),
+					hooks(hooks) {
+						hooks.hook('build:prepare', prepare)
+						hooks.hook('build:done', done)
+						hooks.hook('build:before', ({ buildOptions, options }) => {
+							expect(buildOptions.transform?.decorator?.legacy).toBe(true)
+							expect(options.deps.alwaysBundle?.('unused-caller-dependency', '')).toBe(true)
+							expect(options.deps.onlyBundle).toEqual([])
+						})
+					},
+				}),
+				config: false,
+			})
+			try {
+				const output = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
+				expect(output).toMatch(/from ["']@pluxel\/extra-fixture["']/)
+				expect(output).toMatch(/from ["']extra-dep["']/)
+				expect(output).toContain('retained-define')
+				expect(output).toContain('retained-plugin')
+				expect(prepare).toHaveBeenCalledOnce()
+				expect(done).toHaveBeenCalledOnce()
+			} finally {
+				await Promise.all(bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+			}
+		},
+		30_000,
+	)
+
+	it('preflights a direct package preset before cleaning output or executing build hooks', async () => {
+		await using fixture = await createDiskFixture({
+			...buildFixtures.basic,
+			'dist/previous.mjs': 'old successful build',
+			'tests/unmarked.ts': [
+				"import { BasePlugin } from '@pluxel/core'",
+				`// oxlint-${'disable-next-line'} pluxel/plugin-base-class-requires-plugin-registration`,
+				'export class Missing extends BasePlugin {}',
+			].join('\n'),
+		})
+		const buildPrepare = vi.fn()
+		await expect(
+			build({
+				plugins: [pluginPackage({ root: fixture.path, log: () => {} })],
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks: { 'build:prepare': buildPrepare },
+			}),
+		).rejects.toThrow(
+			/unmarked\.ts:3:\d+ \[pluxel\/plugin-base-class-requires-plugin-registration\]/,
+		)
+		expect(buildPrepare).not.toHaveBeenCalled()
+		expect(await readFile(resolve(fixture.path, 'dist/previous.mjs'), 'utf8')).toBe(
+			'old successful build',
+		)
+	})
+
+	it('audits imports the caller adds to final chunks and blocks success hooks', async () => {
+		await using fixture = await createDiskFixture(buildFixtures.basic)
+		const onSuccess = vi.fn()
+		const buildDone = vi.fn()
+		await expect(
+			build({
+				plugins: [
+					pluginPackage({ root: fixture.path, log: () => {} }),
+					{
+						name: 'fixture:emit-incompatible-target',
+						generateBundle: {
+							order: 'post',
+							handler(_, bundle) {
+								for (const chunk of Object.values(bundle))
+									if (chunk.type === 'chunk') chunk.code += "\nimport 'cloudflare:workers';"
+							},
+						},
+					},
+				],
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks(hooks) {
+					hooks.hook('build:done', buildDone)
+				},
+				onSuccess,
+			}),
+		).rejects.toThrow(
+			/Generated output requires pluxel.targets:[\s\S]*index\.mjs → cloudflare:workers/,
+		)
+		expect(buildDone).not.toHaveBeenCalled()
+		expect(onSuccess).not.toHaveBeenCalled()
+	})
+
+	it('fails a direct build when its written Workbench output has an invalid runtime peer', async () => {
+		const pkg = JSON.parse(buildFixtures.runtimeUi['package.json'])
+		delete pkg.peerDependencies.capnweb
+		await using fixture = await createDiskFixture({
+			...buildFixtures.runtimeUi,
+			'package.json': JSON.stringify(pkg),
+		})
+		const onSuccess = vi.fn()
+		const buildDone = vi.fn()
+		await expect(
+			build({
+				plugins: [pluginPackage({ root: fixture.path, log: () => {} })],
+				config: false,
+				entry: 'src/index.ts',
+				dts: false,
+				hooks: { 'build:done': buildDone },
+				onSuccess,
+			}),
+		).rejects.toThrow(/peerDependencies\.capnweb/)
+		const output = await stat(resolve(fixture.path, 'dist/index.mjs'))
+		expect(output.isFile()).toBe(true)
+		expect(buildDone).not.toHaveBeenCalled()
+		expect(onSuccess).not.toHaveBeenCalled()
+	}, 120_000)
+
+	it.each([
+		{ scenario: 'missing target export', malformedManifest: false },
+		{ scenario: 'unreadable dependency manifest', malformedManifest: true },
+	])(
+		'rejects and recovers a watched dependency with $scenario',
+		async ({ malformedManifest }) => {
+			const pkg = JSON.parse(buildFixtures.basic['package.json'])
+			const dependency = 'fixture-conditional-runtime'
+			pkg.dependencies = { [dependency]: '1.0.0' }
+			pkg.pluxel.targets = ['embedded']
+			const good = JSON.stringify({
+				name: dependency,
+				exports: { types: './index.d.ts', default: './index.js' },
+			})
+			const bad = malformedManifest
+				? '{"name":'
+				: JSON.stringify({
+						name: dependency,
+						exports: { types: './index.d.ts', node: './index.js' },
+					})
+			const depManifest = `node_modules/${dependency}/package.json`
+			await using fixture = await createDiskFixture({
+				...buildFixtures.basic,
+				'package.json': JSON.stringify(pkg),
+				'src/index.ts': `import '${dependency}'\n${buildFixtures.basic['src/index.ts']}`,
+				[depManifest]: good,
+				[`node_modules/${dependency}/index.js`]: 'export {}',
+				[`node_modules/${dependency}/index.d.ts`]: 'export {}',
+			})
+			const script = `
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
+import { pluginPackage } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url))}
+let first = Promise.withResolvers()
+const failed = Promise.withResolvers()
+const recovered = Promise.withResolvers()
+let builds = 0
+let configurations = 0
+let invalidations = 0
+const errors = []
+const logger = {
+  level: 'info',
+  info() {}, warn() {}, warnOnce() {}, success() {}, clearScreen() {},
+  error(error) {
+    console.error(error)
+    errors.push(String(error))
+    if (configurations >= 2 && /embedded \\(missing-entry\\)|Cannot read package manifest/.test(String(error))) failed.resolve()
+  },
+}
+const manifest = ${JSON.stringify(depManifest)}
+const config = {
+  plugins: [pluginPackage({log() {}})],
+  inputOptions: {
+    watch: { onInvalidate(file) { if (file.endsWith('package.json')) invalidations++ } },
+  },
+  config: false, watch: true, entry: 'src/index.ts', dts: false,
+  deps: { neverBundle: true },
+  customLogger: logger,
+  hooks: {
+    'build:before'() { configurations++ },
+    'build:done'() {
+      builds++
+      if (builds === 1) first.resolve()
+      else recovered.resolve()
+    },
+  },
+}
+let handle = await build(config)
+await first.promise
+if (${JSON.stringify(!malformedManifest)}) {
+  await handle.watch.close()
+  const before = await readFile('dist/index.mjs', 'utf8')
+  await writeFile(manifest, ${JSON.stringify(bad)})
+  await assert.rejects(build(config), /embedded.*missing-entry/)
+  assert.equal(await readFile('dist/index.mjs', 'utf8'), before)
+  assert.equal(invalidations, 0)
+  await writeFile(manifest, ${JSON.stringify(good)})
+  first = Promise.withResolvers()
+  configurations = 0
+  builds = 0
+  handle = await build(config)
+  await first.promise
+}
+await writeFile(manifest, ${JSON.stringify(bad)})
+await failed.promise
+await writeFile(manifest, ${JSON.stringify(good)})
+await recovered.promise
+assert.equal(builds, 2)
+assert.ok(configurations >= 3)
+assert.ok(invalidations >= 2)
+assert.ok(errors.some(message => message.includes(${JSON.stringify(dependency)})))
+await handle.watch.close()
+process.stdout.write('recovered\\n', () => process.exit(0))
+`
+			const result = await promisify(execFile)(
+				process.execPath,
+				[
+					'--import',
+					import.meta.resolve('tsx'),
+					'--conditions=@pluxel/source',
+					'--input-type=module',
+					'-e',
+					script,
+				],
+				{ cwd: fixture.path, timeout: 25_000 },
+			)
+			expect(result.stdout).toContain('recovered')
+		},
+		40_000,
+	)
+
 	it('rejects an incorrect Plugin dependency role without writing any manifest field', async () => {
-		await using fixture = await createFixture({
+		await using fixture = await createDiskFixture({
 			'package.json': buildFixtures.basic['package.json'],
 		})
 		const packageJsonPath = resolve(fixture.path, 'package.json')
@@ -413,41 +641,33 @@ describe('plugin package build', () => {
 		expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 	})
 
-	it('preserves root conditions and published exports when adding generated control materials', async () => {
-		await using fixture = await createFixture({
-			'package.json': JSON.stringify({
-				name: 'control-exports',
-				type: 'module',
-				peerDependencies: { '@pluxel/host': '^1.1.0' },
-				exports: { types: './dist/index.d.mts', import: './dist/index.mjs' },
-				publishConfig: { exports: { '.': './dist/index.mjs', './extra': './dist/extra.mjs' } },
-			}),
+	it('reports missing control declarations without editing root or published exports', async () => {
+		const original = JSON.stringify({
+			name: 'control-exports',
+			type: 'module',
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			exports: { types: './dist/index.d.mts', import: './dist/index.mjs' },
+			publishConfig: { exports: { '.': './dist/index.mjs', './extra': './dist/extra.mjs' } },
 		})
+		await using fixture = await createDiskFixture({ 'package.json': original })
 		const packageJsonPath = resolve(fixture.path, 'package.json')
-		const context = {
+		const messages = await runRules({
 			packageJsonPath,
 			pluginUsages: new Map(),
 			artifactRoot: 'dist',
 			control: true,
-		}
-		await runRules(context)
-		const first = await readFile(packageJsonPath, 'utf8')
-		const pkg = JSON.parse(first)
-		expect(pkg.exports['.']).toEqual({ types: './dist/index.d.mts', import: './dist/index.mjs' })
-		expect(pkg.exports['./control'].types).toBe('./dist/control/index.d.mts')
-		expect(pkg.publishConfig.exports['./control']).toEqual(pkg.exports['./control'])
-		expect(pkg.publishConfig.exports['./extra']).toBe('./dist/extra.mjs')
-		await runRules(context)
-		expect(await readFile(packageJsonPath, 'utf8')).toBe(first)
+		})
+		expect(messages).toContainEqual(expect.stringContaining('./dist/control/manifest.json'))
+		expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 	})
 
 	it('rejects an author-owned control export without rewriting the package manifest', async () => {
 		const original = JSON.stringify({
 			name: 'author-control',
-			peerDependencies: { '@pluxel/host': '^1.1.0' },
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
 			exports: { '.': './dist/index.mjs', './control': './author.mjs' },
 		})
-		await using fixture = await createFixture({ 'package.json': original })
+		await using fixture = await createDiskFixture({ 'package.json': original })
 		const packageJsonPath = resolve(fixture.path, 'package.json')
 		await expect(
 			runRules({ packageJsonPath, pluginUsages: new Map(), artifactRoot: 'dist', control: true }),
@@ -459,11 +679,13 @@ describe('plugin package build', () => {
 		'preserves an explicitly declared Host peer with optional=%s',
 		async (optional) => {
 			const declaration = {
-				name: 'control-host-peer',
-				peerDependencies: { '@pluxel/host': '^1.1.0' },
+				name: 'author-host-peer',
+				peerDependencies: { '@pluxel/core': '^1.1.0', '@pluxel/host': '^1.1.0' },
 				peerDependenciesMeta: { '@pluxel/host': { optional } },
 			}
-			await using fixture = await createFixture({ 'package.json': JSON.stringify(declaration) })
+			await using fixture = await createDiskFixture({
+				'package.json': JSON.stringify(declaration),
+			})
 			const packageJsonPath = resolve(fixture.path, 'package.json')
 			await runRules({
 				packageJsonPath,
@@ -474,23 +696,27 @@ describe('plugin package build', () => {
 			const updated = JSON.parse(await readFile(packageJsonPath, 'utf8'))
 			expect(updated.peerDependencies).toEqual(declaration.peerDependencies)
 			expect(updated.peerDependenciesMeta).toEqual(declaration.peerDependenciesMeta)
-			expect(updated.exports['./control']).toBeDefined()
+			expect(updated).toEqual(declaration)
 		},
 	)
 
 	it.each([
-		{ devDependencies: { '@pluxel/host': '^1.1.0' } },
-		{ dependencies: { '@pluxel/host': '^1.1.0' } },
-		{ peerDependencies: { '@pluxel/host': '^1.1.0' }, dependencies: { '@pluxel/host': '^1.1.0' } },
 		{
-			peerDependencies: { '@pluxel/host': '^1.1.0' },
-			optionalDependencies: { '@pluxel/host': '^1.1.0' },
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			peerDependenciesMeta: { '@pluxel/core': { optional: true } },
+		},
+		{ devDependencies: { '@pluxel/core': '^1.1.0' } },
+		{ dependencies: { '@pluxel/core': '^1.1.0' } },
+		{ peerDependencies: { '@pluxel/core': '^1.1.0' }, dependencies: { '@pluxel/core': '^1.1.0' } },
+		{
+			peerDependencies: { '@pluxel/core': '^1.1.0' },
+			optionalDependencies: { '@pluxel/core': '^1.1.0' },
 		},
 	])(
-		'rejects undeclared or nested Host runtime ownership without writing the package: %j',
+		'rejects undeclared or nested Core runtime ownership without writing the package: %j',
 		async (fields) => {
-			const original = JSON.stringify({ name: 'missing-control-host-peer', ...fields })
-			await using fixture = await createFixture({ 'package.json': original })
+			const original = JSON.stringify({ name: 'missing-control-core-peer', ...fields })
+			await using fixture = await createDiskFixture({ 'package.json': original })
 			const packageJsonPath = resolve(fixture.path, 'package.json')
 			await expect(
 				runRules({ packageJsonPath, pluginUsages: new Map(), artifactRoot: 'dist', control: true }),
@@ -499,26 +725,26 @@ describe('plugin package build', () => {
 		},
 	)
 
-	it('checks Host peer ownership before tsdown writes generated control exports', async () => {
+	it('checks Core peer ownership before compiling control materials', async () => {
 		await withBuildFixture('basic', async () => {
 			const runtime = await resolveBuildContext({})
 			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
-			delete pkg.peerDependencies['@pluxel/host']
-			pkg.devDependencies['@pluxel/host'] = '^1.1.0'
+			delete pkg.peerDependencies['@pluxel/core']
+			pkg.devDependencies['@pluxel/core'] = '^1.1.0'
 			const original = JSON.stringify(pkg)
 			await writeFile(runtime.packageJsonPath, original)
 			await expect(
 				runWithTsdown({
 					context: runtime,
 					log: () => {},
-					extraConfig: pluginPackageOverlay(runtime),
+					packagePlugin: packagePlugin(runtime),
 				}),
-			).rejects.toThrow(/peerDependencies\.@pluxel\/host/)
+			).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
 			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
 
-	it('checks control export ownership before tsdown replaces its previous export map', async () => {
+	it('checks authored control export ownership before compiling', async () => {
 		await withBuildFixture('basic', async () => {
 			const runtime = await resolveBuildContext({})
 			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
@@ -533,7 +759,7 @@ describe('plugin package build', () => {
 				runWithTsdown({
 					context: runtime,
 					log: () => {},
-					extraConfig: pluginPackageOverlay(runtime),
+					packagePlugin: packagePlugin(runtime),
 				}),
 			).rejects.toThrow(/belongs to the author/)
 			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
@@ -548,7 +774,7 @@ describe('plugin package build', () => {
 				context: runtime,
 				onSuccess: async () => {},
 				log: () => {},
-				extraConfig: pluginPackageOverlay,
+				packagePlugin: packagePlugin(runtime),
 			})
 
 			const output = await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf-8')
@@ -584,7 +810,7 @@ describe('plugin package build', () => {
 				context: runtime,
 				onSuccess: async () => {},
 				log: () => {},
-				extraConfig: pluginPackageOverlay,
+				packagePlugin: packagePlugin(runtime),
 			})
 
 			expect(await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf-8')).not.toContain(
@@ -607,7 +833,7 @@ describe('plugin package build', () => {
 			message: 'tsdown user override must use deps.* keys only; found deprecated keys: external',
 		},
 		{
-			config: "[{ entry: 'src/index.ts' }]",
+			config: "[{ entry: 'src/index.ts' }, { entry: 'src/index.ts' }]",
 			message: 'tsdown override must export a single config object or async function',
 		},
 	])('rejects an invalid tsdown override: $config', async ({ config, message }) => {
@@ -635,7 +861,6 @@ describe('plugin package build', () => {
 				const context = await resolveBuildContext({})
 				const { inputOptions, plugins } = createPluginBuildPipeline({
 					root: context.projectRoot,
-					lint: false,
 					workbench: false,
 					additionalPlugins: [
 						{
@@ -649,7 +874,13 @@ describe('plugin package build', () => {
 					],
 				})
 				await expect(
-					runWithTsdown({ context, log: () => {}, extraConfig: { inputOptions, plugins } }),
+					build({
+						cwd: context.projectRoot,
+						entry: 'src/index.ts',
+						config: false,
+						inputOptions,
+						plugins,
+					}),
 				).rejects.toThrow('still contains decorator syntax')
 			},
 		)

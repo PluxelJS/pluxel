@@ -16,10 +16,13 @@ import type {
 	WorkbenchContentContract,
 	WorkbenchContentRuntimeBinding,
 } from './WorkbenchContentPresentation.ts'
+import { waitForObserver } from './observer-delivery.ts'
 
-const ATTACH = Symbol('pluxel.workbench.content.attach')
+const contentTargetAttach = new WeakMap<
+	WorkbenchContentTarget,
+	(binding: WorkbenchContentRuntimeBinding) => void
+>()
 
-const OBSERVER_DEADLINE_MS = 10_000
 const MAX_ACTION_MESSAGE = 1_024
 const MAX_VALIDATION_ISSUES = 64
 const MAX_VALIDATION_PATH = 32
@@ -39,7 +42,7 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 	}
 
 	private binding?: WorkbenchContentRuntimeBinding
-	private subscription?: Disposable
+	private unsubscribe?: () => void
 	private observer?: RpcStub<WorkbenchContentObserver>
 	private sequence = 0
 	private running: 'browser' | 'background' | null = null
@@ -56,21 +59,29 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 		private readonly onFatalClose?: (reason: unknown) => void,
 	) {
 		super()
+		contentTargetAttach.set(this, (binding) => this.#attach(binding))
 	}
 
-	[ATTACH](binding: WorkbenchContentRuntimeBinding): void {
+	#attach(binding: WorkbenchContentRuntimeBinding): void {
 		if (!this.active || this.binding) {
 			throw new Error('[workbench] Content root cannot attach its binding')
 		}
 		this.binding = binding
 		if (binding.subscribe) {
-			const subscription = binding.subscribe(this.#changed)
-			if (!subscription || typeof subscription[Symbol.dispose] !== 'function') {
-				throw new TypeError('[workbench] Content subscribe must return a Disposable')
-			}
+			const result = binding.subscribe(this.#changed)
+			const unsubscribe =
+				typeof result === 'function'
+					? result
+					: result && Symbol.dispose in result && typeof result[Symbol.dispose] === 'function'
+						? () => result[Symbol.dispose]()
+						: result && 'unsubscribe' in result && typeof result.unsubscribe === 'function'
+							? () => result.unsubscribe()
+							: undefined
+			if (!unsubscribe)
+				throw new TypeError('[workbench] Content subscribe must return a cleanup handle')
 			// A subscription can synchronously withdraw its publication during registration.
-			if (!this.active) subscription[Symbol.dispose]()
-			else this.subscription = subscription
+			if (!this.active) unsubscribe()
+			else this.unsubscribe = unsubscribe
 		}
 	}
 
@@ -123,10 +134,10 @@ export class WorkbenchContentTarget extends RpcTarget implements WorkbenchConten
 		this.dirty = false
 		this.backgroundScheduled = false
 		this.binding = undefined
-		const subscription = this.subscription
-		this.subscription = undefined
+		const unsubscribe = this.unsubscribe
+		this.unsubscribe = undefined
 		try {
-			subscription?.[Symbol.dispose]()
+			unsubscribe?.()
 		} catch (error) {
 			this.logger.error('Workbench Content subscription cleanup failed', { error })
 		}
@@ -413,28 +424,12 @@ function sameStrings(left: readonly string[], right: readonly string[]): boolean
 	return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
-async function waitForObserver(result: PromiseLike<unknown>): Promise<void> {
-	let timer: ReturnType<typeof setTimeout> | undefined
-	try {
-		await Promise.race([
-			result,
-			new Promise<never>((_resolve, reject) => {
-				timer = setTimeout(
-					() => reject(new Error('Workbench Content observer timed out')),
-					OBSERVER_DEADLINE_MS,
-				)
-				timer.unref?.()
-			}),
-		])
-	} finally {
-		if (timer !== undefined) clearTimeout(timer)
-	}
-}
-
 /** Host-only binding; symbol methods are not part of the remotely callable string surface. */
 export function attachWorkbenchContentTarget(
 	target: WorkbenchContentTarget,
 	binding: WorkbenchContentRuntimeBinding,
 ): void {
-	target[ATTACH](binding)
+	const attach = contentTargetAttach.get(target)
+	if (!attach) throw new TypeError('[workbench] invalid Content root target')
+	attach(binding)
 }

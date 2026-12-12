@@ -1,7 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { safeParseStandardSchema } from './standardSchema'
 import type { ConfigIssue, ConfigValidationErrors } from './types'
-import { immutableConfigRecord } from './immutable'
+import { immutableConfigRecord, prepareConfigValue, exposeConfigRecord } from './immutable'
 
 type ConfigRecord = Record<string, unknown>
 
@@ -43,7 +43,7 @@ export async function collectConfigDefaults(
 		defaultsCache.set(schema, byDefault)
 	}
 	const cached = byDefault.get(missingObjectDefault)
-	if (cached) return await cached
+	if (cached) return exposeConfigRecord(await cached)
 
 	const compute = (async () => {
 		const result = await safeParseStandardSchema(schema, missingObjectDefault)
@@ -52,7 +52,7 @@ export async function collectConfigDefaults(
 	})()
 	byDefault.set(missingObjectDefault, compute)
 	try {
-		return await compute
+		return exposeConfigRecord(await compute)
 	} catch (error) {
 		byDefault.delete(missingObjectDefault)
 		throw error
@@ -64,7 +64,14 @@ export async function validateConfigRecord(
 	schema: StandardSchemaV1,
 	input: Readonly<ConfigRecord>,
 ): Promise<{ ok: true; output: ConfigRecord } | { ok: false; errors: ConfigValidationErrors }> {
-	const result = await safeParseStandardSchema(schema, input)
+	const result = await safeParseStandardSchema(schema, immutableConfigRecord(input))
 	if (result.success === false) return { ok: false, errors: groupConfigIssues(result.issues) }
-	return { ok: true, output: objectOutput(result.output, 'Plugin config schema') }
+	try {
+		const output = objectOutput(result.output, 'Plugin config schema')
+		await prepareConfigValue(output)
+		return { ok: true, output }
+	} catch (error) {
+		if (!(error instanceof TypeError)) throw error
+		return { ok: false, errors: groupConfigIssues([{ path: [], message: error.message }]) }
+	}
 }

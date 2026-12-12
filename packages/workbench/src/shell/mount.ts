@@ -1,8 +1,8 @@
 import type { Context } from '@pluxel/core'
-import { createWorkbenchShellHandler, type WorkbenchShellOptions } from '../shell'
+import { createWorkbenchShellHandler, type WorkbenchShellOptions } from '../shell-handler'
 import { normalizeWorkbenchUiBasePath } from './config'
 import { createHtmlResponse, renderRuntimeUiHtml } from './html'
-import { createShellRouter, type RenderHandler } from './router'
+import { createShellRouter, type RenderHandler, type WorkbenchShellHandler } from './router'
 
 type ShellMount = Readonly<{
 	path: string
@@ -15,7 +15,10 @@ export function workbenchShellMount(ctx: Context): string | undefined {
 }
 
 /** Service-owned route. Read packaged assets only when first requested, after development attachment. */
-export function mountWorkbenchShell(ctx: Context, options: WorkbenchShellOptions) {
+export function mountWorkbenchShell(
+	ctx: Context,
+	options: WorkbenchShellOptions,
+): { handler: WorkbenchShellHandler; dispose(): void } {
 	const root = ctx.root
 	if (mounts.has(root)) throw new Error('[workbench] shell is already mounted')
 	const path = normalizeWorkbenchUiBasePath(options.uiBasePath)
@@ -53,6 +56,6 @@ export function mountWorkbenchShell(ctx: Context, options: WorkbenchShellOptions
 /** Only the Vite development attachment may select a source renderer. */
 export function attachWorkbenchSourceShell(ctx: Context, entryUrl: string): () => void {
 	const mounted = mounts.get(ctx.root)
-	if (!mounted) throw new Error('[workbench] workbenchSourceShell requires workbenchHttp()')
+	if (!mounted) throw new Error('[workbench] workbenchSourceShell requires workbenchShellHttp()')
 	return mounted.attachSource(entryUrl)
 }

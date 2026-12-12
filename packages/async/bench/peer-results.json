@@ -8,7 +8,7 @@
 		"background": "Developer workstation; no CPU affinity or governor pinning; benchmark files/processes run sequentially"
 	},
 	"versions": {
-		"grfn": "3.0.0",
+		"graph": "3.0.0",
 		"lfi": "4.1.2",
 		"p-limit": "7.3.3",
 		"p-map": "7.0.8",
@@ -31,7 +31,7 @@
 		"bench/iter-peers.bench.ts": "54d5d2e5da248a5659fe12522f52ccc9dad064442b84116e18b0c609ebdca146",
 		"bench/primitives-peers.bench.ts": "d36cfdcf50361ef953e00c728f870c48387eac253eb97ead282365e906b547ff",
 		"bench/report.ts": "7a7d533938fd5fed6f34fe9288caede39a272f691dd72f5d805c205c74d762ae",
-		"dist/grfn.js": "f9cce2ef93066bc65b6436b789a3b1c347c414547f9aaedf1f7646253a356529",
+		"dist/graph.js": "f9cce2ef93066bc65b6436b789a3b1c347c414547f9aaedf1f7646253a356529",
 		"dist/iter.js": "ad689124e4723376d700dcad40937426dc11fe17edb038b63ce2df2fbb2b62d8",
 		"dist/limit.js": "b00323986d36d2a763b9c889ff972bc153048eefbc58a03fe0dca6bc40125329",
 		"dist/retry.js": "ccb21b0995dbdcde89179fbc7a0d039d4bbc24add8ca20628c7de938d1fe19e6",
@@ -156,17 +156,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: reused graph",
+				"scenario": "graph diamond: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 3.487263364927677,
 						"p50Us": 2.6939999999058273,
 						"rmePercent": 2.283294868306951,
 						"samples": 143379
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 5.06251743479652,
 						"p50Us": 4.027000000178305,
 						"rmePercent": 1.7097237294036949,
@@ -175,17 +175,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: build and execute",
+				"scenario": "graph diamond: build and execute",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 8.197127186582026,
 						"p50Us": 6.935999999768683,
 						"rmePercent": 1.8612721874443838,
 						"samples": 60997
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 9.229522021633883,
 						"p50Us": 7.60199999967881,
 						"rmePercent": 2.052513791341151,
@@ -194,17 +194,17 @@
 				]
 			},
 			{
-				"scenario": "grfn 32-leaf fanout: reused graph",
+				"scenario": "graph 32-leaf fanout: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 22.41683420757677,
 						"p50Us": 19.821999999749096,
 						"rmePercent": 1.4878207095810125,
 						"samples": 22305
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 39.4603546681412,
 						"p50Us": 34.21299999990879,
 						"rmePercent": 1.7561626099079999,
@@ -393,17 +393,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: reused graph",
+				"scenario": "graph diamond: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 2.423691711464468,
 						"p50Us": 1.8999999999778083,
 						"rmePercent": 1.1757747360791138,
 						"samples": 206297
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 3.2346152323408908,
 						"p50Us": 2.705999999989217,
 						"rmePercent": 1.2200644023106635,
@@ -412,17 +412,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: build and execute",
+				"scenario": "graph diamond: build and execute",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 10.602564114361304,
 						"p50Us": 6.605000000035943,
 						"rmePercent": 20.572764047093862,
 						"samples": 47813
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 5.876685985284928,
 						"p50Us": 4.845999999815831,
 						"rmePercent": 4.0553066629730745,
@@ -431,17 +431,17 @@
 				]
 			},
 			{
-				"scenario": "grfn 32-leaf fanout: reused graph",
+				"scenario": "graph 32-leaf fanout: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 17.13882412421967,
 						"p50Us": 14.13200000024517,
 						"rmePercent": 0.9000647625192988,
 						"samples": 29174
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 27.423135029892777,
 						"p50Us": 23.15100000032544,
 						"rmePercent": 1.115686522576694,
@@ -630,17 +630,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: reused graph",
+				"scenario": "graph diamond: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 3.239017012902366,
 						"p50Us": 2.521999999999025,
 						"rmePercent": 1.8825606262706591,
 						"samples": 154471
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 4.999321245025254,
 						"p50Us": 3.937000000178159,
 						"rmePercent": 3.800100440434548,
@@ -649,17 +649,17 @@
 				]
 			},
 			{
-				"scenario": "grfn diamond: build and execute",
+				"scenario": "graph diamond: build and execute",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 8.886994365746633,
 						"p50Us": 7.827999999790336,
 						"rmePercent": 1.4347933519491,
 						"samples": 56263
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 8.91486544118905,
 						"p50Us": 7.747999999992317,
 						"rmePercent": 1.4290085550014753,
@@ -668,17 +668,17 @@
 				]
 			},
 			{
-				"scenario": "grfn 32-leaf fanout: reused graph",
+				"scenario": "graph 32-leaf fanout: reused graph",
 				"results": [
 					{
-						"name": "local grfn",
+						"name": "local graph",
 						"meanUs": 23.883215848301887,
 						"p50Us": 20.904999999856955,
 						"rmePercent": 1.4011149507527223,
 						"samples": 20936
 					},
 					{
-						"name": "grfn 3.0.0",
+						"name": "graph 3.0.0",
 						"meanUs": 39.87433716107857,
 						"p50Us": 33.77049999994597,
 						"rmePercent": 1.8890352634232597,

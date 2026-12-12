@@ -49,4 +49,28 @@ describe('diagnostic notifications', () => {
 		expect(payload.message.props.copyText).toBe(`已批量关闭自动启动\n\n${diagnosticText}`)
 		expect(payload.message.props.message).toBe(message)
 	})
+
+	it('forwards serializable navigation action to notification history without leaking it to toast props', () => {
+		const history = vi.fn()
+		const cleanup = setNotificationCenterPush(history)
+		try {
+			notifyAndRecord({
+				title: 'Plugin 已重启',
+				message: 'Accounts East',
+				color: 'teal',
+				action: { label: '查看插件', href: '/plugins/demo' },
+			})
+			const toastPayload = mocks.show.mock.calls.at(-1)![0] as Record<string, unknown>
+			expect(toastPayload).not.toHaveProperty('action')
+			expect(history).toHaveBeenCalledWith(
+				expect.objectContaining({
+					title: 'Plugin 已重启',
+					message: 'Accounts East',
+					action: { label: '查看插件', href: '/plugins/demo' },
+				}),
+			)
+		} finally {
+			cleanup()
+		}
+	})
 })

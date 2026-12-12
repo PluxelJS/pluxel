@@ -8,8 +8,9 @@ export function observeFile<T extends FileContent>(
 	initial: T,
 	onChange: (content: T) => void | Promise<void>,
 	onError: (error: unknown) => void,
-): () => Promise<void> {
+): (() => Promise<void>) & { confirm(content: T): void } {
 	let previous = initial
+	let confirmation = 0
 	let closed = false
 	let reading = false
 	let readFailed = false
@@ -20,10 +21,13 @@ export function observeFile<T extends FileContent>(
 		pending = (async () => {
 			let content: T
 			const recovering = readFailed
+			const baseline = confirmation
 			try {
 				content = await read()
+				if (baseline !== confirmation) return
 				readFailed = false
 			} catch (error) {
+				if (baseline !== confirmation) return
 				if (!closed && !readFailed) onError(error)
 				readFailed = true
 				return
@@ -40,11 +44,18 @@ export function observeFile<T extends FileContent>(
 		})
 	}, 250)
 	if (typeof timer === 'object' && 'unref' in timer) timer.unref()
-	return async () => {
+	const stop = async () => {
 		closed = true
 		clearInterval(timer)
 		await pending
 	}
+	return Object.assign(stop, {
+		confirm(content: T) {
+			confirmation++
+			readFailed = false
+			previous = content
+		},
+	})
 }
 
 function sameFileContent(a: FileContent, b: FileContent): boolean {

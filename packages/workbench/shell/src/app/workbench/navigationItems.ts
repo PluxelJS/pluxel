@@ -1,3 +1,5 @@
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	IconHome2,
 	IconApps,
@@ -10,31 +12,67 @@ import {
 } from '@tabler/icons-react'
 import { OUTBOUND_HTTP_PATH } from '../outbound-http/paths'
 
-export const appsPage = {
-	href: '/apps',
-	label: '应用',
-	description: '已发布的业务应用',
-	icon: IconApps,
-} as const
+export function getAppsPage(locale: Locale = baseLocale) {
+	const opts = { locale }
+	return {
+		href: '/apps' as const,
+		label: m['nav.pages.apps']({}, opts),
+		description: m['nav.pages.appsDesc']({}, opts),
+		icon: IconApps,
+	}
+}
+
+export function getBuiltinPages(locale: Locale = baseLocale) {
+	const opts = { locale }
+	const apps = getAppsPage(locale)
+	return [
+		{
+			href: '/' as const,
+			label: m['nav.pages.home']({}, opts),
+			description: m['nav.pages.homeDesc']({}, opts),
+			icon: IconHome2,
+		},
+		apps,
+		{
+			href: '/plugins' as const,
+			label: m['nav.pages.plugins']({}, opts),
+			description: m['nav.pages.pluginsDesc']({}, opts),
+			icon: IconPuzzle,
+		},
+		{
+			href: '/logs' as const,
+			label: m['nav.pages.logs']({}, opts),
+			description: m['nav.pages.logsDesc']({}, opts),
+			icon: IconTerminal2,
+		},
+		{
+			href: OUTBOUND_HTTP_PATH,
+			label: m['nav.pages.outboundHttp']({}, opts),
+			description: m['nav.pages.outboundHttpDesc']({}, opts),
+			icon: IconWorld,
+		},
+		{
+			href: '/security' as const,
+			label: m['nav.pages.security']({}, opts),
+			description: m['nav.pages.securityDesc']({}, opts),
+			icon: IconShieldLock,
+		},
+		{
+			href: '/security/audit' as const,
+			label: m['nav.pages.securityAudit']({}, opts),
+			description: m['nav.pages.securityAuditDesc']({}, opts),
+			icon: IconHistory,
+		},
+		{
+			href: '/plugin-graph' as const,
+			label: m['nav.pages.pluginGraph']({}, opts),
+			description: m['nav.pages.pluginGraphDesc']({}, opts),
+			icon: IconTopologyStar3,
+		},
+	] as const
+}
+
+export const appsPage = getAppsPage(baseLocale)
 
 /** Built-in destinations; user-selected publication shortcuts share the rail separately. */
-export const builtinPages = [
-	{ href: '/', label: '首页', description: '运行状态与常用操作', icon: IconHome2 },
-	appsPage,
-	{ href: '/plugins', label: '插件管理', description: '插件运行状态与配置', icon: IconPuzzle },
-	{ href: '/logs', label: '日志', description: '实时日志', icon: IconTerminal2 },
-	{
-		href: OUTBOUND_HTTP_PATH,
-		label: '受管出站 HTTP',
-		description: '请求活动、允许的目标和代理设置',
-		icon: IconWorld,
-	},
-	{ href: '/security', label: '认证与安全', description: '用户、权限与凭据', icon: IconShieldLock },
-	{ href: '/security/audit', label: '安全审计', description: '访问与操作记录', icon: IconHistory },
-	{
-		href: '/plugin-graph',
-		label: '依赖图',
-		description: '插件依赖与运行拓扑',
-		icon: IconTopologyStar3,
-	},
-] as const
+export const builtinPages = getBuiltinPages(baseLocale)

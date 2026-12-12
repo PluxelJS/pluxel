@@ -4,7 +4,15 @@ import {
 	attachHostVitePlugins,
 	type HostViteAttachment,
 	type HostViteCandidate,
+	type HostViteSemantics,
 } from '../src/attachments'
+
+const semantics: HostViteSemantics = {
+	builtDefinitionModules: () => new Map(),
+	workbenchCompilations: async () => [],
+	workbenchContentCompilations: async () => [],
+	invalidateWorkbench() {},
+}
 
 async function attach(attachments: HostViteAttachment[], cleanups: Array<() => unknown> = []) {
 	return attachHostVitePlugins(
@@ -19,7 +27,7 @@ async function attach(attachments: HostViteAttachment[], cleanups: Array<() => u
 				})),
 			},
 		} as never,
-		{} as never,
+		semantics,
 		{ plugins: [], modules: [], definitions: [] },
 		'development',
 		{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
@@ -209,7 +217,7 @@ it.each([undefined, null, 0, 1, 'true', {}])(
 it('rejects asynchronous tracks and preserves its rejection through Host cleanup', async () => {
 	const failure = new Error('ASYNCHRONOUS_TRACKS_FAILED')
 	const release = Promise.withResolvers<void>()
-	const host = await createHost({ plugins: [], policy: { document: false } })
+	const host = await createHost({ plugins: [], document: false })
 	try {
 		const controller = await attachHostVitePlugins(
 			host,
@@ -232,7 +240,7 @@ it('rejects asynchronous tracks and preserves its rejection through Host cleanup
 					],
 				},
 			} as never,
-			{} as never,
+			semantics,
 			{ plugins: [], modules: [], definitions: [] },
 			'development',
 			{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },

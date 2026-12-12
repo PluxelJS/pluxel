@@ -1,19 +1,28 @@
 export class VaultError extends Error {
+	override readonly name = 'VaultError'
 	public readonly code:
-		| 'READ_ONLY'
-		| 'REVISION_CONFLICT'
-		| 'ACCESS_DENIED'
-		| 'DECRYPT_FAILED'
-		| 'INVALID_CONFIG'
-		| 'INVALID_FORMAT'
-		| 'IO'
-		| 'MISSING_MOUNT'
-		| 'MISSING_IDENTITY'
+		| 'read_only'
+		| 'revision_conflict'
+		| 'access_denied'
+		| 'decrypt_failed'
+		| 'invalid_config'
+		| 'invalid_format'
+		| 'validation_failed'
+		| 'io'
+		| 'missing_identity'
 
-	constructor(code: VaultError['code'], message: string, options?: { cause?: unknown }) {
-		super(message)
-		this.name = 'VaultError'
+	constructor(code: VaultError['code'], message: string, options?: ErrorOptions) {
+		super(message, options)
 		this.code = code
-		if (options?.cause !== undefined) (this as unknown as { cause?: unknown }).cause = options.cause
+	}
+}
+
+export async function vaultIo<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+	try {
+		return await run()
+	} catch (cause) {
+		if (cause instanceof VaultError || (signal?.aborted && Object.is(cause, signal.reason)))
+			throw cause
+		throw new VaultError('io', 'Vault storage operation failed.', { cause })
 	}
 }

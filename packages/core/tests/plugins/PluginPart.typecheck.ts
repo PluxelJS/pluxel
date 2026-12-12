@@ -21,7 +21,7 @@ class TypeLeaf extends PluginPart<TypeBranch, FixtureContext> {
 	}
 
 	immediateHost(): TypeBranch {
-		return this.host
+		return this.parent
 	}
 
 	capabilityValue(): number {
@@ -38,7 +38,7 @@ class TypeBranch extends PluginPart<TypeOwner, FixtureContext> {
 
 	protected exerciseAuthorDsl(): void {
 		void this.ctx
-		void this.host
+		void this.parent
 		void this.parts
 		void this.plugins
 		void this.configs

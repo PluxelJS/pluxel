@@ -1,26 +1,26 @@
-/** Node client operations. Each call closes its connections; accepted runs belong to the Host. */
+/** Admit caller inputs before asynchronous discovery, compilation or transport. */
 export {
 	listHosts,
 	runScript,
 	controlHmr,
 	getScriptResult,
 	cancelScript,
-	syncPluginControl,
+	syncControl,
 } from './client/operations'
 export {
 	HostClientError,
 	type HostCredentials,
-	type LocalHostTarget,
-	type RemoteHostTarget,
-	type HostTarget,
+	type LocalHostConnectionTarget,
+	type RemoteHostConnectionTarget,
+	type HostConnectionTarget,
 	type HostInstance,
 	type HostDiscovery,
 	type ScriptRunResult,
 	type ScriptRunOptions,
 	type HmrControlOptions,
-	type ReceiptQueryOptions,
+	type ScriptReceiptOptions,
 	type ControlSyncOptions,
 	type HostClientFailure,
 } from './client/contracts'
 export type { ControlSyncResult } from './client/materials'
-export type { ScriptRunSnapshot } from '@pluxel/host/internal/agent/runtime'
+export type { ScriptRunSnapshot } from '@pluxel/host/internal/agent/protocol'

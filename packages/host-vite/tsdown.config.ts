@@ -10,7 +10,6 @@ export default defineConfig({
 	entry: {
 		hmr: 'src/hmr.ts',
 		internal: 'src/internal.ts',
-		modules: 'src/modules.ts',
 
 		index: 'src/index.ts',
 		run: 'src/run.ts',
@@ -18,8 +17,6 @@ export default defineConfig({
 	dts: {
 		// Generate declarations from production source only.
 		tsconfig: './tsconfig.build.json',
-		sourcemap: true,
-		eager: true,
 	},
 	format: ['esm'],
 	sourcemap: true,

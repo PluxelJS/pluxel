@@ -1,11 +1,12 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 @Plugin()
 class Documents extends BasePlugin {}
@@ -22,9 +23,9 @@ class ScheduledReports extends BasePlugin {}
 
 it('groups stopped plugins by their declared dependencies and restores that layout after customization', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Documents }, { plugin: Reports }, { plugin: ScheduledReports }],
+		plugins: [plugin(Documents), plugin(Reports), plugin(ScheduledReports)],
 		services: [managementAccess(), management()],
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -61,7 +62,7 @@ it('keeps the exact plugin address selectable when names collide or a declaratio
 	await using host = await createHost({
 		plugins: [],
 		services: [managementAccess(), management()],
-		policy: { document: false },
+		document: false,
 	})
 	await host.updateCatalog([ScheduledReports])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))

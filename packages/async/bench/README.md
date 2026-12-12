@@ -14,10 +14,10 @@ vp run @pluxel/async#bench
 
 | 文件                        | 比较内容                                                                    | 边界                                                                                                          |
 | --------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `graph-peers.bench.ts`      | grfn 3.0.0：复用 diamond、构建+执行、复用 32 叶 fanout                      | 相同 async 算术和单一输出，测量前验证共享根只执行一次；默认 early，未比较失败                                 |
+| `graph-peers.bench.ts`      | graph 3.0.0：复用 diamond、构建+执行、复用 32 叶 fanout                     | 相同 async 算术和单一输出，测量前验证共享根只执行一次；默认 early，未比较失败                                 |
 | `iter-peers.bench.ts`       | p-map 7.0.8 的 pMapIterable：c4、backpressure4；lfi 4.1.2 的 mapAsync：串行 | 相同输入顺序与 collector，先验证输出和 mapper 并发峰值；不把 lfi 的 push/concurrent iterable 当作相同背压模型 |
 | `primitives-peers.bench.ts` | p-limit 7.3.3：共享 c4；p-memoize 8.0.0：cache:false；p-retry 8.0.1         | 最终成功的共同子集（含一次可重试失败）；不比较不等价的取消、关闭或终止失败策略                                |
-| `grfn.bench.ts`             | diamond 与手写 Promise                                                      | 原生编排参考，构建/编译不计入                                                                                 |
+| `graph.bench.ts`            | diamond 与手写 Promise                                                      | 原生编排参考，构建/编译不计入                                                                                 |
 | `concurrency.bench.ts`      | limit 与 iter                                                               | 内部机制成本；eager 接纳和有界窗口并非同一契约                                                                |
 
 输入规模为 128 的场景，每个测量样本执行完整批次。limit 的实例创建和 close 计入；singleflight/p-memoize 的工厂创建不计入，验证同一 key 合并且完成后重新执行。iter 每次创建流并收集全部结果。重试显式对齐为最多两次尝试和相同 shouldRetry；重试失败场景统一为 1ms 延迟、无 jitter。**不比较零延迟重试**：p-retry 跳过零延迟定时器，而本包仍让出事件循环。
@@ -38,16 +38,16 @@ Node 24.16.0、Vitest 5.0.2、tsdown 0.23.0；Linux x86_64，Intel Core i5-11400
 | singleflight：128 调用／16 keys |       33.825 (23.582–36.770) | p-memoize: 28.883 (19.197–28.967)                                                                       |
 | retry：首次成功                 |          0.999 (0.937–1.096) | p-retry: 0.830 (0.552–0.831)                                                                            |
 | retry：失败一次，1ms 后成功     | 1120.689 (1111.233–1142.920) | p-retry: 1112.177 (1106.861–1128.774)                                                                   |
-| grfn：复用 diamond              |          3.239 (2.424–3.487) | grfn 3.0.0: 4.999 (3.235–5.063)                                                                         |
-| grfn：每次构建并执行 diamond    |         8.887 (8.197–10.603) | grfn 3.0.0: 8.915 (5.877–9.230)                                                                         |
-| grfn：复用 32 叶 fanout         |       22.417 (17.139–23.883) | grfn 3.0.0: 39.460 (27.423–39.874)                                                                      |
+| graph：复用 diamond             |          3.239 (2.424–3.487) | graph 3.0.0: 4.999 (3.235–5.063)                                                                        |
+| graph：每次构建并执行 diamond   |         8.887 (8.197–10.603) | graph 3.0.0: 8.915 (5.877–9.230)                                                                        |
+| graph：复用 32 叶 fanout        |       22.417 (17.139–23.883) | graph 3.0.0: 39.460 (27.423–39.874)                                                                     |
 | iter：128 项，立即异步，c4      |    276.142 (194.252–305.494) | p-map pMapIterable: 259.910 (163.280–272.898)                                                           |
 | iter：128 项，setImmediate，c4  |    568.340 (363.770–604.411) | p-map pMapIterable: 417.131 (273.681–427.363)                                                           |
 | iter：128 项，串行              |    351.144 (220.950–379.014) | p-map pMapIterable (1): 254.980 (162.288–273.854)；lfi mapAsync (sequential): 164.058 (111.150–173.204) |
 
 这些结果不支持“本包全面更快”：
 
-- limit 和复用后的 grfn 在这些工作负载中开销较低；grfn 每次重新构建执行本轮接近对照，未表现出复用场景的优势。构建场景单轮 RME 最高约 21%，不据此给精确加速倍率。
+- limit 和复用后的 graph 在这些工作负载中开销较低；graph 每次重新构建执行本轮接近对照，未表现出复用场景的优势。构建场景单轮 RME 最高约 21%，不据此给精确加速倍率。
 - iter 比 pMapIterable 慢；concurrency=1 的通用调度器也明显慢于 lfi 的串行 mapAsync。只需串行处理时，用普通 for-await 或本包顺序消费端即可，不必建立并发池。
 - singleflight 两个场景的三轮均值中位数均高于 p-memoize，且跨轮波动明显；本包还维护可移除的取消等待者与关闭契约。此表没有量化这些语义各自的成本，不能把全部差异归因于某一实现细节。
 - retry 首次成功路径略慢但绝对差值很小；包含 1ms 退避时主要是定时器成本，不能据此判定重试算法性能优劣。
@@ -86,4 +86,4 @@ Node 24.16.0、Vitest 5.0.2、tsdown 0.23.0；Linux x86_64，Intel Core i5-11400
 | iter         | CLI 的 liveDevInstances 分批探测是候选；滚动接纳会改变请求启动时机与失败选择，需单独验证后迁移。                     |
 | limit        | 渲染、字体与 HTTP 调度器有 owner 公平性、队列上限、关闭拒绝或 native work 持有语义；通用 FIFO limiter 不能直接替代。 |
 | retry        | 未发现需要立即迁移的明确消费者；保留有限次数与显式 shouldRetry，不接管 Redis SDK 重连或重试扣额。                    |
-| grfn         | 保留复用依赖图定位；简单独立任务继续使用原生 Promise 组合，不为采用而建图。                                          |
+| graph        | 保留复用依赖图定位；简单独立任务继续使用原生 Promise 组合，不为采用而建图。                                          |

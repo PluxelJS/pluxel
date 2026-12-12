@@ -8,7 +8,7 @@ import { ScriptError, type ScriptErrorDetails } from './sdk-outcomes'
 /** Script control and artifact versions are independent from application/Plugin ABI. */
 export const SCRIPT_PROTOCOL = 4 as const
 export const SCRIPT_ARTIFACT_FORMAT = 'pluxel-js-factory/5' as const
-export const SCRIPT_VALUE_BYTES = 1024 * 1024
+export const SCRIPT_VALUE_BYTES: number = 1024 * 1024
 export const SCRIPT_DEFAULT_TIMEOUT = 30_000
 export const SCRIPT_MAX_TIMEOUT = 300_000
 
@@ -109,6 +109,7 @@ export type ScriptRunSnapshot = ScriptMetadata &
 	)
 
 export class ScriptExecutionError extends Error {
+	override readonly name = 'ScriptExecutionError'
 	readonly details?: ScriptErrorDetails
 	readonly hint?: string
 	readonly context?: JsonValue
@@ -120,7 +121,6 @@ export class ScriptExecutionError extends Error {
 		options: Pick<ScriptFailure, 'details' | 'hint' | 'context' | 'diagnostics'> = {},
 	) {
 		super(message)
-		this.name = 'ScriptExecutionError'
 		this.details = options.details
 		this.hint = options.hint
 		this.context = options.context

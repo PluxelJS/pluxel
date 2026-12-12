@@ -4,15 +4,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cli, define } from 'gunshi'
-import {
-	devCommonArgs,
-	devSubCommands,
-	normalizeDevArgs,
-	scriptCommand,
-} from '@pluxel/agent-sdk/internal/cli'
+import { runAgentCommand } from './helpers/agent-command'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import {
+	PLUGIN_CONTROL_MANIFEST_FORMAT,
 	controlSha256,
 	encodeControlData,
 	renderControlCatalog,
@@ -20,17 +15,17 @@ import {
 	verifyPluginControlMaterial,
 	type ControlCatalogEntry,
 	type ControlCatalogServiceEntry,
-} from '@pluxel/host/internal/control-manifest'
+} from '@pluxel/core/internal/control-manifest'
 import {
 	createPluginControlMaterialReader,
 	type PluginControlMaterialsSnapshot,
 } from '@pluxel/host/internal/agent/runtime'
 import { compileScript } from '@pluxel/rolldown/scripts'
 import {
-	syncPluginControl as writePluginControl,
+	syncControl as writePluginControl,
 	type ControlMaterialSource,
 } from '../src/client/materials'
-import { syncPluginControl } from '@pluxel/agent-sdk/client'
+import { openControl, syncControl } from '@pluxel/agent-sdk'
 import { createDevFixture } from './helpers/dev-fixture'
 
 const remote = vi.hoisted(() => ({ connect: vi.fn() }))
@@ -118,7 +113,7 @@ async function fixture(
 				: [],
 		),
 		'index.d.mts': [
-			"import type { PluginDescriptor } from '@pluxel/host/internal/agent-types';",
+			"import type { PluginDescriptor } from '@pluxel/core/internal/control-reference';",
 			...plugins.map(
 				({ exportName: name }) =>
 					`declare class ${name}Instance { count: number; add(delta: number): number }
@@ -161,7 +156,7 @@ export declare const ${exportName}: ServiceDefinition<${exportName}Instance, '${
 		})),
 	)
 	const unsigned = {
-		format: 3 as const,
+		format: PLUGIN_CONTROL_MANIFEST_FORMAT,
 		compiler: 'script-sync-test',
 		definitions: plugins.map((plugin) => ({
 			...plugin,
@@ -517,7 +512,11 @@ it('keeps canonical imports stable when material aliases and the set of same-nam
 	expect(await readFile(selected.module.replace(/\.mjs$/, '.d.mts'), 'utf8')).toContain(
 		`Plugin_previous_alias as ${selected.exportName}`,
 	)
-	await writePluginControl({ source: together, out, definition: selected.definition })
+	const subset = await writePluginControl({
+		source: together,
+		out,
+		definition: selected.definition,
+	})
 	expect(JSON.parse(await readFile(catalogFile, 'utf8'))).toEqual([indexedCounter])
 	const subsetManifest = JSON.parse(await readFile(join(out, 'current/manifest.json'), 'utf8'))
 	expect(
@@ -535,6 +534,17 @@ it('keeps canonical imports stable when material aliases and the set of same-nam
 		{ ...legacyCounter, reference: indexedCounter.reference },
 	])
 	expect(next.snapshot).not.toBe(first.snapshot)
+	using originalCatalog = await openControl(first.snapshotRoot)
+	using subsetCatalog = await openControl(subset.snapshotRoot)
+	expect(originalCatalog.snapshot).toBe(first.snapshot)
+	expect(originalCatalog.plugins).toHaveLength(3)
+	expect(subsetCatalog.snapshot).toBe(subset.snapshot)
+	expect(subsetCatalog.plugins).toEqual([indexedCounter])
+	const originalMethod = await originalCatalog.inspectPlugin(legacyCounter.reference, {
+		member: 'add',
+	})
+	expect(originalMethod.importStatement).toContain(first.snapshotRoot)
+	expect(originalMethod.members[0]?.name).toBe('add')
 	expect(await readFile(selected.module.replace(/\.mjs$/, '.d.mts'), 'utf8')).toContain(
 		`\n\t${selected.exportName},\n`,
 	)
@@ -565,6 +575,7 @@ it.each(process.platform === 'win32' ? ['?query'] : ['?query', 'back\\slash'])(
 	},
 )
 
+// The offline consumer starts a fresh Node process and runs two native TypeScript compilations.
 it('publishes verified entry modules atomically and compiles the import found by an offline agent', async () => {
 	const controller = new AbortController()
 	compilationController = controller
@@ -623,7 +634,7 @@ it('publishes verified entry modules atomically and compiles the import found by
 			import { registerHooks } from 'node:module'
 			let listing = true
 			registerHooks({ resolve(specifier, context, next) {
-				if (specifier === '@pluxel/host/internal/control-reference') {
+				if (specifier === '@pluxel/core/internal/control-reference') {
 					throw new Error('Browsing executed a descriptor')
 				}
 				if (listing && (specifier === 'typescript' || specifier.startsWith('typescript/'))) {
@@ -631,7 +642,7 @@ it('publishes verified entry modules atomically and compiles the import found by
 				}
 				return next(specifier, context)
 			} })
-			const { openControl } = await import('@pluxel/agent-sdk/control')
+			const { openControl } = await import('@pluxel/agent-sdk')
 			using control = await openControl(process.argv[1])
 			const [plugin] = control.plugins
 			const [service] = control.services
@@ -695,7 +706,7 @@ export default (async (sdk) => {
 		`import type {Script} from '@pluxel/agent-sdk/host';\n${first.definitions[0].importStatement}\nexport default (async(sdk) => {const {patch}=sdk.plugin(Counter.nodeAddress()).config;return patch({set:{step:'wrong'}})}) satisfies Script;\n`,
 	)
 	await expect(compile()).rejects.toMatchObject({ code: 'typecheck_failed' })
-})
+}, 30_000)
 
 it('rejects corrupted or mixed chunks before publishing and preserves author files and edited snapshots', async () => {
 	const { directory, reader } = await fixture()
@@ -756,7 +767,7 @@ it('synchronizes through the public client using the original owner and authenti
 	using _source = reader
 	const dev = await createDevFixture({ materials: async () => snapshot })
 	try {
-		const result = await syncPluginControl({
+		const result = await syncControl({
 			target: { root: dev.root },
 			out: join(dev.root, '.pluxel/control'),
 		})
@@ -781,15 +792,15 @@ it('synchronizes through the SDK terminal adapter using the selected Vite root d
 	const dev = await createDevFixture({ materials: async () => snapshot })
 	const output: string[] = []
 	vi.spyOn(console, 'log').mockImplementation((text) => output.push(String(text)))
-	const command = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
 	try {
 		for (const explicit of [false, true]) {
 			const out = join(dev.root, explicit ? 'explicit-control' : '.pluxel/control')
-			await cli(
-				normalizeDevArgs(['dev', 'sync', '--root', dev.root, ...(explicit ? ['--out', out] : [])]),
-				{ run() {} },
-				{ subCommands: { dev: command } },
-			)
+			await runAgentCommand([
+				'sync-control',
+				'--root',
+				dev.root,
+				...(explicit ? ['--out', out] : []),
+			])
 			expect(output).toHaveLength(1)
 			const value = JSON.parse(output.pop()!)
 			expect(value).toMatchObject({
@@ -800,6 +811,8 @@ it('synchronizes through the SDK terminal adapter using the selected Vite root d
 					definitions: [{ exportName: 'Counter', module: expect.any(String) }],
 				},
 			})
+			using catalog = await openControl(value.value.snapshotRoot)
+			expect(catalog.snapshot).toBe(value.value.snapshot)
 			expect(await readFile(value.value.definitions[0].module, 'utf8')).toContain('synced-counter')
 		}
 		expect(dev.requests.some((request) => ['submit', 'control'].includes(request.method))).toBe(
@@ -810,7 +823,7 @@ it('synchronizes through the SDK terminal adapter using the selected Vite root d
 	}
 })
 
-it('uses the same package and exact definition selectors in development and deployment commands', async () => {
+it('synchronizes by package or exact definition through local and remote targets', async () => {
 	const wanted = await fixture()
 	const unrelated = await fixture({ packageName: '@test/other-counter' })
 	wanted.reader[Symbol.dispose]()
@@ -832,27 +845,21 @@ it('uses the same package and exact definition selectors in development and depl
 	})
 	const output: string[] = []
 	vi.spyOn(console, 'log').mockImplementation((text) => output.push(String(text)))
-	const command = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
 	try {
-		for (const family of ['dev', 'script']) {
+		for (const target of ['local', 'remote']) {
 			for (const selector of ['package-name', 'definition']) {
 				const value =
 					selector === 'package-name'
 						? '@test/synced-counter'
 						: formatPluginDefinitionReference(wanted.snapshot.definitions[0].definition)
-				await cli(
-					normalizeDevArgs([
-						family,
-						'sync',
-						...(family === 'dev' ? ['--root', dev.root] : ['--endpoint', 'https://host.test/']),
-						'--out',
-						join(dev.root, `${family}-${selector}`),
-						`--${selector}`,
-						value,
-					]),
-					{ run() {} },
-					{ subCommands: { dev: command, script: scriptCommand } },
-				)
+				await runAgentCommand([
+					'sync-control',
+					...(target === 'local' ? ['--root', dev.root] : ['--endpoint', 'https://host.test/']),
+					'--out',
+					join(dev.root, `${target}-${selector}`),
+					`--${selector}`,
+					value,
+				])
 				expect(output).toHaveLength(1)
 				const result = JSON.parse(output.pop()!)
 				expect(result).toMatchObject({ ok: true, value: { catalogRevision: 12 } })
@@ -871,25 +878,19 @@ it('rejects invalid and conflicting command selectors before discovering or open
 	remote.connect.mockReset()
 	const output: string[] = []
 	vi.spyOn(console, 'log').mockImplementation((text) => output.push(String(text)))
-	const command = define({ name: 'dev', args: devCommonArgs, subCommands: devSubCommands })
-	for (const family of ['dev', 'script']) {
+	for (const target of ['local', 'remote']) {
 		for (const selection of [
 			['--definition', 'not-a-definition-reference'],
 			['--package-name', '@test/package/extra'],
 			['--package-name', '@test/package', '--definition', 'package:@test/package::Counter'],
 		]) {
-			await cli(
-				normalizeDevArgs([
-					family,
-					'sync',
-					...(family === 'dev'
-						? ['--root', join(tmpdir(), 'missing-pluxel-project')]
-						: ['--endpoint', 'https://host.test/']),
-					...selection,
-				]),
-				{ run() {} },
-				{ subCommands: { dev: command, script: scriptCommand } },
-			)
+			await runAgentCommand([
+				'sync-control',
+				...(target === 'local'
+					? ['--root', join(tmpdir(), 'missing-pluxel-project')]
+					: ['--endpoint', 'https://host.test/']),
+				...selection,
+			])
 			expect(output).toHaveLength(1)
 			expect(JSON.parse(output.pop()!)).toMatchObject({
 				ok: false,
@@ -899,3 +900,28 @@ it('rejects invalid and conflicting command selectors before discovering or open
 	}
 	expect(remote.connect).not.toHaveBeenCalled()
 })
+
+it.each([
+	['--credentials-file', 'missing-credentials.json'],
+	['--endpoint', 'https://host.test/', '--root', '.'],
+	['--endpoint', 'https://host.test/', '--profile', 'app'],
+	[
+		'--endpoint',
+		'https://host.test/',
+		'--instance',
+		'one',
+		'--credentials-file',
+		'missing-credentials.json',
+	],
+])(
+	'rejects conflicting sync targets before reading credentials or connecting: %s',
+	async (...options) => {
+		remote.connect.mockReset()
+		const output: string[] = []
+		vi.spyOn(console, 'log').mockImplementation((value) => output.push(String(value)))
+		await runAgentCommand(['sync-control', ...options])
+		expect(output).toHaveLength(1)
+		expect(JSON.parse(output[0]!)).toMatchObject({ ok: false, error: { code: 'invalid_input' } })
+		expect(remote.connect).not.toHaveBeenCalled()
+	},
+)

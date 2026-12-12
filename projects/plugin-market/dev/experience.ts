@@ -261,7 +261,7 @@ if (command === 'prepare') {
 			limit: 1,
 		})
 		assert.equal(result.notifications[0]?.id, receipt.id)
-		assert.equal(result.notifications[0]?.retry, 'not-failed')
+		assert.equal(result.notifications[0]?.retry, 'not_failed')
 		assert.equal('leaseToken' in result.notifications[0], false)
 	}
 	const first = await marketJson<Release>(packageUrl('/releases/0.1.0'))

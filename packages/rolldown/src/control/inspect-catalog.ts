@@ -4,7 +4,12 @@ import * as contracts from './manifest'
 import { openControlMaterial } from './read-material'
 
 /** Both build and sync publish the same manifest format. The latter contains only its selected definitions. */
-export async function readControlCatalog(root: string) {
+export async function readControlCatalog(root: string): Promise<{
+	root: string
+	manifest: contracts.PluginControlManifest
+	summaries: ReturnType<typeof contracts.parseControlCatalog>
+	readDeclarations(): Promise<ReadonlyMap<string, string>>
+}> {
 	const directory = await realpath(root)
 	const material = await openControlMaterial(directory, join(directory, 'manifest.json'), contracts)
 	const { manifest } = material

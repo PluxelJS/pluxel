@@ -12,7 +12,7 @@ vp add @pluxel/async
 
 | 子路径          | 导出                                                                                              | 使用时机                         |
 | --------------- | ------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `/grfn`         | `grfn`                                                                                            | 多个步骤需要共享依赖、选择输出   |
+| `/graph`        | `graph`                                                                                           | 多个步骤需要共享依赖、选择输出   |
 | `/iter`         | `mapConcurrent`, `SKIP`, `take`, `batch`, `toArray`, `forEach`, `find`, `some`, `every`, `reduce` | 惰性处理数据，限制未交付窗口     |
 | `/limit`        | `limit`, `keyedLimit`, `LimiterClosedError`                                                       | 多个调用者共享并发额度           |
 | `/retry`        | `retry`                                                                                           | 操作失败后，明确授权有限次数重试 |
@@ -40,16 +40,16 @@ vp add @pluxel/async
 ## 复用任务依赖
 
 ```ts
-import { grfn } from '@pluxel/async/grfn'
+import { graph } from '@pluxel/async/graph'
 
-const graph = grfn<{ amount: number; rate: number }>()
-const net = graph.task({ input: graph.input }, ({ input }) => input.amount)
-const tax = graph.task({ input: graph.input, net }, ({ input, net }) => net * input.rate)
-const calculate = graph.compile({ net, tax })
+const tasks = graph<{ amount: number; rate: number }>()
+const net = tasks.task({ input: tasks.input }, ({ input }) => input.amount)
+const tax = tasks.task({ input: tasks.input, net }, ({ input, net }) => net * input.rate)
+const calculate = tasks.compile({ net, tax })
 await calculate({ amount: 100, rate: 0.1 }) // { net: 100, tax: 10 }
 ```
 
-`task(dependencies, callback)` 返回不可变的图内 `Ref<T>`，不是 Promise。依赖必须来自同一图的已有引用，不支持字符串 ID 或前向引用。声明与编译不执行回调；`compile(ref | namedOutputs, options?)` 只编译选定输出及其祖先，同一次调用共享节点只执行一次，不同调用不共享结果。命名输出保留属性类型，`then` 是保留的输出键。
+`task(dependencies, callback)` 返回不可变的图内 `GraphRef<T>`，不是 Promise。依赖必须来自同一图的已有引用，不支持字符串 ID 或前向引用。声明与编译不执行回调；`compile(ref | namedOutputs, options?)` 只编译选定输出及其祖先，同一次调用共享节点只执行一次，不同调用不共享结果。命名输出保留属性类型，`then` 是保留的输出键。
 
 编译与单次运行的结构开销均为 O(V + E + K)，V、E、K 分别是可达节点、边和输出数；不包含业务函数成本。编译计划不保留不相关节点，构建/编译应在工厂内只做一次。
 

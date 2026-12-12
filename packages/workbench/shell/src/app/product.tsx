@@ -45,3 +45,7 @@ export function useRuntimeMeta(): RuntimeMeta | null {
 	if (meta === undefined) throw new Error('useRuntimeMeta() must be used within ProductProvider')
 	return meta
 }
+
+export function useOptionalRuntimeMeta(): RuntimeMeta | null {
+	return useContext(RuntimeMetaContext) ?? null
+}

@@ -1,10 +1,10 @@
 import { createScriptScope } from '@pluxel/agent-sdk/host'
 import {
-	defineHostApplication,
+	definePortableApplication,
 	defineHostService,
 	installScopeService,
 } from '@pluxel/host/application'
-import { startHost } from '@pluxel/host/embedded'
+import { portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
 import {
 	inspectHost,
 	probeEnvironment,
@@ -20,10 +20,10 @@ const runtime = crypto.randomUUID()
 export async function run(signal: AbortSignal) {
 	if (!('HermesInternal' in globalThis)) throw new Error('This example requires Hermes')
 	const installed = await loadInstalledPlugin()
-	const application = defineHostApplication(() => ({
+	const application = definePortableApplication(() => ({
 		plugins: [
 			...probePlugins(sourceUrl),
-			...(installed ? [{ plugin: installed.plugin.DeviceLanguage, autoStart: true }] : []),
+			...(installed ? [portablePlugin(installed.plugin.DeviceLanguage, { autoStart: true })] : []),
 		],
 		services: installed
 			? [
@@ -55,7 +55,7 @@ export async function run(signal: AbortSignal) {
 			},
 		},
 	}))
-	await using host = await startHost(application, { env: probeEnvironment })
+	await using host = await startEmbeddedHost(application, { env: probeEnvironment })
 	await using scope = createScriptScope({ ctx: host.ctx, signal })
 	const shared = await inspectHost(scope.sdk, { sourceUrl, expectedSource })
 	const catalog = host.catalog().entries.map((entry) => entry.address.exportName)

@@ -73,7 +73,16 @@ jobs:
 
 对整个插件仓库执行 PR 检查时，调用 `plugin-build.yml` 并传入 `pack-artifact: false`。发布时向 `plugin-publish.yml` 传入准确的 `package-name`，例如 `@pluxel/plugin-playwright`，它只上传和发布选中的包。各 npm 包分别登记调用方的仓库和发布 workflow。
 
-如果插件仓库作为 Pluxel 的 `plugins/` submodule 开发，调用方可以额外传入已公开的完整 `framework-ref`。复用 workflow 检出指定框架，把调用方提交放到其中的 `plugins/`，使用框架的 catalog、冻结 lockfile 和 `plugins:ci` 验证。该任务构建插件需要的框架产物，执行插件检查、类型检查、测试及 Typst WASM 验收。依赖变化需要配套更新框架的 lockfile 和该 pin。
+如果插件仓库作为 Pluxel 的 `plugins/` 子模块开发，用下面的 job 验证调用方提交。将两个占位符分别换成 workflow 和框架的完整 Git SHA。工作流在框架内检出插件，按框架的 catalog 和冻结 lockfile 执行 `plugins:ci`。依赖变化时一起更新框架锁和 `framework-ref`。
+
+```yaml
+jobs:
+  verify:
+    uses: PluxelJS/pluxel/.github/workflows/plugin-build.yml@PLUXEL_WORKFLOW_SHA
+    with:
+      framework-ref: PLUXEL_FRAMEWORK_SHA
+      pack-artifact: false
+```
 
 ### PNPR 私有 registry 演示
 

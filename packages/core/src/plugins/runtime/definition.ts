@@ -1,5 +1,10 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { createPluginNodeAddressEvidence } from '../../internal/plugin-address-evidence'
+import { immutableConfigRecord } from '../../services/config/immutable'
+import {
+	assertConfigSecretPlacement,
+	registerConfigSecretMembers,
+} from '../../services/config/secret'
 import { isStandardSchemaV1 } from '../../services/config/standardSchema'
 import { consumePluginMarker, getPluginMarker } from '../decorators/marker'
 import type { PluginConstructor, PluginToken } from '../types'
@@ -18,7 +23,9 @@ import {
 	type PluginLoweringHeader,
 } from './lowering-abi'
 import {
+	configPartKeys,
 	consumePluginPartDefinitionTree,
+	EMPTY_PART_PATH,
 	type PartConfigDeclaration,
 	type PluginPartDefinitionTree,
 } from './part-definition'
@@ -254,6 +261,7 @@ export function __setPluginConfig(
 	if (!isStandardSchemaV1(payload.schema)) {
 		invalidPluginDeclaration('[pluxel/core] Plugin config must implement Standard Schema v1')
 	}
+	assertConfigSecretPlacement(payload.schema)
 	const source = payload.source
 	if (source !== undefined && typeof source !== 'string') {
 		invalidPluginDeclaration('[pluxel/core] Plugin config source must be a string')
@@ -470,6 +478,7 @@ function collectDependencyRequests(
 type ConfigNode = Readonly<{
 	readonly path: readonly string[]
 	readonly own?: PartConfigDeclaration
+	readonly childKeys: Readonly<Record<string, true>>
 	readonly children: readonly Readonly<{ readonly key: string; readonly node: ConfigNode }>[]
 }>
 
@@ -477,7 +486,7 @@ function createPluginConfigDefinition(
 	rootConfig: PartConfigDeclaration | undefined,
 	parts: PluginPartDefinitionTree,
 ): PluginConfigDefinition | undefined {
-	const root = buildConfigNode([], rootConfig, parts)
+	const root = buildConfigNode(EMPTY_PART_PATH, rootConfig, parts)
 	if (!root) return undefined
 	const declarations: Array<{ path: readonly string[]; declaration?: PartConfigDeclaration }> = []
 	const visit = (node: ConfigNode) => {
@@ -491,9 +500,19 @@ function createPluginConfigDefinition(
 	}
 	visit(root)
 	const source = configNodeSource(root)
+	const schema =
+		root.children.length === 0 && root.own ? root.own.schema : createConfigTreeSchema(root)
+	if (schema !== root.own?.schema) {
+		registerConfigSecretMembers(schema, [
+			...(root.own ? [{ path: [], schema: root.own.schema }] : []),
+			...declarations.flatMap(({ path, declaration }) =>
+				declaration ? [{ path, schema: declaration.schema }] : [],
+			),
+		])
+	}
 	return Object.freeze({
 		fieldName: root.own?.fieldName ?? 'config',
-		schema: root.children.length === 0 && root.own ? root.own.schema : createConfigTreeSchema(root),
+		schema,
 		...(source === undefined ? {} : { source }),
 		...(root.own === undefined ? {} : { owner: root.own }),
 		parts: Object.freeze(declarations.map((item) => Object.freeze(item))),
@@ -514,7 +533,8 @@ function buildConfigNode(
 		.filter((value): value is Readonly<{ key: string; node: ConfigNode }> => value !== undefined)
 	if (!own && children.length === 0) return undefined
 	return Object.freeze({
-		path: Object.freeze([...path]),
+		path,
+		childKeys: configPartKeys(parts),
 		...(own === undefined ? {} : { own }),
 		children: Object.freeze(children),
 	})
@@ -548,17 +568,20 @@ async function validateConfigNode(
 	input: unknown,
 ): Promise<StandardSchemaV1.Result<Record<string, unknown>>> {
 	const candidate = input === undefined ? {} : input
-	if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+	if (
+		!candidate ||
+		typeof candidate !== 'object' ||
+		![Object.prototype, null].includes(Object.getPrototypeOf(candidate))
+	) {
 		return { issues: [{ message: 'Expected an object', path: node.path }] }
 	}
 	const record = candidate as Record<string, unknown>
-	const childKeys = new Set(node.children.map((child) => child.key))
 	const output: Record<string, unknown> = {}
 	const issues: StandardSchemaV1.Issue[] = []
 	if (node.own) {
 		const ownInput: Record<string, unknown> = {}
 		for (const [key, value] of Object.entries(record)) {
-			if (!childKeys.has(key)) ownInput[key] = value
+			if (!Object.hasOwn(node.childKeys, key)) ownInput[key] = value
 		}
 		try {
 			const ownResult = await node.own.schema['~standard'].validate(ownInput)
@@ -566,14 +589,8 @@ async function validateConfigNode(
 				for (const issue of ownResult.issues ?? []) {
 					issues.push({ ...issue, path: [...node.path, ...(issue.path ?? [])] })
 				}
-			} else if (
-				!ownResult.value ||
-				typeof ownResult.value !== 'object' ||
-				Array.isArray(ownResult.value)
-			) {
-				issues.push({ message: 'Config schema must produce an object', path: node.path })
 			} else {
-				Object.assign(output, ownResult.value)
+				Object.assign(output, immutableConfigRecord(ownResult.value as Record<string, unknown>))
 			}
 		} catch (error) {
 			issues.push({
@@ -598,7 +615,7 @@ async function validateConfigNode(
 	return issues.length > 0 ? { issues: Object.freeze(issues) } : { value: Object.freeze(output) }
 }
 
-const PLUGIN_REF = Symbol('PluginRef')
+const PLUGIN_REF: unique symbol = Symbol('PluginRef')
 
 export type PluginRef<T> = Readonly<{
 	readonly definition: PluginDefinitionAddress

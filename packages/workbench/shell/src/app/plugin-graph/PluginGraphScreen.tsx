@@ -1,3 +1,5 @@
+import { type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	ActionIcon,
 	Alert,
@@ -5,6 +7,7 @@ import {
 	Box,
 	Button,
 	Center,
+	CloseButton,
 	Group,
 	Loader,
 	Paper,
@@ -17,18 +20,22 @@ import {
 import {
 	IconAlertTriangle,
 	IconArrowRight,
-	IconRefresh,
 	IconSearch,
+	IconTerminal2,
 	IconX,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { EmptyState, ErrorState } from '../../components'
+import { buildPluginLogsHref } from '../../workbench/paths'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { RouterLinkAdapter } from '../router/RouterLinkAdapter'
+import { RefreshAction } from '../workbench/RefreshAction'
 import { usePluginDependencyGraph } from '../plugins/pluginDependencyGraph'
 import {
 	buildPluginGraphVisualModel,
 	describePluginGraphNode,
+	filterPluginGraphVisualModel,
 	pluginGraphSelectionKey,
 	rebasePluginGraphSelection,
 	resolvePluginGraphFocus,
@@ -39,34 +46,78 @@ import {
 	type PluginGraphVisualModel,
 	type PluginGraphView,
 } from './pluginGraphModel'
+import { isBlockingAttention, pluginAttention } from '../plugins/pluginOverviewModel'
 import { parsePluginGraphFocus } from './pluginGraphRoute'
 
 const PluginGraphRenderer = lazy(() =>
 	import('./PluginGraphRenderer').then((module) => ({ default: module.PluginGraphRenderer })),
 )
 
-const VIEW_OPTIONS = [
-	{ value: 'effective', label: '有效图' },
-	{ value: 'declaration', label: '声明关系' },
-]
-
-const MODE_OPTIONS = [
-	{ value: 'all', label: '全部' },
-	{ value: 'required', label: '必须依赖' },
-	{ value: 'optional', label: '可选集成' },
-]
+function isProblemGraphNode(node: PluginGraphVisualModel['nodes'][number]): boolean {
+	if (node.kind !== 'plugin') return true
+	const presentation = describePluginGraphNode(node)
+	return (
+		presentation.state === 'error' ||
+		presentation.state === 'attention' ||
+		presentation.state === 'unavailable' ||
+		presentation.state === 'missing'
+	)
+}
 
 export function PluginGraphScreen({ pathname }: { pathname: string }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const graphState = usePluginDependencyGraph()
 	const [view, setView] = useState<PluginGraphView>('effective')
 	const [mode, setMode] = useState<PluginGraphModeFilter>('all')
+	const [onlyProblems, setOnlyProblems] = useState(false)
 	const [search, setSearch] = useState('')
+	const [searchActiveIdx, setSearchActiveIdx] = useState(0)
 	const [manualSelectionKey, setManualSelectionKey] =
 		useState<ManualPluginGraphSelection>(undefined)
-	const model = useMemo(
+	const baseModel = useMemo(
 		() => (graphState.graph ? buildPluginGraphVisualModel(graphState.graph, view, mode) : null),
 		[graphState.graph, mode, view],
 	)
+	const problemNodes = useMemo(
+		() => (baseModel ? baseModel.nodes.filter(isProblemGraphNode) : []),
+		[baseModel],
+	)
+	const hiddenDeclarationProblemCount = useMemo(() => {
+		if (!graphState.graph || view !== 'effective') return 0
+		const declarationModel = buildPluginGraphVisualModel(graphState.graph, 'declaration', mode)
+		const visibleProblemIds = new Set(problemNodes.map((n) => n.id))
+		return declarationModel.nodes.filter(
+			(node) => isProblemGraphNode(node) && !visibleProblemIds.has(node.id),
+		).length
+	}, [graphState.graph, mode, problemNodes, view])
+	const nonBlockingDiagnostics = useMemo(() => {
+		if (!baseModel) return []
+		const grouped = new Map<string, { label: string; message: string; count: number }>()
+		for (const node of baseModel.nodes) {
+			if (node.kind !== 'plugin') continue
+			const attention = pluginAttention(node.node.status, locale)
+			if (!attention || isBlockingAttention(attention)) continue
+			const msg = attention.message ?? ''
+			const key = `${attention.label}::${msg}`
+			const existing = grouped.get(key)
+			if (existing) existing.count += 1
+			else grouped.set(key, { label: attention.label, message: msg, count: 1 })
+		}
+		return [...grouped.values()].sort((a, b) => b.count - a.count)
+	}, [baseModel, locale])
+	const model = useMemo<PluginGraphVisualModel | null>(() => {
+		if (!baseModel || !onlyProblems) return baseModel
+		const keepIds = new Set(problemNodes.map((n) => n.id))
+		for (const edge of baseModel.edges) {
+			if (keepIds.has(edge.source) || keepIds.has(edge.target)) {
+				keepIds.add(edge.source)
+				keepIds.add(edge.target)
+			}
+		}
+		return filterPluginGraphVisualModel(baseModel, keepIds)
+	}, [baseModel, onlyProblems, problemNodes])
+
 	const routeFocus = useMemo(() => parsePluginGraphFocus(pathname), [pathname])
 	const routeSelection = useMemo(
 		() => (model ? resolvePluginGraphFocus(model, routeFocus) : null),
@@ -81,6 +132,10 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 		() => (model && search.trim() ? searchPluginGraphNodes(model, search).slice(0, 8) : []),
 		[model, search],
 	)
+
+	useEffect(() => {
+		setSearchActiveIdx(0)
+	}, [search])
 
 	useEffect(() => {
 		setManualSelectionKey(undefined)
@@ -100,13 +155,23 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 		if (mode !== 'all') setMode('all')
 	}, [graphState.graph, mode, routeFocus, routeSelection, view])
 
+	const viewOptions = [
+		{ value: 'effective', label: m['graph.viewEffective']({}, opts) },
+		{ value: 'declaration', label: m['graph.viewDeclaration']({}, opts) },
+	]
+	const modeOptions = [
+		{ value: 'all', label: m['graph.modeAll']({}, opts) },
+		{ value: 'required', label: m['graph.modeRequired']({}, opts) },
+		{ value: 'optional', label: m['graph.modeOptional']({}, opts) },
+	]
+
 	if (!graphState.hasSnapshot && graphState.isLoading) {
 		return (
 			<Center className="plx-pluginGraphState">
 				<Stack gap="xs" align="center">
 					<Loader size="sm" />
 					<Text c="dimmed" size="sm">
-						加载依赖图…
+						{m['graph.loading']({}, opts)}
 					</Text>
 				</Stack>
 			</Center>
@@ -116,8 +181,8 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	if (!graphState.hasSnapshot || !model) {
 		return (
 			<ErrorState
-				title="依赖图不可用"
-				message={graphState.error ?? 'Runtime 没有返回可用的依赖图 snapshot。'}
+				title={m['graph.unavailableTitle']({}, opts)}
+				message={graphState.error ?? m['graph.unavailableFallback']({}, opts)}
 				onRetry={() => void graphState.refetch()}
 				minHeight="100%"
 			/>
@@ -127,28 +192,151 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	return (
 		<div className="plx-pluginGraphPage">
 			<Box className="plx-pluginGraphToolbar">
-				<Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-					<Stack gap={4}>
+				<Group
+					className="plx-pluginGraphToolbar__row"
+					justify="space-between"
+					align="center"
+					wrap="wrap"
+					gap="xs"
+				>
+					<Stack gap={2} className="plx-pluginGraphToolbar__heading">
 						<Group gap="xs" wrap="wrap">
-							<Text fw={650}>Plugin 依赖图</Text>
+							<Text fw={650}>{m['nav.pages.pluginGraph']({}, opts)}</Text>
 							<Badge variant="light" color="gray">
-								{model.nodes.length} 个节点 · {model.edges.length} 条关系
+								{m['graph.nodesEdges'](
+									{ count: model.nodes.length, count2: model.edges.length },
+									{ locale },
+								)}
 							</Badge>
+							{problemNodes.length > 0 && (
+								<Button
+									size="compact-xs"
+									radius="xl"
+									variant={onlyProblems ? 'filled' : 'light'}
+									color="red"
+									aria-pressed={onlyProblems}
+									leftSection={<IconAlertTriangle size={12} />}
+									onClick={() => {
+										setOnlyProblems((prev) => !prev)
+										setManualSelectionKey(undefined)
+									}}
+								>
+									{m['graph.onlyProblems']({}, opts)} ({problemNodes.length})
+								</Button>
+							)}
+							{hiddenDeclarationProblemCount > 0 && (
+								<Button
+									size="compact-xs"
+									radius="xl"
+									variant="light"
+									color="red"
+									leftSection={<IconAlertTriangle size={12} />}
+									onClick={() => {
+										setView('declaration')
+										setOnlyProblems(true)
+										setManualSelectionKey(undefined)
+									}}
+								>
+									{m['graph.inactiveFailuresDeclarationView'](
+										{ hiddenDeclarationProblemCount },
+										{ locale },
+									)}
+								</Button>
+							)}
+							{nonBlockingDiagnostics.length > 0 && (
+								<Tooltip
+									multiline
+									maw={420}
+									label={nonBlockingDiagnostics
+										.map((group) => `${group.label} (${group.count}): ${group.message}`)
+										.join('\n')}
+								>
+									<Badge variant="light" color="yellow" size="sm" style={{ cursor: 'default' }}>
+										{m['graph.nonBlockingNotices'](
+											{ value: nonBlockingDiagnostics.reduce((sum, g) => sum + g.count, 0) },
+											{ locale },
+										)}
+									</Badge>
+								</Tooltip>
+							)}
 							{graphState.isStale ? (
 								<Badge variant="outline" color="yellow">
-									数据待刷新
+									{m['graph.stale']({}, { locale })}
 								</Badge>
 							) : null}
 						</Group>
 						<Text size="xs" c="dimmed">
-							从提供方指向使用方；必须依赖为实线，可选集成为虚线。
+							{m['graph.edgesPointFromProviderTo']({}, { locale })}
 						</Text>
 					</Stack>
-					<Group gap="xs" wrap="wrap">
+					<Group className="plx-pluginGraphToolbar__controls" gap="xs" wrap="wrap" align="center">
+						<Box className="plx-pluginGraphSearch">
+							<TextInput
+								size="xs"
+								value={search}
+								onChange={(event) => setSearch(event.currentTarget.value)}
+								leftSection={<IconSearch size={14} />}
+								rightSection={
+									search ? (
+										<CloseButton
+											size="xs"
+											aria-label={m['graph.clearSearch']({}, opts)}
+											onClick={() => setSearch('')}
+										/>
+									) : undefined
+								}
+								placeholder={m['graph.searchPlaceholder']({}, opts)}
+								aria-label={m['graph.searchAria']({}, opts)}
+								onKeyDown={(event) => {
+									if (searchResults.length === 0) return
+									if (event.key === 'ArrowDown') {
+										event.preventDefault()
+										setSearchActiveIdx((prev) => (prev + 1) % searchResults.length)
+									} else if (event.key === 'ArrowUp') {
+										event.preventDefault()
+										setSearchActiveIdx(
+											(prev) => (prev - 1 + searchResults.length) % searchResults.length,
+										)
+									} else if (event.key === 'Enter') {
+										event.preventDefault()
+										const chosen = searchResults[searchActiveIdx] ?? searchResults[0]
+										if (chosen) {
+											setManualSelectionKey({ kind: 'node', id: chosen.id })
+											setSearch('')
+										}
+									} else if (event.key === 'Escape') {
+										event.preventDefault()
+										setSearch('')
+									}
+								}}
+							/>
+							{searchResults.length > 0 ? (
+								<Paper withBorder shadow="md" className="plx-pluginGraphSearch__results">
+									{searchResults.map((node, idx) => (
+										<Button
+											key={node.id}
+											variant={idx === searchActiveIdx ? 'light' : 'subtle'}
+											color={idx === searchActiveIdx ? undefined : 'gray'}
+											fullWidth
+											justify="space-between"
+											onClick={() => {
+												setManualSelectionKey({ kind: 'node', id: node.id })
+												setSearch('')
+											}}
+										>
+											<span>{node.label}</span>
+											<Text component="span" size="xs" c="dimmed" truncate>
+												{node.reference}
+											</Text>
+										</Button>
+									))}
+								</Paper>
+							) : null}
+						</Box>
 						<SegmentedControl
 							size="xs"
-							aria-label="依赖图视图"
-							data={VIEW_OPTIONS}
+							aria-label={m['graph.dependencyGraphView']({}, { locale })}
+							data={viewOptions}
 							value={view}
 							onChange={(value) => {
 								setView(value as PluginGraphView)
@@ -157,69 +345,33 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 						/>
 						<SegmentedControl
 							size="xs"
-							aria-label="依赖关系类型筛选"
-							data={MODE_OPTIONS}
+							aria-label={m['graph.dependencyModeFilter']({}, { locale })}
+							data={modeOptions}
 							value={mode}
 							onChange={(value) => {
 								setMode(value as PluginGraphModeFilter)
 								setManualSelectionKey(undefined)
 							}}
 						/>
-						<Tooltip label={graphState.isLoading ? '刷新中…' : '刷新依赖数据'}>
-							<ActionIcon
-								variant="default"
-								onClick={() => void graphState.refetch()}
-								disabled={graphState.isLoading}
-								aria-label="刷新依赖图"
-							>
-								{graphState.isLoading ? <Loader size={14} /> : <IconRefresh size={16} />}
-							</ActionIcon>
-						</Tooltip>
+						<RefreshAction
+							label={m['graph.refresh']({}, opts)}
+							loading={graphState.isLoading}
+							onClick={() => void graphState.refetch()}
+						/>
 					</Group>
 				</Group>
-				<Box className="plx-pluginGraphSearch">
-					<TextInput
-						value={search}
-						onChange={(event) => setSearch(event.currentTarget.value)}
-						leftSection={<IconSearch size={15} />}
-						placeholder="搜索 Plugin 名称或标准引用"
-						aria-label="搜索依赖图节点"
-					/>
-					{searchResults.length > 0 ? (
-						<Paper withBorder shadow="md" className="plx-pluginGraphSearch__results">
-							{searchResults.map((node) => (
-								<Button
-									key={node.id}
-									variant="subtle"
-									color="gray"
-									fullWidth
-									justify="space-between"
-									onClick={() => {
-										setManualSelectionKey({ kind: 'node', id: node.id })
-										setSearch('')
-									}}
-								>
-									<span>{node.label}</span>
-									<Text component="span" size="xs" c="dimmed" truncate>
-										{node.reference}
-									</Text>
-								</Button>
-							))}
-						</Paper>
-					) : null}
-				</Box>
 			</Box>
 
 			{graphState.error ? (
 				<Alert color="yellow" icon={<IconAlertTriangle size={17} />}>
-					刷新失败，当前显示上一次成功读取的数据：{graphState.error}
+					{m['graph.refreshFailedShowingLastLoaded']({ error: graphState.error }, { locale })}
 				</Alert>
 			) : null}
 
 			{model.nodes.length === 0 ? (
 				<EmptyState
-					title="当前筛选没有节点"
-					description="切换到声明关系或调整 relation filter 后重试。"
+					title={m['graph.emptyTitle']({}, opts)}
+					description={m['graph.emptyDesc']({}, opts)}
 					minHeight={320}
 				/>
 			) : (
@@ -266,20 +418,23 @@ function PluginGraphInspector({
 	onSelect: (selection: PluginGraphSelection) => void
 	onClose: () => void
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+
 	if (selection.kind === 'edge') {
 		const edge = selection.edge
 		const provider = model.byId.get(edge.source)
 		const consumer = model.byId.get(edge.target)
 		return (
-			<InspectorShell title="依赖关系" onClose={onClose}>
+			<InspectorShell title={m['graph.dependencyEdge']({}, { locale })} onClose={onClose}>
 				<InspectorRelation label={provider?.label ?? 'Unknown provider'} node={provider} />
 				<Center>
-					<IconArrowRight size={18} aria-label="provider 到 consumer" />
+					<IconArrowRight size={18} aria-label={m['graph.providerToConsumer']({}, { locale })} />
 				</Center>
 				<InspectorRelation label={consumer?.label ?? 'Unknown consumer'} node={consumer} />
 				<Stack gap={4}>
 					<Text size="xs" c="dimmed">
-						依赖声明
+						{m['graph.requirement']({}, { locale })}
 					</Text>
 					<Text size="xs" ff="monospace" style={{ overflowWrap: 'anywhere' }}>
 						{formatPluginDefinitionReference(edge.edge.requirement)}
@@ -287,19 +442,24 @@ function PluginGraphInspector({
 				</Stack>
 				<Group gap="xs">
 					<Badge color={edge.mode === 'required' ? 'indigo' : 'cyan'}>
-						{edge.mode === 'required' ? '必须依赖' : '可选集成'}
+						{edge.mode === 'required'
+							? m['graph.modeRequired']({}, opts)
+							: m['graph.modeOptional']({}, opts)}
 					</Badge>
 					<Badge variant="outline" color={edge.effective ? 'blue' : 'gray'}>
-						{edge.effective ? '当前生效' : '仅声明'}
+						{edge.effective
+							? m['graph.active']({}, { locale })
+							: m['graph.declaredOnly']({}, { locale })}
 					</Badge>
 				</Group>
 				{edge.edge.resolution.state === 'resolved' ? (
 					<Text size="xs" c="dimmed">
-						解析方式：{resolutionLabel(edge.edge.resolution.via)}
+						{m['graph.resolution']({}, { locale })}
+						{resolutionLabel(edge.edge.resolution.via, locale)}
 					</Text>
 				) : (
 					<Text size="xs" c="red">
-						尚未选择 provider
+						{m['graph.noProviderSelected']({}, { locale })}
 					</Text>
 				)}
 			</InspectorShell>
@@ -309,7 +469,7 @@ function PluginGraphInspector({
 	const visual = selection.node
 	const dependencies = model.incomingById.get(visual.id) ?? []
 	const dependents = model.outgoingById.get(visual.id) ?? []
-	const status = visual.kind === 'plugin' ? pluginNodeStatus(visual) : null
+	const status = visual.kind === 'plugin' ? pluginNodeStatus(visual, locale) : null
 	const runtimeStatus = visual.kind === 'plugin' ? visual.node.status : null
 	return (
 		<InspectorShell title={visual.label} onClose={onClose}>
@@ -320,38 +480,71 @@ function PluginGraphInspector({
 				<>
 					<Group gap="xs" wrap="wrap">
 						<Badge color={status?.color ?? 'gray'}>{status?.label}</Badge>
-						<Badge variant="outline">{visual.effective ? '当前生效' : '仅声明'}</Badge>
+						<Badge variant="outline">
+							{visual.effective
+								? m['graph.active']({}, { locale })
+								: m['graph.declaredOnly']({}, { locale })}
+						</Badge>
 						<Badge variant="outline" color={runtimeStatus?.autoStart ? 'blue' : 'gray'}>
-							{runtimeStatus?.autoStart ? '自动启动' : '按需启动'}
+							{runtimeStatus?.autoStart
+								? m['plugin.autoStart']({}, opts)
+								: m['graph.onDemand']({}, { locale })}
 						</Badge>
 						<Badge
 							variant="outline"
 							color={runtimeStatus?.desiredState === 'running' ? 'teal' : 'gray'}
 						>
-							期望{runtimeStatus?.desiredState === 'running' ? '运行' : '停止'}
+							{runtimeStatus?.desiredState === 'running'
+								? m['plugin.activation.desiredRun']({}, opts)
+								: m['plugin.activation.desiredStop']({}, opts)}
 						</Badge>
 					</Group>
 					<Text size="sm">
-						依赖 {dependencies.length} · 被依赖 {dependents.length}
+						{m['graph.dependenciesDependents'](
+							{ count: dependencies.length, count2: dependents.length },
+							{ locale },
+						)}
 					</Text>
-					<InspectorEdgeList title="依赖" edges={dependencies} model={model} onSelect={onSelect} />
-					<InspectorEdgeList title="被依赖" edges={dependents} model={model} onSelect={onSelect} />
+					<InspectorEdgeList
+						title={m['graph.dependencies2']({}, { locale })}
+						edges={dependencies}
+						model={model}
+						onSelect={onSelect}
+					/>
+					<InspectorEdgeList
+						title={m['graph.dependents']({}, { locale })}
+						edges={dependents}
+						model={model}
+						onSelect={onSelect}
+					/>
 					{visual.node.status.issues.map((issue) => (
 						<Alert key={issue.id} color="yellow" icon={<IconAlertTriangle size={15} />}>
 							<Text size="xs">{issue.message}</Text>
 						</Alert>
 					))}
-					<Button
-						component={RouterLinkAdapter}
-						to={`/plugins/${visual.node.status.route}`}
-						variant="light"
-						size="xs"
-					>
-						打开 Plugin 详情
-					</Button>
+					<Group gap="xs">
+						<Button
+							component={RouterLinkAdapter}
+							to={`/plugins/${visual.node.status.route}`}
+							variant="light"
+							size="xs"
+							style={{ flex: 1 }}
+						>
+							{m['graph.openPlugin']({}, opts)}
+						</Button>
+						<Button
+							component={RouterLinkAdapter}
+							to={buildPluginLogsHref(visual.node.status.address)}
+							variant="default"
+							size="xs"
+							leftSection={<IconTerminal2 size={14} />}
+						>
+							{m['graph.openLogs']({}, opts)}
+						</Button>
+					</Group>
 				</>
 			) : (
-				<Alert color="gray">该节点只存在于浏览器声明视图，不会写入 catalog 或持久状态。</Alert>
+				<Alert color="gray">{m['graph.thisNodeExistsOnlyIn']({}, { locale })}</Alert>
 			)}
 		</InspectorShell>
 	)
@@ -359,25 +552,31 @@ function PluginGraphInspector({
 
 function pluginNodeStatus(
 	visual: Extract<PluginGraphVisualModel['nodes'][number], { kind: 'plugin' }>,
+	locale: Locale,
 ): { label: string; color: string } {
-	const presentation = describePluginGraphNode(visual)
+	const presentation = describePluginGraphNode(visual, locale)
 	const color =
 		presentation.state === 'running'
 			? 'green'
 			: presentation.state === 'attention'
 				? 'yellow'
-				: presentation.state === 'unavailable' || presentation.state === 'missing'
+				: presentation.state === 'error' ||
+					  presentation.state === 'unavailable' ||
+					  presentation.state === 'missing'
 					? 'red'
 					: 'gray'
 	return { label: presentation.stateLabel, color }
 }
 
-function resolutionLabel(via: 'direct' | 'provider-default' | 'dependency-override'): string {
+function resolutionLabel(
+	via: 'direct' | 'provider-default' | 'dependency-override',
+	locale: Locale,
+): string {
 	return via === 'direct'
-		? '默认实例'
+		? m['graph.defaultInstance']({}, { locale })
 		: via === 'provider-default'
-			? '跟随全局默认'
-			: '当前插件指定'
+			? m['plugin.deps.viaDefault']({}, { locale })
+			: m['plugin.deps.viaOverride']({}, { locale })
 }
 
 function InspectorShell({
@@ -389,17 +588,22 @@ function InspectorShell({
 	onClose: () => void
 	children: React.ReactNode
 }) {
+	const locale = useOptionalAppLocale()
 	return (
 		<Paper
 			component="aside"
 			withBorder
 			p="sm"
 			className="plx-pluginGraphInspector"
-			aria-label={`依赖图检查器：${title}`}
+			aria-label={m['graph.graphInspector']({ title }, { locale })}
 		>
 			<Group justify="space-between" wrap="nowrap">
 				<Text fw={650}>{title}</Text>
-				<ActionIcon variant="subtle" onClick={onClose} aria-label="关闭 graph inspector">
+				<ActionIcon
+					variant="subtle"
+					onClick={onClose}
+					aria-label={m['graph.closeGraphInspector']({}, { locale })}
+				>
 					<IconX size={16} />
 				</ActionIcon>
 			</Group>
@@ -417,6 +621,7 @@ function InspectorRelation({
 	label: string
 	node?: PluginGraphVisualModel['nodes'][number]
 }) {
+	const locale = useOptionalAppLocale()
 	return (
 		<Paper p="xs" bg="var(--plx-raised)">
 			<Text size="sm" fw={600}>
@@ -427,7 +632,7 @@ function InspectorRelation({
 					to={`/plugins/${node.node.status.route}`}
 					className="plx-pluginGraphInspector__detailLink"
 				>
-					打开 Plugin 详情
+					{m['graph.openPlugin']({}, { locale })}
 				</RouterLinkAdapter>
 			) : null}
 		</Paper>
@@ -445,6 +650,7 @@ function InspectorEdgeList({
 	model: PluginGraphVisualModel
 	onSelect: (selection: PluginGraphSelection) => void
 }) {
+	const locale = useOptionalAppLocale()
 	return (
 		<Stack gap={4}>
 			<Text size="xs" c="dimmed" fw={600}>
@@ -452,7 +658,7 @@ function InspectorEdgeList({
 			</Text>
 			{edges.length === 0 ? (
 				<Text size="xs" c="dimmed">
-					无
+					{m['common.none']({}, { locale })}
 				</Text>
 			) : (
 				edges.map((edge) => {

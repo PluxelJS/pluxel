@@ -25,12 +25,12 @@ function decoded(value: string) {
 	try {
 		return decodeURIComponent(value)
 	} catch {
-		throw new MarketError('invalid-path', 'Invalid URL encoding')
+		throw new MarketError('invalid_path', 'Invalid URL encoding')
 	}
 }
 
 function packageNotFound() {
-	return new MarketError('not-found', 'Package is not indexed or visible', 404)
+	return new MarketError('not_found', 'Package is not indexed or visible', 404)
 }
 
 export async function readCatalog(
@@ -60,7 +60,7 @@ export async function readCatalog(
 			'Catalog access requires a valid administrator credential',
 			401,
 		)
-	if (request.method !== 'GET') throw new MarketError('not-found', 'Resource not found', 404)
+	if (request.method !== 'GET') throw new MarketError('not_found', 'Resource not found', 404)
 	const visibleRegistries = sources.map((source) => source.registry)
 	if (path === '/v1/facets')
 		return respond(await facets(db, catalogQuery(url.searchParams, false), visibleRegistries))
@@ -68,19 +68,19 @@ export async function readCatalog(
 		return respond(await listPackages(db, catalogQuery(url.searchParams, true), visibleRegistries))
 
 	const match = /^\/v1\/packages\/([^/]+)(?:\/releases(?:\/([^/]+))?)?$/.exec(path)
-	if (!match) throw new MarketError('not-found', 'Resource not found', 404)
+	if (!match) throw new MarketError('not_found', 'Resource not found', 404)
 	const name = decoded(match[1])
 	if (!packageName(name))
-		throw new MarketError('invalid-name', 'Expected an encoded npm package name')
+		throw new MarketError('invalid_name', 'Expected an encoded npm package name')
 	const selectedRegistry = registryBase(url.searchParams.get('registry') ?? registry)
 	if (!visibleRegistries.includes(selectedRegistry)) throw packageNotFound()
 	const identity = { registry: selectedRegistry, name }
 	if (match[2]) {
 		const version = decoded(match[2])
 		if (!exactVersion(version))
-			throw new MarketError('invalid-version', 'Expected an exact semver version')
+			throw new MarketError('invalid_version', 'Expected an exact semver version')
 		const release = await getRelease(db, { ...identity, version })
-		if (!release) throw new MarketError('not-found', 'Release is not indexed or visible', 404)
+		if (!release) throw new MarketError('not_found', 'Release is not indexed or visible', 404)
 		return respond(release)
 	}
 	if (!path.endsWith('/releases')) {
@@ -106,7 +106,7 @@ export async function readCatalog(
 	const scope = JSON.stringify([selectedRegistry, name])
 	const after = decodeCursor(url.searchParams.get('cursor') ?? undefined, scope)
 	if (after !== null && (typeof after !== 'string' || after.length > 214))
-		throw new MarketError('invalid-cursor', 'Invalid release cursor; restart the query')
+		throw new MarketError('invalid_cursor', 'Invalid release cursor; restart the query')
 	const rows = await db
 		.select({
 			version: releases.version,

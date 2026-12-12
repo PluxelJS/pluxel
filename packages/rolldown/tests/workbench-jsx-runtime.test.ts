@@ -2,7 +2,7 @@ import { access, readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { afterEach, expect, it, vi } from 'vitest'
-import { runWorkbenchViteBuild } from '../src/vite/workbench-vite-build'
+import { runWorkbenchViteBuild } from '../src/workbench/vite-build'
 
 afterEach(() => vi.unstubAllEnvs())
 it('builds development renderers for the JSX runtime supplied by a packaged Shell', async () => {

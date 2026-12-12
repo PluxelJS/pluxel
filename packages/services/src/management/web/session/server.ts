@@ -1,12 +1,12 @@
 import { newWebSocketRpcSession, RpcTarget, type RpcStub } from 'capnweb'
-import type { AdminAuthenticationSession } from '../../services/admin-access/AdminAccessService'
-import { providerStepSnapshot } from '../../services/admin-access/authentication'
+import type { ManagementAuthenticationSession } from '../../services/management-access/ManagementAccessAuthorityService'
+import { providerStepSnapshot } from '../../services/management-access/authentication'
 import type { RuntimeManagementTarget } from '../management-target'
-import type { ScriptControlTarget } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlTarget } from '@pluxel/host/script-control'
 import type {
-	AdminAccessPrincipal,
+	ManagementPrincipal,
 	ManagementAuthenticationProviderStep,
-} from '../../services/admin-access/types'
+} from '../../services/management-access/types'
 import {
 	RUNTIME_SESSION_PROFILE,
 	type RuntimeLogoutResult,
@@ -19,6 +19,7 @@ import {
 } from './protocol'
 import { RuntimeSessionWebSocket } from './elysia-websocket'
 import { parseRuntimeLogoutResult } from './validation'
+import { ManagementPayloadLimitError } from './transfer'
 
 const invalidateFromHost = Symbol('invalidateFromHost')
 
@@ -27,12 +28,12 @@ const OBSERVER_DEADLINE_MS = 250
 export type RuntimeSessionFactories = Readonly<{
 	createManagement(session: Readonly<{ signal: AbortSignal }>): RuntimeManagementTarget
 	createExecution?(
-		principal: AdminAccessPrincipal,
+		principal: ManagementPrincipal,
 		session: Readonly<{ signal: AbortSignal; authorizationSignal: AbortSignal }>,
 	): ScriptControlTarget
-	revokeExecution?(principal: AdminAccessPrincipal): void
+	revokeExecution?(principal: ManagementPrincipal): void
 	createWorkbench?(
-		principal: AdminAccessPrincipal,
+		principal: ManagementPrincipal,
 		invalidate: (cause: Error) => void,
 	): Readonly<{ target: RpcTarget; dispose(): void }>
 	onError(error: unknown): void
@@ -40,7 +41,7 @@ export type RuntimeSessionFactories = Readonly<{
 
 export type RuntimeSessionServerOptions = RuntimeSessionFactories &
 	Readonly<{
-		authentication: AdminAuthenticationSession
+		authentication: ManagementAuthenticationSession
 		socket: RuntimeSessionWebSocket
 	}>
 
@@ -58,6 +59,7 @@ export class RuntimeSessionServer implements Disposable {
 			this.remoteRoot = newWebSocketRpcSession<RpcTarget>(options.socket.webSocket, this.root, {
 				onSendError: (error) => {
 					options.onError(error)
+					if (error instanceof ManagementPayloadLimitError) return new Error(error.message)
 					return new Error('Runtime control operation failed')
 				},
 			})
@@ -83,7 +85,7 @@ export class RuntimeSessionServer implements Disposable {
 class RuntimeAuthenticationTargetImpl extends RpcTarget implements RuntimeAuthenticationTarget {
 	private active = true
 
-	constructor(private readonly session: AdminAuthenticationSession) {
+	constructor(private readonly session: ManagementAuthenticationSession) {
 		super()
 	}
 
@@ -109,7 +111,7 @@ class RuntimeSessionRootTarget extends RpcTarget implements RuntimeSessionRoot {
 	private observer?: RpcStub<RuntimeSessionObserver>
 	private management?: RuntimeManagementTarget
 	private execution?: ScriptControlTarget
-	private principal?: AdminAccessPrincipal
+	private principal?: ManagementPrincipal
 	private readonly scope = new AbortController()
 	private workbenchSession?: ReturnType<NonNullable<RuntimeSessionFactories['createWorkbench']>>
 	private authenticationDelivered = false

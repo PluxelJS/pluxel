@@ -10,7 +10,7 @@ import type {
 	WorkbenchReadyFederatedLayoutEntry,
 	WorkbenchSessionApi,
 } from '@pluxel/workbench/client'
-import type { WorkbenchViewHostHandle } from '@pluxel/workbench/federation'
+import type { WorkbenchViewShellHandle } from '@pluxel/workbench/federation'
 import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'
 import { RpcTarget, type RpcStub } from 'capnweb'
 import { Actions } from 'flexlayout-react'
@@ -34,7 +34,7 @@ import { prepareNativeWorkbenchDom } from '../fixtures/native-workbench'
 
 const fixture = vi.hoisted(() => ({
 	client: {} as Record<string, unknown>,
-	hosts: [] as WorkbenchViewHostHandle[],
+	hosts: [] as WorkbenchViewShellHandle[],
 	nodes: [] as PluginNodeAddress[],
 	navigation: undefined as WorkbenchNavigationContextValue | undefined,
 	createInstance: vi.fn(),
@@ -46,8 +46,8 @@ vi.mock('@pluxel/workbench/federation', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@pluxel/workbench/federation')>()
 	return {
 		...actual,
-		createWorkbenchViewHost(input: Parameters<typeof actual.createWorkbenchViewHost>[0]) {
-			const host = actual.createWorkbenchViewHost(input)
+		createWorkbenchViewShell(input: Parameters<typeof actual.createWorkbenchViewShell>[0]) {
+			const host = actual.createWorkbenchViewShell(input)
 			fixture.hosts.push(host)
 			return host
 		},
@@ -147,12 +147,18 @@ beforeEach(() => {
 		catalog: { snapshot: vi.fn(), updateLayout: vi.fn() },
 		plugins: { status: vi.fn(), setAutoStart: vi.fn(), applyLifecycleCommands: vi.fn() },
 		policy: { get: vi.fn(), validate: vi.fn(), patch: vi.fn(), reset: vi.fn() },
-		config: {
+		deployment: {
 			status: vi.fn(async () => ({ readonly: false })),
+			previewPendingDeployment: vi.fn(),
+			reload: vi.fn(),
+		},
+		config: {
 			presentation: vi.fn(async () => ({ ok: false, code: 'presentation_not_found' })),
 			get: vi.fn(async () => ({ ok: false, code: 'config_not_found' })),
 			patch: vi.fn(),
 			patchField: vi.fn(),
+			apply: vi.fn(),
+			follow: vi.fn(async () => ({ [Symbol.dispose]: vi.fn() })),
 			validate: vi.fn(),
 			reset: vi.fn(),
 		},
@@ -176,10 +182,15 @@ beforeEach(() => {
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				scopes: vi.fn(async () => []),
+				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey: vi.fn(),
-				generateDeployKey: vi.fn(),
+				generateVaultDeployKey: vi.fn(),
 				setDeployRecipients: vi.fn(),
+				rotateDataKey: vi.fn(),
+				rotateHostKey: vi.fn(),
+				provision: vi.fn(),
 			},
 		},
 	}
@@ -301,29 +312,20 @@ describe('Plugin host navigation through the authenticated native App', () => {
 		const input = container.querySelector<HTMLInputElement>('[aria-label="manager draft"]')!
 		const active = workspace.workbench.getActiveDocument()!
 		const openCount = vi.mocked(session.openEntry).mock.calls.length
-		const menu = container.querySelector<HTMLButtonElement>('.plx-workspace__workspace-menu')!
-		const appearance = container.querySelector<HTMLButtonElement>('[aria-label="外观"]')!
+		const settingsButton = container.querySelector<HTMLButtonElement>('[aria-label="设置"]')!
 		expect(input.dataset.locale).toBe('zh-CN')
-		expect(menu.textContent).toContain('工作区')
-		expect(container.querySelector('button[aria-label="语言"]')).toBeNull()
+		expect(settingsButton).not.toBeNull()
 		input.value = 'retain this draft'
 
-		await act(async () => appearance.click())
-		const english = await vi.waitFor(() => {
-			const panel = document.getElementById(appearance.getAttribute('aria-controls')!)
-			const choice = panel?.querySelector<HTMLInputElement>('input[type="radio"][value="en"]')
-			expect(choice).toBeDefined()
-			return choice!
-		})
-		const accent = document.querySelector('[aria-label="主题色：靛蓝"]')!
-		expect(accent.compareDocumentPosition(english) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-		await act(async () => english.click())
+		await act(async () => settingsButton.click())
+		const englishInput = document.body.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="en"]',
+		)!
+		expect(englishInput).not.toBeNull()
+		await act(async () => englishInput.click())
 		await vi.waitFor(() => expect(input.dataset.locale).toBe('en'))
 
-		expect(menu.textContent).toContain('Workspace')
-		expect(appearance.getAttribute('aria-label')).toBe('Appearance')
-		expect(accent.getAttribute('aria-label')).toBe('Accent color: Indigo')
-		expect(english.checked).toBe(true)
+		expect(settingsButton.getAttribute('aria-label')).toBe('Settings')
 		expect(document.documentElement.lang).toBe('en')
 		expect(JSON.parse(window.localStorage.getItem('pluxel-workbench-locale')!)).toBe('en')
 		expect(host.facade.locale).toBe('en')

@@ -19,8 +19,7 @@ export default defineConfig({
 		unsafe: './src/unsafe.ts',
 	},
 	dts: {
-		sourcemap: true,
-		eager: true,
+		tsconfig: './tsconfig.build.json',
 	},
 	format: ['esm', 'cjs'],
 	sourcemap: true,

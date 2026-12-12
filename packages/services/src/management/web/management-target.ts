@@ -1,23 +1,35 @@
-import type { HostConfigState, HostPolicyPatch, HostPolicyResetTarget } from '@pluxel/host'
-import { type RuntimeUpdateSnapshot } from '@pluxel/host/internal/protocol'
+import type {
+	HostConfigState,
+	HostPendingDeployment,
+	HostPolicyPatch,
+	HostPolicyResetTarget,
+	RuntimeUpdateSnapshot,
+} from '@pluxel/host'
+import type {
+	PluginControlFileChunk,
+	PluginControlFileRequest,
+	PluginControlManifestIndex,
+	PluginControlManifestRequest,
+	ScriptControlResponse,
+} from '@pluxel/host/script-control'
 import {
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import { type RpcTarget } from 'capnweb'
-import { type SecurityAuditEvent, type SecurityOverview } from './security'
+import type { ConfigWireInput, ConfigWireResult } from './config-wire'
 import {
-	type LogFilter,
-	type LogRangeResult,
-	type LogStreamMeta,
-} from '@pluxel/core/logging/protocol'
+	type SecurityAuditEvent,
+	type SecurityOverview,
+	type VaultProvisionWireChange,
+} from './security'
+import { type LogFilter, type LogRangeResult, type LogStreamMeta } from '@pluxel/core/logging'
 import {
-	type ConfigFieldMutation,
-	type ConfigPatch,
 	type ManagedInputMutationOptions,
+	type ForkMutationOptions,
 	type ConfigPresentationResult,
-	type ConfigResult,
+	type DeploymentReloadResult,
 	type PolicyResult,
 	type EnsureForkResult,
 	type LoggingHandleApi,
@@ -40,13 +52,6 @@ import {
 	type VaultKeyPair,
 } from './protocol'
 import type { VaultAdminState } from '@pluxel/core/vault'
-import type {
-	PluginControlManifestIndex,
-	PluginControlManifestRequest,
-	PluginControlFileRequest,
-	PluginControlFileChunk,
-} from '@pluxel/host/internal/agent/runtime'
-import type { ScriptControlResponse } from '@pluxel/host/internal/agent/transport'
 
 export type RuntimeLogStreamsIndex = Readonly<{ streams: readonly LogStreamMeta[] }>
 
@@ -74,10 +79,10 @@ export interface RuntimeSubscriptionTarget extends RpcTarget {}
 
 /**
  * Authenticated, connection-bound Management capability for the current protocol major.
- * Every *Dto method returns a validated portable snapshot without nested capabilities.
- * Subscription methods return owned resources and deliberately have no Dto suffix.
+ * DTO methods return validated data snapshots. Large config DTOs travel as bounded byte streams.
+ * Subscription methods return owned resources.
  */
-export interface RuntimeManagementTarget extends RpcTarget {
+export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 	describeDto: () => RuntimeMeta | Promise<RuntimeMeta>
 	runtimeUpdateDto: () => RuntimeUpdateSnapshot | null
 	followRuntimeUpdates: (
@@ -94,8 +99,13 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		input: PluginCatalogLayoutInput,
 	) => Promise<PluginCatalogLayoutMutationResult>
 	pluginStatusDto: (owner: PluginNodeAddress) => Promise<PluginStatusQueryResult>
-	pluginConfigPresentationDto: (owner: PluginNodeAddress) => Promise<ConfigPresentationResult>
-	configStateDto: () => HostConfigState
+	pluginConfigPresentationDto: (
+		owner: PluginNodeAddress,
+		locale?: string,
+	) => Promise<ConfigPresentationResult>
+	deploymentStatusDto: (owner?: PluginNodeAddress) => HostConfigState
+	previewPendingDeploymentDto: () => Promise<HostPendingDeployment | null>
+	reloadDeploymentDto: (expectedRevision: string) => Promise<DeploymentReloadResult>
 	hostPolicyDto: () => Promise<PolicyResult>
 	validateHostPolicyDto: (values: HostPolicyPatch) => Promise<PolicyResult>
 	patchHostPolicyDto: (
@@ -106,27 +116,35 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		targets?: readonly HostPolicyResetTarget[],
 		options?: ManagedInputMutationOptions,
 	) => Promise<PolicyResult>
-	pluginConfigDto: (owner: PluginNodeAddress) => Promise<ConfigResult>
+	pluginConfigDto: (owner: PluginNodeAddress) => Promise<ConfigWireResult>
+	followPluginConfig: (
+		owner: PluginNodeAddress,
+		observer: (notice: unknown) => Promise<void>,
+	) => RuntimeSubscriptionTarget
+	applyPluginConfigDto: (
+		owner: PluginNodeAddress,
+		expectedDesiredRevision: number,
+	) => Promise<ConfigWireResult>
 	patchPluginConfigDto: (
 		owner: PluginNodeAddress,
-		patch: ConfigPatch,
+		patch: ConfigWireInput,
 		options?: ManagedInputMutationOptions,
-	) => Promise<ConfigResult>
+	) => Promise<ConfigWireResult>
 	validatePluginConfigDto: (
 		owner: PluginNodeAddress,
-		patch: ConfigPatch,
+		patch: ConfigWireInput,
 		options?: ManagedInputMutationOptions,
-	) => Promise<ConfigResult>
+	) => Promise<ConfigWireResult>
 	resetPluginConfigDto: (
 		owner: PluginNodeAddress,
 		paths?: readonly (readonly string[])[],
 		options?: ManagedInputMutationOptions,
-	) => Promise<ConfigResult>
+	) => Promise<ConfigWireResult>
 	patchPluginConfigFieldDto: (
 		owner: PluginNodeAddress,
-		input: ConfigFieldMutation,
+		input: ConfigWireInput,
 		options?: ManagedInputMutationOptions,
-	) => Promise<ConfigResult>
+	) => Promise<ConfigWireResult>
 	pluginDependencyGraphDto: () => Promise<PluginDependencyGraphSnapshot>
 	inspectPluginConsumerRequirementsDto: (
 		consumer: PluginNodeAddress,
@@ -153,16 +171,17 @@ export interface RuntimeManagementTarget extends RpcTarget {
 		input: {
 			fork: PluginForkNodeAddress
 			autoStart?: boolean
+			config?: ConfigWireInput
 			selectFor?: {
 				consumer: PluginNodeAddress
 				requirement: PluginDefinitionAddress
 			}
 		},
-		options?: ManagedInputMutationOptions,
+		options?: ForkMutationOptions,
 	) => Promise<EnsureForkResult>
 	removePluginForkDto: (
 		fork: PluginForkNodeAddress,
-		options?: ManagedInputMutationOptions,
+		options?: ForkMutationOptions,
 	) => Promise<RemoveForkResult>
 	setPluginAutoStartDto: (
 		items: PluginAutoStartBatchItem[],
@@ -196,10 +215,18 @@ export interface RuntimeManagementTarget extends RpcTarget {
 	securityEventsDto: (
 		limit?: unknown,
 	) => readonly SecurityAuditEvent[] | Promise<readonly SecurityAuditEvent[]>
-	vaultUnlockDto: () => VaultAdminState | Promise<VaultAdminState>
+	vaultScopesDto: () => Promise<readonly import('@pluxel/core/vault').VaultScopeUsage[]>
+	vaultMetadataDto: (
+		scope: import('@pluxel/core/vault').VaultMetadataScope,
+		options?: Omit<import('@pluxel/core/vault').VaultListOptions, 'signal'>,
+	) => Promise<import('@pluxel/core/vault').VaultMetadata>
+	vaultUnlockDto: (identity?: string) => VaultAdminState | Promise<VaultAdminState>
 	vaultEnsureHostKeyDto: () =>
 		| Readonly<{ publicKey: string }>
 		| Promise<Readonly<{ publicKey: string }>>
 	vaultGenerateDeployKeyDto: () => VaultKeyPair | Promise<VaultKeyPair>
 	vaultSetDeployRecipientsDto: (publicKeys: unknown) => VaultAdminState | Promise<VaultAdminState>
+	vaultRotateDataKeyDto: () => Promise<VaultAdminState>
+	vaultRotateHostKeyDto: () => Promise<VaultAdminState>
+	vaultProvision: (change: VaultProvisionWireChange) => Promise<void>
 }

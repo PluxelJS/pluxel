@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { rolldown } from 'rolldown'
 import { expect, it } from 'vitest'
-import { staticElysiaSingletonPlugin } from '../src/cli/elysia-singleton'
+import { staticElysiaSingletonPlugin } from '../src/tsdown/elysia-singleton'
 
 async function put(root: string, path: string, source: string) {
 	const file = join(root, path)

@@ -240,7 +240,7 @@ export class RuntimeLogStore {
 		this.nextSeq = 1n
 	}
 
-	get subscriberCount() {
+	get subscriberCount(): number {
 		return this.subscribers
 	}
 

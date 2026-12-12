@@ -1,14 +1,16 @@
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { type PluginNodeAddress } from '@pluxel/core'
 import type {
-	ConfigPresentationPlanV3,
+	ConfigPresentationPlan,
 	ConfigResultOk,
 	ConfigResultErr,
 } from '@pluxel/services/management/client'
 import { useRuntimeManagementClient, type RuntimeManagementClient } from '../../../runtime'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../../managementQuery'
 
-export type PluginConfigSection = ConfigPresentationPlanV3['sections'][number]
+export type PluginConfigSection = ConfigPresentationPlan['sections'][number]
 export type PluginConfigSnapshot =
 	| ConfigResultOk
 	| Extract<ConfigResultErr, { code: 'validation_failed' }>
@@ -26,8 +28,9 @@ export type PluginConfigState = {
 async function readPresentation(
 	client: RuntimeManagementClient,
 	owner: PluginNodeAddress,
+	locale?: string,
 ): Promise<readonly PluginConfigSection[]> {
-	const result = await client.config.presentation(owner)
+	const result = await client.config.presentation(owner, locale ? { locale } : undefined)
 	if (!result.ok) {
 		if (result.code === 'presentation_not_found') return []
 		throw new Error(result.message ?? result.code)
@@ -52,7 +55,7 @@ export function commitPluginConfig(
 	snapshot: ConfigResultOk,
 ): void {
 	queryClient.setQueryData(managementQueryKeys.pluginSavedConfig(owner), snapshot)
-	queryClient.setQueryData(managementQueryKeys.configState(), { readonly: snapshot.readonly })
+	void queryClient.invalidateQueries({ queryKey: managementQueryKeys.configState(), exact: true })
 }
 export async function refreshPluginConfig(
 	queryClient: QueryClient,
@@ -63,13 +66,15 @@ export async function refreshPluginConfig(
 export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginConfigState {
 	const client = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
+	const locale = useOptionalAppLocale()
 	const presentation = useQuery({
 		queryKey: owner
-			? managementQueryKeys.pluginConfigPresentation(owner)
+			? managementQueryKeys.pluginConfigPresentation(owner, locale)
 			: [...managementQueryKeys.pluginConfigPresentations(), 'inactive'],
-		queryFn: () => readPresentation(client, requireOwner(owner)),
+		queryFn: () => readPresentation(client, requireOwner(owner), locale),
 		enabled: owner !== undefined,
 		staleTime: Number.POSITIVE_INFINITY,
+		placeholderData: keepPreviousData,
 	})
 	const saved = useQuery({
 		queryKey: owner
@@ -78,6 +83,41 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		queryFn: () => readConfig(client, requireOwner(owner)),
 		enabled: owner !== undefined,
 	})
+	const hasConfig = Boolean(saved.data)
+	useEffect(() => {
+		if (!owner || !hasConfig) return
+		let active = true
+		let subscription: Disposable | undefined
+		const node = owner
+		async function subscribe() {
+			try {
+				const handle = await client.config.follow(node, async (notice) => {
+					if (!active) return
+					const current = queryClient.getQueryData<PluginConfigSnapshot>(
+						managementQueryKeys.pluginSavedConfig(node),
+					)
+					if (
+						!notice.forceRefresh &&
+						current?.ok &&
+						current.managedRevision === notice.managedRevision &&
+						current.desiredRevision === notice.desiredRevision &&
+						current.appliedRevision === notice.appliedRevision
+					)
+						return
+					await refreshPluginConfig(queryClient, node)
+				})
+				if (active) subscription = handle
+				else handle[Symbol.dispose]()
+			} catch {
+				// Disconnected sessions can refresh on reconnect or explicitly.
+			}
+		}
+		void subscribe()
+		return () => {
+			active = false
+			subscription?.[Symbol.dispose]()
+		}
+	}, [client, queryClient, owner, hasConfig])
 	const error = presentation.error ?? saved.error
 	const snapshot = saved.data
 	const data =
@@ -91,7 +131,10 @@ export function usePluginConfig(owner: PluginNodeAddress | undefined): PluginCon
 		refetch: async () => {
 			if (!owner) return
 			await Promise.all([
-				refetchManagementQuery(queryClient, managementQueryKeys.pluginConfigPresentation(owner)),
+				refetchManagementQuery(
+					queryClient,
+					managementQueryKeys.pluginConfigPresentation(owner, locale),
+				),
 				refreshPluginConfig(queryClient, owner),
 			])
 		},

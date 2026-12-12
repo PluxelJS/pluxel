@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import { Badge, Button, Code, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantine/core'
 import {
 	formatPluginNodeReference,
@@ -14,6 +15,7 @@ import {
 	type RuntimePluginLogLevel,
 	type VersionedPluginLogPolicySnapshot,
 } from '../../runtime'
+import { useOptionalAppLocale } from '../frames/AppLocaleProvider'
 import { managementQueryKeys, refetchManagementQuery } from '../managementQuery'
 
 type Mutation = Pick<VersionedPluginLogPolicySnapshot, 'revision' | 'persistence'>
@@ -40,6 +42,8 @@ function isLogLevel(value: string): value is LogLevel {
 }
 
 export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
 	const policyQuery = useQuery({
@@ -49,8 +53,6 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 	const snapshot = policyQuery.data ?? null
 	const policyMutation = useMutation({
 		mutationKey: LOG_POLICY_MUTATION_KEY,
-		// Every write consumes the shared revision. Serializing within this session
-		// lets a queued write observe the cache committed by the preceding one.
 		scope: { id: 'management:logging-policy' },
 		mutationFn: async (command: PolicyCommand): Promise<VersionedPluginLogPolicySnapshot> => {
 			await queryClient.cancelQueries({
@@ -77,7 +79,6 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 			return { ...current, ...updated, overrides }
 		},
 		onSuccess: async (next) => {
-			// A focus refresh may have started during the write. Fence its late cache commit too.
 			await queryClient.cancelQueries({
 				queryKey: managementQueryKeys.loggingPolicy(),
 				exact: true,
@@ -154,7 +155,7 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 		<Stack gap="xs" style={{ minHeight: 0 }}>
 			<Group gap="xs" justify="space-between">
 				<Text size="xs" c="dimmed">
-					当前插件可单独设置级别；默认级别影响所有继承它的插件。
+					{m['logs.policyDescription']({}, opts)}
 				</Text>
 				<Group gap="xs" wrap="nowrap">
 					<Button
@@ -164,7 +165,7 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 						disabled={saving}
 						onClick={() => void policyQuery.refetch()}
 					>
-						刷新
+						{m['common.refresh']({}, opts)}
 					</Button>
 					<Button
 						size="xs"
@@ -173,7 +174,7 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 						disabled={saving || !snapshot}
 						onClick={() => void clearAll()}
 					>
-						重置全部策略
+						{m['logs.policyResetAll']({}, opts)}
 					</Button>
 				</Group>
 			</Group>
@@ -187,33 +188,33 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 			<Stack gap="sm">
 				<Stack gap="xs">
 					<Text size="sm" fw={600}>
-						默认（所有插件）
+						{m['logs.policyDefaultHeading']({}, opts)}
 					</Text>
 					<Select
 						size="sm"
-						aria-label="所有插件默认日志级别"
+						aria-label={m['logs.policyDefaultAria']({}, opts)}
 						value={defaultSelectValue}
 						disabled={saving || !snapshot}
 						onChange={(v) => void setDefaultLevel(v)}
-						data={[{ value: '__off__', label: '关闭 (off)' }, ...LEVEL_OPTIONS]}
+						data={[{ value: '__off__', label: m['logs.policyOff']({}, opts) }, ...LEVEL_OPTIONS]}
 					/>
 				</Stack>
 
 				<Stack gap="xs">
 					<Group gap="xs" justify="space-between" wrap="nowrap">
 						<Text size="sm" fw={600}>
-							当前插件
+							{m['logs.policyPluginHeading']({}, opts)}
 						</Text>
 					</Group>
 					<Select
 						size="sm"
-						aria-label="当前插件日志级别"
+						aria-label={m['logs.policyPluginAria']({}, opts)}
 						value={pluginSelectValue}
 						disabled={saving || !snapshot}
 						onChange={(v) => void setPluginLevel(v)}
 						data={[
-							{ value: '__inherit__', label: '继承默认' },
-							{ value: '__off__', label: '关闭 (off)' },
+							{ value: '__inherit__', label: m['logs.policyInherit']({}, opts) },
+							{ value: '__off__', label: m['logs.policyOff']({}, opts) },
 							...LEVEL_OPTIONS,
 						]}
 					/>
@@ -224,7 +225,7 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 				<Stack gap="xs" style={{ minHeight: 0 }}>
 					<Group gap="xs" justify="space-between" wrap="nowrap">
 						<Text size="sm" fw={600}>
-							已有规则
+							{m['logs.policyExistingRules']({}, opts)}
 						</Text>
 						<Badge variant="light" color="gray">
 							{overrides.length}
@@ -261,7 +262,7 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 											disabled={saving || !snapshot}
 											onClick={() => void deleteRule(r.owner)}
 										>
-											移除
+											{m['common.remove']({}, opts)}
 										</Button>
 									</Group>
 								</Group>
@@ -280,14 +281,16 @@ export function LogPolicyPopover({ owner }: { owner: PluginNodeAddress }) {
 					size="compact-xs"
 					variant="subtle"
 					color={error ? 'red' : 'gray'}
-					aria-label="日志策略"
-					title="设置当前插件和默认日志级别"
+					aria-label={m['logs.policyButtonAria']({}, opts)}
+					title={m['logs.policyButtonTitle']({}, opts)}
 				>
 					{error
-						? '日志策略读取失败'
+						? m['logs.policyFailed']({}, opts)
 						: !snapshot
-							? '日志策略加载中…'
-							: `日志级别 ${effectiveLevel}${currentPlugin === undefined ? ' · 默认' : ''}`}
+							? m['logs.policyLoading']({}, opts)
+							: `${m['logs.policyButtonLevel']({ level: effectiveLevel }, opts)}${
+									currentPlugin === undefined ? m['logs.policyButtonDefaultSuffix']({}, opts) : ''
+								}`}
 				</Button>
 			</Popover.Target>
 			<Popover.Dropdown style={{ maxWidth: 'calc(100vw - 24px)' }}>

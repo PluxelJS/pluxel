@@ -1,8 +1,9 @@
+import { createScriptScope } from '@pluxel/agent-sdk/host'
 import { execFileSync } from 'node:child_process'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import { installOwnerViewService } from '@pluxel/core/host'
-import { createHost, defineHostService } from '@pluxel/host'
-import { Commands } from '@pluxel/services/commands'
+import { plugin, createHost, defineHostService } from '@pluxel/host'
+import { Commands } from '@pluxel/commands/pluxel'
 import { createElysiaHandler, ElysiaApp } from '@pluxel/services/elysia'
 import { servicesPreset } from '@pluxel/services/preset'
 import { expect, it } from 'vitest'
@@ -44,7 +45,7 @@ it('imports the Fetch entry without loading the Node Host, ZenFS or a listener',
 	expect(handlerType).toBe('function')
 })
 
-it('runs a custom service and Management commands with the Workbench disabled', async () => {
+it('runs a custom service and Script governance with the Workbench disabled', async () => {
 	const greeting = defineHostService({
 		name: 'Greeting',
 		provides: [
@@ -61,16 +62,17 @@ it('runs a custom service and Management commands with the Workbench disabled', 
 		{ workbench: false },
 	)
 	await using host = await createHost({
-		plugins: [{ plugin: Greeter, autoStart: true }],
+		plugins: [plugin(Greeter, { autoStart: true })],
 		services: [greeting, ...services.toReversed()],
 	})
 	await host.start()
 	const fetch = createElysiaHandler(host)
 	const response = await fetch(new Request('http://local.test/greeting'))
 	expect(await response.text()).toBe('Hello from Greeter')
-	const list = await host.ctx.service(Commands).execute('plugin.list', {})
-	expect(list.unwrap()).toMatchObject({
-		plugins: [{ address: Greeter.nodeAddress(), lifecycleState: 'running' }],
+	expect(host.ctx.service(Commands).snapshot().descriptors).toEqual([])
+	await using scope = createScriptScope({ ctx: host.ctx })
+	expect(await scope.sdk.plugins.list()).toMatchObject({
+		nodes: [{ address: Greeter.nodeAddress(), lifecycleState: 'running' }],
 	})
 	const session = await fetch(new Request('http://local.test/__pluxel/runtime/session'))
 	expect(session.status).toBe(400)

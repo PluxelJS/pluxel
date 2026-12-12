@@ -117,11 +117,11 @@ if (result.ok) await writeFile('chapter.typ', result.value.source)
 else console.error(result.issues)
 ```
 
-语法错误和超出正文子集的用法分别返回 `INVALID_TYPST` 和 `UNSUPPORTED_SYNTAX`，区间 `[from, to)` 使用 UTF-8 字节偏移。`INVALID_DOCUMENT` 的 `path` 定位候选文档树中的字段。
+语法错误和超出正文子集的用法分别返回 `invalid_typst` 和 `unsupported_syntax`，区间 `[from, to)` 使用 UTF-8 字节偏移。`invalid_document` 的 `path` 定位候选文档树中的字段。
 
 React 页面把解析成功后的 `value.document` 作为 `TypstDocumentEditor` 的 `content`，从 `onChange` 接收富文本草稿。运行时入口是 `@pluxel/plugin-typst/tiptap/document/react`，样式沿用 `@pluxel/plugin-typst/tiptap/style.css`。Node.js 可用 `/tiptap/document` 的 `createTypstDocumentEditor()` 执行无 DOM 编辑，完成后调用 `editor.destroy()`。
 
-正文转换、无 DOM 编辑器与 React 编辑器共用同一套节点、属性和标记。`parseTypstDocument` 在嵌套链接的内层源码范围报告 `UNSUPPORTED_SYNTAX`，包括 Typst 自动识别的裸 URL。外层链接若要显示 URL 文字，可以写成 `#link("https://outer.example")[#text("https://inner.example")]`。
+正文转换、无 DOM 编辑器与 React 编辑器共用同一套节点、属性和标记。`parseTypstDocument` 在嵌套链接的内层源码范围报告 `unsupported_syntax`，包括 Typst 自动识别的裸 URL。外层链接若要显示 URL 文字，可以写成 `#link("https://outer.example")[#text("https://inner.example")]`。
 
 宿主可按需开放本章原生源码。人或 Agent 读取获准章节的 `.typ` 和基线修订，提交修改后走相同的生成与接纳路径。宿主核对章节权限、修订、引用目标与素材，再提交生成的 `.typ`。可公开素材直接使用原文件。需要保护原件时，宿主提供获准的发布版，并用同一批输入产生预览和原生 PDF。PDF 保留编译器生成的文本、矢量内容和链接。 [分章项目书示例](https://github.com/PluxelJS/plugins/blob/9a631b7b5ea0d49edb6290e17d94b111f9c8745b/render/typst/tests/consumer/README.md) · [编译与 PDF 导出](./typst.md)
 

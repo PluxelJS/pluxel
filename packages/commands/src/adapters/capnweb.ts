@@ -1,170 +1,285 @@
-import type { CommandContext, CommandFailure, Command } from '../types'
-import { RpcPromise, RpcStub, RpcTarget, serialize } from 'capnweb'
+import { DEFAULT_MAX_DEPTH, RpcTarget } from 'capnweb'
+import {
+	commandApiMembers,
+	executeCommandApi,
+	type CommandApi,
+	type CommandApiDefinition,
+	type CommandApiDirectory,
+	type CommandApiTree,
+} from '../static-api'
+import type { ReadonlyWire, CommandWire } from '../types'
+import { isCommandResult } from '../internal/result'
+import { assertJsonValue } from '../internal/json'
+import { abortSignalFailure, isSignalError, linkAbortSignals } from '../internal/signal'
+import {
+	CommandNotFoundError,
+	InternalCommandError,
+	OutputEncodingError,
+	PublicationGoneError,
+	type CommandFailure,
+} from '../failures'
+import { assertDataField } from './rpc-schema'
+import { rejected, type CommandDomainFailure } from './failure'
+import { createCommandManifest, manifestFromHashedEntries, type CommandManifest } from './manifest'
 
-type Methods = Readonly<Record<string, Command<any, unknown, any>>>
-type ContextOf<C> = C extends Command<any, unknown, infer Ctx> ? Ctx : never
-type InputOf<C> = C extends Command<infer Input, unknown, any> ? Input : never
-type OutputOf<C> = C extends Command<any, infer Output, any> ? Output : never
-type Intersection<U> = (U extends unknown ? (value: U) => void : never) extends (
-	value: infer I,
-) => void
-	? I
-	: never
-type ContextFor<T extends Methods> = Intersection<ContextOf<T[keyof T]>> & CommandContext
+export const commandDigestHeader = 'X-Pluxel-Command-Digest'
 
-function isReservedDataKey(key: string): boolean {
-	return key in Object.prototype || key === 'toJSON'
+const wireChecks = {
+	maxDepth: DEFAULT_MAX_DEPTH,
+	onKey: (key: string) => assertDataField(key, 'output', true),
 }
 
-/** A Command failure projected without its local-only `cause`. */
-export type CapnwebCommandFailure =
-	| {
-			readonly code: 'INPUT_VALIDATION'
-			readonly message: string
-			readonly issues: Extract<CommandFailure, { code: 'INPUT_VALIDATION' }>['issues']
-	  }
-	| { readonly code: 'REJECTED'; readonly message: string; readonly reason: string }
-	| {
-			readonly code: Exclude<CommandFailure['code'], 'INPUT_VALIDATION' | 'REJECTED'>
-			readonly message: string
-	  }
-
-/** The JSON data result of one generated RPC method. A void success is represented by `null`. */
-export type CapnwebCommandResult<T> =
-	| { readonly ok: true; readonly value: T extends void ? null : T }
-	| { readonly ok: false; readonly error: CapnwebCommandFailure }
-
-type TargetMethods<T extends Methods> = {
-	readonly [K in keyof T]: (input: InputOf<T[K]>) => Promise<CapnwebCommandResult<OutputOf<T[K]>>>
+type RpcCommands<Tree extends CommandApiTree> = RpcTarget & {
+	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
+		? (
+				input: CommandWire<Tree[Key]['input']>,
+			) => Promise<ReadonlyWire<CommandWire<Tree[Key]['output']>>>
+		: Tree[Key] extends CommandApiTree
+			? RpcCommands<Tree[Key]> & Disposable
+			: never
 }
 
-/**
- * Make selected Commands into native Cap'n Web prototype methods. Construct the target with a
- * trusted context; remote callers provide only each method's input.
- */
-export function toCapnweb<const T extends Methods>(
-	methods: T,
-): new (context: ContextFor<T>) => RpcTarget & TargetMethods<T> {
-	if (
-		!methods ||
-		typeof methods !== 'object' ||
-		Array.isArray(methods) ||
-		(Object.getPrototypeOf(methods) !== Object.prototype && Object.getPrototypeOf(methods) !== null)
+export type CapnwebCommandApi<Api extends CommandApi> =
+	Api extends CommandApi<infer Tree> ? RpcCommands<Tree> : never
+
+type CommandErrors<Tree extends CommandApiTree> = {
+	readonly [Key in keyof Tree & string]: Tree[Key] extends CommandApiDefinition
+		? CommandDomainFailure<Tree[Key]>
+		: Tree[Key] extends CommandApiTree
+			? CommandErrors<Tree[Key]>
+			: never
+}
+
+/** Declared domain failures indexed by public command path. */
+export type CapnwebCommandErrors<Api extends CommandApi> =
+	Api extends CommandApi<infer Tree> ? CommandErrors<Tree> : never
+
+export type CommandEndpointMember = {
+	readonly path: readonly string[]
+}
+
+export type CommandSessionOptions<ContextEntry = unknown> = {
+	readonly context?: readonly ContextEntry[]
+	readonly signal?: AbortSignal
+	readonly allow?: (member: CommandEndpointMember) => boolean
+	/** Digest of the manifest visible to this session. */
+	readonly expectedDigest?: string
+	readonly onError?: (error: unknown) => void
+}
+
+export type CommandEndpointOptions<Discovery extends boolean = false> = {
+	readonly discovery?: Discovery
+}
+
+type DiscoveryApi = { describeCommands(): Promise<CommandManifest> }
+
+export type CommandEndpoint<Api extends CommandApi, Discovery extends boolean = false> = {
+	readonly manifest: CommandManifest
+	openSession<ContextEntry>(
+		directory: CommandApiDirectory<ContextEntry>,
+		options?: CommandSessionOptions<NoInfer<ContextEntry>>,
+	): CapnwebCommandApi<Api> & (Discovery extends true ? DiscoveryApi : {}) & Disposable
+}
+
+function unavailable(): Error {
+	return rejected(new CommandNotFoundError({ message: 'Command is unavailable' }))
+}
+
+class Session<ContextEntry> {
+	readonly #controller = new AbortController()
+	readonly #linked
+	readonly signal
+	#visibleDigest?: Promise<string>
+
+	constructor(
+		private readonly directory: CommandApiDirectory<ContextEntry>,
+		private readonly manifest: CommandManifest,
+		private readonly options: CommandSessionOptions<ContextEntry>,
 	) {
-		throw new TypeError("Cap'n Web methods must be an own-property record")
+		this.#linked = linkAbortSignals(this.#controller.signal, options.signal)
+		this.signal = this.#linked.signal!
 	}
-	const contexts = new WeakMap<RpcTarget, ContextFor<T>>()
-	class Target extends RpcTarget {
-		constructor(context: ContextFor<T>) {
+
+	[Symbol.dispose]() {
+		this.#controller.abort()
+		this.#linked.dispose()
+	}
+
+	fault(
+		error: unknown,
+		failure: CommandFailure = new InternalCommandError({ message: 'Command failed' }),
+	) {
+		try {
+			this.options.onError?.(error)
+		} catch {
+			// The diagnostic hook cannot change the public failure.
+		}
+		return rejected(failure)
+	}
+
+	assertOpen(signal: AbortSignal = this.signal) {
+		if (signal.aborted) throw rejected(abortSignalFailure(signal))
+	}
+
+	allows(member: CommandEndpointMember): boolean {
+		try {
+			const { allow } = this.options
+			return allow === undefined || allow(member) === true
+		} catch (error) {
+			throw this.fault(error)
+		}
+	}
+
+	discover(): Promise<CommandManifest> {
+		this.assertOpen()
+		if (!this.options.allow) return Promise.resolve(this.manifest)
+		const visible = this.manifest.commands.filter(({ path }) => this.allows({ path }))
+		if (visible.length === this.manifest.commands.length) return Promise.resolve(this.manifest)
+		return manifestFromHashedEntries(visible)
+	}
+
+	async invoke(
+		member: CommandEndpointMember,
+		command: CommandApiDefinition,
+		input: unknown,
+		signal: AbortSignal,
+	) {
+		this.assertOpen(signal)
+		if (!this.allows(member)) throw unavailable()
+		const { expectedDigest, allow, context } = this.options
+		if (expectedDigest !== undefined) {
+			const visibleDigest = allow
+				? await (this.#visibleDigest ??= this.discover()
+						.then(({ digest }) => digest)
+						.catch((error) => {
+							this.#visibleDigest = undefined
+							throw error
+						}))
+				: this.manifest.digest
+			this.assertOpen(signal)
+			if (allow && !this.allows(member)) throw unavailable()
+			if (visibleDigest !== expectedDigest)
+				throw rejected(
+					new PublicationGoneError({
+						message: 'Command contract digest does not match this deployment',
+						expectedDigest: visibleDigest,
+					}),
+				)
+		}
+
+		let result
+		try {
+			result = await this.directory[executeCommandApi](
+				command,
+				input,
+				context === undefined ? { signal } : { signal, context },
+			)
+			if (!isCommandResult(result)) throw new TypeError('Command returned an invalid Result')
+		} catch (error) {
+			if (isSignalError(signal, error)) throw rejected(abortSignalFailure(signal))
+			throw this.fault(error)
+		}
+		if (result.isErr()) {
+			let error: Error
+			try {
+				error = rejected(result.error)
+			} catch (cause) {
+				throw this.fault(
+					cause,
+					new OutputEncodingError({
+						message: 'Command failure cannot be delivered over Cap’n Web',
+					}),
+				)
+			}
+			throw error
+		}
+		try {
+			assertJsonValue(result.value, wireChecks)
+		} catch (cause) {
+			throw this.fault(
+				cause,
+				new OutputEncodingError({ message: 'Command output cannot be delivered over Cap’n Web' }),
+			)
+		}
+		return result.value
+	}
+}
+
+/** Compile the static contract once and open a disposable target per authenticated session. */
+export async function createCommandEndpoint<
+	Api extends CommandApi,
+	const Discovery extends boolean = false,
+>(api: Api, options?: CommandEndpointOptions<Discovery>): Promise<CommandEndpoint<Api, Discovery>> {
+	const discover = options?.discovery === true
+	const manifest = await createCommandManifest(api)
+	type TargetState = { readonly session: Session<unknown>; readonly signal: AbortSignal }
+	const targets = new WeakMap<RpcTarget, TargetState>()
+	class Root extends RpcTarget {
+		constructor(session: Session<unknown>) {
 			super()
-			contexts.set(this, context)
+			targets.set(this, { session, signal: session.signal })
+		}
+		[Symbol.dispose]() {
+			targets.get(this)!.session[Symbol.dispose]()
+		}
+	}
+	class DiscoveryRoot extends Root {
+		describeCommands() {
+			return targets.get(this)!.session.discover()
 		}
 	}
 
-	for (const name of Reflect.ownKeys(methods)) {
-		if (typeof name !== 'string') throw new TypeError("Cap'n Web method names must be strings")
-		const property = Object.getOwnPropertyDescriptor(methods, name)!
-		if (!property.enumerable || !('value' in property)) {
-			throw new TypeError(`Invalid Cap'n Web command method: ${name}`)
-		}
-		const command = property.value as Command<any, unknown, any>
-		if (
-			!name ||
-			name === 'constructor' ||
-			name === 'toJSON' ||
-			name in RpcStub.prototype ||
-			name in RpcPromise.prototype ||
-			name in Target.prototype ||
-			!command ||
-			typeof command.execute !== 'function'
-		) {
-			throw new TypeError(`Invalid Cap'n Web command method: ${name}`)
-		}
-		assertInputFields(command.descriptor.inputSchema)
-		const execute = command.execute.bind(command)
-		Object.defineProperty(Target.prototype, name, {
-			value: async function (this: RpcTarget, input: unknown) {
-				const result = await execute(input, contexts.get(this)!)
-				try {
-					const projected = result.isErr()
-						? { ok: false, error: publicFailure(result.error) }
-						: { ok: true, value: strictJson(result.value === undefined ? null : result.value) }
-					serialize(projected)
-					return projected
-				} catch {
-					return {
-						ok: false,
-						error: { code: 'OUTPUT_ENCODING', message: 'Command output is not JSON' },
-					}
+	function installMembers(
+		prototype: RpcTarget,
+		members: CommandApi[typeof commandApiMembers],
+		depth: number,
+	): void {
+		for (const [key, children] of Map.groupBy(members, ({ path }) => path[depth]!)) {
+			const { path, command } = children[0]!
+			if (path.length === depth + 1) {
+				const member = Object.freeze({ path })
+				Object.defineProperty(prototype, key, {
+					value(this: RpcTarget, input: unknown) {
+						const { session, signal } = targets.get(this)!
+						return session.invoke(member, command, input, signal)
+					},
+				})
+				continue
+			}
+
+			class Group extends RpcTarget {
+				readonly #controller = new AbortController()
+
+				constructor({ session, signal }: TargetState) {
+					super()
+					session.assertOpen(signal)
+					targets.set(this, {
+						session,
+						signal: AbortSignal.any([signal, this.#controller.signal]),
+					})
 				}
-			},
-			configurable: false,
-			enumerable: false,
-			writable: false,
-		})
-	}
-	return Target as new (context: ContextFor<T>) => RpcTarget & TargetMethods<T>
-}
-
-function assertInputFields(schema: unknown, visited = new WeakSet<object>()): void {
-	if (!schema || typeof schema !== 'object' || visited.has(schema)) return
-	visited.add(schema)
-	if (Array.isArray(schema)) {
-		for (const item of schema) assertInputFields(item, visited)
-		return
-	}
-	const node = schema as Record<string, unknown>
-	if (node.type === 'object' && node.properties && typeof node.properties === 'object') {
-		for (const name of Object.keys(node.properties)) {
-			if (isReservedDataKey(name)) {
-				throw new TypeError(`Cap'n Web cannot preserve Command input field: ${name}`)
+				[Symbol.dispose]() {
+					this.#controller.abort()
+				}
 			}
-		}
-	}
-	for (const value of Object.values(node)) assertInputFields(value, visited)
-}
-
-function publicFailure(failure: CommandFailure): CapnwebCommandFailure {
-	if (failure.code === 'INPUT_VALIDATION') {
-		return { code: failure.code, message: failure.message, issues: strictJson(failure.issues) }
-	}
-	if (failure.code === 'REJECTED') {
-		return { code: failure.code, message: failure.message, reason: failure.reason }
-	}
-	return { code: failure.code, message: failure.message }
-}
-
-/** Copy only plain JSON data, rejecting silent JSON.stringify coercions and accessors. */
-function strictJson<T>(value: T, ancestors = new WeakSet<object>()): T {
-	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-	if (typeof value === 'number' && Number.isFinite(value)) return value
-	if (typeof value !== 'object' || ancestors.has(value)) throw new TypeError('Not JSON data')
-	const array = Array.isArray(value)
-	if (!array && Object.getPrototypeOf(value) !== Object.prototype)
-		throw new TypeError('Not JSON data')
-	ancestors.add(value)
-	try {
-		const copy: Record<string, unknown> | unknown[] = array ? [] : {}
-		const keys = Reflect.ownKeys(value)
-		for (const key of keys) {
-			if (array && key === 'length') continue
-			if (typeof key !== 'string') throw new TypeError('Not JSON data')
-			if (isReservedDataKey(key)) throw new TypeError("Cap'n Web does not preserve this key")
-			if (array && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= (value as unknown[]).length)) {
-				throw new TypeError('Not JSON data')
-			}
-			const property = Object.getOwnPropertyDescriptor(value, key)!
-			if (!property.enumerable || !('value' in property)) throw new TypeError('Not JSON data')
-			Object.defineProperty(copy, key, {
-				value: strictJson(property.value, ancestors),
-				enumerable: true,
-				configurable: true,
-				writable: true,
+			installMembers(Group.prototype, children, depth + 1)
+			Object.defineProperty(prototype, key, {
+				get(this: RpcTarget) {
+					return new Group(targets.get(this)!)
+				},
 			})
 		}
-		if (array && copy.length !== value.length) throw new TypeError('Not JSON data')
-		return copy as T
-	} finally {
-		ancestors.delete(value)
 	}
+	installMembers(Root.prototype, api[commandApiMembers], 0)
+	return Object.freeze({
+		manifest,
+		openSession<ContextEntry>(
+			directory: CommandApiDirectory<ContextEntry>,
+			sessionOptions: CommandSessionOptions<NoInfer<ContextEntry>> = {},
+		) {
+			const session = new Session(directory, manifest, { ...sessionOptions })
+			const target = discover ? new DiscoveryRoot(session) : new Root(session)
+			return target as unknown as ReturnType<CommandEndpoint<Api, Discovery>['openSession']>
+		},
+	})
 }

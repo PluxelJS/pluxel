@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import { CatalogTooltip } from '../../components/CatalogTooltip'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { ActionIcon, Box, Collapse, Flex, Group, Stack, Text } from '@mantine/core'
@@ -11,10 +12,11 @@ import {
 	type MouseEvent,
 	type ReactNode,
 } from 'react'
+import { useOptionalAppLocale } from '../../../../frames/AppLocaleProvider'
 import type { GroupConfig } from '../types'
 import type { RowDensity } from '../constants'
 import { DroppableContainer } from './DroppableContainer'
-import { SortableRow, type RowMeta } from './SortableRow'
+import { SortableRow, type PluginQuickAction, type RowMeta } from './SortableRow'
 
 type Props = {
 	g: GroupConfig
@@ -26,6 +28,8 @@ type Props = {
 	activeSet: Set<string>
 	focusedId: string | null
 	onSelect: (e: MouseEvent, id: string, mode?: 'click' | 'context' | 'toggle') => void
+	onQuickAction?: (pid: string, action: PluginQuickAction) => void
+	busyIds?: ReadonlySet<string>
 	LinkComp?: ComponentType<
 		{
 			to: string
@@ -55,6 +59,8 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 		activeSet,
 		focusedId,
 		onSelect,
+		onQuickAction,
+		busyIds,
 		LinkComp,
 		sortableId,
 		droppableId,
@@ -81,7 +87,16 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 		}),
 		[visibleIds, runningSet],
 	)
-	const collapseLabel = isCollapsed ? '展开分组' : '折叠分组'
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const collapseLabel = isCollapsed
+		? m['catalog.expandGroup']({}, opts)
+		: m['catalog.collapseGroup']({}, opts)
+	const unnamedGroup = m['catalog.unnamedGroup']({}, { locale })
+	const groupStatLabel = m['catalog.runningTotal'](
+		{ running: stat.running, total: stat.total },
+		{ locale },
+	)
 
 	return (
 		<Box
@@ -94,17 +109,49 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 				padding: '6px 0 0',
 			}}
 			role="group"
-			aria-label={`分组 ${g.name || '未命名'}`}
+			aria-label={m['catalog.groupAriaLabel'](
+				{ name: g.name || m['catalog.unnamed']({}, opts) },
+				opts,
+			)}
 		>
 			<Flex
 				align="center"
 				gap={2}
 				justify="space-between"
-				style={{ minWidth: 0, paddingInline: '10px 4px' }}
+				style={{ minWidth: 0, paddingInline: '6px 4px' }}
 			>
-				<Group gap={4} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+				<button
+					type="button"
+					onClick={toggleCollapse}
+					aria-expanded={!isCollapsed}
+					aria-label={`${collapseLabel} ${g.name || unnamedGroup}`}
+					style={{
+						display: 'flex',
+						alignItems: 'center',
+						gap: 4,
+						flex: 1,
+						minWidth: 0,
+						padding: '2px 4px',
+						border: 0,
+						background: 'transparent',
+						cursor: 'pointer',
+						textAlign: 'left',
+						color: 'inherit',
+						borderRadius: 'var(--mantine-radius-xs)',
+					}}
+				>
+					<span
+						aria-hidden
+						style={{
+							display: 'inline-flex',
+							flexShrink: 0,
+							color: 'var(--mantine-color-dimmed)',
+						}}
+					>
+						{isCollapsed ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}
+					</span>
 					<Box style={{ minWidth: 0, flex: 1 }}>
-						<CatalogTooltip label={g.name || '未命名分组'} withinPortal withArrow>
+						<CatalogTooltip label={g.name || unnamedGroup} withinPortal withArrow>
 							<Text
 								fw={600}
 								size="xs"
@@ -115,50 +162,35 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 									color: 'var(--mantine-color-text)',
 								}}
 							>
-								{g.name || '未命名分组'}
+								{g.name || unnamedGroup}
 							</Text>
 						</CatalogTooltip>
 					</Box>
-					<CatalogTooltip
-						label={`运行中 ${stat.running} / 共 ${stat.total} 个插件`}
-						withinPortal
-						withArrow
-					>
+					<CatalogTooltip label={groupStatLabel} withinPortal withArrow>
 						<Text
 							component="span"
 							size="xs"
 							c="dimmed"
 							style={{ flexShrink: 0 }}
-							aria-label={`运行中 ${stat.running} / 共 ${stat.total} 个插件`}
+							aria-label={groupStatLabel}
 						>
 							{stat.total}
 						</Text>
 					</CatalogTooltip>
-				</Group>
+				</button>
 
 				<Group gap={2} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-					<CatalogTooltip label={collapseLabel} withinPortal withArrow>
-						<ActionIcon
-							size="xs"
-							variant="subtle"
-							aria-label={collapseLabel}
-							onClick={toggleCollapse}
-							style={{ flexShrink: 0 }}
-						>
-							{isCollapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-						</ActionIcon>
-					</CatalogTooltip>
-
 					<CatalogTooltip
-						label={locked ? '云端同步中' : '拖拽分组'}
+						label={
+							locked ? m['catalog.syncing']({}, { locale }) : m['catalog.dragGroup']({}, { locale })
+						}
 						withinPortal
-
 						withArrow
 					>
 						<ActionIcon
 							size="xs"
 							variant="subtle"
-							aria-label="拖拽分组"
+							aria-label={m['catalog.dragGroup']({}, { locale })}
 							data-drag-handle
 							style={{
 								width: 22,
@@ -171,7 +203,7 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 							{...attributes}
 							disabled={locked}
 						>
-							<IconGripVertical size={16} />
+							<IconGripVertical size={15} />
 						</ActionIcon>
 					</CatalogTooltip>
 				</Group>
@@ -187,7 +219,13 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 						items={visibleIds.map((id) => getItemSortableId(id))}
 						strategy={verticalListSortingStrategy}
 					>
-						<Stack gap={0} mt={6} align="stretch" role="list" aria-label="插件列表">
+						<Stack
+							gap={0}
+							mt={6}
+							align="stretch"
+							role="list"
+							aria-label={m['catalog.pluginList']({}, { locale })}
+						>
 							{visibleIds.map((id) => (
 								<SortableRow
 									key={id}
@@ -198,6 +236,8 @@ export const GroupCard = memo(function GroupCard(props: Props) {
 									desiredRunning={desiredRunningSet.has(id)}
 									selected={selectedSet.has(id)}
 									active={activeSet.has(id)}
+									onQuickAction={onQuickAction}
+									quickBusy={busyIds?.has(id)}
 									focused={focusedId === id}
 									onSelect={onSelect}
 									LinkComp={LinkComp}

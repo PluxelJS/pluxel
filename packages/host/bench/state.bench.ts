@@ -2,8 +2,8 @@ import type { PluginDefinitionAddress, PluginNodeAddress } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { test } from 'vitest'
 import { createPluginCatalogSnapshot, reconcilePluginGraph } from '../src/internal'
-import { applyHostStatePatch, hostStatePatch } from '../src/state'
-import type { HostStateSnapshot } from '../src/policy'
+import { applyHostGraphPolicyPatch, hostGraphPolicyPatch } from '../src/state'
+import type { HostGraphPolicySnapshot } from '../src/policy'
 
 const definition = (name: string): PluginDefinitionAddress => ({
 	entry: { kind: 'package-root', packageName: `@bench/${name}` },
@@ -40,21 +40,21 @@ const consumers: PluginNodeAddress[] = Array.from({ length: consumerCount }, (_,
 	variant: 'fork',
 	forkId: `consumer-${index}`,
 }))
-const state: HostStateSnapshot = Object.freeze({
+const state: HostGraphPolicySnapshot = Object.freeze({
 	autoStart: Object.freeze([...consumers]),
 	forks: Object.freeze([]),
 	providerDefaults: Object.freeze([]),
 	dependencyOverrides: Object.freeze(
-		consumers.map((consumerAddress) =>
+		consumers.map((consumer) =>
 			Object.freeze({
-				consumerAddress,
-				requirementAddress: Requirement,
-				providerAddress: provider,
+				consumer,
+				requirement: Requirement,
+				provider: provider,
 			}),
 		),
 	),
 })
-const removal = hostStatePatch(
+const removal = hostGraphPolicyPatch(
 	...consumers.slice(0, removalCount).map((node) => ({
 		type: 'remove-node-policy' as const,
 		node,
@@ -62,11 +62,11 @@ const removal = hostStatePatch(
 )
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
-test('HostState indexed mutation', async ({ bench }) => {
+test('Host graph policy indexed mutation', async ({ bench }) => {
 	await bench('remove 1,000 consumers from 5,000 overrides', () => {
-		const next = applyHostStatePatch(state, removal)
+		const next = applyHostGraphPolicyPatch(state, removal)
 		if (next.dependencyOverrides.length !== consumerCount - removalCount) {
-			throw new Error('HostState benchmark produced an invalid result')
+			throw new Error('Host graph policy benchmark produced an invalid result')
 		}
 	}).run({ iterations: 5, warmupIterations: 1 })
 })
@@ -74,7 +74,7 @@ test('HostState indexed mutation', async ({ bench }) => {
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('stopped durable fork projection', async ({ bench }) => {
 	const projections = forkProjectionSizes.map((size) => {
-		const runtimeState: HostStateSnapshot = Object.freeze({
+		const graphPolicy: HostGraphPolicySnapshot = Object.freeze({
 			autoStart: Object.freeze([]),
 			forks: Object.freeze(
 				Array.from({ length: size }, (_, index) =>
@@ -92,8 +92,8 @@ test('stopped durable fork projection', async ({ bench }) => {
 		return bench(`project ${size} stopped durable fork${size === 1 ? '' : 's'} without Core operations`, () => {
 			const plan = reconcilePluginGraph({
 				catalog: forkProjectionCatalog,
-				runtimeState,
-				runtimeStateRevision: 1,
+				graphPolicy,
+				policyRevision: 1,
 			})
 			if (
 				plan.coreOperations.length > 0 ||

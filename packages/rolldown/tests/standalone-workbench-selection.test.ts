@@ -89,8 +89,8 @@ async function buildApplication(root: string): Promise<void> {
 		'build.mts',
 		`
 import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}
-import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}
-await build({ cwd: ${JSON.stringify(root)}, entry: 'app.ts', minify: true, plugins: [pluxel({ delivery: 'standalone', variant: 'workbench', lint: false })], config: false })
+import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
+await build({ cwd: ${JSON.stringify(root)}, entry: 'app.ts', minify: true, plugins: [pluxelApplication({ delivery: 'standalone', variant: 'workbench' })], config: false })
 `,
 	)
 	const built = await exec(
@@ -111,7 +111,11 @@ async function assertRuntimeCatalog(root: string, names: readonly string[]): Pro
 import assert from 'node:assert/strict'
 const application = await import(${JSON.stringify(pathToFileURL(join(root, 'dist/app.mjs')).href)})
 try {
- assert.deepEqual(globalThis.__selectionHost.catalog().entries.map(entry => entry.address.exportName).sort(), ${JSON.stringify(names)})
+ const host = globalThis.__selectionHost
+ const expected = ${JSON.stringify(names)}
+ assert.deepEqual(host.catalog().entries.map(entry => entry.address.exportName).sort(), expected)
+ const { statuses } = await host.status()
+ assert.deepEqual(statuses.filter(node => node.lifecycleState === 'running').map(node => node.rootExportName).sort(), expected)
 } finally { await application.stop() }
 console.log('SELECTION_RUNTIME_CLOSED')
 `,
@@ -135,14 +139,14 @@ it.each([
 				root,
 				'app.ts',
 				`
-import { defineHostApplication } from '@pluxel/host'
+import { defineHostApplication, plugin } from '@pluxel/host'
 import { servicesPreset } from '@pluxel/services/preset'
 ${selected ? "import { VaultAdminPlugin } from '@pluxel/services/plugins'" : ''}
 export default defineHostApplication(async startup => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
  return {
   name: 'services-selection',
-  plugins: ${selected ? '[{plugin:VaultAdminPlugin}]' : '[]'},
+  plugins: ${selected ? '[plugin(VaultAdminPlugin, { autoStart: true })]' : '[]'},
   services: await servicesPreset(startup),
   coreConfig: { vault: { backend: 'bindings' } },
   prepare: ({ host }) => { globalThis.__selectionHost = host },
@@ -227,11 +231,11 @@ export class UnselectedPlugin extends BasePlugin {
 			root,
 			'app.ts',
 			`
-import { defineHostApplication } from '@pluxel/host'
+import { plugin, defineHostApplication } from '@pluxel/host'
 import { SelectedPlugin } from './owners.ts'
 export default defineHostApplication(() => {
  process.stdout.write('SELECTION_FACTORY_EVALUATED\\n')
- return { plugins: [{ plugin: SelectedPlugin }], prepare: ({ host }) => { globalThis.__selectionHost = host } }
+ return { plugins: [plugin(SelectedPlugin, {  autoStart: true })], prepare: ({ host }) => { globalThis.__selectionHost = host } }
 })
 `,
 		)

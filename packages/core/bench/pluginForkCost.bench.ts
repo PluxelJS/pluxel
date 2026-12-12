@@ -33,7 +33,6 @@ const definition = Object.freeze({
 let constructedGenerations = 0
 
 // The benchmark uses imperative lowering because Node's strip-only runner cannot parse decorators.
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class ForkCostProviderV1 extends BasePlugin {
 	readonly ownedState = new Uint8Array(providerStateBytes)
 
@@ -43,7 +42,6 @@ class ForkCostProviderV1 extends BasePlugin {
 	}
 }
 
-// oxlint-disable-next-line pluxel/plugin-base-class-requires-plugin-registration
 class ForkCostProviderV2 extends BasePlugin {
 	readonly ownedState = new Uint8Array(providerStateBytes)
 

@@ -1,10 +1,11 @@
 import { BasePlugin, Plugin } from '@pluxel/core'
-import { createHost, type HostDocumentStorage } from '@pluxel/host'
+import { plugin, createHost, type HostDocumentStorage } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import { expect, it } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
 
 let duringStart: (() => Promise<void>) | undefined
 
@@ -24,8 +25,8 @@ const stop = { address, command: 'stop' } as const
 
 async function launch(storage?: HostDocumentStorage) {
 	const host = await createHost({
-		plugins: [{ plugin: Publisher }, { plugin: Subscriber }],
-		policy: { document: storage ? { storage: () => storage } : false },
+		plugins: [plugin(Publisher), plugin(Subscriber)],
+		document: storage ? { storage: () => storage } : false,
 		services: [managementAccess(), management()],
 	})
 	try {
@@ -165,7 +166,7 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 	await using host = await createHost({
 		plugins: [],
 		services: [managementAccess(), management()],
-		policy: { document: false },
+		document: false,
 	})
 	await host.updateCatalog([Publisher, Subscriber])
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -188,7 +189,7 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 
 it('can start a plugin while its presentation extension fails', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: Publisher }],
+		plugins: [plugin(Publisher)],
 		services: [
 			managementAccess(),
 			management({
@@ -199,7 +200,7 @@ it('can start a plugin while its presentation extension fails', async () => {
 				},
 			}),
 		],
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))

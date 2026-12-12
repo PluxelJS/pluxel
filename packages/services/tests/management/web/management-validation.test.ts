@@ -51,7 +51,7 @@ const fork = { definition, variant: 'fork', forkId: 'east' } as const
 
 const report = {
 	catalogRevision: 3,
-	runtimeStateRevision: 5,
+	policyRevision: 5,
 	reconciliation: [],
 	core: { status: 'unchanged' },
 	persistence: { status: 'unchanged' },
@@ -90,7 +90,7 @@ const section = {
 const catalog = {
 	plugins: [plugin],
 	sections: [section],
-	statePolicy: { ...catalogPolicy, readonly: false, managedRevision: 'policy:test:0' },
+	policy: { ...catalogPolicy, readonly: false, managedRevision: 'policy:test:0' },
 	summary: { total: 1, running: 0, stopped: 1, autoStart: 1 },
 }
 
@@ -108,7 +108,17 @@ describe('management protocol validation', () => {
 	})
 
 	it('validates config write policy without invoking accessors', () => {
-		expect(parseConfigState({ readonly: true })).toEqual({ readonly: true })
+		expect(
+			parseConfigState({
+				readonly: true,
+				managedRevision: 'config:1',
+				document: { state: 'session' },
+			}),
+		).toEqual({
+			readonly: true,
+			managedRevision: 'config:1',
+			document: { state: 'session' },
+		})
 		const getter = vi.fn(() => false)
 		const borrowed = Object.defineProperty({}, 'readonly', { enumerable: true, get: getter })
 		expect(() => parseConfigState(borrowed)).toThrow(/data property/)
@@ -249,7 +259,7 @@ describe('management protocol validation', () => {
 	})
 
 	it('requires exact, non-duplicate policy targets and matching modes', () => {
-		const { statePolicy } = catalog
+		const { policy } = catalog
 		const choice = {
 			target: { field: 'autoStart', node: address },
 			mode: 'declared-first',
@@ -259,18 +269,16 @@ describe('management protocol validation', () => {
 		expect(
 			parsePluginCatalogSnapshot({
 				...catalog,
-				statePolicy: { ...statePolicy, selections: [choice] },
-			}).statePolicy.selections,
+				policy: { ...policy, selections: [choice] },
+			}).policy.selections,
 		).toEqual([choice])
 		for (const invalid of [
-			{ ...statePolicy, mode: 'readwrite' },
-			{ ...statePolicy, selections: [choice, choice] },
-			{ ...statePolicy, selections: [{ ...choice, mode: 'saved-first' }] },
-			{ ...statePolicy, selections: [{ ...choice, target: { ...choice.target, field: 'forks' } }] },
+			{ ...policy, mode: 'readwrite' },
+			{ ...policy, selections: [choice, choice] },
+			{ ...policy, selections: [{ ...choice, mode: 'saved-first' }] },
+			{ ...policy, selections: [{ ...choice, target: { ...choice.target, field: 'forks' } }] },
 		]) {
-			expect(() => parsePluginCatalogSnapshot({ ...catalog, statePolicy: invalid })).toThrow(
-				/statePolicy/,
-			)
+			expect(() => parsePluginCatalogSnapshot({ ...catalog, policy: invalid })).toThrow(/policy/)
 		}
 	})
 
@@ -303,6 +311,7 @@ describe('management protocol validation', () => {
 			effectiveInput: {},
 			sources: [] as const,
 			shadowedPaths: [] as const,
+			secrets: [] as const,
 			managedRevision: 'test:config:0',
 			application: 'applied',
 			desiredRevision: 0,
@@ -334,6 +343,7 @@ describe('management protocol validation', () => {
 				effectiveInput: {},
 				sources: [] as const,
 				shadowedPaths: [] as const,
+				secrets: [],
 				managedRevision: 'test:config:0',
 				application: 'applied',
 				desiredRevision: 0,
@@ -391,15 +401,16 @@ describe("management Cap'n Web DTO validation", () => {
 		).toBe(true)
 
 		const vault = {
+			backend: 'encrypted',
+			writable: true,
 			present: true,
 			unlocked: true,
 			unlockedBy: 'host',
 			deploy: { env: 'PLUXEL_VAULT_DEPLOY_IDENTITY', identityPresent: false, recipients: [] },
 			hostIdentityPresent: true,
-			namespaces: [{ namespace: 'fixture', kvKeys: 1, blobs: 3 }],
 		} as const
 		const overview = parseSecurityOverview({
-			adminAccess: {
+			managementAccess: {
 				policy: 'provider-or-local-recovery',
 				provider: null,
 			},
@@ -411,7 +422,7 @@ describe("management Cap'n Web DTO validation", () => {
 		)
 		expect(
 			parseSecurityOverview({
-				adminAccess: {
+				managementAccess: {
 					policy: 'provider-or-local-recovery',
 					provider: {
 						id: '@pluxel/plugin-auth',

@@ -1,13 +1,35 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BasePlugin, Plugin, PluginPart, type PluginNodeAddress } from '@pluxel/core'
-import { PLUGIN_LOWERING_ABI_VERSION } from '@pluxel/core/toolchain'
-import { SuperJSON } from 'superjson'
+import {
+	formatPluginNodeReference,
+	BasePlugin,
+	Plugin,
+	PluginPart,
+	secret,
+	type CompositeConfigSchema,
+	type PluginNodeAddress,
+} from '@pluxel/core'
+import {
+	CONFIG_SCHEMA,
+	PLUGIN_LOWERING_ABI_VERSION,
+	__setPluginDefinition,
+	__setPluginConfig,
+} from '@pluxel/core/toolchain'
+import { requirePluginService } from '@pluxel/core/internal'
+
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
-import { createHost, envBinding, fileBinding, resolveHostApplication } from '../../src/index'
+import {
+	plugin,
+	createHost,
+	fromEnv,
+	fromFile,
+	fromSecret,
+	resolveHostApplication,
+} from '../../src/index'
 import { createResolvedHost } from '../../src/host'
+import { shadowedConfigPaths } from '../../src/config-store'
 import { createDocumentStorage } from '../support/document-storage'
 import { renderPluginDescriptors } from '../../src/control-manifest'
 import { runNodeModule } from '../support/node'
@@ -26,6 +48,44 @@ class DeploymentOwner extends BasePlugin {
 	readonly config = this.configs.use(DeploymentConfig)
 }
 
+it('reports saved paths shadowed by exact declarations or atomic ancestors', () => {
+	const saved = {
+		branch: { overlap: 1, savedOnly: 2 },
+		array: { nested: 1 },
+		nil: { nested: 1 },
+		empty: {},
+		open: { savedOnly: 1 },
+		literal: { 'a.b': 1, toString: 2 },
+	}
+	const declared: Record<string, unknown> = {
+		branch: { overlap: 3 },
+		array: [],
+		nil: null,
+		empty: { child: 1 },
+		open: {},
+		literal: { 'a.b': 3 },
+	}
+	expect(shadowedConfigPaths(saved, declared, 'declared-first')).toEqual([
+		['branch', 'overlap'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['literal', 'a.b'],
+	])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-only')).toEqual([
+		['branch', 'overlap'],
+		['branch', 'savedOnly'],
+		['array', 'nested'],
+		['nil', 'nested'],
+		['empty'],
+		['open', 'savedOnly'],
+		['literal', 'a.b'],
+		['literal', 'toString'],
+	])
+	expect(shadowedConfigPaths(saved, declared, 'saved-first')).toEqual([])
+	expect(shadowedConfigPaths(saved, undefined, 'declared-first')).toEqual([])
+})
+
 it('reads all four config layers at a deployed fork and falls back to environment on reset', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-config-layers-'))
 	try {
@@ -38,37 +98,30 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 		)
 		const owner = DeploymentOwner.nodeAddress('deployment')
 		const storage = createDocumentStorage()
-		const document = SuperJSON.stringify({
-			version: 4,
-			plugins: [{ owner, config: { value: 'saved', savedOnly: 'from-saved' } }],
+		const document = JSON.stringify({
+			version: 1,
+			pluginNodes: {
+				[formatPluginNodeReference(owner)]: { config: { value: 'saved', savedOnly: 'from-saved' } },
+			},
 		})
-		await storage.put('config.json', document)
+		await storage.put('pluxel.yaml', document)
 		const resolved = await resolveHostApplication(
 			() => ({
 				plugins: [
-					{
-						plugin: DeploymentOwner,
+					plugin(DeploymentOwner, {
 						forks: {
 							deployment: {
-								config: { value: 'code', codeOnly: 'from-code' },
+								config: [
+									{ value: 'code', codeOnly: 'from-code' },
+									fromFile('deployment.json'),
+									{ value: fromEnv('VALUE'), envOnly: fromEnv('ENV_ONLY') },
+								],
 								configMode: 'saved-first',
-								fileBindings: [
-									fileBinding({ config: { schema: DeploymentConfig, path: 'deployment.json' } }),
-								],
-								envBindings: [
-									envBinding({
-										config: {
-											schema: DeploymentConfig,
-											mapping: { value: 'VALUE', envOnly: 'ENV_ONLY' },
-										},
-									}),
-								],
 							},
 						},
-					},
+					}),
 				],
-				policy: { document: false },
-				config: { document: { storage: () => storage } },
+				document: { storage: () => storage },
 			}),
 			{ root, mode: 'test', env: { VALUE: 'environment', ENV_ONLY: 'from-env' }, bindings: {} },
 		)
@@ -87,7 +140,7 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 				savedOnly: 'from-saved',
 			},
 		})
-		expect(await storage.getText('config.json')).toBe(document)
+		expect(await storage.getText('pluxel.yaml')).toBe(document)
 		if (result.ok === false) throw new Error(result.message)
 		await expect(
 			host.config.reset(owner, [['value']], { expectedManagedRevision: result.managedRevision }),
@@ -105,15 +158,27 @@ it('reads all four config layers at a deployed fork and falls back to environmen
 	}
 })
 
-const PartConfig = v.object({ value: v.string(), retained: v.optional(v.number()) })
+const PartConfig = v.object({
+	value: v.string(),
+	retained: v.optional(v.number()),
+	token: v.optional(secret(v.string())),
+})
 const RootConfig = v.object({ title: v.optional(v.string(), 'schema-default') })
 
 class ConfiguredPart extends PluginPart<PartOwner> {
+	declare static readonly [CONFIG_SCHEMA]: typeof PartConfig
 	readonly config = this.configs.use(PartConfig)
+	getConfig() {
+		return this.configs.get(this.config)
+	}
 }
 
 @Plugin({ forkable: true })
 class PartOwner extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: CompositeConfigSchema<
+		typeof RootConfig,
+		{ part: typeof ConfiguredPart }
+	>
 	readonly part = this.parts.use(ConfiguredPart)
 	readonly config = this.configs.use(RootConfig)
 }
@@ -123,19 +188,20 @@ it('selects and validates Part subtrees within each default or fork owner record
 	const fork = PartOwner.nodeAddress('tenant')
 	const storage = createDocumentStorage()
 	await storage.put(
-		'config.json',
-		SuperJSON.stringify({
-			version: 4,
-			plugins: [owner, fork].map((node) => ({
-				owner: node,
-				config: { part: { value: 'saved', retained: 7 } },
-			})),
+		'pluxel.yaml',
+		JSON.stringify({
+			version: 1,
+			pluginNodes: Object.fromEntries(
+				[owner, fork].map((node) => [
+					formatPluginNodeReference(node),
+					{ config: { part: { value: 'saved', retained: 7 } } },
+				]),
+			),
 		}),
 	)
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: PartOwner,
+			plugin(PartOwner, {
 				config: { part: { value: 'declared-default' } },
 				forks: {
 					tenant: {
@@ -143,14 +209,9 @@ it('selects and validates Part subtrees within each default or fork owner record
 						configMode: 'saved-first',
 					},
 				},
-			},
+			}),
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: { storage: () => storage },
-		},
+		document: { storage: () => storage },
 	})
 	await host.startNode(owner)
 	await host.startNode(fork)
@@ -231,7 +292,7 @@ it('applies global and exact-node modes to a later directory publication with mu
 	await writeFile(
 		join(root, 'package/index.mjs'),
 		`import { BasePlugin, Plugin } from '@pluxel/core';
-import { __setPluginDefinition, __setPluginConfig } from '@pluxel/core/toolchain';
+import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
 import * as v from 'valibot';
 globalThis.configLayerModuleLoads = (globalThis.configLayerModuleLoads ?? 0) + 1;
 const schema = v.object({value:v.string()});
@@ -257,19 +318,19 @@ export default ({bindings}) => ({
   }},
   {definition:Separate.address(),configMode:'declared-only',config:{value:'declared-separate'}}
  ],
- config:{mode:'saved-first',document:{storage:()=>bindings.storage}},
- policy:{document:false,modes:{autoStart:'declared-only'}}
+ document:{storage:()=>bindings.storage}, config:{mode:'saved-first'},
+ policy:{modes:{autoStart:'declared-only'}}
 });`,
 	)
 	const result = await runNodeModule(
 		`
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
-import {SuperJSON} from 'superjson';
-const {runHostApplication,createHost}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
+import {formatPluginNodeReference} from '@pluxel/core';
+const {runHostApplication,createHost,plugin}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const {requirePluginService}=await import('@pluxel/core/internal');
 const root=${JSON.stringify(root)},nodes=${JSON.stringify(nodes)};
-const document=SuperJSON.stringify({version:4,plugins:Object.values(nodes).map(owner=>({owner,config:{value:'saved-'+(owner.variant==='fork'?owner.forkId:owner.definition.exportName)}}))});
+const document=JSON.stringify({version:1,pluginNodes:Object.fromEntries(Object.values(nodes).map(owner=>[formatPluginNodeReference(owner),{config:{value:'saved-'+(owner.variant==='fork'?owner.forkId:owner.definition.exportName)}}]))});
 let writes=0;
 const storage={async getText(){return document},async put(){writes++},async stat(){return {}}};
 const options={startup:{root,mode:'production',env:{},bindings:{storage}}};
@@ -294,7 +355,7 @@ try {
  const policy=await host.policy.get();assert.equal(policy.ok,true);assert.deepEqual(policy.managedInput,{});assert.deepEqual(policy.effective.forks,[nodes.east]);
  assert.equal(writes,0,'loading and reading must not seed managed records');
  const {Later}=await import(root+'/package/index.mjs');
- await assert.rejects(createHost({plugins:[{plugin:Later}],pluginNodes:[{definition:nodes.later.definition}]}),
+ await assert.rejects(createHost({plugins:[plugin(Later)],pluginNodes:[{definition:nodes.later.definition}]}),
   error=>error.message.includes('pluginNodes[0] duplicates plugins[0]'));
  await assert.rejects(createHost({pluginNodes:[{definition:Later,config:{value:'constructor'}}]}),/must be a Plugin definition address/);
  console.log('CONFIG_LAYERS_NATIVE_OK');
@@ -304,3 +365,91 @@ try {
 	)
 	expect(result.stdout.trim()).toBe('CONFIG_LAYERS_NATIVE_OK')
 }, 30000)
+
+it('reports unverified credentials and rejects plaintext before returning an offline draft', async () => {
+	await using workspace = await createWorkspace('config-credentials-preflight')
+	const { root } = workspace
+	const owner = packageNode('Credentials')
+	const ref = formatPluginNodeReference(owner)
+	await writeFile(
+		join(root, 'app.mjs'),
+		`import { BasePlugin, Plugin, secret } from '@pluxel/core';
+import { __setPluginConfig, __setPluginDefinition } from '@pluxel/core/toolchain';
+import { plugin } from '@pluxel/host';
+import * as v from 'valibot';
+const schema = v.object({ count: v.number(), token: secret(v.string()) });
+class Credentials extends BasePlugin { config = this.configs.use(schema) }
+Plugin()(Credentials);
+__setPluginConfig(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},fieldName:'config',schema});
+__setPluginDefinition(Credentials,{abiVersion:${PLUGIN_LOWERING_ABI_VERSION},kind:'plugin',definition:${JSON.stringify(owner.definition)}});
+export default () => ({ plugins: [plugin(Credentials)] });
+`,
+	)
+	const result = await runNodeModule(
+		`
+import assert from 'node:assert/strict';
+import { readDeploymentFile, patchDeploymentConfig, writeDeploymentFile } from '@pluxel/host/internal/deployment-file';
+import { validateDeploymentText } from '@pluxel/host/internal/validate-deployment';
+const root = ${JSON.stringify(root)}, node = ${JSON.stringify(ref)};
+const options = { root, application:'app.mjs' };
+const file = await readDeploymentFile(root + '/pluxel.yaml');
+const draft = await patchDeploymentConfig(file, [{node, set:{count:2}}], options);
+const report = await validateDeploymentText({...options,file:file.file,text:draft.text});
+assert.deepEqual(report.nodes, [{node,status:'valid'}]);
+assert.deepEqual(report.unverifiedSecrets,[{node,path:['token']}]);
+await writeDeploymentFile(draft);
+await assert.rejects(
+ patchDeploymentConfig(file,[{node,set:{count:2,token:'literal-secret'}}],options),
+ error => error.code === 'secret_in_plaintext_config' && !error.message.includes('literal-secret')
+);
+const ordinaryError = await validateDeploymentText({...options,file:file.file,text:draft.text.replace('count: 2','count: invalid')});
+assert.equal(ordinaryError.nodes[0].status,'invalid');
+const fork = node + '#fork=inactive';
+const plaintext = await validateDeploymentText({...options,file:file.file,text:JSON.stringify({
+ version:1,pluginNodes:{[fork]:{config:{count:1,token:'literal-secret'}}}
+})});
+assert.equal(plaintext.nodes.find(entry=>entry.node===fork).issues[0].code,'secret_in_plaintext_config');
+assert.doesNotMatch(JSON.stringify(plaintext),/literal-secret/);
+console.log('PREFLIGHT_OK');
+`,
+	)
+	expect(result.stdout.trim()).toBe('PREFLIGHT_OK')
+})
+
+it('projects Part credential paths relative to the current occurrence and fork', async () => {
+	await using host = await createHost({
+		document: false,
+		plugins: [
+			plugin(PartOwner, {
+				autoStart: true,
+				config: { part: { value: 'default', token: fromSecret('default-credential') } },
+				forks: {
+					tenant: {
+						autoStart: true,
+						config: { part: { value: 'tenant', token: fromSecret('fork-credential') } },
+					},
+				},
+			}),
+		],
+	})
+	await host.start()
+	const service = requirePluginService(host.ctx)
+	for (const [forkId, token] of [
+		[undefined, 'default-credential'],
+		['tenant', 'fork-credential'],
+	] as const) {
+		const node = PartOwner.nodeAddress(forkId)
+		const instance = service.getInstance(node) as PartOwner
+		const snapshot = await host.config.get(node)
+		expect(snapshot).toMatchObject({
+			ok: true,
+			secrets: [{ path: ['part', 'token'], source: 'code', readonly: true }],
+		})
+		expect(JSON.stringify(snapshot)).not.toContain(token)
+		await expect(instance.part.getConfig()).resolves.toMatchObject({
+			ok: true,
+			config: { token },
+			secrets: [{ path: ['token'], source: 'code', readonly: true }],
+		})
+	}
+})

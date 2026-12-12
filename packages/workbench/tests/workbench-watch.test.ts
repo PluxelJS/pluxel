@@ -5,7 +5,7 @@ import { newWebSocketRpcSession, RpcStub, RpcTarget } from 'capnweb'
 import { describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
-import { createWorkbenchWatch } from '@pluxel/workbench/server'
+import { createWorkbenchWatch } from '@pluxel/workbench'
 
 class WatchApi extends RpcTarget {
 	readonly controller = new AbortController()

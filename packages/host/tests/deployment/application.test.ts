@@ -4,12 +4,15 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
 	createHost,
 	defineHostApplication,
+	plugin,
 	prepareHostApplication,
 	resolveHostApplication,
-	type HostApplicationFactory,
+	type NodeApplication,
 	type HostStartupContext,
 } from '../../src/index'
-import { defineHostApplication as definePortableApplication } from '../../src/application'
+import { definePortableApplication, portablePlugin } from '../../src/application'
+import { portablePlugin as embeddedPlugin } from '../../src/embedded'
+import { portablePlugin as workerPlugin } from '../../src/cloudflare'
 import { runNodeModule } from '../support/node'
 import { createWorkspace, hostPackage } from '../support/workspace'
 
@@ -18,6 +21,7 @@ const startup = { root: process.cwd(), mode: 'test' as const, bindings: {}, env:
 describe('shared Host application startup', () => {
 	it('declares without evaluation and preserves contextual startup and concrete return types', async () => {
 		expect(defineHostApplication).toBe(definePortableApplication)
+		for (const entry of [portablePlugin, embeddedPlugin, workerPlugin]) expect(entry).toBe(plugin)
 		let calls = 0
 		const application = defineHostApplication((input) => {
 			expectTypeOf(input).toEqualTypeOf<HostStartupContext>()
@@ -177,7 +181,7 @@ export default async ({env,bindings}) => {
 		[() => ({ plugins: [] as const, config: { base: [] as const } }), 'unsupported'],
 	])('rejects invalid JavaScript declarations at the boundary', async (application, message) => {
 		await expect(
-			resolveHostApplication(application as unknown as HostApplicationFactory, startup),
+			resolveHostApplication(application as unknown as NodeApplication, startup),
 		).rejects.toThrow(message as string)
 	})
 })

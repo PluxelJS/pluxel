@@ -36,7 +36,7 @@ type PreparedArtifactBatch = Readonly<{
 	content?: WorkbenchPreparedContentArtifactCandidate
 }>
 
-const PREPARED_BATCH = Symbol('pluxel.workbench.prepared-artifact-batch')
+const PREPARED_BATCH: unique symbol = Symbol('pluxel.workbench.prepared-artifact-batch')
 
 /** @internal Validated complete tuple; only the coordinator can create and commit it. */
 export type WorkbenchPreparedArtifactBatchCandidate = Readonly<{

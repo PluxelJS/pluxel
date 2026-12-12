@@ -17,10 +17,11 @@ it.each(['postgresql', 'sqlite'] as const)(
 	'generates, checks, and rebases %s through the public CLI',
 	async (dialect) => {
 		const sqlite = dialect === 'sqlite'
+		const declarationName = sqlite ? 'defineSqliteDatabase' : 'definePgDatabase'
 		const table = sqlite ? 'sqliteTable' : 'pgTable'
 		const schema = (
 			extra = '',
-		) => `import { defineDatabase as defineSchema } from '@pluxel/services/${sqlite ? 'sqlite' : 'pg'}'
+		) => `import { ${declarationName} as defineSchema } from '@pluxel/services/${sqlite ? 'sqlite' : 'pg'}'
 import { ${table}, text } from 'drizzle-orm/${sqlite ? 'sqlite' : 'pg'}-core'
 export const items = ${table}('items', { id: text('id').primaryKey()${extra} })
 export const database = defineSchema({ schema: { items } })
@@ -39,7 +40,7 @@ export const database = defineSchema({ schema: { items } })
 			'node_modules/@pluxel/cli/bin/pluxel.mjs': await readFile(bin, 'utf8'),
 			'drizzle/README.md': 'Application migration notes',
 			'src/database.ts': schema(),
-			'src/example.ts': `export const example = "import { defineDatabase } from '@pluxel/services/pg'; defineDatabase({ schema: {} })"`,
+			'src/example.ts': `export const example = "import { definePgDatabase } from '@pluxel/services/pg'; definePgDatabase({ schema: {} })"`,
 		})
 		const packages = resolve(fixture.path, 'node_modules/@pluxel')
 		await mkdir(packages, { recursive: true })

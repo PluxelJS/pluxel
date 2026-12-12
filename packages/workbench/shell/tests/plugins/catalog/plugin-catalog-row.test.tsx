@@ -71,10 +71,10 @@ describe('plugin catalog controls', () => {
 		expect(link.getAttribute('href')).toBe(`/plugins/${pid}`)
 		expect(row.querySelector('[aria-label="运行中"]')).not.toBeNull()
 		expect(row.querySelector('[aria-label="上次更新失败"]')).not.toBeNull()
-		await act(async () =>
-			row.querySelector<HTMLButtonElement>(`[aria-label="选择 ${name}"]`)!.click(),
-		)
-		expect(props.onSelect).toHaveBeenCalledExactlyOnceWith(expect.anything(), pid, 'toggle')
+		await act(async () => {
+			row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+		})
+		expect(props.onSelect).toHaveBeenCalledExactlyOnceWith(expect.anything(), pid, 'click')
 		await act(async () => link.focus())
 		expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(name)
 		await act(async () => execution.focus())

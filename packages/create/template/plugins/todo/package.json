@@ -22,24 +22,17 @@
 		"@example/audit-plugin": "workspace:*",
 		"@pluxel/cli": "catalog:pluxel",
 		"@pluxel/core": "catalog:pluxel",
-		"@pluxel/host": "catalog:pluxel",
 		"@pluxel/test": "catalog:pluxel",
-		"tinybase": "catalog:backend",
 		"typescript": "catalog:tooling",
 		"vite-plus": "catalog:tooling",
 		"vitest": "catalog:test"
 	},
 	"peerDependencies": {
 		"@example/audit-plugin": "*",
-		"@pluxel/core": "catalog:pluxel",
-		"@pluxel/host": "catalog:pluxel",
-		"tinybase": "catalog:backend"
+		"@pluxel/core": "catalog:pluxel"
 	},
 	"peerDependenciesMeta": {
 		"@example/audit-plugin": {
-			"optional": true
-		},
-		"@pluxel/host": {
 			"optional": true
 		}
 	},

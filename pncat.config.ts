@@ -3,7 +3,6 @@ import { defineConfig, mergeCatalogRules } from './vendor/pncat/src/index'
 const CLI_PACKAGES: (string | RegExp)[] = ['commander', 'inquirer', 'node-plop', 'nypm']
 const BUILD_PACKAGES: (string | RegExp)[] = [
 	'@hono/vite-dev-server',
-	'@rolldown/pluginutils',
 	'@wxt-dev/auto-icons',
 	'@wxt-dev/module-react',
 	'vite-plus',
@@ -22,12 +21,7 @@ const BACKEND_PACKAGES: (string | RegExp)[] = [
 	'@hono/node-server',
 	'@hono/valibot-validator',
 ]
-const VALIDATION_PACKAGES: (string | RegExp)[] = [
-	'valibot',
-	'option-t',
-	'reflect-metadata',
-	'superjson',
-]
+const VALIDATION_PACKAGES: (string | RegExp)[] = ['valibot', 'option-t', 'reflect-metadata']
 const LOGGING_PACKAGES: (string | RegExp)[] = [
 	'pino',
 	'pino-pretty',

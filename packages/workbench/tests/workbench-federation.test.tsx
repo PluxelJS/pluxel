@@ -12,7 +12,7 @@ import type {
 	WorkbenchSessionApi,
 } from '@pluxel/workbench/client'
 import {
-	createWorkbenchViewHost,
+	createWorkbenchViewShell,
 	type WorkbenchManagementOperations,
 	openFederatedWorkbenchView,
 } from '@pluxel/workbench/federation'
@@ -93,7 +93,7 @@ describe('Workbench Federation activation', () => {
 				[Symbol.dispose]: disposeResult,
 			}),
 		} as unknown as RpcStub<WorkbenchSessionApi>
-		const host = createWorkbenchViewHost({
+		const host = createWorkbenchViewShell({
 			locale: 'en',
 			colorScheme: 'light',
 			notify() {},
@@ -194,7 +194,7 @@ describe('Workbench Federation activation', () => {
 			}),
 		} as unknown as RpcStub<WorkbenchSessionApi>
 		const createHost = () =>
-			createWorkbenchViewHost({
+			createWorkbenchViewShell({
 				locale: 'en',
 				colorScheme: 'light',
 				notify() {},
@@ -230,7 +230,7 @@ describe('Workbench Federation activation', () => {
 
 	it('closes the per-open host when openEntry rejects before returning a result', async () => {
 		const reset = vi.fn()
-		const host = createWorkbenchViewHost({
+		const host = createWorkbenchViewShell({
 			locale: 'en',
 			colorScheme: 'light',
 			notify() {},
@@ -269,7 +269,7 @@ describe('Workbench Federation activation', () => {
 				}),
 			),
 		} as unknown as RpcStub<WorkbenchSessionApi>
-		const host = createWorkbenchViewHost({
+		const host = createWorkbenchViewShell({
 			locale: 'en',
 			colorScheme: 'light',
 			notify() {},
@@ -296,7 +296,7 @@ describe('Workbench Federation activation', () => {
 		})
 
 		await expect(opening).rejects.toThrow('host closed during activation')
-		await expect(opening).rejects.toMatchObject({ code: 'WORKBENCH_RENDERER_CLOSED' })
+		await expect(opening).rejects.toMatchObject({ code: 'workbench_renderer_closed' })
 		expect(disposeResult).toHaveBeenCalledTimes(1)
 		expect(mf.loadRemote).not.toHaveBeenCalled()
 	})
@@ -304,7 +304,7 @@ describe('Workbench Federation activation', () => {
 	it('validates renderer-to-host notification and confirmation input', async () => {
 		const notify = vi.fn()
 		const confirm = vi.fn(async () => true)
-		const host = createWorkbenchViewHost({
+		const host = createWorkbenchViewShell({
 			locale: 'en',
 			colorScheme: 'light',
 			notify,
@@ -331,7 +331,7 @@ describe('Workbench Federation activation', () => {
 	})
 
 	it('rejects malformed Shell bindings and confirmation results', async () => {
-		const host = createWorkbenchViewHost({
+		const host = createWorkbenchViewShell({
 			locale: 'en',
 			colorScheme: 'light',
 			notify() {},
@@ -340,6 +340,27 @@ describe('Workbench Federation activation', () => {
 		await expect(host.facade.confirm({ message: 'continue?' })).rejects.toThrow(
 			'confirm result must be boolean',
 		)
+	})
+
+	it('treats document.setDirty(false) after host close as an idempotent cleanup no-op while still rejecting setDirty(true)', () => {
+		const setDirty = vi.fn()
+		const host = createWorkbenchViewShell({
+			locale: 'en',
+			colorScheme: 'light',
+			notify() {},
+			confirm: async () => true,
+			document: {
+				params: {},
+				setDirty,
+				setTitle() {},
+				reset() {},
+			},
+		})
+		host.facade.document!.setDirty(true)
+		host[Symbol.dispose]()
+		expect(setDirty).toHaveBeenLastCalledWith(false)
+		expect(() => host.facade.document!.setDirty(false)).not.toThrow()
+		expect(() => host.facade.document!.setDirty(true)).toThrow('Workbench View host closed')
 	})
 })
 
@@ -362,17 +383,22 @@ it('borrows management operations only for the opened View lifetime', async () =
 			readOverview: vi.fn(),
 			listEvents: vi.fn(),
 			vault: {
+				scopes: vi.fn(async () => []),
+				metadata: vi.fn(),
 				unlock: vi.fn(),
 				ensureHostKey,
-				generateDeployKey: vi.fn(),
+				generateVaultDeployKey: vi.fn(),
 				setDeployRecipients: vi.fn(),
+				rotateDataKey: vi.fn(),
+				rotateHostKey: vi.fn(),
+				provision: vi.fn(),
 			},
 		},
 		[Symbol.dispose]: sessionDispose,
 		config: unused,
 		policy: unused,
 	} as unknown as WorkbenchManagementOperations
-	const host = createWorkbenchViewHost({
+	const host = createWorkbenchViewShell({
 		locale: 'en',
 		colorScheme: 'light',
 		notify() {},
@@ -394,7 +420,7 @@ it('borrows management operations only for the opened View lifetime', async () =
 	await expect(accepted).resolves.toEqual({ publicKey: 'age1-example' })
 	expect(ensureHostKey).toHaveBeenCalledTimes(1)
 	expect(sessionDispose).not.toHaveBeenCalled()
-	const withoutManagement = createWorkbenchViewHost({
+	const withoutManagement = createWorkbenchViewShell({
 		locale: 'en',
 		colorScheme: 'light',
 		notify() {},

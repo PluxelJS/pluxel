@@ -1,5 +1,4 @@
 import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
 import { nodeModules } from '@pluxel/services/node'
 import { workers } from '@pluxel/services/workers'
 import { workbenchService } from '@pluxel/workbench/service'
@@ -383,7 +382,6 @@ describe('WorkbenchArtifactService', () => {
 				workbench: false,
 				services: [
 					elysia(),
-					commands(),
 					nodeModules(),
 					workers(),
 					workbenchService({ artifacts: { root: fixture.getPath('workbench') } }),
@@ -439,7 +437,6 @@ describe('WorkbenchArtifactService', () => {
 				workbench: false,
 				services: [
 					elysia(),
-					commands(),
 					nodeModules(),
 					workers(),
 					workbenchService({ artifacts: { root: fixture.getPath('workbench') } }),
@@ -491,7 +488,6 @@ describe('WorkbenchArtifactService', () => {
 				workbench: false,
 				services: [
 					elysia(),
-					commands(),
 					nodeModules(),
 					workers(),
 					workbenchService({ artifacts: { root: fixture.getPath('workbench') } }),

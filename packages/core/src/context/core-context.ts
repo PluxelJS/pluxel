@@ -1,15 +1,11 @@
 import type { Context, RootContext } from './Context'
-import { LoggerService, type ContextLogger } from '../logger/LoggerService'
+import { LoggerService, type ContextLogger } from '../logging/LoggerService'
 import { EffectsService, type EffectsScope } from '../services/effects/EffectsService'
-import {
-	createEventsServiceView,
-	type createEventsBackend,
-	type EventsService,
-} from '../services/events/EventsService'
+import { EventsServiceView, type createEventsBackend } from '../services/events/EventsService'
 import type { ConfigService } from '../services/config/ConfigService'
 import type { PluginService } from '../plugins/runtime/PluginService'
-import type { FsPromises, FsRequirement } from '../fs/service'
-import type { TinyBaseRuntime } from '../tinybase/service'
+import type { FsPromises, FsRequirement, FsService } from '../fs/service'
+import type { StateRuntime } from '../state/service'
 import type { VaultRuntime } from '../vault/runtime'
 import type { RuntimeLogging } from '../logging/logging'
 import { pluginNodePhysicalKey } from '../internal/plugin-address'
@@ -22,10 +18,10 @@ export interface CoreRuntime {
 	readonly config: ConfigService
 	readonly plugins: PluginService
 	readonly storage: CoreStorage
-	readonly tinybase: TinyBaseRuntime
+	readonly state: StateRuntime
 	readonly vault: VaultRuntime
 	readonly http: OutboundHttpRuntime
-	readonly events: ReturnType<typeof createEventsBackend>
+	readonly getEventsBackend: () => ReturnType<typeof createEventsBackend>
 	readonly logging: RuntimeLogging | undefined
 }
 
@@ -35,7 +31,7 @@ type ContextState = {
 	readonly owner: Context
 	logger?: ContextLogger
 	effects?: EffectsScope
-	events?: EventsService
+	events?: EventsServiceView
 	fs?: (requirement?: FsRequirement) => Promise<FsPromises>
 }
 
@@ -48,7 +44,7 @@ export function requireCoreRuntime(ctx: Context): CoreRuntime {
 	return runtime
 }
 
-export function requireCoreFilesystem(ctx: Context) {
+export function requireCoreFilesystem(ctx: Context): FsService {
 	const files = requireCoreRuntime(ctx).storage.files
 	if (!files) throw withErrno('ENOTSUP', 'This Host does not provide a plugin filesystem')
 	return files
@@ -77,7 +73,10 @@ const properties: PropertyDescriptorMap = {
 	events: {
 		get(this: Context) {
 			const state = stateOf(this)
-			return (state.events ??= createEventsServiceView(requireCoreRuntime(this).events, this))
+			return (state.events ??= new EventsServiceView(
+				this,
+				requireCoreRuntime(this).getEventsBackend,
+			))
 		},
 	},
 }
@@ -99,9 +98,9 @@ const pluginProperties: PropertyDescriptorMap = {
 			return requireCoreRuntime(this).vault.forOwner(stateOf(this).scope)
 		},
 	},
-	tinybase: {
+	state: {
 		get(this: Context) {
-			return requireCoreRuntime(this).tinybase.forOwner(stateOf(this).scope)
+			return requireCoreRuntime(this).state.forOwner(stateOf(this).scope)
 		},
 	},
 	wretch: {
@@ -117,7 +116,7 @@ const pluginProperties: PropertyDescriptorMap = {
 }
 
 const rootFields = Object.entries(properties)
-const pluginFields = [...rootFields, ...Object.entries(pluginProperties)]
+const pluginFields = Object.entries(pluginProperties)
 
 /** Construction-only binding of the fixed Core fields, before a Context is published. */
 export function initializeCoreContext(
@@ -128,8 +127,9 @@ export function initializeCoreContext(
 ): Context {
 	if (contexts.has(ctx)) throw new TypeError('[core] Context is already initialized')
 	contexts.set(ctx, { scope, owner, ...values })
-	for (const [key, descriptor] of ctx === ctx.root ? rootFields : pluginFields) {
-		Object.defineProperty(ctx, key, descriptor)
+	for (const [key, descriptor] of rootFields) Object.defineProperty(ctx, key, descriptor)
+	if (ctx !== ctx.root) {
+		for (const [key, descriptor] of pluginFields) Object.defineProperty(ctx, key, descriptor)
 	}
 	return ctx
 }

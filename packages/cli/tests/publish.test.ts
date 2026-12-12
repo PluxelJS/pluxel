@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFixture, type TestFixture } from '@pluxel/test/fixtures'
+import { createMemoryFixture, type TestFixture } from '@pluxel/test/fixtures'
 import type { MarketReceipt } from '../src/publish/market-notification'
 import type { ExecResult } from '../src/utils/exec'
 
@@ -59,7 +59,7 @@ async function withPackageFixture<T>(
 	options: { private?: boolean } | undefined,
 	run: (fixture: TestFixture) => Promise<T>,
 ) {
-	await using fixture = await createFixture(buildPackageTree(name, version, options))
+	await using fixture = await createMemoryFixture(buildPackageTree(name, version, options))
 	return await run(fixture)
 }
 
@@ -635,7 +635,7 @@ describe('publish market notification', () => {
 	})
 
 	it('notifies an existing exact release and preserves its failed duplicate receipt', async () => {
-		const receipt = { ...pendingReceipt, status: 'failed', code: 'provenance-runtime-unsupported' }
+		const receipt = { ...pendingReceipt, status: 'failed', code: 'provenance_runtime_unsupported' }
 		await withMarket(200, receipt, async (marketUrl, requests) => {
 			await withPackageFixture('example-pkg', '6.0.0', undefined, async (fixture) => {
 				const { publishPackage } = await getPublish()
@@ -708,7 +708,7 @@ describe('publish market notification', () => {
 	})
 
 	it('retains npm success when an explicitly requested notification is rejected', async () => {
-		await withMarket(429, { code: 'notification-capacity' }, async (marketUrl) => {
+		await withMarket(429, { code: 'notification_capacity' }, async (marketUrl) => {
 			await withPackageFixture('example-pkg', '6.0.0', undefined, async (fixture) => {
 				const { publishPackage } = await getPublish()
 				await mockNpm({ code: 0, stdout: '', stderr: '' })
@@ -722,7 +722,7 @@ describe('publish market notification', () => {
 						readPackageJson: readPackageJsonFrom(fixture),
 					}),
 				).rejects.toThrow(
-					'npm publish succeeded, but market notification failed: Market rejected the notification (HTTP 429, notification-capacity)',
+					'npm publish succeeded, but market notification failed: Market rejected the notification (HTTP 429, notification_capacity)',
 				)
 			})
 		})

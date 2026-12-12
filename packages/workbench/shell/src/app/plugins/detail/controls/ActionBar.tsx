@@ -1,3 +1,4 @@
+import { m } from '#i18n/messages'
 import { Badge, Button, Group, Switch, Text, Tooltip } from '@mantine/core'
 import { useHotkeys } from '@mantine/hooks'
 import { openConfirmModal } from '@mantine/modals'
@@ -5,35 +6,38 @@ import { IconPlayerPlay, IconPlayerStop, IconRotateClockwise } from '@tabler/ico
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { formatPluginDefinitionReference, formatPluginNodeReference } from '@pluxel/core'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { notifyAndRecord } from '../../../notifications/notifyBridge'
 import { runtimeErrorMessage, useRuntimeManagementClient } from '../../../../runtime'
-import {
-	applyPluginLifecycleCommand,
-	setPluginAutoStart,
-	type PluginLifecycleCommand,
-} from '../../pluginStatusActions'
+import { setPluginAutoStart, type PluginLifecycleCommand } from '../../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../../usePluginLifecycle'
 import { usePluginScope } from '../context'
 import { usePluginOverview } from '../../pluginOverview'
 import { describePluginPolicyTarget, readPluginPolicyTarget } from '../../pluginOverviewModel'
 import { describePluginControlBatchFailure } from '../../pluginControlBatchPresentation'
 import { PLUGIN_DETAIL_HOTKEYS, PLUGIN_DETAIL_HOTKEY_LABELS } from '../../../workbench/shortcuts'
-import { describePluginControl, describePluginLifecycleOutcome } from './pluginControlModel'
+import { describePluginControl } from './pluginControlModel'
 
 export function ActionBar({ active = true }: { active?: boolean }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const management = useRuntimeManagementClient()
-	const statePolicy = usePluginOverview().overview?.statePolicy
+	const deploymentPolicy = usePluginOverview().overview?.policy
 	const queryClient = useQueryClient()
 	const { owner, pluginLabel, dependencyGraph, status, refetch } = usePluginScope()
-	const autoStartPolicy = readPluginPolicyTarget(statePolicy, { field: 'autoStart', node: owner })
+	const autoStartPolicy = readPluginPolicyTarget(deploymentPolicy, {
+		field: 'autoStart',
+		node: owner,
+	})
 	const canWriteAutoStart = autoStartPolicy?.canWrite === true
 	const autoStartPendingRef = useRef(false)
 	const lifecyclePendingRef = useRef(false)
 	const [autoStartPending, setAutoStartPending] = useState(false)
 	const [lifecyclePending, setLifecyclePending] = useState<PluginLifecycleCommand | null>(null)
-	const presentation = describePluginControl(status, lifecyclePending)
+	const presentation = describePluginControl(status, lifecyclePending, locale)
 
 	const performAutoStart = async (autoStart: boolean) => {
-		if (autoStartPendingRef.current || !canWriteAutoStart || !statePolicy) return
+		if (autoStartPendingRef.current || !canWriteAutoStart || !deploymentPolicy) return
 		autoStartPendingRef.current = true
 		setAutoStartPending(true)
 		try {
@@ -42,24 +46,28 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 				queryClient,
 				owner,
 				autoStart,
-				statePolicy.managedRevision,
+				deploymentPolicy.managedRevision,
 			)
 			if (batch.ok === false) {
-				notifyAndRecord(describePluginControlBatchFailure('auto-start', batch, () => pluginLabel))
+				notifyAndRecord(
+					describePluginControlBatchFailure('auto-start', batch, () => pluginLabel, locale),
+				)
 				return
 			}
 			notifyAndRecord({
-				title: autoStart ? '已开启自动启动' : '已关闭自动启动',
+				title: autoStart
+					? m['plugin.autoStartEnabled']({}, opts)
+					: m['plugin.autoStartDisabled']({}, opts),
 				message: autoStart
-					? `${pluginLabel} 将在宿主启动时自动请求运行；当前会话状态不变。`
-					: `${pluginLabel} 当前会话状态不变。`,
+					? m['plugin.autoStartEnabledMsg']({ label: pluginLabel }, opts)
+					: m['plugin.autoStartDisabledMsg']({ label: pluginLabel }, opts),
 				color: 'green',
 				diagnosticText: JSON.stringify(batch, null, 2),
 			})
 		} catch (error: unknown) {
 			notifyAndRecord({
-				title: '自动启动策略更新失败',
-				message: runtimeErrorMessage(error, '操作失败，请稍后重试'),
+				title: m['plugin.autoStartUpdateFailed']({}, opts),
+				message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 				color: 'red',
 			})
 			await refetch()
@@ -74,30 +82,15 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 		lifecyclePendingRef.current = true
 		setLifecyclePending(command)
 		try {
-			const batch = await applyPluginLifecycleCommand(management, queryClient, owner, command)
-			if (batch.ok === false) {
-				const result = batch.results[0]
-				notifyAndRecord({
-					...(batch.status === 'applied-with-issues' &&
-					result?.ok === false &&
-					result.code === 'lifecycle_failed'
-						? describePluginLifecycleOutcome(pluginLabel, command, result)
-						: describePluginControlBatchFailure('lifecycle', batch, () => pluginLabel)),
-					diagnosticText: JSON.stringify({ command, batch }, null, 2),
-				})
-				return
-			}
-			notifyAndRecord({
-				...describePluginLifecycleOutcome(pluginLabel, command, batch.results[0]!),
-				diagnosticText: JSON.stringify({ command, batch }, null, 2),
+			await executePluginLifecycleCommand({
+				management,
+				queryClient,
+				owner,
+				label: pluginLabel,
+				command,
+				locale,
+				onErrorRefetch: refetch,
 			})
-		} catch (error: unknown) {
-			notifyAndRecord({
-				title: '生命周期命令执行失败',
-				message: runtimeErrorMessage(error, '操作失败，请稍后重试'),
-				color: 'red',
-			})
-			await refetch()
 		} finally {
 			lifecyclePendingRef.current = false
 			setLifecyclePending(null)
@@ -111,14 +104,16 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 			)
 			if (effectiveDependents.length > 0) {
 				openConfirmModal({
-					title: '停止 Plugin？',
+					title: m['plugin.stopConfirmTitle']({}, opts),
 					children: (
 						<Text size="sm">
-							停止本次会话会影响 {effectiveDependents.length} 个当前生效的必须依赖方；
-							自动启动策略不会改变。
+							{m['plugin.stopConfirmBody']({ count: effectiveDependents.length }, opts)}
 						</Text>
 					),
-					labels: { confirm: '停止', cancel: '取消' },
+					labels: {
+						confirm: m['plugin.stopAction']({}, opts),
+						cancel: m['actions.cancel']({}, opts),
+					},
 					confirmProps: { color: 'red' },
 					onConfirm: () => void performLifecycleCommand(command),
 				})
@@ -137,10 +132,10 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 			return
 		}
 		openConfirmModal({
-			title: '前置依赖不可用',
+			title: m['plugin.depsUnavailableTitle']({}, opts),
 			children: (
 				<div>
-					<div>运行时会协调启动可用但尚未运行的依赖；以下依赖当前无法启动：</div>
+					<div>{m['plugin.depsUnavailableBody']({}, opts)}</div>
 					<div style={{ marginTop: 10 }}>
 						{unavailable
 							.map((item) => {
@@ -149,11 +144,17 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 									? item.provider.node.status.label.text
 									: formatPluginNodeReference(item.provider.address)
 							})
-							.join('，')}
+							.join(m['plugin.label']({}, { locale }))}
 					</div>
 				</div>
 			),
-			labels: { confirm: command === 'restart' ? '继续重启' : '继续启动', cancel: '取消' },
+			labels: {
+				confirm:
+					command === 'restart'
+						? m['plugin.continueRestart']({}, opts)
+						: m['plugin.continueStart']({}, opts),
+				cancel: m['actions.cancel']({}, opts),
+			},
 			onConfirm: () => void performLifecycleCommand(command),
 		})
 	}
@@ -190,14 +191,14 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 			<Tooltip
 				label={
 					autoStartPending
-						? '正在保存自动启动策略…'
-						: `${presentation.autoStartDescription} · ${describePluginPolicyTarget(autoStartPolicy)}`
+						? m['plugin.autoStartSaving']({}, opts)
+						: `${presentation.autoStartDescription} · ${describePluginPolicyTarget(autoStartPolicy, locale)}`
 				}
 			>
 				<Switch
 					className="plx-pluginWorkbench__actionPolicy"
 					size="sm"
-					label="自动启动"
+					label={m['plugin.autoStart']({}, opts)}
 					labelPosition="left"
 					checked={status.autoStart}
 					disabled={autoStartPending || !presentation.canChangeAutoStart || !canWriteAutoStart}
@@ -209,7 +210,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 
 			<Button.Group
 				className="plx-pluginWorkbench__lifecycleActions"
-				aria-label="当前会话生命周期操作"
+				aria-label={m['plugin.currentSessionLifecycleControls']({}, { locale })}
 			>
 				{presentation.showStop ? (
 					<Button
@@ -220,7 +221,9 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 						disabled={!presentation.canStop}
 						onClick={() => handleLifecycleCommand('stop')}
 					>
-						{lifecyclePending === 'stop' ? '停止中…' : '停止'}
+						{lifecyclePending === 'stop'
+							? m['plugin.stopping']({}, { locale })
+							: m['plugin.stopAction']({}, opts)}
 					</Button>
 				) : null}
 
@@ -241,7 +244,7 @@ export function ActionBar({ active = true }: { active?: boolean }) {
 						onClick={() => handleLifecycleCommand(presentation.primaryCommand)}
 					>
 						{lifecyclePending === presentation.primaryCommand
-							? '执行中…'
+							? m['plugin.working']({}, { locale })
 							: presentation.primaryLabel}
 					</Button>
 				</Tooltip>

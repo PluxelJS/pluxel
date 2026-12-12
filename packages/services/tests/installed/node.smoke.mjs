@@ -41,7 +41,7 @@ try {
 		join(root, 'app.mjs'),
 		`
  // [pluxel-plugin-semantics] Injected facts
- import { defineHostApplication } from '@pluxel/host';
+ import {defineHostApplication,plugin} from '@pluxel/host';
  import { BasePlugin, Plugin } from '@pluxel/core';
  import { __setPluginDefinition } from '@pluxel/core/toolchain';
  import { nodeModules, NodeModules, defineNodeModule } from '@pluxel/services/node';
@@ -58,7 +58,7 @@ try {
  Plugin()(Consumer);
  __setPluginDefinition(Consumer, { abiVersion: ${PLUGIN_LOWERING_ABI_VERSION}, kind: 'plugin', definition: ${JSON.stringify(definition)} });
  export {Consumer};
- export default defineHostApplication(() => ({ plugins: [{ plugin: Consumer, autoStart: true }], services: [nodeModules()] }));
+ export default defineHostApplication(() => ({ plugins: [plugin(Consumer, { autoStart: true })], services: [nodeModules()] }));
  `,
 	)
 	server = await createServer({

@@ -16,26 +16,16 @@ vp add @pluxel/plugin-playwright
 通过 `PlaywrightConfig` 指定远程浏览器端点：
 
 ```ts no-twoslash
-import { defineHostApplication, envBinding } from '@pluxel/host'
-import { PlaywrightConfig, PlaywrightPlugin } from '@pluxel/plugin-playwright'
+import { defineHostApplication, fromEnv, plugin } from '@pluxel/host'
+import { PlaywrightPlugin } from '@pluxel/plugin-playwright'
 
 export default defineHostApplication(() => ({
 	plugins: [
-		{
-			plugin: PlaywrightPlugin,
+		plugin(PlaywrightPlugin, {
 			autoStart: true,
-			envBindings: [
-				envBinding({
-					config: {
-						schema: PlaywrightConfig,
-						mapping: {
-							endpoint: 'BROWSER_ENDPOINT',
-							protocol: 'BROWSER_PROTOCOL',
-						},
-					},
-				}),
-			],
-		},
+			config: { connectionKey: 'primary' },
+			vault: { primary: fromEnv('BROWSER_CREDENTIAL', { format: 'json' }) },
+		}),
 	],
 }))
 ```

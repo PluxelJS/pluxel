@@ -1,19 +1,18 @@
+import { baseLocale, type Locale } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	formatPluginNodeReference,
 	type PluginDefinitionAddress,
 	type PluginEntryAddress,
 } from '@pluxel/core'
-import type {
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
-	PluginStatusSnapshot,
-} from '@pluxel/services/management/client'
+import type { PluginExecutionSnapshot, PluginRecentUpdateSnapshot } from '@pluxel/host'
+import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 
 export type PluginPresentationTone = 'blue' | 'cyan' | 'gray' | 'orange' | 'red' | 'teal' | 'yellow'
 
 export type PluginDefinitionPresentation = Readonly<{
 	entryKind: PluginEntryAddress['kind']
-	kindLabel: '包' | '源码'
+	kindLabel: string
 	compactLabel: string
 	detailLabel: string
 	packageName: string | null
@@ -52,25 +51,28 @@ export type PluginRuntimePresentation = Readonly<{
 
 export function describePluginRuntime(
 	status: Pick<PluginStatusSnapshot, 'address' | 'reference' | 'execution' | 'recentUpdate'>,
+	locale: Locale = baseLocale,
 ): PluginRuntimePresentation {
 	return {
 		canonicalReference: formatPluginNodeReference(status.address),
-		definition: describePluginDefinition(status.address.definition),
-		execution: describePluginExecution(status.execution),
-		recentUpdate: describePluginRecentUpdate(status.recentUpdate),
+		definition: describePluginDefinition(status.address.definition, locale),
+		execution: describePluginExecution(status.execution, locale),
+		recentUpdate: describePluginRecentUpdate(status.recentUpdate, locale),
 	}
 }
 
 export function describePluginDefinition(
 	definition: PluginDefinitionAddress,
+	locale: Locale = baseLocale,
 ): PluginDefinitionPresentation {
+	const opts = { locale }
 	const { entry, exportName } = definition
 	if (entry.kind !== 'source-entry') {
 		const specifier =
 			entry.packageName + (entry.kind === 'package-subpath' ? entry.subpath.slice(1) : '')
 		return {
 			entryKind: entry.kind,
-			kindLabel: '包',
+			kindLabel: m['plugin.exec.kindPackage']({}, opts),
 			compactLabel: specifier,
 			detailLabel: `${specifier} · ${exportName}`,
 			packageName: entry.packageName,
@@ -84,7 +86,7 @@ export function describePluginDefinition(
 	const sourceLocation = `${entry.sourceSpace}:${entry.path}`
 	return {
 		entryKind: entry.kind,
-		kindLabel: '源码',
+		kindLabel: m['plugin.exec.kindSource']({}, opts),
 		compactLabel: sourceLocation,
 		detailLabel: `${sourceLocation} · ${exportName}`,
 		packageName: null,
@@ -105,15 +107,21 @@ export function describePluginDefinition(
 
 export function describePluginExecution(
 	execution: PluginExecutionSnapshot,
+	locale: Locale = baseLocale,
 ): PluginExecutionPresentation {
+	const opts = { locale }
 	switch (execution.kind) {
-		case 'native':
+		case 'native': {
+			const art = artifactLabel(execution.artifact.kind, locale)
 			return {
-				badgeLabel: '下次启动',
+				badgeLabel: m['plugin.exec.nextStart']({}, opts),
 				badgeTone: 'gray',
-				currentLabel: execution.origin === 'fixed' ? 'Native 固定插件' : 'Native 来源插件',
-				artifactLabel: artifactLabel(execution.artifact.kind),
-				updateLabel: '新进程启动时接纳发布',
+				currentLabel:
+					execution.origin === 'fixed'
+						? m['plugin.exec.nativeFixed']({}, opts)
+						: m['plugin.exec.nativeSource']({}, opts),
+				artifactLabel: art,
+				updateLabel: m['plugin.exec.nativeUpdate']({}, opts),
 				searchTerms: [
 					'native',
 					execution.origin,
@@ -121,32 +129,27 @@ export function describePluginExecution(
 					'next-start',
 					'下次启动',
 					'原生',
-					artifactLabel(execution.artifact.kind),
+					art,
 				],
 			}
-		case 'vite':
+		}
+		case 'vite': {
+			const art = artifactLabel(execution.artifact.kind, locale)
 			return execution.origin === 'fixed'
 				? {
-						badgeLabel: '宿主重载',
+						badgeLabel: m['plugin.exec.hostReload']({}, opts),
 						badgeTone: 'orange',
-						currentLabel: 'Vite 固定插件',
-						artifactLabel: artifactLabel(execution.artifact.kind),
-						updateLabel: '应用及固定插件变化时重建宿主',
-						searchTerms: [
-							'vite',
-							'fixed',
-							execution.artifact.kind,
-							'host-reload',
-							'宿主重载',
-							artifactLabel(execution.artifact.kind),
-						],
+						currentLabel: m['plugin.exec.viteFixed']({}, opts),
+						artifactLabel: art,
+						updateLabel: m['plugin.exec.viteFixedUpdate']({}, opts),
+						searchTerms: ['vite', 'fixed', execution.artifact.kind, 'host-reload', '宿主重载', art],
 					}
 				: {
-						badgeLabel: '定义 HMR',
+						badgeLabel: m['plugin.exec.defHmr']({}, opts),
 						badgeTone: 'blue',
-						currentLabel: 'Vite 来源插件',
-						artifactLabel: artifactLabel(execution.artifact.kind),
-						updateLabel: 'Vite 模块依赖图更新',
+						currentLabel: m['plugin.exec.viteSource']({}, opts),
+						artifactLabel: art,
+						updateLabel: m['plugin.exec.viteSourceUpdate']({}, opts),
 						searchTerms: [
 							'vite',
 							'source',
@@ -154,16 +157,17 @@ export function describePluginExecution(
 							'definition-hmr',
 							'hmr',
 							'定义 HMR',
-							artifactLabel(execution.artifact.kind),
+							art,
 						],
 					}
+		}
 		case 'unreported':
 			return {
-				badgeLabel: '更新未报告',
+				badgeLabel: m['plugin.exec.unreported']({}, opts),
 				badgeTone: 'yellow',
-				currentLabel: '执行信息未报告',
-				artifactLabel: '制品未报告',
-				updateLabel: '更新方式未报告',
+				currentLabel: m['plugin.exec.unreportedExec']({}, opts),
+				artifactLabel: m['plugin.exec.unreportedArtifact']({}, opts),
+				updateLabel: m['plugin.exec.unreportedUpdate']({}, opts),
 				searchTerms: [
 					'unreported',
 					'unknown',
@@ -178,18 +182,23 @@ export function describePluginExecution(
 
 export function describePluginRecentUpdate(
 	update: PluginRecentUpdateSnapshot | null,
+	locale: Locale = baseLocale,
 ): PluginRecentUpdatePresentation {
-	const batch = describeUpdateBatch(update?.batch ?? null)
+	const opts = { locale }
+	const batch = describeUpdateBatch(update?.batch ?? null, locale)
 	if (!update) return { ...batch, warning: false, batchLabel: null, details: [] }
-	const scope = update.batch.scope === 'application' ? '应用重载' : '插件批次更新'
-	const batchLabel = `${scope}：${batch.label}`
+	const scope =
+		update.batch.scope === 'application'
+			? m['plugin.exec.scopeApp']({}, opts)
+			: m['plugin.exec.scopeBatch']({}, opts)
+	const batchLabel = m['plugin.label2']({ scope, label: batch.label }, { locale })
 	const diagnostic = update.batch.error
 	const diagnosticDetails = diagnostic
 		? [
-				`批次错误：${diagnostic.message}`,
-				...(diagnostic.file ? [`失败文件：${diagnostic.file}`] : []),
+				m['plugin.batchError']({ message: diagnostic.message }, { locale }),
+				...(diagnostic.file ? [m['plugin.failedFile']({ file: diagnostic.file }, { locale })] : []),
 				...(diagnostic.importChain.length > 0
-					? [`导入链：${diagnostic.importChain.join(' → ')}`]
+					? [m['plugin.importChain']({ value: diagnostic.importChain.join(' → ') }, { locale })]
 					: []),
 			]
 		: []
@@ -198,24 +207,31 @@ export function describePluginRecentUpdate(
 	if (issues.length > 0) {
 		const first = issues[0]!
 		const stages = {
-			resolve: '依赖解析失败',
-			config: '配置校验失败',
-			start: '启动失败',
-			dependency: '被依赖阻塞',
-			drain: '资源清理异常',
-			attachment: '可选接入异常',
+			resolve: m['plugin.exec.stageResolve']({}, opts),
+			config: m['plugin.exec.stageConfig']({}, opts),
+			start: m['plugin.exec.stageStart']({}, opts),
+			dependency: m['plugin.exec.stageDependency']({}, opts),
+			drain: m['plugin.exec.stageDrain']({}, opts),
+			attachment: m['plugin.exec.stageAttachment']({}, opts),
 		} as const
 		return {
-			label: `上次更新 · ${stages[first.phase]}`,
+			label: m['plugin.lastUpdate']({ value: stages[first.phase] }, { locale }),
 			tone: 'red',
 			warning: true,
 			batchLabel,
 			meta: batch.meta,
 			details: [
 				...diagnosticDetails,
-				...issues.map(
-					(issue) =>
-						`${stages[issue.phase]}：${issue.message}${issue.blockedBy ? `（依赖：${issue.blockedBy}）` : ''}`,
+				...issues.map((issue) =>
+					issue.blockedBy
+						? m['plugin.exec.issueDetailBlocked'](
+								{ stage: stages[issue.phase], message: issue.message, blockedBy: issue.blockedBy },
+								opts,
+							)
+						: m['plugin.exec.issueDetail'](
+								{ stage: stages[issue.phase], message: issue.message },
+								opts,
+							),
 				),
 			],
 			searchTerms: [
@@ -230,7 +246,9 @@ export function describePluginRecentUpdate(
 	) {
 		return {
 			...batch,
-			label: update.lifecycle ? '本插件更新完成' : '定义已更新 · 生命周期未报告',
+			label: update.lifecycle
+				? m['plugin.exec.updated']({}, opts)
+				: m['plugin.exec.updatedUnreported']({}, opts),
 			tone: update.lifecycle ? 'teal' : 'gray',
 			warning: false,
 			batchLabel,
@@ -243,10 +261,12 @@ export function describePluginRecentUpdate(
 
 function describeUpdateBatch(
 	update: PluginRecentUpdateSnapshot['batch'] | null,
+	locale: Locale,
 ): Omit<PluginRecentUpdatePresentation, 'warning' | 'batchLabel' | 'details'> {
+	const opts = { locale }
 	if (!update) {
 		return {
-			label: '本进程暂无更新记录',
+			label: m['plugin.exec.noUpdates']({}, { locale }),
 			tone: 'gray',
 			meta: null,
 			searchTerms: ['none', 'no-update', '暂无更新记录', '本进程暂无更新记录'],
@@ -257,7 +277,7 @@ function describeUpdateBatch(
 	switch (update.outcome) {
 		case 'applied':
 			return {
-				label: '更新已应用',
+				label: m['plugin.updateApplied']({}, { locale }),
 				tone: 'teal',
 				meta: attempt,
 				searchTerms: ['applied', 'success', '更新已应用'],
@@ -265,9 +285,15 @@ function describeUpdateBatch(
 		case 'applied-with-issues': {
 			const lifecycleIssue = update.phase === 'lifecycle'
 			return {
-				label: lifecycleIssue ? '本批更新已提交 · 部分生命周期异常' : '本批更新已提交 · 提交后异常',
+				label: lifecycleIssue
+					? m['plugin.exec.batchCommittedLifecycle']({}, opts)
+					: m['plugin.exec.batchCommittedPostCommit']({}, opts),
 				tone: 'red',
-				meta: `${attempt} · ${lifecycleIssue ? '生命周期阶段' : '提交阶段'}`,
+				meta: `${attempt} · ${
+					lifecycleIssue
+						? m['plugin.exec.phaseLifecycle']({}, opts)
+						: m['plugin.exec.phaseCommit']({}, opts)
+				}`,
 				searchTerms: [
 					'applied-with-issues',
 					update.phase,
@@ -278,16 +304,16 @@ function describeUpdateBatch(
 		}
 		case 'failed':
 			return {
-				label: '应用启动失败',
+				label: m['plugin.applicationStartupFailed']({}, { locale }),
 				tone: 'red',
 				meta: attempt,
 				searchTerms: ['failed', 'application-reload', '应用启动失败'],
 			}
 		case 'restored-previous':
 			return {
-				label: '应用重载失败 · 已用上一应用定义恢复',
+				label: m['plugin.appReloadFailedRestoredPrevious']({}, { locale }),
 				tone: 'yellow',
-				meta: `${attempt} · 已启动全新补偿宿主，未复活旧运行代`,
+				meta: m['plugin.startedCleanRecoveryHostWithout']({ attempt }, { locale }),
 				searchTerms: [
 					'restored-previous',
 					'application-reload',
@@ -300,39 +326,40 @@ function describeUpdateBatch(
 			}
 		case 'retained-previous':
 			return {
-				label: '更新失败 · 已保留上一版本',
+				label: m['plugin.updateFailedPreviousVersionRetained']({}, { locale }),
 				tone: 'yellow',
-				meta: `${attempt} · ${failurePhaseLabel(update.phase)}`,
+				meta: `${attempt} · ${failurePhaseLabel(update.phase, locale)}`,
 				searchTerms: ['retained-previous', update.phase, '更新失败', '已保留上一版本'],
 			}
 	}
 }
 
-function artifactLabel(kind: PluginExecutionSnapshot['artifact']['kind']): string {
+function artifactLabel(kind: PluginExecutionSnapshot['artifact']['kind'], locale: Locale): string {
 	switch (kind) {
 		case 'application-bundle':
-			return '应用 Bundle'
+			return m['plugin.appBundle']({}, { locale })
 		case 'source-module':
-			return '源码模块'
+			return m['plugin.sourceModule']({}, { locale })
 		case 'built-module':
-			return '构建模块'
+			return m['plugin.builtModule']({}, { locale })
 		case 'unreported':
-			return '制品未报告'
+			return m['plugin.exec.unreportedArtifact']({}, { locale })
 	}
 }
 
 function failurePhaseLabel(
 	phase: Extract<PluginRecentUpdateSnapshot['batch'], { outcome: 'retained-previous' }>['phase'],
+	locale: Locale,
 ): string {
 	switch (phase) {
 		case 'evaluate':
-			return '模块求值阶段'
+			return m['plugin.moduleEvaluation']({}, { locale })
 		case 'artifacts':
-			return '界面产物准备阶段'
+			return m['plugin.uiArtifactBuild']({}, { locale })
 		case 'inject':
-			return '注入阶段'
+			return m['plugin.injectionPhase']({}, { locale })
 		case 'commit':
-			return '提交阶段'
+			return m['plugin.commitPhase']({}, { locale })
 	}
 }
 

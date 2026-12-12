@@ -1,8 +1,5 @@
-import {
-	createScriptControlClient,
-	type ScriptControlClient,
-	type ScriptTargetDescription,
-} from '@pluxel/host/internal/agent/transport'
+import { createScriptControlClient } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlClient, ScriptTargetDescription } from '@pluxel/host/script-control'
 import { ScriptExecutionError } from '@pluxel/host/internal/agent/runtime'
 import { connectRuntimeTarget } from './remote'
 import type { HostCredentials } from './contracts'

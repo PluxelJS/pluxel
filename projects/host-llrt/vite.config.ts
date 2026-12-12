@@ -1,32 +1,26 @@
 import { defineConfig } from 'vite-plus'
-import pack from './tsdown.config'
-
-const dependencyFields = ['dependencies', 'devDependencies', 'peerDependencies'] as const
-const dependencies = dependencyFields.map((from) => ({ task: 'compile', from }))
+import { repositoryTasks } from '../../scripts/vite-tasks'
 
 export default defineConfig({
-	pack,
 	run: {
-		tasks: {
+		tasks: repositoryTasks({
 			compile: {
 				command: 'node scripts/bundle.mjs',
-				dependsOn: dependencies,
-				cache: false,
+				cache: { output: ['build/runtime/**'] },
 			},
-			'compile-plugin': {
-				command: 'pluxel build',
-				dependsOn: dependencies,
-				cache: false,
-			},
+			'compile-plugin': 'pluxel build',
 			'check-types': {
-				command: 'tsc --noEmit && tsc --project scripts/fixtures',
-				dependsOn: dependencies,
+				command: [
+					'tsc --noEmit --pretty false',
+					'tsc --noEmit --pretty false --project scripts/fixtures',
+				],
 			},
+			// Invokes git clone, Cargo, and the compiled Rust/LLRT host binary outside Vite Task's inputs.
 			'check-smoke': {
-				command: 'node scripts/prepare-runtime.mjs && node scripts/check-smoke.mjs',
+				command: ['node scripts/prepare-runtime.mjs', 'node scripts/check-smoke.mjs'],
 				dependsOn: ['compile'],
 				cache: false,
 			},
-		},
+		}),
 	},
 })

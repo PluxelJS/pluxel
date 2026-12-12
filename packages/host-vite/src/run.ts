@@ -11,14 +11,24 @@ import {
 import { PRODUCTION_SESSION_PLUGIN } from './profile'
 import { closeHostViteSession, observeViteShutdown } from './internal/host-session'
 
+export type RunViteApplicationOptions = Readonly<{
+	root: string
+	configFile: string
+	signal?: AbortSignal
+}>
+
+export interface ViteApplicationSession extends AsyncDisposable {
+	close(): Promise<void>
+}
+
 /**
  * Own a production Vite session. Resolves after initial catalog, artifacts, Host startup report and
  * installed listener are ready. Plugin init failures remain observable lifecycle facts.
  * Abort closes admission and waits for accepted work; it does not roll back module side effects.
  */
 export async function runViteApplication(
-	options: Readonly<{ root: string; configFile: string; signal?: AbortSignal }>,
-): Promise<Readonly<{ close(): Promise<void> }>> {
+	options: RunViteApplicationOptions,
+): Promise<ViteApplicationSession> {
 	const { root: inputRoot, configFile, signal } = options
 	if (typeof inputRoot !== 'string' || !isAbsolute(inputRoot))
 		throw new TypeError('[host-vite/run] root must be absolute')
@@ -145,7 +155,7 @@ export async function runViteApplication(
 									)
 								if (config.plugins.filter((plugin) => plugin.name === 'pluxel:host').length !== 1)
 									throw new TypeError(
-										'[host-vite/run] configure exactly one host() or vitePreset() entry',
+										'[host-vite/run] configure exactly one hostVite() or vitePreset() entry',
 									)
 							},
 							configureServer(value) {
@@ -165,7 +175,7 @@ export async function runViteApplication(
 			signal?.throwIfAborted()
 			throw new Error('[host-vite/run] session closed during startup')
 		}
-		return Object.freeze({ close })
+		return Object.freeze({ close, [Symbol.asyncDispose]: close })
 	} catch (error) {
 		const [cleanup] = await Promise.allSettled([close()])
 		if (cleanup.status === 'rejected')

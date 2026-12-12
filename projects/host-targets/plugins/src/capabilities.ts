@@ -1,9 +1,8 @@
 import {
 	BasePlugin,
-	EvtChannel,
 	formatPluginNodeReference,
 	Plugin,
-	TinyBaseError,
+	StateError,
 	type PluginContext,
 } from '@pluxel/core'
 import { VaultError } from '@pluxel/core/vault'
@@ -23,7 +22,7 @@ async function checkVault(ctx: PluginContext) {
 	try {
 		await kv.set('probe', 'fixture-binding')
 	} catch (error) {
-		if (error instanceof VaultError && error.code === 'READ_ONLY')
+		if (error instanceof VaultError && error.code === 'read_only')
 			return { vaultBinding, vaultWrite: error.code }
 		throw error
 	}
@@ -32,10 +31,10 @@ async function checkVault(ctx: PluginContext) {
 
 async function checkDurableState(ctx: PluginContext) {
 	try {
-		await ctx.tinybase.open({ durable: true })
+		await ctx.state.open({}, { durable: true })
 		return 'opened' as const
 	} catch (error) {
-		if (error instanceof TinyBaseError && error.code === 'DURABILITY_UNAVAILABLE') return error.code
+		if (error instanceof StateError && error.code === 'durability_unavailable') return error.code
 		throw error
 	}
 }
@@ -74,7 +73,7 @@ export class HostCapabilities extends BasePlugin {
 		this.ctx.logger.with({ operation: 'host-probe' }).info('Checking host capabilities')
 		let eventDeliveries = 0
 		let effectCleanups = 0
-		const channel = new EvtChannel<[string]>(this.ctx)
+		const channel = this.ctx.events.channel<[string]>()
 		const unsubscribe = channel.on((value) => {
 			if (value === owner) eventDeliveries++
 		})

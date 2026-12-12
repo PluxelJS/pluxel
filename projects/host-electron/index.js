@@ -1,12 +1,8 @@
+import { installOwnerViewService } from '@pluxel/core/host'
 import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { createScriptScope } from '@pluxel/agent-sdk/host'
-import { startHost } from '@pluxel/host'
-import {
-	defineHostApplication,
-	defineHostService,
-	installOwnerViewService,
-} from '@pluxel/host/application'
+import { startHost, defineHostApplication, defineHostService, plugin } from '@pluxel/host'
 import {
 	inspectHost,
 	probeEnvironment,
@@ -25,7 +21,7 @@ const application = defineHostApplication(() => ({
 			fetch: async () => Response.json({ source: expectedSource }),
 		},
 	},
-	plugins: [...probePlugins(sourceUrl), { plugin: DesktopInfo, autoStart: true }],
+	plugins: [...probePlugins(sourceUrl), plugin(DesktopInfo, { autoStart: true })],
 	services: [
 		defineHostService({
 			name: 'DesktopApp',

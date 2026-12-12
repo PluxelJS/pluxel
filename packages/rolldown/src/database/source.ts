@@ -27,7 +27,7 @@ export async function resolveDatabaseArtifact(
 	const migrationsDir = join(packageRoot, 'drizzle')
 	if (evolution === 'migrations' && !existsSync(migrationsDir)) {
 		throw new Error(
-			`[database] ${sourceFile} declares defineDatabase() but ${migrationsDir} is missing; run \`pluxel database generate\` in the package`,
+			`[database] ${sourceFile} declares a database but ${migrationsDir} is missing; run \`pluxel database generate\` in the package`,
 		)
 	}
 	const inputs =
@@ -48,7 +48,10 @@ export async function resolveDatabaseArtifact(
 	}
 }
 
-export async function publishDatabaseArtifact(source: DatabaseSourceArtifact, target: string) {
+export async function publishDatabaseArtifact(
+	source: DatabaseSourceArtifact,
+	target: string,
+): Promise<void> {
 	await mkdir(dirname(target), { recursive: true })
 	const stagingRoot = await mkdtemp(join(dirname(target), '.pluxel-database-'))
 	const staged = join(stagingRoot, 'migrations')

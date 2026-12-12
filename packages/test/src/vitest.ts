@@ -1,10 +1,6 @@
-import { resolve } from 'node:path'
-import {
-	configSourcePlugin,
-	createPluginSemanticsPlugin,
-	lintGuardPlugin,
-} from '@pluxel/rolldown/plugins'
-import { databaseSourceVitePlugin } from '@pluxel/rolldown/vite'
+import { createRequire } from 'node:module'
+import { availableParallelism } from 'node:os'
+import { pluxelVite, type PluxelViteOptions } from '@pluxel/rolldown/vite'
 import { mergeConfig, type ViteUserConfig } from 'vitest/config'
 
 /**
@@ -13,19 +9,23 @@ import { mergeConfig, type ViteUserConfig } from 'vitest/config'
  * They are supplied under `definePluxelVitestConfig({ pluxel: … })` and are consumed before
  * the resulting config reaches Vite/Vitest.
  */
-export type PluxelVitestToolchainConfig = Readonly<{
-	/** Include patterns for Pluxel semantic lowering and config extraction (default: src/tests). */
-	include?: string | readonly string[]
-	/** Exclude patterns for Pluxel semantic lowering and config extraction. */
-	exclude?: string | readonly string[]
-	/**
-	 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
-	 *
-	 * Useful when your test suite needs an additional transform that should apply to source
-	 * before `configSourcePlugin` runs.
-	 */
-	prePlugins?: NonNullable<ViteUserConfig['plugins']>
-}>
+export type PluxelVitestToolchainConfig = Pick<
+	PluxelViteOptions,
+	'root' | 'packageJsonPath' | 'sourceSpaces' | 'target' | 'lint' | 'database'
+> &
+	Readonly<{
+		/** Include patterns for Pluxel semantic lowering and config extraction (default: src/tests). */
+		include?: string | readonly string[]
+		/** Exclude patterns for Pluxel semantic lowering and config extraction. */
+		exclude?: string | readonly string[]
+		/**
+		 * Extra Vite plugins to run BEFORE Pluxel toolchain plugins.
+		 *
+		 * Useful when your test suite needs an additional transform that should apply to source
+		 * before Pluxel checks authoring contracts and extracts metadata.
+		 */
+		prePlugins?: NonNullable<ViteUserConfig['plugins']>
+	}>
 
 /**
  * One Vitest/Vite config object with an explicit Pluxel-owned namespace.
@@ -63,6 +63,19 @@ const COMPILE_ONLY_TYPECHECK_EXCLUDES = [
 	'**/*.typecheck.mts',
 	'**/*.typecheck.cts',
 ] as const
+
+/**
+ * Resolve the shared default Vitest worker cap proportional to CPU cores under concurrent
+ * workspace task execution (`vp run` runs up to 4 packages at once) while honoring
+ * `PLUXEL_TEST_MAX_WORKERS`.
+ */
+export function resolvePluxelVitestMaxWorkers(): number {
+	const explicit = Number.parseInt(process.env.PLUXEL_TEST_MAX_WORKERS ?? '', 10)
+	if (Number.isInteger(explicit) && explicit > 0) return explicit
+	const cores = availableParallelism()
+	if (process.env.CI) return Math.max(1, Math.min(2, cores))
+	return Math.max(1, Math.min(3, Math.ceil(cores / 4)))
+}
 
 function buildPluxelResolveConditions(env = process.env.NODE_ENV): string[] {
 	const extras = env ? [env] : []
@@ -108,32 +121,44 @@ function normalizeGlobs(patterns: string[]): string[] {
 /**
  * Opinionated Vitest preset for Pluxel monorepo tests:
  * - resolves plugin, neutral-development, then framework-source entries in that order
- * - installs lint guard + configSource Vite plugins (source-policy enforcement + metadata extraction)
+ * - installs the source compiler and database metadata extraction
  */
 export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteUserConfig {
-	const { pluxel = {}, ...overrides } = config
+	const { pluxel: toolchain = {}, ...overrides } = config
 	const include = normalizeGlobs(
-		toArray(pluxel.include) ?? ['src/**/*.ts', 'src/**/*.tsx', 'tests/**/*.ts', 'tests/**/*.tsx'],
+		toArray(toolchain.include) ?? [
+			'src/**/*.ts',
+			'src/**/*.tsx',
+			'tests/**/*.ts',
+			'tests/**/*.tsx',
+		],
 	)
 	const exclude = normalizeGlobs([
-		...(toArray(pluxel.exclude) ?? ['**/node_modules/**', '**/*.d.ts']),
+		...(toArray(toolchain.exclude) ?? ['**/node_modules/**', '**/*.d.ts']),
 		...COMPILE_ONLY_TYPECHECK_EXCLUDES,
 	])
 	const baseConditions = buildPluxelResolveConditions()
+	// Source metadata and service classes must run in the same loader. A packed
+	// plugin imports published Services with Node, so Vitest must externalize it too.
+	const services = createRequire(import.meta.url)('@pluxel/services/package.json')
+	const testEntry = services.exports['./internal/test']
+	const inlineServices =
+		typeof testEntry === 'object' && Object.hasOwn(testEntry, '@pluxel/source')
+			? ['@pluxel/services']
+			: []
 
 	const base: ViteUserConfig = {
-		oxc: { decorator: { legacy: true } },
 		ssr: {
-			// Generated metadata imports must share the same source-mode runtime instance as tests.
-			noExternal: ['@pluxel/services'],
+			noExternal: inlineServices,
 		},
 		test: {
 			environment: 'node',
+			maxWorkers: resolvePluxelVitestMaxWorkers(),
 			// Monorepos commonly have packages without tests. Keep local runs friendly,
 			// but still allow CI to fail if a project unexpectedly has no tests.
 			passWithNoTests: !process.env.CI,
 			server: {
-				deps: { inline: ['@pluxel/services'] },
+				deps: { inline: inlineServices },
 			},
 		},
 	}
@@ -141,13 +166,18 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	const overridePlugins = asPluginArray(overrides.plugins)
 	const { plugins: _ignored, ...rest } = overrides
 	const merged = mergeConfig(base, rest as ViteUserConfig) as ViteUserConfig
-	const projectRoot = resolve(merged.root ?? process.cwd())
 	const toolchainPlugins: NonNullable<ViteUserConfig['plugins']> = [
-		...asPluginArray(pluxel.prePlugins),
-		databaseSourceVitePlugin({ root: projectRoot }),
-		createPluginSemanticsPlugin({ root: projectRoot, include, exclude }).plugin,
-		lintGuardPlugin({ cwd: projectRoot }),
-		configSourcePlugin({ include, exclude }),
+		...asPluginArray(toolchain.prePlugins),
+		pluxelVite({
+			root: toolchain.root,
+			packageJsonPath: toolchain.packageJsonPath,
+			sourceSpaces: toolchain.sourceSpaces,
+			target: toolchain.target,
+			include,
+			exclude,
+			database: toolchain.database ?? true,
+			lint: toolchain.lint,
+		}),
 	]
 
 	// Keep Pluxel resolution deterministic: internal packages use @pluxel/source,
@@ -170,4 +200,6 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 	return merged
 }
 
-export default definePluxelVitestConfig()
+const defaultPluxelVitestConfig: ViteUserConfig = definePluxelVitestConfig()
+
+export default defaultPluxelVitestConfig

@@ -16,6 +16,7 @@ import {
 } from '../../../src/app/plugins/config/usePluginConfig'
 import { RuntimeManagementClientProvider } from '../../../src/runtime'
 
+const follow = vi.fn(async () => ({ [Symbol.dispose]: vi.fn() }))
 const firstOwner = owner('First')
 const secondOwner = owner('Second')
 const mounted: Array<ReturnType<typeof createRoot>> = []
@@ -44,7 +45,7 @@ describe('plugin config queries', () => {
 			state: 'unchanged',
 			message: 'No config schema is registered for this Plugin node.',
 		})
-		const client = { config: { presentation, get } } as unknown as RuntimeManagementClient
+		const client = { config: { presentation, get, follow } } as unknown as RuntimeManagementClient
 		const queryClient = createManagementQueryClient()
 		let latest: PluginConfigState | undefined
 
@@ -85,7 +86,7 @@ describe('plugin config queries', () => {
 			plan: { version: 2, fieldName: 'config', fields: [], sections: [] },
 		})
 		const get = vi.fn().mockResolvedValue(configSnapshot({ enabled: true }))
-		const client = { config: { presentation, get } } as unknown as RuntimeManagementClient
+		const client = { config: { presentation, get, follow } } as unknown as RuntimeManagementClient
 		const queryClient = createManagementQueryClient()
 		const states: PluginConfigState[] = []
 
@@ -128,6 +129,7 @@ describe('plugin config queries', () => {
 		})
 		const client = {
 			config: {
+				follow,
 				presentation: vi.fn().mockResolvedValue({
 					ok: true,
 					plan: { version: 2, fieldName: 'config', fields: [], sections: [] },

@@ -6,7 +6,7 @@ import {
 } from '@pluxel/core'
 import {
 	createPluginCatalogSnapshot,
-	hostStatePatch,
+	hostGraphPolicyPatch,
 	PluginHostCoordinator,
 	type CorePluginDependencyAdjacency,
 	type CorePluginGraphDriver,
@@ -62,7 +62,11 @@ describe('PluginHostCoordinator committed reads', () => {
 		const coordinator = new PluginHostCoordinator(store, core)
 		const update = coordinator.update({
 			catalog: createPluginCatalogSnapshot(1, [{ candidate: candidate(Provider) }]),
-			statePatch: hostStatePatch({ type: 'set-auto-start', node: provider, autoStart: true }),
+			graphPolicyPatch: hostGraphPolicyPatch({
+				type: 'set-auto-start',
+				node: provider,
+				autoStart: true,
+			}),
 			mode: 'cold-boot',
 		})
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBeUndefined()
@@ -70,16 +74,16 @@ describe('PluginHostCoordinator committed reads', () => {
 
 		const callback = vi.fn((view) => ({
 			catalogRevision: view.catalog.revision,
-			stateRevision: view.runtimeState.revision,
+			stateRevision: view.graphPolicy.revision,
 			applied: [...view.applied.nodes.keys()],
 			core: view.coreAdjacency.nodes.map(pluginNodeIndexKey),
 			running: view.runningNodes.map(pluginNodeIndexKey),
 		}))
 		const read = coordinator.readCommitted(callback)
 		const stateCallback = vi.fn()
-		const readState = coordinator.readCommittedState(({ catalog, runtimeState }) => {
+		const readState = coordinator.readCommittedState(({ catalog, graphPolicy }) => {
 			stateCallback()
-			return { catalogRevision: catalog.revision, stateRevision: runtimeState.revision }
+			return { catalogRevision: catalog.revision, stateRevision: graphPolicy.revision }
 		})
 		const controller = new AbortController()
 		const reason = new Error('cancelled state read')
@@ -100,7 +104,7 @@ describe('PluginHostCoordinator committed reads', () => {
 		releaseLifecycle.resolve()
 		await expect(update).resolves.toMatchObject({
 			catalogRevision: 1,
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 		await expect(read).resolves.toEqual({
 			catalogRevision: 1,

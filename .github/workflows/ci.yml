@@ -86,14 +86,20 @@ jobs:
         id: task-cache
         uses: actions/cache/restore@v6
         with:
-          path: node_modules/.vite/task-cache
+          path: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+            projects/*/.pluxel/plugin-artifacts
+            projects/*/*/.pluxel/plugin-artifacts
           # Cache entries are immutable. Give every attempt its own key so a failed run can save
-          # partial Vite task results without preventing a rerun from publishing the completed cache.
-          key: ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # partial Vite task and plugin artifact cache results without preventing a rerun from publishing the completed cache.
+          key: ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-
-            ${{ runner.os }}-vp-task-v1-
+            ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-
+            ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml') }}-
+            ${{ runner.os }}-vp-task-v2-
 
       - name: Verify repository
         id: task-verify
@@ -101,9 +107,9 @@ jobs:
           PLUXEL_REDIS_TEST_URL: redis://127.0.0.1:6379
         run: |
           set -euo pipefail
-          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM; 2 concurrent package tasks`)'
-          # Explicit task dependencies handle publishing cycles; cache unchanged work.
-          vp run --concurrency-limit=2 -v workspace:ci
+          node -e 'const os = require("node:os"); console.log(`Runner: ${os.availableParallelism()} CPUs, ${Math.round(os.totalmem() / 1024 ** 3)} GiB RAM`)'
+          # The Services and Rolldown suites each launch native compilers and Vite processes.
+          vp run --concurrency-limit=1 -v workspace:ci
 
       - name: Capture Vite task execution details
         if: always() && steps.task-verify.outcome != 'skipped'
@@ -115,7 +121,7 @@ jobs:
 
       - name: Upload task timings and cache results
         if: always() && steps.task-verify.outcome != 'skipped'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ci-task-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: .pluxel/ci-task-details.txt
@@ -127,7 +133,13 @@ jobs:
         if: always() && steps.task-cache.outcome == 'success' && steps.task-verify.outcome != 'skipped' && steps.task-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: node_modules/.vite/task-cache
+          path: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+            plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
+            projects/*/.pluxel/plugin-artifacts
+            projects/*/*/.pluxel/plugin-artifacts
           key: ${{ steps.task-cache.outputs.cache-primary-key }}
 
       - name: Save pnpm store

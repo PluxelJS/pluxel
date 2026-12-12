@@ -1,5 +1,5 @@
 import { Button, Group, Text } from '@mantine/core'
-import { useContext } from 'react'
+import { useContext, type ReactElement } from 'react'
 import type { FieldNode } from '../../../core/fields'
 import { ArrayField } from '../renders/array'
 import { BooleanField } from '../renders/boolean'
@@ -7,6 +7,7 @@ import { NumberField } from '../renders/number'
 import { ObjectField } from '../renders/object'
 import { PicklistField } from '../renders/picklist'
 import { RecordField } from '../renders/record'
+import { SecretField } from '../renders/secret'
 import { StringField } from '../renders/string'
 import { UnionField } from '../renders/union'
 import { UnsupportedField } from '../renders/unsupported'
@@ -14,17 +15,23 @@ import { triggerFormEvents, type RendererProps, type ScalarRenderers } from '../
 import { hasProtectedValue } from './fieldProtection'
 import { ScalarRenderersContext } from './fieldRendererContext'
 
-export const webRenderers = Object.freeze({
+export const defaultScalarRenderers: Readonly<{
+	string: typeof StringField
+	number: typeof NumberField
+	boolean: typeof BooleanField
+	picklist: typeof PicklistField
+}> = Object.freeze({
 	string: StringField,
 	number: NumberField,
 	boolean: BooleanField,
 	picklist: PicklistField,
 })
 
-export function FieldRenderer(props: RendererProps) {
+export function FieldRenderer(props: RendererProps): ReactElement {
 	const renderers = useContext(ScalarRenderersContext)
 	const control = renderControl(props, renderers)
 	const { node, value, inputProps } = props
+	if (node.kind === 'secret') return control
 	const writable = !inputProps.readOnly && !inputProps.disabled && node.kind !== 'unsupported'
 	const canSetNull = writable && node.nullable && value !== null && !hasProtectedValue(node, value)
 	const empty = writable && value == null ? emptyValue(node) : undefined
@@ -76,20 +83,22 @@ function emptyValue(node: FieldNode): Record<string, never> | never[] | undefine
 function renderControl(props: RendererProps, renderers: ScalarRenderers | undefined) {
 	const { node } = props
 	switch (node.kind) {
+		case 'secret':
+			return <SecretField {...props} node={node} />
 		case 'string': {
-			const Control = renderers?.string ?? webRenderers.string
+			const Control = renderers?.string ?? defaultScalarRenderers.string
 			return <Control {...props} node={node} />
 		}
 		case 'number': {
-			const Control = renderers?.number ?? webRenderers.number
+			const Control = renderers?.number ?? defaultScalarRenderers.number
 			return <Control {...props} node={node} />
 		}
 		case 'boolean': {
-			const Control = renderers?.boolean ?? webRenderers.boolean
+			const Control = renderers?.boolean ?? defaultScalarRenderers.boolean
 			return <Control {...props} node={node} />
 		}
 		case 'picklist': {
-			const Control = renderers?.picklist ?? webRenderers.picklist
+			const Control = renderers?.picklist ?? defaultScalarRenderers.picklist
 			return <Control {...props} node={node} />
 		}
 		case 'array':

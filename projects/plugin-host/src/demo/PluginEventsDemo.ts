@@ -2,13 +2,13 @@
 // - 你需要一个 Plugin 明确拥有事件 channel
 // - 你需要通过 required constructor dependency 消费另一个 Plugin 的事件
 
-import { BasePlugin, EvtChannel, formatPluginNodeReference, Plugin } from '@pluxel/core'
+import { BasePlugin, formatPluginNodeReference, Plugin } from '@pluxel/core'
 
 type TickEvent = readonly [payload: { from: string; seq: number; at: number }]
 
 @Plugin()
 export class PluginEventsDeclaredProducer extends BasePlugin {
-	readonly tick = new EvtChannel<TickEvent>(this.ctx)
+	readonly tick = this.ctx.events.channel<TickEvent>()
 	private seq = 0
 
 	override init(): () => void {

@@ -1,61 +1,84 @@
 # @pluxel/commands
 
-Define a validated operation, call it directly, or publish it by name. Commands are independent of Plugin lifecycle and protocol transports.
+Define a command once and mount it wherever a program accepts argv. Plugins use `@pluxel/commands/pluxel` for Host commands. It provides `defineCommandSpec`, `definePluginCommands`, and the `Commands` service. Agent scripts borrow it through `@pluxel/commands/control`. [Plugin commands](../../docs/plugin-development/commands.md)
 
 ```ts
-import { createCommandRegistry, defineCommand, Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
+import { defineCommand, Result } from '@pluxel/commands'
+import { createArgvRouter } from '@pluxel/commands/argv'
+import { Type } from '@pluxel/commands/typebox'
 
 const echo = defineCommand({
-	name: 'text.echo',
+	name: 'echo',
 	description: 'Return the input text.',
-	input: obj({ text: Type.String() }),
-	execute({ text }) {
-		return Result.ok(text)
-	},
+	input: Type.Object({ text: Type.String() }),
+	cli: { tail: { mode: 'text', key: 'text' } },
+	execute: ({ text }) => Result.ok(text),
 })
 
-const direct = await echo.execute({ text: 'hello' })
-if (direct.isErr()) console.error(direct.error.code, direct.error.message)
-else console.log(direct.value)
-
-const commands = createCommandRegistry()
-using registration = commands.register(echo)
-await registration.execute({ text: 'hello' }) // fixed registration
-await commands.execute('text.echo', { text: 'hello' }) // dynamic name lookup
-```
-
-`defineCommand` accepts exactly `name`, `description`, `input`, and `execute`. The handler receives decoded input and a trusted `CommandContext`. It returns `Result.ok(value)` or `Result.err(failure)`, synchronously or asynchronously. The public `execute` accepts wire input and returns `Promise<Result<T, CommandFailure>>`. A known command checks its wire input, output value, and required context at compile time; dynamic names and JavaScript callers are checked at runtime.
-
-The exported `Result` is the same upstream Better Result contract shared by `@pluxel/core/better-result`. Import the latter for the full set of composition functions; Command Results need no conversion.
-
-The input must be a TypeBox object schema. Input is cloned as strict JSON, defaults are filled, validation runs, and Transform codecs decode once before the handler. Nested object schemas are closed by default. Use `openObj()` for extra fields. Optional fields must be declared with `Type.Optional()` for typed callers to omit them. `input` schema examples describe complete wire inputs; field examples belong on their fields.
-
-Custom text grammars can use Parsebox inside a `Type.Transform()` field; the [runtime guide](../../docs/plugin-development/commands.md#用-parsebox-解析文本语法) shows a complete example. Parsebox is an optional application dependency, not a Command parser.
-
-`CommandFailure` distinguishes `INPUT_VALIDATION` with issues, `REJECTED` with a stable reason, and boundary failures such as `ABORTED`, `TIMEOUT`, `DEPENDENCY`, and `INTERNAL`. The handler should return recoverable business failures explicitly. Thrown errors and malformed Results become `INTERNAL` with a local diagnostic cause. The kernel does not validate or encode successful business values; protocol carriers check what they can transmit.
-
-A direct call accepts optional `signal` and absolute `deadlineMs` in context. Cancellation reaches the handler through a composed signal. Execution waits for the handler to finish; a valid Result remains authoritative even if cancellation arrives while it runs. A rejection matching the active cancellation reason becomes `ABORTED` or `TIMEOUT`; unrelated rejections remain `INTERNAL`.
-
-A registration has immutable `name` and `descriptor`, typed `execute`, idempotent `dispose`, and `Symbol.dispose`. Registration captures the source command's execute function; changing that property later does not change the published operation. After disposal it returns `COMMAND_NOT_FOUND`; a later registration with the same name never revives the old handle. `commands.execute(name, input)` follows the current registration and returns an unknown success type. Registry snapshots cache their identity until mutation; subscriptions receive ordered revisions, and observer failures are isolated.
-
-`snapshotCommand(command)` captures a validated immutable descriptor and the current execute function without registering a name. It preserves the receiver and any existing publication lifetime; it does not recompile input schemas or supervise execution. Services and custom carriers share this boundary instead of using temporary registries.
-
-Argv routes parse syntax and construct an untrusted candidate for the same execution boundary:
-
-```ts
-import { createArgvRouter, tail, toCli } from '@pluxel/commands/argv'
-
-const cli = toCli(echo, { routes: ['text echo'], tail: tail.text('text') })
 const router = createArgvRouter()
-using binding = router.bind(cli)
-const resolved = router.resolve('text echo hello')
-if (resolved) {
-	const result = await resolved.command.execute(resolved.candidate)
-	if (result.isErr()) console.error(result.error.message)
-}
+using mount = router.bind(echo, { routes: ['text echo'] })
+const matched = router.resolve('text echo hello world')
+if (!matched) throw new Error('Unknown command route')
+const res = await matched.command.execute(matched.candidate)
+if (res.isErr()) throw res.error
+console.log(res.value)
 ```
 
-`resolve()` returns `undefined` for an unmatched route. Malformed argv raises `CommandError` with `ARGUMENT_SYNTAX`; the CLI or chat carrier decides how to present it. The router supports generated options, positionals, and text/JSON tails. The [runtime guide](../../docs/plugin-development/commands.md) covers Plugin publication.
+## Calling a command
 
-`@pluxel/commands/capnweb` exports `toCapnweb()` and requires the optional `capnweb` peer. `@pluxel/commands/mcp` exports `toMcp()` and uses the optional `@modelcontextprotocol/sdk` peer for types only. Each entry projects explicitly selected Commands; importing the kernel or MCP entry does not load Cap’n Web. The application owns the RPC target or MCP server, trusted context, publication, and transport. See the [runtime guide](../../docs/plugin-development/commands.md) for complete examples.
+`echo.execute({ text: 'hello' })` accepts typed wire input. The kernel clones strict JSON, applies schema defaults, validates the object and decodes TypeBox transforms before calling the handler. Object fields are closed by default. Set `additionalProperties: true` to allow extra fields and `Type.Optional()` for optional fields. Omit optional fields to use defaults. JSON inputs and outputs reject explicit `undefined` values.
+
+A standalone handler's successful result determines its output type. Host business commands additionally declare an output schema. Their successful values are checked and copied as JSON inside the plugin's execution scope. Handlers return Better Result. `InputValidationError` carries `issues`, `CommandRejectedError` carries `reason` and optional JSON `details`, and `OutputEncodingError` reports invalid published output. Branch with a failure class's `.is()` or its `_tag`. The execution boundary awaits it and preserves a valid result even when the caller cancels after work has started. Pass `signal` and an absolute `deadlineMs` in the call context to enable cooperative cancellation.
+
+## CLI layout
+
+Omit `cli` to use the command name as its route and derive long options from the input properties. Scalar arrays use repeated options. Nested objects and arrays of structured values accept JSON. The following fields are serializable:
+
+- `routes` provides paths and aliases. The first path appears in help.
+- `options` names flags and aliases and can force `format: 'json'`.
+- `positionals` lists fields in input order or gives their display names and formats.
+- `tail: { mode: 'text' | 'json', key, placeholder? }` consumes the remaining input.
+
+A mount can replace `routes`, `description` or the whole parameter layout in `cli`. An omitted layout inherits the definition. Passing `cli: {}` restores generated flags. Same-name commands coexist under distinct routes. `router.list()` reports the compiled help for active mounts. `router.resolve()` chooses the longest matching route and returns the command with its parsed input. For input already decoded by a carrier, `router.commandAt(route)` looks up an exact route. Unmatched input returns `undefined`. Malformed syntax throws `ArgumentSyntaxError` with a structured `details.reason`. Disposing a binding withdraws only its routes.
+
+## Parsing text with Parsebox
+
+A string input can decode a small text grammar such as `level >= 3` with `Type.Transform()` and `@sinclair/parsebox`.
+
+```ts no-twoslash
+import { Runtime } from '@sinclair/parsebox'
+import { defineCommand, Result } from '@pluxel/commands'
+import { Type } from '@pluxel/commands/typebox'
+
+const filterGrammar = new Runtime.Module({
+	Filter: Runtime.Tuple(
+		[Runtime.Const('level'), Runtime.Const('>='), Runtime.Integer()],
+		([, , threshold]) => Number(threshold),
+	),
+})
+
+const filter = Type.Transform(Type.String())
+	.Decode((source) => {
+		const parsed = filterGrammar.Parse('Filter', source.endsWith('\n') ? source : `${source}\n`)
+		if (parsed.length !== 2 || parsed[1].trim()) throw new Error('Invalid filter syntax')
+		return { threshold: parsed[0] }
+	})
+	.Encode((value) => `level >= ${value.threshold}`)
+
+export const searchPlayers = defineCommand({
+	name: 'players.search',
+	description: 'Filter players by level.',
+	input: Type.Object({ filter }),
+	execute({ filter }) {
+		return Result.ok({ minLevel: filter.threshold })
+	},
+})
+```
+
+Invalid text returns `InputValidationError`.
+
+## Calling an exported command from a CLI
+
+The application composes a public command tree with `defineCommandApi()`. The same contract drives `createCommandEndpoint()`, the `CapnwebCommandApi` and `CapnwebCommandErrors` types, and the SDK build outputs `commands.d.mts` and `commands.json`. Use `vp exec pluxel cmd --contract ./dist/commands.json --help` to inspect the manifest offline. Provide the endpoint and credentials when invoking a method. Each segment of the manifest entry’s `path` is a separate argv token. [Static API and CLI examples](../../docs/plugin-development/commands.md#定义静态业务-api)
+
+In a CLI integration, `createRemoteCommandCli(members, shortcuts?)` from `@pluxel/commands/capnweb` compiles the entries in `manifest.commands`. `list(prefix?)` returns help, and `resolve(argv)` captures a member and its parsed input. Call `await match.invoke(request)` with an authenticated `Request`. Input validation happens before sending. `setShortcuts(next)` replaces resolved shortcut decisions atomically. `updateMembers(next)` rechecks them after a contract change. Read `diagnostics` for unavailable members or incompatible layouts.

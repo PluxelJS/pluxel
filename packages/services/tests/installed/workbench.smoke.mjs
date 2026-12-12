@@ -80,7 +80,7 @@ try {
 		`
 import assert from 'node:assert/strict'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
-import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
+import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers';
 import { VaultAdminPlugin } from '@pluxel/services/plugins'
 import { WorkbenchHost } from '@pluxel/workbench/server'
 import { newWebSocketRpcSession } from 'capnweb'

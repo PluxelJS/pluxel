@@ -11,7 +11,7 @@ import type {
 	WorkbenchSessionApi,
 	WorkbenchContentObserver,
 } from '@pluxel/workbench/client'
-import { WorkbenchViewHostHandle } from '@pluxel/workbench/federation'
+import { WorkbenchViewShellHandle } from '@pluxel/workbench/federation'
 import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'
 import { Workbench } from '@worksplit/react'
 import { MantineProvider } from '@mantine/core'
@@ -448,10 +448,10 @@ it('reports a Bridge destroy error in the native close receipt while still drain
 		)!,
 	)
 	mf.loadRemote.mockResolvedValue({ default: provider })
-	const originalDispose = WorkbenchViewHostHandle.prototype[Symbol.dispose]
+	const originalDispose = WorkbenchViewShellHandle.prototype[Symbol.dispose]
 	const hostDispose = vi
-		.spyOn(WorkbenchViewHostHandle.prototype, Symbol.dispose)
-		.mockImplementation(function (this: WorkbenchViewHostHandle) {
+		.spyOn(WorkbenchViewShellHandle.prototype, Symbol.dispose)
+		.mockImplementation(function (this: WorkbenchViewShellHandle) {
 			order.push('host')
 			originalDispose.call(this)
 		})

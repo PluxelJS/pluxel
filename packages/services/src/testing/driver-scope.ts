@@ -1,9 +1,9 @@
 import { resolveContextService } from '@pluxel/core/internal'
-import { Commands } from '../commands/token'
-import { type PluginNodeAddress, type RootContext } from '@pluxel/core'
+import { Commands, type CommandAddress, type HostCommandCallOptions } from '@pluxel/commands/pluxel'
+import type { PluginConfigChange, PluginNodeAddress, RootContext } from '@pluxel/core'
 import { PluginTestOperationGate, type PluginTestTarget } from '@pluxel/core/internal/test'
 import { pluginConfigPatch } from '@pluxel/host/internal'
-import type { HostConfigMutation, HostOperationOptions } from '@pluxel/host'
+import type { HostOperationOptions } from '@pluxel/host'
 
 import {
 	type ServiceCommandsTestDriver,
@@ -46,7 +46,7 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	const bodies = new Set<TrackedBody>()
 
 	const config: ServiceConfigTestDriver<TTarget> = Object.freeze({
-		patch: (target: TTarget, patch: HostConfigMutation, operationOptions?: HostOperationOptions) =>
+		patch: (target: TTarget, patch: PluginConfigChange, operationOptions?: HostOperationOptions) =>
 			gate.runMutation('config.patch', () =>
 				pluginConfigPatch(ctx, resolveTarget(target), patch, operationOptions),
 			),
@@ -68,14 +68,14 @@ export function createServiceTestDriverScope<TTarget extends PluginTestTarget>(
 	}
 	const http: ServiceHttpTestDriver = Object.freeze({ origin: TEST_HTTP_ORIGIN, fetch })
 
-	const commands: ServiceCommandsTestDriver = Object.freeze({
-		execute(name: string, input: unknown, context?: import('@pluxel/commands').CommandContext) {
+	const commands = Object.freeze<ServiceCommandsTestDriver>({
+		execute: ((target: CommandAddress, input: unknown, context?: HostCommandCallOptions) => {
 			gate.assertAccepting('commands.execute')
-			return ctx.service(Commands).execute(name, input, context)
-		},
-		list() {
-			gate.assertAccepting('commands.list')
-			return ctx.service(Commands).list()
+			return ctx.service(Commands).execute(target, input, context)
+		}) as ServiceCommandsTestDriver['execute'],
+		snapshot() {
+			gate.assertAccepting('commands.snapshot')
+			return ctx.service(Commands).snapshot()
 		},
 	})
 

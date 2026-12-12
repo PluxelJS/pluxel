@@ -1,4 +1,4 @@
-import { createHost } from '@pluxel/host/embedded'
+import { portablePlugin, createEmbeddedHost } from '@pluxel/host/embedded'
 import { Provider } from './provider'
 import { Consumer } from './consumer'
 import { trace } from './trace'
@@ -7,15 +7,12 @@ export async function run() {
 	const records: { category: readonly string[]; message: string; storage?: unknown }[] = []
 	const sinkLifecycle: string[] = []
 	const consumer = Consumer.nodeAddress()
-	const host = await createHost({
+	const host = await createEmbeddedHost({
 		plugins: [
-			{
-				plugin: Provider,
-			},
-			{
-				plugin: Consumer,
+			portablePlugin(Provider),
+			portablePlugin(Consumer, {
 				autoStart: true,
-			},
+			}),
 		],
 		coreConfig: {
 			zenfs: {},

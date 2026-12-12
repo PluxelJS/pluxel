@@ -1,140 +1,54 @@
-# Pluxel example workspace
+# Pluxel Todo workspace
 
-This is a fixed, neutral example workspace for learning Pluxel plugin development. The project name,
-package names and class names are intentionally not generated: rename them only when the example has
-become your own application.
+The React client calls `/api/example/todos`. `HttpPlugin` requires `TodoPlugin`, which persists Todos with `ctx.state` and records changes when `AuditPlugin` is running. The example uses fixed package and class names.
 
-Coding agents: read [AGENTS.md](./AGENTS.md), then use the
-[pluxel-development skill](.agents/skills/pluxel-development/SKILL.md), available after workspace setup.
-The skill routes development, service diagnostics and live operations to the relevant tools and documentation.
+## Start the application
 
-Start with the [current upstream Pluxel documentation](https://github.com/PluxelJS/pluxel/blob/main/docs/index.md),
-or find source inspection, live operations and tests with `vp exec pluxel docs development/index.md`.
-Prepare the global Vite+ CLI, Node.js 24+, hk and Pitchfork as described in the
-[workspace guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md), then run:
+Install Node.js 24+, the global Vite+ CLI and Pitchfork. For an npm-based checkout, run these commands from the workspace root. [Tool setup](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md)
 
 ```sh
 vp install
 vp run setup
-# In an initialized Git repository:
-vp run hooks:install
 vp run dev
 ```
 
-Application starters and standalone plugin templates share the same `vp` command convention.
-Use `vp install` for dependencies, `vp run` for project tasks and `vp exec` for project tools.
-Vite+ reads `packageManager` to select and install the pinned package manager.
+Open the Application and Workbench URLs printed by `vp run dev`. To install commit hooks in a Git checkout, install hk and run `vp run hooks:install`.
 
-`vp run dev` starts or reuses the Pitchfork service and prints the running Vite application and Workbench URLs on every invocation. The `package.json` setting `pluxel.dev.default` selects `app`, declared as `{ "root": "host/web", "pitchfork": "app" }`. The `local` profile runs the same root in the foreground through `vp run dev:local`. Startup verifies service ownership through the enabled console and does not restart an existing service. Other projects can use a foreground `command` instead of `pitchfork`; Pluxel console operations do not require Pitchfork.
+For a Git source checkout or an archive-based CI job, follow the installation procedure for your source. Archive jobs set `PLUXEL_SOURCE_MODE=archive` before installing. [Source workspaces](https://github.com/PluxelJS/pluxel/blob/main/docs/development/source-workspaces.md)
 
-Use `vp exec pluxel dev status` to inspect the Vite instance and application, and `vp exec pluxel dev run host/web/dev/check.ts` to execute a console script inside that root. Neither command calls Pitchfork or starts a stopped service. One package may declare several profiles, using the same or different Vite roots; an explicit `--profile <name>` takes precedence over `pluxel.dev.default`, then a sole profile is selected automatically. The default must name an existing profile. Cross-directory calls use `--root <project-path>` to find the configuration. If several live instances match the profile, select `--instance <id>`; this cannot bypass profile ownership. Save the returned `receipt` for `script result <receipt>` or `script cancel <receipt>`: it remains bound to the original process after a restart. See the [console guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/dev-console.md) for scripts, foreground commands and direct Vite connections.
+After setup, `docs/pluxel/` contains the guides for the selected framework version. Project instructions are in [AGENTS.md](./AGENTS.md). [Upstream documentation](https://github.com/PluxelJS/pluxel/blob/main/docs/index.md)
 
-For continuous or multi-file edits while the application is running, use the console guide's HMR batch workflow: `dev hmr pause`, edit and check, then `dev hmr apply` and verify the result. Failed updates remain paused; use `dev hmr resume` only after verification if the original mode was auto. These commands use the same profile and instance selection as `dev run`.
+## Work on the example
 
-Run `vp exec node dev/inspect.mjs` to locate the example Plugin, Parts, Schema and application bindings directly from local source. This uses `@pluxel/agent-sdk/source` and works before starting the app. See the [source query guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/inspection.md).
+Edit [the client](./host/web/src/client/main.tsx) for UI changes, [HttpPlugin](./plugins/http/src/index.ts) for request handling and [TodoPlugin](./plugins/todo/src/index.ts) for storage, configuration and optional auditing. [The application factory](./host/src/app.ts) declares services, startup policy and the initial Todo configuration.
 
-The host declares its plugins in `host/src/app.ts`. The template sets `config.mode` and `policy.mode` to `saved-first` so user settings take precedence. For an example settings screen, run `vp exec pluxel docs host/fixed-plugins.md`.
-Vite development and production execution consume the same `defineHostApplication(factory)` declaration. Keep explicit plugin lists statically resolvable for standalone and modules builds. Use `startup.env` to set `autoStart` and select services. The Node entry point also supplies the deployment root and startup bindings. When targeting another runtime, run `vp exec pluxel docs host/runtime-portability.md` for host requirements and release checks.
-The application factory returns an explicit service list; `servicesPreset()` from `@pluxel/services/preset` combines base services,
-Management and optional Workbench. Set `workbench: false` for a headless application with management capabilities.
-Core provides `ctx.vault` directly. `coreConfig.vault` passes `startup.env.PLUXEL_VAULT_DEPLOY_IDENTITY` as the deployment key.
-`coreConfig.logtape: {}` selects the default logging configuration, and `coreConfig.zenfs` takes the native storage options.
-`host/web/` is an independent private workspace package
-for browser-only React source and frontend dependencies; `host/` owns the Vite and Pluxel application
-configuration, installs the workspace Plugins and serves the page and Plugin routes on
-the application origin shown by the running Vite server (the proxy URL for `app`, or the local URL for `local`). See the [workspace guide](https://github.com/PluxelJS/pluxel/blob/main/docs/development/workspace-toolchain.md) for tool setup, proxy configuration and agent workflows.
+Run `vp exec node dev/inspect.mjs` to inspect the Todo declaration and application bindings. For a running app, use `vp exec pluxel agent show-dev-status` to select its console. `vp run dev:local` runs the foreground profile. It shares data with the Pitchfork service by default. Stop `app` with `pitchfork stop app` before switching, or set distinct `PLUXEL_DATA_ROOT` paths for concurrent runs. [Console and HMR](./docs/pluxel/development/dev-console.md)
 
-The CLI bundles pncat; use `pluxel pncat` without installing a separate `pncat` dependency.
-Configuration helpers come from `@pluxel/cli/pncat`. Versions are grouped by
-`pncat.config.ts`; use `vp exec pluxel pncat add <package>` to add dependencies, `vp exec pluxel pncat migrate`
-to migrate declarations, `vp exec pluxel workspace sync` to align existing catalog versions, and `vp exec pluxel pncat clean`
-to remove unused entries. Sync never changes package manifests. Packages still
-declare every dependency they directly use: the root centralizes version policy, not dependency ownership.
-The governance check rejects bare third-party version specifiers, so every external version remains visible
-in one named catalog while internal workspace and peer edges retain their package-owned contracts.
-The starter policy already recognizes common React UI, testing, backend/data and build-tool ecosystems;
-extend the rules in `pncat.config.ts` when the product adopts a new dependency family.
-
-Vite Task runs each package build through its standard `build` script and native `compile` task, preserving dependency order and build outputs.
-The host first builds its web assets, then `vp pack` reads the `pack` block from `host/vite.config.ts`.
-That block imports [`host/tsdown.config.ts`](host/tsdown.config.ts), which uses `pluxel({ delivery: 'modules' })` from `@pluxel/rolldown` and copies
-`host/web/dist` into `host/dist/public`. The host finally runs
-`pluxel distribution create` after that write so the distribution manifest covers browser assets.
-
-Workbench is enabled by default at `/__pluxel/workbench`, alongside the product SPA at `/`.
-Both use one origin and one Vite listener. `pitchfork.toml` manages the `app` service,
-assigns its internal port and waits for readiness. The project's HTTP proxy configuration
-uses one shared public port, `8088`, with URLs such as `http://app.<workspace-directory>.localhost:8088`.
-Starting the service also starts the supervisor when needed. No user config, certificates, sudo,
-DNS setup or hosts changes are required for browsers that resolve `.localhost`. Existing supervisors
-keep their startup settings; see the workspace guide before restarting a shared supervisor.
-
-Use `pitchfork status app`, `pitchfork logs app`, `pitchfork restart app` and
-`pitchfork stop app` to inspect and manage the service. Vite owns source hot reload;
-Pitchfork owns process lifetime. Set `PLUXEL_WORKBENCH=false` in `pitchfork.local.toml`
-under `[daemons.app.env]` and restart `app` to disable Workbench locally.
-The application package in `host/package.json` declares the exact Workbench `capnweb` runtime through the backend catalog.
-The `app` and `local` profiles are alternative ways to run the same application and share its default data directory. Profiles separate console routing, not data. Run `pitchfork stop app` before `vp run dev:local` when using the same data; for concurrent processes, explicitly set a distinct `PLUXEL_DATA_ROOT` for each.
-
-For foreground debugging with console access, use `vp run dev:local`. The supplied `local` profile runs `vp run @example/host#dev:server` and the CLI binds the foreground process automatically. Use `vp exec pluxel dev status --profile local` and `vp exec pluxel dev run <script> --profile local` for that instance; Ctrl+C stops it.
-
-`mise.toml` provides pinned tool installation, including the native global Vite+ CLI from GitHub releases. Vite+ selects the package manager, installs dependencies and runs project commands and tasks. `hk.pkl` owns changed-file linting and
-formatting (`hk check` / `hk fix`); install its Git hooks explicitly after
-`git init`. Full workspace checks remain `vp run verify`, also used in CI.
-
-The application declares `.pluxel/managed-plugins/entries/*.mjs` as a source. `PLUXEL_DATA_ROOT`
-selects the data directory relative to the execution root; development uses `host/web`, while both
-production launchers use `host`. Set the same absolute path to share data between them, and keep it outside `host/dist`.
-Publish precompiled ESM there to make Plugins available in the catalog; availability does not start them.
-The declaration validates and freezes data. Native startup accepts one snapshot; Vite owns live observation.
-
-`vp run build` emits modules delivery: `host/dist/app.mjs` exports the factory and product, package dependencies
-remain installed, and each example Plugin builds its public `dist/index.mjs` before the host. Local
-Plugin/Node/Workbench artifacts are compiled. `vp run @example/host#start`
-runs `host/start.mjs` in native Node. The application `launch` callback opens the listener after startup is accepted
-and explicitly selects the compiled SPA directory; Workbench serves its own Shell. Publish sources before
-starting a fresh process to accept their new versions. The launcher binds before evaluating business imports;
-do not preload the application or its dependency graph. The host declares every package in the official
-shared list directly so binding does not depend on workspace hoisting.
-
-For continuous production updates, run `vp run @example/host#start:vite` after building. The independent
-`host/vite.runtime.config.ts` loads the same compiled factory; `host/start-vite.mjs` owns the production session
-and closes it on shutdown. It serves compiled assets and business HTTP/WebSocket without a development
-console or browser Vite middleware. For a deployment that omits development dependencies, first declare
-its execution tools as runtime dependencies with `cd host && vp exec pluxel pncat add @pluxel/host-vite vite`.
-Native deployment keeps these tools in development dependencies. Development continues to use `host/vite.config.ts` and the source factory.
-
-## What the example demonstrates
-
-- `packages/domain` provides framework-neutral Todo value rules with ordinary Vitest tests.
-- `plugins/todo` owns Todo state and one exported Valibot config schema. The host reuses that
-  schema to validate the `EXAMPLE_TODO_MAX_ITEMS` first-start seed read by the application factory.
-  Todo rows and their next ID use the Plugin's native TinyBase Store. The seed title applies only
-  when no saved snapshot exists; an empty saved collection stays empty. Methods update memory
-  synchronously, and the Host saves changes and drains pending writes on close.
-  Add application-specific environment variables to your deployment configuration explicitly.
-- `plugins/http` declares `TodoPlugin` as a required constructor dependency and validates HTTP input.
-- `plugins/todo` observes `AuditPlugin` through `definePluginRef()` as an optional integration.
-- Plugin tests use the Pluxel Vitest preset and the smallest matching core/runtime test host.
-- `host/web` is the `@example/web` workspace package and declares its frontend-only dependencies.
-- `host/vite.config.ts` serves that source and lets generation-scoped Elysia routes claim `/api` before SPA fallback.
-- `host` records `@example/web` as a build input, installs the workspace Plugins and owns one application declaration for development and production.
-
-Open the application URL printed by `vp run dev`. The Todo UI calls the same-origin Plugin-owned
-`/api/example/todos` routes to list, create, complete and remove items.
-
-## Run a focused test
-
-Run the Todo plugin's test task with a file filter from the workspace root.
+Add dependencies in the package that uses them. For example, to add schema validation to the HTTP plugin, run the following from the workspace root. [Catalog maintenance](./docs/pluxel/development/starter-monorepo.md#添加与管理依赖)
 
 ```sh
+cd plugins/http
+vp exec pluxel pncat add valibot
+cd ../..
+vp install
+```
+
+## Check and test
+
+`vp run test` runs every workspace member with a `test` script. For a new plugin, use the Todo plugin's package scripts and `pluginConfig()`. Use `vp run check` for static checks and `vp run fix` to apply repairs. These commands build the shared domain package before checking the Host and plugin source and the plugin manifests. Review the diff and run `vp install` if dependencies changed. To verify Todo on its own, run both commands. [Source rules and settings](./docs/pluxel/reference/oxlint.md) · [Plugin package checks](./docs/pluxel/development/plugin-package.md#检查与修复)
+
+```sh
+vp exec pluxel lint --root ./plugins/todo
 vp run @example/todo-plugin#check-tests tests/plugin.test.ts
 ```
 
-For complete workspace verification, `vp run verify` runs governance checks, formatting,
-Pluxel Oxlint rules, type checking, tests and the production
-application build. To create a real publishable plugin package alongside the examples, use:
+## Build and run in production
 
 ```sh
-vp exec pluxel new --name @your-scope/your-plugin plugins
+vp run verify
+vp run @example/host#start
 ```
+
+`vp run verify` includes the production build. For a build alone, run `vp run build`. The Node launcher loads `host/dist/app.mjs` and serves the SPA from `host/dist/public`. Deploy the installed runtime dependencies with the modules build. To observe updates continuously, use `vp run @example/host#start:vite`. A deployment that omits dev dependencies must install `@pluxel/host-vite` and `vite` as runtime dependencies for that launcher. [Distribution](./docs/pluxel/development/distribution.md)
+
+`PLUXEL_DATA_ROOT` selects the data directory, relative to `host/web` in development and `host` in production by default. Use an absolute path outside `host/dist` to reuse persistent data. The factory discovers precompiled plugins under `managed-plugins/entries/` inside that data directory.

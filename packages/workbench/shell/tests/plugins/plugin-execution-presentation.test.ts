@@ -1,5 +1,5 @@
 import type { PluginEntryAddress, PluginNodeAddress } from '@pluxel/core'
-import type { PluginExecutionSnapshot } from '@pluxel/services/management/client'
+import type { PluginExecutionSnapshot } from '@pluxel/host'
 import { describe, expect, it } from 'vitest'
 import {
 	describePluginDefinition,

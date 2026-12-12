@@ -6,21 +6,22 @@
 
 ## 按任务读取
 
-| 任务                                             | 必读入口                                                                                                                                            |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                    |
-| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                            |
-| 插件发现、声明与源码位置                         | [Agent SDK](docs/development/agent-sdk.md)；普通函数从 `@pluxel/agent-sdk/source` 查询，进程内 Host 操作从 `/host` 选择，外部 Node 调用用 `/client` |
-| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services          |
-| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                    |
-| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                            |
-| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                 |
-| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                          |
-| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                               |
-| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                       |
-| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                    |
+| 任务                                             | 必读入口                                                                                                                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 工作区工具、提交检查、开发服务                   | [工作区工具链](docs/development/workspace-toolchain.md)；检查涉及的 mise.toml、vite.config.ts、hk.pkl、pitchfork.toml 与已有服务                                                           |
+| 跨仓库源码联调、下游 CI 安装                     | [源码工作区指南](docs/development/source-workspaces.md)按上游 Git SHA 或应用归档选择 setup                                                                                                 |
+| 插件业务、配置、日志                             | [插件开发](docs/plugin-development/index.md)选择目标主题                                                                                                                                   |
+| 插件发现、声明与部署文件编辑                     | 单次定位用 `vp run pluxel agent find-plugin-sources <包名或 ./目录>…`。对照源码与配置、按条件批改时，直接写 Node 脚本调用 `findPluginSources`。 [Agent SDK](docs/development/agent-sdk.md) |
+| 应用装配、部署、服务扩展                         | [内置插件](docs/host/fixed-plugins.md)、[装配](docs/host/configuration.md)、[移植](docs/host/runtime-portability.md)；扩展见 host/services                                                 |
+| Workbench 导航、布局或视觉                       | [交互设计](engineering/WORKBENCH_DESIGN.md)、[Frontend](engineering/FRONTEND.md)                                                                                                           |
+| 文档编写与组织                                   | [文档职责](engineering/DOCUMENTATION.md)                                                                                                                                                   |
+| 框架、Context、生命周期、工具链或包边界          | [工程原则](engineering/DESIGN_PRINCIPLES.md)、[系统边界](engineering/PLUGIN_SYSTEM.md)，再从[工程索引](engineering/README.md)选领域                                                        |
+| 公共 API、配置、类型、错误、扩展点或资源生命周期 | [API 设计规则](.agents/rules/library-api-design.md)的执行方式、硬约束及对应规则；检查 exports 与真实调用方                                                                                 |
+| 本地 Plugin 可恢复失败                           | [Better Result](docs/plugin-development/better-result.md)；保留原生 SDK、判定、回执和生命周期失败契约                                                                                      |
+| 在线操作                                         | [开发控制台](docs/development/dev-console.md)                                                                                                                                              |
+| 隔离回归                                         | [插件测试](docs/plugin-development/testing.md)；测试设施内部读[工程测试](engineering/TESTING.md)                                                                                           |
 
-先满足本任务必读约束，链接按相关性展开，未变化的文档不重读。明确修改点、契约、所有者、调用方和验证方式后开始实现；事实冲突或未知跨域影响再补查。普通查找用 `rg` 与 exports；inspect 查询声明与应用绑定，源码位置属于执行查询的环境，当前磁盘与运行接纳版本的关系见源码查询指南。
+链接按任务展开。明确修改点、契约、所有者、调用方和验证方式后开始实现。源码查询反映磁盘，线上采用状态由 Host 报告。
 
 ## 仓库约束
 
@@ -31,21 +32,11 @@
 
 ## 服务与在线操作
 
-仓库、应用脚手架和插件模板遵循[统一命令入口](docs/development/workspace-toolchain.md#统一命令入口)：依赖管理使用 `vp`，项目命令使用 `vp exec` 和 `vp run`。新增或修改模板时同步 README、AGENTS、安装行为与完成提示，工具版本与仓库基线一致。package scripts 管操作入口，Vite Task 管依赖与缓存，hk 管检查，Pitchfork 管托管进程。`mise.toml` 仅提供工具安装与版本固定，Vite+ 使用官方 GitHub 发布的原生全局 CLI。
-
-修改服务前检查配置与状态，优先用 Pitchfork 原生 start/stop/restart/status/list/logs/wait；添加后台进程、端口扫描、重试、轮询或生命周期脚本前，查[工作区指南](docs/development/workspace-toolchain.md)链接的官方能力和已安装 CLI 帮助。并行 worktree 隔离 namespace 与数据目录，只操作本任务所属服务。
-
-已注册服务可由 URL 唤起，访问会执行启动命令。进程故障先查有界 Pitchfork 日志；应用配置、Workbench RPC、Plugin 方法/生命周期和业务日志必须使用现有 Vite 控制台：
-
-1. `pluxel dev status` 确认 profile、Vite root、实例与应用状态；后续 `dev run` 保持选择，多个匹配实例才加 `--instance`。
-2. 提交普通 TypeScript 导出函数，检查运行结果、领域/应用报告与日志。
-3. 保存 `receipt`；`script result/cancel` 使用原 receipt，不转投重启后的实例。
-
-在运行中的应用上进行多文件或连续源码修改前，用同一目标的 `dev hmr pause` 等待当前批次结算；完成检查后 `dev hmr apply`，核对 HMR 与应用报告及实际行为。失败保持暂停继续修复，成功且原模式为 auto 时才 `dev hmr resume`。控制范围与待处理变化见[HMR 批次控制](docs/development/dev-console.md#hmr-批次控制)；不通过重启服务代替 apply。
-
-profile 选择、日志命令、服务就绪与应用 ready 的区别由 skill 和指南说明。隔离 test host 不能证明在线状态。
-
-Node 与 Vite 项目脚本统一使用普通 TypeScript 导出函数和 `satisfies Script`（`@pluxel/agent-sdk/host`）。通过 `sdk.plugin(Plugin.nodeAddress())` 选择插件，`const { instance } = await plugin.instance()` 借用业务实例，`sdk.ctx` 直接使用当前 run 的内建能力，`sdk.ctx.service(Service)` 借用应用安装的根服务。SDK 控制操作成功直接返回值，失败抛出保留领域信息的 `ScriptError`；只在需要恢复时 catch，原插件业务方法保留自己的返回协议。调用与失败处理见[自动化脚本](docs/development/scripts.md)，插件地址与生成类型见[插件控制](docs/development/plugin-control.md)。配置修改后核对领域报告与实际采用。
+- 依赖与任务使用 `vp`、`vp exec` 和 `vp run`。仓库与模板遵循[统一命令入口](docs/development/workspace-toolchain.md#统一命令入口)。修改模板时同步 README、AGENTS、安装行为与完成提示。
+- 单包声明与 peer 用 `vp run pluxel lint --root ./plugins/<目录>` 检查，加 `--fix` 修复，随后审阅 diff。范围选择见[插件包指南](docs/development/plugin-package.md#检查与修复)。
+- 修改服务前查配置与 Pitchfork 状态，优先用原生进程管理和有界日志。已注册 URL 会唤起服务。并行 worktree 隔离 namespace 与数据目录。
+- 在线配置、业务方法、Workbench RPC 与日志使用现有 Vite 控制台。先 `agent show-dev-status` 确认目标，脚本结果与取消使用原 receipt。见[开发控制台](docs/development/dev-console.md)、[脚本](docs/development/scripts.md)和[插件控制](docs/development/plugin-control.md)。
+- 连续修改运行中源码前先 `agent control-hmr pause`。检查后在同一实例 apply 并验证报告与行为，失败保持暂停，成功且原模式为 auto 才 resume。详见[HMR 批次控制](docs/development/dev-console.md#hmr-批次控制)。
 
 ## 完成变更
 

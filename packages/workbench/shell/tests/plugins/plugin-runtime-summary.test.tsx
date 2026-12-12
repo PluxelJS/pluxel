@@ -119,7 +119,7 @@ describe('plugin runtime summary', () => {
 									issues: [
 										{
 											phase: 'start',
-											kind: 'start-failed',
+											kind: 'start_failed',
 											message: 'Startup failed',
 											blockedBy: null,
 										},

@@ -1,12 +1,26 @@
 import { expect, it } from 'vitest'
 import {
 	parseControlCatalog,
+	parsePluginControlManifest,
 	parsePluginControlDependencies,
 	parsePluginControlDependencyFacts,
 	renderControlCatalog,
 	type PluginControlManifest,
 } from '../../src/internal/control-manifest'
 import { pluginDefinitionIndexKey } from '../../src/plugins/runtime/identity'
+
+it('identifies Host-bound control material that must be rebuilt', () => {
+	expect(() =>
+		parsePluginControlManifest({
+			format: 3,
+			compiler: 'previous',
+			snapshot: '',
+			definitions: [],
+			services: [],
+			files: [],
+		}),
+	).toThrow(/control manifest format 3.*Expected 4.*rebuild/)
+})
 
 it('binds complete dependency declarations to the listed definitions and preserves unavailable facts', () => {
 	const entry = { kind: 'package-root', packageName: 'orders' } as const

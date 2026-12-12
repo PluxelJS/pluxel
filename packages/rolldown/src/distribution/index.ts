@@ -32,7 +32,7 @@ import type {
 	DistributionVerificationReportV1,
 	DsseEnvelope,
 	DsseSignature,
-	PluxelArtifactSetV1,
+	DistributionArtifactSetV1,
 } from './types'
 
 export type * from './types'
@@ -58,12 +58,15 @@ type DeploymentFacts = Readonly<{
 
 class DistributionUnsupportedError extends Error {
 	override readonly name = 'DistributionUnsupportedError'
+	readonly code = 'distribution_unsupported'
 }
 
-export async function createDistributionManifest(rootInput: string): Promise<PluxelArtifactSetV1> {
+export async function createDistributionManifest(
+	rootInput: string,
+): Promise<DistributionArtifactSetV1> {
 	const root = resolve(rootInput)
 	const facts = await readDeploymentFacts(root)
-	const manifest: PluxelArtifactSetV1 = {
+	const manifest: DistributionArtifactSetV1 = {
 		schemaVersion: 1,
 		kind: 'pluxel-artifact-set',
 		producer: {
@@ -83,14 +86,14 @@ export async function inspectDistribution(
 ): Promise<DistributionInspectionReportV1> {
 	const root = resolve(rootInput)
 	const manifestBytes = await readOptionalFile(resolve(root, DISTRIBUTION_MANIFEST_FILE))
-	if (!manifestBytes) return inspectionReport('MANIFEST_ABSENT')
+	if (!manifestBytes) return inspectionReport('manifest_absent')
 
-	let manifest: PluxelArtifactSetV1
+	let manifest: DistributionArtifactSetV1
 	try {
 		manifest = parseDistributionManifest(manifestBytes)
 		await assertManifestDeploymentFacts(root, manifest)
 	} catch {
-		return inspectionReport('MANIFEST_INVALID', {
+		return inspectionReport('manifest_invalid', {
 			manifestSha256: sha256(manifestBytes),
 		})
 	}
@@ -100,14 +103,14 @@ export async function inspectDistribution(
 			manifest.entries,
 			await collectDistributionEntries(root),
 		)
-		return inspectionReport(differences.length === 0 ? 'INTACT' : 'ARTIFACT_MISMATCH', {
+		return inspectionReport(differences.length === 0 ? 'intact' : 'artifact_mismatch', {
 			differences,
 			manifestSha256: sha256(manifestBytes),
 			manifest,
 		})
 	} catch (error) {
 		if (!(error instanceof DistributionFilesystemError)) throw error
-		return inspectionReport('ARTIFACT_MISMATCH', {
+		return inspectionReport('artifact_mismatch', {
 			differences: [{ kind: 'unsupported', path: error.path, observed: error.message }],
 			manifestSha256: sha256(manifestBytes),
 			manifest,
@@ -115,7 +118,7 @@ export async function inspectDistribution(
 	}
 }
 
-function parseDistributionManifest(bytes: Uint8Array): PluxelArtifactSetV1 {
+function parseDistributionManifest(bytes: Uint8Array): DistributionArtifactSetV1 {
 	const source = decodeUtf8(bytes, 'distribution manifest')
 	const value = readExactRecord(parseJson(source, 'distribution manifest'), 'distribution manifest')
 	assertExactFields(
@@ -148,7 +151,7 @@ function parseDistributionManifest(bytes: Uint8Array): PluxelArtifactSetV1 {
 	}
 	if (!Array.isArray(value.entries))
 		throw new TypeError('distribution manifest entries must be an array')
-	const manifest: PluxelArtifactSetV1 = {
+	const manifest: DistributionArtifactSetV1 = {
 		schemaVersion: 1,
 		kind: 'pluxel-artifact-set',
 		producer: {
@@ -210,7 +213,7 @@ export function createDistributionStatement(
 	return Buffer.from(serializeJson(statement))
 }
 
-export function createDssePreAuthenticationEncoding(
+export function createDistributionDssePreAuthenticationEncoding(
 	payloadType: string,
 	payload: Uint8Array,
 ): Uint8Array {
@@ -259,11 +262,11 @@ export async function verifyDistribution(
 ): Promise<DistributionVerificationReportV1> {
 	const root = resolve(rootInput)
 	const manifestBytes = await readOptionalFile(resolve(root, DISTRIBUTION_MANIFEST_FILE))
-	if (!manifestBytes) return verificationReport('MANIFEST_ABSENT')
+	if (!manifestBytes) return verificationReport('manifest_absent')
 	const observedManifestSha256 = sha256(manifestBytes)
 	const envelopeBytes = await readOptionalFile(resolve(root, DISTRIBUTION_ENVELOPE_FILE))
 	if (!envelopeBytes) {
-		return verificationReport('ATTESTATION_ABSENT', { observedManifestSha256 })
+		return verificationReport('attestation_absent', { observedManifestSha256 })
 	}
 
 	let parsedEnvelope: ReturnType<typeof parseDistributionDsseEnvelope>
@@ -274,15 +277,15 @@ export async function verifyDistribution(
 	} catch (error) {
 		return verificationReport(
 			error instanceof DistributionUnsupportedError
-				? 'ATTESTATION_UNSUPPORTED'
-				: 'ATTESTATION_INVALID',
+				? 'attestation_unsupported'
+				: 'attestation_invalid',
 			{ observedManifestSha256 },
 		)
 	}
 
 	const signedManifestSha256 = statement.subject[0]!.digest.sha256
 	const signatureResult = verifyTrustedSignatures(parsedEnvelope, trustedKeysInput)
-	if (signatureResult.code !== 'VERIFIED') {
+	if (signatureResult.code !== 'verified') {
 		return verificationReport(signatureResult.code, {
 			observedManifestSha256,
 			signedManifestSha256,
@@ -290,7 +293,7 @@ export async function verifyDistribution(
 		})
 	}
 	if (signedManifestSha256 !== observedManifestSha256) {
-		return verificationReport('SUBJECT_MISMATCH', {
+		return verificationReport('subject_mismatch', {
 			observedManifestSha256,
 			signedManifestSha256,
 			claims: statement.predicate,
@@ -298,12 +301,12 @@ export async function verifyDistribution(
 		})
 	}
 
-	let manifest: PluxelArtifactSetV1
+	let manifest: DistributionArtifactSetV1
 	try {
 		manifest = parseDistributionManifest(manifestBytes)
 		await assertManifestDeploymentFacts(root, manifest)
 	} catch {
-		return verificationReport('MANIFEST_INVALID', {
+		return verificationReport('manifest_invalid', {
 			observedManifestSha256,
 			signedManifestSha256,
 			claims: statement.predicate,
@@ -316,7 +319,7 @@ export async function verifyDistribution(
 			manifest.entries,
 			await collectDistributionEntries(root),
 		)
-		return verificationReport(differences.length === 0 ? 'VERIFIED' : 'ARTIFACT_MISMATCH', {
+		return verificationReport(differences.length === 0 ? 'verified' : 'artifact_mismatch', {
 			differences,
 			observedManifestSha256,
 			signedManifestSha256,
@@ -325,7 +328,7 @@ export async function verifyDistribution(
 		})
 	} catch (error) {
 		if (!(error instanceof DistributionFilesystemError)) throw error
-		return verificationReport('ARTIFACT_MISMATCH', {
+		return verificationReport('artifact_mismatch', {
 			differences: [{ kind: 'unsupported', path: error.path, observed: error.message }],
 			observedManifestSha256,
 			signedManifestSha256,
@@ -371,12 +374,12 @@ export async function correlateDistribution(options: {
 	deliveryRecord: DeliveryRecordV1
 }): Promise<DeliveryCorrelationReportV1> {
 	const markerBytes = await readOptionalFile(resolve(options.root, DELIVERY_MARKER_FILE))
-	if (!markerBytes) return Object.freeze({ reportVersion: 1, code: 'DELIVERY_MARK_NONE' })
+	if (!markerBytes) return Object.freeze({ reportVersion: 1, code: 'delivery_mark_none' })
 	const marker = parseDeliveryMarker(markerBytes)
 	const record = readDeliveryRecord(options.deliveryRecord)
 	return Object.freeze({
 		reportVersion: 1,
-		code: marker.token === record.token ? 'DELIVERY_MARK_MATCH' : 'DELIVERY_MARK_NONE',
+		code: marker.token === record.token ? 'delivery_mark_match' : 'delivery_mark_none',
 	})
 }
 
@@ -467,13 +470,16 @@ function verifyTrustedSignatures(
 	parsed: ReturnType<typeof parseDistributionDsseEnvelope>,
 	trustedKeysInput: readonly TrustedDistributionKey[],
 ):
-	| { code: 'VERIFIED'; fingerprint: string }
-	| { code: 'ATTESTATION_UNSUPPORTED' | 'ATTESTATION_INVALID' | 'SIGNATURE_UNTRUSTED' } {
+	| { code: 'verified'; fingerprint: string }
+	| { code: 'attestation_unsupported' | 'attestation_invalid' | 'signature_untrusted' } {
 	const trustedKeys = trustedKeysInput.map((input) => {
 		const key = toPublicKey(input)
 		return { key, fingerprint: fingerprintDistributionKey(key) }
 	})
-	const pae = createDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, parsed.payload)
+	const pae = createDistributionDssePreAuthenticationEncoding(
+		DISTRIBUTION_DSSE_PAYLOAD_TYPE,
+		parsed.payload,
+	)
 	let candidateFound = false
 	let supportedCandidateFound = false
 	let unsupportedCandidateFound = false
@@ -491,15 +497,15 @@ function verifyTrustedSignatures(
 			}
 			supportedCandidateFound = true
 			if (verifySignature(null, pae, candidate.key, signatureBytes)) {
-				return { code: 'VERIFIED', fingerprint: candidate.fingerprint }
+				return { code: 'verified', fingerprint: candidate.fingerprint }
 			}
 		}
 	}
-	if (!candidateFound) return { code: 'SIGNATURE_UNTRUSTED' }
+	if (!candidateFound) return { code: 'signature_untrusted' }
 	if (!supportedCandidateFound && unsupportedCandidateFound) {
-		return { code: 'ATTESTATION_UNSUPPORTED' }
+		return { code: 'attestation_unsupported' }
 	}
-	return { code: 'ATTESTATION_INVALID' }
+	return { code: 'attestation_invalid' }
 }
 
 async function readDeploymentFacts(root: string): Promise<DeploymentFacts> {
@@ -548,7 +554,7 @@ async function readDeploymentFacts(root: string): Promise<DeploymentFacts> {
 
 async function assertManifestDeploymentFacts(
 	root: string,
-	manifest: PluxelArtifactSetV1,
+	manifest: DistributionArtifactSetV1,
 ): Promise<void> {
 	const facts = await readDeploymentFacts(root)
 	if (
@@ -645,7 +651,7 @@ function inspectionReport(
 ): DistributionInspectionReportV1 {
 	return Object.freeze({
 		reportVersion: 1,
-		ok: code === 'INTACT',
+		ok: code === 'intact',
 		code,
 		differences: fields.differences ?? [],
 		...(fields.manifestSha256 ? { manifestSha256: fields.manifestSha256 } : {}),

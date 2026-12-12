@@ -24,11 +24,13 @@ type WorkbenchTranslationWatch = Readonly<{
 }>
 const acceptedInputs = new WeakMap<HostViteCatalog, AcceptedWorkbenchInputs>()
 
-export * from './development/PluginArtifactCompiler'
+export { workbenchSourceShell, type WorkbenchSourceShellOptions } from './development/source-shell'
+
+export type WorkbenchArtifactsOptions = Readonly<{ cacheDir?: string }>
 
 /** Admits source compilations and installed package inventories with Host's semantic candidate. */
 export function workbenchArtifacts(
-	options: Readonly<{ cacheDir?: string }> = {},
+	options: WorkbenchArtifactsOptions = {},
 ): Plugin<HostVitePluginApi> {
 	return {
 		name: 'pluxel:workbench-artifacts',
@@ -77,7 +79,7 @@ export function workbenchArtifacts(
 								// A valid pathPattern can point to messages that fail compilation. Watch those paths
 								// so fixing a translation can recover the next candidate.
 								const { readPluxelParaglideProject } =
-									await import('@pluxel/rolldown/vite/paraglide')
+									await import('@pluxel/rolldown/internal/i18n')
 								const projects = await Promise.allSettled(
 									[...watchedProjects.keys()].map((root) => readPluxelParaglideProject(root)),
 								)
@@ -91,7 +93,11 @@ export function workbenchArtifacts(
 							throw error
 						})
 						return {
-							compilations: { producers, content, packaged },
+							compilations: {
+								producers: producers as WorkbenchArtifactCompilations['producers'],
+								content: content as WorkbenchArtifactCompilations['content'],
+								packaged,
+							},
 							sources: new Set([
 								...producers.flatMap((entry) => entry.sources),
 								...content.flatMap((entry) => entry.sources),

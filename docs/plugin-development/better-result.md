@@ -16,90 +16,63 @@ Pluxel 核心在 `@pluxel/core/better-result` 子路径下直接导出了 [Bette
 - **常规成功与单一空值**：如果只是查询可能找不到（如缓存未命中），直接返回 `null` 或 `undefined` 最为简洁直观。
 - **不可恢复的系统级故障**：例如配置文件格式损坏、依赖服务未安装、底层网络断连，直接抛出常规 `Error`，交由框架生命周期或全局错误处理器接管。
 - **预期的业务分支失败**：当调用方需要根据明确的错误类型做出差异化动作（例如提示用户重试、走备用分支），建议使用 `Result<T, E>` 返回类型。
-- **Command 指令执行**：Pluxel 的指令系统（Commands）统一规范要求 `execute()` 返回 `Result` 类型，区分业务拒绝与参数异常。
+- **Command 指令执行**：独立命令和 Host 登记的业务命令在进程内返回 `Result`，区分业务拒绝与参数校验失败。
 
 ## 基础用法：返回与处理错误
 
-提供方可使用 `TaggedError` 定义具备唯一标签（Tag）的强类型业务错误，消费方通过 `.isErr()` 或 `.match()` 进行分支处理：
+提供方用 `TaggedError` 定义可分支处理的业务错误。调用方先检查 `res.isErr()`，再根据错误类的 `.is()` 或 `_tag` 处理，并提前返回。
 
 ```ts twoslash
 import { Result, TaggedError } from '@pluxel/core/better-result'
 
-// 1. 定义业务错误类型
-export class NotFoundError extends TaggedError('NotFoundError')<{ id: string }> {}
-export class LimitExceededError extends TaggedError('LimitExceededError')<{ limit: number }> {}
+export class NotFoundError extends TaggedError('not_found')<{ id: string; message: string }> {
+	override readonly name = 'NotFoundError'
+	readonly code = 'not_found'
+}
 
-export type FetchUserError = NotFoundError | LimitExceededError
-
-// 2. 方法签名中明确标出 Result 返回类型
-export function fetchUser(id: string): Result<{ name: string }, FetchUserError> {
+export async function fetchUser(id: string): Promise<Result<{ name: string }, NotFoundError>> {
 	if (id === 'anonymous') {
-		return Result.err(new NotFoundError({ id }))
+		return Result.err(new NotFoundError({ id, message: '用户不存在' }))
 	}
 	return Result.ok({ name: 'Alice' })
 }
 
-// 3. 调用方进行模式匹配或条件分支
-const result = fetchUser('anonymous')
-
-if (result.isErr()) {
-	if (result.error instanceof NotFoundError) {
-		console.warn(`User ${result.error.id} not found`)
+export async function greetUser(id: string) {
+	const res = await fetchUser(id)
+	if (res.isErr()) {
+		return `找不到用户 ${res.error.id}`
 	}
-} else {
-	console.log(`Hello, ${result.value.name}`)
+	return `你好，${res.value.name}`
 }
 ```
 
-## 组合多个可能失败的步骤（Result.gen）
+<span id="组合多个可能失败的步骤resultgen"></span>
 
-常规调用使用 async/await，在 `isErr()` 分支提前返回即可。库内部有较长的可恢复流程时，还可以选用 `Result.gen` 串联多个 Result：
+## 组合多个可能失败的步骤
+
+按执行顺序等待每一步，有失败就把错误传回调用方。
 
 ```ts no-twoslash
 import { Result } from '@pluxel/core/better-result'
 
 async function registerAccount(input: AccountInput) {
-	return Result.gen(async function* () {
-		// 校验输入
-		const validated = yield* Result.await(validateInput(input))
+	const validated = await validateInput(input)
+	if (validated.isErr()) return Result.err(validated.error)
 
-		// 检查重复账号
-		yield* Result.await(ensureNotRegistered(validated.email))
+	const available = await ensureNotRegistered(validated.value.email)
+	if (available.isErr()) return Result.err(available.error)
 
-		// 创建数据库记录
-		const account = yield* Result.await(createDbRecord(validated))
-
-		return Result.ok(account)
-	})
+	return createDbRecord(validated.value)
 }
 ```
 
-异步生成器通过 `yield* Result.await(promise)` 解包成功值；若某一步返回 `Result.err`，整个流程提前短路并返回该错误。生成器正常结束时返回 `Result.ok(value)`。同步 Result 可以直接 `yield*`；生成器中的未知异常遵循上游 `Panic` 规则。短路只停止后续步骤，已经提交的修改继续有效。
+提前返回会停止后续步骤。已提交的修改依业务协议保留。Better Result 也提供 `Result.gen` 串联 Result 和 `.match()` 进行模式匹配。
 
 ## Command 指令中的使用
 
-Pluxel 的 `@pluxel/commands` 模块与 Better Result 深度集成。定义指令时，`execute` 方法直接返回 `Result`：
+命令处理函数用 `@pluxel/core/better-result` 的 `Result` 返回结果。通用业务拒绝可用 `@pluxel/commands/pluxel` 的 `CommandRejectedError`，并给出稳定的 `reason`。在 `defineCommandSpec(...)` 的 `errors` 中声明领域错误，调用方可用错误类的 `.is()` 或 `_tag` 分支。
 
-```ts no-twoslash
-import { defineCommand, Result } from '@pluxel/commands'
-import { Type, obj } from '@pluxel/commands/typebox'
-
-export const readNoteCommand = defineCommand({
-	name: 'notes.read',
-	description: '读取指定笔记的内容',
-	input: obj({ id: Type.String() }),
-	execute({ id }) {
-		if (id === 'demo') {
-			return Result.ok({ id, title: 'Demo Note' })
-		}
-		return Result.err({
-			code: 'REJECTED',
-			reason: 'not_found',
-			message: `Note ${id} does not exist`,
-		})
-	},
-})
-```
+Host 命令可以在静态定义中用 `errors: [ProjectNotFound]` 声明领域错误类。像报表导出一样，处理函数可直接返回业务方法的 Result，进程内调用方取得原错误实例。[报表定义与执行](../plugins/permissions.md#在业务方法中裁决)
 
 ## 官方插件示例
 
@@ -111,3 +84,5 @@ export const readNoteCommand = defineCommand({
 ## 跨进程与 RPC 边界
 
 `Result` 实例主要用于同一进程内的强类型插件调用。当需要将结果传输给前端界面（Workbench）或外部 HTTP 请求时，应当在边界处将其转化为标准的数据结构（DTO）或标准的 HTTP 错误码响应，无需直接传输 Result 类原型。
+
+通过导出的 Cap’n Web 业务方法调用命令时，成功直接取得输出值。命令失败由 RPC 拒绝携带公开 DTO，`readCommandFailure(error)` 返回含 `_tag` 的对象。[生成包的调用与错误字段](./commands.md#调用已导出的方法)

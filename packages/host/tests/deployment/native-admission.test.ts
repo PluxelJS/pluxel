@@ -34,7 +34,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		await writeFile(resolve(owner, 'late.mjs'), lowered('Late'))
 		await writeFile(
 			resolve(root, 'app.mjs'),
-			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],policy:{document:false}}}",
+			"export default async startup=>{startup.bindings.capture?.();await import('./owner/late.mjs');return{plugins:[],sources:[{directory:'owner',include:['entry-*.mjs']}],document: false}}",
 		)
 		await writeFile(
 			resolve(root, 'conflict/wrapper.mjs'),
@@ -42,7 +42,7 @@ it('reuses successful namespace ownership admission, observes late imports and r
 		)
 		await writeFile(
 			resolve(root, 'conflict-app.mjs'),
-			"import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[{plugin:Native0}],sources:[{file:'conflict/wrapper.mjs'}],policy:{document:false}})",
+			"import {plugin} from '@pluxel/host';import {Native0} from './owner/entry-0.mjs';export default()=>({plugins:[plugin(Native0)],sources:[{file:'conflict/wrapper.mjs'}],document: false})",
 		)
 		const hostEntry = JSON.stringify(new URL('dist/index.mjs', hostPackage).href)
 		const internalEntry = JSON.stringify(new URL('dist/internal.mjs', hostPackage).href)
@@ -95,7 +95,7 @@ it('admits only lowered native ESM and checks shared installation facts without 
 		const run = async (entry = 'entry.mjs') => {
 			await put(
 				'app.mjs',
-				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],policy:{document:false}})`,
+				`export default () => ({plugins:[],sources:[{file:${JSON.stringify(entry)}}],document: false})`,
 			)
 			return runNodeModule(`
 import {registerHooks} from 'node:module'; import assert from 'node:assert/strict';
@@ -103,7 +103,7 @@ registerHooks({resolve(id,context,next){if(/^(?:vite|@pluxel\\/host-vite|@pluxel
 const {runHostApplication}=await import(${JSON.stringify(new URL('dist/index.mjs', hostPackage).href)});
 const host=await runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}}});
 try { if(host.catalog().entries.length!==1)throw new Error('MISSING_NATIVE'); console.log('NATIVE_ONLY_OK') } finally { await host.close() }
-await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'PLUGIN_SHARED_BINDING_CONFLICT'});
+await assert.rejects(runHostApplication('app.mjs',{startup:{root:${JSON.stringify(root)},mode:'production',env:{},bindings:{}},sharedPackages:['private-extra']}),{code:'plugin_shared_binding_conflict'});
 `)
 		}
 		const admitted = await run()
@@ -208,7 +208,7 @@ it('snapshots startup before loading, rejects invalid inputs before evaluation a
 	const { root } = workspace
 	await writeFile(resolve(root, 'never.mjs'), "throw new Error('UNUSED_MODULE_EXECUTED')")
 	await writeFile(resolve(root, 'invalid.mjs'), "throw new Error('INVALID_INPUT_EXECUTED')")
-	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],policy:{document:false},prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
+	const application = `export const unused=import.meta.resolve('./never.mjs'); export default startup=>({plugins:[],document: false,prepare(){startup.bindings.capture({root:startup.root,value:startup.env.VALUE})}})`
 	await writeFile(resolve(root, 'first.mjs'), application)
 	await writeFile(resolve(root, 'second.mjs'), application)
 	await writeFile(resolve(root, 'preloaded.mjs'), 'export default ()=>({plugins:[]})')
@@ -229,7 +229,7 @@ const first=await pending;await first.close();
 assert.deepEqual(seen,[{root,value:'initial'}]);
 const second=await runHostApplication('second.mjs',{startup:{...startup,root},sharedPackages:['private-extra']});await second.close();
 await import(${JSON.stringify(pathToFileURL(resolve(root, 'preloaded.mjs')).href)});
-await assert.rejects(runHostApplication('preloaded.mjs',{startup:{...startup,root}}),{code:'PLUGIN_SHARED_BINDING_CONFLICT'});
+await assert.rejects(runHostApplication('preloaded.mjs',{startup:{...startup,root}}),{code:'plugin_shared_binding_conflict'});
 await assert.rejects(runHostApplication('no-factory.mjs',{startup:{...startup,root}}),/must export a default factory/);
 console.log('NATIVE_STARTUP_BOUNDARY_OK');
 `)

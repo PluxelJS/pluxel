@@ -10,6 +10,7 @@ import type { PluginStatusSnapshot } from '../../web/protocol'
 import {
 	projectPluginCatalogFromView,
 	projectPluginStatusFromView,
+	type PluginCatalogProjection,
 } from '../features/plugins/catalog-projection'
 
 export async function pluginStatus(
@@ -62,7 +63,10 @@ export function portablePluginStatus(
 	}
 }
 
-export function projectCommittedPluginCatalog(ctx: Context, view: HostPluginGraphCommittedView) {
+export function projectCommittedPluginCatalog(
+	ctx: Context,
+	view: HostPluginGraphCommittedView,
+): PluginCatalogProjection {
 	return projectPluginCatalogFromView(ctx.root, committedStatusView(ctx, view))
 }
 
@@ -71,7 +75,7 @@ function committedStatusView(ctx: Context, view: HostPluginGraphCommittedView) {
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
 		applied: view.applied,
-		state: view.runtimeState.state,
+		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 		sessionIntents: view.sessionIntents,

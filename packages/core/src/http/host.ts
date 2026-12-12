@@ -1,10 +1,10 @@
 import type { RootContext } from '../context/Context'
 import { requireCoreRuntime } from '../context/core-context'
 import type { PluginNodeAddress } from '../plugins/runtime/identity'
-import type { OutboundHttpRuntime } from './runtime'
+import type { OutboundHttpManagement } from './runtime'
 
 /** Borrow the root-owned management operations for this Host. */
-export function requireOutboundHttp(root: RootContext): OutboundHttpRuntime['management'] {
+export function requireOutboundHttp(root: RootContext): OutboundHttpManagement {
 	if (root !== root.root) throw new TypeError('[core.http] management requires a root Context')
 	return requireCoreRuntime(root).http.management
 }

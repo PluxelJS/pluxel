@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Select committed Pluxel archives for Git source projects
+        if: hashFiles('pluxel.sources.jsonc') != ''
+        run: echo "PLUXEL_SOURCE_MODE=archive" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@v5
         with:
           cache: true
@@ -35,19 +38,21 @@ jobs:
           path: |
             ${{ steps.pnpm-store.outputs.path }}/files
             ${{ steps.pnpm-store.outputs.path }}/index.db
-          key: ${{ runner.os }}-pnpm-files-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-pnpm-files-v1-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-pnpm-files-v1-
 
       - run: vp install --frozen-lockfile
+      - if: env.PLUXEL_SOURCE_MODE == 'archive'
+        run: vp exec pluxel source doctor
       - run: vp exec pluxel workspace setup
 
       - name: Restore Vite task cache
         uses: actions/cache@v6
         with:
           path: node_modules/.vite/task-cache
-          key: ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}-
-            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml') }}-
+            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-${{ github.sha }}-
+            ${{ runner.os }}-vp-task-v1-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-
 
       - run: vp run --concurrency-limit=2 workspace:verify

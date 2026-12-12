@@ -1,20 +1,31 @@
+import { createServiceBuildPlugin } from '../rolldown/src/service-build'
 import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
+	plugins: [createServiceBuildPlugin({ root: import.meta.dirname })],
+	deps: { neverBundle: ['@pluxel/core', '@pluxel/core/*'] },
 	exports: {
 		devExports: '@pluxel/source',
+		customExports(exports) {
+			exports['./control'] = {
+				types: './dist/control/index.d.mts',
+				import: './dist/control/index.mjs',
+				default: './dist/control/index.mjs',
+			}
+			return exports
+		},
 	},
 	entry: {
 		index: './src/index.ts',
-		internal: './src/internal.ts',
+		pluxel: './src/pluxel.ts',
 		argv: './src/argv.ts',
-		mcp: './src/mcp.ts',
+		manifest: './src/manifest.ts',
 		capnweb: './src/capnweb.ts',
+		mcp: './src/mcp.ts',
 		typebox: './src/typebox.ts',
 	},
 	dts: {
-		sourcemap: true,
-		eager: true,
+		tsconfig: './tsconfig.build.json',
 	},
 	format: ['esm', 'cjs'],
 	sourcemap: true,

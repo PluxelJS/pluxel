@@ -1,4 +1,6 @@
-export type HostPersistenceRetention = 'session' | 'declared-durable' | 'unknown'
+import type { HostPersistenceRetention } from '@pluxel/core/host'
+
+export type { HostPersistenceRetention } from '@pluxel/core/host'
 
 export type HostPersistenceResult =
 	| Readonly<{ status: 'unchanged' }>

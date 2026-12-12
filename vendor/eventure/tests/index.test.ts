@@ -136,31 +136,44 @@ describe('Eventure core', () => {
 		expect(errorSpy.mock.calls.length).toBe(1)
 	})
 
+	it.each([false, true, 'sometimes', null])(
+		'rejects unsupported capture mode %s',
+		(captureRejections) => {
+			// @ts-expect-error Verify untyped callers receive a construction-time error.
+			expect(() => new Eventure({ captureRejections })).toThrow(/captureRejections/)
+			// @ts-expect-error The channel has the same constructor contract.
+			expect(() => new EvtChannel({ captureRejections })).toThrow(/captureRejections/)
+		},
+	)
+
 	it('uses captureRejections to control async listener wrapping', () => {
 		const asyncListener = async () => {}
 
 		const captured = new Eventure({ logger: silentLogger })
 		captured.on('asyncEvt', asyncListener)
-		expect(captured.listenersUnsafe('asyncEvt')[0]).not.toBe(asyncListener)
+		const ordinary = () => Promise.resolve()
+		captured.on('ordinary', ordinary)
+		expect(captured.listeners('ordinary')[0]).toBe(ordinary)
+		expect(captured.listeners('asyncEvt')[0]).not.toBe(asyncListener)
 
 		const raw = new Eventure({
-			captureRejections: false,
+			captureRejections: 'none',
 			logger: silentLogger,
 		})
 		raw.on('asyncEvt', asyncListener)
-		expect(raw.listenersUnsafe('asyncEvt')[0]).toBe(asyncListener)
+		expect(raw.listeners('asyncEvt')[0]).toBe(asyncListener)
 	})
 
-	it('uses captureReturnedPromises for non-async promise listeners', async () => {
+	it('captures promises returned by ordinary functions in all mode', async () => {
 		const errorSpy = vi.fn(() => {})
 		emitter = new Eventure({
-			captureReturnedPromises: true,
+			captureRejections: 'all',
 			logger: { ...silentLogger, error: errorSpy },
 		})
 
 		const listener = () => Promise.reject(new Error('returned'))
 		emitter.on('asyncEvt', listener)
-		expect(emitter.listenersUnsafe('asyncEvt')[0]).not.toBe(listener)
+		expect(emitter.listeners('asyncEvt')[0]).not.toBe(listener)
 
 		emitter.emit('asyncEvt', 'oops')
 		await Promise.resolve()
@@ -182,24 +195,37 @@ describe('Eventure core', () => {
 		expect(emitter.listeners('syncEvt')).toEqual([])
 	})
 
-	it('keeps core state available to subclasses', () => {
+	it('lets subclasses reorder a snapshot without changing which registration is removed', () => {
 		class InspectableEventure extends Eventure<Events> {
-			public rawCount(event: keyof Events) {
-				return this._readListeners(event).length
+			reversed() {
+				return this.listeners('syncEvt').reverse()
 			}
 		}
 		class InspectableChannel extends EvtChannel<[number]> {
-			public rawCount() {
-				return this._listeners.length
+			readonly subscriptions = new Set<() => void>()
+
+			reversed() {
+				return this.listeners().reverse()
 			}
 		}
 
-		const local = new InspectableEventure({ logger: silentLogger })
-		local.on('syncEvt', () => {})
-		expect(local.rawCount('syncEvt')).toBe(1)
-
+		const events = new InspectableEventure({ logger: silentLogger })
 		const channel = new InspectableChannel({ logger: silentLogger })
-		channel.on(() => {})
-		expect(channel.rawCount()).toBe(1)
+		const first = vi.fn()
+		const second = vi.fn()
+		const offEvent = events.on('syncEvt', first)
+		channel.subscriptions.add(channel.on(first))
+		events.on('syncEvt', second)
+		channel.on(second)
+		expect(events.reversed()).toEqual([second, first])
+		expect(channel.reversed()).toEqual([second, first])
+		offEvent()
+		for (const off of channel.subscriptions) off()
+		events.emit('syncEvt', 1, 'a')
+		channel.emit(2)
+		expect(first).not.toHaveBeenCalled()
+		expect(second.mock.calls).toEqual([[1, 'a'], [2]])
+		expect('_readListeners' in events).toBe(false)
+		expect('_listeners' in channel).toBe(false)
 	})
 })

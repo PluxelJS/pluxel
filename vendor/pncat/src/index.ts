@@ -4,6 +4,6 @@ export * from './rules'
 export * from './types'
 export * from './utils/merge'
 
-export function defineConfig(config: Partial<CatalogOptions>) {
+export function defineConfig(config: Partial<CatalogOptions>): Partial<CatalogOptions> {
   return config
 }

@@ -129,8 +129,7 @@ export default (async(sdk,run) => {
 	expect(artifact.code).not.toContain('@pluxel/host')
 	await using host = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -181,8 +180,7 @@ export const composed = (async (sdk) => {
 	expect(Object.getPrototypeOf(loaded)).toBe(Object.prototype)
 	await using host = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -249,8 +247,7 @@ export const uncertain = (() => {
 	expect(artifact.code).not.toContain('class ScriptError')
 	await using host = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -340,8 +337,7 @@ it('returns runtime errors at the original author file and line without receiver
 	const code = await compileScript({ file })
 	await using host = await createHost({
 		plugins: [],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
@@ -374,7 +370,7 @@ it('rejects field mistakes before delivery, unsupported imports and top-level aw
 		'wrong.ts': `import type { Script } from '@pluxel/agent-sdk/host'; export default (async(sdk)=>sdk.plguins.list()) satisfies Script`,
 		'builtin.ts': `import {readFile} from 'node:fs/promises'; export default () => readFile('x')`,
 		'framework.ts': `import {BasePlugin} from '@pluxel/core'; export default () => BasePlugin`,
-		'control-helper.ts': `import {createPluginControlReference} from '@pluxel/host/internal/control-reference'; export default () => createPluginControlReference({})`,
+		'control-helper.ts': `import {createPluginControlReference} from '@pluxel/core/internal/control-reference'; export default () => createPluginControlReference({})`,
 		'source.ts': `import {BasePlugin} from ${JSON.stringify(resolve(import.meta.dirname, '../../core/src/index.ts'))}; export default () => BasePlugin`,
 		'result.ts': `import {Result} from 'better-result'; export default () => Result.ok(1)`,
 		'result-subpath.ts': `import {Result} from '@pluxel/core/better-result/private'; export default () => Result.ok(1)`,

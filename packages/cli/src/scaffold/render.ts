@@ -16,7 +16,7 @@ export function renderTemplateValue(
 	} catch (error) {
 		if (error instanceof Error && 'code' in error) throw error
 		throw scaffoldError(
-			'TEMPLATE_RENDER_INVALID',
+			'template_render_invalid',
 			`Invalid ${label}: ${error instanceof Error ? error.message : String(error)}`,
 			error,
 		)

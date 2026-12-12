@@ -5,7 +5,7 @@ import {
 	readLiteralString,
 	walkAst,
 	type AstNode,
-} from './rolldown/plugins/pluginUtils'
+} from './compiler/ast'
 import type { ScriptInputs } from './script-inputs'
 import { readScriptControlMaterial } from './script-control-inputs'
 
@@ -95,7 +95,7 @@ export async function lowerScriptServiceRefs(options: {
 		)
 	}
 	output.prepend(
-		`import { createServiceControlRef as ${factory} } from '@pluxel/host/internal/control-reference';\n`,
+		`import { createServiceControlRef as ${factory} } from '@pluxel/core/internal/control-reference';\n`,
 	)
 	return output.toString()
 }

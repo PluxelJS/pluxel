@@ -16,6 +16,7 @@ type ConfigSaveVariables = {
 	request: () => Promise<ConfigSaveResult>
 	onValidation: (errors: ConfigValidationErrors) => void
 	onSaved: (result: ConfigResultOk) => void
+	onConflict: () => void
 	sectionCount: number
 	all: boolean
 }
@@ -27,9 +28,10 @@ export function useConfigSave({ owner }: { owner: PluginNodeAddress }) {
 	return useMutation({
 		retry: false,
 		mutationFn: ({ request }: ConfigSaveVariables) => request(),
-		onSuccess: async (result, { onValidation, onSaved, sectionCount, all }) => {
+		onSuccess: async (result, { onValidation, onSaved, onConflict, sectionCount, all }) => {
 			if (result.ok === false) {
 				if (result.code === 'validation_failed') onValidation(result.errors)
+				if (result.code === 'revision_conflict') onConflict()
 				if (result.state === 'unknown' || result.code === 'revision_conflict') {
 					await Promise.allSettled([
 						refreshPluginConfig(queryClient, owner),

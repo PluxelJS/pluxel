@@ -2,16 +2,17 @@ import type { Context, PluginContext } from '../../context/Context'
 import { createOwnerContext } from '../../context/context-factory'
 import type { BasePlugin, PluginCleanup, PluginRequirementResolver } from './BasePlugin'
 import { createPluginConfigs, type PluginConfigs } from './PluginConfigs'
-import {
-	assignPluginConfigField,
-	closeConfigUpdateRegistrationWindow,
-	openConfigUpdateRegistrationWindow,
-} from './ConfigUpdate'
+import { assignPluginConfigField, type ConfigFieldBinding } from './ConfigUpdate'
+import { closePluginInit, openPluginInit } from './init-window'
 import { OptionalPluginBindings } from './OptionalPluginBindings'
-import type {
-	PluginPartClass,
-	PluginPartDefinitionNode,
-	PluginPartDefinitionTree,
+import {
+	configPartKeys,
+	EMPTY_PART_PATH,
+	NO_CONFIG_PARTS,
+	type PartConfigDeclaration,
+	type PluginPartClass,
+	type PluginPartDefinitionNode,
+	type PluginPartDefinitionTree,
 } from '../runtime/part-definition'
 import {
 	EffectsDisposedError,
@@ -23,12 +24,12 @@ import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { EFFECTS_PART_PATH } from '../../internal/effects-part-path'
 
 type PartPath = readonly string[]
-type PluginPartHost = BasePlugin | PluginPart<any, any>
+type PluginPartParent = BasePlugin | PluginPart<any, any>
 
 type PartConstructionFrame = {
 	readonly expectedPart: PluginPartClass
 	readonly ctx: Context
-	readonly host: PluginPartHost
+	readonly parent: PluginPartParent
 	readonly path: PartPath
 	readonly ancestry: ReadonlySet<Function>
 	readonly definitions: PluginPartDefinitionTree
@@ -46,7 +47,7 @@ type ChildScopeFactory = {
 type PartEntry = Readonly<{
 	readonly fieldName: string
 	readonly instance: PluginPart<any, any>
-	readonly host: PluginPartsRuntime<any>
+	readonly parts: PluginPartsRuntime<any>
 	readonly definition: PluginPartDefinitionNode
 }>
 
@@ -107,7 +108,8 @@ async function adoptPartCleanup(effects: EffectsScope, resource: PluginCleanup):
 }
 
 class PluginPartInitError extends Error {
-	readonly name = 'PluginPartInitError'
+	override readonly name = 'PluginPartInitError'
+	readonly code = 'plugin_part_init_failed'
 	readonly partPath: readonly string[]
 
 	constructor(path: readonly string[], cause: unknown) {
@@ -118,7 +120,8 @@ class PluginPartInitError extends Error {
 }
 
 class PluginPartConstructionError extends Error {
-	readonly name = 'PluginPartConstructionError'
+	override readonly name = 'PluginPartConstructionError'
+	readonly code = 'plugin_part_construction_failed'
 	readonly partPath: readonly string[]
 
 	constructor(path: readonly string[], cause: unknown) {
@@ -128,24 +131,27 @@ class PluginPartConstructionError extends Error {
 	}
 }
 
-declare const PART_HOST: unique symbol
+declare const PART_PARENT: unique symbol
 
 /** @internal Author DSL type; intentionally absent from package root exports. */
-export interface PluginParts<Host extends PluginPartHost> {
-	readonly [PART_HOST]: Host
+export interface PluginParts<Parent extends PluginPartParent> {
+	readonly [PART_PARENT]: Parent
 	use<P extends PluginPart<any, any>>(
-		this: { readonly [PART_HOST]: NoInfer<P>[typeof PART_HOST] },
+		this: { readonly [PART_PARENT]: NoInfer<P>[typeof PART_PARENT] },
 		Part: PluginPartClass<P>,
 	): P
 }
 
-class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Host> {
-	declare readonly [PART_HOST]: Host
+interface PluginPartsRuntime<Parent extends PluginPartParent> {
+	readonly [PART_PARENT]: Parent
+}
+
+class PluginPartsRuntime<Parent extends PluginPartParent> implements PluginParts<Parent> {
 	readonly #entries: PartEntry[] = []
 	#cursor = 0
 
 	constructor(
-		readonly host: Host,
+		readonly parent: Parent,
 		private readonly ctx: Context,
 		private readonly path: PartPath,
 		private readonly ancestry: ReadonlySet<Function>,
@@ -179,7 +185,7 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 		const frame: PartConstructionFrame = {
 			expectedPart: Part,
 			ctx,
-			host: this.host,
+			parent: this.parent,
 			path: childPath,
 			ancestry,
 			definitions: fact.parts,
@@ -188,7 +194,7 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 			consumed: false,
 		}
 		let instance: P
-		let childHost: PluginPartsRuntime<any>
+		let childParts: PluginPartsRuntime<any>
 		partConstructionStack.push(frame)
 		try {
 			const dependencies = fact.requires.map((requirement) =>
@@ -198,8 +204,8 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 			if (!frame.consumed || !(instance instanceof PluginPart)) {
 				throw new TypeError(`[pluxel/core] ${Part.name || '<anonymous>'} must extend PluginPart`)
 			}
-			childHost = pluginPartStateOf(instance).parts
-			childHost.finalize()
+			childParts = pluginPartStateOf(instance).parts
+			childParts.finalize()
 		} catch (cause) {
 			releasePartConstructionFrame(frame, cause)
 			if (cause instanceof PluginPartConstructionError) throw cause
@@ -207,7 +213,7 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 		}
 		releasePartConstructionFrame(frame)
 		this.#entries.push(
-			Object.freeze({ fieldName: fact.fieldName, instance, host: childHost, definition: fact }),
+			Object.freeze({ fieldName: fact.fieldName, instance, parts: childParts, definition: fact }),
 		)
 		return instance
 	}
@@ -222,43 +228,42 @@ class PluginPartsRuntime<Host extends PluginPartHost> implements PluginParts<Hos
 
 	async start(signal: AbortSignal): Promise<void> {
 		for (const entry of this.#entries) {
-			await entry.host.start(signal)
+			await entry.parts.start(signal)
 			await startPluginPart(entry.instance, signal)
 		}
 	}
 
-	assignConfig(value: unknown): void {
+	assignConfig(
+		value: unknown,
+		declaration: PartConfigDeclaration | undefined,
+		fields: ConfigFieldBinding[] | undefined,
+	): void {
 		const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-		for (const entry of this.#entries) {
-			const childValue = record[entry.fieldName]
-			const childRecord =
-				childValue && typeof childValue === 'object'
-					? (childValue as Record<string, unknown>)
-					: Object.freeze({})
-			const childKeys = new Set(entry.definition.parts.map((x) => x.fieldName))
-			entry.host.assignConfig(childRecord)
-			const declaration = entry.definition.config
-			if (declaration) {
-				const own: Record<string, unknown> = {}
-				for (const [key, item] of Object.entries(childRecord)) {
-					if (!childKeys.has(key)) own[key] = item
-				}
-				assignPluginConfigField({
-					target: entry.instance,
-					fieldName: declaration.fieldName,
-					value: Object.freeze(own),
-					ctx: pluginPartStateOf(entry.instance).ctx,
-					path: pluginPartStateOf(entry.instance).path,
-					childKeys: entry.definition.parts.map((part) => part.fieldName),
-				})
+		const childKeys = configPartKeys(this.definitions)
+		if (childKeys !== NO_CONFIG_PARTS) {
+			for (const entry of this.#entries) {
+				if (Object.hasOwn(childKeys, entry.fieldName))
+					entry.parts.assignConfig(record[entry.fieldName], entry.definition.config, fields)
 			}
+		}
+		if (declaration) {
+			const field = assignPluginConfigField({
+				target: this.parent,
+				fieldName: declaration.fieldName,
+				schema: declaration.schema,
+				value: record,
+				ctx: this.ctx,
+				path: this.path,
+				childKeys,
+			})
+			fields?.push(field)
 		}
 	}
 }
 
 type PluginPartState = {
 	readonly ctx: Context
-	readonly host: PluginPartHost
+	readonly parent: PluginPartParent
 	readonly path: PartPath
 	readonly parts: PluginPartsRuntime<any>
 	initActive: boolean
@@ -274,13 +279,19 @@ function pluginPartStateOf(part: PluginPart<any, any>): PluginPartState {
 	return state
 }
 
-export abstract class PluginPart<
-	Host extends PluginPartHost = BasePlugin,
+export interface PluginPart<
+	Parent extends PluginPartParent = BasePlugin,
+	// oxlint-disable-next-line no-unused-vars -- Must match the merged abstract class type parameters.
 	C extends Context = PluginContext,
 > {
 	/** Type-only witness for checking the immediate parent at the mount. */
-	declare readonly [PART_HOST]: Host
+	readonly [PART_PARENT]: Parent
+}
 
+export abstract class PluginPart<
+	Parent extends PluginPartParent = BasePlugin,
+	C extends Context = PluginContext,
+> {
 	protected constructor() {
 		const frame = partConstructionStack.at(-1)
 		if (!frame || frame.consumed || new.target !== frame.expectedPart) {
@@ -298,7 +309,7 @@ export abstract class PluginPart<
 		)
 		pluginPartState.set(this, {
 			ctx: frame.ctx,
-			host: frame.host,
+			parent: frame.parent,
 			path: frame.path,
 			parts,
 			initActive: false,
@@ -309,8 +320,8 @@ export abstract class PluginPart<
 		return pluginPartStateOf(this).ctx as C
 	}
 
-	protected get host(): Host {
-		return pluginPartStateOf(this).host as Host
+	protected get parent(): Parent {
+		return pluginPartStateOf(this).parent as Parent
 	}
 
 	protected get parts(): PluginParts<this> {
@@ -341,7 +352,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 	).init
 	if (typeof init !== 'function') return
 	state.initActive = true
-	openConfigUpdateRegistrationWindow(state.ctx)
+	openPluginInit(state.ctx)
 	try {
 		try {
 			await adoptPartCleanup(state.ctx.effects, await init.call(part, signal))
@@ -350,7 +361,7 @@ async function startPluginPart(part: PluginPart<any, any>, signal: AbortSignal):
 			throw new PluginPartInitError(state.path, error)
 		}
 	} finally {
-		closeConfigUpdateRegistrationWindow(state.ctx)
+		closePluginInit(state.ctx)
 		state.initActive = false
 	}
 }
@@ -365,7 +376,7 @@ export function createRootPluginParts(
 	return new PluginPartsRuntime(
 		plugin,
 		ctx,
-		Object.freeze([]),
+		EMPTY_PART_PATH,
 		new Set([plugin.constructor]),
 		definitions,
 		resolveRequirement,
@@ -387,10 +398,6 @@ export function startPluginParts(
 	signal: AbortSignal,
 ): Promise<void> {
 	return (host as PluginPartsRuntime<BasePlugin>).start(signal)
-}
-
-export function assignPluginPartConfig(host: PluginParts<BasePlugin>, value: unknown): void {
-	;(host as PluginPartsRuntime<BasePlugin>).assignConfig(value)
 }
 
 export type { PluginPartClass } from '../runtime/part-definition'

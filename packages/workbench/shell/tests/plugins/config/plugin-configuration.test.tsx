@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { EditorView } from '@codemirror/view'
 import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { ConfigResult } from '@pluxel/services/management/client'
@@ -13,7 +14,9 @@ import { extractFormFields } from 'valibot-form'
 import * as v from 'valibot'
 import { managementQueryKeys, ManagementQueryProvider } from '../../../src/app/managementQuery'
 import * as notifyBridge from '../../../src/app/notifications/notifyBridge'
+import { ConfigYamlEditor } from '../../../src/app/plugins/config/ConfigYamlEditor'
 import { ConfigForm } from '../../../src/app/plugins/config/ConfigForm'
+import { RetryConfigApply } from '../../../src/app/plugins/detail/RightPane'
 import type { PluginConfigSnapshot } from '../../../src/app/plugins/config/usePluginConfig'
 import { WorkspaceSession } from '../../../src/app/workbench/session'
 import type { RuntimeManagementClient } from '../../../src/runtime'
@@ -101,9 +104,12 @@ function managedRadio(scope: ParentNode, name: string, value: string) {
 	return control
 }
 
-async function edit(control: HTMLInputElement, value: string) {
+async function edit(control: HTMLInputElement | HTMLTextAreaElement, value: string) {
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value)
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value')!.set!.call(
+			control,
+			value,
+		)
 		control.dispatchEvent(new Event('input', { bubbles: true }))
 		control.dispatchEvent(new Event('change', { bubbles: true }))
 	})
@@ -146,9 +152,37 @@ function invalidConfig(message: string): Extract<ConfigResult, { code: 'validati
 		effectiveInput: snapshot.effectiveInput,
 		sources: [],
 		shadowedPaths: [],
+		secrets: [],
 		managedRevision: snapshot.managedRevision,
 		errors: { _root: { destination: [{ path: ['destination'], message }] } },
 	}
+}
+
+function saveButton(container: HTMLElement) {
+	const control = [...container.querySelectorAll<HTMLButtonElement>('button')].find((node) => {
+		const text = node.textContent?.trim() ?? ''
+		return text === '保存' || /^保存 \(\d+\)$/.test(text)
+	})
+	if (!control) throw new Error('Missing 保存 control')
+	return control
+}
+
+async function clickSave(container: HTMLElement) {
+	await act(async () => saveButton(container).click())
+}
+
+async function clickMoreMenuItem(container: HTMLElement, label: string) {
+	const trigger = container.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')
+	if (!trigger) throw new Error('Missing 更多操作 trigger')
+	await act(async () => trigger.click())
+	const item = await vi.waitFor(() => {
+		const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+			(node) => node.textContent?.trim() === label,
+		)
+		if (!found) throw new Error(`Missing menuitem ${label}`)
+		return found
+	})
+	await act(async () => item.click())
 }
 
 it('submits only editable changes to the selected fork and keeps input while the operator corrects a rejected field', async () => {
@@ -165,13 +199,13 @@ it('submits only editable changes to the selected fork and keeps input while the
 	expect(destination.value).toBe('on-call')
 	await edit(destination, 'spelling-error')
 	await act(async () => urgent.click())
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(container.textContent).toContain('Unknown destination')
 	expect(destination.value).toBe('spelling-error')
 	expect(urgent.checked).toBe(true)
 
 	await edit(destination, 'dispatch')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{
@@ -179,7 +213,7 @@ it('submits only editable changes to the selected fork and keeps input while the
 		},
 		{ expectedManagedRevision: 'config:initial' },
 	)
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('keeps a dirty section until its own native submit can use the preceding write revision', async () => {
@@ -231,14 +265,14 @@ it('does not apply validation errors from a submitted value after the operator h
 	const { container, render } = surface({ patch })
 	await render(showConfig(snapshot, true))
 	await edit(input(container), 'mistake')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledOnce()
 	await edit(input(container), 'corrected')
 	await act(async () => pending.resolve(invalidConfig('Earlier validation failure')))
 	expect(container.textContent).not.toContain('Earlier validation failure')
 	expect(input(container).value).toBe('corrected')
-	await vi.waitFor(() => expect(button(container, '全部保存').disabled).toBe(false))
-	await click(container, '全部保存')
+	await vi.waitFor(() => expect(saveButton(container).disabled).toBe(false))
+	await clickSave(container)
 	expect(patch).toHaveBeenNthCalledWith(
 		2,
 		owner,
@@ -348,18 +382,18 @@ it('adopts an external value when its draft is reverted while another section ke
 	await render(showConfig(external, true))
 	await edit(input(container), initial.destination)
 	expect(input(container).value).toBe('external')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(false)
 	expect(container.textContent).toContain('待保存 1')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenCalledExactlyOnceWith(
 		owner,
 		{ set: { delivery: { urgent: true } } },
 		{ expectedManagedRevision: snapshot.managedRevision },
 	)
 	await act(async () => managedRadio(container, 'urgent', 'off').click())
-	expect(button(container, '全部保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 	await edit(input(container), 'next')
-	await click(container, '保存')
+	await clickSave(container)
 	expect(patch).toHaveBeenLastCalledWith(
 		owner,
 		{ set: { destination: 'next' } },
@@ -440,12 +474,12 @@ it('restores inheritance for visible settings without copying the effective valu
 	)
 	const { container, render } = surface({ reset })
 	await render(showConfig(snapshot))
-	await click(container, '恢复继承')
+	await clickMoreMenuItem(container, '恢复继承')
 	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['destination']], {
 		expectedManagedRevision: 'config:initial',
 	})
 	expect(input(container).value).toBe('')
-	expect(button(container, '保存').disabled).toBe(true)
+	expect(saveButton(container).disabled).toBe(true)
 })
 
 it('shows inherited, shadowed off, and inherited again for a managed boolean', async () => {
@@ -469,6 +503,7 @@ it('shows inherited, shadowed off, and inherited again for a managed boolean', a
 		{
 			...origin,
 			shadowedPaths: [['ignoreScripts']],
+			secrets: [],
 		},
 	)
 	const inherited = savedConfig(managed, { ...origin, managedRevision: 'config:inherited' })
@@ -548,7 +583,7 @@ it.each([null, {}])(
 			</MantineProvider>,
 		)
 		expect(container.textContent).toContain('无法编辑的子项')
-		await click(container, '恢复继承')
+		await clickMoreMenuItem(container, '恢复继承')
 		expect(reset).toHaveBeenCalledExactlyOnceWith(owner, [['feature', 'opts']], {
 			expectedManagedRevision: 'config:initial',
 		})
@@ -595,7 +630,7 @@ it('attaches a Part issue to its own occurrence and summarizes a literal path on
 	)
 	await edit(east!, 'edited east')
 	await edit(west!, 'edited west')
-	await click(container, '全部保存')
+	await clickSave(container)
 	expect(east!.getAttribute('aria-invalid')).not.toBe('true')
 	expect(west!.getAttribute('aria-invalid')).toBe('true')
 	expect(container.textContent?.match(/West host is invalid/g)).toHaveLength(1)
@@ -687,4 +722,130 @@ it('blocks close when a user edits again before the earlier save settles', async
 	})
 	expect(control(id).value).toBe('newer correction')
 	expect(session.documents.get(id)?.isDirty()).toBe(true)
+})
+
+async function waitYamlEditor(container: ParentNode) {
+	let view: EditorView | null = null
+	await vi.waitFor(() => {
+		const cm = container.querySelector<HTMLElement>('.cm-editor')
+		view = cm ? EditorView.findFromDOM(cm) : null
+		expect(view).not.toBeNull()
+	})
+	return view!
+}
+
+async function editYaml(view: EditorView, value: string) {
+	await act(async () => {
+		view.dispatch({
+			changes: { from: 0, to: view.state.doc.length, insert: value },
+		})
+	})
+}
+
+it('edits rich YAML using the revision and keys of its original saved layer', async () => {
+	const savedInput = { threshold: 12n, oldField: true }
+	const next = { threshold: 9007199254740995n }
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValue(savedConfig(next))
+	const { container, render } = surface({ patch })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(configSnapshot(savedInput)))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('!bigint'))
+	await editYaml(view, 'threshold: !bigint 9007199254740995')
+	await render(
+		editor(configSnapshot({ ...savedInput, concurrent: 'keep' }, { managedRevision: 'external' })),
+	)
+	expect(view.state.doc.toString()).toBe('threshold: !bigint 9007199254740995')
+	await click(container, '保存 YAML')
+	expect(patch).toHaveBeenCalledExactlyOnceWith(
+		owner,
+		{
+			set: next,
+			remove: [['oldField']],
+		},
+		{ expectedManagedRevision: 'config:initial' },
+	)
+	expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+})
+
+it('lets the operator explicitly submit a draft against the newer saved revision', async () => {
+	const external = configSnapshot(
+		{ ...initial, destination: 'external' },
+		{ managedRevision: 'config:external' },
+	)
+	const patch = vi
+		.fn<RuntimeManagementClient['config']['patch']>()
+		.mockResolvedValueOnce({
+			ok: false,
+			code: 'revision_conflict',
+			state: 'unchanged',
+			message: 'Reload required',
+			managedRevision: external.managedRevision,
+		})
+		.mockResolvedValueOnce(savedConfig({ ...initial, destination: 'draft' }))
+	const { container, render } = surface({ patch })
+	await render(showConfig(snapshot))
+	await edit(input(container), 'draft')
+	await click(container, '保存')
+	await render(showConfig(external))
+	expect(input(container).value).toBe('draft')
+	await click(container, '基于最新修订重新提交')
+	expect(patch).toHaveBeenLastCalledWith(
+		owner,
+		{ set: { destination: 'draft' } },
+		{ expectedManagedRevision: external.managedRevision },
+	)
+})
+
+it('reloads the latest YAML baseline on discard, then restores inheritance explicitly', async () => {
+	const reset = vi
+		.fn<RuntimeManagementClient['config']['reset']>()
+		.mockResolvedValue(savedConfig({}, { managedInput: null }))
+	const { container, render } = surface({ reset })
+	const onDirtyChange = vi.fn()
+	const editor = (state: PluginConfigSnapshot) => (
+		<MantineProvider env="test">
+			<ConfigYamlEditor owner={owner} snapshot={state} onDirtyChange={onDirtyChange} />
+		</MantineProvider>
+	)
+	await render(editor(snapshot))
+	const view = await waitYamlEditor(container)
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('on-call'))
+	await editYaml(view, 'destination: local draft')
+	await render(
+		editor(configSnapshot({ destination: 'external' }, { managedRevision: 'config:external' })),
+	)
+	await click(container, '放弃草稿并加载最新')
+	await vi.waitFor(() => expect(view.state.doc.toString()).toContain('external'))
+	await clickMoreMenuItem(container, '恢复继承')
+	expect(reset).toHaveBeenCalledExactlyOnceWith(owner, undefined, {
+		expectedManagedRevision: 'config:external',
+	})
+	await vi.waitFor(() => expect(view.state.doc.toString().trim()).toBe('{}'))
+})
+
+it('shows a failed adoption reported in a successful retry response', async () => {
+	const apply = vi.fn<RuntimeManagementClient['config']['apply']>().mockResolvedValue(
+		savedConfig(initial, {
+			application: 'saved-not-applied',
+			applyFailure: { code: 'listener_failed', message: 'Token is still missing' },
+		}),
+	)
+	const { container, render } = surface({ apply })
+	const refetch = vi.fn(async () => {})
+	await render(
+		<MantineProvider env="test">
+			<RetryConfigApply owner={owner} revision={2} refetch={refetch} />
+		</MantineProvider>,
+	)
+	await click(container, '重试采用')
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain('Token is still missing')
+	expect(refetch).toHaveBeenCalledOnce()
 })

@@ -1,14 +1,16 @@
 import {
 	ActionIcon,
 	Badge,
-	Box,
+	Button,
 	Group,
 	Loader,
+	Modal,
 	Paper,
 	Select,
 	Stack,
 	Text,
 	TextInput,
+	Textarea,
 	Tooltip,
 } from '@mantine/core'
 import { openConfirmModal } from '@mantine/modals'
@@ -19,8 +21,8 @@ import {
 	pluginDefinitionAddressEqual,
 	pluginNodeIndexKey,
 } from '@pluxel/core'
-import { IconPlus, IconRefresh, IconTopologyStar3, IconTrash } from '@tabler/icons-react'
-import { type ElementType, type ReactNode } from 'react'
+import { IconPlus, IconTopologyStar3, IconTrash } from '@tabler/icons-react'
+import { useState, type ElementType, type ReactNode } from 'react'
 import {
 	type PluginDependencyGraphEdge,
 	type PluginDependencyGraphNode,
@@ -32,6 +34,7 @@ import {
 } from '../../pluginDependencyGraphSelectors'
 import { usePluginDependencyDetail } from '../context'
 import { RouterLinkAdapter } from '../../../router/RouterLinkAdapter'
+import { RefreshAction } from '../../../workbench/RefreshAction'
 import { buildPluginGraphEdgeHref } from '../../../plugin-graph/pluginGraphRoute'
 import {
 	buildConsumerOverrideSelection,
@@ -41,6 +44,9 @@ import {
 } from '../usePluginDependencyControls'
 import { runtimeErrorMessage } from '../../../../runtime'
 import { notifyAndRecord } from '../../../notifications/notifyBridge'
+import { type Locale } from '#i18n'
+import { m } from '#i18n/messages'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import { PluginProvidedCapability, usePluginProviderPolicy } from './PluginProvidedCapability'
 import { describePluginPolicyTarget } from '../../pluginOverviewModel'
 
@@ -52,25 +58,22 @@ type DetailLinkComponent = ElementType<{
 	'aria-label'?: string
 }>
 
-const VIA_LABEL = {
-	'provider-default': '跟随全局默认',
-	'dependency-override': '当前插件指定',
-} as const
-
 type RelationBadge = Readonly<{
 	label: string
 	color: string
 	variant?: 'light' | 'outline'
 }>
 
-function nodeIssue(node: PluginDependencyGraphNode): RelationBadge | null {
+function nodeIssue(node: PluginDependencyGraphNode, locale: Locale): RelationBadge | null {
+	const opts = { locale }
 	const status = node.status
-	if (status.availability !== 'available') return { label: '不可用', color: 'red' }
+	if (status.availability !== 'available')
+		return { label: m['plugin.status.unavailable']({}, opts), color: 'red' }
 	if (status.lifecycleState === 'stopped' && status.desiredState === 'running') {
-		return { label: '等待运行', color: 'yellow' }
+		return { label: m['plugin.deps.waitingRun']({}, opts), color: 'yellow' }
 	}
 	if (status.lifecycleState === 'stopped') {
-		return { label: '已停止', color: 'gray', variant: 'outline' }
+		return { label: m['plugin.status.stopped']({}, opts), color: 'gray', variant: 'outline' }
 	}
 	return null
 }
@@ -90,19 +93,34 @@ function endpointReference(endpoint: PluginDependencyEndpoint): string {
 function endpointBadges(
 	endpoint: PluginDependencyEndpoint | null,
 	edge: PluginDependencyGraphEdge,
+	locale: Locale,
 ): readonly RelationBadge[] {
-	if (!endpoint) return [{ label: '未解析', color: 'red', variant: 'outline' }]
+	const opts = { locale }
+	if (!endpoint)
+		return [{ label: m['plugin.deps.unresolved']({}, opts), color: 'red', variant: 'outline' }]
 	const badges: RelationBadge[] = []
 	if (endpoint.state === 'absent') {
-		badges.push({ label: '缺失', color: 'gray', variant: 'outline' })
+		badges.push({ label: m['plugin.deps.absent']({}, opts), color: 'gray', variant: 'outline' })
 	} else {
-		const issue = nodeIssue(endpoint.node)
+		const issue = nodeIssue(endpoint.node, locale)
 		if (issue) badges.push(issue)
-		if (!edge.effective) badges.push({ label: '未生效', color: 'gray', variant: 'outline' })
+		if (!edge.effective)
+			badges.push({
+				label: m['plugin.deps.ineffective']({}, opts),
+				color: 'gray',
+				variant: 'outline',
+			})
 	}
 
 	if (edge.resolution.state === 'resolved' && edge.resolution.via !== 'direct') {
-		badges.push({ label: VIA_LABEL[edge.resolution.via], color: 'blue', variant: 'outline' })
+		badges.push({
+			label:
+				edge.resolution.via === 'provider-default'
+					? m['plugin.deps.viaDefault']({}, opts)
+					: m['plugin.deps.viaOverride']({}, opts),
+			color: 'blue',
+			variant: 'outline',
+		})
 	}
 	return badges
 }
@@ -116,16 +134,21 @@ function RelationGraphLink({
 	label: string
 	LinkComponent: DetailLinkComponent
 }) {
+	const locale = useOptionalAppLocale()
 	const canonicalEdge = `${formatPluginNodeReference(edge.consumer)} → ${formatPluginDefinitionReference(edge.requirement)}`
 	return (
-		<LinkComponent
-			to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
-			className="plx-pluginDependencyDetail__graphLink"
-			aria-label={`在依赖图中定位 ${label}`}
-			title={`在依赖图中定位\n${canonicalEdge}`}
+		<Tooltip
+			label={m['plugin.locateInDependencyGraph2']({ canonicalEdge }, { locale })}
+			openDelay={300}
 		>
-			<IconTopologyStar3 size={14} stroke={1.8} aria-hidden="true" />
-		</LinkComponent>
+			<LinkComponent
+				to={buildPluginGraphEdgeHref(edge.consumer, edge.requirement)}
+				className="plx-pluginDependencyDetail__graphLink"
+				aria-label={m['plugin.locateInDependencyGraph']({ label }, { locale })}
+			>
+				<IconTopologyStar3 size={14} stroke={1.8} aria-hidden="true" />
+			</LinkComponent>
+		</Tooltip>
 	)
 }
 
@@ -194,6 +217,7 @@ function EndpointRelationRow({
 	LinkComponent: DetailLinkComponent
 	children?: ReactNode
 }) {
+	const locale = useOptionalAppLocale()
 	const providerName = endpoint ? endpointDisplayName(endpoint) : null
 	const providerDefinition = endpoint
 		? (endpoint.state === 'status' ? endpoint.node.status.address : endpoint.address).definition
@@ -212,7 +236,7 @@ function EndpointRelationRow({
 			name={name}
 			reference={reference}
 			detailHref={detailHref}
-			badges={endpointBadges(endpoint, edge)}
+			badges={endpointBadges(endpoint, edge, locale)}
 			edge={edge}
 			LinkComponent={LinkComponent}
 		>
@@ -230,8 +254,12 @@ function RequiredRelations({
 	LinkComponent: DetailLinkComponent
 	controlFor?: (dependency: PluginDependencyDetail['required'][number]) => ReactNode
 }) {
+	const locale = useOptionalAppLocale()
 	return (
-		<RelationSection title="必须依赖" count={detail.required.length}>
+		<RelationSection
+			title={m['plugin.deps.requiredSection']({}, { locale })}
+			count={detail.required.length}
+		>
 			{detail.required.map(({ edge, provider }) => (
 				<EndpointRelationRow
 					key={formatPluginDefinitionReference(edge.requirement)}
@@ -253,8 +281,12 @@ function OptionalRelations({
 	detail: PluginDependencyDetail
 	LinkComponent: DetailLinkComponent
 }) {
+	const locale = useOptionalAppLocale()
 	return (
-		<RelationSection title="可选集成" count={detail.optional.length}>
+		<RelationSection
+			title={m['plugin.optionalIntegrations']({}, { locale })}
+			count={detail.optional.length}
+		>
 			{detail.optional.map(({ edge, provider }) => (
 				<EndpointRelationRow
 					key={formatPluginDefinitionReference(edge.requirement)}
@@ -274,17 +306,25 @@ function DependentRow({
 	dependent: PluginDependent
 	LinkComponent: DetailLinkComponent
 }) {
+	const locale = useOptionalAppLocale()
 	const status = dependent.consumer.status
 	const badges: RelationBadge[] = [
 		{
-			label: dependent.edge.mode === 'required' ? '必须' : '可选',
+			label:
+				dependent.edge.mode === 'required'
+					? m['plugin.required']({}, { locale })
+					: m['plugin.optional']({}, { locale }),
 			color: dependent.edge.mode === 'required' ? 'indigo' : 'cyan',
 		},
 	]
-	const issue = nodeIssue(dependent.consumer)
+	const issue = nodeIssue(dependent.consumer, locale)
 	if (issue) badges.push(issue)
 	if (!dependent.edge.effective) {
-		badges.push({ label: '未生效', color: 'gray', variant: 'outline' })
+		badges.push({
+			label: m['plugin.deps.ineffective']({}, { locale }),
+			color: 'gray',
+			variant: 'outline',
+		})
 	}
 	return (
 		<RelationRow
@@ -305,16 +345,21 @@ function Dependents({
 	detail: PluginDependencyDetail
 	LinkComponent: DetailLinkComponent
 }) {
+	const locale = useOptionalAppLocale()
 	const { effective, inactive } = detail.dependents
 	const summary = [
-		effective.length > 0 ? `${effective.length} 生效` : null,
-		inactive.length > 0 ? `${inactive.length} 未生效` : null,
+		effective.length > 0 ? m['plugin.active']({ count: effective.length }, { locale }) : null,
+		inactive.length > 0 ? m['plugin.inactive']({ count: inactive.length }, { locale }) : null,
 	]
-		.filter((part): part is string => part !== null)
+		.filter((part): part is NonNullable<typeof part> => part !== null)
 		.join(' · ')
 	const dependents = [...effective, ...inactive]
 	return (
-		<RelationSection title="被依赖" count={dependents.length} summary={summary || undefined}>
+		<RelationSection
+			title={m['graph.dependents']({}, { locale })}
+			count={dependents.length}
+			summary={summary || undefined}
+		>
 			{dependents.map((dependent) => (
 				<DependentRow
 					key={`${formatPluginNodeReference(dependent.consumer.status.address)}:${formatPluginDefinitionReference(dependent.edge.requirement)}`}
@@ -367,6 +412,7 @@ export function PluginDependencyDetailContent({
 	requiredControl?: (dependency: PluginDependencyDetail['required'][number]) => ReactNode
 	providedCapability?: ReactNode
 }) {
+	const locale = useOptionalAppLocale()
 	const relationCount =
 		detail.required.length +
 		detail.optional.length +
@@ -376,7 +422,7 @@ export function PluginDependencyDetailContent({
 		<div className="plx-pluginDependencyDetail">
 			{relationCount === 0 && (
 				<Text size="xs" c="dimmed">
-					无依赖关系
+					{m['plugin.deps.empty']({}, { locale })}
 				</Text>
 			)}
 			<RequiredRelations
@@ -392,6 +438,7 @@ export function PluginDependencyDetailContent({
 }
 
 export function PluginDependencyDetailCard() {
+	const locale = useOptionalAppLocale()
 	const graph = usePluginDependencyDetail()
 	const controls = usePluginDependencyControls()
 	const providerPolicy = usePluginProviderPolicy(controls.refresh)
@@ -403,26 +450,30 @@ export function PluginDependencyDetailCard() {
 	}
 	const loading = graph.isLoading || controls.isLoading || providerPolicy.loading
 	return (
-		<Paper component="section" aria-label="依赖管理" withBorder p="xs" bg="var(--plx-raised)">
-			<Stack gap="xs">
+		<Paper
+			component="section"
+			aria-label={m['plugin.dependencies']({}, { locale })}
+			withBorder
+			p="xs"
+			bg="var(--plx-raised)"
+			miw={0}
+		>
+			<Stack gap="xs" miw={0}>
 				<Group gap={6}>
 					<Text component="h2" size="sm" fw={600} m={0}>
-						依赖管理
+						{m['plugin.dependencies']({}, { locale })}
 					</Text>
-					<Tooltip label={loading ? '加载中…' : '刷新依赖关系与候选实现'} withArrow>
-						<ActionIcon
-							size="sm"
-							variant="subtle"
-							onClick={() => void controls.refresh()}
-							disabled={loading}
-							aria-label="刷新依赖管理"
-						>
-							{loading ? <Loader size={13} /> : <IconRefresh size={14} />}
-						</ActionIcon>
-					</Tooltip>
+					<RefreshAction
+						size="sm"
+						variant="subtle"
+						iconSize={14}
+						loading={loading}
+						label={m['plugin.refreshDependencies']({}, { locale })}
+						onClick={() => void controls.refresh()}
+					/>
 					{graph.isStale ? (
 						<Badge variant="outline" color="yellow" size="xs">
-							数据待刷新
+							{m['graph.stale']({}, { locale })}
 						</Badge>
 					) : null}
 				</Group>
@@ -438,23 +489,23 @@ export function PluginDependencyDetailCard() {
 					<Group gap="xs" wrap="nowrap">
 						<Loader size="xs" />
 						<Text size="xs" c="dimmed">
-							加载依赖关系中…
+							{m['plugin.loadingDependencies']({}, { locale })}
 						</Text>
 					</Group>
 				) : (
 					<Text size="xs" c={graph.error ? 'red' : 'dimmed'}>
-						{graph.error ?? '暂无依赖图数据'}
+						{graph.error ?? m['plugin.noDependencyGraphData']({}, { locale })}
 					</Text>
 				)}
 				{!graph.detail ? <PluginProvidedCapability control={providerPolicy} /> : null}
 				{graph.detail && graph.error ? (
 					<Text size="xs" c="yellow">
-						刷新失败，当前显示上一次成功读取的数据：{graph.error}
+						{m['plugin.refreshFailedShowingPreviousData']({ error: graph.error }, { locale })}
 					</Text>
 				) : null}
 				{graph.detail && controls.error ? (
 					<Text size="xs" c="yellow">
-						候选实现读取失败，关系仍可查看：{controls.error}
+						{m['plugin.failedToLoadProvidersRelations']({ error: controls.error }, { locale })}
 					</Text>
 				) : null}
 			</Stack>
@@ -471,6 +522,8 @@ function DependencyImplementationControl({
 	row: import('../../../../runtime').PluginConsumerRequirementState
 	controls: DependencyControls
 }) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const consumerOverridePending = controls.isConsumerOverridePending(row.requirement)
 	const createPending = controls.isCreateForkPending(row.requirement)
 	const selection = buildConsumerOverrideSelection(row)
@@ -481,57 +534,64 @@ function DependencyImplementationControl({
 			address: Extract<typeof option.address, { variant: 'fork' }>
 		} => option.address.variant === 'fork',
 	)
+	const baseOption =
+		row.options.find((option) => option.address.variant === 'default') ?? row.options[0]
 
-	const createFork = () => {
-		const base =
-			row.options.find((option) => option.address.variant === 'default') ?? row.options[0]
-		if (!base) return
-		let forkId = ''
-		openConfirmModal({
-			title: '创建并选择 Fork',
-			children: (
-				<Box>
-					<Text size="sm" c="dimmed">
-						从 {base.displayName} 创建当前依赖专用的独立实例；选择后由依赖关系按需启动。
-					</Text>
-					<TextInput
-						autoFocus
-						mt="sm"
-						label="forkId"
-						placeholder="例如：worker-1"
-						onChange={(event) => {
-							forkId = event.currentTarget.value
-						}}
-						styles={{ input: { fontFamily: 'var(--mantine-font-monospace)' } }}
-					/>
-				</Box>
-			),
-			labels: { confirm: '创建并选择', cancel: '取消' },
-			onConfirm: () => {
-				void (async () => {
-					try {
-						const normalized = forkId.trim()
-						if (!normalized) throw new Error('forkId 不能为空')
-						const result = await controls.createFork(base.address, normalized, row.requirement)
-						if (result.ok === false) throw new Error(result.error || result.code || '创建失败')
-						const deferred = result.status === 'deferred'
-						notifyAndRecord({
-							title: 'Fork 已创建并选择',
-							message: deferred
-								? `${base.displayName} / ${normalized}；当前未运行，将由依赖关系按需启动。`
-								: `${base.displayName} / ${normalized}`,
-							color: 'green',
-						})
-					} catch (error) {
-						notifyAndRecord({
-							title: '创建 Fork 失败',
-							message: runtimeErrorMessage(error, '操作失败'),
-							color: 'red',
-						})
-					}
-				})()
-			},
-		})
+	const [forkModalOpen, setForkModalOpen] = useState(false)
+	const [forkId, setForkId] = useState('')
+	const [configText, setConfigText] = useState('')
+	const [forkError, setForkError] = useState<string | null>(null)
+	const [submittingFork, setSubmittingFork] = useState(false)
+
+	const openCreateForkModal = () => {
+		if (!baseOption) return
+		setForkId('')
+		setConfigText('')
+		setForkError(null)
+		setForkModalOpen(true)
+	}
+
+	const submitCreateFork = async () => {
+		if (!baseOption || submittingFork) return
+		const normalized = forkId.trim()
+		if (!normalized) {
+			setForkError(m['plugin.forkIdRequired']({}, opts))
+			return
+		}
+		setSubmittingFork(true)
+		setForkError(null)
+		try {
+			let config: Readonly<Record<string, unknown>> | undefined
+			if (configText.trim()) {
+				const { parseConfigYaml } = await import('@pluxel/host/config-yaml')
+				config = parseConfigYaml(configText)
+			}
+			const result = await controls.createFork(
+				baseOption.address,
+				normalized,
+				row.requirement,
+				config,
+			)
+			if (result.ok === false) {
+				throw new Error(result.error || result.code || m['common.operationFailed']({}, opts))
+			}
+			const deferred = result.status === 'deferred'
+			setForkModalOpen(false)
+			notifyAndRecord({
+				title: m['plugin.forkCreatedTitle']({}, opts),
+				message: deferred
+					? m['plugin.forkCreatedDeferred'](
+							{ base: baseOption.displayName, forkId: normalized },
+							opts,
+						)
+					: `${baseOption.displayName} / ${normalized}`,
+				color: 'green',
+			})
+		} catch (error) {
+			setForkError(runtimeErrorMessage(error, m['common.operationFailed']({}, opts)))
+		} finally {
+			setSubmittingFork(false)
+		}
 	}
 
 	const overridePolicy = controls.overridePolicy(row.requirement)
@@ -540,11 +600,14 @@ function DependencyImplementationControl({
 			<Group gap={5} wrap="nowrap" align="flex-end">
 				<Select
 					size="xs"
-					aria-label={`设置当前插件的 ${row.requirement.exportName} 实现`}
-					label="依赖实现"
+					aria-label={m['plugin.selectProviderForThisPlugin'](
+						{ exportName: row.requirement.exportName },
+						opts,
+					)}
+					label={m['plugin.provider']({}, opts)}
 					data={selection.data}
 					value={selection.value}
-					description={describePluginPolicyTarget(overridePolicy)}
+					description={describePluginPolicyTarget(overridePolicy, locale)}
 					styles={{
 						root: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6 },
 						description: { maxWidth: '100%', overflowWrap: 'anywhere' },
@@ -555,7 +618,7 @@ function DependencyImplementationControl({
 					allowDeselect={false}
 					comboboxProps={{ withinPortal: true }}
 					style={{ flex: 1, minWidth: 0 }}
-					nothingFoundMessage="暂无可选实现"
+					nothingFoundMessage={m['common.noOptions']({}, opts)}
 					onChange={(value) => {
 						if (!value) return
 						const provider = selection.providerFor(value)
@@ -563,9 +626,12 @@ function DependencyImplementationControl({
 						void (async () => {
 							try {
 								const result = await controls.setConsumerOverride(row.requirement, provider)
-								if (result.ok === false) throw new Error(result.error || result.code || '操作失败')
+								if (result.ok === false)
+									throw new Error(
+										result.error || result.code || m['common.operationFailed']({}, opts),
+									)
 								notifyAndRecord({
-									title: '当前插件的依赖实现已更新',
+									title: m['plugin.providerUpdatedTitle']({}, opts),
 									message: provider
 										? providerAddressDisplayName(provider, row.options)
 										: selection.data[0].label,
@@ -573,15 +639,15 @@ function DependencyImplementationControl({
 								})
 							} catch (error) {
 								notifyAndRecord({
-									title: '更新依赖实现失败',
-									message: runtimeErrorMessage(error, '操作失败'),
+									title: m['plugin.providerUpdateFailedTitle']({}, opts),
+									message: runtimeErrorMessage(error, m['common.operationFailed']({}, opts)),
 									color: 'red',
 								})
 							}
 						})()
 					}}
 				/>
-				<Tooltip label="从现有实现创建 Fork" withArrow>
+				<Tooltip label={m['plugin.forkCreateTooltip']({}, opts)} withArrow>
 					<ActionIcon
 						size="sm"
 						variant="light"
@@ -591,42 +657,123 @@ function DependencyImplementationControl({
 							row.options.length === 0 ||
 							!overridePolicy?.canWrite
 						}
-						onClick={createFork}
-						aria-label={`为 ${row.requirement.exportName} 创建 Fork`}
+						onClick={openCreateForkModal}
+						aria-label={m['plugin.forkCreateAria'](
+							{ exportName: row.requirement.exportName },
+							opts,
+						)}
 					>
 						{createPending ? <Loader size={12} /> : <IconPlus size={14} />}
 					</ActionIcon>
 				</Tooltip>
 			</Group>
 
+			{baseOption ? (
+				<Modal
+					opened={forkModalOpen}
+					onClose={() => {
+						if (!submittingFork) setForkModalOpen(false)
+					}}
+					title={m['plugin.forkCreateTitle']({}, opts)}
+					centered
+				>
+					<form
+						onSubmit={(event) => {
+							event.preventDefault()
+							void submitCreateFork()
+						}}
+					>
+						<Stack gap="sm">
+							<Text size="sm" c="dimmed">
+								{m['plugin.forkCreateDesc']({ base: baseOption.displayName }, opts)}
+							</Text>
+							<TextInput
+								autoFocus
+								label="forkId"
+								placeholder={m['plugin.forkIdPlaceholder']({}, opts)}
+								value={forkId}
+								error={forkError && !forkId.trim() ? forkError : undefined}
+								onChange={(event) => {
+									setForkId(event.currentTarget.value)
+									if (forkError) setForkError(null)
+								}}
+								styles={{ input: { fontFamily: 'var(--mantine-font-monospace)' } }}
+							/>
+							<Textarea
+								label={m['plugin.forkInitialConfigLabel']({}, opts)}
+								autosize
+								minRows={2}
+								value={configText}
+								onChange={(event) => {
+									setConfigText(event.currentTarget.value)
+									if (forkError) setForkError(null)
+								}}
+							/>
+							{forkError && forkId.trim() ? (
+								<Text size="xs" c="red" role="alert">
+									{forkError}
+								</Text>
+							) : null}
+							<Group justify="flex-end" gap="xs">
+								<Button
+									type="button"
+									size="xs"
+									variant="default"
+									disabled={submittingFork}
+									onClick={() => setForkModalOpen(false)}
+								>
+									{m['actions.cancel']({}, opts)}
+								</Button>
+								<Button type="submit" size="xs" loading={submittingFork}>
+									{m['plugin.forkCreateConfirm']({}, opts)}
+								</Button>
+							</Group>
+						</Stack>
+					</form>
+				</Modal>
+			) : null}
+
 			{forkOptions.length > 0 ? (
 				<Group gap={5} wrap="wrap">
 					{forkOptions.map((option) => {
 						const removePending = controls.isRemoveForkPending(option.address)
+						const policySummary = describePluginPolicyTarget(
+							controls.forkPolicy(option.address),
+							locale,
+						)
 						return (
 							<Group key={pluginNodeIndexKey(option.address)} gap={3} wrap="nowrap">
 								<Badge variant="outline" color="gray" radius="sm" size="xs">
 									{option.address.forkId}
 								</Badge>
 								<Tooltip
-									label={`删除此 Fork · ${describePluginPolicyTarget(controls.forkPolicy(option.address))}`}
+									label={m['plugin.forkDeleteTooltip']({ policy: policySummary }, opts)}
 									withArrow
 								>
 									<ActionIcon
 										size="xs"
 										variant="subtle"
 										color="red"
+										aria-label={m['plugin.forkDeleteTitle']({}, opts)}
 										disabled={removePending || !controls.canRemoveFork(option.address)}
 										onClick={() => {
 											openConfirmModal({
-												title: '删除 Fork',
+												title: m['plugin.forkDeleteTitle']({}, opts),
 												children: (
 													<Text size="sm" title={formatPluginNodeReference(option.address)}>
-														将删除 {option.displayName} / {option.address.forkId}{' '}
-														的运行时意图、配置与日志覆盖； 业务数据不会被清理。
+														{m['plugin.forkDeleteBody'](
+															{
+																displayName: option.displayName,
+																forkId: option.address.forkId,
+															},
+															opts,
+														)}
 													</Text>
 												),
-												labels: { confirm: '删除', cancel: '取消' },
+												labels: {
+													confirm: m['common.delete']({}, opts),
+													cancel: m['actions.cancel']({}, opts),
+												},
 												confirmProps: { color: 'red' },
 												onConfirm: () => {
 													void (async () => {
@@ -635,17 +782,20 @@ function DependencyImplementationControl({
 															if (result.ok === false) {
 																const detail =
 																	result.code === 'fork_referenced'
-																		? `仍被 ${result.references.length} 个依赖覆盖引用，请先清除引用。`
+																		? m['plugin.forkDeleteReferenced'](
+																				{ count: result.references.length },
+																				opts,
+																			)
 																		: result.error
 																throw new Error(detail)
 															}
 															notifyAndRecord({
 																title:
 																	result.status === 'already-absent'
-																		? 'Fork 已不存在'
+																		? m['plugin.forkDeletedAbsent']({}, opts)
 																		: result.status === 'removed-with-lifecycle-issues'
-																			? 'Fork 已删除，但停止阶段存在问题'
-																			: 'Fork 已删除',
+																			? m['plugin.forkDeletedWithIssues']({}, opts)
+																			: m['plugin.forkDeleted']({}, opts),
 																message: `${option.displayName} / ${option.address.forkId}`,
 																color:
 																	result.status === 'removed-with-lifecycle-issues'
@@ -654,8 +804,11 @@ function DependencyImplementationControl({
 															})
 														} catch (error) {
 															notifyAndRecord({
-																title: '删除 Fork 失败',
-																message: runtimeErrorMessage(error, '操作失败'),
+																title: m['plugin.forkDeleteFailed']({}, opts),
+																message: runtimeErrorMessage(
+																	error,
+																	m['common.operationFailed']({}, opts),
+																),
 																color: 'red',
 															})
 														}

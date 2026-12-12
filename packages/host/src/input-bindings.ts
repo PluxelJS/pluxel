@@ -1,492 +1,513 @@
 import {
-	fail,
-	record,
-	schema,
-	configSchema,
-	configBindingProof,
-	type InputSchema,
-} from './input-binding-contract'
-import {
-	parsePluginNodeAddress,
+	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type PluginConstructor,
 	type PluginNodeAddress,
 } from '@pluxel/core'
-import type { PluginConfigRecordSnapshot } from '@pluxel/core/services'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
-import { projectRawInput, type Schema } from 'valibot-form'
-import { InputBindingError, type OwnedInputBindings } from './bindings'
-import { snapshotVaultBindings, validateVaultKey } from '@pluxel/core/internal'
-import type { ApplicationEnvironment } from './application'
-import type { ResolvedHostOptions } from './node-declarations'
-import type { VaultBindingRecord } from '@pluxel/core/vault'
 import {
-	configLeafPaths,
-	configPathContains,
-	configPathsOverlap,
-	isConfigObject,
-} from './config-paths'
+	cloneConfigValue,
+	configSecretKey,
+	consumePluginDefinitionCandidate,
+	isConfigKey,
+	MAX_CONFIG_DEPTH,
+	snapshotVaultBindings,
+	validateVaultKey,
+	visitConfigSecrets,
+	type PluginConfigDefinition,
+	type VaultBindingRecord,
+} from '@pluxel/core/internal'
+import { projectRawInput, type FormSchema } from 'valibot-form'
+import { InputBindingError, inputRef, inputRefKind, type InputValueRef } from './input-refs'
+import { rawInputTarget } from './input-binding-contract'
 import {
+	assertDataObject,
 	attachConfigProvenance,
-	mergeRecord,
+	configProvenance,
 	snapshotConfigInput,
 	snapshotHostConfigRecords,
-	type ConfigBindingProof,
 	type ConfigDeclarationSource,
 	type ResolvedHostConfigOptions,
 } from './config-records'
+import {
+	configHasPath,
+	configLeafPaths,
+	configPathsOverlap,
+	configValueAt,
+	isConfigObject,
+	omitConfigPath,
+} from './config-paths'
+import type { ResolvedHostOptions } from './node-declarations'
 
-type Source = Readonly<{ path: readonly string[]; kind: 'env'; name: string }>
-export type ResolvedInputBindings = Readonly<{
-	bindings: readonly ConfigBindingProof[]
-	records: readonly PluginConfigRecordSnapshot[]
-	declarationSources: readonly {
-		owner: PluginNodeAddress
-		path: readonly string[]
-		kind: 'file'
-		name: string
-	}[]
-	overlays: readonly {
-		owner: PluginNodeAddress
-		config: Readonly<Record<string, unknown>>
-		sources: readonly Source[]
-	}[]
-	vaultBindings: readonly VaultBindingRecord[]
+export type InputEnvironment = Readonly<Record<string, string | undefined>>
+export type ReadInputFile = (path: string) => Promise<Uint8Array>
+export type NodeInputs = Readonly<{
+	owner: PluginNodeAddress
+	config?: unknown
+	vault?: Readonly<Record<string, InputValueRef>>
+}>
+export type DeclaredConfigSecret = Readonly<{
+	path: readonly string[]
+	source: 'env' | 'file' | 'code'
+	name?: string
+	value: unknown
+}>
+export type UnverifiedVaultInput = Readonly<{
+	owner: PluginNodeAddress
+	key: string
+	source: 'file' | 'env'
+	reason: string
 }>
 
-function envelope(
-	value: unknown,
-	fields: readonly string[],
-	label: string,
-): asserts value is Record<string, unknown> {
-	if (!record(value)) fail(`[host] ${label} must be a plain object`)
-	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== 'string' || !fields.includes(key)) fail(`[host] Unsupported ${label} field`)
-		const property = Object.getOwnPropertyDescriptor(value, key)!
-		if (!property.enumerable || !('value' in property))
-			fail(`[host] ${label} must contain data properties`)
-	}
+function fail(message: string, path?: readonly string[]): never {
+	throw new InputBindingError('invalid_binding', message, path)
 }
-function checkVaultKey(key: string | undefined, label: 'record key' | 'namespace'): void {
-	if (key === undefined) return
-	try {
-		validateVaultKey(key)
-	} catch {
-		fail(`[host] Invalid Vault ${label}`)
-	}
-}
-function vaultEntries(value: unknown, label: string): [string, unknown][] {
-	if (!record(value)) fail(`[host] ${label} must be a plain object`)
-	return Reflect.ownKeys(value).map((key) => {
-		if (typeof key !== 'string') fail(`[host] ${label} keys must be strings`)
-		segment(key)
-		checkVaultKey(key, 'record key')
-		const property = Object.getOwnPropertyDescriptor(value, key)!
-		if (!property.enumerable || !('value' in property))
-			fail(`[host] ${label} must contain data properties`)
-		return [key, property.value]
-	})
-}
-function segment(key: string): void {
-	if (
-		!key ||
-		key.length > 256 ||
-		key.includes('\0') ||
-		['__proto__', 'prototype', 'constructor'].includes(key)
+
+function capture(value: unknown, depth = 0): unknown {
+	if (inputRef(value)) return value
+	if (depth > MAX_CONFIG_DEPTH) fail('Declared config exceeds maximum nesting.')
+	if (!isConfigObject(value)) return cloneConfigValue(value)
+	assertDataObject(value, 'config declaration')
+	return Object.freeze(
+		Object.fromEntries(
+			Object.entries(value).map(([key, child]) => {
+				if (!isConfigKey(key)) fail('Invalid declared config key.')
+				return [key, capture(child, depth + 1)]
+			}),
+		),
 	)
-		fail('[host] Input binding contains an invalid field or record key')
 }
-function unwrap(input: InputSchema): InputSchema & Record<string, unknown> {
-	let current = input as InputSchema & Record<string, unknown>
-	const seen = new Set<unknown>()
-	while (!seen.has(current)) {
-		seen.add(current)
-		if (Array.isArray(current.pipe) && current.pipe[0] !== current) {
-			current = schema(current.pipe[0], 'Vault record schema') as typeof current
-			continue
+
+export function snapshotNodeInputs(
+	owner: PluginNodeAddress,
+	config: unknown,
+	vault: NodeInputs['vault'],
+): NodeInputs {
+	if (vault !== undefined) {
+		assertDataObject(vault, 'node vault')
+		for (const [key, ref] of Object.entries(vault)) {
+			validateVaultKey(key)
+			if (!inputRef(ref)) fail('Node vault values require an explicit input source.', [key])
 		}
-		if (current.wrapped) {
-			current = schema(current.wrapped, 'Vault record schema') as typeof current
-			continue
-		}
-		break
 	}
-	return current
+	const layers = Array.isArray(config)
+		? Object.freeze(config.map((layer) => capture(layer)))
+		: capture(config)
+	return { owner, config: layers, vault: vault && Object.freeze({ ...vault }) }
 }
-export function vaultRecordSchema(declared: StandardSchemaV1, key: string): InputSchema {
-	segment(key)
-	const root = unwrap(schema(declared, 'Vault binding schema'))
-	if (root.type === 'record') return schema(root.value, 'Vault record value')
-	if (record(root.entries) && Object.hasOwn(root.entries, key))
-		return schema(root.entries[key], 'Vault record value')
-	return fail('[host] Vault binding key is not declared by the Vault binding schema')
+
+type Layer = { input: Readonly<Record<string, unknown>>; file?: string }
+type Source = Pick<DeclaredConfigSecret, 'path' | 'source' | 'name'>
+type Environment = {
+	env: InputEnvironment
+	readFile?: ReadInputFile
+	unverifiedVault?: UnverifiedVaultInput[]
 }
-function leaves(
-	value: unknown,
-	path: readonly string[] = [],
-): { name: string; path: readonly string[] }[] {
-	if (typeof value === 'string') {
-		if (!/^[A-Z_][A-Z0-9_]*$/.test(value))
-			fail('[host] Environment names must match [A-Z_][A-Z0-9_]*')
-		return [{ name: value, path }]
-	}
-	if (!record(value) || Reflect.ownKeys(value).length === 0)
-		fail('[host] An input mapping must be a name or non-empty object tree')
-	return Reflect.ownKeys(value).flatMap((key) => {
-		if (typeof key !== 'string') return fail('[host] Input mapping keys must be strings')
-		segment(key)
-		const property = Object.getOwnPropertyDescriptor(value, key)!
-		if (!property.enumerable || !('value' in property))
-			return fail('[host] Input mappings must contain data properties')
-		return leaves(property.value, [...path, key])
-	})
-}
-function setPath(target: Record<string, unknown>, path: readonly string[], value: unknown): void {
-	let cursor = target
-	for (const key of path.slice(0, -1)) {
-		if (!record(cursor[key])) cursor[key] = Object.create(null)
-		cursor = cursor[key] as Record<string, unknown>
-	}
-	cursor[path.at(-1)!] = value
-}
-function decode(
-	inputSchema: InputSchema,
-	mapping: ReturnType<typeof leaves>,
-	environment: ApplicationEnvironment['env'],
-	required: boolean,
-): { value: unknown; sources: Source[] } {
-	let value: unknown = Object.create(null)
-	const sources: Source[] = []
-	for (const leaf of mapping) {
-		const projection = projectRawInput(inputSchema as unknown as Schema, leaf.path)
-		if (!projection.ok)
-			fail(`[host] Unsupported input binding ${leaf.name} at ${leaf.path.join('.') || '<root>'}`)
-		const raw = environment[leaf.name]
-		if (raw === undefined) {
-			if (required)
-				throw new InputBindingError(
-					'MISSING_INPUT',
-					`[host] Required deployment input ${leaf.name} is missing`,
-				)
-			continue
-		}
-		let decoded: unknown
+const missing = Symbol('optional input absent')
+
+async function readRef(
+	ref: InputValueRef,
+	environment: Environment,
+	inferred: 'text' | 'json' | 'binary',
+	path: readonly string[],
+): Promise<unknown> {
+	const kind = inputRefKind(ref)
+	if ('value' in ref) return ref.value
+	const name = 'path' in ref ? ref.path : ref.name
+	const format = ref.options.format ?? inferred
+	let raw: string
+	if ('path' in ref) {
+		if (!environment.readFile) fail('fromFile() requires a Node Host.', path)
+		let bytes: Uint8Array
 		try {
-			if (typeof raw !== 'string') throw new Error('Invalid declared input')
-			decoded = projection.transport === 'string' ? raw : JSON.parse(raw)
-			if (
-				projection.transport === 'number' &&
-				(typeof decoded !== 'number' || !Number.isFinite(decoded))
+			bytes = await environment.readFile(name)
+		} catch (error) {
+			if (ref.options.optional && (error as { code?: unknown })?.code === 'ENOENT') return missing
+			throw new InputBindingError(
+				'file_read_failed',
+				`Cannot read deployment input file ${name}.`,
+				path,
 			)
-				throw new Error('Invalid declared input')
-			if (projection.transport === 'boolean' && typeof decoded !== 'boolean')
-				throw new Error('Invalid declared input')
-			if (projection.expectsPlainObject && !record(decoded))
-				throw new Error('Invalid declared input')
+		}
+		if (format === 'binary') return bytes
+		try {
+			raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 		} catch {
 			throw new InputBindingError(
-				'INVALID_INPUT',
-				`[host] Deployment input ${leaf.name} does not match its declared transport`,
+				'invalid_input',
+				`Invalid UTF-8 in deployment input file ${name}.`,
+				path,
 			)
 		}
-		if (leaf.path.length === 0) value = decoded
-		else setPath(value as Record<string, unknown>, leaf.path, decoded)
-		sources.push({ path: leaf.path, kind: 'env', name: leaf.name })
-	}
-	return { value, sources }
-}
-async function validateVault(
-	declared: StandardSchemaV1,
-	key: string,
-	value: unknown,
-): Promise<unknown> {
-	const root = unwrap(schema(declared, 'Vault binding schema'))
-	try {
-		if (root.type === 'record' && root.key) {
-			const result = await schema(root.key, 'Vault record key')['~standard'].validate(key)
-			if (result.issues || !('value' in result)) throw new Error('Invalid declared input')
+		if (format === 'text' && ref.options.trimTrailingNewline !== false)
+			raw = raw.replace(/\r?\n$/u, '')
+	} else {
+		const value = Object.hasOwn(environment.env, name) ? environment.env[name] : undefined
+		if (value === undefined) {
+			if (ref.options.optional) return missing
+			throw new InputBindingError(
+				'missing_input',
+				`Required environment input ${name} is missing.`,
+				path,
+			)
 		}
-		const result = await vaultRecordSchema(declared, key)['~standard'].validate(value)
-		if (result.issues || !('value' in result)) throw new Error('Invalid declared input')
-		return result.value
+		raw = value
+	}
+	if (format === 'text') return raw
+	try {
+		return JSON.parse(raw) as unknown
 	} catch {
 		throw new InputBindingError(
-			'INVALID_INPUT',
-			`[host] Deployment Vault record ${key} failed schema validation`,
+			'invalid_input',
+			`Invalid JSON in deployment ${kind} input ${name}.`,
+			path,
 		)
 	}
 }
-type ReadInputFile = (path: string) => Promise<string>
 
-async function readJson(path: string, readFile: ReadInputFile): Promise<unknown> {
-	if (typeof path !== 'string' || !path || path.includes('\0'))
-		fail('[host] File binding must name a JSON file')
-	try {
-		return JSON.parse(await readFile(path)) as unknown
-	} catch {
-		throw new InputBindingError('FILE_READ_FAILED', '[host] Cannot read a declared JSON input file')
+function mergeLayers(
+	base: Readonly<Record<string, unknown>>,
+	next: Readonly<Record<string, unknown>>,
+	atomic: ReadonlySet<string>,
+	parent: readonly string[] = [],
+): Record<string, unknown> {
+	const merged = Object.assign(Object.create(null), base) as Record<string, unknown>
+	for (const [name, value] of Object.entries(next)) {
+		const path = [...parent, name]
+		const previous = merged[name]
+		merged[name] =
+			isConfigObject(value) &&
+			isConfigObject(previous) &&
+			!inputRef(value) &&
+			!inputRef(previous) &&
+			!atomic.has(configSecretKey(path))
+				? mergeLayers(previous, value, atomic, path)
+				: value
 	}
+	return merged
 }
-/** Evaluate explicitly declared sources only. Errors never include decoded values. */
-export async function resolveInputBindings(
-	application: OwnedInputBindings & { plugins: readonly PluginConstructor[] },
-	env: ApplicationEnvironment['env'],
-	readFile?: ReadInputFile,
-): Promise<ResolvedInputBindings> {
-	const records: PluginConfigRecordSnapshot[] = []
-	const declarationSources: ResolvedInputBindings['declarationSources'][number][] = []
-	const overlays: ResolvedInputBindings['overlays'][number][] = []
-	const vaultBindings: VaultBindingRecord[] = []
-	const seen = new Set<string>()
-	const bindings: ConfigBindingProof[] = []
-	const configTargets = new Map<string, (readonly string[])[]>()
-	const target = (plugin: PluginNodeAddress, kind: string, namespace = '', key = '') => {
-		const owner = parsePluginNodeAddress(plugin)
-		const identity = JSON.stringify([pluginNodeIndexKey(owner), kind, namespace, key])
-		if (seen.has(identity)) fail('[host] An input target cannot have multiple source bindings')
-		seen.add(identity)
-		return owner
-	}
-	const checkPaths = (
-		owner: PluginNodeAddress,
-		layer: string,
-		paths: readonly (readonly string[])[],
-	) => {
-		const key = `${pluginNodeIndexKey(owner)}:${layer}`
-		const previous = configTargets.get(key) ?? []
-		for (const path of paths) {
-			if (previous.some((other) => configPathsOverlap(other, path)))
-				fail('[host] A config source layer contains overlapping binding paths')
-			previous.push(path)
-		}
-		configTargets.set(key, previous)
-	}
-	for (const binding of [...(application.fileBindings ?? []), ...(application.envBindings ?? [])]) {
-		if (!record(binding)) fail('[host] Input bindings must be plain objects')
-		for (const key of Reflect.ownKeys(binding)) {
-			if (typeof key !== 'string' || !['plugin', 'config', 'vault'].includes(key))
-				fail('[host] Unsupported input binding field')
-			const property = Object.getOwnPropertyDescriptor(binding, key)!
-			if (!property.enumerable || !('value' in property))
-				fail('[host] Bindings must contain data properties')
-		}
 
-		if (binding.vault !== undefined && !record(binding.vault))
-			fail('[host] Vault bindings must be record mappings')
-		if (binding.config === undefined && binding.vault === undefined)
-			fail('[host] Input binding has no target')
+async function readLayers(config: unknown, environment: Environment): Promise<Layer[]> {
+	const layers: Layer[] = []
+	for (const layer of Array.isArray(config) ? config : [config]) {
+		const valueRef = inputRef(layer)
+		if (valueRef && !('path' in valueRef)) fail('A config layer must be an object or fromFile().')
+		const ref = valueRef && 'path' in valueRef ? valueRef : undefined
+		if (ref && ref.options.format !== undefined && ref.options.format !== 'json')
+			fail('A config file layer uses JSON format.')
+		const input = ref ? await readRef(ref, environment, 'json', []) : layer
+		if (input === missing) continue
+		if (!isConfigObject(input)) fail('A config layer must contain an object.')
+		layers.push(ref ? { input: snapshotConfigInput(input), file: ref.path } : { input })
 	}
-	// Capture declaration data before file IO or async schema validation can yield to its owner.
-	// Schemas keep their identity; validated mapping leaves no longer borrow the caller's tree.
-	const fileBindings = (application.fileBindings ?? []).map((binding) => {
-		if (binding.config !== undefined)
-			envelope(binding.config, ['schema', 'path'], 'Config file binding')
-		if (binding.vault !== undefined) {
-			envelope(binding.vault, ['schema', 'paths', 'namespace'], 'Vault file binding')
-			checkVaultKey(binding.vault.namespace, 'namespace')
-			if (!record(binding.vault.paths) || Reflect.ownKeys(binding.vault.paths).length === 0)
-				fail('[host] Vault file paths must enumerate at least one record')
-			schema(binding.vault.schema, 'Vault binding schema')
-		}
-		return {
-			plugin: parsePluginNodeAddress(binding.plugin),
-			config: binding.config && { ...binding.config },
-			vault: binding.vault && {
-				schema: binding.vault.schema,
-				namespace: binding.vault.namespace,
-				paths: vaultEntries(binding.vault.paths, 'Vault file paths'),
-			},
-		}
-	})
-	const envBindings = (application.envBindings ?? []).map((binding) => {
-		if (binding.config !== undefined)
-			envelope(binding.config, ['schema', 'mapping'], 'Config environment binding')
-		if (binding.vault !== undefined) {
-			envelope(binding.vault, ['schema', 'mapping', 'namespace'], 'Vault environment binding')
-			checkVaultKey(binding.vault.namespace, 'namespace')
-			if (!record(binding.vault.mapping) || Reflect.ownKeys(binding.vault.mapping).length === 0)
-				fail('[host] Vault mapping must enumerate at least one record')
-			schema(binding.vault.schema, 'Vault binding schema')
-		}
-		return {
-			plugin: parsePluginNodeAddress(binding.plugin),
-			config: binding.config && {
-				schema: binding.config.schema,
-				mapping: leaves(binding.config.mapping),
-			},
-			vault: binding.vault && {
-				schema: binding.vault.schema,
-				namespace: binding.vault.namespace,
-				mapping: vaultEntries(binding.vault.mapping, 'Vault record mappings').map(
-					([key, mapping]) => {
-						if (mapping === undefined) fail('[host] Vault environment bindings must name inputs')
-						return [key, leaves(mapping)] as const
-					},
-				),
-			},
-		}
-	})
-	for (const binding of fileBindings) {
-		if (!readFile) throw new TypeError('[host] fileBindings require the Node application loader')
-		if (binding.config !== undefined) {
-			configSchema(
-				binding.plugin,
-				schema(binding.config.schema, 'Config binding schema'),
-				application.plugins,
+	return layers
+}
+
+function sourceName(ref: InputValueRef): string | undefined {
+	return 'name' in ref ? ref.name : 'path' in ref ? ref.path : undefined
+}
+
+async function resolveConfig(
+	node: NodeInputs,
+	definition: PluginConfigDefinition | undefined,
+	environment: Environment,
+): Promise<{
+	config: Readonly<Record<string, unknown>>
+	sources: ConfigDeclarationSource[]
+	secrets: readonly DeclaredConfigSecret[]
+}> {
+	const layers = await readLayers(node.config, environment)
+	const atomic = new Map<
+		string,
+		{ path: readonly string[]; schema: NonNullable<PluginConfigDefinition>['schema'] }
+	>()
+	if (definition) {
+		const shape = layers.reduce((result, { input }) => mergeLayers(result, input, new Set()), {})
+		function structural(input: unknown): unknown {
+			if (inputRef(input)) return undefined
+			if (!isConfigObject(input)) return input
+			return Object.fromEntries(
+				Object.entries(input).map(([key, value]) => [key, structural(value)]),
 			)
-			const owner = binding.plugin
-			const value = await readJson(binding.config.path, readFile)
-			if (!record(value))
-				throw new InputBindingError('INVALID_INPUT', '[host] A config file must contain an object')
-			const config = snapshotConfigInput(value)
-			const paths = configLeafPaths(config)
-			checkPaths(owner, 'file', paths)
-			bindings.push(
-				configBindingProof(binding.plugin, binding.config.schema, [[]], application.plugins),
-			)
-			records.push({ owner, config })
-			for (const path of paths)
-				declarationSources.push({ owner, path, kind: 'file', name: binding.config.path })
 		}
-		for (const [key, path] of binding.vault?.paths ?? []) {
-			const owner = target(binding.plugin, 'vault', binding.vault?.namespace, key)
-			if (typeof path !== 'string') fail('[host] Vault file bindings must name JSON files')
-			const declared = binding.vault!.schema
-			const raw = await readJson(path, readFile)
-			const entry: VaultBindingRecord = {
-				owner,
-				key,
-				namespace: binding.vault?.namespace,
-				source: 'file',
-				value: await validateVault(declared, key, raw),
+		for (const layerInput of [...layers.map(({ input }) => input), shape]) {
+			visitConfigSecrets(
+				definition.schema,
+				structural(layerInput),
+				({ path, schema }) => atomic.set(configSecretKey(path), { path, schema }),
+				[],
+				true,
+			)
+		}
+	}
+	const atomicKeys = new Set(atomic.keys())
+	const bindings: DeclaredConfigSecret[] = []
+	const sources: ConfigDeclarationSource[] = []
+	let merged: Record<string, unknown> = Object.create(null)
+	for (const layer of layers) {
+		const facts: Source[] = []
+		async function decode(input: unknown, path: readonly string[]): Promise<unknown> {
+			const credential = atomic.get(configSecretKey(path))
+			const ref = inputRef(input)
+			if (credential) {
+				if (!ref && !layer.file)
+					throw new InputBindingError(
+						'literal_secret_in_config',
+						`literal_secret_in_config at ${configSecretKey(path)}.`,
+						path,
+					)
+			} else if (ref && inputRefKind(ref) === 'code') {
+				fail('fromSecret() requires a secret() config path or a node vault key.', path)
 			}
-			vaultBindings.push(entry)
-		}
-	}
-	for (const binding of envBindings) {
-		if (binding.config !== undefined) {
-			const owner = binding.plugin
-			checkPaths(
-				owner,
-				'env',
-				binding.config.mapping.map((leaf) => leaf.path),
-			)
-			bindings.push(
-				configBindingProof(
-					binding.plugin,
-					binding.config.schema,
-					binding.config.mapping.map((leaf) => leaf.path),
-					application.plugins,
-				),
-			)
-			const decoded = decode(
-				configSchema(
-					binding.plugin,
-					schema(binding.config.schema, 'Config binding schema'),
-					application.plugins,
-				),
-				binding.config.mapping,
-				env,
-				false,
-			)
-			if (!record(decoded.value))
-				throw new InputBindingError(
-					'INVALID_INPUT',
-					'[host] A config environment binding must produce an object',
+			if (ref) {
+				const target = credential
+					? { schema: credential.schema as FormSchema, path: [] }
+					: rawInputTarget(definition, path)
+				const projected = target && projectRawInput(target.schema, target.path)
+				if (
+					!target ||
+					(!projected?.ok &&
+						!('value' in ref || ('path' in ref && ref.options.format === 'binary')))
 				)
-			if (decoded.sources.length > 0) {
-				const overlay = {
-					owner,
-					config: snapshotConfigInput(decoded.value),
-					sources: decoded.sources,
+					fail(`Unsupported external config input at ${configSecretKey(path)}.`, path)
+				const transport = projected?.ok && projected.transport === 'string' ? 'text' : 'json'
+				try {
+					const decoded = await readRef(ref, environment, transport, path)
+					if (decoded !== missing) {
+						if (
+							projected?.ok &&
+							((projected.inputKind === 'number' &&
+								(typeof decoded !== 'number' || !Number.isFinite(decoded))) ||
+								(projected.inputKind === 'boolean' && typeof decoded !== 'boolean') ||
+								(projected.expectsPlainObject && !isConfigObject(decoded)))
+						)
+							throw new InputBindingError(
+								'invalid_input',
+								`Invalid input at ${configSecretKey(path)}.`,
+								path,
+							)
+						facts.push({ path, source: inputRefKind(ref), name: sourceName(ref) })
+					}
+					return decoded
+				} catch (error) {
+					if (
+						environment.unverifiedVault &&
+						error instanceof InputBindingError &&
+						(error.code === 'missing_input' || error.code === 'file_read_failed')
+					) {
+						if (credential)
+							environment.unverifiedVault.push({
+								owner: node.owner,
+								key: configSecretKey(path),
+								source: inputRefKind(ref) === 'file' ? 'file' : 'env',
+								reason: error.message,
+							})
+						return missing
+					}
+					throw error
 				}
-				overlays.push(overlay)
+			}
+			if (isConfigObject(input) && !credential) {
+				const entries: [string, unknown][] = []
+				for (const [key, child] of Object.entries(input)) {
+					const value = await decode(child, [...path, key])
+					if (value !== missing) entries.push([key, value])
+				}
+				return Object.fromEntries(entries)
+			}
+			if (layer.file) facts.push({ path, source: 'file', name: layer.file })
+			return input
+		}
+		const decoded = (await decode(layer.input, [])) as Record<string, unknown>
+		merged = mergeLayers(merged, decoded, atomicKeys)
+		for (const path of configLeafPaths(decoded)) {
+			for (let i = sources.length - 1; i >= 0; --i) {
+				if (configPathsOverlap(sources[i]!.path, path)) sources.splice(i, 1)
 			}
 		}
-		for (const [key, mapping] of binding.vault?.mapping ?? []) {
-			const owner = target(binding.plugin, 'vault', binding.vault?.namespace, key)
-			const declared = binding.vault!.schema
-			const decoded = decode(vaultRecordSchema(declared, key), mapping, env, true)
-			const entry: VaultBindingRecord = {
-				owner,
-				key,
-				namespace: binding.vault?.namespace,
-				source: 'env',
-				value: await validateVault(declared, key, decoded.value),
-			}
-			vaultBindings.push(entry)
+		for (const fact of facts) {
+			if (fact.name !== undefined && fact.source !== 'code')
+				sources.push({
+					owner: node.owner,
+					path: fact.path,
+					kind: fact.source,
+					name: fact.name,
+				})
+			if (!atomic.has(configSecretKey(fact.path))) continue
+			const value = configValueAt(decoded, fact.path)
+			const previous = bindings.findIndex(
+				(existing) => configSecretKey(existing.path) === configSecretKey(fact.path),
+			)
+			const binding = { ...fact, value }
+			if (previous < 0) bindings.push(binding)
+			else bindings[previous] = binding
 		}
 	}
-	return { records, declarationSources, overlays, vaultBindings, bindings }
+	if (definition) {
+		visitConfigSecrets(
+			definition.schema,
+			merged,
+			({ path, present, schema }) => {
+				if (!present || !configHasPath(merged, path)) return
+				const key = configSecretKey(path)
+				const binding = bindings.find((entry) => configSecretKey(entry.path) === key)
+				if (!binding)
+					throw new InputBindingError(
+						'literal_secret_in_config',
+						`literal_secret_in_config at ${key}.`,
+						path,
+					)
+				atomic.set(key, { path, schema })
+			},
+			[],
+			true,
+		)
+	}
+
+	for (const binding of bindings) {
+		const schema = atomic.get(configSecretKey(binding.path))!.schema
+		try {
+			const result = await schema['~standard'].validate(binding.value)
+			if (result.issues) throw new Error('Invalid credential')
+		} catch {
+			throw new InputBindingError(
+				'invalid_input',
+				`Invalid credential at ${configSecretKey(binding.path)}.`,
+				binding.path,
+			)
+		}
+		omitConfigPath(merged, binding.path)
+	}
+	return {
+		config: snapshotConfigInput(merged),
+		sources: sources.filter(({ path }) => !atomic.has(configSecretKey(path))),
+		secrets: Object.freeze(bindings),
+	}
 }
 
-/** Apply per-node deployment declarations before Host preparation, preserving configuration sources. */
-export async function resolveApplicationBindings(
-	resolved: ResolvedHostOptions,
-	bindings: OwnedInputBindings,
-	env: ApplicationEnvironment['env'],
-	readFile?: ReadInputFile,
-): Promise<ResolvedHostOptions> {
-	if (bindings.envBindings.length === 0 && bindings.fileBindings.length === 0) return resolved
-	const inputs = await resolveInputBindings(
-		{ ...bindings, plugins: resolved.plugins },
-		env,
-		readFile,
+type BoundNode = Awaited<ReturnType<typeof resolveConfig>>
+type BindingState = {
+	nodes: readonly NodeInputs[]
+	environment: Environment
+	bound: Map<string, BoundNode>
+	checked: Map<string, PluginConfigDefinition | undefined>
+	privateRecords?: readonly VaultBindingRecord[]
+}
+const bindingStates = new WeakMap<ResolvedHostConfigOptions, BindingState>()
+
+export function declaredNodeInputs(
+	options: ResolvedHostConfigOptions,
+	owner: PluginNodeAddress,
+): BoundNode | undefined {
+	return bindingStates.get(options)?.bound.get(pluginNodeIndexKey(owner))
+}
+
+export function privateVaultInputs(
+	options: ResolvedHostConfigOptions,
+): readonly VaultBindingRecord[] {
+	return bindingStates.get(options)?.privateRecords ?? []
+}
+
+/** Bind definitions that become available through sources, and recheck retained paths on HMR. */
+export async function validateInputBindingCandidates(
+	plugins: readonly PluginConstructor[],
+	options: Pick<ResolvedHostOptions, 'config'>,
+): Promise<void> {
+	const state = bindingStates.get(options.config)
+	if (!state) return
+	const definitions = new Map(
+		plugins.map((target) => {
+			const { declaration } = consumePluginDefinitionCandidate(target)
+			return [pluginDefinitionIndexKey(declaration.address), declaration.config] as const
+		}),
 	)
-	const bound = { ...resolved }
-	if (inputs.bindings.length > 0) bound.config = mergeConfigBindings(resolved.config, inputs)
-	if (inputs.vaultBindings.length > 0)
-		bound.vaultBindings = snapshotVaultBindings([
-			...(resolved.vaultBindings ?? []),
-			...inputs.vaultBindings,
-		])
-	return Object.freeze(bound)
+	const adopted: Array<{
+		key: string
+		next: BoundNode
+		config: PluginConfigDefinition | undefined
+	}> = []
+	for (const node of state.nodes) {
+		if (node.config === undefined) continue
+		const definitionKey = pluginDefinitionIndexKey(node.owner.definition)
+		if (!definitions.has(definitionKey)) continue
+		const key = pluginNodeIndexKey(node.owner)
+		const config = definitions.get(definitionKey)
+		if (state.checked.has(key) && state.checked.get(key) === config) continue
+		const next = await resolveConfig(node, config, state.environment)
+		const prior = state.bound.get(key)
+		if (prior) {
+			const oldPaths = prior.secrets.map(({ path }) => configSecretKey(path))
+			const newPaths = next.secrets.map(({ path }) => configSecretKey(path))
+			if (oldPaths.length !== newPaths.length || oldPaths.some((path) => !newPaths.includes(path)))
+				fail(
+					'The replacement schema changes deployment credential paths. Restart the Host to adopt it.',
+				)
+		}
+		adopted.push({ key, next: prior ?? next, config })
+	}
+	for (const { key, next, config } of adopted) {
+		state.bound.set(key, next)
+		state.checked.set(key, config)
+	}
 }
 
-function mergeConfigBindings(
-	base: ResolvedHostConfigOptions,
-	inputs: ResolvedInputBindings,
-): ResolvedHostConfigOptions {
-	const records = new Map(base.records.map((item) => [pluginNodeIndexKey(item.owner), item]))
-	const fileSources = new Map<string, ConfigDeclarationSource[]>()
-	for (const source of inputs.declarationSources) {
-		const key = pluginNodeIndexKey(source.owner)
-		const current = fileSources.get(key)
-		if (current) current.push(source)
-		else fileSources.set(key, [source])
-	}
-	const declarationsByNode = new Map<string, ConfigDeclarationSource[]>()
-	const layers = [
-		...inputs.records.map((entry) => ({
-			entry,
-			sources: fileSources.get(pluginNodeIndexKey(entry.owner)) ?? [],
-		})),
-		...inputs.overlays.map((entry) => ({
-			entry,
-			sources: entry.sources.map((source) => ({ owner: entry.owner, ...source })),
-		})),
-	]
-	for (const { entry, sources: layerSources } of layers) {
-		const key = pluginNodeIndexKey(entry.owner)
-		const previous = records.get(key)
-		const config = mergeRecord(previous?.config, entry.config)
-		const declared = declarationsByNode.get(key) ?? []
-		for (const path of configLeafPaths(entry.config)) {
-			let selected: unknown = config
-			for (const field of path) selected = (selected as Record<string, unknown>)[field]
-			if (isConfigObject(selected) && Object.keys(selected).length > 0) continue
-			for (let index = declared.length - 1; index >= 0; index--)
-				if (configPathsOverlap(declared[index]!.path, path)) declared.splice(index, 1)
-			const source = layerSources.find((fact) => configPathContains(fact.path, path))
-			if (source) declared.push({ ...source, path: Object.freeze(path) })
+export async function resolveApplicationBindings(
+	options: ResolvedHostOptions,
+	nodes: readonly NodeInputs[],
+	env: InputEnvironment,
+	readFile?: ReadInputFile,
+	unverifiedVault?: UnverifiedVaultInput[],
+): Promise<ResolvedHostOptions> {
+	if (nodes.length === 0) return options
+	const environment = { env, readFile, unverifiedVault }
+	const state: BindingState = { nodes, environment, bound: new Map(), checked: new Map() }
+	bindingStates.set(options.config, state)
+	await validateInputBindingCandidates(options.plugins, options)
+	const privateRecords: VaultBindingRecord[] = []
+	for (const node of nodes) {
+		for (const [key, ref] of Object.entries(node.vault ?? {})) {
+			const source = inputRefKind(ref)
+			try {
+				const value = await readRef(ref, environment, 'text', [key])
+				if (value !== missing) privateRecords.push({ owner: node.owner, key, source, value })
+			} catch (error) {
+				if (
+					!unverifiedVault ||
+					source === 'code' ||
+					!(error instanceof InputBindingError) ||
+					(error.code !== 'missing_input' && error.code !== 'file_read_failed')
+				)
+					throw error
+				unverifiedVault.push({ owner: node.owner, key, source, reason: error.message })
+			}
 		}
-		records.set(key, { owner: entry.owner, mode: previous?.mode, config })
-		declarationsByNode.set(key, declared)
 	}
-	const config = snapshotHostConfigRecords({ ...base, records: [...records.values()] })
-	attachConfigProvenance(config, {
-		sources: Object.freeze([...declarationsByNode.values()].flat()),
-		bindings: inputs.bindings,
+	const config = resolvedConfigOptions(options.config, state)
+	bindingStates.set(config, state)
+	state.privateRecords = snapshotVaultBindings(privateRecords)
+	return Object.freeze({ ...options, config })
+}
+
+/** Materialize known inputs for offline inspection after source discovery. */
+export function resolvedConfigOptions(
+	options: ResolvedHostConfigOptions,
+	state: BindingState | undefined = bindingStates.get(options),
+): ResolvedHostConfigOptions {
+	if (!state) return options
+	const records = new Map(
+		options.records.map((record) => [pluginNodeIndexKey(record.owner), record]),
+	)
+	for (const node of state.nodes) {
+		const key = pluginNodeIndexKey(node.owner)
+		const config = state.bound.get(key)?.config
+		if (config) records.set(key, { ...records.get(key), owner: node.owner, config })
+	}
+	const resolved = snapshotHostConfigRecords({ ...options, records: [...records.values()] })
+	attachConfigProvenance(resolved, {
+		sources: Object.freeze([
+			...configProvenance(options).sources,
+			...[...state.bound.values()].flatMap((node) => node.sources),
+		]),
 	})
-	return config
+	bindingStates.set(resolved, state)
+	return resolved
 }

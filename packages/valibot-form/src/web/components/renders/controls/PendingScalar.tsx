@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, type ReactElement } from 'react'
 import type { FieldNode } from '../../../../core/fields'
 import { useValueRenderer } from '../../internal/fieldRendererContext'
 
@@ -15,7 +15,7 @@ export function PendingScalar({
 	onChange: (value: unknown) => void
 	onConfirm: () => void
 	focusKey?: number
-}) {
+}): ReactElement {
 	const renderValue = useValueRenderer()
 	const id = useId()
 	const root = useRef<HTMLDivElement>(null)

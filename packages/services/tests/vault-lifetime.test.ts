@@ -1,13 +1,13 @@
 import { requireFs, requireVaultHost, enterOwnerInvocation } from '@pluxel/core/internal'
 import { BasePlugin, Plugin, type Context } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as nativeFs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Passthrough } from '@pluxel/core/fs'
-import type { VaultStorageApi } from '@pluxel/core/vault'
+import type { VaultStorage } from '@pluxel/core/vault'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 let ownerContext: Context
-let ownerVault: VaultStorageApi
+let ownerVault: VaultStorage
 @Plugin()
 class VaultOwner extends BasePlugin {
 	init() {
@@ -40,7 +40,7 @@ it.each(['root', 'owner'] as const)(
 	'drains a first credential read admitted before immediate %s closure',
 	async (scope) => {
 		const host = await createHost({
-			plugins: [{ plugin: VaultOwner }],
+			plugins: [plugin(VaultOwner)],
 			coreConfig: { vault: { backend: 'bindings' } },
 		})
 		try {
@@ -60,7 +60,7 @@ it.each(['root', 'owner'] as const)(
 
 it('releases the owner cleanup when a Vault watch is disposed', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: VaultOwner }],
+		plugins: [plugin(VaultOwner)],
 		coreConfig: { vault: { backend: 'bindings' } },
 	})
 	await host.startNode(VaultOwner.nodeAddress())
@@ -75,8 +75,9 @@ it('releases the owner cleanup when a Vault watch is disposed', async () => {
 
 it('drains an accepted transaction before generation stop and rejects retained KV and blob handles', async () => {
 	const host = await createHost({
-		plugins: [{ plugin: VaultOwner }],
+		plugins: [plugin(VaultOwner)],
 		services: [],
+		coreConfig: { vault: { backend: 'encrypted' } },
 	})
 	const entered = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
@@ -101,8 +102,8 @@ it('drains an accepted transaction before generation stop and rejects retained K
 		await waitForClose(signal)
 		expect(stopped).toBe(false)
 		await expect(kv.set('stale', true)).rejects.toThrow('stopped')
-		await expect(blob.remove()).rejects.toThrow('stopped')
-		await expect(ownerVault.flush()).rejects.toThrow('stopped')
+		await expect(blob.delete()).rejects.toThrow('stopped')
+		await expect(kv.get('')).rejects.toThrow('stopped')
 		release.resolve()
 		await accepted
 		await stop
@@ -137,7 +138,11 @@ it('keeps complete blob IO admitted through Host close, then flushes the final s
 			durableMounts: ['/'],
 		},
 	}
-	const host = await createHost({ plugins: [], services: [], coreConfig: { ...config } })
+	const host = await createHost({
+		plugins: [],
+		services: [],
+		coreConfig: { ...config, vault: { backend: 'encrypted' } },
+	})
 	const directory = await requireFs(host.ctx).directory('services/vault')
 	const rename = directory.rename
 	vi.spyOn(directory, 'rename').mockImplementation(async (from, to) => {
@@ -175,7 +180,11 @@ it('keeps complete blob IO admitted through Host close, then flushes the final s
 		release.resolve()
 		await host.close()
 	}
-	const reopened = await createHost({ plugins: [], services: [], coreConfig: { ...config } })
+	const reopened = await createHost({
+		plugins: [],
+		services: [],
+		coreConfig: { ...config, vault: { backend: 'encrypted' } },
+	})
 	try {
 		const storage = requireVaultHost(reopened.ctx).forOwner(reopened.ctx)
 		await expect(storage.kv().get('final')).resolves.toMatchObject({ value: 'persisted' })

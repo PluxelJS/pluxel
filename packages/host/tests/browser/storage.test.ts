@@ -1,8 +1,8 @@
 import { copyFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { configSourcePlugin, createPluginSemanticsPlugin } from '@pluxel/rolldown/plugins'
+import { pluxelVite } from '@pluxel/rolldown/vite'
 import { chromium } from 'playwright-core'
-import { build, type Plugin } from 'vite-plus'
+import { build } from 'vite-plus'
 import { expect, it } from 'vitest'
 import { createWorkspace } from '../support/workspace'
 
@@ -22,8 +22,7 @@ it('restores built-in config, native Stores and owner files in a browser and a W
 		oxc: { decorator: { legacy: true } },
 		resolve: { conditions: ['@pluxel/source', 'browser', 'module', 'production'] },
 		plugins: [
-			createPluginSemanticsPlugin({ root }).plugin as unknown as Plugin,
-			configSourcePlugin() as unknown as Plugin,
+			pluxelVite(),
 			{
 				name: 'observe-browser-storage-closure',
 				generateBundle() {
@@ -101,8 +100,8 @@ self.onmessage = async () => {
 			}, chunk.code)
 			for (const result of [windowResult, workerResult])
 				expect(result).toMatchObject({
-					beforeStart: { stores: 0, label: 'persisted', application: 'deferred' },
-					reopened: { label: 'persisted', value: 42, file: 'OWNER-FILE' },
+					beforeStart: { stores: 0, label: '已保存😀', application: 'deferred' },
+					reopened: { label: '已保存😀', value: 42, file: 'OWNER-FILE' },
 					closed: 'EBADF',
 					stalePersisted: false,
 					nodeGlobals: false,

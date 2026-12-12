@@ -71,7 +71,7 @@ it('rejects an incremental token collision and keeps the committed resolution', 
 	build(draft).commit()
 
 	draft.put(valueProvider({ key: token, use: 2 }))
-	expect(draft.build()).toMatchObject({ ok: false, err: { issues: [{ kind: 'TokenConflict' }] } })
+	expect(draft.build()).toMatchObject({ ok: false, err: { issues: [{ kind: 'token_conflict' }] } })
 	expect(draft.graph.resolve(token)).toBe(provider)
 })
 
@@ -86,7 +86,7 @@ it('rejects invalid declarations even when the replacement keeps the same tokens
 	draft.replace(key, valueProvider({ key, deps: [dependency], use: 2 }))
 	expect(draft.build()).toMatchObject({
 		ok: false,
-		err: { issues: [{ kind: 'InvalidDeclaration' }] },
+		err: { issues: [{ kind: 'invalid_declaration' }] },
 	})
 })
 
@@ -116,7 +116,7 @@ it('rejects a cycle containing an optional edge', () => {
 
 	expect(draft.build()).toMatchObject({
 		ok: false,
-		err: { issues: [{ kind: 'CircularDependency' }] },
+		err: { issues: [{ kind: 'circular_dependency' }] },
 	})
 })
 
@@ -134,6 +134,6 @@ it('validates deep graphs and reports a cycle without exhausting the JavaScript 
 	draft.replace(last, factoryProvider({ key: last, deps: [first], use: () => ({}) }))
 	const cycle = draft.build()
 	if (!('err' in cycle)) throw new Error('Expected a cycle through the entire graph')
-	const issue = cycle.err.issues.find((candidate) => candidate.kind === 'CircularDependency')
+	const issue = cycle.err.issues.find((candidate) => candidate.kind === 'circular_dependency')
 	expect(issue?.chain).toHaveLength(keys.length + 1)
 })

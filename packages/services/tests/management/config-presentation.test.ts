@@ -1,14 +1,16 @@
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core'
-import { createHost } from '@pluxel/host'
+import { requirePluginService } from '@pluxel/core/internal'
+import { plugin, createHost } from '@pluxel/host'
 import { RpcStub, serialize } from 'capnweb'
 import { expect, test, vi } from 'vitest'
-import { arrayMeta, extractFormFields, numberMeta, picklistMeta } from 'valibot-form'
+import { arrayMeta, extractFormFields, formMeta, numberMeta, picklistMeta } from 'valibot-form'
 import * as v from 'valibot'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
-import { createHostManagementTarget, management } from '../../src/management/service'
-import { compileConfigPresentationPlanV3 } from '../../src/management/api/presenters/configPresentation'
-import { parseConfigPresentationPlanV3 } from '../../src/management/web/validation'
+import { management } from '@pluxel/services/management'
+import { createHostManagementTarget } from '@pluxel/services/management/endpoint'
+import { compileConfigPresentationPlan } from '../../src/management/api/presenters/configPresentation'
+import { parseConfigPresentationPlan } from '../../src/management/web/validation'
 
 const Connections = v.object({
 	connections: v.optional(
@@ -23,6 +25,16 @@ const Connections = v.object({
 
 class ConnectionPart extends PluginPart<ConnectionPair> {
 	readonly config = this.configs.use(Connections)
+	save(label: string, expectedManagedRevision: string) {
+		return this.configs.patch(
+			Connections,
+			{ set: { labels: { description: label } } },
+			{ expectedManagedRevision },
+		)
+	}
+	init() {
+		this.configs.onUpdate(this.config, () => {})
+	}
 }
 
 @Plugin()
@@ -33,10 +45,9 @@ class ConnectionPair extends BasePlugin {
 
 test('transports each original Part-only declaration and preserves typed issue paths', async () => {
 	await using host = await createHost({
-		plugins: [{ plugin: ConnectionPair }],
+		plugins: [plugin(ConnectionPair)],
 		services: [managementAccess(), management()],
-		config: { document: false },
-		policy: { document: false },
+		document: false,
 	})
 	await host.start()
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
@@ -91,9 +102,9 @@ test('roundtrips the common field tree and keeps numeric formatting and explicit
 		intervals: v.pipe(v.array(v.number()), arrayMeta({ defaultItem: 0 })),
 	})
 	const fields = extractFormFields(schema)
-	const plan = compileConfigPresentationPlanV3([{ path: [], fieldName: 'config', schema }])
+	const plan = compileConfigPresentationPlan([{ path: [], fieldName: 'config', schema }])
 	expect(plan.sections[0]?.fields).toEqual(fields)
-	expect(parseConfigPresentationPlanV3(JSON.parse(JSON.stringify(plan)))).toEqual(plan)
+	expect(parseConfigPresentationPlan(JSON.parse(JSON.stringify(plan)))).toEqual(plan)
 	expect(() => serialize(plan)).not.toThrow()
 	expect(fields).toMatchObject([
 		{ kind: 'picklist', labels: { reader: 'Reader' }, searchable: false },
@@ -110,7 +121,7 @@ test('keeps an empty section and shows opaque declarations and seeds as read-onl
 	const schema = v.object({
 		items: v.pipe(v.array(v.string()), arrayMeta({ defaultItem: () => 'not portable' })),
 	})
-	const plan = compileConfigPresentationPlanV3([
+	const plan = compileConfigPresentationPlan([
 		{ path: [], fieldName: 'config', schema: v.strictObject({}) },
 		{ path: ['seed'], fieldName: 'config', schema },
 		{
@@ -132,4 +143,97 @@ test('keeps an empty section and shows opaque declarations and seeds as read-onl
 	})
 	expect(plan.sections[2]?.fields[0]).toMatchObject({ name: 'vendorConfig', readOnly: true })
 	expect(JSON.stringify(plan)).not.toContain('validate')
+})
+
+test('keeps separate occurrences of the same Part isolated across Plugin and RPC writes', async () => {
+	await using host = await createHost({
+		plugins: [plugin(ConnectionPair, { autoStart: true })],
+		services: [managementAccess(), management()],
+		document: false,
+	})
+	await host.start()
+	const owner = ConnectionPair.nodeAddress()
+	const instance = requirePluginService(host.ctx).getInstance(owner) as ConnectionPair
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	const before = await client.config.get(owner)
+	if (before.ok === false) throw new Error(before.message)
+	const changed = await instance.east.save('east only', before.managedRevision)
+	expect(changed).toMatchObject({
+		ok: true,
+		config: { labels: { description: 'east only' } },
+		application: 'applied',
+	})
+	if (changed.ok === false) throw new Error(changed.message)
+	expect(changed.config).not.toHaveProperty('west')
+	expect(await client.config.get(owner)).toMatchObject({
+		managedInput: { east: { labels: { description: 'east only' } } },
+		adoptionSource: 'plugin',
+	})
+	const remoteChange = await client.config.patch(
+		owner,
+		{ set: { west: { labels: { description: 'west only' } } } },
+		{ expectedManagedRevision: changed.managedRevision },
+	)
+	expect(remoteChange).toMatchObject({
+		ok: true,
+		application: 'applied',
+		adoptionSource: 'management',
+	})
+	expect(await instance.east.save('stale', changed.managedRevision)).toMatchObject({
+		ok: false,
+		code: 'revision_conflict',
+	})
+	expect(requirePluginService(host.ctx).getInstance(owner)).toBe(instance)
+	expect(instance.east.config.labels.description).toBe('east only')
+	expect(instance.west.config.labels.description).toBe('west only')
+})
+
+test('compiles localized section titles and field metadata by requested locale', () => {
+	const LocalizedPartSchema = v.pipe(
+		v.object({
+			mode: v.pipe(
+				v.picklist(['fast', 'safe']),
+				formMeta({ title: { 'zh-CN': '运行模式', en: 'Run Mode' } }),
+				picklistMeta({
+					labels: {
+						fast: { 'zh-CN': '快速', en: 'Fast' },
+						safe: { 'zh-CN': '安全', en: 'Safe' },
+					},
+				}),
+			),
+		}),
+		formMeta({
+			title: { 'zh-CN': '缓存设置', en: 'Cache Settings' },
+			description: { 'zh-CN': '局部缓存参数', en: 'Local cache parameters' },
+		}),
+	)
+
+	const zhPlan = compileConfigPresentationPlan(
+		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
+		{ locale: 'zh-CN' },
+	)
+	const enPlan = compileConfigPresentationPlan(
+		[{ path: ['cache'], fieldName: 'config', schema: LocalizedPartSchema }],
+		{ locale: 'en' },
+	)
+
+	expect(zhPlan.sections[0]).toMatchObject({
+		path: ['cache'],
+		title: '缓存设置',
+		description: '局部缓存参数',
+	})
+	expect(zhPlan.sections[0]?.fields[0]).toMatchObject({
+		meta: { label: '运行模式' },
+		labels: { fast: '快速', safe: '安全' },
+	})
+	expect(enPlan.sections[0]).toMatchObject({
+		path: ['cache'],
+		title: 'Cache Settings',
+		description: 'Local cache parameters',
+	})
+	expect(enPlan.sections[0]?.fields[0]).toMatchObject({
+		meta: { label: 'Run Mode' },
+		labels: { fast: 'Fast', safe: 'Safe' },
+	})
 })

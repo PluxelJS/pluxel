@@ -4,7 +4,7 @@ import '@mantine/core/styles.css'
 import { Accordion, Button, Card, Code, Group, Stack, Text, Title } from '@mantine/core'
 import { useMemo } from 'react'
 import * as v from 'valibot'
-import { AutoForm, useAutoFormCtx } from 'valibot-form/web'
+import { AutoForm, useAutoFormContext } from 'valibot-form/web'
 import { configurationSchema } from './configuration-schema'
 import { MantineThemeProvider } from './mantine-theme-provider'
 
@@ -17,7 +17,7 @@ function JsonValue({ value }: { value: unknown }) {
 }
 
 function ValueInspector() {
-	const { form } = useAutoFormCtx<v.InferInput<typeof configurationSchema>>()
+	const { form } = useAutoFormContext<v.InferInput<typeof configurationSchema>>()
 
 	return (
 		<form.Subscribe selector={(state) => state.values}>
@@ -72,7 +72,7 @@ export function ConfigurationPreview() {
 						</Text>
 					</div>
 
-					<AutoForm schema={configurationSchema} formOpts={formOptions}>
+					<AutoForm schema={configurationSchema} formOptions={formOptions}>
 						<Accordion multiple defaultValue={['form', 'output']} variant="contained" order={4}>
 							<Accordion.Item value="form">
 								<Accordion.Control>生成的表单</Accordion.Control>

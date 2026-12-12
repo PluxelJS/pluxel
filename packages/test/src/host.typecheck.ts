@@ -1,3 +1,4 @@
+import { createPermContext, permContext } from '@pluxel/services/permissions'
 import type { BasePlugin, PluginNodeAddress } from '@pluxel/core'
 import type { TestHost } from './index'
 import { createTestHost } from './index'
@@ -58,7 +59,9 @@ const { fetch } = host.http
 const { execute } = host.commands
 const { patch } = host.config
 void fetch(new URL('/probe', host.http.origin))
-void execute('probe', {})
+const target = { definition: FirstPlugin.address(), name: 'probe' }
+void execute(target, {})
+void execute(target, {}, { context: [permContext.of(createPermContext('user:reader'))] })
 void patch(FirstPlugin.nodeAddress(), {})
 
 // @ts-expect-error Public author hosts never expose the Host root Context.
@@ -72,7 +75,7 @@ host.fork()
 // @ts-expect-error In-process HTTP is deliberately namespaced under host.http.
 host.fetch(new URL('/probe', host.http.origin))
 // @ts-expect-error Publication belongs to running Plugins, not a test-host driver.
-host.commands.createMount()
+host.commands.register({})
 // @ts-expect-error Workbench is absent unless explicitly enabled.
 host.workbench
 // @ts-expect-error Vault is built in; its backend configuration belongs under coreConfig.vault.

@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'pathe'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 
@@ -16,14 +16,6 @@ export async function resolvePackageJsonPath(start: string): Promise<string> {
 
 export async function readWorkspacePackageJson(path: string): Promise<WorkspacePackageJson> {
 	return JSON.parse(await readFile(path, 'utf8')) as WorkspacePackageJson
-}
-
-export async function writeWorkspacePackageJson(
-	path: string,
-	pkg: WorkspacePackageJson,
-): Promise<void> {
-	// Rules own generated fields. Package field ordering belongs to the author's formatter.
-	await writeFile(path, `${JSON.stringify(pkg, null, '\t')}\n`)
 }
 
 async function fileExists(path: string): Promise<boolean> {

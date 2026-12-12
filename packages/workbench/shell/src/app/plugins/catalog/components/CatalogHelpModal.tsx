@@ -1,7 +1,9 @@
+import { m } from '#i18n/messages'
 import { Badge, Group, Modal, Stack, Text } from '@mantine/core'
+import { useOptionalAppLocale } from '../../../frames/AppLocaleProvider'
 import {
-	CATALOG_SHORTCUT_ITEMS,
-	PLUGIN_DETAIL_SHORTCUT_ITEMS,
+	catalogShortcutItems,
+	pluginDetailShortcutItems,
 	workbenchShortcutItems,
 } from '../../../workbench/shortcuts'
 
@@ -10,22 +12,30 @@ type CatalogHelpModalProps = {
 	onClose: () => void
 }
 
-const searchTokens = [
-	['普通关键词', '匹配插件名、定义位置、导出名、身份与执行方式；多个词为 AND'],
-	['@包名', '仅匹配定义地址中的 packageName'],
-	['ref:关键词', '仅匹配 canonical plugin reference'],
-	['exec:关键词', '仅匹配执行、更新方式与最近结果，例如 hmr、bundle、失败'],
-]
-
 export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const searchTokens = [
+		[m['catalog.syntaxKeyword']({}, opts), m['catalog.syntaxKeywordDesc']({}, opts)],
+		[m['catalog.syntaxPackage']({}, opts), m['catalog.syntaxPackageDesc']({}, opts)],
+		[m['catalog.syntaxRef']({}, opts), m['catalog.syntaxRefDesc']({}, opts)],
+		[m['catalog.syntaxExec']({}, opts), m['catalog.syntaxExecDesc']({}, opts)],
+	] as const
+
 	return (
-		<Modal opened={opened} onClose={onClose} title="插件列表快捷操作" centered size="lg">
+		<Modal
+			opened={opened}
+			onClose={onClose}
+			title={m['catalog.helpTitle']({}, opts)}
+			centered
+			size="lg"
+		>
 			<Stack gap="md">
 				<Stack gap="xs">
 					<Text fw={700} size="sm">
-						工作台快捷键
+						{m['catalog.helpWorkbenchKeys']({}, opts)}
 					</Text>
-					{workbenchShortcutItems().map(([key, description]) => (
+					{workbenchShortcutItems(locale).map(([key, description]) => (
 						<Group key={key} justify="space-between" align="center" wrap="nowrap">
 							<Badge variant="light" color="grape" size="sm">
 								{key}
@@ -39,9 +49,9 @@ export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
 
 				<Stack gap="xs">
 					<Text fw={700} size="sm">
-						插件列表快捷键
+						{m['catalog.helpCatalogKeys']({}, opts)}
 					</Text>
-					{CATALOG_SHORTCUT_ITEMS.map(([key, description]) => (
+					{catalogShortcutItems(locale).map(([key, description]) => (
 						<Group key={key} justify="space-between" align="center" wrap="nowrap">
 							<Badge variant="light" color="gray" size="sm">
 								{key}
@@ -55,9 +65,9 @@ export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
 
 				<Stack gap="xs">
 					<Text fw={700} size="sm">
-						插件详情快捷键
+						{m['catalog.helpDetailKeys']({}, opts)}
 					</Text>
-					{PLUGIN_DETAIL_SHORTCUT_ITEMS.map(([key, description]) => (
+					{pluginDetailShortcutItems(locale).map(([key, description]) => (
 						<Group key={key} justify="space-between" align="center" wrap="nowrap">
 							<Badge variant="light" color="teal" size="sm">
 								{key}
@@ -71,7 +81,7 @@ export function CatalogHelpModal({ opened, onClose }: CatalogHelpModalProps) {
 
 				<Stack gap="xs">
 					<Text fw={700} size="sm">
-						搜索语法
+						{m['catalog.helpSearchSyntax']({}, opts)}
 					</Text>
 					{searchTokens.map(([token, description]) => (
 						<Group key={token} justify="space-between" align="center" wrap="nowrap">

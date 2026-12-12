@@ -15,6 +15,7 @@ const DRIVE_PREFIX = /^[A-Za-z]:/
 
 export class DistributionFilesystemError extends Error {
 	override readonly name = 'DistributionFilesystemError'
+	readonly code = 'distribution_filesystem'
 
 	constructor(
 		message: string,
@@ -116,7 +117,7 @@ export function compareDistributionEntries(
 		}
 		if (wanted.type === 'symlink' && actual.type === 'symlink' && wanted.target !== actual.target) {
 			differences.push({
-				kind: 'symlink-target',
+				kind: 'symlink_target',
 				path,
 				expected: wanted.target,
 				observed: actual.target,

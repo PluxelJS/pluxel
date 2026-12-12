@@ -9,9 +9,9 @@ import type { ScriptArtifact, ScriptDiagnostic } from '@pluxel/host/internal/age
 import { ScriptInputs, ScriptTypecheckError } from './script-inputs'
 import { readScriptControlModule } from './script-control-inputs'
 import { lowerScriptServiceRefs } from './script-service-refs'
-import { isParaglideGeneratedFile } from './i18n/bundler'
-import { collectImportSpecifiers } from './rolldown/plugins/importCollector'
-import { parseStandaloneWithLang } from './rolldown/plugins/pluginUtils'
+import { isParaglideGeneratedFile } from './i18n/compiler'
+import { collectImportSpecifiers } from './compiler/imports'
+import { parseStandaloneWithLang } from './compiler/ast'
 
 export type ScriptCompileOptions = Readonly<{
 	/** Ordinary TS/JS module. Compilation never evaluates it or the application factory. */
@@ -22,6 +22,7 @@ export type ScriptCompileOptions = Readonly<{
 	signal?: AbortSignal
 }>
 export class ScriptCompileError extends Error {
+	override readonly name = 'ScriptCompileError'
 	readonly diagnostics?: readonly ScriptDiagnostic[]
 
 	constructor(
@@ -35,7 +36,6 @@ export class ScriptCompileError extends Error {
 		options?: ErrorOptions & Readonly<{ diagnostics?: readonly ScriptDiagnostic[] }>,
 	) {
 		super(message, options)
-		this.name = 'ScriptCompileError'
 		this.diagnostics = options?.diagnostics
 	}
 }
@@ -54,7 +54,7 @@ function scriptFactory(code: string, program: Program, filename: string) {
 			{ local: fresh('__pluxel_script_shared'), input: '__pluxel_script_better_result' },
 		],
 		[
-			'@pluxel/host/internal/control-reference',
+			'@pluxel/core/internal/control-reference',
 			{ local: fresh('__pluxel_script_control'), input: '__pluxel_script_control' },
 		],
 		[
@@ -260,7 +260,7 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 		throw new Error(message)
 	}
 	const imports: Plugin = {
-		name: 'pluxel-script-imports',
+		name: 'pluxel:script-imports',
 		async resolveId(source, importer) {
 			// Shared runtime values keep receiver identity, including ScriptError in catch clauses.
 			if (
@@ -270,7 +270,7 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 				return { id: source, external: true }
 			if (
 				importer &&
-				source === '@pluxel/host/internal/control-reference' &&
+				source === '@pluxel/core/internal/control-reference' &&
 				(controls.has(importer) || serviceRefModules.has(importer))
 			)
 				return { id: source, external: true }
@@ -368,7 +368,7 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 				(specifier) =>
 					specifier !== '@pluxel/core/better-result' &&
 					specifier !== '@pluxel/agent-sdk/host' &&
-					specifier !== '@pluxel/host/internal/control-reference',
+					specifier !== '@pluxel/core/internal/control-reference',
 			) ||
 			chunk.dynamicImports.length > 0
 		)
@@ -420,10 +420,14 @@ export async function compileScript(options: ScriptCompileOptions): Promise<Scri
 	}
 }
 
+export interface ProjectScriptCheckOptions {
+	readonly file: string
+	readonly exportName?: string
+	readonly signal?: AbortSignal
+}
+
 /** Native type checking for a Vite project; loading remains owned by its existing ModuleRunner. */
-export async function checkProjectScript(
-	options: Readonly<{ file: string; exportName?: string; signal?: AbortSignal }>,
-): Promise<
+export async function checkProjectScript(options: ProjectScriptCheckOptions): Promise<
 	Readonly<{
 		inputs: ReadonlyMap<string, string>
 	}>

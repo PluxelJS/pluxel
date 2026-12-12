@@ -1,5 +1,5 @@
 import { formatPluginNodeReference, type PluginNodeAddress } from '@pluxel/core'
-import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging/protocol'
+import { OUTBOUND_HTTP_LOG_STREAM_ID } from '@pluxel/core/logging'
 import { buildPluginDetailHref } from '../../workbench/paths'
 import { buildLogsHref } from '../router/logsSearch'
 

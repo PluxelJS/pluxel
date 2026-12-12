@@ -1,4 +1,6 @@
+import { m } from '#i18n/messages'
 import { createFileRoute, Outlet, useMatch } from '@tanstack/react-router'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
 import { DocumentTabs } from '../../workbench/DocumentTabs'
 
 export const Route = createFileRoute('/_workbench/security')({
@@ -7,6 +9,8 @@ export const Route = createFileRoute('/_workbench/security')({
 })
 
 function SecurityRoute() {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
 	const audit = useMatch({
 		from: '/_workbench/security/audit',
 		shouldThrow: false,
@@ -14,12 +18,12 @@ function SecurityRoute() {
 	})
 	return (
 		<DocumentTabs
-			title="认证与安全"
-			label="安全中心"
+			title={m['nav.pages.security']({}, opts)}
+			label={m['security.security']({}, { locale })}
 			value={audit ? 'audit' : 'access'}
 			sections={[
-				{ value: 'access', label: '访问状态', to: '/security' },
-				{ value: 'audit', label: '审计记录', to: '/security/audit' },
+				{ value: 'access', label: m['security.managementAccessTitle']({}, opts), to: '/security' },
+				{ value: 'audit', label: m['nav.pages.securityAudit']({}, opts), to: '/security/audit' },
 			]}
 		>
 			<Outlet />

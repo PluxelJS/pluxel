@@ -6,7 +6,7 @@ import { compileScript } from '@pluxel/rolldown/scripts'
 import { requirePluginService } from '@pluxel/core/internal'
 import { parsePluginNodeAddress } from '@pluxel/core'
 import { expect, it } from 'vitest'
-import { createHost } from '../../src'
+import { plugin, createHost } from '../../src'
 import { setHostCatalogProvenance } from '../../src/internal'
 import { SCRIPT_PROTOCOL, scriptRequestHash } from '../../src/agent-runtime'
 import { createNodeScriptOwner } from '../../src/agent/node'
@@ -21,17 +21,8 @@ it('generates real Plugin declarations, compiles an author script and uploads it
 	await using workspace = await createWorkspace('control-delivery', ['core', 'host'])
 	const { root: directory } = workspace
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: DeliveryCounter,
-			},
-		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		plugins: [plugin(DeliveryCounter)],
+		document: false,
 	})
 	const generation = await generatePluginControl({
 		root: hostRoot,

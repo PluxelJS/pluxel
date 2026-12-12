@@ -1,16 +1,17 @@
-import { type Context, type PluginNodeAddress } from '@pluxel/core'
+import type { Context, PluginConfigChange, PluginNodeAddress } from '@pluxel/core'
 import {
 	type HostOperationOptions,
 	lookupPluginConfig,
 	pluginConfigGet as getConfig,
 	pluginConfigValidate as validateConfig,
 	pluginConfigPatch as patchConfig,
+	pluginConfigApply as applyConfig,
 	pluginConfigReset as resetConfig,
 	projectPluginConfigResult,
 } from '@pluxel/host/internal'
-import { type HostConfigMutation } from '@pluxel/host'
+
 import { type ConfigPresentationResult, type ConfigResult } from '../../web/protocol'
-import { compileConfigPresentationPlanV3 } from '../presenters/configPresentation'
+import { compileConfigPresentationPlan } from '../presenters/configPresentation'
 import { parseConfigFieldPathSegments } from '../../web/validation'
 
 export async function pluginConfigGet(
@@ -20,10 +21,21 @@ export async function pluginConfigGet(
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await getConfig(ctx, owner, options))
 }
+export async function pluginConfigApply(
+	ctx: Context,
+	owner: PluginNodeAddress,
+	expectedDesiredRevision: number,
+	options?: HostOperationOptions,
+): Promise<ConfigResult> {
+	return projectPluginConfigResult(
+		ctx,
+		await applyConfig(ctx, owner, expectedDesiredRevision, options),
+	)
+}
 export async function pluginConfigValidate(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	patch: HostConfigMutation,
+	patch: PluginConfigChange,
 	options?: HostOperationOptions,
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await validateConfig(ctx, owner, patch, options))
@@ -31,7 +43,7 @@ export async function pluginConfigValidate(
 export async function pluginConfigPatch(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	patch: HostConfigMutation,
+	patch: PluginConfigChange,
 	options?: HostOperationOptions,
 ): Promise<ConfigResult> {
 	return projectPluginConfigResult(ctx, await patchConfig(ctx, owner, patch, options))
@@ -71,7 +83,7 @@ function writeNestedField(
 export async function pluginConfigPresentation(
 	ctx: Context,
 	owner: PluginNodeAddress,
-	options?: HostOperationOptions,
+	options?: HostOperationOptions & { readonly locale?: string },
 ): Promise<ConfigPresentationResult> {
 	const lookup = await lookupPluginConfig(ctx, owner, options)
 	if (lookup.ok === false) {
@@ -84,14 +96,19 @@ export async function pluginConfigPresentation(
 	const config = lookup.config
 	return {
 		ok: true,
-		plan: compileConfigPresentationPlanV3([
-			...(config.owner
-				? [{ path: [], fieldName: config.owner.fieldName, schema: config.owner.schema }]
-				: []),
-			...config.parts.flatMap(({ path, declaration }) =>
-				declaration ? [{ path, fieldName: declaration.fieldName, schema: declaration.schema }] : [],
-			),
-		]),
+		plan: compileConfigPresentationPlan(
+			[
+				...(config.owner
+					? [{ path: [], fieldName: config.owner.fieldName, schema: config.owner.schema }]
+					: []),
+				...config.parts.flatMap(({ path, declaration }) =>
+					declaration
+						? [{ path, fieldName: declaration.fieldName, schema: declaration.schema }]
+						: [],
+				),
+			],
+			options?.locale ? { locale: options.locale } : undefined,
+		),
 	}
 }
 
@@ -138,9 +155,6 @@ function parseConfigFieldMutation(
 		Object.keys(record).some((key) => key !== 'fieldPath' && key !== 'value')
 	) {
 		return { ok: false, message: 'Config field mutation requires only fieldPath and value.' }
-	}
-	if (typeof record.fieldPath !== 'string') {
-		return { ok: false, message: 'fieldPath is required.' }
 	}
 	try {
 		return {

@@ -47,7 +47,7 @@ it('retains the original receipt on errors and uses one progress protocol', () =
 				code: 'outcome_unknown',
 				message: 'Disconnected',
 				receipt: 'original',
-				hint: expect.stringContaining('pluxel script result --receipt-file FILE'),
+				hint: expect.stringContaining('pluxel agent get-script-result --receipt-file FILE'),
 			},
 		},
 	])

@@ -17,8 +17,8 @@ import { ScriptExecutionError } from './protocol'
 
 const MAX_MATERIALS = 128
 const MAX_BYTES = 64 * 1024 * 1024
-export const PLUGIN_CONTROL_CHUNK_BYTES = 32 * 1024
-export const PLUGIN_CONTROL_CACHE_MS = 5 * 60 * 1000
+export const PLUGIN_CONTROL_CHUNK_BYTES: number = 32 * 1024
+export const PLUGIN_CONTROL_CACHE_MS: number = 5 * 60 * 1000
 const encoder = new TextEncoder()
 
 export type PluginControlMaterialsSnapshot = Readonly<{

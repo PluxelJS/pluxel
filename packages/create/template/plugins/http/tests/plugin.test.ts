@@ -1,4 +1,4 @@
-import { createHost } from '@pluxel/host'
+import { plugin, createHost } from '@pluxel/host'
 import { elysia, createElysiaHandler } from '@pluxel/services/elysia'
 import { describe, expect, it } from 'vitest'
 import { HttpPlugin } from '@example/http-plugin'
@@ -8,8 +8,8 @@ describe('HttpPlugin', () => {
 	it('exposes a validated Todo API backed by a required Plugin dependency', async () => {
 		const host = await createHost({
 			plugins: [
-				{ plugin: HttpPlugin },
-				{ plugin: TodoPlugin, config: { maxItems: 2, seedTitle: 'First task' } },
+				plugin(HttpPlugin),
+				plugin(TodoPlugin, { config: { maxItems: 2, seedTitle: 'First task' } }),
 			],
 			services: [elysia()],
 		})
@@ -50,7 +50,7 @@ describe('HttpPlugin', () => {
 				body: JSON.stringify({ title: 'Third task' }),
 			})
 			expect(limited.status).toBe(409)
-			expect(await limited.json()).toEqual({ error: 'limit-reached' })
+			expect(await limited.json()).toEqual({ error: 'limit_reached' })
 
 			const completed = await http.fetch(new URL('/api/example/todos/todo-1', http.origin), {
 				method: 'PATCH',

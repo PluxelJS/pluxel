@@ -1,6 +1,7 @@
 import { expectTypeOf } from 'vitest'
 import { BasePlugin, type PluginDefinitionAddress } from '@pluxel/core'
 import {
+	plugin,
 	defineHostApplication,
 	type HostPluginDeclaration,
 	type HostPluginNodesDeclaration,
@@ -12,7 +13,7 @@ declare const generated: PluginDescriptor<{ workers?: number }, { workers: numbe
 declare const discovered: PluginDefinitionAddress
 
 defineHostApplication(() => ({
-	plugins: [{ plugin: Worker, autoStart: true, config: { workers: 2 } }],
+	plugins: [plugin(Worker, { autoStart: true, config: { workers: 2 } })],
 }))
 defineHostApplication(() => ({
 	sources: [{ directory: './plugins', include: ['*.mjs'] }],
@@ -38,18 +39,18 @@ const invalidFork: HostPluginDeclaration = {
 void [invalidPlugin, invalidTarget, invalidFork]
 
 import {
-	defineHostApplication as definePortableApplication,
+	definePortableApplication,
 	installOwnerViewService,
 	installRootService,
 	installScopeService,
 } from '@pluxel/host/application'
-import { startHost } from '@pluxel/host/embedded'
+import { startEmbeddedHost } from '@pluxel/host/embedded'
 import { createWorkerHost } from '@pluxel/host/cloudflare'
 
 const shared = definePortableApplication(({ env }) => ({
-	plugins: env.WORKERS === '1' ? [{ plugin: Worker }] : [],
+	plugins: env.WORKERS === '1' ? [plugin(Worker)] : [],
 }))
-void startHost(shared, { env: { WORKERS: '1' } })
+void startEmbeddedHost(shared, { env: { WORKERS: '1' } })
 const worker = createWorkerHost(shared)
 declare const ctx: { waitUntil(work: Promise<unknown>): void }
 void worker.run({ ctx, env: { WORKERS: '0' } }, () => 1)
@@ -58,13 +59,13 @@ void worker.run(
 	() => new Response(),
 )
 // @ts-expect-error Resource handles belong to the event callback.
-void startHost(shared, { bindings: { id: 1 } })
+void startEmbeddedHost(shared, { bindings: { id: 1 } })
 // @ts-expect-error Core facilities belong to the application declaration.
-void startHost(shared, { coreConfig: {} })
+void startEmbeddedHost(shared, { coreConfig: {} })
 // @ts-expect-error Worker creation only accepts resolved deployment bindings.
 void createWorkerHost(shared, { coreConfig: {} })
 // @ts-expect-error The operation scope owns cancellation.
-void startHost(shared, { signal: AbortSignal.abort() })
+void startEmbeddedHost(shared, { signal: AbortSignal.abort() })
 // @ts-expect-error Saved configuration and policy have independent precedence.
 definePortableApplication(() => ({ inputMode: 'saved-first' }))
 // @ts-expect-error Deployment inputs only admit strings or undefined.
@@ -74,7 +75,7 @@ void worker.run({}, () => 1)
 // @ts-expect-error A retained response body needs its disconnect signal.
 void worker.run({ ctx, responseBody: 'scope' }, () => new Response())
 // @ts-expect-error A source directory requires the Node module loader.
-void startHost(defineHostApplication(() => ({ sources: [{ directory: './plugins' }] })))
+void startEmbeddedHost(defineHostApplication(() => ({ sources: [{ directory: './plugins' }] })))
 const withZenFS = definePortableApplication(() => ({ coreConfig: { zenfs: {} } }))
 // @ts-expect-error A Worker's application cannot configure ZenFS.
 void createWorkerHost(withZenFS)

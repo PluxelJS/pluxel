@@ -1,16 +1,17 @@
 import type { WorkbenchManagementOperations } from './management.ts'
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, type ReactElement, type ReactNode } from 'react'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { WorkbenchDeclarationIdentity } from '@pluxel/core/federation'
 import type { RpcStub, RpcTarget } from 'capnweb'
 import type { WorkbenchOpenedClientValue, WorkbenchOpenedViewHandle } from './client.ts'
-import type { WorkbenchEntryLink } from './client-protocol.ts'
 import {
 	readWorkbenchDescriptor,
 	type WorkbenchDescriptorApi,
 	type WorkbenchDescriptorConsumerApi,
+	type WorkbenchEntryLink,
 	type WorkbenchRenderableDescriptor,
 } from './definition.ts'
+import type { WorkbenchViewClientContext } from './opened-entry.ts'
 
 type ApiOf<Descriptor> = WorkbenchDescriptorApi<Descriptor>
 
@@ -22,13 +23,13 @@ type StubOf<Api> = 0 extends 1 & Api ? any : Api extends RpcTarget ? RpcStub<Api
 
 export type WorkbenchHookValue<Descriptor extends WorkbenchRenderableDescriptor> =
 	Descriptor extends Readonly<{ kind: 'view' }>
-		? Readonly<{ api: StubOf<ApiOf<Descriptor>>; host: WorkbenchHostFacade }>
+		? WorkbenchViewClientContext<Descriptor> & Readonly<{ host: WorkbenchShellFacade }>
 		: [ConsumerApiOf<Descriptor>] extends [never]
-			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchHostFacade }>
+			? Readonly<{ provider: StubOf<ApiOf<Descriptor>>; host: WorkbenchShellFacade }>
 			: Readonly<{
 					provider: StubOf<ApiOf<Descriptor>>
 					consumer: StubOf<ConsumerApiOf<Descriptor> & RpcTarget>
-					host: WorkbenchHostFacade
+					host: WorkbenchShellFacade
 				}>
 
 export type WorkbenchNotificationInput = Readonly<{
@@ -70,7 +71,7 @@ export type WorkbenchDocument = Readonly<{
 }>
 
 /** Fixed browser behavior available to every hosted Plugin renderer. */
-export type WorkbenchHostFacade = Readonly<{
+export type WorkbenchShellFacade = Readonly<{
 	/** Optional borrowed management operations, revoked with this View. No session or subscription ownership. */
 	management?: WorkbenchManagementOperations | null
 	locale: string
@@ -84,7 +85,7 @@ export type WorkbenchHostFacade = Readonly<{
 export type WorkbenchReactRuntime = Readonly<{
 	identity: WorkbenchDeclarationIdentity
 	opened: WorkbenchOpenedClientValue
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	/** @internal Synchronously closes renderer-owned resources before the opened RPC root is released. */
 	ownerSignal: AbortSignal
 }>
@@ -93,7 +94,7 @@ export type WorkbenchReactRuntime = Readonly<{
 export type WorkbenchBridgePayload = Readonly<{
 	profile: 1
 	handle: WorkbenchOpenedViewHandle
-	host: WorkbenchHostFacade
+	host: WorkbenchShellFacade
 	ownerSignal: AbortSignal
 }>
 
@@ -103,7 +104,7 @@ const WorkbenchReactContext = createContext<WorkbenchReactRuntime | null>(null)
 export function WorkbenchReactContextProvider({
 	value,
 	children,
-}: Readonly<{ value: WorkbenchReactRuntime; children: ReactNode }>) {
+}: Readonly<{ value: WorkbenchReactRuntime; children: ReactNode }>): ReactElement {
 	return <WorkbenchReactContext.Provider value={value}>{children}</WorkbenchReactContext.Provider>
 }
 
@@ -131,7 +132,12 @@ export function resolveWorkbenchHookValue<Descriptor extends WorkbenchRenderable
 		if (runtime.opened.kind !== 'local') {
 			throw new Error('Workbench View renderer received Attachment roots')
 		}
-		return Object.freeze({ api: runtime.opened.api, host: runtime.host }) as never
+		const { api, store } = runtime.opened
+		return Object.freeze({
+			...(api === undefined ? {} : { api }),
+			...(store === undefined ? {} : { store }),
+			host: runtime.host,
+		}) as never
 	}
 	if (runtime.opened.kind !== 'attachment') {
 		throw new Error('Workbench Attachment renderer received a local View root')

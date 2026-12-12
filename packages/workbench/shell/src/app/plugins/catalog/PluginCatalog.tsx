@@ -1,25 +1,33 @@
 /** Derived Plugin catalog search, organization, bulk actions, and layout persistence. */
 
+import { m } from '#i18n/messages'
 import { ActionIcon, Box, Group, Skeleton, Stack } from '@mantine/core'
 import { pluginNodeIndexKey } from '@pluxel/core'
 import type { HostAutoStartChoice, HostPolicyResetTarget } from '@pluxel/host'
 import { pluginApplyReportOutcome } from '@pluxel/host/internal/protocol'
-import {
-	IconCornerUpLeft,
-	IconKeyboard,
-	IconPlugConnected,
-	IconSearchOff,
-} from '@tabler/icons-react'
+import { IconCornerUpLeft, IconPlugConnected, IconSearchOff } from '@tabler/icons-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { JSX } from 'react/jsx-runtime'
 import { PluginOrganizer } from './organizer/PluginOrganizer'
 import type { GroupConfig } from './organizer/types'
 import { EmptyState, ErrorState } from '../../../components'
+import { useOptionalAppLocale } from '../../frames/AppLocaleProvider'
+import { openLogsTab } from '../../log_viewer/openLogs'
 import { notifyAndRecord } from '../../notifications/notifyBridge'
 import { RouterLinkAdapter } from '../../router/RouterLinkAdapter'
-import { PLUGIN_SEARCH_EVENT, PLUGIN_SEARCH_KEY } from '../../constants'
+import { useOptionalWorkspaceNavigation } from '../../workbench/context'
+import { isActiveHotkeyScope } from '../../workbench/hotkeyScope'
+import {
+	PLUGIN_SEARCH_EVENT,
+	PLUGIN_SEARCH_KEY,
+	PLUGIN_STATUS_FILTER_EVENT,
+	PLUGIN_STATUS_FILTER_KEY,
+	statusFilterForPreset,
+	type PluginCatalogFilterPreset,
+} from '../../constants'
 import { setPluginAutoStarts } from '../pluginStatusActions'
+import { executePluginLifecycleCommand } from '../usePluginLifecycle'
 import { describePluginControlBatchFailure } from '../pluginControlBatchPresentation'
 import { usePluginOverview } from '../pluginOverview'
 import { readPluginPolicyTarget } from '../pluginOverviewModel'
@@ -46,12 +54,16 @@ import { BulkActionsBar, type BulkAction } from './components/BulkActionsBar'
 import { CatalogHelpModal } from './components/CatalogHelpModal'
 import { SearchBar } from './components/SearchBar'
 import { CatalogHints } from './components/CatalogTooltip'
+import type { PluginQuickAction } from './organizer/components/SortableRow'
 
-const STATUS_FILTER_KEY = 'pluxel:plugin-status-filter'
+const STATUS_FILTER_KEY = PLUGIN_STATUS_FILTER_KEY
 
 class PluginCatalogLayoutPersistenceUnknownError extends Error {}
 
 export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
+	const locale = useOptionalAppLocale()
+	const opts = { locale }
+	const navigation = useOptionalWorkspaceNavigation()
 	const management = useRuntimeManagementClient()
 	const queryClient = useQueryClient()
 	const [statusFilter, setStatusFilter] = useState<StatusFilterState>(() => {
@@ -66,6 +78,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				running: parsed.running !== false,
 				stopped: parsed.stopped !== false,
 				unavailable: parsed.unavailable !== false,
+				attentionOnly: parsed.attentionOnly === true,
 			}
 		} catch {
 			return DEFAULT_STATUS_FILTER
@@ -105,6 +118,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		} catch {}
 	}, [statusFilter])
 
+	const rootRef = useRef<HTMLDivElement>(null)
 	const inputRef = useRef<HTMLInputElement>(null)
 	const resetFilters = useCallback(() => {
 		setSearch('')
@@ -115,6 +129,12 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	}, [])
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape' && helpOpened) {
+				e.preventDefault()
+				setHelpOpened(false)
+				return
+			}
+			if (!isActiveHotkeyScope(rootRef.current, e.target)) return
 			if (!inputRef.current?.getClientRects().length) return
 			const editableTarget = isEditableTarget(e.target)
 			const mod = e.ctrlKey || e.metaKey
@@ -129,11 +149,6 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				const key = e.key === '1' ? 'running' : e.key === '2' ? 'stopped' : ('unavailable' as const)
 				setStatusFilter((prev) => ({ ...prev, [key]: !prev[key] }))
 			} else if (e.key === 'Escape') {
-				if (helpOpened) {
-					e.preventDefault()
-					setHelpOpened(false)
-					return
-				}
 				if (selectedIds.length > 0) {
 					e.preventDefault()
 					setSelectedIds([])
@@ -160,15 +175,26 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		return () => window.removeEventListener(PLUGIN_SEARCH_EVENT, handler as EventListener)
 	}, [])
 
+	useEffect(() => {
+		const handler = (event: Event) => {
+			const preset = (event as CustomEvent<PluginCatalogFilterPreset | undefined>).detail
+			if (!preset) return
+			setStatusFilter(statusFilterForPreset(preset))
+		}
+		window.addEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
+		return () => window.removeEventListener(PLUGIN_STATUS_FILTER_EVENT, handler as EventListener)
+	}, [])
+
 	// —— 数据源 —— //
 	const [draftGroups, setDraftGroups] = useState<GroupConfig[] | null>(null)
 	const lastSyncedRef = useRef<GroupConfig[]>([])
 	const [bulkBusy, setBulkBusy] = useState(false)
+	const [quickBusyIds, setQuickBusyIds] = useState<ReadonlySet<string>>(() => new Set())
 	const [layoutSaving, setLayoutSaving] = useState(false)
 	const [organizerResetToken, setOrganizerResetToken] = useState(0)
 
 	const overviewState = usePluginOverview()
-	const statePolicy = overviewState.overview?.statePolicy
+	const deploymentPolicy = overviewState.overview?.policy
 	const refetchOverview = overviewState.refetch
 
 	const overview = useMemo<OverviewSnapshot>(() => {
@@ -177,12 +203,14 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				statuses: overviewState.overview?.status?.statuses,
 				sections: overviewState.overview?.sections,
 				summary: overviewState.overview?.status?.summary,
+				locale,
 			})
 		} catch (error) {
 			console.error('[PluginCatalog] Failed to build overview snapshot', error)
 			return EMPTY_OVERVIEW
 		}
 	}, [
+		locale,
 		overviewState.overview?.sections,
 		overviewState.overview?.status?.statuses,
 		overviewState.overview?.status?.summary,
@@ -191,7 +219,8 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		const status = overview.statuses[id]
 		return (
 			status &&
-			readPluginPolicyTarget(statePolicy, { field: 'autoStart', node: status.address })?.canWrite
+			readPluginPolicyTarget(deploymentPolicy, { field: 'autoStart', node: status.address })
+				?.canWrite
 		)
 	})
 
@@ -329,7 +358,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 
 	const handleBulkAutoStart = useCallback(
 		async (autoStart: boolean) => {
-			if (selectedIds.length === 0 || !canChangeAutoStart || !statePolicy) return
+			if (selectedIds.length === 0 || !canChangeAutoStart || !deploymentPolicy) return
 			const batch = selectedIds.map((id) => {
 				const status = overview.statuses[id]
 				if (!status) throw new Error(`Unknown catalog plugin id: ${id}`)
@@ -343,7 +372,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 			for (const { address, autoStart: previousAutoStart } of batch) {
 				const target = { field: 'autoStart' as const, node: address }
 				// In a writable target, a saved record always supplies the effective value.
-				if (readPluginPolicyTarget(statePolicy, target)?.source === 'saved')
+				if (readPluginPolicyTarget(deploymentPolicy, target)?.source === 'saved')
 					previous.push({ node: address, autoStart: previousAutoStart })
 				else reset.push(target)
 			}
@@ -353,7 +382,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 					management,
 					queryClient,
 					batch.map(({ address }) => ({ address, autoStart })),
-					statePolicy.managedRevision,
+					deploymentPolicy.managedRevision,
 				)
 				const undoRevision = result.managedRevision
 				if (result.ok === false) {
@@ -445,7 +474,48 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				setBulkBusy(false)
 			}
 		},
-		[canChangeAutoStart, management, selectedIds, overview.statuses, statePolicy, queryClient],
+		[canChangeAutoStart, management, selectedIds, overview.statuses, deploymentPolicy, queryClient],
+	)
+
+	const handleQuickAction = useCallback(
+		(pid: string, action: PluginQuickAction) => {
+			const status = overview.statuses[pid]
+			if (!status) return
+			const pluginLabel = status.name ?? status.id
+			if (action === 'logs') {
+				if (navigation) {
+					openLogsTab(navigation, {
+						plugin: status.address,
+						pluginLabel,
+						locale,
+					})
+				}
+				return
+			}
+			setQuickBusyIds((prev) => {
+				return new Set([...prev, pid])
+			})
+			void (async () => {
+				try {
+					await executePluginLifecycleCommand({
+						management,
+						queryClient,
+						owner: status.address,
+						label: pluginLabel,
+						command: action,
+						locale,
+						onErrorRefetch: refetchOverview,
+					})
+				} finally {
+					setQuickBusyIds((prev) => {
+						const next = new Set(prev)
+						next.delete(pid)
+						return next
+					})
+				}
+			})()
+		},
+		[locale, management, navigation, overview.statuses, queryClient, refetchOverview],
 	)
 
 	const handleBulkAction = useCallback(
@@ -501,7 +571,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 	} else if (errorMessage) {
 		content = (
 			<ErrorState
-				title="加载失败"
+				title={m['catalog.loadErrorTitle']({}, opts)}
 				message={errorMessage}
 				onRetry={() => void refetchOverview()}
 				minHeight={160}
@@ -511,18 +581,20 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		content = (
 			<EmptyState
 				icon={<IconPlugConnected size={28} stroke={1.5} />}
-				title="暂无插件"
-				description="安装插件后，这里会显示所有可用的插件列表。"
+				title={m['catalog.emptyTitle']({}, opts)}
+				description={m['catalog.installedPluginsWillAppearHere']({}, { locale })}
 				minHeight={160}
 			/>
 		)
 	} else if ((filterQuery || hasStatusFilter) && !hasAnyMatch) {
-		const emptyTitle = filterQuery ? `没有匹配"${filterQuery}"的结果` : '没有符合筛选条件的插件'
+		const emptyTitle = filterQuery
+			? m['catalog.noResultsMatching']({ filterQuery }, { locale })
+			: m['catalog.emptyFilteredTitle']({}, opts)
 		content = (
 			<EmptyState
 				icon={<IconSearchOff size={28} stroke={1.5} />}
 				title={emptyTitle}
-				description="尝试其他关键词搜索。"
+				description={m['catalog.emptyFilteredDesc']({}, opts)}
 				minHeight={160}
 			/>
 		)
@@ -539,6 +611,8 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 				}}
 				selectedIds={selectedIds}
 				onSelectedIdsChange={setSelectedIds}
+				onQuickAction={handleQuickAction}
+				busyIds={quickBusyIds}
 				filterQuery={filterQuery}
 				statusFilter={statusFilter}
 				LinkComponent={RouterLinkAdapter}
@@ -548,33 +622,29 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 		)
 	}
 
+	const totalCountLabel = m['catalog.pluginsTotal']({ total: overview.total }, { locale })
+
 	return (
 		<CatalogHints>
-			<Stack className="plx-pluginCatalog" w="100%">
+			<Stack
+				ref={rootRef}
+				className="plx-pluginCatalog"
+				data-plx-hotkey-scope="plugin-catalog"
+				w="100%"
+			>
 				<div className="plx-pluginCatalog__header">
 					<div className="plx-pluginCatalog__titleLine">
-						<span className="plx-pluginCatalog__title">插件目录</span>
+						<span className="plx-pluginCatalog__title">{m['catalog.plugins']({}, { locale })}</span>
 						{overview.total > 0 ? (
 							<span
 								className="plx-pluginCatalog__titleCount"
-								title={`共 ${overview.total} 个插件`}
-								aria-label={`共 ${overview.total} 个插件`}
+								title={totalCountLabel}
+								aria-label={totalCountLabel}
 								aria-live="polite"
 							>
 								{overview.total}
 							</span>
 						) : null}
-					</div>
-					<div className="plx-pluginCatalog__headerActions">
-						<button
-							type="button"
-							className="plx-pluginCatalog__helpButton"
-							onClick={() => setHelpOpened(true)}
-							title="F1 / ? 打开快捷键和搜索语法"
-						>
-							<IconKeyboard size={13} stroke={1.8} />
-							<span>F1</span>
-						</button>
 					</div>
 				</div>
 				<div className="plx-pluginCatalog__toolbar">
@@ -584,6 +654,7 @@ export function PluginCatalog({ activeId }: { activeId?: string } = {}) {
 						inputRef={inputRef}
 						statusFilter={statusFilter}
 						statusCounts={overview.statusCounts}
+						attentionCount={overview.attentionCount}
 						onToggleStatus={toggleStatusFilter}
 						onResetStatusFilter={resetStatusFilter}
 						hasActiveStatusFilter={hasStatusFilter}

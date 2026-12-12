@@ -5,7 +5,7 @@ import { pluginDefinitionIndexKey, type Context } from '@pluxel/core'
 import {
 	type HostOperationOptions,
 	requirePluginHostCoordinator,
-	requireHostStateStore,
+	requireHostPolicyStore,
 } from '@pluxel/host/internal'
 import type {
 	PluginCatalogLayoutInput,
@@ -61,11 +61,11 @@ async function readPinnedCatalog(ctx: Context, options?: HostOperationOptions) {
 				...(declaration?.provides === undefined ? {} : { provides: declaration.provides }),
 			})
 		})
-		const policy = requireHostStateStore(ctx).configurationSnapshot()
+		const policy = requireHostPolicyStore(ctx).configurationSnapshot()
 		return Object.freeze({
 			projection,
 			layoutEntries: Object.freeze(layoutEntries),
-			statePolicy: Object.freeze({
+			policy: Object.freeze({
 				readonly: policy.readonly,
 				managedRevision: policy.managedRevision,
 				mode: Object.freeze({
@@ -89,7 +89,7 @@ function toSnapshot(
 ): PluginCatalogSnapshot {
 	return Object.freeze({
 		plugins: Object.freeze(pinned.projection.entries.map(portablePluginStatus)),
-		statePolicy: pinned.statePolicy,
+		policy: pinned.policy,
 		sections: Object.freeze(sections.map(toSection)),
 		summary: pinned.projection.summary,
 	})

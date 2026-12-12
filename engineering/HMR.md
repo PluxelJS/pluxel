@@ -69,7 +69,7 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 每 ViteDevServer 的 pluxel environment 只有一个 ModuleRunner/evaluated namespace，应用、fixed/source anchors、脚本和普通 ESM 都从这里求值。默认 SSR/ssrLoadModule 保持独立配置、缓存和寿命，不接 Host conditions/singleton/collector。
 
-Core/Host 是通用 singleton；`serviceSingletons` 另外固定 Services/Workbench，并在验证消费者精确 peer/dev/安装版本后，将 capnweb 接 Host、tinybase 原生子路径接 Core copy。纯 externalize 不能合并物理副本；私有 RPC/Store 保持自己的解析。共享校验归 Host internal/shared-runtime，Workbench 启动时还要核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中同 ESM；Context 仅在 host 直接安装时 bridge。
+Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 
 物理分类顺序为 singleton→CJS/native 交 Node→workspace ESM 交 Vite。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，Vite 先解析再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。
 
@@ -83,7 +83,7 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-host({ entry }) 以唯一 runner 加载 canonical factory，hotUpdate 只向批次调度器提交一次事件。Plugin 依赖精确失效 importer；factory identity 改变则 full-host replacement。来源变化但 factory 不变时复用配置，只提交 catalog transaction。compiled local source-entry 由 modules inventory 证明 owner，不改 identity。
+hostVite({ entry }) 以唯一 runner 加载 canonical factory，hotUpdate 只向批次调度器提交一次事件。Plugin 依赖精确失效 importer；factory identity 改变则 full-host replacement。来源变化但 factory 不变时复用配置，只提交 catalog transaction。compiled local source-entry 由 modules inventory 证明 owner，不改 identity。
 
 全 Host replacement 先成功求值候选工厂，再因 single-active logging root 停旧 Host。新服务/prepare/start 抛错时先清理失败 Host，再用上次成功 factory/startup 快照创建 fresh compensation Host；成功才报 restored，失败且无 active Host 报 failed/application-reload。start 正常返回的局部 issue 保留新 Host 并逐节点报告。
 
@@ -97,7 +97,7 @@ SDK 初始 epoch 收入口事件，ready 后在原队列验证完整来源。后
 
 校验失败合回该批并保留同路径新事件，只有新观察/显式读取再试。entries() 串行取得一批、重验 physical owner 后返回，期间新通知留后批；不等待全局空闲。工厂独立重评也须 await entries，不以缓存旧/空 catalog 掩盖坏发布。close 丢未开始 pending，释放 timer，drain 已接纳 IO。
 
-Host discovery 拒绝声明根/命中 entry 的 symlink，不遍历 symlink 子目录；允许父别名，open 时固定 canonical path 并传覆盖事实。materialized ancestor 改指路径报 `PLUGIN_SOURCE_PATH_CHANGED/file`，同声明 Host replacement 不重新绑定；恢复原路径或重启 Vite 会话可恢复，fresh Native 可解析现有别名。
+Host discovery 拒绝声明根/命中 entry 的 symlink，不遍历 symlink 子目录；允许父别名，open 时固定 canonical path 并传覆盖事实。materialized ancestor 改指路径报 `plugin_source_path_changed/file`，同声明 Host replacement 不重新绑定；恢复原路径或重启 Vite 会话可恢复，fresh Native 可解析现有别名。
 
 私有 source/dependency/recovery watchers 统一 100 ms polling/atomic，不用 awaitWriteFinish。Chokidar 环境覆盖只允许 USEPOLLING 省略/true/1、INTERVAL 省略/100，冲突明确拒绝，不改进程环境。关闭停止接纳、drain callback/discovery、释放 polling。
 
@@ -139,9 +139,11 @@ producer inventory 或 publication epoch 改变后：server 失效 session→She
 
 NodeModules.use 对 consumer 串行 staged setup，新 setup 成功才 cleanup previous，失败保留 last-known-good。owner stop 失效 pending，迟到 setup 立即 cleanup。Worker 新 dispatch 读 content-addressed 新 URL，已运行任务保持原 module；取消/stop 等真实 worker 退出。
 
+Node 附件由 Host Vite watcher 观察源码和词条，包括 Vite root 外的工作区依赖。批次准备新 URL，图接纳时同步提交 URL，随后由附件的 `afterCommit` 等待保留 consumer 的 setup 和旧资源释放。切换错误进入批次报告，失败批次保留待处理变更。暂停且待处理或仍在结算时，Agent 脚本收到 `hmr_pending`。
+
 ## 验证
 
-三端示例用同一份插件 tarball 验证运行时行为。Node、Dedicated Module Worker 与 Cloudflare 都在插件更新后向页面报告提交结果。浏览器 Worker 与 workerd 用更新前后的 TinyBase 计数区分同根替换和入口重载。 [三端验收](../projects/host-targets/README.md) · [浏览器 Worker 与 Cloudflare](#浏览器-worker-与-cloudflare)
+三端示例用同一份插件 tarball 验证运行时行为。Node、Dedicated Module Worker 与 Cloudflare 都在插件更新后向页面报告提交结果。浏览器 Worker 与 workerd 用更新前后的托管状态计数区分同根替换和入口重载。 [三端验收](../projects/host-targets/README.md) · [浏览器 Worker 与 Cloudflare](#浏览器-worker-与-cloudflare)
 
 重点覆盖 structural reject、PONR 后真实 facts、definition-wide forks/required/optional closure、显式 Stop、候选 rollback、迟到 producer 和 fresh-host compensation。真实 Vite 验 namespace、来源恢复/provenance、watcher close/drain、暂停最终编辑、执行中新观察、失败修复、auto 合并和 pending 上界；控制命令不被自身 replacement 撤回。DTO 验相对诊断和节点归因，browser/Node 在各自真实资源边界验证。
 
@@ -171,7 +173,7 @@ production /run 在全部 config hooks 后验证 `middlewareMode`、browser HMR�
 
 ## 浏览器 Worker 与 Cloudflare
 
-`@pluxel/host-vite/modules` 提供 `pluginModules({ root, environments })`，在选定的 Vite 环境内分别编译插件及配置声明。Dedicated Module Worker 自己接受插件模块更新，串行执行 `host.updateCatalog(plugins, { onGraphCommitted })`。提交回调同步切换预先取得的构造器地址，之后检查生命周期回执并通知页面。页面的消息端口继续连到同一个 Worker。这个边界覆盖插件模块及其依赖；Host 装配或 Worker 入口的改变交给 Vite 的常规重载。Node 开发适配器也在同一提交点激活新的执行资源。 [三端回归](../projects/host-targets/scripts/smoke.mjs)
+`@pluxel/rolldown/vite` 的 `pluxelVite({ root, environments })` 安装检查和降阶，在选定的 Vite 环境内分别编译插件及配置声明。Dedicated Module Worker 自己接受插件模块更新，串行执行 `host.updateCatalog(plugins, { onGraphCommitted })`。提交回调同步切换预先取得的构造器地址，之后检查生命周期回执并通知页面。页面的消息端口继续连到同一个 Worker。这个边界覆盖插件模块及其依赖；Host 装配或 Worker 入口的改变交给 Vite 的常规重载。Node 开发适配器也在同一提交点激活新的执行资源。 [三端回归](../projects/host-targets/scripts/smoke.mjs)
 
 Chromium MV3 扩展的弹窗页也能使用 client environment。WXT 提供开发服务器，页面接纳静态插件目录的更新，并在同一 embedded Host 提交构造器。浏览器回归保持扩展页打开，验证业务输出变化、无关插件 generation 保留以及错误更新后的恢复。 [WXT 示例与验收](../projects/host-wxt/README.md)
 

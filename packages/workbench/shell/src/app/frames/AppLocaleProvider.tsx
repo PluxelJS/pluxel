@@ -33,3 +33,7 @@ export function useAppLocale() {
 	if (!value) throw new Error('AppLocaleProvider required')
 	return value
 }
+
+export function useOptionalAppLocale(): Locale {
+	return useContext(AppLocaleContext)?.locale ?? baseLocale
+}

@@ -17,7 +17,7 @@ import { OutboundHttpError, RequestAdmission } from './admission'
 import {
 	normalizeOutboundHttpSettings,
 	type ResolvedManagedOutboundHttpOptions,
-	type ResolvedOutboundHttpOptions,
+	type ResolvedOutboundHttpConfig,
 } from './options'
 import {
 	compileOutboundHttpPolicy,
@@ -55,7 +55,7 @@ export type OutboundHttpCommit = Readonly<{
 	cleanup: Promise<string | undefined>
 }>
 
-type OutboundHttpManagement = Readonly<{
+export type OutboundHttpManagement = Readonly<{
 	logs?: RuntimeLogStore
 	snapshot(owner: PluginNodeAddress | null): Promise<OutboundHttpSnapshot>
 	save(
@@ -65,7 +65,17 @@ type OutboundHttpManagement = Readonly<{
 	): Promise<OutboundHttpCommit>
 }>
 
-export function createOutboundHttpRuntime(root: RootContext, options: ResolvedOutboundHttpOptions) {
+export type OutboundHttpRuntime = {
+	management: OutboundHttpManagement
+	clearNode(owner: PluginNodeAddress): Promise<void>
+	fetchFor: (owner: Context) => OutboundFetch
+	wretchFor(owner: Context): Wretch
+}
+
+export function createOutboundHttpRuntime(
+	root: RootContext,
+	options: ResolvedOutboundHttpConfig,
+): OutboundHttpRuntime {
 	const managed = options.managed ? new ManagedOutboundHttpRuntime(root, options) : undefined
 	const clients = new WeakMap<Context, Client>()
 	const management: OutboundHttpManagement =
@@ -123,8 +133,6 @@ export function createOutboundHttpRuntime(root: RootContext, options: ResolvedOu
 		},
 	}
 }
-
-export type OutboundHttpRuntime = ReturnType<typeof createOutboundHttpRuntime>
 
 class ManagedOutboundHttpRuntime {
 	private readonly activity?: Map<string, OutboundHttpActivity>

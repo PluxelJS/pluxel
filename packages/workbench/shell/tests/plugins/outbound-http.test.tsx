@@ -5,7 +5,7 @@ import {
 	OUTBOUND_HTTP_LOG_STREAM_ID,
 	type RuntimeLogEvent,
 	type RuntimeLogLine,
-} from '@pluxel/core/logging/protocol'
+} from '@pluxel/core/logging'
 import {
 	OutboundHttpRevisionConflictError,
 	type RuntimeManagementClient,

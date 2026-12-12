@@ -1,20 +1,38 @@
-import { validateInputBindingCandidates } from './input-binding-contract'
+import { DeploymentFile } from './deployment-document'
+import { installVaultInventory, type HostVaultInventory } from './vault-inventory'
+import {
+	privateVaultInputs,
+	resolveApplicationBindings,
+	validateInputBindingCandidates,
+	type ReadInputFile,
+} from './input-bindings'
+import { captureEnv } from './input-refs'
 import { readHostCatalogProvenance } from './catalog-provenance'
 import { readHostPluginStatusOverview, type HostPluginStatusOverview } from './status'
-import { ensureFork, removeFork, type ForkEnsureResult, type ForkRemoveResult } from './forks'
-import { hostStatePatch } from './state'
+import {
+	ensureFork,
+	removeFork,
+	type HostForkEnsureOptions,
+	type HostForkEnsureResult,
+	type HostForkRemoveOptions,
+	type HostForkRemoveResult,
+} from './forks'
+import { hostGraphPolicyPatch } from './state'
 import {
 	pluginConfigGet,
 	pluginConfigValidate,
 	pluginConfigPatch,
+	pluginConfigApply,
+	accessOwnPluginConfig,
 	pluginConfigReset,
 	readHostConfigState,
+	previewPendingDeployment,
 	reloadSavedConfig,
+	refreshUnlockedConfig,
 	type HostPluginConfig,
 } from './config'
 import {
 	formatPluginNodeReference,
-	type Context,
 	type PluginConstructor,
 	type PluginNodeAddress,
 	type PluginForkNodeAddress,
@@ -23,6 +41,7 @@ import {
 } from '@pluxel/core'
 import { PluginLoweringError } from '@pluxel/core/toolchain'
 import {
+	installPluginConfigAccess,
 	closeOwnerInvocations,
 	createCoreContextHostWithFacilities,
 	createCorePluginExecutionBinding,
@@ -31,7 +50,6 @@ import {
 	requireConfigService,
 	requirePluginService,
 	requireVaultHost,
-	snapshotVaultBindings,
 } from '@pluxel/core/internal'
 import { planHostServices, prepareHostServices, createHostServiceLifecycle } from './services'
 import {
@@ -41,8 +59,13 @@ import {
 	type PluginCatalogSnapshot,
 } from './catalog'
 import type { PluginApplyReport, HostOperationOptions } from './coordinator'
-import { installPluginHostCoordinator, requirePluginHostCoordinator } from './install'
-import { HostStateStore } from './state-store'
+import {
+	installHostPolicyStore,
+	requireHostPolicyStore,
+	installPluginHostCoordinator,
+	requirePluginHostCoordinator,
+} from './install'
+import { HostPolicyStore } from './state-store'
 import { resolveHostStoreStorage } from './document-storage'
 import { HostConfigStore } from './config-store'
 import { assertDataObject } from './config-records'
@@ -75,6 +98,7 @@ export type HostApplication<Startup = import('./node-application').HostStartupCo
 		}>
 
 export interface PluginHost extends AsyncDisposable {
+	readonly vaultInventory?: HostVaultInventory
 	readonly ctx: RootContext
 	readonly config: HostPluginConfig
 	readonly policy: HostPolicy
@@ -100,9 +124,12 @@ export interface PluginHost extends AsyncDisposable {
 	readonly forks: {
 		ensure(
 			fork: PluginForkNodeAddress,
-			options?: Parameters<typeof ensureFork>[2],
-		): Promise<ForkEnsureResult>
-		remove(fork: PluginForkNodeAddress, options?: HostOperationOptions): Promise<ForkRemoveResult>
+			options?: HostForkEnsureOptions,
+		): Promise<HostForkEnsureResult>
+		remove(
+			fork: PluginForkNodeAddress,
+			options?: HostForkRemoveOptions,
+		): Promise<HostForkRemoveResult>
 	}
 	/** Idempotently publishes the initial catalog and reconciles startup policy. */
 	start(): Promise<PluginApplyReport>
@@ -126,20 +153,20 @@ export interface PluginHost extends AsyncDisposable {
 export async function createHostFromOptions(
 	options: HostOptions,
 	snapshotFacilities: SnapshotCoreFacilities,
+	readFile?: ReadInputFile,
 ): Promise<PluginHost> {
-	assertDataObject(options, 'createHost options', [...HOST_DECLARATION_FIELDS, 'vaultBindings'])
+	assertDataObject(options, 'createHost options', [...HOST_DECLARATION_FIELDS, 'env'])
 	const declaration = snapshotHostDeclarations(options)
-	if (declaration.bindings.envBindings.length > 0 || declaration.bindings.fileBindings.length > 0)
-		throw new TypeError(
-			'[host] envBindings and fileBindings require an application startup context',
-		)
-	return createResolvedHost({
-		...declaration.options,
-		coreConfig: snapshotFacilities(options.coreConfig),
-		...(options.vaultBindings === undefined
-			? {}
-			: { vaultBindings: snapshotVaultBindings(options.vaultBindings) }),
-	})
+	const bound = await resolveApplicationBindings(
+		{
+			...declaration.options,
+			coreConfig: snapshotFacilities(options.coreConfig),
+		},
+		declaration.bindings,
+		captureEnv(options.env),
+		readFile,
+	)
+	return createResolvedHost(bound)
 }
 
 /** @internal Prepare the already captured declaration and its selected catalog. */
@@ -152,6 +179,7 @@ export async function createResolvedHost(
 	assertDeclaredForks(initialCatalog, options.declaredNodes)
 	const services = planHostServices(options.services ?? [])
 	const executionBinding = createCorePluginExecutionBinding(options.nodeStartTimeoutMs)
+	let deployment: DeploymentFile | undefined
 	let configStorageOptions: ConstructorParameters<typeof HostConfigStore>[2] | undefined
 	const context = createCoreContextHostWithFacilities(
 		{
@@ -162,7 +190,7 @@ export async function createResolvedHost(
 			createConfigService(root) {
 				if (!configStorageOptions)
 					throw new Error('[host] document storage factories must not read Host config')
-				return new HostConfigStore(root, options.config, configStorageOptions)
+				return new HostConfigStore(root, options.config, configStorageOptions, deployment)
 			},
 		},
 		options.coreConfig,
@@ -170,31 +198,41 @@ export async function createResolvedHost(
 	await validateInputBindingCandidates(fixed, options)
 	const ctx = context.createRoot()
 	try {
-		const configStorage = resolveHostStoreStorage(options.config.document, ctx, 'config')
-		const stateStorage = resolveHostStoreStorage(options.policy.document, ctx, 'state')
-		configStorageOptions = configStorage
-		const state = new HostStateStore(ctx, options.policy, stateStorage, options.declaredNodes)
-		hostStateStores.set(ctx, state)
-		ctx.effects.defer(
-			() => {
-				hostStateStores.delete(ctx)
-			},
-			{ phase: 'shutdown' },
+		configStorageOptions = resolveHostStoreStorage(options.document, ctx)
+		deployment = configStorageOptions.storage
+			? new DeploymentFile(configStorageOptions.storage)
+			: undefined
+		const state = new HostPolicyStore(
+			ctx,
+			options.policy,
+			configStorageOptions,
+			options.declaredNodes,
+			deployment,
 		)
+		installHostPolicyStore(ctx, state)
 		await Promise.all([state.ready, requireConfigService(ctx).ready])
 		executionBinding.bind(state.executionSnapshot())
 		await prepareCoreContext(ctx)
-		installPluginHostCoordinator(ctx, { state })
-		if (options.vaultBindings?.length) requireVaultHost(ctx).installBindings(options.vaultBindings)
+		const coordinator = installPluginHostCoordinator(ctx, { state })
+		const catalogSnapshot = () => {
+			const current = coordinator.catalogSnapshot()
+			return current.revision === 0 ? catalog(0, fixed, ctx) : current
+		}
+		const observeDeployment = () => reloadSavedConfig(ctx, catalogSnapshot)
+		const vaultInputs = privateVaultInputs(options.config)
+		if (vaultInputs.length > 0) requireVaultHost(ctx).installBindings(vaultInputs)
+		const vaultInventory =
+			options.vaultInventory &&
+			installVaultInventory(ctx, options.vaultInventory, configStorageOptions)
+		installPluginConfigAccess(ctx, (scope, change, revision) =>
+			accessOwnPluginConfig(ctx, scope, change, revision),
+		)
 		await prepareHostServices(ctx, services, fixed, applicationEntry)
 		const store = requireConfigService(ctx) as HostConfigStore
-		await store.observe(() =>
-			reloadSavedConfig(ctx, () => {
-				const current = requirePluginHostCoordinator(ctx).catalogSnapshot()
-				return current.revision === 0 ? catalog(0, fixed, ctx) : current
-			}),
-		)
-		return createPreparedHost(options, initialCatalog, ctx)
+		refreshUnlockedConfig(ctx, store)
+		await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
+		await store.observe(observeDeployment)
+		return createPreparedHost(options, initialCatalog, ctx, vaultInventory)
 	} catch (error) {
 		const failures: unknown[] = [error]
 		try {
@@ -218,9 +256,10 @@ function createPreparedHost(
 	options: ResolvedHostOptions,
 	initialCatalog: PluginCatalogSnapshot,
 	ctx: RootContext,
+	vaultInventory?: HostVaultInventory,
 ): PluginHost {
 	const coordinator = requirePluginHostCoordinator(ctx)
-	const policy = createHostPolicy(ctx, requireHostStateStore(ctx))
+	const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
 	let start: Promise<PluginApplyReport> | undefined
 	let closing: Promise<void> | undefined
 	let revision = initialCatalog.revision
@@ -334,6 +373,7 @@ function createPreparedHost(
 	}
 
 	return Object.freeze({
+		vaultInventory,
 		ctx,
 		start: startHost,
 		async status() {
@@ -348,8 +388,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-auto-start', node: address, autoStart }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-auto-start', node: address, autoStart }),
 				'plugin-auto-start-set',
 				mutation,
 			)
@@ -361,8 +401,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-provider-default', token, provider }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-provider-default', token, provider }),
 				'plugin-provider-default-set',
 				mutation,
 			)
@@ -375,8 +415,8 @@ function createPreparedHost(
 		) {
 			await startHost()
 			assertOpen()
-			return coordinator.updateRuntimeState(
-				hostStatePatch({ type: 'set-dependency-override', consumer, requirement, provider }),
+			return coordinator.updateGraphPolicy(
+				hostGraphPolicyPatch({ type: 'set-dependency-override', consumer, requirement, provider }),
 				'plugin-dependency-override-set',
 				mutation,
 			)
@@ -387,7 +427,7 @@ function createPreparedHost(
 				assertOpen()
 				return ensureFork(ctx, fork, forkOptions)
 			},
-			async remove(fork: PluginForkNodeAddress, mutation?: HostOperationOptions) {
+			async remove(fork: PluginForkNodeAddress, mutation?: Parameters<typeof removeFork>[2]) {
 				await startHost()
 				assertOpen()
 				return removeFork(ctx, fork, mutation)
@@ -416,11 +456,33 @@ function createPreparedHost(
 			},
 		} satisfies HostPolicy),
 		config: Object.freeze({
-			status: () => readHostConfigState(ctx),
-			async get(owner: PluginNodeAddress) {
+			status: (owner) => readHostConfigState(ctx, owner),
+			async reload(reloadOptions) {
+				reloadOptions?.signal?.throwIfAborted()
 				await startHost()
 				assertOpen()
-				return pluginConfigGet(ctx, owner)
+				return reloadSavedConfig(ctx, () => coordinator.catalogSnapshot(), 'adopt', reloadOptions)
+			},
+			async previewPendingDeployment(readOptions) {
+				readOptions?.signal?.throwIfAborted()
+				await startHost()
+				assertOpen()
+				return previewPendingDeployment(ctx, readOptions)
+			},
+			async apply(
+				owner: PluginNodeAddress,
+				desiredRevision: number,
+				mutation?: HostOperationOptions,
+			) {
+				await startHost()
+				assertOpen()
+				return pluginConfigApply(ctx, owner, desiredRevision, mutation)
+			},
+			async get(owner, readOptions) {
+				readOptions?.signal?.throwIfAborted()
+				await startHost()
+				assertOpen()
+				return pluginConfigGet(ctx, owner, readOptions)
 			},
 			async validate(
 				owner: PluginNodeAddress,
@@ -449,7 +511,7 @@ function createPreparedHost(
 				assertOpen()
 				return pluginConfigReset(ctx, owner, keys, mutation)
 			},
-		}),
+		} satisfies HostPluginConfig),
 		catalog: () => coordinator.catalogSnapshot(),
 		updateCatalog,
 		async startNode(address: PluginNodeAddress) {
@@ -506,12 +568,4 @@ function catalog(
 			}
 		}),
 	)
-}
-
-const hostStateStores = new WeakMap<RootContext, HostStateStore>()
-/** The same prepared policy store used by the root's sole coordinator. */
-export function requireHostStateStore(ctx: Context): HostStateStore {
-	const store = hostStateStores.get(ctx.root)
-	if (!store) throw new Error('[host] root has no Host state store')
-	return store
 }

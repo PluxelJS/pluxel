@@ -7,6 +7,8 @@ Pluxel 提供了专门的测试工具库 `@pluxel/test`。通过 `createTestHost
 
 日常修改在所属包运行相关文件，例如 `vp test run tests/plugin.test.ts`。普通领域逻辑可以直接测试，涉及注入、配置或生命周期时再创建测试宿主。其他验证入口见[局部验证](../development/workspace-toolchain.md#局部验证)。
 
+隔离测试 Host 默认在自己的文件后端上提供可写加密 Vault，传入 `coreConfig.vault` 可验证密文发布或只读绑定。
+
 ## 安装与配置 Vitest
 
 在插件项目中安装测试依赖：
@@ -32,7 +34,7 @@ export default definePluxelVitestConfig({
 })
 ```
 
-`@pluxel/test/vitest` 预设会在测试执行前对插件进行编译转换，确保装饰器、依赖图与配置 Schema 能被运行时正确识别。
+`@pluxel/test/vitest` 预设在测试执行前检查源码并编译装饰器、依赖图和配置 Schema。预设沿用包清单的源码规则设置，`pluxel.lint` 可以为测试显式指定可配置的规则组。[作者规则](../reference/oxlint.md)
 
 ## 编写第一个测试（基础用法）
 
@@ -70,11 +72,11 @@ it('能够启动插件并调用其方法', async () => {
 - `coreConfig.http.fetch`：替换 `ctx.wretch` 和 `ctx.fetch` 共享的最终传输，保留宿主策略。 [出站请求测试](./outbound-http.md#在测试中替换传输)
 - `workbench`：设为 `true` 时启用 Workbench 测试环境驱动。
 - `policy` / `config`：传入自定义的初始策略或插件初始配置。
-- `vaultBindings`：使用与 Host 相同的部署记录格式，向指定插件注入只读凭据；后端通过 `coreConfig.vault` 选择。
+- `plugins` 和 `env`：使用生产 Host 的节点声明和显式部署变量。用 `fromSecret()` 提供内存凭据，后端通过 `coreConfig.vault` 选择。
 
 ## 按需挂载测试服务
 
-被测插件需要 HTTP 等可选基础设施时，在创建测试宿主时传入对应的单项服务工厂。FS、TinyBase 与 Vault 是内建能力，无需安装：
+被测插件需要 HTTP 等可选基础设施时，在创建测试宿主时传入对应的单项服务工厂。FS、托管状态与 Vault 是内建能力，无需安装：
 
 ### 测试 HTTP 插件
 
@@ -90,29 +92,50 @@ const response = await host.http.fetch(new URL('/health', host.http.origin))
 expect(await response.json()).toEqual({ ok: true })
 ```
 
-### 测试单项服务与凭据
+### 测试 Host 命令
+
+用 `host.commands.execute(definition, input, call?)` 调用已经发布的静态命令。对需要权限的命令，安装 `commands()` 与权限服务，并用 `permContext.of(createPermContext(subjectKey))` 构造可信入口提供的条目。以下测试使用[报表命令示例](../plugins/permissions.md#在业务方法中裁决)，以动作的默认拒绝策略运行真实裁决。
 
 ```ts no-twoslash
 import { createTestHost } from '@pluxel/test'
-import { elysia } from '@pluxel/services/elysia'
-import { commands } from '@pluxel/services/commands'
-import { CredentialsPlugin } from './credentials-plugin'
+import { commands } from '@pluxel/commands/pluxel'
+import { createPermContext, permContext, permissions } from '@pluxel/services/permissions'
+import { expect, it } from 'vitest'
+import { Reports, reportCommands } from './reports'
+import { ReportStore } from './report-store'
 
-await using host = await createTestHost({
-	services: [elysia(), commands()],
-	coreConfig: { vault: { backend: 'bindings' } },
-	vaultBindings: [
-		{
-			owner: CredentialsPlugin.nodeAddress(),
-			key: 'primary',
-			value: { token: 'test-token' },
-			source: 'env',
-		},
-	],
+it('拒绝没有导出权限的主体', async () => {
+	await using host = await createTestHost({
+		services: [commands(), permissions({ mode: 'default-effect' })],
+	})
+	await host.start(Reports.nodeAddress(), { catalog: [ReportStore] })
+	const context = [permContext.of(createPermContext('user:reader'))] as const
+	const res = await host.commands.execute(reportCommands.export, { project: 'A' }, { context })
+	expect(res).toMatchObject({ status: 'error', error: { _tag: 'ForbiddenError' } })
 })
 ```
 
-插件通过 `ctx.vault` 访问自己的凭据空间。`bindings` 后端只读，没有绑定的记录返回 `exists: false`；需要验证加密持久化或解锁状态时，选择加密后端并通过相应管理操作建立测试前置状态，见 [Vault](./vault.md)。
+可用动态 `{ definition, name }` 目标模拟 RPC 派发，断言缺少所需上下文时返回 `ContextRequiredError`。测试停启、撤回及变更策略时，同步检查目录快照、命令结果和业务副作用。[Host 命令登记与调用](./commands.md#在-host-发布业务命令)
+
+### 测试单项服务与凭据
+
+```ts no-twoslash
+import { fromSecret, plugin } from '@pluxel/host'
+import { createTestHost } from '@pluxel/test'
+import { CredentialsPlugin } from './credentials-plugin'
+
+await using host = await createTestHost({
+	coreConfig: { vault: { backend: 'bindings' } },
+	plugins: [
+		plugin(CredentialsPlugin, {
+			config: { token: fromSecret('test-token') },
+		}),
+	],
+})
+await host.start(CredentialsPlugin.nodeAddress())
+```
+
+示例假设插件用 `secret()` 声明 `token`。独立业务记录使用同一个节点声明的 `vault`。验证保存或解锁时选择加密后端。 [Vault](./vault.md)
 
 ## 测试宿主核心 API
 
@@ -176,7 +199,7 @@ const failure = await host.commitExpectFail((change) => {
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
 		plugin: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
-		kind: 'start-failed',
+		kind: 'start_failed',
 	}),
 )
 
@@ -184,7 +207,7 @@ expect(failure.lifecycleReport.issues).toContainEqual(
 expect(failure.lifecycleReport.issues).toContainEqual(
 	expect.objectContaining({
 		plugin: parsePluginNodeAddress(ConsumerPlugin.nodeAddress()),
-		kind: 'dependency-blocked',
+		kind: 'dependency_blocked',
 		blockedBy: parsePluginNodeAddress(BrokenProviderPlugin.nodeAddress()),
 	}),
 )
@@ -233,13 +256,13 @@ await host.commit((change) => {
 
 ## 文件夹具
 
-`@pluxel/test/fixtures` 的 `createFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者都支持 `await using`，作用域结束后删除夹具目录。
+`@pluxel/test/fixtures` 的 `createMemoryFixture()` 创建内存文件树；需要真实磁盘路径、子进程或原生文件监听时使用 `createDiskFixture()`。两者都支持 `await using`，作用域结束后删除夹具目录。
 
 ```ts
-import { createFixture } from '@pluxel/test/fixtures'
+import { createMemoryFixture } from '@pluxel/test/fixtures'
 import { expect } from 'vitest'
 
-await using fixture = await createFixture({ 'input.txt': 'hello' })
+await using fixture = await createMemoryFixture({ 'input.txt': 'hello' })
 const path = fixture.getPath('input.txt')
 await fixture.fsp.writeFile(path, 'updated')
 expect(await fixture.fsp.readFile(path, 'utf8')).toBe('updated')

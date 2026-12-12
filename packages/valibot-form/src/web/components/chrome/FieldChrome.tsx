@@ -1,6 +1,6 @@
 import { ActionIcon, Badge, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { IconInfoCircle } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 
 export interface FieldChromeProps {
 	label: string
@@ -46,7 +46,7 @@ export function FieldChrome({
 	children,
 	hideLabel,
 	hideRequired,
-}: FieldChromeProps) {
+}: FieldChromeProps): ReactElement {
 	const errorText = (errors ?? [])
 		.map((e) => e?.trim())
 		.filter(Boolean)

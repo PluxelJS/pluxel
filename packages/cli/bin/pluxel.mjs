@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { readFile, realpath } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -27,32 +29,44 @@ const isGitCli =
 	existsSync(resolve(owningCheckout, 'pnpm-workspace.yaml')) &&
 	existsSync(resolve(__dirname, '../src/cli.ts'))
 
-// A bound Git workspace must not silently execute another checkout's CLI.
+let rebuildForCommit = false
+
 if (!process.argv.slice(2).some((arg) => ['--help', '-h', '--version', '-v'].includes(arg))) {
-	const args = process.argv.slice(2)
+	const raw = process.argv[2] === 'cmd' ? [] : process.argv.slice(2)
+	const separator = raw.indexOf('--')
+	const args = separator === -1 ? raw : raw.slice(0, separator)
 	const rootOption = args[0] === 'pncat' ? '--cwd' : '--root'
-	let requestedRoot = startupCwd
-	for (let index = 0; index < args.length; index += 1) {
-		if (args[index] === '--') break
-		if (args[index] !== rootOption && !args[index].startsWith(`${rootOption}=`)) continue
-		if (args[index] === rootOption) {
-			if (args[index + 1] && !args[index + 1].startsWith('-')) requestedRoot = args[++index]
-		} else requestedRoot = args[index].slice(rootOption.length + 1)
-	}
-	let directory = resolve(requestedRoot)
+	const target = resolve(startupCwd, optionValue(args, rootOption) ?? '.')
+	let directory = target
 	for (;;) {
+		if (
+			process.env.PLUXEL_SOURCE_MODE === 'archive' &&
+			(existsSync(resolve(directory, 'pluxel.sources.jsonc')) ||
+				existsSync(resolve(directory, '.ci/pluxel/manifest.json')))
+		) {
+			const { assertArchiveCli } = createRequire(import.meta.url)('./source-pnpmfile.cjs')
+			const caller = relative(directory, startupCwd)
+			const consumer = caller === '..' || caller.startsWith('..' + sep) ? target : startupCwd
+			assertArchiveCli(directory, fileURLToPath(import.meta.url), consumer)
+			break
+		}
 		const bindingPath = resolve(directory, '.pluxel/development.json')
 		if (existsSync(bindingPath)) {
 			const binding = JSON.parse(await readFile(bindingPath, 'utf8'))
-			if (
-				binding.source?.kind === 'git' &&
-				isGitCli &&
-				binding.source.root !== (await realpath(owningCheckout))
-			) {
-				console.error(
-					`[pluxel] Source mismatch: workspace ${directory} is bound to ${binding.source.root}, CLI belongs to ${owningCheckout}`,
-				)
-				process.exit(1)
+			if (binding.source?.kind === 'git' && isGitCli) {
+				const current = await realpath(owningCheckout)
+				if (binding.source.root !== current) {
+					const checkout =
+						args[0] === 'source' && args[1] === 'install' && optionValue(args, '--checkout')
+					if (!checkout || (await realpath(resolve(startupCwd, checkout))) !== current) {
+						console.error(
+							`[pluxel] Source mismatch: workspace ${directory} is bound to ${binding.source.root}, CLI belongs to ${owningCheckout}`,
+						)
+						process.exit(1)
+					}
+				} else {
+					rebuildForCommit = binding.complete && args[0] === 'source' && args[1] === 'commit'
+				}
 			}
 			break
 		}
@@ -67,6 +81,16 @@ if (!process.argv.slice(2).some((arg) => ['--help', '-h', '--version', '-v'].inc
 	}
 }
 
+function optionValue(args, option) {
+	let value
+	for (let index = 0; index < args.length; index++) {
+		if (args[index] === option && args[index + 1] && !args[index + 1].startsWith('-'))
+			value = args[++index]
+		else if (args[index].startsWith(option + '=')) value = args[index].slice(option.length + 1)
+	}
+	return value
+}
+
 if (!isGitCli && !globalThis[directModeSymbol] && !isSourceCommand(process.argv.slice(2))) {
 	const delegated = await delegateToProjectLocalCli(startupCwd)
 	if (delegated) {
@@ -79,25 +103,51 @@ if (!isGitCli && !globalThis[directModeSymbol] && !isSourceCommand(process.argv.
 }
 
 async function runCurrentCli() {
-	if (existsSync(distCli)) {
-		if (isGitCli) {
-			const { cliSourceFingerprint } = await import('./build-state.mjs')
-			const fingerprintPath = resolve(__dirname, '../dist/source-fingerprint')
-			const built = existsSync(fingerprintPath)
-				? await readFile(fingerprintPath, 'utf8')
-				: undefined
-			if (built !== cliSourceFingerprint(resolve(__dirname, '..'))) {
-				console.error(`[pluxel] CLI build is stale for Git checkout ${owningCheckout}.`)
-				console.error(`Run \`cd "${owningCheckout}" && vp run @pluxel/cli#compile\`, then retry.`)
-				process.exit(1)
+	if (isGitCli) {
+		const { cliSourceFingerprint } = await import('./build-state.mjs')
+		const packageRoot = resolve(__dirname, '..')
+		const stamp = resolve(packageRoot, 'dist/source-fingerprint')
+		const ready = async () =>
+			existsSync(distCli) &&
+			existsSync(stamp) &&
+			(await readFile(stamp, 'utf8')) === cliSourceFingerprint(packageRoot)
+		let current = await ready()
+		if (!current && rebuildForCommit) {
+			const { acquireSourceOperationLocks } = await import('../src/source/operation-lock.ts')
+			const release = await acquireSourceOperationLocks([owningCheckout], 'build', console.log)
+			try {
+				if (!(await ready())) {
+					const vpPackage = resolve(owningCheckout, 'node_modules/vite-plus')
+					const { bin } = JSON.parse(await readFile(resolve(vpPackage, 'package.json'), 'utf8'))
+					execFileSync(
+						process.execPath,
+						[resolve(vpPackage, bin.vp), 'run', '@pluxel/cli#compile'],
+						{
+							cwd: owningCheckout,
+							stdio: 'inherit',
+							env: { ...process.env, PNPM_CONFIG_WORKSPACE_DIR: owningCheckout },
+						},
+					)
+				}
+			} finally {
+				release()
 			}
+			current = await ready()
 		}
-		await import(pathToFileURL(distCli).href)
-	} else {
+		if (!current) {
+			console.error(
+				`[pluxel] CLI build is ${existsSync(distCli) ? 'stale' : 'missing'} for Git checkout ${owningCheckout}.`,
+			)
+			console.error(`Run \`cd "${owningCheckout}" && vp run @pluxel/cli#compile\`, then retry.`)
+			process.exit(1)
+		}
+	}
+	if (!existsSync(distCli)) {
 		console.error('[pluxel] CLI build is missing.')
 		console.error('Run `vp run @pluxel/cli#compile` before invoking the workspace CLI.')
 		process.exit(1)
 	}
+	await import(pathToFileURL(distCli).href)
 }
 
 async function delegateToProjectLocalCli(cwd) {

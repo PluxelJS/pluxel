@@ -1,9 +1,10 @@
 import { Switch } from '@mantine/core'
+import type { ReactElement } from 'react'
 import { FieldChrome } from '../chrome/FieldChrome'
 import { cleanProps } from '../../utils/propHelpers'
 import { normalizeErrorMessages, type ScalarRendererProps, triggerFormEvents } from './types'
 
-export function BooleanField(props: ScalarRendererProps<'boolean'>) {
+export function BooleanField(props: ScalarRendererProps<'boolean'>): ReactElement {
 	const { node, errors, inputProps, value } = props
 	const baseErrors = normalizeErrorMessages(errors)
 

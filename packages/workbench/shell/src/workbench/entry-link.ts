@@ -1,6 +1,5 @@
 import { formatPluginNodeReference, pluginNodeAddressEqual } from '@pluxel/core'
-import type { WorkbenchIcon } from '@pluxel/workbench'
-import type { WorkbenchEntryLink } from '@pluxel/workbench/client'
+import type { WorkbenchEntryLink, WorkbenchIcon } from '@pluxel/workbench'
 import type { WorkbenchTargetSnapshot } from './client-snapshot'
 import { buildPluginDetailHref, buildWorkbenchHref } from './paths'
 import { matchWorkbenchRoute } from '../../../src/workbench/routes'
@@ -9,7 +8,12 @@ export function sidebarShortcutId(link: WorkbenchEntryLink): string {
 	return JSON.stringify([formatPluginNodeReference(link.target), link.entryKey])
 }
 
-type ResolvedEntryLink = Readonly<{ label: string; icon?: WorkbenchIcon }> &
+type ResolvedEntryLink = Readonly<{
+	label: string
+	icon?: WorkbenchIcon
+	ownerName?: string
+	kind?: 'tab' | 'route'
+}> &
 	(
 		| Readonly<{ href: string; unavailable?: never }>
 		| Readonly<{ unavailable: string; href?: never }>
@@ -36,7 +40,12 @@ export function resolveWorkbenchEntryLink(
 		placement.kind === 'tab'
 			? (placement.label ?? entry.descriptor.key)
 			: (placement.navigation?.label ?? placement.title)
-	const display = { label, ...(placement.icon ? { icon: placement.icon } : {}) }
+	const display = {
+		label,
+		ownerName: entry.target.displayName,
+		kind: placement.kind,
+		...(placement.icon ? { icon: placement.icon } : {}),
+	}
 	if ('federatedViewUnavailable' in entry && entry.federatedViewUnavailable) {
 		return {
 			...display,
@@ -64,4 +73,32 @@ export function resolveWorkbenchEntryLink(
 			? buildWorkbenchHref(link.target, url.pathname, placement.frame)
 			: url.pathname
 	return { ...display, href: path + url.search + url.hash }
+}
+
+/** Resolve the published Vault workbench route when installed, falling back to `/apps`. */
+export function resolveVaultEntryHref(snapshot: WorkbenchTargetSnapshot | null): {
+	href: string
+	direct: boolean
+} {
+	if (snapshot?.state === 'ready') {
+		const route = snapshot.directory.routes.find(
+			(candidate) =>
+				candidate.entry.placement.kind === 'route' &&
+				candidate.entry.placement.path === '/vault' &&
+				!(
+					'federatedViewUnavailable' in candidate.entry && candidate.entry.federatedViewUnavailable
+				),
+		)
+		if (route && route.entry.placement.kind === 'route') {
+			const href = route.conflict
+				? buildWorkbenchHref(
+						route.entry.target.node,
+						route.entry.placement.path,
+						route.entry.placement.frame,
+					)
+				: route.entry.placement.path
+			return { href, direct: true }
+		}
+	}
+	return { href: '/apps', direct: false }
 }

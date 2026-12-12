@@ -1,5 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { ConfigIssue, SafeParseResult } from './types'
+import type { ConfigIssue, StandardSchemaParseResult } from './types'
 
 export type { StandardSchemaV1 }
 
@@ -44,7 +44,7 @@ function standardIssuePath(issue: StandardSchemaV1.Issue): Array<string | number
 export async function safeParseStandardSchema(
 	schema: StandardSchemaV1,
 	input: unknown,
-): Promise<SafeParseResult> {
+): Promise<StandardSchemaParseResult> {
 	const validate = schema['~standard']?.validate
 	if (typeof validate !== 'function') {
 		return {

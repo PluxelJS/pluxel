@@ -74,13 +74,13 @@ function normalizeSourcePattern(value: unknown): string {
 }
 
 export class PluginSourceRequiredError extends Error {
-	constructor(public readonly code: 'SOURCE_REQUIRED' | 'SOURCE_NOT_DECLARED') {
+	override readonly name = 'PluginSourceRequiredError'
+	constructor(public readonly code: 'source_required' | 'source_not_declared') {
 		super(
-			code === 'SOURCE_REQUIRED'
+			code === 'source_required'
 				? 'Host has no Plugin sources'
 				: 'Required Plugin source is not declared by this host',
 		)
-		this.name = 'PluginSourceRequiredError'
 	}
 }
 
@@ -119,13 +119,13 @@ export function requirePluginSource(
 ): Readonly<{ updates: 'next-start' | 'live' }> {
 	const required = snapshotPluginSource(requirement)
 	const config = sourcesByRoot.get(ctx.root)
-	if (!config || config.sources.length === 0) throw new PluginSourceRequiredError('SOURCE_REQUIRED')
+	if (!config || config.sources.length === 0) throw new PluginSourceRequiredError('source_required')
 	if (
 		!config.sources.some((source) =>
 			pluginSourceCovers({ source, root: config.root, requirement: required }),
 		)
 	)
-		throw new PluginSourceRequiredError('SOURCE_NOT_DECLARED')
+		throw new PluginSourceRequiredError('source_not_declared')
 	return Object.freeze({ updates: config.updates })
 }
 

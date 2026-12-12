@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createFixture } from 'fs-fixture'
 import { describe, expect, it } from 'vitest'
 import {
+	analyzeNodeModuleSourceGraph,
 	buildNodeModule,
 	resolveNodeModuleNativeResiduals,
-} from '../../src/plugin-artifact/node-module.ts'
+} from '../../src/artifacts/node-module.ts'
 
 // Native bridges use Node's require conditions, outside the test runner's module resolver.
 async function resolveNativeResidualsInNode(entryPath: string, root: string) {
@@ -18,7 +19,7 @@ async function resolveNativeResidualsInNode(entryPath: string, root: string) {
 			import.meta.resolve('tsx'),
 			'--input-type=module',
 			'-e',
-			`import { resolveNodeModuleNativeResiduals } from ${JSON.stringify(new URL('../../src/plugin-artifact/node-module.ts', import.meta.url).href)};
+			`import { resolveNodeModuleNativeResiduals } from ${JSON.stringify(new URL('../../src/artifacts/node-module.ts', import.meta.url).href)};
 process.stdout.write(JSON.stringify(await resolveNodeModuleNativeResiduals(${JSON.stringify(entryPath)}, ${JSON.stringify(root)})));`,
 		],
 		{ cwd: root, timeout: 10_000 },
@@ -43,6 +44,36 @@ describe('buildNodeModule', () => {
 		expect(output).not.toContain('./value')
 		const module = await import(`${pathToFileURL(outFile).href}?test=closure`)
 		expect(module).toMatchObject({ result: 42, file: 'b.txt' })
+	})
+
+	it('uses the Node resolution and the analyzed bytes for the artifact', async () => {
+		await using fixture = await createFixture({
+			'package.json': '{"type":"module"}',
+			'task.ts': `
+import type { Context } from '@pluxel/core'
+import { active } from 'worker-dep'
+import values from './values.json'
+export const value = [active, values.answer]
+`,
+			'values.json': '{"answer":42}',
+			'node_modules/worker-dep/package.json': JSON.stringify({
+				name: 'worker-dep',
+				type: 'module',
+				main: './node.js',
+				browser: './browser.js',
+			}),
+			'node_modules/worker-dep/node.js': 'export const active = "initial node"',
+			'node_modules/worker-dep/browser.js': 'export const active = "browser"',
+		})
+		const entryPath = `${fixture.path}/task.ts`
+		const dependency = `${fixture.path}/node_modules/worker-dep/node.js`
+		const analysis = await analyzeNodeModuleSourceGraph(entryPath, fixture.path)
+		expect(analysis.sourceFiles).toEqual([dependency, entryPath, `${fixture.path}/values.json`])
+		await writeFile(dependency, 'export const active = "new node"')
+		const outFile = `${fixture.path}/dist/task.mjs`
+		await buildNodeModule({ root: fixture.path, entryPath, outFile, analysis })
+		const builtModule = await import(pathToFileURL(outFile).href)
+		expect(builtModule.value).toEqual(['initial node', 42])
 	})
 
 	it('rejects runtime value imports, browser styles, and nested declarations', async () => {

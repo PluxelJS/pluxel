@@ -1,46 +1,41 @@
 # Commands 集成边界
 
-`@pluxel/commands` 拥有 transport-neutral command kernel 和协议投影；Services 拥有 Host 集成、publication 和生命周期。公开用法见 [Commands](../docs/plugin-development/commands.md)，定义、parser 和性能设计见 [package design](../packages/commands/docs/DESIGN.md)，API 清单见 [package README](../packages/commands/README.md)。
+`@pluxel/commands` 持有命令内核、argv、清单与传输适配。`/pluxel` 安装 Host 目录，并使用 Core 的 Plugin 定义、owner scope 与生命周期。独立入口的依赖图不加载 Core。`/control` 从服务声明生成 Agent 控制材料，服务身份为 `@pluxel/commands/pluxel#Commands`。[公开用法](../docs/plugin-development/commands.md) · [命令内核](../packages/commands/docs/DESIGN.md)
 
-## Root publication
+## 定义、登记与发布
 
-`@pluxel/services/commands` 的 `commands()` 安装空 root registry。Plugin 经 `ctx.service(Commands)` 取得 owner view；list、snapshot、subscription 和 execute 委托同一 registry。
+`defineCommandSpec` 创建可复用的规格叶子，校验描述、可信上下文映射和领域错误类。领域标签保留给声明的错误，内置失败与 wire envelope 的标签在声明时拒绝。`definePluginCommands` 将嵌套树归属到一个 `PluginDefinitionAddress`，用点连接树键生成命令名。静态定义和可复用 Part 的登记通过同一规格对象关联。
 
-`register()` 返回 typed command handle 和 disposer，并把撤销登记到 owner effects。handle 固定本次 publication，撤销后永久失效；动态名称调用跟随当前目录。执行返回 `Result<T, CommandFailure>` 并持有 owner invocation gate。generation stop 关闭 admission、abort 合成 signal、等待调用退出，再 drain effects。手动 dispose 只撤销 publication，已接纳调用与 sibling admission 继续结算。
+`commands()` 为每个 Core root 创建目录。Plugin 或 Part 在默认节点的 `init()` 中绑定单条定义、已归属的子树或带可选前缀的纯规格树。目录发现重名时回滚该批已暂存的成员。命令登记的返回值通过 `Symbol.dispose` 撤回该批。撤回关闭新调用的接纳，已接纳的调用仍由 owner lease 跟踪。代停止时取消在途调用并等待排空，再释放 owner 资源。
 
-`managementCommands()` 由 `/management/commands` 显式安装，官方 preset 选择它。handler 委托 Host 用例，通用 Commands 不加载管理面。
+目录按定义和命令名索引，候选代单独暂存成员表。Core 的同步 `publishCommit` 移除已退出代并发布接纳的代。目录仅在可见描述变化时推进 revision。`snapshot()` 返回按定义和名称排序的冻结描述，`subscribe()` 观察可见变化。
 
-## Carrier publication
+`execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
 
-root catalog 和 carrier exposure 各自显式选择。provider 创建 `createMount<CarrierContext>()`，caller-bound `bind(command, { install, handle? })` 接收 exact `DirectCommand`，固定 provider 和 publication owner generation，把同步 router/SDK registration cleanup 登记到 caller effects。
+## 可信上下文
 
-mount 返回 disposer，保留单一 registry。installer 得到带 `mounted: true` 的 `MountedCommand`；registry handle 和 mounted endpoint 在类型及运行时均不能作为新的 direct definition。`snapshotCommand()` 统一校验描述并取得执行快照，保留原 publication 撤回限制。
+`defineCallContext<T>(name, options)` 在 Core 中定义可信值的键。`key.of(value)` 签发不透明条目。键对值类型保持不变性，同值类型且静态身份不同的键可声明字面量名称。静态命令在调用点检查条目元组，缺项诊断给出上下文属性名。动态调用及 RPC 会话可提交普通数组。运行时按键对象身份验证签发条目，缺项返回 `ContextRequiredError`。[Core 实现](../packages/core/src/internal/call-context.ts)
 
-`toCli()` 在定义侧编译 argv 投影；`createArgvRouter()` 在 bind 时处理发布、冲突和不可信 candidate。carrier 的 `handle(command, candidate, context)` 拥有授权、业务 Context、执行和呈现，整个 callback 在双方 admission 内结算。candidate 为 unknown，由所选 Command 校验；省略 handle 时直接执行原 Command。需要 owner 资源的结果投影也应放在 handle 内，endpoint 返回后的处理已离开该保护范围。
+执行信号合并调用、所属代、`signal(value)` 钩子与截止时间。`bind(value, { signal })` 用最终信号适配入口值。处理函数的上下文字段和 `get(key)` 读取适配后的值。`CommandInvocationEvent` 记录 Plugin 定义和命令名，`get(key)` 读取原入口值，完成事件的 `outcome` 为 `'ok'` 或失败的 `_tag`。
 
-Services 与 kernel 共用内部 Result 校验：合法 Result 保留，未知异常或非法返回监督为 INTERNAL。扩展 Context 的命令只进入对应 carrier，root catalog 要求 common `CommandContext`。
+权限服务用同一 Core 原语定义 `permContext`。其 `mapError` 将执行中的 `PermissionEngineError` 映射为 `DependencyError`。业务方法使用静态 `Perm.Scope` 扩展 `caller`，使用静态 `Perm.Action` 裁决。[权限指南](../docs/plugins/permissions.md) · [发行隔离回归](../packages/rolldown/tests/published-permissions.test.ts)
 
-exposure、principal、permission、confirmation、audit 和 registration lifetime 由宿主拥有。carrier 投影本身不创建 server、model client 或 watcher。CLI 是开发构建工具；在线 command 检查使用 [devconsole](DEV_CONSOLE.md)。
+## 静态业务端点与 SDK
 
-## Cap’n Web 适配
+`defineCommandApi` 组合静态命令定义，每个叶子保留已编译描述和原定义引用。`createCommandEndpoint` 按公开路径生成原生 `RpcTarget`，每一层分组都是一个可释放的能力。会话同时绑定可信上下文和 `allow({ path })`。发现与调用检查同一个完整路径，执行仍经目录核对注册的规格。分组关闭传播到该分支的在途调用。启用摘要检查时，会话首次计算可见清单摘要，计算失败后可在下次调用重试。
 
-`@pluxel/commands/capnweb` 的 `toCapnweb()` 把选定 Command 映射为原生 `RpcTarget` class 的 prototype 方法。每个方法共用 Command 输入校验和执行 Result，出口投影普通 JSON；宿主为实例绑定可信 Context，远程输入不能选择身份、owner 或策略。普通领域能力也可直接使用 `RpcTarget`，会话、认证、授权与清理由安装 target 的宿主负责。
+`commands.json` v4 用非空的 `path` 序列标识叶子。方法摘要覆盖路径、wire schema 和 `requiredContexts`，总摘要按稳定次序汇总方法摘要。独立 CLI 逐段匹配路径，保留离线路径的首词，避免快捷路由在发布状态变化时占用规范前缀。失效的快捷路由退出帮助和派发，原因见 `diagnostics`。MCP 用路径生成工具名并投影自包含 schema，认证与调用由应用的 MCP server 完成。
 
-创建 class 时拒绝客户端 stub 保留方法名和 Cap’n Web 无法保真的静态字段；动态字段由应用避开这些键。出口检查特殊键和实际编码能力，拒绝会丢字段或超深的结果。输入校验发生在传输解码之后，上游已丢弃的字段不在可检查范围内。
+同仓类型从 `CapnwebCommandApi` 与 `CapnwebCommandErrors` 推导。`commandSdk` 用原生 TypeScript 递归生成嵌套声明，并在独立子进程求值指定入口以生成清单。求值超过 15 秒会终止并报告契约入口及可能挂起的副作用或句柄。[SDK 用法](../docs/plugin-development/commands.md#构建客户端-sdk)
 
-原生 `RpcStub` 回归覆盖方法和 Context 隔离，HTTP batch 回归覆盖 wire 调用，serialize/deserialize 覆盖数据往返。HTTP batch 是一次性会话：批次内可并行调用，完成后释放 stub。框架没有独立 Command RPC 发现或模型运行时。
+Cap’n Web 以 RPC 拒绝报告命令失败。已声明的领域错误投影为 `CommandDomainError`，`reason` 取领域标签，`details` 取公开且可编码的 JSON 字段。`CommandRejectedError` 保留自己的标签。`InternalCommandError` 与 `DependencyError` 对外使用通用消息，原因留给服务端诊断。[传输投影](../packages/commands/src/adapters/failure.ts)
 
-## MCP 投影
+## 实现与回归
 
-`@pluxel/commands/mcp` 的 `toMcp()` 只产生选定 Command 的 MCP SDK `Tool` 描述和 `call()`。每次调用显式传入可信 Context，Command 校验输入，成功值转成 JSON 文本，Err 转为 `isError` 并移除本地 cause。
-
-应用选择工具并接到 SDK handler，拥有 server、认证、会话和 transport。需要 generation admission 时，用 caller-bound mount 的 handle 包住调用及输出映射。MCP 和 Cap’n Web peers 均可选；MCP SDK 仅作类型依赖，默认入口与 MCP 入口不加载 Cap’n Web。
-
-## 实现与验证
-
-- `packages/commands/src/schema.ts`、`compile.ts`、`define.ts`：schema、codec、plan、调用校验。
-- 同目录 `snapshot.ts`、`registry.ts`、`argv/`：快照、publication、动态 dispatch 和 argv grammar。
-- `packages/services/src/commands/service.ts`：owner view、mount、双 owner invocation。
-- `packages/commands/src/adapters/{capnweb,mcp}.ts`：协议投影。
-
-publication 回归覆盖缓存 handle、manual dispose/stop 差异、双方撤回和扩展 Context 限制。Cap’n Web 覆盖原生方法、服务端 Context、Result 和 wire 编码；MCP 使用 SDK 原生请求与内存传输检查 Tool/CallToolResult。parser/codec 在 Commands 包内验证。
+| 契约                 | 实现与回归                                                                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 规格、编译与校验     | [声明](../packages/commands/src/pluxel/definition.ts)、[内核](../packages/commands/src/define.ts)、[发布校验](../packages/commands/tests/published.test.ts)                                                                                      |
+| 注册、调用、撤回     | [目录](../packages/commands/src/pluxel/directory.ts)、[Host 回归](../packages/services/tests/services/commands-service.test.ts)、[并发权限](../packages/services/tests/services/command-permissions.test.ts)                                     |
+| 端点、CLI 与 MCP     | [端点](../packages/commands/src/adapters/capnweb.ts)、[Host HTTP batch](../packages/services/tests/services/command-export.test.ts)、[CLI](../packages/cli/tests/command-cli.test.ts)、[清单与 MCP](../packages/commands/tests/manifest.test.ts) |
+| SDK 发行与脚本       | [SDK 构建](../packages/rolldown/src/commands/sdk.ts)、[独立 SDK 消费方](../packages/rolldown/tests/command-sdk.test.ts)、[Vite 与 Node 脚本](../packages/services/tests/installed/commands.smoke.mjs)                                            |
+| 独立 argv 与聊天命令 | [argv](../packages/commands/src/argv/router.ts)、[CLI 用法](../packages/commands/README.md#cli-layout)、[Chimel](../docs/plugin-development/commands.md#向-chimel-机器人提供聊天命令)                                                            |

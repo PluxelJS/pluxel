@@ -1,50 +1,53 @@
-import type { overviewQuery } from './scope.ts'
-export type VaultSnapshot = NonNullable<
-	Extract<
-		NonNullable<ReturnType<typeof overviewQuery.useQuery>['data']>,
-		{ enabled: true }
-	>['state']
->
-export type SecurityBusyKey = 'vault-deploy-generate' | 'vault-deploy-save'
+import type { VaultAdminState } from '@pluxel/core/vault'
 
-export function labelForVaultState(vault: VaultSnapshot): string {
-	if (vault.lastError) return 'error'
-	if (vault.unlocked) return 'unlocked'
-	if (!vault.present) return 'empty'
-	return 'sealed'
+export type VaultUiLocale = 'zh-CN' | 'en'
+
+export function resolveVaultLocale(locale?: string | null): VaultUiLocale {
+	return locale?.toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
 }
 
-export function labelForUnlockSource(source: VaultSnapshot['unlockedBy']): string {
-	if (source === 'host') return 'host'
-	if (source === 'deploy') return 'deploy'
-	return '-'
+export function labelForVaultState(
+	vault: VaultAdminState,
+	locale: VaultUiLocale = 'zh-CN',
+): string {
+	const isEn = locale === 'en'
+	if (vault.backend === 'bindings')
+		return isEn ? 'Deployment bindings (read-only)' : '部署绑定（只读）'
+	if (vault.backend === 'sealed')
+		return vault.unlocked
+			? isEn
+				? 'Unlocked sealed bundle (read-only)'
+				: '已解锁的发布包（只读）'
+			: isEn
+				? 'Sealed bundle locked (read-only)'
+				: '发布包待解锁（只读）'
+	if (vault.unlocked) return isEn ? 'Encrypted Vault unlocked' : '加密 Vault 已解锁'
+	return vault.present
+		? isEn
+			? 'Encrypted Vault locked'
+			: '加密 Vault 待解锁'
+		: isEn
+			? 'Encrypted Vault not initialized'
+			: '加密 Vault 尚未初始化'
 }
 
-export function summarizeInventory(vault: VaultSnapshot) {
-	const namespaces = vault.namespaces ?? []
-	return namespaces.reduce(
-		(acc, row) => {
-			acc.namespaces += 1
-			acc.kv += row.kvKeys
-			acc.blobs += row.blobs
-			return acc
-		},
-		{ namespaces: 0, kv: 0, blobs: 0 },
-	)
+export function labelForUnlockSource(
+	source: VaultAdminState['unlockedBy'],
+	locale: VaultUiLocale = 'zh-CN',
+): string {
+	const isEn = locale === 'en'
+	if (source === 'host') return isEn ? 'Host key' : '宿主密钥'
+	if (source === 'deploy') return isEn ? 'Deploy key' : '部署密钥'
+	return '—'
 }
 
 export function parseRecipientsDraft(input: string): string[] {
-	const seen = new Set<string>()
-	const recipients: string[] = []
-	for (const line of input.split('\n')) {
-		const recipient = line.trim()
-		if (!recipient || seen.has(recipient)) continue
-		seen.add(recipient)
-		recipients.push(recipient)
-	}
-	return recipients
-}
-
-export function formatRecipientsDraft(input: readonly string[]): string {
-	return input.join('\n')
+	return [
+		...new Set(
+			input
+				.split('\n')
+				.map((line) => line.trim())
+				.filter(Boolean),
+		),
+	]
 }

@@ -1,4 +1,4 @@
-import { define, type ArgValues } from 'gunshi'
+import { define, type ArgValues, type Command } from 'gunshi'
 import {
 	scriptRunDefinition,
 	scriptRunArgs,
@@ -11,13 +11,16 @@ import { runScript, getScriptResult, cancelScript, HostClientError } from '../cl
 import { ScriptExecutionError, scriptFailure } from '@pluxel/host/internal/agent/runtime'
 import { parseInput, readBoundedFile } from '../client/dev'
 import { readScriptCredentials } from './credentials'
+import { readHostTarget } from './target'
 import { readReceipt, savePreparedReceipt } from './receipt'
 import { printFailure, printRun, printRunProgress } from './output'
 
 type RunValues = ArgValues<typeof scriptRunArgs>
 type ReceiptValues = ArgValues<typeof scriptReceiptArgs>
 
-export const scriptRunCommand = define({
+export const scriptRunCommand: Command<{ args: typeof scriptRunArgs }> = define<{
+	args: typeof scriptRunArgs
+}>({
 	...scriptRunDefinition,
 	async run(ctx) {
 		try {
@@ -25,15 +28,11 @@ export const scriptRunCommand = define({
 			const values = ctx.values as RunValues
 			if (values.input !== undefined && values['input-file'] !== undefined)
 				throw new ScriptExecutionError('invalid_input', 'Use one of --input and --input-file')
-			const inputFile = values['input-file']
-				? await readBoundedFile(values['input-file'])
-				: undefined
+			const inputFile =
+				values['input-file'] !== undefined ? await readBoundedFile(values['input-file']) : undefined
 			const inputText = inputFile === undefined ? values.input : inputFile.toString('utf8')
 			const result = await runScript({
-				target: {
-					endpoint: values.endpoint,
-					credentials: await readScriptCredentials(values['credentials-file']),
-				},
+				target: await readHostTarget(values),
 				file: values.file,
 				exportName: values.export,
 				input: inputText === undefined ? undefined : parseInput(inputText),
@@ -58,8 +57,8 @@ export const scriptRunCommand = define({
 function receiptCommand(
 	definition: typeof scriptResultDefinition | typeof scriptCancelDefinition,
 	operation: typeof getScriptResult,
-) {
-	return define({
+): Command<{ args: typeof scriptReceiptArgs }> {
+	return define<{ args: typeof scriptReceiptArgs }>({
 		...definition,
 		async run(ctx) {
 			const values = ctx.values as ReceiptValues
@@ -82,5 +81,11 @@ function receiptCommand(
 		},
 	})
 }
-export const scriptResultCommand = receiptCommand(scriptResultDefinition, getScriptResult)
-export const scriptCancelCommand = receiptCommand(scriptCancelDefinition, cancelScript)
+export const scriptResultCommand: Command<{ args: typeof scriptReceiptArgs }> = receiptCommand(
+	scriptResultDefinition,
+	getScriptResult,
+)
+export const scriptCancelCommand: Command<{ args: typeof scriptReceiptArgs }> = receiptCommand(
+	scriptCancelDefinition,
+	cancelScript,
+)

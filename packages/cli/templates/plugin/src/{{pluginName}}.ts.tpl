@@ -1,3 +1,4 @@
+import { CONFIG_SCHEMA } from '@pluxel/core/toolchain'
 import { BasePlugin, Plugin } from '@pluxel/core'
 import * as v from 'valibot'
 
@@ -7,6 +8,7 @@ const MessageConfig = v.object({
 
 @Plugin()
 export class {{className}}Plugin extends BasePlugin {
+	declare static readonly [CONFIG_SCHEMA]: typeof MessageConfig
 	private readonly config = this.configs.use(MessageConfig)
 
 	message(): string {

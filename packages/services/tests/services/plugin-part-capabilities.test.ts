@@ -1,7 +1,7 @@
 import { ElysiaApp } from '@pluxel/services/elysia'
-import { Commands } from '@pluxel/services/commands'
-import { defineCommand, Result } from '@pluxel/commands'
-import { obj } from '@pluxel/commands/typebox'
+import { Commands, defineCommandSpec, definePluginCommands } from '@pluxel/commands/pluxel'
+import { Result } from '@pluxel/core/better-result'
+import { Type } from '@pluxel/commands/typebox'
 import { pluginDefinitionIndexKey } from '@pluxel/core'
 import { createServiceInternalTestHost } from '@pluxel/services/internal/test'
 import { BasePlugin, Plugin, PluginPart } from '@pluxel/core/internal/test'
@@ -25,13 +25,16 @@ class CapabilityPart extends PluginPart<CapabilityOwner> {
 		partElysia = this.ctx.service(ElysiaApp)
 		repeatedPartElysia = this.ctx.service(ElysiaApp)
 		this.ctx.service(Commands).register(
-			defineCommand({
-				name: 'part.capability.read',
-				description: 'Read a value registered by a PluginPart.',
-				input: obj({}),
-				execute: () => Result.ok({ value: 'part' }),
-			}),
+			partSpecs,
+			{
+				read: () => Result.ok({ value: 'part' }),
+				dispose: () => Result.ok(null),
+			},
+			{ prefix: 'part.capability' },
 		)
+		this.ctx.service(Commands).register(capabilityCommands.part.owned, {
+			description: () => Result.ok('owned Part'),
+		})
 		this.ctx.service(ElysiaApp).get('/part-capability', () => 'part-route')
 	}
 }
@@ -45,6 +48,31 @@ class CapabilityOwner extends BasePlugin {
 		ownerElysia = this.ctx.service(ElysiaApp)
 	}
 }
+
+const partSpecs = {
+	read: defineCommandSpec({
+		description: 'Read a value registered by a reusable PluginPart.',
+		input: Type.Object({}),
+		output: Type.Object({ value: Type.String() }),
+	}),
+	dispose: defineCommandSpec({
+		description: 'Use an ordinary command whose name is dispose.',
+		input: Type.Object({}),
+		output: Type.Null(),
+	}),
+}
+const capabilityCommands = definePluginCommands(CapabilityOwner, {
+	part: {
+		capability: partSpecs,
+		owned: {
+			description: defineCommandSpec({
+				description: 'Read a value from a Plugin-owned subtree.',
+				input: Type.Object({}),
+				output: Type.String(),
+			}),
+		},
+	},
+})
 
 const PartConfig = v.object({ size: v.optional(v.number(), 10) })
 const OwnerConfig = v.object({ enabled: v.optional(v.boolean(), true) })
@@ -80,15 +108,23 @@ describe('PluginPart runtime capabilities', () => {
 			expect(() => {
 				;(partCommands as { ctx: unknown }).ctx = host.ctx
 			}).toThrow(TypeError)
-			await expect(host.commands.execute('part.capability.read', {})).resolves.toEqual(
-				Result.ok({ value: 'part' }),
-			)
+			await expect(
+				host.commands.execute(capabilityCommands.part.capability.read, {}),
+			).resolves.toEqual(Result.ok({ value: 'part' }))
 
+			expect(await host.commands.execute(capabilityCommands.part.capability.dispose, {})).toEqual(
+				Result.ok(null),
+			)
+			expect(await host.commands.execute(capabilityCommands.part.owned.description, {})).toEqual(
+				Result.ok('owned Part'),
+			)
 			const mounted = await host.http.fetch(new Request('http://local/part-capability'))
 			expect(await mounted.text()).toBe('part-route')
 
 			await host.commit((change) => change.catalog.remove(CapabilityOwner))
-			expect(host.commands.list().some(({ name }) => name === 'part.capability.read')).toBe(false)
+			expect(
+				host.commands.snapshot().descriptors.some(({ name }) => name === 'part.capability.read'),
+			).toBe(false)
 			const removed = await host.http.fetch(new Request('http://local/part-capability'))
 			expect(removed.status).toBe(404)
 		}

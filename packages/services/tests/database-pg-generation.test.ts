@@ -23,12 +23,12 @@ it('runs generated enum, sequence and foreign key migrations in each owner schem
 	const generate = async (values?: string[]) => {
 		const source = [
 			"import { pgEnum, pgSequence, pgTable, integer, text } from 'drizzle-orm/pg-core'",
-			"import { defineDatabase } from '@pluxel/services/pg'",
+			"import { definePgDatabase } from '@pluxel/services/pg'",
 			values && `export const state = pgEnum('state', ${JSON.stringify(values)})`,
 			values && "export const counter = pgSequence('counter')",
 			"export const parents = pgTable('parents', { id: integer().primaryKey() })",
 			`export const jobs = pgTable('jobs', { id: integer().primaryKey(), parent: integer().references(() => parents.id), title: text().default('public.example'), ${values ? "state: state().notNull().default('open')" : ''} })`,
-			`export const definition = defineDatabase({ schema: { parents, jobs, ${values ? 'state, counter' : ''} } })`,
+			`export const definition = definePgDatabase({ schema: { parents, jobs, ${values ? 'state, counter' : ''} } })`,
 		]
 			.filter(Boolean)
 			.join('\n')

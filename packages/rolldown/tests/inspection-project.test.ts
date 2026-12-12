@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+	findPluginSources,
 	inspectPlugin,
 	listPlugins,
 	inspectFile,
 	inspectProject,
 	type InspectionSection,
-} from '@pluxel/agent-sdk/source'
+} from '@pluxel/agent-sdk'
 
 const roots: string[] = []
 const mailReference = 'package:@fixture/mail::MailPlugin'
@@ -78,10 +79,125 @@ afterEach(async () => {
 })
 
 describe('project inspection public API', () => {
+	it('finds all published declarations in overlapping package and directory targets, including aliases and abstract tokens', async () => {
+		const { root, packageRoot } = await fixture()
+		const source = join(packageRoot, 'src')
+		await mkdir(join(source, 'backends'))
+		await writeFile(join(source, 'index.ts'), "export * from './backends/providers'")
+		const providers = join(source, 'backends/providers.ts')
+		await writeFile(
+			providers,
+			[
+				"import { BasePlugin, Plugin } from '@pluxel/core'",
+				'export abstract class Backend extends BasePlugin {}',
+				'@Plugin() class InternalName extends BasePlugin {}',
+				'export { InternalName as PublicProvider }',
+				...Array.from(
+					{ length: 51 },
+					(_, i) => `@Plugin() export class Extra${i} extends BasePlugin {}`,
+				),
+				"throw new Error('SOURCE_MUST_NOT_EXECUTE')",
+			].join('\n'),
+		)
+		await mkdir(join(packageRoot, 'tests'))
+		await writeFile(
+			join(packageRoot, 'tests/private.ts'),
+			"import { Plugin, BasePlugin } from '@pluxel/core'; @Plugin() class TestOnly extends BasePlugin {}",
+		)
+		const targets = ['@fixture/mail', './plugins/mail/src/backends', './plugins']
+		const pending = findPluginSources(targets, { root })
+		targets.fill('@fixture/missing')
+		const plugins = await pending
+		expect(plugins).toHaveLength(53)
+		const backend = plugins[0]!
+		expect(backend).toMatchObject({ kind: 'abstract', exportName: 'Backend', nodeAddress: null })
+		const provider = plugins.at(-1)!
+		expect(provider).toMatchObject({
+			kind: 'plugin',
+			className: 'InternalName',
+			reference: 'package:@fixture/mail::PublicProvider',
+			declaration: { file: providers, start: { line: 3 } },
+			nodeAddress: { variant: 'default', definition: provider.definition },
+		})
+		const resolved = await inspectPlugin(provider.definition, { root })
+		expect(resolved.data.summary).toEqual(provider)
+		expect(await findPluginSources(['./plugins/mail/tests'], { root })).toEqual([])
+		expect(await findPluginSources(['./plugins/mail/src/backends'], { root })).toEqual(plugins)
+		// A previously discovered declaration can move while its canonical package name stays the same.
+		await writeFile(
+			join(source, 'index.ts'),
+			`import { Plugin, BasePlugin } from '@pluxel/core'; @Plugin() export class PublicProvider extends BasePlugin {}`,
+		)
+		await expect(inspectPlugin(provider, { root })).rejects.toMatchObject({
+			code: 'source_changed',
+		})
+		await expect(findPluginSources(['./missing'], { root })).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
+		await expect(
+			findPluginSources(['./plugins/mail/src/index.ts'], { root }),
+		).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
+		await expect(findPluginSources(['@fixture/missing'], { root })).rejects.toMatchObject({
+			code: 'package_not_found',
+		})
+		await writeFile(
+			join(packageRoot, 'package.json'),
+			JSON.stringify({ name: '@fixture/mail', exports: { '.': './dist/index.js' } }),
+		)
+		await expect(findPluginSources(['@fixture/mail'], { root })).rejects.toMatchObject({
+			code: 'analysis_unavailable',
+			context: { file: join(packageRoot, 'package.json') },
+		})
+	})
+
+	it('discovers multiple named packages in one paged query and preserves an explicit empty selection', async () => {
+		const { root } = await fixture()
+		const directory = join(root, 'plugins', 'alerts')
+		await mkdir(directory)
+		await writeFile(
+			join(directory, 'package.json'),
+			JSON.stringify({
+				name: '@fixture/alerts',
+				exports: { '.': { '@pluxel/source': './index.ts', default: './dist/index.js' } },
+			}),
+		)
+		await writeFile(
+			join(directory, 'index.ts'),
+			`
+import { BasePlugin, Plugin } from '@pluxel/core'
+@Plugin() export class AlertPlugin extends BasePlugin {}
+`,
+		)
+		const packages = ['@fixture/mail', '@fixture/alerts']
+		const firstPage = await listPlugins({ root, packages, limit: 2 })
+		const first = available(firstPage.data)
+		expect(first.items.map((item) => item.reference)).toEqual([
+			'package:@fixture/alerts::AlertPlugin',
+			mailReference,
+		])
+		expect(first.nextCursor).toBeTypeOf('string')
+		const lastPage = await listPlugins({
+			root,
+			packages: [...packages.toReversed(), packages[0]!],
+			limit: 2,
+			cursor: first.nextCursor!,
+		})
+		const rest = available(lastPage.data)
+		expect(rest.items.map((item) => item.reference)).toEqual(['package:@fixture/mail::OtherPlugin'])
+		expect(rest.nextCursor).toBeNull()
+		const empty = await listPlugins({ root, packages: [] })
+		expect(available(empty.data).items).toEqual([])
+		await expect(listPlugins({ root, packages: ['../alerts'] })).rejects.toMatchObject({
+			code: 'invalid_input',
+		})
+	})
+
 	it('lists package Plugins and locates repeated Part config without executing project code', async () => {
 		const { root, packageRoot } = await fixture()
 		const context = { root }
-		const listResult = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const listResult = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		const list = available(listResult.data)
 		expect(list.items.map((item) => item.exportName).sort()).toEqual(['MailPlugin', 'OtherPlugin'])
 		expect(list.nextCursor).toBeNull()
@@ -180,12 +296,12 @@ describe('project inspection public API', () => {
 		const { root, packageRoot } = await fixture()
 		const context = { root }
 		const before = await inspectPlugin(mailReference, { ...context, include: ['config'] })
-		const firstResult = await listPlugins({ ...context, packageName: '@fixture/mail', limit: 1 })
+		const firstResult = await listPlugins({ ...context, packages: ['@fixture/mail'], limit: 1 })
 		const first = available(firstResult.data)
 		expect(first.nextCursor).not.toBeNull()
 		const nextResult = await listPlugins({
 			...context,
-			packageName: '@fixture/mail',
+			packages: ['@fixture/mail'],
 			limit: 1,
 			cursor: first.nextCursor!,
 		})
@@ -204,12 +320,12 @@ describe('project inspection public API', () => {
 		await expect(
 			listPlugins({
 				...context,
-				packageName: '@fixture/mail',
+				packages: ['@fixture/mail'],
 				limit: 1,
 				cursor: first.nextCursor!,
 			}),
 		).rejects.toMatchObject({ code: 'cursor_stale' })
-		const renamed = await listPlugins({ ...context, packageName: '@fixture/mail' })
+		const renamed = await listPlugins({ ...context, packages: ['@fixture/mail'] })
 		expect(available(renamed.data).items.map((item) => item.exportName)).toEqual(['RenamedPlugin'])
 		expect(before.data.summary.exportName).toBe('MailPlugin')
 	})
@@ -236,9 +352,9 @@ describe('project inspection public API', () => {
 	it('captures query inputs before file IO so later caller edits cannot alter validation or scope', async () => {
 		const { root } = await fixture()
 		const context = { root }
-		const options = { packageName: '@fixture/mail', limit: 1 }
+		const options = { packages: ['@fixture/mail'], limit: 1 }
 		const pending = listPlugins({ ...context, ...options })
-		options.packageName = '@fixture/missing'
+		options.packages[0] = '@fixture/missing'
 		options.limit = 201
 		const result = await pending
 		expect(available(result.data).items).toHaveLength(1)

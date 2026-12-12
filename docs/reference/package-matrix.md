@@ -16,14 +16,14 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 | `@pluxel/context`                | 独立宿主的上下文能力组合与惰性初始化内核               | [组合 Context host](./context-hosts.md)                      |
 | `@pluxel/services`               | 官方服务组合与单项服务（HTTP、命令与管理端点）         | [组合 Host 服务](../host/services.md)                        |
 | `@pluxel/workbench`              | 控制台 Content、View 与 Attachment 定义及前端 SDK      | [工作台视图](../workbench/view.md)                           |
-| `@pluxel/agent-sdk`              | Agent 源码查询、进程内操作、外部客户端与官方终端适配   | [Agent SDK](../development/agent-sdk.md)                     |
+| `@pluxel/agent-sdk`              | 插件与 schema 定位、部署 YAML 编辑、Host 脚本和客户端  | [Agent SDK](../development/agent-sdk.md)                     |
 | `@pluxel/host`                   | 宿主应用装配、静态/动态来源加载与运行策略              | [配置插件宿主](../host/configuration.md)                     |
 | `@pluxel/host-vite`              | 基于 Vite 的开发与生产运行支持、热更新与控制台驱动     | [CLI 与工具链](../development/tooling.md)                    |
 | `@pluxel/cli`                    | 项目管理、脚手架、编译构建、发行物打包与工作区治理工具 | [CLI 与工具链](../development/tooling.md)                    |
 | `@pluxel/rolldown`               | 插件构建编译器、语义降阶转换器与源码静态分析接口       | [开发和发布插件包](../development/plugin-package.md)         |
 | `@pluxel/test`                   | 隔离测试宿主、Vitest 预设与测试夹具                    | [插件测试](../plugin-development/testing.md)                 |
 | `@pluxel/async`                  | 异步任务编排、并发池限制与重试工具库                   | [Async 异步工具](../plugin-development/async.md)             |
-| `@pluxel/commands`               | 命令系统声明、参数校验与 Cap'n Web / MCP 协议投影      | [Commands 命令](../plugin-development/commands.md)           |
+| `@pluxel/commands`               | 命令定义与校验、CLI 参数布局、具名 Cap’n Web 契约包    | [Commands 命令](../plugin-development/commands.md)           |
 | `valibot-form`                   | 基于 Valibot 的表单元数据抽象与 Web 渲染适配器         | [Valibot 配置表单](../workbench/valibot-form.mdx)            |
 | `@pluxel/plugin-auth`            | Workbench 与管理 API 鉴权服务插件                      | [Management 认证](../plugins/auth.md)                        |
 | `@pluxel/plugin-playwright`      | 外部 CDP / Playwright 浏览器自动化连接插件             | [浏览器连接](../plugins/browser.md)                          |
@@ -39,16 +39,21 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 为了保持打包体积最小化，部分复杂能力包采用了按需子路径导出：
 
 - **`@pluxel/services`**：
+  - `@pluxel/commands/pluxel` 提供 Host 命令目录，按插件定义与成员名登记和执行。[发布业务命令](../plugin-development/commands.md#在-host-发布业务命令)
+  - `@pluxel/services/permissions` 提供独立于命令层的 Host 权限决策服务（`permissions()`、`Perm`、`PermissionEngine`、`permContext`）。[权限体系](../plugins/permissions.md)
   - `@pluxel/services/elysia`：HTTP 路由与服务装配；
-  - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `postgres(driver)` 安装器。
+  - `@pluxel/services/pg` 提供 PostgreSQL schema 定义、`Pg` 服务与 `pg(driver)` 安装器。
   - `@pluxel/services/sqlite` 提供 SQLite schema 定义、`Sqlite` 服务与 `sqlite(driver)` 安装器。[数据库装配](../host/configuration.md#数据库服务后端选择)
-  - `@pluxel/services/management`：管理端点与客户端会话；
+  - `@pluxel/services/management` 与 `@pluxel/services/management/endpoint`：管理服务安装、端点暴露与客户端会话；
   - `@pluxel/services/preset`：常用基础服务的一站式集成预设。
 - **脚本执行**：`@pluxel/agent-sdk/host` 提供 Node/Vite 共用的 Script SDK、Context 与实例借用，`@pluxel/host-vite` 负责 Vite 项目装载，`@pluxel/rolldown/scripts` 提供作者侧编译；见[自动化脚本](../development/scripts.md)。
 - **`@pluxel/core`**：
+  - `@pluxel/core/store`：原生 TanStack Store 导出（`Store`、`batch`、`createStore`），配合 `ctx.state`；
+  - `@pluxel/core/vault`：内置加密/密封 Vault 凭据类型、`VaultError` 与发布封包工具；
   - `@pluxel/core/fs`：文件系统抽象与存储后端；
-  - `@pluxel/core/better-result`：标准类型化 Result 错误处理库；
-  - `@pluxel/core/logging`：日志捕获与流式游标查询。
+  - `@pluxel/core/better-result`：标准类型化 Result 错误处理库与 `ForbiddenError`；
+  - `@pluxel/core/logging`：日志捕获与流式游标查询；
+  - `@pluxel/core/plugin-targets`：插件目标平台（`node` / `embedded` / `cloudflare`）契约与校验。
 
 <span id="workspace-only-能力"></span>
 

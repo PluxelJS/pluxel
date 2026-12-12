@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 import type { PluginNodeAddress } from '@pluxel/core'
+import type { WorkbenchEntryLink } from '@pluxel/workbench'
 import type {
 	WorkbenchContentLayoutEntry,
 	WorkbenchLayout,
 	WorkbenchLayoutEntry,
-	WorkbenchEntryLink,
 } from '@pluxel/workbench/client'
 import { Workbench } from '@worksplit/react'
 import { act } from 'react'
@@ -252,9 +252,10 @@ describe('user sidebar shortcuts in the native workspace snapshot', () => {
 			'button[aria-label="固定到侧栏 Marketplace"]',
 		)!
 		expect(pin).not.toBeNull()
-		const config = pin.nextElementSibling!
-		expect(config.getAttribute('aria-label')).toBe('打开插件配置 MarketPlugin')
-		expect(config.nextElementSibling?.getAttribute('aria-label')).toBe('Marketplace')
+		expect(pin.previousElementSibling?.getAttribute('aria-label')).toBe('Marketplace')
+		const newTab = pin.nextElementSibling!
+		expect(newTab.getAttribute('aria-label')).toBe('在新标签页打开 Marketplace')
+		expect(newTab.nextElementSibling?.getAttribute('aria-label')).toBe('打开插件配置 MarketPlugin')
 		await act(async () => pin.click())
 		expect(session.sidebarShortcuts()).toEqual([market])
 		expect(apps?.nextElementSibling?.getAttribute('aria-label')).toBe('Marketplace')
@@ -266,8 +267,10 @@ describe('user sidebar shortcuts in the native workspace snapshot', () => {
 		const remove = pinned.querySelector<HTMLButtonElement>(
 			'button[aria-label="取消侧栏固定 Marketplace"]',
 		)!
-		expect(remove.previousElementSibling?.getAttribute('aria-label')).toBe('排序 Marketplace')
-		expect(remove.nextElementSibling?.getAttribute('aria-label')).toBe('Marketplace')
+		expect(remove.previousElementSibling?.getAttribute('aria-label')).toBe('Marketplace')
+		expect(remove.previousElementSibling?.previousElementSibling?.getAttribute('aria-label')).toBe(
+			'排序 Marketplace',
+		)
 		expect(container.querySelector('[role="dialog"]')).toBeNull()
 		await act(async () => remove.click())
 		expect(session.sidebarShortcuts()).toEqual([])
@@ -308,7 +311,12 @@ describe('sidebar shortcut resolution against current committed publications', (
 		})
 		expect(
 			resolve({ ...eastAccount, location: '/accounts/alice?view=events#latest' }, [entry]),
-		).toEqual({ label: 'Account', href: '/accounts/alice?view=events#latest' })
+		).toEqual({
+			label: 'Account',
+			ownerName: 'AccountsPlugin',
+			kind: 'route',
+			href: '/accounts/alice?view=events#latest',
+		})
 	})
 
 	it.each([undefined, '/accounts/:id', '/different/alice'])(

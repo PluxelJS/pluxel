@@ -86,7 +86,7 @@ describe('native market static assets', () => {
 		const missing = await fetch(`${origin}/v1/unknown`, { headers: { Accept: 'text/html' } })
 		expect(missing.status).toBe(404)
 		expect(missing.headers.get('Content-Type')).toContain('application/problem+json')
-		expect(await missing.json()).toMatchObject({ code: 'not-found' })
+		expect(await missing.json()).toMatchObject({ code: 'not_found' })
 		const admin = await fetch(`${origin}/admin`, { method: 'POST' })
 		expect(admin.status).toBe(401)
 		expect(await admin.json()).toMatchObject({ code: 'unauthorized' })

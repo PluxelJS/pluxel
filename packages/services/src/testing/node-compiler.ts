@@ -14,7 +14,7 @@ export async function attachTestNodeCompiler(ctx: Context): Promise<AsyncDisposa
 	await using resources = new AsyncDisposableStack()
 	const cacheDir = await mkdtemp(join(tmpdir(), 'pluxel-test-node-'))
 	resources.defer(() => rm(cacheDir, { recursive: true, force: true }))
-	const { attachNodeArtifactCompiler } = await import('../development/node')
+	const { attachNodeArtifactCompiler } = await import('../node')
 	const compiler = attachNodeArtifactCompiler(ctx, { cacheDir, watch: false })
 	resources.defer(() => compiler.dispose())
 	return resources.move()

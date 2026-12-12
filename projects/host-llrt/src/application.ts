@@ -5,9 +5,9 @@ import {
 } from '@pluxel-example/host-targets-plugins/probe'
 import { createScriptScope, ScriptError } from '@pluxel/agent-sdk/host'
 import { formatPluginNodeReference, parsePluginNodeReference } from '@pluxel/core'
-import { readPluginLogIdentity } from '@pluxel/core/logger'
+import { readPluginLogIdentity } from '@pluxel/core/logging/internal'
 import { defineHostService, installScopeService, type HostService } from '@pluxel/host/application'
-import { startHost } from '@pluxel/host/embedded'
+import { portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
 
 const ticketAddress = parsePluginNodeReference('package:@pluxel-example/host-llrt::TicketDesk')
 const runtime = crypto.randomUUID()
@@ -24,7 +24,7 @@ export async function run(
 	const plugins = [...probePlugins(sourceUrl)]
 	const services: HostService[] = []
 	if (ticket) {
-		plugins.push({ plugin: ticket.TicketDesk, autoStart: true })
+		plugins.push(portablePlugin(ticket.TicketDesk, { autoStart: true }))
 		services.push(
 			defineHostService({
 				name: 'Rust ticket printer',
@@ -33,7 +33,7 @@ export async function run(
 		)
 	}
 	let logOwner: string | undefined
-	await using host = await startHost(
+	await using host = await startEmbeddedHost(
 		() => ({
 			plugins,
 			services,

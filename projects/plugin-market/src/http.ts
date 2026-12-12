@@ -53,7 +53,7 @@ export async function json(
 	const body = new TextEncoder().encode(JSON.stringify(value))
 	if (snapshotByteLimit !== undefined && body.byteLength > snapshotByteLimit)
 		throw new MarketError(
-			'snapshot-too-large',
+			'snapshot_too_large',
 			'The public catalog exceeds the snapshot size limit',
 			503,
 		)

@@ -9,7 +9,7 @@ import {
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { expect, it, vi } from 'vitest'
 import { createPluginCatalogSnapshot } from '../../src/catalog'
-import { createHost } from '../../src/index'
+import { plugin, createHost } from '../../src/index'
 import { createScriptScope } from '../../src/agent-runtime'
 import {
 	captureScriptPluginListOptions,
@@ -59,7 +59,7 @@ function fixture(forkCount = 3) {
 				} as unknown as ConcretePluginDefinitionCandidate,
 			})),
 		),
-		runtimeStateRevision: 1,
+		policyRevision: 1,
 		appliedNodes: new Map(),
 		state: {
 			autoStart: [node(rootDefinition, 'orphan')],
@@ -169,7 +169,7 @@ it('continues detached cursors without caching status, and rejects changed owner
 	expect(current.nodes[0]).toMatchObject({ address: selected, lifecycleState: 'running' })
 	for (const [nextOwner, view, options] of [
 		[{}, initial, {}],
-		[owner, { ...initial, runtimeStateRevision: 2 }, {}],
+		[owner, { ...initial, policyRevision: 2 }, {}],
 		[owner, { ...initial, catalog: { ...initial.catalog, revision: 2 } }, {}],
 		[owner, initial, { definition: rootDefinition }],
 		[owner, initial, { packageName: '@fixture/discovery' }],
@@ -274,19 +274,13 @@ class Discoverable extends BasePlugin {}
 it('captures caller-owned filters before admission and rejects the original invalid query asynchronously', async () => {
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: Discoverable,
+			plugin(Discoverable, {
 				forks: {
 					east: {},
 				},
-			},
+			}),
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	await host.start()
 	await using scope = createScriptScope({ ctx: host.ctx })
@@ -320,19 +314,13 @@ it('captures caller-owned filters before admission and rejects the original inva
 it('paginates across script scopes on one real Host and feeds discovered addresses directly to selection', async () => {
 	await using host = await createHost({
 		plugins: [
-			{
-				plugin: Discoverable,
+			plugin(Discoverable, {
 				forks: {
 					east: {},
 				},
-			},
+			}),
 		],
-		policy: {
-			document: false,
-		},
-		config: {
-			document: false,
-		},
+		document: false,
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })

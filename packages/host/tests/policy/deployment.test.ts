@@ -1,7 +1,7 @@
 import { BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { lowerTestReplacement } from '@pluxel/test/unsafe'
 import { expect, it } from 'vitest'
-import { createHost, defineHostService } from '../../src/index'
+import { plugin, createHost, defineHostService } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
 
 let drainArchive: (() => Promise<void>) | undefined
@@ -35,10 +35,9 @@ it('carries startup choices to the next Host while session Stop stays local', as
 	const disk = createDocumentStorage()
 	const address = Archive.nodeAddress()
 	const options = {
-		plugins: [{ plugin: Archive }],
-		config: { document: false as const },
+		plugins: [plugin(Archive)],
+		document: { storage: () => disk },
 		policy: {
-			document: { storage: () => disk },
 			execution: { startConcurrency: 1 },
 			modes: { startConcurrency: 'saved-first' as const },
 		},
@@ -94,8 +93,8 @@ it('carries startup choices to the next Host while session Stop stays local', as
 it('allows saving a shadowed choice but rejects an action that promises to change effective policy', async () => {
 	const address = Archive.nodeAddress()
 	await using host = await createHost({
-		plugins: [{ plugin: Archive, autoStart: false, policyMode: 'declared-first' }],
-		policy: { document: false },
+		plugins: [plugin(Archive, { autoStart: false, policyMode: 'declared-first' })],
+		document: false,
 	})
 	await host.start()
 	const choice = { node: address, autoStart: true }
@@ -126,18 +125,15 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	const disk = createDocumentStorage()
 	destinations.length = 0
 	await using host = await createHost({
-		plugins: [
-			{ plugin: Reports, autoStart: true },
-			{ plugin: Archive, forks: { regional: {} } },
-		],
-		policy: { document: { storage: () => disk } },
+		plugins: [plugin(Reports, { autoStart: true }), plugin(Archive, { forks: { regional: {} } })],
+		document: { storage: () => disk },
 	})
 	await host.start()
-	expect(await disk.getText('state.json')).toBeUndefined()
+	expect(await disk.getText('pluxel.yaml')).toBeUndefined()
 	await expect(host.setDependencyOverride(consumer, requirement, provider)).resolves.toMatchObject({
 		writtenFields: ['dependencyOverrides'],
 	})
-	const saved = await disk.getText('state.json')
+	const saved = await disk.getText('pluxel.yaml')
 	expect(destinations).toEqual(['default', 'regional'])
 	await host.updateCatalog([Reports])
 	await expect(host.status()).resolves.toMatchObject({
@@ -151,14 +147,12 @@ it('keeps a stored fork selection through removal and reappearance of its provid
 	})
 	await expect(host.policy.get()).resolves.toMatchObject({
 		managedInput: {
-			dependencyOverrides: [
-				{ consumerAddress: consumer, requirementAddress: requirement, providerAddress: provider },
-			],
+			dependencyOverrides: [{ consumer: consumer, requirement: requirement, provider: provider }],
 		},
 	})
 	await host.updateCatalog([Reports, Archive])
 	expect(destinations).toEqual(['default', 'regional', 'regional'])
-	expect(await disk.getText('state.json')).toBe(saved)
+	expect(await disk.getText('pluxel.yaml')).toBe(saved)
 })
 
 export abstract class Mailbox extends BasePlugin {
@@ -197,18 +191,14 @@ it.each([false, true])(
 		const disk = createDocumentStorage()
 		mailboxUsed.length = 0
 		await using host = await createHost({
-			plugins: [
-				{ plugin: WestMailbox },
-				{ plugin: Digest, autoStart: true },
-				{ plugin: EastMailbox },
-			],
-			policy: { document: { storage: () => disk, readOnly } },
+			plugins: [plugin(WestMailbox), plugin(Digest, { autoStart: true }), plugin(EastMailbox)],
+			document: { storage: () => disk, readOnly },
 		})
 		await host.start()
 		expect(mailboxUsed).toEqual(['east'])
 		await host.updateCatalog([Digest, WestMailbox])
 		expect(mailboxUsed).toEqual(['east', 'west'])
-		expect(await disk.getText('state.json')).toBeUndefined()
+		expect(await disk.getText('pluxel.yaml')).toBeUndefined()
 	},
 )
 
@@ -216,8 +206,8 @@ it('rechecks a queued startup choice and fork request after their catalog entry 
 	const entered = Promise.withResolvers<void>()
 	const release = Promise.withResolvers<void>()
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
-		policy: { document: false },
+		plugins: [plugin(Archive)],
+		document: false,
 	})
 	const address = Archive.nodeAddress()
 	drainArchive = async () => {
@@ -248,8 +238,8 @@ it('protects referenced fork metadata and serializes later overrides behind its 
 	const release = Promise.withResolvers<void>()
 	let cleanups = 0
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }, { plugin: Reports }],
-		policy: { document: false },
+		plugins: [plugin(Archive), plugin(Reports)],
+		document: false,
 		services: [
 			defineHostService({
 				name: 'fork-metadata',
@@ -292,8 +282,8 @@ it('rejects a replacement that would invalidate a saved fork and leaves it start
 	const fork = Archive.nodeAddress('existing')
 	const Next = lowerTestReplacement(Archive, class extends Archive {})
 	await using host = await createHost({
-		plugins: [{ plugin: Archive }],
-		policy: { document: false },
+		plugins: [plugin(Archive)],
+		document: false,
 	})
 	await expect(host.forks.ensure(fork)).resolves.toMatchObject({ ok: true })
 	await expect(host.updateCatalog([Next])).rejects.toMatchObject({ code: 'graph_rejected' })

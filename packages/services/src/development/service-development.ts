@@ -42,8 +42,8 @@ export function serviceDevelopment(): PluginOption[] {
 		}),
 		attachment(ElysiaRuntimeRef, 'pluxel:elysia', async () => {
 			if (!http) {
-				const { elysiaDevelopment } = await import('./elysia')
-				http = elysiaDevelopment()
+				const { elysiaViteServer } = await import('./elysia')
+				http = elysiaViteServer()
 			}
 			return http
 		}),

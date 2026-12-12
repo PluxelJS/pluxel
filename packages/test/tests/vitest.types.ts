@@ -2,7 +2,7 @@ import { definePluxelVitestConfig, type PluxelVitestConfig } from '@pluxel/test/
 
 const vitestConfig = {
 	test: { include: ['tests/**/*.test.ts'], passWithNoTests: false },
-	pluxel: { include: ['src/**/*.ts', 'tests/**/*.ts'] },
+	pluxel: { include: ['src/**/*.ts', 'tests/**/*.ts'], target: 'cloudflare', database: false },
 } satisfies PluxelVitestConfig
 
 definePluxelVitestConfig(vitestConfig)

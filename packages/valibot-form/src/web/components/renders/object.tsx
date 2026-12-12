@@ -1,13 +1,13 @@
 import { ActionIcon, Card, Collapse, Group, Stack, Text } from '@mantine/core'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import type { FieldNode, ObjectFieldNode } from '../../../core/fields'
 import { useFieldRenderer } from '../internal/fieldRendererContext'
 import { alignToCss, resolveFieldSpan } from '../internal/layout'
 import { planFieldSections } from '../internal/fieldPlanner'
 import { joinErrorMessages, normalizeErrorMessages, type RendererProps } from './types'
 
-export function ObjectField(props: RendererProps) {
+export function ObjectField(props: RendererProps): ReactElement {
 	const { node, errors, inputProps } = props
 	const info = node as ObjectFieldNode
 	const renderFieldNode = useFieldRenderer()

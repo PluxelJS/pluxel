@@ -201,20 +201,20 @@ Object.defineProperty(ContextImpl.prototype, 'constructor', {
 Object.freeze(ContextImpl.prototype)
 
 export class ContextServiceMissingError extends Error {
-	readonly code = 'CONTEXT_SERVICE_MISSING'
+	override readonly name = 'ContextServiceMissingError'
+	readonly code = 'context_service_missing'
 	constructor(
 		readonly service: string,
 		readonly host: string,
 	) {
 		super(`[pluxel/context] Context host ${host} does not install ${service}`)
-		this.name = 'ContextServiceMissingError'
 	}
 }
 export class ContextServiceAccessError extends Error {
-	readonly code = 'CONTEXT_SERVICE_ACCESS_DENIED'
+	override readonly name = 'ContextServiceAccessError'
+	readonly code = 'context_service_access_denied'
 	constructor(readonly service: string) {
 		super(`[pluxel/context] Service ${service} is not available through service() in this Context`)
-		this.name = 'ContextServiceAccessError'
 	}
 }
 
@@ -440,7 +440,7 @@ export function bindServiceIdentity(definition: AnyDefinition, key: string): voi
 	const classReference = CLASS_REFERENCES.get(definition)
 	if (classReference) CLASS_REFERENCES.set(definition, Object.freeze({ ...classReference, key }))
 }
-export function createServiceReference<T, A extends ServiceAccess>(
+export function createServiceDefinition<T, A extends ServiceAccess>(
 	key: string,
 	access: A,
 ): ServiceDefinition<T, A> {

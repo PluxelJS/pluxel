@@ -1,6 +1,7 @@
-import { isRecord } from '../core/fieldInput'
-import type { FieldNode } from '../core/fields'
-import { fieldName } from './components/internal/fieldPath'
+import { readSecretDraft, secretDraftAction } from './components/internal/secretDraft'
+import { isRecord, matchingUnionBranches } from '../core/fieldInput'
+import { fieldContains, type FieldNode } from '../core/fields'
+import { fieldName, readPath } from './components/internal/fieldPath'
 import {
 	hasProtectedValue,
 	hasUnsupportedField,
@@ -14,6 +15,7 @@ export function buildEditableConfigPatch(
 	fields: readonly FieldNode[],
 	candidate: ConfigInput,
 	current: ConfigInput,
+	effective?: ConfigInput,
 ): { set?: Record<string, unknown>; remove?: string[][] } {
 	const set: Record<string, unknown> = {}
 	const remove: string[][] = []
@@ -34,10 +36,85 @@ export function buildEditableConfigPatch(
 			const value = own(next, name)
 			if (Object.is(value, before)) continue
 			const path = [...parent, name]
+			if (node.kind === 'secret') {
+				const draft = readSecretDraft(value)
+				if (draft && secretDraftAction(draft) === 'remove') remove.push(path)
+				else if (draft && 'value' in draft) {
+					write(set, path, draft.value)
+					remaining.add(name)
+				}
+				continue
+			}
+			if (
+				node.kind === 'record' &&
+				node.value &&
+				isRecord(value) &&
+				fieldContains(node.value, (field) => field.kind === 'secret')
+			) {
+				const prevRecord = isRecord(before) ? before : {}
+				const keys = new Set([...Object.keys(value), ...Object.keys(prevRecord)])
+				const entries: FieldNode[] = []
+				for (const key of keys) {
+					if (Object.hasOwn(value, key)) entries.push({ ...node.value!, name: key })
+					else remove.push([...path, key])
+				}
+				visit(entries, value, prevRecord, path)
+				if (
+					Object.keys(value).length === 0 &&
+					Object.keys(prevRecord).length === 0 &&
+					!isRecord(before)
+				)
+					write(set, path, {})
+				for (const key of Object.keys(value)) {
+					if (
+						!Object.hasOwn(prevRecord, key) &&
+						isRecord(value[key]) &&
+						Object.keys(value[key]).length === 0
+					)
+						write(set, [...path, key], {})
+				}
+				remaining.add(name)
+				continue
+			}
+			if (
+				node.kind === 'union' &&
+				isRecord(value) &&
+				fieldContains(node, (field) => field.kind === 'secret')
+			) {
+				const key = node.discriminator
+				const inherited = key === undefined ? undefined : readPath(effective, path)
+				const hasSelection = key !== undefined && Object.hasOwn(value, key)
+				const selected =
+					key !== undefined && !hasSelection && isRecord(inherited)
+						? { ...value, [key]: inherited[key] }
+						: value
+				const branch = matchingUnionBranches(node, selected)[0]
+				const nextFields = branch && [...node.sharedFields, ...branch.fields]
+				if (nextFields && !nextFields.some(({ replaceValue }) => replaceValue)) {
+					const prevUnion = isRecord(before) ? before : {}
+					const changedBranch = hasSelection && !Object.is(prevUnion[key], value[key])
+					if (changedBranch) {
+						for (const field of Object.keys(prevUnion))
+							if (!Object.hasOwn(value, field)) remove.push([...path, field])
+						write(set, [...path, key], value[key])
+					}
+					const unionFields: FieldNode[] = []
+					for (const { key: fieldKey, node: child } of nextFields)
+						unionFields.push({ ...child, name: fieldKey })
+					visit(unionFields, value, changedBranch ? {} : prevUnion, path)
+					remaining.add(name)
+					continue
+				}
+			}
 			if (node.kind === 'object') {
 				if (isRecord(value)) {
 					const count = visit(node.fields, value, isRecord(before) ? before : {}, path)
-					if (count === 0 && (!isRecord(before) || Object.keys(before).length > 0))
+					if (
+						count === 0 &&
+						(!isRecord(before) || Object.keys(before).length > 0) &&
+						(Object.keys(value).length === 0 ||
+							!fieldContains(node, (field) => field.kind === 'secret'))
+					)
 						write(set, path, {})
 					remaining.add(name)
 					continue

@@ -131,11 +131,11 @@ it('drains a generation rejected by the host finalizer and blocks its required c
 	const summary = await host.commitAllowFail()
 
 	assertPluginLifecycleIssue(summary, Provider, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'finalization failed',
 	})
 	assertPluginLifecycleIssue(summary, Required, {
-		kind: 'dependency-blocked',
+		kind: 'dependency_blocked',
 		blockedBy: Provider,
 	})
 	expect(host.get(Provider)).toBeUndefined()
@@ -163,7 +163,7 @@ it('aborts a timed-out host finalizer without publishing a running generation', 
 	host.add(Peer)
 	try {
 		const failed = await host.commitAllowFail()
-		assertPluginLifecycleIssue(failed, Peer, { kind: 'start-failed', message: 'start timeout' })
+		assertPluginLifecycleIssue(failed, Peer, { kind: 'start_failed', message: 'start timeout' })
 		expect(signal?.aborted).toBe(true)
 		expect(started).toHaveBeenCalledExactlyOnceWith([])
 		expect(host.get(Peer)).toBeUndefined()
@@ -217,11 +217,11 @@ it('withdraws a provider rejected by host settlement and republishes its optiona
 	host.add([Optional, Required, Provider])
 	const summary = await host.commitAllowFail()
 	assertPluginLifecycleIssue(summary, Provider, {
-		kind: 'start-failed',
+		kind: 'start_failed',
 		message: 'route collision',
 	})
 	assertPluginLifecycleIssue(summary, Required, {
-		kind: 'dependency-blocked',
+		kind: 'dependency_blocked',
 		blockedBy: Provider,
 	})
 	expect(host.get(Provider)).toBeUndefined()

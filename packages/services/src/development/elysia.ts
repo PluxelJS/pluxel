@@ -22,7 +22,7 @@ import {
 const WorkbenchHostRef = defineServiceRef<WorkbenchHost>()
 
 /** Borrow Vite's listener for the explicitly installed HTTP service. */
-export function elysiaDevelopment(): Plugin<HostVitePluginApi> {
+export function elysiaViteServer(): Plugin<HostVitePluginApi> {
 	let active:
 		| { http: ElysiaRuntimeApi; carrier: NodeElysiaApplicationCarrier; publicDir?: string }
 		| undefined

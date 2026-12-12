@@ -1,15 +1,13 @@
-import { isLocale, locales, m } from '#i18n'
+import { m } from '#i18n/messages'
 import {
 	ActionIcon,
 	type ActionIconProps,
 	Box,
 	ColorSwatch,
 	Collapse,
-	Divider,
 	Group,
 	Paper,
 	Popover,
-	Radio,
 	rgba,
 	ScrollArea,
 	SegmentedControl,
@@ -60,10 +58,11 @@ export function ColorSchemeToggle({
 
 export interface ThemeCustomizerProps {
 	compact?: boolean
+	embedded?: boolean
 }
 
-export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
-	const { locale, setLocale } = useAppLocale()
+export function ThemeCustomizer({ compact = false, embedded = false }: ThemeCustomizerProps) {
+	const { locale } = useAppLocale()
 	const options = { locale }
 	const appearanceLabel = m['appearance.label']({}, options)
 	const schemeLabel = m['appearance.colorScheme']({}, options)
@@ -143,6 +142,15 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 		</Box>
 	)
 
+	if (embedded) {
+		return (
+			<Stack gap="sm">
+				{schemeControl}
+				{accentPicker}
+			</Stack>
+		)
+	}
+
 	if (compact) {
 		return (
 			<Popover position="bottom-end" offset={6} trapFocus opened={opened} onChange={setOpened}>
@@ -171,26 +179,6 @@ export function ThemeCustomizer({ compact = false }: ThemeCustomizerProps) {
 
 						{schemeControl}
 						{accentPicker}
-						<Divider />
-						<Radio.Group
-							size="xs"
-							label={m['language.label']({}, options)}
-							styles={{ label: { color: 'var(--mantine-color-dimmed)', fontWeight: 400 } }}
-							value={locale}
-							onChange={(value) => {
-								if (isLocale(value)) setLocale(value)
-							}}
-						>
-							<Group gap="md" mt={6}>
-								{locales.map((choice) => (
-									<Radio
-										key={choice}
-										value={choice}
-										label={<span lang={choice}>{m['language.name']({}, { locale: choice })}</span>}
-									/>
-								))}
-							</Group>
-						</Radio.Group>
 					</Stack>
 				</Popover.Dropdown>
 			</Popover>

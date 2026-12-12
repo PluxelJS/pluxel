@@ -50,6 +50,6 @@ it('delivers the current route attempt and later failures through RPC, then rele
 	} finally {
 		subscription?.[Symbol.dispose]()
 		management[Symbol.dispose]()
-		await host.dispose()
+		await host.close()
 	}
 })

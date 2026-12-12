@@ -9,14 +9,14 @@ import {
 } from '@pluxel/core'
 import {
 	createServiceRef,
-	createServiceReference,
+	createServiceDefinition,
 	readServiceDefinition,
 	requirePluginService,
 	setServiceControlContract,
 } from '@pluxel/core/internal'
 import { __defineServiceRef } from '@pluxel/core/toolchain'
 import { installOwnerViewService, installRootService } from '@pluxel/core/host'
-import { createHost, defineHostService } from '../../src'
+import { plugin as declarePlugin, createHost, defineHostService } from '../../src'
 import { createScriptScope } from '../../src/agent-runtime'
 
 @Plugin()
@@ -111,7 +111,7 @@ it('uses one accessor for required and optional native declarations and preserve
 	expect(native.count).toBe(7)
 	expect(ctx.service(createServiceRef(MissingService))).toBeUndefined()
 	expect(() => ctx.service(MissingService)).toThrow(
-		expect.objectContaining({ code: 'CONTEXT_SERVICE_MISSING' }),
+		expect.objectContaining({ code: 'context_service_missing' }),
 	)
 	expect(() => ctx.service(createServiceRef(BrokenService))).toThrow(defect)
 	expect(Reflect.ownKeys(ctx)).toContain('logger')
@@ -139,7 +139,7 @@ it('resolves verified required descriptors and optional refs by canonical identi
 	const definition = readServiceDefinition(InstalledCounter).definition!
 	setServiceControlContract(InstalledCounter, contract)
 	await using scope = createScriptScope({ ctx: host.ctx })
-	const required = createServiceReference<CounterService, 'all'>({
+	const required = createServiceDefinition<CounterService, 'all'>({
 		definition,
 		access: 'all',
 		contract,
@@ -165,19 +165,15 @@ it('resolves verified required descriptors and optional refs by canonical identi
 		),
 	).toBeUndefined()
 	expect(() =>
-		scope.sdk.ctx.service(createServiceReference({ definition: absent, access: 'all', contract })),
-	).toThrow(expect.objectContaining({ code: 'CONTEXT_SERVICE_MISSING' }))
+		scope.sdk.ctx.service(createServiceDefinition({ definition: absent, access: 'all', contract })),
+	).toThrow(expect.objectContaining({ code: 'context_service_missing' }))
 	expect(() => scope.sdk.ctx.service({ ...required } as typeof required)).toThrow(TypeError)
 })
 
 it('borrows the current owner through an untyped node and rejects retained contexts after restart', async () => {
 	let serial = 0
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 		services: [
 			defineHostService({
 				name: 'owner',
@@ -202,7 +198,7 @@ it('borrows the current owner through an untyped node and rejects retained conte
 	await expect(plugin.context()).rejects.toMatchObject({ details: { code: 'plugin_not_running' } })
 	await plugin.start()
 	expect(() => scope.sdk.ctx.service(createServiceRef(OwnerService))).toThrow(
-		expect.objectContaining({ code: 'CONTEXT_SERVICE_ACCESS_DENIED' }),
+		expect.objectContaining({ code: 'context_service_access_denied' }),
 	)
 	const first = await plugin.context()
 	const service = first.service(OwnerService)
@@ -286,11 +282,7 @@ it('requires accepted owner service work to settle before queued Host operations
 		finish = resolve
 	})
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 		services: [
 			defineHostService({
 				name: 'async-owner',
@@ -324,11 +316,7 @@ it('requires accepted owner service work to settle before queued Host operations
 
 it('borrows Core built-ins directly and projects instance and owner Contexts onto the run', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -353,10 +341,10 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 	const fs = await context.fs()
 	await fs.writeFile('script.txt', 'script data')
 	expect(await fs.readFile('script.txt', 'utf8')).toBe('script data')
-	const store = await context.tinybase.open()
-	store.setValue('script', 42)
-	await context.tinybase.flush()
-	expect(store.getValue('script')).toBe(42)
+	const store = await context.state.open({ script: 0 })
+	store.setState(() => ({ script: 42 }))
+	await context.state.flush()
+	expect(store.state.script).toBe(42)
 	const oldFs = context.fs
 	const oldLogger = context.logger
 	const oldInfo = oldLogger.info
@@ -376,11 +364,8 @@ it('borrows Core built-ins directly and projects instance and owner Contexts ont
 
 it('withdraws retained Vault KV, namespace, blob and subscription capabilities when their script closes', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -395,18 +380,16 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 	const kv = vault.kv()
 	await kv.set('credential', { token: 'saved' })
 	expect(await kv.get('credential')).toMatchObject({ value: { token: 'saved' } })
-	const namespace = vault.namespace('script')
-	const scopedKv = namespace.kv()
+	const scopedKv = vault.kv({ namespace: 'script' })
 	await scopedKv.batch((tx) => tx.set('account/main', { token: 'scoped' }))
 	const watched = await scopedKv.watch('account/main', () => {})
 	const prefix = await scopedKv.watchPrefix('account/', () => {})
 	expect(watched.snapshot.value).toEqual({ token: 'scoped' })
 	expect(prefix.snapshots).toHaveLength(1)
-	const blobs = namespace.blobs()
+	const blobs = vault.blobs({ namespace: 'script' })
 	const blob = blobs.open('certificate')
 	await blob.writeText('certificate data')
 	expect(await blob.readText()).toBe('certificate data')
-	expect(blob.describe().path).toContain('certificate.blob')
 	const get = scopedKv.get
 	const dispose = watched.dispose
 	const watch = subscriptions.mock.results[0]!.value
@@ -420,13 +403,11 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 	expect(prefixWatch.active).toBe(false)
 	for (const access of [
 		() => vault.kv(),
-		() => vault.flush(),
-		() => namespace.name,
-		() => namespace.kv(),
+		() => vault.kv({ namespace: 'script' }),
 		() => kv.get('credential'),
 		() => get('account/main'),
 		() => blobs.open('another'),
-		() => blob.describe(),
+		() => blob.exists(),
 		() => blob.writeText('stale'),
 		() => dispose(),
 		() => prefix.dispose(),
@@ -440,11 +421,8 @@ it('withdraws retained Vault KV, namespace, blob and subscription capabilities w
 
 it('guards Vault transaction callbacks and retained transaction methods with the borrowing run', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -481,11 +459,8 @@ it('guards Vault transaction callbacks and retained transaction methods with the
 
 it('rejects a queued Vault batch callback after its borrowing run closes', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -514,11 +489,8 @@ it('rejects a queued Vault batch callback after its borrowing run closes', async
 
 it('drains a Vault watch callback before releasing its script subscription', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.startNode(ServiceOwner.nodeAddress())
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -558,7 +530,7 @@ it('borrows managed Fetch and native Wretch for both the plugin generation and s
 		['/unawaited', unawaitedEntered],
 	])
 	await using host = await createHost({
-		plugins: [{ plugin: ServiceOwner }],
+		plugins: [declarePlugin(ServiceOwner)],
 		coreConfig: {
 			http: {
 				async fetch(input, init) {
@@ -618,11 +590,7 @@ it('borrows managed Fetch and native Wretch for both the plugin generation and s
 
 it('owns script effects in child scopes and leaves the borrowed root and generation running', async () => {
 	await using host = await createHost({
-		plugins: [
-			{
-				plugin: ServiceOwner,
-			},
-		],
+		plugins: [declarePlugin(ServiceOwner)],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })

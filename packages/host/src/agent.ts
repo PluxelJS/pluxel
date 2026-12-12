@@ -31,4 +31,4 @@ export type {
 	PluginConfigInput,
 	PluginConfigOutput,
 	PluginInstance,
-} from './agent/control'
+} from '@pluxel/core/internal/control-reference'

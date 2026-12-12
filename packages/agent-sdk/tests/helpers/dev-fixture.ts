@@ -13,10 +13,9 @@ import {
 } from '@pluxel/host/internal/agent/runtime'
 import {
 	createScriptControlTarget,
-	type ScriptControlTarget,
 	type ScriptConnectionTarget,
-	type ScriptControlResponse,
 } from '@pluxel/host/internal/agent/transport'
+import type { ScriptControlResponse, ScriptControlTarget } from '@pluxel/host/script-control'
 import { openScriptSocketSession } from '@pluxel/host/internal/agent/socket'
 import { publicInstance, type DevInstance } from '../../src/client/dev'
 

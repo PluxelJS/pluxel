@@ -2,7 +2,7 @@ import { defineConfig } from 'vite-plus/pack'
 
 export default defineConfig({
 	entry: {
-		grfn: 'src/grfn/index.ts',
+		graph: 'src/graph/index.ts',
 		iter: 'src/iter/index.ts',
 		limit: 'src/limit/index.ts',
 		retry: 'src/retry/index.ts',
@@ -12,7 +12,7 @@ export default defineConfig({
 	platform: 'neutral',
 	target: 'es2022',
 	tsconfig: 'tsconfig.build.json',
-	dts: { eager: true },
+	dts: true,
 	format: ['esm'],
 	clean: true,
 	treeshake: true,

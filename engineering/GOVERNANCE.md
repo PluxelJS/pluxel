@@ -14,6 +14,8 @@ Commands <- Services
 
 箭头从消费者指向提供者，描述具体模块职责。Services 的 `/preset`、`/vite` 选择官方组合与可选 Workbench；Workbench 消费 Services 的管理、HTTP 等叶子入口。Services 叶子与 Workbench 都不反向加载组合入口。Host-vite 拥有 Vite 执行和更新协议，服务选择归应用。
 
+Commands 的独立入口只加载命令内核与对应协议。`@pluxel/commands/pluxel` 通过可选 Core peer 接入安装、可信调用上下文和代际发布。服务控制材料来自同包的 `./control`。[Commands 集成](COMMANDS.md)
+
 包级 Services ↔ Workbench 引用需按入口求值、可选依赖加载和资源所有权检查。发布包之间允许不同方向的叶子引用；拆包应有独立职责。必须保持 Context 无 Core/Host/IO/lifecycle、Core host-free、config persistence 归 Host。Host `/sources` 是纯声明，Native 与 Host-vite 消费同一来源契约和 Core lifecycle。
 
 Rolldown 是 build-time tooling，消费 Core lowering ABI 与 federation contract；Host-vite 使用其编译实现，CLI 按命令加载。CLI 负责编排，库 API 由原领域包直接提供。
@@ -73,13 +75,13 @@ Core 对 Context 与 [Eventure](../vendor/eventure/UPSTREAM.md)的复用是构�
 
 Workbench fixed singleton set 由 host 安装并由 MF build contract 精确锁定：React/ReactDOM 及实际 subpath、Mantine core/hooks、MF React Bridge、Workbench 根、`/client`、`/react`、`/internal/react`。Plugin UI 把自己 import 的 React/Mantine 声明为 peer，独立开发时配 dev 副本。query-core 仅为 renderer owner 内部实现。每个使用 Drizzle 的包直接声明 drizzle-orm；只在确需共享身份的公开边界使用 peer。
 
-Host 互操作按具体能力接纳：Workbench target/基础库使用精确 capnweb peer；交换原生 Store 的 TinyBase 消费者使用精确 tinybase peer，开发均配同版 dev 副本。Core 拥有 TinyBase 的精确普通 dependency；只调用 `ctx.tinybase.open()` 无需另装。升级 TinyBase 时同步 Core、共享消费者和制品事实。
+Workbench target 和交换 RPC 能力的基础库使用精确的 Cap’n Web peer，开发环境配同版 dev 副本。插件从 `@pluxel/core/store` 使用 Core 的普通依赖所提供的原生 Store 与派生 API。
 
-`@pluxel/host/internal/shared-runtime` 是 Node metadata 叶子，拥有 manifest、catalog、版本和接纳检查，不加载 Core/Services/Workbench runtime。构建生成 `pluxel.workbenchCapnweb` / `pluxel.tinybase`；Vite、静态应用与 native 动态来源先核验声明及实际安装，再绑定同版解析。TinyBase 子路径按原名解析；应用私有副本与无关依赖保持隔离，普通 import 本身不构成互操作声明。
+`@pluxel/host/internal/shared-runtime` 是 Node metadata 叶子，拥有 Cap’n Web 的 manifest、catalog、版本和接纳检查。构建生成 `pluxel.workbenchCapnweb`。Vite、静态应用与 native 来源核验声明及实际安装，再绑定到 Host 的运行时。私有 RPC 依赖沿用自己的解析。
 
 ### 治理与验证
 
-`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果。
+`vp run verify` 委托 `workspace:verify`，本地与 CI 使用同一任务图。各包 scripts 委托 compile/check-types/check-tests 等任务，具体命令与依赖由本包 `vite.config.ts` 拥有，共享默认由 `scripts/vite-tasks.ts` 提供。`workspace:build` 完成后检查源码声明污染，verify 复用该结果；全仓类型检查在 verify/CI 中以 `vp lint --type-aware --type-check` 为权威入口，仅对 oxlint 排除集合（`vendor/**`、含 `*.typecheck.*` 的包和 `scripts/tsconfig.json`）补充 `tsc --noEmit`，避免重复扫描已检查包。插件包已在 `compile` 预检完成 `lintPluginPackage`，verify/CI 仅通过 `lint:applications` 补充非插件应用源码检查。
 
 CI 以原生聚合任务和显式并发数执行，记录实际任务、缓存命中和日志；缓存位于当前 checkout 的 `node_modules/.vite/task-cache`，输入须涵盖影响产物的配置和环境。命令及工具 pin 见[工作区工具链](../docs/development/workspace-toolchain.md#统一命令入口)。Vite+ 按 `packageManager` 选择包管理器；CI 使用 `PNPM_CONFIG_PM_ON_FAIL=ignore`，任务透传已有 pnpm 上下文，跨仓库 source 将 `PNPM_CONFIG_WORKSPACE_DIR` 绑定当前 checkout。
 

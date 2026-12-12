@@ -56,7 +56,7 @@ it('rejects explicit and matching file links, including dangling links, before a
 		for (const [index, source] of cases.entries())
 			await expect(discoverPluginSources({ root, sources: [source] })).rejects.toMatchObject({
 				name: 'TypeError',
-				code: 'PLUGIN_SOURCE_SYMLINK',
+				code: 'plugin_source_symlink',
 				file: join(root, failures[index]!),
 			})
 	} finally {

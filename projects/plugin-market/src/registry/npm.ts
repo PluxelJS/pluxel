@@ -18,7 +18,7 @@ let activeRefreshes = 0
 
 export const provenanceUnavailable = () =>
 	new MarketError(
-		'provenance-runtime-unsupported',
+		'provenance_runtime_unsupported',
 		'This Worker cannot yet verify npm provenance. The release was not indexed; see the deployment README for the native Sigstore compatibility gate.',
 		422,
 	)
@@ -35,7 +35,7 @@ async function npmResponse(
 	try {
 		parsed = new URL(url)
 	} catch {
-		throw new MarketError('disallowed-npm-url', 'npm metadata references an invalid URL', 422)
+		throw new MarketError('disallowed_npm_url', 'npm metadata references an invalid URL', 422)
 	}
 	if (
 		parsed.origin !== new URL(source.registry).origin ||
@@ -46,7 +46,7 @@ async function npmResponse(
 		parsed.hash
 	) {
 		throw new MarketError(
-			'disallowed-npm-url',
+			'disallowed_npm_url',
 			'npm metadata references a URL outside the configured registry',
 			422,
 		)
@@ -85,14 +85,14 @@ async function npmResponse(
 			}
 		}
 	} catch {
-		throw new MarketError('npm-unavailable', 'The npm request failed or timed out', 502, true)
+		throw new MarketError('npm_unavailable', 'The npm request failed or timed out', 502, true)
 	}
 	if (!response.ok) {
 		await response.body?.cancel()
 		if (response.status >= 300 && response.status < 400)
-			throw new MarketError('npm-redirect', 'npm redirects are not accepted', 422)
+			throw new MarketError('npm_redirect', 'npm redirects are not accepted', 422)
 		throw new MarketError(
-			'npm-unavailable',
+			'npm_unavailable',
 			`npm returned HTTP ${response.status}`,
 			502,
 			response.status === 404 || response.status === 429 || response.status >= 500,
@@ -114,7 +114,7 @@ async function npmBytes(
 	} catch (error) {
 		if (error instanceof MarketError) throw error
 		throw new MarketError(
-			'npm-unavailable',
+			'npm_unavailable',
 			'Reading the npm response failed or timed out',
 			502,
 			true,
@@ -156,7 +156,7 @@ export async function fetchObservation(
 		!object(value['dist-tags'])
 	)
 		throw new MarketError(
-			'invalid-npm-metadata',
+			'invalid_npm_metadata',
 			'The registry did not return the selected package metadata',
 			422,
 		)
@@ -167,14 +167,14 @@ export async function fetchObservation(
 		!exactVersion(tags.latest)
 	)
 		throw new MarketError(
-			'invalid-dist-tags',
+			'invalid_dist_tags',
 			'The registry must provide a valid latest version',
 			422,
 		)
 	const metadata = value.versions[tags.latest]
 	if (!object(metadata) || metadata.name !== input.name || metadata.version !== tags.latest)
 		throw new MarketError(
-			'invalid-npm-metadata',
+			'invalid_npm_metadata',
 			'The latest tag does not reference valid package metadata',
 			422,
 		)
@@ -205,7 +205,7 @@ export async function fetchRelease(
 	// Keep that memory bounded across simultaneous HTTP batch sessions in an isolate.
 	if (activeRefreshes !== 0)
 		throw new MarketError(
-			'refresh-busy',
+			'refresh_busy',
 			'Another release is being inspected by this Worker; retry later',
 			503,
 			true,
@@ -214,7 +214,7 @@ export async function fetchRelease(
 	try {
 		if (input.registry !== source.registry)
 			throw new MarketError(
-				'unconfigured-registry',
+				'unconfigured_registry',
 				'Selected source does not match the coordinate',
 				422,
 			)
@@ -245,7 +245,7 @@ async function inspectRelease(
 		!object(metadata.dist)
 	) {
 		throw new MarketError(
-			'invalid-npm-metadata',
+			'invalid_npm_metadata',
 			'npm did not return the requested release metadata',
 			422,
 		)
@@ -259,7 +259,7 @@ async function inspectRelease(
 		!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)
 	) {
 		throw new MarketError(
-			'invalid-npm-integrity',
+			'invalid_npm_integrity',
 			'npm must provide one SHA-512 integrity and a tarball URL',
 			422,
 		)
@@ -267,7 +267,7 @@ async function inspectRelease(
 	const bytes = await npmBytes(tarball, source, signal, tarballBytes, 'archive')
 	if ((await archiveIntegrity(bytes)) !== integrity)
 		throw new MarketError(
-			'integrity-mismatch',
+			'integrity_mismatch',
 			'Downloaded tarball does not match npm SHA-512 integrity',
 			422,
 		)
@@ -284,7 +284,7 @@ async function inspectRelease(
 		Object.keys(tags).length > 100 ||
 		Object.entries(tags).some(([tag, version]) => tag.length > 128 || !exactVersion(version))
 	) {
-		throw new MarketError('invalid-dist-tags', 'npm returned invalid or oversized dist-tags', 422)
+		throw new MarketError('invalid_dist_tags', 'npm returned invalid or oversized dist-tags', 422)
 	}
 	review(facts)
 	const release: Release = {

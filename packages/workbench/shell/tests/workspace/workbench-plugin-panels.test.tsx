@@ -128,11 +128,16 @@ afterEach(async () => {
 	vi.unstubAllGlobals()
 })
 
-async function setOwner(session: WorkspaceSession, id: string, owner?: PluginNodeAddress) {
+async function setOwner(
+	session: WorkspaceSession,
+	id: string,
+	owner?: PluginNodeAddress,
+	workspace: 'plugins' | 'apps' = 'plugins',
+) {
 	await act(async () => {
 		const state = session.documents.get(id) ?? new WorkbenchDocumentState()
 		state.plugin = owner
-		state.workspace = owner ? 'plugins' : undefined
+		state.workspace = owner ? workspace : undefined
 		session.documents.set(id, state)
 		session.workbench.activate(id)
 		session.notifyContentState()
@@ -162,12 +167,6 @@ async function fixture() {
 }
 async function open(session: WorkspaceSession, entry: WorkbenchLayoutEntry) {
 	await act(async () => session.openPanel(entry))
-	console.log(
-		'PANEL_DEBUG',
-		session.workbench.getActiveDocument()?.id,
-		[...session.documents].map(([id, state]) => [id, state.plugin]),
-		session.workbench.model.getBorderSet().toJson(),
-	)
 }
 async function close(session: WorkspaceSession, entry: WorkbenchLayoutEntry) {
 	await act(async () => {
@@ -302,7 +301,8 @@ describe('independent native plugin panel tabs', () => {
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:bottom_one`])
 		await setOwner(session, id)
 		expect(renderedKeys(container)).toEqual([])
-		expect(border(session, 'bottom').isShowing()).toBe(false)
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
 	})
 	it('restores open native tabs from snapshots but never invents closed tabs', async () => {
 		const { session } = await fixture()
@@ -327,7 +327,8 @@ describe('independent native plugin panel tabs', () => {
 		const freshId = await openDocument(fresh, '/logs')
 		await setOwner(fresh, freshId, east)
 		expect(fresh.isPanelOpen(kept)).toBe(false)
-		expect(border(fresh, 'bottom').isShowing()).toBe(false)
+		expect(border(fresh, 'bottom').isShowing()).toBe(true)
+		expect(border(fresh, 'bottom').getSelected()).toBe(-1)
 	})
 	it('explicitly reopens a changed declaration in its new region and refreshes its title', async () => {
 		const { session, container } = await fixture()
@@ -350,7 +351,11 @@ describe('independent native plugin panel tabs', () => {
 		expect(session.isPanelOpen(changed)).toBe(false)
 		await open(session, changed)
 		expect(session.isPanelOpen(changed)).toBe(true)
-		expect(border(session, 'bottom').getChildren()).toHaveLength(0)
+		expect(
+			border(session, 'bottom')
+				.getChildren()
+				.map((n) => n.getId()),
+		).toEqual(['console-logs'])
 		expect(border(session, 'right').getSelectedNode()?.getId()).toBe(panelId(changed))
 		expect(border(session, 'right').getSelectedNode()?.getName()).toBe('New placement')
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:bottom_one`])
@@ -399,17 +404,79 @@ describe('independent native plugin panel tabs', () => {
 		const restored = new WorkspaceSession()
 		sessions.push(restored)
 		expect(restored.workbench.getDocuments()).toHaveLength(0)
-		expect(border(restored, 'bottom').getChildren()).toHaveLength(0)
+		expect(
+			border(restored, 'bottom')
+				.getChildren()
+				.map((n) => n.getId()),
+		).toEqual(['console-logs'])
+	})
+	it('rejects snapshots missing console-logs in border_bottom and toggles bottom console while preserving the native strip', async () => {
+		const { session } = await fixture()
+		const broken = structuredClone(session.workbench.createSnapshot())
+		const bottom = broken.layout.borders!.find((item) => item.location === 'bottom')!
+		bottom.children = []
+		expect(() => new WorkspaceSession({ snapshot: broken })).toThrow('工作区布局无法恢复')
+
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+
+		await act(async () => session.toggleBorder('bottom'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+
+		await act(async () => session.toggleBorder('bottom'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+
+		await act(async () => session.toggleTool('console-logs'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+
+		await act(async () => session.toggleTool('console-logs'))
+		expect(border(session, 'bottom').isShowing()).toBe(true)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		expect(session.isToolVisible('console-logs')).toBe(false)
+	})
+	it('keeps bottom console logs open when switching back to a previously visited plugin whose archive had bottom closed', async () => {
+		const { session, id } = await fixture()
+		// Visit west while bottom console is closed -> archives west with selected: undefined.
+		await setOwner(session, id, west)
+		expect(border(session, 'bottom').getSelected()).toBe(-1)
+		// Switch to east and open bottom console.
+		await setOwner(session, id, east)
+		await act(async () => session.openConsoleLogs())
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		// Switch back to west -> bottom console must stay open instead of collapsing from west's archive.
+		await setOwner(session, id, west)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		expect(session.isToolVisible('console-logs')).toBe(true)
+		// Switch to non-plugin page (owner undefined) -> stays open for global live logs.
+		await setOwner(session, id, undefined)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
+		// Switch back to east -> still stays open.
+		await setOwner(session, id, east)
+		expect(border(session, 'bottom').getSelectedNode()?.getId()).toBe('console-logs')
 	})
 	it('permits panel reordering only in its declared border and rejects stale or foreign entries', async () => {
 		const { session } = await fixture()
 		const entry = panel('one', 'bottom')
+		const second = panel('two', 'bottom')
 		await open(session, entry)
+		await open(session, second)
+		expect(
+			session.workbench.canDispatch(
+				Actions.moveNode(panelId(second), 'border_bottom', DockLocation.CENTER, 1),
+			),
+		).toBe(true)
 		expect(
 			session.workbench.canDispatch(
 				Actions.moveNode(panelId(entry), 'border_bottom', DockLocation.CENTER, 0),
 			),
-		).toBe(true)
+		).toBe(false)
 		expect(
 			session.workbench.canDispatch(
 				Actions.moveNode(panelId(entry), 'border_right', DockLocation.CENTER, 0),
@@ -444,5 +511,47 @@ describe('independent native plugin panel tabs', () => {
 			session.notifyContentState()
 		})
 		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:right_one`])
+	})
+	it('renders LeftPanelHeader for left plugin panels in an App without navigation tab and collapses cleanly on close', async () => {
+		const { session, id, container } = await fixture()
+		await setOwner(session, id, east, 'apps')
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		expect(border(session, 'left').isShowing()).toBe(false)
+
+		const one = panel('one', 'left')
+		await open(session, one)
+		expect(renderedKeys(container)).toEqual([`${formatPluginNodeRoute(east)}:left_one`])
+
+		const header = container.querySelector('.plx-leftPanelHeader')
+		expect(header).not.toBeNull()
+		const tabs = [...header!.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+		expect(tabs.map((node) => node.textContent)).toEqual(['left first'])
+		expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
+		expect(header!.textContent).not.toContain('插件管理')
+
+		// Toggling border_left in an App re-opens the plugin panel (index 1) rather than navigation (index 0).
+		await act(async () => session.toggleBorder('left'))
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		await act(async () => session.toggleBorder('left'))
+		expect(border(session, 'left').getSelected()).toBe(1)
+		expect(border(session, 'left').getSelectedNode()?.getId()).toBe(panelId(one))
+
+		// Closing the last left plugin panel via × collapses border_left without falling back to navigation.
+		const closeButton = container.querySelector<HTMLButtonElement>(
+			'.plx-leftPanelHeader [aria-label="关闭面板 left first"]',
+		)
+		expect(closeButton).not.toBeNull()
+		await act(async () => {
+			closeButton!.click()
+		})
+		await act(async () => {
+			await vi.waitUntil(() => !session.isPanelOpen(one))
+		})
+		expect(border(session, 'left').getSelected()).toBe(-1)
+		expect(border(session, 'left').isShowing()).toBe(false)
+		expect(session.isToolVisible('navigation')).toBe(false)
+		expect(renderedKeys(container)).toEqual([])
+		expect(container.querySelector('.plx-leftPanelHeader')).toBeNull()
+		expect(container.querySelector('.plx-pluginCatalogPage')).toBeNull()
 	})
 })

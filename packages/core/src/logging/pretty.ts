@@ -2,7 +2,7 @@ import { getConsoleSink, type ConsoleSinkOptions, type LogRecord } from '@logtap
 import { getPrettyFormatter, type PrettyFormatterOptions } from '@logtape/pretty'
 import { formatPluginNodeReference, type PluginNodeAddress } from '../plugins/runtime/identity'
 import { formatPluginNodeStandaloneLabel } from '../plugins/runtime/plugin-label'
-import { readPluginLogIdentity } from '../logger/categories'
+import { readPluginLogIdentity } from './categories'
 import { formatPrettyTimestamp, isReservedLogProperty } from './host'
 import { toPlainObject } from './serialization'
 

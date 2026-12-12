@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import upstreamGrfn from 'grfn'
-import { grfn, type Ref } from '@pluxel/async/grfn'
+import { graph, type GraphRef } from '@pluxel/async/graph'
 import { report } from './report.ts'
 
 // Both libraries execute the same async arithmetic. These measure orchestration,
@@ -16,11 +16,11 @@ const leaf = async (input: number, offset: number) => input + offset
 const sum = async (values: number[]) => values.reduce((total, value) => total + value, 0)
 
 function localDiamond(rootWork: Root = increment) {
-	const graph = grfn<number>()
-	const root = graph.task({ input: graph.input }, ({ input }) => rootWork(input))
-	const left = graph.task({ root }, (values) => double(values.root))
-	const right = graph.task({ root }, (values) => triple(values.root))
-	return graph.compile(graph.task({ left, right }, (values) => sum([values.left, values.right])))
+	const tasks = graph<number>()
+	const root = tasks.task({ input: tasks.input }, ({ input }) => rootWork(input))
+	const left = tasks.task({ root }, (values) => double(values.root))
+	const right = tasks.task({ root }, (values) => triple(values.root))
+	return tasks.compile(tasks.task({ left, right }, (values) => sum([values.left, values.right])))
 }
 
 function upstreamDiamond(rootWork: Root = increment) {
@@ -33,13 +33,13 @@ function upstreamDiamond(rootWork: Root = increment) {
 }
 
 function localFanout(rootWork: Root = increment) {
-	const graph = grfn<number>()
-	const root = graph.task({ input: graph.input }, ({ input }) => rootWork(input))
-	const leaves: Record<string, Ref<number>> = {}
+	const tasks = graph<number>()
+	const root = tasks.task({ input: tasks.input }, ({ input }) => rootWork(input))
+	const leaves: Record<string, GraphRef<number>> = {}
 	for (let index = 0; index < 32; index++) {
-		leaves[`leaf${index}`] = graph.task({ root }, (values) => leaf(values.root, index))
+		leaves[`leaf${index}`] = tasks.task({ root }, (values) => leaf(values.root, index))
 	}
-	return graph.compile(graph.task(leaves, (values) => sum(Object.values(values))))
+	return tasks.compile(tasks.task(leaves, (values) => sum(Object.values(values))))
 }
 
 function upstreamFanout(rootWork: Root = increment) {
@@ -132,7 +132,7 @@ async function verify(factory: GraphFactory, expected: (input: number) => number
 
 const options = { time: 500, iterations: 100, warmupTime: 100, warmupIterations: 10 }
 
-test('grfn peers: diamond, build once and execute repeatedly', async ({ bench }) => {
+test('graph peers: diamond, build once and execute repeatedly', async ({ bench }) => {
 	await verify(localDiamond, (input) => (input + 1) * 5)
 	await verify(upstreamDiamond, (input) => (input + 1) * 5)
 	const local = localDiamond()
@@ -140,7 +140,7 @@ test('grfn peers: diamond, build once and execute repeatedly', async ({ bench })
 	let localResult = 0
 	let upstreamResult = 0
 	const results = await bench.compare(
-		bench('local grfn', async () => {
+		bench('local graph', async () => {
 			localResult = await local(2)
 		}),
 		bench('grfn 3.0.0', async () => {
@@ -150,10 +150,10 @@ test('grfn peers: diamond, build once and execute repeatedly', async ({ bench })
 	)
 	assert.equal(localResult, 15)
 	assert.equal(upstreamResult, 15)
-	report('grfn diamond: reused graph', [results.get('local grfn'), results.get('grfn 3.0.0')])
+	report('graph diamond: reused graph', [results.get('local graph'), results.get('grfn 3.0.0')])
 })
 
-test('grfn peers: diamond, include declaration and compilation each invocation', async ({
+test('graph peers: diamond, include declaration and compilation each invocation', async ({
 	bench,
 }) => {
 	await verify(localDiamond, (input) => (input + 1) * 5)
@@ -161,7 +161,7 @@ test('grfn peers: diamond, include declaration and compilation each invocation',
 	let localResult = 0
 	let upstreamResult = 0
 	const results = await bench.compare(
-		bench('local grfn', async () => {
+		bench('local graph', async () => {
 			localResult = await localDiamond()(2)
 		}),
 		bench('grfn 3.0.0', async () => {
@@ -171,10 +171,13 @@ test('grfn peers: diamond, include declaration and compilation each invocation',
 	)
 	assert.equal(localResult, 15)
 	assert.equal(upstreamResult, 15)
-	report('grfn diamond: build and execute', [results.get('local grfn'), results.get('grfn 3.0.0')])
+	report('graph diamond: build and execute', [
+		results.get('local graph'),
+		results.get('grfn 3.0.0'),
+	])
 })
 
-test('grfn peers: shared root, 32 parallel leaves and sum, build once', async ({ bench }) => {
+test('graph peers: shared root, 32 parallel leaves and sum, build once', async ({ bench }) => {
 	await verify(localFanout, (input) => (input + 1) * 32 + 496)
 	await verify(upstreamFanout, (input) => (input + 1) * 32 + 496)
 	const local = localFanout()
@@ -182,7 +185,7 @@ test('grfn peers: shared root, 32 parallel leaves and sum, build once', async ({
 	let localResult = 0
 	let upstreamResult = 0
 	const results = await bench.compare(
-		bench('local grfn', async () => {
+		bench('local graph', async () => {
 			localResult = await local(2)
 		}),
 		bench('grfn 3.0.0', async () => {
@@ -192,8 +195,8 @@ test('grfn peers: shared root, 32 parallel leaves and sum, build once', async ({
 	)
 	assert.equal(localResult, 592)
 	assert.equal(upstreamResult, 592)
-	report('grfn 32-leaf fanout: reused graph', [
-		results.get('local grfn'),
+	report('graph 32-leaf fanout: reused graph', [
+		results.get('local graph'),
 		results.get('grfn 3.0.0'),
 	])
 })

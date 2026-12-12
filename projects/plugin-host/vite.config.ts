@@ -25,7 +25,13 @@ export default defineConfig({
 					command: 'vp test run --config vitest.config.ts',
 					dependsOn: ['compile'],
 				},
-				'check-types': 'tsc --noEmit --pretty false',
+				'check-types': {
+					command: 'tsc --noEmit --pretty false',
+					dependsOn: [
+						'compile-report-card-css',
+						{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+					],
+				},
 			}),
 		},
 	},

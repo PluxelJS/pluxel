@@ -74,6 +74,6 @@
 - 未知求值、动态 label、文献 key 和不确定作用域保持源码；静态未命中不一律等同缺失，真实编译裁决。
 - 源码修订、存储摘要和成功编译回执用途不同。`session.update({ files })` 是完整文件表替换；监听和磁盘原子保存由宿主负责。
 - 工作区使用 GNU `mv --exchange --no-copy -T` 交换完整目录并在锁内复核摘要。不声称任意不守锁 writer、断电持久化或跨平台文件系统语义已验证。
-- Studio 刷新/重连批次顺序编译，把批次开始时的 `preferredPreview` 放最后，保留原四会话上限；不承诺动态切换或外部并发下所有旧回执永久有效，过期仍明确返回 `REVISION_CONFLICT`。
+- Studio 刷新/重连批次顺序编译，把批次开始时的 `preferredPreview` 放最后，保留原四会话上限；不承诺动态切换或外部并发下所有旧回执永久有效，过期仍明确返回 `revision_conflict`。
 - Studio 完整桌面及重连专项在本机 Linux Wayland 验证；新增原生确认弹窗未在 headless 完成，详见 Studio 复查记录；Windows ACL 测试按平台跳过，未宣称 Windows/macOS 桌面或长期稳定性。
 - 初始无关改动 `vendor/split-like-vscode` 未触碰并排除在提交之外。验收使用任务所属隔离实例和已有服务入口；不涉及包发布或部署。

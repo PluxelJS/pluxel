@@ -1,7 +1,7 @@
 export {
 	resolveContextService,
 	bindServiceIdentity,
-	createServiceReference,
+	createServiceDefinition,
 	createServiceRef,
 	getServiceDefinitionKey,
 	getServiceDefinitionAccess,

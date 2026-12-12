@@ -76,16 +76,16 @@ export function defineHostService<
 }
 
 export class HostServicePlanError extends Error {
+	override readonly name = 'HostServicePlanError'
 	constructor(
 		public readonly code:
-			| 'DUPLICATE_SERVICE'
-			| 'MISSING_DEPENDENCY'
-			| 'DEPENDENCY_CYCLE'
-			| 'INVALID_DEPENDENCY_SCOPE',
+			| 'duplicate_service'
+			| 'missing_dependency'
+			| 'dependency_cycle'
+			| 'invalid_dependency_scope',
 		message: string,
 	) {
 		super(message)
-		this.name = 'HostServicePlanError'
 	}
 }
 
@@ -100,7 +100,7 @@ export function planHostServices(services: readonly HostService[]): readonly Hos
 			const previous = providers.get(key)
 			if (previous)
 				throw new HostServicePlanError(
-					'DUPLICATE_SERVICE',
+					'duplicate_service',
 					`[host] definition ${typeof definition === 'function' ? definition.name : String(getServiceDefinitionKey(definition))} is provided by both ${previous.name} and ${service.name}`,
 				)
 			providers.set(key, service)
@@ -112,13 +112,13 @@ export function planHostServices(services: readonly HostService[]): readonly Hos
 		for (const [name, definition] of Object.entries(service.requires ?? {})) {
 			if (getServiceDefinitionAccess(definition) === 'owner')
 				throw new HostServicePlanError(
-					'INVALID_DEPENDENCY_SCOPE',
+					'invalid_dependency_scope',
 					`[host] service ${service.name} requires owner-only definition ${typeof definition === 'function' ? definition.name : String(getServiceDefinitionKey(definition))} during root preparation`,
 				)
 			const provider = providers.get(getServiceDefinitionKey(definition))
 			if (!provider)
 				throw new HostServicePlanError(
-					'MISSING_DEPENDENCY',
+					'missing_dependency',
 					`[host] service ${service.name} requires unprovided definition ${typeof definition === 'function' ? definition.name : name} (${name})`,
 				)
 			required.add(provider)
@@ -136,7 +136,7 @@ export function planHostServices(services: readonly HostService[]): readonly Hos
 		)
 		if (!ready)
 			throw new HostServicePlanError(
-				'DEPENDENCY_CYCLE',
+				'dependency_cycle',
 				`[host] cyclic service dependencies: ${[...pending].map((service) => service.name).join(', ')}`,
 			)
 		pending.delete(ready)

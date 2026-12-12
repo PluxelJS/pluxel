@@ -24,12 +24,48 @@ interface DevelopmentState {
 	version: 1
 	source: DevelopmentSource
 	complete: boolean
+	checkouts?: Record<string, string>
 }
 const statePath = '.pluxel/development.json'
 const skillPath = '.agents/skills/pluxel-development'
 const agentStart = '<!-- pluxel:development -->'
 const agentEnd = '<!-- /pluxel:development -->'
-const instructions = `${agentStart}\n\nFor Pluxel development, use [.agents/skills/pluxel-development/SKILL.md](.agents/skills/pluxel-development/SKILL.md).\nUse vp install for dependencies, vp run for project tasks and vp exec for project tools; follow the [workspace toolchain](docs/pluxel/development/workspace-toolchain.md#统一命令入口).\nRead [source inspection](docs/pluxel/development/inspection.md) for direct functions from @pluxel/agent-sdk/source and explicit workspace/application selection; [automation scripts](docs/pluxel/development/scripts.md) for the shared Script type from @pluxel/agent-sdk/host, sdk.ctx.service(Service), direct awaited control values, ScriptError failures and { instance } borrowing; [Agent SDK](docs/pluxel/development/agent-sdk.md) for direct Node calls from @pluxel/agent-sdk/client (discovery, execution, material sync and original receipts) and the terminal commands mounted by the single pluxel executable; [development console](docs/pluxel/development/dev-console.md) for target selection, online operations and HMR batches; [Plugin control](docs/pluxel/development/plugin-control.md) for generated control modules and addresses.\nMissing generated resources: Git users run their upstream CLI's source install; npm users install dependencies then run vp exec pluxel workspace setup.\nKeep upstream instructions in their source; maintain only project-specific constraints here.\n${agentEnd}`
+const instructions = `${agentStart}
+
+按项目 README 或 CI 选择安装来源，归档模式设置 \`PLUXEL_SOURCE_MODE=archive\`。[源码联调与安装](docs/pluxel/development/source-workspaces.md)
+
+项目任务以本项目 \`package.json\` 的 scripts 为准。插件源码与 peer 用 \`vp exec pluxel lint --root <插件目录>\` 检查，加 \`--fix\` 修复。[插件包](docs/pluxel/development/plugin-package.md#检查与修复)
+
+查询声明、测试和在线排障按 [pluxel-development skill](.agents/skills/pluxel-development/SKILL.md) 选择当前版本的指南。
+
+${agentEnd}`
+
+/** Locate the only framework-owned region before modifying any workspace file. */
+function managedInstructions(agents: string) {
+	const start = agents.indexOf(agentStart)
+	const end = agents.indexOf(agentEnd)
+	if (start === -1 && end === -1) return undefined
+	if (
+		start < 0 ||
+		end <= start ||
+		start !== agents.lastIndexOf(agentStart) ||
+		end !== agents.lastIndexOf(agentEnd)
+	)
+		throw new Error(
+			'Malformed Pluxel AGENTS block: keep exactly one matching pair of development markers',
+		)
+	return { start, end: end + agentEnd.length }
+}
+
+function updateInstructions(agents: string): string {
+	const block = managedInstructions(agents)
+	const eol = agents.includes('\r\n') ? '\r\n' : '\n'
+	const content = instructions.replaceAll('\n', eol)
+	if (block) return agents.slice(0, block.start) + content + agents.slice(block.end)
+	const separator =
+		!agents || agents.endsWith(eol + eol) ? '' : agents.endsWith(eol) ? eol : eol + eol
+	return agents + separator + content + eol
+}
 
 export function developmentSource(moduleUrl = import.meta.url): DevelopmentSource {
 	const git = Object.values(discoverCliCheckout(moduleUrl))[0]
@@ -59,11 +95,22 @@ function state(root: string): DevelopmentState | undefined {
 		typeof value.source?.root !== 'string' ||
 		!isAbsolute(value.source.root) ||
 		typeof value.source?.version !== 'string' ||
-		typeof value.complete !== 'boolean'
+		typeof value.complete !== 'boolean' ||
+		(value.checkouts !== undefined &&
+			(!value.checkouts ||
+				typeof value.checkouts !== 'object' ||
+				Array.isArray(value.checkouts) ||
+				Object.values(value.checkouts).some(
+					(checkout) => typeof checkout !== 'string' || !isAbsolute(checkout),
+				)))
 	) {
 		throw new Error(`Invalid development setup state: ${path}`)
 	}
 	return value
+}
+export function readDevelopmentCheckouts(root: string, requireComplete = false) {
+	const local = state(root)
+	return requireComplete && !local?.complete ? undefined : local?.checkouts
 }
 function stat(path: string) {
 	try {
@@ -77,11 +124,12 @@ export function assertDevelopmentBinding(
 	root: string,
 	source: DevelopmentSource,
 	previous = state(root),
+	switchCheckout = false,
 ) {
 	if (
 		previous &&
 		(previous.source.kind !== source.kind ||
-			(source.kind === 'git' && previous.source.root !== source.root))
+			(source.kind === 'git' && previous.source.root !== source.root && !switchCheckout))
 	) {
 		throw new Error(
 			`Development source mismatch at ${root}: expected ${previous.source.root}, got ${source.root}. Use the bound CLI; setup does not switch sources.`,
@@ -111,11 +159,15 @@ function assertParents(root: string, path: string) {
 		parent = dirname(parent)
 	}
 }
-export function preflightDevelopmentSetup(root: string, source = developmentSource()) {
+export function preflightDevelopmentSetup(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
 	root = realpathSync(root)
 	if (source.kind === 'git' && root === source.root) return
 	const previous = state(root)
-	assertDevelopmentBinding(root, source, previous)
+	assertDevelopmentBinding(root, source, previous, switchCheckout)
 	for (const [path, target] of targets(source)) {
 		if (!existsSync(target)) throw new Error(`Missing development resource: ${target}`)
 		readFileSync(resolve(target, path === skillPath ? 'SKILL.md' : 'development/index.md'), 'utf8')
@@ -124,11 +176,11 @@ export function preflightDevelopmentSetup(root: string, source = developmentSour
 		const current = stat(resolve(root, path))
 		if (current) {
 			const oldTarget = previous && targets(previous.source).get(path)
-			if (
-				!current.isSymbolicLink() ||
-				!oldTarget ||
-				resolve(dirname(resolve(root, path)), readlink(resolve(root, path))) !== oldTarget
-			) {
+			const actual = current.isSymbolicLink()
+				? resolve(dirname(resolve(root, path)), readlink(resolve(root, path)))
+				: undefined
+			const resumingSwitch = previous?.complete === false && switchCheckout && actual === target
+			if (!actual || (actual !== oldTarget && !resumingSwitch)) {
 				throw new Error(
 					`Refusing to replace unmanaged development resource: ${resolve(root, path)}`,
 				)
@@ -144,11 +196,7 @@ export function preflightDevelopmentSetup(root: string, source = developmentSour
 	const agents = existsSync(resolve(root, 'AGENTS.md'))
 		? readFileSync(resolve(root, 'AGENTS.md'), 'utf8')
 		: ''
-	if (
-		(agents.includes(agentStart) || agents.includes(agentEnd)) &&
-		!new RegExp(`${agentStart}[\\s\\S]*?${agentEnd}`).test(agents)
-	)
-		throw new Error('Malformed Pluxel AGENTS block')
+	managedInstructions(agents)
 }
 function writeAtomic(path: string, text: string) {
 	mkdirSync(dirname(path), { recursive: true })
@@ -160,17 +208,32 @@ function writeAtomic(path: string, text: string) {
 		rmSync(temp, { force: true })
 	}
 }
-export function markDevelopmentIncomplete(root: string, source = developmentSource()) {
+export function markDevelopmentIncomplete(
+	root: string,
+	source = developmentSource(),
+	switchCheckout = false,
+) {
 	if (source.kind === 'git' && realpathSync(root) === source.root) return
+	const previous = state(root)
+	assertDevelopmentBinding(root, source, previous, switchCheckout)
 	writeAtomic(
 		resolve(root, statePath),
-		JSON.stringify({ version: 1, source, complete: false }, null, 2) + '\n',
+		JSON.stringify(
+			{ ...previous, version: 1, source: previous?.source ?? source, complete: false },
+			null,
+			2,
+		) + '\n',
 	)
 }
-export function setupDevelopmentWorkspace(root: string, source = developmentSource()) {
+export function setupDevelopmentWorkspace(
+	root: string,
+	source = developmentSource(),
+	checkouts?: Record<string, string>,
+	switchCheckout = false,
+) {
 	root = realpathSync(root)
 	if (source.kind === 'git' && root === source.root) return []
-	preflightDevelopmentSetup(root, source)
+	preflightDevelopmentSetup(root, source, switchCheckout)
 	mkdirSync(resolve(root, '.pluxel'), { recursive: true })
 	const lock = resolve(root, '.pluxel/source-install.lock')
 	let ownsLock = false
@@ -185,8 +248,9 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 			throw new Error(`Another setup/install owns ${lock}`, { cause: error })
 	}
 	try {
-		preflightDevelopmentSetup(root, source)
-		markDevelopmentIncomplete(root, source)
+		preflightDevelopmentSetup(root, source, switchCheckout)
+		const bindings = checkouts ?? readDevelopmentCheckouts(root)
+		markDevelopmentIncomplete(root, source, switchCheckout)
 		for (const [path, target] of targets(source)) {
 			const output = resolve(root, path)
 			mkdirSync(dirname(output), { recursive: true })
@@ -204,7 +268,7 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 		}
 		const ignorePath = resolve(root, '.gitignore')
 		let ignore = existsSync(ignorePath) ? readFileSync(ignorePath, 'utf8') : ''
-		for (const path of ['/.pluxel/', '/.pnpmfile.cjs', '/docs/pluxel', `/${skillPath}`]) {
+		for (const path of ['/.pluxel/', '/docs/pluxel', `/${skillPath}`]) {
 			if (!ignore.split(/\r?\n/).includes(path))
 				ignore += `${ignore.endsWith('\n') || !ignore ? '' : '\n'}${path}\n`
 		}
@@ -213,15 +277,11 @@ export function setupDevelopmentWorkspace(root: string, source = developmentSour
 		const agents = existsSync(agentPath)
 			? readFileSync(agentPath, 'utf8')
 			: '# Project instructions\n'
-		writeAtomic(
-			agentPath,
-			agents.includes(agentStart)
-				? agents.replace(new RegExp(`${agentStart}[\\s\\S]*?${agentEnd}`), instructions)
-				: `${agents.trimEnd()}\n\n${instructions}\n`,
-		)
+		const updated = updateInstructions(agents)
+		if (updated !== agents) writeAtomic(agentPath, updated)
 		writeAtomic(
 			resolve(root, statePath),
-			JSON.stringify({ version: 1, source, complete: true }, null, 2) + '\n',
+			JSON.stringify({ version: 1, source, complete: true, checkouts: bindings }, null, 2) + '\n',
 		)
 		return [...targets(source)].map(([path, target]) => `${resolve(root, path)} -> ${target}`)
 	} finally {
@@ -240,7 +300,9 @@ export function diagnoseDevelopmentWorkspace(root: string, source = developmentS
 		assertDevelopmentBinding(root, source, current)
 		if (!current?.complete) return [`Development setup incomplete at ${root}; run ${fix}`]
 		const errors: string[] = []
-		for (const [path, target] of targets(source)) {
+		// In a pnpm workspace, callers of the same CLI release may have different peer
+		// installations. Setup owns the binding. Verify its exact paths and the caller's version.
+		for (const [path, target] of targets(current.source)) {
 			const output = resolve(root, path)
 			readFileSync(
 				resolve(output, path === skillPath ? 'SKILL.md' : 'development/index.md'),
@@ -253,6 +315,10 @@ export function diagnoseDevelopmentWorkspace(root: string, source = developmentS
 			)
 				errors.push(`Development resource mismatch: ${output}; expected ${target}; run ${fix}`)
 		}
+		const agentPath = resolve(root, 'AGENTS.md')
+		const agents = existsSync(agentPath) ? readFileSync(agentPath, 'utf8') : ''
+		if (updateInstructions(agents) !== agents)
+			errors.push(`Managed instructions need refresh in ${agentPath}; run ${fix}`)
 		if (current.source.version !== source.version)
 			errors.push(`Development resources need refresh; run ${fix}`)
 		return errors

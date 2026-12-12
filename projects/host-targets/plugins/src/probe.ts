@@ -1,8 +1,8 @@
 import type { ScriptSdk } from '@pluxel/agent-sdk/host'
 import type { PortableApplication } from '@pluxel/host/application'
-import { envBinding } from '@pluxel/host/bindings'
+import { fromEnv, plugin } from '@pluxel/host/bindings'
 import { Consumer, Provider } from './index'
-import { HostCapabilities, ProbeVault } from './capabilities'
+import { HostCapabilities } from './capabilities'
 
 export { HostCapabilities }
 
@@ -14,15 +14,12 @@ export function probePlugins(
 	sourceUrl: string,
 ): NonNullable<Awaited<ReturnType<PortableApplication>>['plugins']> {
 	return [
-		{ plugin: Provider, config: { source: sourceUrl } },
-		{ plugin: Consumer, autoStart: true },
-		{
-			plugin: HostCapabilities,
+		plugin(Provider, { config: { source: sourceUrl } }),
+		plugin(Consumer, { autoStart: true }),
+		plugin(HostCapabilities, {
 			autoStart: true,
-			envBindings: [
-				envBinding({ vault: { schema: ProbeVault, mapping: { probe: 'HOST_PROBE' } } }),
-			],
-		},
+			vault: { probe: fromEnv('HOST_PROBE') },
+		}),
 	]
 }
 
@@ -41,10 +38,10 @@ export async function inspectHost(
 		fetchSource: options.expectedSource,
 		wretchSource: options.expectedSource,
 		vaultBinding: true,
-		vaultWrite: 'READ_ONLY',
+		vaultWrite: 'read_only',
 		sessionFiles: options.sessionFiles ?? 'read-write',
 		durableFiles: 'ENOTSUP',
-		durableState: 'DURABILITY_UNAVAILABLE',
+		durableState: 'durability_unavailable',
 		owner: 'package:@pluxel-example/host-targets-plugins/probe::HostCapabilities',
 		eventDeliveries: 1,
 		effectCleanups: 1,
@@ -67,7 +64,7 @@ export async function inspectHost(
 		second.visits !== first.visits + 1 ||
 		second.generation !== first.generation
 	)
-		throw new Error('The Provider did not retain the TinyBase counter across calls')
+		throw new Error('The Provider did not retain the managed counter across calls')
 
 	return { capabilities, first, second }
 }

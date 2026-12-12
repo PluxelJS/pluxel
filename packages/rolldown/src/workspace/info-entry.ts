@@ -1,3 +1,2 @@
-export * from './info'
-export { manifestPathFor, manifestPathForWithFs } from './manifest'
+export { loadWorkspaceInfo, parsePnpmWorkspace, type WorkspaceInfo } from './info'
 export type { WorkspacePackageJson } from './package-json'

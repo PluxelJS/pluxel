@@ -17,11 +17,11 @@ import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { pluxel } from '../src/application'
-import { createModulesApplicationConfig } from '../src/cli/modules-application'
+import { pluxelApplication } from '../src/index'
+import { createModulesApplicationConfig } from '../src/tsdown/modules'
 import {
 	createDistributionStatement,
-	createDssePreAuthenticationEncoding,
+	createDistributionDssePreAuthenticationEncoding,
 	createDistributionDsseEnvelope,
 	serializeDistributionDsseEnvelope,
 	fingerprintDistributionKey,
@@ -54,7 +54,7 @@ it('rejects standalone-only and removed options in JavaScript modules calls', ()
 		[{ delivery: 'modules', variant: 'dynamic' }, 'variant must be'],
 		[{ delivery: 'modules', lint: 'false' }, 'lint must be'],
 	] as const)
-		expect(() => Reflect.apply(pluxel, undefined, [options])).toThrow(message)
+		expect(() => Reflect.apply(pluxelApplication, undefined, [options])).toThrow(message)
 })
 
 it('rejects public export collisions, reserved application entry and sources outside the package', async () => {
@@ -82,7 +82,6 @@ it('rejects public export collisions, reserved application entry and sources out
 					entry: 'src/app.ts',
 					cwd: root,
 					variant: 'headless',
-					lint: false,
 				}),
 			).rejects.toThrow(message)
 		}
@@ -114,7 +113,6 @@ it('uses package source conditions and excludes declaration files and built Java
 			entry: 'src/app.ts',
 			cwd: root,
 			variant: 'headless',
-			lint: false,
 		})
 		const { app: _app, ...publicEntries } = config.entry as Record<string, string>
 		expect(publicEntries).toEqual({
@@ -152,7 +150,6 @@ it('rejects malformed package manifest fields before constructing output entries
 					entry: 'src/app.ts',
 					cwd: root,
 					variant: 'headless',
-					lint: false,
 				}),
 			).rejects.toThrow(message)
 		}
@@ -244,11 +241,11 @@ export class Owner extends BasePlugin {
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import { defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [{plugin:Owner}] }))`,
+			`import { plugin, defineHostApplication } from '@pluxel/host'; import { Owner } from './owner'; export default defineHostApplication(() => ({ plugins: [plugin(Owner)] }))`,
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import { pluxel } from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({ cwd: ${JSON.stringify(root)}, entry: 'src/app.ts', plugins: [pluxel({ delivery: 'modules', variant: process.argv[2], lint: false })], config: false });`,
+			`import { build } from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import { pluxelApplication } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({ cwd: ${JSON.stringify(root)}, entry: 'src/app.ts', plugins: [pluxelApplication({ delivery: 'modules', variant: process.argv[2] })], config: false });`,
 		)
 		const build = (variant: 'workbench' | 'headless') =>
 			promisify(execFile)(
@@ -346,25 +343,25 @@ const task=defineWorkerTask<number,{value:number,url:string}>(import.meta.url,'.
 		}
 		await writeFile(
 			resolve(application, 'src/app.ts'),
-			`import {defineHostApplication} from '@pluxel/host';
+			`import {plugin, defineHostApplication} from '@pluxel/host';
 
 import {servicesPreset} from '@pluxel/services/preset';
 import {External} from 'fixture-worker-owner';
 import {Local} from './local';
 export default defineHostApplication(async startup=>({
- plugins:[{plugin:External,autoStart:true},{plugin:Local,autoStart:true}],
+ plugins:[plugin(External, {autoStart:true}),plugin(Local, {autoStart:true})],
  services:await servicesPreset(startup,{workbench:false}),
- coreConfig:{vault:{backend:'bindings'}},policy:{document:false},
+ coreConfig:{vault:{backend:'bindings'}},document: false,
 }))`,
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
 			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))};
-import {createPluginBuildPipeline} from ${JSON.stringify(new URL('../src/cli/plugin-build.ts', import.meta.url).href)};
-import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)};
-const pipeline=createPluginBuildPipeline({root:${JSON.stringify(owner)},lint:false,workbench:false});
+import {createPluginBuildPipeline} from ${JSON.stringify(new URL('../src/tsdown/pipeline.ts', import.meta.url).href)};
+import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+const pipeline=createPluginBuildPipeline({root:${JSON.stringify(owner)},workbench:false});
 await build({cwd:${JSON.stringify(owner)},entry:{index:'src/external.ts'},format:'esm',fixedExtension:true,dts:false,deps:{neverBundle:[/^@pluxel\\//]},plugins:pipeline.plugins,inputOptions:pipeline.inputOptions,config:false});
-await build({cwd:${JSON.stringify(application)},entry:'src/app.ts',plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});`,
+await build({cwd:${JSON.stringify(application)},entry:'src/app.ts',plugins:[pluxelApplication({delivery:'modules',variant:'headless'})],config:false});`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -465,11 +462,11 @@ it('preserves public and private identities, named product, minified artifacts a
 		)
 		await writeFile(
 			resolve(root, 'src/app.ts'),
-			`import {defineHostApplication} from '@pluxel/host';  import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/services/commands'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {Public} from './public'; import {Feature} from './feature'; import {Private} from './private'; export const product={title:'Modules probe'}; export default defineHostApplication(()=>({plugins:[{plugin:Public},{plugin:Feature},{plugin:Private,autoStart:true}],services:[elysia(), commands(), nodeModules(), workers()],policy:{document:false},prepare({host,startup}){startup.bindings.capture?.(host)}}))`,
+			`import {plugin, defineHostApplication} from '@pluxel/host';  import { elysia } from '@pluxel/services/elysia'; import { commands } from '@pluxel/commands/pluxel'; import { nodeModules } from '@pluxel/services/node'; import { workers } from '@pluxel/services/workers'; import {Public} from './public'; import {Feature} from './feature'; import {Private} from './private'; export const product={title:'Modules probe'}; export default defineHostApplication(()=>({plugins:[plugin(Public),plugin(Feature),plugin(Private, {autoStart:true})],services:[elysia(), commands(), nodeModules(), workers()],document: false,prepare({host,startup}){startup.bindings.capture?.(host)}}))`,
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; const options={delivery:'modules',variant:'headless',lint:false}; const application=pluxel(options); options.delivery='standalone'; options.variant='workbench'; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',plugins:[application],config:false});`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; const options={delivery:'modules',variant:'headless'}; const application=pluxelApplication(options); options.delivery='standalone'; options.variant='workbench'; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',plugins:[application],config:false});`,
 		)
 		await promisify(execFile)(
 			process.execPath,
@@ -495,7 +492,7 @@ it('preserves public and private identities, named product, minified artifacts a
 		const statement = createDistributionStatement(manifest, { version: '1.0.0' })
 		const sig = sign(
 			null,
-			createDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
+			createDistributionDssePreAuthenticationEncoding(DISTRIBUTION_DSSE_PAYLOAD_TYPE, statement),
 			privateKey,
 		).toString('base64')
 		await writeFile(
@@ -550,7 +547,7 @@ it('preserves public and private identities, named product, minified artifacts a
 		)
 		expect(vite.stdout).toContain('MODULES_WORKER_OK')
 		await expect(verifyDistribution(deployed, [publicKey])).resolves.toMatchObject({
-			code: 'VERIFIED',
+			code: 'verified',
 		})
 		await setOutputPermissions(deployed, true)
 		await writeFile(
@@ -614,7 +611,7 @@ it('compiles package-local imports and records actual entry names in relocatable
 		)
 		await writeFile(
 			resolve(root, 'build.mts'),
-			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxel} from ${JSON.stringify(new URL('../src/application.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',outputOptions:{entryFileNames:process.argv[2]??'entries/[name]-[hash].mjs'},plugins:[pluxel({delivery:'modules',variant:'headless',lint:false})],config:false});`,
+			`import {build} from ${JSON.stringify(import.meta.resolve('vite-plus/pack'))}; import {pluxelApplication} from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}; await build({cwd:${JSON.stringify(root)},entry:'src/app.ts',outputOptions:{entryFileNames:process.argv[2]??'entries/[name]-[hash].mjs'},plugins:[pluxelApplication({delivery:'modules',variant:'headless'})],config:false});`,
 		)
 		await expect(
 			promisify(execFile)(

@@ -12,7 +12,7 @@ import {
 	createPluginCatalogSnapshot,
 	reconcilePluginGraph,
 	PluginHostCoordinator,
-	hostStatePatch,
+	hostGraphPolicyPatch,
 	type CorePluginGraphDriver,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
@@ -43,17 +43,17 @@ describe('Host Plugin reconciliation', () => {
 		])
 		const plan = reconcilePluginGraph({
 			catalog,
-			runtimeState: state({
+			graphPolicy: state({
 				autoStart: [consumer],
 				dependencyOverrides: [
 					{
-						consumerAddress: consumer,
-						requirementAddress: Requirement,
-						providerAddress: provider,
+						consumer: consumer,
+						requirement: Requirement,
+						provider: provider,
 					},
 				],
 			}),
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 
 		expect(plan.blocked.map((issue) => issue.kind)).toContain('provider_incompatible')
@@ -76,8 +76,8 @@ describe('Host Plugin reconciliation', () => {
 		])
 		const plan = reconcilePluginGraph({
 			catalog,
-			runtimeState: state({ forks: [{ definition: Provider, variant: 'fork', forkId: 'cold' }] }),
-			runtimeStateRevision: 1,
+			graphPolicy: state({ forks: [{ definition: Provider, variant: 'fork', forkId: 'cold' }] }),
+			policyRevision: 1,
 		})
 
 		expect(plan.coreOperations).toEqual([])
@@ -89,8 +89,8 @@ describe('Host Plugin reconciliation', () => {
 		const fork = node(provider, 'east')
 		const plan = reconcilePluginGraph({
 			catalog: createPluginCatalogSnapshot(1, [{ candidate: candidate(provider) }]),
-			runtimeState: state({ forks: [fork], autoStart: [fork] }),
-			runtimeStateRevision: 1,
+			graphPolicy: state({ forks: [fork], autoStart: [fork] }),
+			policyRevision: 1,
 		})
 		expect(plan.blocked.map((issue) => issue.kind)).toContain('fork_not_allowed')
 		expect(plan.applied.nodes.has(pluginNodeIndexKey(fork))).toBe(false)
@@ -129,11 +129,11 @@ describe('Host Plugin reconciliation', () => {
 		])
 		const plan = reconcilePluginGraph({
 			catalog: next,
-			runtimeState: state({
+			graphPolicy: state({
 				autoStart: [node(Consumer)],
 				providerDefaults: [{ token: Token, provider: node(Provider) }],
 			}),
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 
 		expect(plan.blocked.map((issue) => issue.kind)).toContain('provider_default_requires_abstract')
@@ -157,18 +157,18 @@ describe('Host Plugin reconciliation', () => {
 		])
 		const plan = reconcilePluginGraph({
 			catalog: next,
-			runtimeState: state({
+			graphPolicy: state({
 				autoStart: [consumer],
 				forks: [{ definition: Provider, variant: 'fork', forkId: 'cold' }],
 				dependencyOverrides: [
 					{
-						consumerAddress: consumer,
-						requirementAddress: Provider,
-						providerAddress: fork,
+						consumer: consumer,
+						requirement: Provider,
+						provider: fork,
 					},
 				],
 			}),
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 
 		const kinds = catalogTransitionRejections({ previous, next, plan }).map((issue) => issue.kind)
@@ -188,20 +188,20 @@ describe('Host Plugin reconciliation', () => {
 			{ candidate: providerCandidate },
 			{ candidate: candidate(Consumer) },
 		])
-		const runtimeState = state({
+		const graphPolicy = state({
 			autoStart: [node(Provider)],
 			dependencyOverrides: [
 				{
-					consumerAddress: node(Consumer),
-					requirementAddress: Provider,
-					providerAddress: node(Provider),
+					consumer: node(Consumer),
+					requirement: Provider,
+					provider: node(Provider),
 				},
 			],
 		})
 		const plan = reconcilePluginGraph({
 			catalog: next,
-			runtimeState,
-			runtimeStateRevision: 1,
+			graphPolicy,
+			policyRevision: 1,
 		})
 
 		expect(plan.blocked.map((issue) => issue.kind)).toEqual(['requirement_removed'])
@@ -216,11 +216,11 @@ describe('Host Plugin reconciliation', () => {
 		const catalog = createPluginCatalogSnapshot(1, [{ candidate: candidate(Provider) }])
 		const plan = reconcilePluginGraph({
 			catalog,
-			runtimeState: state({
+			graphPolicy: state({
 				autoStart: [provider],
 				providerDefaults: [{ token: Provider, provider }],
 			}),
-			runtimeStateRevision: 1,
+			policyRevision: 1,
 		})
 
 		expect(plan.blocked.map((issue) => issue.kind)).toContain('provider_default_requires_abstract')
@@ -241,8 +241,8 @@ describe('Host Plugin reconciliation', () => {
 		])
 		const plan = reconcilePluginGraph({
 			catalog,
-			runtimeState: state({ autoStart: [node(app), node(independent)] }),
-			runtimeStateRevision: 1,
+			graphPolicy: state({ autoStart: [node(app), node(independent)] }),
+			policyRevision: 1,
 		})
 
 		expect(plan.blocked).toEqual(
@@ -313,7 +313,7 @@ describe('Host Plugin graph publication', () => {
 			coordinator.update({
 				catalog: next,
 				onGraphCommitted: activateArtifacts,
-				statePatch: hostStatePatch({
+				graphPolicyPatch: hostGraphPolicyPatch({
 					type: 'set-auto-start',
 					node: consumer,
 					autoStart: true,
@@ -335,7 +335,7 @@ describe('Host Plugin graph publication', () => {
 		expect(activateArtifacts).not.toHaveBeenCalled()
 		expect(coordinator.catalogSnapshot()).toBe(previous)
 		expect(coordinator.reconciliationIssues()).toEqual([])
-		expect(store.versionedSnapshot().state.autoStart).toEqual([provider])
+		expect(store.versionedSnapshot().snapshot.autoStart).toEqual([provider])
 	})
 
 	it('publishes the coordinator catalog in the graph-confirmation stack', async () => {
@@ -360,12 +360,61 @@ describe('Host Plugin graph publication', () => {
 		expect(events).toEqual(['before:0', 'artifacts:1', 'after:1'])
 	})
 
+	it('publishes external policy and accepted document together only after graph confirmation', async () => {
+		const Token = definition('PendingToken')
+		const Primary = definition('PrimaryProvider')
+		const Standby = definition('StandbyProvider')
+		const Consumer = definition('PendingConsumer')
+		const owner = node(Consumer)
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(Primary, { provides: Token }) },
+			{ candidate: candidate(Standby, { provides: Token }) },
+			{ candidate: candidate(Consumer, { requires: [Token] }) },
+		])
+		const initial = memoryStateStore(
+			state({
+				autoStart: [owner],
+				providerDefaults: [{ token: Token, provider: node(Primary) }],
+			}),
+		)
+		const defaults = [{ token: Token, provider: node(Standby) }]
+		const publishPolicy = vi.fn(() => ({
+			revision: 1,
+			snapshot: state({ autoStart: [owner], providerDefaults: defaults }),
+		}))
+		const configConfirmed = vi.fn()
+		let fail = false
+		const coordinator = new PluginHostCoordinator(
+			{ ...initial, stageExternalPolicy: () => publishPolicy },
+			coreDriver(async ({ onGraphCommitted }) => {
+				if (fail) throw new Error('pre-confirmation graph failure')
+				onGraphCommitted()
+				return 'committed'
+			}),
+		)
+		await coordinator.reconcileStartup(catalog)
+		fail = true
+		const apply = () =>
+			coordinator.update({
+				policyInput: { autoStart: [{ node: owner, autoStart: true }], providerDefaults: defaults },
+				assertExternalDocumentCurrent: async () => {},
+				onGraphCommitted: configConfirmed,
+			})
+		await expect(apply()).rejects.toThrow('pre-confirmation graph failure')
+		expect(publishPolicy).not.toHaveBeenCalled()
+		expect(configConfirmed).not.toHaveBeenCalled()
+		fail = false
+		await expect(apply()).resolves.toMatchObject({ policyRevision: 1 })
+		expect(publishPolicy).toHaveBeenCalledOnce()
+		expect(configConfirmed).toHaveBeenCalledOnce()
+	})
+
 	it('keeps the coordinator catalog published after a post-PONR Core failure', async () => {
 		const Plugin = definition('PointOfNoReturn')
 		const firstCatalog = createPluginCatalogSnapshot(1, [{ candidate: candidate(Plugin) }])
-		const runtimeState = state({ autoStart: [node(Plugin)] })
+		const graphPolicy = state({ autoStart: [node(Plugin)] })
 		const afterPonr = new PluginHostCoordinator(
-			memoryStateStore(runtimeState),
+			memoryStateStore(graphPolicy),
 			coreDriver(async ({ onGraphCommitted }) => {
 				onGraphCommitted()
 				throw new Error('post-confirm failure')

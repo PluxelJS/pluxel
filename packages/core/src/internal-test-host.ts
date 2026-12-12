@@ -24,7 +24,7 @@ import {
 	PluginTestOperationGate,
 	projectPluginTestCommitSummary,
 	resolvePluginTestTarget,
-	type LifecycleFailureCommitSummary,
+	type PluginTestFailureCommitSummary,
 	type PluginInstanceFor,
 	type PluginInstances,
 	type PluginLifecycleAssertionOperation,
@@ -32,7 +32,7 @@ import {
 	type PluginTestDraftAuthority,
 	type PluginTestLifecycleIssue,
 	type PluginTestTarget,
-	type RawPluginConfig,
+	type PluginTestRawConfig,
 } from './testing/test-primitives'
 
 export { BasePlugin, Plugin, PluginPart, definePluginRef } from './index'
@@ -48,32 +48,32 @@ export type {
 } from './index'
 export { PluginLifecycleAssertionError }
 export type {
-	LifecycleFailureCommitSummary,
+	PluginTestFailureCommitSummary,
 	PluginInstanceFor,
 	PluginInstances,
 	PluginLifecycleAssertionOperation,
 	PluginTestCommitSummary,
 	PluginTestLifecycleIssue,
 	PluginTestTarget,
-	RawPluginConfig,
+	PluginTestRawConfig,
 }
 
-export type DependencyOverrideTarget = Readonly<{
+export type PluginTestDependencyOverrideTarget = Readonly<{
 	consumer: PluginTestTarget
 	requirement: PluginToken
 }>
 
-export type DependencyOverrideInput = DependencyOverrideTarget &
+export type PluginTestDependencyOverride = PluginTestDependencyOverrideTarget &
 	Readonly<{ provider: PluginTestTarget }>
 
-export type ProviderDefaultInput = Readonly<{
+export type PluginTestProviderDefault = Readonly<{
 	requirement: PluginToken
 	provider: PluginConstructor
 }>
 
 export type PluginInitialConfigOptions = Readonly<{
 	/** Bootstrap config, accepted only before this node first enters lifecycle. */
-	initialConfig?: RawPluginConfig
+	initialConfig?: PluginTestRawConfig
 }>
 
 export type CorePluginAddOptions = PluginInitialConfigOptions
@@ -85,13 +85,13 @@ export interface CorePluginTestChange {
 	restart(target: PluginTestTarget): undefined
 	replaceDefinition(current: PluginConstructor, next: PluginConstructor): undefined
 	readonly config: {
-		patch(target: PluginTestTarget, value: RawPluginConfig): undefined
+		patch(target: PluginTestTarget, value: PluginTestRawConfig): undefined
 	}
 	readonly dependencies: {
-		setDefault(input: ProviderDefaultInput): undefined
+		setDefault(input: PluginTestProviderDefault): undefined
 		clearDefault(requirement: PluginToken): undefined
-		setOverride(input: DependencyOverrideInput): undefined
-		clearOverride(input: DependencyOverrideTarget): undefined
+		setOverride(input: PluginTestDependencyOverride): undefined
+		clearOverride(input: PluginTestDependencyOverrideTarget): undefined
 	}
 }
 
@@ -109,7 +109,7 @@ export interface CoreTestHost extends AsyncDisposable {
 	commit(build: (change: CorePluginTestChange) => undefined): Promise<void>
 	commitExpectFail(
 		build: (change: CorePluginTestChange) => undefined,
-	): Promise<LifecycleFailureCommitSummary>
+	): Promise<PluginTestFailureCommitSummary>
 	require<TTarget extends PluginTestTarget>(target: TTarget): PluginInstanceFor<TTarget>
 	isRunning(target: PluginTestTarget): boolean
 	dispose(): Promise<void>
@@ -122,7 +122,7 @@ type AddCommand = Readonly<{
 	target: PluginTestTarget
 	address: PluginNodeAddress
 	implementation: PluginConstructor
-	initialConfig?: RawPluginConfig
+	initialConfig?: PluginTestRawConfig
 }>
 
 type TargetCommand = Readonly<{ target: PluginTestTarget; address: PluginNodeAddress }>
@@ -159,7 +159,7 @@ type CoreDraftPlan = {
 	readonly removes: Map<string, TargetCommand>
 	readonly restarts: Map<string, TargetCommand>
 	readonly replacements: Map<string, ReplacementCommand>
-	readonly configs: Map<string, Readonly<{ target: PluginTestTarget; value: RawPluginConfig }>>
+	readonly configs: Map<string, Readonly<{ target: PluginTestTarget; value: PluginTestRawConfig }>>
 	readonly defaults: Map<string, DefaultCommand>
 	readonly overrides: Map<string, OverrideCommand>
 	readonly targets: Map<string, PluginTestTarget>
@@ -307,7 +307,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			return undefined
 		}
 
-		const patch = (target: PluginTestTarget, input: RawPluginConfig): undefined => {
+		const patch = (target: PluginTestTarget, input: PluginTestRawConfig): undefined => {
 			authority.recordCommand('change.config.patch()')
 			const command = recordTarget(target)
 			const key = pluginNodeIndexKey(command.address)
@@ -326,7 +326,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			return undefined
 		}
 
-		const setDefault = (input: ProviderDefaultInput): undefined => {
+		const setDefault = (input: PluginTestProviderDefault): undefined => {
 			authority.recordCommand('change.dependencies.setDefault()')
 			const key = pluginDefinitionIndexKey(input.requirement.address())
 			const previous = plan.defaults.get(key)
@@ -351,12 +351,12 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			return undefined
 		}
 
-		const overrideKey = (input: DependencyOverrideTarget) => {
+		const overrideKey = (input: PluginTestDependencyOverrideTarget) => {
 			const consumer = resolvePluginTestTarget(input.consumer).address
 			return `${pluginNodeIndexKey(consumer)}\0${pluginDefinitionIndexKey(input.requirement.address())}`
 		}
 
-		const setOverride = (input: DependencyOverrideInput): undefined => {
+		const setOverride = (input: PluginTestDependencyOverride): undefined => {
 			authority.recordCommand('change.dependencies.setOverride()')
 			const key = overrideKey(input)
 			const previous = plan.overrides.get(key)
@@ -376,7 +376,7 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 			return undefined
 		}
 
-		const clearOverride = (input: DependencyOverrideTarget): undefined => {
+		const clearOverride = (input: PluginTestDependencyOverrideTarget): undefined => {
 			authority.recordCommand('change.dependencies.clearOverride()')
 			const key = overrideKey(input)
 			const previous = plan.overrides.get(key)
@@ -534,12 +534,12 @@ export function createCoreTestHost(config: CoreTestHostConfig = {}): CoreTestHos
 
 	const commitExpectFail = (
 		build: (change: CorePluginTestChange) => undefined,
-	): Promise<LifecycleFailureCommitSummary> =>
+	): Promise<PluginTestFailureCommitSummary> =>
 		runBuild('commitExpectFail', build, (result) => {
 			if (result.summary.lifecycleReport.issues.length === 0) {
 				throw new PluginLifecycleAssertionError('commitExpectFail', result.targets, result.summary)
 			}
-			return result.summary as LifecycleFailureCommitSummary
+			return result.summary as PluginTestFailureCommitSummary
 		})
 
 	const readRequired = <TTarget extends PluginTestTarget>(
@@ -845,7 +845,10 @@ function assertDefinitionHasNoTargetCommands(
 	}
 }
 
-function configValuesEqual(left: RawPluginConfig | undefined, right: RawPluginConfig | undefined) {
+function configValuesEqual(
+	left: PluginTestRawConfig | undefined,
+	right: PluginTestRawConfig | undefined,
+) {
 	if (left === right) return true
 	if (!left || !right) return false
 	return deepEqualPortable(left, right)

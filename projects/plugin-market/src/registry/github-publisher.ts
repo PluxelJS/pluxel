@@ -53,7 +53,7 @@ const keys = createRemoteJWKSet(new URL('/.well-known/jwks', issuer), { timeoutD
 
 const denied = () =>
 	new MarketError(
-		'github-oidc-invalid',
+		'github_oidc_invalid',
 		'A valid GitHub Actions OIDC bearer token for this operation is required',
 		401,
 	)
@@ -87,7 +87,7 @@ export async function authorizeGitHubPublisher(
 		)
 			throw denied()
 		throw new MarketError(
-			'github-oidc-unavailable',
+			'github_oidc_unavailable',
 			'GitHub Actions signing keys are unavailable',
 			503,
 			true,
@@ -115,7 +115,7 @@ export async function authorizeGitHubPublisher(
 		!['push', 'workflow_dispatch', 'release'].some((event) => event === payload.event_name)
 	) {
 		throw new MarketError(
-			'github-oidc-publisher-denied',
+			'github_oidc_publisher_denied',
 			'This GitHub Actions job is not authorized for this package',
 			403,
 		)

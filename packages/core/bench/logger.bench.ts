@@ -1,9 +1,8 @@
 import { type LogRecord } from '@logtape/logtape'
 import type { PluginNodeAddress } from '@pluxel/core'
-import { pluginLogCategory } from '@pluxel/core/logger'
+import { pluginLogCategory, createRuntimeLogSink } from '@pluxel/core/logging/internal'
 import { RuntimePluginLogPolicy, RuntimeLogStoreRegistry } from '@pluxel/core/logging'
 import { test } from 'vitest'
-import { createRuntimeLogSink } from '@pluxel/core/logging/internal'
 
 function pluginAddress(index: number): PluginNodeAddress {
 	return {

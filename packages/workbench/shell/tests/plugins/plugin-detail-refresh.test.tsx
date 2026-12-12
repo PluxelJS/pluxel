@@ -48,8 +48,8 @@ describe('plugin detail refresh', () => {
 	it('disables declared auto-start controls while keeping session controls and selection usable', async () => {
 		const snapshot: PluginCatalogSnapshot = {
 			...pluginCatalog(ownerStatus),
-			statePolicy: {
-				...controlCatalog().statePolicy,
+			policy: {
+				...controlCatalog().policy,
 				selections: [
 					{
 						target: { field: 'autoStart', node: owner },
@@ -217,7 +217,7 @@ function pluginCatalog(nodeStatus: PluginStatusSnapshot): PluginCatalogSnapshot 
 	return {
 		plugins: [nodeStatus],
 		sections: [],
-		statePolicy: controlCatalog().statePolicy,
+		policy: controlCatalog().policy,
 		summary: { total: 1, running: 1, stopped: 0, autoStart: 1 },
 	}
 }

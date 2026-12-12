@@ -11,9 +11,9 @@ import {
 	type ConcretePluginDefinitionCandidate,
 } from '@pluxel/core/internal'
 import {
-	HostStateRevisionConflictError,
-	type HostStateSnapshot,
-	type HostStateVersionedSnapshot,
+	HostGraphPolicyRevisionConflictError,
+	type HostGraphPolicySnapshot,
+	type HostGraphPolicyVersion,
 	type HostPolicyInput,
 	type HostPolicyField,
 } from './policy'
@@ -23,10 +23,15 @@ import {
 	type PluginDefinitionRoleHistory,
 	type PluginCatalogSnapshot,
 } from './catalog'
-import { type HostStatePatch } from './state'
-import { changedPolicyFields, hostPolicyInputEqual } from './state-store'
+import { type HostGraphPolicyPatch } from './state'
+import {
+	HostPolicyRevisionConflictError,
+	changedPolicyFields,
+	hostPolicyInputEqual,
+} from './state-store'
 import type { HostPersistenceResult } from './persistence'
-import { validateHostStateMutation, validateHostPolicyChange } from './mutation'
+import { DeploymentEditError } from './document-storage'
+import { validateHostPolicyMutation, validateHostPolicyChange } from './mutation'
 import {
 	catalogTransitionRejections,
 	emptyAppliedPluginGraphSnapshot,
@@ -86,25 +91,26 @@ export type CorePluginDependencyAdjacency = Readonly<{
 	optional: readonly CorePluginDependencyAdjacencyEdge[]
 }>
 
-export interface HostStateCoordinatorStore {
+export interface HostPolicyCoordinatorStore {
 	readonly ready: Promise<void>
 	readonly declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
-	versionedSnapshot(): HostStateVersionedSnapshot
+	versionedSnapshot(): HostGraphPolicyVersion
 	managedSnapshot(): HostPolicyInput
-	effectiveSnapshot(saved: HostPolicyInput): HostStateSnapshot
-	prepareAction(patch: HostStatePatch | undefined): HostPolicyInput
+	effectiveSnapshot(saved: HostPolicyInput): HostGraphPolicySnapshot
+	prepareAction(patch: HostGraphPolicyPatch | undefined): HostPolicyInput
 	assertManagedRevision(expected: string | undefined): void
 	persistence(changed: boolean): HostPersistenceResult
-	assertPatchMutable(patch: HostStatePatch | undefined): void
-	commitVersioned(
+	assertPatchMutable(patch: HostGraphPolicyPatch | undefined): void
+	commitVersioned(expectedRevision: number, next: HostPolicyInput): Promise<HostGraphPolicyVersion>
+	stageExternalPolicy?(
 		expectedRevision: number,
 		next: HostPolicyInput,
-	): Promise<HostStateVersionedSnapshot>
+	): () => HostGraphPolicyVersion
 }
 
 export type PluginApplyReport<TSummary = CommitSummary> = Readonly<{
 	catalogRevision: number
-	runtimeStateRevision: number
+	policyRevision: number
 	persistence: HostPersistenceResult
 	writtenFields: readonly HostPolicyField[]
 	reconciliation: readonly PluginReconciliationIssue[]
@@ -112,6 +118,7 @@ export type PluginApplyReport<TSummary = CommitSummary> = Readonly<{
 }>
 
 export class PluginGraphRejectedError extends Error {
+	override readonly name = 'PluginGraphRejectedError'
 	public readonly code = 'graph_rejected' as const
 
 	constructor(
@@ -121,21 +128,21 @@ export class PluginGraphRejectedError extends Error {
 		super('[host:reconciliation] update would invalidate committed Plugin graph policy', {
 			cause,
 		})
-		this.name = 'PluginGraphRejectedError'
 	}
 }
 
-export class HostStatePersistenceError extends Error {
+export class HostPolicyPersistenceError extends Error {
+	override readonly name = 'HostPolicyPersistenceError'
 	public readonly code = 'persistence_failed' as const
 	public readonly state = 'unknown' as const
 
 	constructor(cause: unknown) {
 		super('[host:reconciliation] failed to persist desired runtime state', { cause })
-		this.name = 'HostStatePersistenceError'
 	}
 }
 
 export class PluginRestartUnavailableError extends Error {
+	override readonly name = 'PluginRestartUnavailableError'
 	public readonly code = 'restart_unavailable' as const
 	public readonly state = 'unchanged' as const
 
@@ -143,11 +150,11 @@ export class PluginRestartUnavailableError extends Error {
 		super(
 			`[host:reconciliation] cannot restart an unmaterialized Plugin node: ${formatPluginNodeReference(address)}`,
 		)
-		this.name = 'PluginRestartUnavailableError'
 	}
 }
 
 export class PluginStartUnavailableError extends Error {
+	override readonly name = 'PluginStartUnavailableError'
 	public readonly code = 'start_unavailable' as const
 	public readonly state = 'unchanged' as const
 
@@ -155,7 +162,6 @@ export class PluginStartUnavailableError extends Error {
 		super(
 			`[host:reconciliation] cannot start an unavailable Plugin node: ${formatPluginNodeReference(address)}`,
 		)
-		this.name = 'PluginStartUnavailableError'
 	}
 }
 
@@ -164,9 +170,11 @@ export type HostPluginGraphUpdate = Readonly<{
 	onGraphCommitted?: () => void
 	reason?: string
 	catalog?: PluginCatalogSnapshot
-	statePatch?: HostStatePatch
+	graphPolicyPatch?: HostGraphPolicyPatch
 	/** Complete sparse managed candidate, prepared within the coordinator queue. */
 	policyInput?: HostPolicyInput
+	/** The input was read from the external document and will publish at the graph commit point. */
+	assertExternalDocumentCurrent?: () => Promise<void>
 	expectedManagedRevision?: string
 	/** Cold boot has no last-known-good catalog and therefore projects structural issues as blocked. */
 	mode?: 'cold-boot' | 'live'
@@ -183,9 +191,9 @@ export type HostPluginGraphUpdate = Readonly<{
 }>
 
 export interface HostPluginGraphExclusiveSession<TSummary = unknown> {
-	runtimeStateSnapshot(): HostStateSnapshot
+	graphPolicySnapshot(): HostGraphPolicySnapshot
 	readCommitted<T>(read: (view: HostPluginGraphCommittedView) => T): T
-	validateRuntimeStatePatch(patch: HostStatePatch, expectedManagedRevision?: string): void
+	validateGraphPolicyPatch(patch: HostGraphPolicyPatch, expectedManagedRevision?: string): void
 	report(): PluginApplyReport<TSummary>
 	update(update: HostPluginGraphUpdate): Promise<PluginApplyReport<TSummary>>
 }
@@ -195,7 +203,7 @@ export type HostPluginGraphCommittedView = Readonly<{
 	catalog: PluginCatalogSnapshot
 	definitionRoles: PluginDefinitionRoleHistory
 	declaredNodes?: ReadonlyMap<string, PluginNodeAddress>
-	runtimeState: HostStateVersionedSnapshot
+	graphPolicy: HostGraphPolicyVersion
 	reconciliation: readonly PluginReconciliationIssue[]
 	sessionIntents: ReadonlyMap<string, HostPluginSessionEntry>
 	desiredControl: ReadonlyMap<string, HostPluginDesiredControl>
@@ -247,7 +255,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	private disposed = false
 
 	constructor(
-		private readonly runtimeState: HostStateCoordinatorStore,
+		private readonly policyStore: HostPolicyCoordinatorStore,
 		private readonly core: CorePluginGraphDriver<TSummary>,
 	) {}
 
@@ -281,7 +289,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 
 	/**
 	 * Atomically reconcile one host-owned desired-state change. This is the composition boundary
-	 * used when a caller must publish a catalog revision, a HostState patch, and explicit
+	 * used when a caller must publish a catalog revision, a graph policy patch, and explicit
 	 * restarts as one prepared Core transaction.
 	 */
 	update(
@@ -322,15 +330,15 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return this.enqueue({ reason, catalog, mode: 'live' }, options)
 	}
 
-	updateRuntimeState(
-		statePatch: HostStatePatch,
+	updateGraphPolicy(
+		graphPolicyPatch: HostGraphPolicyPatch,
 		reason = 'runtime-state-update',
 		options?: HostOperationOptions,
 	): Promise<PluginApplyReport<TSummary>> {
 		return this.enqueue(
 			{
 				reason,
-				statePatch,
+				graphPolicyPatch,
 				mode: 'live',
 				expectedManagedRevision: options?.expectedManagedRevision,
 			},
@@ -383,7 +391,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 
 	/** Read the committed catalog and runtime state on the same coordinator queue. */
 	readCommittedState<T>(
-		read: (view: Pick<HostPluginGraphCommittedView, 'catalog' | 'runtimeState'>) => T,
+		read: (view: Pick<HostPluginGraphCommittedView, 'catalog' | 'graphPolicy'>) => T,
 		options?: HostOperationOptions,
 	): Promise<T> {
 		return this.enqueueRead(
@@ -391,7 +399,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				read(
 					Object.freeze({
 						catalog: this.catalog,
-						runtimeState: this.runtimeState.versionedSnapshot(),
+						graphPolicy: this.policyStore.versionedSnapshot(),
 					}),
 				),
 			options,
@@ -405,13 +413,17 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return requireSynchronousRead(read(this.currentView()))
 	}
 
+	get isDisposed(): boolean {
+		return this.disposed
+	}
+
 	private enqueueRead<T>(read: () => T, options?: HostOperationOptions): Promise<T> {
 		if (this.disposed) {
 			return Promise.reject(new Error('[host:reconciliation] coordinator is disposed'))
 		}
 		const signal = options?.signal
 		const execute = this.tail.then(async () => {
-			await this.runtimeState.ready
+			await this.policyStore.ready
 			signal?.throwIfAborted()
 			return requireSynchronousRead(read())
 		})
@@ -430,8 +442,8 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		return Object.freeze({
 			catalog: this.catalog,
 			definitionRoles: this.definitionRoles,
-			declaredNodes: this.runtimeState.declaredNodes,
-			runtimeState: this.runtimeState.versionedSnapshot(),
+			declaredNodes: this.policyStore.declaredNodes,
+			graphPolicy: this.policyStore.versionedSnapshot(),
 			reconciliation: this.reconciliation,
 			sessionIntents: this.sessionIntents,
 			desiredControl: this.desiredControl,
@@ -452,20 +464,23 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		}
 		const signal = options?.signal
 		return this.enqueueMutation(async () => {
-			await this.runtimeState.ready
+			await this.policyStore.ready
 			signal?.throwIfAborted()
 			const session: HostPluginGraphExclusiveSession<TSummary> = Object.freeze({
-				runtimeStateSnapshot: () => this.runtimeState.versionedSnapshot().state,
+				graphPolicySnapshot: () => this.policyStore.versionedSnapshot().snapshot,
 				readCommitted: <TRead>(read: (view: HostPluginGraphCommittedView) => TRead) =>
 					requireSynchronousRead(read(this.currentView())),
-				validateRuntimeStatePatch: (patch: HostStatePatch, expectedManagedRevision?: string) => {
-					this.runtimeState.assertManagedRevision(expectedManagedRevision)
-					validateHostStateMutation(
+				validateGraphPolicyPatch: (
+					patch: HostGraphPolicyPatch,
+					expectedManagedRevision?: string,
+				) => {
+					this.policyStore.assertManagedRevision(expectedManagedRevision)
+					validateHostPolicyMutation(
 						this.catalog,
-						this.runtimeState.versionedSnapshot().state,
+						this.policyStore.versionedSnapshot().snapshot,
 						patch,
 					)
-					this.runtimeState.assertPatchMutable(patch)
+					this.policyStore.assertPatchMutable(patch)
 				},
 				report: () => this.currentReport(),
 				update: (update: HostPluginGraphUpdate) =>
@@ -522,10 +537,10 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	}
 
 	private currentReport(): PluginApplyReport<TSummary> {
-		const state = this.runtimeState.versionedSnapshot()
+		const state = this.policyStore.versionedSnapshot()
 		return Object.freeze({
 			catalogRevision: this.catalog.revision,
-			runtimeStateRevision: state.revision,
+			policyRevision: state.revision,
 			persistence: Object.freeze({ status: 'unchanged' as const }),
 			writtenFields: Object.freeze([]),
 			reconciliation: this.reconciliation,
@@ -536,10 +551,10 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	private async applyUpdate(
 		update: QueuedRuntimePluginGraphUpdate,
 	): Promise<PluginApplyReport<TSummary>> {
-		await this.runtimeState.ready
+		await this.policyStore.ready
 		if (
 			!update.catalog &&
-			!update.statePatch &&
+			!update.graphPolicyPatch &&
 			update.policyInput === undefined &&
 			!update.sessionPatch &&
 			!update.lifecycleCommands &&
@@ -560,17 +575,17 @@ export class PluginHostCoordinator<TSummary = unknown> {
 						proposedCatalog.declarations.values(),
 					)
 				: this.definitionRoles
-			const pinnedState = this.runtimeState.versionedSnapshot()
-			if (update.statePatch && update.policyInput !== undefined)
+			const pinnedState = this.policyStore.versionedSnapshot()
+			if (update.graphPolicyPatch && update.policyInput !== undefined)
 				throw new TypeError('[host] Policy actions and managed replacement cannot be combined')
-			this.runtimeState.assertManagedRevision(update.expectedManagedRevision)
-			validateHostStateMutation(proposedCatalog, pinnedState.state, update.statePatch)
-			const pinnedSavedState = this.runtimeState.managedSnapshot()
+			this.policyStore.assertManagedRevision(update.expectedManagedRevision)
+			validateHostPolicyMutation(proposedCatalog, pinnedState.snapshot, update.graphPolicyPatch)
+			const pinnedSavedState = this.policyStore.managedSnapshot()
 			const nextSavedState =
-				update.policyInput ?? this.runtimeState.prepareAction(update.statePatch)
-			const prospectiveState = this.runtimeState.effectiveSnapshot(nextSavedState)
+				update.policyInput ?? this.policyStore.prepareAction(update.graphPolicyPatch)
+			const prospectiveState = this.policyStore.effectiveSnapshot(nextSavedState)
 			if (update.policyInput !== undefined)
-				validateHostPolicyChange(proposedCatalog, pinnedState.state, prospectiveState)
+				validateHostPolicyChange(proposedCatalog, pinnedState.snapshot, prospectiveState)
 			assertLifecycleCommandAdmission(proposedCatalog, prospectiveState, update.lifecycleCommands)
 			const baseSession =
 				update.mode === 'cold-boot'
@@ -580,11 +595,13 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				update.mode === 'cold-boot'
 					? baseSession
 					: update.policyInput !== undefined ||
-						  update.statePatch?.operations.some((operation) => operation.type === 'set-auto-start')
+						  update.graphPolicyPatch?.operations.some(
+								(operation) => operation.type === 'set-auto-start',
+						  )
 						? rebaseSessionForPolicyPatch(
 								baseSession,
 								this.desiredControl,
-								pinnedState.state,
+								pinnedState.snapshot,
 								prospectiveState,
 							)
 						: baseSession
@@ -596,14 +613,14 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			)
 			const prospectiveSession = cleanupRemovedSessionIntents(
 				commandedSession,
-				update.statePatch,
-				pinnedState.state,
+				update.graphPolicyPatch,
+				pinnedState.snapshot,
 				prospectiveState,
 			)
 			const plan = reconcilePluginGraph({
 				catalog: proposedCatalog,
-				runtimeState: prospectiveState,
-				runtimeStateRevision: pinnedState.revision,
+				graphPolicy: prospectiveState,
+				policyRevision: pinnedState.revision,
 				sessionIntents: prospectiveSession,
 				applied: this.applied,
 			})
@@ -650,25 +667,48 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			}
 
 			let committedState = pinnedState
+			let publishExternalPolicy: (() => HostGraphPolicyVersion) | undefined
 			if (!hostPolicyInputEqual(pinnedSavedState, nextSavedState)) {
 				try {
-					committedState = await this.runtimeState.commitVersioned(
-						pinnedState.revision,
-						nextSavedState,
-					)
+					if (update.assertExternalDocumentCurrent) {
+						if (!this.policyStore.stageExternalPolicy)
+							throw new Error('[host] Host policy store does not support external policy adoption')
+						publishExternalPolicy = this.policyStore.stageExternalPolicy(
+							pinnedState.revision,
+							nextSavedState,
+						)
+					} else {
+						committedState = await this.policyStore.commitVersioned(
+							pinnedState.revision,
+							nextSavedState,
+						)
+					}
 				} catch (error) {
 					prepared?.rollback()
-					if (error instanceof HostStateRevisionConflictError) continue
-					throw new HostStatePersistenceError(error)
+					if (error instanceof HostGraphPolicyRevisionConflictError) continue
+					if (
+						error instanceof HostPolicyRevisionConflictError ||
+						error instanceof DeploymentEditError
+					)
+						throw error
+					throw new HostPolicyPersistenceError(error)
 				}
 			}
 
 			if (
 				this.catalog !== committedCatalog ||
-				this.runtimeState.versionedSnapshot().revision !== committedState.revision
+				this.policyStore.versionedSnapshot().revision !== committedState.revision
 			) {
 				prepared?.rollback()
 				continue
+			}
+			if (update.assertExternalDocumentCurrent) {
+				try {
+					await update.assertExternalDocumentCurrent()
+				} catch (error) {
+					prepared?.rollback()
+					throw error
+				}
 			}
 
 			let core: PluginApplyReport<TSummary>['core']
@@ -676,6 +716,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			const publishGraph = (): void => {
 				if (graphPublished) return
 				graphPublished = true
+				if (publishExternalPolicy) committedState = publishExternalPolicy()
 				this.catalog = proposedCatalog
 				this.definitionRoles = preparedDefinitionRoles
 				this.sessionIntents = prospectiveSession
@@ -697,8 +738,8 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			}
 			return Object.freeze({
 				catalogRevision: proposedCatalog.revision,
-				runtimeStateRevision: committedState.revision,
-				persistence: this.runtimeState.persistence(
+				policyRevision: committedState.revision,
+				persistence: this.policyStore.persistence(
 					!hostPolicyInputEqual(pinnedSavedState, nextSavedState),
 				),
 				writtenFields: changedPolicyFields(pinnedSavedState, nextSavedState),
@@ -714,7 +755,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 	): Promise<PluginApplyReport<TSummary>> {
 		for (;;) {
 			const committedCatalog = this.catalog
-			const pinnedState = this.runtimeState.versionedSnapshot()
+			const pinnedState = this.policyStore.versionedSnapshot()
 			const operations: CorePluginOperation[] = []
 			const seen = new Set<string>()
 			for (const address of restartNodes) {
@@ -736,7 +777,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			if (!prepared) {
 				return Object.freeze({
 					catalogRevision: committedCatalog.revision,
-					runtimeStateRevision: pinnedState.revision,
+					policyRevision: pinnedState.revision,
 					persistence: Object.freeze({ status: 'unchanged' as const }),
 					writtenFields: Object.freeze([]),
 					reconciliation: this.reconciliation,
@@ -746,7 +787,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			const summary = await prepared.commit({ onGraphCommitted: NOOP_GRAPH_COMMIT })
 			return Object.freeze({
 				catalogRevision: committedCatalog.revision,
-				runtimeStateRevision: pinnedState.revision,
+				policyRevision: pinnedState.revision,
 				persistence: Object.freeze({ status: 'unchanged' as const }),
 				writtenFields: Object.freeze([]),
 				reconciliation: this.reconciliation,
@@ -773,14 +814,11 @@ export class PluginHostCoordinator<TSummary = unknown> {
 		}
 	}
 
-	private revisionsMatch(
-		catalog: PluginCatalogSnapshot,
-		state: HostStateVersionedSnapshot,
-	): boolean {
+	private revisionsMatch(catalog: PluginCatalogSnapshot, state: HostGraphPolicyVersion): boolean {
 		return (
 			this.catalog === catalog &&
 			this.catalog.revision === catalog.revision &&
-			this.runtimeState.versionedSnapshot().revision === state.revision
+			this.policyStore.versionedSnapshot().revision === state.revision
 		)
 	}
 
@@ -797,7 +835,7 @@ const NOOP_GRAPH_COMMIT = (): void => undefined
 
 function assertLifecycleCommandAdmission(
 	catalog: PluginCatalogSnapshot,
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	commands:
 		| readonly Readonly<{
 				address: PluginNodeAddress
@@ -845,7 +883,7 @@ function applySessionPatch(
 function applyCanonicalLifecycleCommands(
 	current: ReadonlyMap<string, HostPluginSessionEntry>,
 	catalog: PluginCatalogSnapshot,
-	state: HostStateSnapshot,
+	state: HostGraphPolicySnapshot,
 	commands:
 		| readonly Readonly<{
 				address: PluginNodeAddress
@@ -860,8 +898,8 @@ function applyCanonicalLifecycleCommands(
 		next.delete(key)
 		const inherited = reconcilePluginGraph({
 			catalog,
-			runtimeState: state,
-			runtimeStateRevision: 0,
+			graphPolicy: state,
+			policyRevision: 0,
 			sessionIntents: next,
 		})
 		const inheritedState = inherited.desiredControl.has(key) ? 'running' : 'stopped'
@@ -883,8 +921,8 @@ function applyCanonicalLifecycleCommands(
 function rebaseSessionForPolicyPatch(
 	current: ReadonlyMap<string, HostPluginSessionEntry>,
 	desired: ReadonlyMap<string, HostPluginDesiredControl>,
-	before: HostStateSnapshot,
-	after: HostStateSnapshot,
+	before: HostGraphPolicySnapshot,
+	after: HostGraphPolicySnapshot,
 ): ReadonlyMap<string, HostPluginSessionEntry> {
 	const beforeByKey = new Map(
 		before.autoStart.map((address) => [pluginNodeIndexKey(address), address]),
@@ -920,9 +958,9 @@ function rebaseSessionForPolicyPatch(
 
 function cleanupRemovedSessionIntents(
 	current: ReadonlyMap<string, HostPluginSessionEntry>,
-	patch: HostStatePatch | undefined,
-	before: HostStateSnapshot,
-	after: HostStateSnapshot,
+	patch: HostGraphPolicyPatch | undefined,
+	before: HostGraphPolicySnapshot,
+	after: HostGraphPolicySnapshot,
 ): ReadonlyMap<string, HostPluginSessionEntry> {
 	const retained = new Set(after.forks.map(pluginNodeIndexKey))
 	const removed = before.forks.filter((node) => !retained.has(pluginNodeIndexKey(node)))

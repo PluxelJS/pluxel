@@ -1,11 +1,13 @@
 import type {
 	HostConfigState,
 	HostInputMode,
+	HostPendingDeployment,
+	HostPluginConfigResultOk,
 	HostNodePolicyTarget,
 	HostPolicyInput,
 	HostPolicyValues,
 	HostPolicyField,
-	HostStateConfigurationSnapshot,
+	HostPolicySnapshot,
 } from '@pluxel/host'
 import { summarizePluginControlBatch } from './control-batch'
 import {
@@ -21,7 +23,7 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
-	type AdminAccessOverview,
+	type ManagementAccessOverview,
 	type RuntimeSecurityClient,
 	type SecurityAuditEvent,
 	type SecurityOverview,
@@ -33,10 +35,11 @@ import {
 	type RuntimeLogError,
 	type RuntimeLogEvent,
 	type RuntimeLogLine,
-} from '@pluxel/core/logging/protocol'
+} from '@pluxel/core/logging'
 import {
 	type ConfigPresentationResult,
 	type ConfigResult,
+	type DeploymentReloadResult,
 	type PolicyResult,
 	type ConfigValidationErrors,
 	type EnsureForkResult,
@@ -68,7 +71,7 @@ import {
 	type PluginStatusIssue,
 	type PluginStatusQueryResult,
 	type PluginStatusSnapshot,
-	type PluginStatePolicy,
+	type PluginDeploymentPolicy,
 	type RemoveForkResult,
 	type RuntimeJsonObject,
 	type RuntimeJsonValue,
@@ -87,8 +90,11 @@ import {
 	clonePluginRecentUpdateSnapshot,
 } from '@pluxel/host/internal/protocol'
 import {
-	parseConfigPresentationPlanV3,
+	parseConfigPresentationPlan,
+	parseConfigPortableData,
+	parseConfigFieldPathSegments,
 	parseRuntimePortableData,
+	validateConfigPortableData,
 	validateRuntimePortableData,
 	RuntimeProtocolValidationError,
 } from './validation'
@@ -97,18 +103,14 @@ const LOG_LEVELS = ['trace', 'debug', 'info', 'warning', 'error', 'fatal'] as co
 const RUNTIME_LOG_LEVELS = [...LOG_LEVELS, 'off'] as const
 
 export class OutboundHttpRevisionConflictError extends Error {
+	override readonly name = 'OutboundHttpRevisionConflictError'
 	readonly code = 'revision_conflict'
-
-	constructor(message: string) {
-		super(message)
-		this.name = 'OutboundHttpRevisionConflictError'
-	}
 }
 
 /** Validate and deep-freeze the Plugin catalog returned by the management RPC boundary. */
 export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapshot {
 	const value = rootRecord(input, 'plugin catalog')
-	shape(value, ['plugins', 'sections', 'summary', 'statePolicy'], [], 'plugin catalog')
+	shape(value, ['plugins', 'sections', 'summary', 'policy'], [], 'plugin catalog')
 	const plugins = array(value.plugins, 'plugin catalog.plugins').map((item, index) =>
 		pluginStatusSnapshot(item, `plugin catalog.plugins[${index}]`),
 	)
@@ -131,7 +133,7 @@ export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapsho
 	if (total !== plugins.length || running + stopped !== total || autoStart > total) {
 		fail('plugin catalog.summary is inconsistent with the catalog snapshot')
 	}
-	const policy = object(value.statePolicy, 'plugin catalog.statePolicy')
+	const policy = object(value.policy, 'plugin catalog.policy')
 	shape(
 		policy,
 		[
@@ -144,28 +146,28 @@ export function parsePluginCatalogSnapshot(input: unknown): PluginCatalogSnapsho
 			'selections',
 		],
 		[],
-		'plugin catalog.statePolicy',
+		'plugin catalog.policy',
 	)
-	const mode = policyModes(policy.mode, HOST_GRAPH_POLICY_FIELDS, 'plugin catalog.statePolicy.mode')
+	const mode = policyModes(policy.mode, HOST_GRAPH_POLICY_FIELDS, 'plugin catalog.policy.mode')
 	return Object.freeze({
 		plugins: Object.freeze(plugins),
-		statePolicy: Object.freeze({
-			readonly: boolean(policy.readonly, 'plugin catalog.statePolicy.readonly'),
+		policy: Object.freeze({
+			readonly: boolean(policy.readonly, 'plugin catalog.policy.readonly'),
 			managedRevision: revisionToken(
 				policy.managedRevision,
-				'plugin catalog.statePolicy.managedRevision',
+				'plugin catalog.policy.managedRevision',
 			),
 			mode,
 			providerDefaultsSource: literal(
 				policy.providerDefaultsSource,
 				POLICY_SOURCES,
-				'plugin catalog.statePolicy.providerDefaultsSource',
+				'plugin catalog.policy.providerDefaultsSource',
 			),
 			providerDefaultsShadowed: boolean(
 				policy.providerDefaultsShadowed,
-				'plugin catalog.statePolicy.providerDefaultsShadowed',
+				'plugin catalog.policy.providerDefaultsShadowed',
 			),
-			...policyNodeMetadata(policy, mode, 'plugin catalog.statePolicy'),
+			...policyNodeMetadata(policy, mode, 'plugin catalog.policy'),
 		}),
 		sections: Object.freeze(sections),
 		summary: Object.freeze({ total, running, stopped, autoStart }),
@@ -294,7 +296,8 @@ export function parsePluginCatalogLayoutMutationResult(
 
 /** Validate and deep-freeze config query and mutation results. */
 export function parseConfigResult(input: unknown): ConfigResult {
-	const value = rootRecord(input, 'config result')
+	validateConfigPortableData(input, 'config result', true)
+	const value = object(input, 'config result')
 	if (value.ok === true) return configSuccess(value)
 	if (value.ok === false) return configFailure(value)
 	fail('config result.ok must be boolean')
@@ -328,24 +331,25 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 			[],
 			'policy result',
 		)
-		const state = literal(
-			value.state,
-			code === 'persistence_failed' ? ['unknown'] : ['unchanged'],
-			'policy result.state',
-		)
 		const persistence = persistenceResult(value.persistence, 'policy result.persistence')
-		if (persistence.status !== (state === 'unknown' ? 'unknown' : 'unchanged'))
-			fail('Inconsistent policy failure persistence')
-		return Object.freeze({
-			ok: false,
-			code,
-			state,
-			persistence,
-			message: text(value.message, 'policy result.message'),
-			...(code === 'revision_conflict'
-				? { managedRevision: revisionToken(value.managedRevision, 'policy result.managedRevision') }
-				: {}),
-		})
+		const message = text(value.message, 'policy result.message')
+		if (code === 'persistence_failed') {
+			const state = literal(value.state, ['unknown'], 'policy result.state')
+			if (persistence.status !== 'unknown') fail('Inconsistent policy failure persistence')
+			return Object.freeze({ ok: false, code, state, message, persistence })
+		}
+		const state = literal(value.state, ['unchanged'], 'policy result.state')
+		if (persistence.status !== 'unchanged') fail('Inconsistent policy failure persistence')
+		if (code === 'revision_conflict')
+			return Object.freeze({
+				ok: false,
+				code,
+				state,
+				message,
+				persistence,
+				managedRevision: revisionToken(value.managedRevision, 'policy result.managedRevision'),
+			})
+		return Object.freeze({ ok: false, code, state, message, persistence })
 	}
 	if (value.ok !== true) fail('policy result.ok must be boolean')
 	shape(
@@ -379,7 +383,7 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 				literal(sources[field], POLICY_SOURCES, `policy result.sources.${field}`),
 			]),
 		),
-	) as HostStateConfigurationSnapshot['sources']
+	) as HostPolicySnapshot['sources']
 	const effective = policyValues(value.effective, 'policy result.effective', true)
 	const applied = object(value.appliedExecution, 'policy result.appliedExecution')
 	shape(applied, HOST_EXECUTION_POLICY_FIELDS, [], 'policy result.appliedExecution')
@@ -390,7 +394,7 @@ export function parsePolicyResult(input: unknown): PolicyResult {
 				policyNumber(applied[field], field, `policy result.appliedExecution.${field}`),
 			]),
 		),
-	) as HostStateConfigurationSnapshot['appliedExecution']
+	) as HostPolicySnapshot['appliedExecution']
 	const pendingExecutionFields = policyFields(
 		value.pendingExecutionFields,
 		HOST_EXECUTION_POLICY_FIELDS,
@@ -454,9 +458,9 @@ function policyModes<const Field extends HostPolicyField>(
 
 function policyNodeMetadata(
 	input: Record<string, unknown>,
-	modes: PluginStatePolicy['mode'],
+	modes: PluginDeploymentPolicy['mode'],
 	label: string,
-): Pick<PluginStatePolicy, 'nodeModes' | 'selections'> {
+): Pick<PluginDeploymentPolicy, 'nodeModes' | 'selections'> {
 	const byNode = new Map<string, HostInputMode>()
 	const nodeModes = array(input.nodeModes, `${label}.nodeModes`).map((raw, index) => {
 		const at = `${label}.nodeModes[${index}]`
@@ -475,10 +479,10 @@ function policyNodeMetadata(
 		const item = object(raw, at)
 		shape(item, ['target', 'mode', 'source', 'shadowed'], [], at)
 		const target = policyNodeTarget(item.target, `${at}.target`)
-		const nodeKey = pluginNodeIndexKey('node' in target ? target.node : target.consumerAddress)
+		const nodeKey = pluginNodeIndexKey('node' in target ? target.node : target.consumer)
 		const key =
-			'requirementAddress' in target
-				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.requirementAddress)}`
+			'requirement' in target
+				? `${target.field}:${nodeKey}:${pluginDefinitionIndexKey(target.requirement)}`
 				: `${target.field}:${nodeKey}`
 		if (targetKeys.has(key)) fail(`${label}.selections contains a duplicate target`)
 		targetKeys.add(key)
@@ -502,14 +506,11 @@ function policyNodeTarget(input: unknown, label: string): HostNodePolicyTarget {
 		`${label}.field`,
 	)
 	if (field === 'dependencyOverrides') {
-		shape(value, ['field', 'consumerAddress', 'requirementAddress'], [], label)
+		shape(value, ['field', 'consumer', 'requirement'], [], label)
 		return Object.freeze({
 			field,
-			consumerAddress: nodeAddress(value.consumerAddress, `${label}.consumerAddress`),
-			requirementAddress: definitionAddress(
-				value.requirementAddress,
-				`${label}.requirementAddress`,
-			),
+			consumer: nodeAddress(value.consumer, `${label}.consumer`),
+			requirement: definitionAddress(value.requirement, `${label}.requirement`),
 		})
 	}
 	shape(value, ['field', 'node'], [], label)
@@ -588,24 +589,18 @@ function policyValues(
 					key = pluginDefinitionIndexKey(token)
 				} else {
 					const entry = object(raw, entryLabel)
-					shape(entry, ['consumerAddress', 'requirementAddress', 'providerAddress'], [], entryLabel)
-					const consumerAddress = nodeAddress(
-						entry.consumerAddress,
-						`${entryLabel}.consumerAddress`,
-					)
-					const requirementAddress = definitionAddress(
-						entry.requirementAddress,
-						`${entryLabel}.requirementAddress`,
-					)
+					shape(entry, ['consumer', 'requirement', 'provider'], [], entryLabel)
+					const consumer = nodeAddress(entry.consumer, `${entryLabel}.consumer`)
+					const requirement = definitionAddress(entry.requirement, `${entryLabel}.requirement`)
 					parsed = Object.freeze({
-						consumerAddress,
-						requirementAddress,
-						providerAddress:
-							!complete && entry.providerAddress === null
+						consumer,
+						requirement,
+						provider:
+							!complete && entry.provider === null
 								? null
-								: nodeAddress(entry.providerAddress, `${entryLabel}.providerAddress`),
+								: nodeAddress(entry.provider, `${entryLabel}.provider`),
 					})
-					key = `${pluginNodeIndexKey(consumerAddress)}:${pluginDefinitionIndexKey(requirementAddress)}`
+					key = `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
 				}
 				if (keys.has(key)) fail(`${fieldLabel} contains a duplicate target`)
 				keys.add(key)
@@ -623,7 +618,7 @@ export function parseConfigPresentationResult(input: unknown): ConfigPresentatio
 		shape(value, ['ok', 'plan'], [], 'config presentation result')
 		return Object.freeze({
 			ok: true,
-			plan: parseConfigPresentationPlanV3(value.plan),
+			plan: parseConfigPresentationPlan(value.plan),
 		})
 	}
 	if (value.ok !== false) fail('config presentation result.ok must be boolean')
@@ -749,13 +744,20 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 		})
 	}
 	if (value.ok !== false) fail('ensure fork result.ok must be boolean')
-	shape(value, ['ok', 'code', 'state', 'error'], [], 'ensure fork result')
+	shape(
+		value,
+		['ok', 'code', 'state', 'error'],
+		value.code === 'invalid_config' ? ['errors'] : [],
+		'ensure fork result',
+	)
 	const code = literal(
 		value.code,
 		[
+			'invalid_config',
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
+			'unlock_required',
 			'definition_unavailable',
 			'not_forkable',
 			'consumer_unavailable',
@@ -779,6 +781,9 @@ export function parseEnsureForkResult(input: unknown): EnsureForkResult {
 		code,
 		state,
 		error: text(value.error, 'ensure fork result.error'),
+		...(value.errors === undefined
+			? {}
+			: { errors: configValidationErrors(value.errors, 'ensure fork result.errors') }),
 	}) as EnsureForkResult
 }
 
@@ -1312,13 +1317,13 @@ function pluginStatusIssue(input: unknown, label: string): PluginStatusIssue {
 				'explicit_binding_invalid',
 				'missing_required_provider',
 				'definition_unavailable',
-				'resolve-failed',
-				'config-failed',
-				'start-failed',
-				'dependency-blocked',
-				'drain-failed',
-				'attachment-setup-failed',
-				'attachment-cleanup-failed',
+				'resolve_failed',
+				'config_failed',
+				'start_failed',
+				'dependency_blocked',
+				'drain_failed',
+				'attachment_setup_failed',
+				'attachment_cleanup_failed',
 				'control_analysis_failed',
 				'control_source_changed',
 			],
@@ -1430,11 +1435,170 @@ function configSources(input: unknown): readonly import('@pluxel/host').HostConf
 	)
 }
 
+export function parseConfigRevisionNotice(
+	input: unknown,
+): import('@pluxel/host').ConfigRevisionNotice {
+	const value = rootRecord(input, 'config revision notification')
+	shape(
+		value,
+		['managedRevision', 'desiredRevision', 'appliedRevision'],
+		['forceRefresh'],
+		'config revision notification',
+	)
+	if (value.forceRefresh !== undefined && value.forceRefresh !== true)
+		fail('forceRefresh must be true')
+	return Object.freeze({
+		managedRevision: revisionToken(value.managedRevision, 'managedRevision'),
+		desiredRevision: nonNegativeInteger(value.desiredRevision, 'desiredRevision'),
+		appliedRevision: nullableNonNegativeInteger(value.appliedRevision, 'appliedRevision'),
+		...(value.forceRefresh === true ? { forceRefresh: true as const } : {}),
+	})
+}
+
 export function parseConfigState(input: unknown): HostConfigState {
 	const value = rootRecord(input, 'config state')
-	shape(value, ['readonly'], [], 'config state')
+	shape(value, ['readonly', 'managedRevision', 'document'], [], 'config state')
+	return ownConfigState(value)
+}
+
+function ownConfigState(value: Record<string, unknown>): HostConfigState {
 	return Object.freeze({
 		readonly: boolean(value.readonly, 'config state.readonly'),
+		managedRevision: revisionToken(value.managedRevision, 'config state.managedRevision'),
+		document: deploymentObservation(value.document),
+	})
+}
+
+function deploymentObservation(input: unknown): HostConfigState['document'] {
+	const document = object(input, 'deployment observation')
+	shape(document, ['state'], ['revision', 'error'], 'deployment observation')
+	return Object.freeze({
+		state: literal(
+			document.state,
+			['session', 'confirmed', 'pending-policy', 'rejected', 'unknown'],
+			'deployment observation.state',
+		),
+		...(document.revision === undefined
+			? {}
+			: { revision: revisionToken(document.revision, 'deployment observation.revision') }),
+		...(document.error === undefined
+			? {}
+			: { error: text(document.error, 'deployment observation.error') }),
+	})
+}
+
+export function parsePendingDeployment(input: unknown): HostPendingDeployment | null {
+	if (input === null) return null
+	const label = 'pending deployment'
+	const value = rootRecord(input, label)
+	shape(value, ['revision', 'policy', 'policyChanges', 'configs'], [], label)
+	return Object.freeze({
+		revision: revisionToken(value.revision, label + '.revision'),
+		policy: policyFields(value.policy, HOST_POLICY_FIELDS, label + '.policy'),
+		policyChanges: Object.freeze(
+			array(value.policyChanges, label + '.policyChanges').map((entry) => {
+				const change = object(entry, 'changed policy setting')
+				shape(change, ['path'], ['before', 'after'], 'changed policy setting')
+				const path = Object.freeze(
+					array(change.path, 'changed policy setting.path').map((part) =>
+						text(part, 'policy path segment'),
+					),
+				)
+				if (path.length === 0 || (change.before === undefined && change.after === undefined))
+					fail('Changed policy setting requires a path and a before or after value')
+				return Object.freeze({
+					path,
+					...(change.before === undefined ? {} : { before: policyDiffValue(change.before) }),
+					...(change.after === undefined ? {} : { after: policyDiffValue(change.after) }),
+				})
+			}),
+		),
+		configs: Object.freeze(
+			array(value.configs, label + '.configs').map((entry) => {
+				const item = object(entry, 'changed config')
+				shape(item, ['owner', 'change', 'paths'], [], 'changed config')
+				return Object.freeze({
+					owner: nodeAddress(item.owner, 'changed config.owner'),
+					change: literal(item.change, ['added', 'changed', 'removed'], 'changed config.change'),
+					paths: Object.freeze(
+						array(item.paths, 'changed config.paths').map((path) =>
+							parseConfigFieldPathSegments(path, 'changed config path'),
+						),
+					),
+				})
+			}),
+		),
+	})
+}
+
+function policyDiffValue(value: unknown): boolean | number | string | null {
+	if (value === null) return null
+	if (typeof value === 'string' || typeof value === 'boolean') return value
+	return finiteNumber(value, 'policy setting')
+}
+
+export function parseDeploymentReload(input: unknown): DeploymentReloadResult {
+	const label = 'deployment reload'
+	const result = rootRecord(input, label)
+	if (result.ok === false) {
+		shape(result, ['ok', 'code', 'message', 'document'], [], label)
+		return Object.freeze({
+			ok: false,
+			code: literal(
+				result.code,
+				['deployment_revision_conflict', 'deployment_rejected'],
+				label + '.code',
+			),
+			message: text(result.message, label + '.message'),
+			document: deploymentObservation(result.document),
+		})
+	}
+	if (result.ok !== true) fail('deployment reload.ok must be boolean')
+	shape(result, ['ok', 'value'], [], label)
+	const value = object(result.value, label + '.value')
+	shape(
+		value,
+		[
+			'readonly',
+			'managedRevision',
+			'document',
+			'changedNodes',
+			'policyChanged',
+			'applications',
+			'report',
+		],
+		[],
+		label + '.value',
+	)
+	return Object.freeze({
+		ok: true,
+		value: Object.freeze({
+			...ownConfigState(value),
+			changedNodes: Object.freeze(
+				array(value.changedNodes, label + '.changedNodes').map((entry) =>
+					nodeAddress(entry, 'changed node'),
+				),
+			),
+			policyChanged: boolean(value.policyChanged, label + '.policyChanged'),
+			applications: Object.freeze(
+				array(value.applications, label + '.applications').map((entry) => {
+					const item = object(entry, 'config adoption')
+					shape(item, ['owner', 'application'], ['applyFailure'], 'config adoption')
+					const application = literal(
+						item.application,
+						['applied', 'deferred', 'saved-not-applied'],
+						'config adoption.application',
+					)
+					const failure = configApplyFailure(item.applyFailure, application)
+					return Object.freeze({
+						owner: nodeAddress(item.owner, 'config adoption.owner'),
+						application,
+						...(failure ? { applyFailure: failure } : {}),
+					})
+				}),
+			),
+			report: pluginApplyReport(value.report, label + '.report'),
+		}),
 	})
 }
 
@@ -1447,6 +1611,7 @@ const CONFIG_VALUE_FIELDS = [
 	'sources',
 	'shadowedPaths',
 	'managedRevision',
+	'secrets',
 ] as const
 const INPUT_MODES = ['declared-only', 'declared-first', 'saved-first'] as const
 
@@ -1462,8 +1627,36 @@ function persistenceResult(
 }
 
 function configValue(value: Record<string, unknown>) {
-	return { ...configInput(value), config: portableRecord(value.config, 'config result.config') }
+	return { ...configInput(value), config: configRecord(value.config, 'config result.config') }
 }
+
+function configRecord(input: unknown, label: string): RuntimeJsonObject {
+	return parseConfigPortableData(object(input, label), label) as RuntimeJsonObject
+}
+function configSecrets(input: unknown): readonly import('@pluxel/host').HostConfigSecret[] {
+	const paths = new Set<string>()
+	return Object.freeze(
+		array(input, 'config result.secrets').map((entry) => {
+			const value = object(entry, 'config credential')
+			shape(value, ['path', 'source', 'readonly'], ['name'], 'config credential')
+			const path = parseConfigFieldPathSegments(value.path, 'config credential path')
+			const key = JSON.stringify(path)
+			if (paths.has(key)) fail('config result.secrets contains duplicate paths')
+			paths.add(key)
+			return Object.freeze({
+				path,
+				source: literal(
+					value.source,
+					['env', 'file', 'sealed', 'code', 'saved'],
+					'credential source',
+				),
+				...(value.name === undefined ? {} : { name: text(value.name, 'credential source name') }),
+				readonly: boolean(value.readonly, 'config credential.readonly'),
+			})
+		}),
+	)
+}
+
 function configInput(value: Record<string, unknown>) {
 	const managedRevision = text(value.managedRevision, 'config result.managedRevision')
 	if (!managedRevision) fail('config result.managedRevision must not be empty')
@@ -1473,27 +1666,42 @@ function configInput(value: Record<string, unknown>) {
 		managedInput:
 			value.managedInput === null
 				? null
-				: portableRecord(value.managedInput, 'config result.managedInput'),
-		effectiveInput: portableRecord(value.effectiveInput, 'config result.effectiveInput'),
+				: configRecord(value.managedInput, 'config result.managedInput'),
+		effectiveInput: configRecord(value.effectiveInput, 'config result.effectiveInput'),
 		sources: configSources(value.sources),
+		secrets: configSecrets(value.secrets),
 		shadowedPaths: Object.freeze(
 			array(value.shadowedPaths, 'config result.shadowedPaths').map((path) =>
-				Object.freeze(
-					array(path, 'shadowed path').map((segment) => {
-						const key = text(segment, 'shadowed path segment')
-						if (
-							!key ||
-							key.includes('\0') ||
-							['__proto__', 'constructor', 'prototype'].includes(key)
-						)
-							fail('Invalid shadowed config path')
-						return key
-					}),
-				),
+				parseConfigFieldPathSegments(path, 'shadowed path'),
 			),
 		),
 		managedRevision,
 	}
+}
+
+function configApplyFailure(
+	input: unknown,
+	application: string,
+): HostPluginConfigResultOk['applyFailure'] {
+	if (input === undefined) return undefined
+	if (application !== 'saved-not-applied') fail('applyFailure requires saved-not-applied')
+	const failure = object(input, 'config apply failure')
+	shape(failure, ['code', 'message'], ['path'], 'config apply failure')
+	return Object.freeze({
+		code: literal(
+			failure.code,
+			['listener_not_registered', 'listener_failed', 'generation_changed', 'restart_required'],
+			'config apply failure.code',
+		),
+		message: text(failure.message, 'config apply failure.message'),
+		...(failure.path === undefined
+			? {}
+			: {
+					path: Object.freeze(
+						array(failure.path, 'part path').map((key) => text(key, 'part path segment')),
+					),
+				}),
+	})
 }
 
 function configSuccess(value: Record<string, unknown>): ConfigResult {
@@ -1507,7 +1715,7 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 			'desiredRevision',
 			'appliedRevision',
 		],
-		['report', 'applyFailure'],
+		['report', 'applyFailure', 'adoptionSource'],
 		'config result',
 	)
 	const application = literal(
@@ -1515,21 +1723,7 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 		['applied', 'deferred', 'saved-not-applied'],
 		'config result.application',
 	)
-	let applyFailure: import('@pluxel/host').HostPluginConfigResultOk['applyFailure']
-	if (value.applyFailure !== undefined) {
-		if (application !== 'saved-not-applied')
-			fail('config result.applyFailure requires saved-not-applied')
-		const failure = object(value.applyFailure, 'config result.applyFailure')
-		shape(failure, ['code', 'message'], [], 'config result.applyFailure')
-		applyFailure = Object.freeze({
-			code: literal(
-				failure.code,
-				['listener_not_registered', 'listener_failed', 'generation_changed'],
-				'config result.applyFailure.code',
-			),
-			message: text(failure.message, 'config result.applyFailure.message'),
-		})
-	}
+	const applyFailure = configApplyFailure(value.applyFailure, application)
 	const persistence = persistenceResult(value.persistence, 'config result.persistence')
 	if (persistence.status === 'unknown')
 		fail('Successful config result cannot have unknown persistence')
@@ -1547,6 +1741,15 @@ function configSuccess(value: Record<string, unknown>): ConfigResult {
 			? {}
 			: { report: pluginApplyReport(value.report, 'config result.report') }),
 		...(applyFailure ? { applyFailure } : {}),
+		...(value.adoptionSource === undefined
+			? {}
+			: {
+					adoptionSource: literal(
+						value.adoptionSource,
+						['file', 'management', 'plugin', 'retry'] as const,
+						'config result.adoptionSource',
+					),
+				}),
 	})
 }
 
@@ -1559,6 +1762,7 @@ function configFailure(value: Record<string, unknown>): ConfigResult {
 			'node_unavailable',
 			'config_not_found',
 			'mutation_rejected',
+			'unlock_required',
 			'revision_conflict',
 			'persistence_failed',
 		],
@@ -1776,6 +1980,7 @@ function removeForkFailure(value: Record<string, unknown>): RemoveForkResult {
 			'policy_shadowed',
 			'invalid_input',
 			'invalid_fork_address',
+			'unlock_required',
 			'graph_rejected',
 			'fork_referenced',
 			'mutation_rejected',
@@ -2064,12 +2269,15 @@ export function parseRuntimeLogEvent(input: unknown): RuntimeLogEvent {
 /** Validate and deep-freeze the security overview HTTP payload. */
 export function parseSecurityOverview(input: unknown): SecurityOverview {
 	const value = rootRecord(input, 'security overview')
-	shape(value, ['adminAccess', 'vault'], [], 'security overview')
+	shape(value, ['managementAccess', 'vault'], [], 'security overview')
 	const vault = object(value.vault, 'security overview.vault')
 	if (vault.enabled !== true) fail('security overview.vault.enabled must be true')
 	shape(vault, ['enabled', 'state'], [], 'security overview.vault')
 	return Object.freeze({
-		adminAccess: adminAccessOverview(value.adminAccess, 'security overview.adminAccess'),
+		managementAccess: managementAccessOverview(
+			value.managementAccess,
+			'security overview.managementAccess',
+		),
 		vault: Object.freeze({
 			enabled: true as const,
 			state: vaultAdminState(vault.state, 'security overview.vault.state'),
@@ -2083,6 +2291,58 @@ export function parseSecurityAuditEvents(input: unknown): readonly SecurityAudit
 	return Object.freeze(
 		value.map((item, index) => securityAuditEvent(item, `security audit events[${index}]`)),
 	)
+}
+
+export function parseVaultScopeUsages(
+	input: unknown,
+): readonly import('@pluxel/core/vault').VaultScopeUsage[] {
+	const list = rootArray(input, 'vault scopes')
+	return Object.freeze(
+		list.map((item, index) => {
+			const label = `vault scopes[${index}]`
+			const row = object(item, label)
+			shape(row, ['owner', 'kvCount', 'blobCount', 'active'], ['namespace'], label)
+			const namespace =
+				row.namespace === undefined ? undefined : text(row.namespace, `${label}.namespace`)
+			const kvCount =
+				row.kvCount === null ? null : nonNegativeInteger(row.kvCount, `${label}.kvCount`)
+			const blobCount =
+				row.blobCount === null ? null : nonNegativeInteger(row.blobCount, `${label}.blobCount`)
+			return Object.freeze({
+				owner: nodeAddress(row.owner, `${label}.owner`),
+				...(namespace === undefined ? {} : { namespace }),
+				kvCount,
+				blobCount,
+				active: boolean(row.active, `${label}.active`),
+			})
+		}),
+	)
+}
+
+export function parseVaultMetadata(input: unknown): import('@pluxel/core/vault').VaultMetadata {
+	const scope = rootRecord(input, 'vault metadata')
+	shape(scope, [], ['kv', 'blobs'], 'vault metadata')
+	const kv =
+		scope.kv === undefined
+			? undefined
+			: Object.freeze(
+					array(scope.kv, 'kv').map((item) => {
+						const row = object(item, 'KV metadata')
+						shape(row, ['key', 'revision', 'writable', 'exists', 'source'], [], 'KV metadata')
+						return Object.freeze({
+							key: text(row.key, 'key'),
+							revision: nonNegativeInteger(row.revision, 'revision'),
+							writable: boolean(row.writable, 'writable'),
+							exists: boolean(row.exists, 'exists'),
+							source: literal(row.source, ['kv', 'env', 'file', 'code'], 'source'),
+						})
+					}),
+				)
+	const blobs =
+		scope.blobs === undefined
+			? undefined
+			: Object.freeze(array(scope.blobs, 'blobs').map((item) => text(item, 'blob name')))
+	return Object.freeze({ ...(kv && { kv }), ...(blobs && { blobs }) })
 }
 
 /** Validate and deep-freeze a Vault administration state HTTP payload. */
@@ -2100,14 +2360,18 @@ export function parseVaultPublicKeyResult(input: unknown): Readonly<{ publicKey:
 /** Validate and deep-freeze a generated Vault deploy key pair. */
 export function parseVaultKeyPair(
 	input: unknown,
-): Awaited<ReturnType<RuntimeSecurityClient['vault']['generateDeployKey']>> {
+): Awaited<ReturnType<RuntimeSecurityClient['vault']['generateVaultDeployKey']>> {
 	const value = rootRecord(input, 'vault key pair')
 	shape(value, ['publicKey', 'privateKey', 'envName'], [], 'vault key pair')
-	return Object.freeze({
+	const pair = {
 		publicKey: text(value.publicKey, 'vault key pair.publicKey'),
 		privateKey: text(value.privateKey, 'vault key pair.privateKey'),
 		envName: text(value.envName, 'vault key pair.envName'),
+	}
+	Object.defineProperty(pair, Symbol.for('nodejs.util.inspect.custom'), {
+		value: () => ({ publicKey: pair.publicKey, envName: pair.envName, privateKey: '[REDACTED]' }),
 	})
+	return Object.freeze(pair)
 }
 
 function logStreamMeta(input: unknown, label: string): LogStreamMeta {
@@ -2197,7 +2461,7 @@ function runtimeLogError(input: unknown, label: string): RuntimeLogError {
 	return parseRuntimePortableData(value, label) as RuntimeLogError
 }
 
-function adminAccessOverview(input: unknown, label: string): AdminAccessOverview {
+function managementAccessOverview(input: unknown, label: string): ManagementAccessOverview {
 	const value = object(input, label)
 	shape(value, ['policy', 'provider'], [], label)
 	const provider =
@@ -2227,13 +2491,18 @@ function vaultAdminState(input: unknown, label: string): VaultAdminState {
 	const value = object(input, label)
 	shape(
 		value,
-		['present', 'unlocked', 'unlockedBy', 'deploy', 'hostIdentityPresent'],
-		['reason', 'lastError', 'namespaces'],
+		['backend', 'writable', 'present', 'unlocked', 'unlockedBy', 'deploy', 'hostIdentityPresent'],
+		['reason', 'lastError'],
 		label,
 	)
 	const deploy = object(value.deploy, `${label}.deploy`)
 	shape(deploy, ['env', 'identityPresent', 'recipients'], [], `${label}.deploy`)
+	const backend = literal(value.backend, ['bindings', 'sealed', 'encrypted'], `${label}.backend`)
+	const writable = boolean(value.writable, `${label}.writable`)
+	if (writable && backend !== 'encrypted') fail(`${label} backend is read-only`)
 	return Object.freeze({
+		backend,
+		writable,
 		present: boolean(value.present, `${label}.present`),
 		unlocked: boolean(value.unlocked, `${label}.unlocked`),
 		...(value.reason === undefined
@@ -2253,18 +2522,9 @@ function vaultAdminState(input: unknown, label: string): VaultAdminState {
 				array(deploy.recipients, `${label}.deploy.recipients`).map((item, index) =>
 					text(item, `${label}.deploy.recipients[${index}]`),
 				),
-			) as string[],
+			),
 		}),
 		hostIdentityPresent: boolean(value.hostIdentityPresent, `${label}.hostIdentityPresent`),
-		...(value.namespaces === undefined
-			? {}
-			: {
-					namespaces: Object.freeze(
-						array(value.namespaces, `${label}.namespaces`).map((item, index) =>
-							vaultNamespace(item, `${label}.namespaces[${index}]`),
-						),
-					) as VaultAdminState['namespaces'],
-				}),
 	})
 }
 
@@ -2280,29 +2540,31 @@ function vaultStatusError(
 	})
 }
 
-function vaultNamespace(
-	input: unknown,
-	label: string,
-): NonNullable<VaultAdminState['namespaces']>[number] {
-	const value = object(input, label)
-	shape(value, ['namespace', 'kvKeys', 'blobs'], [], label)
-	return Object.freeze({
-		namespace: text(value.namespace, `${label}.namespace`),
-		kvKeys: nonNegativeInteger(value.kvKeys, `${label}.kvKeys`),
-		blobs: nonNegativeInteger(value.blobs, `${label}.blobs`),
-	})
-}
-
 function securityAuditEvent(input: unknown, label: string): SecurityAuditEvent {
 	const value = object(input, label)
 	shape(value, ['id', 'at', 'area', 'action', 'status', 'message'], ['mount', 'reason'], label)
 	return Object.freeze({
 		id: text(value.id, `${label}.id`),
 		at: finiteNumber(value.at, `${label}.at`),
-		area: literal(value.area, ['adminAccess', 'vault'], `${label}.area`),
+		area: literal(value.area, ['managementAccess', 'vault'], `${label}.area`),
 		action: literal(
 			value.action,
-			['authorize', 'verify', 'clear', 'preflight', 'unlock', 'rekey'],
+			[
+				'authorize',
+				'verify',
+				'clear',
+				'preflight',
+				'unlock',
+				'rekey',
+				'metadata',
+				'ensureHostKey',
+				'generateVaultDeployKey',
+				'rotateDataKey',
+				'rotateHostKey',
+				'provision',
+				'export',
+				'compact',
+			],
 			`${label}.action`,
 		),
 		status: literal(value.status, ['success', 'failure', 'info'], `${label}.status`),

@@ -75,14 +75,14 @@ type StoredContentRevision = Readonly<{
 	entriesByKey: ReadonlyMap<string, StoredContentEntry>
 }>
 
-const PREPARED = Symbol('pluxel.workbench.prepared-content-artifact')
+const PREPARED: unique symbol = Symbol('pluxel.workbench.prepared-content-artifact')
 
 /** @internal Validated immutable candidate; only its owning store can commit it. */
 export type WorkbenchPreparedContentArtifactCandidate = Readonly<{
 	[PREPARED]: StoredContentRevision
 }>
 
-const CHECKPOINT = Symbol('pluxel.workbench.content-artifact-checkpoint')
+const CHECKPOINT: unique symbol = Symbol('pluxel.workbench.content-artifact-checkpoint')
 
 /** @internal Rollback token used only by the combined Workbench artifact transaction. */
 export type WorkbenchContentArtifactCheckpoint = Readonly<{
@@ -95,7 +95,7 @@ export type WorkbenchContentArtifactCheckpoint = Readonly<{
 	}>
 }>
 
-const CURRENT_CHECKPOINT = Symbol('pluxel.workbench.content-current-checkpoint')
+const CURRENT_CHECKPOINT: unique symbol = Symbol('pluxel.workbench.content-current-checkpoint')
 
 /** @internal Current-pointer rollback token for an absent artifact in a full batch. */
 export type WorkbenchContentArtifactCurrentCheckpoint = Readonly<{

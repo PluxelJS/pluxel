@@ -1,7 +1,7 @@
 import { Alert, Text } from '@mantine/core'
 import { makePathArray } from '@tanstack/react-form'
 import type { ConfigValidationErrors } from '@pluxel/services/management/client'
-import { useAutoFormCtx } from 'valibot-form/web'
+import { useAutoFormContext } from 'valibot-form/web'
 
 type Issue = Readonly<{ message: string; path: readonly (string | number)[] }>
 type FormFields = { fieldInfo: Partial<Record<string, { instance: unknown }>> }
@@ -97,7 +97,7 @@ export function ValidationSummary({ messages }: { messages: readonly string[] })
 }
 
 export function ServerValidationSummary() {
-	const { form } = useAutoFormCtx()
+	const { form } = useAutoFormContext()
 	return (
 		<form.Subscribe selector={(state) => state.errorMap.onServer}>
 			{(serverError) => {
