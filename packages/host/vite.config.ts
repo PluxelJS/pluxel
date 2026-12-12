@@ -16,11 +16,23 @@ export default defineConfig({
 			},
 			'check-types':
 				'tsc --noEmit --pretty false && tsc --project tsconfig.control.json --pretty false',
-			'check-tests': {
-				command: 'vp test run',
+			'check-tests-unit': 'vp test run --project unit',
+			'check-tests-integration': 'vp test run --project integration',
+			'check-tests-browser': {
+				command: 'vp test run --project browser',
 				cache: {
 					env: ['PLAYWRIGHT_WS_ENDPOINT', 'PLAYWRIGHT_BROWSERS_PATH', 'XDG_CACHE_HOME'],
 				},
+			},
+			'check-tests-node': {
+				command: [],
+				dependsOn: ['check-tests-unit', 'check-tests-integration'],
+				cache: false,
+			},
+			'check-tests': {
+				command: [],
+				dependsOn: ['check-tests-node', 'check-tests-browser'],
+				cache: false,
 			},
 		}),
 	},

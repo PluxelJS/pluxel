@@ -22,7 +22,7 @@ export default defineHostApplication(() => ({
 }))
 ```
 
-独立 Node 开发宿主使用 `@pluxel/rolldown` 编译模块源码。在安装 `nodeModules()` 后，从 `@pluxel/services/node` 导入并调用 `attachNodeArtifactCompiler(host.ctx)`，在关闭宿主前等待返回对象的 `dispose()`。Vite 开发宿主使用 `@pluxel/services/node/vite` 的 `nodeArtifacts()`。
+独立 Node 开发宿主使用 `@pluxel/rolldown` 编译模块源码。在安装 `nodeModules()` 后，从 `@pluxel/services/node/vite` 导入并调用 `attachNodeArtifactCompiler(host.ctx)`，在关闭宿主前等待返回对象的 `dispose()`。Vite 开发宿主使用 `@pluxel/services/node/vite` 的 `nodeArtifacts()`。
 
 ## 独立 Node 模块（defineNodeModule）
 

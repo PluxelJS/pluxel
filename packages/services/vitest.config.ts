@@ -1,11 +1,10 @@
 import { availableParallelism } from 'node:os'
 import { definePluxelVitestConfig } from '@pluxel/test/vitest'
 
-const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**']
+const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**', 'tests/installed/**']
 
-// Integration suites spawn real Vite servers, PGlite/SQLite engines, native compilers, or installed CLI processes.
+// Integration suites spawn real Vite servers, PGlite/SQLite engines, or native compilers.
 const INTEGRATION_TESTS = [
-	'tests/installed/agent.test.ts',
 	'tests/vite/workbench-hmr.test.ts',
 	'tests/vite/recovery.test.ts',
 	'tests/vite/runtime.test.ts',
@@ -15,9 +14,7 @@ const INTEGRATION_TESTS = [
 	'tests/vite/service-singletons.test.ts',
 	'tests/management/script-execution.test.ts',
 	'tests/services/database-service.test.ts',
-	'tests/database-host.test.ts',
 	'tests/database-backend-failures.test.ts',
-	'tests/database-pg-generation.test.ts',
 	'tests/sqlite-d1.test.ts',
 	'tests/sqlite-local.test.ts',
 	'tests/node-compiler.test.ts',

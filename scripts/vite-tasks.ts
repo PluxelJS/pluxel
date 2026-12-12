@@ -2,6 +2,22 @@ import type { UserConfig } from 'vite-plus'
 
 type Task = Exclude<NonNullable<NonNullable<UserConfig['run']>['tasks']>[string], string | string[]>
 type Cache = Exclude<Task['cache'], boolean | undefined>
+type InputRule = NonNullable<Cache['input']>[number]
+
+function isAutoRule(rule: InputRule): rule is { auto: boolean } {
+	return typeof rule === 'object' && 'auto' in rule
+}
+
+function outputExclusionPatterns(pattern: string): string[] {
+	const patterns = [`!${pattern}`]
+	if (pattern.endsWith('/**')) {
+		const segments = pattern.slice(0, -3).split('/').filter(Boolean)
+		for (let i = 1; i <= segments.length; i++) {
+			patterns.push(`!${segments.slice(0, i).join('/')}`)
+		}
+	}
+	return patterns
+}
 
 // Package-specific commands, dependency edges and outputs belong in each vite.config.ts.
 // This helper only supplies the shared workspace defaults, using native task names.
@@ -31,17 +47,30 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 			{}
 		const baseCache = typeof base.cache === 'object' ? base.cache : {}
 		const overrides = typeof task.cache === 'object' ? task.cache : {}
+		const rawOverrideInputs = overrides.input ?? []
+		const explicitInputsOnly = rawOverrideInputs.some((rule) => isAutoRule(rule) && !rule.auto)
+		const overrideInputs = rawOverrideInputs.filter((rule) => !isAutoRule(rule))
 		// A task's own outputs must be restorable into a clean checkout. Keep
 		// dependency artifacts tracked. Explicit input rules own their exclusions.
 		const outputInputs: NonNullable<Cache['input']> = []
+		const seenOutputExclusions = new Set<string>()
+		const pushOutputExclusion = (
+			rule: string | { pattern: string; base: 'package' | 'workspace' },
+		) => {
+			const key = typeof rule === 'string' ? `package:${rule}` : `${rule.base}:${rule.pattern}`
+			if (seenOutputExclusions.has(key)) return
+			seenOutputExclusions.add(key)
+			outputInputs.push(rule)
+		}
 		for (const rule of overrides.input ? [] : (overrides.output ?? baseCache.output ?? [])) {
 			if (typeof rule === 'string') {
-				if (!rule.startsWith('!')) outputInputs.push(`!${rule}`)
+				if (!rule.startsWith('!')) {
+					for (const pattern of outputExclusionPatterns(rule)) pushOutputExclusion(pattern)
+				}
 			} else if ('pattern' in rule && !rule.pattern.startsWith('!')) {
-				outputInputs.push({
-					...rule,
-					pattern: `!${rule.pattern}`,
-				})
+				for (const pattern of outputExclusionPatterns(rule.pattern)) {
+					pushOutputExclusion({ ...rule, pattern })
+				}
 			}
 		}
 		const cache: Cache | false =
@@ -51,8 +80,7 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 						...baseCache,
 						...overrides,
 						input: [
-							{ auto: true },
-							...outputInputs,
+							...(explicitInputsOnly ? [] : [{ auto: true }, ...outputInputs]),
 							{ pattern: 'tsconfig.json', base: 'workspace' },
 							...(name === 'check-tests' || name.startsWith('check-tests-')
 								? [{ pattern: 'oxlint.config.ts', base: 'workspace' as const }]
@@ -60,10 +88,14 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 							...(name === 'check-types'
 								? [{ pattern: '!**/tsconfig.tsbuildinfo', base: 'workspace' as const }]
 								: []),
-							...(overrides.input ?? []),
+							...overrideInputs,
 							{ pattern: '!**/.pluxel/plugin-artifacts/**', base: 'workspace' },
+							{ pattern: '!**/.pluxel/workbench-generated/**', base: 'workspace' },
+							{ pattern: '!**/.pluxel/workbench-generated', base: 'workspace' },
 							{ pattern: '!**/node_modules/.vite/**', base: 'workspace' },
+							{ pattern: '!**/node_modules/.vite', base: 'workspace' },
 							{ pattern: '!**/node_modules/.vitest-cache/**', base: 'workspace' },
+							{ pattern: '!**/node_modules/.vitest-cache', base: 'workspace' },
 							{ pattern: 'mise.toml', base: 'workspace' },
 							{ pattern: 'scripts/vite-tasks.ts', base: 'workspace' },
 							...(name.startsWith('compile')

@@ -112,7 +112,7 @@
 		"test": "vp run check-tests",
 		"test:installed": "node tests/installed-vite.smoke.mjs",
 		"build:web": "vp run compile-web",
-		"build:lib": "vp run compile-lib",
+		"build:lib": "vp run compile",
 		"dev:shell": "node ../../scripts/check-worksplit-native.mjs . && vp dev --config shell/vite.config.ts"
 	},
 	"dependencies": {

@@ -30,8 +30,7 @@ export default defineConfig({
 					'valibot-form#compile',
 					'@pluxel/test#compile',
 				],
-				// Container bind mounts must see the caller's temporary directory too.
-				cache: { env: ['PLUXEL_HEADLESS_IMAGE', 'TMPDIR'], output: [] },
+				cache: { output: [] },
 			},
 			'check-tests-workbench': {
 				command: 'vp test run --project integration-workbench',

@@ -30,8 +30,7 @@ export function cliSourceFingerprint(packageRoot) {
 			else if (entry.isFile()) add(path)
 		}
 	}
-	for (const directory of ['src', 'bin', 'scripts', 'templates', '../../vendor/pncat/src'])
-		walk(directory)
+	for (const directory of ['src', 'scripts', 'templates', '../../vendor/pncat/src']) walk(directory)
 	// Only the framework manifests consumed by templates/plugin/pnpm-workspace.yaml.
 	for (const path of TEMPLATE_FRAMEWORK_MANIFESTS) {
 		if (existsSync(resolve(packageRoot, path))) add(path)

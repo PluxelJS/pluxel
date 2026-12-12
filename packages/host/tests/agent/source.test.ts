@@ -146,3 +146,17 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		await scope.dispose()
 	}
 })
+
+it('selects package subpath addresses on the Script governance entry', async () => {
+	await using host = await createHost({ plugins: [] })
+	await host.start()
+	const address = {
+		definition: {
+			entry: { kind: 'package-subpath', packageName: '@example/services', subpath: './plugins' },
+			exportName: 'AdminPlugin',
+		},
+		variant: 'default',
+	}
+	await using scope = createScriptScope({ ctx: host.ctx })
+	await expect(scope.sdk.plugin(parsePluginNodeAddress(address)).status()).resolves.toBeNull()
+})

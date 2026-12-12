@@ -1,3 +1,6 @@
+import { parsePluginNodeReference, type PluginNodeAddress } from '@pluxel/core'
+import { createElement, Fragment } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { RuntimeLogLine } from '../../src/runtime'
 import {
@@ -7,8 +10,15 @@ import {
 	createFilteredLogStore,
 	formatStoreLogsForExport,
 } from '../../src/app/log_viewer/logFilter'
+import {
+	messageToText,
+	renderAnsi,
+	serializeLogValue,
+	stripAnsi,
+} from '../../src/app/log_viewer/logFormatting'
 import { createLogStreamStore } from '../../src/app/log_viewer/logStreamStore'
 import { buildLogsHref, validateLogsSearch } from '../../src/app/router/logsSearch'
+import { buildPluginLogsHref } from '../../src/workbench/paths'
 
 function makeLine(
 	seq: number,
@@ -111,5 +121,51 @@ describe('logStreamStore level counts and client-side filtering', () => {
 			}),
 		).toBe('/logs?level=problems&q=retry+failed')
 		expect(buildLogsHref({ q: '   ' })).toBe('/logs')
+	})
+
+	it('renders ANSI as escaped React text and removes OSC hyperlinks with BEL or ST endings', () => {
+		const text =
+			'\x1b]8;;https://example.test\x1b\\<img src=x onerror=alert(1)>\x1b]8;;\x07\x1b[31mred\x1b[0m'
+		expect(stripAnsi(text)).toBe('<img src=x onerror=alert(1)>red')
+		const markup = renderToStaticMarkup(
+			createElement(Fragment, null, renderAnsi(text, ['black', 'red'])),
+		)
+		expect(markup).toContain('&lt;img')
+		expect(markup).not.toContain('<img')
+		expect(markup).not.toContain('https://example.test')
+		expect(markup).toContain('color:red')
+	})
+
+	it('formats structured message values without failing on bigint or circular payloads', () => {
+		const line = makeLine(1, 'info', 'hello\nworld', {
+			category: ['plugin', 'test'],
+			props: { count: 3 },
+			raw: { source: 'test' },
+		})
+		const circular: Record<string, unknown> = { count: 3n }
+		circular.self = circular
+		expect(() => messageToText({ ...line, msg: '', message: ['payload ', circular] })).not.toThrow()
+		expect(serializeLogValue(circular)).toContain('[Circular]')
+	})
+
+	it('round-trips canonical default and fork plugin log URLs and rejects invalid explicit filters', () => {
+		const owner: PluginNodeAddress = {
+			definition: {
+				entry: { kind: 'package-root', packageName: '@test/orders' },
+				exportName: 'OrdersPlugin',
+			},
+			variant: 'fork',
+			forkId: 'east-a',
+		}
+		for (const target of [owner, { definition: owner.definition, variant: 'default' as const }]) {
+			const url = new URL(buildPluginLogsHref(target), 'https://workbench.invalid')
+			expect(url.pathname).toBe('/logs')
+			expect(url.hash).toBe('')
+			const search = validateLogsSearch(Object.fromEntries(url.searchParams))
+			expect(parsePluginNodeReference(search.plugin!)).toEqual(target)
+		}
+		expect(validateLogsSearch({})).toEqual({})
+		for (const plugin of ['', 'OrdersPlugin', ['a'], 42, ' package:@test/orders::OrdersPlugin'])
+			expect(() => validateLogsSearch({ plugin })).toThrow(TypeError)
 	})
 })

@@ -21,7 +21,11 @@ async function put(root: string, path: string, value: string): Promise<void> {
 }
 
 async function linkDependencies(root: string): Promise<void> {
-	await linkPublishedWorkspacePackages(root, ['core', 'host', 'services', 'commands', 'workbench'])
+	await linkPublishedWorkspacePackages(
+		root,
+		['core', 'host', 'services', 'commands', 'workbench'],
+		{ stubWorkbenchPublic: true },
+	)
 	for (const name of [
 		'capnweb',
 		'react',

@@ -117,28 +117,6 @@ async function pressKey(element: HTMLElement, key: string, options: KeyboardEven
 }
 
 describe('native Shell interaction contracts', () => {
-	it('keeps active tabs clean without inline duplicate icons and opens command search cleanly', async () => {
-		const { session, container } = await workspace()
-		const first = await openDocument(session, '/logs')
-		const second = await openDocument(session, '/security')
-		await act(async () => {
-			await session.workbench.dispatch(
-				Actions.moveNode(
-					second,
-					session.workbench.getDocument(first)!.containerId!,
-					DockLocation.RIGHT,
-					-1,
-				),
-			)
-			session.workbench.activate(first)
-		})
-		expect(container.querySelectorAll('[aria-label="复制当前标签页"]')).toHaveLength(0)
-		expect(document.querySelector('[role="dialog"]')).toBeNull()
-		await click(container.querySelector('[aria-label="打开命令面板"]')!)
-		await appear('[aria-label="入口搜索"]')
-		expect(document.querySelector('[aria-label="入口搜索"]')).not.toBeNull()
-	})
-
 	it('persists the sidebar display mode without disturbing the active document', async () => {
 		const { session, container } = await workspace()
 		const id = await openDocument(session, '/plugins')

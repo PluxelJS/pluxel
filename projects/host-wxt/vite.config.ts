@@ -15,7 +15,20 @@ export default defineConfig({
 			prepare: {
 				command: 'wxt prepare',
 				dependsOn: [],
-				cache: { output: ['.wxt/**'] },
+				cache: {
+					input: [
+						{ auto: false },
+						'assets/**',
+						'entrypoints/**',
+						'modules/**',
+						'src/**',
+						'wxt.config.ts',
+						'package.json',
+						'tsconfig.json',
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['.wxt/**'],
+				},
 			},
 			compile: {
 				command: 'wxt build',
@@ -23,7 +36,29 @@ export default defineConfig({
 					'prepare',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 				],
-				cache: { output: ['.output/chrome-mv3/**'] },
+				cache: {
+					input: [
+						{ auto: false },
+						'assets/**',
+						'entrypoints/**',
+						'modules/**',
+						'src/**',
+						'.wxt/**',
+						'wxt.config.ts',
+						'package.json',
+						'tsconfig.json',
+						{
+							pattern: 'packages/{core,host,host-vite,rolldown,valibot-form}/dist/**',
+							base: 'workspace',
+						},
+						{
+							pattern: 'packages/{core,host,host-vite,rolldown,valibot-form}/src/**',
+							base: 'workspace',
+						},
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['.output/chrome-mv3/**'],
+				},
 			},
 			'check-types': {
 				command: 'tsc --noEmit --pretty false',

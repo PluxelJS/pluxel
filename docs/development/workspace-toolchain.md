@@ -54,7 +54,7 @@ vp test run tests/plugins/PluginIdentity.test.ts
 
 需要先构建依赖时，从仓库根运行 `vp run @pluxel/core#check-tests tests/plugins/PluginIdentity.test.ts`。类型或公开入口变化时，加跑该包的 `check-types` 和直接调用方的测试。文档改动检查格式、示例和链接。
 
-全仓测试用 `vp run test`，完整验收用 `vp run verify`。`workspace:verify` / `workspace:ci` 以 `vp lint --type-aware --type-check` 作为全仓类型检查权威，仅对 `oxlint.config.ts` 忽略范围（`vendor/**`、`*.typecheck.*`、`scripts/tsconfig.json`）补充 `tsc --noEmit`；插件包已在 `compile` 预检通过，验收阶段只对非插件应用包追加 `lint:applications`。`packages/rolldown`、`packages/services`、`packages/host-vite` 均按 `unit` / `integration` 分层运行并独立缓存（其中 `rolldown` 将依赖真实 Workbench Shell 产物的集成测拆入 `integration-workbench`）。资源受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，或用 `PLUXEL_TEST_MAX_WORKERS` 调整测试 worker 数。
+全仓测试用 `vp run test`，完整验收用 `vp run verify`。`workspace:verify` / `workspace:ci` 以 `vp lint --type-aware --type-check` 作为全仓类型检查权威，CI 将其拆分为 `ci:fmt` 与 3 个按域缓存的任务（`ci:lint:packages`、`ci:lint:plugins`、`ci:lint:projects`），仅对 `oxlint.config.ts` 忽略范围（`vendor/**`、`*.typecheck.*`、`scripts/tsconfig.json`）补充 `tsc --noEmit`；插件包已在 `compile` 预检通过，验收阶段只对非插件应用包追加缓存的 `lint:applications`。测试分层上，`packages/host` 拆为 `check-tests-node`（`unit` + `integration`）与 `check-tests-browser`，`packages/workbench` 统一为 4 个 Vitest project（`package`、`shell-node`、`shell-ui-unit`、`shell-ui-integration`），`packages/rolldown`、`packages/services`、`packages/host-vite` 按 `unit` / `integration` 分层运行并独立缓存（其中 `rolldown` 将依赖真实 Workbench Shell 产物的集成测拆入 `integration-workbench`）。资源受限时直接运行 `vp run --concurrency-limit=1 workspace:verify`，或用 `PLUXEL_TEST_MAX_WORKERS` 调整测试 worker 数。
 
 ### 编辑器测试发现
 
@@ -64,15 +64,22 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 
 ## GitHub Actions CI 配置
 
-CI 将 `workspace:ci` 拆为 5 个并行作业并由最终门禁 `Verify` 汇总：
+主 CI（`.github/workflows/ci.yml`）先由轻量的 `changes` 作业根据 PR diff（`push` / `workflow_dispatch` 开启全量）筛选受影响的 shard，再并行运行并在最终门禁 `Verify` 汇总：
 
-- `Core, CLI & Workbench`（`ci:core`）：安装 Playwright Chromium，运行工具配置校验、治理检查、补充类型检查以及核心包/CLI/Workbench/Worksplit 测试。
+- `Core, CLI & Workbench`（`ci:core`）：无需安装浏览器；运行工具配置校验、治理检查、非 vendor 补充类型检查以及核心包/CLI/Workbench 测试（`@pluxel/host` 运行 `check-tests-node`）。
+- `Browser & Worker Storage`（`ci:browser`）：按 `playwright-core` 版本缓存 `~/.cache/ms-playwright`，运行 `@pluxel/host#check-tests-browser`。
+- `Vendor Packages`（`ci:vendor`）：构建、类型检查并测试 `vendor/*` 成员。
 - `Rolldown`（`ci:rolldown`）：编译前置并以受控并发运行 `@pluxel/rolldown` 单元、核心集成与 Workbench 集成测试。
 - `Services & Host Vite`（`ci:services-vite`）：运行 `@pluxel/services` 与 `@pluxel/host-vite` 分层测试。
-- `Plugins & Repo Checks`（`ci:plugins-checks`）：启动 Redis，并行构建插件与准备依赖后执行格式、类型检查、插件测试、Typst WASM 短测与源码/声明完整性校验。
-- `Apps & Docs`（`ci:apps-docs`）：构建与测试示例应用、Plugin Market 和文档站。
+- `Plugins`（`ci:plugins`）：启动 Redis，运行非原生插件测试与 Typst WASM 短测（`ci:smoke`）。
+- `Repo Checks`（`ci:repo-checks`）：始终执行；运行 `ci:fmt`、按域缓存的 `ci:lint:packages` / `ci:lint:plugins` / `ci:lint:projects`、`lint:applications`、源码声明与产物声明校验，并在缺失时保存 pnpm store 缓存。
+- `Example Apps & Market`（`ci:apps`）：构建与测试示例应用及 Plugin Market。
+- `Docs Site`（`ci:docs`）：构建与类型检查 `pluxel-docs`。
 
-各作业使用独立的 Vite+ 任务缓存分区（`vp-task-v3-<scope>-*`）并各自上传 `ci-task-report-<scope>` 任务耗时与缓存报告。本地仍可用 `vp run workspace:ci` 执行完整等价集合；原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
+各作业使用独立的 Vite+ 任务缓存分区（`vp-task-v3-<scope>-*`）并各自上传 `ci-task-report-<scope>` 任务耗时与缓存报告；当本作业全部任务均为缓存命中（`0 cache misses`）时跳过重复保存 `vp-task` 缓存。本地仍可用 `vp run workspace:ci` 执行完整等价集合；原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
+
+- **发布包与脚手架冒烟**（`.github/workflows/release-smoke.yml`）：在 `main` 推送、每日定时、手动触发、PR 贴上 `release-smoke` 标签或修改打包契约文件时运行。先由 `pack-tarballs` 一次性打包 `.release-tarballs` 产物，再由 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行消费 `PLUXEL_RELEASE_TARBALL_DIR` 验证已安装发行包、交付产物与脚手架模板。
+- **Core 与 Host 基准**（`.github/workflows/core-bench.yml`）：在 `main` 推送触及 Core/Context/Host 运行时或基准脚本时自动运行；在 PR 上改为显式贴上 `bench` 标签按需触发，也支持 `workflow_dispatch`。
 
 文档站通过 `prepare:docs` 准备示例的类型依赖。Vercel 的 Vite+ 安装版本与 `mise.toml`、catalog 保持一致。
 

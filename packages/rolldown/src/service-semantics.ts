@@ -42,6 +42,13 @@ const key = (id: string, name: string) => `${id}\0${name}`
 const property = (value: unknown) => readIdentifier(value) ?? readLiteralString(value)
 const packageName = (source: string) =>
 	source.startsWith('@') ? source.split('/').slice(0, 2).join('/') : source.split('/')[0]!
+const isNonRuntimeServiceSubpath = (subpath: string): boolean =>
+	subpath === './vite' ||
+	subpath.endsWith('/vite') ||
+	subpath === './internal' ||
+	subpath.startsWith('./internal/') ||
+	subpath.includes('/internal/') ||
+	subpath.endsWith('/internal')
 function expression(value: unknown): AstNode | undefined {
 	const node = value as AstNode | undefined
 	return node &&
@@ -249,15 +256,19 @@ export async function lowerServiceModule(options: {
 			if (published) {
 				const names =
 					typeof owner.exports === 'object' && !Array.isArray(owner.exports)
-						? Object.keys(owner.exports).filter((subpath) => subpath.startsWith('.'))
+						? Object.keys(owner.exports).filter(
+								(subpath) => subpath.startsWith('.') && !isNonRuntimeServiceSubpath(subpath),
+							)
 						: []
 				for (const subpath of names.length > 0 ? names : ['.']) {
 					const entry = await serviceTypeEntry(published, subpath)
 					if (entry) entries.set(subpath, entry)
 				}
 			} else {
-				for (const [subpath, entry] of readSourceExportEntries(owner.exports, root, error))
+				for (const [subpath, entry] of readSourceExportEntries(owner.exports, root, error)) {
+					if (isNonRuntimeServiceSubpath(subpath)) continue
 					entries.set(subpath, entry)
+				}
 			}
 			for (const [subpath, entry] of entries) {
 				const item = await module(entry),

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { resolvePrepackedTarball } from '../../../scripts/pack-local-packages.mjs'
 
 const coreRoot = resolve(import.meta.dirname, '..')
 const root = mkdtempSync(join(tmpdir(), 'pluxel-result-installed-'))
@@ -45,8 +46,17 @@ function packPlugin(name, source, declarations) {
 }
 
 try {
-	run('pnpm', ['run', 'build'], coreRoot)
-	const corePack = JSON.parse(run('pnpm', ['pack', '--json', '--pack-destination', root], coreRoot))
+	const prepackedCore = await resolvePrepackedTarball('@pluxel/core')
+	let coreTarball
+	if (prepackedCore) {
+		coreTarball = prepackedCore
+	} else {
+		run('pnpm', ['run', 'build'], coreRoot)
+		const corePack = JSON.parse(
+			run('pnpm', ['pack', '--json', '--pack-destination', root], coreRoot),
+		)
+		coreTarball = corePack.filename
+	}
 	const producer = packPlugin(
 		'result-producer',
 		`
@@ -93,7 +103,7 @@ export declare function sameResult(): boolean
 			'--no-audit',
 			'--no-fund',
 			'--package-lock=false',
-			corePack.filename,
+			coreTarball,
 			producer,
 			consumer,
 		],
@@ -111,12 +121,15 @@ const require = createRequire(import.meta.url)
 const upstreamRequire = createRequire(require.resolve('@pluxel/core/package.json'))
 const upstream = await import(upstreamRequire.resolve('better-result'))
 const sharedCjs = require('@pluxel/core/better-result')
-assert.deepEqual(Object.keys(shared).sort(), Object.keys(upstream).sort())
-assert.deepEqual(Object.keys(sharedCjs).sort(), Object.keys(upstream).sort())
+const expectedKeys = [...Object.keys(upstream), 'ForbiddenError'].sort()
+assert.deepEqual(Object.keys(shared).sort(), expectedKeys)
+assert.deepEqual(Object.keys(sharedCjs).sort(), expectedKeys)
 for (const name of Object.keys(upstream)) {
 	assert.equal(shared[name], upstream[name], name)
 	assert.equal(sharedCjs[name], upstream[name], name)
 }
+assert.equal(shared.ForbiddenError.is(new sharedCjs.ForbiddenError({ message: 'denied' })), true)
+assert.equal(sharedCjs.ForbiddenError.is(new shared.ForbiddenError({ message: 'denied' })), true)
 const { Result } = shared
 assert.equal(Result, producerResult)
 assert.equal(Result, consumerResult)
@@ -213,7 +226,7 @@ void direct
 	const installed = JSON.parse(
 		readFileSync(join(app, 'node_modules/@pluxel/core/package.json'), 'utf8'),
 	)
-	assert.equal(installed.dependencies['better-result'], '3.0.1')
+	assert.equal(installed.dependencies['better-result'], '^3.0.1')
 	console.log('Installed Result ESM/CJS, types and cross-package identity passed')
 } finally {
 	rmSync(root, { recursive: true, force: true })

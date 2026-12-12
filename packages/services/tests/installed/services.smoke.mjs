@@ -6,8 +6,9 @@ import { createRequire, findPackageJSON } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
-import { expect, it } from 'vitest'
+import { expect, it, afterAll } from 'vitest'
 import { build } from 'vite'
+import { packLocalPackages } from '../../../../scripts/pack-local-packages.mjs'
 
 const execFile = promisify(execFileCallback)
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -188,21 +189,57 @@ const checkInstalledBrowserFs = async (root) => {
 	}
 }
 
-const packBaseServices = async (root) => {
-	const dependencies = {}
-	// Include Host's publication-time dependency on valibot-form in the base closure.
-	for (const name of ['core', 'host', 'commands', 'services', 'valibot-form']) {
-		const tarball = join(root, `${name}.tgz`)
-		await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name))
-		dependencies[name === 'valibot-form' ? name : `@pluxel/${name}`] = `file:${tarball}`
-	}
-	return dependencies
+const BASE_SERVICES_PACKAGES = [
+	'@pluxel/core',
+	'@pluxel/host',
+	'@pluxel/commands',
+	'@pluxel/services',
+	'valibot-form',
+]
+const OPTIONAL_UI_PACKAGES = [
+	'@pluxel/workbench',
+	'@pluxel/rolldown',
+	'@pluxel/test',
+	'@pluxel/agent-sdk',
+]
+const HOST_VITE_PACKAGES = ['@pluxel/host-vite']
+const ALL_SMOKE_PACKAGES = [
+	...BASE_SERVICES_PACKAGES,
+	...OPTIONAL_UI_PACKAGES,
+	...HOST_VITE_PACKAGES,
+]
+
+let sharedTarballRoot
+let packedTarballsPromise
+
+const getPackedTarballs = () => {
+	packedTarballsPromise ??= (async () => {
+		sharedTarballRoot = await mkdtemp(join(tmpdir(), 'pluxel-services-tarballs-'))
+		const packed = await packLocalPackages(ALL_SMOKE_PACKAGES, {
+			outDir: sharedTarballRoot,
+			includeClosure: false,
+			concurrency: 4,
+		})
+		return new Map(packed.map((entry) => [entry.name, `file:${entry.tarball}`]))
+	})()
+	return packedTarballsPromise
 }
+
+afterAll(async () => {
+	if (sharedTarballRoot) await rm(sharedTarballRoot, { recursive: true, force: true })
+})
+
+const selectPackedDependencies = async (names) => {
+	const tarballs = await getPackedTarballs()
+	return Object.fromEntries(names.map((name) => [name, tarballs.get(name)]))
+}
+
+const packBaseServices = () => selectPackedDependencies(BASE_SERVICES_PACKAGES)
 
 it('persists native Stores through independent tarballs and keeps native browser imports isolated', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-state-consumer-'))
 	try {
-		const dependencies = await packBaseServices(root)
+		const dependencies = await packBaseServices()
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -286,7 +323,7 @@ it('persists native Stores through independent tarballs and keeps native browser
 it('ships the patched filesystem to independent Node and browser consumers with its declarations and notices', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-fs-consumer-'))
 	try {
-		const dependencies = await packBaseServices(root)
+		const dependencies = await packBaseServices()
 		await writeFile(
 			join(root, 'package.json'),
 			JSON.stringify({
@@ -424,7 +461,7 @@ console.log('EXTERNAL_NATIVE_ZENFS_OK');
 it('consumes real service tarballs outside the workspace with isolated declarations and lazy ESM imports', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-services-consumer-'))
 	try {
-		const dependencies = await packBaseServices(root)
+		const dependencies = await packBaseServices()
 		const nodeTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/core/node_modules/@types/node/package.json'),
@@ -498,11 +535,7 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 		expect(headless.stdout).toContain('ISOLATED_MANAGEMENT_OK')
 		await writeFile(join(root, 'headless.ts'), headlessManagementConsumer + headlessManagementTypes)
 		// Expand the same genuinely installed consumer to the optional UI/development plane.
-		for (const name of ['workbench', 'rolldown', 'test', 'agent-sdk']) {
-			const tarball = join(root, `${name}.tgz`)
-			await run('pnpm', ['pack', '--out', tarball], join(workspace, 'packages', name))
-			dependencies[`@pluxel/${name}`] = `file:${tarball}`
-		}
+		Object.assign(dependencies, await selectPackedDependencies(OPTIONAL_UI_PACKAGES))
 		const reactTypes = JSON.parse(
 			await readFile(
 				join(workspace, 'packages/workbench/node_modules/@types/react/package.json'),
@@ -542,9 +575,7 @@ it('consumes real service tarballs outside the workspace with isolated declarati
 		await writeFile(join(root, 'node-test.mjs'), nodeTestConsumer)
 		const nodeTestResult = await run(process.execPath, ['node-test.mjs'], root)
 		expect(nodeTestResult.stdout).toContain('ISOLATED_NODE_TEST_OK')
-		const hostViteTarball = join(root, 'host-vite.tgz')
-		await run('pnpm', ['pack', '--out', hostViteTarball], join(workspace, 'packages/host-vite'))
-		dependencies['@pluxel/host-vite'] = `file:${hostViteTarball}`
+		Object.assign(dependencies, await selectPackedDependencies(HOST_VITE_PACKAGES))
 		const consumerManifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 		await writeFile(
 			join(root, 'package.json'),

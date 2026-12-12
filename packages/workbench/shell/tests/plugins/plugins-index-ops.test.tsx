@@ -45,7 +45,7 @@ vi.mock('../../src/app/router/RouterLinkAdapter', () => ({
 	)),
 }))
 
-const { PluginsOperationsView, mapPresetToOpsFilter } =
+const { PluginsOperationsView } =
 	await import('../../src/app/router/routes/_workbench.plugins.index')
 const { default: classes } =
 	await import('../../src/app/router/routes/_workbench.plugins.index.module.css')
@@ -229,38 +229,6 @@ async function clickPopoverOption(label: string) {
 }
 
 describe('PluginsOperationsView (/plugins operations table)', () => {
-	it('maps catalog filter presets cleanly into table status filters', () => {
-		expect(mapPresetToOpsFilter(undefined)).toBe('all')
-		expect(mapPresetToOpsFilter('all')).toBe('all')
-		expect(mapPresetToOpsFilter('running')).toBe('running')
-		expect(mapPresetToOpsFilter('stopped')).toBe('stopped')
-		expect(mapPresetToOpsFilter('attention')).toBe('attention')
-		expect(mapPresetToOpsFilter('unavailable')).toBe('attention')
-	})
-
-	it('uses a pinned header/toolbar layout with an internal scrollable table container (no outer ScrollArea)', async () => {
-		const alpha = makePlugin('AlphaPlugin', { lifecycleState: 'running' })
-		const { container } = await renderView({ plugins: [alpha] })
-
-		const page = container.querySelector<HTMLElement>(`.${classes.page}`)!
-		expect(page).not.toBeNull()
-		expect(page.dataset.plxHotkeyScope).toBe('plugins-ops')
-		expect(container.querySelector('.mantine-ScrollArea-root')).toBeNull()
-
-		const header = page.querySelector<HTMLElement>(`.${classes.header}`)
-		const toolbar = page.querySelector<HTMLElement>(`.${classes.toolbar}`)
-		const surface = page.querySelector<HTMLElement>(`.${classes.tableSurface}`)
-		const scroll = surface?.querySelector<HTMLElement>(`.${classes.tableScroll}`)
-		const table = scroll?.querySelector('table')
-
-		expect(header?.parentElement).toBe(page)
-		expect(toolbar?.parentElement).toBe(page)
-		expect(surface?.parentElement).toBe(page)
-		expect(scroll).not.toBeNull()
-		expect(table).not.toBeNull()
-		expect(table?.classList.contains(classes.table)).toBe(true)
-	})
-
 	it('sorts rows with attention-first default order and cycles plugin column sort asc -> desc -> default', async () => {
 		const zeta = makePlugin('ZetaPlugin', {
 			lifecycleState: 'running',

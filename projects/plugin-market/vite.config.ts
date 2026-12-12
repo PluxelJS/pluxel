@@ -14,7 +14,15 @@ export default defineConfig({
 				command: 'wrangler deploy --dry-run --outdir dist/deploy',
 				dependsOn: ['compile-web', 'compile-worker'],
 				cache: {
-					input: ['!dist/deploy', '!dist/deploy/**'],
+					input: [
+						{ auto: false },
+						'wrangler.jsonc',
+						'package.json',
+						'dist/worker/**',
+						'dist/web/**',
+						'migrations/**',
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
 					output: ['dist/deploy/**'],
 				},
 			},

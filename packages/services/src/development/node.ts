@@ -1,8 +1,16 @@
 import { readLoadedNodeArtifacts } from '../node/packaged-artifacts'
-import { NodeModuleHost } from '../node/token'
+import { resolveNodeModuleHost } from '@pluxel/services/internal'
 import type { Plugin } from 'vite'
 import type { HostVitePluginApi, HostViteCandidate } from '@pluxel/host-vite'
 import { attachNodeSourceCompiler } from './node-compiler'
+
+export {
+	NodeArtifactCompiler,
+	attachNodeArtifactCompiler,
+	type NodeArtifactCandidate,
+	type NodeArtifactCompilerAttachment,
+	type NodeArtifactCompilerOptions,
+} from './node-compiler'
 
 export type NodeArtifactsOptions = Readonly<{ cacheDir?: string }>
 
@@ -14,7 +22,7 @@ export function nodeArtifacts(options: NodeArtifactsOptions = {}): Plugin<HostVi
 		api: {
 			pluxelHost: {
 				async attach(input) {
-					const backend = input.host.ctx.service(NodeModuleHost)
+					const backend = resolveNodeModuleHost(input.host.ctx)
 					if (backend.hasArtifactConfiguration) return undefined
 					const { host, server, catalog } = input
 					backend.installLoadedArtifacts(await readLoadedNodeArtifacts(catalog.plugins))

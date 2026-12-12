@@ -66,9 +66,11 @@ import {
 import { hostViteSingletons } from './singletons'
 import { attachHostVitePlugins, type HostViteCandidate, type HostViteCatalog } from './attachments'
 import {
+	captureHostPluginControlInputs,
 	emptyHostPluginControls,
 	prepareHostPluginControls,
 	installHostServiceControls,
+	type CapturedHostPluginControlInputs,
 	type HostPluginControls,
 } from './control'
 
@@ -143,6 +145,10 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	let fixedApplication: ResolvedHostApplication | undefined
 	let provenance = new Map<PluginConstructor, PluginCatalogProvenance>()
 	let controls = emptyHostPluginControls()
+	let completedControls = emptyHostPluginControls()
+	let controlRevision = 0
+	let controlAbort: AbortController | undefined
+	let controlPending: Promise<void> | undefined
 	let files = new Set<string>()
 	let acceptedCatalog: HostViteCatalog | undefined
 	let acceptedSources:
@@ -169,6 +175,84 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	const recovery = new ViteApplicationRecovery(diagnostics)
 	const report = (error: unknown): void => {
 		diagnostics.error('Vite Host update failed', { error })
+	}
+	const syncWatchedDependencies = async (): Promise<void> => {
+		await dependencies?.replace(
+			[...new Set([...files, ...controls.dependencies])].filter(
+				(file) =>
+					!sources.covers(file) &&
+					!pipeline.paraglide.isGenerated(file) &&
+					!pipeline.paraglide.tracks(file),
+			),
+		)
+	}
+	const cancelPendingControls = (): Promise<void> | undefined => {
+		const abort = controlAbort
+		const pending = controlPending
+		controlAbort = undefined
+		controlPending = undefined
+		abort?.abort()
+		return pending
+	}
+	const ensureControlsReady = async (signal?: AbortSignal): Promise<void> => {
+		for (;;) {
+			signal?.throwIfAborted()
+			const pending = controlPending
+			if (!pending) return
+			await raceAbort(pending, signal)
+			signal?.throwIfAborted()
+			if (controlPending === pending) return
+		}
+	}
+	const scheduleBackgroundControls = (
+		captured: CapturedHostPluginControlInputs,
+		committedPlugins: readonly PluginConstructor[],
+		baseProvenance: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
+	): void => {
+		cancelPendingControls()
+		const revision = ++controlRevision
+		if (!captured.needsSourceAnalysis) {
+			controls = captured.immediateControls
+			completedControls = captured.immediateControls
+			return
+		}
+		// Keep previously discovered type-only dependency watches active until this revision finishes.
+		controls = {
+			...captured.immediateControls,
+			dependencies: controls.dependencies,
+			owners: controls.owners,
+		}
+		const previous = completedControls
+		const abort = new AbortController()
+		controlAbort = abort
+		const task = (async () => {
+			try {
+				const prepared = await prepareHostPluginControls({
+					captured,
+					previous,
+					signal: abort.signal,
+				})
+				if (closing || abort.signal.aborted || controlRevision !== revision) return
+				await driver.enqueue(async () => {
+					if (closing || abort.signal.aborted || controlRevision !== revision || !active) return
+					const updatedProvenance = withControlsProvenance(baseProvenance, prepared)
+					installHostServiceControls(active.ctx, prepared)
+					setHostCatalogProvenance(active.ctx, updatedProvenance)
+					await active.updateCatalog(committedPlugins)
+					provenance = updatedProvenance
+					controls = prepared
+					completedControls = prepared
+					await syncWatchedDependencies()
+				})
+			} catch (error) {
+				if (closing || abort.signal.aborted || error instanceof HostViteClosedError) return
+				diagnostics.error('Vite Host control preparation failed', { error })
+			} finally {
+				if (controlAbort === abort) controlAbort = undefined
+				if (controlPending === task) controlPending = undefined
+			}
+		})()
+		controlPending = task
 	}
 	const create = async (
 		declaration: ResolvedHostApplication,
@@ -299,8 +383,10 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		const candidate = beginHostCandidate({ entry, semantics: pipeline.semantics, recovery })
 		let sourceCandidate: HostSourceCandidate<ResolvedHostApplication> | undefined
 		let nextSourceBytes: ReadonlyMap<string, string> | undefined
+		let nextBaseProvenance: Map<PluginConstructor, PluginCatalogProvenance> | undefined
 		let nextProvenance = provenance
 		let nextControls = controls
+		let capturedControls: CapturedHostPluginControlInputs | undefined
 		let nextCatalog: HostViteCatalog | undefined
 		let accepted = false
 		let restored = false
@@ -413,15 +499,21 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					}
 				}
 
-				nextControls = await prepareHostPluginControls({
+				capturedControls = captureHostPluginControlInputs({
 					server,
 					entry,
 					plugins: next.plugins,
 					semantics: pipeline.semantics,
-					previous: controls,
 					analyzeSources: enableScripts === true || hasControlConsumerService(next.services),
 				})
-				nextProvenance = new Map(
+				nextControls =
+					profile === 'production' && capturedControls.needsSourceAnalysis
+						? await prepareHostPluginControls({
+								captured: capturedControls,
+								previous: completedControls,
+							})
+						: capturedControls.immediateControls
+				nextBaseProvenance = new Map(
 					next.plugins.map((plugin) => {
 						const definition = plugin.address()
 						let artifactKind = pipeline.semantics.classifyDefinitionArtifact(
@@ -452,11 +544,11 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 							{
 								execution,
 								sourceFiles: sourceCandidate!.sourceFilesByPlugin.get(plugin),
-								control: nextControls.metadata.get(pluginDefinitionIndexKey(definition)),
 							},
 						]
 					}),
 				)
+				nextProvenance = withControlsProvenance(nextBaseProvenance, nextControls)
 				const replace =
 					!active || sourceCandidate.declarationsChanged || nextFactory !== applicationFactory
 				if (replace) {
@@ -503,18 +595,18 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				applicationFactory = nextFactory
 				fixedApplication = nextFixed
 				provenance = nextProvenance
-				controls = nextControls
 				acceptedCatalog = nextCatalog
 				files = sourceCandidate.files
+				if (profile === 'development' && capturedControls && nextBaseProvenance) {
+					scheduleBackgroundControls(capturedControls, next.plugins, nextBaseProvenance)
+				} else {
+					cancelPendingControls()
+					controlRevision += 1
+					controls = nextControls
+					completedControls = nextControls
+				}
 				await settle(true)
-				await dependencies?.replace(
-					[...new Set([...files, ...controls.dependencies])].filter(
-						(file) =>
-							!sources.covers(file) &&
-							!pipeline.paraglide.isGenerated(file) &&
-							!pipeline.paraglide.tracks(file),
-					),
-				)
+				await syncWatchedDependencies()
 				artifactSettlement = artifactCandidate?.afterCommit?.()
 				await artifactSettlement
 			})
@@ -526,18 +618,22 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					applicationFactory = nextFactory
 					fixedApplication = nextFixed
 					provenance = nextProvenance
-					controls = nextControls
 					acceptedCatalog = nextCatalog
 					files = sourceCandidate.files
+					if (profile === 'development' && capturedControls && nextBaseProvenance) {
+						scheduleBackgroundControls(
+							capturedControls,
+							sourceCandidate.application.plugins,
+							nextBaseProvenance,
+						)
+					} else {
+						cancelPendingControls()
+						controlRevision += 1
+						controls = nextControls
+						completedControls = nextControls
+					}
 					await settle(true)
-					await dependencies?.replace(
-						[...new Set([...files, ...controls.dependencies])].filter(
-							(file) =>
-								!sources.covers(file) &&
-								!pipeline.paraglide.isGenerated(file) &&
-								!pipeline.paraglide.tracks(file),
-						),
-					)
+					await syncWatchedDependencies()
 				} else {
 					if (active) setHostCatalogProvenance(active.ctx, provenance)
 					await settle(false)
@@ -747,6 +843,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	const close = (): Promise<void> =>
 		(shutdown ??= (async () => {
 			closing = true
+			const pendingControls = cancelPendingControls()
 			const drained = driver.close()
 			const errors: unknown[] = []
 			for (const dispose of [
@@ -755,6 +852,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 				() => dependencies?.close(),
 				() => translationsWatch?.close(),
 				() => recovery.close(),
+				() => pendingControls,
 				() => drained,
 				() => stopObservingUpdates?.(),
 				() => active?.close(),
@@ -863,8 +961,17 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					getUpdateStatus: driver.status,
 					assertApplied: driver.assertApplied,
 					isGeneratedDependency: pipeline.paraglide.isGenerated,
+					ensureControlsReady,
 					control: async (action, run) => {
 						await driver.control(action, run.signal)
+						if (
+							action === 'pause' ||
+							(action === 'apply' &&
+								!driver.status().pending.files &&
+								!driver.status().pending.full)
+						) {
+							await ensureControlsReady(run.signal)
+						}
 						return { hmr: driver.status(), application: applicationStatus() }
 					},
 					prepare: async (_file, signal) => {
@@ -872,6 +979,8 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						await driver.settled()
 						signal.throwIfAborted()
 						driver.assertApplied()
+						await ensureControlsReady(signal)
+						signal.throwIfAborted()
 					},
 				})
 			}
@@ -933,4 +1042,40 @@ async function closeFailedHost(instance: PluginHost | undefined, error: unknown)
 			cause: error,
 		})
 	}
+}
+
+function withControlsProvenance(
+	base: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
+	controls: HostPluginControls,
+): Map<PluginConstructor, PluginCatalogProvenance> {
+	return new Map(
+		[...base].map(([plugin, value]) => [
+			plugin,
+			{
+				...value,
+				control: controls.metadata.get(pluginDefinitionIndexKey(plugin.address())),
+			},
+		]),
+	)
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise
+	signal.throwIfAborted()
+	return new Promise<T>((resolvePromise, rejectPromise) => {
+		const onAbort = () => rejectPromise(signal.reason)
+		signal.addEventListener('abort', onAbort, { once: true })
+		void promise.then(
+			(value): undefined => {
+				signal.removeEventListener('abort', onAbort)
+				resolvePromise(value)
+				return undefined
+			},
+			(error): undefined => {
+				signal.removeEventListener('abort', onAbort)
+				rejectPromise(error)
+				return undefined
+			},
+		)
+	})
 }

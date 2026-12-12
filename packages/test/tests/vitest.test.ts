@@ -35,6 +35,10 @@ it('scales default Vitest workers proportionally while honoring explicit overrid
 		expect(definePluxelVitestConfig().test?.maxWorkers).toBe(5)
 
 		expect(definePluxelVitestConfig({ test: { maxWorkers: 1 } }).test?.maxWorkers).toBe(1)
+
+		expect(defaults.cacheDir).toBeDefined()
+		expect(defaults.cacheDir?.startsWith(process.cwd())).toBe(false)
+		expect(definePluxelVitestConfig({ cacheDir: '/custom/cache' }).cacheDir).toBe('/custom/cache')
 	} finally {
 		if (previous === undefined) delete process.env.PLUXEL_TEST_MAX_WORKERS
 		else process.env.PLUXEL_TEST_MAX_WORKERS = previous

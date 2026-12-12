@@ -70,7 +70,7 @@ export default defineConfig({
 				command: 'vp pack',
 				dependsOn: ['@pluxel/agent-sdk#compile', '@pluxel/commands#compile'],
 				cache: {
-					input: [...codeInput, '!dist/**'],
+					input: [...codeInput, '!bin/**', '!dist/**'],
 					output: ['dist/**', '!dist/resources/**', '!dist/source-fingerprint'],
 				},
 			},
@@ -78,7 +78,13 @@ export default defineConfig({
 				command: 'node scripts/copy-development-resources.mjs',
 				dependsOn: ['compile-code'],
 				cache: {
-					input: [...resourceInput, '!dist/resources/**', '!dist/source-fingerprint'],
+					input: [
+						...resourceInput,
+						'!bin/pluxel.mjs',
+						'!bin/source-pnpmfile.cjs',
+						'!dist/resources/**',
+						'!dist/source-fingerprint',
+					],
 					output: ['dist/resources/**', 'dist/source-fingerprint'],
 				},
 			},

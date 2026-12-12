@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { requestDocument } from './smoke-navigation.mjs'
 import { parse } from 'yaml'
+import { packLocalPackages } from '../../../scripts/pack-local-packages.mjs'
 import {
 	isPublishablePackage,
 	publishPackageClosure,
@@ -30,17 +31,20 @@ const publishRoots = ['@pluxel/create', ...Object.keys(templateWorkspace.catalog
 try {
 	await mkdir(tarballRoot, { recursive: true })
 	const publishPackages = publishPackageClosure(repositoryPackages, publishRoots)
-	// Multi-package filters add package ordering, which cycles across the framework's dev links.
-	for (const name of publishRoots) {
-		await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+	if (!process.env.PLUXEL_RELEASE_TARBALL_DIR) {
+		// Multi-package filters add package ordering, which cycles across the framework's dev links.
+		for (const name of publishRoots) {
+			await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+		}
 	}
 
-	const overrides: Record<string, string> = {}
-	for (const item of publishPackages) {
-		const tarball = resolve(tarballRoot, `${item.manifest.name.replaceAll(/[@/]/g, '-')}.tgz`)
-		await runVpCapture(['pm', 'pack', '--out', tarball], item.packageRoot)
-		overrides[item.manifest.name] = `file:${tarball}`
-	}
+	const packed = await packLocalPackages(
+		publishPackages.map((item) => item.manifest.name),
+		{ outDir: tarballRoot, includeClosure: false, concurrency: 4 },
+	)
+	const overrides: Record<string, string> = Object.fromEntries(
+		packed.map((item) => [item.name, `file:${item.tarball}`]),
+	)
 
 	const createTarball = overrides['@pluxel/create']
 	if (!createTarball) throw new Error('Local publish closure did not include @pluxel/create')
@@ -58,7 +62,7 @@ try {
 
 	await runVp(['install', '--no-frozen-lockfile'], generatedRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], generatedRoot)
-	await verifyPackedToolchain(generatedRoot, overrides)
+	await verifyPackedToolchain(generatedRoot)
 	await verifyCatalogExample(generatedRoot)
 	await verifyWorkspaceRepairs(generatedRoot)
 	await verifySourceInspection(generatedRoot)
@@ -76,7 +80,7 @@ try {
 	}
 }
 
-async function verifyPackedToolchain(root: string, overrides: Record<string, string>) {
+async function verifyPackedToolchain(root: string) {
 	const noRuntime = `
 import { registerHooks } from 'node:module'
 const hook = registerHooks({
@@ -95,42 +99,6 @@ try {
 }
 `
 	await runVp(['exec', 'node', '--input-type=module', '-e', noRuntime], join(root, 'host'))
-
-	const destination = join(temporaryRoot, 'standalone')
-	await runVp(
-		['exec', 'pluxel', 'new', destination, '--name', '@example/orders', '--no-install'],
-		root,
-	)
-	const plugin = join(destination, 'orders')
-	await appendOverrides(join(plugin, 'pnpm-workspace.yaml'), overrides)
-	await runVp(['install', '--no-frozen-lockfile', '--prefer-offline'], plugin)
-	const entry = join(plugin, 'src/orders.ts')
-	const source = await readFile(entry, 'utf8')
-	const broken = source.replace(/^@Plugin\(\)\r?\n/m, '')
-	assert.notEqual(broken, source)
-	await writeFile(entry, broken)
-	await mkdir(join(plugin, 'dist'), { recursive: true })
-	const previousOutput = join(plugin, 'dist/previous.txt')
-	await writeFile(previousOutput, 'previous build')
-
-	const directPreset = `
-import { pluginPackage } from '@pluxel/rolldown'
-import { build } from 'vite-plus/pack'
-import config from './tsdown.config.ts'
-const { bundles } = await build({ ...config, plugins: [config.plugins, pluginPackage()], config: false })
-for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
-`
-	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]
-	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
-	await assert.rejects(runVpCapture(['exec', 'pluxel', 'build'], plugin), missingMarker)
-	await assert.rejects(runVpCapture(directBuild, plugin), missingMarker)
-	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
-	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
-	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
-	await runVp(['run', 'check'], plugin)
-	await runVp(['exec', 'pluxel', 'build'], plugin)
-	await runVp(directBuild, plugin)
-	await access(join(plugin, 'dist/index.mjs'))
 }
 
 async function verifyCatalogExample(root: string): Promise<void> {

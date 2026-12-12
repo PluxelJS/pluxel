@@ -6,7 +6,19 @@ export default defineConfig({
 		tasks: repositoryTasks({
 			compile: {
 				command: 'node scripts/bundle.mjs',
-				cache: { output: ['build/runtime/**'] },
+				cache: {
+					input: [
+						{ auto: false },
+						'src/**',
+						'scripts/bundle.mjs',
+						'package.json',
+						'tsconfig.json',
+						{ pattern: 'packages/{core,host,agent-sdk}/dist/**', base: 'workspace' },
+						{ pattern: 'projects/host-targets/plugins/dist/**', base: 'workspace' },
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					output: ['build/runtime/**'],
+				},
 			},
 			'compile-plugin': 'pluxel build',
 			'check-types': {

@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import {
+	catalogShortcutItems,
+	logViewerShortcutItems,
+	pluginDetailShortcutItems,
+} from '../src/app/workbench/shortcuts'
 
 type MessageEntry = string | readonly unknown[] | { readonly [key: string]: MessageEntry }
 
@@ -80,5 +85,25 @@ describe('workbench i18n message parity', () => {
 				/[\u4e00-\u9fff]/,
 			)
 		}
+	})
+
+	it('returns properly localized shortcut descriptions for zh-CN and en', () => {
+		const zhCatalog = catalogShortcutItems('zh-CN')
+		const enCatalog = catalogShortcutItems('en')
+		expect(zhCatalog.length).toBeGreaterThanOrEqual(9)
+		expect(enCatalog.length).toBe(zhCatalog.length)
+		expect(enCatalog.every(([, desc]) => !/[\u4e00-\u9fff]/.test(desc))).toBe(true)
+		expect(zhCatalog.some(([, desc]) => desc.includes('聚焦搜索'))).toBe(true)
+		expect(enCatalog.some(([, desc]) => desc.includes('Focus search'))).toBe(true)
+
+		const enDetail = pluginDetailShortcutItems('en')
+		expect(enDetail).toHaveLength(3)
+		expect(enDetail.every(([, desc]) => !/[\u4e00-\u9fff]/.test(desc))).toBe(true)
+
+		const zhLogs = logViewerShortcutItems('zh-CN')
+		const enLogs = logViewerShortcutItems('en')
+		expect(zhLogs.map(([key]) => key)).toEqual(['/', 'Space', 'Esc'])
+		expect(enLogs.map(([key]) => key)).toEqual(['/', 'Space', 'Esc'])
+		expect(enLogs.every(([, desc]) => !/[\u4e00-\u9fff]/.test(desc))).toBe(true)
 	})
 })

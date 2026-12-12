@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -15,17 +16,27 @@ export async function linkPluxelPackages(root: string, packages: readonly Packag
 }
 
 export async function createWorkspace(prefix: string, packages: readonly Package[] = []) {
-	const temporary = new URL('.tmp/', hostPackage)
-	await mkdir(temporary, { recursive: true })
-	const root = await mkdtemp(fileURLToPath(new URL(`${prefix}-`, temporary)))
+	const outer = await mkdtemp(join(tmpdir(), `pluxel-host-${prefix}-`))
+	const parent = join(outer, 'scope')
+	const root = join(parent, 'workspace')
 	try {
+		await mkdir(root, { recursive: true })
+		// Mirror ancestor node_modules resolution outside packages/host so tests never leave
+		// packages/host/.tmp behind while keeping @pluxel/host & workspace dependencies resolvable.
+		await symlink(
+			fileURLToPath(new URL('node_modules', hostPackage)),
+			join(outer, 'node_modules'),
+			'dir',
+		)
+		await mkdir(join(parent, 'node_modules/@pluxel'), { recursive: true })
+		await symlink(fileURLToPath(hostPackage), join(parent, 'node_modules/@pluxel/host'), 'dir')
 		if (packages.length > 0) await linkPluxelPackages(root, packages)
 	} catch (error) {
-		await rm(root, { recursive: true, force: true })
+		await rm(outer, { recursive: true, force: true })
 		throw error
 	}
 	return {
 		root,
-		[Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
+		[Symbol.asyncDispose]: () => rm(outer, { recursive: true, force: true }),
 	}
 }

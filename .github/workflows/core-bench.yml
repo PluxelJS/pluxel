@@ -17,41 +17,14 @@ on:
       - '!packages/context/**/*.md'
       - 'packages/host/src/**'
       - '!packages/host/**/*.md'
-      - 'packages/host/bench/config-persistence.mjs'
+      - 'packages/host/bench/**'
       - 'packages/host/package.json'
       - 'packages/host/tsdown.config.ts'
-      - 'scripts/host-config-bench-compare.mjs'
-      - 'scripts/benchmark-report.mjs'
-      - 'scripts/core-bench-compare.sh'
+      - 'scripts/*bench*'
       - 'mise.toml'
-      - 'pnpm-lock.yaml'
-      - 'vite.config.ts'
       - '.github/workflows/core-bench.yml'
   pull_request:
-    paths:
-      - 'packages/core/**'
-      - 'packages/context/**'
-      # Test and documentation edits do not change the measured runtime or workload.
-      - '!packages/core/tests/**'
-      - '!packages/context/tests/**'
-      - '!packages/core/**/*.test.*'
-      - '!packages/context/**/*.test.*'
-      - '!packages/core/**/*.spec.*'
-      - '!packages/context/**/*.spec.*'
-      - '!packages/core/**/*.md'
-      - '!packages/context/**/*.md'
-      - 'packages/host/src/**'
-      - '!packages/host/**/*.md'
-      - 'packages/host/bench/config-persistence.mjs'
-      - 'packages/host/package.json'
-      - 'packages/host/tsdown.config.ts'
-      - 'scripts/host-config-bench-compare.mjs'
-      - 'scripts/benchmark-report.mjs'
-      - 'scripts/core-bench-compare.sh'
-      - 'mise.toml'
-      - 'pnpm-lock.yaml'
-      - 'vite.config.ts'
-      - '.github/workflows/core-bench.yml'
+    types: [labeled]
   workflow_dispatch:
     inputs:
       base_ref:
@@ -77,6 +50,7 @@ defaults:
 
 jobs:
   bench:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'bench'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

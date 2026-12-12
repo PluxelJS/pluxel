@@ -30,9 +30,16 @@ const isGitCli =
 	existsSync(resolve(__dirname, '../src/cli.ts'))
 
 let rebuildForCommit = false
+const rawCliArgs = process.argv.slice(2)
+const cliArgSeparator = rawCliArgs.indexOf('--')
+const cliArgsBeforeSeparator =
+	cliArgSeparator === -1 ? rawCliArgs : rawCliArgs.slice(0, cliArgSeparator)
+const isHelpOrVersion = cliArgsBeforeSeparator.some((arg) =>
+	['--help', '-h', '--version', '-v'].includes(arg),
+)
 
-if (!process.argv.slice(2).some((arg) => ['--help', '-h', '--version', '-v'].includes(arg))) {
-	const raw = process.argv[2] === 'cmd' ? [] : process.argv.slice(2)
+if (!isHelpOrVersion) {
+	const raw = process.argv[2] === 'cmd' ? [] : rawCliArgs
 	const separator = raw.indexOf('--')
 	const args = separator === -1 ? raw : raw.slice(0, separator)
 	const rootOption = args[0] === 'pncat' ? '--cwd' : '--root'
@@ -103,7 +110,7 @@ if (!isGitCli && !globalThis[directModeSymbol] && !isSourceCommand(process.argv.
 }
 
 async function runCurrentCli() {
-	if (isGitCli) {
+	if (isGitCli && !(isHelpOrVersion && existsSync(distCli))) {
 		const { cliSourceFingerprint } = await import('./build-state.mjs')
 		const packageRoot = resolve(__dirname, '..')
 		const stamp = resolve(packageRoot, 'dist/source-fingerprint')

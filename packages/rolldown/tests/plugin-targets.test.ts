@@ -1,6 +1,5 @@
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { rolldown } from 'rolldown'
 import { build } from 'vite'
@@ -10,6 +9,7 @@ import { pluxelApplication } from '../src/index'
 import { analyzePluginTargets, createTargetAnalysisSession } from '../src/targets/analysis'
 import { targetResolvePlugin } from '../src/targets/resolve-plugin'
 import { pluxelVite } from '../src/vite'
+import { linkPublishedWorkspacePackages } from './_helpers/published-workspace'
 
 const manifest = (value: Record<string, unknown>) => JSON.stringify({ type: 'module', ...value })
 
@@ -225,18 +225,13 @@ export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }
 			}),
 			'node_modules/edge-only/entry.js': "export const message = 'worker'",
 		})
-		const scope = join(fixture.path, 'node_modules/@pluxel')
-		await mkdir(scope, { recursive: true })
-		for (const name of ['core', 'host', 'services'])
-			await symlink(
-				fileURLToPath(new URL(`../../${name}/`, import.meta.url)),
-				join(scope, name),
-				'dir',
-			)
+		await linkPublishedWorkspacePackages(fixture.path, ['core', 'host'])
 		await expect(
 			pack({
 				cwd: fixture.path,
 				entry: 'app.ts',
+				report: false,
+				logLevel: 'silent',
 				config: false,
 				plugins: [pluxelApplication({ delivery, variant: 'headless' })],
 			}),
@@ -244,6 +239,7 @@ export default defineHostApplication(() => ({ name: 'node-target', plugins: [] }
 			/node: edge-only declares pluxel\.targets \["cloudflare"\][\s\S]*app\.ts → .*wrapper\/entry\.js → .*edge-only\/entry\.js/,
 		)
 	},
+	30_000,
 )
 
 it('shares external node_modules verdicts across packages in a TargetAnalysisSession without leaking root overrides', async () => {

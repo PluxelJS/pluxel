@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
+import { resolve } from 'node:path'
 import { pluxelVite, type PluxelViteOptions } from '@pluxel/rolldown/vite'
-import { mergeConfig, type ViteUserConfig } from 'vitest/config'
+import { configDefaults, mergeConfig, type ViteUserConfig } from 'vitest/config'
 
 /**
  * Preset settings that control Pluxel's source toolchain rather than Vitest test discovery.
@@ -62,6 +64,12 @@ const COMPILE_ONLY_TYPECHECK_EXCLUDES = [
 	'**/*.typecheck.tsx',
 	'**/*.typecheck.mts',
 	'**/*.typecheck.cts',
+] as const
+
+// Service test harnesses contain no Pluxel declarations and do not need semantic lowering.
+const INTERNAL_TEST_HARNESS_EXCLUDES = [
+	'**/packages/services/src/testing/**',
+	'**/packages/services/src/internal-test.ts',
 ] as const
 
 /**
@@ -134,10 +142,17 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 		],
 	)
 	const exclude = normalizeGlobs([
-		...(toArray(toolchain.exclude) ?? ['**/node_modules/**', '**/*.d.ts']),
+		...(toArray(toolchain.exclude) ?? ['**/node_modules/**', '**/.pluxel/**', '**/*.d.ts']),
 		...COMPILE_ONLY_TYPECHECK_EXCLUDES,
+		...INTERNAL_TEST_HARNESS_EXCLUDES,
 	])
 	const baseConditions = buildPluxelResolveConditions()
+	const cacheRoot = resolve(overrides.root ?? toolchain.root ?? process.cwd())
+	const defaultCacheDir = resolve(
+		tmpdir(),
+		'pluxel-vitest-cache',
+		createHash('sha256').update(cacheRoot).digest('hex').slice(0, 12),
+	)
 	// Source metadata and service classes must run in the same loader. A packed
 	// plugin imports published Services with Node, so Vitest must externalize it too.
 	const services = createRequire(import.meta.url)('@pluxel/services/package.json')
@@ -148,12 +163,15 @@ export function definePluxelVitestConfig(config: PluxelVitestConfig = {}): ViteU
 			: []
 
 	const base: ViteUserConfig = {
+		...(overrides.cacheDir === undefined ? { cacheDir: defaultCacheDir } : {}),
 		ssr: {
 			noExternal: inlineServices,
 		},
 		test: {
 			environment: 'node',
+			exclude: [...configDefaults.exclude, '**/.pluxel/**'],
 			maxWorkers: resolvePluxelVitestMaxWorkers(),
+			testTimeout: 15_000,
 			// Monorepos commonly have packages without tests. Keep local runs friendly,
 			// but still allow CI to fail if a project unexpectedly has no tests.
 			passWithNoTests: !process.env.CI,

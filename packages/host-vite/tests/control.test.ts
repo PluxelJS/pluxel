@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
-import { emptyHostPluginControls, prepareHostPluginControls } from '../src/control'
+import {
+	captureHostPluginControlInputs,
+	emptyHostPluginControls,
+	prepareHostPluginControls,
+} from '../src/control'
 import {
 	collectHostImportFiles,
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
 	importHostModule,
+	invalidateHostModule,
 } from '../src/environment'
 import { invalidateHostChangedModules } from '../src/invalidation'
 import { hostViteSingletons } from '../src/singletons'
@@ -154,7 +162,279 @@ export class Sibling extends BasePlugin {
 			reason: 'source_changed',
 			message: expect.stringContaining('evaluated Plugin input cannot be matched'),
 		})
+
+		// Restore owner source, verify pre-captured immutable inputs survive runner invalidation
+		// and abort signals reject rather than poisoning metadata.
+		await writeFile(owner, original)
+		invalidateHostModule(server, owner)
+		const third = await importHostModule<{ Owner: PluginConstructor }>(server, owner)
+		const captured = captureHostPluginControlInputs({
+			server,
+			entry,
+			plugins: [third.Owner, Sibling],
+			semantics: pipeline.semantics,
+		})
+		invalidateHostModule(server, owner)
+		const fromCaptured = await prepareHostPluginControls({
+			captured,
+			previous: emptyHostPluginControls(),
+		})
+		expect(fromCaptured.metadata.get(key)).toMatchObject({ state: 'available' })
+
+		const aborted = new AbortController()
+		aborted.abort(new Error('superseded-revision'))
+		await expect(
+			prepareHostPluginControls({
+				captured,
+				previous: emptyHostPluginControls(),
+				signal: aborted.signal,
+			}),
+		).rejects.toThrow('superseded-revision')
 	} finally {
 		await server.close()
 	}
 }, 30_000)
+
+it('runs dev HMR control generation asynchronously while preserving paused snapshots and type-only invalidation', async () => {
+	const ownerSource = (version: number) => `
+import { BasePlugin, Plugin } from '@pluxel/core'
+import type { Payload } from './payload.ts'
+@Plugin()
+export class Owner extends BasePlugin {
+	readonly version = ${version}
+	value(input: Payload): Payload { return input }
+	${version === 1 ? 'first' : version === 2 ? 'second' : 'third'}(): number { return this.version }
+}
+`
+	const require = createRequire(import.meta.url)
+	const hostViteUrl = new URL('../dist/index.mjs', import.meta.url).href
+	const coreUrl = new URL('../../core/dist/index.mjs', import.meta.url).href
+	const scriptControlUrl = new URL('./script-control.fixture.mjs', import.meta.url).href
+	const viteUrl = import.meta.resolve('vite')
+	const nodeTypesRoot = dirname(dirname(require.resolve('@types/node/package.json')))
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({ name: 'async-control-hmr-fixture', type: 'module' }),
+		'tsconfig.json': JSON.stringify({
+			compilerOptions: {
+				target: 'ES2024',
+				module: 'ESNext',
+				moduleResolution: 'bundler',
+				preserveSymlinks: true,
+				experimentalDecorators: true,
+				allowImportingTsExtensions: true,
+				noEmit: true,
+				skipLibCheck: true,
+				strict: true,
+				types: ['node'],
+				typeRoots: [nodeTypesRoot],
+				lib: ['ESNext', 'DOM'],
+			},
+			include: ['*.ts'],
+		}),
+		'payload.ts': 'export interface Payload { id: string }\n',
+		'owner.ts': ownerSource(1),
+		'app.ts': `
+import { defineHostApplication, plugin } from '@pluxel/host'
+import { Owner } from './owner.ts'
+export default defineHostApplication(() => ({
+	name: 'async-control-fixture',
+	plugins: [plugin(Owner, { autoStart: true })],
+}))
+`,
+	})
+	const directory = fixture.path
+	for (const [name, from] of [
+		['@pluxel/core', '../../core'],
+		['@pluxel/host', '../../host'],
+		['@pluxel/agent-sdk', '../../agent-sdk'],
+	]) {
+		const target = resolve(directory, 'node_modules', name)
+		await mkdir(dirname(target), { recursive: true })
+		await symlink(resolve(import.meta.dirname, from), target, 'dir')
+	}
+	const driverFile = fixture.getPath('driver.mjs')
+	await writeFile(
+		driverFile,
+		`
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { formatPluginDefinitionReference } from ${JSON.stringify(coreUrl)}
+import { hostVite } from ${JSON.stringify(hostViteUrl)}
+import { createServer } from ${JSON.stringify(viteUrl)}
+import { openProjectControl } from ${JSON.stringify(scriptControlUrl)}
+
+const root = ${JSON.stringify(directory)}
+const ownerFile = resolve(root, 'owner.ts')
+const payloadFile = resolve(root, 'payload.ts')
+const ownerSource = (version) => \`
+import { BasePlugin, Plugin } from '@pluxel/core'
+import type { Payload } from './payload.ts'
+@Plugin()
+export class Owner extends BasePlugin {
+	readonly version = \${version}
+	value(input: Payload): Payload { return input }
+	\${version === 1 ? 'first' : version === 2 ? 'second' : 'third'}(): number { return this.version }
+}
+\`
+
+const errors = []
+let activeHost
+const server = await createServer({
+	root,
+	configFile: false,
+	server: { port: 0, host: '127.0.0.1' },
+	plugins: [
+		...hostVite({ entry: 'app.ts', scripts: true }),
+		{
+			name: 'test:inspect',
+			api: {
+				pluxelHost: {
+					attach({ host }) {
+						activeHost = host
+						return {
+							tracks: () => false,
+							async prepareCandidate() {
+								return { commit() {}, rollback() {} }
+							},
+						}
+					},
+				},
+			},
+		},
+	],
+	customLogger: {
+		hasWarned: false,
+		info() {},
+		warn() {},
+		warnOnce() {},
+		clearScreen() {},
+		hasErrorLogged() { return false },
+		error(message, details) { errors.push(details?.error?.stack ?? message) },
+	},
+})
+let client
+try {
+	await server.listen()
+	assert.deepEqual(errors, [])
+	const discovery = resolve(root, '.pluxel/dev-console')
+	const [record] = await readdir(discovery)
+	const instance = JSON.parse(await readFile(resolve(discovery, record), 'utf8'))
+	client = await openProjectControl(instance)
+
+	const readSnapshot = async () => {
+		const index = await client.materials()
+		const selected = index.definitions.find(({ definition }) => definition.exportName === 'Owner')
+		assert.ok(
+			selected,
+			JSON.stringify({
+				index,
+				errors,
+				entries: activeHost?.catalog().entries.map((entry) => entry.provenance.control),
+			}),
+		)
+		const readJson = async (path) => {
+			const buffers = []
+			let offset = 0
+			for (;;) {
+				const chunk = await client.materialFile({ snapshot: selected.snapshot, path, offset })
+				buffers.push(Buffer.from(chunk.data, 'base64'))
+				if (chunk.done) break
+				offset = chunk.nextOffset
+			}
+			return JSON.parse(Buffer.concat(buffers).toString('utf8'))
+		}
+		const [manifest, catalog] = await Promise.all([
+			readJson('manifest.json'),
+			readJson('catalog.json'),
+		])
+		const reference = formatPluginDefinitionReference(selected.definition)
+		const ownerManifest = manifest.definitions.find(
+			(row) => formatPluginDefinitionReference(row.definition) === reference,
+		)
+		const ownerCatalog = catalog.find(
+			(row) => row.kind === 'plugin' && row.reference === reference,
+		)
+		assert.ok(ownerManifest, JSON.stringify(manifest))
+		assert.ok(ownerCatalog, JSON.stringify(catalog))
+		return {
+			snapshot: selected.snapshot,
+			contract: ownerManifest.contracts.instance,
+			members: ownerCatalog.members,
+		}
+	}
+
+	const describeHmr = async () => (await client.describe()).hmr
+	const waitForObserved = async (change) => {
+		const before = (await describeHmr()).observedRevision
+		await change()
+		const deadline = Date.now() + 10_000
+		while (Date.now() < deadline) {
+			if ((await describeHmr()).observedRevision > before) return
+			await delay(15)
+		}
+		throw new Error('Expected watcher to observe file edit')
+	}
+	const runControl = async (action) => {
+		const accepted = await client.control({ runId: randomUUID(), action })
+		const deadline = Date.now() + 20_000
+		while (Date.now() < deadline) {
+			const result = await client.result(accepted.runId)
+			if (result.state === 'succeeded' || result.state === 'failed') return result
+			await delay(15)
+		}
+		throw new Error(\`control(\${action}) timed out\`)
+	}
+	const waitAutoSettled = async () => {
+		const deadline = Date.now() + 10_000
+		while (Date.now() < deadline) {
+			const hmr = await describeHmr()
+			if (hmr.mode === 'auto' && !hmr.running && hmr.pending.files === 0) return
+			await delay(15)
+		}
+		throw new Error('Expected auto HMR to settle')
+	}
+
+	// Initial materials() gates on background control generation and returns v1.
+	const initial = await readSnapshot()
+	assert.ok(initial.members.includes('first'), JSON.stringify(initial))
+
+	// Pause -> broken edit -> rejected apply retains v1 snapshot cleanly.
+	assert.equal((await runControl('pause')).state, 'succeeded')
+	await waitForObserved(() => writeFile(ownerFile, 'export const broken = ;'))
+	assert.equal((await runControl('apply')).state, 'failed')
+	const retained = await readSnapshot()
+	assert.equal(retained.snapshot, initial.snapshot)
+	assert.ok(retained.members.includes('first'))
+
+	// Valid v2 edit -> apply -> immediate unapplied v3 edit while paused must NOT mutate materials().
+	await waitForObserved(() => writeFile(ownerFile, ownerSource(2)))
+	assert.equal((await runControl('apply')).state, 'succeeded')
+	await waitForObserved(() => writeFile(ownerFile, ownerSource(3)))
+	const appliedV2 = await readSnapshot()
+	assert.notEqual(appliedV2.snapshot, initial.snapshot)
+	assert.ok(appliedV2.members.includes('second'), JSON.stringify(appliedV2))
+	assert.ok(!appliedV2.members.includes('first'))
+	assert.ok(!appliedV2.members.includes('third'))
+
+	// Resume -> auto applies v3 -> type-only payload.ts edit invalidates Owner and updates contract!
+	assert.equal((await runControl('resume')).state, 'succeeded')
+	await waitAutoSettled()
+	const beforeTypeEdit = await readSnapshot()
+	assert.ok(beforeTypeEdit.members.includes('third'), JSON.stringify(beforeTypeEdit))
+	await waitForObserved(() => writeFile(payloadFile, 'export interface Payload { id: number }\\n'))
+	await waitAutoSettled()
+	const afterTypeEdit = await readSnapshot()
+	assert.notEqual(afterTypeEdit.contract, beforeTypeEdit.contract)
+	console.log('ASYNC_DEV_HMR_CONTROL_OK')
+} finally {
+	client?.[Symbol.dispose]()
+	await server.close()
+}
+`,
+	)
+	const result = await promisify(execFile)(process.execPath, [driverFile], { timeout: 50_000 })
+	expect(result.stdout).toContain('ASYNC_DEV_HMR_CONTROL_OK')
+}, 60_000)

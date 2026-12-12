@@ -1,5 +1,5 @@
 import type { Context } from '@pluxel/core'
-import { NodeModuleHost } from '../node/token'
+import { resolveNodeModuleHost } from '@pluxel/services/internal'
 import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/internal/node-artifact'
 import type { FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
@@ -428,7 +428,7 @@ export function attachNodeSourceCompiler(
 	observe?: (paths: readonly string[]) => void,
 ): { compiler: NodeArtifactCompiler; dispose: () => Promise<void> } {
 	if (ctx !== ctx.root) throw new TypeError('Node artifact host requires a root Context')
-	const backend = ctx.root.service(NodeModuleHost)
+	const backend = resolveNodeModuleHost(ctx)
 	if (backend.hasArtifactConfiguration)
 		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
 	const compiler = new NodeArtifactCompiler(ctx, options, observe)

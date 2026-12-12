@@ -69,10 +69,38 @@ runs:
       shell: bash
       run: vp install --frozen-lockfile
 
-    - name: Install Chromium for browser and Worker storage tests
+    - name: Resolve Playwright version
       if: inputs.chromium == 'true'
+      id: playwright-version
+      shell: bash
+      run: |
+        version=$(node -e 'const { createRequire } = require("node:module"); console.log(createRequire(process.cwd() + "/packages/host/package.json")("playwright-core/package.json").version)')
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Playwright Chromium cache
+      if: inputs.chromium == 'true'
+      id: playwright-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-playwright-chromium-v1-${{ steps.playwright-version.outputs.version }}
+
+    - name: Install Chromium for browser and Worker storage tests
+      if: inputs.chromium == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
       shell: bash
       run: vp exec --filter @pluxel/host playwright-core install --with-deps --only-shell chromium
+
+    - name: Install Chromium OS dependencies (cache hit)
+      if: inputs.chromium == 'true' && steps.playwright-cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: vp exec --filter @pluxel/host playwright-core install-deps chromium-headless-shell
+
+    - name: Save Playwright Chromium cache
+      if: inputs.chromium == 'true' && steps.playwright-cache.outcome == 'success' && steps.playwright-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
 
     - name: Restore Vite task cache
       id: task-cache

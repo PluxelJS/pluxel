@@ -1,6 +1,3 @@
-import { resolveContextService } from '@pluxel/core/internal'
-import { defineServiceRef } from '@pluxel/core'
-import type { WorkbenchHost } from '@pluxel/workbench/server'
 import { requestWithSignal } from '../elysia/request'
 import { dirname, resolve } from 'node:path'
 import { dispatchElysiaRequest } from '../elysia/dispatch'
@@ -8,8 +5,9 @@ import { serve } from 'srvx/node'
 import type { Server as NodeHttpServer } from 'node:http'
 import { installPluxelViteUrlPrinter } from '@pluxel/host-vite/internal'
 import { resolveHostEnv } from '@pluxel/host/environment'
+import { hasInstalledWorkbenchHost, resolveElysiaRuntime } from '@pluxel/services/internal'
 
-import { ElysiaRuntime, type ElysiaRuntimeApi } from '../elysia/runtime'
+import type { ElysiaRuntimeApi } from '../elysia/runtime'
 import { NodeElysiaApplicationCarrier } from '../elysia/node'
 import type { Plugin } from 'vite'
 import type { HostVitePluginApi } from '@pluxel/host-vite'
@@ -18,8 +16,6 @@ import {
 	createViteNodeElysiaApplicationCarrier,
 	type SrvxViteNodeCarrierAttachment,
 } from './vite-node-carrier'
-
-const WorkbenchHostRef = defineServiceRef<WorkbenchHost>()
 
 /** Borrow Vite's listener for the explicitly installed HTTP service. */
 export function elysiaViteServer(): Plugin<HostVitePluginApi> {
@@ -37,7 +33,7 @@ export function elysiaViteServer(): Plugin<HostVitePluginApi> {
 				async attach({ host, server, profile, catalog, startup }) {
 					const environment = resolveHostEnv(startup.env)
 					if (active) throw new Error('[services/elysia/vite] HTTP attachment is already active')
-					const http = resolveContextService(host.ctx, ElysiaRuntime)
+					const http = resolveElysiaRuntime(host.ctx)
 					if (profile === 'production') {
 						const carrier = new NodeElysiaApplicationCarrier({
 							fetch: http.fetch,
@@ -109,7 +105,7 @@ export function elysiaViteServer(): Plugin<HostVitePluginApi> {
 						matches: http.matchesWebSocketRoute,
 					})
 					const detach = http.attachApplicationCarrier(carrier)
-					const removeUrlPrinter = host.ctx.service(WorkbenchHostRef)
+					const removeUrlPrinter = hasInstalledWorkbenchHost(host.ctx)
 						? undefined
 						: installPluxelViteUrlPrinter(server, {
 								publicOrigin: environment.publicOrigin,

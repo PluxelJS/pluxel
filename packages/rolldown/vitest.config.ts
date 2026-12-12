@@ -2,7 +2,7 @@ import { availableParallelism } from 'node:os'
 import { defineConfig } from 'vitest/config'
 
 const SHARED_CONDITIONS = ['development', '@pluxel/source', 'node', 'import', 'module', 'default']
-const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**']
+const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**', 'tests/installed/**']
 
 // Workbench integration suites read the real built packages/workbench/dist/public bundle.
 const INTEGRATION_WORKBENCH_TESTS = [
@@ -18,14 +18,13 @@ const INTEGRATION_CORE_TESTS = [
 	'tests/control.test.ts',
 	'tests/dts-cache.test.ts',
 	'tests/elysia-singleton.test.ts',
-	'tests/headless-delivery.test.ts',
 	'tests/i18n/compiler.test.ts',
 	'tests/i18n/vite-build.test.ts',
 	'tests/modules-application.test.ts',
 	'tests/node-artifact-deployment-assembly.test.ts',
+	'tests/permissions-published-contract.test.ts',
 	'tests/plugin-build.test.ts',
 	'tests/production-framework.test.ts',
-	'tests/published-permissions.test.ts',
 	'tests/script-inputs.test.ts',
 	'tests/scripts.test.ts',
 	'tests/service-control.test.ts',

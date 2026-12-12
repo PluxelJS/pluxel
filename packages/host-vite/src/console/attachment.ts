@@ -46,6 +46,8 @@ export type AttachProjectScriptsOptions = Readonly<{
 	assertApplied?(): void
 	/** These modules are byte-verified at load, and updated by the Host's authored input watcher. */
 	isGeneratedDependency?(file: string): boolean
+	/** Wait for background control material preparation for the current committed revision. */
+	ensureControlsReady?(signal?: AbortSignal): Promise<void>
 	control?(action: 'pause' | 'apply' | 'resume', run: RunExecution): Promise<unknown>
 	/** Drain the finite set of real updates admitted before this call, before evaluation. */
 	prepare(file: string, signal: AbortSignal): Promise<void>
@@ -68,7 +70,9 @@ export async function attachProjectScripts(
 	const server = await startProjectScriptServer({
 		root,
 		control: options.control,
-		materials: () => {
+		materials: async () => {
+			if (closed) throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')
+			await options.ensureControlsReady?.()
 			const host = options.getHost()
 			if (!host || closed)
 				throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')

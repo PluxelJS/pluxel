@@ -33,11 +33,8 @@ export default defineConfig({
 			},
 			'check-tests-integration': {
 				command: 'vp test run --project integration',
-				// The independently installed CLI fixture must honor the caller’s temporary filesystem.
-				cache: { env: ['TMPDIR', 'TEMP', 'TMP'] },
 				dependsOn: [
 					'compile',
-					'@pluxel/cli#compile',
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 					'@pluxel/test#compile',
 				],

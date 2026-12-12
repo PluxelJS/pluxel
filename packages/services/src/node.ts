@@ -12,13 +12,6 @@ export {
 	type NodeModuleSetup,
 	type NodeModuleCleanup,
 } from './node/declaration'
-export {
-	NodeArtifactCompiler,
-	attachNodeArtifactCompiler,
-	type NodeArtifactCandidate,
-	type NodeArtifactCompilerAttachment,
-	type NodeArtifactCompilerOptions,
-} from './development/node-compiler'
 export type { NodeModulesOptions, NodeModuleSourceSubscription } from './node/service'
 
 /** Install owner-bound Node artifacts. Source compilation is attached separately by development hosts. */

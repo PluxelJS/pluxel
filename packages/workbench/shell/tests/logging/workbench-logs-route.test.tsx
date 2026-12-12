@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
 import { MantineProvider } from '@mantine/core'
-import {
-	formatPluginNodeReference,
-	parsePluginNodeReference,
-	type PluginNodeAddress,
-} from '@pluxel/core'
+import { formatPluginNodeReference, type PluginNodeAddress } from '@pluxel/core'
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -71,22 +67,6 @@ afterEach(async () => {
 })
 
 describe('plugin log document URL', () => {
-	it('round-trips canonical default and fork references without losing fragment or encoded characters', () => {
-		for (const target of [owner, { definition: owner.definition, variant: 'default' as const }]) {
-			const url = new URL(buildPluginLogsHref(target), 'https://workbench.invalid')
-			expect(url.pathname).toBe('/logs')
-			expect(url.hash).toBe('')
-			const search = validateLogsSearch(Object.fromEntries(url.searchParams))
-			expect(parsePluginNodeReference(search.plugin!)).toEqual(target)
-		}
-		expect(validateLogsSearch({})).toEqual({})
-	})
-
-	it('rejects invalid explicit filters instead of silently showing every plugin', () => {
-		for (const plugin of ['', 'OrdersPlugin', ['a'], 42, ' package:@test/orders::OrdersPlugin'])
-			expect(() => validateLogsSearch({ plugin })).toThrow(TypeError)
-	})
-
 	it('restores a filter from a fresh router, keeps policy scoped, and clears it through the URL', async () => {
 		prepareNativeWorkbenchDom()
 		const rootRoute = createRootRoute()

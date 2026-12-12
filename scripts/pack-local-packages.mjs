@@ -1,5 +1,15 @@
 import { execFile as execFileCallback } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+	access,
+	cp,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	symlink,
+	writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +21,75 @@ const repositoryRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DEPENDENCY_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
 const ALL_DEPENDENCY_FIELDS = [...DEPENDENCY_FIELDS, 'devDependencies']
 const SKIP_STAGE_ENTRIES = new Set(['node_modules', '.pluxel', '.git', '.turbo', 'tests', 'src'])
+
+export const PREPACKED_TARBALL_DIR_ENV = 'PLUXEL_RELEASE_TARBALL_DIR'
+export const PREPACKED_MANIFEST_FILE = 'manifest.json'
+
+/**
+ * Read the pre-packed tarball manifest from `PLUXEL_RELEASE_TARBALL_DIR` (or an explicit directory).
+ * Returns `null` when no directory is configured; fails loudly if the manifest is missing or malformed.
+ */
+export async function readPrepackedManifest(dir = process.env[PREPACKED_TARBALL_DIR_ENV]) {
+	if (!dir || dir.trim() === '') return null
+	const resolvedDir = resolve(dir)
+	const manifestPath = join(resolvedDir, PREPACKED_MANIFEST_FILE)
+	let raw
+	try {
+		raw = await readFile(manifestPath, 'utf8')
+	} catch (cause) {
+		throw new Error(
+			`${PREPACKED_TARBALL_DIR_ENV} is set to ${resolvedDir}, but ${manifestPath} could not be read`,
+			{ cause },
+		)
+	}
+	let parsed
+	try {
+		parsed = JSON.parse(raw)
+	} catch (cause) {
+		throw new Error(`Invalid JSON in prepacked tarball manifest ${manifestPath}`, { cause })
+	}
+	if (
+		!parsed ||
+		typeof parsed !== 'object' ||
+		!parsed.packages ||
+		typeof parsed.packages !== 'object' ||
+		Array.isArray(parsed.packages)
+	) {
+		throw new Error(
+			`Invalid prepacked tarball manifest ${manifestPath}: expected { packages: { [name]: filename } }`,
+		)
+	}
+	return { dir: resolvedDir, manifestPath, manifest: parsed }
+}
+
+/**
+ * Resolve one pre-packed tarball path from `PLUXEL_RELEASE_TARBALL_DIR`.
+ * Returns `null` when `PLUXEL_RELEASE_TARBALL_DIR` is unset; throws if the requested package is missing.
+ */
+export async function resolvePrepackedTarball(
+	packageName,
+	{ dir = process.env[PREPACKED_TARBALL_DIR_ENV] } = {},
+) {
+	const prepacked = await readPrepackedManifest(dir)
+	if (!prepacked) return null
+	const filename = prepacked.manifest.packages[packageName]
+	if (typeof filename !== 'string' || filename.length === 0) {
+		const available = Object.keys(prepacked.manifest.packages).sort().join(', ')
+		throw new Error(
+			`Package "${packageName}" is missing from prepacked tarball manifest ${prepacked.manifestPath} (available: ${available || '<none>'})`,
+		)
+	}
+	const tarballPath = resolve(prepacked.dir, filename)
+	try {
+		await access(tarballPath)
+	} catch (cause) {
+		throw new Error(
+			`Prepacked tarball for "${packageName}" declared in ${prepacked.manifestPath} does not exist at ${tarballPath}`,
+			{ cause },
+		)
+	}
+	return tarballPath
+}
 
 /** Resolve one framework or vendor package root directly without scanning sibling plugins/projects. */
 function packageDirectoryForName(name, root = repositoryRoot) {
@@ -83,11 +162,23 @@ export async function packLocalPackages(
 		includeClosure = true,
 		concurrency = 4,
 		root = repositoryRoot,
+		usePrepacked = true,
 		tarballName = (manifest) => `${manifest.name.replace(/^@/, '').replaceAll('/', '-')}.tgz`,
 	},
 ) {
 	const closure = await resolveLocalPublishClosure(names, { root })
 	const targets = includeClosure ? closure : closure.filter((entry) => names.includes(entry.name))
+	if (usePrepacked) {
+		const prepacked = await readPrepackedManifest()
+		if (prepacked) {
+			return Promise.all(
+				targets.map(async (entry) => ({
+					...entry,
+					tarball: await resolvePrepackedTarball(entry.name, { dir: prepacked.dir }),
+				})),
+			)
+		}
+	}
 	const stage = await mkdtemp(join(tmpdir(), 'pluxel-pack-stage-'))
 	try {
 		await mkdir(outDir, { recursive: true })
@@ -152,7 +243,12 @@ export async function packLocalPackages(
 			try {
 				await execFile('pnpm', ['pack', '--out', tarball], {
 					cwd,
-					env: { ...process.env, PNPM_CONFIG_WORKSPACE_DIR: stage },
+					env: {
+						...process.env,
+						PNPM_CONFIG_WORKSPACE_DIR: stage,
+						// Packages are already built before packing; skip prepack/prepare build hooks in the isolated stage.
+						PNPM_CONFIG_IGNORE_SCRIPTS: 'true',
+					},
 					timeout: 120_000,
 					maxBuffer: 4 * 1024 * 1024,
 				})

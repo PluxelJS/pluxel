@@ -1,8 +1,10 @@
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
+import { packLocalPackages } from '../../../scripts/pack-local-packages.mjs'
 import {
 	isPublishablePackage,
 	publishPackageClosure,
@@ -26,17 +28,20 @@ try {
 		mkdir(scaffoldRoot, { recursive: true }),
 	])
 	const publishPackages = publishPackageClosure(repositoryPackages, publishRoots)
-	// Multi-package filters add package ordering, which cycles across the framework's dev links.
-	for (const name of publishRoots) {
-		await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+	if (!process.env.PLUXEL_RELEASE_TARBALL_DIR) {
+		// Multi-package filters add package ordering, which cycles across the framework's dev links.
+		for (const name of publishRoots) {
+			await runVp(['run', '--concurrency-limit=2', `${name}#compile`], repositoryRoot)
+		}
 	}
 
-	const overrides: Record<string, string> = {}
-	for (const item of publishPackages) {
-		const tarball = resolve(tarballRoot, `${item.manifest.name.replaceAll(/[@/]/g, '-')}.tgz`)
-		await runVpCapture(['pm', 'pack', '--out', tarball], item.packageRoot)
-		overrides[item.manifest.name] = `file:${tarball}`
-	}
+	const packed = await packLocalPackages(
+		publishPackages.map((item) => item.manifest.name),
+		{ outDir: tarballRoot, includeClosure: false, concurrency: 4 },
+	)
+	const overrides: Record<string, string> = Object.fromEntries(
+		packed.map((item) => [item.name, `file:${item.tarball}`]),
+	)
 
 	const cliTarball = overrides['@pluxel/cli']
 	if (!cliTarball) throw new Error('Local publish closure did not include @pluxel/cli')
@@ -62,6 +67,7 @@ try {
 	await runVp(['fmt', '--write', 'pnpm-workspace.yaml'], pluginRoot)
 	await runVp(['exec', 'pluxel', 'workspace', 'setup'], pluginRoot)
 	await runVp(['run', 'verify'], pluginRoot, { CI: '1' })
+	await verifyPluginLintPreflightAndFix(pluginRoot)
 	await verifyStandalonePluginPack(pluginRoot)
 	await verifyCoreOnlyConsumer(overrides)
 } finally {
@@ -127,6 +133,36 @@ async function assertGeneratedFrameworkVersions(root: string): Promise<void> {
 		if (range !== versions.get(name))
 			throw new Error(`Generated plugin ${name}: expected ${versions.get(name)}, got ${range}`)
 	}
+}
+
+async function verifyPluginLintPreflightAndFix(plugin: string): Promise<void> {
+	const entry = join(plugin, 'src/orders.ts')
+	const source = await readFile(entry, 'utf8')
+	const broken = source.replace(/^@Plugin\(\)\r?\n/m, '')
+	assert.notEqual(broken, source)
+	await writeFile(entry, broken)
+	await mkdir(join(plugin, 'dist'), { recursive: true })
+	const previousOutput = join(plugin, 'dist/previous.txt')
+	await writeFile(previousOutput, 'previous build')
+
+	const directPreset = `
+import { pluginPackage } from '@pluxel/rolldown'
+import { build } from 'vite-plus/pack'
+import config from './tsdown.config.ts'
+const { bundles } = await build({ ...config, plugins: [config.plugins, pluginPackage()], config: false })
+for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+`
+	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]
+	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
+	await assert.rejects(runVpCapture(['exec', 'pluxel', 'build'], plugin), missingMarker)
+	await assert.rejects(runVpCapture(directBuild, plugin), missingMarker)
+	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
+	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
+	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
+	await runVp(['run', 'check'], plugin)
+	await runVp(['exec', 'pluxel', 'build'], plugin)
+	await runVp(directBuild, plugin)
+	await access(join(plugin, 'dist/index.mjs'))
 }
 
 async function verifyStandalonePluginPack(root: string): Promise<void> {

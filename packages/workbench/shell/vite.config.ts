@@ -69,11 +69,16 @@ export default defineConfig(({ mode }) => {
 		},
 
 		build: {
-			sourcemap: isDev ? true : 'hidden',
+			sourcemap: isDev,
 			rolldownOptions: {
 				output: {
 					codeSplitting: {
 						groups: [
+							{
+								name: 'i18n-messages',
+								test: /^\0?virtual:paraglide\/[^/]+\/messages\//,
+								priority: 100,
+							},
 							{
 								name: 'plugin-graph-layout',
 								test: /[\\/]node_modules[\\/]@dagrejs[\\/]/,

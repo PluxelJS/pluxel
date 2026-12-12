@@ -1,4 +1,4 @@
-import { serviceSharedPackages } from './sources'
+import { serviceSharedPackages } from '@pluxel/services/sources'
 import { hostVite, hostViteSingletons, type HostViteOptions } from '@pluxel/host-vite'
 import { HOST_VITE_ENVIRONMENT } from '@pluxel/host-vite/internal'
 import { perEnvironmentPlugin, type Plugin, type PluginOption } from 'vite'

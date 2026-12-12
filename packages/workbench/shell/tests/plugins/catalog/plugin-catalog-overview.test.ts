@@ -3,6 +3,7 @@ import type { PluginStatusSnapshot } from '@pluxel/services/management/client'
 import { describe, expect, it } from 'vitest'
 import { buildOverview } from '../../../src/app/plugins/catalog/catalogOverview'
 import type { PluginStatusEntry } from '../../../src/app/plugins/pluginOverview'
+import { mapPresetToOpsFilter } from '../../../src/app/router/routes/_workbench.plugins.index'
 
 describe('plugin catalog overview', () => {
 	it('computes the same mutually exclusive status counts used by the filters', () => {
@@ -41,6 +42,15 @@ describe('plugin catalog overview', () => {
 			recentUpdateWarningTone: 'yellow',
 			recentUpdateWarningDescription: expect.stringContaining('全新补偿宿主'),
 		})
+	})
+
+	it('maps catalog filter presets cleanly into table status filters', () => {
+		expect(mapPresetToOpsFilter(undefined)).toBe('all')
+		expect(mapPresetToOpsFilter('all')).toBe('all')
+		expect(mapPresetToOpsFilter('running')).toBe('running')
+		expect(mapPresetToOpsFilter('stopped')).toBe('stopped')
+		expect(mapPresetToOpsFilter('attention')).toBe('attention')
+		expect(mapPresetToOpsFilter('unavailable')).toBe('attention')
 	})
 })
 

@@ -7,6 +7,7 @@ import {
 	getWorkbenchDirectoryHref,
 	resolveWorkbenchDirectoryRoute,
 } from '../../src/workbench/route-directory'
+import { resolveDocumentTabPresentation } from '../../src/app/workbench/tabPresentation'
 import { buildWorkbenchHref } from '../../src/workbench/paths'
 
 function node(name: string): PluginNodeAddress {
@@ -150,5 +151,33 @@ describe('Workbench route directory', () => {
 		)
 		expect(restored).toEqual(initial)
 		expect(initial.conflicts).toEqual([])
+	})
+})
+
+describe('resolveDocumentTabPresentation', () => {
+	it('localizes built-in route titles live while preserving plugin-specific titles', () => {
+		expect(resolveDocumentTabPresentation('t1', '/logs', '日志', '/', 'en').title).toBe('Logs')
+		expect(resolveDocumentTabPresentation('t1', '/logs', '日志', '/', 'zh-CN').title).toBe('日志')
+		expect(
+			resolveDocumentTabPresentation(
+				't2',
+				'/logs?plugin=package%3Afoo%3A%3ABar',
+				'Bar · 日志',
+				'/',
+				'en',
+			).title,
+		).toBe('Bar · 日志')
+		expect(
+			resolveDocumentTabPresentation(
+				't3',
+				'/__pluxel/workbench/plugin-graph',
+				'依赖图',
+				'/__pluxel/workbench',
+				'en',
+			).title,
+		).toBe('Dependency Graph')
+		expect(
+			resolveDocumentTabPresentation('t4', '/plugins/my-plugin', 'My Plugin', '/', 'en').title,
+		).toBe('My Plugin')
 	})
 })

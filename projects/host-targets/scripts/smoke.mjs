@@ -10,6 +10,7 @@ import {
 	symlink,
 	writeFile,
 } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
@@ -17,6 +18,7 @@ import { createServer, preview } from 'vite'
 
 const run = promisify(execFile)
 const root = resolve(import.meta.dirname, '..')
+const repositoryRoot = resolve(root, '../..')
 const targetAddress = (httpServer) => `http://127.0.0.1:${httpServer.address().port}`
 async function waitForResult(page, host, message, visits) {
 	const target = page.locator(`[data-host="${host}"]`)
@@ -53,6 +55,26 @@ async function prepareAppFixture(directory, plugins) {
 		'vite.dev.ts',
 	]) {
 		await cp(join(root, path), join(directory, path), { recursive: true })
+	}
+	const viteConfigPath = join(directory, 'vite.config.ts')
+	const viteConfig = await readFile(viteConfigPath, 'utf8')
+	await writeFile(
+		viteConfigPath,
+		viteConfig.replace(
+			"'../../scripts/vite-tasks'",
+			JSON.stringify(resolve(repositoryRoot, 'scripts/vite-tasks')),
+		),
+	)
+	for (const [relativePath, target] of [
+		['tsconfig.json', '../../tsconfig.json'],
+		['src/cloudflare/tsconfig.json', '../../../../tsconfig.json'],
+	]) {
+		const configPath = join(directory, relativePath)
+		const configSource = await readFile(configPath, 'utf8')
+		await writeFile(
+			configPath,
+			configSource.replace(target, resolve(repositoryRoot, 'tsconfig.json')),
+		)
 	}
 	await symlink(join(root, 'plugins/node_modules'), join(plugins, 'node_modules'), 'dir')
 	const modules = join(directory, 'node_modules')
@@ -126,10 +148,8 @@ process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= 'false'
 
 let browser
 try {
-	// Match the example's directory depth so its config can import the repository tasks.
-	const temporary = resolve(root, '../../.tmp')
-	await mkdir(temporary, { recursive: true })
-	await using release = await mkdtempDisposable(join(temporary, 'host-targets-release-'))
+	const temporary = tmpdir()
+	await using release = await mkdtempDisposable(join(temporary, 'pluxel-host-targets-release-'))
 	const archive = join(release.path, 'plugins.tgz')
 	await run('vp', ['pm', 'pack', '--out', archive], { cwd: join(root, 'plugins') })
 	await run('tar', ['-xzf', archive, '-C', release.path])
@@ -185,7 +205,7 @@ try {
 	}
 
 	// The development update edits only a disposable source tree.
-	await using fixture = await mkdtempDisposable(join(temporary, 'host-targets-smoke-'))
+	await using fixture = await mkdtempDisposable(join(temporary, 'pluxel-host-targets-smoke-'))
 	const plugins = join(fixture.path, 'plugins')
 	await cp(join(root, 'plugins'), plugins, {
 		recursive: true,

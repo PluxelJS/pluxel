@@ -135,6 +135,7 @@
 		"test": "vp run check-tests",
 		"test:unit": "vp test run --project unit",
 		"test:integration": "vp test run --project integration-core --project integration-workbench",
+		"test:installed": "vp test run --config vitest.installed.config.ts",
 		"build": "vp run compile",
 		"typecheck": "vp run check-types"
 	},

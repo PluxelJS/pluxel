@@ -12,6 +12,7 @@ const mocked = vi.hoisted(() => ({
 	execute: undefined as
 		| undefined
 		| ((input: ScriptSubmission, run: RunExecution) => Promise<unknown>),
+	materials: undefined as undefined | (() => Promise<unknown>),
 	script: vi.fn(),
 	load: vi.fn(async () => {}),
 	inputs: new Map<string, string>(),
@@ -27,8 +28,12 @@ vi.mock('../src/environment', () => ({
 	invalidateHostModule: vi.fn(),
 }))
 vi.mock('../src/console/server', () => ({
-	startProjectScriptServer: async (options: { execute: typeof mocked.execute }) => {
+	startProjectScriptServer: async (options: {
+		execute: typeof mocked.execute
+		materials?: typeof mocked.materials
+	}) => {
 		mocked.execute = options.execute
+		mocked.materials = options.materials
 		return { close: async () => {}, executor: { abortScripts: vi.fn() } }
 	},
 }))
@@ -39,7 +44,10 @@ afterEach(async () => {
 	mocked.inputs.clear()
 })
 
-async function fixture(source = 'export default () => null') {
+async function fixture(
+	source = 'export default () => null',
+	extraOptions: { ensureControlsReady?: () => Promise<void> } = {},
+) {
 	const root = await mkdtemp(resolve(tmpdir(), 'px-console-scope-'))
 	cleanup.push(() => rm(root, { recursive: true, force: true }))
 	const file = resolve(root, 'script.ts')
@@ -51,6 +59,7 @@ async function fixture(source = 'export default () => null') {
 	const attachment = await attachProjectScripts({
 		server: { config: { root } } as ViteDevServer,
 		getHost: () => ({ ...host }),
+		ensureControlsReady: extraOptions.ensureControlsReady,
 		prepare: async () => {},
 	})
 	cleanup.push(() => attachment.close())
@@ -128,4 +137,29 @@ it('rejects a selected noncallable export before loading or executing its projec
 	})
 	expect(mocked.load).not.toHaveBeenCalled()
 	expect(mocked.script).not.toHaveBeenCalled()
+})
+
+it('gates materials() on ensureControlsReady() before reading committed control materials', async () => {
+	const gate = Promise.withResolvers<void>()
+	let ready = false
+	await fixture('export default () => null', {
+		ensureControlsReady: async () => {
+			await gate.promise
+			ready = true
+		},
+	})
+	let resolved = false
+	const pending = mocked.materials!().then((snapshot) => {
+		resolved = true
+		return snapshot
+	})
+	await Promise.resolve()
+	await Promise.resolve()
+	expect(resolved).toBe(false)
+	expect(ready).toBe(false)
+	gate.resolve()
+	const snapshot = await pending
+	expect(ready).toBe(true)
+	expect(resolved).toBe(true)
+	expect(snapshot).toMatchObject({ definitions: [], services: [], materials: [] })
 })

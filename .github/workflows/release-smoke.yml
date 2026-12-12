@@ -1,0 +1,283 @@
+name: Release Smoke
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 19 * * *'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: release-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI: 'true'
+  NODE_OPTIONS: '--max-old-space-size=4096'
+  PNPM_CONFIG_PM_ON_FAIL: 'ignore'
+
+jobs:
+  gate:
+    name: Gate Release Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'release-smoke')
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to run release smoke
+        id: decide
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Triggered by ${{ github.event_name }}: running release smoke."
+            exit 0
+          fi
+
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'release-smoke') }}" == "true" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Label 'release-smoke' is present: running release smoke."
+            exit 0
+          fi
+
+          base_ref="${{ github.base_ref }}"
+          git fetch --no-tags origin "$base_ref"
+          mapfile -t changed < <(git diff --name-only "origin/${base_ref}...HEAD")
+
+          run_smoke=false
+          for path in "${changed[@]}"; do
+            case "$path" in
+              packages/*/package.json|scripts/pack*.mjs|packages/cli/templates/*|packages/create/template/*|.github/workflows/release-smoke.yml)
+                run_smoke=true
+                break
+                ;;
+            esac
+          done
+
+          echo "run=${run_smoke}" >> "$GITHUB_OUTPUT"
+          echo "Packaging-contract match: ${run_smoke}"
+
+  pack-tarballs:
+    name: Pack Release Tarballs
+    needs: [gate]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: release-smoke-pack
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Compile framework packages and pack release tarballs
+        id: run
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=3 -v ci:prep:framework
+          node scripts/pack-release-tarballs.mjs --out .release-tarballs
+
+      - name: Upload packed release tarballs
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-tarballs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-tarballs
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: release-smoke-pack
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  smoke-packages:
+    name: Installed Package Smokes
+    needs: [pack-tarballs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: release-smoke-packages
+          chromium: 'true'
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Download packed release tarballs
+        uses: actions/download-artifact@v5
+        with:
+          name: release-tarballs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-tarballs
+
+      - name: Run installed package smoke suite
+        id: run
+        env:
+          PLUXEL_RELEASE_TARBALL_DIR: ${{ github.workspace }}/.release-tarballs
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=3 @pluxel/test#compile
+          (cd packages/services && vp test run --config tests/installed/smoke.config.mts)
+          node packages/services/tests/installed/agent.smoke.mjs
+          node packages/services/tests/installed/workbench.smoke.mjs
+          node packages/core/tests/installed-result.smoke.mjs
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: release-smoke-packages
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  smoke-delivery:
+    name: Installed Delivery & Multi-Target Smokes
+    needs: [pack-tarballs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: release-smoke-delivery
+          chromium: 'true'
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Download packed release tarballs
+        uses: actions/download-artifact@v5
+        with:
+          name: release-tarballs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-tarballs
+
+      - name: Run installed delivery and host-targets smoke suite
+        id: run
+        env:
+          PLUXEL_RELEASE_TARBALL_DIR: ${{ github.workspace }}/.release-tarballs
+        run: |
+          set -euo pipefail
+          vp run --concurrency-limit=3 @pluxel/test#compile
+          vp run --concurrency-limit=3 @pluxel-example/host-targets-plugins#compile
+          (cd packages/rolldown && vp test run --config vitest.installed.config.ts)
+          node projects/host-targets/scripts/smoke.mjs
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: release-smoke-delivery
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}
+
+  smoke-templates:
+    name: CLI & Starter Template Smokes
+    needs: [pack-tarballs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Setup environment
+        id: setup
+        uses: ./.github/actions/setup-ci
+        with:
+          scope: release-smoke-templates
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+
+      - name: Download packed release tarballs
+        uses: actions/download-artifact@v5
+        with:
+          name: release-tarballs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release-tarballs
+
+      - name: Run template scaffold smoke suite
+        id: run
+        env:
+          PLUXEL_RELEASE_TARBALL_DIR: ${{ github.workspace }}/.release-tarballs
+        run: |
+          set -euo pipefail
+          node packages/cli/scripts/smoke-plugin.ts
+          node packages/create/scripts/smoke-starter.ts
+
+      - name: Upload report and save caches
+        if: always() && steps.checkout.outcome == 'success'
+        uses: ./.github/actions/finish-ci
+        with:
+          scope: release-smoke-templates
+          verify-outcome: ${{ steps.run.outcome }}
+          cache-paths: |
+            node_modules/.vite/task-cache
+            packages/*/.pluxel/plugin-artifacts
+          task-cache-outcome: ${{ steps.setup.outputs.task-cache-outcome }}
+          task-cache-hit: ${{ steps.setup.outputs.task-cache-hit }}
+          task-cache-key: ${{ steps.setup.outputs.task-cache-key }}

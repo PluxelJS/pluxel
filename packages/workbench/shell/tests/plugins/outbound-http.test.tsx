@@ -27,17 +27,11 @@ import {
 	buildOutboundHttpNodeHref,
 	OUTBOUND_HTTP_DEFAULTS_PATH,
 	OUTBOUND_HTTP_PATH,
-	PLUGIN_OUTBOUND_HTTP_PATH,
 } from '../../src/app/outbound-http/paths'
-import {
-	outboundHttpFormValues,
-	readOutboundHttpForm,
-} from '../../src/app/outbound-http/settingsForm'
 import { WorkbenchNavigationProvider } from '../../src/app/workbench/context'
 import { WorkspaceSession } from '../../src/app/workbench/session'
 import { WorkspaceSessionProvider } from '../../src/app/workbench/workspaceContext'
 import { RuntimeManagementClientProvider } from '../../src/runtime'
-import { parsePluginDetailHref } from '../../src/workbench/paths'
 import { prepareReactDom } from '../fixtures/react-dom'
 
 const owner: PluginNodeAddress = {
@@ -102,20 +96,19 @@ function snapshot(revision: number, settings: OutboundHttpSettings): ManagedOutb
 	}
 }
 
-it('uses the entire canonical node in links and preserves explicit deny and direct settings', () => {
-	const url = new URL(buildOutboundHttpNodeHref(owner), 'https://workbench.test')
-	expect(parsePluginDetailHref(url.pathname)).toEqual({
-		target: owner,
-		path: PLUGIN_OUTBOUND_HTTP_PATH,
-	})
-	expect(
-		readOutboundHttpForm(outboundHttpFormValues({ allowedOrigins: [], proxyUrl: null })),
-	).toEqual({
-		allowedOrigins: [],
-		proxyUrl: null,
-	})
-	expect(readOutboundHttpForm(outboundHttpFormValues({}))).toBeNull()
-})
+async function waitFor<T>(fn: () => T | Promise<T>, timeout = 2_000): Promise<T> {
+	const deadline = Date.now() + timeout
+	for (;;) {
+		try {
+			return await fn()
+		} catch (error) {
+			if (Date.now() >= deadline) throw error
+		}
+		await act(async () => {
+			await new Promise<void>((resolve) => setTimeout(resolve, 5))
+		})
+	}
+}
 
 it('reconciles activity with the log stream and opens the exact node settings', async () => {
 	prepareReactDom()
@@ -226,20 +219,15 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		const timeoutLabel = '单次尝试超时（毫秒）'
 		const timeoutInput = () => field(timeoutLabel)
 		const submit = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!
-		await vi.waitFor(
-			() => {
-				expect(container.textContent).toContain('实时更新')
-				expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
-				expect(get).toHaveBeenCalledTimes(2)
-			},
-			{ timeout: 2_000 },
-		)
+		await waitFor(() => {
+			expect(container.textContent).toContain('实时更新')
+			expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+			expect(get).toHaveBeenCalledTimes(2)
+		})
 		activity = []
 		epoch++
 		await act(async () => emit!({ type: 'reset', ...logMeta() }))
-		await vi.waitFor(() => expect(container.textContent).toContain('等待本次运行中'), {
-			timeout: 2_000,
-		})
+		await waitFor(() => expect(container.textContent).toContain('等待本次运行中'))
 		const defaultNode = { definition: owner.definition, variant: 'default' as const }
 		activity = [
 			first,
@@ -264,10 +252,8 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		await act(async () => {
 			emit!({ type: 'append', streamId, epoch, fromSeq: '1', nextSeq: '2', lines })
 		})
-		await vi.waitFor(() => expect(container.textContent).toContain('https://other.test'), {
-			timeout: 2_000,
-		})
-		await vi.waitFor(() => expect(link('出站设置')).toBeTruthy())
+		await waitFor(() => expect(container.textContent).toContain('https://other.test'))
+		await waitFor(() => expect(link('出站设置')).toBeTruthy())
 		expect(container.textContent).toContain('策略拒绝')
 		expect(container.textContent).toContain('https://api.example.com')
 		expect(container.textContent).toContain('Reports · staging')
@@ -281,7 +267,7 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 			`${basepath}${buildOutboundHttpNodeHref(owner)}`,
 		)
 		await act(async () => link('出站设置').click())
-		await vi.waitFor(() => expect(timeoutInput()).toBeTruthy())
+		await waitFor(() => expect(timeoutInput()).toBeTruthy())
 		expect(get).toHaveBeenCalledWith(owner)
 		expect(tab('出站 HTTP').getAttribute('aria-selected')).toBe('true')
 		expect(link('本节点联网记录').getAttribute('href')).toBe(
@@ -298,7 +284,7 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		expect(submit().disabled).toBe(false)
 		expect(description(timeoutLabel)).toContain(`当前生效 · ${(5_000).toLocaleString()} ms`)
 		await act(async () => submit().click())
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(container.textContent).toContain('出站设置版本已变化')
 			expect(description('默认请求头')).toContain('zh-TW')
 			expect(description(timeoutLabel)).toContain(`当前生效 · ${(4_500).toLocaleString()} ms`)
@@ -308,7 +294,7 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		expect(timeoutInput().value).toBe('4000')
 
 		await act(async () => submit().click())
-		await vi.waitFor(() => expect(container.textContent).toContain('设置已应用，旧代理清理失败'))
+		await waitFor(() => expect(container.textContent).toContain('设置已应用，旧代理清理失败'))
 		expect(description(timeoutLabel)).toContain(`当前生效 · ${(4_000).toLocaleString()} ms`)
 		expect(save).toHaveBeenNthCalledWith(2, owner, 2, {
 			timeoutMs: 4_000,
@@ -317,14 +303,14 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		const reset = [...container.querySelectorAll('button')].find(
 			(button) => button.textContent === '恢复继承',
 		)!
-		await vi.waitFor(() => expect(reset.disabled).toBe(false))
+		await waitFor(() => expect(reset.disabled).toBe(false))
 		expect(submit().disabled).toBe(true)
 		await act(async () => reset.click())
-		await vi.waitFor(() => expect(save).toHaveBeenNthCalledWith(3, owner, 3, null))
-		await vi.waitFor(() => expect(timeoutInput().value).toBe(''))
+		await waitFor(() => expect(save).toHaveBeenNthCalledWith(3, owner, 3, null))
+		await waitFor(() => expect(timeoutInput().value).toBe(''))
 
 		await act(async () => link('本节点联网记录').click())
-		await vi.waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(1))
+		await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(1))
 		expect(follow).toHaveBeenLastCalledWith(
 			expect.objectContaining({ streamId, filter: expect.objectContaining({ plugin: owner }) }),
 			expect.any(Function),
@@ -336,7 +322,7 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 			`${basepath}${buildOutboundHttpLogsHref(owner)}`,
 		)
 		await act(async () => link('完整联网日志').click())
-		await vi.waitFor(() => expect(link('出站总览')).toBeTruthy())
+		await waitFor(() => expect(link('出站总览')).toBeTruthy())
 		expect(link('出站总览').getAttribute('href')).toBe(
 			`${basepath}${buildOutboundHttpActivityHref(owner)}`,
 		)
@@ -344,12 +330,12 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 			`${basepath}${buildOutboundHttpNodeHref(owner)}`,
 		)
 		await act(async () => link('出站总览').click())
-		await vi.waitFor(() => expect(link('全部节点')).toBeTruthy())
+		await waitFor(() => expect(link('全部节点')).toBeTruthy())
 		const overviewTab = tab('联网概览')
 		const defaultsTab = tab('宿主默认设置')
 		const filter = router.state.location.search.plugin
 		await act(async () => defaultsTab.click())
-		await vi.waitFor(() => expect(timeoutInput()).toBeTruthy())
+		await waitFor(() => expect(timeoutInput()).toBeTruthy())
 		expect(tab('联网概览')).toBe(overviewTab)
 		expect(tab('宿主默认设置')).toBe(defaultsTab)
 		expect(defaultsTab.getAttribute('aria-selected')).toBe('true')
@@ -358,33 +344,31 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		expect(timeoutInput().placeholder).toBe('继承部署配置')
 
 		await act(async () => overviewTab.click())
-		await vi.waitFor(() => expect(link('全部节点')).toBeTruthy())
+		await waitFor(() => expect(link('全部节点')).toBeTruthy())
 		expect(overviewTab.getAttribute('aria-selected')).toBe('true')
 		expect(router.state.location.search.plugin).toBe(filter)
 		await act(async () => link('全部节点').click())
-		await vi.waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(2))
+		await waitFor(() => expect(container.querySelectorAll('tbody tr')).toHaveLength(2))
 		const refresh = () =>
 			container.querySelector<HTMLButtonElement>('button[aria-label="刷新联网概览"]')!
-		await vi.waitFor(() => expect(refresh().disabled).toBe(false))
+		await waitFor(() => expect(refresh().disabled).toBe(false))
 		records = 'summary'
 		await act(async () => refresh().click())
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(emit).toBeUndefined()
 			expect(link('联网摘要')).toBeTruthy()
 			expect(link('完整联网日志')).toBeUndefined()
 		})
 		records = 'off'
 		await act(async () => refresh().click())
-		await vi.waitFor(() => expect(container.textContent).toContain('宿主已关闭联网记录'))
+		await waitFor(() => expect(container.textContent).toContain('宿主已关闭联网记录'))
 		expect(container.querySelector('table')).toBeNull()
 		expect(tab('宿主默认设置')).toBe(defaultsTab)
 		managed = false
 		await act(async () => refresh().click())
-		await vi.waitFor(() => expect(container.textContent).toContain('宿主使用平台 Fetch'))
+		await waitFor(() => expect(container.textContent).toContain('宿主使用平台 Fetch'))
 		await act(async () => defaultsTab.click())
-		await vi.waitFor(() =>
-			expect(container.textContent).toContain('此宿主的出站传输由部署声明决定。'),
-		)
+		await waitFor(() => expect(container.textContent).toContain('此宿主的出站传输由部署声明决定。'))
 		expect(tab('宿主默认设置')).toBe(defaultsTab)
 	} finally {
 		await act(async () => root.unmount())

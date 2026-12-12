@@ -49,13 +49,20 @@ runs:
   using: composite
   steps:
     - name: Capture Vite task execution details
+      id: task-details
       if: inputs.verify-outcome != 'skipped'
       # --last-details repeats the failed task's exit status after printing its report.
       continue-on-error: true
       shell: bash
       run: |
         mkdir -p .pluxel
-        vp run --last-details > ".pluxel/ci-task-details-${{ inputs.scope }}.txt"
+        report=".pluxel/ci-task-details-${{ inputs.scope }}.txt"
+        vp run --last-details > "$report" || true
+        if [ -s "$report" ] && grep -Eq '0 cache misses?([[:space:]]|$)' "$report"; then
+          echo "has-misses=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "has-misses=true" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Upload task timings and cache results
       if: inputs.verify-outcome != 'skipped'
@@ -68,7 +75,7 @@ runs:
         if-no-files-found: warn
 
     - name: Save Vite task cache
-      if: inputs.task-cache-outcome == 'success' && inputs.verify-outcome != 'skipped' && inputs.task-cache-hit != 'true'
+      if: inputs.task-cache-outcome == 'success' && inputs.verify-outcome != 'skipped' && inputs.task-cache-hit != 'true' && steps.task-details.outputs.has-misses == 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.cache-paths }}

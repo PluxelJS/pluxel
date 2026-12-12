@@ -580,22 +580,26 @@ export function createSemanticsPlugin(
 					return null
 				}
 				const analysis = analyzeModule(ast)
-				const inferredPackagePlan = packagePlan
-					? undefined
-					: await inferPackagePlan(id, packageOwnerCache, inferredPackagePlans, (message) =>
-							this.error(message),
-						)
+				const needsPluginPlan = analysis.classes.size > 0 || analysis.refs.size > 0
+				const inferredPackagePlan =
+					packagePlan || !needsPluginPlan
+						? undefined
+						: await inferPackagePlan(id, packageOwnerCache, inferredPackagePlans, (message) =>
+								this.error(message),
+							)
 				const activePackagePlan = packagePlan ?? inferredPackagePlan
 				resolvedSourceSpaces ??= resolveSourceSpaces(sourceRoot, options.sourceSpaces)
-				const addresses = packagePlan
-					? packagePlan.addresses
-					: await sourceAddresses(
-							analysis,
-							id,
-							resolvedSourceSpaces,
-							sourceFileRealpaths,
-							inferredPackagePlan?.addresses,
-						)
+				const addresses = !needsPluginPlan
+					? EMPTY_ADDRESSES
+					: packagePlan
+						? packagePlan.addresses
+						: await sourceAddresses(
+								analysis,
+								id,
+								resolvedSourceSpaces,
+								sourceFileRealpaths,
+								inferredPackagePlan?.addresses,
+							)
 				const result = await lowerModule({
 					analysis,
 					code,
@@ -1210,17 +1214,22 @@ async function inspectPluginPackageSource(
 		const ast = parseStandaloneWithLang(code, id)
 		if (!ast) error(`[pluxel:plugin-package] failed to parse ${id}`)
 		const analysis = analyzeModule(ast)
+		const needsPluginPlan = analysis.classes.size > 0 || analysis.refs.size > 0
 		const activePlan =
-			plan ?? (await inferPackagePlan(id, packageOwnerCache, inferredPackagePlans, error))
-		const addresses =
-			plan?.addresses ??
-			(await sourceAddresses(
-				analysis,
-				id,
-				sourceSpaces,
-				sourceFileRealpaths,
-				activePlan?.addresses,
-			))
+			plan ??
+			(needsPluginPlan
+				? await inferPackagePlan(id, packageOwnerCache, inferredPackagePlans, error)
+				: undefined)
+		const addresses = !needsPluginPlan
+			? EMPTY_ADDRESSES
+			: (plan?.addresses ??
+				(await sourceAddresses(
+					analysis,
+					id,
+					sourceSpaces,
+					sourceFileRealpaths,
+					activePlan?.addresses,
+				)))
 		const lowerOptions: SemanticModuleOptions = {
 			analysis,
 			code,
@@ -1282,6 +1291,8 @@ async function inspectPluginPackageSource(
 		files: [...files].map(([id, code]) => ({ id, code })),
 	}
 }
+
+const EMPTY_ADDRESSES: ReadonlyMap<string, PluginDefinitionAddress> = new Map()
 
 type SemanticModuleOptions = {
 	analysis: ModuleAnalysis

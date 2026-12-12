@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
@@ -15,6 +15,8 @@ const packagesRoot = join(workspaceRoot, 'packages')
 export type PublishedWorkspaceOptions = Readonly<{
 	/** Replace @pluxel/workbench/dist/public with a minimal stub when Shell assets are not under test. */
 	stubWorkbenchPublic?: boolean
+	/** Copy `dist/control` instead of symlinking it when `openControlMaterial` verifies package-root containment. */
+	copyControl?: boolean
 }>
 
 type PackageManifest = {
@@ -72,6 +74,26 @@ function resolveDependencyMap(
 		}
 	}
 	return resolved
+}
+
+async function symlinkDistEntriesExcept(
+	sourceDist: string,
+	targetDist: string,
+	skipNames: ReadonlySet<string>,
+): Promise<void> {
+	await mkdir(targetDist, { recursive: true })
+	const entries = await readdir(sourceDist, { withFileTypes: true })
+	await Promise.all(
+		entries
+			.filter((entry) => !skipNames.has(entry.name) && !entry.name.endsWith('.map'))
+			.map((entry) =>
+				symlink(
+					join(sourceDist, entry.name),
+					join(targetDist, entry.name),
+					entry.isDirectory() ? 'dir' : 'file',
+				),
+			),
+	)
 }
 
 /**
@@ -137,21 +159,32 @@ export async function linkPublishedWorkspacePackages(
 			const sourceDist = join(sourceRoot, 'dist')
 			const targetDist = join(targetDir, 'dist')
 			if (existsSync(sourceDist)) {
-				// `@pluxel/core` has no `@pluxel/*` runtime deps, no control sidecar, and no public shell;
-				// symlinking its `dist/` directly avoids copying ~10 MB per fixture.
-				if (name === 'core') {
+				const skipWorkbenchPublic = name === 'workbench' && options.stubWorkbenchPublic === true
+				const isolateWorkbenchImporters =
+					name === 'services' && linkedPackageNames.has('@pluxel/workbench')
+				const copyControlDir =
+					(options.copyControl === true || isolateWorkbenchImporters) &&
+					existsSync(join(sourceDist, 'control'))
+				if (!skipWorkbenchPublic && !copyControlDir && !isolateWorkbenchImporters) {
+					// Symlink `dist/` directly so fixtures avoid copying built artifacts or forcing fspy
+					// to read and track every file in `packages/services/dist/**`.
 					await symlink(sourceDist, targetDist, 'dir')
 				} else {
-					const skipWorkbenchPublic = name === 'workbench' && options.stubWorkbenchPublic === true
-					const workbenchPublicDir = join(sourceDist, 'public')
-					await cp(sourceDist, targetDist, {
-						recursive: true,
-						filter: (source) => {
-							if (source.endsWith('.map')) return false
-							if (skipWorkbenchPublic && source === workbenchPublicDir) return false
-							return true
-						},
-					})
+					const skip = new Set<string>()
+					if (skipWorkbenchPublic) skip.add('public')
+					if (copyControlDir) skip.add('control')
+					const localizedFiles: string[] = []
+					if (isolateWorkbenchImporters) {
+						// Keep Services entries that import `@pluxel/workbench` physically inside `targetDist`
+						// so Rolldown resolves the published `@pluxel/workbench` view instead of monorepo `@pluxel/source`.
+						for (const file of ['preset.mjs', 'plugins.mjs']) {
+							if (existsSync(join(sourceDist, file))) {
+								skip.add(file)
+								localizedFiles.push(file)
+							}
+						}
+					}
+					await symlinkDistEntriesExcept(sourceDist, targetDist, skip)
 					if (skipWorkbenchPublic) {
 						const stubPublic = join(targetDist, 'public')
 						await mkdir(stubPublic, { recursive: true })
@@ -160,6 +193,12 @@ export async function linkPublishedWorkspacePackages(
 							'<!doctype html><title>workbench-stub</title>\n',
 						)
 					}
+					if (copyControlDir) {
+						await cp(join(sourceDist, 'control'), join(targetDist, 'control'), { recursive: true })
+					}
+					await Promise.all(
+						localizedFiles.map((file) => copyFile(join(sourceDist, file), join(targetDist, file))),
+					)
 				}
 			}
 

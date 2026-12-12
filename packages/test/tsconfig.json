@@ -6,7 +6,6 @@
 			"@pluxel/test/*": ["./src/*"],
 			"@pluxel/test": ["./src/index.ts"]
 		},
-		"lib": ["ESNext", "DOM", "DOM.Iterable"],
-		"customConditions": ["@pluxel/source"]
+		"lib": ["ESNext", "DOM", "DOM.Iterable"]
 	}
 }

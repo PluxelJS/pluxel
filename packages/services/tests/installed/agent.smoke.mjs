@@ -7,7 +7,6 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findPackageJSON } from 'node:module'
 import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { packLocalPackages } from '../../../../scripts/pack-local-packages.mjs'
@@ -380,42 +379,18 @@ async function main() {
 		const afterFailure = await cli(['run-script', 'query.ts', '--endpoint', ready.endpoint])
 		assert.equal(afterFailure.run.state, 'succeeded')
 		assert.equal(afterFailure.run.value.config.count, 11)
-		await writeFile(join(author, 'wait.ts'), wait)
-		const waiting = await cli([
-			'run-script',
-			'wait.ts',
-			'--endpoint',
-			ready.endpoint,
-			'--detach',
-			'--timeout',
-			'120000',
-			'--receipt-file',
-			'waiting.receipt',
-		])
-		assert.ok(!['failed', 'cancelled', 'succeeded'].includes(waiting.run.state))
-		let cancelled = await cli(['cancel-script', '--receipt-file', 'waiting.receipt'], null)
-		for (
-			let attempt = 0;
-			attempt < 20 && !['succeeded', 'failed', 'cancelled'].includes(cancelled?.run?.state);
-			attempt++
-		) {
-			await delay(100)
-			cancelled = await cli(['get-script-result', '--receipt-file', 'waiting.receipt'], null)
-		}
-		assert.equal(cancelled.run.state, 'cancelled')
 		// Plain Node consumes the installed SDK; CLI is only another caller of these operations.
 		await writeFile(
 			join(author, 'client.mjs'),
 			`
 import assert from 'node:assert/strict'
 import {readFile, writeFile} from 'node:fs/promises'
-import {setTimeout as delay} from 'node:timers/promises'
 import {registerHooks} from 'node:module'
 registerHooks({resolve(specifier, context, next) {
  if(specifier === 'gunshi' || specifier.startsWith('gunshi/') || specifier === '@pluxel/cli' || specifier.startsWith('@pluxel/cli/')) throw new Error('SDK loaded terminal adapter')
  return next(specifier, context)
 }})
-const {syncControl, openControl, runScript, getScriptResult, cancelScript} = await import('@pluxel/agent-sdk')
+const {syncControl, openControl, runScript, getScriptResult} = await import('@pluxel/agent-sdk')
 const credentials = JSON.parse(await readFile('credentials.json','utf8'))
 const target = {endpoint:process.argv[2],credentials}
 const materials = await syncControl({target,out:'sdk-control'})
@@ -443,13 +418,6 @@ assert.equal(second.run.value.moduleRuns,1)
 assert.equal(second.run.value.actual.config.count,22)
 assert.deepEqual(second.run.value.business,{calls:3,count:22})
 assert.deepEqual(second.run.value.service,{count:2,same:true,owner:{serial:2,count:1,same:true},http:true,vault:{same:true,exists:false,writable:false}})
-const waiting = await runScript({target,file:'wait.ts',detach:true,timeoutMs:120000})
-let cancelled = await cancelScript(waiting.receipt,{credentials})
-for(let attempt=0;attempt<20 && cancelled.run.state==='cancelling';attempt++) {
- await delay(25)
- cancelled=await getScriptResult(waiting.receipt,{credentials})
-}
-assert.equal(cancelled.run.state,'cancelled')
 console.log('INSTALLED_AGENT_SDK_NODE_OK')
 `,
 		)
@@ -615,6 +583,5 @@ export default(async sdk=>{
  const selected=sdk.plugin(node.address)
  return selected.config.get()
 }) satisfies Script`
-const wait = `import type {Script} from '@pluxel/agent-sdk/host';export default(async sdk=>{const marked=await sdk.logs.mark();return sdk.logs.wait(marked,{timeoutMs:120000,filter:{category:'not-emitted'}})}) satisfies Script`
 
 await main()

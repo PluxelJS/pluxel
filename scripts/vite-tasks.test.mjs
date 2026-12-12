@@ -126,3 +126,91 @@ await writeFile('dist/output.txt', await readFile('dist/input.txt'));`,
 	assert.match(await run(), /1 cache miss/)
 	assert.equal(await readFile(join(root, 'dist/output.txt'), 'utf8'), 'updated input')
 }, 60_000)
+
+it('hits cache after removing outputs when { auto: false } opts out of ReadDir tracking', async () => {
+	const { root, run } = await fixture(
+		{
+			compile: {
+				command: 'node build.mjs',
+				cache: {
+					input: [{ auto: false }, 'input.txt', 'build.mjs'],
+					output: ['dist/**'],
+				},
+			},
+		},
+		`import { readdirSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+const entries = readdirSync('.');
+await rm('dist', { recursive: true, force: true });
+await mkdir('dist', { recursive: true });
+await writeFile('dist/output.txt', (await readFile('input.txt', 'utf8')) + ':' + entries.includes('input.txt'));`,
+	)
+	await writeFile(join(root, 'input.txt'), 'first value')
+	await run()
+	await rm(join(root, 'dist'), { recursive: true })
+	assert.match(await run(), /1 cache hit/)
+	assert.equal(await readFile(join(root, 'dist/output.txt'), 'utf8'), 'first value:true')
+
+	await writeFile(join(root, 'input.txt'), 'second value')
+	assert.match(await run(), /1 cache miss/)
+	assert.equal(await readFile(join(root, 'dist/output.txt'), 'utf8'), 'second value:true')
+}, 60_000)
+
+it('emits directory and parent exclusions for auto-tracked outputs and strips { auto: false }', async () => {
+	const { repositoryTasks } = await import('./vite-tasks.ts')
+	const tasks = repositoryTasks({
+		compile: {
+			command: 'wxt build',
+			cache: { output: ['.output/chrome-mv3/**', 'build/runtime/**'] },
+		},
+		explicit: {
+			command: 'node build.mjs',
+			cache: { input: [{ auto: false }, 'src/**'], output: ['dist/**'] },
+		},
+	})
+	const compileInputs = tasks.compile.cache.input
+	assert.deepEqual(compileInputs[0], { auto: true })
+	for (const expected of [
+		'!.output/chrome-mv3/**',
+		'!.output',
+		'!.output/chrome-mv3',
+		'!build/runtime/**',
+		'!build',
+		'!build/runtime',
+	]) {
+		assert.ok(compileInputs.includes(expected), `missing output exclusion ${expected}`)
+	}
+	assert.ok(
+		compileInputs.some(
+			(rule) =>
+				typeof rule === 'object' &&
+				'pattern' in rule &&
+				rule.pattern === '!**/.pluxel/workbench-generated' &&
+				rule.base === 'workspace',
+		),
+	)
+	assert.ok(
+		compileInputs.some(
+			(rule) =>
+				typeof rule === 'object' &&
+				'pattern' in rule &&
+				rule.pattern === '!**/node_modules/.vite' &&
+				rule.base === 'workspace',
+		),
+	)
+	assert.ok(
+		compileInputs.some(
+			(rule) =>
+				typeof rule === 'object' &&
+				'pattern' in rule &&
+				rule.pattern === '!**/node_modules/.vitest-cache' &&
+				rule.base === 'workspace',
+		),
+	)
+	const explicitInputs = tasks.explicit.cache.input
+	assert.equal(
+		explicitInputs.some((rule) => typeof rule === 'object' && 'auto' in rule),
+		false,
+	)
+	assert.ok(explicitInputs.includes('src/**'))
+})

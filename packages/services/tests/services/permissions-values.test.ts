@@ -3,6 +3,7 @@ import {
 	parsePluginDefinitionAddress,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
+import { TaggedError } from '@pluxel/core/better-result'
 import { describe, expect, it } from 'vitest'
 import {
 	allOfScopes,
@@ -10,6 +11,7 @@ import {
 	definePluginPermissions,
 	defineRootPermissionScope,
 	definePermissionSubject,
+	ForbiddenError,
 	formatPermissionScopeId,
 	parsePermissionScopeId,
 	permContext,
@@ -458,6 +460,75 @@ describe('permission values', () => {
 		expect(after.contextValues(context).size).toBe(12)
 		expect(after.contextValues(context).get(11)).toBe(11)
 		expect(context.with(moving, 11)).toBe(context)
+	})
+
+	it('recognizes a tagged permission denial with an undefined retryable field', () => {
+		class Denied extends TaggedError('ForbiddenError')<{
+			message: string
+			retryable: boolean | undefined
+		}> {}
+		expect(ForbiddenError.is(new Denied({ message: 'Denied', retryable: undefined }))).toBe(true)
+	})
+
+	it('reuses contexts cleanly across catalogs with different scope ordinals and handles high-arity scopes', () => {
+		const alpha = defineRootPermissionScope('multi.alpha', String)
+		const beta = defineRootPermissionScope('multi.beta', Number)
+		const extraScopes = Array.from({ length: 9 }, (_, i) =>
+			defineRootPermissionScope(`multi.extra_${i}`, Number),
+		)
+
+		const catalogA = scopeCatalog(alpha, beta, ...extraScopes)
+		const catalogB = scopeCatalog(beta, alpha)
+		const alphaA = catalogA.scope(alpha.scopeId)!.ordinal
+		const betaA = catalogA.scope(beta.scopeId)!.ordinal
+		const alphaB = catalogB.scope(alpha.scopeId)!.ordinal
+		const betaB = catalogB.scope(beta.scopeId)!.ordinal
+		expect(alphaA).not.toBe(alphaB)
+		expect(betaA).not.toBe(betaB)
+
+		// ScopeEntry tokens expose no own properties and reject forged objects.
+		const entry = alpha.of('a1')
+		expect(Reflect.ownKeys(entry)).toEqual([])
+		expect(() => createPermContext('user:1', { scopes: [{} as never] })).toThrow(TypeError)
+
+		// Same context (and DTO-derived context pre-cached for catalog A) resolves correctly on both catalogs.
+		const nativeCtx = createPermContext('user:1', { scopes: [beta.of(7), alpha.of('a1')] })
+		expect(nativeCtx.toScopes()).toEqual([
+			{ key: 'multi.alpha', value: 'a1' },
+			{ key: 'multi.beta', value: '7' },
+		])
+		expect(nativeCtx.with(alpha, 'a1')).toBe(nativeCtx)
+		expect(() => nativeCtx.with(alpha, 'a2')).toThrow(/Conflicting value/)
+
+		const dtoCtx = catalogA.contextFromDto('user:1', nativeCtx.toScopes())
+		for (const ctx of [nativeCtx, dtoCtx]) {
+			const valsA1 = catalogA.contextValues(ctx)
+			expect(valsA1.get(alphaA)).toBe('a1')
+			expect(valsA1.get(betaA)).toBe(7)
+			expect(catalogA.contextValues(ctx)).toBe(valsA1)
+
+			const valsB = catalogB.contextValues(ctx)
+			expect(valsB.get(alphaB)).toBe('a1')
+			expect(valsB.get(betaB)).toBe(7)
+
+			const valsA2 = catalogA.contextValues(ctx)
+			expect(valsA2.get(alphaA)).toBe('a1')
+			expect(valsA2.get(betaA)).toBe(7)
+		}
+
+		// High-arity (>8) scopes exercise Map dedup in ScopeValues and #byOrdinal lookup in OrdinalScopeValues.
+		const wideCtx = nativeCtx.with(...extraScopes.map((scope, i) => scope.of(i + 10)))
+		const wideVals = catalogA.contextValues(wideCtx)
+		expect(wideVals.size).toBe(11)
+		expect(wideVals.get(alphaA)).toBe('a1')
+		expect(wideVals.get(betaA)).toBe(7)
+		for (let i = 0; i < extraScopes.length; i++) {
+			const ordinal = catalogA.scope(extraScopes[i]!.scopeId)!.ordinal
+			expect(wideVals.get(ordinal)).toBe(i + 10)
+		}
+		expect(wideCtx.toScopes().map((item) => item.key)).toEqual(
+			[alpha.scopeId, beta.scopeId, ...extraScopes.map((s) => s.scopeId)].sort(),
+		)
 	})
 })
 

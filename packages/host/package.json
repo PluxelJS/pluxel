@@ -132,6 +132,9 @@
 		"build": "vp run compile",
 		"typecheck": "vp run check-types",
 		"test": "vp run check-tests",
+		"test:unit": "vp test run --project unit",
+		"test:integration": "vp test run --project integration",
+		"test:browser": "vp test run --project browser",
 		"bench:state": "vp test bench bench/state.bench.ts"
 	},
 	"dependencies": {

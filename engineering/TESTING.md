@@ -61,15 +61,27 @@ SSR 条件会进 worker Node --conditions；不得全局加入 import，Node 需
 
 ## CI scheduling and cache
 
-CI 将 `workspace:ci` 按资源画像拆为 5 个并行 shard（`ci:core`、`ci:rolldown`、`ci:services-vite`、`ci:plugins-checks`、`ci:apps-docs`），再由轻量的 `Verify` 作业统一聚合结果。每个 shard 按自身内存预算设置 `--concurrency-limit` 与 `PLUXEL_TEST_MAX_WORKERS`（重集成测试在独立 runner 上独占 16 GiB 内存，避免多组原生编译器与 Vite 子进程同时竞争），并使用隔离的 `vp-task-v3-<scope>` 缓存键防止并行作业互相覆盖。`rolldown`、`services`、`host-vite` 将 Vitest 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 与独立缓存任务执行，单包内由 `pool: 'forks'` 保证进程级状态隔离。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
+CI 先运行轻量的 `changes` 路径分类作业，再将 `workspace:ci` 按资源与依赖画像拆为 9 个并行 shard，最终由 `Verify` 汇总（`changes` 与 `repo-checks` 必须成功，其余条件 shard 接受 `success` 或 `skipped`；`push` / `workflow_dispatch` 开启全部 shard）：
+
+- `ci:core`：运行治理检查、`worksplit:native:check`、非 vendor 补充类型检查（`ci:typecheck-extra`）及核心包/CLI/Workbench 测试（其中 `@pluxel/host` 仅跑 `check-tests-node`，不安装 Chromium）。
+- `ci:browser`：单独安装并按 `playwright-core` 版本缓存 `~/.cache/ms-playwright`，运行 `@pluxel/host#check-tests-browser`。
+- `ci:vendor`：独立执行 `vendor/*`（`eventure`、`pncat`、`@worksplit/*`）的构建、类型检查与测试。
+- `ci:rolldown` / `ci:services-vite`：各自独占 16 GiB runner，以 `--concurrency-limit=1` 与 `PLUXEL_TEST_MAX_WORKERS=2` 运行重集成测试。
+- `ci:plugins`：启动 Redis，执行插件测试与 Typst WASM 短测（`ci:smoke`），与仓库级检查解耦。
+- `ci:repo-checks`：始终执行；包含 `ci:checks`（`ci:fmt` + 按域缓存的 `ci:lint:packages`、`ci:lint:plugins`、`ci:lint:projects` + `lint:applications`）、`source-declarations:check` 与 `ci:emitted-declarations`。
+- `ci:apps` / `ci:docs`：拆分示例应用与 Plugin Market 构建测试，以及独立文档站 `pluxel-docs` 构建与类型检查。
+
+各 shard 使用隔离的 `vp-task-v3-<scope>` 缓存键；`finish-ci` 总是上传 `ci-task-report-<scope>`，并在 `vp run --last-details` 显示 `0 cache misses` 时跳过重复保存 `vp-task` 缓存以避免无界膨胀。包内测试分层方面，`packages/host` 拆为 `unit`、`integration`（聚合为 `check-tests-node`）与 `browser`（`check-tests-browser`）；`packages/workbench` 在根 `vitest.config.ts` 统一为 4 个 project（`package`、`shell-node`、`shell-ui-unit`、`shell-ui-integration`）；`rolldown`、`services`、`host-vite` 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 并以 `pool: 'forks'` 隔离状态。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
+
+独立发行包验收由 [`.github/workflows/release-smoke.yml`](../.github/workflows/release-smoke.yml) 承担：在 `main` 推送、每日定时、`workflow_dispatch`、PR 带有 `release-smoke` 标签或变更触及打包契约文件（`packages/*/package.json`、`scripts/pack*.mjs`、`packages/cli/templates/**`、`packages/create/template/**`）时触发。`pack-tarballs` 先一次性编译并运行 `scripts/pack-release-tarballs.mjs --out .release-tarballs` 上传 tarball 产物，随后 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行下载并通过 `PLUXEL_RELEASE_TARBALL_DIR` 复用同一批包，避免重复打包。
 
 ### 缓存输入与输出
 
-cache 在当前 checkout 的 `node_modules/.vite/task-cache`，worktree 独立，CI 按键复用。repositoryTasks 默认排除本任务 outputs；显式 inputs 接管过滤时，排自己生成目录，保留依赖产物/前阶段输出/真实读写输入。否定 glob 优先，不能靠后续肯定重新纳入；分阶段展开后再应用默认。
+cache 在当前 checkout 的 `node_modules/.vite/task-cache`，worktree 独立，CI 按键复用。`repositoryTasks` 默认使用 `{ auto: true }` 并为每条以 `/**` 结尾的正向 `output` 自动排除 `!pattern`、`!dir` 及其中间父目录前缀，同时排除 `.pluxel/plugin-artifacts`、`.pluxel/workbench-generated`、`node_modules/.vite`、`node_modules/.vitest-cache` 的目录与其内容。对调用 `readdir('.')` 扫描包根或在 `node_modules` 下写入临时文件的工具（如 Workbench `compile-web` / `check-native`、Docs `compile` / `generate:playground-types`、Plugin Market / WXT / LLRT 构建以及启用 Vitest `typecheck` 的 `@pluxel/async#check-tests`），在 `cache.input` 中声明 `{ auto: false }` 并列出完整显式输入，由 `repositoryTasks` 剥离 `{ auto: false }` 且省略 `{ auto: true }`，避免目录列表变化引发假 miss。否定 glob 优先，不能靠后续肯定重新纳入；分阶段展开后再应用默认。根 `vite.config.ts` 的确定性检查与域级 typed lint（`worksplit:native:check`、`catalog:check`、`governance:check`、`lint:applications`、`ci:typecheck-extra`、`verify:typecheck`、`source-declarations:check`、`emitted-declarations:check`、`ci:emitted-declarations`、`ci:lint:*`、`ci:smoke`）同样采用显式输入缓存。
 
 Core、Host 和 Services 的库构建缓存排除包内 `tests/`。这些文件由各包的测试和类型检查任务读取。
 
-不同产物各有 task/output，用依赖相连。Vite Task 将 && 拆为缓存步骤，CSS 生成不能与后续 pack 共用 dist/**，避免恢复覆盖/叠旧文件。消费本包发布制品的 test 显式依赖本包 build，失败/超时子进程也须回收。governance 用真实 vp run 验证冷恢复、source/dependency 变化、阶段输入和输出内保留输入。
+不同产物各有 task/output，用依赖相连。Vite Task 将 && 拆为缓存步骤，CSS 生成不能与后续 pack 共用 dist/**，避免恢复覆盖/叠旧文件。消费本包发布制品的 test 显式依赖本包 build，失败/超时子进程也须回收。governance 用真实 vp run 验证冷恢复、source/dependency 变化、阶段输入、输出内保留输入以及 `{ auto: false }` 下的 `readdirSync('.')` 缓存命中。
 
 嵌套 vendor Vitest 5 缓存按最近 lockfile 失效，根依赖/patch 更新后旧模块可用 `vp run --ignore-depends-on --no-cache @worksplit/react#check-tests --clearCache` 清理所属缓存，再正常测试。
 
@@ -87,7 +99,7 @@ Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原
 
 ### Core 与 Host 配置基准
 
-[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。Core/Context 运行时、Host 源码、场景及依赖构建变化触发比较。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
+[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。GitHub Actions 中 `core-bench.yml` 仅在 `main` 推送触及 Core/Context/Host 运行时或基准路径（不含 `vite.config.ts` 与 `pnpm-lock.yaml`）、PR 显式贴上 `bench` 标签或手动 `workflow_dispatch` 时运行。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
 
 同一工作流在两个 revision 构建的 Host 上运行[相同的配置操作](../packages/host/bench/config-persistence.mjs)。小配置和大字段分别保存 2 个和 1,000 个 768 字节字符串，多节点文档将 1,000 个字符串分给 250 个节点。配置来源把数组视为一个叶子，宽对象场景用 1,000 个独立数字字段测量逐字段的来源报告。每个场景启动一个节点并修改一个标量。准备输入时由 Host 写出本版格式，多节点记录一次性填入同一文件。分别计时准备 Host、累计就绪、首次保存并采用、保存后读取配置与来源。随后用新 Host 重开并逐一核对保存输入，YAML 还核对目标字段之外的原文。
 

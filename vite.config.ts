@@ -6,6 +6,24 @@ import fmt from './oxfmt.config'
 import { nativeConsumerPackages, repositoryPackages } from './scripts/repository-packages.mjs'
 
 type Task = Exclude<NonNullable<NonNullable<UserConfig['run']>['tasks']>[string], string | string[]>
+type TaskCache = Exclude<Task['cache'], boolean | undefined>
+type TaskInput = NonNullable<TaskCache['input']>
+
+const ROOT_UNTRACKED_ENV = [
+	'CHOKIDAR_USEPOLLING',
+	'PLUXEL_TEST_MAX_WORKERS',
+	'PNPM_CONFIG_PM_ON_FAIL',
+	'PNPM_CONFIG_WORKSPACE_DIR',
+]
+
+function rootCache(input: TaskInput): TaskCache {
+	return {
+		output: [],
+		input,
+		env: ['NODE_ENV'],
+		untrackedEnv: ROOT_UNTRACKED_ENV,
+	}
+}
 
 export default defineConfig(() => {
 	const packages = repositoryPackages.filter(({ kind }) => kind !== 'root')
@@ -15,10 +33,14 @@ export default defineConfig(() => {
 	const ciPackages = packages.filter(({ manifest }) => !nativeConsumers.has(manifest.name))
 	const ciPlugins = ciPackages.filter(({ kind }) => kind === 'plugin')
 	const ciProjects = ciPackages.filter(({ kind }) => kind === 'project')
+	const ciAppProjects = ciProjects.filter(({ manifest }) => manifest.name !== 'pluxel-docs')
+	const ciVendorPackages = ciPackages.filter(({ kind }) => kind === 'vendor')
+	const ciFrameworkPackages = ciPackages.filter(
+		({ kind }) => kind === 'package' || kind === 'vendor',
+	)
 	const ciDedicatedPackages = new Set(['@pluxel/rolldown', '@pluxel/services', '@pluxel/host-vite'])
 	const ciCorePackages = ciPackages.filter(
-		({ kind, manifest }) =>
-			(kind === 'package' || kind === 'vendor') && !ciDedicatedPackages.has(manifest.name),
+		({ kind, manifest }) => kind === 'package' && !ciDedicatedPackages.has(manifest.name),
 	)
 	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
 	// Only run supplemental `tsc --noEmit` for packages/files excluded by `oxlint.config.ts`
@@ -88,31 +110,148 @@ export default defineConfig(() => {
 			}
 		}
 	}
+	const scriptsTypecheckInputs: TaskInput = [
+		'tsconfig.json',
+		'scripts/tsconfig.json',
+		'*.config.ts',
+		'scripts/**/*.ts',
+		'scripts/**/*.mts',
+		'scripts/**/*.mjs',
+		'scripts/**/*.d.mts',
+		'packages/*/vite*.config.ts',
+		'packages/*/tsdown.config.ts',
+		'packages/workbench/shell/vite*.config.ts',
+		'plugins/*/vite*.config.ts',
+		'plugins/*/*/vite*.config.ts',
+		'projects/*/vite*.config.ts',
+		'projects/*/sdk/vite*.config.ts',
+		'projects/docs/scripts/example-theme-variants.ts',
+		'vendor/eventure/vite.config.ts',
+		'vendor/pncat/vite.config.ts',
+		'packages/*/package.json',
+		'packages/*/dist/**/*.d.{ts,mts,cts}',
+		'pnpm-lock.yaml',
+		'mise.toml',
+		'!**/node_modules/**',
+	]
+	const emittedDeclarationInputs: TaskInput = [
+		'scripts/check-emitted-declarations.mjs',
+		'scripts/repository-packages.mjs',
+		'packages/*/package.json',
+		'packages/*/dist/**/*.d.{ts,mts,cts}',
+		'plugins/*/package.json',
+		'plugins/*/dist/**/*.d.{ts,mts,cts}',
+		'plugins/*/*/package.json',
+		'plugins/*/*/dist/**/*.d.{ts,mts,cts}',
+		'vendor/*/package.json',
+		'vendor/*/dist/**/*.d.{ts,mts,cts}',
+		'vendor/split-like-vscode/packages/*/package.json',
+		'vendor/split-like-vscode/packages/*/dist/**/*.d.{ts,mts,cts}',
+		'pnpm-workspace.yaml',
+		'pnpm-lock.yaml',
+		'mise.toml',
+	]
 	Object.assign(tasks, {
 		'worksplit:native:check': {
 			command: 'node scripts/check-worksplit-native.mjs packages/workbench plugins/render/typst',
 			dependsOn: ['@worksplit/react#compile'],
-			cache: false,
+			cache: rootCache([
+				'scripts/check-worksplit-native.mjs',
+				'packages/workbench/package.json',
+				'plugins/render/typst/package.json',
+				'vendor/split-like-vscode/packages/react/native-dependencies/**',
+				'patches/**',
+				'vendor/split-like-vscode/patches/**',
+				'pnpm-lock.yaml',
+				'mise.toml',
+			]),
 		},
 		pncat: { command: 'node vendor/pncat/bin/pncat.mjs', cache: false },
 		'catalog:check': {
 			command: 'node packages/cli/bin/pluxel.mjs workspace sync --check',
 			dependsOn: ['@pluxel/cli#compile'],
-			cache: false,
+			cache: rootCache([
+				'packages/cli/bin/**',
+				'packages/cli/dist/**',
+				'pnpm-workspace.yaml',
+				'pncat.config.ts',
+				'package.json',
+				'**/package.json',
+				'pnpm-lock.yaml',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/dist/**',
+				'!**/.pluxel/**',
+				'!**/.tmp/**',
+			]),
 		},
 		'governance:check': {
 			command:
 				'vp test run --dir scripts repository-packages.test.mjs prepare-npm-publishing.test.mjs check-source-declarations.test.mjs check-emitted-declarations.test.mjs vite-tasks.test.mjs && node scripts/check-repository-governance.mjs',
 			dependsOn: ['catalog:check'],
-			cache: false,
+			cache: rootCache([
+				'scripts/**',
+				'packages/*/src/**',
+				'plugins/*/src/**',
+				'plugins/*/*/src/**',
+				'projects/*/src/**',
+				'projects/*/*/src/**',
+				'**/package.json',
+				'**/vite.config.ts',
+				'**/vite.*.ts',
+				'**/tsdown.config.ts',
+				'projects/docs/scripts/example-theme-variants.ts',
+				'LICENSE',
+				'packages/*/LICENSE',
+				'plugins/*/LICENSE',
+				'plugins/*/*/LICENSE',
+				'.tegami/**',
+				'pnpm-workspace.yaml',
+				'pnpm-lock.yaml',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/dist/**',
+				'!**/.pluxel/**',
+				'!**/.tmp/**',
+				'!**/.output/**',
+				'!**/.source/**',
+			]),
 		},
 		'source-declarations:check': {
 			command: 'node scripts/check-source-declarations.mjs',
-			cache: false,
+			cache: rootCache([
+				'scripts/check-source-declarations.mjs',
+				'packages/**/*.d.{ts,mts,cts}',
+				'packages/**/*.d.{ts,mts,cts}.map',
+				'plugins/**/*.d.{ts,mts,cts}',
+				'plugins/**/*.d.{ts,mts,cts}.map',
+				'projects/**/*.d.{ts,mts,cts}',
+				'projects/**/*.d.{ts,mts,cts}.map',
+				'vendor/**/*.d.{ts,mts,cts}',
+				'vendor/**/*.d.{ts,mts,cts}.map',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/dist/**',
+				'!**/public/**',
+				'!**/.pluxel/**',
+				'!**/.vercel/**',
+				'!plugins/render/typst/native/.build/**',
+				'!projects/embedded-launcher/native/vendor/**',
+				'!projects/host-llrt/native/vendor/**',
+			]),
 		},
 		'emitted-declarations:check': {
 			command: 'node scripts/check-emitted-declarations.mjs',
-			cache: false,
+			cache: rootCache(emittedDeclarationInputs),
+		},
+		'ci:emitted-declarations': {
+			command: 'node scripts/check-emitted-declarations.mjs --scope ci',
+			dependsOn: ['ci:prep'],
+			cache: rootCache([
+				...emittedDeclarationInputs,
+				'!plugins/render/typst/**',
+				'!plugins/render/takumi-markdown/**',
+			]),
 		},
 		'bench:core:compare': { command: 'scripts/core-bench-compare.sh', cache: false },
 		tegami: { command: 'node scripts/tegami.mts', cache: false },
@@ -126,12 +265,35 @@ export default defineConfig(() => {
 		'lint:applications': {
 			command: 'node packages/cli/bin/pluxel.mjs lint --workspace --scope applications',
 			dependsOn: ['@pluxel/cli#compile', '@pluxel/rolldown#compile'],
-			cache: false,
+			cache: rootCache([
+				'packages/cli/bin/**',
+				'packages/cli/dist/**',
+				'packages/rolldown/dist/**',
+				'packages/rolldown/plugin-lint.config.mjs',
+				'projects/**',
+				'packages/*/package.json',
+				'plugins/*/package.json',
+				'plugins/*/*/package.json',
+				'pnpm-workspace.yaml',
+				'pnpm-lock.yaml',
+				'tsconfig.json',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/dist/**',
+				'!**/.pluxel/**',
+				'!**/.output/**',
+				'!**/.wxt/**',
+				'!**/.source/**',
+				'!**/.cache/**',
+				'!**/.vercel/**',
+				'!**/.tmp/**',
+				'!projects/*/build/**',
+			]),
 		},
 		'verify:typecheck': {
 			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
 			dependsOn: supplementalTypecheckDeps(packages),
-			cache: false,
+			cache: rootCache(scriptsTypecheckInputs),
 		},
 		'verify:prep': {
 			command: [],
@@ -168,8 +330,8 @@ export default defineConfig(() => {
 		},
 		'ci:typecheck-extra': {
 			command: 'tsc --noEmit --pretty false -p scripts/tsconfig.json',
-			dependsOn: supplementalTypecheckDeps(ciPackages),
-			cache: false,
+			dependsOn: supplementalTypecheckDeps(ciPackages.filter(({ kind }) => kind !== 'vendor')),
+			cache: rootCache(scriptsTypecheckInputs),
 		},
 		'ci:prep': {
 			command: [],
@@ -184,10 +346,112 @@ export default defineConfig(() => {
 			],
 			cache: false,
 		},
+		'ci:prep:framework': {
+			command: [],
+			dependsOn: [
+				...ciFrameworkPackages
+					.filter(({ manifest }) => manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				...i18nPrepDeps(ciFrameworkPackages),
+			],
+			cache: false,
+		},
+		'ci:fmt': {
+			command: 'vp fmt --check',
+			cache: false,
+		},
+		'ci:lint:packages': {
+			command:
+				'vp lint --type-aware --type-check packages scripts oxfmt.config.ts oxlint.config.ts pncat.config.ts vite.config.ts',
+			dependsOn: ['ci:prep:framework'],
+			cache: rootCache([
+				'packages/**',
+				'scripts/**',
+				'oxfmt.config.ts',
+				'oxlint.config.ts',
+				'pncat.config.ts',
+				'vite.config.ts',
+				'tsconfig.json',
+				'package.json',
+				'pnpm-workspace.yaml',
+				'pnpm-lock.yaml',
+				'mise.toml',
+				'vendor/*/dist/**',
+				'vendor/*/package.json',
+				'vendor/split-like-vscode/packages/*/dist/**',
+				'vendor/split-like-vscode/packages/*/package.json',
+				'!**/node_modules/**',
+				'!**/.pluxel/**',
+				'!packages/workbench/public/**',
+				'!**/tsconfig*.tsbuildinfo',
+				'!**/.turbo/**',
+			]),
+		},
+		'ci:lint:plugins': {
+			command: `vp lint --type-aware --type-check plugins ${nativeIgnoreFlags}`,
+			dependsOn: ['ci:prep'],
+			cache: rootCache([
+				'plugins/**',
+				'packages/*/dist/**',
+				'packages/*/package.json',
+				'vendor/*/dist/**',
+				'vendor/*/package.json',
+				'vendor/split-like-vscode/packages/*/dist/**',
+				'vendor/split-like-vscode/packages/*/package.json',
+				'oxlint.config.ts',
+				'tsconfig.json',
+				'pnpm-lock.yaml',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/.pluxel/**',
+				'!**/tsconfig*.tsbuildinfo',
+				'!**/.turbo/**',
+				'!plugins/render/typst/**',
+				'!plugins/render/takumi-markdown/**',
+			]),
+		},
+		'ci:lint:projects': {
+			command: `vp lint --type-aware --type-check projects ${nativeIgnoreFlags}`,
+			dependsOn: ['ci:prep'],
+			cache: rootCache([
+				'projects/**',
+				'docs/**',
+				'packages/*/dist/**',
+				'packages/*/package.json',
+				'plugins/*/dist/**',
+				'plugins/*/package.json',
+				'plugins/*/*/dist/**',
+				'plugins/*/*/package.json',
+				'plugins/package-manager/src/**',
+				'oxlint.config.ts',
+				'tsconfig.json',
+				'pnpm-lock.yaml',
+				'mise.toml',
+				'!**/node_modules/**',
+				'!**/.pluxel/**',
+				'!**/tsconfig*.tsbuildinfo',
+				'!**/.turbo/**',
+				'!projects/docs/dist/**',
+				'!projects/docs/.source/**',
+				'!projects/docs/.vercel/**',
+				'!projects/docs/.cache/**',
+				'!projects/plugin-market/dist/**',
+				'!projects/host-wxt/.output/**',
+				'!projects/host-llrt/build/**',
+				'!projects/plugin-host/**',
+				'!projects/typst-agent-workspace/**',
+			]),
+		},
 		'ci:checks': {
-			// Formatting remains repository-wide. Typed lint needs the selected package declarations.
-			command: `vp fmt --check && vp lint --type-aware --type-check ${nativeIgnoreFlags}`,
-			dependsOn: ['ci:prep', 'lint:applications'],
+			// Formatting remains repository-wide; typed lint runs in three cached domain tasks.
+			command: [],
+			dependsOn: [
+				'ci:fmt',
+				'ci:lint:packages',
+				'ci:lint:plugins',
+				'ci:lint:projects',
+				'lint:applications',
+			],
 			cache: false,
 		},
 		'ci:smoke': {
@@ -197,7 +461,16 @@ export default defineConfig(() => {
 				'plugins/render/typst/tests/preview.test.ts',
 				'plugins/render/typst/tests/source-navigation.test.ts',
 			].join(' '),
-			cache: false,
+			cache: rootCache([
+				'plugins/render/typst/src/**',
+				'plugins/render/typst/tests/preview.test.ts',
+				'plugins/render/typst/tests/source-navigation.test.ts',
+				'plugins/render/typst/package.json',
+				'vite.config.ts',
+				'tsconfig.json',
+				'pnpm-lock.yaml',
+				'mise.toml',
+			]),
 		},
 		'ci:core': {
 			command: [],
@@ -209,6 +482,30 @@ export default defineConfig(() => {
 					.filter(({ manifest }) => manifest.scripts?.build)
 					.map(({ manifest }) => `${manifest.name}#compile`),
 				...ciCorePackages
+					.filter(({ manifest }) => manifest.scripts?.test)
+					.map(({ manifest }) =>
+						manifest.name === '@pluxel/host'
+							? '@pluxel/host#check-tests-node'
+							: `${manifest.name}#check-tests`,
+					),
+			],
+			cache: false,
+		},
+		'ci:browser': {
+			command: [],
+			dependsOn: ['@pluxel/host#check-tests-browser'],
+			cache: false,
+		},
+		'ci:vendor': {
+			command: [],
+			dependsOn: [
+				...ciVendorPackages
+					.filter(({ manifest }) => manifest.scripts?.build)
+					.map(({ manifest }) => `${manifest.name}#compile`),
+				...ciVendorPackages
+					.filter(({ manifest }) => manifest.scripts?.typecheck)
+					.map(({ manifest }) => `${manifest.name}#check-types`),
+				...ciVendorPackages
 					.filter(({ manifest }) => manifest.scripts?.test)
 					.map(({ manifest }) => `${manifest.name}#check-tests`),
 			],
@@ -229,32 +526,45 @@ export default defineConfig(() => {
 			],
 			cache: false,
 		},
-		'ci:plugins-checks': {
-			command:
-				'node scripts/check-source-declarations.mjs && node scripts/check-emitted-declarations.mjs --scope ci',
-			dependsOn: ['ci:checks', 'plugins:test', 'ci:smoke'],
+		'ci:plugins': {
+			command: [],
+			dependsOn: ['plugins:test', 'ci:smoke'],
 			cache: false,
 		},
-		'ci:apps-docs': {
+		'ci:repo-checks': {
+			command: [],
+			dependsOn: ['ci:checks', 'source-declarations:check', 'ci:emitted-declarations'],
+			cache: false,
+		},
+		'ci:apps': {
 			command: [],
 			dependsOn: [
-				...ciProjects
+				...ciAppProjects
 					.filter(({ manifest }) => manifest.scripts?.build)
 					.map(({ manifest }) => `${manifest.name}#compile`),
-				...ciProjects
+				...ciAppProjects
 					.filter(({ manifest }) => manifest.scripts?.test)
 					.map(({ manifest }) => `${manifest.name}#check-tests`),
 			],
+			cache: false,
+		},
+		'ci:docs': {
+			command: [],
+			dependsOn: ['pluxel-docs#compile', 'pluxel-docs#check-types'],
 			cache: false,
 		},
 		'workspace:ci': {
 			command: [],
 			dependsOn: [
 				'ci:core',
+				'ci:browser',
+				'ci:vendor',
 				'ci:rolldown',
 				'ci:services-vite',
-				'ci:plugins-checks',
-				'ci:apps-docs',
+				'ci:plugins',
+				'ci:repo-checks',
+				'ci:apps',
+				'ci:docs',
 			],
 			cache: false,
 		},

@@ -18,7 +18,7 @@ import {
 } from '../typescript/tsconfig'
 import { flattenPlugins } from './plugins'
 
-const DTS_CACHE_VERSION = 5
+const DTS_CACHE_VERSION = 6
 const CONTROL_DIR_PREFIX = 'control/'
 const COMMAND_SDK_DTS_FILE = 'commands.d.mts'
 const CLI_CONFIG_RESOLVED_PLUGIN_NAME = 'pluxel:cli-config-resolved'
@@ -108,7 +108,6 @@ function toolVersionsFingerprint(packageJsonPath: string): string {
 		'absent'
 	const fingerprint = JSON.stringify({
 		typescript: readVersion('typescript'),
-		nativePreview: readVersion('@typescript/native-preview'),
 		vitePlus: readVersion('vite-plus'),
 	})
 	cachedToolVersionByRoot.set(packageJsonPath, fingerprint)
@@ -560,21 +559,39 @@ function resolvePackageImportsTargets(
 	return found
 }
 
-function barePackageName(specifier: string): string | undefined {
-	if (
-		!specifier ||
-		specifier.startsWith('.') ||
-		specifier.startsWith('#') ||
-		specifier.startsWith('/')
-	) {
+function parseBarePackageSpecifier(
+	specifier: string,
+): { pkgName: string; subpath: string } | undefined {
+	const clean = specifier.split(/[?#]/, 1)[0]!
+	if (!clean || clean.startsWith('.') || clean.startsWith('#') || clean.startsWith('/')) {
 		return undefined
 	}
-	if (specifier.startsWith('node:') || specifier.startsWith('virtual:')) return undefined
-	const parts = specifier.split('/')
-	if (specifier.startsWith('@')) {
-		return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : undefined
+	if (clean.startsWith('node:') || clean.startsWith('virtual:')) return undefined
+	const parts = clean.split('/')
+	if (clean.startsWith('@')) {
+		if (parts.length < 2) return undefined
+		const pkgName = `${parts[0]}/${parts[1]}`
+		const rest = parts.slice(2).join('/')
+		return { pkgName, subpath: rest ? `./${rest}` : '.' }
 	}
-	return parts[0]
+	const pkgName = parts[0]!
+	const rest = parts.slice(1).join('/')
+	return { pkgName, subpath: rest ? `./${rest}` : '.' }
+}
+
+function recordBareSpecifier(
+	target: Map<string, Set<string>>,
+	specifier: string,
+): { pkgName: string; subpath: string } | undefined {
+	const parsed = parseBarePackageSpecifier(specifier)
+	if (!parsed) return undefined
+	let subpaths = target.get(parsed.pkgName)
+	if (!subpaths) {
+		subpaths = new Set<string>()
+		target.set(parsed.pkgName, subpaths)
+	}
+	subpaths.add(parsed.subpath)
+	return parsed
 }
 
 async function hashSourceClosure(
@@ -587,7 +604,7 @@ async function hashSourceClosure(
 	| {
 			sourceSet: Set<string>
 			sourceDigests: Array<[string, string]>
-			barePackages: Set<string>
+			bareSpecifiers: Map<string, Set<string>>
 	  }
 	| undefined
 > {
@@ -595,7 +612,7 @@ async function hashSourceClosure(
 	const resolvedOutDir = resolve(outDir)
 	const visited = new Set<string>(initialFiles)
 	const digests = new Map<string, string>()
-	const barePackages = new Set<string>()
+	const bareSpecifiers = new Map<string, Set<string>>()
 	let frontier = [...initialFiles]
 
 	while (frontier.length > 0) {
@@ -622,8 +639,7 @@ async function hashSourceClosure(
 					if (pkgTargets.length > 0) targets.push(...pkgTargets)
 					else if (tsconfig) targets.push(...resolveTsconfigPathTargets(specifier, tsconfig))
 				} else {
-					const pkgName = barePackageName(specifier)
-					if (pkgName) barePackages.add(pkgName)
+					recordBareSpecifier(bareSpecifiers, specifier)
 					if (tsconfig) targets.push(...resolveTsconfigPathTargets(specifier, tsconfig))
 				}
 				for (const target of targets) {
@@ -645,7 +661,7 @@ async function hashSourceClosure(
 			toPosix(relative(resolvedRoot, filePath)),
 			digest,
 		])
-	return { sourceSet: visited, sourceDigests, barePackages }
+	return { sourceSet: visited, sourceDigests, bareSpecifiers }
 }
 
 function collectAllStringTargets(value: unknown, out: Set<string>): void {
@@ -731,17 +747,78 @@ function resolveConcreteWorkspaceTarget(depDir: string, cleaned: string): string
 	return undefined
 }
 
+function collectSubpathExportTargets(
+	exportsField: unknown,
+	subpaths: readonly string[],
+	activeConditions: ReadonlySet<string>,
+	out: Set<string>,
+): void {
+	if (!exportsField) return
+	if (typeof exportsField === 'string' || Array.isArray(exportsField)) {
+		if (subpaths.includes('.')) {
+			collectConditionalExportTargets(exportsField, activeConditions, out)
+		}
+		return
+	}
+	if (typeof exportsField !== 'object') return
+	const record = exportsField as Record<string, unknown>
+	const keys = Object.keys(record)
+	const hasSubpathKeys = keys.some((key) => key.startsWith('.'))
+	if (!hasSubpathKeys) {
+		if (subpaths.includes('.')) {
+			collectConditionalExportTargets(record, activeConditions, out)
+		}
+		return
+	}
+	const wildcardKeys = keys.filter((key) => key.startsWith('.') && key.includes('*'))
+	for (const subpath of subpaths) {
+		if (Object.hasOwn(record, subpath)) {
+			collectConditionalExportTargets(record[subpath], activeConditions, out)
+			continue
+		}
+		for (const pattern of wildcardKeys) {
+			const starIndex = pattern.indexOf('*')
+			const prefix = pattern.slice(0, starIndex)
+			const suffix = pattern.slice(starIndex + 1)
+			if (
+				subpath.length < prefix.length + suffix.length ||
+				!subpath.startsWith(prefix) ||
+				!subpath.endsWith(suffix)
+			) {
+				continue
+			}
+			const wildcard = subpath.slice(prefix.length, subpath.length - suffix.length)
+			const rawTargets = new Set<string>()
+			collectConditionalExportTargets(record[pattern], activeConditions, rawTargets)
+			for (const target of rawTargets) {
+				out.add(target.replaceAll('*', () => wildcard))
+			}
+		}
+	}
+}
+
 async function hashWorkspacePackageTypes(
 	depDir: string,
 	depPkg: Record<string, unknown>,
 	activeConditions: ReadonlySet<string>,
-): Promise<Array<[string, string]> | undefined> {
+	subpaths: readonly string[],
+): Promise<
+	| {
+			files: Array<[string, string]>
+			bareSpecifiers: Map<string, Set<string>>
+	  }
+	| undefined
+> {
+	const selectedSubpaths = subpaths.length > 0 ? subpaths : ['.']
 	const targets = new Set<string>()
-	collectConditionalExportTargets(depPkg.exports, activeConditions, targets)
-	collectConditionalExportTargets(depPkg.imports, activeConditions, targets)
-	collectAllStringTargets(depPkg.typesVersions, targets)
-	for (const field of ['types', 'typings', 'main', 'module'] as const) {
-		if (typeof depPkg[field] === 'string') targets.add(depPkg[field])
+	collectSubpathExportTargets(depPkg.exports, selectedSubpaths, activeConditions, targets)
+	if (selectedSubpaths.includes('.')) {
+		if (targets.size === 0 || !depPkg.exports) {
+			collectAllStringTargets(depPkg.typesVersions, targets)
+			for (const field of ['types', 'typings', 'main', 'module'] as const) {
+				if (typeof depPkg[field] === 'string') targets.add(depPkg[field])
+			}
+		}
 	}
 
 	const dirModes = new Map<string, 'dts' | 'source'>()
@@ -751,7 +828,7 @@ async function hashWorkspacePackageTypes(
 		if (!cleaned || cleaned.startsWith('..') || cleaned === 'package.json') continue
 		const segments = cleaned.split('/').filter(Boolean)
 		if (segments.length === 0) continue
-		// Resolve concrete file exports directly without readdir() on sibling dist/ subdirs.
+		// Resolve concrete file exports directly without crawling sibling dist/ subdirs.
 		if (!/[*?[]/.test(cleaned)) {
 			const exact = resolveConcreteWorkspaceTarget(depDir, cleaned)
 			if (exact) exactFiles.add(exact)
@@ -771,11 +848,17 @@ async function hashWorkspacePackageTypes(
 		dirModes.set(topDir, existing === 'source' || isTsSource ? 'source' : 'dts')
 	}
 
-	if (exactFiles.size === 0 && dirModes.size === 0 && isDirectoryPath(resolve(depDir, 'dist'))) {
+	if (
+		exactFiles.size === 0 &&
+		dirModes.size === 0 &&
+		!depPkg.exports &&
+		isDirectoryPath(resolve(depDir, 'dist'))
+	) {
 		dirModes.set('dist', 'dts')
 	}
 
 	const hashedFiles = new Map<string, string>()
+	const discoveredBareSpecifiers = new Map<string, Set<string>>()
 	const scanDir = async (subDir: string, mode: 'dts' | 'source'): Promise<boolean> => {
 		const targetDir = resolve(depDir, subDir)
 		if (!isDirectoryPath(targetDir)) return true
@@ -803,13 +886,19 @@ async function hashWorkspacePackageTypes(
 			.sort()
 		const results = await Promise.all(
 			filtered.map(async (file) => ({
+				file,
 				rel: toPosix(relative(depDir, file)),
 				content: await readFile(file).catch((): undefined => undefined),
 			})),
 		)
-		for (const { rel, content } of results) {
+		for (const { file, rel, content } of results) {
 			if (content === undefined) return false
 			hashedFiles.set(rel, sha256(content))
+			if (!file.endsWith('.json') && TS_SOURCE_EXT_RE.test(file)) {
+				for (const specifier of extractSourceImportSpecifiers(file, content.toString('utf8'))) {
+					recordBareSpecifier(discoveredBareSpecifiers, specifier)
+				}
+			}
 		}
 		return true
 	}
@@ -833,13 +922,29 @@ async function hashWorkspacePackageTypes(
 		for (const [rel, digest] of closure.sourceDigests) {
 			hashedFiles.set(rel, digest)
 		}
+		for (const [pkgName, pkgSubpaths] of closure.bareSpecifiers) {
+			let set = discoveredBareSpecifiers.get(pkgName)
+			if (!set) {
+				set = new Set<string>()
+				discoveredBareSpecifiers.set(pkgName, set)
+			}
+			for (const subpath of pkgSubpaths) set.add(subpath)
+		}
 	}
 
-	if (hashedFiles.size === 0 && !dirModes.has('src') && isDirectoryPath(resolve(depDir, 'src'))) {
+	if (
+		hashedFiles.size === 0 &&
+		!depPkg.exports &&
+		!dirModes.has('src') &&
+		isDirectoryPath(resolve(depDir, 'src'))
+	) {
 		if (!(await scanDir('src', 'source'))) return undefined
 	}
 
-	return [...hashedFiles.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+	return {
+		files: [...hashedFiles.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+		bareSpecifiers: discoveredBareSpecifiers,
+	}
 }
 
 function resolveDependencyPackageJson(
@@ -1023,7 +1128,8 @@ async function collectDependencyFingerprint(
 	rootPackageJsonPath: string,
 	rootPkg: Record<string, unknown>,
 	activeConditions: ReadonlySet<string>,
-	referencedDevPackages?: ReadonlySet<string>,
+	referencedDevPackages: ReadonlySet<string>,
+	initialBareSpecifiers: ReadonlyMap<string, ReadonlySet<string>>,
 ): Promise<Array<unknown> | undefined> {
 	const visitedRealPkgPaths = new Set<string>()
 	try {
@@ -1032,14 +1138,80 @@ async function collectDependencyFingerprint(
 		// Root package.json was already read; continue without realpath dedup for root.
 	}
 
+	const importedSubpaths = new Map<string, Set<string>>()
+	const mergeSpecifiers = (source: ReadonlyMap<string, ReadonlySet<string>>): void => {
+		for (const [pkgName, subpaths] of source) {
+			let set = importedSubpaths.get(pkgName)
+			if (!set) {
+				set = new Set<string>()
+				importedSubpaths.set(pkgName, set)
+			}
+			for (const subpath of subpaths) set.add(subpath)
+		}
+	}
+	mergeSpecifiers(initialBareSpecifiers)
+
 	const entries: Array<unknown> = []
+	const workspaceStateByRealPkgPath = new Map<
+		string,
+		{
+			depName: string
+			realPkgPath: string
+			depPkg: Record<string, unknown>
+			hashedSubpaths: Set<string>
+			files: Map<string, string>
+			entryIndex: number
+			pkgDigest: string
+		}
+	>()
+	const workspaceByDepName = new Map<string, Set<string>>()
+	const pendingSubpathWork: Array<{ realPkgPath: string; subpaths: string[] }> = []
+
 	const queue: Array<{
 		ownerPkgJsonPath: string
 		pkg: Record<string, unknown>
 		includeDev: boolean
 	}> = [{ ownerPkgJsonPath: rootPackageJsonPath, pkg: rootPkg, includeDev: true }]
 
-	while (queue.length > 0) {
+	const scheduleNewSubpaths = (discovered: ReadonlyMap<string, ReadonlySet<string>>): void => {
+		mergeSpecifiers(discovered)
+		for (const [pkgName, subpaths] of discovered) {
+			const realPaths = workspaceByDepName.get(pkgName)
+			if (!realPaths) continue
+			for (const realPkgPath of realPaths) {
+				const state = workspaceStateByRealPkgPath.get(realPkgPath)
+				if (!state) continue
+				const missing = [...subpaths].filter((subpath) => !state.hashedSubpaths.has(subpath)).sort()
+				if (missing.length > 0) {
+					for (const subpath of missing) state.hashedSubpaths.add(subpath)
+					pendingSubpathWork.push({ realPkgPath, subpaths: missing })
+				}
+			}
+		}
+	}
+
+	while (queue.length > 0 || pendingSubpathWork.length > 0) {
+		while (pendingSubpathWork.length > 0) {
+			const work = pendingSubpathWork.shift()!
+			const state = workspaceStateByRealPkgPath.get(work.realPkgPath)
+			if (!state) continue
+			const extra = await hashWorkspacePackageTypes(
+				dirname(state.realPkgPath),
+				state.depPkg,
+				activeConditions,
+				work.subpaths,
+			)
+			if (!extra) return undefined
+			for (const [rel, digest] of extra.files) state.files.set(rel, digest)
+			entries[state.entryIndex] = [
+				state.depName,
+				state.realPkgPath,
+				state.pkgDigest,
+				[...state.files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+			]
+			scheduleNewSubpaths(extra.bareSpecifiers)
+		}
+		if (queue.length === 0) break
 		const current = queue.shift()!
 		const depNames = collectDeclaredDependencyNames(
 			current.pkg,
@@ -1087,14 +1259,22 @@ async function collectDependencyFingerprint(
 				} catch {
 					// Keep pkgDigest as change signal.
 				}
+				const initialSubpaths = [...(importedSubpaths.get(depName) ?? ['.'])].sort()
 				const workspaceTypes = await hashWorkspacePackageTypes(
 					dirname(realPkgPath),
 					depPkg,
 					activeConditions,
+					initialSubpaths,
 				)
 				if (workspaceTypes === undefined) return undefined
 				return {
-					entry: [depName, realPkgPath, pkgDigest, workspaceTypes] as unknown,
+					depName,
+					realPkgPath,
+					pkgDigest,
+					depPkg,
+					initialSubpaths,
+					workspaceTypes,
+					entry: [depName, realPkgPath, pkgDigest, workspaceTypes.files] as unknown,
 					next: { ownerPkgJsonPath: realPkgPath, pkg: depPkg, includeDev: false },
 				}
 			}),
@@ -1102,8 +1282,28 @@ async function collectDependencyFingerprint(
 
 		for (const item of inspected) {
 			if (item === undefined) return undefined
+			const entryIndex = entries.length
 			entries.push(item.entry)
-			if (item.next) queue.push(item.next)
+			if (item.next) {
+				const files = new Map<string, string>(item.workspaceTypes.files)
+				workspaceStateByRealPkgPath.set(item.realPkgPath, {
+					depName: item.depName,
+					realPkgPath: item.realPkgPath,
+					depPkg: item.depPkg,
+					hashedSubpaths: new Set(item.initialSubpaths),
+					files,
+					entryIndex,
+					pkgDigest: item.pkgDigest,
+				})
+				let known = workspaceByDepName.get(item.depName)
+				if (!known) {
+					known = new Set<string>()
+					workspaceByDepName.set(item.depName, known)
+				}
+				known.add(item.realPkgPath)
+				scheduleNewSubpaths(item.workspaceTypes.bareSpecifiers)
+				queue.push(item.next)
+			}
 		}
 	}
 
@@ -1207,14 +1407,11 @@ async function isCacheableBuild(
 	const dtsOption = extractSerializableDtsOptions(resolved.dts)
 	if (!dtsOption.ok) return { ok: false }
 
-	const legacy = resolved as Record<string, unknown>
 	const serializableDeps =
 		rawDeps !== undefined && isPlainSerializable(rawDeps) ? rawDeps : resolved.deps
 	const optionsPayload = {
 		dts: dtsOption.value,
 		deps: serializableDeps,
-		noExternal: legacy.noExternal,
-		external: legacy.external,
 		alias: resolved.alias,
 		unbundle: resolved.unbundle,
 		fixedExtension: resolved.fixedExtension,
@@ -1348,7 +1545,7 @@ export async function preparePluginDtsCache(
 		collectAmbientTypesFingerprint(root, tsconfig),
 	])
 	if (!sourceClosure) return undefined
-	const referencedDevPackages = new Set(sourceClosure.barePackages)
+	const referencedDevPackages = new Set(sourceClosure.bareSpecifiers.keys())
 	if (Array.isArray(tsconfig.compilerOptions.types)) {
 		for (const item of tsconfig.compilerOptions.types) {
 			if (typeof item === 'string') {
@@ -1363,6 +1560,7 @@ export async function preparePluginDtsCache(
 		pkg,
 		activeConditions,
 		referencedDevPackages,
+		sourceClosure.bareSpecifiers,
 	)
 	if (!dependencyFingerprint) return undefined
 	const { sourceSet, sourceDigests } = sourceClosure

@@ -5,10 +5,10 @@ export default defineConfig({
 	run: {
 		tasks: repositoryTasks({
 			compile: {
-				command: 'node scripts/verify-shell.mjs',
-				dependsOn: ['compile-lib'],
+				command: 'node ../../scripts/pack.mjs && node scripts/verify-shell.mjs',
+				dependsOn: ['compile-web', { task: 'compile', from: ['dependencies', 'peerDependencies'] }],
 				cache: {
-					output: [],
+					output: ['dist/**'],
 				},
 			},
 			'prepare-i18n': {
@@ -24,11 +24,25 @@ export default defineConfig({
 					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
 				],
 			},
-			'check-tests': 'vp test run && vp test run --config shell/vitest.config.ts',
+			'check-tests': 'vp test run',
 			'check-native': {
 				command: 'node ../../scripts/check-worksplit-native.mjs .',
 				dependsOn: ['@worksplit/react#compile'],
-				cache: false,
+				cache: {
+					output: [],
+					input: [
+						{ auto: false },
+						'package.json',
+						{ pattern: 'scripts/check-worksplit-native.mjs', base: 'workspace' },
+						{
+							pattern: 'vendor/split-like-vscode/packages/react/native-dependencies/**',
+							base: 'workspace',
+						},
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+						{ pattern: 'patches/**', base: 'workspace' },
+						{ pattern: 'vendor/split-like-vscode/patches/**', base: 'workspace' },
+					],
+				},
 			},
 			'compile-web': {
 				command: 'vp build --config vite.shell.config.ts',
@@ -40,10 +54,35 @@ export default defineConfig({
 					'@worksplit/react#compile',
 					'valibot-form#compile',
 				],
-			},
-			'compile-lib': {
-				command: 'node ../../scripts/pack.mjs',
-				dependsOn: ['compile-web'],
+				cache: {
+					output: ['public/**'],
+					input: [
+						{ auto: false },
+						'shell/**',
+						'!shell/tests/**',
+						'src/**',
+						'messages/**',
+						'project.inlang/**',
+						'.pluxel/i18n/**',
+						'vite.shell.config.ts',
+						'package.json',
+						'tsconfig.json',
+						{
+							pattern: 'packages/{core,host,services,rolldown,valibot-form}/dist/**',
+							base: 'workspace',
+						},
+						{
+							pattern: 'packages/{core,host,services,rolldown,valibot-form}/src/**',
+							base: 'workspace',
+						},
+						{
+							pattern: 'vendor/split-like-vscode/packages/{react,split-view}/dist/**',
+							base: 'workspace',
+						},
+						{ pattern: 'pnpm-lock.yaml', base: 'workspace' },
+					],
+					env: ['PLUXEL_WORKBENCH_SOURCEMAP'],
+				},
 			},
 		}),
 	},
