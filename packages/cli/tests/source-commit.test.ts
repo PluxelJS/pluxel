@@ -44,11 +44,14 @@ function git(root: string, ...args: string[]) {
 function repository() {
 	const root = directory()
 	git(root, 'init', '-q')
+	configureRepository(root)
+	return root
+}
+function configureRepository(root: string) {
 	git(root, 'config', 'user.name', 'Fixture')
 	git(root, 'config', 'user.email', 'fixture@example.test')
 	git(root, 'config', 'commit.gpgSign', 'false')
 	git(root, 'config', 'core.hooksPath', '.git/hooks')
-	return root
 }
 
 it('reads staged installation blobs in a nested app and materializes a local directory on demand', () => {
@@ -208,6 +211,7 @@ it('materializes and index-checks workspace packages and patches inside a staged
 		{ encoding: 'utf8' },
 	)
 	const subCheckout = join(app, 'vendor/lib')
+	configureRepository(subCheckout)
 	write(app, 'package.json', '{"name":"consumer"}')
 	write(app, 'pnpm-workspace.yaml', 'packages:\n  - vendor/lib/packages/*\n')
 	write(app, '.pnpmfile.cjs', archivePnpmfileContents())
