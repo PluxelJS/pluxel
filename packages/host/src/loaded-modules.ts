@@ -51,6 +51,29 @@ export function readLoadedPluginModule(
 	return owners.get(plugin)
 }
 
+type ViteAssembly = Readonly<{
+	assemble: (
+		plugins: readonly PluginConstructor[],
+		...args: Parameters<NodeApplication>
+	) => ReturnType<NodeApplication>
+	plugins: readonly PluginConstructor[]
+}>
+const assemblies = new WeakMap<NodeApplication, ViteAssembly>()
+
+/** Generated development entries bind the selected constructors to an independent factory. */
+export function bindViteApplication(
+	assemble: ViteAssembly['assemble'],
+	plugins: readonly PluginConstructor[],
+): NodeApplication {
+	const factory = assemble.bind(undefined, Object.freeze(plugins))
+	assemblies.set(factory, { assemble, plugins })
+	return factory
+}
+
+export function readViteAssembly(factory: NodeApplication): ViteAssembly | undefined {
+	return assemblies.get(factory)
+}
+
 type LoadedApplication = {
 	module: string
 	controlManifest?: string

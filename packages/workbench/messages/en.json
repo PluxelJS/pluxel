@@ -646,7 +646,7 @@
 			"nativeUpdate": "Adopted on next process start",
 			"hostReload": "Host reload",
 			"viteFixed": "Vite fixed plugin",
-			"viteFixedUpdate": "Rebuilds host when app or fixed plugins change",
+			"viteFixedUpdate": "Rebuilds the host when this plugin or the application setup changes",
 			"defHmr": "Definition HMR",
 			"viteSource": "Vite source plugin",
 			"viteSourceUpdate": "Vite module graph hot update",

@@ -1,3 +1,4 @@
+import { applicationModules } from './application'
 import { isBuiltin } from 'node:module'
 import { dirname, resolve } from 'pathe'
 import picomatch from 'picomatch'
@@ -63,10 +64,11 @@ export function pluxelVite(options: PluxelViteOptions = {}): Plugin[] {
 export function createHostVitePipeline(
 	options: Pick<PluxelViteOptions, 'root' | 'sourceSpaces'> & {
 		environment: string
+		applicationEntry?: () => string | undefined
 		watchParaglideInputs?: HostSourceOptions['watchParaglideInputs']
 	},
 ): HostVitePipeline {
-	const { environment, watchParaglideInputs, ...source } = options
+	const { environment, applicationEntry, watchParaglideInputs, ...source } = options
 	let collector: PluginSemanticsCollector | undefined
 	const { plugins, paraglide } = createSourcePipeline(
 		{ ...source, environments: [environment] },
@@ -78,6 +80,11 @@ export function createHostVitePipeline(
 			},
 		},
 	)
+	if (applicationEntry)
+		plugins.push({
+			...applicationModules(applicationEntry),
+			applyToEnvironment: (env) => env.name === environment,
+		})
 	return Object.freeze({
 		plugins: Object.freeze(plugins),
 		paraglide,

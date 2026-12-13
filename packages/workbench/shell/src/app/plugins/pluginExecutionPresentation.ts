@@ -135,7 +135,7 @@ export function describePluginExecution(
 		}
 		case 'vite': {
 			const art = artifactLabel(execution.artifact.kind, locale)
-			return execution.origin === 'fixed'
+			return execution.update.kind === 'host-reload'
 				? {
 						badgeLabel: m['plugin.exec.hostReload']({}, opts),
 						badgeTone: 'orange',
@@ -147,12 +147,15 @@ export function describePluginExecution(
 				: {
 						badgeLabel: m['plugin.exec.defHmr']({}, opts),
 						badgeTone: 'blue',
-						currentLabel: m['plugin.exec.viteSource']({}, opts),
+						currentLabel:
+							execution.origin === 'fixed'
+								? m['plugin.exec.viteFixed']({}, opts)
+								: m['plugin.exec.viteSource']({}, opts),
 						artifactLabel: art,
 						updateLabel: m['plugin.exec.viteSourceUpdate']({}, opts),
 						searchTerms: [
 							'vite',
-							'source',
+							execution.origin,
 							execution.artifact.kind,
 							'definition-hmr',
 							'hmr',

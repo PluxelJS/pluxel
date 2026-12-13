@@ -496,8 +496,40 @@ try {
 			assert.deepEqual(status?.recentUpdate, previous.recentUpdate)
 		}
 	} finally {
-		await publishSource(pluginPath, originalSourcePlugin)
+		await invokeHotUpdate(routePlugin, pluginPath, () =>
+			publishSource(pluginPath, originalSourcePlugin),
+		)
 	}
+
+	// A direct selector keeps the Elysia service alive while the plugin's routes change.
+	const direct = `
+import { defineHostApplication, plugin } from '@pluxel/host'
+import { elysia } from '@pluxel/services/elysia'
+import { ConfiguredPlugin } from '@fixture/vite-static'
+export default defineHostApplication((startup) => ({
+  plugins: [plugin(ConfiguredPlugin, { autoStart: true })],
+  services: [elysia()],
+  prepare({ host }) { startup.bindings.capture(host) },
+}))
+`
+	await invokeHotUpdate(routePlugin, entryPath, () => publishSource(entryPath, direct))
+	const retainedHost = currentHost()
+	const runtime = retainedHost.ctx.service(ElysiaRuntime)
+	const live = await openWebSocket(`${runtimeUrl.replace(/^http/, 'ws')}/configured/socket`)
+	sockets.push(live.socket)
+	assert.equal(await live.nextMessage(), 'v4')
+	await invokeHotUpdate(routePlugin, pluginPath, () =>
+		publishSource(pluginPath, staticPluginSource('v5').replaceAll('/configured/', '/updated/')),
+	)
+	assert.equal(currentHost(), retainedHost)
+	assert.equal(currentHost().ctx.service(ElysiaRuntime), runtime)
+	assert.deepEqual(await live.closed, { code: 1012, reason: 'Service Restart' })
+	const oldRoute = await fetch(`${runtimeUrl}/configured/version`)
+	assert.equal(oldRoute.status, 404)
+	assert.equal(await fetch(`${runtimeUrl}/updated/version`).then((r) => r.text()), 'v5')
+	const next = await openWebSocket(`${runtimeUrl.replace(/^http/, 'ws')}/updated/socket`)
+	sockets.push(next.socket)
+	assert.equal(await next.nextMessage(), 'v5')
 } finally {
 	for (const socket of sockets) {
 		if (socket.readyState === WebSocket.OPEN) socket.close()

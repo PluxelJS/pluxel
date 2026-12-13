@@ -401,6 +401,21 @@ export function declaredNodeInputs(
 	return bindingStates.get(options)?.bound.get(pluginNodeIndexKey(owner))
 }
 
+/** External values are decoded against the schema at startup, including on forks. */
+export function hasBoundConfig(
+	options: ResolvedHostConfigOptions,
+	plugin: PluginConstructor,
+): boolean {
+	const state = bindingStates.get(options)
+	if (!state) return false
+	const key = pluginDefinitionIndexKey(plugin.address())
+	return state.nodes.some(({ owner }) => {
+		if (pluginDefinitionIndexKey(owner.definition) !== key) return false
+		const input = state.bound.get(pluginNodeIndexKey(owner))
+		return !!input && (input.sources.length > 0 || input.secrets.length > 0)
+	})
+}
+
 export function privateVaultInputs(
 	options: ResolvedHostConfigOptions,
 ): readonly VaultBindingRecord[] {

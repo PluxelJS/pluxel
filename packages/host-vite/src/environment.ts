@@ -190,9 +190,10 @@ export function invalidateHostModule(server: ViteDevServer, file: string): numbe
 		const current = queue.shift()!
 		if (seen.has(current.id)) continue
 		seen.add(current.id)
+		// Vite retains reverse edges after clearing a previous evaluation’s imports.
 		for (const importer of current.importers) {
 			const importerModule = runner.evaluatedModules.getModuleById(importer)
-			if (importerModule) queue.push(importerModule)
+			if (importerModule?.imports.has(current.id)) queue.push(importerModule)
 		}
 		runner.evaluatedModules.invalidateModule(current)
 		invalidated++

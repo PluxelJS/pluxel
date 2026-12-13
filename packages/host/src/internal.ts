@@ -101,8 +101,11 @@ export {
 	loadLoadedApplicationServiceControls,
 	recordLoadedPluginModule,
 	recordLoadedHostApplication,
+	bindViteApplication,
+	readViteAssembly,
 	readLoadedHostApplicationModule,
 } from './loaded-modules'
+export { hasBoundConfig } from './input-bindings'
 export { startHostApplication } from './application-start'
 
 export { setServiceControlMaterial, type ServiceControlMaterial } from './service-control'

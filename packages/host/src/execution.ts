@@ -28,7 +28,7 @@ export type PluginExecutionSnapshot =
 			kind: 'vite'
 			origin: 'fixed'
 			artifact: Readonly<{ kind: 'source-module' | 'built-module' }>
-			update: Readonly<{ kind: 'host-reload' }>
+			update: Readonly<{ kind: 'host-reload' | 'definition-hmr' }>
 	  }>
 	| Readonly<{
 			kind: 'vite'
@@ -230,14 +230,17 @@ export function clonePluginExecutionSnapshot(
 			: artifact === 'source-module' || artifact === 'built-module',
 		label,
 	)
-	const expected =
-		kind === 'native' ? 'next-start' : origin === 'fixed' ? 'host-reload' : 'definition-hmr'
-	assertCombination(update.kind === expected, label)
+	assertCombination(
+		kind === 'native'
+			? update.kind === 'next-start'
+			: update.kind === 'definition-hmr' || (origin === 'fixed' && update.kind === 'host-reload'),
+		label,
+	)
 	return Object.freeze({
 		kind,
 		origin,
 		artifact: Object.freeze({ kind: artifact }),
-		update: Object.freeze({ kind: expected }),
+		update: Object.freeze({ kind: update.kind }),
 	}) as PluginExecutionSnapshot
 }
 

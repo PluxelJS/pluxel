@@ -637,7 +637,7 @@
 			"nativeUpdate": "新进程启动时接纳发布",
 			"hostReload": "宿主重载",
 			"viteFixed": "Vite 固定插件",
-			"viteFixedUpdate": "应用及固定插件变化时重建宿主",
+			"viteFixedUpdate": "应用装配或此插件变化时重建宿主",
 			"defHmr": "定义 HMR",
 			"viteSource": "Vite 来源插件",
 			"viteSourceUpdate": "Vite 模块依赖图更新",

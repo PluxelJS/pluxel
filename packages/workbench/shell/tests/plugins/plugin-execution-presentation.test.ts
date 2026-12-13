@@ -108,7 +108,19 @@ describe('plugin execution presentation', () => {
 		expect(describePluginExecution(execution).badgeLabel).toBe(badge)
 	})
 
-	it('describes fixed Vite plugins as complete Host replacements', () => {
+	it('distinguishes the origin of fixed plugins from their update policy', () => {
+		expect(
+			describePluginExecution({
+				kind: 'vite',
+				origin: 'fixed',
+				artifact: { kind: 'source-module' },
+				update: { kind: 'definition-hmr' },
+			}),
+		).toMatchObject({
+			badgeLabel: '定义 HMR',
+			currentLabel: 'Vite 固定插件',
+			searchTerms: expect.arrayContaining(['definition-hmr', 'fixed']),
+		})
 		expect(
 			describePluginExecution({
 				kind: 'vite',
@@ -120,7 +132,7 @@ describe('plugin execution presentation', () => {
 			badgeLabel: '宿主重载',
 			badgeTone: 'orange',
 			artifactLabel: '构建模块',
-			updateLabel: '应用及固定插件变化时重建宿主',
+			updateLabel: '应用装配或此插件变化时重建宿主',
 			searchTerms: expect.arrayContaining(['host-reload', '宿主重载', 'vite', 'fixed']),
 		})
 	})

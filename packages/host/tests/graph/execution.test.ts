@@ -21,6 +21,7 @@ const validExecutions = [
 	},
 	...(['source-module', 'built-module'] as const).flatMap((kind) => [
 		{ kind: 'vite', origin: 'fixed', artifact: { kind }, update: { kind: 'host-reload' } },
+		{ kind: 'vite', origin: 'fixed', artifact: { kind }, update: { kind: 'definition-hmr' } },
 		{ kind: 'vite', origin: 'source', artifact: { kind }, update: { kind: 'definition-hmr' } },
 	]),
 	UNREPORTED_PLUGIN_EXECUTION,
@@ -66,9 +67,15 @@ describe('Plugin execution snapshots', () => {
 		},
 		{
 			kind: 'vite',
-			origin: 'fixed',
+			origin: 'source',
 			artifact: { kind: 'built-module' },
-			update: { kind: 'definition-hmr' },
+			update: { kind: 'host-reload' },
+		},
+		{
+			kind: 'vite',
+			origin: 'fixed',
+			artifact: { kind: 'source-module' },
+			update: { kind: 'next-start' },
 		},
 		{
 			kind: 'vite',

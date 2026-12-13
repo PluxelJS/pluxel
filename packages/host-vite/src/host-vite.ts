@@ -1,4 +1,8 @@
-import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
+import {
+	pluginDefinitionAddressEqual,
+	pluginDefinitionIndexKey,
+	type PluginConstructor,
+} from '@pluxel/core'
 import { hostViteProfile, type HostViteProfile } from './profile'
 import { installHostViteShutdown } from './internal/host-session'
 import { createHostDependencyWatch } from './dependency-watch'
@@ -21,6 +25,7 @@ import {
 import {
 	createResolvedHost,
 	hasControlConsumerService,
+	hasBoundConfig,
 	installHostControlPreparation,
 	loadNativeHostServiceControls,
 	installPluginSources,
@@ -30,6 +35,7 @@ import {
 	readLoadedPluginModule,
 	resolveNativeImport,
 	readLoadedHostApplicationModule,
+	readViteAssembly,
 	type PluginCatalogProvenance,
 	installHostRecentUpdates,
 	PluginRecentUpdateTracker,
@@ -133,6 +139,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	let translationsWatch: ReturnType<typeof createHostDependencyWatch> | undefined
 	const pipeline = createHostVitePipeline({
 		environment: HOST_VITE_ENVIRONMENT,
+		applicationEntry: () => (profile === 'development' ? entry : undefined),
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
 	})
 	const driver = createHostViteDriver({
@@ -472,17 +479,19 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						'[host-vite] Application must default-export defineHostApplication(factory)',
 					)
 				nextFactory = namespace.default as NodeApplication
-				// Source-only changes reuse this Host's startup snapshot and fixed assembly.
-				// A re-evaluated application factory is a new assembly, including its closures.
+				const assembly = readViteAssembly(nextFactory)
+				const reused =
+					active && fixedApplication && applicationFactory
+						? reuseApplication(fixedApplication, applicationFactory, nextFactory)
+						: undefined
 				const declared =
-					active && nextFactory === applicationFactory && fixedApplication
-						? fixedApplication
-						: await resolveHostApplication(nextFactory, {
-								root: server.config.root,
-								mode: profile,
-								env: { ...process.env, NODE_ENV: profile },
-								bindings,
-							})
+					reused ??
+					(await resolveHostApplication(nextFactory, {
+						root: server.config.root,
+						mode: profile,
+						env: { ...process.env, NODE_ENV: profile },
+						bindings,
+					}))
 				nextFixed = declared
 				sourceCandidate = await sources.evaluate({
 					application: declared,
@@ -567,7 +576,12 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 									kind: 'vite',
 									origin: 'fixed',
 									artifact: { kind: artifactKind },
-									update: { kind: 'host-reload' },
+									update: {
+										kind:
+											assembly && !hasBoundConfig(declared.config, plugin)
+												? 'definition-hmr'
+												: 'host-reload',
+									},
 								}
 							: {
 									kind: 'vite',
@@ -585,8 +599,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					}),
 				)
 				nextProvenance = withControlsProvenance(nextBaseProvenance, nextControls)
-				const replace =
-					!active || sourceCandidate.declarationsChanged || nextFactory !== applicationFactory
+				const replace = !reused || sourceCandidate.declarationsChanged
 				if (replace) {
 					replacement = true
 					recentUpdates.updatePhase('application-reload')
@@ -1118,4 +1131,27 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 			},
 		)
 	})
+}
+
+// Reuse validated node inputs only for the exact ordered definition slots.
+function reuseApplication(
+	fixed: ResolvedHostApplication,
+	previous: NodeApplication,
+	next: NodeApplication,
+): ResolvedHostApplication | undefined {
+	if (previous === next) return fixed
+	const assembly = readViteAssembly(next)
+	if (!assembly || assembly.assemble !== readViteAssembly(previous)?.assemble) return undefined
+	const { plugins } = assembly
+	if (plugins.length !== fixed.plugins.length) return undefined
+	for (const [index, plugin] of plugins.entries()) {
+		const original = fixed.plugins[index]!
+		if (plugin === original) continue
+		if (
+			!pluginDefinitionAddressEqual(plugin.address(), original.address()) ||
+			hasBoundConfig(fixed.config, plugin)
+		)
+			return undefined
+	}
+	return Object.freeze({ ...fixed, plugins })
 }

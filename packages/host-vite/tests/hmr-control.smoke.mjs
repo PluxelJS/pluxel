@@ -472,6 +472,142 @@ export default (async (sdk) => {
 	assert.deepEqual(metrics.started, [...previousStarts, 'probe:3', 'probe:3'])
 	assert.equal(repairedTranslation.hmr.pending.files, 0)
 
+	// Same declarations, different constructor. Keep the startup closure and unrelated
+	// generations, including a source plugin under the very same watcher.
+	await control('pause')
+	const fixed = join(root, 'entries/fixed.ts')
+	const setting = join(root, 'setting.ts')
+	const fixedSource = (version) =>
+		"import { name } from '../setting.ts'\n" + plugin('fixed', version) + '\nmetrics.shared = name'
+	await writeFile(fixed, fixedSource(1))
+	await writeFile(setting, "export const name = 'one'")
+	const assembled = `
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Probe as Fixed } from './entries/fixed.ts'
+import { name } from './setting.ts'
+import { metrics } from './metrics.ts'
+metrics.assemblyLoads = (metrics.assemblyLoads ?? 0) + 1
+export default defineHostApplication((startup) => ({
+  name,
+  plugins: [plugin(Fixed, { autoStart: true })],
+  sources: [{ directory: './entries', include: ['*.entry.ts'] }],
+  pluginNodes: ${JSON.stringify([{ definition: { entry: entry('neighbor'), exportName: 'Probe' }, autoStart: true }])},
+  prepare(){ metrics.setting = name; metrics.startup = startup }
+}))
+`
+	await observed(() => writeFile(appFile, assembled))
+	await control('apply')
+	assert.equal(metrics.setting, 'one')
+	const initial = await status()
+	const startup = metrics.startup
+	const unchanged = metrics.stopped.length
+	await observed(() => writeFile(fixed, fixedSource(2)))
+	await control('apply')
+	const afterImplementation = await status()
+	assert.equal(afterImplementation.hostEpoch, initial.hostEpoch)
+	assert.equal(metrics.startup, startup)
+	assert.equal(metrics.assemblyLoads, 1)
+	assert.deepEqual(metrics.stopped.slice(unchanged), ['fixed:1'])
+	assert.equal(metrics.started.at(-1), 'fixed:2')
+
+	await observed(() => writeFile(setting, "export const name = 'two'"))
+	await control('apply')
+	const afterSetting = await status()
+	assert.notEqual(afterSetting.hostEpoch, initial.hostEpoch)
+	assert.equal(metrics.setting, 'two')
+	assert.equal(metrics.assemblyLoads, 2)
+	assert.equal(metrics.shared, 'two')
+	// Vite's runner remembers old importers. Once the assembly drops this dependency,
+	// a change to the remaining edge must only replace the plugin.
+	const independent = assembled.replace(
+		"import { name } from './setting.ts'",
+		"const name = 'fixed'",
+	)
+	await observed(() => writeFile(appFile, independent))
+	await control('apply')
+	const shared = await status()
+	await observed(() => writeFile(setting, "export const name = 'three'"))
+	await control('apply')
+	const detached = await status()
+	assert.equal(detached.hostEpoch, shared.hostEpoch)
+	assert.equal(metrics.shared, 'three')
+	assert.equal(metrics.setting, 'fixed')
+
+	// A new class that fails after admission is still the committed generation.
+	const failedStart = fixedSource(3).replace(
+		'metrics.started.push',
+		"throw Error('init failed'); metrics.started.push",
+	)
+	await observed(() => writeFile(fixed, failedStart))
+	const startFailure = await control('apply')
+	assert.equal(startFailure.application.latestUpdate.outcome, 'applied-with-issues')
+	assert.equal(startFailure.application.latestUpdate.phase, 'lifecycle')
+	const afterFailure = await status()
+	assert.equal(afterFailure.hostEpoch, shared.hostEpoch)
+	assert.equal(metrics.stopped.at(-1), 'fixed:2')
+	await observed(() => writeFile(fixed, fixedSource(4)))
+	await control('apply')
+	assert.equal(metrics.started.at(-1), 'fixed:4')
+
+	// Compensation has to bind the last accepted implementation, even after in-place edits.
+	await observed(() =>
+		writeFile(
+			appFile,
+			assembled.replace('prepare(){', "prepare(){ throw Error('prepare failed');"),
+		),
+	)
+	const brokenAssembly = await controlHmr({ target, action: 'apply' })
+	assert.equal(brokenAssembly.run.state, 'failed')
+	const restored = await status()
+	assert.equal(restored.application.latestUpdate.outcome, 'restored-previous')
+	assert.equal(metrics.started.filter((item) => item === 'fixed:4').length, 2)
+
+	// Once the constructor escapes the selector, even a plugin-only edit must reassemble.
+	const captured = assembled.replace('metrics.setting = name', 'metrics.setting = Fixed')
+	await observed(() => writeFile(appFile, captured))
+	await control('apply')
+	const previous = await status()
+	const oldClass = metrics.setting
+	await observed(() => writeFile(fixed, fixedSource(5)))
+	await control('apply')
+	const afterCapture = await status()
+	assert.notEqual(afterCapture.hostEpoch, previous.hostEpoch)
+	assert.notEqual(metrics.setting, oldClass)
+
+	// A schema change can change the transport of the very same deployment value.
+	await symlink(
+		join(workspace, 'packages/host/node_modules/valibot'),
+		join(root, 'node_modules/valibot'),
+		'dir',
+	)
+	const configured = (type) =>
+		`import * as v from 'valibot'\nconst Config = v.object({ limit: v.optional(v.${type}()) })\n` +
+		fixedSource(6).replace(
+			'async init() {',
+			`private readonly config = this.configs.use(Config)
+		async init() { metrics.limit = this.config.limit`,
+		)
+	const bound = assembled
+		.replace('import { plugin,', 'import { fromEnv, plugin,')
+		.replace(
+			'plugin(Fixed, { autoStart: true',
+			"plugin(Fixed, { config: { limit: fromEnv('PLUXEL_HMR_TEST_LIMIT') }, autoStart: true",
+		)
+	process.env.PLUXEL_HMR_TEST_LIMIT = '3'
+	await observed(() => writeFile(fixed, configured('string')))
+	await control('apply')
+	assert.equal(metrics.started.at(-1), 'fixed:6')
+	await observed(() => writeFile(appFile, bound))
+	await control('apply')
+	const beforeSchema = await status()
+	assert.equal(metrics.limit, '3')
+	await observed(() => writeFile(fixed, configured('number')))
+	await control('apply')
+	const afterSchema = await status()
+	assert.notEqual(afterSchema.hostEpoch, beforeSchema.hostEpoch)
+	assert.equal(metrics.limit, 3)
+	await control('resume')
+
 	closeControl()
 	await server.close()
 	assert.deepEqual([...metrics.stopped].sort(), [...metrics.started].sort())

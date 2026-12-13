@@ -89,11 +89,13 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-hostVite({ entry }) 以唯一 runner 加载 canonical factory，hotUpdate 只向批次调度器提交一次事件。Plugin 依赖精确失效 importer；factory identity 改变则 full-host replacement。来源变化但 factory 不变时复用配置，只提交 catalog transaction。compiled local source-entry 由 modules inventory 证明 owner，不改 identity。
+开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，所有选中的导入只用于插件位置时，入口保留原始静态导入顺序并绑定当前构造器。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有，单独导入装配依赖。工厂通过参数得到本次选中的实现。两次预处理输入须一致，直接编辑应用文件会使两个模块同时失效。间接变化沿实际模块 ID 及当前导入关系传播。混合导入、动态导入、其他位置引用插件类、计算列表等不确定写法保留完整入口。
+
+入口重新求值后，只有装配函数仍为同一对象、定义地址和顺序一致、换代插件没有按 schema 解码的外部配置或凭据时，才沿用启动快照并提交 `updateCatalog`。服务、来源声明或工厂依赖变化时按完整替换处理。每次接纳都保存最近的工厂与实现清单供补偿。生产入口保持原有求值方式。compiled local source-entry 由 modules inventory 证明 owner。
 
 全 Host replacement 先成功求值候选工厂，再因 single-active logging root 停旧 Host。新服务/prepare/start 抛错时先清理失败 Host，再用上次成功 factory/startup 快照创建 fresh compensation Host；成功才报 restored，失败且无 active Host 报 failed/application-reload。start 正常返回的局部 issue 保留新 Host 并逐节点报告。
 
-execution 由执行入口给出闭合合同：native fixed 为 built-module/application-bundle，native source 为 built-module，均 next-start；Vite fixed/source 可 source-module/built-module，对应 host-reload/definition-hmr。未知低层入口整体 unreported；已知路径缺证据是错误。batch scope application/definitions 描述实际更新范围。
+执行来源和更新能力分别报告。原生固定插件使用 built-module 或 application-bundle，原生来源插件使用 built-module，均为 next-start。Vite 提供 source-module 或 built-module。来源插件和可独立替换的固定插件报告 definition-hmr，其余固定插件报告 host-reload。batch scope 的 application 或 definitions 记录本次实际更新范围。
 
 ### 来源发现与资源所有权
 

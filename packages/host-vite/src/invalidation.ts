@@ -31,11 +31,11 @@ export function invalidateHostChangedModules(options: {
 	// The watcher path is the direct update authority. Keep it alongside graph IDs/files because
 	// Vite may index a package-root module through its symlink while semantic transforms use the
 	// physical file (or vice versa).
-	const modules = new Set<string>()
+	const rootsByFile = new Set<string>()
 	const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
 	let retryApplication = recoverMissingImports
 	const enqueue = (file: string): boolean => {
-		modules.add(normalizePath(file))
+		rootsByFile.add(normalizePath(file))
 		const changed = graph.getModulesByFile(file)
 		if (!changed?.size) return false
 		for (const mod of changed) queue.push(mod)
@@ -81,8 +81,6 @@ export function invalidateHostChangedModules(options: {
 		const mod = queue[index]!
 		if (seen.has(mod)) continue
 		seen.add(mod)
-		if (mod.id) modules.add(mod.id)
-		if (mod.file) modules.add(normalizePath(mod.file))
 		if (
 			!reuse ||
 			index < roots ||
@@ -95,18 +93,25 @@ export function invalidateHostChangedModules(options: {
 	// Invalidate the evaluated namespace once per batch, including console importers.
 	const runner = getHostModuleRunner(server)
 	const evaluated: EvaluatedModuleNode[] = []
-	for (const file of modules) {
+	// A direct edit invalidates all queries for a file. Indirect propagation follows
+	// exact module IDs: the catalog and assembly share a file, but not their imports.
+	for (const file of rootsByFile) {
 		for (const module of runner.evaluatedModules.getModulesByFile(file) ?? [])
 			evaluated.push(module)
+	}
+	for (const mod of seen) {
+		const module = mod.id && runner.evaluatedModules.getModuleById(mod.id)
+		if (module) evaluated.push(module)
 	}
 	const visited = new Set<string>()
 	for (let index = 0; index < evaluated.length; index++) {
 		const current = evaluated[index]!
 		if (visited.has(current.id)) continue
 		visited.add(current.id)
+		// Vite retains reverse edges after clearing a previous evaluation’s imports.
 		for (const importer of current.importers) {
 			const module = runner.evaluatedModules.getModuleById(importer)
-			if (module) evaluated.push(module)
+			if (module?.imports.has(current.id)) evaluated.push(module)
 		}
 		runner.evaluatedModules.invalidateModule(current)
 	}
