@@ -15,6 +15,7 @@ import {
 	getPluginGenerationCallerSurface,
 	getPluginGenerationContext,
 	registerPluginGenerationFacade,
+	unregisterPluginGenerationFacade,
 } from './BasePlugin'
 import { CALLER_CONTEXT_BIND } from './symbols'
 import { inheritPinnedPluginInfo } from './context-projection'
@@ -42,6 +43,7 @@ type StableFacadeState<T extends BasePlugin> = {
 	readonly consumer: Context
 	readonly descriptors: PropertyDescriptorResolver
 	readonly methods: Map<PropertyKey, MethodCacheEntry>
+	attachment?: Attachment<T>
 	callPrototype?: object
 }
 
@@ -56,8 +58,14 @@ type CallFacadeState<T extends BasePlugin> = {
 
 type FacadeState<T extends BasePlugin = BasePlugin> = StableFacadeState<T> | CallFacadeState<T>
 
+// Retained receivers and cached methods must reach the provider only through this one link.
+type Attachment<T extends BasePlugin> = {
+	readonly kind: 'attachment'
+	current?: { stable: StableFacadeState<T>; sources: WeakMap<Function, Function> }
+}
+
 const viewsByConsumer = new WeakMap<Context, WeakMap<BasePlugin, BasePlugin>>()
-const facadeStates = new WeakMap<BasePlugin, FacadeState>()
+const facadeStates = new WeakMap<BasePlugin, FacadeState | Attachment<BasePlugin>>()
 
 function retainProviderAdmission<T>(provider: Context, value: T): T {
 	if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
@@ -182,10 +190,30 @@ function readProviderProperty<T extends BasePlugin>(
 	return descriptor.get ? Reflect.apply(descriptor.get, receiver, []) : undefined
 }
 
+function requireAttachment<T extends BasePlugin>(attachment: Attachment<T>) {
+	if (!attachment.current) throw new Error('Plugin owner stopped')
+	return attachment.current
+}
+
+function bindAttachmentMethod<T extends BasePlugin>(attachment: Attachment<T>, source: Function) {
+	// A caller-bound capability can return another method on the next property read.
+	function bound(this: T, ...args: unknown[]) {
+		const { stable, sources } = requireAttachment(attachment)
+		const method = sources.get(bound)!
+		// Nested this.method() shares the active receiver and its admission, even during drain.
+		const receiver = facadeStates.get(this)
+		if (receiver?.kind === 'call' && receiver.active && receiver.stable === stable)
+			return Reflect.apply(method, this, args)
+		return invokeProviderMethod(stable, method, args)
+	}
+	requireAttachment(attachment).sources.set(bound, source)
+	return bound
+}
+
 function requireFacadeState<T extends BasePlugin>(facade: T): FacadeState<T> {
-	const state = facadeStates.get(facade) as FacadeState<T> | undefined
+	const state = facadeStates.get(facade) as FacadeState<T> | Attachment<T> | undefined
 	if (!state) throw new TypeError('[pluxel/core] Invalid Plugin caller facade')
-	return state
+	return state.kind === 'attachment' ? requireAttachment(state).stable : state
 }
 
 function readFacadeProperty<T extends BasePlugin>(
@@ -204,27 +232,28 @@ function readFacadeProperty<T extends BasePlugin>(
 
 	const entry = stable.descriptors.find(property)
 	const descriptor = entry?.descriptor
+	let rawValue: unknown
 	if (state.kind === 'call') {
-		const value = readProviderProperty(state.facade, entry)
-		assertSupportedCallableProperty(stable.target, property, entry, value)
-		return bindCallerCapability(value, stable.consumer)
+		rawValue = readProviderProperty(state.facade, entry)
+	} else if (descriptor && !('value' in descriptor) && descriptor.get) {
+		rawValue = invokeProviderMethod(stable, descriptor.get, [])
+	} else if (descriptor && 'value' in descriptor && typeof descriptor.value === 'function') {
+		assertOwnerInvocationOpen(stable.providerContext)
+		rawValue = descriptor.value
+	} else {
+		rawValue = retainProviderAdmission(
+			stable.providerContext,
+			readProviderProperty(stable.facade, entry),
+		)
 	}
-
-	const rawValue =
-		descriptor && !('value' in descriptor) && descriptor.get
-			? invokeProviderMethod(stable, descriptor.get, [])
-			: descriptor && 'value' in descriptor && typeof descriptor.value === 'function'
-				? (assertOwnerInvocationOpen(stable.providerContext), descriptor.value)
-				: retainProviderAdmission(
-						stable.providerContext,
-						readProviderProperty(stable.facade, entry),
-					)
 	assertSupportedCallableProperty(stable.target, property, entry, rawValue)
 	const value = bindCallerCapability(rawValue, stable.consumer)
-	if (typeof value !== 'function') return value
+	if (typeof value !== 'function' || (state.kind === 'call' && !stable.attachment)) return value
 	const cached = stable.methods.get(property)
 	if (cached?.source === value) return cached.bound
-	const bound = (...args: unknown[]) => invokeProviderMethod(stable, value, args)
+	const bound = stable.attachment
+		? bindAttachmentMethod(stable.attachment, value)
+		: (...args: unknown[]) => invokeProviderMethod(stable, value, args)
 	stable.methods.set(property, { source: value, bound })
 	return bound
 }
@@ -277,11 +306,11 @@ function projectedDescriptor<T extends BasePlugin>(
 }
 
 function compileFacadeShape<T extends BasePlugin>(
-	target: T,
+	prototype: object,
 	descriptors: PropertyDescriptorResolver,
 	properties: readonly PropertyKey[],
 ): T {
-	const facade = Object.create(Object.getPrototypeOf(target)) as T
+	const facade = Object.create(prototype) as T
 	for (const property of properties) {
 		const enumerable = descriptors.find(property)?.descriptor.enumerable ?? false
 		Object.defineProperty(facade, property, projectedDescriptor<T>(property, enumerable))
@@ -292,6 +321,11 @@ function compileFacadeShape<T extends BasePlugin>(
 function finishCall<T extends BasePlugin>(state: CallFacadeState<T>): void {
 	if (!state.active) return
 	state.active = false
+	if (state.stable.attachment) {
+		// An escaped method receiver now delegates to the same revocable view.
+		facadeStates.set(state.facade, state.stable.attachment)
+		unregisterPluginGenerationFacade(state.facade)
+	}
 	try {
 		releaseOwnerInvocation(state.admission)
 	} finally {
@@ -379,14 +413,54 @@ export function createCallerGenerationView<T extends BasePlugin>(
 	const cached = byProvider.get(provider)
 	if (cached) return cached as T
 
+	const stable = createStableFacade(provider, consumer, Object.getPrototypeOf(provider))
+	facadeStates.set(stable.facade, stable)
+	byProvider.set(provider, stable.facade)
+	return stable.facade
+}
+
+export function createAttachmentGenerationView(
+	provider: BasePlugin,
+	consumer: Context,
+): { provider: BasePlugin; revoke(): void } {
+	assertConsumerInvocationOpen(consumer)
+	// Non-extensible views cannot change prototype. Only the inherited link is revocable,
+	// keeping instanceof and constructor intact while projected reads remain ordinary accessors.
+	const prototype = Proxy.revocable(
+		Object.preventExtensions(Object.create(Object.getPrototypeOf(provider))),
+		{},
+	)
+	const stable = createStableFacade(provider, consumer, prototype.proxy)
+	const attachment: Attachment<BasePlugin> = {
+		kind: 'attachment',
+		current: { stable, sources: new WeakMap() },
+	}
+	stable.attachment = attachment
+	facadeStates.set(stable.facade, attachment)
+	return {
+		provider: stable.facade,
+		revoke() {
+			attachment.current = undefined
+			unregisterPluginGenerationFacade(stable.facade)
+			prototype.revoke()
+		},
+	}
+}
+
+function createStableFacade<T extends BasePlugin>(
+	provider: T,
+	consumer: Context,
+	prototype: object,
+): StableFacadeState<T> {
 	const providerContext = getPluginGenerationContext(provider)
 	const descriptors = new PropertyDescriptorResolver(provider)
-	const facade = compileFacadeShape(
-		provider,
+	const facade = compileFacadeShape<T>(
+		prototype,
 		descriptors,
 		getPluginGenerationCallerSurface(provider),
 	)
-	const state: StableFacadeState<T> = {
+	registerPluginGenerationFacade(facade, provider)
+	return {
 		kind: 'stable',
 		target: provider,
 		facade,
@@ -395,8 +469,4 @@ export function createCallerGenerationView<T extends BasePlugin>(
 		descriptors,
 		methods: new Map(),
 	}
-	facadeStates.set(facade, state)
-	registerPluginGenerationFacade(facade, provider)
-	byProvider.set(provider, facade)
-	return facade
 }

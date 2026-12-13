@@ -61,7 +61,7 @@ export type PluginRequirementResolver = (
 	consumer: Context,
 ) => BasePlugin
 
-const instanceState = new WeakMap<BasePlugin, PluginGenerationState>()
+const instanceState = new WeakMap<BasePlugin, PluginGenerationState | undefined>()
 const callerSurfaceByInstance = new WeakMap<BasePlugin, readonly PropertyKey[]>()
 const constructionStack: ConstructionFrame[] = []
 
@@ -291,6 +291,12 @@ export function registerPluginGenerationFacade(facade: BasePlugin, provider: Bas
 	if (instanceState.has(facade))
 		throw new TypeError('[pluxel/core] Plugin facade is already registered')
 	instanceState.set(facade, stateOf(provider))
+}
+
+/** @internal Detach a withdrawn facade from the provider's generation state. */
+export function unregisterPluginGenerationFacade(facade: BasePlugin): void {
+	// One-shot receivers churn this table. Clear the value without repeatedly shrinking it.
+	instanceState.set(facade, undefined)
 }
 
 /** @internal Create the lifecycle adapter for one already-constructed generation. */

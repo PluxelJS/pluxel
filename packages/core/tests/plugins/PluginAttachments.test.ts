@@ -6,7 +6,11 @@ import {
 	PluginPart,
 	type PluginAttachmentContext,
 } from '@pluxel/core'
-import { isPluginGenerationContext, type CorePluginLifecycleHooks } from '@pluxel/core/internal'
+import {
+	CALLER_CONTEXT_BIND,
+	isPluginGenerationContext,
+	type CorePluginLifecycleHooks,
+} from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { expect, it, vi } from 'vitest'
@@ -15,13 +19,31 @@ import { expect, it, vi } from 'vitest'
 class Chat extends BasePlugin {
 	readonly events = this.ctx.events.group((channel) => ({ messages: channel<readonly [string]>() }))
 	readonly messages = this.events.messages
+	readonly actions = {
+		current: () => 1,
+		[CALLER_CONTEXT_BIND]() {
+			return this.current
+		},
+	}
+
+	count = 0
+
+	provideReceiver(capture?: (receiver: Chat) => void) {
+		capture?.(this)
+		return this
+	}
+
+	get receiver() {
+		return this.provideReceiver()
+	}
 
 	caller() {
 		return this.ctx.caller
 	}
 
-	wait(release: Promise<void>) {
-		return release
+	async wait(release: Promise<void>) {
+		await release
+		return this.receiver
 	}
 }
 const ChatRef = definePluginRef<Chat>()
@@ -117,6 +139,65 @@ it('changes registrations on provider arrival, replacement and recovery while re
 	expect(weather.stopped).toBe(true)
 })
 
+it('severs the provider prototype and withdraws retained attachment receivers and cached methods', async () => {
+	await using host = createCoreInternalTestHost()
+	host.add([Chat, Weather])
+	await host.commit()
+	const part = host.require(Weather).first
+	const provider = part.providers[0]!
+	const cached = provider.caller
+	let receiver!: Chat
+	let early!: Chat['caller']
+	const returned = provider.provideReceiver((self) => {
+		receiver = self
+		early = self.caller
+		expect(self.receiver).toBe(self)
+		expect(self.actions).toBe(provider.actions)
+	})
+	expect(returned).toBe(provider)
+	expect(early).toBe(cached)
+	expect(early()).toBe(part.contexts[0])
+	for (const view of [provider, receiver]) {
+		expect(view).toBeInstanceOf(Chat)
+		expect(view.constructor).toBe(Chat)
+		expect(Object.isExtensible(view)).toBe(false)
+		expect(view.caller()).toBe(part.contexts[0])
+		view.count++
+	}
+	expect(host.require(Chat).count).toBe(2)
+	expect(provider.caller).toBe(cached)
+	const late = receiver.caller
+	host.restart(Chat)
+	await host.commit()
+	expect(part.cleanups).toBe(1)
+	expect(host.require(Weather).first).toBe(part)
+	expect(cached).toThrow(/stopped/)
+	expect(early).toThrow(/stopped/)
+	expect(late).toThrow(/stopped/)
+	for (const view of [provider, receiver]) {
+		expect(() => view.ctx).toThrow(/stopped/)
+		expect(() => view.count++).toThrow(/stopped/)
+		expect(() => view.constructor).toThrow(TypeError)
+	}
+	expect(part.providers[1]!.count).toBe(0)
+})
+
+it('keeps the exact method returned by each capability binding until the attachment closes', async () => {
+	await using host = createCoreInternalTestHost()
+	host.add([Chat, Weather])
+	await host.commit()
+	const view = host.require(Weather).first.providers[0]!
+	const first = view.actions as unknown as () => number
+	host.require(Chat).actions.current = () => 2
+	const second = view.actions as unknown as () => number
+	expect(second()).toBe(2)
+	expect(first()).toBe(1)
+	host.remove(Chat)
+	await host.commit()
+	expect(first).toThrow(/stopped/)
+	expect(second).toThrow(/stopped/)
+})
+
 it('observes the concrete default node while an independent provider fork keeps running', async () => {
 	await using host = createCoreInternalTestHost()
 	const fork = host.fork(Chat, 'other')
@@ -171,7 +252,7 @@ it('cancels incoming work and drains outgoing calls before unregistering from a 
 	} finally {
 		lease.dispose()
 		release.resolve()
-		await outgoing
+		expect(await outgoing).toBe(part.providers[0])
 		await stopping
 	}
 	expect(part.cleanups).toBe(1)
@@ -270,6 +351,54 @@ it('rejects a dynamic optional lookup with no lowered restart edge', async () =>
 		{ kind: 'start_failed', message: expect.stringContaining('lowered declaration') },
 	])
 })
+
+@Plugin()
+class BlockingRegistration extends BasePlugin {
+	readonly release = Promise.withResolvers<void>()
+	readonly finished = Promise.withResolvers<void>()
+	provider?: Chat
+
+	protected override init() {
+		this.plugins.attachTo(ChatRef, (chat, ctx) => {
+			this.provider = chat
+			return async () => {
+				await this.release.promise
+				expect(chat.caller()).toBe(ctx)
+				this.finished.resolve()
+			}
+		})
+	}
+}
+
+it.each([Chat, BlockingRegistration])(
+	'prevents overlapping registrations when %s is replaced during a slow attachment drain',
+	async (endpoint) => {
+		await using host = createCoreInternalTestHost({ execution: { drainTimeoutMs: 25 } })
+		host.add([Chat, BlockingRegistration])
+		await host.commit()
+		const first = host.require(BlockingRegistration)
+		const previous = first.provider!
+		try {
+			host.restart(endpoint)
+			const { lifecycleReport } = await host.commitAllowFail()
+			expect(lifecycleReport.issues.map((issue) => issue.kind)).toEqual([
+				'drain_failed',
+				'attachment_setup_failed',
+			])
+			expect(host.require(BlockingRegistration).provider).toBe(
+				endpoint === Chat ? previous : undefined,
+			)
+		} finally {
+			first.release.resolve()
+			host.require(BlockingRegistration).release.resolve()
+			await first.finished.promise
+		}
+		await vi.waitFor(() => expect(() => previous.caller()).toThrow(/stopped/))
+		host.restart(Chat)
+		await host.commit()
+		expect(host.require(BlockingRegistration).provider).toBeInstanceOf(Chat)
+	},
+)
 
 let unblock: Promise<void>
 @Plugin()

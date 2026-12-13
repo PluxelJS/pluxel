@@ -15,11 +15,12 @@ import {
 	getPluginGenerationContext,
 	type PluginCleanup,
 } from '../../composition/BasePlugin'
-import { createCallerGenerationView } from '../../composition/caller-view'
+import { createAttachmentGenerationView } from '../../composition/caller-view'
 import { inheritPinnedPluginInfo, pinContextValue } from '../../composition/context-projection'
 import type { PluginAttachmentContext } from '../../composition/OptionalPluginBindings'
 import {
 	pluginDefinitionIndexKey,
+	pluginDefinitionAddressEqual,
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '../identity'
@@ -63,6 +64,7 @@ function createAttachmentContext(binding: Binding): PluginAttachmentContext {
 export class PluginAttachments {
 	private readonly targets = new Map<string, Set<Binding>>()
 	private readonly pending = new Set<Binding>()
+	private readonly draining = new Set<Binding>()
 
 	constructor(
 		private readonly execution: ResolvedCoreExecutionConfig,
@@ -114,7 +116,7 @@ export class PluginAttachments {
 			const provider = resolve(binding.definition)
 			if (!provider || binding.attempted?.deref() === provider) continue
 			binding.attempted = new WeakRef(provider)
-			if (binding.close) {
+			if (binding.close || this.previousGenerationDraining(binding)) {
 				// The previous generation exceeded its drain deadline. Its registrations still exist.
 				this.failure(
 					this.captureReport(),
@@ -128,10 +130,24 @@ export class PluginAttachments {
 		}
 	}
 
+	private previousGenerationDraining(binding: Binding): boolean {
+		// A replacing consumer has a new Binding, and edits can move the declaration's offset.
+		for (const previous of this.draining) {
+			if (
+				previous.generation !== binding.generation &&
+				previous.generation.pluginInfo!.nodeSlot === binding.generation.pluginInfo!.nodeSlot &&
+				pluginDefinitionAddressEqual(previous.definition, binding.definition)
+			)
+				return true
+		}
+		return false
+	}
+
 	private async open(binding: Binding, provider: BasePlugin): Promise<void> {
 		const ctx = createAttachmentContext(binding)
 		const consumerAttachments = generationAttachmentDrains(binding.generation)
 		const providerAttachments = generationAttachmentDrains(getPluginGenerationContext(provider))
+		let view: ReturnType<typeof createAttachmentGenerationView> | undefined
 		let closing: Promise<void> | undefined
 		let unowned: Exclude<PluginCleanup, void> | undefined
 		const dispose = async (drained: void | Promise<void>, report: ReportFailure) => {
@@ -152,6 +168,8 @@ export class PluginAttachments {
 				this.failure(report, binding, 'cleanup', error)
 			} finally {
 				await closeConsumerInvocations(ctx)
+				view?.revoke()
+				this.draining.delete(binding)
 				consumerAttachments.delete(close)
 				providerAttachments.delete(close)
 				binding.close = undefined
@@ -163,6 +181,7 @@ export class PluginAttachments {
 				let drained: void | Promise<void>
 				const report = this.captureReport()
 				closing = Promise.resolve().then(() => dispose(drained, report))
+				this.draining.add(binding)
 				drained = closeOwnerInvocations(ctx)
 			}
 			return closing
@@ -171,7 +190,8 @@ export class PluginAttachments {
 		consumerAttachments.add(close)
 		providerAttachments.add(close)
 		try {
-			const resource = binding.setup(createCallerGenerationView(provider, ctx), ctx)
+			view = createAttachmentGenerationView(provider, ctx)
+			const resource = binding.setup(view.provider, ctx)
 			if (typeof resource === 'function' || (resource && typeof resource.dispose === 'function')) {
 				unowned = resource
 				if (typeof resource === 'function') ctx.effects.defer(resource)
