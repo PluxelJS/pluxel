@@ -87,8 +87,15 @@ function createHostEnvironment(name: string, config: ResolvedConfig): RunnableDe
 	// Vite exposes a runnable factory, but its class constructor is type-only.
 	// Assemble the policy here before Vite initializes or exposes the environment.
 	environment.fetchModule = async (id, importer, options) => {
-		const resolved = await environment.pluginContainer.resolveId(id, importer)
-		if (resolved && isAbsolute(resolved.id)) {
+		// Vite already resolved filesystem URLs during import analysis. Reuse only
+		// an exact graph hit; format and singleton admission still run for each fetch.
+		const physical = id.startsWith('/@fs/')
+			? environment.moduleGraph.urlToModuleMap.get(id)
+			: undefined
+		const resolved = physical?.id
+			? physical
+			: await environment.pluginContainer.resolveId(id, importer)
+		if (resolved?.id && isAbsolute(resolved.id)) {
 			const file = normalizePath(resolved.id.split(/[?#]/, 1)[0]!)
 			const decision = state.singletonFiles.has(file)
 				? null

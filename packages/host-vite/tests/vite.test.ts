@@ -129,6 +129,55 @@ describe('host-vite Vite plugin stack', () => {
 		)
 	})
 
+	it('reuses Vite canonical filesystem URLs while rechecking their module format', async () => {
+		await using fixture = await createDiskFixture({
+			'web/entry.ts': "export { value } from '../shared.js'",
+			'shared.js': "export const value = { version: 'esm' }",
+			'package.json': '{"type":"commonjs"}',
+		})
+		const entry = fixture.getPath('web/entry.ts')
+		const shared = fixture.getPath('shared.js')
+		const resolutions: string[] = []
+		await withTestViteServer(
+			{
+				root: fixture.getPath('web'),
+				server: { middlewareMode: true, watch: null },
+				plugins: [
+					{
+						name: 'test:resolve',
+						enforce: 'pre',
+						resolveId(source) {
+							if (source.startsWith('/@fs/')) resolutions.push(source)
+							return null
+						},
+					},
+				],
+			},
+			async (server) => {
+				const load = () => importHostModule<{ value: { version: string } }>(server, entry)
+				const first = await load()
+				expect(first.value.version).toBe('esm')
+				const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
+				const url = graph.getModuleById(shared)?.url
+				expect(url).toMatch(/^\/@fs\//)
+				resolutions.length = 0
+				invalidateHostModule(server, entry)
+				const retained = await load()
+				expect(retained.value).toBe(first.value)
+				expect(resolutions).not.toContain(url)
+				await writeFile(shared, "exports.value = {version: 'commonjs'}")
+				invalidateHostChangedModules({
+					server,
+					changes: [{ file: shared, type: 'update', allowMissing: false }],
+					applicationFiles: new Set([entry, shared]),
+					recoverMissingImports: false,
+				})
+				const updated = await load()
+				expect(updated.value.version).toBe('commonjs')
+			},
+		)
+	})
+
 	it('builds a client app using a config that also registers a development Host', async () => {
 		await using fixture = await createDiskFixture({
 			'index.html': '<script type="module" src="/entry.ts"></script>',
