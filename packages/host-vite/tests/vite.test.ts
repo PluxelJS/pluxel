@@ -15,6 +15,7 @@ import {
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 
 import { hostVite, hostViteSingletons } from '../src/index'
+import { invalidateHostChangedModules } from '../src/invalidation'
 import { createHostModuleClassifier } from '../src/host-modules'
 import { PRODUCTION_SESSION_PLUGIN } from '../src/profile'
 import {
@@ -57,6 +58,77 @@ function hostSourcePlugins(packageMode: 'development' | 'distribution' = 'develo
 }
 
 describe('host-vite Vite plugin stack', () => {
+	it('reevaluates static importers without discarding their transforms and always transforms direct roots', async () => {
+		await using fixture = await createDiskFixture({
+			'entry.ts': "import { message } from './middle'; export const value = { message }",
+			'middle.ts': "import { name } from './leaf'; export const message = 'hello ' + name",
+			'leaf.ts': "export const name = 'one'",
+		})
+		const entry = fixture.getPath('entry.ts')
+		const middle = fixture.getPath('middle.ts')
+		const leaf = fixture.getPath('leaf.ts')
+		const files = new Set([entry, middle, leaf])
+		const transforms: string[] = []
+		await withTestViteServer(
+			{
+				root: fixture.path,
+				server: { middlewareMode: true, watch: null },
+				plugins: [
+					...hostSourcePlugins(),
+					{
+						name: 'test:record-transforms',
+						transform(_code, id) {
+							if (files.has(id)) transforms.push(id)
+						},
+					},
+				],
+			},
+			async (server) => {
+				const load = () => importHostModule<{ value: { message: string } }>(server, entry)
+				const update = async (changed: string[], recovery?: 'resolution' | 'candidate') => {
+					transforms.length = 0
+					invalidateHostChangedModules({
+						server,
+						changes: changed.map((file) => ({ file, type: 'update', allowMissing: false })),
+						applicationFiles: files,
+						recoverMissingImports: recovery === 'resolution',
+						recovering: recovery === 'candidate',
+					})
+					const { value } = await load()
+					return value
+				}
+				const { value: initial } = await load()
+				expect(initial.message).toBe('hello one')
+				await writeFile(leaf, "export const name = 'two'")
+				const next = await update([leaf])
+				expect(next.message).toBe('hello two')
+				expect(next).not.toBe(initial)
+				expect(transforms).toEqual([leaf])
+				await writeFile(leaf, "export const name = 'three'")
+				await writeFile(
+					middle,
+					"import { name } from './leaf'; export const message = 'bye ' + name",
+				)
+				expect(await update([leaf, middle])).toEqual({ message: 'bye three' })
+				expect(transforms.sort()).toEqual([middle, leaf].sort())
+				await update([leaf], 'candidate')
+				expect(transforms.sort()).toEqual([...files].sort())
+				await update([leaf], 'resolution')
+				expect(transforms.sort()).toEqual([...files].sort())
+
+				// New source can opt a formerly local module back into cross-file checks.
+				await writeFile(
+					middle,
+					"import { name } from './leaf'; export const message = { configs: name }.configs",
+				)
+				await update([middle])
+				await writeFile(leaf, "export const name = 'four'")
+				expect(await update([leaf])).toEqual({ message: 'four' })
+				expect(transforms.sort()).toEqual([middle, leaf].sort())
+			},
+		)
+	})
+
 	it('builds a client app using a config that also registers a development Host', async () => {
 		await using fixture = await createDiskFixture({
 			'index.html': '<script type="module" src="/entry.ts"></script>',

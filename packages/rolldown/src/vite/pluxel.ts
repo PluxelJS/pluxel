@@ -8,9 +8,11 @@ import { createParaglideViteIntegration, type ParaglideViteUpdates } from '../i1
 import { targetResolvePlugin } from '../targets/resolve-plugin.ts'
 import { normalizePatterns } from '../compiler/ast.ts'
 import { sourceLintPlugin } from '../compiler/source-lint.ts'
+import { mayUseConfigs } from '../compiler/config-declarations.ts'
 import { configSchemaPlugin } from '../compiler/config-schema.ts'
 import {
 	createSemanticsPlugin,
+	semanticHint,
 	type PluginSemanticsCollector,
 	type PluginSemanticsPluginOptions,
 } from '../compiler/semantics.ts'
@@ -254,6 +256,25 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 		host?.onCollector(semantics)
 		const plugins: Plugin[] = [sourceLintPlugin({ include, exclude, lint }) as Plugin]
 		if (target) plugins.unshift(targetResolvePlugin(target) as Plugin)
+		if (host) {
+			// The Host may reuse Vite's propagated transforms only for plain modules.
+			// Declaration and schema lowering can embed facts from other source files.
+			plugins.push({
+				name: 'pluxel:host-transform-policy',
+				transform(code, id) {
+					if (!/\.[cm]?[jt]sx?$/.test(id)) return null
+					return {
+						meta: {
+							pluxelLocalTransform:
+								!semanticHint(code) &&
+								!code.includes('__setPluginDefinition') &&
+								!mayUseConfigs(code) &&
+								!code.includes('CONFIG_SCHEMA'),
+						},
+					}
+				},
+			})
+		}
 		// Control declarations use the preprocessed source, without generated migration arguments.
 		plugins.push(semantics.plugin as Plugin)
 		if (options.database) {

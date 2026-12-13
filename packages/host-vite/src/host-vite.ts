@@ -398,6 +398,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					controls,
 					applicationFiles: recovery.invalidationFiles(files),
 					changedDependencies: await moduleBytes.changed(dependenciesToCheck),
+					recovering: sourceChanges.some(({ file }) => recovery.matches(file)),
 					recoverMissingImports:
 						// An unavailable Host can retain evaluated modules from an attempt whose
 						// compiler facts rolled back. Retry those modules with the repaired one.

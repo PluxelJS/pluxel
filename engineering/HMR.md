@@ -73,6 +73,8 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 `invalidation.ts` 同时失效文件、控制材料记录的使用方与两张模块图中的 importer。普通更新命中当前声明输入且文件在已求值和失败恢复集合之外时，TypeScript 擦除的导入可能没有 Vite 节点。此时重求值所有参与当前声明生成的插件和服务入口及其 importer，保留无关普通模块。推导出的基础返回类型可能已经丢失原导入，单看输出声明会漏掉使用方。后台分析未完成或失败时，上一份索引只维持观察和已知使用方失效。缺失入口、未知依赖或需要重试解析时仍按应用集合恢复。回归见 [control.test.ts](../packages/host-vite/tests/control.test.ts)。
 
+普通源码更新时，直接变动的模块与控制材料指定的入口总是重新转换。Host 编译器在预处理后标记无需跨文件分析的普通模块。若 Vite 已向这类 importer 传播失效，保留 Vite 选定的转换复用方式。声明与配置分析、失败恢复、增删文件及重新发布时发现的依赖变化继续重新转换。ModuleRunner 仍对整个受影响闭包重新求值。回归见 [vite.test.ts](../packages/host-vite/tests/vite.test.ts)。
+
 Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 
 物理分类顺序为 singleton→CJS/native 交 Node→workspace ESM 交 Vite。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，Vite 先解析再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。

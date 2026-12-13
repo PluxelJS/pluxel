@@ -18,6 +18,8 @@ export function invalidateHostChangedModules(options: {
 	controls?: Pick<HostPluginControls, 'owners' | 'declarationRoots'>
 	applicationFiles: ReadonlySet<string>
 	recoverMissingImports: boolean
+	/** A rejected candidate can leave transforms whose semantic facts were rolled back. */
+	recovering?: boolean
 	/** Only old dependencies whose evaluated bytes changed may be evicted. */
 	changedDependencies?: readonly string[]
 }): void {
@@ -66,13 +68,28 @@ export function invalidateHostChangedModules(options: {
 	}
 	for (const file of options.changedDependencies ?? []) enqueue(file)
 
+	// Vite already propagates invalidation to static importers, retaining eligible
+	// transforms. Direct roots still need a hard invalidation even when reached via
+	// another root. The runner below must always reevaluate the entire closure.
+	const roots = queue.length
+	const reuse =
+		!retryApplication &&
+		!options.recovering &&
+		!options.changedDependencies?.length &&
+		changes.every((change) => change.type === 'update' && /\.[cm]?[jt]sx?$/.test(change.file))
 	for (let index = 0; index < queue.length; index++) {
 		const mod = queue[index]!
 		if (seen.has(mod)) continue
 		seen.add(mod)
 		if (mod.id) modules.add(mod.id)
 		if (mod.file) modules.add(normalizePath(mod.file))
-		graph.invalidateModule(mod, invalidatedGraph)
+		if (
+			!reuse ||
+			index < roots ||
+			!invalidatedGraph.has(mod) ||
+			mod.info?.meta.pluxelLocalTransform !== true
+		)
+			graph.invalidateModule(mod, invalidatedGraph)
 		for (const importer of mod.importers ?? []) queue.push(importer)
 	}
 	// Invalidate the evaluated namespace once per batch, including console importers.
