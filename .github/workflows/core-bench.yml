@@ -24,7 +24,7 @@ on:
       - 'mise.toml'
       - '.github/workflows/core-bench.yml'
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize]
   workflow_dispatch:
     inputs:
       base_ref:
@@ -40,17 +40,19 @@ env:
   PLUXEL_BENCH_TOLERANCE: '5'
   PNPM_CONFIG_PM_ON_FAIL: 'ignore'
 
-concurrency:
-  group: core-bench-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
 
 jobs:
   bench:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'bench'
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'bench') ||
+      (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'bench'))
+    concurrency:
+      group: core-bench-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -67,7 +69,7 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.sha }}
+          ref: ${{ env.HEAD_REF }}
 
       - name: Fetch base branch
         if: github.event_name == 'pull_request'

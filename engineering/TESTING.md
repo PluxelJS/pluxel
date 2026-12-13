@@ -99,7 +99,7 @@ Studio 已移至 [Pluxel Lab](https://github.com/PluxelJS/lab)，其测试与原
 
 ### Core 与 Host 配置基准
 
-[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。GitHub Actions 中 `core-bench.yml` 仅在 `main` 推送触及 Core/Context/Host 运行时或基准路径（不含 `vite.config.ts` 与 `pnpm-lock.yaml`）、PR 显式贴上 `bench` 标签或手动 `workflow_dispatch` 时运行。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
+[`scripts/core-bench-compare.sh`](../scripts/core-bench-compare.sh) 用 Node 24 对比指定 base/head 的真实 workload/scenario；workload 变化需新基线，不兼容报告失败。两个 revision 独立 worktree/install，按包内 Pack 配置依次构建 Eventure/Context/Core，避免历史整仓任务加载无关未构建插件。当前未提交内容和制品不参与。GitHub Actions 中 `core-bench.yml` 在 `main` 推送触及 Core/Context/Host 运行时或基准路径（不含 `vite.config.ts` 与 `pnpm-lock.yaml`）时运行，也支持手动 `workflow_dispatch`。为 PR 添加 `bench` 标签会立即运行一次，保留标签期间每次推送都会重新对比，移除标签即可停止后续自动复测。同仓 PR 的结果持续更新到同一条机器人评论。Core 报告单列已超过延迟阈值但采样误差过大的任务，供复测。
 
 同一工作流在两个 revision 构建的 Host 上运行[相同的配置操作](../packages/host/bench/config-persistence.mjs)。小配置和大字段分别保存 2 个和 1,000 个 768 字节字符串，多节点文档将 1,000 个字符串分给 250 个节点。配置来源把数组视为一个叶子，宽对象场景用 1,000 个独立数字字段测量逐字段的来源报告。每个场景启动一个节点并修改一个标量。准备输入时由 Host 写出本版格式，多节点记录一次性填入同一文件。分别计时准备 Host、累计就绪、首次保存并采用、保存后读取配置与来源。随后用新 Host 重开并逐一核对保存输入，YAML 还核对目标字段之外的原文。
 

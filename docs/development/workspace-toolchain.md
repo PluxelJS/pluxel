@@ -79,7 +79,7 @@ VS Code 的 Vitest 扩展按 `.vscode/settings.json` 排除构建产物、临时
 各作业使用独立的 Vite+ 任务缓存分区（`vp-task-v3-<scope>-*`）并各自上传 `ci-task-report-<scope>` 任务耗时与缓存报告；当本作业全部任务均为缓存命中（`0 cache misses`）时跳过重复保存 `vp-task` 缓存。本地仍可用 `vp run workspace:ci` 执行完整等价集合；原生 Typst 及依赖它的应用由本地 `vp run verify` 验收。
 
 - **发布包与脚手架冒烟**（`.github/workflows/release-smoke.yml`）：在 `main` 推送、每日定时、手动触发、PR 贴上 `release-smoke` 标签或修改打包契约文件时运行。先由 `pack-tarballs` 一次性打包 `.release-tarballs` 产物，再由 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行消费 `PLUXEL_RELEASE_TARBALL_DIR` 验证已安装发行包、交付产物与脚手架模板。
-- **Core 与 Host 基准**（`.github/workflows/core-bench.yml`）：在 `main` 推送触及 Core/Context/Host 运行时或基准脚本时自动运行；在 PR 上改为显式贴上 `bench` 标签按需触发，也支持 `workflow_dispatch`。
+- **Core 与 Host 基准**（`.github/workflows/core-bench.yml`）在 `main` 推送触及 Core/Context/Host 运行时或基准脚本时自动运行，也支持 `workflow_dispatch`。为 PR 添加 `bench` 标签会立即运行，保留标签时每次推送都会复测并更新同仓 PR 的基准评论。
 
 文档站通过 `prepare:docs` 准备示例的类型依赖。Vercel 的 Vite+ 安装版本与 `mise.toml`、catalog 保持一致。
 
