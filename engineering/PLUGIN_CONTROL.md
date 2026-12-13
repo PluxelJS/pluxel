@@ -60,6 +60,8 @@ format 4 材料包含 index.mjs、index.d.mts、声明闭包和 manifest.json。
 
 Vite 将 `ModuleRunner`.evaluatedModules 中缓存代码的 source map 原始输入与生成程序逐项比对，防止磁盘 B 声明绑定缓存 A。type-only 依赖加入原 route 反向 owner 索引，经 watcher/driver 失效；材料随候选 provenance 提交，只从 committed catalog 读取。
 
+开发模式在独立 Worker 中分析快照。TS7 同步 API 启动的编译器进程会取消自身的事件循环引用，`close()` 只发送退出信号。Worker 通过本线程的 `child_process` 诊断通道跟踪子进程，等它们触发 `close` 后才回传结果。取消通过 AbortSignal 交给分析和声明发射流程，让它们释放快照、临时目录和子进程。同步分析期间的取消要等下一次让出事件循环，过期结果仍由 revision 检查拦截。
+
 ## typed 配置与实例
 
 `PluginDescriptor<I, O, S>.nodeAddress()` 返回不变关联的 `PluginControlNodeAddress<I, O, S>`。标准工厂深度冻结身份，Core WeakMap 将声明摘要或精确 constructor 绑定到原地址。同 identity 的新版本不覆盖旧证据。SDK 在规范化前固定证据；spread/Object.assign 的 opaque 标记用于诊断副本，JSON/parse 只产生身份，实例访问报 `control_evidence_missing`。

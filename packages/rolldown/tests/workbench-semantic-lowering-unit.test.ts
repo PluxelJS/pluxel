@@ -1053,6 +1053,84 @@ class SemanticPlugin {
 		await expect(revision()).rejects.toThrow('@example/native')
 	})
 
+	it('isolates producer revisions and refreshes shared runtime and type inputs', async () => {
+		const other = parsePluginDefinitionAddress({ entry: owner.entry, exportName: 'OtherPlugin' })
+		const renderer = (name: string) => `
+import { value } from './shared'
+import type { Options } from './options'
+import '@pluxel/workbench/${name}'
+export default function Render(props: Options) { return value + props.count }
+`
+		await using fixture = await createFixture({
+			...fixtureFiles(),
+			'src/shared.ts': 'export const value = 1',
+			'src/options.ts': 'export interface Options { count: number }',
+			'src/one.tsx': renderer('react'),
+			'src/two.tsx': renderer('client'),
+		})
+		const lowering = createWorkbenchSemanticLowering(fixture.path)
+		const id = resolve(fixture.path, 'src/owners.ts')
+		const code = `
+import { Workbench, workbench } from '@pluxel/workbench'
+export const One = workbench.define(import.meta.url, {
+	view: workbench.view({ renderer: './one.tsx', placement: { kind: 'tab' } }),
+})
+export const Two = workbench.define(import.meta.url, {
+	view: workbench.view({ renderer: './two.tsx', placement: { kind: 'tab' } }),
+})
+class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
+class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () => ({})}) } }
+`
+		await writeFile(id, code)
+		await lowering.collect({
+			id,
+			code,
+			ast: parseStandaloneWithLang(code, id)!,
+			owners: [owner, other].map((definition) => ({
+				className: definition.exportName,
+				definition,
+			})),
+			resolve: async () => undefined,
+		})
+		const initial = await lowering.compilations()
+		expect(initial).toHaveLength(2)
+		for (const item of initial) {
+			const key = pluginDefinitionIndexKey(item.plan.definition)
+			expect(await lowering.compilations(new Set([key]))).toEqual([item])
+		}
+
+		const options = resolve(fixture.path, 'src/options.ts')
+		await writeFile(options, 'export interface Options { count: string }')
+		lowering.invalidate(options)
+		const typed = await lowering.compilations()
+		expect(typed).toHaveLength(2)
+		for (const [i, item] of typed.entries()) {
+			expect(item.runtimeRevision).toBe(initial[i]!.runtimeRevision)
+			expect(item.plan.buildRevision).not.toBe(initial[i]!.plan.buildRevision)
+		}
+
+		const shared = resolve(fixture.path, 'src/shared.ts')
+		await writeFile(shared, 'export const value = ;')
+		lowering.invalidate(shared)
+		await expect(lowering.compilations()).rejects.toThrow('cannot verify renderer dependency')
+		await writeFile(shared, 'export const value = 2')
+		lowering.invalidate(shared)
+		const repaired = await lowering.compilations()
+		expect(repaired).toHaveLength(2)
+		for (const [i, item] of repaired.entries()) {
+			expect(item.runtimeRevision).not.toBe(initial[i]!.runtimeRevision)
+		}
+
+		const one = resolve(fixture.path, 'src/one.tsx')
+		await writeFile(one, renderer('react').replace('value +', 'value -'))
+		lowering.invalidate(one)
+		const changed = await lowering.compilations()
+		expect(changed).toHaveLength(2)
+		const index = changed.findIndex((item) => item.plan.definition.exportName === 'SemanticPlugin')
+		expect(changed[index]!.runtimeRevision).not.toBe(repaired[index]!.runtimeRevision)
+		expect(changed[1 - index]).toEqual(repaired[1 - index])
+	})
+
 	it('keeps runtimeRevision stable across backend/type-only edits, tracks query assets, and prunes generated revisions', async () => {
 		const files = fixtureFiles()
 		files['src/backend.ts'] = `

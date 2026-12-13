@@ -18,6 +18,8 @@ HMR 以 definition replacement 切换模块、Core generation、effects 和制�
 
 dev console 直接控制调度器，不经脚本 loader/Host ready/scope；模式跨 Host replacement 保留，随 Vite 关闭释放。状态提供 mode/running/有界 pending/观察与尝试 revision，候选结果由 `application.latestUpdate` 提供。attempted revision 仅代表尝试；脚本遇运行时 pending 报 `hmr_pending`，不越过暂停。用法见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
+`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式下，控制材料分析可以延续到报告完成后。分析结果按 revision 排队发布，更新 catalog 并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
+
 `onUpdateSettled` 订阅路由拥有的同一报告，首次接纳前可用，排空后随 Vite 会话释放。异步 observer 的失败由开发诊断记录，候选事务独立结算。
 
 来源可能先求值最新字节、后收到 SDK 通知。仅普通 update 已对应被接纳入口，且 physical owner/完整 entry/模块及已知依赖摘要均未变时可消费通知；新增/删除/rescan/失败恢复仍重新验证，相同字节不能绕过失败后的重新接纳。
@@ -68,6 +70,8 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 ## Canonical Vite module graph
 
 每 ViteDevServer 的 pluxel environment 只有一个 ModuleRunner/evaluated namespace，应用、fixed/source anchors、脚本和普通 ESM 都从这里求值。默认 SSR/ssrLoadModule 保持独立配置、缓存和寿命，不接 Host conditions/singleton/collector。
+
+`invalidation.ts` 同时失效文件、控制材料记录的使用方与两张模块图中的 importer。普通更新命中当前声明输入且文件在已求值和失败恢复集合之外时，TypeScript 擦除的导入可能没有 Vite 节点。此时重求值所有参与当前声明生成的插件和服务入口及其 importer，保留无关普通模块。推导出的基础返回类型可能已经丢失原导入，单看输出声明会漏掉使用方。后台分析未完成或失败时，上一份索引只维持观察和已知使用方失效。缺失入口、未知依赖或需要重试解析时仍按应用集合恢复。回归见 [control.test.ts](../packages/host-vite/tests/control.test.ts)。
 
 Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 

@@ -6,7 +6,7 @@ export const builtins: Set<string> = new Set(
 	builtinModules.flatMap((name) => [name, `node:${name}`]),
 )
 
-export function collectNodeModuleImports(ast: Program): CollectedImportSpecifier[] {
+export function typeOnlyImportStarts(ast: Program): Set<number> {
 	const erased = new Set<number>()
 	for (const statement of ast.body) {
 		if (
@@ -33,6 +33,11 @@ export function collectNodeModuleImports(ast: Program): CollectedImportSpecifier
 			erased.add(module.source.start)
 		}
 	}
+	return erased
+}
+
+export function collectNodeModuleImports(ast: Program): CollectedImportSpecifier[] {
+	const erased = typeOnlyImportStarts(ast)
 	return collectImportSpecifiers(ast).filter(
 		({ start }) => start === undefined || !erased.has(start),
 	)

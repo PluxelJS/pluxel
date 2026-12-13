@@ -26,6 +26,8 @@ export type HostPluginControls = Readonly<{
 	metadata: ReadonlyMap<string, PluginControlMetadata>
 	dependencies: ReadonlySet<string>
 	owners: ReadonlyMap<string, ReadonlySet<string>>
+	/** Pending and failed analyses retain watch paths, but cannot bound invalidation. */
+	declarationRoots?: ReadonlySet<string>
 	implementations: ReadonlyMap<string, PluginConstructor>
 	serviceMaterial?: ServiceControlMaterial
 }>
@@ -158,21 +160,34 @@ export type PrepareHostPluginControlsOptions =
 			offload?: boolean
 	  }>
 
-const CONTROL_WORKER_BOOTSTRAP = `
+export const CONTROL_WORKER_BOOTSTRAP = `
 const { parentPort, workerData } = require('node:worker_threads');
+const abort = new AbortController();
+parentPort.on('message', () => abort.abort());
+// TS7 unreferences its native process and close() signals it without waiting.
+// Keep this one-shot Worker alive until Node reaps the compiler, including on abort.
+const children = [];
+require('node:diagnostics_channel').subscribe('child_process', ({ process: child }) => {
+	children.push(new Promise(resolve => child.once('close', resolve)));
+});
 (async () => {
+	let reply;
 	try {
 		const { generatePluginControl } = await import(workerData.controlModuleUrl);
-		const result = await generatePluginControl(workerData.input);
-		parentPort.postMessage({ ok: true, result });
+		abort.signal.throwIfAborted();
+		const result = await generatePluginControl({ ...workerData.input, signal: abort.signal });
+		reply = { ok: true, result };
 	} catch (error) {
-		parentPort.postMessage({
+		reply = {
 			ok: false,
 			error: error instanceof Error
 				? { name: error.name, message: error.message, stack: error.stack }
 				: { message: String(error) },
-		});
+		};
 	}
+	await Promise.all(children);
+	parentPort.postMessage(reply);
+	parentPort.close();
 })();
 `
 
@@ -230,10 +245,14 @@ function generatePluginControlOffThread(
 			outcome()
 		}
 		const onAbort = (): void => {
-			finish(() => rejectPromise(signal?.reason ?? new DOMException('Aborted', 'AbortError')))
+			worker.postMessage('abort', [])
 		}
 		signal?.addEventListener('abort', onAbort, { once: true })
 		worker.once('message', (message: ControlWorkerMessage) => {
+			if (signal?.aborted) {
+				finish(() => rejectPromise(signal.reason))
+				return
+			}
 			if (message.ok === true) {
 				finish(() => resolvePromise(message.result))
 				return
@@ -342,8 +361,10 @@ export async function prepareHostPluginControls(
 			)
 		}
 		const owners = new Map<string, Set<string>>()
+		const declarationRoots = new Set<string>()
 		for (const source of allSources) {
 			const owner = normalizePath(source.moduleId)
+			declarationRoots.add(owner)
 			for (const input of generation.definitionInputs[
 				pluginDefinitionIndexKey(source.definition)
 			] ?? []) {
@@ -359,6 +380,7 @@ export async function prepareHostPluginControls(
 			metadata,
 			dependencies,
 			owners,
+			declarationRoots,
 			implementations,
 			...(services.length > 0 ? { serviceMaterial: material } : {}),
 		}

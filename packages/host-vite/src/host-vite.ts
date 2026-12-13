@@ -362,15 +362,12 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			if (sourceChanges.length > 0 || batch.full) {
 				invalidateHostChangedModules({
 					server,
-					changes: [
-						...sourceChanges.map(({ file }) => ({
-							file,
-							reloadDependencies: sources.covers(file),
-						})),
-						...new Set(sourceChanges.flatMap(({ file }) => [...(controls.owners.get(file) ?? [])])),
-					].map((change) =>
-						typeof change === 'string' ? { file: change, reloadDependencies: false } : change,
-					),
+					changes: sourceChanges.map(({ file, type }) => ({
+						file,
+						type,
+						allowMissing: sources.covers(file),
+					})),
+					controls,
 					applicationFiles: recovery.invalidationFiles(files),
 					changedDependencies: await moduleBytes.changed(dependenciesToCheck),
 					recoverMissingImports:
@@ -434,7 +431,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					if (affected.length > 0 || !active) {
 						invalidateHostChangedModules({
 							server,
-							changes: affected.map((file) => ({ file, reloadDependencies: true })),
+							changes: affected.map((file) => ({ file, allowMissing: true })),
 							applicationFiles: recovery.invalidationFiles(files),
 							recoverMissingImports: !active,
 						})

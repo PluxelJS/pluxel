@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { Worker } from 'node:worker_threads'
 import { pluginDefinitionIndexKey, type PluginConstructor } from '@pluxel/core'
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
 import {
+	CONTROL_WORKER_BOOTSTRAP,
 	captureHostPluginControlInputs,
 	emptyHostPluginControls,
 	prepareHostPluginControls,
@@ -23,6 +27,50 @@ import {
 } from '../src/environment'
 import { invalidateHostChangedModules } from '../src/invalidation'
 import { hostViteSingletons } from '../src/singletons'
+
+it.each(['success', 'abort'])('drains an unreferenced compiler process on %s', async (mode) => {
+	await using fixture = await createDiskFixture({
+		'control.mjs': `
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { parentPort } from 'node:worker_threads'
+export async function generatePluginControl({ marker, mode, signal }) {
+	const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
+	child.once('close', () => writeFileSync(marker, 'closed'))
+	child.unref()
+	if (mode === 'abort') {
+		parentPort.postMessage('started')
+		await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+		signal.throwIfAborted()
+	}
+	return 'ready'
+}
+`,
+	})
+	const marker = fixture.getPath('marker')
+	const worker = new Worker(CONTROL_WORKER_BOOTSTRAP, {
+		eval: true,
+		workerData: {
+			controlModuleUrl: pathToFileURL(fixture.getPath('control.mjs')).href,
+			input: { marker, mode },
+		},
+	})
+	try {
+		if (mode === 'abort') {
+			assert.deepEqual(await once(worker, 'message'), ['started'])
+			worker.postMessage('abort', [])
+		}
+		const [reply] = await once(worker, 'message')
+		expect(reply).toMatchObject(
+			mode === 'abort'
+				? { ok: false, error: { name: 'AbortError' } }
+				: { ok: true, result: 'ready' },
+		)
+		expect(await readFile(marker, 'utf8')).toBe('closed')
+	} finally {
+		await worker.terminate()
+	}
+})
 
 it('binds app imports and independent Plugin sources to the evaluated definitions', async () => {
 	const original = `
@@ -131,10 +179,7 @@ export class Sibling extends BasePlugin {
 
 		invalidateHostChangedModules({
 			server,
-			changes: [...prepared.owners.get(payload)!].map((file) => ({
-				file,
-				reloadDependencies: false,
-			})),
+			changes: [...prepared.owners.get(payload)!].map((file) => ({ file, allowMissing: false })),
 			applicationFiles: collectHostImportFiles(server, entry),
 			recoverMissingImports: false,
 		})
@@ -180,6 +225,18 @@ export class Sibling extends BasePlugin {
 			previous: emptyHostPluginControls(),
 		})
 		expect(fromCaptured.metadata.get(key)).toMatchObject({ state: 'available' })
+
+		// Retained watches from a failed analysis may be missing newly added owners.
+		expect(stale.owners.get(payload)).toEqual(new Set([owner]))
+		invalidateHostChangedModules({
+			server,
+			changes: [{ file: payload, type: 'update', allowMissing: false }],
+			controls: stale,
+			applicationFiles: collectHostImportFiles(server, entry),
+			recoverMissingImports: false,
+		})
+		const refreshed = await importHostModule<{ Sibling: PluginConstructor }>(server, entry)
+		expect(refreshed.Sibling).not.toBe(Sibling)
 
 		const aborted = new AbortController()
 		aborted.abort(new Error('superseded-revision'))
@@ -233,12 +290,23 @@ export class Owner extends BasePlugin {
 		}),
 		'payload.ts': 'export interface Payload { id: string }\n',
 		'owner.ts': ownerSource(1),
+		'inferred.ts': `
+import { BasePlugin, Plugin } from '@pluxel/core'
+import type { Payload } from './payload.ts'
+@Plugin()
+export class Inferred extends BasePlugin {
+	id() { return ({} as Payload).id }
+}
+`,
+		'unrelated.ts': "Reflect.set(globalThis, 'unrelatedModule', {})\n",
 		'app.ts': `
+import './unrelated.ts'
 import { defineHostApplication, plugin } from '@pluxel/host'
 import { Owner } from './owner.ts'
+import { Inferred } from './inferred.ts'
 export default defineHostApplication(() => ({
 	name: 'async-control-fixture',
-	plugins: [plugin(Owner, { autoStart: true })],
+	plugins: [plugin(Owner, { autoStart: true }), plugin(Inferred)],
 }))
 `,
 	})
@@ -362,6 +430,7 @@ try {
 		return {
 			snapshot: selected.snapshot,
 			contract: ownerManifest.contracts.instance,
+			inferred: manifest.definitions.find((row) => row.definition.exportName === 'Inferred').contracts.instance,
 			members: ownerCatalog.members,
 		}
 	}
@@ -423,11 +492,15 @@ try {
 	assert.equal((await runControl('resume')).state, 'succeeded')
 	await waitAutoSettled()
 	const beforeTypeEdit = await readSnapshot()
+	const unrelated = globalThis.unrelatedModule
+	assert.ok(unrelated)
 	assert.ok(beforeTypeEdit.members.includes('third'), JSON.stringify(beforeTypeEdit))
 	await waitForObserved(() => writeFile(payloadFile, 'export interface Payload { id: number }\\n'))
 	await waitAutoSettled()
 	const afterTypeEdit = await readSnapshot()
 	assert.notEqual(afterTypeEdit.contract, beforeTypeEdit.contract)
+	assert.notEqual(afterTypeEdit.inferred, beforeTypeEdit.inferred)
+	assert.equal(globalThis.unrelatedModule, unrelated)
 	console.log('ASYNC_DEV_HMR_CONTROL_OK')
 } finally {
 	client?.[Symbol.dispose]()

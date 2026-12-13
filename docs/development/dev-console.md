@@ -49,6 +49,8 @@ vp exec pluxel agent control-hmr resume
 
 `pause` 等待已接纳批次结算，然后保持 `paused`，watcher 继续收集源码、词条和 worker 的变化。`apply` 应用一批待处理变化，等 Node consumer 切换完毕后返回并保持暂停。`resume` 完成有限待处理工作后回到 `auto`。失败时保持暂停修复，成功且原来为自动模式时才恢复。
 
+开发模式可以在应用就绪后继续生成控制材料。`pause` 和结算时没有待处理变化的 `apply` 会等待当前材料任务结束，`resume` 允许它在后台继续执行。判断慢更新时，同时核对 `hmr.running`、`application.latestUpdate` 和原 receipt 的结果。应用报告的 `durationMs` 只覆盖应用更新阶段。
+
 状态中的 `hmr` 提供 mode、running、pending.files/full 和 observedRevision/attemptedRevision。最近的候选与生命周期结果在 `application.latestUpdate`。控制请求成功后继续检查应用是否 ready、更新是否被采用以及实际行为。
 
 HMR 控制属于 Vite 实例，在应用启动失败或 Host replacement 期间仍可用。暂停期间，有待处理的变更或仍在结算的批次时，项目脚本以 `hmr_pending` 结束。执行中的普通脚本不占有整个 HMR/coordinator 锁，更新可以与脚本中的 await 交错。
