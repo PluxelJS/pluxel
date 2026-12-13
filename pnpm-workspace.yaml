@@ -86,6 +86,7 @@ catalogs:
     unrun: ^0.3.1
     vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   dev:
+    '@inlang/plugin-m-function-matcher': 2.4.3
     electron: 44.7.1
     eventemitter2: ^6.4.9
     eventemitter3: ^5.0.4
