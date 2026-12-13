@@ -370,10 +370,12 @@ export async function drainPluginGeneration(
 ): Promise<void> {
 	const drains = attachmentDrains.get(ctx)
 	if (drains?.size) await Promise.all(Array.from(drains, (close) => close()))
-	await closeGenerationInvocations(ctx, parts, closeOwnerInvocations)
+	const owners = closeGenerationInvocations(ctx, parts, closeOwnerInvocations)
+	if (owners) await owners
 	try {
 		await ctx.effects.dispose()
 	} finally {
-		await closeGenerationInvocations(ctx, parts, closeConsumerInvocations)
+		const consumers = closeGenerationInvocations(ctx, parts, closeConsumerInvocations)
+		if (consumers) await consumers
 	}
 }

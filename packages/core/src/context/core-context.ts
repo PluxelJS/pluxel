@@ -1,10 +1,11 @@
 import type { Context, RootContext } from './Context'
-import { LoggerService, type ContextLogger } from '../logging/LoggerService'
-import { EffectsService, type EffectsScope } from '../services/effects/EffectsService'
+import { contextState as stateOf, bindContextState } from './context-state'
+import { LoggerService } from '../logging/LoggerService'
+import { EffectsService } from '../services/effects/EffectsService'
 import { EventsServiceView, type createEventsBackend } from '../services/events/EventsService'
 import type { ConfigService } from '../services/config/ConfigService'
 import type { PluginService } from '../plugins/runtime/PluginService'
-import type { FsPromises, FsRequirement, FsService } from '../fs/service'
+import type { FsService } from '../fs/service'
 import type { StateRuntime } from '../state/service'
 import type { VaultRuntime } from '../vault/runtime'
 import type { RuntimeLogging } from '../logging/logging'
@@ -25,18 +26,7 @@ export interface CoreRuntime {
 	readonly logging: RuntimeLogging | undefined
 }
 
-type OwnerValues = Pick<Context, 'logger' | 'effects'>
-type ContextState = {
-	readonly scope: Context
-	readonly owner: Context
-	logger?: ContextLogger
-	effects?: EffectsScope
-	events?: EventsServiceView
-	fs?: (requirement?: FsRequirement) => Promise<FsPromises>
-}
-
 const runtimes = new WeakMap<RootContext, CoreRuntime>()
-const contexts = new WeakMap<Context, ContextState>()
 
 export function requireCoreRuntime(ctx: Context): CoreRuntime {
 	const runtime = runtimes.get(ctx.root)
@@ -48,12 +38,6 @@ export function requireCoreFilesystem(ctx: Context): FsService {
 	const files = requireCoreRuntime(ctx).storage.files
 	if (!files) throw withErrno('ENOTSUP', 'This Host does not provide a plugin filesystem')
 	return files
-}
-
-function stateOf(ctx: Context): ContextState {
-	const state = contexts.get(ctx)
-	if (!state) throw new TypeError('[core] Invalid Core Context')
-	return state
 }
 
 const properties: PropertyDescriptorMap = {
@@ -123,10 +107,9 @@ export function initializeCoreContext(
 	ctx: Context,
 	scope: Context = ctx,
 	owner: Context = ctx,
-	values?: OwnerValues,
+	values?: Pick<Context, 'logger' | 'effects'>,
 ): Context {
-	if (contexts.has(ctx)) throw new TypeError('[core] Context is already initialized')
-	contexts.set(ctx, { scope, owner, ...values })
+	bindContextState(ctx, { scope, owner, ...values })
 	for (const [key, descriptor] of rootFields) Object.defineProperty(ctx, key, descriptor)
 	if (ctx !== ctx.root) {
 		for (const [key, descriptor] of pluginFields) Object.defineProperty(ctx, key, descriptor)

@@ -444,7 +444,7 @@ export class PluginService {
 			options?.cascadeDependents === false
 				? new Set([node])
 				: this.definitions.collectPlanningCascadeTargets([node])
-		for (const target of targets) this.definitions.dematerializeNode(this.nodeAddressOf(target))
+		for (const target of targets) this.definitions.dematerializeNode(target)
 		this.clearPendingOperations(targets)
 	}
 

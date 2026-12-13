@@ -279,11 +279,9 @@ export class PluginDefinitions {
 		return node
 	}
 
-	dematerializeNode(inputAddress: PluginNodeAddress): PluginNodeSlot | undefined {
-		const node = this.slots.lookupNode(inputAddress)
-		if (!node) return undefined
+	dematerializeNode(node: PluginNodeSlot): void {
 		const current = this.nodeRecord(node)
-		if (!current) return undefined
+		if (!current) return
 
 		this.deleteOutgoingBindings(node)
 		this.setNodeRecord(node, undefined)
@@ -295,7 +293,6 @@ export class PluginDefinitions {
 		this.dirtyDefinitions.add(definition)
 		this.dirtyConsumers.add(node)
 		this.draft.remove(node)
-		return node
 	}
 
 	replaceDefinition(

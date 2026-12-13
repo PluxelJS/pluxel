@@ -2,6 +2,14 @@ import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { BasePlugin, Plugin, withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { createOwnerContext } from '../../src/context/context-factory'
 import { closeOwnerInvocations, ownerInvocationLifetime } from '../../src/internal'
+import {
+	admitConsumerInvocation,
+	assertConsumerInvocationOpen,
+	assertOwnerInvocationOpen,
+	closeConsumerInvocations,
+	openOwnerInvocationSignal,
+	releaseConsumerInvocation,
+} from '../../src/internal/owner-invocations'
 import { describe, expect, it } from 'vitest'
 
 const ownerDrainOrder: string[] = []
@@ -54,6 +62,27 @@ describe('owner invocations', () => {
 
 			expect(closeOwnerInvocations(owner)).toBeUndefined()
 			expect(() => enterOwnerInvocation(owner)).toThrow('Plugin owner stopped')
+		})
+	})
+
+	it('keeps outgoing calls open through owner cleanup and drains them independently', async () => {
+		await withCoreInternalTestHost(async (host) => {
+			const ctx = createOwnerContext(host.ctx, 'cleanup')
+			const withdrawn = new Error('owner withdrawn')
+			const disposed = new Error('cleanup finished')
+			expect(closeOwnerInvocations(ctx, withdrawn)).toBeUndefined()
+			expect(openOwnerInvocationSignal(ctx)).toBeUndefined()
+			expect(() => enterOwnerInvocation(ctx)).toThrow(withdrawn)
+
+			assertConsumerInvocationOpen(ctx)
+			const call = admitConsumerInvocation(ctx)
+			const draining = closeConsumerInvocations(ctx, disposed)
+			expect(draining).toBeInstanceOf(Promise)
+			expect(() => admitConsumerInvocation(ctx)).toThrow(disposed)
+			expect(() => assertOwnerInvocationOpen(ctx)).toThrow(withdrawn)
+			releaseConsumerInvocation(call)
+			await draining
+			expect(() => assertConsumerInvocationOpen(ctx)).toThrow(disposed)
 		})
 	})
 

@@ -1,4 +1,5 @@
 import type { Context } from '../context/Context'
+import { contextState } from '../context/context-state'
 
 export type OwnerInvocationLease = {
 	readonly signal: AbortSignal
@@ -122,32 +123,17 @@ class OwnerInvocationLeaseImpl implements OwnerInvocationLease {
 	}
 }
 
-const ownerInvocations = new WeakMap<Context, OwnerInvocationGate>()
-const closedOwners = new WeakMap<Context, unknown>()
-const consumerInvocations = new WeakMap<Context, OwnerInvocationGate>()
-const closedConsumers = new WeakMap<Context, unknown>()
 const DEFAULT_CLOSE_REASON = Symbol('default owner invocation close reason')
-const DEFAULT_CONSUMER_CLOSE_REASON = Symbol('default consumer invocation close reason')
 
-function assertOwnerNotClosed(owner: Context): void {
-	const gate = ownerInvocations.get(owner)
-	if (gate) {
-		gate.assertOpen()
-		return
-	}
-	const closedReason = closedOwners.get(owner)
-	if (closedReason !== undefined) {
-		throw closedReason === DEFAULT_CLOSE_REASON ? new Error('Plugin owner stopped') : closedReason
-	}
+function assertNotClosed(reason: unknown): void {
+	if (reason !== undefined)
+		throw reason === DEFAULT_CLOSE_REASON ? new Error('Plugin owner stopped') : reason
 }
 
 function requireOwnerInvocationGate(owner: Context): OwnerInvocationGate {
-	let gate = ownerInvocations.get(owner)
-	if (gate) return gate
-	assertOwnerNotClosed(owner)
-	gate = new OwnerInvocationGate()
-	ownerInvocations.set(owner, gate)
-	return gate
+	const state = contextState(owner)
+	assertNotClosed(state.ownerCloseReason)
+	return (state.ownerGate ??= new OwnerInvocationGate())
 }
 
 /** The signal used for work admitted through this owner, even before the first call. */
@@ -157,7 +143,7 @@ export function ownerInvocationSignal(owner: Context): AbortSignal {
 
 /** A first access after withdrawal must not create a new lifetime for the stopped owner. */
 export function openOwnerInvocationSignal(owner: Context): AbortSignal | undefined {
-	if (closedOwners.has(owner)) return undefined
+	if (contextState(owner).ownerCloseReason !== undefined) return undefined
 	const gate = requireOwnerInvocationGate(owner)
 	return gate.closed ? undefined : gate.signal
 }
@@ -169,7 +155,9 @@ export function ownerInvocationLifetime(owner: Context): OwnerInvocationLifetime
 
 /** @internal Reject stale access without retaining a drain lease. */
 export function assertOwnerInvocationOpen(owner: Context): void {
-	assertOwnerNotClosed(owner)
+	const state = contextState(owner)
+	assertNotClosed(state.ownerCloseReason)
+	state.ownerGate?.assertOpen()
 }
 
 /** @internal Admit one owner call without allocating a per-call lease object. */
@@ -196,42 +184,23 @@ export function enterOwnerInvocation(
 
 /** @internal Stop admission, cancel active calls, and wait until their leases are released. */
 export function closeOwnerInvocations(owner: Context, reason?: unknown): void | Promise<void> {
-	const gate = ownerInvocations.get(owner)
-	if (gate) return gate.close(reason)
-	closedOwners.set(owner, reason === undefined ? DEFAULT_CLOSE_REASON : reason)
-}
-
-function assertConsumerNotClosed(consumer: Context): void {
-	const gate = consumerInvocations.get(consumer)
-	if (gate) {
-		gate.assertOpen()
-		return
-	}
-	const closedReason = closedConsumers.get(consumer)
-	if (closedReason !== undefined) {
-		throw closedReason === DEFAULT_CONSUMER_CLOSE_REASON
-			? new Error('Plugin owner stopped')
-			: closedReason
-	}
-}
-
-function requireConsumerInvocationGate(consumer: Context): OwnerInvocationGate {
-	let gate = consumerInvocations.get(consumer)
-	if (gate) return gate
-	assertConsumerNotClosed(consumer)
-	gate = new OwnerInvocationGate()
-	consumerInvocations.set(consumer, gate)
-	return gate
+	const state = contextState(owner)
+	if (state.ownerGate) return state.ownerGate.close(reason)
+	state.ownerCloseReason = reason === undefined ? DEFAULT_CLOSE_REASON : reason
 }
 
 /** @internal Reject a dependency facade retained past its consumer generation. */
 export function assertConsumerInvocationOpen(consumer: Context): void {
-	assertConsumerNotClosed(consumer)
+	const state = contextState(consumer)
+	assertNotClosed(state.consumerCloseReason)
+	state.consumerGate?.assertOpen()
 }
 
 /** @internal Track a dependency call initiated by one consumer generation. */
 export function admitConsumerInvocation(consumer: Context): ConsumerInvocationAdmission {
-	return requireConsumerInvocationGate(consumer).admit()
+	const state = contextState(consumer)
+	assertNotClosed(state.consumerCloseReason)
+	return (state.consumerGate ??= new OwnerInvocationGate()).admit()
 }
 
 /** @internal Release one consumer admission. */
@@ -241,7 +210,7 @@ export function releaseConsumerInvocation(admission: ConsumerInvocationAdmission
 
 /** Drain work started before cancellation while leaving the provider usable by cleanup. */
 export function waitConsumerInvocations(consumer: Context): void | Promise<void> {
-	return consumerInvocations.get(consumer)?.waitForIdle()
+	return contextState(consumer).consumerGate?.waitForIdle()
 }
 
 /** @internal Invalidate outgoing dependency facades after generation cleanup and drain calls. */
@@ -249,9 +218,10 @@ export function closeConsumerInvocations(
 	consumer: Context,
 	reason?: unknown,
 ): void | Promise<void> {
-	const gate = consumerInvocations.get(consumer)
-	if (gate) return gate.close(reason ?? new Error('Plugin owner stopped'))
-	closedConsumers.set(consumer, reason === undefined ? DEFAULT_CONSUMER_CLOSE_REASON : reason)
+	const state = contextState(consumer)
+	if (state.consumerGate)
+		return state.consumerGate.close(reason ?? new Error('Plugin owner stopped'))
+	state.consumerCloseReason = reason === undefined ? DEFAULT_CLOSE_REASON : reason
 }
 
 function abortReason(signal: AbortSignal): unknown {
