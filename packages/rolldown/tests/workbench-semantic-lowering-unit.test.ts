@@ -1199,9 +1199,14 @@ class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () 
 			expect(await lowering.compilations(new Set([key]))).toEqual([item])
 		}
 
+		const previous = await lowering.compilations()
+		lowering.invalidateArtifacts([resolve(fixture.path, 'src/unrelated.ts')])
+		const untouched = await lowering.compilations()
+		for (const [i, item] of untouched.entries()) expect(item).toBe(previous[i])
+
 		const options = resolve(fixture.path, 'src/options.ts')
 		await writeFile(options, 'export interface Options { count: string }')
-		lowering.invalidate(options)
+		lowering.invalidateArtifacts([options])
 		const typed = await lowering.compilations()
 		expect(typed).toHaveLength(2)
 		for (const [i, item] of typed.entries()) {
@@ -1211,10 +1216,10 @@ class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () 
 
 		const shared = resolve(fixture.path, 'src/shared.ts')
 		await writeFile(shared, 'export const value = ;')
-		lowering.invalidate(shared)
+		lowering.invalidateArtifacts([shared])
 		await expect(lowering.compilations()).rejects.toThrow('cannot verify renderer dependency')
 		await writeFile(shared, 'export const value = 2')
-		lowering.invalidate(shared)
+		lowering.invalidateArtifacts([shared])
 		const repaired = await lowering.compilations()
 		expect(repaired).toHaveLength(2)
 		for (const [i, item] of repaired.entries()) {
@@ -1223,12 +1228,15 @@ class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () 
 
 		const one = resolve(fixture.path, 'src/one.tsx')
 		await writeFile(one, renderer('react').replace('value +', 'value -'))
-		lowering.invalidate(one)
+		lowering.invalidateArtifacts([one])
 		const changed = await lowering.compilations()
 		expect(changed).toHaveLength(2)
 		const index = changed.findIndex((item) => item.plan.definition.exportName === 'SemanticPlugin')
 		expect(changed[index]!.runtimeRevision).not.toBe(repaired[index]!.runtimeRevision)
-		expect(changed[1 - index]).toEqual(repaired[1 - index])
+		expect(changed[1 - index]).toBe(repaired[1 - index])
+
+		lowering.invalidate()
+		expect(await lowering.compilations()).toEqual(changed)
 	})
 
 	it('keeps runtimeRevision stable across backend/type-only edits, tracks query assets, and prunes generated revisions', async () => {

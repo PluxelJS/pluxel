@@ -68,7 +68,8 @@ export type HostViteSemantics = Readonly<{
 	workbenchContentCompilations(
 		definitions?: ReadonlySet<string>,
 	): Promise<readonly HostViteContentCompilation[]>
-	invalidateWorkbench(): void
+	/** Omit changed files when the whole compilation needs validation. */
+	invalidateWorkbench(changedFiles?: readonly string[]): void
 }>
 
 /** Vite plugin API for resources attached after Host preparation and before Plugin activation. */

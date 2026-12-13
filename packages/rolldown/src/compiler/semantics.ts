@@ -223,8 +223,8 @@ export type PluginSemanticsCollector = {
 	workbenchContentCompilations(
 		definitions?: ReadonlySet<string>,
 	): Promise<readonly WorkbenchSemanticContentCompilation[]>
-	/** Invalidates derived Workbench artifacts after a non-module source change such as Markdown. */
-	invalidateWorkbench(): void
+	/** Omit changedFiles for a full pass or provide all ordinary edits for this candidate. */
+	invalidateWorkbench(changedFiles?: readonly string[]): void
 }
 
 type ImportBinding = {
@@ -800,7 +800,7 @@ export function createSemanticsPlugin(
 		workbenchCompilations: (definitions) => currentWorkbench().compilations(definitions),
 		workbenchContentCompilations: (definitions) =>
 			currentWorkbench().contentCompilations(definitions),
-		invalidateWorkbench: () => currentWorkbench().invalidate(),
+		invalidateWorkbench: (files) => currentWorkbench().invalidateArtifacts(files),
 	}
 }
 

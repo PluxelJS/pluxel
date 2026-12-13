@@ -265,7 +265,14 @@ export type WorkbenchSemanticContentCompilation = Readonly<{
 	sources: readonly string[]
 }>
 
+type WorkbenchDefinitionCompilation = {
+	declarations: Map<string, ModuleFacts>
+	producer?: WorkbenchSemanticProducerCompilation
+	content?: WorkbenchSemanticContentCompilation
+}
+
 type WorkbenchSemanticCompilationSnapshot = Readonly<{
+	definitions: Map<string, WorkbenchDefinitionCompilation>
 	producers: readonly WorkbenchSemanticProducerCompilation[]
 	content: readonly WorkbenchSemanticContentCompilation[]
 }>
@@ -273,6 +280,8 @@ type WorkbenchSemanticCompilationSnapshot = Readonly<{
 export type WorkbenchSemanticLowering = Readonly<{
 	reset(): void
 	invalidate(id?: string): void
+	/** Only a complete set of ordinary edits permits reuse from the last accepted snapshot. */
+	invalidateArtifacts(changedFiles?: readonly string[]): void
 	remove(id: string): void
 	beginUpdate(id: string): Readonly<{
 		isCurrent(): boolean
@@ -306,22 +315,29 @@ export function createWorkbenchSemanticLowering(root: string): WorkbenchSemantic
 
 type CollectedWorkbenchModule = Readonly<{
 	facts?: ModuleFacts
+	/** Imported declarations read directly from disk, without a Vite transform. */
+	fromDisk?: boolean
 	publications: ReadonlyMap<string, PublishFact>
 }>
 
 function createWorkbenchModuleStore(
 	sourceRoot: string,
 	collected: Map<string, CollectedWorkbenchModule>,
-	memo = { syntax: new Map<string, WorkbenchSourceSyntax>() },
+	memo = {
+		syntax: new Map<string, WorkbenchSourceSyntax>(),
+		definitions: new Map<string, WorkbenchDefinitionCompilation>(),
+	},
 ): WorkbenchSemanticLowering {
 	const collecting = new Map<string, symbol>()
 	const dirtyModules = new Set<string>()
 	let finalized: Promise<WorkbenchSemanticCompilationSnapshot> | undefined
 	let finalizedSelection: string | undefined
+	let changes: ReadonlySet<string> | undefined
 	let revision = 0
 	const invalidate = (moduleId?: string) => {
 		revision++
 		finalized = undefined
+		changes = undefined
 		if (moduleId === undefined) return
 		const id = stripQuery(resolve(moduleId))
 		collecting.delete(id)
@@ -336,6 +352,7 @@ function createWorkbenchModuleStore(
 	}
 	const reset = () => {
 		memo.syntax = new Map()
+		memo.definitions = new Map()
 		collected.clear()
 		collecting.clear()
 		dirtyModules.clear()
@@ -409,20 +426,36 @@ function createWorkbenchModuleStore(
 			const modules = currentModules()
 			finalizedSelection = selection
 			const inputs = new WorkbenchGraphInputs({ previous: memo.syntax })
-			finalized = compileWorkbenchSnapshot(sourceRoot, modules, inputs, selected).then((result) => {
-				if (revision === currentRevision) {
-					memo.syntax = inputs.syntax
-					// Keep successful imported facts with their owning generation, so rollback never
-					// reconstructs the retained definition from rejected files on disk.
-					for (const [id, facts] of result.modules) {
-						const previous = collected.get(id)
-						if (previous?.facts !== facts)
-							collected.set(id, { facts, publications: modules.get(id)?.publications ?? new Map() })
-						dirtyModules.delete(id)
+			const reuse = changes && { changes, definitions: memo.definitions }
+			finalized = compileWorkbenchSnapshot(sourceRoot, modules, inputs, selected, reuse).then(
+				(result) => {
+					if (revision === currentRevision) {
+						// Preserve syntax for skipped producers only after all fresh reads have settled.
+						for (const [key, value] of result.definitions) {
+							if (value !== reuse?.definitions.get(key)) continue
+							for (const file of value.producer?.sources ?? []) {
+								const cached = memo.syntax.get(file)
+								if (cached && !inputs.syntax.has(file)) inputs.syntax.set(file, cached)
+							}
+						}
+						memo.definitions = result.definitions
+						memo.syntax = inputs.syntax
+						// Keep successful imported facts with their owning generation, so rollback never
+						// reconstructs the retained definition from rejected files on disk.
+						for (const [id, facts] of result.modules) {
+							const previous = collected.get(id)
+							if (previous?.facts !== facts)
+								collected.set(id, {
+									facts,
+									fromDisk: true,
+									publications: modules.get(id)?.publications ?? new Map(),
+								})
+							dirtyModules.delete(id)
+						}
 					}
-				}
-				return result
-			})
+					return result
+				},
+			)
 		}
 		const pending = finalized
 		try {
@@ -445,6 +478,17 @@ function createWorkbenchModuleStore(
 	return Object.freeze({
 		reset,
 		invalidate,
+		invalidateArtifacts(changedFiles?: readonly string[]) {
+			invalidate()
+			if (changedFiles) changes = new Set(changedFiles)
+			// A retried batch does not necessarily get a second watchChange. Refresh
+			// direct reads without replacing any authoritative transform in this candidate.
+			for (const [id, module] of collected) {
+				if (module.fromDisk && (!changes || changes.has(id))) {
+					collected.set(id, { publications: module.publications })
+				}
+			}
+		},
 		remove,
 		beginUpdate,
 		collect: async (input: WorkbenchSemanticModuleInput) => {
@@ -478,7 +522,10 @@ function createWorkbenchModuleStore(
 						(id) => baseline.get(id) !== candidate.get(id),
 					),
 				commit: (moduleIds: Iterable<string>) => {
+					// A content-only generation may have no module IDs to invalidate.
+					invalidate()
 					memo.syntax = candidateMemo.syntax
+					memo.definitions = candidateMemo.definitions
 					for (const moduleId of moduleIds) {
 						const id = stripQuery(resolve(moduleId))
 						remove(id)
@@ -496,6 +543,10 @@ async function compileWorkbenchSnapshot(
 	collected: ReadonlyMap<string, CollectedWorkbenchModule>,
 	inputs: WorkbenchGraphInputs,
 	definitions?: ReadonlySet<string>,
+	previous?: {
+		changes: ReadonlySet<string>
+		definitions: ReadonlyMap<string, WorkbenchDefinitionCompilation>
+	},
 ): Promise<WorkbenchSemanticCompilationSnapshot & { modules: ReadonlyMap<string, ModuleFacts> }> {
 	const modules = new Map<string, ModuleFacts>()
 	const publications = new Map<string, PublishFact>()
@@ -513,16 +564,26 @@ async function compileWorkbenchSnapshot(
 			return inputs.resolveImport(importer, source)?.path
 		},
 	)
-	const readDefinition = publishedDefinitionReader(getModule)
-
 	const finalizePlans = async (): Promise<WorkbenchSemanticCompilationSnapshot> => {
-		const producers: WorkbenchSemanticProducerCompilation[] = []
-		const content: WorkbenchSemanticContentCompilation[] = []
-		for (const publication of [...publications.values()].sort((left, right) =>
-			pluginDefinitionIndexKey(left.owner.definition).localeCompare(
-				pluginDefinitionIndexKey(right.owner.definition),
-			),
+		const compiled = new Map<string, WorkbenchDefinitionCompilation>()
+		for (const [ownerKey, publication] of [...publications].sort(([a], [b]) =>
+			a.localeCompare(b),
 		)) {
+			const prior = previous?.definitions.get(ownerKey)
+			if (prior && previous && canReuseDefinition(prior, modules, previous.changes)) {
+				compiled.set(ownerKey, prior)
+				continue
+			}
+
+			// Include declaration helpers and re-exports even when they aren't part of the
+			// renderer's runtime or type graph (in particular for Markdown-only plugins).
+			const compilation: WorkbenchDefinitionCompilation = { declarations: new Map() }
+			compiled.set(ownerKey, compilation)
+			const readDefinition = publishedDefinitionReader(async (id) => {
+				const facts = await getModule(id)
+				compilation.declarations.set(facts.id, facts)
+				return facts
+			})
 			const definition = await readDefinition(publication)
 			const buildRoot = resolveProducerBuildRoot(sourceRoot, publication.moduleId)
 			const contentEntries = [...definition.entries]
@@ -533,17 +594,15 @@ async function compileWorkbenchSnapshot(
 				.sort(([left], [right]) => left.localeCompare(right))
 			if (contentEntries.length > 0) {
 				const { compileWorkbenchContentSet } = await import('./content-compiler.ts')
-				content.push(
-					await compileWorkbenchContentSet({
-						definition: publication.owner.definition,
-						root: buildRoot,
-						entries: contentEntries.map(([key, descriptor]) => ({
-							key,
-							sourcePath: resolve(dirname(definition.binding.moduleId), descriptor.document),
-							slots: [...descriptor.slots.values()],
-						})),
-					}),
-				)
+				compilation.content = await compileWorkbenchContentSet({
+					definition: publication.owner.definition,
+					root: buildRoot,
+					entries: contentEntries.map(([key, descriptor]) => ({
+						key,
+						sourcePath: resolve(dirname(definition.binding.moduleId), descriptor.document),
+						slots: [...descriptor.slots.values()],
+					})),
+				})
 			}
 			const localEntries = [...definition.entries]
 				.filter(
@@ -612,15 +671,50 @@ async function compileWorkbenchSnapshot(
 					bridgeEntryPath,
 				})),
 			})
-			producers.push(Object.freeze({ plan, root: buildRoot, sources, i18n, runtimeRevision }))
+			compilation.producer = Object.freeze({
+				plan,
+				root: buildRoot,
+				sources,
+				i18n,
+				runtimeRevision,
+			})
+		}
+		const producers: WorkbenchSemanticProducerCompilation[] = []
+		const content: WorkbenchSemanticContentCompilation[] = []
+		for (const compilation of compiled.values()) {
+			if (compilation.producer) producers.push(compilation.producer)
+			if (compilation.content) content.push(compilation.content)
 		}
 		return Object.freeze({
+			definitions: compiled,
 			producers: Object.freeze(producers),
 			content: Object.freeze(content),
 		})
 	}
 
 	return { ...(await finalizePlans()), modules }
+}
+
+function canReuseDefinition(
+	previous: WorkbenchDefinitionCompilation,
+	modules: ReadonlyMap<string, ModuleFacts>,
+	changes: ReadonlySet<string>,
+): boolean {
+	for (const [id, facts] of previous.declarations) {
+		if (modules.get(id) !== facts || changes.has(id)) return false
+	}
+	const { producer, content } = previous
+	// Packaged Markdown has no source list: always revalidate the actual inventory.
+	if (
+		content &&
+		(content.sources.length === 0 || content.sources.some((file) => changes.has(file)))
+	)
+		return false
+	if (producer?.sources.some((file) => changes.has(file))) return false
+	for (const file of changes) {
+		if (producer?.i18n?.some((project) => project.matchesSource(file))) return false
+	}
+	return true
 }
 
 function createDefinitionModuleReader(
@@ -1881,8 +1975,8 @@ async function prepareProjectedRenderer(input: {
 	})
 }
 
-// Only syntax can outlive a snapshot. Keep the last successful graph, keyed by
-// canonical path and exact source. Never retain programs, resolved edges or file reads.
+// Recomputed producers can reuse syntax by canonical path and exact source, never
+// renderer programs, resolved edges or file reads from an earlier snapshot.
 type WorkbenchSourceSyntax = Readonly<{
 	source: string
 	imports: readonly RendererSourceImport[]

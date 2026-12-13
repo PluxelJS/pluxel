@@ -377,6 +377,82 @@ describe('plugin semantic lowering', () => {
 			expect(content[0]!.contentSet.definition).toEqual(definitions[0]!.definition)
 		}
 
+		it('reuses only accepted Workbench definitions and still observes publication changes', async () => {
+			const source = contentPlugin('OriginalPlugin')
+			const second = contentPlugin('SecondPlugin').replace('./guide.md', './second.md')
+			await using fixture = await createFixture({
+				'guide.md': '# Guide',
+				'second.md': '# Second',
+				'plugin.ts': source,
+				'second.ts': second,
+				'other.ts': 'export const other = 1',
+			})
+			const collector = createSemanticsPlugin({ root: fixture.getPath() })
+			const plugin = fixture.getPath('plugin.ts')
+			const other = fixture.getPath('other.ts')
+			const guide = fixture.getPath('guide.md')
+			const initial = collector.beginArtifactGeneration()
+			const [first, untouched] = await initial.run(async () => {
+				await transformWithExistingCollector(collector, source, plugin)
+				await transformWithExistingCollector(collector, second, fixture.getPath('second.ts'))
+				return collector.workbenchContentCompilations()
+			})
+			initial.commit()
+			expect(first!.contentSet.definition.exportName).toBe('OriginalPlugin')
+
+			const update = async (file: string, accept: boolean, code?: string) => {
+				const generation = collector.beginArtifactGeneration()
+				const result = await generation.run(async () => {
+					if (code) await transformWithExistingCollector(collector, code, file)
+					collector.invalidateWorkbench([file])
+					return collector.workbenchContentCompilations()
+				})
+				if (accept) generation.commit()
+				else generation.rollback()
+				return result
+			}
+
+			const unchanged = await update(other, true, 'export const other = 2')
+			expect(unchanged[0]).toBe(first)
+			expect(unchanged[1]).toBe(untouched)
+			await writeFile(guide, '# Edited')
+			const rejected = await update(guide, false)
+			expect(rejected[0]!.digest).not.toBe(first!.digest)
+			expect(rejected[1]).toBe(untouched)
+			await writeFile(guide, '# Guide')
+			const [retained] = await update(other, true)
+			expect(retained).toBe(first)
+			await writeFile(guide, '# Edited')
+			const accepted = await update(guide, true)
+			expect(accepted).toEqual(rejected)
+			const [adopted] = await update(other, true)
+			expect(adopted).toBe(accepted[0])
+
+			const without = await update(plugin, true, 'export const removed = true')
+			expect(without).toEqual([untouched])
+			expect(without[0]).toBe(untouched)
+			const restored = await update(plugin, true, source)
+			expect(restored).toEqual(accepted)
+			expect(restored[1]).toBe(untouched)
+			collector.invalidateWorkbench()
+			const full = await collector.workbenchContentCompilations()
+			expect(full).toEqual(restored)
+			expect(full[1]).not.toBe(untouched)
+
+			const editing = collector.beginArtifactGeneration()
+			// A read in the ambient scope may finalize the old document during the edit.
+			const [beforeEdit] = await collector.workbenchContentCompilations()
+			expect(beforeEdit!.digest).toBe(restored[0]!.digest)
+			await writeFile(guide, '# Latest')
+			const latest = await editing.run(async () => {
+				collector.invalidateWorkbench([guide])
+				return collector.workbenchContentCompilations()
+			})
+			editing.commit()
+			const [published] = await collector.workbenchContentCompilations()
+			expect(published!.digest).toBe(latest[0]!.digest)
+		})
+
 		it('keeps Workbench publications and definitions in the accepted artifact generation', async () => {
 			await using fixture = await createFixture({
 				'guide.md': '# Guide',
@@ -454,6 +530,15 @@ ${declaration}`
 			await expectOwner(collector, 'OriginalPlugin')
 			const settled = await collector.workbenchContentCompilations()
 			expect(settled[0]!.contentSet.entries.map(({ key }) => key)).toEqual(['guide'])
+
+			// A rejected batch stays pending. An explicit retry need not receive watchChange again.
+			const retry = collector.beginArtifactGeneration()
+			await retry.run(async () => {
+				collector.invalidateWorkbench([changedId])
+				const [retried] = await collector.workbenchContentCompilations()
+				expect(retried!.contentSet.entries.map(({ key }) => key)).toEqual(['rejected'])
+			})
+			retry.commit()
 		})
 
 		it('rejects an older transform after a newer transform commits while import resolution is pending', async () => {

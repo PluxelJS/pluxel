@@ -572,7 +572,7 @@ class SemanticPlugin {
 		expect(reusedStamp.mtimeMs).toBe(initialStamp.mtimeMs)
 
 		await writeFile(localizedMessage, JSON.stringify({ heading: 'new-localized-heading' }))
-		lowering.invalidate()
+		lowering.invalidateArtifacts([localizedMessage])
 		const [changed] = await lowering.compilations()
 		expect(changed?.plan.buildRevision).not.toBe(first?.plan.buildRevision)
 		expect(changed?.sources).toContain(localizedMessage)

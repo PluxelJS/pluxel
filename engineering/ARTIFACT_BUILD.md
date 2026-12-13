@@ -26,6 +26,8 @@ static default/named native import 转为 owner-aware bridge：定位 entry pack
 
 ## Development compiler
 
+Vite 附件按插件定义复用上一批已接纳的编译结果。声明模块与其引用的编译事实必须仍然相同，且本批变更未命中 renderer 的运行或类型输入、翻译、样式和 Markdown。命中后重新分析该插件的所有入口。新增或删除路径、未知输入、完整更新和缺少来源清单的内容会扩大验证范围。新候选按当前选中的发布声明合并复用项与新结果，因此只撤回真正消失的定义。候选失败不发布缓存，重试会重读受影响的磁盘声明。
+
 Workbench 编译仅消费 shared semantic pass 的完整 plan：
 
 1. 按 definition/build revision/build root 去重，核对 renderer/Markdown graph hash 与 plan revision。
