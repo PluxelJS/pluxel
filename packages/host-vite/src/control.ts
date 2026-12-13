@@ -28,7 +28,7 @@ export type HostPluginControls = Readonly<{
 	owners: ReadonlyMap<string, ReadonlySet<string>>
 	/** Pending and failed analyses retain watch paths, but cannot bound invalidation. */
 	declarationRoots?: ReadonlySet<string>
-	implementations: ReadonlyMap<string, PluginConstructor>
+	implementations: ReadonlyMap<string, WeakRef<PluginConstructor>>
 	serviceMaterial?: ServiceControlMaterial
 }>
 
@@ -41,7 +41,7 @@ export type CapturedHostPluginControlInputs = Readonly<{
 	evaluated?: ReadonlyMap<string, string>
 	captureError?: unknown
 	builtMetadata: ReadonlyMap<string, PluginControlMetadata>
-	implementations: ReadonlyMap<string, PluginConstructor>
+	implementations: ReadonlyMap<string, WeakRef<PluginConstructor>>
 	needsSourceAnalysis: boolean
 	immediateControls: HostPluginControls
 }>
@@ -78,8 +78,12 @@ export function captureHostPluginControlInputs(options: {
 	const services = Object.freeze([...options.semantics.serviceDefinitions()])
 	const allSources = [...sources, ...services]
 	const builtMetadata = new Map<string, PluginControlMetadata>()
+	// Completed controls can outlive many on-demand revisions. The catalog owns classes.
 	const implementations = new Map(
-		options.plugins.map((plugin) => [pluginDefinitionIndexKey(plugin.address()), plugin]),
+		options.plugins.map((plugin) => [
+			pluginDefinitionIndexKey(plugin.address()),
+			new WeakRef(plugin),
+		]),
 	)
 	for (const plugin of options.plugins) {
 		const loaded = readLoadedPluginModule(plugin)
@@ -346,9 +350,11 @@ export async function prepareHostPluginControls(
 		for (const item of generation.manifest.definitions) {
 			const key = pluginDefinitionIndexKey(item.definition)
 			const previous = options.previous.metadata.get(key)
+			const implementation = implementations.get(key)?.deref()
 			if (
 				previous?.state === 'available' &&
-				options.previous.implementations.get(key) === implementations.get(key) &&
+				implementation &&
+				options.previous.implementations.get(key)?.deref() === implementation &&
 				(previous.contracts.config !== item.contracts.config ||
 					previous.contracts.instance !== item.contracts.instance)
 			)

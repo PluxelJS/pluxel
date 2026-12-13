@@ -49,7 +49,8 @@ export class ConfigService {
 		string,
 		{
 			rev: number
-			authority: PluginConfigValidationAuthority
+			// Only a live caller can present the same authority. Keep the value for revision comparisons.
+			authority: WeakRef<PluginConfigValidationAuthority>
 			snapshot: Readonly<ConfigRecord>
 		}
 	>()
@@ -150,7 +151,11 @@ export class ConfigService {
 	): Readonly<T> {
 		const key = pluginNodeIndexKey(owner)
 		const cached = this.validated.get(key)
-		if (!cached || cached.rev !== this.getConfigRevision(owner) || cached.authority !== authority) {
+		if (
+			!cached ||
+			cached.rev !== this.getConfigRevision(owner) ||
+			cached.authority.deref() !== authority
+		) {
 			throw new Error('[ConfigService] Validated config is not ready for the Plugin node.')
 		}
 		return exposeConfigRecord(cached.snapshot) as T
@@ -161,7 +166,7 @@ export class ConfigService {
 		authority: PluginConfigValidationAuthority,
 	): Readonly<T> | undefined {
 		const cached = this.validated.get(pluginNodeIndexKey(owner))
-		return cached?.rev === this.getConfigRevision(owner) && cached.authority === authority
+		return cached?.rev === this.getConfigRevision(owner) && cached.authority.deref() === authority
 			? (exposeConfigRecord(cached.snapshot) as T)
 			: undefined
 	}
@@ -178,7 +183,7 @@ export class ConfigService {
 			throw new ConfigValidationPendingPersistenceError()
 		}
 		const cached = this.validated.get(key)
-		if (cached?.rev === revision && cached.authority === authority)
+		if (cached?.rev === revision && cached.authority.deref() === authority)
 			return exposeConfigRecord(cached.snapshot)
 
 		const active = this.validating.get(key) ?? []
@@ -269,7 +274,7 @@ export class ConfigService {
 		this.revisions.set(key, ticket.revision)
 		this.validated.set(key, {
 			rev: ticket.revision,
-			authority: ticket.authority,
+			authority: new WeakRef(ticket.authority),
 			snapshot: staged.snapshot,
 		})
 		return exposeConfigRecord(staged.snapshot)
@@ -360,7 +365,7 @@ export class ConfigService {
 		}
 		this.validated.set(key, {
 			rev: this.getConfigRevision(owner),
-			authority,
+			authority: new WeakRef(authority),
 			snapshot,
 		})
 		return exposeConfigRecord(snapshot)

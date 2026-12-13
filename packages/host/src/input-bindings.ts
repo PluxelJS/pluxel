@@ -389,7 +389,7 @@ type BindingState = {
 	nodes: readonly NodeInputs[]
 	environment: Environment
 	bound: Map<string, BoundNode>
-	checked: Map<string, PluginConfigDefinition | undefined>
+	checked: Map<string, WeakRef<PluginConfigDefinition> | null>
 	privateRecords?: readonly VaultBindingRecord[]
 }
 const bindingStates = new WeakMap<ResolvedHostConfigOptions, BindingState>()
@@ -431,7 +431,10 @@ export async function validateInputBindingCandidates(
 		if (!definitions.has(definitionKey)) continue
 		const key = pluginNodeIndexKey(node.owner)
 		const config = definitions.get(definitionKey)
-		if (state.checked.has(key) && state.checked.get(key) === config) continue
+		// The declaration can outlive the implementation. A collected schema must
+		// never compare equal to a candidate that explicitly dropped configuration.
+		const priorSchema = state.checked.get(key)
+		if (config ? priorSchema?.deref() === config : priorSchema === null) continue
 		const next = await resolveConfig(node, config, state.environment)
 		const prior = state.bound.get(key)
 		if (prior) {
@@ -446,7 +449,7 @@ export async function validateInputBindingCandidates(
 	}
 	for (const { key, next, config } of adopted) {
 		state.bound.set(key, next)
-		state.checked.set(key, config)
+		state.checked.set(key, config ? new WeakRef(config) : null)
 	}
 }
 

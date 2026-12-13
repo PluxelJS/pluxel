@@ -97,10 +97,13 @@ class Replaceable extends BasePlugin {
 			validate: () => ({ value: { count: 2 } }),
 		},
 	})
+	value() {
+		return this.config
+	}
 }
 it('rejects an imported constructor superseded by the actual catalog', async () => {
 	await using host = await createHost({
-		plugins: [plugin(Replaceable)],
+		plugins: [plugin(Replaceable), plugin(Counter, { autoStart: true })],
 	})
 	await host.start()
 	const scope = createScriptScope({ ctx: host.ctx })
@@ -113,7 +116,19 @@ it('rejects an imported constructor superseded by the actual catalog', async () 
 		const initialConfig = await get()
 		expect(initialConfig).toMatchObject({ config: { count: 2 } })
 		await start()
-		await host.updateCatalog([lowerTestReplacement(Replaceable, class extends Replaceable {})])
+		const { instance: old } = await instance()
+		const value = old.value.bind(old)
+		expect(value()).toMatchObject({ count: 2 })
+		const counter = sdk.plugin(Counter.nodeAddress())
+		const retained = await counter.instance()
+		await host.updateCatalog([
+			lowerTestReplacement(Replaceable, class extends Replaceable {}),
+			Counter,
+		])
+		expect(value).toThrow('Plugin owner stopped')
+		expect(() => old.config).toThrow('Plugin owner stopped')
+		const currentCounter = await counter.instance()
+		expect(currentCounter.instance).toBe(retained.instance)
 		for (const operation of [
 			status,
 			start,

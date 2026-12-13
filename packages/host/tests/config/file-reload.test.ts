@@ -3,7 +3,8 @@ import { Passthrough } from '@pluxel/core/fs'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as v from 'valibot'
-import { plugin, createHost, defineHostService } from '../../src/index'
+import { plugin, createHost, defineHostService, resolveHostApplication } from '../../src/index'
+import { createResolvedHost } from '../../src/host'
 import { createDocumentStorage } from '../support/document-storage'
 
 const applied: string[] = []
@@ -188,4 +189,48 @@ it('picks up the last external write between initial read and watcher attachment
 	})
 	await host.close()
 	expect(unsubscribed).toBe(true)
+})
+
+it('observes the startup schema until the first catalog commit, then follows the current catalog', async () => {
+	const storage = createDocumentStorage()
+	let notify!: () => void
+	storage.subscribe = (listener) => {
+		notify = listener
+		return () => {}
+	}
+	const write = async (value: number) => {
+		await storage.put(
+			'pluxel.yaml',
+			JSON.stringify({
+				version: 1,
+				pluginNodes: {
+					[formatPluginNodeReference(FileConfigured.nodeAddress())]: { config: { value } },
+				},
+			}),
+		)
+		notify()
+	}
+	const declaration = await resolveHostApplication(
+		() => ({
+			plugins: [plugin(FileConfigured)],
+			document: { storage: () => storage },
+		}),
+		{ root: process.cwd(), mode: 'test', env: {}, bindings: {} },
+	)
+	const input = Proxy.revocable(declaration, {})
+	await using host = await createResolvedHost(input.proxy)
+	input.revoke()
+	await write(1)
+	await expect
+		.poll(() => host.config.status().document)
+		.toMatchObject({
+			state: 'rejected',
+			error: expect.stringContaining('Plugin config schema'),
+		})
+	expect(host.catalog().revision).toBe(0)
+	await host.start()
+	await host.updateCatalog([])
+	expect(host.catalog().entries).toHaveLength(0)
+	await write(2)
+	await expect.poll(() => host.config.status().document.state).toBe('confirmed')
 })

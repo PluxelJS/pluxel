@@ -175,9 +175,10 @@ export async function createResolvedHost(
 	applicationEntry?: string,
 	hasPlatformDeadline?: () => boolean,
 ): Promise<PluginHost> {
+	const { config, declaredNodes } = options
 	const fixed = [...options.plugins]
 	const initialCatalog = catalog(1, fixed)
-	assertDeclaredForks(initialCatalog, options.declaredNodes)
+	assertDeclaredForks(initialCatalog, declaredNodes)
 	const services = planHostServices(options.services ?? [])
 	const executionBinding = createCorePluginExecutionBinding(
 		options.nodeStartTimeoutMs,
@@ -194,7 +195,7 @@ export async function createResolvedHost(
 			createConfigService(root) {
 				if (!configStorageOptions)
 					throw new Error('[host] document storage factories must not read Host config')
-				return new HostConfigStore(root, options.config, configStorageOptions, deployment)
+				return new HostConfigStore(root, config, configStorageOptions, deployment)
 			},
 		},
 		options.coreConfig,
@@ -210,20 +211,15 @@ export async function createResolvedHost(
 			ctx,
 			options.policy,
 			configStorageOptions,
-			options.declaredNodes,
+			declaredNodes,
 			deployment,
 		)
 		installHostPolicyStore(ctx, state)
 		await Promise.all([state.ready, requireConfigService(ctx).ready])
 		executionBinding.bind(state.executionSnapshot())
 		await prepareCoreContext(ctx)
-		const coordinator = installPluginHostCoordinator(ctx, { state })
-		const catalogSnapshot = () => {
-			const current = coordinator.catalogSnapshot()
-			return current.revision === 0 ? catalog(0, fixed, ctx) : current
-		}
-		const observeDeployment = () => reloadSavedConfig(ctx, catalogSnapshot)
-		const vaultInputs = privateVaultInputs(options.config)
+		installPluginHostCoordinator(ctx, { state })
+		const vaultInputs = privateVaultInputs(config)
 		if (vaultInputs.length > 0) requireVaultHost(ctx).installBindings(vaultInputs)
 		const vaultInventory =
 			options.vaultInventory &&
@@ -232,11 +228,7 @@ export async function createResolvedHost(
 			accessOwnPluginConfig(ctx, scope, change, revision),
 		)
 		await prepareHostServices(ctx, services, fixed, applicationEntry)
-		const store = requireConfigService(ctx) as HostConfigStore
-		refreshUnlockedConfig(ctx, store)
-		await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
-		await store.observe(observeDeployment)
-		return createPreparedHost(options, initialCatalog, ctx, vaultInventory)
+		return await createPreparedHost(declaredNodes, initialCatalog, ctx, vaultInventory)
 	} catch (error) {
 		const failures: unknown[] = [error]
 		try {
@@ -256,18 +248,28 @@ export async function createResolvedHost(
 	}
 }
 
-function createPreparedHost(
-	options: ResolvedHostOptions,
+async function createPreparedHost(
+	declaredNodes: readonly PluginNodeAddress[],
 	initialCatalog: PluginCatalogSnapshot,
 	ctx: RootContext,
 	vaultInventory?: HostVaultInventory,
-): PluginHost {
+): Promise<PluginHost> {
 	const coordinator = requirePluginHostCoordinator(ctx)
+	const store = requireConfigService(ctx) as HostConfigStore
+	// File observers can run before start(). Share its validated catalog until publication.
+	let startupCatalog: PluginCatalogSnapshot | undefined = initialCatalog
+	const catalogSnapshot = () => {
+		const current = coordinator.catalogSnapshot()
+		return current.revision === 0 && startupCatalog ? startupCatalog : current
+	}
+	refreshUnlockedConfig(ctx, store)
+	await reloadSavedConfig(ctx, catalogSnapshot, 'initial')
+	await store.observe(() => reloadSavedConfig(ctx, catalogSnapshot))
+
 	const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
 	let start: Promise<PluginApplyReport> | undefined
 	let closing: Promise<void> | undefined
 	let revision = initialCatalog.revision
-	let startupCatalog: PluginCatalogSnapshot | undefined = initialCatalog
 	let catalogTail = Promise.resolve()
 	const assertOpen = (): void => {
 		if (closing) throw new Error('[host] host is closed')
@@ -277,14 +279,14 @@ function createPreparedHost(
 		if (start) return start
 		const ready = Promise.withResolvers<PluginApplyReport>()
 		start = ready.promise
-		// The declarations were validated before prepare. Release the startup catalog after capture.
-		const snapshot = startupCatalog!
-		startupCatalog = undefined
 		try {
-			const accepted = attachPluginCatalogProvenance(snapshot, ({ implementation }) =>
+			const accepted = attachPluginCatalogProvenance(startupCatalog!, ({ implementation }) =>
 				readHostCatalogProvenance(ctx, implementation),
 			)
-			void coordinator.reconcileStartup(accepted).then(ready.resolve, ready.reject)
+			void coordinator.reconcileStartup(accepted).then((report) => {
+				startupCatalog = undefined
+				return ready.resolve(report)
+			}, ready.reject)
 		} catch (error) {
 			ready.reject(error)
 		}
@@ -297,9 +299,9 @@ function createPreparedHost(
 		assertOpen()
 		const operation = async () => {
 			assertOpen()
-			await validateInputBindingCandidates(next, options)
+			await store.prepareDefinitions(next)
 			const nextCatalog = catalog(++revision, next, ctx)
-			assertDeclaredForks(nextCatalog, options.declaredNodes)
+			assertDeclaredForks(nextCatalog, declaredNodes)
 			const report = await coordinator.update({
 				catalog: nextCatalog,
 				reason: 'catalog-update',
@@ -320,7 +322,7 @@ function createPreparedHost(
 			const rootDrain = closeOwnerInvocations(ctx)
 			const failures: unknown[] = []
 			try {
-				;(requireConfigService(ctx) as HostConfigStore).stopObserving()
+				store.stopObserving()
 			} catch (error) {
 				failures.push(error)
 			}
@@ -329,6 +331,7 @@ function createPreparedHost(
 			} catch {
 				/* Startup is reported to its original caller. */
 			}
+			startupCatalog = undefined
 			try {
 				await catalogTail
 			} catch (error) {

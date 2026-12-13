@@ -54,7 +54,7 @@ export function readLoadedPluginModule(
 type LoadedApplication = {
 	module: string
 	controlManifest?: string
-	controls: Map<PluginConstructor, PluginControlMetadata>
+	controls: WeakMap<PluginConstructor, PluginControlMetadata>
 }
 const applications = new WeakMap<NodeApplication, LoadedApplication>()
 /** @internal Generated modules entry records its own output; no paths are inferred from source identity. */
@@ -73,7 +73,7 @@ export function recordLoadedHostApplication(
 	applications.set(factory, {
 		module,
 		controlManifest: options?.controlManifest,
-		controls: new Map(),
+		controls: new WeakMap(),
 	})
 }
 /** @internal Exact compiled factory location; source factories have no loaded output owner. */
