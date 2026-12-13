@@ -146,7 +146,6 @@ export async function readConfigSecrets(
 	plain: RecordInput,
 	bindings: readonly DeclaredConfigSecret[],
 ): Promise<ConfigSecretLayers> {
-	if (schema && !hasConfigSecrets(schema)) return noConfigSecrets
 	const vault = requireVaultHost(ctx.root)
 	const config = vault.config(owner)
 	const declared = schema ? config.declared(bindings) : []

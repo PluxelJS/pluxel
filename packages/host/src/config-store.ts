@@ -127,10 +127,9 @@ export class HostConfigStore extends ConfigService {
 	private managedSequence = 0
 	private readonly managedRevisions = new Map<string, number>()
 	private readonly validatedInputs = new Map<string, Readonly<Record<string, unknown>>>()
-	private readonly secretLayers = new Map<string, ConfigSecretLayers>()
-	private readonly secretAuthorities = new Map<
+	private readonly secrets = new Map<
 		string,
-		{ owner: PluginNodeAddress; authority: Validation['authority'] }
+		{ owner: PluginNodeAddress; authority: Validation['authority']; layers: ConfigSecretLayers }
 	>()
 	private readonly rejectedStartup = new Set<string>()
 	private pending?: ManagedConfigTransaction
@@ -297,30 +296,33 @@ export class HostConfigStore extends ConfigService {
 		shadowedPaths: (readonly string[])[]
 		layers: ConfigSecretLayers
 	}> {
+		const key = pluginNodeIndexKey(owner)
 		const plain = this.composeConfig(owner, managed)
+		if (!hasConfigSecrets(authority.schema)) {
+			// A catalog replacement may have removed this node's last secret field.
+			this.secrets.delete(key)
+			return { effective: plain, secrets: [], shadowedPaths: [], layers: noConfigSecrets }
+		}
 		if (managed) {
 			assertNoPlaintextSecrets(authority.schema, managed, managed)
 			assertNoPlaintextSecrets(authority.schema, managed, plain)
 		}
-		const key = pluginNodeIndexKey(owner)
+		const mode = this.getMode(owner)
 		const layers = await readConfigSecrets(
 			this.ctx,
 			owner,
 			authority.schema,
-			this.getMode(owner),
+			mode,
 			plain,
 			declaredNodeInputs(this.options, owner)?.secrets ?? [],
 		)
-		if (layers !== noConfigSecrets) {
-			this.secretLayers.set(key, layers)
-			this.secretAuthorities.set(key, { owner, authority })
-		}
+		this.secrets.set(key, { owner, authority, layers })
 		if (layers.unavailable && !snapshot)
 			throw new VaultError(
 				'missing_identity',
 				'Unlock the Vault to read saved configuration credentials.',
 			)
-		return { ...composeConfigSecrets(authority.schema, plain, this.getMode(owner), layers), layers }
+		return { ...composeConfigSecrets(authority.schema, plain, mode, layers), layers }
 	}
 
 	secretViews(
@@ -330,14 +332,13 @@ export class HostConfigStore extends ConfigService {
 		secrets: readonly HostConfigSecret[]
 		shadowedPaths: readonly (readonly string[])[]
 	} {
-		const key = pluginNodeIndexKey(owner)
-		const authority = this.secretAuthorities.get(key)?.authority
-		if (!authority) return { secrets: [], shadowedPaths: [] }
+		const state = this.secrets.get(pluginNodeIndexKey(owner))
+		if (!state) return { secrets: [], shadowedPaths: [] }
 		const { secrets, shadowedPaths } = composeConfigSecrets(
-			authority.schema,
+			state.authority.schema,
 			options?.plain ?? this.composeConfig(owner),
 			this.getMode(owner),
-			options?.layers ?? this.secretLayers.get(key) ?? noConfigSecrets,
+			options?.layers ?? state.layers,
 		)
 		return {
 			secrets: Object.freeze(
@@ -358,7 +359,7 @@ export class HostConfigStore extends ConfigService {
 		output: Readonly<Record<string, unknown>>,
 		managed?: Readonly<Record<string, unknown>> | null,
 	): Readonly<Record<string, unknown>> {
-		const authority = this.secretAuthorities.get(pluginNodeIndexKey(owner))?.authority
+		const authority = this.secrets.get(pluginNodeIndexKey(owner))?.authority
 		return authority
 			? redactConfig(authority.schema, output, this.composeConfig(owner, managed))
 			: output
@@ -372,6 +373,16 @@ export class HostConfigStore extends ConfigService {
 	): Promise<ConfigInputCandidate> {
 		const current = this.getManagedInput(owner)
 		const { layers } = await this.resolveConfigInput(owner, authority, current, !write)
+		if (layers === noConfigSecrets) {
+			const plain = this.composeConfig(owner, edited.managed)
+			return {
+				managed: edited.managed,
+				plain,
+				effective: plain,
+				layers,
+				change: { before: layers.saved, after: layers.saved },
+			}
+		}
 		const result = await splitConfigEdit({
 			schema: authority.schema,
 			declared: this.getDeclaredConfig(owner),
@@ -395,8 +406,8 @@ export class HostConfigStore extends ConfigService {
 		this.ctx.effects.defer(
 			vault.admin.onUnlock(() => {
 				if (this.disposed) return
-				const locked = [...this.secretAuthorities].flatMap(([key, node]) =>
-					this.secretLayers.get(key)?.unavailable ? [node] : [],
+				const locked = [...this.secrets.values()].flatMap(({ owner, authority, layers }) =>
+					layers.unavailable ? [{ owner, authority }] : [],
 				)
 				if (locked.length > 0) refresh(locked)
 			}),
@@ -568,7 +579,8 @@ export class HostConfigStore extends ConfigService {
 		}
 		if (transaction.candidate) {
 			const key = pluginNodeIndexKey(transaction.validation.owner)
-			this.secretLayers.set(key, transaction.candidate.layers)
+			const state = this.secrets.get(key)
+			if (state) state.layers = transaction.candidate.layers
 			if (configSecretChangeExists(transaction.candidate.change))
 				this.managedRevisions.set(key, ++this.managedSequence)
 		}
@@ -606,8 +618,9 @@ export class HostConfigStore extends ConfigService {
 		managed: Readonly<Record<string, unknown>> | null,
 	): Promise<void> {
 		const key = pluginNodeIndexKey(owner)
-		const layers = this.secretLayers.get(key)
-		if (!layers?.writable || layers.saved.size === 0) return
+		const state = this.secrets.get(key)
+		if (!state?.layers.writable || state.layers.saved.size === 0) return
+		const { layers } = state
 		const change = collectConfigSecretOrphans(
 			authority.schema,
 			this.composeConfig(owner, managed),
@@ -615,7 +628,7 @@ export class HostConfigStore extends ConfigService {
 		)
 		if (!configSecretChangeExists(change)) return
 		await persistConfigSecrets(this.ctx, owner, change, async (): Promise<void> => undefined, false)
-		this.secretLayers.set(key, { ...layers, saved: change.after })
+		state.layers = { ...layers, saved: change.after }
 		this.managedRevisions.set(key, ++this.managedSequence)
 		this.notifyConfig(owner)
 	}
@@ -683,8 +696,7 @@ export class HostConfigStore extends ConfigService {
 		try {
 			super.deleteConfig(owner)
 			this.validatedInputs.delete(pluginNodeIndexKey(owner))
-			this.secretLayers.delete(pluginNodeIndexKey(owner))
-			this.secretAuthorities.delete(pluginNodeIndexKey(owner))
+			this.secrets.delete(pluginNodeIndexKey(owner))
 			this.notifyConfig(owner)
 		} finally {
 			this.internalMutation = false

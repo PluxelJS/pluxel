@@ -17,6 +17,7 @@ import {
 	__setPluginConfig,
 } from '@pluxel/core/toolchain'
 import { requirePluginService } from '@pluxel/core/internal'
+import { lowerTestReplacement } from '@pluxel/test/unsafe'
 
 import * as v from 'valibot'
 import { expect, it } from 'vitest'
@@ -47,6 +48,42 @@ const DeploymentConfig = v.object({
 class DeploymentOwner extends BasePlugin {
 	readonly config = this.configs.use(DeploymentConfig)
 }
+
+const PrivateSchema = v.object({ value: v.optional(secret(v.string())) })
+
+@Plugin()
+class PrivateConfig extends BasePlugin {
+	readonly config = this.configs.use(PrivateSchema)
+}
+
+it('withdraws secret metadata when a replacement schema uses an ordinary field', async () => {
+	const PublicConfig = lowerTestReplacement(PrivateConfig, class extends BasePlugin {})
+	__setPluginConfig(PublicConfig, {
+		abiVersion: PLUGIN_LOWERING_ABI_VERSION,
+		fieldName: 'config',
+		schema: v.object({ value: v.optional(v.string(), 'public default') }),
+	})
+	const owner = PrivateConfig.nodeAddress()
+	await using host = await createHost({
+		coreConfig: { vault: { backend: 'encrypted' } },
+		plugins: [plugin(PrivateConfig, { autoStart: true })],
+	})
+	await host.start()
+	const saved = await host.config.patch(owner, { set: { value: 'vault only' } })
+	expect(saved.ok && saved.config).toEqual({})
+	expect(saved).toMatchObject({ secrets: [{ path: ['value'] }] })
+	await host.updateCatalog([PublicConfig])
+	expect(await host.config.get(owner)).toMatchObject({
+		ok: true,
+		config: { value: 'public default' },
+		secrets: [],
+	})
+	await host.updateCatalog([PrivateConfig])
+	const restored = await host.config.get(owner)
+	expect(restored.ok && restored.config).toEqual({})
+	expect(restored).toMatchObject({ secrets: [{ path: ['value'], source: 'saved' }] })
+	expect(requirePluginService(host.ctx).getInstance(PrivateConfig)?.config.value).toBe('vault only')
+})
 
 it('reports saved paths shadowed by exact declarations or atomic ancestors', () => {
 	const saved = {
