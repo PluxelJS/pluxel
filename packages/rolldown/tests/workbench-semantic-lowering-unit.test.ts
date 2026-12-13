@@ -2,7 +2,9 @@ import { readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { parsePluginDefinitionAddress, pluginDefinitionIndexKey } from '@pluxel/core'
 import { createFixture } from 'fs-fixture'
 import { dirname, resolve } from 'pathe'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as compilerAst from '../src/compiler/ast'
+import * as resolver from '../src/resolver/oxc'
 import { parseStandaloneWithLang } from '../src/compiler/ast'
 import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lowering'
 import {
@@ -1051,6 +1053,104 @@ class SemanticPlugin {
 			"import '@example/native'; import { label } from '@example/registry-ui'; export default () => label",
 		)
 		await expect(revision()).rejects.toThrow('@example/native')
+	})
+
+	it('reuses only accepted source syntax across candidate forks and detects equal-length edits', async () => {
+		const source = (name: string) => `import './${name}'
+import './mirror'
+export default () => null`
+		await using fixture = await createFixture({
+			...fixtureFiles(),
+			'src/settings.tsx': source('one'),
+			'src/mirror.ts': "import './one'",
+			'src/one.ts': 'export const value = 1',
+			'src/two.ts': 'export const value = 2',
+		})
+		const lowering = createWorkbenchSemanticLowering(fixture.path)
+		await collectModule(
+			lowering,
+			fixture.path,
+			'src/plugin.ts',
+			`
+import { Workbench, workbench } from '@pluxel/workbench'
+export const One = workbench.define(import.meta.url, {
+	view: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
+})
+class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
+`,
+		)
+		const file = resolve(fixture.path, 'src/settings.tsx')
+		const two = resolve(fixture.path, 'src/two.ts')
+		using parse = vi.spyOn(compilerAst, 'parseStandaloneWithLang')
+		using lookup = vi.spyOn(resolver, 'resolveWithOxc')
+		const parsed = () => parse.mock.calls.map(([, id]) => id)
+		const lookups = () => lookup.mock.calls.filter(([, specifier]) => specifier === './one')
+		const [first] = await lowering.compilations()
+		expect(parsed()).toContain(file)
+		expect(lookups()).toHaveLength(1)
+		parse.mockClear()
+		lookup.mockClear()
+
+		const unchanged = lowering.fork()
+		expect(await unchanged.lowering.compilations()).toEqual([first])
+		expect(parsed()).toEqual([])
+		expect(lookups()).toHaveLength(1)
+		unchanged.commit(unchanged.changedModules())
+
+		await writeFile(file, source('two'))
+		const discarded = lowering.fork()
+		const [other] = await discarded.lowering.compilations()
+		expect(parsed().sort()).toEqual([file, two].sort())
+		expect(other!.sources).toContain(two)
+		expect(other!.runtimeRevision).not.toBe(first!.runtimeRevision)
+		parse.mockClear()
+
+		await writeFile(file, source('one'))
+		expect(await lowering.compilations()).toEqual([first])
+		expect(parsed()).toEqual([])
+		await writeFile(file, source('two'))
+		const accepted = lowering.fork()
+		expect(await accepted.lowering.compilations()).toEqual([other])
+		accepted.commit(accepted.changedModules())
+		parse.mockClear()
+		expect(await lowering.compilations()).toEqual([other])
+		expect(parsed()).toEqual([])
+	})
+
+	it('rechecks type targets without changing the runtime edge for the same specifier', async () => {
+		await using fixture = await createFixture({
+			...fixtureFiles(),
+			'src/settings.tsx': `
+import { value } from './shared.js'
+import type { Props } from './shared.js'
+export default (props: Props) => props.count + value
+`,
+			'src/shared.js': 'export const value = 1',
+		})
+		const lowering = createWorkbenchSemanticLowering(fixture.path)
+		await collectModule(
+			lowering,
+			fixture.path,
+			'src/plugin.ts',
+			`
+import { Workbench, workbench } from '@pluxel/workbench'
+export const One = workbench.define(import.meta.url, {
+	view: workbench.view({ renderer: './settings.tsx', placement: { kind: 'tab' } }),
+})
+class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: () => ({})}) } }
+`,
+		)
+		const types = resolve(fixture.path, 'src/shared.d.ts')
+		const [initial] = await lowering.compilations()
+		await writeFile(types, 'export interface Props { count: number }')
+		lowering.invalidate()
+		const [typed] = await lowering.compilations()
+		expect(typed!.sources).toContain(types)
+		expect(typed!.runtimeRevision).toBe(initial!.runtimeRevision)
+		expect(typed!.plan.buildRevision).not.toBe(initial!.plan.buildRevision)
+		await rm(types)
+		lowering.invalidate()
+		expect(await lowering.compilations()).toEqual([initial])
 	})
 
 	it('isolates producer revisions and refreshes shared runtime and type inputs', async () => {

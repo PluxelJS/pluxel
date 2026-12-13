@@ -10,7 +10,7 @@ Markdown 由 build-time CommonMark/GFM+directive compiler 生成有界 portable 
 
 同 definition 的 renderer 合为一个 `WorkbenchFederationProducerPlan`，每项生成稳定 `./views/<key>` expose 与 React Bridge。Content 独立成为 definition-scoped immutable set；Content-only 不启动 MF builder、不检查 React/Mantine。生成器拥有 owner/remote/expose/public path/manifest/shared/Bridge，作者只声明业务。
 
-同一次 Workbench 语义编译内，`WorkbenchGraphInputs` 按路径共享 realpath、文件字节、renderer 解析和导入分类。每个 producer 独立遍历运行时与类型依赖，单独维护跳过的 definition、包解析记录和 revision。下一次编译重新取输入，失败的读取也随本次编译释放。回归见 [workbench-semantic-lowering-unit.test.ts](../packages/rolldown/tests/workbench-semantic-lowering-unit.test.ts)。
+同一次 Workbench 语义编译内，`WorkbenchGraphInputs` 按路径共享 realpath、文件字节和 renderer 分析，按导入目录和请求分别记录运行时与类型解析。每个 producer 独立遍历依赖，单独维护跳过的 definition、包解析记录和 revision。下次编译重新读取文件、解析依赖并计算版本。只有规范路径和源码全文都相同的模块可以复用上次的导入分类、位置和渲染器调用标记。候选接纳时替换这份记录，回滚时保留原记录。回归见 [workbench-semantic-lowering-unit.test.ts](../packages/rolldown/tests/workbench-semantic-lowering-unit.test.ts)。
 
 Mixed Content/View 的 Bridge 只 import renderer identity projection。renderer 直接静态 import definition 时改写到 projection，dynamic/间接 import 拒绝。sentinel 检查 JS、source map、dynamic types，确保 schema/handler 不泄漏。UI entry 不进 server；browser graph 仅用 browser-safe definition、capnweb 类型、Workbench/react 和 UI peers，不带 Plugin implementation、Context、database 或 Node API。
 

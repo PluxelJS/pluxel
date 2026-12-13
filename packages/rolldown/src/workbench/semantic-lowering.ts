@@ -30,6 +30,7 @@ import {
 	resolvePackageJsonPathWithOxc,
 	resolveWithOxc,
 	type OxcResolveOptions,
+	type OxcResolveResult,
 } from '../resolver/oxc.ts'
 import { collectImportSpecifiers } from '../compiler/imports.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
@@ -85,19 +86,20 @@ type BindingRef = Readonly<{
 	localName: string
 }>
 
-type RendererGraphImport = Readonly<{
+type RendererSourceImport = Readonly<{
 	specifier: string
 	kind: 'static' | 'dynamic'
 	typeOnly: boolean
 	start?: number
 	end?: number
-	target?: string
 }>
+
+type RendererGraphImport = RendererSourceImport & Readonly<{ target?: string }>
 
 type RendererGraphModule = Readonly<{
 	path: string
 	source: string
-	ast: Program
+	hasRendererCalls: boolean
 	imports: readonly RendererGraphImport[]
 }>
 
@@ -310,6 +312,7 @@ type CollectedWorkbenchModule = Readonly<{
 function createWorkbenchModuleStore(
 	sourceRoot: string,
 	collected: Map<string, CollectedWorkbenchModule>,
+	memo = { syntax: new Map<string, WorkbenchSourceSyntax>() },
 ): WorkbenchSemanticLowering {
 	const collecting = new Map<string, symbol>()
 	const dirtyModules = new Set<string>()
@@ -332,6 +335,7 @@ function createWorkbenchModuleStore(
 		invalidate()
 	}
 	const reset = () => {
+		memo.syntax = new Map()
 		collected.clear()
 		collecting.clear()
 		dirtyModules.clear()
@@ -404,8 +408,10 @@ function createWorkbenchModuleStore(
 		if (!finalized || finalizedSelection !== selection) {
 			const modules = currentModules()
 			finalizedSelection = selection
-			finalized = compileWorkbenchSnapshot(sourceRoot, modules, selected).then((result) => {
+			const inputs = new WorkbenchGraphInputs({ previous: memo.syntax })
+			finalized = compileWorkbenchSnapshot(sourceRoot, modules, inputs, selected).then((result) => {
 				if (revision === currentRevision) {
+					memo.syntax = inputs.syntax
 					// Keep successful imported facts with their owning generation, so rollback never
 					// reconstructs the retained definition from rejected files on disk.
 					for (const [id, facts] of result.modules) {
@@ -463,7 +469,8 @@ function createWorkbenchModuleStore(
 			// ambient view retains accepted facts until conflict-free candidate modules commit.
 			dirtyModules.clear()
 			invalidate()
-			const lowering = createWorkbenchModuleStore(sourceRoot, candidate)
+			const candidateMemo = { ...memo }
+			const lowering = createWorkbenchModuleStore(sourceRoot, candidate, candidateMemo)
 			return Object.freeze({
 				lowering,
 				changedModules: () =>
@@ -471,6 +478,7 @@ function createWorkbenchModuleStore(
 						(id) => baseline.get(id) !== candidate.get(id),
 					),
 				commit: (moduleIds: Iterable<string>) => {
+					memo.syntax = candidateMemo.syntax
 					for (const moduleId of moduleIds) {
 						const id = stripQuery(resolve(moduleId))
 						remove(id)
@@ -486,6 +494,7 @@ function createWorkbenchModuleStore(
 async function compileWorkbenchSnapshot(
 	sourceRoot: string,
 	collected: ReadonlyMap<string, CollectedWorkbenchModule>,
+	inputs: WorkbenchGraphInputs,
 	definitions?: ReadonlySet<string>,
 ): Promise<WorkbenchSemanticCompilationSnapshot & { modules: ReadonlyMap<string, ModuleFacts> }> {
 	const modules = new Map<string, ModuleFacts>()
@@ -495,14 +504,13 @@ async function compileWorkbenchSnapshot(
 		for (const [key, publication] of module.publications)
 			if (definitions === undefined || definitions.has(key)) publications.set(key, publication)
 	}
-	const inputs = new WorkbenchGraphInputs()
 	// In-flight reads and failures belong only to this snapshot; only successful facts may commit.
 	const getModule = createDefinitionModuleReader(
 		modules,
 		(id) => readFile(id, 'utf8'),
 		async (source, importer) => {
 			await ensureParaglideForImport(source, importer, { cache: inputs.i18n })
-			return resolveImport(importer, source)?.path
+			return inputs.resolveImport(importer, source)?.path
 		},
 	)
 	const readDefinition = publishedDefinitionReader(getModule)
@@ -1873,17 +1881,63 @@ async function prepareProjectedRenderer(input: {
 	})
 }
 
+// Only syntax can outlive a snapshot. Keep the last successful graph, keyed by
+// canonical path and exact source. Never retain programs, resolved edges or file reads.
+type WorkbenchSourceSyntax = Readonly<{
+	source: string
+	imports: readonly RendererSourceImport[]
+	hasRendererCalls: boolean
+	groups: ReturnType<typeof groupCodeImports>
+}>
+
 // A single snapshot may project several views and hash overlapping runtime and type
 // graphs. Share immutable file inputs, never a producer's traversal or resolution set.
 class WorkbenchGraphInputs {
 	private readonly paths = new Map<string, Promise<string>>()
 	private readonly files = new Map<string, Promise<Buffer>>()
 	private readonly renderers = new Map<string, Promise<RendererGraphModule>>()
-	private readonly extracted = new Map<string, ReturnType<typeof extractRuntimeAndTypeImports>>()
+	readonly syntax = new Map<string, WorkbenchSourceSyntax>()
+	readonly packageDirectories = new Map<string, string | null>()
+	readonly i18n: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>
+	readonly resolveOptions: ReturnType<typeof sourceResolveOptionsFor>
+	private readonly typeOptions: OxcResolveOptions
+	private readonly runtimeImports = new Map<string, OxcResolveResult | null>()
+	private readonly typeImports = new Map<string, OxcResolveResult | null>()
 
 	constructor(
-		readonly i18n = new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>(),
-	) {}
+		private readonly options: {
+			cache?: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>
+			packageMode?: WorkbenchPackageMode
+			previous?: ReadonlyMap<string, WorkbenchSourceSyntax>
+		},
+	) {
+		this.i18n = options.cache ?? new Map()
+		this.resolveOptions = sourceResolveOptionsFor(options.packageMode ?? 'development')
+		this.typeOptions = {
+			...this.resolveOptions,
+			conditionNames: ['types', ...this.resolveOptions.conditionNames],
+			extensions: ['.d.ts', '.d.mts', '.d.cts', ...SOURCE_RESOLVE_EXTENSIONS],
+		}
+	}
+
+	// Resolution depends on the importing directory and the graph's fixed conditions.
+	// A new snapshot must see new files, changed manifests and retargeted symlinks.
+	resolveImport(importer: string, specifier: string, kind: 'runtime' | 'types' = 'runtime') {
+		const clean = stripQuery(specifier)
+		if (!clean || /^(?:https?:|data:|node:|virtual:)/.test(clean)) return null
+		const directory = dirname(importer)
+		const cache = kind === 'types' ? this.typeImports : this.runtimeImports
+		const key = directory + '\0' + clean
+		let hit = cache.get(key)
+		if (hit === undefined) {
+			hit =
+				kind === 'types'
+					? resolveTypeImport(directory, clean, this.typeOptions)
+					: resolveWithOxc(directory, clean, this.resolveOptions)
+			cache.set(key, hit)
+		}
+		return hit
+	}
 
 	realpath(path: string) {
 		let result = this.paths.get(path)
@@ -1898,9 +1952,31 @@ class WorkbenchGraphInputs {
 	}
 
 	imports(path: string, bytes: Buffer) {
-		let result = this.extracted.get(path)
-		if (!result) this.extracted.set(path, (result = extractRuntimeAndTypeImports(path, bytes)))
-		return result
+		const extension = extname(path).toLowerCase()
+		if (!CODE_SOURCE_EXTENSIONS.has(extension)) return assetImports(extension, bytes)
+		return (
+			this.sourceSyntax(path, bytes)?.groups ?? { runtime: [], typeOnly: [], parseFailed: true }
+		)
+	}
+
+	private sourceSyntax(path: string, bytes: Buffer): WorkbenchSourceSyntax | undefined {
+		const current = this.syntax.get(path)
+		if (current) return current
+		const source = bytes.toString('utf8')
+		let syntax = this.options.previous?.get(path)
+		if (syntax?.source !== source) {
+			const ast = parseStandaloneWithLang(source, path, { cache: false })
+			if (!ast) return undefined
+			const imports = collectRendererImports(ast)
+			syntax = {
+				source,
+				imports,
+				hasRendererCalls: collectWorkbenchRendererCalls(ast).length > 0,
+				groups: groupCodeImports(ast, source, imports),
+			}
+		}
+		this.syntax.set(path, syntax)
+		return syntax
 	}
 
 	renderer(path: string) {
@@ -1910,31 +1986,31 @@ class WorkbenchGraphInputs {
 	}
 
 	private async readRenderer(path: string): Promise<RendererGraphModule> {
-		const source = await this.bytes(path)
-			.then((bytes) => bytes.toString('utf8'))
-			.catch((cause) => {
-				throw new Error(`[workbench-semantic] renderer dependency is unavailable: ${path}`, {
-					cause,
-				})
+		const bytes = await this.bytes(path).catch((cause) => {
+			throw new Error(`[workbench-semantic] renderer dependency is unavailable: ${path}`, {
+				cause,
 			})
-		const ast = parseStandaloneWithLang(source, path)
-		if (!ast) {
+		})
+		const syntax = this.sourceSyntax(path, bytes)
+		if (!syntax) {
 			throw new Error(`[workbench-semantic] cannot verify renderer dependency ${path}`)
 		}
 		const imports: RendererGraphImport[] = []
-		for (const item of collectRendererImports(ast)) {
+		for (const item of syntax.imports) {
 			const cleanSpecifier = stripQuery(item.specifier)
 			if (cleanSpecifier) await ensureParaglideForImport(cleanSpecifier, path, { cache: this.i18n })
-			const hit = cleanSpecifier ? resolveImport(path, cleanSpecifier) : null
+			const hit = this.resolveImport(path, cleanSpecifier)
 			const target = hit
 				? await this.realpath(resolve(hit.path)).catch(() => resolve(hit.path))
 				: undefined
 			imports.push(Object.freeze({ ...item, target }))
 		}
-		if (!this.extracted.has(path) && CODE_SOURCE_EXTENSIONS.has(extname(path).toLowerCase())) {
-			this.extracted.set(path, groupCodeImports(ast, source, imports))
-		}
-		return Object.freeze({ path, source, ast, imports: Object.freeze(imports) })
+		return Object.freeze({
+			path,
+			source: syntax.source,
+			hasRendererCalls: syntax.hasRendererCalls,
+			imports: Object.freeze(imports),
+		})
 	}
 }
 
@@ -1982,7 +2058,7 @@ async function collectRendererProjectionGraph(
 	const definitionImports: Array<
 		Readonly<{ module: RendererGraphModule; item: RendererGraphImport }>
 	> = []
-	const rendererCalls: Array<Readonly<{ module: RendererGraphModule; call: Node }>> = []
+	const scopeModules: RendererGraphModule[] = []
 	for (const module of modules.values()) {
 		for (const item of module.imports) {
 			if (item.typeOnly || item.target !== definitionFile) continue
@@ -1998,19 +2074,17 @@ async function collectRendererProjectionGraph(
 			}
 			definitionImports.push({ module, item })
 		}
-		for (const call of collectWorkbenchRendererCalls(module.ast)) {
-			rendererCalls.push({ module, call })
-		}
+		if (module.hasRendererCalls) scopeModules.push(module)
 	}
 	if (definitionImports.length === 0) {
-		if (rendererCalls.length > 0) {
+		if (scopeModules.length > 0) {
 			throw rendererScopeError({
 				rendererPath,
 				definition: definitionObject,
 				identity,
 				message:
 					'createWorkbenchRenderer() must bind the exact directly imported descriptor; ' +
-					`found a renderer scope call in ${rendererCalls[0]!.module.path} without a server-definition import`,
+					`found a renderer scope call in ${scopeModules[0]!.path} without a server-definition import`,
 			})
 		}
 		return undefined
@@ -2028,20 +2102,23 @@ async function collectRendererProjectionGraph(
 		})
 	}
 	const boundary = definitionImports[0]!
-	const statement = rendererImportStatement(boundary.module.ast, boundary.item)
+	// Only the direct server import needs the full tree for binding and range checks.
+	const ast = parseStandaloneWithLang(boundary.module.source, boundary.module.path)!
+	const statement = rendererImportStatement(ast, boundary.item)
 	if (!statement) {
 		throw new Error(
 			`[workbench-semantic] cannot locate the direct server definition import: ${boundary.module.path}`,
 		)
 	}
 	const definitionImport = readProjectionImport(statement, definitionObject, boundary.module)
-	const scope = rendererCalls[0]
+	const calls = collectWorkbenchRendererCalls(ast)
+	const scope = calls[0]
 	if (
-		rendererCalls.length !== 1 ||
+		scopeModules.length !== 1 ||
+		calls.length !== 1 ||
 		!scope ||
-		scope.module.path !== boundary.module.path ||
-		!isModuleConstInitializer(scope.module.ast, scope.call) ||
-		!isExactWorkbenchRendererCall(scope.call, definitionImport.localName, identity.key)
+		!isModuleConstInitializer(ast, scope) ||
+		!isExactWorkbenchRendererCall(scope, definitionImport.localName, identity.key)
 	) {
 		throw rendererScopeError({
 			rendererPath,
@@ -2166,9 +2243,9 @@ function collectWorkbenchRendererCalls(ast: Program): Node[] {
 	return calls
 }
 
-function collectRendererImports(ast: Program): RendererGraphImport[] {
+function collectRendererImports(ast: Program): RendererSourceImport[] {
 	const erased = typeOnlyImportStarts(ast)
-	const imports: RendererGraphImport[] = []
+	const imports: RendererSourceImport[] = []
 	for (const item of collectImportSpecifiers(ast)) {
 		const typeOnly = item.start !== undefined && erased.has(item.start)
 		imports.push({ ...item, typeOnly })
@@ -2292,8 +2369,7 @@ export async function hashWorkbenchRuntimeGraph(
 		hash,
 		options.root,
 		options.entryPaths,
-		new WorkbenchGraphInputs(options.cache),
-		sourceResolveOptionsFor(options.packageMode),
+		new WorkbenchGraphInputs({ cache: options.cache, packageMode: options.packageMode }),
 		{
 			skipTargets: options.skipTargets,
 			strict,
@@ -2368,17 +2444,10 @@ async function buildRevisionFor(
 		}
 	}
 	const runtimeRoots = [...new Set(entries.map((entry) => entry.renderer))].sort()
-	const runtimeGraph = (await hashRuntimeSourceGraph(
-		runtimeHash,
-		root,
-		runtimeRoots,
-		inputs,
-		SOURCE_RESOLVE_OPTIONS,
-		{
-			skipTargets: new Set([canonicalDefinitionFile]),
-			strict: true,
-		},
-	))!
+	const runtimeGraph = (await hashRuntimeSourceGraph(runtimeHash, root, runtimeRoots, inputs, {
+		skipTargets: new Set([canonicalDefinitionFile]),
+		strict: true,
+	}))!
 	const runtimeRevision = runtimeHash.digest('hex').slice(0, 24)
 
 	const typeRoots = new Set<string>(runtimeGraph.typeOnlyTargets)
@@ -2401,7 +2470,6 @@ async function buildRevisionFor(
 		[...typeRoots].sort(),
 		runtimeGraph.visited,
 		inputs,
-		SOURCE_RESOLVE_OPTIONS,
 	)
 	return Object.freeze({
 		revision: buildHash.digest('hex').slice(0, 24),
@@ -2416,7 +2484,6 @@ async function hashRuntimeSourceGraph(
 	root: string,
 	entryPaths: readonly string[],
 	inputs: WorkbenchGraphInputs,
-	resolveOptions: OxcResolveOptions,
 	options: Readonly<{
 		skipTargets?: ReadonlySet<string>
 		strict: boolean
@@ -2426,14 +2493,11 @@ async function hashRuntimeSourceGraph(
 			Readonly<{ visited: ReadonlySet<string>; typeOnlyTargets: ReadonlySet<string> }>)
 	| undefined
 > {
-	const conditionSet = new Set<string>(
-		resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames,
-	)
+	const conditionSet = new Set(inputs.resolveOptions.conditionNames)
 	const queue = [...entryPaths]
 	const visited = new Set<string>()
 	const typeOnlyTargets = new Set<string>()
 	const packageMetadata = new Map<string, PackageFingerprint>()
-	const packageDirectories = new Map<string, string | null>()
 	const dependencyQueue: PackageFingerprint[] = []
 	const expandedDependencies = new Set<string>()
 	const projects = new Set<CompiledPluxelParaglideProject>()
@@ -2487,11 +2551,7 @@ async function hashRuntimeSourceGraph(
 				try {
 					hit = installedPackage?.manifestOnly
 						? null
-						: resolveImport(
-								resolve(dependencyPackage.root, 'package.json'),
-								dependency,
-								resolveOptions,
-							)
+						: inputs.resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
 				} catch (error) {
 					if (!options.strict) return undefined
 					throw error
@@ -2502,7 +2562,7 @@ async function hashRuntimeSourceGraph(
 						childPackageJson = resolvePackageJsonPathWithOxc(
 							dependencyPackage.root,
 							dependency,
-							resolveOptions,
+							inputs.resolveOptions,
 						)
 					} catch (error) {
 						if (!options.strict) return undefined
@@ -2552,7 +2612,7 @@ async function hashRuntimeSourceGraph(
 			if (!options.strict) return undefined
 			throw new Error(`[workbench-semantic] renderer source is unavailable: ${file}`, { cause })
 		}
-		const sourcePackageJson = findContainingPackageJson(file, packageDirectories)
+		const sourcePackageJson = findContainingPackageJson(file, inputs.packageDirectories)
 		let sourcePackage: PackageFingerprint | undefined
 		if (sourcePackageJson) {
 			try {
@@ -2574,7 +2634,7 @@ async function hashRuntimeSourceGraph(
 		for (const rawSpecifier of extracted.typeOnly) {
 			const clean = stripQuery(rawSpecifier)
 			if (!clean) continue
-			const target = resolveTypeImport(file, clean, resolveOptions)
+			const target = inputs.resolveImport(file, clean, 'types')?.path
 			if (target && !isParaglideGeneratedFile(target) && existsSync(target)) {
 				const realTarget = await inputs.realpath(target).catch(() => resolve(target))
 				if (!isInstalledDependencyPath(realTarget)) typeOnlyTargets.add(realTarget)
@@ -2593,7 +2653,7 @@ async function hashRuntimeSourceGraph(
 			if (project) projects.add(project)
 			let hit: { path: string; packageJsonPath?: string } | null
 			try {
-				hit = resolveImport(file, cleanSpecifier, resolveOptions)
+				hit = inputs.resolveImport(file, cleanSpecifier)
 			} catch (error) {
 				if (!options.strict) return undefined
 				throw error
@@ -2679,16 +2739,11 @@ async function hashTypeSurfaceGraph(
 	typeRoots: readonly string[],
 	alreadyVisited: ReadonlySet<string>,
 	inputs: WorkbenchGraphInputs,
-	resolveOptions: OxcResolveOptions,
 ): Promise<readonly string[]> {
-	const conditionSet = new Set<string>([
-		'types',
-		...(resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames),
-	])
+	const conditionSet = new Set(['types', ...inputs.resolveOptions.conditionNames])
 	const queue = [...typeRoots]
 	const visited = new Set<string>()
 	const packageMetadata = new Map<string, PackageFingerprint>()
-	const packageDirectories = new Map<string, string | null>()
 	while (queue.length > 0) {
 		const requestedFile = resolve(queue.shift()!)
 		const file = await inputs.realpath(requestedFile).catch(() => requestedFile)
@@ -2704,7 +2759,7 @@ async function hashTypeSurfaceGraph(
 		visited.add(file)
 		const bytes = await inputs.bytes(file).catch((): undefined => undefined)
 		if (!bytes) continue
-		const sourcePackageJson = findContainingPackageJson(file, packageDirectories)
+		const sourcePackageJson = findContainingPackageJson(file, inputs.packageDirectories)
 		const sourcePackage = sourcePackageJson
 			? await readPackageFingerprint(
 					inputs,
@@ -2719,7 +2774,7 @@ async function hashTypeSurfaceGraph(
 		for (const rawSpecifier of [...extracted.runtime, ...extracted.typeOnly]) {
 			const clean = stripQuery(rawSpecifier)
 			if (!clean) continue
-			const hit = resolveTypeImportDetailed(file, clean, resolveOptions)
+			const hit = inputs.resolveImport(file, clean, 'types')
 			if (!hit || isParaglideGeneratedFile(hit.path)) continue
 			const resolvedPath = await inputs.realpath(hit.path).catch(() => resolve(hit.path))
 			if (hit.packageJsonPath) {
@@ -2980,11 +3035,10 @@ function canonicalJsonValue(value: unknown): unknown {
 	return value
 }
 
-function extractRuntimeAndTypeImports(
-	file: string,
+function assetImports(
+	extension: string,
 	bytes: Buffer,
 ): Readonly<{ runtime: readonly string[]; typeOnly: readonly string[]; parseFailed: boolean }> {
-	const extension = extname(file).toLowerCase()
 	if (STYLE_SOURCE_EXTENSIONS.has(extension)) {
 		const content = bytes.toString('utf8')
 		const runtime = [
@@ -2995,16 +3049,10 @@ function extractRuntimeAndTypeImports(
 		].filter((specifier) => !specifier.startsWith('#') && !specifier.startsWith('data:'))
 		return { runtime, typeOnly: [], parseFailed: false }
 	}
-	if (!CODE_SOURCE_EXTENSIONS.has(extension)) {
-		return { runtime: [], typeOnly: [], parseFailed: false }
-	}
-	const content = bytes.toString('utf8')
-	const ast = parseStandaloneWithLang(content, file)
-	if (!ast) return { runtime: [], typeOnly: [], parseFailed: true }
-	return groupCodeImports(ast, content, collectRendererImports(ast))
+	return { runtime: [], typeOnly: [], parseFailed: false }
 }
 
-function groupCodeImports(ast: Program, content: string, imports: readonly RendererGraphImport[]) {
+function groupCodeImports(ast: Program, content: string, imports: readonly RendererSourceImport[]) {
 	const runtime: string[] = []
 	const typeOnly: string[] = []
 	for (const item of imports) {
@@ -3022,34 +3070,13 @@ function groupCodeImports(ast: Program, content: string, imports: readonly Rende
 	return { runtime, typeOnly, parseFailed: false }
 }
 
-function resolveImport(
-	importer: string,
-	specifier: string,
-	resolveOptions: OxcResolveOptions = SOURCE_RESOLVE_OPTIONS,
-): { path: string; packageJsonPath?: string } | null {
-	const clean = stripQuery(specifier)
-	if (!clean || /^(?:https?:|data:|node:|virtual:)/.test(clean)) return null
-	const hit = resolveWithOxc(dirname(importer), clean, resolveOptions)
-	return hit ? { path: hit.path, packageJsonPath: hit.packageJsonPath } : null
-}
-
 function resolveTypeImport(
-	importer: string,
-	specifier: string,
-	resolveOptions: OxcResolveOptions,
-): string | null {
-	return resolveTypeImportDetailed(importer, specifier, resolveOptions)?.path ?? null
-}
-
-function resolveTypeImportDetailed(
-	importer: string,
-	specifier: string,
-	resolveOptions: OxcResolveOptions,
-): { path: string; packageJsonPath?: string } | null {
-	const clean = stripQuery(specifier)
-	if (!clean || /^(?:https?:|data:|node:|virtual:)/.test(clean)) return null
+	directory: string,
+	clean: string,
+	options: OxcResolveOptions,
+): OxcResolveResult | null {
 	if (clean.startsWith('.')) {
-		const base = resolve(dirname(importer), clean)
+		const base = resolve(directory, clean)
 		if (/\.[cm]?jsx?$/i.test(base)) {
 			const candidates = /\.mjs$/i.test(base)
 				? [`${base.slice(0, -4)}.mts`, `${base.slice(0, -4)}.d.mts`, base]
@@ -3066,17 +3093,8 @@ function resolveTypeImportDetailed(
 			}
 		}
 	}
-	const typeResolveOptions: OxcResolveOptions = {
-		...resolveOptions,
-		conditionNames: [
-			'types',
-			...(resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames),
-		],
-		extensions: ['.d.ts', '.d.mts', '.d.cts', ...SOURCE_RESOLVE_EXTENSIONS],
-	}
 	try {
-		const hit = resolveWithOxc(dirname(importer), clean, typeResolveOptions)
-		return hit ? { path: hit.path, packageJsonPath: hit.packageJsonPath } : null
+		return resolveWithOxc(directory, clean, options)
 	} catch {
 		return null
 	}
