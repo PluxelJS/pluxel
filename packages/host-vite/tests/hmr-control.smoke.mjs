@@ -34,6 +34,7 @@ const metrics = {
 	started: [],
 	stopped: [],
 	translations: [],
+	deliveries: [],
 	artifact: null,
 	gate: null,
 }
@@ -80,6 +81,12 @@ export class Probe extends BasePlugin {
   ${version === 0 ? 'preview' : 'render'}(): number { return this.value }
   async init() {
     metrics.started.push('${generation}')
+    ${
+			name === 'fixed'
+				? `this.ctx.events.on('hmr:tick', () => metrics.deliveries.push(${version}))
+    metrics.tick = () => this.ctx.events.emit('hmr:tick')`
+				: ''
+		}
     ${name === 'probe' ? "metrics.translations.push(m['groups.count']({ count: this.value }, { locale: resolveLocale('zh_cn') }))" : ''}
     ${name === 'probe' ? 'await metrics.gate?.promise' : ''}
     return () => { metrics.stopped.push('${generation}') }
@@ -500,6 +507,7 @@ export default defineHostApplication((startup) => ({
 	assert.equal(metrics.setting, 'one')
 	const initial = await status()
 	const startup = metrics.startup
+	metrics.tick()
 	const unchanged = metrics.stopped.length
 	await observed(() => writeFile(fixed, fixedSource(2)))
 	await control('apply')
@@ -509,6 +517,8 @@ export default defineHostApplication((startup) => ({
 	assert.equal(metrics.assemblyLoads, 1)
 	assert.deepEqual(metrics.stopped.slice(unchanged), ['fixed:1'])
 	assert.equal(metrics.started.at(-1), 'fixed:2')
+	metrics.tick()
+	assert.deepEqual(metrics.deliveries, [1, 2])
 
 	await observed(() => writeFile(setting, "export const name = 'two'"))
 	await control('apply')
