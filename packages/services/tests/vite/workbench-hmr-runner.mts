@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { readHostRecentUpdates } from '@pluxel/host/internal'
 import {
@@ -79,7 +79,10 @@ try {
 	await writeFile(resolve(root, 'src/workbench.ts'), workbenchDefinition('content', 'recovered'))
 	await eventually(() => assertRunningVersion('recovered'))
 	// A candidate changes Content and introduces a required cycle in the same source event.
-	// A rejected replacement must recreate the committed application and its Content tuple.
+	// A rejected catalog update must leave the entire published tuple in place.
+	const previousHost = currentHost()
+	const previousOwner = service().getInstance(owner)
+	const previousDependent = service().getInstance(dependent)
 	const previousContent = backend().content.getCurrent(owner.definition)
 	assert.ok(previousContent)
 	const candidateSource = (
@@ -99,6 +102,20 @@ export class Owner extends BasePlugin {
 export { Dependent } from './dependent'
 `
 	await writeFile(resolve(root, 'src/index.ts'), candidateSource(true))
+	await retainedPrevious()
+	const rejected = readHostRecentUpdates(currentHost().ctx)?.latestUpdate()
+	assert.equal(rejected?.phase, 'commit')
+	assert.match(rejected?.error?.message ?? '', /circular_dependency/)
+	assert.equal(currentHost(), previousHost)
+	assert.equal(service().getInstance(owner), previousOwner)
+	assert.equal(service().getInstance(dependent), previousDependent)
+	assert.equal(backend().content.getCurrent(owner.definition)?.digest, previousContent.digest)
+	await assertRunningVersion('recovered')
+
+	// The same invalid graph with a changed assembly does require compensation.
+	const entryPath = resolve(root, 'pluxel.static.ts')
+	const application = await readFile(entryPath, 'utf8')
+	await writeFile(entryPath, application.replace("'workbench-hmr'", "'new-assembly'"))
 	await eventually(() => {
 		assert.equal(
 			readHostRecentUpdates(currentHost().ctx)?.latestUpdate()?.outcome,
@@ -109,6 +126,7 @@ export { Dependent } from './dependent'
 			'application-reload',
 		)
 	})
+	assert.notEqual(currentHost(), previousHost)
 	await assertRunningVersion('recovered')
 	assert.equal(backend().content.getCurrent(owner.definition)?.digest, previousContent.digest)
 	const retainedEntry = backend().registry.getLayout(owner).entries[0]!
