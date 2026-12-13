@@ -22,6 +22,8 @@ Host-vite 负责在项目模块图中加载脚本、等待源码更新并绑定�
 
 执行顺序为 prepare → watcher 更新屏障 → 绑定当前 Host epoch → load → 身份与摘要复核。prepare 后才选择 Host；绑定后 replacement 会撤回原 run，调用不能转到新 root。
 
+控制台每个 attachment 持有一个 `createProjectScriptChecker()`。它只保留最近一次成功检查的入口、导出名、控制入口使用标志和输入记录。下次调用用新的 `ScriptInputs` 分批重读成功和失败的文件查询、目录存在性、符号链接解析及 SHA-256。全部一致才复用检查结果，返回本次重读的源码。原生目录枚举的结果由 TypeScript 持有，触发该回调时整次检查不可复用。运行代、Host epoch、模块载入、调用和回执仍每次独立。上传编译不共享该缓存。
+
 每个已运行入口保留有界依赖 hash。后续加载发现变动时，先等待真实 watcher 在 route 同步 admission 确认，再等待有限更新屏障，均受 signal/deadline 控制。首次加载使用当前已提交 Host 和已观察更新；屏障覆盖已接纳序列，不提供整个文件系统快照。
 
 模块失效在 route publication 前完成。static catalog 精确失效 importer，script-only 更新保留 Plugin 实例；同一 watcher 事件不会再次驱逐已发布 constructor。删除和读取失败进入来源移除路径。paused 且有运行时 pending，或 auto 模式仍有失败 pending 时，加载以 `hmr_pending` 结束。constructor 与 catalog 不符报告 `stale_target`；定义缺失和节点未运行分别诊断。

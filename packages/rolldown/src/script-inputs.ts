@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { hash, randomUUID } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
 import {
 	API,
 	DiagnosticCategory,
@@ -28,6 +29,16 @@ export class ScriptTypecheckError extends Error {
 	}
 }
 
+export type ScriptReadSet = Readonly<{
+	links: ReadonlyMap<string, string>
+	directories: ReadonlyMap<string, boolean>
+	files: ReadonlyMap<string, string | null>
+}>
+
+function digest(content: string | null): string | null {
+	return content === null ? null : hash('sha256', content)
+}
+
 /** One compile owns the bytes read by both the native checker and Rolldown. */
 export class ScriptInputs {
 	private readonly contents = new Map<string, string | null>()
@@ -35,6 +46,8 @@ export class ScriptInputs {
 	private readonly virtualPaths = new Set<string>()
 	private readonly requiredCheckedFiles = new Set<string>()
 	private totalBytes = 0
+	private readonly directories = new Map<string, boolean>()
+	private reusable = true
 
 	constructor(private readonly signal?: AbortSignal) {}
 
@@ -97,7 +110,43 @@ export class ScriptInputs {
 		return result
 	}
 
+	/** Retain proofs only, never source text, the caller's signal or the native project. */
+	readSet(): ScriptReadSet | undefined {
+		if (!this.reusable) return undefined
+		const files = new Map<string, string | null>()
+		for (const [path, content] of this.contents) {
+			if (!this.virtualPaths.has(path)) files.set(path, digest(content))
+		}
+		return { files, directories: this.directories, links: this.links }
+	}
+
+	/** Replay negative lookups and link targets too. A newly resolvable file can change the program. */
+	async matches(previous: ScriptReadSet): Promise<boolean> {
+		let count = 0
+		for (const [path, expected] of previous.links) {
+			if (++count % 128 === 0) await setImmediate(undefined, { signal: this.signal })
+			if (this.canonical(path) !== expected) return false
+		}
+		for (const [path, expected] of previous.directories) {
+			if (++count % 128 === 0) await setImmediate(undefined, { signal: this.signal })
+			if (this.directoryExists(path) !== expected) return false
+		}
+		for (const [path, expected] of previous.files) {
+			if (++count % 128 === 0) await setImmediate(undefined, { signal: this.signal })
+			if (digest(this.read(path)) !== expected) return false
+		}
+		return true
+	}
+
 	private directoryExists(path: string): boolean {
+		const known = this.directories.get(path)
+		if (known !== undefined) return known
+		const result = this.isDirectory(path)
+		this.directories.set(path, result)
+		return result
+	}
+
+	private isDirectory(path: string): boolean {
 		try {
 			return statSync(this.canonical(path)).isDirectory()
 		} catch (error) {
@@ -154,6 +203,11 @@ export class ScriptInputs {
 				readFile: (path) => this.read(path),
 				fileExists: (path) => this.read(path) !== null,
 				directoryExists: (path) => this.directoryExists(path),
+				// Native directory enumeration (e.g. ambient type discovery) is not a fixed read.
+				getAccessibleEntries: () => {
+					this.reusable = false
+					return undefined
+				},
 				realpath: (path) => this.canonical(path),
 			},
 		})

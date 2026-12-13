@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
-import { checkProjectScript } from '@pluxel/rolldown/scripts'
+import { createProjectScriptChecker } from '@pluxel/rolldown/scripts'
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
@@ -100,6 +100,7 @@ export class AuditPlugin extends BasePlugin {
 		plugins: [hostEnvironment(), hostViteSingletons(), ...pipeline.plugins],
 	})
 	try {
+		const checkProjectScript = createProjectScriptChecker()
 		const browserChecked = await checkProjectScript({ file: browserEntry })
 		expect(browserChecked.usesControl).toBe(false)
 		const browserExports = await importHostModule(server, browserEntry)

@@ -13,7 +13,7 @@ import { readServiceDefinition } from '@pluxel/core/internal'
 import { installHostControlPreparation, setServiceControlMaterial } from '@pluxel/host/internal'
 import { lowerServiceModule, serviceSourceEntry } from '../src/service-semantics'
 import { generatePluginControl } from '../src/control/generate-plugin'
-import { checkProjectScript, compileScript } from '../src/scripts'
+import { createProjectScriptChecker, compileScript } from '../src/scripts'
 import * as serviceControlContracts from '../src/control/manifest'
 
 const directories: string[] = []
@@ -251,6 +251,7 @@ import type { SearchInstance } from './control/index.mjs'
 const Search = defineServiceRef<SearchInstance>()
 export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'missing') satisfies Script`,
 	)
+	const checkProjectScript = createProjectScriptChecker()
 	// An erased service reference needs the same material as an imported descriptor.
 	for (const file of ['required.ts', 'optional.ts']) {
 		const checked = await checkProjectScript({ file: resolve(directory, file) })

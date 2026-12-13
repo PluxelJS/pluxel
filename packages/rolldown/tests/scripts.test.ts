@@ -3,11 +3,12 @@ import { dirname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import * as sharedBetterResult from '@pluxel/core/better-result'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { ScriptInputs } from '../src/script-inputs'
 import { createHost } from '@pluxel/host'
 import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { scriptFailure } from '@pluxel/host/internal/agent/runtime'
-import { checkProjectScript, compileScript, ScriptCompileError } from '../src/scripts'
+import { createProjectScriptChecker, compileScript, ScriptCompileError } from '../src/scripts'
 
 async function fixture(files: Record<string, string>) {
 	const directory = await mkdtemp(resolve(tmpdir(), 'pluxel-script-fixture-'))
@@ -36,6 +37,55 @@ async function fixture(files: Record<string, string>) {
 	return { directory, [Symbol.asyncDispose]: () => rm(directory, { recursive: true, force: true }) }
 }
 
+it('reuses a verified check until a dependency changes or a missing input appears', async () => {
+	await using files = await fixture({
+		'script.ts':
+			"import { value } from './value.js'; const number: number = value; export default () => number; export const other = 1",
+		'value.js': 'export const value = 1',
+	})
+	const file = resolve(files.directory, 'script.ts')
+	const check = createProjectScriptChecker()
+	using native = vi.spyOn(ScriptInputs.prototype, 'check')
+	const first = await check({ file, exportName: 'default' })
+	const repeated = await check({ file, exportName: 'default' })
+	expect(repeated).toEqual(first)
+	expect(repeated.inputs).not.toBe(first.inputs)
+	expect(native).toHaveBeenCalledTimes(1)
+	await expect(check({ file, exportName: 'other' })).rejects.toThrow('must be a function')
+	await writeFile(resolve(files.directory, 'value.ts'), "export const value = 'wrong'")
+	await expect(check({ file, exportName: 'default' })).rejects.toThrow('not assignable')
+	await writeFile(resolve(files.directory, 'value.ts'), 'export const value = 2')
+	const repaired = await check({ file, exportName: 'default' })
+	expect(repaired.inputs.get(resolve(files.directory, 'value.ts'))).toBe('export const value = 2')
+	await writeFile(resolve(files.directory, 'value.ts'), "export const value = '3'")
+	await expect(check({ file, exportName: 'default' })).rejects.toThrow('not assignable')
+}, 30_000)
+
+it('detects a symlink switch even if the source text is identical', async () => {
+	await using files = await fixture({
+		'script.ts':
+			"import { value } from './current/value'; const number: number = value; export default () => number",
+	})
+	for (const name of ['a', 'b']) {
+		await mkdir(resolve(files.directory, name))
+		await writeFile(resolve(files.directory, name, 'value.ts'), 'export const value = 1')
+	}
+	const current = resolve(files.directory, 'current')
+	const file = resolve(files.directory, 'script.ts')
+	const check = createProjectScriptChecker()
+	await symlink(resolve(files.directory, 'a'), current, 'dir')
+	const first = await check({ file })
+	expect(first.inputs.has(resolve(files.directory, 'a/value.ts'))).toBe(true)
+	await rm(current)
+	await symlink(resolve(files.directory, 'b'), current, 'dir')
+	const second = await check({ file })
+	expect(second.inputs.has(resolve(files.directory, 'b/value.ts'))).toBe(true)
+	expect(second.inputs.has(resolve(files.directory, 'a/value.ts'))).toBe(false)
+	const abort = new AbortController()
+	abort.abort(new Error('cancelled check'))
+	await expect(check({ file, signal: abort.signal })).rejects.toThrow('cancelled check')
+}, 15_000)
+
 it('preserves actionable native diagnostics through compilation and failure projection', async () => {
 	const wrongLine = '  return /* 🧭 */ sdk.plguins.list()'
 	await using files = await fixture({
@@ -46,6 +96,7 @@ it('preserves actionable native diagnostics through compilation and failure proj
 			'}) satisfies Script',
 		].join('\r\n'),
 	})
+	const checkProjectScript = createProjectScriptChecker()
 	const file = resolve(files.directory, 'script.ts')
 	for (const check of [
 		() => compileScript({ file }),
@@ -92,7 +143,10 @@ it('rejects definitely non-callable selected exports while allowing aliases and 
 		message: expect.stringContaining('Selected script export default must be a function'),
 	})
 	await expect(
-		checkProjectScript({ file: resolve(files.directory, 'mixed.ts'), exportName: 'wrong' }),
+		createProjectScriptChecker()({
+			file: resolve(files.directory, 'mixed.ts'),
+			exportName: 'wrong',
+		}),
 	).rejects.toMatchObject({
 		code: 'typecheck_failed',
 		message: expect.stringContaining('Selected script export wrong must be a function'),

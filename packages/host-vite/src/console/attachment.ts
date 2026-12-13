@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { normalizePath, type ViteDevServer } from 'vite'
-import { checkProjectScript } from '@pluxel/rolldown/scripts'
+import { createProjectScriptChecker } from '@pluxel/rolldown/scripts'
 import type { RootContext } from '@pluxel/core'
 import { prepareHostControls } from '@pluxel/host/internal'
 import {
@@ -57,6 +57,7 @@ export async function attachProjectScripts(
 	options: AttachProjectScriptsOptions,
 ): Promise<ProjectScriptsAttachment> {
 	const root = await realpath(options.server.config.root)
+	const checkProjectScript = createProjectScriptChecker()
 	const scripts = new Map<string, Map<string, string>>()
 	const observedHashes = new Map<string, string>()
 	const observationWaiters = new Set<() => void>()

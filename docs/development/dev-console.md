@@ -92,6 +92,8 @@ vp exec pluxel agent run-script host/web/dev/inspect.ts --export add --input '"�
 
 项目与上传脚本统一使用 `Script` 和 `satisfies`；输入从 unknown 校验。`Provider.nodeAddress(id?)` 取得默认节点或 fork 地址，`sdk.plugin(address)` 同步选择目标。成功值直接使用，默认让异常中断后续步骤，需要恢复时按[自动化脚本](./scripts.md#失败取消和释放)捕获。源码屏障结算后，执行器完成 TypeScript 检查并核对真实缓存模块的原始输入，声明或源码变化时会明确失败。返回 JSON 或共享的顶层 Result，由执行边界编码；实例、Context、函数和其他运行句柄留在目标进程。
 
+同一控制台重复执行同一脚本和导出时，只有最近一次成功检查的文件内容、缺失路径、目录和符号链接仍匹配，才能复用那次类型检查。涉及原生目录枚举时重新检查。每次调用仍重新读取输入，核对 Vite 求值结果并借用当前运行实例。
+
 脚本采用所在目录最近的 `tsconfig.json`，其模块解析条件应与 Host 一致。前端配置常清空 `customConditions`，从插件发行声明读取类型；服务端 Vite 使用 `@pluxel/hmr` 加载源码时，这两种输入会被源码守卫拒绝。官方 starter 为服务端脚本提供 `host/web/dev/tsconfig.json`，继承 Host 的 Node、源码条件和装饰器配置：
 
 ```json

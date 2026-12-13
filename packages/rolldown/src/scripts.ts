@@ -6,7 +6,7 @@ import { rolldown, type Plugin } from 'rolldown'
 import MagicString from 'magic-string'
 import type { BindingPattern, ModuleExportName, Program } from 'oxc-parser'
 import type { ScriptArtifact, ScriptDiagnostic } from '@pluxel/host/internal/agent/runtime'
-import { ScriptInputs, ScriptTypecheckError } from './script-inputs'
+import { ScriptInputs, ScriptTypecheckError, type ScriptReadSet } from './script-inputs'
 import { readScriptControlModule } from './script-control-inputs'
 import { lowerScriptServiceRefs } from './script-service-refs'
 import { isParaglideGeneratedFile } from './i18n/compiler'
@@ -426,37 +426,59 @@ export interface ProjectScriptCheckOptions {
 	readonly signal?: AbortSignal
 }
 
-/** Native type checking for a Vite project; loading remains owned by its existing ModuleRunner. */
-export async function checkProjectScript(options: ProjectScriptCheckOptions): Promise<
-	Readonly<{
-		inputs: ReadonlyMap<string, string>
-		usesControl: boolean
-	}>
-> {
-	const file = await realpath(resolve(options.file))
-	const inputs = new ScriptInputs(options.signal)
-	let usesControl = false
-	try {
-		await inputs.check(file, options.exportName)
-		const checked = inputs.snapshot()
-		for (const path of checked.keys()) {
-			if (!path.endsWith('/index.d.mts')) continue
-			const code = await readScriptControlModule(inputs, path.slice(0, -'.d.mts'.length) + '.mjs')
-			if (code !== undefined) usesControl = true
+type CheckedProjectScript = Readonly<{
+	inputs: ReadonlyMap<string, string>
+	usesControl: boolean
+}>
+
+/** One Vite console retains only the last successful check. Module loading remains with Vite. */
+export function createProjectScriptChecker() {
+	let previous:
+		| {
+				file: string
+				exportName?: string
+				reads: ScriptReadSet
+				usesControl: boolean
+		  }
+		| undefined
+	return async function checkProjectScript(
+		options: ProjectScriptCheckOptions,
+	): Promise<CheckedProjectScript> {
+		const file = await realpath(resolve(options.file))
+		const cached = previous
+		let usesControl = false
+		try {
+			options.signal?.throwIfAborted()
+			if (cached && cached.file === file && cached.exportName === options.exportName) {
+				const replay = new ScriptInputs(options.signal)
+				if (await replay.matches(cached.reads))
+					return Object.freeze({ inputs: replay.snapshot(), usesControl: cached.usesControl })
+			}
+			const inputs = new ScriptInputs(options.signal)
+			await inputs.check(file, options.exportName)
+			const checked = inputs.snapshot()
+			for (const path of checked.keys()) {
+				if (!path.endsWith('/index.d.mts')) continue
+				const code = await readScriptControlModule(inputs, path.slice(0, -'.d.mts'.length) + '.mjs')
+				if (code !== undefined) usesControl = true
+			}
+			readProjectScriptParaglideRuntime(inputs, checked.keys())
+			options.signal?.throwIfAborted()
+			const reads = inputs.readSet()
+			previous = reads ? { file, exportName: options.exportName, reads, usesControl } : undefined
+			return Object.freeze({ inputs: inputs.snapshot(), usesControl })
+		} catch (cause) {
+			if (options.signal?.aborted) throw options.signal.reason
+			throw new ScriptCompileError(
+				'typecheck_failed',
+				cause instanceof Error ? cause.message : String(cause),
+				{
+					cause,
+					...(cause instanceof ScriptTypecheckError ? { diagnostics: cause.diagnostics } : {}),
+				},
+			)
 		}
-		readProjectScriptParaglideRuntime(inputs, checked.keys())
-	} catch (cause) {
-		if (options.signal?.aborted) throw options.signal.reason
-		throw new ScriptCompileError(
-			'typecheck_failed',
-			cause instanceof Error ? cause.message : String(cause),
-			{
-				cause,
-				...(cause instanceof ScriptTypecheckError ? { diagnostics: cause.diagnostics } : {}),
-			},
-		)
 	}
-	return Object.freeze({ inputs: inputs.snapshot(), usesControl })
 }
 
 function readProjectScriptParaglideRuntime(inputs: ScriptInputs, checked: Iterable<string>): void {
