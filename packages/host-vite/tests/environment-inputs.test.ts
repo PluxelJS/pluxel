@@ -101,6 +101,7 @@ export class AuditPlugin extends BasePlugin {
 	})
 	try {
 		const browserChecked = await checkProjectScript({ file: browserEntry })
+		expect(browserChecked.usesControl).toBe(false)
 		const browserExports = await importHostModule(server, browserEntry)
 		const browserInputs = collectHostEvaluatedInputs(server, browserEntry)
 		expect(browserInputs.get(source)).toBe(original)
@@ -111,6 +112,7 @@ export class AuditPlugin extends BasePlugin {
 			[...browserInputs].filter(([path, content]) => browserChecked.inputs.get(path) !== content),
 		).toEqual([[source, original]])
 		const consoleChecked = await checkProjectScript({ file: consoleEntry })
+		expect(consoleChecked.usesControl).toBe(false)
 		const consoleExports = await importHostModule(server, consoleEntry)
 		expect(consoleExports.AuditPlugin).toBe(browserExports.AuditPlugin)
 		expect(consoleChecked.inputs.get(source)).toBe(original)

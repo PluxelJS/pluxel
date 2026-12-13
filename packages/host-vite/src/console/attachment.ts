@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { checkProjectScript } from '@pluxel/rolldown/scripts'
 import type { RootContext } from '@pluxel/core'
+import { prepareHostControls } from '@pluxel/host/internal'
 import {
 	executeHostScript,
 	readPluginControlMaterials,
@@ -46,8 +47,6 @@ export type AttachProjectScriptsOptions = Readonly<{
 	assertApplied?(): void
 	/** These modules are byte-verified at load, and updated by the Host's authored input watcher. */
 	isGeneratedDependency?(file: string): boolean
-	/** Wait for background control material preparation for the current committed revision. */
-	ensureControlsReady?(signal?: AbortSignal): Promise<void>
 	control?(action: 'pause' | 'apply' | 'resume', run: RunExecution): Promise<unknown>
 	/** Drain the finite set of real updates admitted before this call, before evaluation. */
 	prepare(file: string, signal: AbortSignal): Promise<void>
@@ -72,7 +71,6 @@ export async function attachProjectScripts(
 		control: options.control,
 		materials: async () => {
 			if (closed) throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')
-			await options.ensureControlsReady?.()
 			const host = options.getHost()
 			if (!host || closed)
 				throw new ScriptExecutionError('dev_unavailable', 'Dev host is not available')
@@ -154,6 +152,16 @@ export async function attachProjectScripts(
 				createHash('sha256').update(checkedEntry).digest('hex') !== code.sourceHash
 			)
 				throw new ScriptExecutionError('source_changed', 'Script changed before type checking')
+			// Constructor-backed project scripts use the evaluated implementation directly.
+			if (checked.usesControl) {
+				await prepareHostControls(host.ctx, run.signal)
+				options.assertApplied?.()
+				if (options.getHost()?.epoch !== host.epoch)
+					throw new ScriptExecutionError(
+						'host_changed',
+						'Dev host changed during control preparation',
+					)
+			}
 			const exports = await importHostModule<Record<string, unknown>>(options.server, file)
 			options.assertApplied?.()
 			run.signal.throwIfAborted()

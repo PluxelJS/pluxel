@@ -430,16 +430,20 @@ export interface ProjectScriptCheckOptions {
 export async function checkProjectScript(options: ProjectScriptCheckOptions): Promise<
 	Readonly<{
 		inputs: ReadonlyMap<string, string>
+		usesControl: boolean
 	}>
 > {
 	const file = await realpath(resolve(options.file))
 	const inputs = new ScriptInputs(options.signal)
+	let usesControl = false
 	try {
 		await inputs.check(file, options.exportName)
 		const checked = inputs.snapshot()
-		for (const path of checked.keys())
-			if (path.endsWith('/index.d.mts'))
-				await readScriptControlModule(inputs, path.slice(0, -'.d.mts'.length) + '.mjs')
+		for (const path of checked.keys()) {
+			if (!path.endsWith('/index.d.mts')) continue
+			const code = await readScriptControlModule(inputs, path.slice(0, -'.d.mts'.length) + '.mjs')
+			if (code !== undefined) usesControl = true
+		}
 		readProjectScriptParaglideRuntime(inputs, checked.keys())
 	} catch (cause) {
 		if (options.signal?.aborted) throw options.signal.reason
@@ -452,7 +456,7 @@ export async function checkProjectScript(options: ProjectScriptCheckOptions): Pr
 			},
 		)
 	}
-	return Object.freeze({ inputs: inputs.snapshot() })
+	return Object.freeze({ inputs: inputs.snapshot(), usesControl })
 }
 
 function readProjectScriptParaglideRuntime(inputs: ScriptInputs, checked: Iterable<string>): void {

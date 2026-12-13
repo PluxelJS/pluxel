@@ -49,7 +49,11 @@ vp exec pluxel agent control-hmr resume
 
 `pause` 等待已接纳批次结算，然后保持 `paused`，watcher 继续收集源码、词条和 worker 的变化。`apply` 应用一批待处理变化，等 Node consumer 切换完毕后返回并保持暂停。`resume` 完成有限待处理工作后回到 `auto`。失败时保持暂停修复，成功且原来为自动模式时才恢复。
 
-开发模式可以在应用就绪后继续生成控制材料。`pause` 和结算时没有待处理变化的 `apply` 会等待当前材料任务结束，`resume` 允许它在后台继续执行。判断慢更新时，同时核对 `hmr.running`、`application.latestUpdate` 和原 receipt 的结果。应用报告的 `durationMs` 只覆盖应用更新阶段。
+开发时，查看源码或运行直接导入插件、服务的项目脚本，无需先同步控制材料。脚本仍会检查 TypeScript 和已求值输入。启用 `scripts` 或安装 Management 只提供访问入口。默认情况下，启动和自动保存都不会为源码生成控制材料。需要配置字段类型、独立控制目录或跨进程契约时再使用 [sync-control](./plugin-control.md)。
+
+首次读取控制材料、执行导入已验证控制入口的项目脚本，或通过 Management 上传脚本时，Host 为当前已接纳版本准备声明。同一版本的读取共享任务。若尚未生成且已有待处理修改，先应用修改并核对结果，避免把未接纳的磁盘输入绑定到旧实现。已有材料在候选失败时仍可读取。
+
+已请求本版材料后进入暂停，或在暂停中请求材料，后续手动批次会继续准备快照，直到 `resume`。这样下一次写盘不会改变已接纳的材料。`pause` 和结算时没有待处理变化的 `apply` 等待已有的材料任务。只使用源码的批次不触发该等待。显式配置 `controls: true` 会在启动和更新前生成材料。判断慢更新时，同时核对 `hmr.running`、`application.latestUpdate` 和原 receipt 的结果。应用报告的 `durationMs` 只覆盖应用更新阶段。
 
 状态中的 `hmr` 提供 mode、running、pending.files/full 和 observedRevision/attemptedRevision。最近的候选与生命周期结果在 `application.latestUpdate`。控制请求成功后继续检查应用是否 ready、更新是否被采用以及实际行为。
 

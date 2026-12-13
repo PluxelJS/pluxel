@@ -7,6 +7,8 @@ export * from './reconcile'
 export * from './state'
 export * from './policy'
 export {
+	installHostControlPreparation,
+	prepareHostControls,
 	installPluginHostCoordinator,
 	requirePluginHostCoordinator,
 	requireHostPolicyStore,

@@ -60,6 +60,10 @@ format 4 材料包含 index.mjs、index.d.mts、声明闭包和 manifest.json。
 
 Vite 将 `ModuleRunner`.evaluatedModules 中缓存代码的 source map 原始输入与生成程序逐项比对，防止磁盘 B 声明绑定缓存 A。type-only 依赖加入原 route 反向 owner 索引，经 watcher/driver 失效；材料随候选 provenance 提交，只从 committed catalog 读取。
 
+开发模式由 Vite 为 Host 根安装控制材料准备回调。材料读取在进入 coordinator 读取之前调用，以便分析结果能更新 catalog。Management 上传脚本可能携带同步访问的服务契约，执行前也经过该入口。项目脚本只在检查器验证了实际控制入口时调用，普通 `index.d.mts` 文件名不足以触发。源码构造函数直接以现有 catalog 和运行代核对身份。
+
+Vite 只保留已接纳候选的待分析输入。第一次请求检查是否有未处理批次，存在时拒绝按当前磁盘为旧版本补建材料。同版并发请求共用任务，取消单次读取不撤销其他使用者，换版或关闭才撤销任务。成功的类型分析补充声明依赖监听。已请求材料的暂停窗口还会在手动接纳时准备下一份快照。未请求的版本不启动声明发射。生产和显式 `controls: true` 保留候选接纳前的分析。
+
 开发模式在独立 Worker 中分析快照。TS7 同步 API 启动的编译器进程会取消自身的事件循环引用，`close()` 只发送退出信号。Worker 通过本线程的 `child_process` 诊断通道跟踪子进程，等它们触发 `close` 后才回传结果。取消通过 AbortSignal 交给分析和声明发射流程，让它们释放快照、临时目录和子进程。同步分析期间的取消要等下一次让出事件循环，过期结果仍由 revision 检查拦截。
 
 ## typed 配置与实例

@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { createHost } from '@pluxel/host'
+import { installHostControlPreparation } from '@pluxel/host/internal'
 import type { ViteDevServer } from 'vite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { attachProjectScripts } from '../src/console/attachment'
@@ -55,11 +56,12 @@ async function fixture(
 	mocked.inputs.set(file, source)
 	const application = await createHost({ plugins: [] })
 	cleanup.push(() => application.close())
+	if (extraOptions.ensureControlsReady)
+		installHostControlPreparation(application.ctx, extraOptions.ensureControlsReady)
 	const host = { ctx: application.ctx, epoch: 'first' }
 	const attachment = await attachProjectScripts({
 		server: { config: { root } } as ViteDevServer,
 		getHost: () => ({ ...host }),
-		ensureControlsReady: extraOptions.ensureControlsReady,
 		prepare: async () => {},
 	})
 	cleanup.push(() => attachment.close())
@@ -87,8 +89,9 @@ async function fixture(
 	return { host, run, execute }
 }
 
-it('executes against a Host without official services or configured logging', async () => {
-	const current = await fixture()
+it('runs source scripts without demanding any control materials or official services', async () => {
+	const prepare = vi.fn(async () => {})
+	const current = await fixture(undefined, { ensureControlsReady: prepare })
 	mocked.script.mockImplementation(async (sdk, run) => {
 		const plugins = await sdk.plugins.list()
 		return {
@@ -103,6 +106,7 @@ it('executes against a Host without official services or configured logging', as
 		signal: true,
 	})
 	expect(current.run.revision).toHaveBeenCalledTimes(2)
+	expect(prepare).not.toHaveBeenCalled()
 })
 
 it('rejects replacement during module loading before running the script', async () => {
@@ -139,7 +143,7 @@ it('rejects a selected noncallable export before loading or executing its projec
 	expect(mocked.script).not.toHaveBeenCalled()
 })
 
-it('gates materials() on ensureControlsReady() before reading committed control materials', async () => {
+it('waits for the Host to prepare materials before reading the committed catalog', async () => {
 	const gate = Promise.withResolvers<void>()
 	let ready = false
 	await fixture('export default () => null', {

@@ -18,7 +18,7 @@ HMR 以 definition replacement 切换模块、Core generation、effects 和制�
 
 dev console 直接控制调度器，不经脚本 loader/Host ready/scope；模式跨 Host replacement 保留，随 Vite 关闭释放。状态提供 mode/running/有界 pending/观察与尝试 revision，候选结果由 `application.latestUpdate` 提供。attempted revision 仅代表尝试；脚本遇运行时 pending 报 `hmr_pending`，不越过暂停。用法见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
-`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式下，控制材料分析可以延续到报告完成后。分析结果按 revision 排队发布，更新 catalog 并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
+`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式接纳候选时固定求值输入，默认暂存本版的控制分析任务。仅当使用者请求材料时才启动 Worker。自动接纳新版本丢弃旧任务，保留上次分析的类型观察路径。已使用当前材料的暂停窗口在后续手动批次继续生成，恢复自动后结束。结果按 revision 进入原队列发布并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
 `onUpdateSettled` 订阅路由拥有的同一报告，首次接纳前可用，排空后随 Vite 会话释放。异步 observer 的失败由开发诊断记录，候选事务独立结算。
 

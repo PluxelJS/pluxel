@@ -252,7 +252,7 @@ export class Sibling extends BasePlugin {
 	}
 }, 30_000)
 
-it('runs dev HMR control generation asynchronously while preserving paused snapshots and type-only invalidation', async () => {
+it('defers control generation until requested, pins paused snapshots and tracks type-only inputs', async () => {
 	const ownerSource = (version: number) => `
 import { BasePlugin, Plugin } from '@pluxel/core'
 import type { Payload } from './payload.ts'
@@ -466,8 +466,23 @@ try {
 		throw new Error('Expected auto HMR to settle')
 	}
 
-	// Initial materials() gates on background control generation and returns v1.
-	const initial = await readSnapshot()
+	// Starting the console, pausing and applying source do not request TypeScript emit.
+	const published = () => activeHost.catalog().entries.some(entry => entry.provenance.control?.state === 'available')
+	assert.equal((await runControl('pause')).state, 'succeeded')
+	assert.equal(published(), false)
+	await waitForObserved(() => writeFile(ownerFile, ownerSource(2)))
+	assert.equal((await runControl('apply')).state, 'succeeded')
+	assert.equal(published(), false)
+	await waitForObserved(() => writeFile(ownerFile, ownerSource(1)))
+	await assert.rejects(client.materials(), /pending/i)
+	assert.equal((await runControl('apply')).state, 'succeeded')
+	assert.equal(published(), false)
+	assert.equal((await runControl('resume')).state, 'succeeded')
+	const revision = activeHost.catalog().revision
+	const [initial, parallel] = await Promise.all([readSnapshot(), readSnapshot()])
+	assert.equal(published(), true)
+	assert.deepEqual(parallel, initial)
+	assert.equal(activeHost.catalog().revision, revision + 1)
 	assert.ok(initial.members.includes('first'), JSON.stringify(initial))
 
 	// Pause -> broken edit -> rejected apply retains v1 snapshot cleanly.
@@ -491,6 +506,9 @@ try {
 	// Resume -> auto applies v3 -> type-only payload.ts edit invalidates Owner and updates contract!
 	assert.equal((await runControl('resume')).state, 'succeeded')
 	await waitAutoSettled()
+	assert.equal((await runControl('pause')).state, 'succeeded')
+	assert.equal(published(), false)
+	assert.equal((await runControl('resume')).state, 'succeeded')
 	const beforeTypeEdit = await readSnapshot()
 	const unrelated = globalThis.unrelatedModule
 	assert.ok(unrelated)

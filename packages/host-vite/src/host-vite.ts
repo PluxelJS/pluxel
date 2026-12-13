@@ -21,6 +21,7 @@ import {
 import {
 	createResolvedHost,
 	hasControlConsumerService,
+	installHostControlPreparation,
 	loadNativeHostServiceControls,
 	installPluginSources,
 	setHostCatalogProvenance,
@@ -49,6 +50,7 @@ import { normalizePath, type Plugin, type PluginOption, type ViteDevServer } fro
 import {
 	createHostViteDriver,
 	HostViteClosedError,
+	HostVitePendingError,
 	type HostViteBatch,
 	type HostViteChange,
 } from './driver'
@@ -79,7 +81,7 @@ export type HostViteOptions = Readonly<{
 	entry: string
 	/** Enable the local TypeScript console. @default false */
 	scripts?: boolean
-	/** Prepare source Plugin control declarations eagerly even without scripts or Management. @default false */
+	/** Prepare source controls before Host startup and each update. Development defaults to on-demand. @default false */
 	controls?: boolean
 	/** Shallow immutable startup bindings shared by the application factory and prepare; omitted means an empty record. */
 	bindings?: Readonly<Record<string, unknown>>
@@ -154,6 +156,8 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	let controlRevision = 0
 	let controlAbort: AbortController | undefined
 	let controlPending: Promise<void> | undefined
+	let deferredControls: (() => void) | undefined
+	let pinControls = false
 	let files = new Set<string>()
 	let acceptedCatalog: HostViteCatalog | undefined
 	let acceptedSources:
@@ -192,6 +196,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		)
 	}
 	const cancelPendingControls = (): Promise<void> | undefined => {
+		deferredControls = undefined
 		const abort = controlAbort
 		const pending = controlPending
 		controlAbort = undefined
@@ -199,7 +204,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		abort?.abort()
 		return pending
 	}
-	const ensureControlsReady = async (signal?: AbortSignal): Promise<void> => {
+	const waitForControls = async (signal?: AbortSignal): Promise<void> => {
 		for (;;) {
 			signal?.throwIfAborted()
 			const pending = controlPending
@@ -209,13 +214,29 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			if (controlPending === pending) return
 		}
 	}
-	const scheduleBackgroundControls = (
+	const requestControls = async (host: PluginHost, signal?: AbortSignal): Promise<void> => {
+		signal?.throwIfAborted()
+		if (closing || host !== active) throw new HostViteClosedError()
+		const revision = controlRevision
+		if (deferredControls) {
+			// A first request cannot build the accepted snapshot from unapplied disk inputs.
+			driver.assertApplied()
+			deferredControls()
+		}
+		// A subsequent pause must keep serving this snapshot across rejected/unapplied edits.
+		pinControls = true
+		await waitForControls(signal)
+		if (closing || host !== active) throw new HostViteClosedError()
+		if (revision !== controlRevision) throw new HostVitePendingError()
+	}
+	const stageControls = (
 		captured: CapturedHostPluginControlInputs,
 		committedPlugins: readonly PluginConstructor[],
 		baseProvenance: ReadonlyMap<PluginConstructor, PluginCatalogProvenance>,
 	): void => {
 		cancelPendingControls()
 		const revision = ++controlRevision
+		if (driver.status().mode === 'auto') pinControls = false
 		if (!captured.needsSourceAnalysis) {
 			controls = captured.immediateControls
 			completedControls = captured.immediateControls
@@ -227,38 +248,43 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			dependencies: controls.dependencies,
 			owners: controls.owners,
 		}
-		const previous = completedControls
-		const abort = new AbortController()
-		controlAbort = abort
-		const task = (async () => {
-			try {
-				const prepared = await prepareHostPluginControls({
-					captured,
-					previous,
-					signal: abort.signal,
-					offload: true,
-				})
-				if (closing || abort.signal.aborted || controlRevision !== revision) return
-				await driver.enqueue(async () => {
-					if (closing || abort.signal.aborted || controlRevision !== revision || !active) return
-					const updatedProvenance = withControlsProvenance(baseProvenance, prepared)
-					installHostServiceControls(active.ctx, prepared)
-					setHostCatalogProvenance(active.ctx, updatedProvenance)
-					await active.updateCatalog(committedPlugins)
-					provenance = updatedProvenance
-					controls = prepared
-					completedControls = prepared
-					await syncWatchedDependencies()
-				})
-			} catch (error) {
-				if (closing || abort.signal.aborted || error instanceof HostViteClosedError) return
-				diagnostics.error('Vite Host control preparation failed', { error })
-			} finally {
-				if (controlAbort === abort) controlAbort = undefined
-				if (controlPending === task) controlPending = undefined
-			}
-		})()
-		controlPending = task
+		deferredControls = () => {
+			deferredControls = undefined
+			const previous = completedControls
+			const abort = new AbortController()
+			controlAbort = abort
+			const task = (async () => {
+				try {
+					const prepared = await prepareHostPluginControls({
+						captured,
+						previous,
+						signal: abort.signal,
+						offload: true,
+					})
+					if (closing || abort.signal.aborted || controlRevision !== revision) return
+					await driver.enqueue(async () => {
+						if (closing || abort.signal.aborted || controlRevision !== revision || !active) return
+						const updatedProvenance = withControlsProvenance(baseProvenance, prepared)
+						installHostServiceControls(active.ctx, prepared)
+						setHostCatalogProvenance(active.ctx, updatedProvenance)
+						await active.updateCatalog(committedPlugins)
+						provenance = updatedProvenance
+						controls = prepared
+						completedControls = prepared
+						await syncWatchedDependencies()
+					})
+				} catch (error) {
+					if (closing || abort.signal.aborted || error instanceof HostViteClosedError) return
+					diagnostics.error('Vite Host control preparation failed', { error })
+				} finally {
+					if (controlAbort === abort) controlAbort = undefined
+					if (controlPending === task) controlPending = undefined
+				}
+			})()
+			controlPending = task
+		}
+		// Only a material consumer pins manual batches. Automatic saves never prefetch.
+		if (pinControls) deferredControls()
 	}
 	const create = async (
 		declaration: ResolvedHostApplication,
@@ -268,6 +294,8 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 	): Promise<PluginHost> => {
 		const instance = await createResolvedHost(declaration, entry)
 		try {
+			if (profile === 'development' && enableControls !== true)
+				installHostControlPreparation(instance.ctx, (signal) => requestControls(instance, signal))
 			installHostServiceControls(instance.ctx, candidateControls)
 			await loadNativeHostServiceControls(instance.ctx, server.config.root)
 			setHostCatalogProvenance(instance.ctx, facts)
@@ -610,7 +638,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					capturedControls &&
 					nextBaseProvenance
 				) {
-					scheduleBackgroundControls(capturedControls, next.plugins, nextBaseProvenance)
+					stageControls(capturedControls, next.plugins, nextBaseProvenance)
 				} else {
 					cancelPendingControls()
 					controlRevision += 1
@@ -638,11 +666,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						capturedControls &&
 						nextBaseProvenance
 					) {
-						scheduleBackgroundControls(
-							capturedControls,
-							sourceCandidate.application.plugins,
-							nextBaseProvenance,
-						)
+						stageControls(capturedControls, sourceCandidate.application.plugins, nextBaseProvenance)
 					} else {
 						cancelPendingControls()
 						controlRevision += 1
@@ -978,16 +1002,16 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					getUpdateStatus: driver.status,
 					assertApplied: driver.assertApplied,
 					isGeneratedDependency: pipeline.paraglide.isGenerated,
-					ensureControlsReady,
 					control: async (action, run) => {
 						await driver.control(action, run.signal)
+						if (action === 'resume') pinControls = false
 						if (
 							action === 'pause' ||
 							(action === 'apply' &&
 								!driver.status().pending.files &&
 								!driver.status().pending.full)
 						) {
-							await ensureControlsReady(run.signal)
+							await waitForControls(run.signal)
 						}
 						return { hmr: driver.status(), application: applicationStatus() }
 					},
@@ -996,8 +1020,6 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						await driver.settled()
 						signal.throwIfAborted()
 						driver.assertApplied()
-						await ensureControlsReady(signal)
-						signal.throwIfAborted()
 					},
 				})
 			}

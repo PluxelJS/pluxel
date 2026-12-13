@@ -5,6 +5,8 @@ description: 使用构建生成的插件描述符、配置源码声明和实例�
 
 插件构建会生成独立的 `control` 入口。入口里的值是冻结的地址提供者，提供 `address()` 和 `nodeAddress(forkId?)`。它们携带构建绑定的类型与校验信息，类型文件保留原 class 的方法、属性、继承、重载与泛型。脚本通过 `sdk.plugin(Descriptor.nodeAddress())` 选择插件，再使用同一个引用读取配置、启停节点或调用业务实例。
 
+同一 Vite 项目内，优先从源码查看成员和类型。项目脚本直接导入插件 class，用 `sdk.plugin(PluginClass.nodeAddress())` 选择当前实现，服务用 `sdk.ctx.service(ServiceClass)`。源码地址保留实例签名，配置字段按动态输入处理。需要精确的配置输入和输出类型、脚本与 Host 分开安装、或访问没有源码的部署时，再选择控制入口。Vite 对源码材料的按需生成与暂停规则见[开发控制台](./dev-console.md#hmr-批次控制)。
+
 ## 核对配置采用
 
 Host 脚本用 `plugin.config.get()` 读取保存输入、覆盖来源、有效输出和修订，`plugin.config.patch(change, { expectedManagedRevision })` 条件提交。若回执为 `saved-not-applied`，排除业务故障后调用 `plugin.config.apply(snapshot.desiredRevision)` 重试当前目标；相同运行代已经采用该修订时直接返回。SDK 业务逻辑可读取原生的 Date、Map、Set 或附件。脚本执行回执遵守其独立的 JSON 结果契约，向外返回所需字段、修订与采用结果。 [脚本回执](./scripts.md) · [插件配置更新](../plugin-development/configuration.md#让运行中的-plugin-接收配置更新)

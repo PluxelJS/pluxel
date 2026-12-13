@@ -10,10 +10,10 @@ import { createNodeScriptOwner } from '@pluxel/host/internal/agent/node'
 import { installRootService } from '@pluxel/core/host'
 import { __defineServiceDefinition } from '@pluxel/core/toolchain'
 import { readServiceDefinition } from '@pluxel/core/internal'
-import { setServiceControlMaterial } from '@pluxel/host/internal'
+import { installHostControlPreparation, setServiceControlMaterial } from '@pluxel/host/internal'
 import { lowerServiceModule, serviceSourceEntry } from '../src/service-semantics'
 import { generatePluginControl } from '../src/control/generate-plugin'
-import { compileScript } from '../src/scripts'
+import { checkProjectScript, compileScript } from '../src/scripts'
 import * as serviceControlContracts from '../src/control/manifest'
 
 const directories: string[] = []
@@ -251,6 +251,11 @@ import type { SearchInstance } from './control/index.mjs'
 const Search = defineServiceRef<SearchInstance>()
 export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'missing') satisfies Script`,
 	)
+	// An erased service reference needs the same material as an imported descriptor.
+	for (const file of ['required.ts', 'optional.ts']) {
+		const checked = await checkProjectScript({ file: resolve(directory, file) })
+		expect(checked.usesControl).toBe(true)
+	}
 	const required = await compileScript({ file: resolve(directory, 'required.ts') }),
 		optional = await compileScript({ file: resolve(directory, 'optional.ts') })
 	expect(optional.code).not.toContain('@pluxel/core')
@@ -276,6 +281,11 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 		document: false,
 	})
 	await host.start()
+	let preparations = 0
+	installHostControlPreparation(host.ctx, async (signal) => {
+		signal?.throwIfAborted()
+		preparations++
+	})
 	await using owner = createNodeScriptOwner({ ctx: host.ctx })
 	for (const [artifact, value] of [
 		[required, 'required'],
@@ -285,6 +295,7 @@ export default (async sdk => sdk.ctx.service(Search)?.query('optional') ?? 'miss
 		const result = await owner.executor.settled(value, 'author')
 		expect(result).toMatchObject({ state: 'succeeded', value })
 	}
+	expect(preparations).toBe(2)
 	expect(readServiceDefinition(NativeSearch).optional).toBe(false)
 	await using empty = await createHost({
 		plugins: [],

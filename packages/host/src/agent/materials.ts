@@ -5,7 +5,7 @@ import {
 	type Context,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import { requirePluginHostCoordinator } from '../install'
+import { prepareHostControls, requirePluginHostCoordinator } from '../install'
 import {
 	parsePluginControlManifest,
 	verifyPluginControlMaterial,
@@ -47,6 +47,8 @@ export async function readPluginControlMaterials(
 	ctx: Context,
 	options?: Readonly<{ signal?: AbortSignal }>,
 ): Promise<PluginControlMaterialsSnapshot> {
+	// Preparation can publish a catalog. Never wait for it inside the coordinator's read.
+	await prepareHostControls(ctx, options?.signal)
 	const catalog = await requirePluginHostCoordinator(ctx).readCommitted(
 		(view) => view.catalog,
 		options,

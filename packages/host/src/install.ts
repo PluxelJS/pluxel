@@ -4,6 +4,23 @@ import { PluginHostCoordinator, type HostPolicyCoordinatorStore } from './coordi
 import { corePluginGraphDriver } from './driver'
 import { HostPolicyStore } from './state-store'
 
+type ControlPreparation = (signal?: AbortSignal) => Promise<void>
+const controlPreparations = new WeakMap<Context['root'], ControlPreparation>()
+
+/** Development can defer source declaration analysis until an actual contract consumer arrives. */
+export function installHostControlPreparation(ctx: RootContext, prepare: ControlPreparation): void {
+	controlPreparations.set(ctx, prepare)
+	ctx.effects.defer(() => {
+		controlPreparations.delete(ctx)
+	})
+}
+
+export async function prepareHostControls(ctx: Context, signal?: AbortSignal): Promise<void> {
+	signal?.throwIfAborted()
+	await controlPreparations.get(ctx.root)?.(signal)
+	signal?.throwIfAborted()
+}
+
 const coordinators = new WeakMap<Context['root'], PluginHostCoordinator<CommitSummary>>()
 
 /** Install one graph authority per root. The root owns its queue's teardown. */
