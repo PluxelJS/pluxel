@@ -13,9 +13,8 @@ export function corePluginGraphDriver(ctx: Context): CorePluginGraphDriver<Commi
 				materializeNode: (address, candidate) => update.materializeNode(address, candidate),
 				dematerializeNode: (address, operationOptions) =>
 					update.dematerializeNode(address, operationOptions),
-				restartNode: (address, operationOptions) => update.restartNode(address, operationOptions),
-				replaceDefinition: (address, candidate, operationOptions) =>
-					update.replaceDefinition(address, candidate, operationOptions),
+				restartNode: (address) => update.restartNode(address),
+				replaceDefinition: (address, candidate) => update.replaceDefinition(address, candidate),
 				setProviderDefault: (token, provider) => update.setProviderDefault(token, provider),
 				setDependencyOverride: (consumer, requirement, provider) =>
 					update.setDependencyOverride(consumer, requirement, provider),

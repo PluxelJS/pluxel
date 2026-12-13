@@ -44,7 +44,6 @@ export type {
 	CascadeOptions,
 	PreparedRuntimeUpdateCommitOptions,
 	PreparedRuntimeUpdate,
-	ReplaceDefinitionOptions,
 	RuntimeUpdateOptions,
 	RuntimeUpdateReason,
 	RuntimeUpdateTransaction,

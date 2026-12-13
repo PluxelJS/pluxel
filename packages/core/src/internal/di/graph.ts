@@ -79,7 +79,8 @@ export type GraphBuild<M = unknown> = {
 	delta: GraphDelta
 	instances: InstanceStore<NodeKey, unknown>
 	runtime: Runtime<M>
-	commit(): GraphSnapshot<M>
+	/** The lifecycle owner can narrow declaration changes to actual instance replacements. */
+	commit(replacements?: readonly GraphReplacement[]): GraphSnapshot<M>
 	reset(): void
 }
 
@@ -2394,7 +2395,7 @@ export class DraftGraph<M = unknown> {
 	private createBuildArtifact(
 		graph: GraphSnapshot<M>,
 		delta: GraphDelta,
-		commit: () => GraphSnapshot<M>,
+		commit: GraphBuild<M>['commit'],
 	): GraphBuild<M> {
 		let runtime: Runtime<M> | undefined
 		return {
@@ -2472,10 +2473,11 @@ export class DraftGraph<M = unknown> {
 		nextGraph: GraphSnapshot<M>,
 		delta: GraphDelta,
 		builtAtVersion: number,
+		replacements: readonly GraphReplacement[] = delta.replaced,
 	): GraphSnapshot<M> {
 		this.invalidatePreviewCache()
 		this.instances.deleteMany(delta.removed)
-		this.instances.deleteMany(delta.replaced.map(({ from }) => from))
+		this.instances.deleteMany(replacements.map(({ from }) => from))
 		this.committedGraph = nextGraph
 		this.committedState = finishDraftState(builtState)
 		if (builtAtVersion === this.mutationVersion) {
@@ -2522,8 +2524,14 @@ export class DraftGraph<M = unknown> {
 		const built = this.preview()
 		if (built.ok === false) return err(built.err)
 		return ok(
-			this.createBuildArtifact(built.val.graph, built.val.delta, () =>
-				this.commitBuiltState(builtState, built.val.graph, built.val.delta, builtAtVersion),
+			this.createBuildArtifact(built.val.graph, built.val.delta, (replacements) =>
+				this.commitBuiltState(
+					builtState,
+					built.val.graph,
+					built.val.delta,
+					builtAtVersion,
+					replacements,
+				),
 			),
 		)
 	}

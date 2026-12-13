@@ -30,6 +30,7 @@ export interface CommitSummary {
 }
 
 export type CommitExecutionDelta = {
+	readonly affected: readonly PluginNodeSlot[]
 	readonly added: readonly PluginNodeSlot[]
 	readonly replaced: readonly PluginReplacement[]
 	readonly removed: readonly PluginNodeSlot[]
@@ -50,14 +51,6 @@ export type PluginNodeResolver = (
 	graph: PluginGraph | undefined,
 	id: PluginNodeSlot,
 ) => PluginNodeSlot | undefined
-
-export const EMPTY_DELTA = {
-	added: [],
-	removed: [],
-	replaced: [],
-	affected: [],
-	retargetedTokens: [],
-} as const
 
 export const EMPTY_PLUGIN_COMMIT_CHANGES: PluginCommitChanges = Object.freeze({
 	added: Object.freeze([]) as readonly PluginNodeSlot[],
@@ -97,6 +90,18 @@ export function createCommitExecutionPlan(args: {
 	}
 	for (const id of added) {
 		if (graph.has(id)) toStart.add(id)
+	}
+	// Compare actual constructor inputs once, after all override and token edits. Graph slots
+	// are stable across these snapshots, including distinct forks of one definition.
+	for (const node of delta.affected) {
+		const before = oldGraph.slotOf(node)
+		const after = graph.slotOf(node)
+		if (before === undefined || after === undefined) continue
+		const previous = oldGraph.depSlotsOf(before)
+		const next = graph.depSlotsOf(after)
+		if (previous.length !== next.length || previous.some((slot, index) => slot !== next[index])) {
+			restartRequested.add(node)
+		}
 	}
 	for (const id of restartRequested) {
 		const stopKey = resolveGraphKey(oldGraph, id)

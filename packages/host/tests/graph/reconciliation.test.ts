@@ -69,6 +69,31 @@ describe('Host Plugin reconciliation', () => {
 		).toBe(false)
 	})
 
+	it('sends only the changed definition when a retained consumer uses a new provider generation', () => {
+		const provider = definition('Provider')
+		const consumer = definition('Consumer')
+		const client = candidate(consumer, { requires: [provider] })
+		const graphPolicy = state({ autoStart: [node(consumer)] })
+		const previous = reconcilePluginGraph({
+			catalog: createPluginCatalogSnapshot(1, [
+				{ candidate: candidate(provider) },
+				{ candidate: client },
+			]),
+			graphPolicy,
+			policyRevision: 1,
+		})
+		const replacement = candidate(provider)
+		const next = reconcilePluginGraph({
+			catalog: createPluginCatalogSnapshot(2, [{ candidate: replacement }, { candidate: client }]),
+			graphPolicy,
+			policyRevision: 1,
+			applied: previous.applied,
+		})
+		expect(next.coreOperations).toEqual([
+			{ type: 'replace-definition', address: provider, candidate: replacement },
+		])
+	})
+
 	it('does not materialize a stopped durable fork', () => {
 		const Provider = definition('Provider')
 		const catalog = createPluginCatalogSnapshot(1, [

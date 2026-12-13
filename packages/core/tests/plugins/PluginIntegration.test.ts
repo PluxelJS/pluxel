@@ -138,3 +138,47 @@ it('keeps invoices available as optional integrations connect, restart and lose 
 	expect(disconnected.post('fourth')).toBe('fourth')
 	expect(host.require(timeline).invoices).toEqual(['second', 'third', 'fourth'])
 })
+
+it('injects the refreshed optional consumer into a downstream plugin added in the same commit', async () => {
+	await using host = createCoreTestHost()
+	const ledger = Ledger.nodeAddress()
+	const api = InvoiceApi.nodeAddress()
+	const timeline = InvoiceTimeline.nodeAddress()
+	const offline = await host.add(ledger)
+	await host.add([timeline, api])
+	expect(host.require(ledger)).not.toBe(offline)
+	expect(host.require(api).post('connected')).toBe('connected')
+	expect(host.require(timeline).invoices).toEqual(['connected'])
+})
+
+@Plugin()
+class AuditedLedger extends BasePlugin {
+	constructor(
+		readonly ledger: Ledger,
+		readonly trail: AuditTrail,
+	) {
+		super()
+	}
+}
+
+it('blocks a deferred start when its required provider failed before the optional decision', async () => {
+	await using host = createCoreTestHost()
+	const ledger = Ledger.nodeAddress()
+	const client = AuditedLedger.nodeAddress()
+	const database = AuditDatabase.nodeAddress()
+	const offline = await host.add(ledger)
+	const failed = await host.commitExpectFail((change) => {
+		change.add(database, { initialConfig: { available: false } })
+		return change.add([AuditTrail.nodeAddress(), client])
+	})
+	expect(host.require(ledger)).toBe(offline)
+	expect(failed.lifecycleReport.issues).toContainEqual(
+		expect.objectContaining({
+			kind: 'dependency_blocked',
+			plugin: expect.objectContaining({ definition: client.definition }),
+		}),
+	)
+	await host.commit((change) => change.config.patch(database, { available: true }))
+	expect(host.require(client).ledger.post('recovered')).toBe('recovered')
+	expect(host.require(database).entries).toEqual(['recovered'])
+})

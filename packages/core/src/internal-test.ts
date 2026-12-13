@@ -107,12 +107,8 @@ export interface CoreInternalTestHost extends AsyncDisposable {
 	add(Plugins: readonly PluginConstructor[]): CoreInternalTestHost
 	remove(target: AnyTarget, options?: { cascadeDependents?: boolean }): CoreInternalTestHost
 	remove(targets: readonly AnyTarget[]): CoreInternalTestHost
-	restart(target: AnyTarget, options?: { cascadeDependents?: boolean }): CoreInternalTestHost
-	replace(
-		target: AnyTarget,
-		next: PluginConstructor,
-		options?: { cascadeDependents?: boolean },
-	): CoreInternalTestHost
+	restart(target: AnyTarget): CoreInternalTestHost
+	replace(target: AnyTarget, next: PluginConstructor): CoreInternalTestHost
 	fork<T extends PluginConstructor>(Plugin: T, forkId: string): PluginNodeHandle<T>
 	override(
 		consumer: AnyTarget,
@@ -334,11 +330,8 @@ export function createCoreInternalTestHost(
 		configService,
 		add,
 		remove,
-		restart: (target, restartOptions) => (
-			currentUpdate().restartNode(targetAddress(target), restartOptions),
-			host
-		),
-		replace: (target, next, replaceOptions) => {
+		restart: (target) => (currentUpdate().restartNode(targetAddress(target)), host),
+		replace: (target, next) => {
 			const address = targetAddress(target).definition
 			const candidate = candidateFor(next)
 			if (!pluginDefinitionAddressEqual(candidate.declaration.address, address)) {
@@ -346,7 +339,7 @@ export function createCoreInternalTestHost(
 					'[pluxel/core/internal/test] replacement must be lowered with the target Plugin definition address',
 				)
 			}
-			currentUpdate().replaceDefinition(address, candidate, replaceOptions)
+			currentUpdate().replaceDefinition(address, candidate)
 			return host
 		},
 		fork: (Plugin, forkId) => {

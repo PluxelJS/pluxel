@@ -234,6 +234,49 @@ it('withdraws a provider rejected by host settlement and republishes its optiona
 	expect(publication?.failed).toHaveLength(2)
 })
 
+@Plugin()
+class FailedLink extends BasePlugin {
+	constructor(readonly provider: Provider) {
+		super()
+	}
+	override init() {
+		throw new Error('link unavailable')
+	}
+}
+
+const FailedLinkRef = definePluginRef<FailedLink>()
+
+@Plugin()
+class LinkObserver extends BasePlugin {
+	override init() {
+		this.plugins.optional(FailedLinkRef)
+	}
+}
+
+it('stops settlement propagation at a failed intermediate provider', async () => {
+	await using host = hostWithHooks({
+		settleGenerations: ({ started }) => {
+			const provider = started.find(
+				(ctx) => ctx.pluginInfo.nodeAddress.definition.exportName === 'Provider',
+			)
+			return provider ? [{ ctx: provider, error: new Error('route collision') }] : undefined
+		},
+	})
+	const observer = await host.start(LinkObserver)
+	host.add([Provider, FailedLink])
+	const summary = await host.commitAllowFail()
+	assertPluginLifecycleIssue(summary, Provider, {
+		kind: 'start_failed',
+		message: 'route collision',
+	})
+	assertPluginLifecycleIssue(summary, FailedLink, {
+		kind: 'start_failed',
+		message: 'link unavailable',
+	})
+	expect(host.require(LinkObserver)).toBe(observer)
+	expect(summary.pluginChanges.restarted).toEqual([])
+})
+
 it('runs a queued update after the publishing operation and uses a fresh operation identity', async () => {
 	const publications: CoreCommitPublication[] = []
 	let queued: Promise<unknown> | undefined

@@ -80,13 +80,11 @@ export type CorePluginOperation =
 	| Readonly<{
 			type: 'restart-node'
 			address: PluginNodeAddress
-			cascadeDependents: true
 	  }>
 	| Readonly<{
 			type: 'replace-definition'
 			address: PluginDefinitionAddress
 			candidate: ConcretePluginDefinitionCandidate
-			cascadeDependents: true
 	  }>
 	| Readonly<{
 			type: 'set-provider-default'
@@ -767,7 +765,6 @@ function diffAppliedGraph(
 			type: 'replace-definition',
 			address: node.address.definition,
 			candidate: node.candidate,
-			cascadeDependents: true,
 		})
 	}
 	for (const [key, node] of next.nodes) {

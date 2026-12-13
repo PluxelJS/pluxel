@@ -41,7 +41,6 @@ export type ConcretePluginDefinitionRecord = Readonly<{
 	startTimeoutMs?: number
 	constructorRequires: readonly PluginDefinitionSlot[]
 	requires: readonly PluginDefinitionSlot[]
-	optional: readonly PluginDefinitionSlot[]
 	dependencyRequests: readonly Readonly<{
 		definition: PluginDefinitionSlot
 		mode: 'required' | 'optional'
@@ -240,12 +239,6 @@ export class PluginDefinitions {
 		return this.draft.collectCascadeTargetsFrom(nodes) as Set<PluginNodeSlot>
 	}
 
-	materializedNodes(address: PluginDefinitionAddress): readonly PluginNodeSlot[] {
-		const definition = this.slots.lookupDefinition(address)
-		if (!definition) return []
-		return [...this.definitionNodes(definition)]
-	}
-
 	materializeNode(
 		inputAddress: PluginNodeAddress,
 		candidate: ConcretePluginDefinitionCandidate,
@@ -308,13 +301,11 @@ export class PluginDefinitions {
 	replaceDefinition(
 		inputAddress: PluginDefinitionAddress,
 		candidate: ConcretePluginDefinitionCandidate,
-	): readonly PluginNodeSlot[] {
+	): void {
 		const address = parsePluginDefinitionAddress(inputAddress)
 		this.assertCandidateAddress(candidate, address)
 		const definition = this.slots.lookupDefinition(address)
-		if (!definition) return Object.freeze([])
-		const previous = this.definitionRecord(definition)
-		if (!previous) return Object.freeze([])
+		if (!definition || !this.definitionRecord(definition)) return
 		const family = [...this.definitionNodes(definition)]
 		if (!candidate.declaration.forkable && family.some((node) => node.variant === 'fork')) {
 			throw new TypeError(
@@ -335,7 +326,6 @@ export class PluginDefinitions {
 			this.draft.replace(node, this.createProviderDeclaration(nodeRecord))
 		}
 		this.dirtyDefinitions.add(definition)
-		return Object.freeze(family)
 	}
 
 	restartNode(inputAddress: PluginNodeAddress): PluginNodeSlot {
@@ -424,17 +414,22 @@ export class PluginDefinitions {
 		}
 		assertPluginGraphDelta(built.val.delta)
 		const graph = built.val.graph
+		// Editing a default or an override rewrites DI declarations without replacing the
+		// underlying node record. Only changed implementations invalidate their own instance.
+		const replaced = built.val.delta.replaced.filter(
+			({ from, to }) => this.lastGraph.declaration(from)?.meta !== graph.declaration(to)?.meta,
+		)
 		const runtime =
 			this.committedRuntime?.graph === graph ? this.committedRuntime : built.val.runtime
 		let confirmed = false
 		const ret: BuildRet = {
 			graph,
 			runtime,
-			delta: built.val.delta,
+			delta: { ...built.val.delta, replaced },
 			confirm: () => {
 				if (confirmed) return
 				confirmed = true
-				built.val.commit()
+				built.val.commit(replaced)
 				this.confirmPendingState()
 				this.committedRuntime = runtime
 			},
@@ -464,9 +459,6 @@ export class PluginDefinitions {
 			requires: Object.freeze(
 				declaration.requires.map((address) => this.slots.internDefinition(address)),
 			),
-			optional: Object.freeze(
-				declaration.optional.map((address) => this.slots.internDefinition(address)),
-			),
 			dependencyRequests: Object.freeze(
 				declaration.dependencyRequests.map((request) =>
 					Object.freeze({
@@ -493,6 +485,14 @@ export class PluginDefinitions {
 		const deps = record.requires.map(
 			(requirement) => bindings.get(requirement)?.provider ?? requirement,
 		)
+		// optional() observes only the concrete default. A required override can move that
+		// same request to another fork, so deduplicate only after resolving the override.
+		const optionalDeps = new Set<PluginNodeSlot>()
+		for (const request of record.dependencyRequests) {
+			if (request.mode !== 'optional' || deps.includes(request.definition)) continue
+			const target = this.slots.defaultNode(request.definition)
+			if (!deps.includes(target)) optionalDeps.add(target)
+		}
 		const tokens: PluginDefinitionSlot[] = []
 		if (node.slot.variant === 'default') {
 			tokens.push(record.slot)
@@ -504,7 +504,7 @@ export class PluginDefinitions {
 			key: node.slot,
 			tokens,
 			deps,
-			optionalDeps: record.optional,
+			optionalDeps: [...optionalDeps],
 			meta: node,
 			use: (...resolvedDependencies) => this.instantiateNode(node, resolvedDependencies),
 		})
@@ -620,7 +620,9 @@ export class PluginDefinitions {
 				const providerRecord = this.nodeRecord(provider)
 				if (!record || !providerRecord) continue
 				const requests = record.definition.dependencyRequests.filter((request) =>
-					this.requestTargetsProvider(consumer, request.definition, provider),
+					request.mode === 'optional'
+						? this.slots.defaultNode(request.definition) === provider
+						: this.requestTargetsProvider(consumer, request.definition, provider),
 				)
 				if (requests.length === 0) continue
 				const sources = requests.map((request) => {
@@ -629,9 +631,11 @@ export class PluginDefinitions {
 						request.partPath.length === 0
 							? `owner ${location}`
 							: `Part ${request.partPath.join('.')} ${location}`
-					const effective = record.definition.requires.includes(request.definition)
-						? 'required'
-						: 'optional'
+					const effective =
+						record.definition.requires.includes(request.definition) &&
+						this.requestTargetsProvider(consumer, request.definition, provider)
+							? 'required'
+							: 'optional'
 					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`})`
 				})
 				diagnostics.push({

@@ -23,7 +23,6 @@ import {
 	comparePluginNodeAddress,
 	formatPluginNodeReference,
 	isPluginNodeSlot,
-	parsePluginDefinitionAddress,
 	type PluginDefinitionAddress,
 	type PluginDefinitionSlot,
 	type PluginNodeAddress,
@@ -41,14 +40,12 @@ import {
 	createCommitExecutionPlan,
 	createPluginCommitChanges,
 	createRuntimeUpdateSummary,
-	EMPTY_DELTA,
 	EMPTY_PLUGIN_COMMIT_CHANGES,
 	isCommitExecutionPlanEmpty,
 	type CommitExecutionDelta,
 	type CommitExecutionPlan,
 	type CommitSummary,
 } from './plugin-service/CommitPlan'
-import { DependentClosureCollector } from './plugin-service/DependentClosureCollector'
 import { InstanceWatcherRegistry } from './plugin-service/InstanceWatcherRegistry'
 import { PluginAttachments, type AttachmentFailure } from './plugin-service/PluginAttachments'
 import type { PluginAttachmentContext } from '../composition/OptionalPluginBindings'
@@ -77,7 +74,6 @@ import {
 	type CascadeOptions,
 	type PreparedRuntimeUpdateCommitOptions,
 	type PreparedRuntimeUpdate,
-	type ReplaceDefinitionOptions,
 	type RuntimeUpdateCommitMeta,
 	type RuntimeUpdateController,
 	type RuntimeUpdateOptions,
@@ -172,7 +168,6 @@ export class PluginService {
 	private attachmentReport?: MutableLifecycleReport
 	private readonly lifecycleManager: LifecycleManager
 	private readonly watcherRegistry: InstanceWatcherRegistry
-	private readonly dependentClosure: DependentClosureCollector
 	private readonly lifecycleHooks: CorePluginLifecycleHooks
 	private hostInvariantFailed = false
 	private hostInvariantFailure: unknown
@@ -181,12 +176,15 @@ export class PluginService {
 	private readonly runtimeUpdateController: RuntimeUpdateController<RuntimeUpdateCommitResult> = {
 		materializeNode: (address, candidate) => this.materializeNode(address, candidate),
 		dematerializeNode: (address, options) => this.dematerializeNode(address, options),
-		restartNode: (address, options) => this.restartNode(address, options),
-		replaceDefinition: (address, candidate, options) =>
-			this.replaceDefinition(address, candidate, options),
-		setProviderDefault: (token, provider) => this.setProviderDefault(token, provider),
+		// Intermediate draft bindings must never decide which running consumers restart.
+		restartNode: (address) => {
+			this._pendingRestart.add(this.definitions.restartNode(address))
+		},
+		replaceDefinition: (address, candidate) =>
+			this.definitions.replaceDefinition(address, candidate),
+		setProviderDefault: (token, provider) => this.definitions.setProviderDefault(token, provider),
 		setDependencyOverride: (consumer, requirement, provider) =>
-			this.setDependencyOverride(consumer, requirement, provider),
+			this.definitions.setDependencyOverride(consumer, requirement, provider),
 		prepareDraft: (tx, meta) => this.prepareRuntimeUpdate(tx, meta),
 		rollbackDraft: (tx) => this.rollbackRuntimeUpdate(tx),
 	}
@@ -200,9 +198,6 @@ export class PluginService {
 		this.lifecycleHooks = freezeCorePluginLifecycleHooks(lifecycleHooks)
 		this.definitions = new PluginDefinitions(() => this.createPluginContext())
 		this.lifecycleManager = new LifecycleManager(this.ctx, this.definitions.slots, execution)
-		this.dependentClosure = new DependentClosureCollector((graph, address) =>
-			this.resolveGraphKey(graph, address),
-		)
 		this.watcherRegistry = new InstanceWatcherRegistry(
 			(graph, address) => this.resolveGraphKey(graph, address),
 			(node) => this.getRunningRuntimeInstance(node),
@@ -391,11 +386,8 @@ export class PluginService {
 	private optionalProvider(definition: PluginDefinitionSlot | undefined): BasePlugin | undefined {
 		const graph = this._activeGraph ?? this.graph
 		if (!definition) return undefined
-		const resolved = graph.resolve(definition)
-		if (!isPluginNodeSlot(resolved) || resolved.variant !== 'default') return undefined
-		if (this.definitions.committedNodeRecord(resolved)?.definition.slot !== definition)
-			return undefined
-		return this.getRunningRuntimeInstance(resolved)
+		const node = this.definitions.slots.defaultNode(definition)
+		return graph.has(node) ? this.getRunningRuntimeInstance(node) : undefined
 	}
 
 	/** @internal Resolve an author constructor token without making it a graph key. */
@@ -454,52 +446,6 @@ export class PluginService {
 				: this.definitions.collectPlanningCascadeTargets([node])
 		for (const target of targets) this.definitions.dematerializeNode(this.nodeAddressOf(target))
 		this.clearPendingOperations(targets)
-	}
-
-	private restartNode(address: PluginNodeAddress, options?: CascadeOptions): void {
-		const node = this.definitions.restartNode(address)
-		const targets = this.collectPlanningCascadeTargets([node], options?.cascadeDependents ?? true)
-		for (const target of targets) this._pendingRestart.add(target)
-	}
-
-	private replaceDefinition(
-		address: PluginDefinitionAddress,
-		candidate: ConcretePluginDefinitionCandidate,
-		options?: ReplaceDefinitionOptions,
-	): void {
-		const canonicalAddress = parsePluginDefinitionAddress(address)
-		const roots = this.definitions.materializedNodes(canonicalAddress)
-		const targets = this.collectPlanningCascadeTargets(roots, options?.cascadeDependents ?? true)
-		this.definitions.replaceDefinition(canonicalAddress, candidate)
-		for (const target of targets) this._pendingRestart.add(target)
-	}
-
-	private setProviderDefault(
-		tokenAddress: PluginDefinitionAddress,
-		provider: PluginNodeAddress | null,
-	): void {
-		const token = this.definitions.lookupDefinition(tokenAddress)
-		if (!token && provider === null) return
-		const graph = this.currentPlanningGraph()
-		const consumers = token ? (graph?.consumers(token).filter(isPluginNodeSlot) ?? []) : []
-		this.definitions.setProviderDefault(tokenAddress, provider)
-		if (consumers.length === 0) return
-		for (const target of this.collectPlanningCascadeTargets(consumers, true)) {
-			this._pendingRestart.add(target)
-		}
-	}
-
-	private setDependencyOverride(
-		consumerAddress: PluginNodeAddress,
-		requirement: PluginDefinitionAddress,
-		provider: PluginNodeAddress | null,
-	): void {
-		const consumer = this.definitions.resolvePlanningNode(consumerAddress)
-		if (!consumer) throw new Error('[pluxel/core] Dependency override consumer is absent')
-		this.definitions.setDependencyOverride(consumerAddress, requirement, provider)
-		for (const target of this.collectPlanningCascadeTargets([consumer], true)) {
-			this._pendingRestart.add(target)
-		}
 	}
 
 	private prepareRuntimeUpdate(
@@ -626,22 +572,6 @@ export class PluginService {
 		const node = isPluginNodeSlot(input) ? input : this.definitions.slots.lookupNode(input)
 		if (!node) return undefined
 		return !graph || graph.has(node) ? node : undefined
-	}
-
-	private currentPlanningGraph(): PluginGraph | undefined {
-		if (this._activeGraph) return this._activeGraph
-		return this.definitions.hasPendingChanges() ? undefined : this.graph
-	}
-
-	private collectPlanningCascadeTargets(
-		nodes: Iterable<PluginNodeSlot>,
-		cascadeDependents: boolean,
-	): Set<PluginNodeSlot> {
-		if (!cascadeDependents) return new Set(nodes)
-		const graph = this.currentPlanningGraph()
-		return graph
-			? this.dependentClosure.collect(graph, nodes)
-			: this.definitions.collectPlanningCascadeTargets(nodes)
 	}
 
 	private clearPendingOperations(nodes: Iterable<PluginNodeSlot>): void {
@@ -876,43 +806,12 @@ export class PluginService {
 				plan.toStart.add(node)
 			}
 
-			const requiredStopSlots = new Set<number>()
-			for (const node of requiredInOrder) {
-				const instance = runtime.peekByKey<BasePlugin>(node)
-				if (!instance || !this.lifecycleManager.isRunning(instance)) continue
-				const slot = graph.slotOf(node)
-				if (slot !== undefined) requiredStopSlots.add(slot)
-			}
-			this.captureRunningGenerationContexts(runtime, requiredInOrder, stopped)
-			await this.applyTeardown(graph, requiredStopSlots, report)
-			runtime.deleteMany(requiredClosure)
-
-			const optionalRestart = this.stableStartOrder(
-				graph,
-				this.dependentClosure.collectOrdering(graph, rejected),
-			).filter((node) => {
-				if (requiredClosure.has(node) || failed.has(node)) return false
-				return this.isRunningInRuntime(runtime, node)
-			})
-			if (optionalRestart.length === 0) continue
-
-			const restartSlots = new Set<number>()
-			for (const node of optionalRestart) {
-				const instance = runtime.peekByKey<BasePlugin>(node)
-				if (instance) {
-					const ctx = getPluginGenerationContext(instance) as PluginContext
-					stopped.add(ctx)
-				}
-				const slot = graph.slotOf(node)
-				if (slot !== undefined) restartSlots.add(slot)
-				plan.toStop.add(node)
-				plan.toStart.add(node)
-			}
-			await this.applyTeardown(graph, restartSlots, report)
-			runtime.deleteMany(optionalRestart)
-			for (const node of await this.startSlotSet(runtime, graph, restartSlots, report, operation)) {
-				failed.add(node)
-			}
+			// Observe the live chain before tearing anything down. An optional consumer
+			// beyond an already failed intermediary never saw the rejected instance.
+			const restart = new Set(rejected.map((node) => graph.slotOf(node)!))
+			await this.withdrawRunningChain(graph, restart, plan, report, stopped)
+			for (const node of requiredClosure) restart.delete(graph.slotOf(node)!)
+			await this.startSlotSet(runtime, graph, restart, report, operation, failed)
 		}
 	}
 
@@ -1200,6 +1099,7 @@ export class PluginService {
 		plan: InitPlan<number>,
 		report: MutableLifecycleReport,
 		operation: CorePluginLifecycleOperation,
+		previousFailures: ReadonlySet<PluginNodeSlot>,
 	): Promise<Set<number>> {
 		for (const slot of plan.leftovers) {
 			const node = graph.keyOf(slot)
@@ -1221,11 +1121,14 @@ export class PluginService {
 			},
 			{
 				concurrency: this.execution.startConcurrency,
-				blocks: (slot, dependency) =>
-					graph.depSlotsOf(slot as number).includes(dependency as number),
+				previousFailures:
+					previousFailures.size > 0
+						? Array.from(previousFailures, (node) => graph.slotOf(node)!)
+						: undefined,
+				blocks: (slot, dependency) => graph.depSlotsOf(slot).includes(dependency),
 				onDependencyBlocked: (slot, dependency) => {
-					const node = graph.keyOf(slot as number)
-					const blockedBy = graph.keyOf(dependency as number)
+					const node = graph.keyOf(slot)
+					const blockedBy = graph.keyOf(dependency)
 					if (!isPluginNodeSlot(node) || !isPluginNodeSlot(blockedBy)) return
 					recordLifecycleIssue(report, {
 						plugin: node,
@@ -1245,93 +1148,104 @@ export class PluginService {
 		slots: Set<number>,
 		report: MutableLifecycleReport,
 		operation: CorePluginLifecycleOperation,
+		failed = new Set<PluginNodeSlot>(),
 	): Promise<Set<PluginNodeSlot>> {
-		const failed = new Set<PluginNodeSlot>()
 		if (slots.size === 0) return failed
 		const plan = computeInitPlan(slots, (slot) => graph.orderDepSlotsOf(slot))
-		for (const slot of await this.startPlugins(runtime, graph, plan, report, operation)) {
+		for (const slot of await this.startPlugins(runtime, graph, plan, report, operation, failed)) {
 			const node = graph.keyOf(slot)
 			if (isPluginNodeSlot(node)) failed.add(node)
 		}
 		return failed
 	}
 
-	private isRunningInRuntime(runtime: PluginRuntime, node: PluginNodeSlot): boolean {
-		return this.lifecycleManager.isRunning(runtime.peekByKey<BasePlugin>(node))
-	}
-
-	private expandPreStopAvailabilityClosure(
-		plan: CommitExecutionPlan,
-		oldGraph: PluginGraph,
-		graph: PluginGraph,
-		oldRuntime: PluginRuntime,
-		oldRunning: Set<PluginNodeSlot>,
-	): void {
-		const roots: PluginNodeSlot[] = []
-		for (const slot of plan.toStopSlots) {
-			const node = oldGraph.keyOf(slot)
-			if (!isPluginNodeSlot(node) || !this.isRunningInRuntime(oldRuntime, node)) continue
-			oldRunning.add(node)
-			for (const dependentSlot of oldGraph.orderDependentSlotsOf(slot)) {
-				if (plan.toStopSlots.has(dependentSlot)) continue
-				const dependent = oldGraph.keyOf(dependentSlot)
-				if (isPluginNodeSlot(dependent)) roots.push(dependent)
-			}
-		}
-		if (roots.length === 0) return
-		for (const node of this.dependentClosure.collectOrdering(oldGraph, roots)) {
-			if (!this.isRunningInRuntime(oldRuntime, node)) continue
-			oldRunning.add(node)
-			const oldSlot = oldGraph.slotOf(node)
-			if (oldSlot !== undefined) {
-				plan.toStop.add(node)
-				plan.toStopSlots.add(oldSlot)
-			}
-			const nextSlot = graph.slotOf(node)
-			if (nextSlot !== undefined) {
-				plan.toStart.add(node)
-				plan.toStartSlots.add(nextSlot)
+	/** Walk the live binding chain only. An unavailable intermediate has no consumers to detach. */
+	private includeRunningDependents(graph: PluginGraph, slots: Set<number>): void {
+		for (const slot of slots) {
+			const node = graph.keyOf(slot)
+			if (!isPluginNodeSlot(node) || !this.getRunningRuntimeInstance(node)) continue
+			for (const dependent of graph.orderDependentSlotsOf(slot)) {
+				if (slots.has(dependent)) continue
+				const key = graph.keyOf(dependent)
+				if (isPluginNodeSlot(key) && this.getRunningRuntimeInstance(key)) slots.add(dependent)
 			}
 		}
 	}
 
-	private capturePostStartAvailabilityState(
-		plan: CommitExecutionPlan,
+	private async withdrawRunningChain(
 		graph: PluginGraph,
-		oldRuntime: PluginRuntime,
-		oldRunning: Set<PluginNodeSlot>,
-	): void {
-		const roots: PluginNodeSlot[] = []
-		for (const node of plan.toStart) {
-			if (this.isRunningInRuntime(oldRuntime, node)) oldRunning.add(node)
-			else {
-				const slot = graph.slotOf(node)
-				if (slot !== undefined && graph.orderDependentSlotsOf(slot).length > 0) roots.push(node)
-			}
+		slots: Set<number>,
+		plan: CommitExecutionPlan,
+		report: MutableLifecycleReport,
+		stopped: Set<PluginContext>,
+	): Promise<void> {
+		this.includeRunningDependents(graph, slots)
+		for (const slot of slots) {
+			const node = graph.keyOf(slot) as PluginNodeSlot
+			plan.toStop.add(node)
+			plan.toStart.add(node)
+			stopped.add(
+				getPluginGenerationContext(this.getRunningRuntimeInstance(node)!) as PluginContext,
+			)
 		}
-		for (const node of this.dependentClosure.collectOrdering(graph, roots)) {
-			if (this.isRunningInRuntime(oldRuntime, node)) oldRunning.add(node)
-		}
+		await this.applyTeardown(graph, slots, report)
+		const runtime = this.activeRuntime()
+		for (const slot of slots) runtime.delete(graph.keyOf(slot)!)
 	}
 
-	private collectPostStartAvailabilityClosure(
+	private async startPlannedGenerations(
 		plan: CommitExecutionPlan,
 		graph: PluginGraph,
-		oldRunning: ReadonlySet<PluginNodeSlot>,
-		failed: ReadonlySet<PluginNodeSlot>,
-	): Set<PluginNodeSlot> {
-		const becameRunning = new Set<PluginNodeSlot>()
-		for (const node of plan.toStart) {
-			if (!oldRunning.has(node) && !failed.has(node) && this.getRunningRuntimeInstance(node)) {
-				becameRunning.add(node)
+		runtime: PluginRuntime,
+		report: MutableLifecycleReport,
+		operation: CorePluginLifecycleOperation,
+		stopped: Set<PluginContext>,
+	): Promise<Set<PluginNodeSlot>> {
+		const failed = new Set<PluginNodeSlot>()
+		let pending = plan.toStartSlots
+		while (pending.size > 0) {
+			// Only a retained optional consumer can still be live below a pending provider.
+			// Hold its downstream starts until we know whether that consumer will be replaced.
+			const observers = new Set<number>()
+			for (const slot of pending) {
+				for (const dependent of graph.optionalDependentSlotsOf(slot)) {
+					const node = graph.keyOf(dependent)
+					if (isPluginNodeSlot(node) && this.getRunningRuntimeInstance(node)) {
+						observers.add(dependent)
+					}
+				}
 			}
+			if (observers.size === 0) {
+				await this.startSlotSet(runtime, graph, pending, report, operation, failed)
+				break
+			}
+
+			const ready = new Set(pending)
+			const next = new Set<number>()
+			const downstream = new Set(observers)
+			for (const slot of downstream) {
+				if (ready.delete(slot)) next.add(slot)
+				for (const dependent of graph.orderDependentSlotsOf(slot)) downstream.add(dependent)
+			}
+			await this.startSlotSet(runtime, graph, ready, report, operation, failed)
+
+			// An absent provider that failed again must not restart an observer.
+			const restart = new Set<number>()
+			for (const slot of observers) {
+				for (const dependency of graph.optionalDepSlotsOf(slot)) {
+					const node = graph.keyOf(dependency)
+					if (ready.has(dependency) && isPluginNodeSlot(node) && !failed.has(node)) {
+						restart.add(slot)
+						break
+					}
+				}
+			}
+			await this.withdrawRunningChain(graph, restart, plan, report, stopped)
+			for (const slot of restart) next.add(slot)
+			pending = next
 		}
-		const restart = new Set<PluginNodeSlot>()
-		for (const node of this.dependentClosure.collectOrdering(graph, becameRunning)) {
-			if (becameRunning.has(node) || plan.toStart.has(node)) continue
-			if (oldRunning.has(node) && this.getRunningRuntimeInstance(node)) restart.add(node)
-		}
-		return restart
+		if (failed.size > 0) runtime.deleteMany(failed)
+		return failed
 	}
 
 	private async executePreparedCommit(
@@ -1348,8 +1262,17 @@ export class PluginService {
 		this._activeRuntime = runtime
 		try {
 			const plan = this.buildCommitPlan(oldGraph, graph, delta)
-			const oldRunning = new Set<PluginNodeSlot>()
-			this.expandPreStopAvailabilityClosure(plan, oldGraph, graph, oldRuntime, oldRunning)
+			this.includeRunningDependents(oldGraph, plan.toStopSlots)
+			for (const slot of plan.toStopSlots) {
+				const node = oldGraph.keyOf(slot) as PluginNodeSlot
+				if (plan.toStop.has(node)) continue
+				plan.toStop.add(node)
+				const nextSlot = graph.slotOf(node)
+				if (nextSlot !== undefined) {
+					plan.toStart.add(node)
+					plan.toStartSlots.add(nextSlot)
+				}
+			}
 			if (isCommitExecutionPlanEmpty(delta, plan)) {
 				onPointOfNoReturn()
 				confirmGraph()
@@ -1369,10 +1292,9 @@ export class PluginService {
 					pluginChanges: EMPTY_PLUGIN_COMMIT_CHANGES,
 					lifecycleReport: EMPTY_LIFECYCLE_REPORT,
 				})
-				return createOk({ graph: this.graph, delta: EMPTY_DELTA })
+				return createOk({ graph: this.graph, delta })
 			}
 
-			this.capturePostStartAvailabilityState(plan, graph, oldRuntime, oldRunning)
 			const report = createLifecycleReport()
 			this.attachmentReport = report
 			const stopped = new Set<PluginContext>()
@@ -1382,25 +1304,14 @@ export class PluginService {
 			// Point of no return: every structural check completed in prepare().
 			confirmGraph()
 			runtime.deleteMany(collectRuntimeEvictions(plan))
-			const failed = await this.startSlotSet(runtime, graph, plan.toStartSlots, report, operation)
-			if (failed.size > 0) runtime.deleteMany(failed)
-
-			const postStart = this.collectPostStartAvailabilityClosure(plan, graph, oldRunning, failed)
-			if (postStart.size > 0) {
-				const slots = new Set<number>()
-				for (const node of postStart) {
-					const slot = graph.slotOf(node)
-					if (slot !== undefined) slots.add(slot)
-					plan.toStop.add(node)
-					plan.toStart.add(node)
-				}
-				this.captureRunningGenerationContexts(runtime, postStart, stopped)
-				await this.applyTeardown(graph, slots, report)
-				runtime.deleteMany(postStart)
-				for (const node of await this.startSlotSet(runtime, graph, slots, report, operation)) {
-					failed.add(node)
-				}
-			}
+			const failed = await this.startPlannedGenerations(
+				plan,
+				graph,
+				runtime,
+				report,
+				operation,
+				stopped,
+			)
 			await this.settleHostGenerations({
 				operation,
 				graph,
@@ -1474,7 +1385,7 @@ export class PluginService {
 			lifecycleReport: summary.lifecycleReport,
 		})
 		this._lastCommit = publicSummary
-		this.watcherRegistry.publish({ graph, pluginChanges: publicSummary.pluginChanges })
+		this.watcherRegistry.publish(graph)
 		for (const listener of this.commitListeners) {
 			try {
 				listener(publicSummary)

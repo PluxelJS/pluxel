@@ -58,11 +58,10 @@ export interface CorePluginPreparedUpdate<TSummary = unknown> {
 export interface CorePluginUpdateDraft<TSummary = unknown> {
 	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
 	dematerializeNode(address: PluginNodeAddress, options: { cascadeDependents: true }): void
-	restartNode(address: PluginNodeAddress, options: { cascadeDependents: true }): void
+	restartNode(address: PluginNodeAddress): void
 	replaceDefinition(
 		address: PluginDefinitionAddress,
 		candidate: ConcretePluginDefinitionCandidate,
-		options: { cascadeDependents: true },
 	): void
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
 	setDependencyOverride(
@@ -648,17 +647,13 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				) {
 					continue
 				}
-				operations.push({ type: 'restart-node', address, cascadeDependents: true })
+				operations.push({ type: 'restart-node', address })
 			}
 			for (const address of update.restartNodes ?? []) {
 				if (!plan.applied.nodes.has(pluginNodeIndexKey(address)) || !this.core.isRunning(address)) {
 					throw new PluginRestartUnavailableError(address)
 				}
-				operations.push({
-					type: 'restart-node',
-					address,
-					cascadeDependents: true,
-				})
+				operations.push({ type: 'restart-node', address })
 			}
 			const prepared = await this.prepareCore(update.reason, operations)
 			if (!this.revisionsMatch(committedCatalog, pinnedState)) {
@@ -765,7 +760,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				if (!this.applied.nodes.has(key) || !this.core.isRunning(address)) {
 					throw new PluginRestartUnavailableError(address)
 				}
-				operations.push({ type: 'restart-node', address, cascadeDependents: true })
+				operations.push({ type: 'restart-node', address })
 			}
 
 			const prepared = await this.prepareCore(reason, operations)
@@ -1010,14 +1005,10 @@ function applyCoreOperation<TSummary>(
 			})
 			return
 		case 'restart-node':
-			draft.restartNode(operation.address, {
-				cascadeDependents: operation.cascadeDependents,
-			})
+			draft.restartNode(operation.address)
 			return
 		case 'replace-definition':
-			draft.replaceDefinition(operation.address, operation.candidate, {
-				cascadeDependents: operation.cascadeDependents,
-			})
+			draft.replaceDefinition(operation.address, operation.candidate)
 			return
 		case 'set-provider-default':
 			draft.setProviderDefault(operation.token, operation.provider)

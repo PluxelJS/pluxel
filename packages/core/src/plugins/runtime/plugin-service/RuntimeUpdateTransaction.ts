@@ -6,7 +6,6 @@ const CLOSED_MESSAGE = 'Core Plugin update transaction is already closed'
 const PREPARED_MESSAGE = 'Core Plugin update transaction is already prepared'
 
 export type CascadeOptions = { cascadeDependents?: boolean }
-export type ReplaceDefinitionOptions = CascadeOptions
 export type RuntimeUpdateReason = string
 export type RuntimeUpdateOptions = { reason?: RuntimeUpdateReason }
 export type RuntimeUpdateCommitMeta = { reason: RuntimeUpdateReason }
@@ -25,11 +24,10 @@ export interface RuntimeUpdateTransaction<TCommitResult = unknown> {
 	readonly reason: RuntimeUpdateReason
 	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
 	dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void
-	restartNode(address: PluginNodeAddress, options?: CascadeOptions): void
+	restartNode(address: PluginNodeAddress): void
 	replaceDefinition(
 		address: PluginDefinitionAddress,
 		candidate: ConcretePluginDefinitionCandidate,
-		options?: ReplaceDefinitionOptions,
 	): void
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
 	setDependencyOverride(
@@ -45,11 +43,10 @@ export interface RuntimeUpdateTransaction<TCommitResult = unknown> {
 export type RuntimeUpdateController<TCommitResult> = {
 	materializeNode(address: PluginNodeAddress, candidate: ConcretePluginDefinitionCandidate): void
 	dematerializeNode(address: PluginNodeAddress, options?: CascadeOptions): void
-	restartNode(address: PluginNodeAddress, options?: CascadeOptions): void
+	restartNode(address: PluginNodeAddress): void
 	replaceDefinition(
 		address: PluginDefinitionAddress,
 		candidate: ConcretePluginDefinitionCandidate,
-		options?: ReplaceDefinitionOptions,
 	): void
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void
 	setDependencyOverride(
@@ -88,18 +85,17 @@ export class PluginRuntimeUpdateTransaction<
 		this.controller.dematerializeNode(address, options)
 	}
 
-	restartNode(address: PluginNodeAddress, options?: CascadeOptions): void {
+	restartNode(address: PluginNodeAddress): void {
 		this.assertOpen()
-		this.controller.restartNode(address, options)
+		this.controller.restartNode(address)
 	}
 
 	replaceDefinition(
 		address: PluginDefinitionAddress,
 		candidate: ConcretePluginDefinitionCandidate,
-		options?: ReplaceDefinitionOptions,
 	): void {
 		this.assertOpen()
-		this.controller.replaceDefinition(address, candidate, options)
+		this.controller.replaceDefinition(address, candidate)
 	}
 
 	setProviderDefault(token: PluginDefinitionAddress, provider: PluginNodeAddress | null): void {

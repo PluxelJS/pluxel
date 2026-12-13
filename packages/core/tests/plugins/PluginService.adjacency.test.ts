@@ -85,3 +85,44 @@ describe('PluginService committed dependency adjacency', () => {
 		})
 	})
 })
+
+@Plugin({ forkable: true })
+class SharedProvider extends BasePlugin {
+	identity() {
+		return this.ctx.pluginInfo.nodeAddress
+	}
+}
+
+const SharedRef = definePluginRef<SharedProvider>()
+@Plugin()
+class ReroutedClient extends BasePlugin {
+	snapshot?: SharedProvider
+	constructor(readonly selected: SharedProvider) {
+		super()
+	}
+	override init() {
+		const snapshot = this.plugins.optional(SharedRef)
+		this.snapshot = snapshot
+	}
+}
+
+it('tracks the optional default separately when a required input uses another fork', async () => {
+	await withCoreInternalTestHost(async (host) => {
+		const fork = host.fork(SharedProvider, 'secondary')
+		host.add([SharedProvider, ReroutedClient])
+		host.override(ReroutedClient, SharedProvider, fork)
+		await host.commit()
+		const client = host.require(ReroutedClient)
+		const secondary = host.require(fork)
+		expect(client.selected.identity()).toEqual(fork)
+		expect(client.snapshot?.identity()).toEqual(
+			parsePluginNodeAddress(SharedProvider.nodeAddress()),
+		)
+		host.restart(SharedProvider)
+		await host.commit()
+		const next = host.require(ReroutedClient)
+		expect(next === client).toBe(false)
+		expect(next.snapshot?.identity()).toEqual(parsePluginNodeAddress(SharedProvider.nodeAddress()))
+		expect(host.require(fork)).toBe(secondary)
+	})
+})

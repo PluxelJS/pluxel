@@ -113,20 +113,22 @@ export function computeInitPlan<T>(
 
 /* ─────────────────────────── Startup Scheduler ─────────────────────────── */
 
-export type StartOptions = {
+export type StartOptions<T> = {
+	previousFailures?: readonly T[]
 	concurrency?: number
 	/** Whether a failed dependency blocks the consumer. Optional ordering edges return false. */
-	blocks?: (id: unknown, dependency: unknown) => boolean
+	blocks?: (id: T, dependency: T) => boolean
 	/** Called when a node is skipped because one of its dependencies failed. */
-	onDependencyBlocked?: (id: unknown, dependency: unknown) => void
+	onDependencyBlocked?: (id: T, dependency: T) => void
 }
 
 export async function startPluginsTopo<T>(
 	plan: InitPlan<T>,
 	instantiateAndStart: (id: T) => Promise<boolean>,
-	opts: StartOptions = {},
+	opts: StartOptions<T> = {},
 ): Promise<Set<T>> {
 	const failed = new Set<T>(plan.leftovers)
+	if (opts.previousFailures) for (const id of opts.previousFailures) failed.add(id)
 	if (plan.nodes.length === 1 && failed.size === 0) {
 		const id = plan.nodes[0]!
 		// Any prerequisites are outside this plan and already settled.

@@ -320,7 +320,7 @@ async function runHost(
 
 	const replaceMs = await elapsedAsyncMs(async () => {
 		const update = registry.beginUpdate({ reason: `fork-cost-replace-${forks}` })
-		update.replaceDefinition(definition, candidateV2, { cascadeDependents: false })
+		update.replaceDefinition(definition, candidateV2)
 		requireOk(await update.commit())
 	})
 	if (generationContexts !== forks * 2) {
@@ -425,7 +425,7 @@ async function fixedFamilyReplacement(background: number) {
 		const candidate = iteration % 2 === 0 ? candidateV2 : candidateV1
 		const elapsed = await elapsedAsyncMs(async () => {
 			const update = registry.beginUpdate({ reason: `fixed-family-replace-${background}` })
-			update.replaceDefinition(definition, candidate, { cascadeDependents: false })
+			update.replaceDefinition(definition, candidate)
 			requireOk(await update.commit())
 		})
 		if (iteration > 0) samples.push(elapsed)
@@ -515,7 +515,7 @@ console.log(
 	'ArrayBuffers delta is measured independently; provider nominal bytes are the exact configured Uint8Array payload and are not subtracted from heap to fabricate a Context/effects estimate.',
 )
 console.log(
-	'Dependent-closure cost is covered by the lifecycle HMR probe plus PluginService cost-model assertions; this probe isolates definition-family k replacement with cascadeDependents=false.',
+	'Dependent-closure cost is covered by the lifecycle HMR probe plus PluginService cost-model assertions; this probe isolates replacement of a definition family without dependents.',
 )
 console.log(
 	JSON.stringify(

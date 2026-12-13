@@ -33,8 +33,10 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
   伪装成可恢复 snapshot；
 - stop 使用 required + optional ordering 的 consumer-first 顺序；
 - start 使用 provider-first 顺序，required provider failure 只阻塞 dependent closure；
-- optional absent -> absent retry 不重启 consumer；absent -> running、running -> absent 和 running generation replacement 会重启 consumer 及其 required dependent closure；
-- `attachTo` 以具体默认提供方和声明方的 generation 为单位。已通过 host settlement 和 prepare 的实例在同步 publication 之前连接。任一端进入 drain，先取消接入、等待已接纳工作、释放接入资源，最后撤销该接入的出站视图。并发停止的两端共享同一次清理；
+- 按提交前后解析出的具体依赖比较。默认提供方切换仅影响实际改绑的消费者，固定 override 和提供方本身保留。监听默认 token 仍会收到新实例。
+- `optional` 观察具体定义的默认节点。缺席后重试仍失败时保留消费者。出现、消失或替换时沿正在运行的依赖链换代。新增提供方先启动，等可选消费者确定是否换代后再启动其下游。同一消费者可同时通过必需依赖选择一个 fork。
+- `attachTo` 按具体默认提供方和声明方的 generation 建立独立接入。任一端退出时先通知取消，排空在途调用，允许清理访问旧提供方，最后撤销视图、调用接收者及缓存方法。并发停止共享清理。排空超时时，同一消费节点与目标定义之间的新接入报告冲突，避免重复注册。
+- 接入视图仍不可扩展，属性通过固定访问器投影。原型链增加一个可撤销的链接，使用期间保留 `instanceof` 和 `constructor`。撤销会断开框架持有的实例、上下文和方法引用。业务自行保存的返回对象或上下文由业务管理。普通构造依赖继续使用原有视图。
 - 接入失败按 `attachment_setup_failed` 或 `attachment_cleanup_failed` 记录在消费方，附目标、Part 路径与源码偏移。部分成功的 setup 会回滚，同一对实例只尝试一次。此类问题保留两端的 running 状态；
 - generation stop 先关闭 owner admission，再 abort generation，再 drain effects；
 - construction/finalize/config injection/init 失败会淘汰该 generation 的 runtime cache；rollback cleanup 失败不会覆盖 primary cause，
