@@ -40,6 +40,12 @@ export const database = definePgDatabase({ schema: {} })`
 	})
 	try {
 		const environment = server.environments[HOST_VITE_ENVIRONMENT] as RunnableDevEnvironment
+		// The semantic collector snapshots its input for control declaration emit.
+		const transforms = environment.plugins.map((plugin) => plugin.name)
+		expect(transforms).toContain('pluxel:semantics')
+		expect(transforms.indexOf('pluxel:database-migrations')).toBeGreaterThan(
+			transforms.indexOf('pluxel:semantics'),
+		)
 		const sourceFile = `${fixture.path}/database.ts`
 		const loaded = await environment.runner.import<{ database: unknown }>(sourceFile)
 		const map = environment.runner.evaluatedModules.getModuleSourceMapById(sourceFile)

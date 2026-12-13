@@ -30,7 +30,11 @@ export function assertStartTimeoutMs(value: unknown, label: string): asserts val
 }
 
 export type ResolvedCoreExecutionConfig = Required<CoreExecutionConfig> &
-	Readonly<{ readNodeStartTimeout?: (address: PluginNodeAddress) => number | undefined }>
+	Readonly<{
+		readNodeStartTimeout?: (address: PluginNodeAddress) => number | undefined
+		/** A module loader may own the initial deadline in a runtime without timers. */
+		hasPlatformDeadline?: () => boolean
+	}>
 
 function resolveExecution(config: CoreExecutionConfig): Required<CoreExecutionConfig> {
 	if (!config || typeof config !== 'object' || Array.isArray(config))
@@ -67,6 +71,7 @@ export interface CorePluginExecutionBinding {
 
 export function createCorePluginExecutionBinding(
 	nodeStartTimeoutMs?: ReadonlyMap<string, number>,
+	hasPlatformDeadline?: () => boolean,
 ): CorePluginExecutionBinding {
 	const timeouts = nodeStartTimeoutMs?.size ? new Map(nodeStartTimeoutMs) : undefined
 	for (const timeout of timeouts?.values() ?? [])
@@ -82,6 +87,7 @@ export function createCorePluginExecutionBinding(
 			if (values) throw new Error('[core] Plugin execution policy is already bound')
 			values = Object.freeze({
 				...resolveExecution(config),
+				...(hasPlatformDeadline && { hasPlatformDeadline }),
 				...(timeouts && {
 					readNodeStartTimeout: (address: PluginNodeAddress) =>
 						timeouts.get(pluginNodeIndexKey(address)),

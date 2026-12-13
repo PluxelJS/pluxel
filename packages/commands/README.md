@@ -41,6 +41,32 @@ Omit `cli` to use the command name as its route and derive long options from the
 
 A mount can replace `routes`, `description` or the whole parameter layout in `cli`. An omitted layout inherits the definition. Passing `cli: {}` restores generated flags. Same-name commands coexist under distinct routes. `router.list()` reports the compiled help for active mounts. `router.resolve()` chooses the longest matching route and returns the command with its parsed input. For input already decoded by a carrier, `router.commandAt(route)` looks up an exact route. Unmatched input returns `undefined`. Malformed syntax throws `ArgumentSyntaxError` with a structured `details.reason`. Disposing a binding withdraws only its routes.
 
+### Admitting a route before parsing its arguments
+
+A carrier that owns authorization and cancellation can bind a descriptor to its own target. Use `compileCommandInput({ name, description, input, cli })` for a local decoder. To project a published command, use `describeCommand(definition)` from `@pluxel/commands/pluxel` and submit the wire candidate to `Commands.execute()` with trusted call context.
+
+```ts no-twoslash
+import { ArgvRoutes } from '@pluxel/commands/argv'
+import { compileCommandInput } from '@pluxel/commands'
+import { Type } from '@pluxel/commands/typebox'
+
+const plan = compileCommandInput({
+	name: 'hello',
+	description: 'Greet someone',
+	input: Type.Object({ who: Type.String() }),
+	cli: { positionals: ['who'] },
+})
+const routes = new ArgvRoutes<typeof plan>()
+using binding = routes.bind(plan.descriptor, plan)
+const hit = routes.match('hello @A B', [{ start: 6, end: 10 }])
+if (hit && mayRun(hit.target)) {
+	const decoded = hit.target.decode(hit.parse())
+	if (decoded.isOk()) greet(decoded.value.who)
+}
+```
+
+Literal spans are sorted, disjoint UTF-16 ranges. Quoting, escapes and spaces inside a range are preserved. The original text is available as `hit.raw`. Use `routes.lookup(route)` for an exact path with structured input. For queued structured input, `snapshotCommandInput(value)` from `@pluxel/commands` returns a Result containing a detached immutable JSON value or an input failure. The decoder still applies the command schema after authorization. Disposing a binding stops new matches. Check the target's lifetime before running any queued match.
+
 ## Parsing text with Parsebox
 
 A string input can decode a small text grammar such as `level >= 3` with `Type.Transform()` and `@sinclair/parsebox`.

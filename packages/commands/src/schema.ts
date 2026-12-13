@@ -215,15 +215,20 @@ function issuesFromTypeBoxErrors(errors: Iterable<ValueError>): CommandValidatio
 	return output.length > 0 ? output : [issue('Invalid value')]
 }
 
-function assertValidDefaults(schema: CommandSchema, references: TSchema[]): void {
+function inspectCodecs(schema: CommandSchema, references: TSchema[]) {
+	let defaults = false
+	let transformed = false
 	const seen = new WeakSet<object>()
 	visit(schema, [])
+	return { defaults, transformed }
 
 	function visit(value: unknown, path: Array<string | number>): void {
 		if (!value || typeof value !== 'object' || seen.has(value)) return
 		seen.add(value)
 		const current = value as Record<PropertyKey, unknown>
+		if (current[TransformKind] !== undefined) transformed = true
 		if (typeof current[Kind] === 'string' && Object.hasOwn(current, 'default')) {
+			defaults = true
 			const candidate = current.default
 			if (!Value.Check(current as unknown as TSchema, references, candidate)) {
 				const reason = Value.Errors(current as unknown as TSchema, references, candidate).First()
@@ -376,7 +381,7 @@ export function compileSchema<S extends CommandSchema>(
 	for (const apply of literalChecks) apply()
 	const references = collectSchemaReferences(normalized)
 	assertPortableSchema(normalized, references)
-	assertValidDefaults(normalized, references)
+	const { defaults: hasDefaults, transformed } = inspectCodecs(normalized, references)
 	let compiled: TypeCheck<S> | undefined
 	try {
 		compiled = TypeCompiler.Compile(normalized, references)
@@ -386,12 +391,11 @@ export function compileSchema<S extends CommandSchema>(
 	}
 	const check = (value: unknown) =>
 		compiled ? compiled.Check(value) : Value.Check(normalized, references, value)
-	const transformed = hasTransform(normalized)
 	const validate = (value: unknown, defaults: boolean): JsonValidationResult<CommandWire<S>> => {
 		let candidate: unknown
 		try {
 			candidate = cloneJsonValue(value)
-			if (defaults) {
+			if (defaults && hasDefaults) {
 				candidate = Value.Default(normalized, references, candidate)
 				assertJsonValue(candidate)
 			}
@@ -451,7 +455,7 @@ export function compileWireSchema(schema: Readonly<JsonSchema>): CompiledSchema<
 	return compileSchema(json as CommandSchema)
 }
 
-function jsonValueIssue(error: unknown): CommandValidationIssue {
+export function jsonValueIssue(error: unknown): CommandValidationIssue {
 	return issue(
 		error instanceof JsonValueError ? error.message : 'Value could not be read as JSON',
 		{
@@ -460,14 +464,4 @@ function jsonValueIssue(error: unknown): CommandValidationIssue {
 			...(error instanceof JsonValueError ? { meta: { reason: error.reason } } : {}),
 		},
 	)
-}
-
-function hasTransform(value: unknown, seen = new WeakSet<object>()): boolean {
-	if (!value || typeof value !== 'object') return false
-	if (seen.has(value)) return false
-	seen.add(value)
-	const current = value as Record<PropertyKey, unknown>
-	if (current[TransformKind] !== undefined) return true
-	if (Array.isArray(value)) return value.some((entry) => hasTransform(entry, seen))
-	return Object.values(value).some((entry) => hasTransform(entry, seen))
 }

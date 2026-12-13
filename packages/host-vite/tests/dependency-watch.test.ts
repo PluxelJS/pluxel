@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,18 +7,27 @@ import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it, vi } from 'vitest'
 import { createHostDependencyWatch } from '../src/dependency-watch'
 
-it('stops filesystem observation when a real Node watcher closes during continuing writes', async () => {
+it('does no idle filesystem reads by default and releases observers during continuing writes', async () => {
 	const result = await promisify(execFile)(
 		process.execPath,
 		[fileURLToPath(new URL('./watch-policy.smoke.mjs', import.meta.url))],
-		{ timeout: 10000 },
+		{
+			timeout: 10000,
+			env: { ...process.env, CHOKIDAR_USEPOLLING: undefined, CHOKIDAR_INTERVAL: undefined },
+		},
 	)
 	expect(result.stdout).toContain('WATCH_POLICY_EVIDENCE=')
 })
 
-it.each([undefined, 'true', '1'] as const)(
-	'observes an immediate repair with CHOKIDAR_USEPOLLING=%s',
-	async (polling) => {
+it.each([
+	[undefined, undefined],
+	['false', undefined],
+	['0', '50'],
+	['true', '20'],
+	['1', '100'],
+] as const)(
+	'observes immediate same-size repairs with CHOKIDAR_USEPOLLING=%s and CHOKIDAR_INTERVAL=%s',
+	async (polling, interval) => {
 		await using fixture = await createDiskFixture({ 'app.mjs': 'initial' })
 		const file = resolve(fixture.path, 'app.mjs')
 		const bytes: string[] = []
@@ -27,23 +36,58 @@ it.each([undefined, 'true', '1'] as const)(
 			async onChange(path) {
 				const input = await readFile(path, 'utf8')
 				bytes.push(input)
-				if (input === 'broken') await writeFile(path, 'repaired')
+				if (input === 'broken') await writeFile(path, 'repair')
+				if (input === 'repair') await writeFile(path, 'stable')
 			},
 			onError: (error) => errors.push(error),
 		})
 		vi.stubEnv('CHOKIDAR_USEPOLLING', polling)
-		vi.stubEnv('CHOKIDAR_INTERVAL', polling ? '100' : undefined)
+		vi.stubEnv('CHOKIDAR_INTERVAL', interval)
 		try {
 			await watcher.replace([file])
 			expect(watcher.covers(file)).toBe(true)
 			await writeFile(file, 'broken')
-			await vi.waitFor(() => expect(bytes).toEqual(['broken', 'repaired']))
+			await vi.waitFor(() => expect(bytes).toEqual(['broken', 'repair', 'stable']))
 			expect(errors).toEqual([])
 		} finally {
 			await watcher.close()
 			vi.unstubAllEnvs()
 		}
 		await new Promise<void>((resolveClosed) => setImmediate(resolveClosed))
+	},
+)
+
+it.each([undefined, 'true'] as const)(
+	'tracks atomic replacement, deletion and recreation with CHOKIDAR_USEPOLLING=%s',
+	async (polling) => {
+		await using fixture = await createDiskFixture({ 'app.mjs': 'initial' })
+		const file = resolve(fixture.path, 'app.mjs')
+		const events: string[] = []
+		const errors: unknown[] = []
+		const watcher = createHostDependencyWatch({
+			async onChange(path, type) {
+				events.push(type === 'delete' ? type : type + ':' + (await readFile(path, 'utf8')))
+			},
+			onError: (error) => errors.push(error),
+		})
+		vi.stubEnv('CHOKIDAR_USEPOLLING', polling)
+		vi.stubEnv('CHOKIDAR_INTERVAL', '30')
+		try {
+			await watcher.replace([file])
+			await writeFile(file + '.tmp', 'changed')
+			await rename(file + '.tmp', file)
+			await vi.waitFor(() => expect(events).toEqual(['update:changed']))
+			await rm(file)
+			await vi.waitFor(() => expect(events).toEqual(['update:changed', 'delete']))
+			await writeFile(file, 'restored')
+			await vi.waitFor(() =>
+				expect(events).toEqual(['update:changed', 'delete', 'create:restored']),
+			)
+			expect(errors).toEqual([])
+		} finally {
+			vi.unstubAllEnvs()
+			await watcher.close()
+		}
 	},
 )
 
@@ -103,13 +147,14 @@ it.each(['resolve', 'reject'] as const)(
 )
 
 it.each([
-	['CHOKIDAR_USEPOLLING', 'false'],
-	['CHOKIDAR_USEPOLLING', '0'],
+	['CHOKIDAR_USEPOLLING', 'yes'],
 	['CHOKIDAR_USEPOLLING', ''],
-	['CHOKIDAR_INTERVAL', '5'],
-	['CHOKIDAR_INTERVAL', '50'],
+	['CHOKIDAR_INTERVAL', '0'],
+	['CHOKIDAR_INTERVAL', '-1'],
+	['CHOKIDAR_INTERVAL', '1.5'],
+	['CHOKIDAR_INTERVAL', '2147483648'],
 	['CHOKIDAR_INTERVAL', 'not-a-number'],
-] as const)('rejects conflicting %s=%s before opening a watcher', async (name, value) => {
+] as const)('rejects invalid %s=%s before opening a watcher', async (name, value) => {
 	await using fixture = await createDiskFixture({ 'app.mjs': 'initial' })
 	const file = resolve(fixture.path, 'app.mjs')
 	const onError = vi.fn()

@@ -1,6 +1,6 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { formatPluginNodeReference, type RootContext } from '@pluxel/core'
 import {
-	enterOwnerInvocation,
 	MAX_DOCUMENT_BYTES,
 	requireVaultHost,
 	snapshotVaultMetadataScope,

@@ -173,12 +173,16 @@ export async function createHostFromOptions(
 export async function createResolvedHost(
 	options: ResolvedHostOptions,
 	applicationEntry?: string,
+	hasPlatformDeadline?: () => boolean,
 ): Promise<PluginHost> {
 	const fixed = [...options.plugins]
 	const initialCatalog = catalog(1, fixed)
 	assertDeclaredForks(initialCatalog, options.declaredNodes)
 	const services = planHostServices(options.services ?? [])
-	const executionBinding = createCorePluginExecutionBinding(options.nodeStartTimeoutMs)
+	const executionBinding = createCorePluginExecutionBinding(
+		options.nodeStartTimeoutMs,
+		hasPlatformDeadline,
+	)
 	let deployment: DeploymentFile | undefined
 	let configStorageOptions: ConstructorParameters<typeof HostConfigStore>[2] | undefined
 	const context = createCoreContextHostWithFacilities(

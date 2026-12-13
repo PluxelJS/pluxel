@@ -37,6 +37,8 @@ CLI 与 Vite 通过私有 Unix socket 上的 Cap’n Web 连接。发现目录�
 
 ## HMR 批次控制
 
+Host 默认使用系统文件事件。若网络盘或容器挂载目录漏报保存操作，在启动 Vite 的进程环境中设置 `CHOKIDAR_USEPOLLING=true` 或 `1`，然后重启开发服务。省略该变量或设置为 `false`、`0` 可恢复原生监听。轮询会增加空闲 CPU 和磁盘读取，Host 的轮询间隔默认为 100 毫秒。可用 `CHOKIDAR_INTERVAL` 指定 1 至 2147483647 的整数毫秒值。这两个变量也会影响进程中其他 Chokidar 监听器。
+
 ```sh
 vp exec pluxel agent control-hmr pause
 # 编辑源码并完成静态检查

@@ -254,11 +254,13 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 		host?.onCollector(semantics)
 		const plugins: Plugin[] = [sourceLintPlugin({ include, exclude, lint }) as Plugin]
 		if (target) plugins.unshift(targetResolvePlugin(target) as Plugin)
+		// Control declarations use the preprocessed source, without generated migration arguments.
+		plugins.push(semantics.plugin as Plugin)
 		if (options.database) {
 			const { databaseMigrationsPlugin } = await import('../database/vite-plugin.ts')
 			plugins.push(databaseMigrationsPlugin({ root }))
 		}
-		plugins.push(semantics.plugin as Plugin, configSchemaPlugin({ include, exclude }) as Plugin)
+		plugins.push(configSchemaPlugin({ include, exclude }) as Plugin)
 		// Vite defaults lifecycle hooks to the client graph. Standalone instances own their
 		// graph's lifecycle. Host admission can already hold an artifact generation when
 		// Vite lazily starts the Host environment.

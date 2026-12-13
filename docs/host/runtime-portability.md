@@ -7,11 +7,11 @@ description: 为已有应用选择 Host 入口，接入目标平台的存储、�
 
 ## 选择宿主入口
 
-| 应用运行在哪里                                    | 从哪里启动                                            | 谁持有 Host                                                                                                         |
-| ------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Node、Electron 主进程                             | `startHost`，从 `@pluxel/host` 导入                   | 进程持有 Host。Electron 在 `app.whenReady()` 后创建，窗口使用期间一直保留                                           |
-| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入  | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                           |
-| Cloudflare Workers                                | `createWorkerHost`，从 `@pluxel/host/cloudflare` 导入 | 模块持有驱动，每个事件通过 `worker.run({ ctx, env, signal }, callback)` 借用。部署变量相同时可在同一 isolate 复用根 |
+| 应用运行在哪里                                    | 从哪里启动                                                                | 谁持有 Host                                                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Node、Electron 主进程                             | `startHost`，从 `@pluxel/host` 导入                                       | 进程持有 Host。Electron 在 `app.whenReady()` 后创建，窗口使用期间一直保留                                     |
+| 浏览器页面或 Dedicated Worker、LLRT、React Native | `startEmbeddedHost`，从 `@pluxel/host/embedded` 导入                      | 页面、Worker 或嵌入引擎持有 Host。停止接收调用后等待 `host.close()`，再释放 Worker 或引擎                     |
+| Cloudflare Workers                                | 从 `@pluxel/host/cloudflare` 导入 `startWorkerHost` 或 `createWorkerHost` | 固定内存应用可在模块顶层启动。启动需要 I/O 或动态部署变量时，驱动在事件中建根。每次事件通过 `worker.run` 借用 |
 
 `startHost(application, { env })` 和 `startEmbeddedHost(application, { env })` 在启动验收通过后返回 Host。Node 可配置代理，嵌入式使用宿主 Fetch。一次业务调用需要取消时，把 signal 传给该调用的 SDK 作用域。Cloudflare 的出站 I/O 须在事件内执行。响应流还要调用插件时传入 `responseBody: 'scope'`，使作用域保留到流结束。[独立轻量 Host](./configuration.md#独立轻量-host) · [Cloudflare 请求与流](./configuration.md#cloudflare-worker-host)
 

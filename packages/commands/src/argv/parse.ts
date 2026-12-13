@@ -30,14 +30,13 @@ export function parseCandidate(entry: CompiledLayout, cursor: ArgvCursor): Recor
 	const optionValue = (parameter: CompiledParameter, body: string, separator: number) => {
 		if (separator >= 0) return coerce(parameter, body.slice(separator + 1))
 		if (parameter.type === 'boolean') return true
-		const next = cursor.peek()
+		const next = cursor.next()
 		if (!next || (looksLikeOption(entry, next.raw) && looksLikeOption(entry, next.value))) {
 			throw syntaxError(`Missing value for "${parameter.name}"`, {
 				reason: 'missing_value',
 				parameter: parameter.name,
 			})
 		}
-		cursor.next()
 		return coerce(parameter, next.value)
 	}
 

@@ -1,5 +1,26 @@
 import { RuntimeLogStore } from '@pluxel/core/logging'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+
+it('defers stream identity to the first reader and preserves it across resets', () => {
+	const randomUUID = vi.spyOn(crypto, 'randomUUID')
+	try {
+		const store = new RuntimeLogStore({ streamId: 'worker' })
+		store.append([{ ts: 1, level: 'info', category: ['test'], msg: 'starting' }])
+		store.reset()
+		expect(randomUUID).not.toHaveBeenCalled()
+		const { bootId } = store.meta()
+		expect(bootId).toBeTruthy()
+		const listener = vi.fn()
+		const unsubscribe = store.subscribe(listener)
+		store.reset()
+		unsubscribe()
+		expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: 'reset', bootId }))
+		expect(store.bootId).toBe(bootId)
+		expect(randomUUID).toHaveBeenCalledOnce()
+	} finally {
+		randomUUID.mockRestore()
+	}
+})
 
 const selected = {
 	definition: {

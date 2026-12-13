@@ -111,6 +111,7 @@ export function repositoryTasks(definitions: Record<string, string | Task>) {
 							]),
 						],
 						untrackedEnv: [
+							'CHOKIDAR_INTERVAL',
 							'CHOKIDAR_USEPOLLING',
 							'PLUXEL_TEST_MAX_WORKERS',
 							'PNPM_CONFIG_PM_ON_FAIL',

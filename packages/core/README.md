@@ -13,6 +13,8 @@ Pluxel 的 Plugin 内核，拥有依赖图、Plugin/Part 组成、配置事实�
 
 ## 入口边界
 
+- `@pluxel/core/invocation` 提供 `enterOwnerInvocation(owner, signal?)` 与 `OwnerInvocationLease`。为插件注册的回调开始一次调用时取得租约，向下传递 `lease.signal` 并在 `finally` 里调用 `lease.dispose()`。入口只依赖调用门控，Worker 可独立导入。
+
 - `@pluxel/core` 提供 Plugin 作者 API、Context、地址、生命周期、`secret()`、`createKeyedReconciler()`、`defineCallContext()` 和 `CoreFacilitiesConfig`、`CoreHostConfig`、`CoreExecutionConfig` 类型。
 - `/host`：独立 Core 宿主、文档存储契约（`HostDocumentProvider` / `HostDocumentStorage`）与服务安装器；配置日志后须先等待 `prepareCoreContext(root)`，生产 Host 自动执行此准备。
 - `/services`：effects 类型、错误与 guard、config helpers 和具名通道的 `EventChannel<T>` 类型；内建能力直接通过 `ctx` 使用。

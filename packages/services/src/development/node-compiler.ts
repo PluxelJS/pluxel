@@ -1,4 +1,5 @@
 import type { Context } from '@pluxel/core'
+import { installedPackageFacts } from '@pluxel/host/internal'
 import { resolveNodeModuleHost } from '@pluxel/services/internal'
 import type { NodeModuleSourceAnalysis } from '@pluxel/rolldown/internal/node-artifact'
 import type { FSWatcher } from 'chokidar'
@@ -8,6 +9,7 @@ import { readdir, rm, stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join, normalize, resolve } from 'pathe'
 import { readNodeModuleDeclaration, type NodeModuleDeclaration } from '../node/declaration'
+import { nodeArtifactRoot, readNodeInventory } from '../node/packaged-artifacts'
 import type { NodeModuleSourceSubscription } from '../node/service'
 
 export type NodeArtifactCompilerOptions = Readonly<{
@@ -55,6 +57,7 @@ const ARTIFACT_CACHE_KEEP = 5
 /** Shared Node source compiler used by standalone Host and Runtime development assemblies. */
 export class NodeArtifactCompiler {
 	private readonly nodeEntries = new Map<string, NodeModuleCompileEntry>()
+	private readonly pendingInventories = new Map<string, ReturnType<typeof readNodeInventory>>()
 	private activeNodeBuilds = 0
 	private readonly nodeBuildWaiters: Array<() => void> = []
 	private readonly tasks = new Set<Promise<unknown>>()
@@ -122,19 +125,33 @@ export class NodeArtifactCompiler {
 		}
 	}
 
+	/** Bind a source or packaged declaration, checking the Plugin's package identity when known. */
 	async watchNodeModule(
 		declaration: NodeModuleDeclaration,
 		onUpdate: (url: URL) => void | Promise<void>,
 		onError: (error: unknown) => void,
+		expectedPackage?: string,
 	): Promise<NodeModuleSourceSubscription> {
-		const { resolveNodeModuleArtifactKey } = await import('@pluxel/rolldown/internal/node-artifact')
 		if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
 		const descriptor = readNodeModuleDeclaration(declaration)
 		const declarationFile = fileURLToPath(descriptor.moduleUrl)
+		// A lowered declaration owns a packaged artifact. Its source literal can be absent
+		// or unrelated in the published layout and must never enter a compiler or watcher.
+		if (descriptor.artifactKey !== undefined) {
+			const task = this.packagedUrl(declarationFile, descriptor.artifactKey, expectedPackage)
+			this.tasks.add(task)
+			try {
+				const url = await task
+				if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
+				return { url, dispose() {} }
+			} finally {
+				this.tasks.delete(task)
+			}
+		}
+		const { resolveNodeModuleArtifactKey } = await import('@pluxel/rolldown/internal/node-artifact')
+		if (this.closeTask) throw new Error('[services/node] Node artifact compiler is disposed')
 		const entryPath = normalize(fileURLToPath(new URL(descriptor.entryPath, descriptor.moduleUrl)))
-		const key =
-			descriptor.artifactKey ??
-			resolveNodeModuleArtifactKey(this.root, declarationFile, descriptor.entryPath)
+		const key = resolveNodeModuleArtifactKey(this.root, declarationFile, descriptor.entryPath)
 		let entry = this.nodeEntries.get(key)
 		if (entry && entry.entryPath !== entryPath) {
 			throw new Error(`[services/node] Node module declaration key collision: ${key}`)
@@ -169,6 +186,36 @@ export class NodeArtifactCompiler {
 		} catch (error) {
 			await dispose()
 			throw error
+		}
+	}
+
+	private async packagedUrl(file: string, key: string, expectedPackage?: string): Promise<URL> {
+		const owner = installedPackageFacts(file)
+		if (!owner?.name || owner.manifest.pluxel?.nodeArtifacts !== true)
+			throw new TypeError(
+				`[node] lowered declaration requires a package with nodeArtifacts: ${file}`,
+			)
+		if (expectedPackage !== undefined && expectedPackage !== owner.name)
+			throw new TypeError(
+				`[node] Node declaration belongs to ${owner.name}, expected ${expectedPackage}`,
+			)
+		const output = nodeArtifactRoot(owner)
+		// Coalesce concurrent bindings, but revalidate future bindings after replacement.
+		let pending = this.pendingInventories.get(output)
+		if (!pending) {
+			pending = readNodeInventory(owner.root, output)
+			this.pendingInventories.set(output, pending)
+		}
+		try {
+			const inventory = await pending
+			const path = inventory.get(key)
+			if (!path) throw new Error(`[node] missing packaged Node artifact ${key} in ${owner.name}`)
+			// A nested dependency can be lexically inside this package and still own its own files.
+			if (installedPackageFacts(path)?.root !== owner.root)
+				throw new TypeError(`[node] Node artifact ${key} belongs to a different package`)
+			return pathToFileURL(path)
+		} finally {
+			if (this.pendingInventories.get(output) === pending) this.pendingInventories.delete(output)
 		}
 	}
 
@@ -432,9 +479,7 @@ export function attachNodeSourceCompiler(
 	if (backend.hasArtifactConfiguration)
 		throw new TypeError('Node source compilation conflicts with explicit artifact configuration')
 	const compiler = new NodeArtifactCompiler(ctx, options, observe)
-	const detach = backend.attachSourceBinder((declaration, onUpdate, onError) =>
-		compiler.watchNodeModule(declaration, onUpdate, onError),
-	)
+	const detach = backend.attachSourceBinder(compiler.watchNodeModule.bind(compiler))
 	let closeTask: Promise<void> | undefined
 	return {
 		compiler,

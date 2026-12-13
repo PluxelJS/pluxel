@@ -21,6 +21,7 @@ import {
 	defineCallContext,
 	defineCommandApi,
 	defineCommandSpec,
+	describeCommand,
 	definePluginCommands,
 	type CommandsOptions,
 } from '../src/pluxel'
@@ -91,6 +92,10 @@ describe('Commands Pluxel lifecycle', () => {
 			}
 		}
 		const valueDefs = definePluginCommands(ValueOwner, { read: valueSpec })
+		const descriptor = describeCommand(valueDefs.read)
+		expect(descriptor.name).toBe('read')
+		expect(Object.isFrozen(descriptor.inputSchema)).toBe(true)
+		expect(describeCommand(valueDefs.read)).toBe(descriptor)
 		lowerLocalPlugin(ValueOwner)
 		await host.start(ValueOwner)
 		const signalError = new Error('signal getter failed')

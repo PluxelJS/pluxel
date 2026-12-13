@@ -183,3 +183,102 @@ it('exports a private source, preserves partial staging, protects edits, and ret
 	write(app, '.pluxel/development.json', JSON.stringify({ ...binding, complete: false }))
 	await expect(commit()).rejects.toThrow('binding is incomplete')
 }, 120_000)
+
+it('materializes and index-checks workspace packages and patches inside a staged Git submodule', () => {
+	const upstreamSub = repository(),
+		app = repository(),
+		candidate = directory()
+	write(upstreamSub, 'packages/a/package.json', '{"name":"@sub/a","version":"1.0.0"}')
+	write(upstreamSub, 'patches/dep.patch', 'staged submodule patch')
+	git(upstreamSub, 'add', '.')
+	git(upstreamSub, 'commit', '-qm', 'initial submodule')
+	execFileSync(
+		'git',
+		[
+			'-C',
+			app,
+			'-c',
+			'protocol.file.allow=always',
+			'submodule',
+			'add',
+			'-q',
+			upstreamSub,
+			'vendor/lib',
+		],
+		{ encoding: 'utf8' },
+	)
+	const subCheckout = join(app, 'vendor/lib')
+	write(app, 'package.json', '{"name":"consumer"}')
+	write(app, 'pnpm-workspace.yaml', 'packages:\n  - vendor/lib/packages/*\n')
+	write(app, '.pnpmfile.cjs', archivePnpmfileContents())
+	write(app, 'pnpm-lock.yaml', "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies: {}\n")
+	git(app, 'add', '.')
+	// Mutate the submodule worktree without staging a new gitlink.
+	write(subCheckout, 'packages/a/package.json', '{"name":"@sub/a","version":"9.9.9"}')
+	write(subCheckout, 'patches/dep.patch', 'unstaged submodule patch')
+	const materialize = materializeCommitIndex(app, readCommitIndex(app), candidate)
+	expect(readFileSync(join(candidate, 'vendor/lib/packages/a/package.json'), 'utf8')).toBe(
+		'{"name":"@sub/a","version":"1.0.0"}',
+	)
+	materialize('vendor/lib/patches/dep.patch')
+	expect(readFileSync(join(candidate, 'vendor/lib/patches/dep.patch'), 'utf8')).toBe(
+		'staged submodule patch',
+	)
+	// Verify --check-index works with hook-exported GIT_DIR and catches submodule gitlink drift.
+	const sha = (data: string) =>
+		execFileSync(
+			process.execPath,
+			[
+				'-e',
+				'const c=require("node:crypto");process.stdout.write(c.createHash("sha256").update(process.argv[1]).digest("hex"))',
+				data,
+			],
+			{ encoding: 'utf8' },
+		)
+	const lockBody = "lockfileVersion: '9.0'\nimporters:\n  ../..:\n    dependencies: {}\n"
+	write(app, '.ci/pluxel/pnpm-lock.yaml', lockBody)
+	write(
+		app,
+		'.ci/pluxel/manifest.json',
+		JSON.stringify({
+			version: 1,
+			packages: [],
+			members: ['.', 'vendor/lib/packages/a'],
+			patterns: ['vendor/lib/packages/*'],
+			directories: [],
+			singletons: {},
+			lockSha256: sha(lockBody),
+			inputs: {
+				'.pnpmfile.cjs': sha(archivePnpmfileContents()),
+				'package.json': sha('{"name":"consumer"}'),
+				'pnpm-lock.yaml': sha("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies: {}\n"),
+				'pnpm-workspace.yaml': sha('packages:\n  - vendor/lib/packages/*\n'),
+				'vendor/lib/packages/a/package.json': sha('{"name":"@sub/a","version":"1.0.0"}'),
+				'vendor/lib/patches/dep.patch': sha('staged submodule patch'),
+			},
+		}),
+	)
+	git(app, 'add', '.ci/pluxel')
+	const hookEnv = {
+		...process.env,
+		GIT_DIR: join(app, '.git'),
+		GIT_INDEX_FILE: join(app, '.git/index'),
+	}
+	expect(() =>
+		execFileSync(process.execPath, [join(app, '.pnpmfile.cjs'), '--check-index'], {
+			cwd: app,
+			env: hookEnv,
+		}),
+	).not.toThrow()
+	// Advance and stage the submodule gitlink; index check must detect the stale archive.
+	git(subCheckout, 'add', '.')
+	git(subCheckout, 'commit', '-qm', 'update submodule')
+	git(app, 'add', 'vendor/lib')
+	expect(() =>
+		execFileSync(process.execPath, [join(app, '.pnpmfile.cjs'), '--check-index'], {
+			cwd: app,
+			env: hookEnv,
+			stdio: 'pipe',
+		}),
+	).toThrow(/Pluxel archive mismatch/)
+})

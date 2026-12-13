@@ -45,13 +45,16 @@ import {
 	installScopeService,
 } from '@pluxel/host/application'
 import { startEmbeddedHost } from '@pluxel/host/embedded'
-import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 
 const shared = definePortableApplication(({ env }) => ({
 	plugins: env.WORKERS === '1' ? [plugin(Worker)] : [],
 }))
 void startEmbeddedHost(shared, { env: { WORKERS: '1' } })
 const worker = createWorkerHost(shared)
+void startWorkerHost(shared, { env: { WORKERS: '1' } })
+// @ts-expect-error An external document provider needs an event to perform I/O.
+void startWorkerHost(shared, { documents: {} })
 declare const ctx: { waitUntil(work: Promise<unknown>): void }
 void worker.run({ ctx, env: { WORKERS: '0' } }, () => 1)
 void worker.run(
@@ -79,6 +82,8 @@ void startEmbeddedHost(defineHostApplication(() => ({ sources: [{ directory: './
 const withZenFS = definePortableApplication(() => ({ coreConfig: { zenfs: {} } }))
 // @ts-expect-error A Worker's application cannot configure ZenFS.
 void createWorkerHost(withZenFS)
+// @ts-expect-error Worker module startup also excludes ZenFS.
+void startWorkerHost(withZenFS)
 
 // The same Core facilities are typed on service contexts in every application runtime.
 type CoreInstallers = typeof import('@pluxel/core/host')

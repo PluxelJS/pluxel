@@ -1,3 +1,4 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import {
 	BasePlugin,
 	formatPluginNodeReference,
@@ -21,7 +22,6 @@ import {
 } from '@pluxel/core/federation'
 import {
 	assertOwnerInvocationOpen,
-	enterOwnerInvocation,
 	getPluginGenerationContext,
 	requirePluginService,
 } from '@pluxel/core/internal'

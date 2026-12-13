@@ -30,14 +30,16 @@ export type WorkbenchSnapshot<Value> = Value extends null | boolean | number | s
 				}
 			: never
 
-export type WorkbenchResolvedPortableValue<Value> =
-	Value extends RpcPromise<infer Result>
-		? Result extends unknown
-			? Value extends RpcPromise<Result>
-				? Result
-				: never
-			: never
-		: Awaited<Value>
+/**
+ * Extract the logical resolved value of a `capnweb` `RpcPromise<T>` in O(1) via `StubBase<T>`'s
+ * nominal brand property instead of checking `Value extends RpcPromise<infer Result>` (which forces
+ * TypeScript to structurally expand `RpcCompatible<T>`, `Stubify<T>`, and `Provider<T>` recursively).
+ */
+export type WorkbenchResolvedPortableValue<Value> = Value extends PromiseLike<unknown> & {
+	readonly __RPC_STUB_BRAND: infer Result
+}
+	? Result
+	: Awaited<Value>
 
 export type WorkbenchPortableValueErrorCode =
 	| 'workbench_non_portable_value'

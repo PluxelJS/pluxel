@@ -3,7 +3,13 @@ import type { AnyTaggedError } from 'better-result'
 import { assertDomainErrorClasses, CommandConfigError, type CommandErrorClass } from '../failures'
 import { commandDescription } from '../compile'
 import { preparePublishedCommand } from '../define'
-import type { CommandAnnotations, CommandObjectSchema, CommandSchema, CommandWire } from '../types'
+import type {
+	PublishedCommandDescriptor,
+	CommandAnnotations,
+	CommandObjectSchema,
+	CommandSchema,
+	CommandWire,
+} from '../types'
 import type { ArgvBinding } from '../argv/types'
 import {
 	compileContextFields,
@@ -231,6 +237,13 @@ export function definePluginCommands<const Tree extends CommandSpecTree>(
 		return Object.freeze(defined) as CommandGroup
 	}
 	return group(tree, []) as CommandGroup<Definitions<Tree>>
+}
+
+/** Return the cached wire contract without publishing or acquiring a provider. */
+export function describeCommand(definition: AnyCommandDef): PublishedCommandDescriptor {
+	const metadata = readCommandDefinition(definition)
+	if (!metadata) throw new CommandConfigError({ message: 'Expected a static command definition' })
+	return metadata.plan().descriptor
 }
 
 export function readCommandDefinition(definition: unknown): DefinitionMetadata | undefined {

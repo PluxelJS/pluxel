@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import {
 	WORKBENCH_FEDERATION_SHARED_MODULES,
 	createWorkbenchFederationProducerPlan,
@@ -17,6 +17,7 @@ import {
 } from '@pluxel/workbench/internal/transport'
 import type { Program } from 'oxc-parser'
 import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
+import { collectNodeModuleImports } from '../artifacts/node-module-imports.ts'
 import {
 	compilePluxelParaglide,
 	ensureParaglideForImport,
@@ -25,9 +26,14 @@ import {
 	paraglideImportPackageRoot,
 	type CompiledPluxelParaglideProject,
 } from '../i18n/compiler.ts'
-import { resolvePackageJsonPathWithOxc, resolveWithOxc } from '../resolver/oxc.ts'
+import {
+	resolvePackageJsonPathWithOxc,
+	resolveWithOxc,
+	type OxcResolveOptions,
+} from '../resolver/oxc.ts'
 import { collectImportSpecifiers } from '../compiler/imports.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
+import { findNearestTsconfig, loadEffectiveTsconfig } from '../typescript/tsconfig.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
 
 type Node = {
@@ -156,37 +162,63 @@ const WORKBENCH_REACT_IMPORTS = new Set(['@pluxel/workbench/react'])
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_]*$/
 const RESERVED_ENTRY_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'then'])
 const GENERATED_ABI_VERSION = 4
-const BUILD_REVISION_VERSION = 6
+const BUILD_REVISION_VERSION = 7
+const WORKBENCH_GENERATED_KEEP = 3
 const FIXED_SHARED_PACKAGES = new Set(
 	WORKBENCH_FEDERATION_SHARED_MODULES.map(packageNameFromSpecifier),
 )
-const SOURCE_RESOLVE_OPTIONS = {
-	conditionNames: [
-		'@pluxel/hmr',
-		'@pluxel/source',
-		'development',
-		'browser',
-		'import',
-		'module',
-		'default',
-	],
-	extensions: [
-		'.tsx',
-		'.ts',
-		'.jsx',
-		'.js',
-		'.mts',
-		'.mjs',
-		'.cts',
-		'.cjs',
-		'.css',
-		'.scss',
-		'.sass',
-		'.less',
-		'.json',
-	],
-	tsconfig: 'auto' as const,
+const CODE_SOURCE_EXTENSIONS = new Set([
+	'.js',
+	'.jsx',
+	'.ts',
+	'.tsx',
+	'.mjs',
+	'.mts',
+	'.cjs',
+	'.cts',
+])
+const STYLE_SOURCE_EXTENSIONS = new Set(['.css', '.scss', '.sass', '.less'])
+const SOURCE_RESOLVE_EXTENSIONS = [
+	'.tsx',
+	'.ts',
+	'.jsx',
+	'.js',
+	'.mts',
+	'.mjs',
+	'.cts',
+	'.cjs',
+	'.css',
+	'.scss',
+	'.sass',
+	'.less',
+	'.json',
+] as const
+
+export type WorkbenchPackageMode = 'development' | 'source' | 'distribution'
+
+export function workbenchCustomConditions(packageMode: WorkbenchPackageMode): string[] {
+	return packageMode === 'distribution'
+		? ['production']
+		: [
+				'@pluxel/hmr',
+				'@pluxel/source',
+				packageMode === 'development' ? 'development' : 'production',
+			]
 }
+
+export function workbenchPackageConditions(packageMode: WorkbenchPackageMode): string[] {
+	return [...workbenchCustomConditions(packageMode), 'module', 'browser', 'import', 'default']
+}
+
+function sourceResolveOptionsFor(packageMode: WorkbenchPackageMode) {
+	return {
+		conditionNames: workbenchPackageConditions(packageMode),
+		extensions: SOURCE_RESOLVE_EXTENSIONS,
+		tsconfig: 'auto',
+	} satisfies OxcResolveOptions
+}
+
+const SOURCE_RESOLVE_OPTIONS = sourceResolveOptionsFor('development')
 
 export type WorkbenchSemanticModuleInput = Readonly<{
 	id: string
@@ -204,6 +236,8 @@ export type WorkbenchSemanticProducerCompilation = Readonly<{
 	plan: WorkbenchFederationProducerPlan
 	/** Package root containing the generated Bridge and resolving the producer dependency graph. */
 	root: string
+	/** Revision of only the projected browser runtime graph (independent of type-only and server files). */
+	runtimeRevision: string
 }>
 
 export type WorkbenchSemanticContentSlot =
@@ -518,10 +552,24 @@ async function compileWorkbenchSnapshot(
 					owner: publication.owner.definition,
 					key,
 				}),
+				placement: descriptor.kind === 'view' ? descriptor.placement : undefined,
 				renderer: resolve(dirname(definition.binding.moduleId), descriptor.renderer),
 			}))
+			const preparedEntries = await Promise.all(
+				entries.map((entry) =>
+					prepareBridgeEntry({
+						root: buildRoot,
+						producer,
+						identity: entry.descriptor,
+						definition,
+						renderer: entry.renderer,
+						cache,
+					}),
+				),
+			)
 			const {
 				revision: buildRevision,
+				runtimeRevision,
 				sources,
 				i18n,
 			} = await buildRevisionFor(
@@ -530,20 +578,23 @@ async function compileWorkbenchSnapshot(
 				publication.owner.definition,
 				definition,
 				entries,
+				preparedEntries,
 				cache,
 			)
 			const generatedEntries = await Promise.all(
-				entries.map(async (entry) => ({
-					descriptor: entry.descriptor,
-					bridgeEntryPath: await writeBridgeEntry({
+				preparedEntries.map(async (prepared, index) => ({
+					descriptor: entries[index]!.descriptor,
+					bridgeEntryPath: await writePreparedBridgeEntry({
 						root: buildRoot,
 						producer,
-						buildRevision,
-						identity: entry.descriptor,
-						definition,
-						renderer: entry.renderer,
+						revision: runtimeRevision,
+						prepared,
 					}),
 				})),
+			)
+			await pruneGeneratedRevisions(
+				resolve(buildRoot, '.pluxel/workbench-generated', producer),
+				runtimeRevision,
 			)
 			const plan = createWorkbenchFederationProducerPlan({
 				definition: publication.owner.definition,
@@ -553,7 +604,7 @@ async function compileWorkbenchSnapshot(
 					bridgeEntryPath,
 				})),
 			})
-			producers.push(Object.freeze({ plan, root: buildRoot, sources, i18n }))
+			producers.push(Object.freeze({ plan, root: buildRoot, sources, i18n, runtimeRevision }))
 		}
 		return Object.freeze({
 			producers: Object.freeze(producers),
@@ -1586,27 +1637,45 @@ function exportedName(module: ModuleFacts, localName: string): string | undefine
 		.sort()[0]
 }
 
-async function writeBridgeEntry(input: {
+type PreparedGeneratedFile = Readonly<{
+	fileName: string
+	content: string
+}>
+
+type PreparedBridgeEntry = Readonly<{
+	bridgeFileName: string
+	bridgeSource: string
+	files: readonly PreparedGeneratedFile[]
+	hasProjection: boolean
+}>
+
+async function prepareBridgeEntry(input: {
 	root: string
 	producer: string
-	buildRevision: string
 	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
-}): Promise<string> {
-	// An accepted plan must keep pointing to its own generated files while a newer
-	// candidate compiles or builds in the background.
-	const generatedDir = resolve(
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>
+}): Promise<PreparedBridgeEntry> {
+	// Relative paths from `.pluxel/workbench-generated/<producer>/<revision>/` depend only on
+	// directory depth (1 segment per revision), never on the revision string itself.
+	const placeholderDir = resolve(
 		input.root,
 		'.pluxel/workbench-generated',
 		input.producer,
-		input.buildRevision,
+		'0'.repeat(24),
 	)
-	const bridgePath = resolve(generatedDir, `${input.identity.key}.tsx`)
-	await mkdir(generatedDir, { recursive: true })
-	const projectedRenderer = await writeProjectedRenderer({ ...input, generatedDir })
-	const rendererImport = relativeImport(bridgePath, projectedRenderer)
-	const source = [
+	const bridgeFileName = `${input.identity.key}.tsx`
+	const bridgePath = resolve(placeholderDir, bridgeFileName)
+	const projected = await prepareProjectedRenderer({
+		generatedDir: placeholderDir,
+		identity: input.identity,
+		definition: input.definition,
+		renderer: input.renderer,
+		cache: input.cache,
+	})
+	const rendererImport = relativeImport(bridgePath, projected.rendererPath)
+	const bridgeSource = [
 		'// Generated by @pluxel/rolldown. Do not edit.',
 		`import { createWorkbenchBridge } from '@pluxel/workbench/internal/react'`,
 		`import Renderer from ${JSON.stringify(rendererImport)}`,
@@ -1614,50 +1683,115 @@ async function writeBridgeEntry(input: {
 		`export default createWorkbenchBridge(${JSON.stringify(input.identity)}, Renderer)`,
 		'',
 	].join('\n')
+	return Object.freeze({
+		bridgeFileName,
+		bridgeSource,
+		files: projected.files,
+		hasProjection: projected.hasProjection,
+	})
+}
+
+async function writePreparedBridgeEntry(input: {
+	root: string
+	producer: string
+	revision: string
+	prepared: PreparedBridgeEntry
+}): Promise<string> {
+	// An accepted plan must keep pointing to its own generated files while a newer
+	// candidate compiles or builds in the background.
+	const generatedDir = resolve(
+		input.root,
+		'.pluxel/workbench-generated',
+		input.producer,
+		input.revision,
+	)
+	await mkdir(generatedDir, { recursive: true })
+	for (const file of input.prepared.files) {
+		const targetPath = resolve(generatedDir, file.fileName)
+		const previous = await readFile(targetPath, 'utf-8').catch((): undefined => undefined)
+		if (previous !== file.content) await writeFile(targetPath, file.content, 'utf-8')
+	}
+	const bridgePath = resolve(generatedDir, input.prepared.bridgeFileName)
 	const previous = await readFile(bridgePath, 'utf-8').catch((): undefined => undefined)
-	if (previous !== source) await writeFile(bridgePath, source, 'utf-8')
+	if (previous !== input.prepared.bridgeSource) {
+		await writeFile(bridgePath, input.prepared.bridgeSource, 'utf-8')
+	}
 	return normalizeRelativePath(relative(input.root, bridgePath), 'generated Bridge entry')
 }
 
-async function writeProjectedRenderer(input: {
+async function pruneGeneratedRevisions(
+	producerDir: string,
+	currentRevision: string,
+): Promise<void> {
+	const entries = await readdir(producerDir).catch((): string[] => [])
+	const revisions: Array<{ name: string; mtime: number }> = []
+	for (const name of entries) {
+		if (name === currentRevision || name.includes('.candidate-')) continue
+		const info = await stat(resolve(producerDir, name)).catch((): null => null)
+		if (info?.isDirectory()) revisions.push({ name, mtime: info.mtimeMs })
+	}
+	revisions.sort((a, b) => b.mtime - a.mtime)
+	for (const stale of revisions.slice(Math.max(0, WORKBENCH_GENERATED_KEEP - 1))) {
+		await rm(resolve(producerDir, stale.name), { recursive: true, force: true }).catch(
+			(): undefined => undefined,
+		)
+	}
+}
+
+async function prepareProjectedRenderer(input: {
 	generatedDir: string
 	identity: WorkbenchDeclarationIdentity
 	definition: Definition
 	renderer: string
-}): Promise<string> {
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>
+}): Promise<
+	Readonly<{
+		rendererPath: string
+		files: readonly PreparedGeneratedFile[]
+		hasProjection: boolean
+	}>
+> {
 	const extension = extname(input.renderer) || '.tsx'
-	const rendererPath = resolve(input.generatedDir, `${input.identity.key}.renderer${extension}`)
-	const projectionPath = resolve(input.generatedDir, `${input.identity.key}.definition.ts`)
+	const rendererFileName = `${input.identity.key}.renderer${extension}`
+	const projectionFileName = `${input.identity.key}.definition.ts`
+	const rendererPath = resolve(input.generatedDir, rendererFileName)
+	const projectionPath = resolve(input.generatedDir, projectionFileName)
 	const projectionGraph = await collectRendererProjectionGraph(
 		input.renderer,
 		input.definition.binding.moduleId,
 		input.definition,
 		input.identity,
+		input.cache,
 	)
-	if (!projectionGraph) return input.renderer
-	const clonedPaths = new Map<string, string>()
+	if (!projectionGraph) {
+		return Object.freeze({
+			rendererPath: input.renderer,
+			files: Object.freeze([]),
+			hasProjection: false,
+		})
+	}
+	const clonedPaths = new Map<string, { fileName: string; path: string }>()
 	const clonedModules = [...projectionGraph.modules]
 		.filter(([path]) => projectionGraph.clonePaths.has(path))
 		.sort(([left], [right]) => left.localeCompare(right))
 	let moduleIndex = 0
 	for (const [path] of clonedModules) {
-		clonedPaths.set(
-			path,
+		const fileName =
 			path === projectionGraph.rendererPath
-				? rendererPath
-				: resolve(
-						input.generatedDir,
-						`${input.identity.key}.renderer-module-${moduleIndex++}${extname(path) || '.ts'}`,
-					),
-		)
+				? rendererFileName
+				: `${input.identity.key}.renderer-module-${moduleIndex++}${extname(path) || '.ts'}`
+		clonedPaths.set(path, { fileName, path: resolve(input.generatedDir, fileName) })
 	}
+	const files: PreparedGeneratedFile[] = []
 	for (const [path, module] of clonedModules) {
-		const clonePath = clonedPaths.get(path)!
+		const clone = clonedPaths.get(path)!
+		const clonePath = clone.path
 		const replacements: Array<Readonly<{ start: number; end: number; value: string }>> = []
 		for (const item of module.imports) {
 			if (!item.target) continue
+			const [cleanSpecifier, querySuffix] = splitQuery(item.specifier)
 			if (
-				isPluxelParaglideImport(item.specifier) &&
+				isPluxelParaglideImport(cleanSpecifier) &&
 				paraglideImportPackageRoot(path) === paraglideImportPackageRoot(clonePath)
 			) {
 				continue
@@ -1666,10 +1800,10 @@ async function writeProjectedRenderer(input: {
 			if (item.target === projectionGraph.definitionPath && !item.typeOnly) {
 				replacementTarget = projectionPath
 			} else {
-				replacementTarget = clonedPaths.get(item.target)
+				replacementTarget = clonedPaths.get(item.target)?.path
 				if (
 					!replacementTarget &&
-					(!isBareSpecifier(item.specifier) || isPluxelParaglideImport(item.specifier))
+					(!isBareSpecifier(cleanSpecifier) || isPluxelParaglideImport(cleanSpecifier))
 				) {
 					replacementTarget = item.target
 				}
@@ -1697,17 +1831,18 @@ async function writeProjectedRenderer(input: {
 			replacements.push({
 				start: item.start,
 				end: item.end,
-				value: JSON.stringify(relativeImport(clonePath, replacementTarget)),
+				value: JSON.stringify(
+					`${relativeImport(clonePath, replacementTarget)}${replacementTarget === projectionPath ? '' : querySuffix}`,
+				),
 			})
 		}
 		let projected = module.source
 		for (const replacement of replacements.sort((left, right) => right.start - left.start)) {
 			projected = `${projected.slice(0, replacement.start)}${replacement.value}${projected.slice(replacement.end)}`
 		}
-		const previous = await readFile(clonePath, 'utf-8').catch((): undefined => undefined)
-		if (previous !== projected) await writeFile(clonePath, projected, 'utf-8')
+		files.push(Object.freeze({ fileName: clone.fileName, content: projected }))
 	}
-	const renderer = JSON.stringify(`./${input.identity.key}.renderer${extension}`)
+	const renderer = JSON.stringify(`./${rendererFileName}`)
 	// The type-only lookup keeps the authored View API and state or both Attachment APIs.
 	// Index the final definition so imported types, aliases and composed descriptors work without
 	// introducing the server definition into the browser runtime graph.
@@ -1730,11 +1865,12 @@ async function writeProjectedRenderer(input: {
 		'}) as unknown as ProjectedDefinition',
 		'',
 	].join('\n')
-	const previousProjection = await readFile(projectionPath, 'utf-8').catch(
-		(): undefined => undefined,
-	)
-	if (previousProjection !== projection) await writeFile(projectionPath, projection, 'utf-8')
-	return rendererPath
+	files.push(Object.freeze({ fileName: projectionFileName, content: projection }))
+	return Object.freeze({
+		rendererPath,
+		files: Object.freeze(files),
+		hasProjection: true,
+	})
 }
 
 async function collectRendererProjectionGraph(
@@ -1742,6 +1878,7 @@ async function collectRendererProjectionGraph(
 	definitionPath: string,
 	definitionObject: Definition,
 	identity: WorkbenchDeclarationIdentity,
+	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
 ): Promise<
 	| Readonly<{
 			modules: ReadonlyMap<string, RendererGraphModule>
@@ -1773,7 +1910,9 @@ async function collectRendererProjectionGraph(
 		const imports: RendererGraphImport[] = []
 		for (const item of collectImportSpecifiers(ast)) {
 			const typeOnly = isTypeOnlyRendererImport(ast, item)
-			const hit = resolveImport(path, item.specifier)
+			const cleanSpecifier = stripQuery(item.specifier)
+			if (cleanSpecifier) await ensureParaglideForImport(cleanSpecifier, path, { cache })
+			const hit = cleanSpecifier ? resolveImport(path, cleanSpecifier) : null
 			const target = hit
 				? await realpath(resolve(hit.path)).catch(() => resolve(hit.path))
 				: undefined
@@ -1784,7 +1923,7 @@ async function collectRendererProjectionGraph(
 				target !== definitionFile &&
 				!isParaglideGeneratedFile(target) &&
 				!isInstalledDependencyPath(target) &&
-				['.js', '.jsx', '.ts', '.tsx', '.mjs', '.mts', '.cjs', '.cts'].includes(extname(target))
+				CODE_SOURCE_EXTENSIONS.has(extname(target))
 			) {
 				queue.push(target)
 			}
@@ -2073,6 +2212,83 @@ function readProjectionImport(
 
 type WorkbenchSourceGraph = Required<Pick<WorkbenchSemanticProducerCompilation, 'sources' | 'i18n'>>
 
+export type WorkbenchRuntimeGraphOptions = Readonly<{
+	root: string
+	entryPaths: readonly string[]
+	packageMode: WorkbenchPackageMode
+	skipTargets?: ReadonlySet<string>
+	strict?: boolean
+	cache?: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>
+}>
+
+export type WorkbenchRuntimeGraphResult = WorkbenchSourceGraph &
+	Readonly<{
+		digest: string
+		visited: ReadonlySet<string>
+		typeOnlyTargets: ReadonlySet<string>
+	}>
+
+/**
+ * Walks ONLY the browser runtime import closure rooted at `entryPaths`, filtering out
+ * syntactically type-only imports/exports, stripping Vite query suffixes before OXC resolution,
+ * hashing raw file bytes, using `workbenchPackageConditions(packageMode)`, and incorporating
+ * `tsconfig.paths` / `baseUrl` when present.
+ */
+export async function hashWorkbenchRuntimeGraph(
+	options: WorkbenchRuntimeGraphOptions,
+): Promise<WorkbenchRuntimeGraphResult | undefined> {
+	const strict = options.strict !== false
+	const cache =
+		options.cache ?? new Map<string, Promise<CompiledPluxelParaglideProject | undefined>>()
+	const hash = createHash('sha256')
+	hash.update(`workbench-runtime-graph:${BUILD_REVISION_VERSION}:${options.packageMode}\n`)
+	const tsconfigPathsFingerprint = await readTsconfigPathMappingsFingerprint(options.root)
+	if (tsconfigPathsFingerprint === undefined) {
+		if (!strict) return undefined
+		hash.update('tsconfig-paths:unreadable\n')
+	} else {
+		hash.update(`tsconfig-paths:${tsconfigPathsFingerprint}\n`)
+	}
+	const graph = await hashRuntimeSourceGraph(
+		hash,
+		options.root,
+		options.entryPaths,
+		cache,
+		sourceResolveOptionsFor(options.packageMode),
+		{
+			skipTargets: options.skipTargets,
+			strict,
+		},
+	)
+	if (!graph) return undefined
+	return Object.freeze({
+		digest: hash.digest('hex').slice(0, 24),
+		sources: graph.sources,
+		i18n: graph.i18n,
+		visited: graph.visited,
+		typeOnlyTargets: graph.typeOnlyTargets,
+	})
+}
+
+async function readTsconfigPathMappingsFingerprint(
+	root: string,
+): Promise<string | null | undefined> {
+	const nearestTsconfig = findNearestTsconfig(root)
+	if (!nearestTsconfig) return null
+	const effective = await loadEffectiveTsconfig(nearestTsconfig)
+	if (!effective) return undefined
+	if (!effective.paths && !effective.baseUrl) return null
+	return JSON.stringify({
+		baseUrl: effective.baseUrl ? normalizePackagePath(root, effective.baseUrl) : null,
+		paths: effective.paths
+			? {
+					baseDir: normalizePackagePath(root, effective.paths.baseDir),
+					entries: canonicalJsonValue(effective.paths.entries),
+				}
+			: null,
+	})
+}
+
 async function buildRevisionFor(
 	root: string,
 	compatibilityRoot: string,
@@ -2080,36 +2296,102 @@ async function buildRevisionFor(
 	definition: Definition,
 	entries: readonly Readonly<{
 		descriptor: WorkbenchDeclarationIdentity
+		placement?: WorkbenchPlacement
 		renderer: string
 	}>[],
+	preparedEntries: readonly PreparedBridgeEntry[],
 	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
-): Promise<WorkbenchSourceGraph & Readonly<{ revision: string }>> {
-	const hash = createHash('sha256')
-	hash.update(`workbench-semantic-abi:${GENERATED_ABI_VERSION}\n`)
-	hash.update(`workbench-build-revision:${BUILD_REVISION_VERSION}\n`)
-	hash.update(`compat:${resolveWorkbenchFederationShared(compatibilityRoot).signature}\n`)
-	hash.update(`owner:${JSON.stringify(owner)}\n`)
-	hash.update(
+): Promise<WorkbenchSourceGraph & Readonly<{ revision: string; runtimeRevision: string }>> {
+	const canonicalDefinitionFile = await realpath(resolve(definition.binding.moduleId)).catch(() =>
+		resolve(definition.binding.moduleId),
+	)
+	const runtimeHash = createHash('sha256')
+	runtimeHash.update(`workbench-semantic-abi:${GENERATED_ABI_VERSION}\n`)
+	runtimeHash.update(`workbench-build-revision:${BUILD_REVISION_VERSION}\n`)
+	runtimeHash.update(`compat:${resolveWorkbenchFederationShared(compatibilityRoot).signature}\n`)
+	runtimeHash.update(`owner:${JSON.stringify(owner)}\n`)
+	runtimeHash.update(
 		`definition:${relative(root, definition.binding.moduleId)}#${definition.exportName}\n`,
 	)
-	for (const entry of entries) {
-		hash.update(`entry:${JSON.stringify(entry.descriptor)}:${relative(root, entry.renderer)}\n`)
+	const tsconfigPathsFingerprint = await readTsconfigPathMappingsFingerprint(root)
+	runtimeHash.update(`tsconfig-paths:${tsconfigPathsFingerprint ?? 'none'}\n`)
+	for (let index = 0; index < entries.length; index += 1) {
+		const entry = entries[index]!
+		const prepared = preparedEntries[index]!
+		runtimeHash.update(
+			`entry:${JSON.stringify(entry.descriptor)}:${relative(root, entry.renderer)}:${entry.placement ? JSON.stringify(entry.placement) : 'attachment'}\n`,
+		)
+		runtimeHash.update(`generated:${prepared.bridgeFileName}\n`)
+		runtimeHash.update(prepared.bridgeSource)
+		for (const file of prepared.files) {
+			runtimeHash.update(`generated:${file.fileName}\n`)
+			runtimeHash.update(file.content)
+		}
 	}
-	const roots = [
-		...new Set([definition.binding.moduleId, ...entries.map((entry) => entry.renderer)]),
-	].sort()
-	const graph = await hashSourceGraph(hash, root, roots, cache)
-	return Object.freeze({ revision: hash.digest('hex').slice(0, 24), ...graph })
+	const runtimeRoots = [...new Set(entries.map((entry) => entry.renderer))].sort()
+	const runtimeGraph = (await hashRuntimeSourceGraph(
+		runtimeHash,
+		root,
+		runtimeRoots,
+		cache,
+		SOURCE_RESOLVE_OPTIONS,
+		{
+			skipTargets: new Set([canonicalDefinitionFile]),
+			strict: true,
+		},
+	))!
+	const runtimeRevision = runtimeHash.digest('hex').slice(0, 24)
+
+	const typeRoots = new Set<string>(runtimeGraph.typeOnlyTargets)
+	if (preparedEntries.some((prepared) => prepared.hasProjection)) {
+		typeRoots.add(canonicalDefinitionFile)
+	}
+	if (typeRoots.size === 0) {
+		return Object.freeze({
+			revision: runtimeRevision,
+			runtimeRevision,
+			sources: runtimeGraph.sources,
+			i18n: runtimeGraph.i18n,
+		})
+	}
+	const buildHash = createHash('sha256')
+	buildHash.update(`runtime:${runtimeRevision}\n`)
+	const typeSources = await hashTypeSurfaceGraph(
+		buildHash,
+		root,
+		[...typeRoots].sort(),
+		runtimeGraph.visited,
+		SOURCE_RESOLVE_OPTIONS,
+	)
+	return Object.freeze({
+		revision: buildHash.digest('hex').slice(0, 24),
+		runtimeRevision,
+		i18n: runtimeGraph.i18n,
+		sources: Object.freeze([...new Set([...runtimeGraph.sources, ...typeSources])].sort()),
+	})
 }
 
-async function hashSourceGraph(
+async function hashRuntimeSourceGraph(
 	hash: ReturnType<typeof createHash>,
 	root: string,
 	entryPaths: readonly string[],
 	cache: Map<string, Promise<CompiledPluxelParaglideProject | undefined>>,
-): Promise<WorkbenchSourceGraph> {
+	resolveOptions: OxcResolveOptions,
+	options: Readonly<{
+		skipTargets?: ReadonlySet<string>
+		strict: boolean
+	}>,
+): Promise<
+	| (WorkbenchSourceGraph &
+			Readonly<{ visited: ReadonlySet<string>; typeOnlyTargets: ReadonlySet<string> }>)
+	| undefined
+> {
+	const conditionSet = new Set<string>(
+		resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames,
+	)
 	const queue = [...entryPaths]
 	const visited = new Set<string>()
+	const typeOnlyTargets = new Set<string>()
 	const packageMetadata = new Map<string, PackageFingerprint>()
 	const packageDirectories = new Map<string, string | null>()
 	const dependencyQueue: PackageFingerprint[] = []
@@ -2123,7 +2405,14 @@ async function hashSourceGraph(
 	const preparedRoot = await rootProject
 	if (preparedRoot) projects.add(preparedRoot)
 	const rootPackageJson = resolve(root, 'package.json')
-	if (existsSync(rootPackageJson)) await readPackageFingerprint(rootPackageJson, packageMetadata)
+	if (existsSync(rootPackageJson)) {
+		try {
+			await readPackageFingerprint(rootPackageJson, packageMetadata, conditionSet)
+		} catch (error) {
+			if (!options.strict) return undefined
+			throw error
+		}
+	}
 	while (queue.length > 0 || dependencyQueue.length > 0) {
 		if (queue.length === 0) {
 			const dependencyPackage = dependencyQueue.shift()!
@@ -2131,9 +2420,19 @@ async function hashSourceGraph(
 			expandedDependencies.add(dependencyPackage.path)
 			for (const dependency of dependencyPackage.dependencies) {
 				const installedManifest = findInstalledPackageJson(dependencyPackage.root, dependency)
-				const installedPackage = installedManifest
-					? await readPackageFingerprint(installedManifest, packageMetadata)
-					: undefined
+				let installedPackage: PackageFingerprint | undefined
+				if (installedManifest) {
+					try {
+						installedPackage = await readPackageFingerprint(
+							installedManifest,
+							packageMetadata,
+							conditionSet,
+						)
+					} catch (error) {
+						if (!options.strict) return undefined
+						throw error
+					}
+				}
 				// Optional platform packages may be absent, including leftover package-manager
 				// links whose targets were never installed on this machine. Source imports
 				// still use resolveImport below and fail if the module is actually required.
@@ -2143,15 +2442,44 @@ async function hashSourceGraph(
 				}
 				// A dependency declaration identifies a package, including CLI-only packages
 				// and native payloads. Only a package with a runtime root promises a root import.
-				const hit = installedPackage?.manifestOnly
-					? null
-					: resolveImport(resolve(dependencyPackage.root, 'package.json'), dependency)
-				const childPackageJson =
-					hit?.packageJsonPath ??
-					installedManifest ??
-					resolvePackageJsonPathWithOxc(dependencyPackage.root, dependency, SOURCE_RESOLVE_OPTIONS)
+				let hit: { path: string; packageJsonPath?: string } | null
+				try {
+					hit = installedPackage?.manifestOnly
+						? null
+						: resolveImport(
+								resolve(dependencyPackage.root, 'package.json'),
+								dependency,
+								resolveOptions,
+							)
+				} catch (error) {
+					if (!options.strict) return undefined
+					throw error
+				}
+				let childPackageJson: string | null = hit?.packageJsonPath ?? installedManifest
+				if (!childPackageJson) {
+					try {
+						childPackageJson = resolvePackageJsonPathWithOxc(
+							dependencyPackage.root,
+							dependency,
+							resolveOptions,
+						)
+					} catch (error) {
+						if (!options.strict) return undefined
+						throw error
+					}
+				}
 				if (!childPackageJson) continue
-				const childPackage = await readPackageFingerprint(childPackageJson, packageMetadata)
+				let childPackage: PackageFingerprint
+				try {
+					childPackage = await readPackageFingerprint(
+						childPackageJson,
+						packageMetadata,
+						conditionSet,
+					)
+				} catch (error) {
+					if (!options.strict) return undefined
+					throw error
+				}
 				if (!hit) {
 					dependencyPackage.resolutions.add(`${dependency}->${childPackage.identity}`)
 					if (!FIXED_SHARED_PACKAGES.has(childPackage.name)) dependencyQueue.push(childPackage)
@@ -2171,32 +2499,83 @@ async function hashSourceGraph(
 		}
 		const requestedFile = resolve(queue.shift()!)
 		const file = await realpath(requestedFile).catch(() => requestedFile)
-		if (visited.has(file) || isParaglideGeneratedFile(file)) continue
+		if (visited.has(file) || isParaglideGeneratedFile(file) || options.skipTargets?.has(file)) {
+			continue
+		}
 		visited.add(file)
-		const content = await readFile(file, 'utf-8').catch((cause) => {
+		let bytes: Buffer
+		try {
+			bytes = await readFile(file)
+		} catch (cause) {
+			if (!options.strict) return undefined
 			throw new Error(`[workbench-semantic] renderer source is unavailable: ${file}`, { cause })
-		})
+		}
 		const sourcePackageJson = findContainingPackageJson(file, packageDirectories)
-		const sourcePackage = sourcePackageJson
-			? await readPackageFingerprint(sourcePackageJson, packageMetadata)
-			: undefined
-		hash.update(`file:${normalizeGraphPath(root, file, content, sourcePackage)}\n`)
-		hash.update(content)
-		for (const specifier of sourceImports(file, content)) {
-			const project = await ensureParaglideForImport(specifier, file, { cache })
+		let sourcePackage: PackageFingerprint | undefined
+		if (sourcePackageJson) {
+			try {
+				sourcePackage = await readPackageFingerprint(
+					sourcePackageJson,
+					packageMetadata,
+					conditionSet,
+				)
+			} catch (error) {
+				if (!options.strict) return undefined
+				throw error
+			}
+		}
+		hash.update(`file:${normalizeGraphPath(root, file, bytes, sourcePackage)}\n`)
+		hash.update(bytes)
+		const extracted = extractRuntimeAndTypeImports(file, bytes)
+		if (extracted.parseFailed && !options.strict) return undefined
+		for (const rawSpecifier of extracted.typeOnly) {
+			const clean = stripQuery(rawSpecifier)
+			if (!clean) continue
+			const target = resolveTypeImport(file, clean, resolveOptions)
+			if (target && !isParaglideGeneratedFile(target) && existsSync(target)) {
+				const realTarget = await realpath(target).catch(() => resolve(target))
+				if (!isInstalledDependencyPath(realTarget)) typeOnlyTargets.add(realTarget)
+			}
+		}
+		for (const rawSpecifier of extracted.runtime) {
+			const cleanSpecifier = stripQuery(rawSpecifier)
+			if (!cleanSpecifier) continue
+			let project: CompiledPluxelParaglideProject | undefined
+			try {
+				project = await ensureParaglideForImport(cleanSpecifier, file, { cache })
+			} catch (error) {
+				if (!options.strict) return undefined
+				throw error
+			}
 			if (project) projects.add(project)
-			const hit = resolveImport(file, specifier)
+			let hit: { path: string; packageJsonPath?: string } | null
+			try {
+				hit = resolveImport(file, cleanSpecifier, resolveOptions)
+			} catch (error) {
+				if (!options.strict) return undefined
+				throw error
+			}
 			if (!hit || isParaglideGeneratedFile(hit.path)) continue
+			const resolvedPath = await realpath(hit.path).catch(() => resolve(hit.path))
+			if (options.skipTargets?.has(resolvedPath)) continue
 			let dependencyPackage: PackageFingerprint | undefined
 			if (hit.packageJsonPath) {
-				dependencyPackage = await readPackageFingerprint(hit.packageJsonPath, packageMetadata)
-				const resolvedPath = await realpath(hit.path).catch(() => resolve(hit.path))
+				try {
+					dependencyPackage = await readPackageFingerprint(
+						hit.packageJsonPath,
+						packageMetadata,
+						conditionSet,
+					)
+				} catch (error) {
+					if (!options.strict) return undefined
+					throw error
+				}
 				dependencyPackage.resolutions.add(
-					`${specifier}->${normalizePackagePath(dependencyPackage.root, resolvedPath)}`,
+					`${cleanSpecifier}->${normalizePackagePath(dependencyPackage.root, resolvedPath)}`,
 				)
 			}
 			if (!existsSync(hit.path)) continue
-			if (!isBareSpecifier(specifier) || !isInstalledDependencyPath(hit.path)) {
+			if (!isBareSpecifier(cleanSpecifier) || !isInstalledDependencyPath(hit.path)) {
 				queue.push(hit.path)
 			} else if (dependencyPackage && !FIXED_SHARED_PACKAGES.has(dependencyPackage.name)) {
 				dependencyQueue.push(dependencyPackage)
@@ -2236,6 +2615,8 @@ async function hashSourceGraph(
 	})
 	return Object.freeze({
 		i18n: Object.freeze(i18n),
+		visited,
+		typeOnlyTargets,
 		sources: Object.freeze(
 			[
 				...new Set([
@@ -2246,6 +2627,84 @@ async function hashSourceGraph(
 			].sort(),
 		),
 	})
+}
+
+async function hashTypeSurfaceGraph(
+	hash: ReturnType<typeof createHash>,
+	root: string,
+	typeRoots: readonly string[],
+	alreadyVisited: ReadonlySet<string>,
+	resolveOptions: OxcResolveOptions,
+): Promise<readonly string[]> {
+	const conditionSet = new Set<string>([
+		'types',
+		...(resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames),
+	])
+	const queue = [...typeRoots]
+	const visited = new Set<string>()
+	const packageMetadata = new Map<string, PackageFingerprint>()
+	const packageDirectories = new Map<string, string | null>()
+	while (queue.length > 0) {
+		const requestedFile = resolve(queue.shift()!)
+		const file = await realpath(requestedFile).catch(() => requestedFile)
+		if (
+			visited.has(file) ||
+			alreadyVisited.has(file) ||
+			isParaglideGeneratedFile(file) ||
+			isInstalledDependencyPath(file)
+		) {
+			continue
+		}
+		if (!existsSync(file)) continue
+		visited.add(file)
+		const bytes = await readFile(file).catch((): undefined => undefined)
+		if (!bytes) continue
+		const sourcePackageJson = findContainingPackageJson(file, packageDirectories)
+		const sourcePackage = sourcePackageJson
+			? await readPackageFingerprint(sourcePackageJson, packageMetadata, conditionSet).catch(
+					(): undefined => undefined,
+				)
+			: undefined
+		hash.update(`type-file:${normalizeGraphPath(root, file, bytes, sourcePackage)}\n`)
+		hash.update(bytes)
+		const extracted = extractRuntimeAndTypeImports(file, bytes)
+		for (const rawSpecifier of [...extracted.runtime, ...extracted.typeOnly]) {
+			const clean = stripQuery(rawSpecifier)
+			if (!clean) continue
+			const hit = resolveTypeImportDetailed(file, clean, resolveOptions)
+			if (!hit || isParaglideGeneratedFile(hit.path)) continue
+			const resolvedPath = await realpath(hit.path).catch(() => resolve(hit.path))
+			if (hit.packageJsonPath) {
+				const dependencyPackage = await readPackageFingerprint(
+					hit.packageJsonPath,
+					packageMetadata,
+					conditionSet,
+				).catch((): undefined => undefined)
+				if (dependencyPackage) {
+					dependencyPackage.resolutions.add(
+						`${clean}->${normalizePackagePath(dependencyPackage.root, resolvedPath)}`,
+					)
+				}
+			}
+			if (!existsSync(hit.path)) continue
+			if (!isInstalledDependencyPath(resolvedPath)) {
+				queue.push(resolvedPath)
+			}
+		}
+	}
+	const packageRecords = [...packageMetadata.values()]
+		.map((item) => ({
+			item,
+			sortKey: `${item.identity}\0${item.metadata}\0${[...item.resolutions].sort().join('\0')}`,
+		}))
+		.sort((left, right) => left.sortKey.localeCompare(right.sortKey))
+	for (const { item } of packageRecords) {
+		const resolutions = [...item.resolutions].sort()
+		hash.update(
+			`type-package:${JSON.stringify({ identity: item.identity, metadata: item.metadata, resolutions })}\n`,
+		)
+	}
+	return [...new Set([...visited, ...packageMetadata.keys()])].sort()
 }
 
 type PackageFingerprint = {
@@ -2263,6 +2722,7 @@ type PackageFingerprint = {
 async function readPackageFingerprint(
 	packageJsonPath: string,
 	packages: Map<string, PackageFingerprint>,
+	conditions: ReadonlySet<string> = SOURCE_RESOLVE_CONDITIONS,
 ): Promise<PackageFingerprint> {
 	const canonicalPath = await realpath(packageJsonPath).catch((cause) => {
 		throw new Error(`[workbench-semantic] Cannot locate package manifest ${packageJsonPath}`, {
@@ -2299,21 +2759,14 @@ async function readPackageFingerprint(
 	].sort()
 	const metadata = canonicalPackageMetadata(parsed)
 	const exports = parsed.exports
-	const subpathOnly =
-		exports !== null &&
-		typeof exports === 'object' &&
-		!Array.isArray(exports) &&
-		Object.keys(exports).length > 0 &&
-		Object.keys(exports).every((key) => key.startsWith('./')) &&
-		!Object.hasOwn(exports, '.')
 	const packageRoot = dirname(canonicalPath)
 	const manifestOnly =
 		exports != null
-			? subpathOnly || declarationOnlyRootExport(exports)
+			? !hasRuntimeRootExport(exports, conditions)
 			: !['main', 'module', 'browser'].some(
 					(field) => typeof parsed[field] === 'string' && parsed[field] !== '',
 				) &&
-				!SOURCE_RESOLVE_OPTIONS.extensions.some((extension) =>
+				!SOURCE_RESOLVE_EXTENSIONS.some((extension) =>
 					existsSync(resolve(packageRoot, `index${extension}`)),
 				)
 	const optionalDependencies = new Set(recordKeys(parsed.optionalDependencies))
@@ -2339,23 +2792,35 @@ async function readPackageFingerprint(
 	return fingerprint
 }
 
-/** A package may export its root only to TypeScript, as @types/react does. */
-function declarationOnlyRootExport(exports: unknown): boolean {
+const SOURCE_RESOLVE_CONDITIONS = new Set<string>(SOURCE_RESOLVE_OPTIONS.conditionNames)
+
+/**
+ * A package may export its root only to TypeScript (e.g. `@types/react`) or non-runtime conditions
+ * (e.g. CSS-only `tw-animate-css` exporting only `"style"`), none of which promise a runtime root
+ * import under the active resolve conditions.
+ */
+function hasRuntimeRootExport(
+	exports: unknown,
+	conditions: ReadonlySet<string> = SOURCE_RESOLVE_CONDITIONS,
+): boolean {
 	if (exports && typeof exports === 'object' && !Array.isArray(exports)) {
 		const record = exports as Record<string, unknown>
-		if (Object.keys(record).some((key) => key.startsWith('.')))
-			return declarationOnlyExportTarget(record['.'])
+		if (Object.keys(record).some((key) => key.startsWith('.'))) {
+			return Object.hasOwn(record, '.') && hasRuntimeExportTarget(record['.'], conditions)
+		}
 	}
-	return declarationOnlyExportTarget(exports)
+	return hasRuntimeExportTarget(exports, conditions)
 }
 
-function declarationOnlyExportTarget(target: unknown): boolean {
-	if (typeof target === 'string') return /\.d\.(?:ts|mts|cts)$/.test(target)
-	if (target === null) return true
-	if (Array.isArray(target)) return target.length > 0 && target.every(declarationOnlyExportTarget)
+function hasRuntimeExportTarget(target: unknown, conditions: ReadonlySet<string>): boolean {
+	if (typeof target === 'string') return !/\.d\.(?:ts|mts|cts)$/.test(target)
+	if (target === null) return false
+	if (Array.isArray(target)) return target.some((item) => hasRuntimeExportTarget(item, conditions))
 	if (target && typeof target === 'object') {
-		const values = Object.values(target)
-		return values.length > 0 && values.every(declarationOnlyExportTarget)
+		return Object.entries(target).some(
+			([condition, value]) =>
+				conditions.has(condition) && hasRuntimeExportTarget(value, conditions),
+		)
 	}
 	return false
 }
@@ -2464,26 +2929,108 @@ function canonicalJsonValue(value: unknown): unknown {
 	return value
 }
 
-function sourceImports(file: string, content: string): string[] {
-	if (['.css', '.scss', '.sass', '.less'].includes(extname(file))) {
-		return [
+function extractRuntimeAndTypeImports(
+	file: string,
+	bytes: Buffer,
+): Readonly<{ runtime: readonly string[]; typeOnly: readonly string[]; parseFailed: boolean }> {
+	const extension = extname(file).toLowerCase()
+	if (STYLE_SOURCE_EXTENSIONS.has(extension)) {
+		const content = bytes.toString('utf8')
+		const runtime = [
 			...[...content.matchAll(/@(?:import|use|forward)\s+(?:url\()?['"]([^'"]+)['"]/g)].map(
 				(match) => match[1]!,
 			),
 			...[...content.matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/g)].map((match) => match[1]!),
 		].filter((specifier) => !specifier.startsWith('#') && !specifier.startsWith('data:'))
+		return { runtime, typeOnly: [], parseFailed: false }
 	}
+	if (!CODE_SOURCE_EXTENSIONS.has(extension)) {
+		return { runtime: [], typeOnly: [], parseFailed: false }
+	}
+	const content = bytes.toString('utf8')
 	const ast = parseStandaloneWithLang(content, file)
-	return ast ? collectImportSpecifiers(ast).map((item) => item.specifier) : []
+	if (!ast) return { runtime: [], typeOnly: [], parseFailed: true }
+	const runtimeItems = collectNodeModuleImports(ast)
+	const runtimeStarts = new Set<number>()
+	const runtime: string[] = []
+	for (const item of runtimeItems) {
+		runtime.push(item.specifier)
+		if (item.start !== undefined) runtimeStarts.add(item.start)
+	}
+	const typeOnly: string[] = []
+	for (const item of collectImportSpecifiers(ast)) {
+		if (item.start !== undefined && runtimeStarts.has(item.start)) continue
+		typeOnly.push(item.specifier)
+	}
+	if (content.includes('import(')) {
+		walk(ast, (node) => {
+			if (node.type === 'TSImportType') {
+				const specifier = literalString(node.source)
+				if (specifier) typeOnly.push(specifier)
+			}
+		})
+	}
+	return { runtime, typeOnly, parseFailed: false }
 }
 
 function resolveImport(
 	importer: string,
 	specifier: string,
+	resolveOptions: OxcResolveOptions = SOURCE_RESOLVE_OPTIONS,
 ): { path: string; packageJsonPath?: string } | null {
-	if (/^(?:https?:|data:|node:)/.test(specifier)) return null
-	const hit = resolveWithOxc(dirname(importer), specifier, SOURCE_RESOLVE_OPTIONS)
+	const clean = stripQuery(specifier)
+	if (!clean || /^(?:https?:|data:|node:|virtual:)/.test(clean)) return null
+	const hit = resolveWithOxc(dirname(importer), clean, resolveOptions)
 	return hit ? { path: hit.path, packageJsonPath: hit.packageJsonPath } : null
+}
+
+function resolveTypeImport(
+	importer: string,
+	specifier: string,
+	resolveOptions: OxcResolveOptions,
+): string | null {
+	return resolveTypeImportDetailed(importer, specifier, resolveOptions)?.path ?? null
+}
+
+function resolveTypeImportDetailed(
+	importer: string,
+	specifier: string,
+	resolveOptions: OxcResolveOptions,
+): { path: string; packageJsonPath?: string } | null {
+	const clean = stripQuery(specifier)
+	if (!clean || /^(?:https?:|data:|node:|virtual:)/.test(clean)) return null
+	if (clean.startsWith('.')) {
+		const base = resolve(dirname(importer), clean)
+		if (/\.[cm]?jsx?$/i.test(base)) {
+			const candidates = /\.mjs$/i.test(base)
+				? [`${base.slice(0, -4)}.mts`, `${base.slice(0, -4)}.d.mts`, base]
+				: /\.cjs$/i.test(base)
+					? [`${base.slice(0, -4)}.cts`, `${base.slice(0, -4)}.d.cts`, base]
+					: [
+							base.replace(/\.jsx?$/i, '.ts'),
+							base.replace(/\.jsx?$/i, '.tsx'),
+							base.replace(/\.jsx?$/i, '.d.ts'),
+							base,
+						]
+			for (const candidate of candidates) {
+				if (existsSync(candidate)) return { path: candidate }
+			}
+		}
+	}
+	const typeResolveOptions: OxcResolveOptions = {
+		...resolveOptions,
+		conditionNames: [
+			'types',
+			...(resolveOptions.conditionNames ?? SOURCE_RESOLVE_OPTIONS.conditionNames),
+		],
+		extensions: ['.d.ts', '.d.mts', '.d.cts', ...SOURCE_RESOLVE_EXTENSIONS],
+	}
+	try {
+		const hit = resolveWithOxc(dirname(importer), clean, typeResolveOptions)
+		return hit ? { path: hit.path, packageJsonPath: hit.packageJsonPath } : null
+	} catch {
+		return null
+	}
 }
 
 function isBareSpecifier(source: string): boolean {
@@ -2519,7 +3066,7 @@ function normalizeRelativePath(input: string, label: string): string {
 function normalizeGraphPath(
 	root: string,
 	file: string,
-	content: string,
+	content: Uint8Array | string,
 	sourcePackage: PackageFingerprint | undefined,
 ): string {
 	const path = relative(root, file).replaceAll('\\', '/')
@@ -2713,7 +3260,17 @@ function walk(input: unknown, visit: (node: Node) => void): void {
 }
 
 function stripQuery(id: string): string {
-	return id.replace(/[?#].*$/, '')
+	return splitQuery(id)[0]
+}
+
+function splitQuery(id: string): readonly [path: string, suffix: string] {
+	const queryIndex = id.indexOf('?')
+	const hashIndex = id.indexOf('#', 1)
+	let index = -1
+	if (queryIndex >= 0 && hashIndex >= 0) index = Math.min(queryIndex, hashIndex)
+	else if (queryIndex >= 0) index = queryIndex
+	else if (hashIndex >= 0) index = hashIndex
+	return index < 0 ? [id, ''] : [id.slice(0, index), id.slice(index)]
 }
 
 function semanticError(id: string, message: string): Error {

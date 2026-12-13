@@ -1,5 +1,5 @@
 import type { RootContext } from '@pluxel/core'
-import { enterOwnerInvocation } from '@pluxel/core/internal'
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import type { ElysiaApplicationDirectory } from './ElysiaApplicationDirectory'
 import type { ElysiaApplicationCarrier } from './elysia-application-carrier'
 import { requestWithSignal } from './request'

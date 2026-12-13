@@ -6,13 +6,15 @@ import { resolve } from 'node:path'
 import { watch } from 'chokidar'
 import { hostFileWatchOptions } from '../src/internal/watch-policy.ts'
 
-async function probe(policy) {
+async function probe(policy, measureIdle = false) {
 	const root = await mkdtemp(resolve(tmpdir(), 'pluxel-watch-close-'))
 	const file = resolve(root, 'input.mjs')
 	await writeFile(file, 'initial')
 	const firstPoll = Promise.withResolvers()
 	const firstChange = Promise.withResolvers()
 	let closed = false
+	let idle = false
+	let filesystemReadsWhileIdle = 0
 	let filesystemReadsAfterClose = 0
 	const timers = new Set()
 	const hook = createHook({
@@ -25,6 +27,7 @@ async function probe(policy) {
 				return
 			}
 			if (stack.includes('/chokidar/policy.js')) firstPoll.resolve()
+			if (idle) filesystemReadsWhileIdle++
 			if (closed) filesystemReadsAfterClose++
 		},
 		destroy(id) {
@@ -37,6 +40,11 @@ async function probe(policy) {
 			watcher.once('ready', resolveReady)
 			watcher.once('error', reject)
 		})
+		if (measureIdle) {
+			idle = true
+			await new Promise((resolveIdle) => setTimeout(resolveIdle, 280))
+			idle = false
+		}
 		watcher.once('change', () => firstChange.resolve())
 		await writeFile(file, 'first-write')
 		// For awaitWriteFinish, close while Chokidar is actually polling the pending write.
@@ -50,6 +58,8 @@ async function probe(policy) {
 			await new Promise((resolveWrite) => setTimeout(resolveWrite, 15))
 		}
 		return {
+			backend: watcher.options.backendStrategy,
+			filesystemReadsWhileIdle,
 			filesystemReadsAfterClose,
 			timersAfterClose: timers.size,
 		}
@@ -63,9 +73,17 @@ async function probe(policy) {
 const awaitWriteFinish = await probe({
 	awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 10 },
 })
-const ownedPolicy = await probe(hostFileWatchOptions())
-assert.equal(ownedPolicy.filesystemReadsAfterClose, 0)
-assert.equal(ownedPolicy.timersAfterClose, 0)
-assert.equal(awaitWriteFinish.filesystemReadsAfterClose, 0)
-assert.equal(awaitWriteFinish.timersAfterClose, 0)
-console.log(`WATCH_POLICY_EVIDENCE=${JSON.stringify({ awaitWriteFinish, ownedPolicy })}`)
+const ownedPolicy = await probe(hostFileWatchOptions(), true)
+process.env.CHOKIDAR_USEPOLLING = 'true'
+process.env.CHOKIDAR_INTERVAL = '40'
+const polling = await probe(hostFileWatchOptions(), true)
+assert.match(ownedPolicy.backend, /^native-/)
+assert.equal(ownedPolicy.filesystemReadsWhileIdle, 0)
+// A positive control keeps the async hook assertion meaningful across Node versions.
+assert.equal(polling.backend, 'polling')
+assert.ok(polling.filesystemReadsWhileIdle > 0)
+for (const result of [ownedPolicy, polling, awaitWriteFinish]) {
+	assert.equal(result.filesystemReadsAfterClose, 0)
+	assert.equal(result.timersAfterClose, 0)
+}
+console.log(`WATCH_POLICY_EVIDENCE=${JSON.stringify({ awaitWriteFinish, ownedPolicy, polling })}`)

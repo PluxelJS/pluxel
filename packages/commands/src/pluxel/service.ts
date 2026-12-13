@@ -1,14 +1,11 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import {
 	formatPluginDefinitionReference,
 	pluginDefinitionAddressEqual,
 	type Context,
 	type PluginDefinitionAddress,
 } from '@pluxel/core'
-import {
-	enterOwnerInvocation,
-	isPluginInitializing,
-	ownerInvocationLifetime,
-} from '@pluxel/core/internal'
+import { isPluginInitializing, ownerInvocationLifetime } from '@pluxel/core/internal'
 import { Result, type AnyTaggedError } from 'better-result'
 import {
 	CommandNotFoundError,

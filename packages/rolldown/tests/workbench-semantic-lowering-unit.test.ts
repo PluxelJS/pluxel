@@ -1,4 +1,4 @@
-import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { parsePluginDefinitionAddress, pluginDefinitionIndexKey } from '@pluxel/core'
 import { createFixture } from 'fs-fixture'
 import { dirname, resolve } from 'pathe'
@@ -1051,5 +1051,109 @@ class SemanticPlugin {
 			"import '@example/native'; import { label } from '@example/registry-ui'; export default () => label",
 		)
 		await expect(revision()).rejects.toThrow('@example/native')
+	})
+
+	it('keeps runtimeRevision stable across backend/type-only edits, tracks query assets, and prunes generated revisions', async () => {
+		const files = fixtureFiles()
+		files['src/backend.ts'] = `
+export interface BackendDto {
+	readonly count: number
+}
+export function serverOnlyHelper() {
+	return 'v1'
+}
+`
+		files['src/driver.ts'] = 'export const driverRevision = 1\n'
+		files['src/badge.css'] = '.badge { color: red; }\n'
+		files['src/settings.tsx'] = `
+import { createWorkbenchRenderer } from '@pluxel/workbench/react'
+import { SemanticWorkbench } from './plugin.ts'
+import type { BackendDto } from './backend.ts'
+import badgeCss from './badge.css?inline'
+
+export type SettingsBadgeDto = BackendDto
+const settings = createWorkbenchRenderer(SemanticWorkbench.settings)
+export default settings.render(function Settings() {
+	const item: BackendDto = { count: badgeCss.length }
+	return String(item.count)
+})
+`
+		const pluginSource = `
+import { Workbench, workbench } from '@pluxel/workbench'
+import { driverRevision } from './driver.ts'
+import type { BackendDto } from './backend.ts'
+
+export type PluginDto = BackendDto
+export const SemanticWorkbench = workbench.define(import.meta.url, {
+	settings: workbench.view({
+		renderer: './settings.tsx',
+		placement: { kind: 'tab', label: 'Settings' },
+	}),
+})
+class SemanticPlugin {
+	init() {
+		void driverRevision
+		this.ctx.service(Workbench).publish(SemanticWorkbench, { settings: () => ({}) })
+	}
+}
+`
+		await using fixture = await createFixture(files)
+		const compileOnce = async () => {
+			const lowering = createWorkbenchSemanticLowering(fixture.path)
+			await collectModule(lowering, fixture.path, 'src/plugin.ts', pluginSource)
+			const [compilation] = await lowering.compilations()
+			return compilation!
+		}
+
+		const initial = await compileOnce()
+		const initialGeneratedDir = dirname(
+			resolve(fixture.path, initial.plan.entries[0]!.bridgeEntryPath),
+		)
+
+		// Backend-only file imported by definition does not change runtimeRevision or generated path.
+		await writeFile(resolve(fixture.path, 'src/driver.ts'), 'export const driverRevision = 2\n')
+		const afterDriverEdit = await compileOnce()
+		expect(afterDriverEdit.runtimeRevision).toBe(initial.runtimeRevision)
+		expect(dirname(resolve(fixture.path, afterDriverEdit.plan.entries[0]!.bridgeEntryPath))).toBe(
+			initialGeneratedDir,
+		)
+
+		// Type-only backend dependency keeps runtimeRevision stable while updating buildRevision.
+		await writeFile(
+			resolve(fixture.path, 'src/backend.ts'),
+			`
+export interface BackendDto {
+	readonly count: number
+	readonly label?: string
+}
+export function serverOnlyHelper() {
+	return 'v2'
+}
+`,
+		)
+		const afterTypeEdit = await compileOnce()
+		expect(afterTypeEdit.runtimeRevision).toBe(initial.runtimeRevision)
+		expect(afterTypeEdit.plan.buildRevision).not.toBe(initial.plan.buildRevision)
+
+		// Vite query-suffixed runtime asset (?inline) invalidates both runtimeRevision and buildRevision.
+		await writeFile(resolve(fixture.path, 'src/badge.css'), '.badge { color: blue; }\n')
+		const afterCssEdit = await compileOnce()
+		expect(afterCssEdit.runtimeRevision).not.toBe(initial.runtimeRevision)
+		expect(afterCssEdit.plan.buildRevision).not.toBe(afterTypeEdit.plan.buildRevision)
+
+		// Generating more than 3 distinct runtime revisions prunes older directories.
+		let latest = afterCssEdit
+		for (const color of ['green', 'purple', 'orange', 'black']) {
+			await writeFile(resolve(fixture.path, 'src/badge.css'), `.badge { color: ${color}; }\n`)
+			latest = await compileOnce()
+		}
+		const generatedProducerDir = resolve(
+			fixture.path,
+			'.pluxel/workbench-generated',
+			latest.plan.producer,
+		)
+		const remaining = await readdir(generatedProducerDir)
+		expect(remaining.length).toBeLessThanOrEqual(3)
+		expect(remaining).toContain(latest.runtimeRevision)
 	})
 })

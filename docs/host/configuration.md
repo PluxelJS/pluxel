@@ -606,7 +606,33 @@ D1 始终启用外键。生成的迁移若依赖 `PRAGMA foreign_keys=OFF` 重�
 
 ## Cloudflare Worker Host
 
-在模块顶层调用一次 `createWorkerHost(application)`，在每次 `fetch`、`scheduled` 或其他事件中调用 `worker.run`。首次事件在有效的 workerd I/O 上下文中启动应用。相同部署变量的并发请求共享这次启动，后续请求直接借用已经运行的插件。每个事件都有自己的 SDK、取消信号和 effects。
+在模块顶层选择一个启动入口。在每次 `fetch`、`scheduled` 或其他事件中调用 `worker.run`。每个事件都有自己的 SDK、取消信号和 effects。
+
+### 在模块顶层启动固定应用
+
+部署值固定、启动只需内存的应用可以在模块顶层 `await startWorkerHost(application, { env })`。应用工厂、服务准备、插件启动、验收与 `launch` 都在首个事件前完成。启动被拒绝时，入口会在清理后抛出异常。
+
+```ts
+import { startWorkerHost } from '@pluxel/host/cloudflare'
+import { application, Catalog } from './application'
+
+const worker = await startWorkerHost(application, { env: { REGION: 'east' } })
+
+export default {
+	fetch(request, _env, ctx) {
+		return worker.run({ ctx, signal: request.signal }, async (sdk) => {
+			const { instance } = await sdk.plugin(Catalog.nodeAddress()).instance()
+			return instance.fetch(request)
+		})
+	},
+} satisfies ExportedHandler
+```
+
+驱动固定使用启动时的部署快照。`run` 可省略 `env`，传入不同的快照会失败。请求绑定由当前事件传给插件。把网络请求、随机数生成、定时器及管理版本号查询放到事件中。模块求值和失败清理共用平台的启动时限，此阶段不创建单插件启动或排空计时器。完成启动后的重启、更新和关闭使用配置的期限。见 [Cloudflare 模块启动时限](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)。
+
+### 在事件中启动应用
+
+启动需要 I/O、按插件设置启动时限、接入外部文档或切换部署变量时，在模块顶层调用一次 `createWorkerHost(application)`。首次事件在有效的 workerd I/O 上下文中启动应用。相同部署变量的并发请求共享这次启动，后续请求直接借用已经运行的插件。
 
 ```ts
 // application.ts 用 createWorkerHost(application) 导出 host，热更新时同步发布 market。
@@ -625,11 +651,13 @@ export default {
 
 `run` 的 `env` 只传影响装配的部署变量，包括节点声明映射的 Secret。驱动按键和值比较快照，顺序不影响复用。变量变化时，新事件等待新根通过启动验收，此前接纳的事件继续使用原根，最后一个事件结束后释放原根。新配置启动失败会返回错误，下一次调用可以重试。请求参数和用户身份属于业务调用。D1、R2、请求体等原生资源直接传给本次借用的插件方法。Cloudflare 更新 bindings 时可能继续使用原 isolate。 [Market 的部署投影](https://github.com/PluxelJS/pluxel/blob/5acd5b22dbe62cf96b50421fa37f95f507d5ce02/projects/plugin-market/src/bindings.ts) · [Cloudflare bindings 更新语义](https://developers.cloudflare.com/workers/runtime-apis/bindings/#making-changes-to-bindings)
 
-`ctx` 提供原生 `waitUntil`，维持首次启动和事件收尾的执行时间。当平台触发传入的 `request.signal` 时，驱动取消本次等待并通知 SDK 作用域，业务方法可将同一信号传给出站 I/O。共享启动和其他请求独立结算。并发冷启动依赖 `handle_cross_request_promise_resolution`，在 2024-10-14 起的 compatibility date 默认开启。HTTP 断连后仍受平台的 `waitUntil` 时限约束。 [Promise 上下文](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#handle-cross-request-promise-resolution-correctly) · [执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil) · [入站取消信号](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests)
+### 事件作用域和资源释放
+
+`ctx` 提供原生 `waitUntil`，维持事件内启动和事件收尾的执行时间。当平台触发传入的 `request.signal` 时，驱动取消本次等待并通知 SDK 作用域，业务方法可将同一信号传给出站 I/O。共享启动和其他请求独立结算。并发冷启动依赖 `handle_cross_request_promise_resolution`，在 2024-10-14 起的 compatibility date 默认开启。HTTP 断连后仍受平台的 `waitUntil` 时限约束。 [Promise 上下文](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#handle-cross-request-promise-resolution-correctly) · [执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil) · [入站取消信号](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#enable-requestsignal-for-incoming-requests)
 
 JSON 和可直接转交的原生响应在回调结束时释放作用域。如果响应流在后续 `pull` 中还要调用插件，在事件参数中加 `responseBody: 'scope'` 并传入 `request.signal`。驱动在接纳事件时固定响应体模式和 signal 引用。作用域保持到流读完、出错或取消，原 signal 仍可随时触发取消。 [流与并发回归](https://github.com/PluxelJS/pluxel/blob/5acd5b22dbe62cf96b50421fa37f95f507d5ce02/packages/host/tests/cloudflare/runtime.test.ts)
 
-本地开发时，插件实现的 Vite 接受边界调用 `worker.updateCatalog(({ env }) => selectPlugins(env), { onGraphCommitted })`。选择函数收到当前已验收根的部署变量，在提交回调中同步发布新的插件引用。驱动等待已接纳的事件和依赖插件的响应体结算，将更新应用到同一个 Host，再放行新事件。首次请求之前接到更新时只发布引用，首次启动读取更新后的声明。服务或应用装配变化走入口重载，开发入口用 `await closeOnHotReload(import.meta.hot, worker)` 在模块替换时排空旧根。`updateCatalog` 和 `close` 均由事件回调之外的所有者调用。示例见框架仓库的 `projects/plugin-market/src/application.ts`。
+本地开发时，插件实现的 Vite 接受边界调用 `worker.updateCatalog(({ env }) => selectPlugins(env), { onGraphCommitted })`。选择函数收到当前已验收根的部署变量，在提交回调中同步发布新的插件引用。驱动等待已接纳的事件和依赖插件的响应体结算，将更新应用到同一个 Host，再放行新事件。`createWorkerHost` 在根启动前接到更新时只发布引用，首次启动读取更新后的声明。服务或应用装配变化走入口重载，开发入口用 `await closeOnHotReload(import.meta.hot, worker)` 在模块替换时排空旧根。`updateCatalog` 和 `close` 均由事件回调之外的所有者调用。示例见框架仓库的 `projects/plugin-market/src/application.ts`。
 
 默认内存文档在同一个根上跨请求保留。需要跨根恢复时，可用 `createWorkerHost(application, { documents })` 接入持久文档适配器。请求结束时 Host 排空已接纳的插件状态写入，流式响应在流结束、出错或取消时排空。Worker 使用平台 Fetch、部署 Vault 和应用配置的 LogTape 输出。常驻服务的传输函数应在调用时取得可用的 binding。Worker 入口拒绝托管 LogTape、ZenFS 和 Node 代理配置。插件调用 `ctx.fs()` 会得到 `ENOTSUP`。 [Worker 持久文档](./runtime-portability.md#cloudflare-持久文档)
 

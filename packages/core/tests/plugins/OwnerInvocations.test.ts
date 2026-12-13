@@ -1,10 +1,7 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { BasePlugin, Plugin, withCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { createOwnerContext } from '../../src/context/context-factory'
-import {
-	closeOwnerInvocations,
-	enterOwnerInvocation,
-	ownerInvocationLifetime,
-} from '../../src/internal'
+import { closeOwnerInvocations, ownerInvocationLifetime } from '../../src/internal'
 import { describe, expect, it } from 'vitest'
 
 const ownerDrainOrder: string[] = []

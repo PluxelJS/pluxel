@@ -182,7 +182,11 @@ export function releaseOwnerInvocation(admission: OwnerInvocationAdmission): voi
 	admission.release()
 }
 
-/** @internal Enter one owner generation call boundary. */
+/**
+ * Admit work for the lifetime of this owner generation. A stopped owner or
+ * cancelled caller rejects admission synchronously. Forward the lease signal to
+ * the work and dispose in a finally block so owner shutdown can finish draining.
+ */
 export function enterOwnerInvocation(
 	owner: Context,
 	callSignal?: AbortSignal,

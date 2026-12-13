@@ -22,7 +22,9 @@ Host 拥有服务安装、应用启动、catalog、运行意图和资源关闭�
 
 `@pluxel/host/application` 提供 `definePortableApplication(({ env }) => …)` 和服务安装函数。工厂为每个根返回插件、服务与完整的 `coreConfig`。直接启动的输入是部署变量与已解析的 Vault 记录。每个根用冻结的部署变量选择插件和服务，完成 catalog、fork 和服务依赖校验。`@pluxel/host` 的 Node 入口提供 `defineHostApplication`，其工厂参数为 `HostStartupContext`，可直接读取启动路径、模式和部署信息。Node 托管加载器另外解析动态来源、文件与环境绑定。Node 的 `startHost(application, inputs?)` 和嵌入式的 `startEmbeddedHost(application, inputs?)` 返回已验收的根，调用方持有并关闭它。三端共用准备、启动验收和发布钩子。默认验收只在失败时投影完整状态，自定义 `acceptStartup` 始终收到完整快照。 [应用工厂](../packages/host/src/application.ts) · [直接启动](../packages/host/src/embedded-application.ts) · [启动判定](../packages/host/src/application-start.ts)
 
-Cloudflare 在模块作用域创建 `createWorkerHost(application)`。首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime.test.ts)
+Cloudflare 的两个入口共用 `startApplicationRoot` 和事件驱动。`await startWorkerHost(application, { env })` 在模块求值期间启动固定内存根。平台在此期间持有执行期限，覆盖验收和失败回滚。驱动发布前恢复本根的生命周期计时，其他根始终按各自策略执行。配置和策略存储首次读取管理版本号时才创建随机命名空间。初始文档采用和文件观察跳过管理回执构造。
+
+`createWorkerHost(application)` 在首个事件进入 `worker.run({ env, ctx }, callback)` 时启动根，当前事件通过 `ctx.waitUntil` 持有冷启动任务。相同部署变量的并发事件等待同一次启动，后续事件复用已启动的根、服务和插件。部署变量按字符串键值比较。新快照启动成功后接替原根，已接纳的旧事件结算后再关闭原根。新快照启动失败会使等待它的事件失败，下次同配置事件可以重试。平台回收 isolate 后由下一实例重新启动。 [Worker 驱动](../packages/host/src/cloudflare.ts) · [workerd 回归](../packages/host/tests/cloudflare/runtime-and-state.test.ts)
 
 每次 `run` 建立独立的 SDK scope，持有本次取消信号、插件借用和 effects。原生 Request、事件 bindings 和请求产生的流由 handler 显式传入业务方法。默认在回调结束时释放 scope。依赖插件的响应体以 `responseBody: 'scope'` 和请求 signal 把借用延长到读完、取消或异常。其他事件继续使用常驻根。HTTP 响应完成或客户端断连后，平台为同次事件的全部 `waitUntil` 工作合计最多保留 30 秒。 [Market HTTP 与 Cron](../projects/plugin-market/src/worker.ts) · [Workers 执行上下文](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil)
 

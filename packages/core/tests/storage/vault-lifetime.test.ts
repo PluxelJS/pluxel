@@ -1,4 +1,5 @@
-import { requireFs, requireVaultHost, enterOwnerInvocation } from '@pluxel/core/internal'
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
+import { requireFs, requireVaultHost } from '@pluxel/core/internal'
 import { BasePlugin, Plugin, type Context } from '@pluxel/core'
 import { plugin, createHost } from '@pluxel/host'
 import { afterEach, expect, it, vi } from 'vitest'

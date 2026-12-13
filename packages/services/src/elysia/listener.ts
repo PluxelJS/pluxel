@@ -6,7 +6,7 @@ import { serve } from 'srvx/node'
 import type { ServerOptions } from 'srvx'
 import { dispatchElysiaRequest } from './dispatch'
 import type { PluginHost } from '@pluxel/host'
-import { enterOwnerInvocation, type OwnerInvocationLease } from '@pluxel/core/host'
+import { enterOwnerInvocation, type OwnerInvocationLease } from '@pluxel/core/invocation'
 import { ElysiaRuntime } from './runtime'
 import { NodeElysiaApplicationCarrier } from './node'
 

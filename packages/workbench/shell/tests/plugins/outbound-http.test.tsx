@@ -110,6 +110,7 @@ async function waitFor<T>(fn: () => T | Promise<T>, timeout = 2_000): Promise<T>
 	}
 }
 
+// Each transition keeps its own 2s deadline. Allow the whole navigation and save sequence to finish under parallel CI load.
 it('reconciles activity with the log stream and opens the exact node settings', async () => {
 	prepareReactDom()
 	vi.stubGlobal('scrollTo', vi.fn())
@@ -377,4 +378,4 @@ it('reconciles activity with the log stream and opens the exact node settings', 
 		container.remove()
 		vi.unstubAllGlobals()
 	}
-})
+}, 15_000)

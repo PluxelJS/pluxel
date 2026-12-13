@@ -11,17 +11,17 @@ export default defineHostApplication(() => ({ plugins: [plugin(MyPlugin, { autoS
 
 用 `startNode`、`stopNode` 控制本次运行，用 `host.config` 读取和修改节点配置。 [内置插件启停示例](../../docs/host/fixed-plugins.md) · [Host 配置](../../docs/host/configuration.md)
 
-| 入口                     | 用途                                                                                                                              |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| 根入口                   | Node 用 `startHost(application, inputs?)` 启动 `defineHostApplication` 声明，用 `runHostApplication(entry, options)` 加载托管入口 |
-| `/application`           | 跨运行时用 `definePortableApplication(({ env }) => …)` 和 `portablePlugin()` 选择插件和服务，声明服务安装                         |
-| `/embedded`              | `startEmbeddedHost(application, inputs?)` 由应用启动和关闭 Host，供页面、Worker、LLRT 和 RN 使用，支持 ZenFS 挂载                 |
-| `/cloudflare`            | `createWorkerHost(application)` 在 isolate 内复用 Host，`worker.run(event, callback)` 借给当前事件                                |
-| `@pluxel/agent-sdk/host` | Script 类型与借用 Host 的 `createScriptScope`。[Agent SDK](../../docs/development/agent-sdk.md)                                   |
-| `/sources`               | `PluginSource`、producer 检查 `requirePluginSource()` 和 consumption policy                                                       |
-| `/config-yaml`           | 规范 YAML 部署文档读写（`parseConfigYaml` / `stringifyConfigYaml`）与原生类型标签                                                 |
-| `/script-control`        | 外部控制客户端与脚本控制目标契约类型                                                                                              |
-| `/internal/protocol`     | 框架共享的无 IO 执行和更新协议                                                                                                    |
+| 入口                     | 用途                                                                                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 根入口                   | Node 用 `startHost(application, inputs?)` 启动 `defineHostApplication` 声明，用 `runHostApplication(entry, options)` 加载托管入口                        |
+| `/application`           | 跨运行时用 `definePortableApplication(({ env }) => …)` 和 `portablePlugin()` 选择插件和服务，声明服务安装                                                |
+| `/embedded`              | `startEmbeddedHost(application, inputs?)` 由应用启动和关闭 Host，供页面、Worker、LLRT 和 RN 使用，支持 ZenFS 挂载                                        |
+| `/cloudflare`            | `await startWorkerHost(application)` 在模块求值时启动固定应用，`createWorkerHost(application)` 在首次事件中启动。用 `worker.run(event, callback)` 借用根 |
+| `@pluxel/agent-sdk/host` | Script 类型与借用 Host 的 `createScriptScope`。[Agent SDK](../../docs/development/agent-sdk.md)                                                          |
+| `/sources`               | `PluginSource`、producer 检查 `requirePluginSource()` 和 consumption policy                                                                              |
+| `/config-yaml`           | 规范 YAML 部署文档读写（`parseConfigYaml` / `stringifyConfigYaml`）与原生类型标签                                                                        |
+| `/script-control`        | 外部控制客户端与脚本控制目标契约类型                                                                                                                     |
+| `/internal/protocol`     | 框架共享的无 IO 执行和更新协议                                                                                                                           |
 
 从旧版本升级时，把 `@pluxel/host/browser` 的导入路径改为 `@pluxel/host/embedded`。把启动参数中的 `coreConfig` 移入应用工厂的返回值。旧的顶层 `inputMode` 分别迁移到 `config.mode` 和 `policy.mode`。
 

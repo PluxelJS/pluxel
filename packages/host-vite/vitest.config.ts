@@ -3,7 +3,7 @@ import { definePluxelVitestConfig } from '@pluxel/test/vitest'
 
 const BASE_EXCLUDE = ['node_modules/**', 'dist/**', '**/*.d.ts', '.*/**']
 
-// Integration suites own real Vite servers, polling watchers, TS7 checks, or CLI subprocesses.
+// Integration suites own real Vite servers, filesystem watchers, TS7 checks, or CLI subprocesses.
 const INTEGRATION_TESTS = [
 	'tests/hmr-control.test.ts',
 	'tests/control.test.ts',

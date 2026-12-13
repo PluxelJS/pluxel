@@ -245,7 +245,8 @@ export async function lintWorkspace(
 			const packageJsonPath = resolve(dir, 'package.json')
 			const pkg =
 				dir === workspace.root ? workspace.manifest : readRawManifest(packageJsonPath).data
-			const plugin = hasExportCondition(pkg.exports, '@pluxel/hmr')
+			const applicationHost = Object.hasOwn(pkg.dependencies ?? {}, '@pluxel/host')
+			const plugin = !applicationHost && hasExportCondition(pkg.exports, '@pluxel/hmr')
 			if (plugin) {
 				if (scope === 'applications') continue
 			} else {

@@ -5,7 +5,7 @@ import {
 	InputBindingError,
 } from '@pluxel/host/application'
 
-import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 import { RequestConsumer } from './consumer'
 import { ExtraProvider, RequestProvider } from './provider'
 
@@ -52,6 +52,19 @@ const application = definePortableApplication(() => ({
 	},
 }))
 const worker = createWorkerHost(application)
+
+let launches = 0
+const fixed = await startWorkerHost(
+	definePortableApplication(({ env }) => ({
+		plugins: [portablePlugin(ExtraProvider, { autoStart: env.FEATURE === 'on' })],
+		acceptStartup: ({ status }) => status.summary.running === 1,
+		launch() {
+			launches++
+		},
+	})),
+	{ env: { FEATURE: 'on' } },
+)
+const moduleLaunches = launches
 
 function load(request: Request, env: Env, ctx: WorkerContext, id: string) {
 	// Select fixed test deployment inputs without copying native event bindings into a root.
@@ -156,6 +169,24 @@ function stream(request: Request, bindings: Env, ctx: WorkerContext, id: string)
 export default {
 	async fetch(request: Request, env: Env, ctx: WorkerContext) {
 		const id = new URL(request.url).pathname.slice(1)
+		if (id === 'fixed') {
+			return fixed.run({ ctx }, async (sdk) => {
+				const { instance } = await sdk.plugin(ExtraProvider.nodeAddress()).instance()
+				const config = await sdk.deployment.status()
+				const policy = await sdk.policy.get()
+				return Response.json({
+					moduleLaunches,
+					launches,
+					value: await instance.read(),
+					configRevision: config.managedRevision,
+					policyRevision: policy.managedRevision,
+				})
+			})
+		}
+		if (id === 'fixed-close') {
+			await fixed.close()
+			return new Response(null, { status: 204 })
+		}
 		if (id === 'settled') return Response.json(settled)
 		if (id === 'admission') return Response.json(thirdFetchStarted)
 		if (id === 'update') {

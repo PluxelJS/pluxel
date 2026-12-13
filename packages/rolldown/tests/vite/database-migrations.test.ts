@@ -5,6 +5,7 @@ import { createFixture } from 'fs-fixture'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
 import { databaseMigrationsPlugin } from '../../src/database/vite-plugin.ts'
+import { pluxelVite } from '../../src/vite/pluxel.ts'
 
 const declaration = `import { definePgDatabase as defineSchema } from '@pluxel/services/pg'
 export const database = defineSchema({ schema: {} }, /* trailing comma */)
@@ -45,6 +46,29 @@ async function sourceServer(root: string) {
 		plugins: [databaseMigrationsPlugin({ root })],
 	})
 }
+
+it('keeps generated arguments out of the source captured by Vite semantics', async () => {
+	await using fixture = await sourceFixture({ 'src/database.ts': declaration })
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true },
+		plugins: pluxelVite({ database: true, environments: ['ssr'] }),
+	})
+	try {
+		const { ssr } = server.environments
+		const transforms = ssr.plugins.map((plugin) => plugin.name)
+		expect(transforms).toContain('pluxel:semantics')
+		expect(transforms.indexOf('pluxel:database-migrations')).toBeGreaterThan(
+			transforms.indexOf('pluxel:semantics'),
+		)
+		const transformed = await ssr.transformRequest(fixture.getPath('src/database.ts'))
+		expect(transformed?.code).toContain(createHash('sha256').update(sql).digest('hex'))
+	} finally {
+		await server.close()
+	}
+})
 
 it.each(['postgresql', 'sqlite'] as const)(
 	'updates the %s artifact when its migration SQL changes',

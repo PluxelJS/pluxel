@@ -159,6 +159,7 @@ describe('Cloudflare workerd runtime and state (shared Miniflare)', () => {
 							type: 'fetcher',
 							async handler(request) {
 								const { hostname, pathname } = new URL(request.url)
+								if (hostname === 'module.test') return new WorkerResponse('event fetch')
 								if (hostname === 'coordination.test') {
 									const enter = barriers[pathname]
 									if (!enter) throw new Error('Unknown fixture barrier ' + pathname)
@@ -217,6 +218,24 @@ describe('Cloudflare workerd runtime and state (shared Miniflare)', () => {
 		releaseFirstFetch.resolve()
 		releaseVault.resolve()
 		await miniflare?.dispose()
+	})
+
+	it('starts a fixed plugin at module evaluation and lazily issues stable revisions inside workerd events', async () => {
+		const read = async () => {
+			const reply = await miniflare.dispatchFetch('http://worker.test/fixed')
+			return reply.json()
+		}
+		const first = await read()
+		expect(first).toEqual({
+			moduleLaunches: 1,
+			launches: 1,
+			value: 'event fetch',
+			configRevision: expect.stringMatching(/^config:.+:0$/),
+			policyRevision: expect.stringMatching(/^.+:policy:0$/),
+		})
+		await expect(read()).resolves.toEqual(first)
+		const closed = await miniflare.dispatchFetch('http://worker.test/fixed-close')
+		expect(closed.status).toBe(204)
 	})
 
 	it('reuses the isolate Host and isolates concurrent event IO, cancellation and response streams in workerd', async () => {

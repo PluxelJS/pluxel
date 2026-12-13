@@ -127,8 +127,6 @@ export function createScriptScope(
 ): ScriptScope {
 	const { ctx, signal } = options
 	const coordinator = requirePluginHostCoordinator(ctx)
-	const state = requireHostPolicyStore(ctx)
-	const policy = createHostPolicy(ctx, state)
 	const controller = new AbortController()
 	const pending = new Set<Promise<unknown>>()
 	const originals = new WeakMap<object, object>()
@@ -284,36 +282,6 @@ export function createScriptScope(
 		runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
 		recentUpdate: readHostRecentUpdates(ctx),
 	})
-	const logOptions = (input?: LogReadOptions): LogReadOptions | undefined => {
-		if (input === undefined) return undefined
-		const { filter, ...readOptions } = input
-		if (filter === undefined) return readOptions
-		const { plugin, ...fields } = filter
-		return {
-			...readOptions,
-			filter: {
-				...fields,
-				...(plugin === undefined ? {} : { plugin: normalizePluginTarget(plugin).node }),
-			},
-		}
-	}
-	const logging = (): RuntimeLogging => {
-		const installed = ctx.logging
-		if (installed === undefined)
-			throw new ScriptError({
-				code: 'logging_unavailable',
-				message:
-					'This Host has no logging runtime. Configure coreConfig.logtape with a history sink to read logs.',
-			})
-		return installed
-	}
-	const assertReadOptions = (input?: Pick<LogReadOptions, 'limit'>) => {
-		if (
-			input?.limit !== undefined &&
-			(!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 10000)
-		)
-			throw new RangeError('Log read limit must be an integer from 1 to 10000')
-	}
 	const ownedEffects: EffectsScope[] = []
 	const contextValues = new WeakMap<Context, WeakMap<object, object>>()
 	const contexts = new WeakMap<Context, Context>()
@@ -514,19 +482,35 @@ export function createScriptScope(
 	const select = (selected: ReturnType<typeof normalizePluginTarget>): unknown => {
 		assertOpen()
 		const { address, node, descriptor, implementation } = selected
-		const assertImplementation = (catalog: PluginCatalogSnapshot) => {
-			if (!implementation) return
+		const requireEntry = (catalog: PluginCatalogSnapshot) => {
 			const entry = pluginCatalogEntry(catalog, node.definition)
 			if (!entry)
 				throw new ScriptExecutionError(
 					'target_unavailable',
 					'Plugin definition is absent from the current catalog',
 				)
-			if (entry.candidate.implementation !== implementation)
+			if (implementation && entry.candidate.implementation !== implementation)
 				throw new ScriptExecutionError(
 					'stale_target',
 					'Plugin constructor was replaced; import the current implementation',
 				)
+			return entry
+		}
+		const running = (catalog: PluginCatalogSnapshot, access: 'instance' | 'context') => {
+			assertOpen()
+			const entry = requireEntry(catalog)
+			if (descriptor && access === 'instance')
+				assertPluginControlContract(entry, 'instance', descriptor.contracts.instance)
+			const instance = requirePluginService(ctx).getInstance(node)
+			if (!instance)
+				throw new ScriptExecutionError('plugin_not_running', 'Plugin node is not running')
+			const owner = getPluginGenerationContext(instance)
+			if (requirePluginGenerationInfo(owner).implementation !== entry.candidate.implementation)
+				throw new ScriptExecutionError(
+					'stale_target',
+					'Running Plugin generation differs from the committed candidate',
+				)
+			return { owner, instance }
 		}
 		const lifecycle = (action: 'start' | 'stop' | 'restart') =>
 			queued(async () => {
@@ -535,7 +519,7 @@ export function createScriptScope(
 					? await coordinator.runExclusive(
 							reason,
 							async (session) => {
-								session.readCommitted(({ catalog }) => assertImplementation(catalog))
+								session.readCommitted(({ catalog }) => requireEntry(catalog))
 								return session.update(pluginLifecycleUpdate(action, node, reason))
 							},
 							admission,
@@ -548,129 +532,111 @@ export function createScriptScope(
 				? () =>
 						queued(() => {
 							return coordinator.readCommittedState(({ catalog }) => {
-								assertOpen()
-								assertImplementation(catalog)
-								const entry = pluginCatalogEntry(catalog, node.definition)
-								if (!entry)
-									throw new ScriptExecutionError(
-										'target_unavailable',
-										'Plugin definition is absent from the current catalog',
-									)
-								if (descriptor)
-									assertPluginControlContract(entry, 'instance', descriptor.contracts.instance)
-								const instance = requirePluginService(ctx).getInstance(node)
-								if (!instance)
-									throw new ScriptExecutionError('plugin_not_running', 'Plugin node is not running')
-								if (
-									requirePluginGenerationInfo(getPluginGenerationContext(instance))
-										.implementation !== entry.candidate.implementation
-								)
-									throw new ScriptExecutionError(
-										'stale_target',
-										'Running Plugin generation differs from the committed candidate',
-									)
-								const view = borrow(getPluginGenerationContext(instance), instance)
+								const { owner, instance } = running(catalog, 'instance')
+								const view = borrow(owner, instance)
 								// Wrap before returning through any promise: a Plugin's own
 								// `then` member is a business member, never an await protocol.
 								return Object.freeze({ instance: view })
 							}, admission)
 						}, instanceError)
 				: undefined
-		const config = Object.freeze({
-			apply: (expectedDesiredRevision: number) =>
-				queued(
-					async () =>
-						scriptConfigSnapshot(
-							projectPluginConfigResult(
-								ctx,
-								await pluginConfigApply(
+		let config: ReturnType<typeof createConfig> | undefined
+		const createConfig = () =>
+			Object.freeze({
+				apply: (expectedDesiredRevision: number) =>
+					queued(
+						async () =>
+							scriptConfigSnapshot(
+								projectPluginConfigResult(
 									ctx,
-									node,
-									expectedDesiredRevision,
-									admission,
-									implementation ?? descriptor?.contracts.config,
+									await pluginConfigApply(
+										ctx,
+										node,
+										expectedDesiredRevision,
+										admission,
+										implementation ?? descriptor?.contracts.config,
+									),
 								),
 							),
-						),
-					controlError,
-				),
-			get: () =>
-				queued(
-					async () =>
-						scriptConfigSnapshot(
-							projectPluginConfigResult(
-								ctx,
-								await pluginConfigGet(
+						controlError,
+					),
+				get: () =>
+					queued(
+						async () =>
+							scriptConfigSnapshot(
+								projectPluginConfigResult(
 									ctx,
-									node,
-									admission,
-									implementation ?? descriptor?.contracts.config,
+									await pluginConfigGet(
+										ctx,
+										node,
+										admission,
+										implementation ?? descriptor?.contracts.config,
+									),
 								),
 							),
-						),
-					controlError,
-				),
-			validate: (change: PluginConfigChange) =>
-				queued(
-					async () =>
-						scriptConfigSnapshot(
-							projectPluginConfigResult(
-								ctx,
-								await pluginConfigValidate(
+						controlError,
+					),
+				validate: (change: PluginConfigChange) =>
+					queued(
+						async () =>
+							scriptConfigSnapshot(
+								projectPluginConfigResult(
 									ctx,
-									node,
-									change,
-									admission,
-									implementation ?? descriptor?.contracts.config,
+									await pluginConfigValidate(
+										ctx,
+										node,
+										change,
+										admission,
+										implementation ?? descriptor?.contracts.config,
+									),
 								),
 							),
-						),
-					controlError,
-				),
-			patch: (change: PluginConfigChange, input?: HostOperationOptions) =>
-				queued(
-					async () =>
-						scriptConfigSnapshot(
-							projectPluginConfigResult(
-								ctx,
-								await pluginConfigPatch(
+						controlError,
+					),
+				patch: (change: PluginConfigChange, input?: HostOperationOptions) =>
+					queued(
+						async () =>
+							scriptConfigSnapshot(
+								projectPluginConfigResult(
 									ctx,
-									node,
-									change,
-									mutationOptions(input),
-									implementation ?? descriptor?.contracts.config,
+									await pluginConfigPatch(
+										ctx,
+										node,
+										change,
+										mutationOptions(input),
+										implementation ?? descriptor?.contracts.config,
+									),
 								),
 							),
-						),
-					controlError,
-					input?.signal,
-				),
-			reset: (paths?: readonly (readonly string[])[], input?: HostOperationOptions) =>
-				queued(
-					async () =>
-						scriptConfigSnapshot(
-							projectPluginConfigResult(
-								ctx,
-								await pluginConfigReset(
+						controlError,
+						input?.signal,
+					),
+				reset: (paths?: readonly (readonly string[])[], input?: HostOperationOptions) =>
+					queued(
+						async () =>
+							scriptConfigSnapshot(
+								projectPluginConfigResult(
 									ctx,
-									node,
-									paths,
-									mutationOptions(input),
-									implementation ?? descriptor?.contracts.config,
+									await pluginConfigReset(
+										ctx,
+										node,
+										paths,
+										mutationOptions(input),
+										implementation ?? descriptor?.contracts.config,
+									),
 								),
 							),
-						),
-					controlError,
-					input?.signal,
-				),
-		})
+						controlError,
+						input?.signal,
+					),
+			})
 		return Object.freeze({
 			address,
 			status: () =>
 				queued(
 					() =>
 						coordinator.readCommitted((view) => {
-							assertImplementation(view.catalog)
+							if (implementation) requireEntry(view.catalog)
 							return hostPluginStatusFromView(statusView(view), node)
 						}, admission),
 					targetError,
@@ -679,24 +645,7 @@ export function createScriptScope(
 				queued(
 					() =>
 						coordinator.readCommittedState(({ catalog }) => {
-							assertImplementation(catalog)
-							const entry = pluginCatalogEntry(catalog, node.definition)
-							if (!entry)
-								throw new ScriptExecutionError(
-									'target_unavailable',
-									'Plugin definition is absent from the current catalog',
-								)
-							const instance = requirePluginService(ctx).getInstance(node)
-							if (!instance)
-								throw new ScriptExecutionError('plugin_not_running', 'Plugin node is not running')
-							const owner = getPluginGenerationContext(instance)
-							if (
-								requirePluginGenerationInfo(owner).implementation !== entry.candidate.implementation
-							)
-								throw new ScriptExecutionError(
-									'stale_target',
-									'Running generation differs from the committed candidate',
-								)
+							const { owner } = running(catalog, 'context')
 							return contextView(owner as unknown as PluginContext)
 						}, admission),
 					instanceError,
@@ -713,7 +662,9 @@ export function createScriptScope(
 							'Instance access requires an original address from a generated provider or current Plugin class',
 						)
 					}, instanceError)),
-			config,
+			get config() {
+				return (config ??= createConfig())
+			},
 		})
 	}
 	const plugin = <const T extends PluginNodeAddress>(target: T): ScriptPlugin<T> => {
@@ -722,181 +673,239 @@ export function createScriptScope(
 		// runtime snapshot; no generic inference is repeated by bound operations.
 		return select(normalizePluginTarget(target)) as ScriptPlugin<T>
 	}
+	// Worker events usually borrow one instance. Build the management API only on first access.
+	type Controls = Omit<ScriptSdk, 'ctx' | 'plugin'>
+	let controls: Controls | undefined
+	const createControls = (): Controls => {
+		const policy = createHostPolicy(ctx, requireHostPolicyStore(ctx))
+		const logOptions = (input?: LogReadOptions): LogReadOptions | undefined => {
+			if (input === undefined) return undefined
+			const { filter, ...readOptions } = input
+			if (filter === undefined) return readOptions
+			const { plugin: target, ...fields } = filter
+			return {
+				...readOptions,
+				filter: {
+					...fields,
+					...(target === undefined ? {} : { plugin: normalizePluginTarget(target).node }),
+				},
+			}
+		}
+		const logging = (): RuntimeLogging => {
+			const installed = ctx.logging
+			if (installed === undefined)
+				throw new ScriptError({
+					code: 'logging_unavailable',
+					message:
+						'This Host has no logging runtime. Configure coreConfig.logtape with a history sink to read logs.',
+				})
+			return installed
+		}
+		const assertReadOptions = (input?: Pick<LogReadOptions, 'limit'>) => {
+			if (
+				input?.limit !== undefined &&
+				(!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 10000)
+			)
+				throw new RangeError('Log read limit must be an integer from 1 to 10000')
+		}
+
+		return {
+			plugins: Object.freeze({
+				list: (input?: ScriptPluginListOptions) => {
+					let query: ReturnType<typeof captureScriptPluginListOptions> | undefined
+					let queryError: unknown
+					try {
+						query = captureScriptPluginListOptions(input)
+					} catch (error) {
+						queryError = error
+					}
+					return queued(() => {
+						// Keep invalid-input rejection in the same tracked operation and
+						// preserve closed-scope admission without retaining caller objects.
+						if (!query) throw queryError
+						const captured = query
+						return coordinator.readCommitted(
+							(view) =>
+								scriptPluginList(
+									coordinator,
+									{
+										...statusView(view),
+										policyRevision: view.graphPolicy.revision,
+										appliedNodes: view.applied.nodes,
+									},
+									captured,
+								),
+							admission,
+						)
+					}, runError)
+				},
+			}),
+			deployment: Object.freeze({
+				status: (owner?: PluginNodeAddress) => run(() => readHostConfigState(ctx, owner), runError),
+				previewPendingDeployment: () =>
+					queued(() => previewPendingDeployment(ctx, admission), runError),
+				reload: (expectedRevision: string, reloadOptions?: Pick<HostOperationOptions, 'signal'>) =>
+					queued(
+						async () => {
+							if (
+								typeof expectedRevision !== 'string' ||
+								!expectedRevision ||
+								expectedRevision.length > 512
+							)
+								throw new TypeError('A deployment preview revision is required')
+							const result = await reloadSavedConfig(
+								ctx,
+								() => coordinator.catalogSnapshot(),
+								'adopt',
+								{
+									expectedRevision,
+									...mutationOptions(reloadOptions),
+								},
+							)
+							return projectDeploymentReload(ctx, result)
+						},
+						(error) => describeDeploymentReloadFailure(ctx, error) ?? runError(error),
+						reloadOptions?.signal,
+					),
+			}),
+			vault: Object.freeze({
+				provision: (change: VaultProvisionChange, provisionOptions?: VaultOperationOptions) =>
+					run(
+						() => requireVaultHost(ctx).admin.provision(change, mutationOptions(provisionOptions)),
+						(error) =>
+							error instanceof VaultError
+								? { code: 'vault_provision_failed', vaultCode: error.code, message: error.message }
+								: runError(error),
+						provisionOptions?.signal,
+					),
+			}),
+			policy: Object.freeze({
+				get: () =>
+					queued(
+						async () =>
+							scriptPolicySnapshot(projectHostPolicyResult(ctx, await policy.get(admission))),
+						runError,
+					),
+				validate: (values: HostPolicyPatch) =>
+					queued(
+						async () =>
+							scriptPolicySnapshot(
+								projectHostPolicyResult(ctx, await policy.validate(values, admission)),
+							),
+						runError,
+					),
+				patch: (values: HostPolicyPatch, input?: HostOperationOptions) =>
+					queued(
+						async () =>
+							scriptPolicySnapshot(
+								projectHostPolicyResult(ctx, await policy.patch(values, mutationOptions(input))),
+							),
+						runError,
+						input?.signal,
+					),
+				reset: (keys?: readonly HostPolicyResetTarget[], input?: HostOperationOptions) =>
+					queued(
+						async () =>
+							scriptPolicySnapshot(
+								projectHostPolicyResult(ctx, await policy.reset(keys, mutationOptions(input))),
+							),
+						runError,
+						input?.signal,
+					),
+			}),
+			updates: Object.freeze({
+				latest: () => run(() => readHostRecentUpdates(ctx)?.latestUpdate?.() ?? null, runError),
+			}),
+			logs: Object.freeze({
+				streams: () =>
+					run(() => {
+						const manager = logging()
+						for (const stream of manager.resolved.streams) markLogs(manager, stream.streamId)
+						manager.flushStores()
+						return {
+							rootId: manager.resolved.root.id,
+							streams: manager.stores.list().map((store) => store.meta()),
+						}
+					}, runError),
+				mark: (streamId = 'default') =>
+					run(() => {
+						const manager = logging()
+						if (
+							!manager.stores.get(streamId) &&
+							!manager.resolved.streams.some((stream) => stream.streamId === streamId)
+						)
+							throw new ScriptError({
+								code: 'store_unavailable',
+								message: `No history store is configured for stream ${streamId}`,
+							})
+						return markLogs(manager, streamId)
+					}, runError),
+				read: (cursor: LogCursor, input?: LogReadOptions) =>
+					run(() => {
+						assertReadOptions(input)
+						return scriptLogSnapshot(readLogs(logging(), cursor, logOptions(input)))
+					}, runError),
+				wait: (cursor: LogCursor, input: LogReadOptions & Readonly<{ timeoutMs: number }>) =>
+					run(async () => {
+						assertReadOptions(input)
+						if (
+							!Number.isSafeInteger(input.timeoutMs) ||
+							input.timeoutMs < 1 ||
+							input.timeoutMs > 300000
+						)
+							throw new RangeError('Log wait timeoutMs must be an integer from 1 to 300000')
+						const manager = logging()
+						const timeout = new AbortController()
+						const expired = new Error('Log wait deadline reached')
+						const timer = setTimeout(() => timeout.abort(expired), input.timeoutMs)
+						try {
+							return scriptLogSnapshot(
+								await waitForLogs(manager, cursor, {
+									...logOptions(input),
+									signal: AbortSignal.any([controller.signal, timeout.signal]),
+								}),
+							)
+						} catch (error) {
+							if (timeout.signal.aborted && !controller.signal.aborted && error === expired)
+								return scriptLogSnapshot(readLogs(manager, cursor, logOptions(input)))
+							throw error
+						} finally {
+							clearTimeout(timer)
+						}
+					}, runError),
+			}),
+		}
+	}
 	const sdk = Object.freeze({
 		get ctx() {
 			assertOpen()
 			return contextView(ctx)
 		},
 		plugin,
-		plugins: Object.freeze({
-			list: (input?: ScriptPluginListOptions) => {
-				let query: ReturnType<typeof captureScriptPluginListOptions> | undefined
-				let queryError: unknown
-				try {
-					query = captureScriptPluginListOptions(input)
-				} catch (error) {
-					queryError = error
-				}
-				return queued(() => {
-					// Keep invalid-input rejection in the same tracked operation and
-					// preserve closed-scope admission without retaining caller objects.
-					if (!query) throw queryError
-					const captured = query
-					return coordinator.readCommitted(
-						(view) =>
-							scriptPluginList(
-								coordinator,
-								{
-									...statusView(view),
-									policyRevision: view.graphPolicy.revision,
-									appliedNodes: view.applied.nodes,
-								},
-								captured,
-							),
-						admission,
-					)
-				}, runError)
-			},
-		}),
-		deployment: Object.freeze({
-			status: (owner?: PluginNodeAddress) => run(() => readHostConfigState(ctx, owner), runError),
-			previewPendingDeployment: () =>
-				queued(() => previewPendingDeployment(ctx, admission), runError),
-			reload: (expectedRevision: string, reloadOptions?: Pick<HostOperationOptions, 'signal'>) =>
-				queued(
-					async () => {
-						if (
-							typeof expectedRevision !== 'string' ||
-							!expectedRevision ||
-							expectedRevision.length > 512
-						)
-							throw new TypeError('A deployment preview revision is required')
-						const result = await reloadSavedConfig(
-							ctx,
-							() => coordinator.catalogSnapshot(),
-							'adopt',
-							{
-								expectedRevision,
-								...mutationOptions(reloadOptions),
-							},
-						)
-						return projectDeploymentReload(ctx, result)
-					},
-					(error) => describeDeploymentReloadFailure(ctx, error) ?? runError(error),
-					reloadOptions?.signal,
-				),
-		}),
-		vault: Object.freeze({
-			provision: (change: VaultProvisionChange, provisionOptions?: VaultOperationOptions) =>
-				run(
-					() => requireVaultHost(ctx).admin.provision(change, mutationOptions(provisionOptions)),
-					(error) =>
-						error instanceof VaultError
-							? { code: 'vault_provision_failed', vaultCode: error.code, message: error.message }
-							: runError(error),
-					provisionOptions?.signal,
-				),
-		}),
-		policy: Object.freeze({
-			get: () =>
-				queued(
-					async () =>
-						scriptPolicySnapshot(projectHostPolicyResult(ctx, await policy.get(admission))),
-					runError,
-				),
-			validate: (values: HostPolicyPatch) =>
-				queued(
-					async () =>
-						scriptPolicySnapshot(
-							projectHostPolicyResult(ctx, await policy.validate(values, admission)),
-						),
-					runError,
-				),
-			patch: (values: HostPolicyPatch, input?: HostOperationOptions) =>
-				queued(
-					async () =>
-						scriptPolicySnapshot(
-							projectHostPolicyResult(ctx, await policy.patch(values, mutationOptions(input))),
-						),
-					runError,
-					input?.signal,
-				),
-			reset: (keys?: readonly HostPolicyResetTarget[], input?: HostOperationOptions) =>
-				queued(
-					async () =>
-						scriptPolicySnapshot(
-							projectHostPolicyResult(ctx, await policy.reset(keys, mutationOptions(input))),
-						),
-					runError,
-					input?.signal,
-				),
-		}),
-		updates: Object.freeze({
-			latest: () => run(() => readHostRecentUpdates(ctx)?.latestUpdate?.() ?? null, runError),
-		}),
-		logs: Object.freeze({
-			streams: () =>
-				run(() => {
-					const manager = logging()
-					for (const stream of manager.resolved.streams) markLogs(manager, stream.streamId)
-					manager.flushStores()
-					return {
-						rootId: manager.resolved.root.id,
-						streams: manager.stores.list().map((store) => store.meta()),
-					}
-				}, runError),
-			mark: (streamId = 'default') =>
-				run(() => {
-					const manager = logging()
-					if (
-						!manager.stores.get(streamId) &&
-						!manager.resolved.streams.some((stream) => stream.streamId === streamId)
-					)
-						throw new ScriptError({
-							code: 'store_unavailable',
-							message: `No history store is configured for stream ${streamId}`,
-						})
-					return markLogs(manager, streamId)
-				}, runError),
-			read: (cursor: LogCursor, input?: LogReadOptions) =>
-				run(() => {
-					assertReadOptions(input)
-					return scriptLogSnapshot(readLogs(logging(), cursor, logOptions(input)))
-				}, runError),
-			wait: (cursor: LogCursor, input: LogReadOptions & Readonly<{ timeoutMs: number }>) =>
-				run(async () => {
-					assertReadOptions(input)
-					if (
-						!Number.isSafeInteger(input.timeoutMs) ||
-						input.timeoutMs < 1 ||
-						input.timeoutMs > 300000
-					)
-						throw new RangeError('Log wait timeoutMs must be an integer from 1 to 300000')
-					const manager = logging()
-					const timeout = new AbortController()
-					const expired = new Error('Log wait deadline reached')
-					const timer = setTimeout(() => timeout.abort(expired), input.timeoutMs)
-					try {
-						return scriptLogSnapshot(
-							await waitForLogs(manager, cursor, {
-								...logOptions(input),
-								signal: AbortSignal.any([controller.signal, timeout.signal]),
-							}),
-						)
-					} catch (error) {
-						if (timeout.signal.aborted && !controller.signal.aborted && error === expired)
-							return scriptLogSnapshot(readLogs(manager, cursor, logOptions(input)))
-						throw error
-					} finally {
-						clearTimeout(timer)
-					}
-				}, runError),
-		}),
+		get plugins() {
+			return (controls ??= createControls()).plugins
+		},
+		get deployment() {
+			return (controls ??= createControls()).deployment
+		},
+		get vault() {
+			return (controls ??= createControls()).vault
+		},
+		get policy() {
+			return (controls ??= createControls()).policy
+		},
+		get updates() {
+			return (controls ??= createControls()).updates
+		},
+		get logs() {
+			return (controls ??= createControls()).logs
+		},
 	}) satisfies ScriptSdk
 	const dispose = () => {
 		if (disposal) return disposal
 		abort()
 		signal?.removeEventListener('abort', externalAbort)
+		if (pending.size === 0 && ownedEffects.length === 0) return (disposal = Promise.resolve())
 		disposal = Promise.allSettled(pending).then(async (results): Promise<void> => {
 			// Accepted acquisitions and transactions must settle before their resources close.
 			const cleanup = await Promise.allSettled(ownedEffects.map((effects) => effects.dispose()))
@@ -919,7 +928,7 @@ export function createScriptScope(
 				catalogRevision: view.catalog.revision,
 				policyRevision: view.graphPolicy.revision,
 				configManagedRevision: (requireConfigService(ctx) as HostConfigStore).managedRevision,
-				policyManagedRevision: state.managedRevision(),
+				policyManagedRevision: requireHostPolicyStore(ctx).managedRevision(),
 			})),
 		dispose,
 		[Symbol.asyncDispose]: dispose,

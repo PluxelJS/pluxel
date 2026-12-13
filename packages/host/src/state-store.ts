@@ -81,7 +81,7 @@ export class HostPolicyStore {
 	isReady = false
 	private managed: HostPolicyInput = Object.freeze({})
 	private revision = 0
-	private readonly identity = crypto.randomUUID()
+	private identity?: string
 	private readonly nodeModes: ReadonlyMap<string, HostNodePolicyMode>
 	private effective!: HostPolicyValues
 	private configuration?: HostPolicySnapshot
@@ -129,6 +129,8 @@ export class HostPolicyStore {
 		return this.versioned
 	}
 	managedRevision(): string {
+		// A Worker may create the root before a request permits access to randomness.
+		this.identity ??= crypto.randomUUID()
 		return `${this.identity}:policy:${this.revision}`
 	}
 	executionSnapshot(): HostExecutionPolicy {

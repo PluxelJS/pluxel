@@ -22,7 +22,7 @@ description: 区分公开包、仅供仓库内部使用的能力和不可直接�
 | `@pluxel/cli`                    | 项目管理、脚手架、编译构建、发行物打包与工作区治理工具 | [CLI 与工具链](../development/tooling.md)                    |
 | `@pluxel/rolldown`               | 插件构建编译器、语义降阶转换器与源码静态分析接口       | [开发和发布插件包](../development/plugin-package.md)         |
 | `@pluxel/test`                   | 隔离测试宿主、Vitest 预设与测试夹具                    | [插件测试](../plugin-development/testing.md)                 |
-| `@pluxel/async`                  | 异步任务编排、并发池限制与重试工具库                   | [Async 异步工具](../plugin-development/async.md)             |
+| `@pluxel/kit`                    | 有界内存缓存、异步任务编排、并发限制与重试             | [Kit 基础工具箱](../plugin-development/kit.md)               |
 | `@pluxel/commands`               | 命令定义与校验、CLI 参数布局、具名 Cap’n Web 契约包    | [Commands 命令](../plugin-development/commands.md)           |
 | `valibot-form`                   | 基于 Valibot 的表单元数据抽象与 Web 渲染适配器         | [Valibot 配置表单](../workbench/valibot-form.mdx)            |
 | `@pluxel/plugin-auth`            | Workbench 与管理 API 鉴权服务插件                      | [Management 认证](../plugins/auth.md)                        |

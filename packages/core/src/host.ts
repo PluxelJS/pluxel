@@ -48,7 +48,6 @@ export type {
 	OutboundHttpSnapshot,
 } from './http/types'
 
-export { enterOwnerInvocation, type OwnerInvocationLease } from './internal/owner-invocations'
 export type {
 	CorePluginLifecycleHooks,
 	CorePluginLifecycleOperation,

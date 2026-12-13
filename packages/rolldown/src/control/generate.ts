@@ -20,6 +20,7 @@ import {
 	type ExportDeclaration,
 	type Identifier,
 	type ImportDeclaration,
+	type ImportTypeNode,
 	type Node,
 	type SourceFile,
 	type StringLiteral,
@@ -76,10 +77,187 @@ export type PluginControlGeneration = Readonly<{
 const posix = (path: string): string => path.split(sep).join('/')
 const moduleFile = (id: string): string => resolve(id.split(/[?#]/, 1)[0]!)
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-const CONTROL_CACHE_VERSION = 3
+const CONTROL_CACHE_VERSION = 4
 const MAX_TRACKED_MISSING_PATHS = 2048
+const FILE_IO_BATCH_SIZE = 64
+const SYMBOL_QUERY_BATCH_SIZE = 1024
+const DEFAULT_NO_PROJECT_LIB = ['ES2024', 'ESNext.Disposable', 'DOM', 'DOM.Iterable'] as const
 const fail = (message: string): never => {
 	throw new Error(`[pluxel:control] ${message}`)
+}
+
+function resolveNodeTypes(projectDir: string, root: string): string {
+	const candidates = projectDir === root ? [projectDir] : [projectDir, root]
+	for (const directory of candidates) {
+		try {
+			return dirname(
+				createRequire(resolve(directory, 'package.json')).resolve('@types/node/package.json'),
+			)
+		} catch {}
+	}
+	return dirname(createRequire(import.meta.url).resolve('@types/node/package.json'))
+}
+
+function batchGetSymbolsAtLocations(
+	checker: Project['checker'],
+	nodes: readonly Node[],
+): Map<Node, NativeSymbol | undefined> {
+	const results = new Map<Node, NativeSymbol | undefined>()
+	if (nodes.length === 0) return results
+	const unique: Node[] = []
+	for (const node of nodes) {
+		if (!results.has(node)) {
+			results.set(node, undefined)
+			unique.push(node)
+		}
+	}
+	for (let index = 0; index < unique.length; index += SYMBOL_QUERY_BATCH_SIZE) {
+		const chunk = unique.slice(index, index + SYMBOL_QUERY_BATCH_SIZE)
+		const symbols = checker.getSymbolAtLocation(chunk)
+		for (let i = 0; i < chunk.length; i++) {
+			results.set(chunk[i]!, symbols[i])
+		}
+	}
+	return results
+}
+
+function isPureDeclarationName(child: Node): boolean {
+	const parent = child.parent
+	if (!parent) return false
+	switch (parent.kind) {
+		case SyntaxKind.Parameter:
+		case SyntaxKind.TypeParameter:
+		case SyntaxKind.PropertySignature:
+		case SyntaxKind.MethodSignature:
+		case SyntaxKind.PropertyDeclaration:
+		case SyntaxKind.MethodDeclaration:
+		case SyntaxKind.GetAccessor:
+		case SyntaxKind.SetAccessor:
+		case SyntaxKind.NamedTupleMember:
+		case SyntaxKind.EnumMember:
+			return (parent as { name?: Node }).name === child
+		default:
+			return false
+	}
+}
+
+/**
+ * Sound fast-path proving a declaration file is a pure ES module that cannot contribute
+ * ambient declarations (`!externalModuleIndicator`, triple-slash type/lib directives, or
+ * `declare global`). Any uncertain case returns `false` and falls back to TS7's SourceFile.
+ */
+function isDefinitelyPureExternalModule(text: string): boolean {
+	if (
+		text.includes('///') ||
+		text.includes('\\u') ||
+		/\bglobal\b/.test(text) ||
+		/\bexport\s+as\s+namespace\b/.test(text) ||
+		(!text.includes('import') && !text.includes('export'))
+	) {
+		return false
+	}
+	const scanner = createScanner(true, undefined, text)
+	let braceDepth = 0
+	let parenDepth = 0
+	let bracketDepth = 0
+	let prevToken: SyntaxKind | undefined
+	let token = scanner.scan()
+	while (token !== SyntaxKind.EndOfFile) {
+		if (token === SyntaxKind.TemplateHead || token === SyntaxKind.SlashToken) {
+			return false
+		}
+		if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+			const atStatementStart =
+				prevToken === undefined ||
+				prevToken === SyntaxKind.SemicolonToken ||
+				prevToken === SyntaxKind.CloseBraceToken ||
+				(scanner.hasPrecedingLineBreak() &&
+					prevToken !== SyntaxKind.DotToken &&
+					prevToken !== SyntaxKind.QuestionDotToken &&
+					prevToken !== SyntaxKind.ColonToken &&
+					prevToken !== SyntaxKind.EqualsToken &&
+					prevToken !== SyntaxKind.CommaToken)
+			if (atStatementStart && token === SyntaxKind.ExportKeyword) {
+				const next = scanner.lookAhead(() => scanner.scan())
+				if (next === SyntaxKind.AsKeyword) return false
+				switch (next) {
+					case SyntaxKind.DefaultKeyword:
+					case SyntaxKind.OpenBraceToken:
+					case SyntaxKind.AsteriskToken:
+					case SyntaxKind.TypeKeyword:
+					case SyntaxKind.DeclareKeyword:
+					case SyntaxKind.InterfaceKeyword:
+					case SyntaxKind.ClassKeyword:
+					case SyntaxKind.AbstractKeyword:
+					case SyntaxKind.FunctionKeyword:
+					case SyntaxKind.AsyncKeyword:
+					case SyntaxKind.ConstKeyword:
+					case SyntaxKind.LetKeyword:
+					case SyntaxKind.VarKeyword:
+					case SyntaxKind.EnumKeyword:
+					case SyntaxKind.NamespaceKeyword:
+					case SyntaxKind.ModuleKeyword:
+					case SyntaxKind.EqualsToken:
+					case SyntaxKind.ImportKeyword:
+						return true
+				}
+			} else if (atStatementStart && token === SyntaxKind.ImportKeyword) {
+				const isModuleImport = scanner.lookAhead(() => {
+					const next = scanner.scan()
+					switch (next) {
+						case SyntaxKind.StringLiteral:
+						case SyntaxKind.OpenBraceToken:
+						case SyntaxKind.AsteriskToken:
+						case SyntaxKind.DeferKeyword:
+							return true
+						case SyntaxKind.TypeKeyword: {
+							const afterType = scanner.scan()
+							if (
+								afterType === SyntaxKind.OpenBraceToken ||
+								afterType === SyntaxKind.AsteriskToken ||
+								afterType === SyntaxKind.FromKeyword ||
+								afterType === SyntaxKind.CommaToken
+							) {
+								return true
+							}
+							if (afterType === SyntaxKind.Identifier) {
+								const afterIdent = scanner.scan()
+								if (afterIdent === SyntaxKind.FromKeyword || afterIdent === SyntaxKind.CommaToken) {
+									return true
+								}
+								if (afterIdent === SyntaxKind.EqualsToken) {
+									return scanner.scan() === SyntaxKind.RequireKeyword
+								}
+							}
+							return false
+						}
+						case SyntaxKind.Identifier: {
+							const afterIdent = scanner.scan()
+							if (afterIdent === SyntaxKind.FromKeyword || afterIdent === SyntaxKind.CommaToken) {
+								return true
+							}
+							if (afterIdent === SyntaxKind.EqualsToken) {
+								return scanner.scan() === SyntaxKind.RequireKeyword
+							}
+							return false
+						}
+						default:
+							return false
+					}
+				})
+				if (isModuleImport) return true
+			}
+		}
+		if (token === SyntaxKind.OpenBraceToken) braceDepth++
+		else if (token === SyntaxKind.CloseBraceToken) braceDepth = Math.max(0, braceDepth - 1)
+		else if (token === SyntaxKind.OpenParenToken) parenDepth++
+		else if (token === SyntaxKind.CloseParenToken) parenDepth = Math.max(0, parenDepth - 1)
+		else if (token === SyntaxKind.OpenBracketToken) bracketDepth++
+		else if (token === SyntaxKind.CloseBracketToken) bracketDepth = Math.max(0, bracketDepth - 1)
+		prevToken = token
+		token = scanner.scan()
+	}
+	return false
 }
 
 type CachedControlPayload = Readonly<{
@@ -153,9 +331,17 @@ async function readCachedControlGeneration(options: {
 	) {
 		return undefined
 	}
-	for (const [filePath, expectedDigest] of Object.entries(parsed.generation.inputs)) {
-		const content = await readFile(filePath, 'utf8').catch((): undefined => undefined)
-		if (content === undefined || options.controlSha256(content) !== expectedDigest) {
+	const inputEntries = Object.entries(parsed.generation.inputs)
+	for (let index = 0; index < inputEntries.length; index += FILE_IO_BATCH_SIZE) {
+		const results = await Promise.all(
+			inputEntries
+				.slice(index, index + FILE_IO_BATCH_SIZE)
+				.map(async ([filePath, expectedDigest]) => {
+					const content = await readFile(filePath, 'utf8').catch((): undefined => undefined)
+					return content !== undefined && options.controlSha256(content) === expectedDigest
+				}),
+		)
+		if (results.some((ok) => !ok)) {
 			return undefined
 		}
 	}
@@ -281,7 +467,7 @@ export async function generateControl(options: {
 				? findConfig(root)
 				: resolve(root, options.tsconfig)
 	const projectDir = projectConfig ? dirname(projectConfig) : root
-	const nodeTypes = dirname(createRequire(import.meta.url).resolve('@types/node/package.json'))
+	const nodeTypes = resolveNodeTypes(projectDir, root)
 	const nodeTypesRealpath = (() => {
 		try {
 			return realpathSync(nodeTypes)
@@ -390,6 +576,7 @@ export async function generateControl(options: {
 			realpath: (path) => activeRealpath(path),
 		},
 	})
+	let sourceSnapshot: ReturnType<API['updateSnapshot']> | undefined
 	let declarationSnapshot: ReturnType<API['updateSnapshot']> | undefined
 	try {
 		// Type directives resolve from the project directory. Keep this virtual config
@@ -474,9 +661,7 @@ export async function generateControl(options: {
 				files: [...definitions.map((entry) => moduleFile(entry.moduleId)), ...ambientRoots],
 				include: [],
 				compilerOptions: {
-					...(projectConfig
-						? {}
-						: { target: 'ES2023', lib: ['ES2024', 'ESNext.Disposable', 'DOM', 'DOM.Iterable'] }),
+					...(projectConfig ? {} : { target: 'ES2023', lib: [...DEFAULT_NO_PROJECT_LIB] }),
 					types: configuredTypes ?? [nodeTypes],
 					// Leave native package-export resolution intact for directives such as vite/client.
 					typeRoots: configuredTypeRoots,
@@ -522,7 +707,8 @@ export async function generateControl(options: {
 			return known
 		}
 		let names: readonly string[]
-		let jsonFiles: ReadonlySet<string>
+		const defaultLibraries = new Set<string>()
+		const jsonFiles = new Set<string>()
 		let strictNullChecks: boolean
 		let projectTypeRoots: readonly string[] | undefined
 		let projectCustomConditions: readonly string[] | undefined
@@ -534,10 +720,11 @@ export async function generateControl(options: {
 			classDocumentation: string
 		}>
 		const sourceFacts = new Map<(typeof definitions)[number], SourceDefinitionFacts>()
-		const snapshot = api.updateSnapshot({ openProjects: [config] })
-		try {
+		sourceSnapshot = api.updateSnapshot({ openProjects: [config] })
+		{
 			const project =
-				snapshot.getProject(config) ?? fail('Native TypeScript did not open the control program')
+				sourceSnapshot.getProject(config) ??
+				fail('Native TypeScript did not open the control program')
 			const configurationErrors = project.program
 				.getProgramDiagnostics()
 				.filter((diagnostic) => diagnostic.category === DiagnosticCategory.Error)
@@ -546,19 +733,39 @@ export async function generateControl(options: {
 					`Native TypeScript configuration failed:\n${configurationErrors.map((diagnostic) => `TS${diagnostic.code}: ${diagnostic.text}`).join('\n')}`,
 				)
 			names = project.program.getSourceFileNames()
-			jsonFiles = new Set(
-				names.filter((name) => project.program.getSourceFile(name)!.scriptKind === ScriptKind.JSON),
-			)
+			for (const name of names) {
+				if (/\.json$/i.test(name)) {
+					if (project.program.getSourceFile(name)?.scriptKind === ScriptKind.JSON) {
+						jsonFiles.add(name)
+					}
+				} else if (
+					(!/\.[cm]?[jt]sx?$/i.test(name) || /\.d\.[cm]?ts$/i.test(name)) &&
+					project.program.getSourceFileMetadata(name)?.isDefaultLibrary
+				) {
+					defaultLibraries.add(name)
+				}
+			}
 			strictNullChecks = project.compilerOptions.strictNullChecks ?? false
 			projectTypeRoots = project.compilerOptions.typeRoots
 			projectCustomConditions = project.compilerOptions.customConditions
 			// Native standard-library and automatic type discovery may use its internal cache.
-			// Fetch every program source explicitly before constructing the emitter filesystem.
+			// Ensure every program source is frozen in `captured` and `originals` without
+			// eagerly fetching binary ASTs for unchanged `.d.ts` files.
 			for (const name of names) {
-				const file = project.program.getSourceFile(name)
-				if (!file) fail(`Native program omitted source contents: ${name}`)
-				captured.set(name, file!.text)
-				if (!originals.has(name)) originals.set(name, readFileSync(name, 'utf8'))
+				if (!originals.has(name)) {
+					try {
+						const disk = readFileSync(name, 'utf8')
+						originals.set(name, disk)
+						if (!captured.has(name)) captured.set(name, overrides.get(name) ?? disk)
+					} catch {
+						const file = project.program.getSourceFile(name)
+						if (!file) fail(`Native program omitted source contents: ${name}`)
+						captured.set(name, file.text)
+						originals.set(name, file.text)
+					}
+				} else if (!captured.has(name)) {
+					captured.set(name, overrides.get(name) ?? originals.get(name)!)
+				}
 			}
 			emittedLocalTypeImports = localTypeImports(project, names)
 			for (const source of definitions) {
@@ -596,8 +803,6 @@ export async function generateControl(options: {
 					classDocumentation: originalDocumentation(klass),
 				})
 			}
-		} finally {
-			snapshot.dispose()
 		}
 		const declarationFiles = await emitDeclarations({
 			temporary,
@@ -605,6 +810,7 @@ export async function generateControl(options: {
 			projectConfig,
 			config,
 			names,
+			defaultLibraries,
 			jsonFiles,
 			captured,
 			originals,
@@ -616,15 +822,15 @@ export async function generateControl(options: {
 		})
 		// Native emitted references exclude implementation imports that must not couple
 		// independent Plugins. Reuse the same native TS7 process and already-loaded
-		// lib/node_modules declarations by switching the active project snapshot.
+		// lib/node_modules declarations by switching the active project snapshot while
+		// keeping Snapshot #1 alive until Snapshot #2 retains unchanged source files.
 		const declarationConfig = resolve(
 			dirname(config),
 			`.tsconfig-types-${basename(temporary)}.json`,
 		)
-		captured.set(
-			declarationConfig,
-			JSON.stringify({ ...JSON.parse(captured.get(config)!), files: names }),
-		)
+		const baseConfig = JSON.parse(captured.get(config)!)
+		const nonDefaultNames = names.filter((name) => !defaultLibraries.has(name))
+		captured.set(declarationConfig, JSON.stringify({ ...baseConfig, files: nonDefaultNames }))
 		const changedDeclarationFiles = [...declarationFiles.keys()].filter(
 			(path) => declarationFiles.get(path) !== captured.get(path),
 		)
@@ -638,7 +844,6 @@ export async function generateControl(options: {
 			return shouldTrackMissingPath(key, root, projectDir, temporary) ? false : undefined
 		}
 		activeRealpath = (path) => realpaths.get(resolve(path)) ?? path
-		api.clearSourceFileCache()
 		declarationSnapshot = api.updateSnapshot({
 			openProjects: [declarationConfig],
 			closeProjects: [config],
@@ -647,13 +852,40 @@ export async function generateControl(options: {
 				changed: changedDeclarationFiles,
 			},
 		})
-		const declarationProject =
+		sourceSnapshot.dispose()
+		sourceSnapshot = undefined
+		let declarationProject =
 			declarationSnapshot.getProject(declarationConfig) ??
 			fail('Native TypeScript did not open the emitted declaration program')
+		let declarationProgramNames = declarationProject.program.getSourceFileNames()
+		if (defaultLibraries.size > 0) {
+			const declarationNameSet = new Set(declarationProgramNames)
+			const missingDefaultLibs = [...defaultLibraries].filter(
+				(name) => !declarationNameSet.has(name),
+			)
+			if (missingDefaultLibs.length > 0) {
+				captured.set(
+					declarationConfig,
+					JSON.stringify({ ...baseConfig, files: [...nonDefaultNames, ...missingDefaultLibs] }),
+				)
+				const previousDeclarationSnapshot = declarationSnapshot
+				declarationSnapshot = api.updateSnapshot({
+					fileChanges: { changed: [declarationConfig] },
+				})
+				previousDeclarationSnapshot.dispose()
+				declarationProject =
+					declarationSnapshot.getProject(declarationConfig) ??
+					fail('Native TypeScript did not open the emitted declaration program')
+				declarationProgramNames = declarationProject.program.getSourceFileNames()
+			}
+		}
 		const declarationGraph = createDeclarationGraph(
 			declarationProject,
 			declarationFiles,
 			ambientRoots,
+			defaultLibraries,
+			jsonFiles,
+			declarationProgramNames,
 		)
 		const resolveDeclaration = (specifier: string, importer: string): string | undefined => {
 			if (!specifier.startsWith('.') && !isAbsolute(specifier)) return undefined
@@ -920,6 +1152,7 @@ export async function generateControl(options: {
 							declarationProject,
 							owner,
 							helpers.get(`${owner}#${item.className}`)!,
+							defaultLibraries,
 						)
 					})
 				: []
@@ -1003,11 +1236,24 @@ export async function generateControl(options: {
 		materials['manifest.json'] = `${encodeControlData(manifest)}\n`
 		await verifyPluginControlMaterial(manifest, materials)
 		const inputs: Record<string, string> = {}
-		for (const [path, content] of originals) {
-			if (path.startsWith(temporary + sep)) continue
-			if ((await readFile(path, 'utf8').catch((): undefined => undefined)) !== content)
-				fail(`source_changed: ${identify(path)}`)
-			inputs[path] = controlSha256(content)
+		const originalEntries = [...originals.entries()].filter(
+			([path]) => !path.startsWith(temporary + sep),
+		)
+		for (let index = 0; index < originalEntries.length; index += FILE_IO_BATCH_SIZE) {
+			const verified = await Promise.all(
+				originalEntries.slice(index, index + FILE_IO_BATCH_SIZE).map(async ([path, content]) => {
+					const current = await readFile(path, 'utf8').catch((): undefined => undefined)
+					return {
+						path,
+						changed: current !== content,
+						digest: current === content ? controlSha256(content) : '',
+					}
+				}),
+			)
+			for (const item of verified) {
+				if (item.changed) fail(`source_changed: ${identify(item.path)}`)
+				inputs[item.path] = item.digest
+			}
 		}
 		const result: PluginControlGeneration = Object.freeze({
 			format: manifest.format,
@@ -1028,6 +1274,7 @@ export async function generateControl(options: {
 		}
 		return result
 	} finally {
+		sourceSnapshot?.dispose()
 		declarationSnapshot?.dispose()
 		api.close()
 		await rm(temporary, { recursive: true, force: true })
@@ -1051,16 +1298,34 @@ function createDeclarationGraph(
 	project: Project,
 	declarations: ReadonlyMap<string, string>,
 	ambientRoots: readonly string[],
+	defaultLibraries: ReadonlySet<string>,
+	jsonFiles: ReadonlySet<string>,
+	programNames: readonly string[],
 ) {
-	const files = new Map(
-		project.program
-			.getSourceFileNames()
-			.map((path) => [path, project.program.getSourceFile(path)!]),
-	)
+	const programNameSet = new Set(programNames)
+	const loadedFiles = new Map<string, SourceFile>()
+	const getFile = (path: string): SourceFile | undefined => {
+		let file = loadedFiles.get(path)
+		if (!file && programNameSet.has(path)) {
+			file = project.program.getSourceFile(path)
+			if (file) loadedFiles.set(path, file)
+		}
+		return file
+	}
+	const isDefaultLibFile = (file: SourceFile): boolean =>
+		defaultLibraries.has(file.fileName) || project.program.isSourceFileDefaultLibrary(file)
 	const shared = new Set(ambientRoots)
-	for (const [path, file] of files) {
+	for (const path of programNames) {
+		if (shared.has(path) || jsonFiles.has(path)) continue
+		if (defaultLibraries.has(path)) {
+			shared.add(path)
+			continue
+		}
+		const text = declarations.get(path)
+		if (text !== undefined && isDefinitelyPureExternalModule(text)) continue
+		const file = getFile(path)
 		// JSON has no externalModuleIndicator, but contributes no ambient declarations.
-		if (file.scriptKind === ScriptKind.JSON) continue
+		if (!file || file.scriptKind === ScriptKind.JSON) continue
 		if (
 			!file.externalModuleIndicator ||
 			project.program.isSourceFileDefaultLibrary(file) ||
@@ -1071,24 +1336,83 @@ function createDeclarationGraph(
 			shared.add(path)
 	}
 	type Dependencies = { targets: readonly Node[]; witnesses: ReadonlySet<string> }
+	type ResolvedModule = { targets: readonly Node[]; witnesses: readonly string[] }
 	const edges = new Map<string, Dependencies>()
 	const directives = new Map<string, ReadonlySet<number>>()
+	const aliasedSymbols = new Map<number, NativeSymbol>()
+	const moduleResolveCache = new Map<string, ResolvedModule>()
 	const key = (node: Node): string => `${node.getSourceFile().fileName}:${node.pos}:${node.end}`
 	const topLevel = (node: Node): Node => {
 		while (node.parent && node.parent.kind !== SyntaxKind.SourceFile) node = node.parent
 		return node
 	}
-	const resolveModule = (imported: Node): readonly Node[] => {
+	const getAliasedSymbolCached = (symbol: NativeSymbol): NativeSymbol => {
+		if (!(symbol.flags & SymbolFlags.Alias)) return symbol
+		let cached = aliasedSymbols.get(symbol.id)
+		if (!cached) {
+			cached = project.checker.getAliasedSymbol(symbol)
+			aliasedSymbols.set(symbol.id, cached)
+		}
+		return cached
+	}
+	const moduleCacheKey = (file: SourceFile, imported: Node): string | undefined => {
+		if (imported.kind !== SyntaxKind.StringLiteral) return undefined
+		const specifier = (imported as StringLiteral).text
+		const parent = imported.parent
+		let attrs = ''
+		if (parent.kind === SyntaxKind.ImportDeclaration) {
+			attrs = (parent as ImportDeclaration).attributes?.getText(file) ?? ''
+		} else if (parent.kind === SyntaxKind.ExportDeclaration) {
+			attrs = (parent as ExportDeclaration).attributes?.getText(file) ?? ''
+		} else if (
+			parent.kind === SyntaxKind.LiteralType &&
+			parent.parent?.kind === SyntaxKind.ImportType
+		) {
+			attrs = (parent.parent as ImportTypeNode).attributes?.getText(file) ?? ''
+		}
+		return `${file.fileName}\0${specifier}\0${attrs}`
+	}
+	const resolveModule = (
+		imported: Node,
+		hasPrequeried = false,
+		prequeriedSymbol?: NativeSymbol,
+	): ResolvedModule => {
 		const file = imported.getSourceFile()
-		let symbol = project.checker.getSymbolAtLocation(imported)
-		if (symbol && symbol.flags & SymbolFlags.Alias)
-			symbol = project.checker.getAliasedSymbol(symbol)
-		const resolved =
-			symbol?.declarations?.flatMap((handle) => {
-				const node = handle.resolve()
-				return node ? [node] : []
-			}) ?? []
-		if (resolved.length > 0) return resolved
+		const cacheKey = moduleCacheKey(file, imported)
+		if (cacheKey !== undefined) {
+			const cached = moduleResolveCache.get(cacheKey)
+			if (cached) return cached
+		}
+		let symbol = hasPrequeried ? prequeriedSymbol : project.checker.getSymbolAtLocation(imported)
+		if (symbol && symbol.flags & SymbolFlags.Alias) symbol = getAliasedSymbolCached(symbol)
+		const targets: Node[] = []
+		const witnesses: string[] = []
+		let resolved = false
+		for (const handle of symbol?.declarations ?? []) {
+			if (defaultLibraries.has(handle.path)) {
+				resolved = true
+				witnesses.push(handle.path)
+				continue
+			}
+			if (shared.has(handle.path)) {
+				resolved = true
+				witnesses.push(handle.path)
+				continue
+			}
+			const node = handle.resolve()
+			if (!node) continue
+			resolved = true
+			const targetFile = node.getSourceFile()
+			witnesses.push(targetFile.fileName)
+			if (isDefaultLibFile(targetFile)) continue
+			if (node.kind !== SyntaxKind.SourceFile && shared.has(targetFile.fileName)) continue
+			targets.push(node)
+		}
+		if (resolved) {
+			const result: ResolvedModule = { targets, witnesses }
+			if (cacheKey !== undefined) moduleResolveCache.set(cacheKey, result)
+			return result
+		}
 		if (imported.kind === SyntaxKind.StringLiteral) {
 			const specifier = (imported as StringLiteral).text
 			if (!specifier.startsWith('.') && !isAbsolute(specifier)) {
@@ -1097,7 +1421,7 @@ function createDeclarationGraph(
 					lines = commentDirectiveLines(file)
 					directives.set(file.fileName, lines)
 				}
-				if (isImportSuppressed(file, imported, lines)) return []
+				if (isImportSuppressed(file, imported, lines)) return { targets: [], witnesses: [] }
 			}
 		}
 		return fail(
@@ -1125,108 +1449,207 @@ function createDeclarationGraph(
 							? (owner as ExportDeclaration).moduleSpecifier
 							: undefined
 				if (!imported) continue
-				const modules = resolveModule(imported)
-				for (const module of modules) witnesses.add(module.getSourceFile().fileName)
-				fallback.push(...modules)
+				const resolvedModule = resolveModule(imported)
+				for (const witness of resolvedModule.witnesses) witnesses.add(witness)
+				fallback.push(...resolvedModule.targets)
 			}
 			symbol = project.checker.getImmediateAliasedSymbol(symbol)
 		}
-		const targets =
-			symbol?.declarations?.flatMap((handle) => {
-				const node = handle.resolve()
-				return node ? [topLevel(node)] : []
-			}) ?? []
+		const targets: Node[] = []
+		let hasTarget = false
+		for (const handle of symbol?.declarations ?? []) {
+			if (defaultLibraries.has(handle.path)) {
+				hasTarget = true
+				continue
+			}
+			if (shared.has(handle.path)) {
+				hasTarget = true
+				witnesses.add(handle.path)
+				continue
+			}
+			const node = handle.resolve()
+			if (!node) continue
+			hasTarget = true
+			const target = topLevel(node)
+			const targetFile = target.getSourceFile()
+			if (isDefaultLibFile(targetFile)) continue
+			if (target.kind !== SyntaxKind.SourceFile && shared.has(targetFile.fileName)) {
+				witnesses.add(targetFile.fileName)
+				continue
+			}
+			targets.push(target)
+		}
 		// Native stripInternal can leave a name unbound within a resolved module.
 		// Its unchanged native declaration remains the contract, as before.
-		const result = { targets: targets.length > 0 ? targets : fallback, witnesses }
+		const result = { targets: hasTarget ? targets : fallback, witnesses }
 		symbolEdges.set(initial.id, result)
 		return result
 	}
-	const dependencies = (node: Node): Dependencies => {
-		const identity = key(node),
-			cached = edges.get(identity)
-		if (cached) return cached
-		const file = node.getSourceFile(),
-			path = file.fileName
-		if (!declarations.has(path))
-			fail(`Native declaration graph introduced an unfrozen input: ${path}`)
-		const targets: Node[] = [],
-			witnesses = new Set<string>()
-		const addSymbol = (symbol: NativeSymbol | undefined) => {
-			if (!symbol) return
-			const resolved = fromSymbol(symbol)
-			for (const witness of resolved.witnesses) witnesses.add(witness)
-			for (const target of resolved.targets) {
-				if (
-					target.getSourceFile().fileName === path &&
-					target.pos >= node.pos &&
-					target.end <= node.end
-				)
-					continue
-				if (project.program.isSourceFileDefaultLibrary(target.getSourceFile())) continue
-				targets.push(target)
-			}
-		}
-		for (const imported of file.imports) {
-			if (
-				node.kind !== SyntaxKind.SourceFile &&
-				(imported.pos < node.pos || imported.end > node.end)
-			)
-				continue
-			const parent = imported.parent
-			let bindings: readonly Node[] | undefined
-			if (parent.kind === SyntaxKind.ImportDeclaration) {
-				const clause = (parent as ImportDeclaration).importClause
-				if (clause && clause.namedBindings?.kind !== SyntaxKind.NamespaceImport)
-					bindings = [
-						...(clause.name ? [clause.name] : []),
-						...(clause.namedBindings?.elements.map((binding) => binding.name) ?? []),
-					]
-			} else if (parent.kind === SyntaxKind.ExportDeclaration) {
-				const clause = (parent as ExportDeclaration).exportClause
-				if (clause?.kind === SyntaxKind.NamedExports)
-					bindings = clause.elements.map((binding) => binding.name)
-			}
-			if (bindings?.length) {
-				for (const module of resolveModule(imported)) witnesses.add(module.getSourceFile().fileName)
-				for (const binding of bindings) addSymbol(project.checker.getSymbolAtLocation(binding))
-			} else targets.push(...resolveModule(imported))
-		}
-		if (node.kind === SyntaxKind.SourceFile) {
-			for (const reference of file.referencedFiles) {
-				const target = resolve(dirname(path), reference.fileName)
-				targets.push(files.get(target) ?? fail(`Native declaration graph omitted ${target}`))
-			}
-		} else {
-			// Traverse only this native named declaration. Other declarations sharing its
-			// module cannot introduce optional drivers or unrelated public API into the hash.
-			const visit = (child: Node): void => {
-				if (child.kind === SyntaxKind.Identifier)
-					addSymbol(project.checker.getSymbolAtLocation(child))
-				child.forEachChild(visit)
-			}
-			visit(node)
-		}
-		const result = { targets, witnesses }
-		edges.set(identity, result)
-		return result
-	}
+	type PreparedImport = Readonly<{
+		imported: Node
+		cacheKey: string | undefined
+		bindings: readonly Node[] | undefined
+	}>
+	type PreparedNode = Readonly<{
+		node: Node
+		identity: string
+		file: SourceFile
+		path: string
+		imports: readonly PreparedImport[]
+		identifiers: readonly Node[]
+	}>
 	return {
 		closure(roots: readonly string[]): ReadonlySet<string> {
 			const selected = new Set<string>(),
 				expanded = new Set<string>()
-			const pending: Node[] = [...shared, ...roots].map(
-				(path) => files.get(path) ?? fail(`Native declaration graph omitted ${path}`),
-			)
-			while (pending.length > 0) {
-				const node = pending.pop()!,
-					identity = key(node)
-				if (expanded.has(identity)) continue
-				expanded.add(identity)
-				selected.add(node.getSourceFile().fileName)
-				const { targets, witnesses } = dependencies(node)
-				for (const witness of witnesses) selected.add(witness)
-				pending.push(...targets)
+			let frontier: Node[] = []
+			const enqueueRoot = (path: string) => {
+				if (defaultLibraries.has(path)) {
+					selected.add(path)
+					return
+				}
+				frontier.push(getFile(path) ?? fail(`Native declaration graph omitted ${path}`))
+			}
+			for (const path of shared) enqueueRoot(path)
+			for (const path of roots) enqueueRoot(path)
+			while (frontier.length > 0) {
+				const nextFrontier: Node[] = []
+				const prepared: PreparedNode[] = []
+				const nodesToQuery: Node[] = []
+				const queuedModuleNodes = new Map<string, Node>()
+				for (const node of frontier) {
+					const identity = key(node)
+					if (expanded.has(identity)) continue
+					expanded.add(identity)
+					const file = node.getSourceFile(),
+						path = file.fileName
+					selected.add(path)
+					const cached = edges.get(identity)
+					if (cached) {
+						for (const witness of cached.witnesses) selected.add(witness)
+						nextFrontier.push(...cached.targets)
+						continue
+					}
+					if (!declarations.has(path))
+						fail(`Native declaration graph introduced an unfrozen input: ${path}`)
+					const imports: PreparedImport[] = []
+					for (const imported of file.imports) {
+						if (
+							node.kind !== SyntaxKind.SourceFile &&
+							(imported.pos < node.pos || imported.end > node.end)
+						)
+							continue
+						const parent = imported.parent
+						let bindings: readonly Node[] | undefined
+						if (parent.kind === SyntaxKind.ImportDeclaration) {
+							const clause = (parent as ImportDeclaration).importClause
+							if (clause && clause.namedBindings?.kind !== SyntaxKind.NamespaceImport)
+								bindings = [
+									...(clause.name ? [clause.name] : []),
+									...(clause.namedBindings?.elements.map((binding) => binding.name) ?? []),
+								]
+						} else if (parent.kind === SyntaxKind.ExportDeclaration) {
+							const clause = (parent as ExportDeclaration).exportClause
+							if (clause?.kind === SyntaxKind.NamedExports)
+								bindings = clause.elements.map((binding) => binding.name)
+						}
+						const cacheKey = moduleCacheKey(file, imported)
+						if (cacheKey === undefined || !moduleResolveCache.has(cacheKey)) {
+							if (cacheKey === undefined) {
+								nodesToQuery.push(imported)
+							} else if (!queuedModuleNodes.has(cacheKey)) {
+								queuedModuleNodes.set(cacheKey, imported)
+								nodesToQuery.push(imported)
+							}
+						}
+						if (bindings?.length) {
+							for (const binding of bindings) nodesToQuery.push(binding)
+						}
+						imports.push({ imported, cacheKey, bindings })
+					}
+					const identifiers: Node[] = []
+					if (node.kind !== SyntaxKind.SourceFile) {
+						// Traverse only this native named declaration. Other declarations sharing its
+						// module cannot introduce optional drivers or unrelated public API into the hash.
+						const visit = (child: Node): void => {
+							if (child.kind === SyntaxKind.Identifier && !isPureDeclarationName(child)) {
+								identifiers.push(child)
+								nodesToQuery.push(child)
+							}
+							child.forEachChild(visit)
+						}
+						visit(node)
+					}
+					prepared.push({ node, identity, file, path, imports, identifiers })
+				}
+				if (prepared.length > 0) {
+					const symbolByNode = batchGetSymbolsAtLocations(project.checker, nodesToQuery)
+					for (const item of prepared) {
+						const { node, identity, file, path, imports, identifiers } = item
+						const targets: Node[] = [],
+							witnesses = new Set<string>()
+						const addSymbol = (symbol: NativeSymbol | undefined) => {
+							if (!symbol) return
+							const resolved = fromSymbol(symbol)
+							for (const witness of resolved.witnesses) witnesses.add(witness)
+							for (const target of resolved.targets) {
+								const targetFile = target.getSourceFile()
+								if (
+									targetFile.fileName === path &&
+									target.pos >= node.pos &&
+									target.end <= node.end
+								)
+									continue
+								if (isDefaultLibFile(targetFile)) continue
+								if (target.kind !== SyntaxKind.SourceFile && shared.has(targetFile.fileName)) {
+									witnesses.add(targetFile.fileName)
+									continue
+								}
+								targets.push(target)
+							}
+						}
+						for (const entry of imports) {
+							const queryNode =
+								entry.cacheKey !== undefined
+									? (queuedModuleNodes.get(entry.cacheKey) ?? entry.imported)
+									: entry.imported
+							const resolvedModule = resolveModule(
+								entry.imported,
+								symbolByNode.has(queryNode),
+								symbolByNode.get(queryNode),
+							)
+							for (const witness of resolvedModule.witnesses) witnesses.add(witness)
+							if (entry.bindings?.length) {
+								for (const binding of entry.bindings) addSymbol(symbolByNode.get(binding))
+							} else {
+								targets.push(...resolvedModule.targets)
+							}
+						}
+						if (node.kind === SyntaxKind.SourceFile) {
+							for (const reference of file.referencedFiles) {
+								const targetPath = resolve(dirname(path), reference.fileName)
+								if (defaultLibraries.has(targetPath)) {
+									witnesses.add(targetPath)
+									continue
+								}
+								const targetFile =
+									getFile(targetPath) ?? fail(`Native declaration graph omitted ${targetPath}`)
+								if (shared.has(targetPath)) {
+									witnesses.add(targetPath)
+									continue
+								}
+								targets.push(targetFile)
+							}
+						} else {
+							for (const identifier of identifiers) addSymbol(symbolByNode.get(identifier))
+						}
+						const result = { targets, witnesses }
+						edges.set(identity, result)
+						for (const witness of witnesses) selected.add(witness)
+						nextFrontier.push(...targets)
+					}
+				}
+				frontier = nextFrontier
 			}
 			return selected
 		},
@@ -1279,6 +1702,7 @@ function schemaTypeDependencies(
 	project: Project,
 	path: string,
 	helper: string,
+	defaultLibraries: ReadonlySet<string>,
 ): { files: ReadonlySet<string>; local: readonly unknown[] } {
 	const file =
 		project.program.getSourceFile(path) ?? fail(`Missing native schema declaration ${path}`)
@@ -1295,48 +1719,64 @@ function schemaTypeDependencies(
 	const type = schema?.type ?? fail(`Native schema witness omitted its type: ${helper}`)
 	const files = new Set<string>(),
 		local = new Map<string, unknown>()
+	const aliasedCache = new Map<number, NativeSymbol>()
 	const pending = [type as Node]
 	const seen = new Set<string>()
 	while (pending.length > 0) {
-		const visit = (node: Node): void => {
-			if (node.kind === SyntaxKind.Identifier) {
-				let symbol = project.checker.getSymbolAtLocation(node)
-				if (symbol && symbol.flags & SymbolFlags.Alias)
-					symbol = project.checker.getAliasedSymbol(symbol)
-				for (const handle of symbol?.declarations ?? []) {
-					const declaration = handle.resolve()
-					if (!declaration) continue
-					const owner = declaration.getSourceFile()
-					if (owner.fileName !== path || declaration.kind === SyntaxKind.SourceFile) {
-						files.add(owner.fileName)
-						continue
-					}
-					if (declaration.pos >= type.pos && declaration.end <= type.end) continue
-					const key = `${declaration.pos}:${declaration.end}`
-					if (seen.has(key)) continue
-					seen.add(key)
-					if (
-						![
-							SyntaxKind.TypeAliasDeclaration,
-							SyntaxKind.InterfaceDeclaration,
-							SyntaxKind.ClassDeclaration,
-							SyntaxKind.EnumDeclaration,
-							SyntaxKind.VariableDeclaration,
-							SyntaxKind.ModuleDeclaration,
-						].includes(declaration.kind)
-					)
-						continue
-					const code =
-						declaration.kind === SyntaxKind.VariableDeclaration
-							? `declare const ${declaration.getText(owner)};`
-							: declaration.getText(owner)
-					local.set(key, normalizeDeclaration(code, path))
-					pending.push(declaration)
-				}
+		const identifiers: Node[] = []
+		const collect = (node: Node): void => {
+			if (node.kind === SyntaxKind.Identifier && !isPureDeclarationName(node)) {
+				identifiers.push(node)
 			}
-			node.forEachChild(visit)
+			node.forEachChild(collect)
 		}
-		visit(pending.pop()!)
+		collect(pending.pop()!)
+		const symbolByNode = batchGetSymbolsAtLocations(project.checker, identifiers)
+		for (const identifier of identifiers) {
+			let symbol = symbolByNode.get(identifier)
+			if (symbol && symbol.flags & SymbolFlags.Alias) {
+				let cached = aliasedCache.get(symbol.id)
+				if (!cached) {
+					cached = project.checker.getAliasedSymbol(symbol)
+					aliasedCache.set(symbol.id, cached)
+				}
+				symbol = cached
+			}
+			for (const handle of symbol?.declarations ?? []) {
+				if (defaultLibraries.has(handle.path)) {
+					files.add(handle.path)
+					continue
+				}
+				const declaration = handle.resolve()
+				if (!declaration) continue
+				const owner = declaration.getSourceFile()
+				if (owner.fileName !== path || declaration.kind === SyntaxKind.SourceFile) {
+					files.add(owner.fileName)
+					continue
+				}
+				if (declaration.pos >= type.pos && declaration.end <= type.end) continue
+				const key = `${declaration.pos}:${declaration.end}`
+				if (seen.has(key)) continue
+				seen.add(key)
+				if (
+					![
+						SyntaxKind.TypeAliasDeclaration,
+						SyntaxKind.InterfaceDeclaration,
+						SyntaxKind.ClassDeclaration,
+						SyntaxKind.EnumDeclaration,
+						SyntaxKind.VariableDeclaration,
+						SyntaxKind.ModuleDeclaration,
+					].includes(declaration.kind)
+				)
+					continue
+				const code =
+					declaration.kind === SyntaxKind.VariableDeclaration
+						? `declare const ${declaration.getText(owner)};`
+						: declaration.getText(owner)
+				local.set(key, normalizeDeclaration(code, path))
+				pending.push(declaration)
+			}
+		}
 	}
 	return { files, local: [...local.values()] }
 }
@@ -1496,8 +1936,14 @@ function findConfig(file: string): string | undefined {
  */
 function localTypeImports(project: Project, names: readonly string[]): ReadonlyMap<string, string> {
 	const imports = new Map<string, string>()
-	const originalSymbol = (symbol: NativeSymbol) =>
-		symbol.flags & SymbolFlags.Alias ? project.checker.getAliasedSymbol(symbol) : symbol
+	type CandidateFile = Readonly<{
+		path: string
+		file: SourceFile
+		hasStars: boolean
+		references: readonly (ExportDeclaration | ImportDeclaration)[]
+	}>
+	const candidates: CandidateFile[] = []
+	const nodesToQuery: Node[] = []
 	for (const path of names) {
 		if (!/\.[cm]?tsx?$/.test(path) || /\.d\.[cm]?ts$/.test(path)) continue
 		const file = project.program.getSourceFile(path)!
@@ -1518,46 +1964,92 @@ function localTypeImports(project: Project, names: readonly string[]): ReadonlyM
 		)
 		const references = [...stars, ...imported]
 		if (references.length === 0) continue
-		const module = project.checker.getSymbolAtLocation(file)
-		if (!module) continue // Native emit reports malformed author modules.
-		const exported = new Map(
-			project.checker
-				.getExportsOfModule(module)
-				.map((symbol) => [symbol.name, originalSymbol(symbol)]),
-		)
-		const identifiers = new Set<string>()
-		const visit = (node: Node) => {
-			if (node.kind === SyntaxKind.Identifier) identifiers.add((node as Identifier).text)
-			node.forEachChild(visit)
+		candidates.push({ path, file, hasStars: stars.length > 0, references })
+		nodesToQuery.push(file)
+		for (const source of references) nodesToQuery.push(source.moduleSpecifier!)
+	}
+	if (candidates.length === 0) return imports
+	const symbolByNode = batchGetSymbolsAtLocations(project.checker, nodesToQuery)
+	const aliasedCache = new Map<number, NativeSymbol>()
+	const originalSymbol = (symbol: NativeSymbol): NativeSymbol => {
+		if (!(symbol.flags & SymbolFlags.Alias)) return symbol
+		let cached = aliasedCache.get(symbol.id)
+		if (!cached) {
+			cached = project.checker.getAliasedSymbol(symbol)
+			aliasedCache.set(symbol.id, cached)
 		}
-		visit(file)
-		let next = 0
-		const seen = new Set<number>(),
-			lines: string[] = []
-		for (const source of references) {
-			const target = project.checker.getSymbolAtLocation(source.moduleSpecifier!)
-			if (!target) continue
-			const bindings: string[] = []
-			for (const symbol of [...project.checker.getExportsOfModule(target)].sort((a, b) =>
+		return cached
+	}
+	const rawExportsCache = new Map<number, readonly NativeSymbol[]>()
+	const getExportsOfModuleCached = (moduleSymbol: NativeSymbol): readonly NativeSymbol[] => {
+		let cached = rawExportsCache.get(moduleSymbol.id)
+		if (!cached) {
+			cached = project.checker.getExportsOfModule(moduleSymbol)
+			rawExportsCache.set(moduleSymbol.id, cached)
+		}
+		return cached
+	}
+	type CandidateExport = Readonly<{ name: string; original: NativeSymbol }>
+	const targetExportsCache = new Map<number, readonly CandidateExport[]>()
+	const getTargetTypeExports = (target: NativeSymbol): readonly CandidateExport[] => {
+		let cached = targetExportsCache.get(target.id)
+		if (!cached) {
+			const resolved: CandidateExport[] = []
+			for (const symbol of [...getExportsOfModuleCached(target)].sort((a, b) =>
 				a.name.localeCompare(b.name),
 			)) {
 				if (symbol.name === 'default' || symbol.name === 'export=') continue
 				const original = originalSymbol(symbol)
 				if (
 					project.checker.isUnknownSymbol(original) ||
+					!(original.flags & (SymbolFlags.Type | SymbolFlags.Namespace))
+				)
+					continue
+				resolved.push({ name: symbol.name, original })
+			}
+			targetExportsCache.set(target.id, resolved)
+			cached = resolved
+		}
+		return cached
+	}
+	for (const { path, file, hasStars, references } of candidates) {
+		const module = symbolByNode.get(file)
+		if (!module) continue // Native emit reports malformed author modules.
+		let exported: Map<string, NativeSymbol> | undefined
+		if (hasStars) {
+			exported = new Map(
+				getExportsOfModuleCached(module).map((symbol) => [symbol.name, originalSymbol(symbol)]),
+			)
+		}
+		let identifiers: Set<string> | undefined
+		if (file.text.includes('__pluxelControlType_')) {
+			identifiers = new Set<string>()
+			const visit = (node: Node) => {
+				if (node.kind === SyntaxKind.Identifier) identifiers!.add((node as Identifier).text)
+				node.forEachChild(visit)
+			}
+			visit(file)
+		}
+		let next = 0
+		const seen = new Set<number>(),
+			lines: string[] = []
+		for (const source of references) {
+			const target = symbolByNode.get(source.moduleSpecifier!)
+			if (!target) continue
+			const bindings: string[] = []
+			for (const { name, original } of getTargetTypeExports(target)) {
+				if (
 					seen.has(original.id) ||
-					!(original.flags & (SymbolFlags.Type | SymbolFlags.Namespace)) ||
-					(source.kind === SyntaxKind.ExportDeclaration &&
-						exported.get(symbol.name)?.id !== original.id)
+					(source.kind === SyntaxKind.ExportDeclaration && exported!.get(name)?.id !== original.id)
 				)
 					continue
 				let alias: string
 				do {
 					alias = `__pluxelControlType_${next++}`
-				} while (identifiers.has(alias))
-				identifiers.add(alias)
+				} while (identifiers?.has(alias))
+				identifiers?.add(alias)
 				seen.add(original.id)
-				bindings.push(`${JSON.stringify(symbol.name)} as ${alias}`)
+				bindings.push(`${JSON.stringify(name)} as ${alias}`)
 			}
 			if (bindings.length > 0)
 				lines.push(
@@ -1575,6 +2067,7 @@ async function emitDeclarations(options: {
 	projectConfig?: string
 	config: string
 	names: readonly string[]
+	defaultLibraries: ReadonlySet<string>
 	jsonFiles: ReadonlySet<string>
 	captured: ReadonlyMap<string, string>
 	originals: ReadonlyMap<string, string>
@@ -1596,11 +2089,23 @@ async function emitDeclarations(options: {
 		}
 		return pending
 	}
-	const mirrorEntries = [...options.captured.entries()]
-	const BATCH = 64
-	for (let index = 0; index < mirrorEntries.length; index += BATCH) {
+	const skippedDefaultLibs = new Set<string>()
+	const mirrorEntries: [string, string][] = []
+	for (const [path, content] of options.captured.entries()) {
+		if (
+			options.defaultLibraries.has(path) &&
+			options.originals.get(path) === content &&
+			!options.localTypeImports.has(path) &&
+			!path.includes(`${NODE_MODULES_SEGMENT}@typescript${sep}lib-`)
+		) {
+			skippedDefaultLibs.add(path)
+			continue
+		}
+		mirrorEntries.push([path, content])
+	}
+	for (let index = 0; index < mirrorEntries.length; index += FILE_IO_BATCH_SIZE) {
 		await Promise.all(
-			mirrorEntries.slice(index, index + BATCH).map(async ([path, content]) => {
+			mirrorEntries.slice(index, index + FILE_IO_BATCH_SIZE).map(async ([path, content]) => {
 				const target = mirrorPath(path)
 				await ensureDir(dirname(target))
 				const actual = options.realpaths.get(path) ?? path
@@ -1625,7 +2130,13 @@ async function emitDeclarations(options: {
 		)
 	}
 	for (const [path, actual] of options.realpaths) {
-		if (path === actual || existsSync(mirrorPath(path))) continue
+		if (
+			path === actual ||
+			skippedDefaultLibs.has(path) ||
+			skippedDefaultLibs.has(actual) ||
+			existsSync(mirrorPath(path))
+		)
+			continue
 		const target = mirrorPath(path)
 		await ensureDir(dirname(target))
 		await symlink(mirrorPath(actual), target).catch((error) => {
@@ -1639,16 +2150,14 @@ async function emitDeclarations(options: {
 		config,
 		JSON.stringify({
 			...(options.projectConfig ? { extends: mirrorPath(options.projectConfig) } : {}),
-			files: options.names.map(mirrorPath),
+			files: options.names.filter((name) => !options.defaultLibraries.has(name)).map(mirrorPath),
 			include: [],
 			compilerOptions: {
-				...(options.projectConfig ? {} : { target: 'ES2023' }),
+				...(options.projectConfig ? {} : { target: 'ES2023', lib: [...DEFAULT_NO_PROJECT_LIB] }),
 				module: 'ESNext',
 				moduleResolution: 'bundler',
 				experimentalDecorators: true,
 				customConditions: options.customConditions,
-				noLib: false,
-				lib: [],
 				types: [],
 				typeRoots: options.typeRoots?.map(mirrorPath),
 				noEmit: false,
@@ -1675,6 +2184,7 @@ async function emitDeclarations(options: {
 		)
 	}
 	const files = new Map<string, string>()
+	const emittedTargets: { source: string; target: string }[] = []
 	for (const source of options.names) {
 		if (options.jsonFiles.has(source) || /\.d\.(?:ts|mts|cts)$/.test(source)) {
 			files.set(source, options.captured.get(source) ?? readFileSync(source, 'utf8'))
@@ -1684,7 +2194,14 @@ async function emitDeclarations(options: {
 		const declaration = source.replace(/\.([cm]?)tsx?$/, '.d.$1ts')
 		const target = resolve(output, posix(declaration).replace(/^\/+/, ''))
 		if (!existsSync(target)) fail(`Native emitter omitted ${source}`)
-		files.set(source, await readFile(target, 'utf8'))
+		emittedTargets.push({ source, target })
+	}
+	for (let index = 0; index < emittedTargets.length; index += FILE_IO_BATCH_SIZE) {
+		const batch = emittedTargets.slice(index, index + FILE_IO_BATCH_SIZE)
+		const texts = await Promise.all(batch.map(({ target }) => readFile(target, 'utf8')))
+		for (let i = 0; i < batch.length; i++) {
+			files.set(batch[i]!.source, texts[i]!)
+		}
 	}
 	return files
 }

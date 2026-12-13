@@ -1,4 +1,4 @@
-import { access, cp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import {
 	createWorkbenchFederationProducerPlan,
 	WORKBENCH_FEDERATION_MANIFEST_FILE,
@@ -661,5 +661,62 @@ export default () => ({ async render() {}, destroy() {} })
 				entries.filter((entry) => entry.includes('.candidate-')),
 			),
 		).resolves.toEqual([])
+	}, 60_000)
+
+	it('recovers cleanly from corrupt artifactCacheDir entries and concurrent commits without ENOTEMPTY', async () => {
+		await using fixture = await createFixture(producerFixtureFiles())
+		const plan = createPlan('concurrent-commit')
+		const artifactCacheDir = join(fixture.path, '.cache/workbench')
+		const outDirA = join(fixture.path, 'artifact-a')
+
+		// Concurrent builds targeting the exact same outDir and artifactCacheDir must both succeed.
+		const [res1, res2] = await Promise.all([
+			buildWorkbenchFederationProducer({
+				root: fixture.path,
+				plan,
+				outDir: outDirA,
+				artifactCacheDir,
+				minify: false,
+			}),
+			buildWorkbenchFederationProducer({
+				root: fixture.path,
+				plan,
+				outDir: outDirA,
+				artifactCacheDir,
+				minify: false,
+			}),
+		])
+		expect(res1.outDir).toBe(outDirA)
+		expect(res2.outDir).toBe(outDirA)
+
+		// Corrupt the committed cache entry by removing its stamp while leaving non-empty files
+		// behind (which previously caused ENOTEMPTY on rename onto the existing cache directory).
+		const producerCacheRoot = join(artifactCacheDir, plan.producer)
+		const cacheEntries = await readdir(producerCacheRoot)
+		expect(cacheEntries).toHaveLength(1)
+		const cachedRevisionDir = join(producerCacheRoot, cacheEntries[0]!)
+		await rm(join(cachedRevisionDir, 'pluxel-producer.json'), { force: true })
+		await mkdir(join(cachedRevisionDir, 'leftover'), { recursive: true })
+		await writeFile(join(cachedRevisionDir, 'leftover/corrupt.txt'), 'stale\n')
+
+		const outDirB = join(fixture.path, 'artifact-b')
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			plan,
+			outDir: outDirB,
+			artifactCacheDir,
+			minify: false,
+		})
+
+		await expect(access(join(outDirB, WORKBENCH_FEDERATION_MANIFEST_FILE))).resolves.toBeUndefined()
+		await expect(stat(join(cachedRevisionDir, 'leftover/corrupt.txt'))).rejects.toMatchObject({
+			code: 'ENOENT',
+		})
+		const remainingCacheDirs = await readdir(producerCacheRoot)
+		expect(
+			remainingCacheDirs.filter(
+				(entry) => entry.includes('.candidate-') || entry.includes('.stale-'),
+			),
+		).toEqual([])
 	}, 60_000)
 })

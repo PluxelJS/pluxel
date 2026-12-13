@@ -82,6 +82,11 @@
 			"import": "./dist/internal/zenfs.mjs",
 			"require": "./dist/internal/zenfs.cjs"
 		},
+		"./invocation": {
+			"@pluxel/source": "./src/invocation.ts",
+			"import": "./dist/invocation.mjs",
+			"require": "./dist/invocation.cjs"
+		},
 		"./logging": {
 			"@pluxel/source": "./src/logging.ts",
 			"import": "./dist/logging.mjs",
@@ -177,6 +182,10 @@
 			"./internal/zenfs": {
 				"import": "./dist/internal/zenfs.mjs",
 				"require": "./dist/internal/zenfs.cjs"
+			},
+			"./invocation": {
+				"import": "./dist/invocation.mjs",
+				"require": "./dist/invocation.cjs"
 			},
 			"./logging": {
 				"import": "./dist/logging.mjs",

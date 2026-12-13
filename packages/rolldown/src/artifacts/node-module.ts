@@ -408,9 +408,11 @@ function nativeImportBridgePlugin(
 			const bridge = bridgesById.get(id)
 			// Compile the authored bytes inspected and hashed for this immutable artifact.
 			if (!bridge) return analysis.sourceContents.get(id) ?? null
+			// findPackageJSON can return a symlink in the consumer. Each dependency must
+			// resolve from its declaring package, including intermediate pnpm store entries.
 			const entryLookup =
 				!nativeDependencyRoot && analysis.entryPackageName
-					? `__existsSync(__fallback) ? __fallback : (() => { try { return __findPackageJSON(${JSON.stringify(analysis.entryPackageName)}, import.meta.url) ?? __fallback } catch { return __fallback } })()`
+					? `__existsSync(__fallback) ? __realpathSync(__fallback) : (() => { try { return __findPackage(${JSON.stringify(analysis.entryPackageName)}, import.meta.url) } catch { return __fallback } })()`
 					: '__fallback'
 			const chain = (nativeDependencyRoot ? [] : bridge.packageChain)
 				.map((name) => `__owner = __findPackage(${JSON.stringify(name)}, __owner);`)
@@ -422,10 +424,10 @@ function nativeImportBridgePlugin(
 			const exportList = names.map((name, index) => `__nativeExport${index} as ${name}`).join(', ')
 			return {
 				code: [
-					`import { existsSync as __existsSync } from 'node:fs';`,
+					`import { existsSync as __existsSync, realpathSync as __realpathSync } from 'node:fs';`,
 					`import { createRequire as __createRequire, findPackageJSON as __findPackageJSON } from 'node:module';`,
 					`const __fallback = new URL(${JSON.stringify(fallbackUrl)}, import.meta.url);`,
-					`const __findPackage = (name, base) => { const manifest = __findPackageJSON(name, base); if (!manifest) throw new Error(\`Cannot resolve native owner package \${name}\`); return manifest; };`,
+					`const __findPackage = (name, base) => { const manifest = __findPackageJSON(name, base); if (!manifest) throw new Error(\`Cannot resolve native owner package \${name}\`); return __realpathSync(manifest); };`,
 					`let __owner = ${entryLookup};`,
 					chain,
 					`const __native = __createRequire(__owner)(${JSON.stringify(bridge.name)});`,

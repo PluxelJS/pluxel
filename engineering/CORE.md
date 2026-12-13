@@ -82,6 +82,8 @@ finalizer、settlement、publication、late init 和 effects 的完整顺序见[
 
 Core 开始 generation 时先取 Host 按节点声明的 `startTimeoutMs`，再取该代定义元数据中的期限，最后使用已经绑定的 Host 执行期限或 Core 默认值。显式期限为 1 至 2,147,483,647 的整数毫秒。Core 在提交 START 前选定该代期限，生命周期回执记录超时采用的毫秒数。`startConcurrency`、`stopConcurrency` 与 `drainTimeoutMs` 属于整个 Host。
 
+[Worker 模块启动](../docs/host/configuration.md#在模块顶层启动固定应用)期间，Host 的执行绑定用 `hasPlatformDeadline` 标记平台代管期限。生命周期和接入回滚仍等待实际结算，计时器从模块启动结束后恢复。
+
 同步 construction stack 向原始 implementation 注入 node Context。default/fork 的 `new.target` 相同。root constructor 只取有序 direct requirements；provider factory 从聚合 graph 建立只读 requirement-to-running-provider map。Part frame 创建 child Context，按其 direct requirements 取 facade，不查询 catalog、加载代码或绕过 committed override。
 
 required/optional 请求共用以 consumer Context/provider generation 为 key 的 facade cache。同一 occurrence 可复用，不同 root/Part occurrence 各有 facade，底层委托同一 raw provider。method/getter invocation 的独立 receiver 固定 caller Context，field 读写委托 raw provider，保持单一状态。method/getter/write 均检查 provider 和 consumer admission，任一 generation 撤回后旧 facade 失效。

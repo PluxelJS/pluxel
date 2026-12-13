@@ -8,7 +8,7 @@ import {
 	type HostPluginStatusOverview,
 } from '@pluxel/host'
 import { definePortableApplication, portablePlugin, startEmbeddedHost } from '@pluxel/host/embedded'
-import { createWorkerHost } from '@pluxel/host/cloudflare'
+import { createWorkerHost, startWorkerHost } from '@pluxel/host/cloudflare'
 import type { ApplicationEnvironment } from '@pluxel/host/application'
 
 const ctx = {
@@ -124,10 +124,63 @@ it('rejects misplaced facilities before evaluating an application or admitting a
 	for (const start of [startHost, startEmbeddedHost])
 		await expect(start(application, inputs)).rejects.toThrow('unsupported "coreConfig"')
 	expect(() => createWorkerHost(application, inputs)).toThrow('unsupported "coreConfig"')
+	await expect(startWorkerHost(application, { documents: {} } as never)).rejects.toThrow(
+		'unsupported "documents"',
+	)
 	expect(() => createWorkerHost(application, { documents: {} as never })).toThrow(
 		'requires open() and retention()',
 	)
 	expect(application).not.toHaveBeenCalled()
+})
+
+it('restores lifecycle timers after module launch and keeps the captured deployment fixed', async () => {
+	const env = { REGION: 'east' }
+	const close = vi.fn()
+	const timers = vi.spyOn(globalThis, 'setTimeout')
+	const delays = () => timers.mock.calls.map(([, ms]) => ms)
+	try {
+		await using worker = await startWorkerHost(
+			definePortableApplication(() => ({
+				plugins: [portablePlugin(Feature, { autoStart: true })],
+				policy: { execution: { startTimeoutMs: 137, drainTimeoutMs: 139 } },
+				prepare({ host }) {
+					host.ctx.effects.defer(close)
+				},
+			})),
+			{ env },
+		)
+		expect(delays()).not.toContain(137)
+		env.REGION = 'west'
+		await expect(worker.run({ ctx, env }, () => {})).rejects.toThrow('fixed deployment')
+		await worker.run({ ctx, env: { REGION: 'east' } }, (sdk) =>
+			sdk.plugin(Feature.nodeAddress()).restart(),
+		)
+		expect(delays()).toEqual(expect.arrayContaining([137, 139]))
+		await worker.run({ ctx }, (sdk) => sdk.plugin(Feature.nodeAddress()).instance())
+		await worker.close()
+		expect(close).toHaveBeenCalledOnce()
+		await expect(worker.run({ ctx }, () => {})).rejects.toThrow('closed')
+	} finally {
+		timers.mockRestore()
+	}
+})
+
+it('unwinds a rejected module startup before surfacing its lifecycle report', async () => {
+	const close = vi.fn()
+	await expect(
+		startWorkerHost(
+			definePortableApplication(() => ({
+				plugins: [portablePlugin(Failing, { autoStart: true })],
+				prepare({ host }) {
+					host.ctx.effects.defer(close)
+				},
+			})),
+		),
+	).rejects.toMatchObject({
+		code: 'startup_rejected',
+		message: expect.stringContaining('fixture unavailable'),
+	})
+	expect(close).toHaveBeenCalledOnce()
 })
 
 it('publishes a changed deployment after acceptance and drains only the previous root', async () => {

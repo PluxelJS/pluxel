@@ -24,6 +24,8 @@ export default defineHostApplication(() => ({
 
 独立 Node 开发宿主使用 `@pluxel/rolldown` 编译模块源码。在安装 `nodeModules()` 后，从 `@pluxel/services/node/vite` 导入并调用 `attachNodeArtifactCompiler(host.ctx)`，在关闭宿主前等待返回对象的 `dispose()`。Vite 开发宿主使用 `@pluxel/services/node/vite` 的 `nodeArtifacts()`。
 
+开发宿主和 `createTestHost` 可以同时使用本地源码与已发布的插件。保留默认的 `nodeModules()`，本地任务按需编译，发行包里的任务按声明所在包的清单读取并校验 SHA-256。发行包缺少产物或校验失败时，任务加载会失败，不会尝试编译同名源码。显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时，整个宿主都使用指定的产物来源。
+
 ## 独立 Node 模块（defineNodeModule）
 
 使用 `defineNodeModule()` 将辅助代码编译为自包含的单文件 Node ESM：

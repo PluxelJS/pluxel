@@ -292,9 +292,11 @@ export class EchoPlugin extends BasePlugin {
 			cli: { positionals: ['text'] },
 			execute: ({ text }, chat) => chat.reply(text),
 		})
-		this.plugins.attachTo(Chat, (bot) => bot.register(echo))
+		this.plugins.attachTo(Chat, (bot) => bot.registerCommands(echo))
 	}
 }
 ```
 
-`chat.permissionContext` 来自适配器确认的消息身份，`chat.reply()` 自动携带消息 ID 和取消信号。机器人配置按贡献节点和成员名覆盖路径、帮助说明或参数布局。任一方停止时，Core 取消在途调用并等待已接纳的回复结算。[Chimel 的配置与沙盒验收](https://github.com/PluxelJS/chimel/blob/main/docs/architecture.md#聊天命令)
+`chat.permissionContext` 来自适配器确认的消息身份，`chat.reply()` 自动携带消息 ID 和取消信号。同一次 `bot.registerCommands(echo, ...others)` 整批注册或回滚。机器人配置按贡献节点和成员名覆盖路径、帮助说明或参数布局。任一方停止时，Core 取消在途调用并等待已接纳的回复结算。[Chimel 的配置与沙盒验收](https://github.com/PluxelJS/chimel/blob/main/docs/architecture.md#聊天命令)
+
+已经发布到 Host 的业务命令可用 `projectChatCommand(commands, definition, { chimel, reply })` 挂到聊天目录。定义声明 `context: { caller: permContext }`，投影将当前消息选定的主体作为可信调用上下文传给 `Commands.execute()`。业务处理器仍要用 `ctx.caller` 校验动作和目标资源，让其他入口也遵守相同的权限规则。插件实例的 `this.ctx.caller` 用于追踪调用插件的生命周期。聊天目录的 `chimel.permission` 负责来源会话准入。

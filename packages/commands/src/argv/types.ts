@@ -89,6 +89,9 @@ export type ArgvParameterDescriptor = {
 	readonly choices?: readonly string[]
 	/** Strict JSON default declared by the field schema. */
 	readonly defaultValue?: unknown
+	/** Inclusive numeric limits for scalar controls. Schema validation remains authoritative. */
+	readonly minimum?: number
+	readonly maximum?: number
 }
 
 export type ArgvCommandDescriptor = {
@@ -107,7 +110,19 @@ export type ArgvResolution<Ctx extends CommandContext = CommandContext, Output =
 	candidate: Record<string, unknown>
 }
 
+/** UTF-16 interval preserved verbatim by the text lexer, including embedded spaces and quotes. */
+export type ArgvLiteralSpan = { readonly start: number; readonly end: number }
+
+export type ArgvMatch<T> = {
+	readonly target: T
+	readonly raw: ArgvInput
+	readonly route: string
+	/** Read a fresh candidate from the end of the matched route. */
+	readonly parse: () => Record<string, unknown>
+}
+
 export interface ArgvRegistration extends Disposable {
+	readonly descriptor: ArgvCommandDescriptor
 	readonly name: string
 	dispose(): void
 }

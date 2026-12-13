@@ -1,8 +1,8 @@
-import { cloneJsonValue } from '../internal/json'
+import { cloneJsonValue, isStrictJsonSnapshot } from '../internal/json'
 import { deepFreeze } from '../internal/freeze'
 import { schemaReferences, type JsonSchema } from '../schema-references'
 import { CommandConfigError } from '../failures'
-import type { AnyCommand, CommandDescriptor, CommandContext } from '../types'
+import type { CommandDescriptor } from '../types'
 import type {
 	ArgvBinding,
 	ArgvCommandDescriptor,
@@ -18,10 +18,6 @@ export type CompiledParameter = ArgvParameterDescriptor & {
 	optionNames: readonly string[]
 }
 
-export type CompiledEntry<Ctx extends CommandContext> = CompiledLayout & {
-	command: AnyCommand<Ctx>
-}
-
 export type CompiledLayout = {
 	descriptor: ArgvCommandDescriptor
 	tokenizedRoutes: readonly (readonly string[])[]
@@ -33,11 +29,22 @@ export type CompiledLayout = {
 const routeTokenPattern = /^[a-zA-Z0-9._-]+$/
 const parameterNamePattern = /^[a-z0-9][a-z0-9_-]*$/i
 
+// Layout state belongs to the immutable descriptor. Binding lifetimes stay in the router.
+const defaultLayouts = new WeakMap<CommandDescriptor, CompiledLayout>()
+
 export function compileMount<I>(
 	command: CommandDescriptor,
 	overrides?: ArgvMountOptions<I>,
 	absolutePath?: readonly string[],
 ): CompiledLayout {
+	if (overrides === undefined && absolutePath === undefined && isStrictJsonSnapshot(command)) {
+		let layout = defaultLayouts.get(command)
+		if (!layout) {
+			layout = compileLayout(command, command.cli === undefined ? {} : command.cli)
+			defaultLayouts.set(command, layout)
+		}
+		return layout
+	}
 	const mount = overrides === undefined ? {} : (cloneJsonValue(overrides) as ArgvMountOptions<I>)
 	checkFields(command.name, 'overrides', mount, ['routes', 'description', 'cli'])
 	if (mount.cli !== undefined)
@@ -303,6 +310,8 @@ function compileParameter(
 		required: required && !defaultField,
 		...(description === undefined ? {} : { description }),
 		...(choices ? { choices } : {}),
+		...(typeof schema.minimum === 'number' ? { minimum: schema.minimum } : {}),
+		...(typeof schema.maximum === 'number' ? { maximum: schema.maximum } : {}),
 		...(defaultField ? { defaultValue: defaultField.default } : {}),
 	} as CompiledParameter
 }
@@ -414,6 +423,8 @@ function publicParameter(parameter: CompiledParameter): ArgvParameterDescriptor 
 		required: parameter.required,
 		...(parameter.description ? { description: parameter.description } : {}),
 		...(parameter.choices ? { choices: parameter.choices } : {}),
+		...(parameter.minimum === undefined ? {} : { minimum: parameter.minimum }),
+		...(parameter.maximum === undefined ? {} : { maximum: parameter.maximum }),
 		...(Object.hasOwn(parameter, 'defaultValue') ? { defaultValue: parameter.defaultValue } : {}),
 	}
 }

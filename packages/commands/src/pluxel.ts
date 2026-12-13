@@ -10,6 +10,7 @@ import { CommandDirectory } from './pluxel/directory'
 export { Commands, type CommandInvocationEvent } from './pluxel/service'
 export {
 	defineCommandSpec,
+	describeCommand,
 	definePluginCommands,
 	type CommandDef,
 	type CommandGroup,

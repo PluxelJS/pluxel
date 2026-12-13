@@ -12,6 +12,12 @@
 
 `execute({ definition, name }, input, call?)` 查找当前已提交成员。静态调用 `execute(def, input, call?)` 还核对注册成员的规格身份。成员缺失返回 `CommandNotFoundError`，同名成员换成新规格时，旧静态引用返回 `PublicationGoneError`。命令内核在 lease 期间校验和复制输出。
 
+## 载体与输入
+
+本地入口 `compileCommandInput()` 复用命令内核的 schema 校验与解码。需要自行管理授权与结算的载体用 `ArgvRoutes<T>` 将描述符挂到目标，`match()` 选择最长路径，`parse()` 在通过准入后才创建候选输入。已排队的匹配仍持有原目标，载体负责在撤销时取消。独立程序的 `createArgvRouter()` 基于同一语法表，一次返回命令与参数。
+
+`describeCommand(def)` 读取该静态规格的冻结 wire 契约。投影只持有定义与宿主服务，每次调用用 `Commands.execute(def, input, call)` 核验当前发布代和可信上下文，输入解码与输出校验都在提供方的调用期内完成。[载体回归](../packages/commands/tests/carrier.test.ts)
+
 ## 可信上下文
 
 `defineCallContext<T>(name, options)` 在 Core 中定义可信值的键。`key.of(value)` 签发不透明条目。键对值类型保持不变性，同值类型且静态身份不同的键可声明字面量名称。静态命令在调用点检查条目元组，缺项诊断给出上下文属性名。动态调用及 RPC 会话可提交普通数组。运行时按键对象身份验证签发条目，缺项返回 `ContextRequiredError`。[Core 实现](../packages/core/src/internal/call-context.ts)

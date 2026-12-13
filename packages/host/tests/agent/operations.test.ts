@@ -63,6 +63,26 @@ it('edits one running fork from a script and leaves the accepted change visible 
 	expect([changed.capacity(), untouched.capacity()]).toEqual([4, 2])
 })
 
+it('keeps management views stable and closes unused controls with the event scope', async () => {
+	await using host = await createHost({ plugins: [plugin(Queue, { autoStart: true })] })
+	await host.start()
+	const run = createScriptScope({ ctx: host.ctx })
+	const queue = run.sdk.plugin(Queue.nodeAddress())
+	const { instance } = await queue.instance()
+	expect(instance.capacity()).toBe(2)
+	const closing = run.dispose()
+	expect(run.dispose()).toBe(closing)
+	await closing
+	for (const key of ['plugins', 'deployment', 'policy', 'vault', 'logs', 'updates'] as const) {
+		expect(run.sdk[key]).toBe(run.sdk[key])
+		expect(Object.isFrozen(run.sdk[key])).toBe(true)
+	}
+	expect(queue.config).toBe(queue.config)
+	expect(Object.isFrozen(queue.config)).toBe(true)
+	await expect(queue.config.get()).rejects.toMatchObject({ code: 'scope_closed' })
+	await expect(run.sdk.policy.get()).rejects.toMatchObject({ code: 'scope_closed' })
+})
+
 it('lets a script distinguish saved-but-unapplied config from a failed restart', async () => {
 	await using host = await createHost({ plugins: [plugin(Queue, { autoStart: true })] })
 	await host.start()

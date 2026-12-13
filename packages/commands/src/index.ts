@@ -1,5 +1,5 @@
-export { Result } from 'better-result'
-export { defineCommand } from './define'
+export { Result, type AnyTaggedError } from 'better-result'
+export { compileCommandInput, defineCommand, snapshotCommandInput } from './define'
 export {
 	AbortedError,
 	ArgumentSyntaxError,
@@ -33,4 +33,5 @@ export type {
 	CommandSchema,
 	CommandValidationIssue,
 	CommandWire,
+	ReadonlyWire,
 } from './types'

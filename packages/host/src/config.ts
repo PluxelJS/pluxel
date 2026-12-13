@@ -825,9 +825,20 @@ async function mutatePluginConfig(
 export function reloadSavedConfig(
 	ctx: Context,
 	catalogSnapshot: () => PluginCatalogSnapshot,
+	mode: 'adopt',
+	options?: HostConfigReloadOptions,
+): Promise<HostConfigReloadResult>
+export function reloadSavedConfig(
+	ctx: Context,
+	catalogSnapshot: () => PluginCatalogSnapshot,
+	mode?: 'observe' | 'initial',
+): Promise<void>
+export function reloadSavedConfig(
+	ctx: Context,
+	catalogSnapshot: () => PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial' = 'observe',
 	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult> {
+): Promise<HostConfigReloadResult | void> {
 	const coordinator = requirePluginHostCoordinator(ctx)
 	return coordinator.runExclusive(
 		'config-file-reload',
@@ -842,22 +853,26 @@ async function reloadSavedConfigExclusive(
 	catalog: PluginCatalogSnapshot,
 	mode: 'observe' | 'adopt' | 'initial',
 	options?: HostConfigReloadOptions,
-): Promise<HostConfigReloadResult> {
+): Promise<HostConfigReloadResult | void> {
 	const store = requireConfigService(ctx) as HostConfigStore
 	const summary = (
 		changes?: Pick<
 			HostConfigReloadResult,
 			'changedNodes' | 'policyChanged' | 'applications' | 'report'
 		>,
-	): HostConfigReloadResult => ({
-		...readHostConfigState(ctx),
-		...(changes ?? {
-			changedNodes: [],
-			policyChanged: false,
-			applications: [],
-			report: session.report(),
-		}),
-	})
+	): HostConfigReloadResult | void => {
+		// Startup and file observers have no control-plane reader for a revision token.
+		if (mode !== 'adopt') return
+		return {
+			...readHostConfigState(ctx),
+			...(changes ?? {
+				changedNodes: [],
+				policyChanged: false,
+				applications: [],
+				report: session.report(),
+			}),
+		}
+	}
 	try {
 		const document = await store.readExternal(
 			mode === 'adopt',

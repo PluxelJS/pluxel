@@ -17,7 +17,7 @@ export function resolveNodeModuleArtifactKey(
 export function resolveNodeModuleBuildSignature(input: { minify?: boolean }): string {
 	return [
 		'node-module-builder:4',
-		'native-owner-bridge:1',
+		'native-owner-bridge:2',
 		`minify:${input.minify === false ? 'false' : 'true'}`,
 	].join('\n')
 }

@@ -199,11 +199,7 @@ export class PluginService {
 		pinOwnerContext(this, ctx)
 		this.lifecycleHooks = freezeCorePluginLifecycleHooks(lifecycleHooks)
 		this.definitions = new PluginDefinitions(() => this.createPluginContext())
-		this.lifecycleManager = new LifecycleManager(
-			this.ctx,
-			this.definitions.slots,
-			execution.drainTimeoutMs,
-		)
+		this.lifecycleManager = new LifecycleManager(this.ctx, this.definitions.slots, execution)
 		this.dependentClosure = new DependentClosureCollector((graph, address) =>
 			this.resolveGraphKey(graph, address),
 		)
@@ -365,7 +361,7 @@ export class PluginService {
 		site: number,
 		setup: (provider: T, ctx: PluginAttachmentContext) => PluginCleanup,
 	): void {
-		this.attachments ??= new PluginAttachments(this.execution.drainTimeoutMs, () => {
+		this.attachments ??= new PluginAttachments(this.execution, () => {
 			const report = this.attachmentReport
 			return (failure) => this.reportAttachmentFailure(report, failure)
 		})

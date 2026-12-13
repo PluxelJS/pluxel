@@ -211,7 +211,7 @@ function chunkMayMatch(meta: ChunkMeta, f: CompiledLogFilter): boolean {
 
 export class RuntimeLogStore {
 	public readonly streamId: string
-	public readonly bootId: string = randomBootId()
+	#bootId?: string
 	private readonly cap: number
 	private readonly chunks: Array<Chunk | undefined>
 	private readonly maxChunks: number
@@ -238,6 +238,11 @@ export class RuntimeLogStore {
 		this.headSeq = 1n
 		this.tailSeq = 0n
 		this.nextSeq = 1n
+	}
+
+	/** Opening or writing a stream at Worker module scope must not require randomness. */
+	get bootId(): string {
+		return (this.#bootId ??= randomBootId())
 	}
 
 	get subscriberCount(): number {
@@ -267,6 +272,7 @@ export class RuntimeLogStore {
 		this.tailSeq = 0n
 		this.nextSeq = 1n
 		this.chunks.fill(undefined)
+		if (this.subscribers === 0) return
 		const meta = this.meta()
 		this.events.emit(RESET_EVENT, {
 			type: 'reset',

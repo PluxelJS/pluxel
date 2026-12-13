@@ -4,6 +4,7 @@
 // identical runtime behavior.
 
 import type { Context } from '../../../context/Context'
+import type { ResolvedCoreExecutionConfig } from '../../../context/plugin-execution'
 import { BasePlugin, getPluginLifecycleAdapter } from '../../composition/BasePlugin'
 import {
 	formatPluginNodeReference,
@@ -33,7 +34,7 @@ export class LifecycleManager {
 	constructor(
 		private readonly ctx: Context,
 		private readonly slots: PluginSlotRegistry,
-		private readonly drainTimeoutMs: number,
+		private readonly execution: ResolvedCoreExecutionConfig,
 	) {}
 
 	/* ─────────────────────────── Lifecycle Slot ─────────────────────────── */
@@ -113,7 +114,9 @@ export class LifecycleManager {
 
 		let snapshot: LifecycleSnapshot
 		try {
-			snapshot = await ref.waitForStable(startTimeoutMs)
+			snapshot = await ref.waitForStable(
+				this.execution.hasPlatformDeadline?.() ? undefined : startTimeoutMs,
+			)
 		} catch (cause) {
 			return await this.failedStart(
 				id,
@@ -190,7 +193,7 @@ export class LifecycleManager {
 			/* ignore */
 		}
 
-		const snapshot = await this.waitUntilStopped(lifecycle, this.drainTimeoutMs)
+		const snapshot = await this.waitUntilStopped(lifecycle, this.execution.drainTimeoutMs)
 		this.setLifecycle(plugin)
 		return snapshot
 	}
@@ -201,6 +204,7 @@ export class LifecycleManager {
 	): Promise<LifecycleSnapshot | undefined> {
 		const current = ref.getSnapshot?.()
 		if (lifecycleSelectors.isStopped(current)) return current
+		if (this.execution.hasPlatformDeadline?.()) return ref.waitForStopped()
 		try {
 			return await ref.waitForStopped(timeoutMs)
 		} catch (cause) {

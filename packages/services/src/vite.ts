@@ -13,6 +13,9 @@ export function serviceSingletons(): Plugin {
 export function vitePreset(options: HostViteOptions): PluginOption[] {
 	return [
 		serviceSingletons(),
+		...serviceDevelopment(),
+		...hostVite(options),
+		// Collect author source for control declarations before adding runtime-only arguments.
 		{
 			...perEnvironmentPlugin('pluxel:database-migrations', async (environment) => {
 				if (environment.name !== HOST_VITE_ENVIRONMENT) return false
@@ -22,7 +25,5 @@ export function vitePreset(options: HostViteOptions): PluginOption[] {
 			}),
 			enforce: 'pre',
 		},
-		...serviceDevelopment(),
-		...hostVite(options),
 	]
 }

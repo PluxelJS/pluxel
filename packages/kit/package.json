@@ -1,0 +1,102 @@
+{
+	"name": "@pluxel/kit",
+	"version": "1.1.0",
+	"description": "Zero-dependency building blocks for bounded local caching, concurrency, async iteration and task graphs",
+	"license": "AGPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/PluxelJS/pluxel",
+		"directory": "packages/kit"
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"docs",
+		"examples",
+		"!**/*.map",
+		"!**/*.tsbuildinfo"
+	],
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		"./bytes": {
+			"@pluxel/source": "./src/bytes/index.ts",
+			"default": "./dist/bytes.js"
+		},
+		"./cache": {
+			"@pluxel/source": "./src/cache/index.ts",
+			"default": "./dist/cache.js"
+		},
+		"./graph": {
+			"@pluxel/source": "./src/graph/index.ts",
+			"default": "./dist/graph.js"
+		},
+		"./iter": {
+			"@pluxel/source": "./src/iter/index.ts",
+			"default": "./dist/iter.js"
+		},
+		"./limit": {
+			"@pluxel/source": "./src/limit/index.ts",
+			"default": "./dist/limit.js"
+		},
+		"./resource": {
+			"@pluxel/source": "./src/resource/index.ts",
+			"default": "./dist/resource.js"
+		},
+		"./retry": {
+			"@pluxel/source": "./src/retry/index.ts",
+			"default": "./dist/retry.js"
+		},
+		"./singleflight": {
+			"@pluxel/source": "./src/singleflight/index.ts",
+			"default": "./dist/singleflight.js"
+		},
+		"./wait": {
+			"@pluxel/source": "./src/wait/index.ts",
+			"default": "./dist/wait.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"publishConfig": {
+		"exports": {
+			"./bytes": "./dist/bytes.js",
+			"./cache": "./dist/cache.js",
+			"./graph": "./dist/graph.js",
+			"./iter": "./dist/iter.js",
+			"./limit": "./dist/limit.js",
+			"./resource": "./dist/resource.js",
+			"./retry": "./dist/retry.js",
+			"./singleflight": "./dist/singleflight.js",
+			"./wait": "./dist/wait.js",
+			"./package.json": "./package.json"
+		},
+		"access": "public"
+	},
+	"scripts": {
+		"build": "vp run compile",
+		"typecheck": "vp run check-types",
+		"test": "vp run check-tests",
+		"test:watch": "vp test",
+		"test:installed": "node tests/installed-package.smoke.mjs",
+		"bench": "vp run build && vp test bench --config vitest.bench.config.ts --run",
+		"prepack": "vp run build",
+		"examples": "vp run build && node examples/run.ts",
+		"examples:pacer": "vp run build && node examples/pacer-run.ts"
+	},
+	"devDependencies": {
+		"@tanstack/pacer": "catalog:workflow",
+		"@types/node": "catalog:types",
+		"grfn": "catalog:test",
+		"lfi": "catalog:test",
+		"p-limit": "catalog:test",
+		"p-map": "catalog:test",
+		"p-memoize": "catalog:test",
+		"p-retry": "catalog:test",
+		"typescript": "catalog:dev",
+		"vite-plus": "catalog:build",
+		"vitest": "catalog:test"
+	},
+	"engines": {
+		"node": ">=24"
+	}
+}

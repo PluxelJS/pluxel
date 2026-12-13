@@ -1,5 +1,5 @@
 import { assertDataObject } from './config-records'
-import type { ApplicationEnvironment, PortableApplication } from './application'
+import type { ApplicationEnvironment, HostStartInputs, PortableApplication } from './application'
 import { startApplicationRoot } from './embedded-application'
 import { captureEnv } from './input-refs'
 import type { CoreFacilitiesConfig, PluginConstructor } from '@pluxel/core'
@@ -91,6 +91,41 @@ function untilAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
 	})
 }
 
+/**
+ * Await at Worker module top level for an in-memory application with a fixed deployment.
+ * All startup hooks run under the module loader's deadline, without I/O, timers or randomness.
+ * Use createWorkerHost if the application needs an event to start.
+ */
+export async function startWorkerHost(
+	application: PortableApplication<WorkerCoreConfig>,
+	input: HostStartInputs = {},
+): Promise<WorkerHost> {
+	if (typeof application !== 'function') throw new TypeError('[host] Application must be a factory')
+	if (arguments.length > 2)
+		throw new TypeError('[host] startWorkerHost expects an application and optional inputs')
+	assertDataObject(input, 'startWorkerHost inputs', ['env'])
+	const env = captureEnv(input.env)
+	let starting = true
+	try {
+		const host = await startApplicationRoot(
+			application,
+			snapshotWorkerCoreFacilitiesConfig,
+			env,
+			() => starting,
+		)
+		return workerDriver(application, undefined, {
+			env,
+			host,
+			ready: Promise.resolve(host),
+			events: new Set(),
+			retired: false,
+		})
+	} finally {
+		// Restore the root's configured deadlines for all subsequent event and catalog operations.
+		starting = false
+	}
+}
+
 /** Create once in module scope. The first event starts the application inside a live I/O context. */
 export function createWorkerHost(
 	application: PortableApplication<WorkerCoreConfig>,
@@ -110,8 +145,18 @@ export function createWorkerHost(
 	) {
 		throw new TypeError('[host] WorkerHost documents requires open() and retention()')
 	}
+	return workerDriver(application, documents)
+}
+
+function workerDriver(
+	application: PortableApplication<WorkerCoreConfig>,
+	documents?: HostDocumentProvider,
+	initial?: Resident,
+): WorkerHost {
 	const roots = new Set<Resident>()
-	let current: Resident | undefined
+	const fixedEnv = initial?.env
+	let current = initial
+	if (current) roots.add(current)
 	let pending: Resident | undefined
 	let control: Promise<void> | undefined
 	let shutdown: Promise<void> | undefined
@@ -129,6 +174,11 @@ export function createWorkerHost(
 		if (root.events.size === 0) ctx.waitUntil(destroy(root))
 	}
 	function deploymentEnv(input: Env | undefined) {
+		if (fixedEnv) {
+			if (input !== undefined && captureEnv(input, fixedEnv) !== fixedEnv)
+				throw new TypeError('[host] startWorkerHost uses a fixed deployment environment')
+			return fixedEnv
+		}
 		const env = captureEnv(input, pending?.env ?? current?.env)
 		return pending && env !== pending.env && current ? captureEnv(env, current.env) : env
 	}

@@ -1,6 +1,6 @@
 import { resolveContextService } from '@pluxel/core/internal'
 import { type RootContext, type EffectsScope } from '@pluxel/core'
-import { enterOwnerInvocation } from '@pluxel/core/host'
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import { ElysiaRuntime } from '../elysia/runtime'
 import type { ElysiaApplicationCarrier } from '../elysia/elysia-application-carrier'
 import type { WSConnectionData } from 'elysia/ws'

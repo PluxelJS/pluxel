@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, symlink, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createFixture } from 'fs-fixture'
@@ -161,6 +161,44 @@ export const value = [active, values.answer]
 		await expect(resolveNodeModuleNativeResiduals(entryPath, fixture.path)).resolves.toEqual([
 			expect.objectContaining({ name: 'fake-native' }),
 		])
+	})
+
+	it('resolves every native owner from its physical package in an isolated install', async () => {
+		await using fixture = await createFixture({
+			'package.json': JSON.stringify({ dependencies: { facade: '1' } }),
+			'task.ts': "export { value } from 'facade'\n",
+			'node_modules/.store/a/node_modules/facade/package.json': JSON.stringify({
+				name: 'facade',
+				type: 'module',
+				main: 'index.js',
+				dependencies: { wrapper: '1' },
+			}),
+			'node_modules/.store/a/node_modules/facade/index.js': "export { value } from 'wrapper'\n",
+			'node_modules/.store/b/node_modules/wrapper/package.json': JSON.stringify({
+				name: 'wrapper',
+				type: 'module',
+				main: 'index.js',
+				dependencies: { 'fake-native': '1' },
+			}),
+			'node_modules/.store/b/node_modules/wrapper/index.js':
+				"import native from 'fake-native'\nexport const value = native\n",
+			'node_modules/.store/b/node_modules/fake-native/package.json': JSON.stringify({
+				name: 'fake-native',
+				main: 'index.js',
+				napi: { binaryName: 'fake' },
+			}),
+			'node_modules/.store/b/node_modules/fake-native/index.js': 'module.exports = 42\n',
+		})
+		const deps = fixture.path + '/node_modules'
+		const outer = deps + '/.store/a/node_modules'
+		const inner = deps + '/.store/b/node_modules'
+		await symlink(outer + '/facade', deps + '/facade', 'junction')
+		await symlink(inner + '/wrapper', outer + '/wrapper', 'junction')
+		const entryPath = fixture.path + '/task.ts'
+		const outFile = fixture.path + '/dist/task.mjs'
+		await buildNodeModule({ root: fixture.path, entryPath, outFile })
+		const built = await import(pathToFileURL(outFile).href)
+		expect(built.value).toBe(42)
 	})
 
 	it('traces the require entry from the native bridge owner despite a source-directory shadow', async () => {

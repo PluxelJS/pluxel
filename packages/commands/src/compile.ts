@@ -1,4 +1,4 @@
-import { compileLayout } from './argv/compile'
+import { compileMount } from './argv/compile'
 import { deepFreeze } from './internal/freeze'
 import { assertJsonValue, cloneJsonValue, markStrictJsonSnapshot } from './internal/json'
 import { compileSchema, type CompiledSchema } from './schema'
@@ -65,9 +65,10 @@ export function compileCommand<SIn extends CommandObjectSchema>(
 			? {}
 			: { annotations: commandAnnotations(config.annotations) }),
 	}
-	if (config.cli !== undefined) compileLayout(descriptor, config.cli)
 	assertJsonValue(descriptor)
-	return Object.freeze({ descriptor: markStrictJsonSnapshot(deepFreeze(descriptor)), input })
+	const captured = markStrictJsonSnapshot(deepFreeze(descriptor))
+	if (captured.cli !== undefined) compileMount(captured)
+	return Object.freeze({ descriptor: captured, input })
 }
 
 export function compileCommandSchema<S extends CommandSchema>(

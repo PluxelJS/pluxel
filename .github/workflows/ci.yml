@@ -126,7 +126,7 @@ jobs:
                 plugins=true
                 apps=true
                 ;;
-              packages/async/*)
+              packages/kit/*)
                 core=true
                 plugins=true
                 ;;

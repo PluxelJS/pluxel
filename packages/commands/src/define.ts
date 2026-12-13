@@ -1,7 +1,8 @@
 import { Result, type AnyTaggedError, type Result as BetterResult } from 'better-result'
 import { compileCommand, compileCommandSchema } from './compile'
 import { deepFreeze } from './internal/freeze'
-import type { CompiledSchema, JsonValidator } from './schema'
+import { jsonValueIssue, type CompiledSchema, type JsonValidator } from './schema'
+import { cloneJsonValue } from './internal/json'
 import { normalizeRequiredContexts } from './internal/required-contexts'
 import { isCommandFailureData, isCommandResult } from './internal/result'
 import { abortSignalFailure, isSignalAborted, isSignalError, signalReason } from './internal/signal'
@@ -23,6 +24,7 @@ import {
 	type PublishedCommandConfig,
 	type DefineCommandConfig,
 	type CommandInfer,
+	type CommandJsonValue,
 	type CommandObjectSchema,
 	type CommandValidationIssue,
 	type CommandWire,
@@ -96,6 +98,54 @@ function invocationContext<Ctx extends CommandContext>(
 			if (timer) clearTimeout(timer)
 		},
 	}
+}
+
+/** Detach queued wire data without applying schema defaults or invoking user codecs. */
+export function snapshotCommandInput(
+	candidate: unknown,
+): BetterResult<CommandJsonValue, InputValidationError> {
+	try {
+		return Result.ok(deepFreeze(cloneJsonValue(candidate) as CommandJsonValue))
+	} catch (cause) {
+		return Result.err(inputFailure([jsonValueIssue(cause)], cause))
+	}
+}
+
+function decodeInput<S extends CommandObjectSchema>(
+	input: CompiledSchema<S>,
+	candidate: unknown,
+): BetterResult<CommandInfer<S>, InputValidationError> {
+	const validated = input.validateInput(candidate)
+	if (validated.ok !== true) return Result.err(inputFailure(validated.issues))
+	try {
+		return Result.ok(input.decode(validated.value))
+	} catch (error) {
+		return Result.err(
+			inputFailure(
+				[
+					{
+						message: 'Input could not be decoded',
+						code: 'codec_decode',
+					},
+				],
+				error,
+			),
+		)
+	}
+}
+
+/** Compile a local input boundary for carriers that own their execution lifetime. */
+export function compileCommandInput<S extends CommandObjectSchema>(
+	config: Omit<DefineCommandConfig<S, unknown>, 'execute'>,
+): {
+	readonly descriptor: CommandDescriptor
+	readonly decode: (candidate: unknown) => BetterResult<CommandInfer<S>, InputValidationError>
+} {
+	const { descriptor, input } = compileCommand(config)
+	return Object.freeze({
+		descriptor,
+		decode: (candidate: unknown) => decodeInput(input, candidate),
+	})
 }
 
 export function defineCommand<
@@ -211,29 +261,13 @@ function compileExecution<
 		try {
 			const prior = cancellation(call.context)
 			if (prior) return Result.err(prior)
-			const validated = input.validateInput(candidate)
-			if (validated.ok !== true) return Result.err(inputFailure(validated.issues))
-			let decoded: CommandInfer<SIn>
-			try {
-				decoded = input.decode(validated.value)
-			} catch (error) {
-				return Result.err(
-					inputFailure(
-						[
-							{
-								message: 'Input could not be decoded',
-								code: 'codec_decode',
-							},
-						],
-						error,
-					),
-				)
-			}
+			const decoded = decodeInput(input, candidate)
+			if (decoded.isErr()) return decoded
 			const beforeHandler = cancellation(call.context)
 			if (beforeHandler) return Result.err(beforeHandler)
 			let output: unknown
 			try {
-				output = await implementation(decoded, call.context)
+				output = await implementation(decoded.value, call.context)
 			} catch (error) {
 				if (isSignalError(call.context.signal, error)) {
 					return Result.err(cancellation(call.context)!)

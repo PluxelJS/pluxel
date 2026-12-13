@@ -74,6 +74,7 @@ export default defineConfig({
 		'internal/zenfs': 'src/internal/zenfs.ts',
 		index: 'src/index.ts',
 		host: 'src/host.ts',
+		invocation: 'src/invocation.ts',
 		services: 'src/services/index.ts',
 
 		'plugin-targets': 'src/plugin-targets.ts',

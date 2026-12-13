@@ -1,3 +1,4 @@
+import { enterOwnerInvocation } from '@pluxel/core/invocation'
 import {
 	BasePlugin,
 	definePluginRef,
@@ -5,11 +6,7 @@ import {
 	PluginPart,
 	type PluginAttachmentContext,
 } from '@pluxel/core'
-import {
-	enterOwnerInvocation,
-	isPluginGenerationContext,
-	type CorePluginLifecycleHooks,
-} from '@pluxel/core/internal'
+import { isPluginGenerationContext, type CorePluginLifecycleHooks } from '@pluxel/core/internal'
 import { createCoreContextHost } from '@pluxel/core/host'
 import { createCoreInternalTestHost } from '@pluxel/core/internal/test'
 import { expect, it, vi } from 'vitest'

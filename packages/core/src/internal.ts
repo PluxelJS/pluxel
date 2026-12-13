@@ -2,11 +2,9 @@ export {
 	admitOwnerInvocation,
 	assertOwnerInvocationOpen,
 	closeOwnerInvocations,
-	enterOwnerInvocation,
 	ownerInvocationLifetime,
 	ownerInvocationSignal,
 	releaseOwnerInvocation,
-	type OwnerInvocationLease,
 	type OwnerInvocationLifetime,
 } from './internal/owner-invocations'
 

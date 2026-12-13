@@ -18,7 +18,7 @@ module-level `defineNodeModule(import.meta.url, literal)` 和 `defineWorkerTask<
 
 Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runtime/Core value import、CSS/browser asset 和嵌套声明。受控 native residual 必须由发出 import 的最近 package 在 direct dependencies/optionalDependencies 声明，并具有 napi/binary/gypfile 或 .node entry 证据。未声明与同名多 entry 解析拒绝。
 
-static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 找实际 owner，再从 owner manifest createRequire。dynamic/namespace/export * native import 拒绝，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
+static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 逐层将包清单解析为物理路径，再从实际 owner manifest 调用 createRequire。这样在 pnpm 隔离安装下，每层都能找到自己声明的依赖。dynamic/namespace/export * native import 拒绝，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
 
 [`artifacts/`](../packages/rolldown/src/artifacts/) 构建独立制品，[`workbench/`](../packages/rolldown/src/workbench/) 负责 producer 与 Content 编译。
 
@@ -35,6 +35,8 @@ Workbench 编译仅消费 shared semantic pass 的完整 plan：
 同 cache root 的 DTS/Vite transaction 串行，producer 成功提交使 session epoch 失效并整页 reload。building/failed 状态可轻量刷新；Content 不另设 reconnect 或页内 remote replacement。并发 slot/cohort 与接纳时点见 [HMR](HMR.md#构建并发与发布权限)。
 
 Node 的 OXC 源码图同时给出可达源码、i18n 项目和 native owner。源码与 i18n 指纹进入制品缓存键。Vite Host 观察这些源码和 i18n 的权威输入，在 HMR 批次内接纳制品。独立 Host 可启用自己的文件监听。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
+
+开发和测试宿主显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时不接源码编译器。默认装配优先使用 Host 已登记的 loaded owner。直接导入发行包时，声明中已写入的 `artifactKey` 选择该声明模块物理包的 Node inventory。绑定时核对已知的 Plugin 包名，复用[生产制品清单校验](../packages/services/src/node/packaged-artifacts.ts)并验证制品的物理归属。并发绑定共享正在进行的清单读取，后续新绑定重新校验。此路径不导入编译工具、不监听源码，也不在失败时尝试源码。仅未写入 key 的声明进入源码 HMR。
 
 standalone 的 source resolution 选择 `@pluxel/hmr` 后仍执行 production lowering/conditions。部署根拥有已追踪 residual，bridge 从发行 root manifest 解析；普通包/开发继续 package owner chain。owner 模式和相对布局都进入签名。
 

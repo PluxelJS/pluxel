@@ -1,4 +1,5 @@
 import type { Context, PluginContext } from '../../../context/Context'
+import type { ResolvedCoreExecutionConfig } from '../../../context/plugin-execution'
 import { createOwnerContext } from '../../../context/context-factory'
 import { coreContextScope } from '../../../context/core-context'
 import {
@@ -64,7 +65,7 @@ export class PluginAttachments {
 	private readonly pending = new Set<Binding>()
 
 	constructor(
-		private readonly drainTimeoutMs: number,
+		private readonly execution: ResolvedCoreExecutionConfig,
 		private readonly captureReport: () => ReportFailure,
 	) {}
 
@@ -187,6 +188,8 @@ export class PluginAttachments {
 			const report = this.captureReport()
 			this.failure(report, binding, 'setup', error)
 			// Setup runs outside either generation's actor. Apply the same drain budget to rollback.
+			if (this.execution.hasPlatformDeadline?.()) return close()
+			const { drainTimeoutMs } = this.execution
 			let timer: ReturnType<typeof setTimeout> | undefined
 			try {
 				await Promise.race([
@@ -197,10 +200,10 @@ export class PluginAttachments {
 								report,
 								binding,
 								'cleanup',
-								new Error(`attachTo rollback timed out after ${this.drainTimeoutMs}ms`),
+								new Error(`attachTo rollback timed out after ${drainTimeoutMs}ms`),
 							)
 							resolve()
-						}, this.drainTimeoutMs)
+						}, drainTimeoutMs)
 					}),
 				])
 			} finally {

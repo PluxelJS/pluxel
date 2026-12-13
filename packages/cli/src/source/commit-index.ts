@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArchiveManifest } from './archive'
+import { sourceGitEnvironment } from './registry'
 
 const archiveDirectory = '.ci/pluxel'
 const manifestPath = `${archiveDirectory}/manifest.json`
@@ -31,9 +32,22 @@ export function stageApplication(root: string) {
 	gitText(root, ['add', '-A', '--', '.', `:(exclude,literal)${archiveDirectory}`])
 }
 
-function treeEntries(root: string, tree: string): Map<string, { mode: string; oid: string }> {
-	const entries = new Map<string, { mode: string; oid: string }>()
-	const list = execFileSync('git', ['-C', root, 'ls-tree', '-rz', '--full-tree', tree], {
+type IndexEntry = { mode: string; oid: string; repoRoot: string }
+
+function treeEntries(
+	root: string,
+	tree: string,
+	options: {
+		expandSubmodules?: boolean
+		repoRoot?: string
+		prefix?: string
+		entries?: Map<string, IndexEntry>
+	} = {},
+): Map<string, IndexEntry> {
+	const { expandSubmodules = false, repoRoot = root, prefix = '', entries = new Map() } = options
+	const env = repoRoot === root ? process.env : sourceGitEnvironment()
+	const list = execFileSync('git', ['-C', repoRoot, 'ls-tree', '-rz', '--full-tree', tree], {
+		env,
 		encoding: 'utf8',
 		maxBuffer: 64 * 1024 * 1024,
 	})
@@ -41,7 +55,23 @@ function treeEntries(root: string, tree: string): Map<string, { mode: string; oi
 		if (!item) continue
 		const tab = item.indexOf('\t')
 		const [mode, , oid] = item.slice(0, tab).split(' ')
-		entries.set(item.slice(tab + 1), { mode, oid })
+		const relPath = item.slice(tab + 1)
+		const fullPath = prefix ? `${prefix}/${relPath}` : relPath
+		if (mode === '160000' && expandSubmodules) {
+			const subRoot = resolve(root, fullPath)
+			if (!existsSync(subRoot))
+				throw new Error(
+					`Staged Git submodule is unavailable at ${fullPath} (${oid}). Initialize it and retry.`,
+				)
+			treeEntries(root, oid, {
+				expandSubmodules: true,
+				repoRoot: subRoot,
+				prefix: fullPath,
+				entries,
+			})
+			continue
+		}
+		entries.set(fullPath, { mode, oid, repoRoot })
 	}
 	return entries
 }
@@ -51,7 +81,7 @@ export function readCommitIndex(root: string) {
 	const tree = gitText(root, ['write-tree'])
 	const prefix = gitText(root, ['rev-parse', '--show-prefix']).replace(/\/$/, '')
 	const appTree = prefix ? `${tree}:${prefix}` : tree
-	return { tree, prefix, entries: treeEntries(root, appTree) }
+	return { tree, prefix, entries: treeEntries(root, appTree, { expandSubmodules: true }) }
 }
 type CommitIndex = ReturnType<typeof readCommitIndex>
 
@@ -73,7 +103,7 @@ export function materializeCommitIndex(root: string, index: CommitIndex, target:
 		if (copied.has(name)) return
 		const entry = index.entries.get(name)
 		if (!entry) return
-		const { mode, oid } = entry
+		const { mode, oid, repoRoot } = entry
 		const path = resolve(target, name)
 		if (!path.startsWith(target + sep)) throw new Error(`Invalid Git path: ${name}`)
 		if (mode !== '100755' && mode !== '100644')
@@ -81,7 +111,11 @@ export function materializeCommitIndex(root: string, index: CommitIndex, target:
 		mkdirSync(dirname(path), { recursive: true })
 		const fd = openSync(path, 'wx', mode === '100755' ? 0o755 : 0o644)
 		try {
-			execFileSync('git', ['-C', root, 'cat-file', 'blob', oid], { stdio: ['ignore', fd, 'pipe'] })
+			const env = repoRoot === root ? process.env : sourceGitEnvironment()
+			execFileSync('git', ['-C', repoRoot, 'cat-file', 'blob', oid], {
+				env,
+				stdio: ['ignore', fd, 'pipe'],
+			})
 			copied.add(name)
 		} finally {
 			closeSync(fd)

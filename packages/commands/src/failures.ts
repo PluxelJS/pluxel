@@ -3,6 +3,7 @@ import type { CommandJsonValue } from './types'
 
 export type ArgumentSyntaxReason =
 	| 'input_too_long'
+	| 'invalid_literal_span'
 	| 'dangling_escape'
 	| 'unterminated_quote'
 	| 'duplicate_parameter'

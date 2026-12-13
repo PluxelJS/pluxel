@@ -11,7 +11,18 @@ async function failureCode(operation: Promise<unknown>) {
 }
 
 @Plugin()
-export class ExtraProvider extends BasePlugin {}
+export class ExtraProvider extends BasePlugin {
+	private readonly fetcher = this.ctx.fetch
+
+	protected override init() {
+		this.ctx.logger.info('Worker provider ready')
+	}
+
+	async read() {
+		const response = await this.fetcher('https://module.test/value')
+		return response.text()
+	}
+}
 
 @Plugin()
 export class RequestProvider extends BasePlugin {

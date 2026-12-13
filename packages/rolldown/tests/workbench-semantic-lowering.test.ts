@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { workbenchFederationBuildOutDir } from '@pluxel/core/federation'
+import {
+	WORKBENCH_FEDERATION_MANIFEST_FILE,
+	workbenchFederationBuildOutDir,
+} from '@pluxel/core/federation'
 import { createFixture } from 'fs-fixture'
 import { dirname, resolve } from 'pathe'
 import { rolldown } from 'rolldown'
@@ -588,4 +591,197 @@ class SemanticPlugin {
 		lowering.invalidate()
 		await expect(lowering.compilations()).rejects.toThrow(/Missing .*project.inlang\/settings.json/)
 	}, 60_000)
+
+	it('reuses cached runtime bundles across type-only backend edits while persisting workbench.tsbuildinfo and enforcing TS7 checks', async () => {
+		const files = fixtureFiles()
+		files['src/backend-types.ts'] = `
+export interface WidgetPayload {
+	readonly count: number
+}
+`
+		files['src/settings.tsx'] = `
+import { createWorkbenchRenderer } from '@pluxel/workbench/react'
+import { SemanticWorkbench } from './plugin.ts'
+import type { WidgetPayload } from './backend-types.ts'
+
+export type SettingsWidgetPayload = WidgetPayload
+const settings = createWorkbenchRenderer(SemanticWorkbench.settings)
+export default settings.render(function Settings() {
+	const payload: WidgetPayload = { count: 1 }
+	return String(payload.count)
+})
+`
+		const pluginSource = `
+import { defineServiceRef } from '@pluxel/core'
+import { workbench } from '@pluxel/workbench'
+import type { Workbench } from '@pluxel/workbench'
+import type { WidgetPayload } from './backend-types.ts'
+
+const WorkbenchRef = defineServiceRef<Workbench>()
+export type PluginWidgetPayload = WidgetPayload
+export const SemanticWorkbench = workbench.define(import.meta.url, {
+	settings: workbench.view({
+		renderer: './settings.tsx',
+		placement: { kind: 'tab', label: 'Settings' },
+	}),
+})
+class SemanticPlugin {
+	declare ctx: { service(ref: ReturnType<typeof defineServiceRef<Workbench>>): Workbench | undefined }
+	init() {
+		this.ctx.service(WorkbenchRef)?.publish(SemanticWorkbench, { settings: () => ({}) })
+	}
+}
+`
+		await using fixture = await createFixture(files)
+		const lowering = createWorkbenchSemanticLowering(fixture.path)
+		await collectModule(lowering, fixture.path, 'src/plugin.ts', pluginSource)
+		const [first] = await lowering.compilations()
+		expect(first).toBeDefined()
+
+		const artifactCacheDir = resolve(fixture.path, '.pluxel/plugin-artifacts/workbench')
+		const outDir1 = resolve(fixture.path, 'dist/build-1')
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			packageMode: 'source',
+			typeAssets: 'required',
+			plan: first!.plan,
+			outDir: outDir1,
+			artifactCacheDir,
+			minify: false,
+		})
+
+		const shared = resolveWorkbenchFederationShared(fixture.path)
+		await expect(
+			validateWorkbenchFederationArtifact(outDir1, {
+				plan: first!.plan,
+				compatibility: shared.compatibility,
+				typeAssets: 'required',
+			}),
+		).resolves.toMatchObject({ valid: true })
+
+		// Stage A runtime bundle is cached separately without metaData.types mutation and hardlinked into outDir1.
+		const runtimeCacheRoot = resolve(
+			fixture.path,
+			'.pluxel/plugin-artifacts/workbench-runtime',
+			first!.plan.producer,
+		)
+		const runtimeEntriesBefore = await readdir(runtimeCacheRoot)
+		expect(runtimeEntriesBefore).toHaveLength(1)
+		const cachedRuntimeDir = resolve(runtimeCacheRoot, runtimeEntriesBefore[0]!)
+		const cachedRemoteEntryPath = resolve(cachedRuntimeDir, 'remoteEntry.js')
+		const cachedRemoteBefore = await stat(cachedRemoteEntryPath)
+		const out1Remote = await stat(resolve(outDir1, 'remoteEntry.js'))
+		expect(out1Remote.ino).toBe(cachedRemoteBefore.ino)
+
+		const cachedRuntimeManifest = JSON.parse(
+			await readFile(resolve(cachedRuntimeDir, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf8'),
+		) as { metaData?: { types?: { zip?: string; api?: string } } }
+		expect(cachedRuntimeManifest.metaData?.types?.zip).toBeUndefined()
+		expect(cachedRuntimeManifest.metaData?.types?.api).toBeUndefined()
+		const out1Manifest = JSON.parse(
+			await readFile(resolve(outDir1, WORKBENCH_FEDERATION_MANIFEST_FILE), 'utf8'),
+		) as { metaData?: { types?: { zip?: string; api?: string } } }
+		expect(out1Manifest.metaData?.types).toEqual({
+			path: '',
+			name: '',
+			zip: '@mf-types.zip',
+			api: '@mf-types.d.ts',
+		})
+
+		// Persistent TS7 incremental build info must exist in the stage directory.
+		const viteCacheProducerDir = resolve(
+			fixture.path,
+			'.pluxel/vite-workbench-ui-cache/source/required',
+			first!.plan.producer,
+		)
+		const viteCacheEntries = await readdir(viteCacheProducerDir)
+		const stageDirs = viteCacheEntries.filter((name) => name.startsWith('mf-types-stage-'))
+		expect(stageDirs).toHaveLength(1)
+		const tsBuildInfoPath = resolve(viteCacheProducerDir, stageDirs[0]!, 'workbench.tsbuildinfo')
+		const tsBuildInfoBefore = await stat(tsBuildInfoPath)
+		expect(tsBuildInfoBefore.size).toBeGreaterThan(0)
+
+		// Edit type-only backend file: runtimeRevision stays identical, buildRevision updates,
+		// Stage A Vite/MF bundle is reused (not rebuilt), @mf-types updates, and tsbuildinfo persists.
+		await writeFile(
+			resolve(fixture.path, 'src/backend-types.ts'),
+			`
+export interface WidgetPayload {
+	readonly count: number
+	readonly updatedTag?: string
+}
+`,
+		)
+		lowering.invalidate()
+		const [second] = await lowering.compilations()
+		expect(second!.runtimeRevision).toBe(first!.runtimeRevision)
+		expect(second!.plan.buildRevision).not.toBe(first!.plan.buildRevision)
+
+		const outDir2 = resolve(fixture.path, 'dist/build-2')
+		await buildWorkbenchFederationProducer({
+			root: fixture.path,
+			packageMode: 'source',
+			typeAssets: 'required',
+			plan: second!.plan,
+			outDir: outDir2,
+			artifactCacheDir,
+			minify: false,
+		})
+
+		await expect(
+			validateWorkbenchFederationArtifact(outDir2, {
+				plan: second!.plan,
+				compatibility: shared.compatibility,
+				typeAssets: 'required',
+			}),
+		).resolves.toMatchObject({ valid: true })
+
+		// Stage A runtime cache entry was NOT rebuilt (identical entry, inode, and mtimeMs).
+		expect(await readdir(runtimeCacheRoot)).toEqual(runtimeEntriesBefore)
+		const cachedRemoteAfter = await stat(cachedRemoteEntryPath)
+		expect(cachedRemoteAfter.ino).toBe(cachedRemoteBefore.ino)
+		expect(cachedRemoteAfter.mtimeMs).toBe(cachedRemoteBefore.mtimeMs)
+		const out2Remote = await stat(resolve(outDir2, 'remoteEntry.js'))
+		expect(out2Remote.ino).toBe(cachedRemoteBefore.ino)
+
+		// Updated declaration is emitted into @mf-types and archived in @mf-types.zip.
+		const updatedDts = await readFile(
+			resolve(outDir2, '@mf-types/compiled-types/src/backend-types.d.ts'),
+			'utf8',
+		)
+		expect(updatedDts).toContain('updatedTag?: string')
+		const zipBytes = await readFile(resolve(outDir2, '@mf-types.zip'))
+		const zipHeader = zipBytes.subarray(0, 4)
+		expect(zipHeader.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true)
+
+		// workbench.tsbuildinfo persists across consecutive builds.
+		const tsBuildInfoAfter = await stat(tsBuildInfoPath)
+		expect(tsBuildInfoAfter.size).toBeGreaterThan(0)
+
+		// Introducing an incompatible type change must fail the typeAssets: 'required' build.
+		await writeFile(
+			resolve(fixture.path, 'src/backend-types.ts'),
+			`
+export interface WidgetPayload {
+	readonly count: string
+}
+`,
+		)
+		lowering.invalidate()
+		const [broken] = await lowering.compilations()
+		expect(broken!.runtimeRevision).toBe(first!.runtimeRevision)
+		const outDir3 = resolve(fixture.path, 'dist/build-3')
+		await expect(
+			buildWorkbenchFederationProducer({
+				root: fixture.path,
+				packageMode: 'source',
+				typeAssets: 'required',
+				plan: broken!.plan,
+				outDir: outDir3,
+				artifactCacheDir,
+				minify: false,
+			}),
+		).rejects.toThrow(/TS2322|not assignable/)
+		await expect(stat(outDir3)).rejects.toMatchObject({ code: 'ENOENT' })
+	}, 90_000)
 })

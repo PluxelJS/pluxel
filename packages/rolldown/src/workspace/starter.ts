@@ -12,6 +12,7 @@ type ViteTask = Exclude<
 type ViteTaskCache = Exclude<ViteTask['cache'], boolean | undefined>
 
 export const PLUXEL_TASK_UNTRACKED_ENV = [
+	'CHOKIDAR_INTERVAL',
 	'CHOKIDAR_USEPOLLING',
 	'PLUXEL_TEST_MAX_WORKERS',
 	'PNPM_CONFIG_PM_ON_FAIL',
@@ -86,6 +87,10 @@ export function pluxelTaskCache(
 				{ pattern: '.ci/pluxel/pnpm-lock.yaml', base: 'workspace' },
 				{ pattern: '!**/node_modules/.vite/**', base: 'workspace' },
 				{ pattern: '!**/node_modules/.vitest-cache/**', base: 'workspace' },
+				{ pattern: '!**/.pluxel/plugin-artifacts/**', base: 'workspace' },
+				{ pattern: '!**/.pluxel/workbench-generated/**', base: 'workspace' },
+				{ pattern: '!**/.pluxel/vite-workbench-ui-cache/**', base: 'workspace' },
+				{ pattern: '!**/tsconfig.tsbuildinfo', base: 'workspace' },
 			]
 		: [
 				{ auto: true },
@@ -96,6 +101,10 @@ export function pluxelTaskCache(
 				'.ci/pluxel/pnpm-lock.yaml',
 				'!**/node_modules/.vite/**',
 				'!**/node_modules/.vitest-cache/**',
+				'!**/.pluxel/plugin-artifacts/**',
+				'!**/.pluxel/workbench-generated/**',
+				'!**/.pluxel/vite-workbench-ui-cache/**',
+				'!**/tsconfig.tsbuildinfo',
 			]
 	return {
 		...overrides,
@@ -150,6 +159,11 @@ export function definePluxelPluginTasks(
 		...(options.testDependsOnSelfCompile ? ['compile'] : []),
 		...(options.testPrerequisites ?? []),
 	]
+	const testCacheExcludes = options.testDependsOnSelfCompile
+		? []
+		: buildOutput
+				.filter((rule): rule is string => typeof rule === 'string' && !rule.startsWith('!'))
+				.map((rule) => `!${rule}`)
 	return {
 		...(options.i18n ? { 'prepare-i18n': pluxelI18nTask() } : {}),
 		compile: {
@@ -160,7 +174,7 @@ export function definePluxelPluginTasks(
 		'check-tests': {
 			command: 'vp test run',
 			dependsOn: testDeps,
-			cache: pluxelTaskCache(),
+			cache: pluxelTaskCache(testCacheExcludes.length > 0 ? { input: testCacheExcludes } : {}),
 		},
 		'check-types': {
 			command: 'tsc --noEmit --pretty false',
@@ -288,6 +302,24 @@ export async function workspaceI18nTasks(root: string): Promise<string[]> {
 			throw new Error(`Missing package name for i18n project in ${dir}/package.json`)
 		}
 		tasks.push(`${manifest.name}#prepare-i18n`)
+	}
+	return tasks
+}
+
+/** Select `compile` tasks for workspace members with a `build` script (e.g. non-host packages for `verify:prep`). */
+export async function workspaceCompileTasks(
+	root: string,
+	options: { exclude?: readonly string[] } = {},
+): Promise<string[]> {
+	const { loadWorkspaceInfo } = await import('./info')
+	const excluded = new Set(options.exclude)
+	const tasks: string[] = []
+	for (const { dir, manifest } of await workspaceMembers(await loadWorkspaceInfo(root))) {
+		const { name, scripts } = manifest
+		if (!scripts?.build) continue
+		if (!name) throw new Error(`Missing package name for build script in ${dir}/package.json`)
+		if (excluded.has(name)) continue
+		tasks.push(`${name}#compile`)
 	}
 	return tasks
 }

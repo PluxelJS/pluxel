@@ -123,7 +123,7 @@ export class HostConfigStore extends ConfigService {
 		ResolvedHostConfigOptions['records'][number]
 	>
 	private managed: readonly PluginConfigRecordSnapshot[] = []
-	private readonly instance = crypto.randomUUID()
+	private revisionId?: string
 	private managedSequence = 0
 	private readonly managedRevisions = new Map<string, number>()
 	private readonly validatedInputs = new Map<string, Readonly<Record<string, unknown>>>()
@@ -175,6 +175,10 @@ export class HostConfigStore extends ConfigService {
 	}
 	get supportsExternalReload(): boolean {
 		return typeof this.documents.storage?.subscribe === 'function'
+	}
+	// Only management reads need a random revision namespace. Module startup has no I/O.
+	private get instance(): string {
+		return (this.revisionId ??= crypto.randomUUID())
 	}
 	get managedRevision(): string {
 		return `config:${this.instance}:${this.managedSequence}`

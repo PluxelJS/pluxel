@@ -1439,4 +1439,144 @@ export class Counter extends BasePlugin {
 		expect(secondShadow.inputs[resolve(shadowRoot, 'helper.ts')]).toBeDefined()
 		expect(secondShadow.inputs[resolve(shadowRoot, 'helper/index.ts')]).toBeUndefined()
 	}, 30_000)
+
+	it('preserves stripped source lib directives and UMD global-only declarations in the declaration graph', async () => {
+		const directory = await minimalFixture({
+			extraCompilerOptions: { lib: ['ES2024'], target: 'ES2024' },
+		})
+		const umdAmbient = resolve(directory, 'umd-global.d.ts')
+		await writeFile(
+			umdAmbient,
+			'export as namespace ControlUmdGlobal;\ndeclare interface UmdGlobalPayload { readonly tag: string }\n',
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			'/// <reference lib="esnext.disposable" />\n' +
+				source.replace(
+					'self(): this',
+					'disposeHandle(): Disposable { return { [Symbol.dispose]() {} } }\n umd(value: UmdGlobalPayload): UmdGlobalPayload { return value }\n self(): this',
+				),
+		)
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				definitions: [{ moduleId: counter, className: 'Counter', definition }],
+			})
+		const before = await generate()
+		expect(before.definitionInputs[pluginDefinitionIndexKey(definition)]).toContain(umdAmbient)
+		expect(
+			before.definitionInputs[pluginDefinitionIndexKey(definition)]!.some((path) =>
+				path.includes('lib.esnext.disposable.d.ts'),
+			),
+		).toBe(true)
+		await writeFile(
+			umdAmbient,
+			'export as namespace ControlUmdGlobal;\ndeclare interface UmdGlobalPayload { readonly tag: number }\n',
+		)
+		const after = await generate()
+		expect(after.manifest.definitions[0]!.contracts.instance).not.toBe(
+			before.manifest.definitions[0]!.contracts.instance,
+		)
+	}, 30_000)
+
+	it('prefers project-local @types/node when tsconfig omits explicit compilerOptions.types', async () => {
+		const directory = await minimalFixture()
+		const configPath = resolve(directory, 'tsconfig.json')
+		const configured = JSON.parse(await readFile(configPath, 'utf8'))
+		delete configured.compilerOptions.types
+		await writeFile(configPath, JSON.stringify(configured))
+		const localNodeTypes = resolve(directory, 'node_modules/@types/node')
+		await mkdir(localNodeTypes, { recursive: true })
+		await writeFile(
+			resolve(localNodeTypes, 'package.json'),
+			JSON.stringify({ name: '@types/node', version: '0.0.0-fixture', types: 'index.d.ts' }),
+		)
+		const localIndex = resolve(localNodeTypes, 'index.d.ts')
+		await writeFile(
+			localIndex,
+			'declare module "node:fixture-local-types" { export interface LocalMarker { readonly ok: true } }\n',
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			'import type { LocalMarker } from "node:fixture-local-types"\n' +
+				source.replace(
+					'self(): this',
+					'marker(value: LocalMarker): LocalMarker { return value }\n self(): this',
+				),
+		)
+		const generation = await generatePluginControl({
+			root: directory,
+			definitions: [{ moduleId: counter, className: 'Counter', definition }],
+		})
+		const nodeTypeInputs = Object.keys(generation.inputs).filter((path) =>
+			path.includes('/@types/node/'),
+		)
+		expect(nodeTypeInputs).toContain(localIndex)
+		expect(nodeTypeInputs.every((path) => path.startsWith(localNodeTypes))).toBe(true)
+	}, 30_000)
+
+	it('does not cache suppressed missing external imports across unsuppressed references in the same file', async () => {
+		const { declaration, generate } = await externalTypesFixture()
+		await writeFile(
+			declaration,
+			[
+				'// @ts-ignore optional first reference',
+				"type First = typeof import('control-test-electron');",
+				"type Second = typeof import('control-test-electron');",
+				'export interface OptionalSdk { readonly first: First; readonly second: Second }',
+			].join('\n') + '\n',
+		)
+		await expect(generate()).rejects.toThrow(
+			/Cannot resolve emitted declaration import.*control-test-electron/,
+		)
+	}, 30_000)
+
+	it('tracks declaration-merged interface augmentations across ES module declaration files', async () => {
+		const directory = await minimalFixture()
+		const sdk = resolve(directory, 'node_modules/control-merged-sdk')
+		await mkdir(sdk, { recursive: true })
+		await writeFile(
+			resolve(sdk, 'package.json'),
+			JSON.stringify({ name: 'control-merged-sdk', types: 'index.d.ts' }),
+		)
+		const baseDts = resolve(sdk, 'base.d.ts')
+		const augmentDts = resolve(sdk, 'augment.d.ts')
+		const extraDts = resolve(sdk, 'extra.d.ts')
+		await writeFile(
+			resolve(sdk, 'index.d.ts'),
+			"export { Widget } from './base.js'\nimport './augment.js'\n",
+		)
+		await writeFile(baseDts, 'export interface Widget { readonly id: string }\n')
+		await writeFile(extraDts, 'export interface Extra { readonly version: 1 }\n')
+		await writeFile(
+			augmentDts,
+			"import type { Extra } from './extra.js'\ndeclare module './base.js' { interface Widget { readonly extra: Extra } }\n",
+		)
+		const counter = resolve(directory, 'counter.ts')
+		const source = await readFile(counter, 'utf8')
+		await writeFile(
+			counter,
+			"import type { Widget } from 'control-merged-sdk'\n" +
+				source.replace(
+					'self(): this',
+					'widget(value: Widget): Widget { return value }\n self(): this',
+				),
+		)
+		const generate = () =>
+			generatePluginControl({
+				root: directory,
+				definitions: [{ moduleId: counter, className: 'Counter', definition }],
+			})
+		const before = await generate()
+		expect(before.definitionInputs[pluginDefinitionIndexKey(definition)]).toContain(extraDts)
+		await writeFile(extraDts, 'export interface Extra { readonly version: 2 }\n')
+		const after = await generate()
+		expect(after.manifest.definitions[0]!.contracts.instance).not.toBe(
+			before.manifest.definitions[0]!.contracts.instance,
+		)
+	}, 30_000)
 })

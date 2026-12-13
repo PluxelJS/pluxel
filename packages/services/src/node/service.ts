@@ -18,6 +18,7 @@ export type NodeModuleSourceBinder = (
 	declaration: NodeModuleDeclaration,
 	onUpdate: (url: URL) => void | Promise<void>,
 	onError: (error: unknown) => void,
+	expectedPackage?: string,
 ) => Promise<NodeModuleSourceSubscription>
 
 type RootState = {
@@ -79,10 +80,12 @@ export class NodeModuleService {
 				pluginDefinitionIndexKey(this.ctx.pluginInfo!.nodeAddress.definition),
 			)
 			if (binder && !loaded) {
+				const owner = this.ctx.pluginInfo!.nodeAddress.definition.entry
 				const subscription = await binder(
 					declaration,
 					(url) => this.requestUpdate(lease, setup, url),
 					(error) => this.reportUpdateError(error),
+					owner.kind === 'source-entry' ? undefined : owner.packageName,
 				)
 				if (!lease.active) {
 					await subscription.dispose()

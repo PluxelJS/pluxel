@@ -88,25 +88,87 @@ function parseArchiveManifest(text) {
 	return m
 }
 
-function checkArchive(root, index = false) {
-	const git = (args) => execFileSync('git', args, { cwd: root, maxBuffer: 512 * 1024 * 1024 })
+let gitLocalVariables
+function cleanGitEnv() {
+	const env = { ...process.env }
+	if (Object.keys(env).some((key) => key.startsWith('GIT_'))) {
+		gitLocalVariables ??= execFileSync('git', ['rev-parse', '--local-env-vars'], {
+			encoding: 'utf8',
+		})
+			.trim()
+			.split(/\r?\n/)
+		for (const name of gitLocalVariables) delete env[name]
+	}
+	return env
+}
+
+function readIndexedFiles(root) {
+	const files = new Map()
+	const expandSubmodule = (subRoot, oid, prefix) => {
+		const env = cleanGitEnv()
+		const list = execFileSync('git', ['-C', subRoot, 'ls-tree', '-rz', '--full-tree', oid], {
+			env,
+			maxBuffer: 64 * 1024 * 1024,
+		})
+			.toString()
+			.split('\0')
+		for (const item of list) {
+			if (!item) continue
+			const tab = item.indexOf('\t')
+			const [mode, , entryOid] = item.slice(0, tab).split(' ')
+			const relPath = item.slice(tab + 1)
+			const fullPath = prefix + '/' + relPath
+			if (mode === '160000') {
+				expandSubmodule(join(root, fullPath), entryOid, fullPath)
+			} else {
+				files.set(fullPath, { repo: subRoot, oid: entryOid })
+			}
+		}
+	}
 	// ls-files reads the active GIT_INDEX_FILE, including an index supplied by git commit.
-	const tracked = index
-		? new Set(git(['ls-files', '-z']).toString().split('\0').filter(Boolean))
-		: undefined
+	const staged = execFileSync('git', ['ls-files', '--stage', '-z'], {
+		cwd: root,
+		maxBuffer: 64 * 1024 * 1024,
+	})
+		.toString()
+		.split('\0')
+	for (const item of staged) {
+		if (!item) continue
+		const tab = item.indexOf('\t')
+		const [mode, oid] = item.slice(0, tab).split(' ')
+		const relPath = item.slice(tab + 1)
+		if (mode === '160000') {
+			expandSubmodule(join(root, relPath), oid, relPath)
+		} else {
+			files.set(relPath, { repo: root, oid })
+		}
+	}
+	return files
+}
+
+function checkArchive(root, index = false) {
+	const indexed = index ? readIndexedFiles(root) : undefined
+	const tracked = indexed ? new Set(indexed.keys()) : undefined
+	const stale = (path) => {
+		throw new Error(
+			'Pluxel archive mismatch: ' + path + '. Run pluxel source commit in the bound application.',
+		)
+	}
 	const read = (path) => {
-		if (index) return git(['show', ':./' + path])
+		if (indexed) {
+			const entry = indexed.get(path)
+			if (!entry) stale(path)
+			return execFileSync('git', ['-C', entry.repo, 'cat-file', 'blob', entry.oid], {
+				env: entry.repo === root ? process.env : cleanGitEnv(),
+				maxBuffer: 512 * 1024 * 1024,
+			})
+		}
 		const file = join(root, path)
 		if (!lstatSync(file).isFile() || realpathSync(file) !== join(realpathSync(root), path))
 			throw new Error('Expected regular archive input at ' + file)
 		return readFileSync(file)
 	}
 	const m = parseArchiveManifest(read(manifestFile).toString())
-	const stale = (path) => {
-		throw new Error(
-			'Pluxel archive mismatch: ' + path + '. Run pluxel source commit in the bound application.',
-		)
-	}
 	const check = (path, hash) => {
 		if (digest(read(path)) !== hash) stale(path)
 	}

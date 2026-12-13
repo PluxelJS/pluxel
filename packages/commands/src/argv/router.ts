@@ -1,34 +1,37 @@
 import { deepFreeze } from '../internal/freeze'
 import { compareStrings } from '../internal/compare'
 import { CommandConfigError } from '../failures'
-import { type Command, type CommandContext } from '../types'
+import { type CommandDescriptor, type Command, type CommandContext } from '../types'
 import type {
 	ArgvRegistration,
 	ArgvCommandDescriptor,
 	ArgvInput,
+	ArgvMatch,
+	ArgvLiteralSpan,
 	ArgvMountOptions,
 	ArgvResolution,
 	ArgvRouterOptions,
 } from './types'
-import { compileMount, configError, type CompiledEntry } from './compile'
-import { snapshotCommand } from '../snapshot'
+import { compileMount, configError, type CompiledLayout } from './compile'
+import { snapshotCommand, snapshotDescriptor } from '../snapshot'
 import { ArgvCursor } from './tokenize'
 import { parseCandidate, syntaxError } from './parse'
 
-type TrieNode<Ctx extends CommandContext> = {
-	next: Map<string, TrieNode<Ctx>>
-	entry?: CompiledEntry<Ctx>
+type CompiledEntry<T> = CompiledLayout & { target: T }
+
+type TrieNode<T> = {
+	next: Map<string, TrieNode<T>>
+	entry?: CompiledEntry<T>
 	route?: string
 }
 
-export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = unknown> {
+/** Compiled argv grammar with caller-owned targets. Matching does not consume arguments. */
+export class ArgvRoutes<T> {
 	private readonly caseInsensitive: boolean
 	private readonly maxTextLength: number
-	private readonly entries = new Set<CompiledEntry<Ctx>>()
-	private readonly root: TrieNode<Ctx> = { next: new Map() }
-	private revision = 0
-	private listRevision = -1
-	private listCache: readonly ArgvCommandDescriptor[] = []
+	private readonly entries = new Set<CompiledEntry<T>>()
+	private readonly root: TrieNode<T> = { next: new Map() }
+	private listCache?: readonly ArgvCommandDescriptor[]
 
 	constructor(options?: ArgvRouterOptions) {
 		this.caseInsensitive = options?.caseInsensitive !== false
@@ -42,35 +45,39 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		this.maxTextLength = maxTextLength
 	}
 
-	bind<I, O extends Output>(
-		command: Command<I, O, Ctx>,
-		overrides?: ArgvMountOptions<NoInfer<I>>,
+	bind(
+		descriptor: CommandDescriptor,
+		target: T,
+		overrides?: ArgvMountOptions<any>,
 	): ArgvRegistration {
-		const captured = snapshotCommand(command)
-		const { name, descriptor } = captured
-		const layout = compileMount(descriptor, overrides)
-		const entry = { command: captured, ...layout }
+		const layout = compileMount(snapshotDescriptor(descriptor), overrides)
+		const entry = { target, ...layout }
 		this.assertRoutesAvailable(entry)
 		this.insertRoutes(entry)
 		this.entries.add(entry)
-		this.bumpRevision()
+		this.listCache = undefined
 		let active = true
 		const dispose = () => {
 			if (!active) return
 			active = false
 			this.entries.delete(entry)
 			this.removeRoutes(entry)
-			this.bumpRevision()
+			this.listCache = undefined
 		}
-		return Object.freeze({ name, dispose, [Symbol.dispose]: dispose })
+		return Object.freeze({
+			name: entry.descriptor.name,
+			descriptor: entry.descriptor,
+			dispose,
+			[Symbol.dispose]: dispose,
+		})
 	}
 
 	/** Look up one complete route for a carrier that has already decoded its input. */
-	commandAt(route: string): Command<any, Output, Ctx> | undefined {
-		return this.nodeAt(route.split(' '))?.entry?.command as Command<any, Output, Ctx> | undefined
+	lookup(route: string): T | undefined {
+		return this.nodeAt(route.split(' '))?.entry?.target
 	}
 
-	private nodeAt(tokens: readonly string[]): TrieNode<Ctx> | undefined {
+	private nodeAt(tokens: readonly string[]): TrieNode<T> | undefined {
 		let node = this.root
 		for (const token of tokens) {
 			const next = node.next.get(this.normalize(token))
@@ -80,7 +87,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		return node
 	}
 
-	resolve(input: ArgvInput): ArgvResolution<Ctx, Output> | undefined {
+	match(input: ArgvInput, literals?: readonly ArgvLiteralSpan[]): ArgvMatch<T> | undefined {
 		const raw = typeof input === 'string' ? input : Object.freeze([...input])
 		const length =
 			typeof raw === 'string'
@@ -91,25 +98,27 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 				reason: 'input_too_long',
 			})
 		}
-		const cursor = new ArgvCursor(raw)
-		const matched = this.match(cursor)
+		const cursor = new ArgvCursor(raw, literals)
+		const matched = this.longestRoute(cursor)
 		if (!matched) return undefined
 		return {
 			raw,
-			command: matched.entry.command as Command<any, Output, Ctx>,
+			target: matched.entry.target,
 			route: matched.route,
-			candidate: parseCandidate(matched.entry, cursor),
+			parse() {
+				cursor.position = matched.position
+				return parseCandidate(matched.entry, cursor)
+			},
 		}
 	}
 
 	list(): readonly ArgvCommandDescriptor[] {
-		if (this.listRevision === this.revision) return this.listCache
+		if (this.listCache) return this.listCache
 		this.listCache = deepFreeze(
 			[...this.entries.values()]
 				.map((entry) => entry.descriptor)
 				.sort((left, right) => compareStrings(left.routes[0]!, right.routes[0]!)),
 		)
-		this.listRevision = this.revision
 		return this.listCache
 	}
 
@@ -117,15 +126,15 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		return this.caseInsensitive ? value.toLowerCase() : value
 	}
 
-	private match(cursor: ArgvCursor) {
+	private longestRoute(cursor: ArgvCursor) {
 		let node = this.root
-		let best: { entry: CompiledEntry<Ctx>; route: string; position: number } | undefined
+		let best: { entry: CompiledEntry<T>; route: string; position: number } | undefined
 		while (node.next.size > 0) {
 			let token
 			try {
 				token = cursor.next()
 			} catch (error) {
-				if (!best?.entry.tail) throw error
+				if (!best) throw error
 				break
 			}
 			if (!token) break
@@ -136,18 +145,17 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 				best = { entry: node.entry, route: node.route, position: cursor.position }
 			}
 		}
-		if (best) cursor.position = best.position
 		return best
 	}
 
-	private assertRoutesAvailable(entry: CompiledEntry<Ctx>): void {
+	private assertRoutesAvailable(entry: CompiledEntry<T>): void {
 		const names = new Set<string>()
 		for (const routeTokens of entry.tokenizedRoutes) {
 			const route = this.normalize(routeTokens.join(' '))
 			if (names.has(route))
 				throw configError(
-					`Command "${entry.command.name}" repeats route "${route}"`,
-					entry.command.name,
+					`Command "${entry.descriptor.name}" repeats route "${route}"`,
+					entry.descriptor.name,
 					'routes',
 					'route_conflict',
 				)
@@ -156,7 +164,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 			if (node?.entry) {
 				throw configError(
 					`Route "${routeTokens.join(' ')}" for "${entry.descriptor.name}" is already bound to "${node.entry.descriptor.name}"`,
-					entry.command.name,
+					entry.descriptor.name,
 					'routes',
 					'route_conflict',
 				)
@@ -164,7 +172,7 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		}
 	}
 
-	private insertRoutes(entry: CompiledEntry<Ctx>): void {
+	private insertRoutes(entry: CompiledEntry<T>): void {
 		for (const routeTokens of entry.tokenizedRoutes) {
 			let node = this.root
 			for (const token of routeTokens) {
@@ -181,9 +189,9 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 		}
 	}
 
-	private removeRoutes(entry: CompiledEntry<Ctx>): void {
+	private removeRoutes(entry: CompiledEntry<T>): void {
 		for (const routeTokens of entry.tokenizedRoutes) {
-			const path: Array<{ parent: TrieNode<Ctx>; key: string; node: TrieNode<Ctx> }> = []
+			const path: Array<{ parent: TrieNode<T>; key: string; node: TrieNode<T> }> = []
 			let node = this.root
 			for (const token of routeTokens) {
 				const key = this.normalize(token)
@@ -202,10 +210,36 @@ export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = un
 			}
 		}
 	}
+}
 
-	private bumpRevision(): void {
-		this.revision += 1
-		this.listRevision = -1
+/** Standalone commands can resolve their full candidate in a single operation. */
+export class ArgvRouter<Ctx extends CommandContext = CommandContext, Output = unknown> {
+	private readonly routes: ArgvRoutes<Command<any, Output, Ctx>>
+
+	constructor(options?: ArgvRouterOptions) {
+		this.routes = new ArgvRoutes(options)
+	}
+
+	bind<I, O extends Output>(
+		command: Command<I, O, Ctx>,
+		overrides?: ArgvMountOptions<NoInfer<I>>,
+	): ArgvRegistration {
+		const captured = snapshotCommand(command)
+		return this.routes.bind(captured.descriptor, captured, overrides)
+	}
+
+	commandAt(route: string): Command<any, Output, Ctx> | undefined {
+		return this.routes.lookup(route)
+	}
+
+	resolve(input: ArgvInput): ArgvResolution<Ctx, Output> | undefined {
+		const match = this.routes.match(input)
+		if (!match) return undefined
+		return { raw: match.raw, command: match.target, route: match.route, candidate: match.parse() }
+	}
+
+	list(): readonly ArgvCommandDescriptor[] {
+		return this.routes.list()
 	}
 }
 

@@ -7,6 +7,8 @@ description: 插件级自动隔离的多级缓存，支持进程内热点缓存�
 
 Cache 包声明 `pluxel.targets: ["node"]`。内存后端的持久快照使用 Node 的 V8 序列化格式。[插件目标平台](../development/plugin-package.md#插件目标平台)
 
+只需要一份进程内缓存时，可以直接使用 [`@pluxel/kit/cache`](../plugin-development/kit.md)。需要调用方隔离、插件卸载时失效或共享后端时，选择这里的 Cache 插件。两者共用 SIEVE 淘汰逻辑和惰性过期，`ttlMs: 0` 表示不自动过期。
+
 ## 核心特性
 
 - **插件级自动命名空间**：默认将 Key 限制在当前插件的命名空间内，无需手动添加前缀；

@@ -1273,42 +1273,6 @@ importers:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
 
-  packages/async:
-    devDependencies:
-      '@tanstack/pacer':
-        specifier: catalog:workflow
-        version: 0.23.1
-      '@types/node':
-        specifier: catalog:types
-        version: 26.6.6
-      grfn:
-        specifier: catalog:test
-        version: 3.0.0
-      lfi:
-        specifier: catalog:test
-        version: 4.1.2
-      p-limit:
-        specifier: catalog:test
-        version: 7.3.3
-      p-map:
-        specifier: catalog:test
-        version: 7.1.1
-      p-memoize:
-        specifier: catalog:test
-        version: 9.0.0
-      p-retry:
-        specifier: catalog:test
-        version: 9.0.0
-      typescript:
-        specifier: catalog:dev
-        version: 7.0.2
-      vite-plus:
-        specifier: catalog:build
-        version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
-      vitest:
-        specifier: catalog:test
-        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(jsdom@30.1.3(@noble/hashes@2.4.0))
-
   packages/cli:
     dependencies:
       '@clack/prompts':
@@ -1673,6 +1637,42 @@ importers:
       vite-plus:
         specifier: catalog:build
         version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
+
+  packages/kit:
+    devDependencies:
+      '@tanstack/pacer':
+        specifier: catalog:workflow
+        version: 0.23.1
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.6
+      grfn:
+        specifier: catalog:test
+        version: 3.0.0
+      lfi:
+        specifier: catalog:test
+        version: 4.1.2
+      p-limit:
+        specifier: catalog:test
+        version: 7.3.3
+      p-map:
+        specifier: catalog:test
+        version: 7.1.1
+      p-memoize:
+        specifier: catalog:test
+        version: 9.0.0
+      p-retry:
+        specifier: catalog:test
+        version: 9.0.0
+      typescript:
+        specifier: catalog:dev
+        version: 7.0.2
+      vite-plus:
+        specifier: catalog:build
+        version: 1.4.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.3(@noble/hashes@2.4.0))(playwright@1.64.1)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1)
+      vitest:
+        specifier: catalog:test
+        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.107.1)(sass@1.107.1)(sugarss@5.0.2(postcss@8.5.32))(terser@5.50.0)(tsx@4.23.15)(typescript@7.0.2)(unrun@0.3.1)(yaml@2.9.1))(jsdom@30.1.3(@noble/hashes@2.4.0))
 
   packages/rolldown:
     dependencies:
@@ -2362,9 +2362,9 @@ importers:
       '@noble/hashes':
         specifier: catalog:prod
         version: 2.4.0
-      '@pluxel/async':
+      '@pluxel/kit':
         specifier: workspace:^
-        version: link:../../packages/async
+        version: link:../../packages/kit
       valibot:
         specifier: catalog:validation
         version: 1.5.0(typescript@7.0.2)
@@ -2935,6 +2935,9 @@ importers:
 
   plugins/render/takumi:
     dependencies:
+      '@heroui/styles':
+        specifier: catalog:frontend
+        version: 3.2.7(tailwind-merge@3.7.0)(tailwindcss@4.3.4)
       '@takumi-rs/core':
         specifier: catalog:prod
         version: 2.19.0(csstype@3.2.3)(react@19.3.1)
@@ -2960,12 +2963,18 @@ importers:
       '@pluxel/test':
         specifier: workspace:*
         version: link:../../../packages/test
+      '@tailwindcss/node':
+        specifier: catalog:frontend
+        version: 4.3.4
       '@types/react':
         specifier: catalog:types
         version: 19.3.0
       react:
         specifier: catalog:frontend
         version: 19.3.1
+      tailwindcss:
+        specifier: catalog:frontend
+        version: 4.3.4
       typescript:
         specifier: catalog:dev
         version: 7.0.2

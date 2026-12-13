@@ -99,7 +99,9 @@ SDK 初始 epoch 收入口事件，ready 后在原队列验证完整来源。后
 
 Host discovery 拒绝声明根/命中 entry 的 symlink，不遍历 symlink 子目录；允许父别名，open 时固定 canonical path 并传覆盖事实。materialized ancestor 改指路径报 `plugin_source_path_changed/file`，同声明 Host replacement 不重新绑定；恢复原路径或重启 Vite 会话可恢复，fresh Native 可解析现有别名。
 
-私有 source/dependency/recovery watchers 统一 100 ms polling/atomic，不用 awaitWriteFinish。Chokidar 环境覆盖只允许 USEPOLLING 省略/true/1、INTERVAL 省略/100，冲突明确拒绝，不改进程环境。关闭停止接纳、drain callback/discovery、释放 polling。
+来源、已求值依赖和缺失包恢复共用 [文件监听策略](../packages/host-vite/src/internal/watch-policy.ts)。默认由 Chokidar 6 的 `auto` 选择原生监听，空闲时无需定期读取普通文件。连续保存时，Chokidar 会在 50 ms 合并窗口结束后补发观察到的不同文件状态。两种后端均显式开启 `atomic`，将短时间内的删除与重新创建合并为一次更新。监听器关闭时停止接纳，释放资源并等候已接纳的回调与发现操作。挂载目录需要轮询时使用 [Chokidar 环境变量](../docs/development/dev-console.md#hmr-批次控制)。
+
+原生 `raw` 事件的文件名相对 `watchedPath`，省略时按对应目录请求校验。轮询事件带绝对路径。显式读取可以提前完成已排队的校验，此时同一份失败会通知观察者并拒绝读取。单独的显式读取失败只返回给读取方。回归入口见 [来源观察](../packages/host-vite/tests/sources-watch.test.ts) 与 [依赖观察](../packages/host-vite/tests/dependency-watch.test.ts)，后者在独立 Node 进程对照空闲读数和关闭后的资源释放。
 
 resolution/扫描以 application root 为基准，不 process.chdir；Plugin 明确按 cwd 解释的路径仍属 launcher cwd，应通过绝对数据路径消除歧义。producer 自己拥有 acquisition/registry/lock/install/RPC/UI，只原子发布 ESM entry；接纳后的唯一 catalog 为 Host snapshot。
 
