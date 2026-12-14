@@ -15,6 +15,7 @@ const PACKAGE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const SOURCE_SPACE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const FORK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const CONTROL_RE = /\p{Cc}/u
+const NON_ASCII_RE = /\P{ASCII}/u
 const ENCODED_SEPARATOR_RE = /%2f|%5c/i
 const textEncoder = new TextEncoder()
 const canonicalEntryAddresses = new WeakSet<object>()
@@ -140,12 +141,16 @@ function readText(value: unknown, label: string, maxBytes: number): string {
 	}
 	if (CONTROL_RE.test(value))
 		throw new TypeError(`[pluxel/core] ${label} contains a control character`)
-	try {
-		encodeURIComponent(value)
-	} catch {
-		throw new TypeError(`[pluxel/core] ${label} must contain well-formed Unicode`)
+	let length = value.length
+	if (NON_ASCII_RE.test(value)) {
+		try {
+			encodeURIComponent(value)
+		} catch {
+			throw new TypeError(`[pluxel/core] ${label} must contain well-formed Unicode`)
+		}
+		length = utf8Length(value)
 	}
-	if (utf8Length(value) > maxBytes) {
+	if (length > maxBytes) {
 		throw new TypeError(`[pluxel/core] ${label} exceeds ${maxBytes} UTF-8 bytes`)
 	}
 	return value
@@ -223,9 +228,8 @@ function readForkId(value: unknown): string {
 }
 
 function assertExactKeys(record: Record<string, unknown>, keys: readonly string[], label: string) {
-	const expected = new Set(keys)
 	for (const key of Object.keys(record)) {
-		if (!expected.has(key)) throw new TypeError(`[pluxel/core] ${label} has unknown field ${key}`)
+		if (!keys.includes(key)) throw new TypeError(`[pluxel/core] ${label} has unknown field ${key}`)
 	}
 	for (const key of keys) {
 		if (!Object.hasOwn(record, key)) {
@@ -509,51 +513,42 @@ export function comparePluginNodeAddress(
 	return compareIndexKeys(pluginNodeIndexKey(leftAddress), pluginNodeIndexKey(rightAddress))
 }
 
+// Wire bytes and in-memory hex keys must always use the same tags and field order.
+const ADDRESS_TAGS = {
+	'package-root': { definition: 0x11, default: 0x21, fork: 0x22 },
+	'source-entry': { definition: 0x12, default: 0x23, fork: 0x24 },
+	'package-subpath': { definition: 0x13, default: 0x25, fork: 0x26 },
+} as const
+
+function encodeAddress<T>(
+	encode: (tag: number, fields: readonly string[]) => T,
+	{ entry, exportName }: PluginDefinitionAddress,
+	node?: PluginNodeAddress,
+): T {
+	const fields =
+		entry.kind === 'package-root'
+			? [entry.packageName, exportName]
+			: entry.kind === 'package-subpath'
+				? [entry.packageName, entry.subpath, exportName]
+				: [entry.sourceSpace, entry.path, exportName]
+	if (node?.variant === 'fork') fields.push(node.forkId)
+	return encode(ADDRESS_TAGS[entry.kind][node?.variant ?? 'definition'], fields)
+}
+
 export function encodePluginDefinitionAddressBytes(
 	definitionAddress: PluginDefinitionAddress,
 ): Uint8Array {
-	const entry = definitionAddress.entry
-	return entry.kind === 'package-root'
-		? encodeFields(0x11, [entry.packageName, definitionAddress.exportName])
-		: entry.kind === 'package-subpath'
-			? encodeFields(0x13, [entry.packageName, entry.subpath, definitionAddress.exportName])
-			: encodeFields(0x12, [entry.sourceSpace, entry.path, definitionAddress.exportName])
+	return encodeAddress(encodeFields, definitionAddress)
 }
 
 export function encodePluginNodeAddressBytes(nodeAddress: PluginNodeAddress): Uint8Array {
-	const entry = nodeAddress.definition.entry
-	const fields =
-		entry.kind === 'package-root'
-			? [entry.packageName, nodeAddress.definition.exportName]
-			: entry.kind === 'package-subpath'
-				? [entry.packageName, entry.subpath, nodeAddress.definition.exportName]
-				: [entry.sourceSpace, entry.path, nodeAddress.definition.exportName]
-	if (nodeAddress.variant === 'fork') fields.push(nodeAddress.forkId)
-	const tag =
-		entry.kind === 'package-root'
-			? nodeAddress.variant === 'default'
-				? 0x21
-				: 0x22
-			: entry.kind === 'package-subpath'
-				? nodeAddress.variant === 'default'
-					? 0x25
-					: 0x26
-				: nodeAddress.variant === 'default'
-					? 0x23
-					: 0x24
-	return encodeFields(tag, fields)
+	return encodeAddress(encodeFields, nodeAddress.definition, nodeAddress)
 }
 
 export function pluginDefinitionIndexKey(definitionAddress: PluginDefinitionAddress): string {
 	const cached = canonicalDefinitionIndexKeys.get(definitionAddress)
 	if (cached !== undefined) return cached
-	const entry = definitionAddress.entry
-	const key =
-		entry.kind === 'package-root'
-			? encodeFieldsToHex(0x11, [entry.packageName, definitionAddress.exportName])
-			: entry.kind === 'package-subpath'
-				? encodeFieldsToHex(0x13, [entry.packageName, entry.subpath, definitionAddress.exportName])
-				: encodeFieldsToHex(0x12, [entry.sourceSpace, entry.path, definitionAddress.exportName])
+	const key = encodeAddress(encodeFieldsToHex, definitionAddress)
 	if (canonicalDefinitionAddresses.has(definitionAddress)) {
 		canonicalDefinitionIndexKeys.set(definitionAddress, key)
 	}
@@ -563,50 +558,7 @@ export function pluginDefinitionIndexKey(definitionAddress: PluginDefinitionAddr
 export function pluginNodeIndexKey(nodeAddress: PluginNodeAddress): string {
 	const cached = canonicalNodeIndexKeys.get(nodeAddress)
 	if (cached !== undefined) return cached
-	const entry = nodeAddress.definition.entry
-	let tag: number
-	let key: string
-	if (entry.kind === 'package-root') {
-		if (nodeAddress.variant === 'default') {
-			tag = 0x21
-			key = encodeFieldsToHex(tag, [entry.packageName, nodeAddress.definition.exportName])
-		} else {
-			tag = 0x22
-			key = encodeFieldsToHex(tag, [
-				entry.packageName,
-				nodeAddress.definition.exportName,
-				nodeAddress.forkId,
-			])
-		}
-	} else if (entry.kind === 'package-subpath') {
-		if (nodeAddress.variant === 'default') {
-			tag = 0x25
-			key = encodeFieldsToHex(tag, [
-				entry.packageName,
-				entry.subpath,
-				nodeAddress.definition.exportName,
-			])
-		} else {
-			tag = 0x26
-			key = encodeFieldsToHex(tag, [
-				entry.packageName,
-				entry.subpath,
-				nodeAddress.definition.exportName,
-				nodeAddress.forkId,
-			])
-		}
-	} else if (nodeAddress.variant === 'default') {
-		tag = 0x23
-		key = encodeFieldsToHex(tag, [entry.sourceSpace, entry.path, nodeAddress.definition.exportName])
-	} else {
-		tag = 0x24
-		key = encodeFieldsToHex(tag, [
-			entry.sourceSpace,
-			entry.path,
-			nodeAddress.definition.exportName,
-			nodeAddress.forkId,
-		])
-	}
+	const key = encodeAddress(encodeFieldsToHex, nodeAddress.definition, nodeAddress)
 	if (canonicalNodeAddresses.has(nodeAddress)) canonicalNodeIndexKeys.set(nodeAddress, key)
 	return key
 }

@@ -1,8 +1,4 @@
-// commit.ts
-// Pure graph/diff utilities and lifecycle scheduling used by PluginService.commit().
-//
-// Goal: keep PluginService readable while avoiding scattering across many tiny files.
-// Everything here is intentionally side-effect free.
+import { createDeferred } from '../../internal/deferred'
 
 /* ─────────────────────────── Init Plan ─────────────────────────── */
 
@@ -44,71 +40,89 @@ export function computeInitPlan<T>(
 	// Copy because topological planning mutates degrees while the scheduler needs the originals.
 	const remaining = new Map(inDegree)
 
-	let frontier: T[] = []
-	const plannedNodes: T[] = []
+	const nodes: T[] = []
 	for (const [id, degree] of remaining) {
-		if (degree === 0) frontier.push(id)
+		if (degree === 0) nodes.push(id)
 	}
-
-	while (frontier.length > 0) {
-		const next: T[] = []
-		for (const current of frontier) {
-			plannedNodes.push(current)
-			for (const dependent of graph.get(current)!) {
-				const nextRemaining = remaining.get(dependent)! - 1
-				remaining.set(dependent, nextRemaining)
-				if (nextRemaining === 0) next.push(dependent)
-			}
+	// The planned order is also the FIFO frontier as new nodes become ready.
+	for (const id of nodes) {
+		for (const dependent of graph.get(id)!) {
+			const degree = remaining.get(dependent)! - 1
+			remaining.set(dependent, degree)
+			if (degree === 0) nodes.push(dependent)
 		}
-		frontier = next
 	}
 
 	const leftovers = new Set<T>()
 	for (const [id, degree] of remaining) {
-		if (degree > 0) leftovers.add(id)
+		if (degree === 0) continue
+		leftovers.add(id)
+		inDegree.delete(id)
+		graph.delete(id)
 	}
-	if (leftovers.size === 0) {
-		return { nodes: plannedNodes, leftovers, dependencies, graph, inDegree }
+	if (leftovers.size > 0) {
+		for (const [id, children] of graph) {
+			graph.set(
+				id,
+				children.filter((child) => !leftovers.has(child)),
+			)
+		}
+	}
+	return { nodes, leftovers, dependencies, graph, inDegree }
+}
+
+/**
+ * A task may append newly ready nodes before it settles. Subscribe to each task
+ * once, even when a slow branch overlaps many short-lived peers.
+ */
+function drainReady<T, R>(
+	ready: T[],
+	concurrency: number,
+	run: (id: T) => Promise<R>,
+	settle?: (id: T, result: R | undefined) => void,
+): Promise<void> {
+	if (ready.length === 0) return Promise.resolve()
+	const drained = createDeferred()
+	let head = 0
+	let active = 0
+	let failure: { error: unknown } | undefined
+
+	function fillSlots(reserved: number) {
+		while (active < concurrency && head + reserved < ready.length && !failure) {
+			active++
+			void worker()
+		}
 	}
 
-	// Prune graph/inDegree to only planned nodes. This avoids wasted scheduler work on leftovers.
-	const nodeSet = new Set(plannedNodes)
-	const plannedInDegree = new Map<T, number>()
-	const plannedGraph = new Map<T, T[]>()
-	for (let i = 0; i < plannedNodes.length; i++) {
-		const id = plannedNodes[i]!
-		plannedInDegree.set(id, inDegree.get(id) ?? 0)
-		const children = graph.get(id) ?? []
-		if (children.length === 0) {
-			plannedGraph.set(id, [])
-			continue
-		}
-		// Filter dependents to planned-only.
-		let keepAll = true
-		for (let j = 0; j < children.length; j++) {
-			if (!nodeSet.has(children[j]!)) {
-				keepAll = false
-				break
+	async function worker() {
+		try {
+			while (head < ready.length && !failure) {
+				const id = ready[head++]!
+				let result: R | undefined
+				try {
+					result = await run(id)
+				} catch {
+					// A synchronous throw must also yield before a fan-out starts
+					// more workers. PluginService owns the diagnostic.
+					await Promise.resolve()
+				}
+				settle?.(id, result)
+				// Keep one task for this worker. A fan-out can use the other slots.
+				if (active < concurrency) fillSlots(1)
 			}
-		}
-		if (keepAll) plannedGraph.set(id, children)
-		else {
-			const next: T[] = []
-			for (let j = 0; j < children.length; j++) {
-				const child = children[j]!
-				if (nodeSet.has(child)) next.push(child)
+		} catch (error) {
+			// Never admit more work after an internal error or abandon active tasks.
+			failure ??= { error }
+		} finally {
+			if (--active === 0) {
+				if (failure) drained.reject(failure.error)
+				else drained.resolve()
 			}
-			plannedGraph.set(id, next)
 		}
 	}
 
-	return {
-		nodes: plannedNodes,
-		leftovers,
-		dependencies,
-		graph: plannedGraph,
-		inDegree: plannedInDegree,
-	}
+	fillSlots(0)
+	return drained.promise
 }
 
 /* ─────────────────────────── Startup Scheduler ─────────────────────────── */
@@ -129,135 +143,62 @@ export async function startPluginsTopo<T>(
 ): Promise<Set<T>> {
 	const failed = new Set<T>(plan.leftovers)
 	if (opts.previousFailures) for (const id of opts.previousFailures) failed.add(id)
-	if (plan.nodes.length === 1 && failed.size === 0) {
-		const id = plan.nodes[0]!
-		// Any prerequisites are outside this plan and already settled.
-		if (!(await instantiateAndStart(id))) failed.add(id)
-		return failed
-	}
-
-	const concurrency = normalizeConcurrency(opts.concurrency, 8)
-	await startPluginsReadyQueue(
-		plan,
-		instantiateAndStart,
-		failed,
-		concurrency,
-		opts.onDependencyBlocked,
-		opts.blocks,
-	)
-	return failed
-}
-
-async function startPluginsReadyQueue<T>(
-	plan: InitPlan<T>,
-	instantiateAndStart: (id: T) => Promise<boolean>,
-	failed: Set<T>,
-	concurrency: number,
-	onDependencyBlocked?: (id: T, dependency: T) => void,
-	blocks: (id: T, dependency: T) => boolean = () => true,
-): Promise<void> {
-	const nodes = plan.nodes
-	if (nodes.length === 0) return
-
-	// inDegree counts only edges within this plan; safe to mutate.
-	const remainingDeps = new Map(plan.inDegree)
-	const dependents = plan.graph
-	const hasFailedDep = new Set<T>()
-	const blocked: T[] = []
-	let blockedHead = 0
-	const blockedQueued = new Set<T>()
+	const { blocks = () => true, onDependencyBlocked } = opts
+	const remaining = new Map(plan.inDegree)
 	const ready: T[] = []
-	let readyHead = 0
-	const inFlight = new Set<Promise<void>>()
+	const blocked: T[] = []
 
-	for (let i = 0; i < nodes.length; i++) {
-		const id = nodes[i]!
-		const blocker = failedDependencyOf(id, plan.dependencies, failed, blocks)
-		if (blocker !== undefined) {
-			markBlockedNode(id, hasFailedDep, blockedQueued, blocked)
-			onDependencyBlocked?.(id, blocker)
-		}
-		if ((remainingDeps.get(id) ?? 0) === 0) ready.push(id)
-	}
-
-	const complete = (id: T, ok: boolean) => {
-		const children = dependents.get(id)
-		if (!children) return
-		for (let i = 0; i < children.length; i++) {
-			const child = children[i]!
-			const next = (remainingDeps.get(child) ?? 0) - 1
-			remainingDeps.set(child, next)
-			if (!ok && blocks(child, id)) {
-				markBlockedNode(child, hasFailedDep, blockedQueued, blocked)
-				onDependencyBlocked?.(child, id)
-			}
-			if (next === 0) ready.push(child)
-		}
-	}
-
-	const failAndPropagate = (id: T) => {
+	function block(id: T, dependency: T) {
+		onDependencyBlocked?.(id, dependency)
 		if (failed.has(id)) return
 		failed.add(id)
-		complete(id, false)
+		blocked.push(id)
 	}
 
-	const schedule = (id: T) => {
-		const p = (async () => {
-			try {
-				const ok = await instantiateAndStart(id)
-				if (!ok) failed.add(id)
-			} catch {
-				// Defensive: instantiateAndStart shouldn't throw, but keep scheduler stable.
-				failed.add(id)
+	function complete(id: T, ok: boolean) {
+		for (const child of plan.graph.get(id)!) {
+			if (!ok && blocks(child, id)) block(child, id)
+			const count = remaining.get(child)! - 1
+			remaining.set(child, count)
+			if (count === 0 && !failed.has(child)) ready.push(child)
+		}
+	}
+
+	// A blocked node settles immediately. Its required dependents fail, but
+	// ordering-only edges still need to be released, even in a long chain.
+	function propagateFailures() {
+		for (const id of blocked) complete(id, false)
+		blocked.length = 0
+	}
+
+	for (const id of plan.nodes) {
+		if (failed.has(id)) {
+			blocked.push(id)
+			continue
+		}
+		if (failed.size > 0) {
+			for (const dep of plan.dependencies.get(id)!) {
+				if (!remaining.has(dep) && failed.has(dep) && blocks(id, dep)) {
+					block(id, dep)
+					break
+				}
 			}
-			complete(id, !failed.has(id))
-		})().finally(() => {
-			inFlight.delete(p)
-		})
-		inFlight.add(p)
-	}
-
-	while (readyHead < ready.length || blockedHead < blocked.length || inFlight.size > 0) {
-		while (blockedHead < blocked.length) {
-			const id = blocked[blockedHead++]!
-			failAndPropagate(id)
 		}
-
-		while (readyHead < ready.length && inFlight.size < concurrency) {
-			const id = ready[readyHead++]!
-			if (failed.has(id)) continue
-			if (hasFailedDep.has(id)) continue
-			schedule(id)
-		}
-
-		if (inFlight.size > 0) await Promise.race(inFlight)
+		if (remaining.get(id) === 0 && !failed.has(id)) ready.push(id)
 	}
-}
+	propagateFailures()
 
-function failedDependencyOf<T>(
-	id: T,
-	dependencies: ReadonlyMap<T, readonly T[]>,
-	failed: ReadonlySet<T>,
-	blocks: (id: T, dependency: T) => boolean,
-): T | undefined {
-	const deps = dependencies.get(id) ?? []
-	for (let i = 0; i < deps.length; i++) {
-		const dep = deps[i]!
-		if (failed.has(dep) && blocks(id, dep)) return dep
-	}
-	return undefined
-}
-
-function markBlockedNode<T>(
-	id: T,
-	hasFailedDep: Set<T>,
-	blockedQueued: Set<T>,
-	blocked: T[],
-): void {
-	hasFailedDep.add(id)
-	if (blockedQueued.has(id)) return
-	blockedQueued.add(id)
-	blocked.push(id)
+	await drainReady(
+		ready,
+		normalizeConcurrency(opts.concurrency, 8),
+		instantiateAndStart,
+		(id, ok) => {
+			if (!ok) failed.add(id)
+			complete(id, !!ok)
+			if (!ok) propagateFailures()
+		},
+	)
+	return failed
 }
 
 /* ─────────────────────────── Teardown Strategy ─────────────────────────── */
@@ -277,16 +218,7 @@ export async function stopPluginsTopo<T>(
 	opts: TeardownStrategyOptions = {},
 ): Promise<void> {
 	if (!getDependents || affected.size === 0) return
-	if (affected.size === 1) {
-		for (const id of affected) {
-			try {
-				await stop(id)
-			} catch {
-				// stop is best-effort by design; keep teardown progressing.
-			}
-		}
-		return
-	}
+	if (affected.size === 1) return drainReady([...affected], 1, stop)
 
 	const concurrency = normalizeConcurrency(opts.concurrency, 1)
 
@@ -315,69 +247,18 @@ export async function stopPluginsTopo<T>(
 		if (count === 0) ready.push(id)
 	}
 
-	const stopped = new Set<T>()
-	let head = 0
-
-	const complete = (id: T) => {
+	await drainReady(ready, concurrency, stop, (id) => {
+		remainingChildren.delete(id)
 		for (const parent of parents.get(id)!) {
-			const next = (remainingChildren.get(parent) ?? 0) - 1
-			remainingChildren.set(parent, next)
-			if (next === 0) ready.push(parent)
+			const count = remainingChildren.get(parent)! - 1
+			remainingChildren.set(parent, count)
+			if (count === 0) ready.push(parent)
 		}
-	}
-
-	if (concurrency === 1) {
-		while (stopped.size < affected.size) {
-			if (head >= ready.length) {
-				// Cycle: break it by stopping remaining nodes in insertion order.
-				for (const id of affected) {
-					if (!stopped.has(id)) ready.push(id)
-				}
-			}
-
-			const id = ready[head++]!
-			if (stopped.has(id)) continue
-			stopped.add(id)
-			try {
-				await stop(id)
-			} catch {
-				// stop is best-effort by design; keep teardown progressing.
-			}
-			complete(id)
-		}
-		return
-	}
-
-	const inFlight = new Set<Promise<void>>()
-	const schedule = (id: T) => {
-		stopped.add(id)
-		const p = stop(id)
-			.catch(() => {
-				// stop is best-effort by design; keep teardown progressing.
-			})
-			.then(() => complete(id))
-			.finally(() => {
-				inFlight.delete(p)
-			})
-		inFlight.add(p)
-	}
-
-	while (head < ready.length || inFlight.size > 0) {
-		while (head < ready.length && inFlight.size < concurrency) {
-			const id = ready[head++]!
-			if (stopped.has(id)) continue
-			schedule(id)
-		}
-
-		if (inFlight.size > 0) {
-			await Promise.race(inFlight)
-			continue
-		}
-
-		// Cycle: break it by stopping remaining nodes in any order.
-		for (const id of affected) {
-			if (!stopped.has(id)) ready.push(id)
-		}
+	})
+	// Only a cycle can exhaust the frontier with nodes left. Preserve insertion
+	// order for sequential cleanup and the same concurrency cap for parallel cleanup.
+	if (remainingChildren.size > 0) {
+		await drainReady([...remainingChildren.keys()], concurrency, stop)
 	}
 }
 

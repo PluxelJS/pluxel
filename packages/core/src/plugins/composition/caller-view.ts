@@ -46,7 +46,7 @@ type StableFacadeState<T extends BasePlugin> = {
 	readonly consumerState: ContextState
 	readonly descriptors: PropertyDescriptorResolver
 	readonly methods: Map<PropertyKey, MethodCacheEntry>
-	attachment?: Attachment<T>
+	readonly attachment?: Attachment<T>
 	callReceiverCtor?: new () => T
 }
 
@@ -160,7 +160,7 @@ function createCallerContext(provider: Context, consumer: Context): Context {
 function bindCallerCapability(value: unknown, consumer: Context): unknown {
 	if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value
 	const bind = (value as BoundCapability)[CALLER_CONTEXT_BIND]
-	return typeof bind === 'function' ? bind.call(value, consumer) : value
+	return typeof bind === 'function' ? Reflect.apply(bind, value, [consumer]) : value
 }
 
 function assertMutableAuthorField(property: PropertyKey): void {
@@ -204,42 +204,6 @@ function rejectUnsupportedCallableProperty(property: PropertyKey): never {
 	)
 }
 
-function assertSupportedCallableProperty(
-	isOwn: boolean,
-	property: PropertyKey,
-	descriptor: PropertyDescriptor | undefined,
-	value: unknown,
-): void {
-	if (typeof value !== 'function') return
-	if (!descriptor || isOwn || !('value' in descriptor)) {
-		rejectUnsupportedCallableProperty(property)
-	}
-}
-
-function writeProviderProperty<T extends BasePlugin>(
-	target: T,
-	accessorReceiver: T,
-	descriptor: PropertyDescriptor | undefined,
-	property: PropertyKey,
-	value: unknown,
-): boolean {
-	if (descriptor && !('value' in descriptor)) {
-		if (!descriptor.set) return false
-		Reflect.apply(descriptor.set, accessorReceiver, [value])
-		return true
-	}
-	return Reflect.set(target, property, value, target)
-}
-
-function readDescriptorValue<T extends BasePlugin>(
-	receiver: T,
-	descriptor: PropertyDescriptor | undefined,
-): unknown {
-	if (!descriptor) return undefined
-	if ('value' in descriptor) return descriptor.value
-	return descriptor.get ? descriptor.get.call(receiver) : undefined
-}
-
 function requireAttachment<T extends BasePlugin>(attachment: Attachment<T>) {
 	if (!attachment.current) throw new Error('Plugin owner stopped')
 	return attachment.current
@@ -263,12 +227,7 @@ function bindStableMethod<T extends BasePlugin>(
 	method: Function,
 ): (...args: unknown[]) => unknown {
 	if (stable.attachment) return bindAttachmentMethod(stable.attachment, method)
-	return function () {
-		if (arguments.length === 0) return invokeProviderMethod(stable, method, EMPTY_ARGS)
-		const args: unknown[] = []
-		for (let i = 0; i < arguments.length; i++) args.push(arguments[i])
-		return invokeProviderMethod(stable, method, args)
-	}
+	return (...args) => invokeProviderMethod(stable, method, args)
 }
 
 function cacheBoundMethod<T extends BasePlugin>(
@@ -297,23 +256,25 @@ function readFacadeProperty<T extends BasePlugin>(
 	}
 
 	const ownDescriptor = Object.getOwnPropertyDescriptor(stable.target, property)
-	const isOwn = ownDescriptor !== undefined
 	const descriptor = ownDescriptor ?? stable.descriptors.findPrototype(property)?.descriptor
 	let rawValue: unknown
-	if (active) {
-		rawValue = readDescriptorValue(receiver, descriptor)
-	} else if (descriptor && !('value' in descriptor) && descriptor.get) {
-		rawValue = invokeProviderMethod(stable, descriptor.get, EMPTY_ARGS)
-	} else if (descriptor && 'value' in descriptor && typeof descriptor.value === 'function') {
-		assertOwnerStateOpen(stable.ownerState)
-		rawValue = descriptor.value
+	if (descriptor && !('value' in descriptor) && descriptor.get) {
+		rawValue = active
+			? Reflect.apply(descriptor.get, receiver, EMPTY_ARGS)
+			: invokeProviderMethod(stable, descriptor.get, EMPTY_ARGS)
 	} else {
-		rawValue = retainProviderAdmissionState(
-			stable.ownerState,
-			readDescriptorValue(stable.facade, descriptor),
-		)
+		rawValue = descriptor?.value
+		if (!active) {
+			if (typeof rawValue === 'function') assertOwnerStateOpen(stable.ownerState)
+			else rawValue = retainProviderAdmissionState(stable.ownerState, rawValue)
+		}
 	}
-	assertSupportedCallableProperty(isOwn, property, descriptor, rawValue)
+	if (
+		typeof rawValue === 'function' &&
+		(ownDescriptor || !descriptor || !('value' in descriptor))
+	) {
+		rejectUnsupportedCallableProperty(property)
+	}
 	const value = bindCallerCapability(rawValue, stable.consumer)
 	if (typeof value !== 'function' || (active && !stable.attachment)) return value
 	return cacheBoundMethod(stable, property, value)
@@ -332,27 +293,29 @@ function writeFacadeProperty<T extends BasePlugin>(
 	const descriptor =
 		Object.getOwnPropertyDescriptor(stable.target, property) ??
 		stable.descriptors.findPrototype(property)?.descriptor
-	if (descriptor && !('value' in descriptor) && descriptor.set) {
-		if (!active) invokeProviderMethod(stable, descriptor.set, [value])
-		else Reflect.apply(descriptor.set, receiver, [value])
+	if (descriptor && !('value' in descriptor)) {
+		if (!descriptor.set) {
+			if (!active) assertOwnerStateOpen(stable.ownerState)
+			return false
+		}
+		if (active) Reflect.apply(descriptor.set, receiver, [value])
+		else invokeProviderMethod(stable, descriptor.set, [value])
 		return true
 	}
-	if (!active) {
-		const admission = admitOwnerState(stable.ownerState)
-		try {
-			return writeProviderProperty(stable.target, stable.facade, descriptor, property, value)
-		} finally {
-			releaseOwnerInvocation(admission)
-		}
+	if (active) return Reflect.set(stable.target, property, value)
+	const admission = admitOwnerState(stable.ownerState)
+	try {
+		return Reflect.set(stable.target, property, value)
+	} finally {
+		releaseOwnerInvocation(admission)
 	}
-	return writeProviderProperty(stable.target, receiver, descriptor, property, value)
 }
 
 /**
  * Separate top-level factory so V8 never places `stable` or `provider` into the
  * closure context of descriptors on revocable attachment views.
  */
-function createAttachmentDescriptor<T extends BasePlugin>(
+function createDynamicDescriptor<T extends BasePlugin>(
 	property: PropertyKey,
 	enumerable: boolean,
 ): PropertyDescriptor {
@@ -375,150 +338,44 @@ function projectedDescriptor<T extends BasePlugin>(
 	property: PropertyKey,
 	initialEntry: PropertyDescriptorEntry | undefined,
 ): PropertyDescriptor {
-	const enumerable = initialEntry?.descriptor.enumerable ?? false
-	if (stable.attachment) {
-		return createAttachmentDescriptor<T>(property, enumerable)
-	}
-	const set = function (this: T, value: unknown) {
-		if (!writeFacadeProperty(this, FacadeSlot.requireSlot(this), property, value)) {
-			throw new TypeError(`[pluxel/core] Plugin caller property ${String(property)} is read-only`)
-		}
-	}
-
+	const descriptor = createDynamicDescriptor<T>(
+		property,
+		initialEntry?.descriptor.enumerable ?? false,
+	)
+	if (stable.attachment) return descriptor
 	if (property === 'ctx') {
-		return {
-			get(this: T) {
-				const slot = FacadeSlot.requireSlot(this)
-				if (slot === stable) {
-					if (!FacadeSlot.isActive(this)) {
-						assertConsumerStateOpen(stable.consumerState)
-						assertOwnerStateOpen(stable.ownerState)
-					}
-					return (stable.callerContext ??= createCallerContext(
-						stable.providerContext,
-						stable.consumer,
-					))
-				}
-				return readFacadeProperty(this, slot, 'ctx')
-			},
-			set,
-			enumerable,
-			configurable: false,
+		descriptor.get = function (this: T) {
+			const slot = FacadeSlot.requireSlot(this)
+			if (slot !== stable) return readFacadeProperty(this, slot, property)
+			if (!FacadeSlot.isActive(this)) {
+				assertConsumerStateOpen(stable.consumerState)
+				assertOwnerStateOpen(stable.ownerState)
+			}
+			return (stable.callerContext ??= createCallerContext(stable.providerContext, stable.consumer))
 		}
-	}
-
-	const initialDescriptor = initialEntry?.descriptor
-	if (
+	} else if (
 		initialEntry &&
 		initialEntry.owner !== stable.target &&
-		initialDescriptor &&
-		'value' in initialDescriptor &&
-		typeof initialDescriptor.value === 'function'
+		'value' in initialEntry.descriptor &&
+		typeof initialEntry.descriptor.value === 'function'
 	) {
-		const protoFn = initialDescriptor.value as Function
-		let cachedBound: ((...args: unknown[]) => unknown) | undefined
-		return {
-			get(this: T) {
-				const slot = FacadeSlot.requireSlot(this)
-				if (
-					slot === stable &&
-					!Object.hasOwn(stable.target, property) &&
-					(protoFn as BoundCapability)[CALLER_CONTEXT_BIND] === undefined
-				) {
-					if (FacadeSlot.isActive(this)) {
-						if (!stable.attachment) return protoFn
-						return readFacadeProperty(this, slot, property)
-					}
-					assertConsumerStateOpen(stable.consumerState)
-					assertOwnerStateOpen(stable.ownerState)
-					if (cachedBound !== undefined) return cachedBound
-					return (cachedBound = cacheBoundMethod(stable, property, protoFn))
-				}
+		const method = initialEntry.descriptor.value as Function
+		let cached: ((...args: unknown[]) => unknown) | undefined
+		descriptor.get = function (this: T) {
+			const slot = FacadeSlot.requireSlot(this)
+			if (
+				slot !== stable ||
+				Object.hasOwn(stable.target, property) ||
+				(method as BoundCapability)[CALLER_CONTEXT_BIND] !== undefined
+			)
 				return readFacadeProperty(this, slot, property)
-			},
-			set,
-			enumerable,
-			configurable: false,
+			if (FacadeSlot.isActive(this)) return method
+			assertConsumerStateOpen(stable.consumerState)
+			assertOwnerStateOpen(stable.ownerState)
+			return (cached ??= cacheBoundMethod(stable, property, method))
 		}
 	}
-
-	if (
-		initialEntry &&
-		initialEntry.owner !== stable.target &&
-		initialDescriptor &&
-		!('value' in initialDescriptor) &&
-		initialDescriptor.get
-	) {
-		const protoGet = initialDescriptor.get
-		return {
-			get(this: T) {
-				const slot = FacadeSlot.requireSlot(this)
-				if (slot === stable && !Object.hasOwn(stable.target, property)) {
-					const active = FacadeSlot.isActive(this)
-					let rawValue: unknown
-					if (active) {
-						rawValue = protoGet.call(this)
-					} else {
-						assertConsumerStateOpen(stable.consumerState)
-						rawValue = invokeProviderMethod(stable, protoGet, EMPTY_ARGS)
-					}
-					if (typeof rawValue === 'function') rejectUnsupportedCallableProperty(property)
-					const value = bindCallerCapability(rawValue, stable.consumer)
-					if (typeof value !== 'function' || (active && !stable.attachment)) return value
-					return cacheBoundMethod(stable, property, value)
-				}
-				return readFacadeProperty(this, slot, property)
-			},
-			set,
-			enumerable,
-			configurable: false,
-		}
-	}
-
-	if (
-		initialEntry &&
-		initialEntry.owner === stable.target &&
-		initialDescriptor &&
-		'value' in initialDescriptor
-	) {
-		return {
-			get(this: T) {
-				const slot = FacadeSlot.requireSlot(this)
-				if (slot === stable) {
-					const active = FacadeSlot.isActive(this)
-					if (!active) assertConsumerStateOpen(stable.consumerState)
-					const ownDescriptor = Object.getOwnPropertyDescriptor(stable.target, property)
-					if (ownDescriptor && 'value' in ownDescriptor) {
-						const rawValue = ownDescriptor.value
-						if (typeof rawValue === 'function') rejectUnsupportedCallableProperty(property)
-						if (!rawValue || typeof rawValue !== 'object') {
-							if (!active) assertOwnerStateOpen(stable.ownerState)
-							return rawValue
-						}
-						const admitted = active
-							? rawValue
-							: retainProviderAdmissionState(stable.ownerState, rawValue)
-						const value = bindCallerCapability(admitted, stable.consumer)
-						if (typeof value !== 'function' || (active && !stable.attachment)) return value
-						return cacheBoundMethod(stable, property, value)
-					}
-				}
-				return readFacadeProperty(this, slot, property)
-			},
-			set,
-			enumerable,
-			configurable: false,
-		}
-	}
-
-	return {
-		get(this: T) {
-			return readFacadeProperty(this, FacadeSlot.requireSlot(this), property)
-		},
-		set,
-		enumerable,
-		configurable: false,
-	}
+	return descriptor
 }
 
 function finishCall<T extends BasePlugin>(
@@ -589,7 +446,10 @@ function invokeProviderMethod<T extends BasePlugin>(
 	Object.preventExtensions(facade)
 
 	try {
-		const result = args.length === 0 ? method.call(facade) : Reflect.apply(method, facade, args)
+		const result =
+			args.length === 0
+				? Reflect.apply(method, facade, EMPTY_ARGS)
+				: Reflect.apply(method, facade, args)
 		if (
 			result &&
 			(typeof result === 'object' || typeof result === 'function') &&

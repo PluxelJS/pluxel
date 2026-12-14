@@ -194,15 +194,18 @@ export class BotsPlugin extends BasePlugin {
 		name: 'bots',
 		async run(_id, spec: v.InferOutput<typeof BotSpec>, itemCtx) {
 			if (!spec.enabled) return { state: 'disabled' }
-			if (!spec.token) {
+			const { token } = spec
+			if (!token) {
 				return {
 					state: 'error',
 					code: 'missing_credential',
 					message: 'Bot token is not configured.',
 				}
 			}
-			const client = await connectBot(spec.token, itemCtx.signal)
-			itemCtx.effects.defer(() => client.close())
+			const client = await itemCtx.effects.acquire(
+				() => connectBot(token, itemCtx.signal),
+				(client) => client.close(),
+			)
 			return { state: 'ready', handle: client }
 		},
 	})
@@ -216,7 +219,9 @@ export class BotsPlugin extends BasePlugin {
 }
 ```
 
-`reconcile()` 对同 ID 严格串行、跨 ID 并行，单条失败或缺少凭据不会阻断其他条目或整插件启动；运行中调用 `itemCtx.setStatus()` 可上报 `degraded`/`error` 状态，`retry(id)` 可单独重试失败条目，所有活跃条目的 `itemCtx.effects` 随插件换代或停机自动排空。
+`reconcile()` 先比较整批配置。自定义 `equals` 抛错时，本次调用失败，已有连接保持原状。比较成功后，同一 ID 串行更新，不同 ID 并行。单条启动失败或缺少凭据不阻断其他条目或整插件启动。运行中用 `itemCtx.setStatus()` 上报 `degraded` 或 `error`，用 `retry(id)` 单独重试。
+
+每次 `run` 都有独立的 `itemCtx.effects`。条目替换、移除或插件停机时自动释放。清理失败会记录日志，其他条目继续清理。即使后续重试成功，插件换代或停机时仍会在生命周期报告里收到原先的 `drain_failed`。
 
 ## 从插件的业务方法写入
 

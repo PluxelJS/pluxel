@@ -12,6 +12,7 @@ import {
 	parsePluginNodeReference,
 	parsePluginNodeRoute,
 	PluginSlotRegistry,
+	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
 	pluginNodeIndexKey,
 	type PluginNodeAddress,
@@ -211,6 +212,16 @@ describe('Plugin identity', () => {
 		).toThrow(/fork id/)
 	})
 
+	it('limits export names by UTF-8 byte length and rejects unpaired surrogates', () => {
+		const parse = (exportName: string) =>
+			parsePluginDefinitionAddress({ entry: packageDefault.definition.entry, exportName })
+		for (const name of ['a'.repeat(256), '📦'.repeat(64)]) {
+			expect(parse(name).exportName).toBe(name)
+			expect(() => parse(name + 'a')).toThrow(/256 UTF-8 bytes/)
+		}
+		expect(() => parse('Orders\ud800')).toThrow(/well-formed Unicode/)
+	})
+
 	it('interns equal addresses and keeps source spaces distinct', () => {
 		const slots = new PluginSlotRegistry()
 		const first = slots.internNode(sourceAddress('plugins/orders.ts'))
@@ -260,14 +271,32 @@ describe('Plugin identity', () => {
 		expect(() => first.forkNode(definition, 'bad/id')).toThrow(/fork id/)
 	})
 
-	it('keeps versioned canonical bytes and index keys stable', () => {
+	it('keeps the wire format and index keys identical for every address kind', () => {
 		expect(hex(encodePluginNodeAddressBytes(packageDefault))).toBe(
 			'01210000000c4061636d652f6f72646572730000000c4f7264657273506c7567696e',
 		)
-		expect(pluginNodeIndexKey(packageDefault)).toBe(
-			'01210000000c4061636d652f6f72646572730000000c4f7264657273506c7567696e',
-		)
-		expect(pluginNodeIndexKey(sourceFork)).not.toBe(pluginNodeIndexKey(packageDefault))
+		const subpath = parsePluginDefinitionAddress({
+			entry: { kind: 'package-subpath', packageName: '@acme/orders', subpath: './plugins' },
+			exportName: '订单📦',
+		})
+		const source = sourceAddress(`plugins/${'a'.repeat(255)}例.ts`).definition
+		for (const [definition, definitionTag, defaultTag, forkTag] of [
+			[packageDefault.definition, '11', '21', '22'],
+			[source, '12', '23', '24'],
+			[subpath, '13', '25', '26'],
+		] as const) {
+			const bytes = hex(encodePluginDefinitionAddressBytes(definition))
+			expect(bytes.slice(0, 4)).toBe(`01${definitionTag}`)
+			expect(pluginDefinitionIndexKey(definition)).toBe(bytes)
+			for (const [node, tag, suffix] of [
+				[{ definition, variant: 'default' }, defaultTag, ''],
+				[{ definition, variant: 'fork', forkId: 'east' }, forkTag, '0000000465617374'],
+			] as const) {
+				const expected = `01${tag}${bytes.slice(4)}${suffix}`
+				expect(hex(encodePluginNodeAddressBytes(node))).toBe(expected)
+				expect(pluginNodeIndexKey(node)).toBe(expected)
+			}
+		}
 	})
 
 	it('round-trips canonical node references', () => {

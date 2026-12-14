@@ -1,11 +1,7 @@
 import type { Context } from '../context/Context'
 import type { ContextLogger } from '../logging/LoggerService'
 import { configValueEqual } from '../services/config/immutable'
-import {
-	EffectsService,
-	type EffectGuard,
-	type EffectsScope,
-} from '../services/effects/EffectsService'
+import type { EffectsScope } from '../services/effects/EffectsService'
 
 type RunningStatus<T> =
 	| Readonly<{ state: 'ready'; summary?: T }>
@@ -77,7 +73,6 @@ export interface KeyedReconciler<TSpec, THandle, TSummary = unknown> {
 type Attempt<THandle, TSummary> = {
 	controller: AbortController
 	effects: EffectsScope
-	owner: EffectGuard
 	drift?: RunningStatus<TSummary>
 	resource?: { handle: THandle }
 	draining?: Promise<void>
@@ -98,6 +93,12 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 	options: KeyedReconcilerOptions<TSpec, THandle, TSummary>,
 ): KeyedReconciler<TSpec, THandle, TSummary> {
 	type Item = Entry<TSpec, THandle, TSummary>
+	type Change = {
+		id: string
+		entry: Item
+		target: Item['wanted']
+		action: 'started' | 'restarted' | 'removed'
+	}
 	const entries = new Map<string, Item>()
 	let wanted = new Map<string, Item>()
 	const listeners = new Set<() => void>()
@@ -123,19 +124,17 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		return Object.freeze({ ...status, updatedAt: Date.now() })
 	}
 
-	function revoke(attempt: Attempt<THandle, TSummary>) {
+	function withdraw(attempt: Attempt<THandle, TSummary> | undefined) {
+		if (!attempt) return undefined
 		attempt.resource = undefined
-		attempt.controller.abort()
+		return attempt.controller
 	}
 
 	function drain(attempt: Attempt<THandle, TSummary>) {
-		revoke(attempt)
-		return (attempt.draining ??= attempt.effects
-			.dispose()
-			.catch(() => {
-				ctx.logger.error('Keyed reconciler item cleanup failed.', { reconciler: options.name })
-			})
-			.finally(() => attempt.owner.cancel()))
+		withdraw(attempt)?.abort()
+		return (attempt.draining ??= attempt.effects.dispose().catch(() => {
+			ctx.logger.error('Keyed reconciler item cleanup failed.', { reconciler: options.name })
+		}))
 	}
 
 	function publish(entry: Item, status: ReconciledItemStatus<TSummary>) {
@@ -144,13 +143,9 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 	}
 
 	async function run(id: string, entry: Item, spec: TSpec, version: number) {
-		const effects = new EffectsService(ctx)
+		const effects = ctx.effects.scope({ tag: options.name })
 		const controller = new AbortController()
-		const attempt: Attempt<THandle, TSummary> = {
-			controller,
-			effects,
-			owner: ctx.effects.own(effects, { tag: options.name }),
-		}
+		const attempt: Attempt<THandle, TSummary> = { controller, effects }
 		entry.attempt = attempt
 		const current = () => !disposed && entry.version === version
 		const itemLogger = ctx.logger.with({ reconciler: options.name, id })
@@ -165,8 +160,10 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 					if (!current() || controller.signal.aborted) return
 					attempt.drift = next
 					if (next.state === 'error') {
+						// Abort listeners can inspect the failure and synchronously request a retry.
+						entry.status = statusOf(next)
 						void drain(attempt)
-						publish(entry, statusOf(next))
+						if (current()) emit()
 					} else if (attempt.resource) {
 						publish(entry, statusOf(next))
 					}
@@ -188,7 +185,7 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		await drain(attempt)
 		if (entry.attempt === attempt) entry.attempt = undefined
 		if (!current()) return
-		// Error drift was already published in setStatus() before aborting the run.
+		// setStatus() already recorded a running failure before aborting.
 		if (drift?.state !== 'error' && result.state !== 'ready') publish(entry, statusOf(result))
 	}
 
@@ -222,12 +219,13 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		})())
 	}
 
-	function request(id: string, entry: Item, next: Item['wanted']) {
-		entry.wanted = next
+	function request({ id, entry, target, action }: Change) {
+		entries.set(id, entry)
+		entry.wanted = target
 		const version = ++entry.version
-		if (entry.attempt) revoke(entry.attempt)
-		if (next) entry.status = statusOf({ state: 'starting' })
-		return { id, entry, version, done: schedule(id, entry) }
+		const controller = withdraw(entry.attempt)
+		if (target) entry.status = statusOf({ state: 'starting' })
+		return { id, entry, action, version, controller, done: schedule(id, entry) }
 	}
 
 	ctx.effects.defer(
@@ -235,9 +233,7 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			disposed = true
 			wanted.clear()
 			listeners.clear()
-			for (const entry of entries.values()) {
-				if (entry.attempt) revoke(entry.attempt)
-			}
+			for (const entry of entries.values()) withdraw(entry.attempt)?.abort()
 			await Promise.all([...entries].map(([id, entry]) => schedule(id, entry)))
 		},
 		{ tag: options.name, phase: 'shutdown' },
@@ -255,9 +251,7 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 			if (disposed) return report
 			const previous = wanted
 			const next = new Map<string, Item>()
-			const requests: Array<
-				ReturnType<typeof request> & { action: 'started' | 'restarted' | 'removed' }
-			> = []
+			const changes: Change[] = []
 			const pending: Promise<void>[] = []
 			for (const [id, spec] of desired instanceof Map ? desired : Object.entries(desired)) {
 				const existing = entries.get(id)
@@ -266,22 +260,26 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 					settled: 0,
 					status: statusOf({ state: 'starting' }),
 				}
-				entries.set(id, entry)
 				next.set(id, entry)
 				if (entry.wanted && equals(entry.wanted.spec, spec)) {
 					report.unchanged.push(id)
 					if (entry.task) pending.push(entry.task)
 				} else {
-					requests.push({
-						...request(id, entry, { spec }),
+					changes.push({
+						id,
+						entry,
+						target: { spec },
 						action: previous.has(id) ? 'restarted' : 'started',
 					})
 				}
 			}
 			for (const [id, entry] of previous) {
-				if (!next.has(id)) requests.push({ ...request(id, entry, undefined), action: 'removed' })
+				if (!next.has(id)) changes.push({ id, entry, target: undefined, action: 'removed' })
 			}
+			// Compare the whole input before changing live items. Abort listeners can reenter.
 			wanted = next
+			const requests = changes.map(request)
+			for (const { controller } of requests) controller?.abort()
 			const order = [...next.keys()]
 			if (requests.length > 0 || [...previous.keys()].some((id, index) => order[index] !== id))
 				emit()
@@ -299,7 +297,8 @@ export function createKeyedReconciler<TSpec, THandle, TSummary = unknown>(
 		async retry(id) {
 			const entry = wanted.get(id)
 			if (!entry?.wanted) return undefined
-			const { done } = request(id, entry, entry.wanted)
+			const { done, controller } = request({ id, entry, target: entry.wanted, action: 'restarted' })
+			controller?.abort()
 			emit()
 			await done
 			return wanted.get(id)?.status

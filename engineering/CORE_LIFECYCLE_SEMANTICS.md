@@ -31,8 +31,9 @@ draft records/graph -> verify -> prepare stop/start plan -> stop old generations
 - verify/prepare 失败会丢弃全部 pending definition、node、binding 和 restart overlay，不替换 committed graph，也不停止当前 generations；
 - lifecycle transition 开始即越过 point of no return；之后的 config/start/drain failure 进入 report，不把已关闭 admission 的旧 generation
   伪装成可恢复 snapshot；
-- stop 使用 required + optional ordering 的 consumer-first 顺序；
-- start 使用 provider-first 顺序，required provider failure 只阻塞 dependent closure；
+- 启停共用[就绪队列](../packages/core/src/plugins/runtime/commit.ts)。每个并发槽位只等待正在处理的节点，完成后可立即处理刚解锁的分支。
+- stop 按 required 和 optional 顺序先停止消费者。清理失败仍释放提供方。若异常图含环，正常队列排空后按同一并发上限清理剩余节点，每个节点只处理一次。
+- start 先启动提供方。失败沿 required 依赖传播，optional 边只等待提供方得到结果。
 - 按提交前后解析出的具体依赖比较。默认提供方切换仅影响实际改绑的消费者，固定 override 和提供方本身保留。监听默认 token 仍会收到新实例。
 - `optional` 观察具体定义的默认节点。缺席后重试仍失败时保留消费者。出现、消失或替换时沿正在运行的依赖链换代。新增提供方先启动，等可选消费者确定是否换代后再启动其下游。同一消费者可同时通过必需依赖选择一个 fork。
 - `attachTo` 按具体默认提供方和声明方的 generation 建立独立接入。任一端退出时先通知取消，排空在途调用，允许清理访问旧提供方，最后撤销视图、调用接收者及缓存方法。并发停止共享清理。排空超时时，同一消费节点与目标定义之间的新接入报告冲突，避免重复注册。

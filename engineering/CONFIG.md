@@ -144,7 +144,9 @@ Plugin/Part 在自己的 `init()` 用 `configs.onUpdate(this.config, listener)` 
 
 Core 先计算变化 slices、检查 listener 齐全；缺少一个即全部不调用。齐全时 children-before-owner 顺序传入隔离的 applied/desired slice 和 generation withdrawal signal。全部 resolve 且 generation 有效后，统一替换 config fields、推进 owner applied revision。normalized slice 未变时仅确认 revision。
 
-监听器可用 `createKeyedReconciler` 按配置键更新独立资源。`run` 的 spec 参数和返回值可提供 spec、handle 和 summary 的类型。需要在同一回调内用 `itemCtx.setStatus()` 上报类型化 summary 时，可在 `run` 的返回类型声明 summary 形状。
+监听器可用 `createKeyedReconciler` 按配置键更新独立资源。整批比较成功后统一更新期望状态并撤回旧句柄，再发出 abort，确保同步回调能看到完整更新。每次尝试由插件的子 effects scope 托管，成功释放即撤销登记，失败留给插件排空时汇总。
+
+`run` 的 spec 参数和返回值可提供 spec、handle 和 summary 的类型。需要在同一回调内用 `itemCtx.setStatus()` 上报类型化 summary 时，可在 `run` 的返回类型声明 summary 形状。
 
 reject 或 `{ restartRequired: true }` 停止后续通知，保留 framework-confirmed fields 和 revision。已产生的外部副作用由 listener 负责。返回的原因包括 `listener_not_registered`、`listener_failed`、`generation_changed` 和 `restart_required`。命令集合等初始化资源随显式换代采用。listener 自己保持幂等并收敛 desired，避免在通知中重新申请 coordinator。
 
@@ -189,7 +191,7 @@ Host 通过 [配置操作](../packages/host/tests/config/operations.test.ts) 验
 
 保存回归重点是冲突先于副作用、flush 失败不发布、schema 只执行一次、snapshot identity 正确；[监听器通知](../packages/host/tests/config/listeners.test.ts) 覆盖监听器缺失或拒绝、实例撤回、Part 先于 owner、fork 隔离及保留 desired。在线验证从现有 [devconsole](../docs/development/dev-console.md) 检查 persistence/application/applyFailure。
 
-[Bot、配置和凭据联调](../packages/services/tests/management/bot-config-vault.test.ts) 以 `secret()` 和 `createKeyedReconciler` 模拟多条目业务连接。某条配置缺少 token 时仅隔离该条目并保留健康连接，远端可停用条目或补齐凭据，插件自写也可轮换凭据并通过 `configs.onUpdate` 增量收敛。刷新 Vault 清单、编辑其他 bot 和校验脱敏快照均保留健康连接与插件实例。
+[Bot、配置和凭据联调](../packages/services/tests/management/vault.test.ts) 以 `secret()` 和 `createKeyedReconciler` 模拟多条目业务连接。某条配置缺少 token 时仅隔离该条目并保留健康连接，远端可停用条目或补齐凭据，插件自写也可轮换凭据并通过 `configs.onUpdate` 增量收敛。刷新 Vault 清单、编辑其他 bot 和校验脱敏快照均保留健康连接与插件实例。
 
 ## Agent 离线编辑实测
 

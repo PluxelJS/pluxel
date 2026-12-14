@@ -1,5 +1,6 @@
 import type { Context as PluxelContext } from '../../context/Context'
 import { pinOwnerContext } from '../../context/owner-view'
+import { createDeferred, type Deferred } from '../../internal/deferred'
 import { EFFECTS_CHILD_SCOPE } from '../../internal/effects-child-scope'
 import { attachErrorPartPath, EFFECTS_PART_PATH } from '../../internal/effects-part-path'
 
@@ -123,8 +124,12 @@ export class EffectGuard {
 
 	[Symbol.dispose](): void {
 		const ret = this.dispose()
-		if (isPromiseLike(ret)) {
-			throw new Error('EffectGuard is async; use `await using` or `await guard.dispose()`.')
+		if (ret) {
+			// Sync disposal cannot await the cleanup. Keep the original result on the error.
+			void ret.catch((): undefined => undefined)
+			throw new Error('EffectGuard is async; use `await using` or `await guard.dispose()`.', {
+				cause: ret,
+			})
 		}
 	}
 }
@@ -210,9 +215,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 	private readonly stateById: EntryState[] = []
 	private readonly aById: unknown[] = []
 	private readonly bById: unknown[] = []
-	private readonly promiseById: (Promise<void> | null)[] = []
-	private readonly resolveById: (((value: void) => void) | null)[] = []
-	private readonly rejectById: (((reason?: unknown) => void) | null)[] = []
+	private readonly completionById: (Deferred | undefined)[] = []
 	private readonly metaById: (EffectsMeta | null)[] = []
 
 	constructor(
@@ -252,7 +255,6 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		this.stateById[id] = EntryState.ACTIVE
 		this.aById[id] = a
 		this.bById[id] = b
-		this.promiseById[id] = null
 		this.metaById[id] = meta ?? null
 
 		const handle = nextToken * HANDLE_STRIDE + id
@@ -395,20 +397,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		if (this.tokenById[id] !== token) return
 		const st = this.stateById[id]
 		if (st === EntryState.DONE) return
-		if (st === EntryState.RUNNING) {
-			const existing = this.promiseById[id]
-			if (existing) return existing
-			let resolve!: (value: void) => void
-			let reject!: (reason?: unknown) => void
-			const p = new Promise<void>((res, rej) => {
-				resolve = res
-				reject = rej
-			})
-			this.promiseById[id] = p
-			this.resolveById[id] = resolve
-			this.rejectById[id] = reject
-			return p
-		}
+		if (st === EntryState.RUNNING) return this.completion(id).promise
 
 		this.stateById[id] = EntryState.RUNNING
 		let ret: unknown
@@ -421,69 +410,37 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			} else {
 				ret = (this.bById[id] as (v: unknown) => unknown)(this.aById[id])
 			}
-		} catch (error) {
-			const reject = this.rejectById[id]
-			if (reject) {
-				this.resolveById[id] = null
-				this.rejectById[id] = null
-				reject(error)
+			if (isPromiseLike(ret)) {
+				const completion = this.completion(id)
+				void (async () => {
+					try {
+						await ret
+						completion.resolve()
+					} catch (error) {
+						completion.reject(error)
+					} finally {
+						this.finish(id)
+					}
+				})()
+				return completion.promise
 			}
+			this.completionById[id]?.resolve()
+		} catch (error) {
+			this.completionById[id]?.reject(error)
 			this.finish(id)
 			throw error
 		}
+		this.finish(id)
+	}
 
-		if (!isPromiseLike(ret)) {
-			const resolve = this.resolveById[id]
-			if (resolve) {
-				this.resolveById[id] = null
-				this.rejectById[id] = null
-				resolve()
-			}
-			this.finish(id)
-			return
-		}
-
-		let p = this.promiseById[id]
-		if (!p) {
-			let resolve!: (value: void) => void
-			let reject!: (reason?: unknown) => void
-			p = new Promise<void>((res, rej) => {
-				resolve = res
-				reject = rej
-			})
-			this.promiseById[id] = p
-			this.resolveById[id] = resolve
-			this.rejectById[id] = reject
-		}
-
-		void (async () => {
-			try {
-				await Promise.resolve(ret)
-				const resolve = this.resolveById[id]
-				if (resolve) {
-					this.resolveById[id] = null
-					this.rejectById[id] = null
-					resolve()
-				}
-			} catch (error) {
-				const reject = this.rejectById[id]
-				if (reject) {
-					this.resolveById[id] = null
-					this.rejectById[id] = null
-					reject(error)
-				}
-			} finally {
-				this.finish(id)
-			}
-		})()
-
-		return p
+	// Only asynchronous or reentrant disposal needs a promise.
+	private completion(id: number) {
+		return (this.completionById[id] ??= createDeferred())
 	}
 
 	runAsync(id: number, token: number): Promise<void> {
 		try {
-			const ret = this.runMaybeAsync(id, token)
-			return isPromiseLike(ret) ? (ret as Promise<void>) : this.resolved
+			return this.runMaybeAsync(id, token) || this.resolved
 		} catch (e) {
 			return Promise.reject(e)
 		}
@@ -494,9 +451,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 		this.kindById[id] = EntryKind.CLEANUP
 		this.aById[id] = null
 		this.bById[id] = null
-		this.promiseById[id] = null
-		this.resolveById[id] = null
-		this.rejectById[id] = null
+		this.completionById[id] = undefined
 		this.metaById[id] = null
 		this.freeIds.push(id)
 		const maxHandles = HANDLE_COMPACTION_SLACK + 2 * (this.nextId - this.freeIds.length)
@@ -537,12 +492,8 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			parentRegistration?.cancel()
 			return this.resolved
 		}
-		let complete!: () => void
-		let fail!: (error: unknown) => void
-		this.disposePromise = new Promise<void>((resolve, reject) => {
-			complete = resolve
-			fail = reject
-		})
+		const completion = createDeferred()
+		this.disposePromise = completion.promise
 		// Cleanup can synchronously ask a second owner to drain this same scope.
 		void (async () => {
 			const errors: unknown[] = []
@@ -582,7 +533,7 @@ class EffectsImpl implements Effects, EffectGuardHost {
 			if (errors.length > 0) throw new AggregateError(errors, 'Effects dispose errors')
 			// A rejected child stays owned so parent shutdown can report that failure as well.
 			parentRegistration?.cancel()
-		})().then(complete, fail)
+		})().then(completion.resolve, completion.reject)
 
 		return this.disposePromise
 	}

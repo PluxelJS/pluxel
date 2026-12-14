@@ -3,8 +3,97 @@ import {
 	KeyedItemUnavailableError,
 	type KeyedItemContext,
 } from '@pluxel/core'
-import { withCoreInternalTestContext } from '@pluxel/core/internal/test'
+import {
+	BasePlugin,
+	Plugin,
+	assertPluginLifecycleIssue,
+	createCoreInternalTestHost,
+	withCoreInternalTestContext,
+} from '@pluxel/core/internal/test'
 import { expect, it } from 'vitest'
+
+@Plugin()
+class Connections extends BasePlugin {
+	readonly closed: string[] = []
+	readonly items = createKeyedReconciler<number, number>(this.ctx, {
+		name: 'connections',
+		run: async (id, version, { effects }) => {
+			effects.defer(() => {
+				this.closed.push(id + version)
+				if (id === 'a' && version === 1) throw new Error('connection close failed')
+			})
+			return { state: 'ready', handle: version }
+		},
+	})
+}
+
+it('reports a failed item cleanup at plugin shutdown while still draining other attempts once', async () => {
+	await using host = createCoreInternalTestHost()
+	host.add(Connections)
+	await host.commit()
+	const { items, closed } = host.require(Connections)
+	await items.reconcile({ a: 1, b: 1 })
+	await items.reconcile({ a: 2, b: 1 })
+	expect(items.require('a')).toBe(2)
+	expect(closed).toEqual(['a1'])
+
+	host.remove(Connections)
+	const summary = await host.commitAllowFail()
+	expect(closed.sort()).toEqual(['a1', 'a2', 'b1'])
+	assertPluginLifecycleIssue(summary, Connections, {
+		kind: 'drain_failed',
+		message: 'connection close failed',
+	})
+})
+
+it('keeps the previous resources intact if comparing the desired items fails', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const started: string[] = []
+		const items = createKeyedReconciler<number, AbortSignal>(ctx, {
+			name: 'connections',
+			equals(prev, next) {
+				if (next < 0) throw new Error('invalid version')
+				return prev === next
+			},
+			async run(id, _spec, { signal }) {
+				started.push(id)
+				return { state: 'ready', handle: signal }
+			},
+		})
+		await items.reconcile({ a: 1, b: 1 })
+		const old = items.require('a')
+		await expect(items.reconcile({ c: 1, a: 2, b: -1 })).rejects.toThrow('invalid version')
+		expect(old.aborted).toBe(false)
+		expect(items.require('a')).toBe(old)
+		expect(items.ids()).toEqual(['a', 'b'])
+		expect(started).toEqual(['a', 'b'])
+	})
+})
+
+it('publishes the entire change before an abort listener can request a newer version', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		let observed: unknown
+		let latest: Promise<unknown> | undefined
+		const items = createKeyedReconciler<number, number>(ctx, {
+			name: 'items',
+			async run(id, spec, { signal }) {
+				if (id === 'a' && spec === 1) {
+					signal.addEventListener('abort', () => {
+						observed = [items.ids(), items.get('b'), items.status('b')?.state]
+						latest = items.reconcile({ b: 3 })
+					})
+				}
+				return { state: 'ready', handle: spec }
+			},
+		})
+		await items.reconcile({ a: 1, b: 1 })
+		await items.reconcile({ a: 2, b: 2, c: 2 })
+		await latest
+		expect(observed).toEqual([['a', 'b', 'c'], undefined, 'starting'])
+		expect(items.ids()).toEqual(['b'])
+		expect(items.require('b')).toBe(3)
+	})
+})
 
 it('runs different items concurrently and drains before starting the newest version of an id', async () => {
 	await withCoreInternalTestContext(async (ctx) => {
@@ -131,6 +220,30 @@ it('withdraws a failed running handle synchronously and waits for cleanup before
 		} finally {
 			release.resolve()
 		}
+	})
+})
+
+it('lets an abort listener retry a failed item without overwriting the new status', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const items = createKeyedReconciler<number, KeyedItemContext<unknown>>(ctx, {
+			name: 'items',
+			async run(_id, _spec, attempt) {
+				return { state: 'ready', handle: attempt }
+			},
+		})
+		await items.reconcile({ a: 1 })
+		const first = items.require('a')
+		let observed: string | undefined
+		let retrying: Promise<unknown> | undefined
+		first.signal.addEventListener('abort', () => {
+			observed = items.status('a')?.state
+			retrying = items.retry('a')
+		})
+		first.setStatus({ state: 'error', message: 'lost connection' })
+		expect(observed).toBe('error')
+		expect(items.status('a')?.state).toBe('starting')
+		await retrying
+		expect(items.require('a')).not.toBe(first)
 	})
 })
 

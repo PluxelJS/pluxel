@@ -1,5 +1,61 @@
 import { withCoreInternalTestContext } from '@pluxel/core/internal/test'
 import { expect, it } from 'vitest'
+import { EffectsService } from '../src/services/effects/EffectsService'
+
+it('shares a single pending cleanup with reentrant guards and a concurrent owner drain', async () => {
+	await withCoreInternalTestContext(async ({ effects }) => {
+		const release = Promise.withResolvers<void>()
+		let nested: Promise<void> | undefined
+		let calls = 0
+		const guard = effects.defer(() => {
+			calls++
+			nested = guard.disposeAsync()
+			return release.promise
+		})
+		const closing = guard.disposeAsync()
+		expect(nested).toBe(closing)
+		expect(guard.dispose()).toBe(closing)
+		const owner = effects.dispose()
+		const error = new Error('release failed')
+		release.reject(error)
+		await expect(closing).rejects.toBe(error)
+		await expect(owner).rejects.toMatchObject({ errors: [error] })
+		expect(calls).toBe(1)
+	})
+})
+
+it('finishes a guard even if inspecting its cleanup result throws', async () => {
+	await withCoreInternalTestContext(async (ctx) => {
+		const effects = new EffectsService(ctx)
+		const error = new Error('unreadable cleanup result')
+		const result = new Proxy(Promise.resolve(), {
+			get() {
+				throw error
+			},
+		})
+		const guard = effects.defer(() => result)
+		expect(() => guard.dispose()).toThrow(error)
+		expect(guard.dispose()).toBeUndefined()
+		await effects.dispose()
+	})
+})
+
+it('reports async cleanup used with sync disposal without an unhandled rejection', async () => {
+	await withCoreInternalTestContext(async ({ effects }) => {
+		const guard = effects.defer(async () => {
+			throw new Error('async cleanup failed')
+		})
+		let misuse: unknown
+		try {
+			guard[Symbol.dispose]()
+		} catch (error) {
+			misuse = error
+		}
+		expect(misuse).toMatchObject({ message: expect.stringContaining('await using') })
+		await new Promise<void>((resolve) => setTimeout(resolve, 0))
+		await expect((misuse as Error).cause).rejects.toThrow('async cleanup failed')
+	})
+})
 
 it('allows child disposal before the root drains other scopes and skips already released entries', async () => {
 	await withCoreInternalTestContext(async ({ effects }) => {

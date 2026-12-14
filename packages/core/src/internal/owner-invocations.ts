@@ -1,5 +1,6 @@
 import type { Context } from '../context/Context'
 import { contextState, type ContextState } from '../context/context-state'
+import { createDeferred, type Deferred } from './deferred'
 
 export type OwnerInvocationLease = {
 	readonly signal: AbortSignal
@@ -24,7 +25,7 @@ class OwnerInvocationGate {
 	#controller: AbortController | undefined
 	readonly #signal: AbortSignal
 	private active = 0
-	private idle?: Deferred<void>
+	private idle?: Deferred
 
 	constructor() {
 		this.#controller = new AbortController()
@@ -86,26 +87,9 @@ class OwnerInvocationGate {
 
 	waitForIdle(): void | Promise<void> {
 		if (this.active === 0) return
-		this.idle ??= createDeferred<void>()
+		this.idle ??= createDeferred()
 		return this.idle.promise
 	}
-}
-
-type Deferred<T> = Readonly<{
-	promise: Promise<T>
-	resolve(value: T | PromiseLike<T>): void
-}>
-
-/**
- * The drain gate only creates this deferred once an owner is closing with active calls.
- * Keep it local instead of requiring a newer ambient Promise lib in every consumer's typecheck.
- */
-function createDeferred<T>(): Deferred<T> {
-	let resolve!: (value: T | PromiseLike<T>) => void
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise
-	})
-	return Object.freeze({ promise, resolve })
 }
 
 class OwnerInvocationLeaseImpl implements OwnerInvocationLease {
