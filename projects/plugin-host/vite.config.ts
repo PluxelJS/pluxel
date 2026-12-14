@@ -14,7 +14,11 @@ export default defineConfig({
 				cache: false,
 				dependsOn: [
 					'compile-report-card-css',
-					{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+					'@pluxel/cli#compile',
+					'@pluxel/services#compile',
+					'@pluxel/workbench#compile',
+					// Vite loads plugins through @pluxel/hmr. Typst also needs its native compiler.
+					'@pluxel/plugin-typst#compile',
 				],
 			},
 			...repositoryTasks({
@@ -24,7 +28,10 @@ export default defineConfig({
 				},
 				compile: {
 					command: 'vp pack',
-					dependsOn: ['prepare-dev'],
+					dependsOn: [
+						'prepare-dev',
+						{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
+					],
 				},
 				'check-tests': {
 					command: 'vp test run --config vitest.config.ts',

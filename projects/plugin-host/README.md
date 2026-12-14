@@ -21,17 +21,19 @@ Memory is the explicit default for both backend tokens.
 vp run dev
 ```
 
-Pitchfork manages the development service. Workspace builds use Vite Task with explicit build dependencies and cached outputs;
-individual bundlers and declaration generators may still use their own workers.
+Pitchfork manages the development service. `prepare-dev` builds the CLI, Services, Workbench and
+report card CSS, prepares the Typst native compiler and checks Worksplit. Vite loads workspace
+plugins through their `@pluxel/hmr` source entries. Add a build prerequisite to `prepare-dev` when
+a new plugin needs generated assets or native code during development.
 
-When workspace dependencies are already built, start Vite directly for UI development without repeating
-the production dependency build:
+After preparation, you can start Vite directly for UI development.
 
 ```sh
 (cd projects/plugin-host && vp dev --config vite.config.ts)
 ```
 
-Use the full `dev` command when dependency build outputs need preparation.
+Run `vp run dev` again when the prerequisites change. Production builds and tests still build all
+workspace dependencies.
 
 With workspace dependencies and the report card CSS built, measure the development preset locally with
 `(cd projects/plugin-host && vp exec node scripts/bench-dev-start.mjs)`.
