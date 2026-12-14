@@ -139,7 +139,7 @@ try {
 
 `run(task, { signal }?)` 接纳惰性函数，空闲额度立即保留，回调在微任务中启动。`activeCount`、`pendingCount` 是 limiter 的只读实时计数；active 包含已取得额度、尚未进入回调的任务。`concurrency` 为正安全整数，排队按 FIFO。
 
-取消在启动前拒绝当前任务；启动后把同一 signal 交给回调，等待其真实结果后才释放额度。已经完成的结果或实际错误不会因为同时取消而被改写。排队数量不设上限，大型/无限数据源请使用 `/iter` 提供背压。
+回调收到调用方传入的 `signal`，省略时每个任务启动时都会获得独立的信号。启动前取消会拒绝当前任务。启动后由回调响应取消，额度保留到任务结束，实际结果或错误会原样交付。排队数量不设上限，大型/无限数据源请使用 `/iter` 提供背压。
 
 `keyedLimit<K>()` 的 `run(key, task, options?)` 按 Map 的 key 相等规则隔离 FIFO 与额度，空闲 key 自动释放，没有全局并发上限。相同 key 的每次调用都会执行，适合资源写入串行化；去重用 singleflight。
 
@@ -220,7 +220,7 @@ await until(() => document.readyState === 'complete', {
 await waitFor(Promise.resolve('ready'), { signal: AbortSignal.timeout(1000) })
 ```
 
-`sleep(ms, { signal }?)` 结束或取消时清理 timer 和监听器。`waitFor(promise, { signal }?)` 只取消等待，源 Promise 的晚到错误仍被观察；传入已取消的 signal 时，即使源已成功也拒绝。
+`sleep(ms, { signal }?)` 结束或取消时清理 timer 和监听器。`waitFor(promise, { signal }?)` 只取消等待。取消时立即释放对该等待者的信号和回调的引用，源 Promise 保留已登记的反应直到结算，晚到错误仍被观察。传入已取消的 signal 时，即使源已成功也拒绝。
 
 `until(check, { intervalMs, signal })` 的 options 和 intervalMs **必填**；立即检查，返回 false 后延迟再检查，true 完成，抛错失败，检查不重叠。check 得到 `{ signal }`。取消打断间隔并阻止新检查；正在执行的检查会被等待：true 仍成功，错误保持原样，false 则报告取消。轮询正常未就绪不必伪造为 retry 的异常。
 

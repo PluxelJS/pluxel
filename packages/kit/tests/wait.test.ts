@@ -38,12 +38,32 @@ test('waitFor releases its listener, leaves source running, and observes late fa
 	assert.equal(remove.mock.calls.length, 1)
 	source.reject(new Error('late source failure'))
 	await tick()
+	assert.equal(remove.mock.calls.length, 1, 'late settlement must leave the cancelled signal alone')
 	const aborted = AbortSignal.abort(reason)
 	await assert.rejects(
 		waitFor(Promise.reject('already failed'), { signal: aborted }),
 		(error) => error === reason,
 	)
 	assert.equal(await waitFor(Promise.resolve(4)), 4)
+})
+
+test('waitFor preserves microtask order between subscriptions and abort', async () => {
+	const failure = new Error('source failed')
+	const reason = new Error('cancelled')
+	for (const fails of [false, true]) {
+		const source = fails ? Promise.reject(failure) : Promise.resolve(7)
+		const controller = new AbortController()
+		const first = waitFor(source, { signal: controller.signal })
+		queueMicrotask(() => controller.abort(reason))
+		const second = waitFor(source, { signal: controller.signal })
+		const [before, after] = await Promise.allSettled([first, second])
+		if (fails) {
+			assert.equal(before.status, 'rejected')
+			assert.equal(before.reason, failure)
+		} else assert.deepEqual(before, { status: 'fulfilled', value: 7 })
+		assert.equal(after.status, 'rejected')
+		assert.equal(after.reason, reason)
+	}
 })
 
 test('waitFor observes thenable errors and removes listeners after ordinary settlement', async () => {

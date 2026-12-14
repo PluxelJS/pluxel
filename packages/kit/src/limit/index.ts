@@ -19,6 +19,7 @@ export interface LimitRunOptions {
 }
 
 export interface LimitTaskContext {
+	/** The caller's signal, or a fresh signal scoped to this task. */
 	readonly signal: AbortSignal
 }
 
@@ -43,8 +44,6 @@ export interface KeyedLimiter<K> {
 	/** Stop admission across all keys and gracefully drain admitted work. Never rejects. */
 	close(): Promise<void>
 }
-
-const idleSignal = new AbortController().signal
 
 interface Pending {
 	previous: Pending | undefined
@@ -107,15 +106,15 @@ function createLimiter(concurrency: number, onIdle: () => void): Limiter {
 			if (closed) return Promise.reject(new LimiterClosedError())
 			if (typeof task !== 'function')
 				return Promise.reject(new TypeError('limit: task must be a function'))
-			const signal = options?.signal ?? idleSignal
-			if (signal.aborted) return Promise.reject(signal.reason)
+			const signal = options?.signal
+			if (signal?.aborted) return Promise.reject(signal.reason)
 			return new Promise<Awaited<T>>((resolve, reject) => {
 				const start = () => {
 					active++
 					Promise.resolve()
 						.then(() => {
-							signal.throwIfAborted()
-							return Promise.resolve(task({ signal }))
+							signal?.throwIfAborted()
+							return Promise.resolve(task({ signal: signal ?? new AbortController().signal }))
 						})
 						.then(
 							(value) => {
@@ -134,21 +133,20 @@ function createLimiter(concurrency: number, onIdle: () => void): Limiter {
 				}
 				const abort = () => {
 					unlink(node)
-					reject(signal.reason)
+					reject(signal?.reason)
 					checkIdle()
 				}
 				const node: Pending = {
 					previous: tail,
 					next: undefined,
 					start,
-					removeAbortListener: () => signal.removeEventListener('abort', abort),
+					removeAbortListener: () => signal?.removeEventListener('abort', abort),
 				}
 				if (tail) tail.next = node
 				else head = node
 				tail = node
 				pending++
-				// The default signal never aborts and needs no per-task listeners.
-				if (signal !== idleSignal) signal.addEventListener('abort', abort, { once: true })
+				signal?.addEventListener('abort', abort, { once: true })
 			})
 		},
 		close() {

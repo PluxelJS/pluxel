@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { test } from 'vitest'
 import { keyedLimit, limit, LimiterClosedError } from '@pluxel/kit/limit'
 import { deferred, tick } from './helpers.ts'
@@ -7,6 +8,28 @@ test('limit validates concurrency at creation', () => {
 	for (const concurrency of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
 		assert.throws(() => limit({ concurrency }), RangeError)
 		assert.throws(() => keyedLimit({ concurrency }), RangeError)
+	}
+})
+
+test('default task signals isolate listeners across queued work and independent limiters', async () => {
+	const queue = limit({ concurrency: 1 })
+	const other = keyedLimit<string>({ concurrency: 1 })
+	const listener = () => {}
+	const first = queue.run(({ signal }) => {
+		signal.addEventListener('abort', listener, { once: true })
+		return signal
+	})
+	const next = queue.run(({ signal }) => signal)
+	const original = await first
+	try {
+		const independent = await other.run('a', ({ signal }) => signal)
+		for (const signal of [await next, independent]) {
+			assert.equal(getEventListeners(signal, 'abort').includes(listener), false)
+			assert.notEqual(signal, original)
+		}
+	} finally {
+		original.removeEventListener('abort', listener)
+		await Promise.all([queue.close(), other.close()])
 	}
 })
 

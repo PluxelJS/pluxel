@@ -45,24 +45,36 @@ export function waitFor<T>(
 	const { signal } = options
 	if (!signal) return source
 	return new Promise<Awaited<T>>((resolve, reject) => {
-		const cleanup = () => signal.removeEventListener('abort', abort)
-		const abort = () => {
-			cleanup()
-			reject(signal.reason)
-		}
-		source.then(
-			(value) => {
-				cleanup()
-				return resolve(value)
-			},
-			(error: unknown) => {
-				cleanup()
-				reject(error)
-			},
-		)
-		if (signal.aborted) abort()
-		else signal.addEventListener('abort', abort, { once: true })
+		subscribe(source, { signal, resolve, reject })
 	})
+}
+
+interface Waiter<T> {
+	signal: AbortSignal
+	resolve(value: T): void
+	reject(reason: unknown): void
+}
+
+// Promise reactions cannot be removed. Keep them outside the executor's scope
+// so a stalled source can release the signal and both callbacks on cancellation.
+function subscribe<T>(source: Promise<T>, initial: Waiter<T>): void {
+	let waiter: Waiter<T> | undefined = initial
+	const take = () => {
+		const current = waiter
+		waiter = undefined
+		current?.signal.removeEventListener('abort', abort)
+		return current
+	}
+	const abort = () => {
+		const current = take()
+		current?.reject(current.signal.reason)
+	}
+	void source.then(
+		(value) => take()?.resolve(value),
+		(error: unknown) => take()?.reject(error),
+	)
+	if (initial.signal.aborted) abort()
+	else initial.signal.addEventListener('abort', abort, { once: true })
 }
 
 /**
