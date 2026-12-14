@@ -65,16 +65,18 @@ console.log(JSON.stringify(files))
 `
 
 const bundleConsumer = `
+import assert from 'node:assert/strict'
 import { rolldown, VERSION } from 'rolldown'
 
 const output = {}
 for (const name of ['token', 'scope', 'context', 'key', 'types']) {
   const bundle = await rolldown({ input: name + '.ts', platform: 'node' })
   try {
-    const { output: files } = await bundle.generate({ format: 'es' })
+    const { output: files } = await bundle.write({ format: 'es', dir: 'bundled', entryFileNames: '[name].mjs' })
     output[name] = files.filter((file) => file.type === 'chunk').map((chunk) => ({
-      code: chunk.code,
-      bytes: Buffer.byteLength(chunk.code),
+      declarations: Object.entries(chunk.modules)
+        .filter(([id]) => id.endsWith('/dist/permissions/define.mjs'))
+        .flatMap(([, module]) => module.renderedExports),
       modules: Object.keys(chunk.modules),
       imports: [...chunk.imports, ...chunk.dynamicImports],
     }))
@@ -82,6 +84,13 @@ for (const name of ['token', 'scope', 'context', 'key', 'types']) {
     await bundle.close()
   }
 }
+assert.equal((await import('./bundled/token.mjs')).Perm.access, 'all')
+assert.equal((await import('./bundled/scope.mjs')).channel.scopeId, 'discord.channel')
+const { context } = await import('./bundled/context.mjs')
+assert.equal(context.subjectKey, 'job:nightly')
+const { entry } = await import('./bundled/key.mjs')
+assert.ok(entry && Object.isFrozen(entry))
+assert.equal((await import('./bundled/types.mjs')).subject(context), 'job:nightly')
 console.log(JSON.stringify({ version: VERSION, output }))
 `
 
@@ -115,7 +124,7 @@ const sources = {
 	types: `import type { Perm } from '${permissions}'\nexport const subject = (context: Perm.Context) => context.subjectKey\n`,
 }
 
-type Chunk = { code: string; bytes: number; modules: string[]; imports: string[] }
+type Chunk = { declarations: string[]; modules: string[]; imports: string[] }
 
 it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declarations, lowering, and script compilation', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'pluxel-permissions-contract-'))
@@ -174,21 +183,12 @@ it('verifies Permissions published ESM isolation, tree-shaking, NodeNext declara
 					.filter((file) => unwanted.test(file)),
 			).toEqual([])
 		}
-		const emitted = (name: keyof typeof sources) => output[name].map(({ code }) => code).join('\n')
-		expect(emitted('token')).toMatch(/Perm/)
-		expect(emitted('token')).not.toMatch(
-			/function (defineRootPermissionScope|definePermissionSubject|definePluginPermissions)\b/,
-		)
-		expect(emitted('scope')).toMatch(/function defineRootPermissionScope\b/)
-		expect(emitted('scope')).not.toMatch(
-			/function (definePermissionSubject|definePluginPermissions)\b/,
-		)
-		expect(emitted('context')).toMatch(/function createPermContext\b/)
-		expect(emitted('context')).not.toMatch(
-			/function (defineRootPermissionScope|definePermissionSubject|definePluginPermissions)\b/,
-		)
-		expect(emitted('key')).toContain('permissions.context')
-		expect(emitted('types')).toContain('context.subjectKey')
+		// Rolldown tracks original export names even when the package minifies local bindings.
+		for (const [name, chunks] of Object.entries(output)) {
+			expect(chunks.flatMap(({ declarations }) => declarations)).toEqual(
+				name === 'scope' ? ['defineRootPermissionScope'] : [],
+			)
+		}
 		expect(output.types.flatMap(({ modules }) => modules)).toEqual([join(root, 'types.ts')])
 		expect(output.types.flatMap(({ imports }) => imports)).toEqual([])
 

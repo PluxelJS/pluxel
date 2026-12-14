@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { PluginDefinitionAddress, PluginEntryAddress } from '@pluxel/core'
-import type { Program } from 'oxc-parser'
+import { visitorKeys, type Program } from 'oxc-parser'
 import { readSourceExportEntries } from './source-exports'
 import {
 	findServicePackage,
@@ -11,12 +11,15 @@ import {
 	type ServicePackageOwner,
 } from './service-material'
 import {
+	getStaticPropertyName,
 	parseStandaloneWithLang,
 	readIdentifier,
 	readLiteralString,
-	walkAst,
+	visitAst,
 	type AstNode,
+	type EstreeNode,
 } from './compiler/ast'
+import { isModuleBindingVisible } from './compiler/plugin-ast'
 
 /** Build-only service facts. This leaf does not load Core, Host, or an application module. */
 export type ServiceSemanticDefinition = Readonly<{
@@ -42,6 +45,29 @@ const key = (id: string, name: string) => `${id}\0${name}`
 const property = (value: unknown) => readIdentifier(value) ?? readLiteralString(value)
 const packageName = (source: string) =>
 	source.startsWith('@') ? source.split('/').slice(0, 2).join('/') : source.split('/')[0]!
+
+function serviceCallKind(source: string, name: string) {
+	if (source === '@pluxel/core' && name === 'defineServiceRef') return 'ref'
+	if (
+		['installRootService', 'installScopeService', 'installOwnerViewService'].includes(name) &&
+		[
+			'@pluxel/host/application',
+			'@pluxel/core/host',
+			'@pluxel/core/internal',
+			'@pluxel/context',
+		].includes(source)
+	)
+		return 'install'
+	if (
+		(source === '@pluxel/core/toolchain' && name === '__defineServiceDefinition') ||
+		(source === '@pluxel/core/internal' && name === 'createServiceDefinition') ||
+		(source === '@pluxel/core/internal/control-reference' &&
+			name === 'createServiceControlReference')
+	)
+		return 'descriptor'
+	return undefined
+}
+
 const isNonRuntimeServiceSubpath = (subpath: string): boolean =>
 	subpath === './vite' ||
 	subpath.endsWith('/vite') ||
@@ -143,6 +169,14 @@ export async function lowerServiceModule(options: {
 		return ast ? analyze(ast) : error(`[pluxel:service] cannot parse ${id}`)
 	}
 	const current = parse(options.code, inputId)
+	if (
+		![...current.imports.values()].some(
+			(binding) =>
+				!binding.typeOnly &&
+				(binding.namespace || serviceCallKind(binding.source, binding.imported)),
+		)
+	)
+		return { replacements, services, hasDefinitions, hasRefs: false }
 	cache.set(inputId, current)
 	const read = options.readSource ?? ((id: string) => readFile(id, 'utf8'))
 	const module = async (id: string) => {
@@ -430,20 +464,22 @@ export async function lowerServiceModule(options: {
 			? canonical(found)
 			: error(`[pluxel:service] cannot prove ${binding.source}#${binding.imported}`)
 	}
-	const authoring = (node: AstNode, imported: string, packages: readonly string[]): boolean => {
+	const serviceCall = (node: AstNode, scope?: readonly EstreeNode[]) => {
+		if (node.type !== 'CallExpression') return undefined
 		const callee = node.callee as AstNode | undefined
-		const binding = current.imports.get(
-			readIdentifier(callee?.type === 'MemberExpression' ? callee.object : callee) ?? '',
-		)
-		return Boolean(
-			binding &&
-			packages.includes(binding.source) &&
-			(binding.namespace
-				? callee?.type === 'MemberExpression' && property(callee.property) === imported
-				: callee?.type === 'Identifier' && binding.imported === imported),
-		)
+		const member = callee?.type === 'MemberExpression'
+		const local = readIdentifier(member ? callee.object : callee)
+		if (!local) return undefined
+		const binding = current.imports.get(local)
+		if (!binding || binding.typeOnly || binding.namespace !== member) return undefined
+		const name = member
+			? getStaticPropertyName(callee.property, callee.computed === true)
+			: binding.imported
+		const kind = name && serviceCallKind(binding.source, name)
+		return kind && (!scope || isModuleBindingVisible(local, scope)) ? kind : undefined
 	}
 	const refs = new Map<unknown, { name: string; call: AstNode }>()
+	const declarations = new Map<string, AstNode>()
 	for (const statement of current.ast.body as unknown as AstNode[]) {
 		const declaration =
 			statement.type === 'ExportNamedDeclaration'
@@ -452,8 +488,9 @@ export async function lowerServiceModule(options: {
 		if (declaration?.type !== 'VariableDeclaration') continue
 		for (const declarator of array(declaration.declarations)) {
 			const call = declarator.init as AstNode | undefined
-			if (!call || !authoring(call, 'defineServiceRef', ['@pluxel/core'])) continue
 			const name = readIdentifier(declarator.id)
+			if (name && call) declarations.set(name, call)
+			if (!call || serviceCall(call) !== 'ref') continue
 			if (
 				declaration.kind !== 'const' ||
 				!name ||
@@ -464,22 +501,14 @@ export async function lowerServiceModule(options: {
 			refs.set(call.start, { name, call })
 		}
 	}
-	const installs: AstNode[] = []
-	walkAst(current.ast, (node) => {
+	const installs: { call: AstNode; scope: EstreeNode[] }[] = []
+	const ancestors: EstreeNode[] = []
+	visitAst(current.ast as unknown as EstreeNode, visitorKeys, ancestors, (node) => {
 		if (node.type !== 'CallExpression') return
-		if (authoring(node, 'defineServiceRef', ['@pluxel/core']) && !refs.has(node.start))
+		const kind = serviceCall(node, ancestors)
+		if (kind === 'ref' && !refs.has(node.start))
 			error(`[pluxel:service-ref] ${inputId} requires an unexported module-level const`)
-		if (
-			['installRootService', 'installScopeService', 'installOwnerViewService'].some((name) =>
-				authoring(node, name, [
-					'@pluxel/host/application',
-					'@pluxel/core/host',
-					'@pluxel/core/internal',
-					'@pluxel/context',
-				]),
-			)
-		)
-			installs.push(node)
+		if (kind === 'install') installs.push({ call: node, scope: [...ancestors] })
 	})
 	for (const { name, call } of refs.values()) {
 		const args = array((call.typeArguments as AstNode | undefined)?.params),
@@ -504,40 +533,26 @@ export async function lowerServiceModule(options: {
 	}
 	// Required framework descriptors already carry their checked identity. Follow only
 	// explicit native factories and local aliases, never the structure of arbitrary objects.
-	const declarations = new Map<string, AstNode>()
-	for (const statement of current.ast.body as unknown as AstNode[]) {
-		const declaration =
-			statement.type === 'ExportNamedDeclaration'
-				? (statement.declaration as AstNode | undefined)
-				: statement
-		if (declaration?.type !== 'VariableDeclaration') continue
-		for (const entry of array(declaration.declarations)) {
-			const name = readIdentifier(entry.id)
-			if (name && entry.init) declarations.set(name, entry.init as AstNode)
-		}
-	}
-	const requiredDescriptor = (input: AstNode | undefined, seen = new Set<string>()): boolean => {
+	const requiredDescriptor = (
+		input: AstNode | undefined,
+		scope?: readonly EstreeNode[],
+		seen = new Set<string>(),
+	): boolean => {
 		const initializer = expression(input)
 		const name = readIdentifier(initializer)
 		if (name) {
-			if (seen.has(name)) return false
+			if (seen.has(name) || (scope && !isModuleBindingVisible(name, scope))) return false
 			seen.add(name)
-			return requiredDescriptor(declarations.get(name), seen)
+			// The alias initializer is always evaluated in module scope.
+			return requiredDescriptor(declarations.get(name), undefined, seen)
 		}
-		return (
-			initializer?.type === 'CallExpression' &&
-			(authoring(initializer, '__defineServiceDefinition', ['@pluxel/core/toolchain']) ||
-				authoring(initializer, 'createServiceDefinition', ['@pluxel/core/internal']) ||
-				authoring(initializer, 'createServiceControlReference', [
-					'@pluxel/core/internal/control-reference',
-				]))
-		)
+		return !!initializer && serviceCall(initializer, scope) === 'descriptor'
 	}
-	for (const call of installs) {
+	for (const { call, scope } of installs) {
 		const argument = array(call.arguments)[0]
-		if (requiredDescriptor(argument)) continue
+		if (requiredDescriptor(argument, scope)) continue
 		const name = readIdentifier(argument)
-		if (!name)
+		if (!name || !isModuleBindingVisible(name, scope))
 			error(`[pluxel:service] ${inputId} installation requires a direct service declaration`)
 		const service = await resolveTarget(name)
 		replacements.push({

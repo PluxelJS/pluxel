@@ -78,6 +78,27 @@ export const installations = [
 	expect(result.replacements).toHaveLength(3)
 })
 
+it('distinguishes minified service installers from nested bindings with the same name', async () => {
+	const directory = await fixture()
+	const code = `
+import { installScopeService as a } from '@pluxel/host/application'
+import { defineServiceRef as b } from '@pluxel/core'
+export class Clock {}
+export const plan = a(Clock, { create(b) {
+  return async (arg) => {
+    const { acquire: a } = await import('./driver.mjs')
+    return a(b(arg))
+  }
+} })
+`
+	const result = await lower(directory, 'minified.mjs', code)
+	expect(result.services.map(({ definition }) => definition.exportName)).toEqual(['Clock'])
+	expect(result.replacements).toHaveLength(1)
+	await expect(
+		lower(directory, 'shadow.mjs', code + 'export function install(Clock) { return a(Clock) }'),
+	).rejects.toThrow('installation requires a direct service declaration')
+})
+
 it('preserves a compiled native service installation only through the exact toolchain binder import', async () => {
 	const directory = await fixture()
 	const code = (source: string) => `
@@ -97,6 +118,14 @@ export const plan = install(bind(Clock, { format: 1, definition: {
 	await expect(lower(directory, 'lookalike.mjs', code('@example/toolchain'))).rejects.toThrow(
 		'installation requires a direct service declaration',
 	)
+	await expect(
+		lower(
+			directory,
+			'shadowed.mjs',
+			code('@pluxel/core/toolchain') +
+				'export function invalid(bind) { return install(bind(Clock)) }',
+		),
+	).rejects.toThrow('installation requires a direct service declaration')
 })
 
 it.each([undefined, 'all', 'owner', 'root'] as const)(
