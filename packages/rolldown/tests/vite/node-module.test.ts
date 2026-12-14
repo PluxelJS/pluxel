@@ -230,8 +230,33 @@ export const value = [active, values.answer]
 		expect(builtModule.value).toEqual(['initial node', 42])
 	})
 
+	it('hashes and builds the JSX runtime selected by the author from the same snapshot', async () => {
+		await using fixture = await createFixture({
+			'package.json': '{"type":"module"}',
+			'task.tsx': '/** @jsxImportSource custom */\nexport default <span>original</span>',
+			'node_modules/custom/package.json': JSON.stringify({
+				name: 'custom',
+				type: 'module',
+				exports: { './jsx-runtime': './runtime.js' },
+			}),
+			'node_modules/custom/runtime.js': 'export const jsx = (tag, props) => [tag, props.children]',
+		})
+		const root = fixture.path
+		const entryPath = `${root}/task.tsx`
+		const runtime = `${root}/node_modules/custom/runtime.js`
+		const analysis = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(analysis.sourceFiles).toContain(runtime)
+		await writeFile(runtime, 'export const jsx = () => "changed"')
+		expect(hash(await analyzeNodeModuleSourceGraph(entryPath, root))).not.toBe(hash(analysis))
+		const outFile = `${root}/dist/task.mjs`
+		await buildNodeModule({ root, entryPath, outFile, analysis })
+		const output = await import(pathToFileURL(outFile).href)
+		expect(output.default).toEqual(['span', 'original'])
+	})
+
 	it('rejects runtime imports, browser styles, nested declarations and untracked build inputs', async () => {
 		await using fixture = await createFixture({
+			'runtime.tsx': "import { Context } from '@pluxel/core'\nexport default <span />",
 			'runtime.ts': "import { Context } from '@pluxel/core'\nexport { Context }\n",
 			'style.ts': "import './theme.css'\nexport const ok = true\n",
 			'theme.css': 'body {}',
@@ -242,6 +267,7 @@ export const value = [active, values.answer]
 		})
 		for (const [entry, message] of [
 			['runtime.ts', 'value import'],
+			['runtime.tsx', 'value import'],
 			['style.ts', 'CSS and browser style assets'],
 			['glob.ts', 'file outside source analysis'],
 			['nested.ts', 'nested Pluxel declarations'],

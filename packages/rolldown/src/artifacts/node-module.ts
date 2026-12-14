@@ -65,6 +65,7 @@ const forbiddenRuntimeImport = /^@pluxel\/(?:core|runtime|services|host)(?:\/|$)
 const forbiddenDeclaration =
 	/\b(?:defineNodeModule|defineWorkerTask|workbench\s*\.\s*(?:attachment|define|entry|route|tab|view)|Plugin)\s*\(/
 const sourceExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json', '.cts', '.cjs']
+const nodeJsx = { development: false }
 const nodeArtifactMainFields = ['module', 'jsnext:main', 'jsnext', 'main']
 const nodeArtifactConditions = [
 	'@pluxel/hmr',
@@ -105,6 +106,7 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 			configFile: false,
 			root,
 			logLevel: 'silent',
+			oxc: { jsx: nodeJsx },
 			plugins: [
 				nodeSourcePlugin(analysis, outFile, options.nativeDependencyRoot),
 				PreprocessorDirectives(),
@@ -235,6 +237,22 @@ export async function analyzeNodeModuleSourceGraph(
 		if (!module) throw new Error(`[node-module] failed to parse ${file}`)
 		if (forbiddenDeclaration.test(source)) {
 			throw new Error(`[node-module] nested Pluxel declarations are not allowed: ${file}`)
+		}
+		// JSX lowering can import both the configured runtime and its createElement fallback.
+		// Keep the authored source for hashing, validation and preprocessing.
+		if (/\.[jt]sx$/.test(file)) {
+			const { transformWithOxc } = await loadVite()
+			const { code } = await transformWithOxc(source, file, { jsx: nodeJsx, sourcemap: false })
+			const lowered = readModuleImports(code, file)
+			if (!lowered) throw new Error(`[node-module] failed to parse lowered JSX in ${file}`)
+			const explicit = new Set(
+				module.imports
+					.filter((item) => !item.typeOnly && !item.require)
+					.map((item) => item.specifier),
+			)
+			for (const item of lowered.imports) {
+				if (item.kind === 'static' && !explicit.has(item.specifier)) module.imports.push(item)
+			}
 		}
 		for (const item of module.imports) {
 			if (item.typeOnly) continue

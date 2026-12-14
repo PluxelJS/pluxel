@@ -20,6 +20,8 @@ module-level `defineNodeModule(import.meta.url, literal)` 和 `defineWorkerTask<
 
 Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runtime/Core value import、CSS/browser asset 和嵌套声明。受控 native residual 必须由发出 import 的最近 package 在 direct dependencies/optionalDependencies 声明，并具有 napi/binary/gypfile 或 .node entry 证据。未声明与同名多 entry 解析拒绝。
 
+JSX/TSX 的依赖分析和构建使用相同的 OXC 生产模式。分析保留作者源码和显式导入，将 JSX 转换新增的运行时导入纳入同一份依赖快照、哈希与构建。回归见 [node-module.test.ts](../packages/rolldown/tests/vite/node-module.test.ts)。
+
 static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 逐层将包清单解析为物理路径，再从实际 owner manifest 调用 createRequire。声明按包名校验，桥接与部署追踪都保留导入的完整子路径。这样在 pnpm 隔离安装下，每层都能找到自己声明的依赖。拒绝通过 `require()`、动态导入、命名空间导入或 `export *` 引用 native 依赖，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
 
 [`artifacts/`](../packages/rolldown/src/artifacts/) 构建独立制品，[`workbench/`](../packages/rolldown/src/workbench/) 负责 producer 与 Content 编译。
