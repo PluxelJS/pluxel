@@ -2,7 +2,6 @@ import { diagnoseWorkspaceDependencies, syncWorkspaceDependencies } from '../wor
 import { setupDevelopmentWorkspace } from '../workspace/setup'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { intro, isCancel, multiselect, note, outro } from '@clack/prompts'
 import { type ArgValues, define } from 'gunshi'
 import { basename, dirname, relative, resolve } from 'pathe'
 import picomatch from 'picomatch'
@@ -180,6 +179,7 @@ export const workspaceCommand = define({
 })
 
 async function handleInteractive(root: string, log: (...args: unknown[]) => void) {
+	const { intro, isCancel, multiselect, note, outro } = await import('@clack/prompts')
 	let store = readWorkspaceCandidates(root)
 	if (!store || store.entries.length === 0) {
 		const scanned = await scanWorkspaceDirs(root)
