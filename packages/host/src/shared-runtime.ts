@@ -187,6 +187,29 @@ function selectedFileExists(path: string): boolean {
 	}
 }
 
+// Reuse only the parse result. Each admission check must still observe changes on disk.
+let lastCatalog: { source: string; value: object } | undefined
+
+function readWorkspaceCatalog(path: string): object {
+	let source: string
+	try {
+		source = readFileSync(path, 'utf8')
+	} catch (cause) {
+		throw new Error(`[shared-runtime] Cannot read workspace catalog ${path}`, { cause })
+	}
+	if (lastCatalog?.source === source) return lastCatalog.value
+	let value: unknown
+	try {
+		value = parseYaml(source) as unknown
+	} catch (cause) {
+		throw new Error(`[shared-runtime] Cannot parse workspace catalog ${path}`, { cause })
+	}
+	if (!value || typeof value !== 'object' || Array.isArray(value))
+		throw new TypeError(`[shared-runtime] Invalid workspace catalog ${path}: expected a mapping`)
+	lastCatalog = { source, value }
+	return value
+}
+
 export function declaredVersion(
 	value: unknown,
 	packageJsonPath: string,
@@ -198,26 +221,7 @@ export function declaredVersion(
 	for (;;) {
 		const workspaceFile = join(directory, 'pnpm-workspace.yaml')
 		if (selectedFileExists(workspaceFile)) {
-			let source: string
-			try {
-				source = readFileSync(workspaceFile, 'utf8')
-			} catch (cause) {
-				throw new Error(`[shared-runtime] Cannot read workspace catalog ${workspaceFile}`, {
-					cause,
-				})
-			}
-			let workspace: unknown
-			try {
-				workspace = parseYaml(source) as unknown
-			} catch (cause) {
-				throw new Error(`[shared-runtime] Cannot parse workspace catalog ${workspaceFile}`, {
-					cause,
-				})
-			}
-			if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace))
-				throw new TypeError(
-					`[shared-runtime] Invalid workspace catalog ${workspaceFile}: expected a mapping`,
-				)
+			const workspace = readWorkspaceCatalog(workspaceFile)
 			const catalogName = value.slice('catalog:'.length)
 			const catalog = catalogName
 				? recordField(recordField(workspace, 'catalogs'), catalogName)
