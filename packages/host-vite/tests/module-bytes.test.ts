@@ -158,3 +158,42 @@ it('detects same-size edits with restored timestamps and reports changes in inpu
 		await server.close()
 	}
 })
+
+it('tracks query-variant loads and conflicts without an accepted snapshot', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({ type: 'module' }),
+		'note.txt': 'v1\n',
+	})
+	const note = fixture.getPath('note.txt')
+	const bytes = createHostModuleBytes()
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true, watch: null },
+		plugins: [hostEnvironment(), bytes.plugin],
+	})
+	try {
+		expect(await importHostModule<{ default: string }>(server, `${note}?raw`)).toMatchObject({
+			default: 'v1\n',
+		})
+		expect(await bytes.unchanged(note)).toBe(true)
+		expect(await bytes.changed([note])).toEqual([])
+
+		await writeFile(note, 'v2\n')
+		expect(await bytes.unchanged(note)).toBe(false)
+		expect(await bytes.changed([note])).toEqual([note])
+
+		// Loading a second query variant with new bytes creates a conflict across variants.
+		expect(await importHostModule<{ default: string }>(server, `${note}?raw&v=2`)).toMatchObject({
+			default: 'v2\n',
+		})
+		expect(await bytes.unchanged(note)).toBe(false)
+		expect(await bytes.changed([note])).toEqual([note])
+
+		bytes.forget(server, note)
+		expect(await bytes.changed([note])).toEqual([])
+	} finally {
+		await server.close()
+	}
+})

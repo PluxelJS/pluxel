@@ -187,8 +187,9 @@ function selectedFileExists(path: string): boolean {
 	}
 }
 
-// Reuse only the parse result. Each admission check must still observe changes on disk.
-let lastCatalog: { source: string; value: object } | undefined
+// Reuse only parsed YAML per workspace file. Each admission check must still observe changes on disk.
+const catalogParseCache = new Map<string, { source: string; value: object }>()
+const MAX_CATALOG_PARSE_CACHE = 16
 
 function readWorkspaceCatalog(path: string): object {
 	let source: string
@@ -197,7 +198,8 @@ function readWorkspaceCatalog(path: string): object {
 	} catch (cause) {
 		throw new Error(`[shared-runtime] Cannot read workspace catalog ${path}`, { cause })
 	}
-	if (lastCatalog?.source === source) return lastCatalog.value
+	const cached = catalogParseCache.get(path)
+	if (cached?.source === source) return cached.value
 	let value: unknown
 	try {
 		value = parseYaml(source) as unknown
@@ -206,7 +208,10 @@ function readWorkspaceCatalog(path: string): object {
 	}
 	if (!value || typeof value !== 'object' || Array.isArray(value))
 		throw new TypeError(`[shared-runtime] Invalid workspace catalog ${path}: expected a mapping`)
-	lastCatalog = { source, value }
+	if (catalogParseCache.size >= MAX_CATALOG_PARSE_CACHE && !catalogParseCache.has(path)) {
+		catalogParseCache.delete(catalogParseCache.keys().next().value!)
+	}
+	catalogParseCache.set(path, { source, value })
 	return value
 }
 

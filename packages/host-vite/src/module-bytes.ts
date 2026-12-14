@@ -13,14 +13,47 @@ async function digest(file: string): Promise<string> {
 /** Remember disk bytes without replacing Vite's loader or any user-defined load hook. */
 export function createHostModuleBytes() {
 	const loaded = new Map<string, string>()
+	const loadedByFile = new Map<string, Set<string>>()
 	const evaluated = new WeakMap<object, string>()
+
+	function recordLoaded(file: string, id: string, value: string): void {
+		loaded.set(id, value)
+		let ids = loadedByFile.get(file)
+		if (!ids) {
+			ids = new Set()
+			loadedByFile.set(file, ids)
+		}
+		ids.add(id)
+	}
+
+	function deleteLoaded(file: string, id: string): void {
+		loaded.delete(id)
+		const ids = loadedByFile.get(file)
+		if (!ids) return
+		ids.delete(id)
+		if (ids.size === 0) loadedByFile.delete(file)
+	}
+
+	function loadedState(file: string): { present: boolean; digest: string | undefined } {
+		const ids = loadedByFile.get(file)
+		if (!ids || ids.size === 0) return { present: false, digest: undefined }
+		let value: string | undefined
+		for (const id of ids) {
+			const bytes = loaded.get(id)
+			if (!bytes || (value && value !== bytes)) return { present: true, digest: undefined }
+			value = bytes
+		}
+		return { present: true, digest: value }
+	}
+
 	const plugin: Plugin = {
 		name: 'pluxel:host-module-bytes',
 		enforce: 'pre',
 		applyToEnvironment: (environment) => environment.name === HOST_VITE_ENVIRONMENT,
 		async load(id) {
-			const file = id.split(/[?#]/, 1)[0]!
-			if (!isAbsolute(file)) return null
+			const rawFile = id.split(/[?#]/, 1)[0]!
+			if (!isAbsolute(rawFile)) return null
+			const file = normalizePath(rawFile)
 			// A transform can race the first candidate snapshot. Preserve the bytes
 			// belonging to the existing namespace before replacing this ID's load.
 			const previous = loaded.get(id)
@@ -29,11 +62,11 @@ export function createHostModuleBytes() {
 				if (meta && !evaluated.has(meta)) evaluated.set(meta, previous)
 			}
 			try {
-				loaded.set(id, await digest(file))
+				recordLoaded(file, id, await digest(rawFile))
 			} catch (error) {
 				const code = (error as NodeJS.ErrnoException).code
 				if (code !== 'ENOENT' && code !== 'EISDIR') throw error
-				loaded.delete(id)
+				deleteLoaded(file, id)
 			}
 			return null
 		},
@@ -41,8 +74,10 @@ export function createHostModuleBytes() {
 
 	// A same-size overwrite can preserve both timestamps on a coarse filesystem.
 	// Only the bytes can prove a late notification belongs to an already loaded revision.
-	async function unchanged(file: string, snapshot: ReadonlyMap<string, string> = loaded) {
-		const previous = snapshot.get(normalizePath(file))
+	async function unchanged(file: string, snapshot?: ReadonlyMap<string, string>) {
+		const normalized = normalizePath(file)
+		const previous =
+			snapshot !== undefined ? snapshot.get(normalized) : loadedState(normalized).digest
 		if (!previous) return false
 		try {
 			return (await digest(file)) === previous
@@ -55,9 +90,22 @@ export function createHostModuleBytes() {
 	return {
 		plugin,
 		unchanged,
+		/** True when transformed input matches the exact bytes just read in load() for this ID. */
+		matchesLoaded(id: string, code: string): boolean {
+			const expected = loaded.get(id)
+			return expected !== undefined && hash('sha256', code) === expected
+		},
 		forget(server: ViteDevServer, file: string): void {
+			const normalized = normalizePath(file)
 			const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
-			for (const { id } of graph.getModulesByFile(file) ?? []) if (id) loaded.delete(id)
+			for (const { id } of graph.getModulesByFile(file) ?? []) {
+				if (id) deleteLoaded(normalized, id)
+			}
+			const ids = loadedByFile.get(normalized)
+			if (ids) {
+				for (const id of ids) loaded.delete(id)
+				loadedByFile.delete(normalized)
+			}
 		},
 		/** Reused namespaces keep their original bytes even when a later Vite request loaded the file. */
 		snapshot(server: ViteDevServer, files: Iterable<string>): ReadonlyMap<string, string> {
@@ -88,7 +136,7 @@ export function createHostModuleBytes() {
 			snapshot?: ReadonlyMap<string, string>,
 		): Promise<string[]> {
 			const candidates = Array.from(files).filter(
-				(file) => snapshot !== undefined || loaded.has(normalizePath(file)),
+				(file) => snapshot !== undefined || loadedState(normalizePath(file)).present,
 			)
 			const changed: string[] = []
 			for (let i = 0; i < candidates.length; i += READ_CONCURRENCY) {
