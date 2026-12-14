@@ -2,7 +2,9 @@ import { parseSync } from 'oxc-parser'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseModule, parseSource, parseStandaloneWithLang } from '../src/compiler/ast.ts'
 import { readModuleImports } from '../src/compiler/imports.ts'
+import { mayTriggerSourceLint, sourceLintPlugin } from '../src/compiler/source-lint.ts'
 import { lintSource } from '../src/lint/checker.ts'
+import { pluxelRuleNames } from '../src/lint/rule-set.ts'
 
 vi.mock(import('oxc-parser'), async (original) => {
 	const parser = await original()
@@ -122,4 +124,55 @@ it('retains more than 256 distinct modules in the AST cache and skips giant sing
 		expect(parseStandaloneWithLang(code, file)).toBe(firstPrograms[i])
 	}
 	expect(parseSync).toHaveBeenCalledTimes(302)
+})
+
+it('skips parsing plain utility modules while preserving all source lint triggers and escapes', () => {
+	const plugin = sourceLintPlugin()
+	const handler =
+		typeof plugin.transform === 'function' ? plugin.transform : plugin.transform!.handler
+	const errors: string[] = []
+	const context = {
+		error(message: string) {
+			errors.push(message)
+		},
+	}
+
+	const plain =
+		'export type User = { id: string; name: string }\nexport const add = (a: number, b: number) => a + b\n'
+	expect(mayTriggerSourceLint(plain)).toBe(false)
+	Reflect.apply(handler, context, [plain, '/plain-util.ts'])
+	expect(parseSync).not.toHaveBeenCalled()
+	expect(errors).toEqual([])
+
+	// Escaped identifier / string syntax must never bypass the prefilter.
+	expect(mayTriggerSourceLint('class A { x = \\u0074his.configs.use(schema) }')).toBe(true)
+	expect(mayTriggerSourceLint("import { BasePlugin } from '@pluxel/\\core'")).toBe(true)
+	expect(mayTriggerSourceLint('class A { x = this.parts.use(Part) }')).toBe(true)
+	expect(mayTriggerSourceLint('dialog.error(err)')).toBe(true)
+	expect(mayTriggerSourceLint('dialog.error(err)', { logging: false })).toBe(false)
+
+	Reflect.apply(handler, context, [
+		"import { getLogger } from '@logtape/logtape'\nexport const x = getLogger(['a'])\n",
+		'/logger-violation.ts',
+	])
+	expect(parseSync).toHaveBeenCalledTimes(1)
+	expect(errors).toEqual([expect.stringContaining('[pluxel/no-direct-logtape-get-logger]')])
+
+	// Keep mayTriggerSourceLint synchronized whenever new source lint rules are added.
+	expect([...pluxelRuleNames].sort()).toEqual([
+		'configs-use-no-early-read',
+		'configs-use-no-private-field',
+		'configs-use-no-redefault',
+		'configs-use-single-object-schema',
+		'configs-use-top-level-class',
+		'log-canonical-error-prop',
+		'log-no-rendered-error',
+		'no-direct-logtape-get-logger',
+		'plugin-base-class-requires-plugin-registration',
+		'plugin-constructor-canonical-dependencies',
+		'plugin-no-process-exit',
+		'plugin-optional-type-import',
+		'plugin-part-class-contract',
+		'plugin-part-static-occurrences',
+	])
 })

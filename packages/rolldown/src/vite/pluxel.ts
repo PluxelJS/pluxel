@@ -52,6 +52,7 @@ export type HostVitePipeline = Readonly<{
 type HostSourceOptions = Readonly<{
 	environment: string
 	watchParaglideInputs?: (files: readonly string[]) => Promise<void>
+	matchesDisk?: (rawId: string, code: string) => boolean
 	onCollector(collector: PluginSemanticsCollector): void
 }>
 
@@ -66,15 +67,17 @@ export function createHostVitePipeline(
 		environment: string
 		applicationEntry?: () => string | undefined
 		watchParaglideInputs?: HostSourceOptions['watchParaglideInputs']
+		matchesDisk?: HostSourceOptions['matchesDisk']
 	},
 ): HostVitePipeline {
-	const { environment, applicationEntry, watchParaglideInputs, ...source } = options
+	const { environment, applicationEntry, watchParaglideInputs, matchesDisk, ...source } = options
 	let collector: PluginSemanticsCollector | undefined
 	const { plugins, paraglide } = createSourcePipeline(
 		{ ...source, environments: [environment] },
 		{
 			environment,
 			watchParaglideInputs,
+			matchesDisk,
 			onCollector: (value) => {
 				collector = value
 			},
@@ -257,6 +260,7 @@ function createSourcePipeline(options: PluxelViteOptions, host?: HostSourceOptio
 			root,
 			packageJsonPath,
 			sourceSpaces: options.sourceSpaces,
+			matchesDisk: host?.matchesDisk,
 			include,
 			exclude,
 		})

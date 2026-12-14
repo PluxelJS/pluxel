@@ -6,6 +6,29 @@ import type { ViteCompatPlugin } from './compat.ts'
 
 const sourceExtension = /\.(?:[jt]sx?|[cm][jt]s)$/
 const resourceQueries = ['raw', 'url', 'worker', 'sharedworker']
+const errorLogReceiverHint = /(?:log|dbg|debug)/i
+const errorLogMethodHint = /(?:warn|error|fatal)/
+
+/**
+ * Sound zero-false-negative prefilter over all registered source lint rules.
+ * Any backslash forces a full parse because escapes can spell identifiers or strings.
+ */
+export function mayTriggerSourceLint(code: string, lint?: PluxelLintGroups): boolean {
+	if (code.includes('\\')) return true
+	if (code.includes('@pluxel/core')) return true
+	if (
+		code.includes('this') &&
+		code.includes('use') &&
+		(code.includes('configs') || code.includes('parts'))
+	) {
+		return true
+	}
+	if (lint?.logging !== false) {
+		if (code.includes('@logtape/logtape') && code.includes('getLogger')) return true
+		if (errorLogReceiverHint.test(code) && errorLogMethodHint.test(code)) return true
+	}
+	return false
+}
 
 /** Check enabled source rules before semantic lowering. */
 export function sourceLintPlugin(
@@ -46,6 +69,7 @@ export function sourceLintPlugin(
 					if (resourceQueries.some((flag) => params.has(flag))) return
 				}
 				if (options.isVerified?.(id, code)) return
+				if (!mayTriggerSourceLint(code, options.lint)) return
 
 				const { program, error } = parseSource(code, id)
 				if (error) this.error(`[pluxel] ${error.message}`, error.start)

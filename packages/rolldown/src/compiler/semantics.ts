@@ -183,6 +183,8 @@ export type PluginSemanticsPluginOptions = {
 	sourceSpaces?: readonly Readonly<{ name: string; root: string }>[]
 	/** Enables package export provenance and package entry/export invariants. */
 	packageJsonPath?: string
+	/** Fast exact-byte match against already-loaded disk content to avoid redundant disk reads. */
+	matchesDisk?: (rawId: string, code: string) => boolean
 }
 
 export type PluginSemanticsCollector = {
@@ -436,6 +438,16 @@ export function createSemanticsPlugin(
 			/[?&](?:raw|url|worker|sharedworker)(?:&|$)/.test(rawId) ||
 			isParaglideGeneratedFile(id)
 		) {
+			return
+		}
+		if (options.matchesDisk?.(rawId, code)) {
+			withActiveArtifactFacts(
+				id,
+				(facts, key) => {
+					facts.sourceContents.delete(key)
+				},
+				(facts, key) => facts.sourceContents.has(key),
+			)
 			return
 		}
 		const disk = await readFile(id, 'utf8').catch((): undefined => undefined)

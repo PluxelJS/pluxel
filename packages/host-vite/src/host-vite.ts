@@ -142,6 +142,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		environment: HOST_VITE_ENVIRONMENT,
 		applicationEntry: () => (profile === 'development' ? entry : undefined),
 		watchParaglideInputs: async (files) => translationsWatch?.replace(files),
+		matchesDisk: (rawId, code) => moduleBytes.matchesLoaded(rawId, code),
 	})
 	const driver = createHostViteDriver({
 		apply: async (batch) => {
