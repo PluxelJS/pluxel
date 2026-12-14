@@ -25,6 +25,7 @@ import {
 	importHostModule,
 	invalidateHostModule,
 	invalidateHostModuleGraphFiles,
+	isHostNativeModule,
 } from '../src/environment'
 
 function createTestViteServer(config: InlineConfig): Promise<ViteDevServer> {
@@ -376,7 +377,7 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 			await writePackage(
 				root,
 				name,
-				{ name, version: '1.0.0', type: 'module', exports: './index.js' },
+				{ name, version: '1.0.0', type: 'module', exports: './index.js', pluxel: {} },
 				'export const token = {}',
 			)
 		const packages = ['fixture-shared']
@@ -498,10 +499,11 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 		)
 	})
 
-	it('classifies CommonJS and native packages for Node externalization', async () => {
+	it('classifies CommonJS, native, and pure third-party ESM packages for Node externalization', async () => {
 		await using fixture = await createDiskFixture()
 		const root = fixture.path
 		const legacyEsmRoot = join(root, 'node_modules', 'fixture-legacy-esm')
+		const workspacePkg = join(root, 'workspace-pkg')
 		await Promise.all([
 			writePackage(
 				root,
@@ -511,12 +513,66 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 			),
 			writePackage(root, 'fixture-misleading-module', { main: './index.js', module: './index.js' }),
 			writePackage(root, 'fixture-native', { type: 'module', napi: { name: 'fixture-native' } }),
-			writePackage(root, 'fixture-esm', { type: 'module', main: './index.js' }),
+			writePackage(root, 'fixture-esm', {
+				name: 'fixture-esm',
+				type: 'module',
+				main: './index.js',
+			}),
+			writePackage(root, 'fixture-pluxel', {
+				name: 'fixture-pluxel',
+				type: 'module',
+				main: './index.js',
+				pluxel: {},
+			}),
+			writePackage(root, 'fixture-pluxel-dep', {
+				name: 'fixture-pluxel-dep',
+				type: 'module',
+				main: './index.js',
+				dependencies: { '@pluxel/core': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-transitive-protected', {
+				name: 'fixture-transitive-protected',
+				type: 'module',
+				main: './index.js',
+				dependencies: { 'fixture-protected-leaf': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-protected-leaf', {
+				name: 'fixture-protected-leaf',
+				type: 'module',
+				main: './index.js',
+				peerDependencies: { 'fixture-singleton': '^1.0.0' },
+			}),
+			writePackage(root, 'fixture-bundler-export', {
+				name: 'fixture-bundler-export',
+				type: 'module',
+				exports: { module: './index.js', default: './index.js' },
+			}),
+			writePackage(
+				root,
+				'fixture-undeclared-abi',
+				{ name: 'fixture-undeclared-abi', type: 'module', exports: './index.js' },
+				"import { __setPluginDefinition } from '@pluxel/core/toolchain'\nexport const x = __setPluginDefinition\n",
+			),
+			writePackage(
+				root,
+				'fixture-undeclared-singleton-import',
+				{ name: 'fixture-undeclared-singleton-import', type: 'module', exports: './index.js' },
+				"export { token } from 'fixture-singleton'\n",
+			),
 			writePackage(root, 'fixture-legacy-esm', {
 				type: 'commonjs',
 				main: './build/src/index.js',
 				module: './build/esm/index.js',
 			}),
+			mkdir(workspacePkg, { recursive: true }).then(() =>
+				Promise.all([
+					writeFile(
+						join(workspacePkg, 'package.json'),
+						JSON.stringify({ name: 'workspace-pkg', type: 'module', main: './index.js' }),
+					),
+					writeFile(join(workspacePkg, 'index.js'), 'export default true\n'),
+				]),
+			),
 			mkdir(join(legacyEsmRoot, 'build', 'src'), { recursive: true }).then(() =>
 				writeFile(join(legacyEsmRoot, 'build', 'src', 'index.js'), 'module.exports = true\n'),
 			),
@@ -528,23 +584,44 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 				]),
 			),
 		])
+		await symlink(workspacePkg, join(root, 'node_modules', 'workspace-pkg'), 'dir')
 		await writeFile(
 			join(root, 'node_modules', 'fixture-misleading-module', 'index.js'),
 			'exports.value = true\n',
 		)
-		const classifier = createHostModuleClassifier()
+		const classifier = createHostModuleClassifier({
+			protectedPackages: new Set(['fixture-singleton']),
+		})
 		expect(
 			await Promise.all([
 				classifier.classifyFile(join(root, 'node_modules/fixture-commonjs/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-misleading-module/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-native/index.js')),
 				classifier.classifyFile(join(root, 'node_modules/fixture-esm/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-pluxel/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-pluxel-dep/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-transitive-protected/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-bundler-export/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-undeclared-abi/index.js')),
+				classifier.classifyFile(
+					join(root, 'node_modules/fixture-undeclared-singleton-import/index.js'),
+				),
+				classifier.classifyFile(join(root, 'node_modules/workspace-pkg/index.js')),
+				classifier.classifyFile(join(root, 'node_modules/fixture-esm/package.json')),
 				classifier.classifyFile(join(legacyEsmRoot, 'build/esm/index.js')),
 			]),
 		).toEqual([
 			expect.objectContaining({ format: 'commonjs', reason: 'commonjs' }),
 			expect.objectContaining({ format: 'commonjs', reason: 'commonjs' }),
 			expect.objectContaining({ reason: 'native' }),
+			expect.objectContaining({ format: 'module', reason: 'third-party' }),
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
 			null,
 			null,
 		])
@@ -571,6 +648,72 @@ export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(sh
 		await expect(createHostModuleClassifier().classifyFile(entry)).rejects.toThrow(
 			join(packageRoot, 'package.json'),
 		)
+	})
+
+	it('follows pnpm canonical dependency roots, transitive peers, and node_modules boundaries', async () => {
+		await using fixture = await createDiskFixture()
+		const root = fixture.path
+		await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', napi: true }))
+		const pnpmRoot = join(root, 'node_modules', '.pnpm')
+		const outerStore = join(pnpmRoot, 'outer@1.0.0', 'node_modules', 'outer')
+		const midStore = join(pnpmRoot, 'mid@1.0.0', 'node_modules', 'mid')
+		const leafStore = join(pnpmRoot, 'leaf@1.0.0', 'node_modules', 'leaf')
+		const workspacePeer = join(root, 'packages', 'workspace-peer')
+		const peerConsumer = join(root, 'node_modules', 'peer-consumer')
+		const manifestless = join(root, 'node_modules', 'manifestless')
+		await Promise.all([
+			mkdir(outerStore, { recursive: true }),
+			mkdir(midStore, { recursive: true }),
+			mkdir(leafStore, { recursive: true }),
+			mkdir(workspacePeer, { recursive: true }),
+			mkdir(peerConsumer, { recursive: true }),
+			mkdir(manifestless, { recursive: true }),
+		])
+		await Promise.all([
+			writeFile(
+				join(outerStore, 'package.json'),
+				JSON.stringify({ name: 'outer', type: 'module', dependencies: { mid: '^1.0.0' } }),
+			),
+			writeFile(join(outerStore, 'index.js'), 'export const outer = 1\n'),
+			writeFile(
+				join(midStore, 'package.json'),
+				JSON.stringify({ name: 'mid', type: 'module', dependencies: { leaf: '^1.0.0' } }),
+			),
+			writeFile(join(midStore, 'index.js'), 'export const mid = 1\n'),
+			writeFile(
+				join(leafStore, 'package.json'),
+				JSON.stringify({ name: 'leaf', type: 'module', pluxel: {} }),
+			),
+			writeFile(join(leafStore, 'index.js'), 'export const leaf = 1\n'),
+			writeFile(
+				join(workspacePeer, 'package.json'),
+				JSON.stringify({ name: 'workspace-peer', type: 'module', main: './index.js' }),
+			),
+			writeFile(join(workspacePeer, 'index.js'), 'export const peer = 1\n'),
+			writeFile(
+				join(peerConsumer, 'package.json'),
+				JSON.stringify({
+					name: 'peer-consumer',
+					type: 'module',
+					peerDependencies: { 'workspace-peer': '^1.0.0' },
+				}),
+			),
+			writeFile(join(peerConsumer, 'index.js'), 'export const consumer = 1\n'),
+			writeFile(join(manifestless, 'index.js'), 'export const bare = 1\n'),
+		])
+		await Promise.all([
+			symlink(midStore, join(pnpmRoot, 'outer@1.0.0', 'node_modules', 'mid'), 'dir'),
+			symlink(leafStore, join(pnpmRoot, 'mid@1.0.0', 'node_modules', 'leaf'), 'dir'),
+			symlink(workspacePeer, join(root, 'node_modules', 'workspace-peer'), 'dir'),
+		])
+
+		const classifier = createHostModuleClassifier()
+		// mid's leaf dependency lives only under mid@1.0.0/node_modules, not outer@1.0.0/node_modules.
+		expect(await classifier.classifyFile(join(outerStore, 'index.js'))).toBeNull()
+		// Transitive peer pointing at workspace source must stay in Vite.
+		expect(await classifier.classifyFile(join(peerConsumer, 'index.js'))).toBeNull()
+		// A manifestless package inside node_modules must never inherit the consumer's outer package.json.
+		expect(await classifier.classifyFile(join(manifestless, 'index.js'))).toBeNull()
 	})
 
 	it('isolates Host source conditions from default SSR loading', async () => {
@@ -833,6 +976,53 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 					{ definition: provider, mode: 'required', partPath: ['second', 'leaf'] },
 					{ definition: audit, mode: 'optional', partPath: ['second', 'leaf'] },
 				])
+			},
+		)
+	})
+
+	it('externalizes pure third-party node_modules ESM graphs to Node while keeping query imports in Vite', async () => {
+		await using fixture = await createDiskFixture()
+		const root = fixture.path
+		const pkgRoot = join(root, 'node_modules', 'fixture-third-party-graph')
+		await writePackage(
+			root,
+			'fixture-third-party-graph',
+			{
+				name: 'fixture-third-party-graph',
+				type: 'module',
+				exports: { '.': './index.js', './raw-target.js': './raw-target.js' },
+			},
+			"export { inner } from './internal.js'\n",
+		)
+		await Promise.all([
+			writeFile(join(pkgRoot, 'internal.js'), "export const inner = { origin: 'node' }\n"),
+			writeFile(join(pkgRoot, 'raw-target.js'), "export const rawTarget = 'vite-raw'\n"),
+		])
+		const entryPath = join(root, 'entry.ts')
+		await writeFile(
+			entryPath,
+			[
+				"import { inner } from 'fixture-third-party-graph'",
+				"import raw from 'fixture-third-party-graph/raw-target.js?raw'",
+				'export { inner, raw }',
+			].join('\n'),
+		)
+		const nativeMod = await import(/* @vite-ignore */ pathToFileURL(join(pkgRoot, 'index.js')).href)
+
+		await withTestViteServer(
+			{
+				root,
+				plugins: [...hostSourcePlugins()],
+			},
+			async (server) => {
+				const loaded = await importHostModule<{ inner: object; raw: string }>(server, entryPath)
+				expect(loaded.inner).toBe(nativeMod.inner)
+				expect(loaded.raw).toContain("rawTarget = 'vite-raw'")
+				expect(isHostNativeModule(server, join(pkgRoot, 'index.js'))).toBe(true)
+				const graph = server.environments[HOST_VITE_ENVIRONMENT]!.moduleGraph
+				// Entry is externalized before Vite transform; internal submodules never enter Vite's graph.
+				expect(graph.getModuleById(join(pkgRoot, 'index.js'))?.transformResult).toBeNull()
+				expect([...graph.idToModuleMap.keys()]).not.toContain(join(pkgRoot, 'internal.js'))
 			},
 		)
 	})

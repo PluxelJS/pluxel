@@ -18,7 +18,7 @@ HMR 以 definition replacement 切换模块、Core generation、effects 和制�
 
 dev console 直接控制调度器，不经脚本 loader/Host ready/scope；模式跨 Host replacement 保留，随 Vite 关闭释放。状态提供 mode/running/有界 pending/观察与尝试 revision，候选结果由 `application.latestUpdate` 提供。attempted revision 仅代表尝试；脚本遇运行时 pending 报 `hmr_pending`，不越过暂停。用法见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
-`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式接纳候选时固定求值输入，默认暂存本版的控制分析任务。仅当使用者请求材料时才启动 Worker。自动接纳新版本丢弃旧任务，保留上次分析的类型观察路径。已使用当前材料的暂停窗口在后续手动批次继续生成，恢复自动后结束。结果按 revision 进入原队列发布并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
+`host-vite.ts` 在源码筛选和模块失效后开始应用报告计时，候选结算时结束。开发模式接纳候选时同步固定不可变的已求值模块元数据快照（延迟内联 sourcemap 解析至真正需要时），默认暂存本版的控制分析任务。仅当使用者请求材料时才启动 Worker。自动接纳新版本丢弃旧任务，保留上次分析的类型观察路径。已使用当前材料的暂停窗口在后续手动批次继续生成，恢复自动后结束。结果按 revision 进入原队列发布并刷新依赖观察。控制操作的等待边界见[批次控制](../docs/development/dev-console.md#hmr-批次控制)。
 
 `onUpdateSettled` 订阅路由拥有的同一报告，首次接纳前可用，排空后随 Vite 会话释放。异步 observer 的失败由开发诊断记录，候选事务独立结算。
 
@@ -57,7 +57,7 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 ### 失败候选的恢复输入
 
-已提交图与失败候选恢复依赖分开。Vite 解析记录 importer/specifier，失败后观察已解析新文件、缺失候选、相关 manifest；忽略安装目录和 root 外缺文件用仅限候选的补充 watcher。扫描根合并 containment，精确路径过滤保持；提交后释放补充观察。
+已提交图与失败候选恢复依赖分开。恢复插件仅在 `enforce: 'post'` 捕获未解析的 importer/specifier（不重入正常解析路径），失败后结合 Vite `moduleGraph` 重建已解析边并观察缺失候选、未构建目标与相关 manifest；忽略安装目录和 root 外缺文件用仅限候选的补充 watcher。扫描根合并 containment，精确路径过滤保持；提交后释放补充观察。
 
 动态 entry 在 import 前加入恢复集合。已有 active Host 时，语法修复只失效受影响模块。首次求值失败后的重试重新求值已观察的模块，确保此前已求值的其他入口也重新生成随失败候选回滚的语义事实。关闭停止接纳并排空错误回调。Pg replacement 的 active instance/lineage 规则由 [Pg](DATABASE.md#schema-evolution)拥有。
 
@@ -79,7 +79,7 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 Core/Host 是通用 singleton。`serviceSingletons` 另外固定 Services/Workbench，并在核验消费者精确 peer、dev 声明和实际安装后将 Cap’n Web 绑定至 Host。插件通过 Core 的 `@pluxel/core/store` 入口共享其 Store 运行时。共享校验归 Host internal/shared-runtime，Workbench 启动时还核对[应用入口所属包的直接依赖](WORKBENCH.md#definition-与-publication)。public/internal/workspace path 按 import 条件命中 ESM，Context 仅在 Host 直接安装时 bridge。
 
-物理分类顺序为 singleton→CJS/native 交 Node→workspace ESM 交 Vite。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，Vite 先解析再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。
+物理分类顺序为 singleton→CJS/native/纯第三方 Node ESM 交 Node→workspace、Pluxel 包及受保护依赖 ESM 交 Vite。纯第三方 ESM 须物理位于 `node_modules/`、满足 Node 原生 ESM（`.mjs` 或最近 `package.json` 为 `type: "module"` 的 `.js`，排除资源 query 与 `exports.module` 等 bundler-only 入口），且直接与传递依赖均不涉及 `@pluxel/*`、`capnweb`、已注册 singleton 或工作区源码。bare、alias、/@fs 同用 classifier，Vite 拥有解析，Host 不另设 resolver 或可配置 bridge policy。factory 返回前装配 fetchModule，复用 Vite 已解析的模块图 URL 再分类；只登记 canonical 物理身份，保持公开 runnable 工厂/方法边界，不替换 server.close 或私有 transport。pluxel 工厂名由 Host 独占。
 
 source conditions/noExternal 仅作用 Host environment。`resolve.tsconfigPaths` 默认开但尊重 false；browser builtin guard 按 Vite external 结果报错并允许显式浏览器实现，preprocessor/client decorator 配置见 [Toolchain](TOOLCHAIN.md#vite-与-typescript-配置)。React plugin 由应用显式安装一次；starter smoke 验证 refresh。反代转发同 listener/HMR socket，业务 SPA、Workbench/RPC/MF/HMR 同源，用各自 path/upgrade 仲裁。
 

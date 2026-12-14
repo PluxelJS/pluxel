@@ -37,26 +37,16 @@ export class ViteApplicationRecovery {
 		this.plugin = {
 			name: 'pluxel:application-recovery',
 			apply: 'serve',
-			enforce: 'pre',
+			enforce: 'post',
 			applyToEnvironment(environment) {
 				return environment.name === HOST_VITE_ENVIRONMENT
 			},
-			async resolveId(source, importer, options) {
+			resolveId(source, importer, options) {
 				const candidate = activeCandidate()
 				const importerFile = importer && filePath(importer)
-				if (!candidate || !options.ssr || !importerFile) return null
-				const observation: Resolution = { importer: importerFile, source, failed: true }
-				candidate.resolutions.push(observation)
-				// Vite remains the resolution authority, including aliases, conditions and externalization.
-				const resolved = await this.resolve(source, importer, {
-					...options,
-					skipSelf: true,
-				})
-				if (resolved) {
-					observation.resolved = filePath(resolved.id)
-					observation.failed = !observation.resolved && !isBuiltin(source)
-				}
-				return resolved
+				if (!candidate || !options.ssr || !importerFile || isBuiltin(source)) return null
+				candidate.resolutions.push({ importer: importerFile, source, failed: true })
+				return null
 			},
 		}
 	}
@@ -107,21 +97,53 @@ export class ViteApplicationRecovery {
 		const candidate = this.candidate
 		const server = this.server
 		if (!candidate || !server || this.closed) return undefined
-		const modules = new Set(
-			Array.from(candidate.entries, (entry) => collectHostImportFiles(server, entry))
-				.flatMap((entryFiles) => Array.from(entryFiles))
-				.flatMap((file) => {
-					const path = filePath(file)
-					return path ? [path] : []
-				}),
-		)
+		const modules = new Set<string>()
+		const graphResolutions: Resolution[] = []
+		const graph = server.environments[HOST_VITE_ENVIRONMENT].moduleGraph
+		const seenEdges = new Set<string>()
+		for (const entry of candidate.entries) {
+			for (const file of collectHostImportFiles(server, entry)) {
+				const path = filePath(file)
+				if (path) modules.add(path)
+			}
+			// Reconstruct resolved import edges from Vite's module graph without reentering resolveId.
+			const rootNodes = [...(graph.getModulesByFile(entry) ?? [])]
+			const queue = rootNodes.map((node) => ({
+				node,
+				importer: (node.file && filePath(node.file)) ?? (node.id && filePath(node.id)),
+			}))
+			const visited = new Set(rootNodes)
+			for (let index = 0; index < queue.length; index++) {
+				const { node: current, importer: importerFile } = queue[index]!
+				for (const imported of current.importedModules ?? []) {
+					const resolvedFile =
+						(imported.file && filePath(imported.file)) ?? (imported.id && filePath(imported.id))
+					if (importerFile && resolvedFile && importerFile !== resolvedFile) {
+						const edgeKey = `${importerFile}\0${resolvedFile}`
+						if (!seenEdges.has(edgeKey)) {
+							seenEdges.add(edgeKey)
+							graphResolutions.push({
+								importer: importerFile,
+								source: resolvedFile,
+								resolved: resolvedFile,
+								failed: false,
+							})
+						}
+					}
+					if (!visited.has(imported)) {
+						visited.add(imported)
+						queue.push({ node: imported, importer: resolvedFile ?? importerFile })
+					}
+				}
+			}
+		}
 		// Resolution hints can include missing files, package manifests and native modules.
 		// Only the evaluated closure belongs to the rejected candidate's module cache.
 		const files = new Set(modules)
 		const packageRoots = new Set<string>()
 		const unresolvedFiles = new Set<string>()
 		const supplementalFiles = new Set<string>()
-		const remaining = new Set(candidate.resolutions)
+		const remaining = new Set([...graphResolutions, ...candidate.resolutions])
 		const imports: Resolution[] = []
 		// Failed imports may never enter Vite's graph. Follow only observations reachable from this
 		// application, excluding concurrent SSR requests made while the candidate was evaluating.
@@ -137,12 +159,17 @@ export class ViteApplicationRecovery {
 				// Resolution may return a package entry that does not exist yet. Loading that
 				// entry fails later, but its source spelling and manifest still permit recovery.
 				const missingResolved = observation.resolved && !existsSync(observation.resolved)
-				if (missingResolved) unresolvedFiles.add(observation.resolved!)
+				if (missingResolved) {
+					unresolvedFiles.add(observation.resolved!)
+					const packageRoot = nodeModulesPackageRoot(observation.resolved!)
+					if (packageRoot) packageRoots.add(packageRoot)
+				}
 				if (missingResolved && !within(observation.resolved!, normalizePath(server.config.root))) {
 					supplementalFiles.add(observation.resolved!)
 				}
 				if (!observation.failed && !missingResolved) continue
 				const { source, importer } = observation
+				if (missingResolved && source === observation.resolved) continue
 				if (source.startsWith('.') || isAbsolute(source)) {
 					const base = normalizePath(resolve(dirname(importer), source.split(/[?#]/, 1)[0]!))
 					const candidates = new Set([`${base}/package.json`])
@@ -359,6 +386,20 @@ function filePath(id: string): string | undefined {
 	const fsPath = viteFsPath(clean)
 	if (fsPath !== undefined) return fsPath
 	return isAbsolute(clean) ? normalizePath(clean) : undefined
+}
+
+function nodeModulesPackageRoot(file: string): string | undefined {
+	const marker = '/node_modules/'
+	const index = file.lastIndexOf(marker)
+	if (index === -1) return undefined
+	const rest = file.slice(index + marker.length)
+	const parts = rest.split('/')
+	const name = parts[0]?.startsWith('@')
+		? parts.length >= 2
+			? `${parts[0]}/${parts[1]}`
+			: undefined
+		: parts[0]
+	return name ? `${file.slice(0, index + marker.length)}${name}` : undefined
 }
 
 function within(file: string, root: string): boolean {

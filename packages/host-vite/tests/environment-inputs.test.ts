@@ -6,6 +6,7 @@ import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createServer } from 'vite'
 import { expect, it, vi } from 'vitest'
 import {
+	captureHostEvaluatedInputsSnapshot,
 	collectHostEvaluatedInputs,
 	collectHostEvaluatedInputsForRoots,
 	getHostModuleRunner,
@@ -184,6 +185,21 @@ it('caches evaluated sourcemap inputs per immutable node.meta and visits shared 
 		const third = collectHostEvaluatedInputsForRoots(server, [rootA, rootB])
 		expect(third.get(shared)).toBe(sharedV2)
 		expect(sourceMapSpy).toHaveBeenCalledTimes(3)
+
+		// Lazy control snapshots pin immutable metadata synchronously without decoding sourcemaps,
+		// and survive subsequent module invalidation.
+		await writeFile(shared, sharedV1)
+		invalidateHostModuleGraphFiles(server, [shared])
+		invalidateHostModule(server, shared)
+		await importHostModule(server, rootA)
+		sourceMapSpy.mockClear()
+		const snapshot = captureHostEvaluatedInputsSnapshot(server, [rootA])
+		expect(sourceMapSpy).not.toHaveBeenCalled()
+		invalidateHostModuleGraphFiles(server, [shared])
+		invalidateHostModule(server, shared)
+		await writeFile(shared, sharedV2)
+		expect(snapshot.read().get(shared)).toBe(sharedV1)
+		expect(sourceMapSpy).not.toHaveBeenCalled()
 	} finally {
 		await server.close()
 		await rm(directory, { recursive: true, force: true })

@@ -49,7 +49,6 @@ export default defineConfig({
 	},
 	appType: 'spa',
 	server: { port: 3310 },
-	ssr: { noExternal: ['@opentelemetry/resources'] },
 	plugins: lazyPlugins(async () => {
 		const { vitePreset } = (await import(
 			import.meta.resolve('@pluxel/services/vite')

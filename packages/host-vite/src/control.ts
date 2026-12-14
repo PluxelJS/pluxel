@@ -20,7 +20,7 @@ import {
 import type { HostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { getInstalledServiceDefinitions, readServiceDefinition } from '@pluxel/core/internal'
-import { collectHostEvaluatedInputsForRoots } from './environment'
+import { captureHostEvaluatedInputsSnapshot, type HostEvaluatedInputsSnapshot } from './environment'
 
 export type HostPluginControls = Readonly<{
 	metadata: ReadonlyMap<string, PluginControlMetadata>
@@ -38,7 +38,7 @@ export type CapturedHostPluginControlInputs = Readonly<{
 	sources: readonly PluginControlSource[]
 	services: readonly ServiceControlSource[]
 	sourceContents: ReadonlyMap<string, string>
-	evaluated?: ReadonlyMap<string, string>
+	evaluatedSnapshot?: HostEvaluatedInputsSnapshot
 	captureError?: unknown
 	builtMetadata: ReadonlyMap<string, PluginControlMetadata>
 	implementations: ReadonlyMap<string, WeakRef<PluginConstructor>>
@@ -110,17 +110,17 @@ export function captureHostPluginControlInputs(options: {
 		})
 	}
 	const sourceContents = new Map(options.semantics.sourceContents())
-	let evaluated: ReadonlyMap<string, string> | undefined
+	let evaluatedSnapshot: HostEvaluatedInputsSnapshot | undefined
 	let captureError: unknown
 	try {
-		// Directory/file sources are independent ModuleRunner roots. Their constructors need
-		// the same evidence as Plugins imported directly by the application factory.
-		evaluated = collectHostEvaluatedInputsForRoots(
+		// Directory/file sources are independent ModuleRunner roots. Pin their immutable
+		// evaluated metadata synchronously and defer inline sourcemap parsing until needed.
+		evaluatedSnapshot = captureHostEvaluatedInputsSnapshot(
 			options.server,
 			new Set([options.entry, ...allSources.map((source) => source.moduleId)]),
 		)
 	} catch (error) {
-		evaluated = undefined
+		evaluatedSnapshot = undefined
 		captureError = error
 	}
 	return Object.freeze({
@@ -129,7 +129,7 @@ export function captureHostPluginControlInputs(options: {
 		sources,
 		services,
 		sourceContents,
-		...(evaluated ? { evaluated } : {}),
+		...(evaluatedSnapshot ? { evaluatedSnapshot } : {}),
 		...(captureError !== undefined ? { captureError } : {}),
 		builtMetadata,
 		implementations,
@@ -298,7 +298,7 @@ export async function prepareHostPluginControls(
 	const allSources = [...sources, ...services]
 	try {
 		if (captured.captureError !== undefined) throw captured.captureError
-		const evaluated = captured.evaluated!
+		const evaluated = captured.evaluatedSnapshot!.read()
 		for (const source of allSources) {
 			options.signal?.throwIfAborted()
 			const actual = evaluated.get(normalizePath(source.moduleId))

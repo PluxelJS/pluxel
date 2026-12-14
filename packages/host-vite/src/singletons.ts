@@ -15,7 +15,12 @@ import {
 } from '@pluxel/host/internal/shared-runtime'
 import { resolveWithOxc } from '@pluxel/rolldown/resolver/oxc'
 import { normalizePath, type Plugin } from 'vite'
-import { registerHostSingleton, HOST_VITE_ENVIRONMENT } from './environment'
+import {
+	registerHostClassifierInvalidator,
+	registerHostProtectedPackages,
+	registerHostSingleton,
+	HOST_VITE_ENVIRONMENT,
+} from './environment'
 
 const directory = dirname(fileURLToPath(import.meta.url))
 
@@ -30,6 +35,14 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 	let shared = hostSharedPackages({ root: directory, packages: options.packages })
 	const packages = Object.freeze([...shared.keys()])
 	let root = directory
+	const canonicalPaths = new Map<string, string>()
+	const verifiedSingletons = new Map<string, string>()
+	const verifiedRuntimes = new Map<string, { id: string; external: boolean } | null>()
+	const clearCaches = () => {
+		canonicalPaths.clear()
+		verifiedSingletons.clear()
+		verifiedRuntimes.clear()
+	}
 	return {
 		name: 'pluxel:host-singletons',
 		enforce: 'pre',
@@ -39,8 +52,24 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 		configResolved(config) {
 			root = config.root
 			shared = hostSharedPackages({ root: config.root, packages })
+			clearCaches()
+			registerHostProtectedPackages(config, shared.keys())
 		},
-		async resolveId(source, _importer, resolveOptions) {
+		configureServer(server) {
+			const hostEnv = server.environments[HOST_VITE_ENVIRONMENT]
+			if (hostEnv) registerHostClassifierInvalidator(hostEnv, clearCaches)
+		},
+		watchChange(id) {
+			if (id.endsWith('package.json') || id.endsWith('pnpm-workspace.yaml')) clearCaches()
+		},
+		resolveId(source, _importer, resolveOptions) {
+			if (
+				source.startsWith('.') ||
+				source.startsWith('/') ||
+				source.startsWith('\0') ||
+				source.startsWith('node:')
+			)
+				return null
 			const runtime = sharedRuntimeForImport(source)
 			if (
 				runtime &&
@@ -49,6 +78,14 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 				(!resolveOptions?.ssr || this.environment.name === HOST_VITE_ENVIRONMENT)
 			) {
 				const importer = _importer.split('?', 1)[0]!
+				const importerDir = dirname(importer)
+				const runtimeKey = `${resolveOptions?.ssr ? 'ssr' : 'client'}\0${importerDir}\0${source}`
+				const cachedRuntime = verifiedRuntimes.get(runtimeKey)
+				if (cachedRuntime !== undefined) {
+					if (cachedRuntime && resolveOptions?.ssr && this.environment.mode === 'dev')
+						registerHostSingleton(this.environment, cachedRuntime.id)
+					return cachedRuntime
+				}
 				const publisher = readSharedRuntimePackage(importer, runtime)
 				if (
 					publisher &&
@@ -64,7 +101,7 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 						)
 					const canonical = resolveWithOxc(dirname(owner.path), runtime.name, conditions)
 					if (!canonical) throw new Error(`[host/vite] Cannot resolve Core runtime ${runtime.name}`)
-					const actual = resolveWithOxc(dirname(importer), source, conditions)
+					const actual = resolveWithOxc(importerDir, source, conditions)
 					assertSharedRuntimeAdmission({
 						runtime,
 						package: publisher,
@@ -76,10 +113,13 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 					})
 					const selected = resolveWithOxc(dirname(owner.path), source, conditions)
 					if (!selected) throw new Error(`[host/vite] Cannot resolve shared ${source}`)
+					const resolved = { id: selected.path, external: !!resolveOptions?.ssr }
+					verifiedRuntimes.set(runtimeKey, resolved)
 					if (resolveOptions?.ssr && this.environment.mode === 'dev')
 						registerHostSingleton(this.environment, selected.path)
-					return { id: selected.path, external: !!resolveOptions?.ssr }
+					return resolved
 				}
+				verifiedRuntimes.set(runtimeKey, null)
 			}
 			if (!resolveOptions?.ssr || this.environment.name !== HOST_VITE_ENVIRONMENT) return null
 			// The public SDK is a Host namespace, with the same native identity in both loaders.
@@ -87,18 +127,26 @@ export function hostViteSingletons(options: HostViteSingletonsOptions = {}): Plu
 				source === '@pluxel/agent-sdk/host' ? '@pluxel/host/internal/agent/host' : source
 			const base = shared.get(importPackageName(specifier))
 			if (base) {
-				const path = normalizePath(resolveNativeImport(base, specifier))
+				let path = canonicalPaths.get(specifier)
+				if (!path) {
+					path = normalizePath(resolveNativeImport(base, specifier))
+					canonicalPaths.set(specifier, path)
+				}
 				if (_importer && !_importer.startsWith('\0')) {
 					const importer = _importer.split('?')[0]!
-					const owner =
-						specifier === source ? importer : resolveNativeImport(dirname(importer), source)
-					const actual = resolveNativeImport(dirname(owner), specifier)
-					assertSharedPackageVersion({
-						specifier,
-						actual,
-						canonical: path,
-						importer: _importer.split('?')[0],
-					})
+					const verifyKey = `${dirname(importer)}\0${source}`
+					if (verifiedSingletons.get(verifyKey) !== path) {
+						const owner =
+							specifier === source ? importer : resolveNativeImport(dirname(importer), source)
+						const actual = resolveNativeImport(dirname(owner), specifier)
+						assertSharedPackageVersion({
+							specifier,
+							actual,
+							canonical: path,
+							importer,
+						})
+						verifiedSingletons.set(verifyKey, path)
+					}
 				}
 				if (this.environment.mode === 'dev') registerHostSingleton(this.environment, path)
 				return { id: path, external: true }

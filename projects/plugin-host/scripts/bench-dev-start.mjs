@@ -31,7 +31,6 @@ async function measure(run) {
 		logLevel: 'error',
 		server: { host: '127.0.0.1', port: 0 },
 		optimizeDeps: { noDiscovery: true, include: [] },
-		ssr: { noExternal: ['@opentelemetry/resources'] },
 		plugins: [
 			vitePreset({
 				entry,

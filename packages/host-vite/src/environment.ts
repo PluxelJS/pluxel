@@ -1,4 +1,5 @@
-import { isAbsolute } from 'node:path'
+import { isBuiltin } from 'node:module'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { clearOxcResolveCache } from '@pluxel/rolldown/resolver/oxc'
 import {
@@ -22,9 +23,28 @@ type HostEnvironmentState = {
 	classifier: ReturnType<typeof createHostModuleClassifier>
 	singletonFiles: Set<string>
 	nativeFiles: Set<string>
+	classifierInvalidators: Set<() => void>
 }
 
 const environments = new WeakMap<DevEnvironment, HostEnvironmentState>()
+const protectedPackagesByConfig = new WeakMap<ResolvedConfig, Set<string>>()
+
+function getProtectedPackages(config: ResolvedConfig): Set<string> {
+	let set = protectedPackagesByConfig.get(config)
+	if (!set) {
+		set = new Set()
+		protectedPackagesByConfig.set(config, set)
+	}
+	return set
+}
+
+export function registerHostProtectedPackages(
+	config: ResolvedConfig,
+	packages: Iterable<string>,
+): void {
+	const set = getProtectedPackages(config)
+	for (const name of packages) set.add(name)
+}
 
 /** Own the Node SSR environment, including its runner and native module policy. */
 export function hostEnvironment(): Plugin {
@@ -78,29 +98,31 @@ function createHostEnvironment(name: string, config: ResolvedConfig): RunnableDe
 		runnerOptions: { hmr: false, sourcemapInterceptor: 'prepareStackTrace' },
 	})
 	const state: HostEnvironmentState = {
-		classifier: createHostModuleClassifier(),
+		classifier: createHostModuleClassifier({
+			protectedPackages: getProtectedPackages(config),
+		}),
 		singletonFiles: new Set(),
 		nativeFiles: new Set(),
+		classifierInvalidators: new Set(),
 	}
 	environments.set(environment, state)
 	const fetchModule = environment.fetchModule.bind(environment)
 	// Vite exposes a runnable factory, but its class constructor is type-only.
 	// Assemble the policy here before Vite initializes or exposes the environment.
 	environment.fetchModule = async (id, importer, options) => {
-		// Vite already resolved filesystem URLs during import analysis. Reuse only
-		// an exact graph hit; format and singleton admission still run for each fetch.
-		const physical = id.startsWith('/@fs/')
-			? environment.moduleGraph.urlToModuleMap.get(id)
-			: undefined
+		if (id.startsWith('data:') || isBuiltin(id)) return fetchModule(id, importer, options)
+		// Vite already resolved root-relative and /@fs/ URLs during import analysis.
+		// Reuse only an exact graph hit; format and singleton admission still run for each fetch.
+		const physical = id.startsWith('/') ? environment.moduleGraph.urlToModuleMap.get(id) : undefined
 		const resolved = physical?.id
 			? physical
 			: await environment.pluginContainer.resolveId(id, importer)
 		if (resolved?.id && isAbsolute(resolved.id)) {
+			const hasQuery = resolved.id.includes('?') || resolved.id.includes('#')
 			const file = normalizePath(resolved.id.split(/[?#]/, 1)[0]!)
-			const decision = state.singletonFiles.has(file)
-				? null
-				: await state.classifier.classifyFile(file)
-			if (state.singletonFiles.has(file) || decision) {
+			const isSingleton = !hasQuery && state.singletonFiles.has(file)
+			const decision = isSingleton || hasQuery ? null : await state.classifier.classifyFile(file)
+			if (isSingleton || decision) {
 				state.nativeFiles.add(file)
 				return { externalize: pathToFileURL(file).href, type: decision?.format ?? 'module' }
 			}
@@ -120,13 +142,22 @@ export function registerHostSingleton(environment: DevEnvironment, file: string)
 	getHostEnvironmentState(environment).singletonFiles.add(normalizePath(file))
 }
 
+export function registerHostClassifierInvalidator(
+	environment: DevEnvironment,
+	invalidate: () => void,
+): void {
+	getHostEnvironmentState(environment).classifierInvalidators.add(invalidate)
+}
+
 export function invalidateHostModuleClassifiers(server: ViteDevServer): void {
 	clearOxcResolveCache()
 	// Vite caches package manifests independently of its module graph.
 	const packageCache = (server.config as unknown as { packageCache?: Map<string, unknown> })
 		.packageCache
 	packageCache?.clear()
-	getHostEnvironmentState(server.environments[HOST_VITE_ENVIRONMENT]).classifier.clear()
+	const state = getHostEnvironmentState(server.environments[HOST_VITE_ENVIRONMENT])
+	state.classifier.clear()
+	for (const invalidate of state.classifierInvalidators) invalidate()
 }
 
 export function invalidateHostModuleClassifierFiles(
@@ -157,23 +188,60 @@ type CachedEvaluatedInputs = Readonly<{
 	entries: readonly (readonly [path: string, content: string])[]
 }>
 
+type InlineEvaluatedMeta = Readonly<{ code: string }>
+
+type CapturedEvaluatedNode = Readonly<{
+	rootIndex: number
+	file: string
+	meta: InlineEvaluatedMeta
+}>
+
+export type HostEvaluatedInputsSnapshot = Readonly<{
+	read(): ReadonlyMap<string, string>
+}>
+
+// Split the directive token so bundlers/tools never confuse this constant with a real sourcemap comment.
+const INLINE_SOURCEMAP_PREFIX = ['//# sourceMa', 'ppingURL=data:application/json;base64,'].join('')
 const evaluatedInputCache = new WeakMap<object, CachedEvaluatedInputs>()
 
-function extractNodeEvaluatedInputs(
-	graph: ModuleRunner['evaluatedModules'],
-	node: EvaluatedModuleNode,
+function parseInlineSourceMap(
+	code: string,
+	file: string,
+): { resolvedSources: string[]; sourcesContent?: (string | null)[] } | null {
+	const start = code.lastIndexOf(INLINE_SOURCEMAP_PREFIX)
+	if (start === -1) return null
+	if (start > 0 && code.charCodeAt(start - 1) !== 10 && code.charCodeAt(start - 1) !== 13) {
+		return null
+	}
+	const dataStart = start + INLINE_SOURCEMAP_PREFIX.length
+	let dataEnd = code.indexOf('\n', dataStart)
+	if (dataEnd === -1) dataEnd = code.length
+	if (code.charCodeAt(dataEnd - 1) === 13) dataEnd--
+	const raw = JSON.parse(
+		Buffer.from(code.slice(dataStart, dataEnd), 'base64').toString('utf8'),
+	) as {
+		sources?: (string | null)[]
+		sourcesContent?: (string | null)[]
+	}
+	const originDir = dirname(file)
+	const resolvedSources = (raw.sources ?? []).map((source) =>
+		normalizePath(resolve(originDir, source || '')),
+	)
+	return { resolvedSources, sourcesContent: raw.sourcesContent }
+}
+
+function collectSourceMapInputs(
+	file: string,
+	meta: object,
+	resolvedSources: readonly string[],
+	sourcesContent: readonly (string | null)[] | undefined,
 ): readonly (readonly [path: string, content: string])[] {
-	const meta = node.meta!
-	const file = node.file!
-	const cached = evaluatedInputCache.get(meta)
-	if (cached && cached.file === file) return cached.entries
-	const map = graph.getModuleSourceMapById(node.id)
-	if (!map?.map.sourcesContent?.length)
+	if (!sourcesContent?.length)
 		throw new Error(`Evaluated module has no verifiable original input: ${file}`)
 	const local = new Map<string, string>()
-	for (const [index, source] of map.resolvedSources.entries()) {
+	for (const [index, source] of resolvedSources.entries()) {
 		if (!isAbsolute(source) || source.includes('\0') || source.includes('/node_modules/')) continue
-		const content = map.map.sourcesContent[index]
+		const content = sourcesContent[index]
 		if (typeof content !== 'string')
 			throw new Error(`Evaluated source map omits its input: ${source}`)
 		const path = normalizePath(source)
@@ -187,21 +255,46 @@ function extractNodeEvaluatedInputs(
 	return entries
 }
 
-function collectEvaluatedInputsFromRoots(
+function extractNodeEvaluatedInputs(
+	graph: ModuleRunner['evaluatedModules'],
+	node: EvaluatedModuleNode,
+): readonly (readonly [path: string, content: string])[] {
+	const meta = node.meta!
+	const file = node.file!
+	const cached = evaluatedInputCache.get(meta)
+	if (cached && cached.file === file) return cached.entries
+	const map = graph.getModuleSourceMapById(node.id)
+	return collectSourceMapInputs(file, meta, map?.resolvedSources ?? [], map?.map.sourcesContent)
+}
+
+function extractMetaEvaluatedInputs(
+	file: string,
+	meta: InlineEvaluatedMeta,
+): readonly (readonly [path: string, content: string])[] {
+	const cached = evaluatedInputCache.get(meta)
+	if (cached && cached.file === file) return cached.entries
+	const map = parseInlineSourceMap(meta.code, file)
+	return collectSourceMapInputs(file, meta, map?.resolvedSources ?? [], map?.sourcesContent)
+}
+
+function captureEvaluatedGraphNodes(
 	server: ViteDevServer,
 	roots: Iterable<string>,
-	crossRootConflictPrefix: string,
-): ReadonlyMap<string, string> {
+): {
+	normalizedRoots: readonly { raw: string; normalized: string }[]
+	nodes: readonly { rootIndex: number; node: EvaluatedModuleNode }[]
+} {
 	const runner = getHostModuleRunner(server)
 	const graph = runner.evaluatedModules
 	const seen = new Set<string>()
-	const inputs = new Map<string, string>()
-	const inputOrigin = new Map<string, number>()
+	const normalizedRoots: { raw: string; normalized: string }[] = []
+	const nodes: { rootIndex: number; node: EvaluatedModuleNode }[] = []
 	let rootIndex = 0
 	for (const root of roots) {
-		const normalizedRoot = normalizePath(root)
-		const rootModules = graph.getModulesByFile(normalizedRoot)
+		const normalized = normalizePath(root)
+		const rootModules = graph.getModulesByFile(normalized)
 		if (!rootModules?.size) throw new Error(`Script entry has no evaluated source input: ${root}`)
+		normalizedRoots.push({ raw: root, normalized })
 		const queue = [...rootModules]
 		for (let index = 0; index < queue.length; index++) {
 			const node = queue[index]!
@@ -214,22 +307,95 @@ function collectEvaluatedInputsFromRoots(
 				if (dependency && !seen.has(dependency.id)) queue.push(dependency)
 			}
 			if (!node.file || !isAbsolute(node.file) || node.file.includes('/node_modules/')) continue
-			for (const [path, content] of extractNodeEvaluatedInputs(graph, node)) {
-				const existing = inputs.get(path)
-				if (existing !== undefined && existing !== content) {
-					if (inputOrigin.get(path) !== rootIndex)
-						throw new Error(`${crossRootConflictPrefix}${path}`)
-					throw new Error(`Evaluated graph contains different inputs for ${path}`)
-				}
-				inputs.set(path, content)
-				if (!inputOrigin.has(path)) inputOrigin.set(path, rootIndex)
-			}
+			nodes.push({ rootIndex, node })
 		}
-		if (!inputs.has(normalizedRoot))
-			throw new Error(`Script entry has no evaluated source input: ${root}`)
 		rootIndex += 1
 	}
+	return { normalizedRoots, nodes }
+}
+
+function mergeEvaluatedEntries(
+	normalizedRoots: readonly { raw: string; normalized: string }[],
+	items: readonly {
+		rootIndex: number
+		entries: readonly (readonly [path: string, content: string])[]
+	}[],
+	crossRootConflictPrefix: string,
+): ReadonlyMap<string, string> {
+	const inputs = new Map<string, string>()
+	const inputOrigin = new Map<string, number>()
+	for (const { rootIndex, entries } of items) {
+		for (const [path, content] of entries) {
+			const existing = inputs.get(path)
+			if (existing !== undefined && existing !== content) {
+				if (inputOrigin.get(path) !== rootIndex)
+					throw new Error(`${crossRootConflictPrefix}${path}`)
+				throw new Error(`Evaluated graph contains different inputs for ${path}`)
+			}
+			inputs.set(path, content)
+			if (!inputOrigin.has(path)) inputOrigin.set(path, rootIndex)
+		}
+	}
+	for (const { raw, normalized } of normalizedRoots) {
+		if (!inputs.has(normalized))
+			throw new Error(`Script entry has no evaluated source input: ${raw}`)
+	}
 	return inputs
+}
+
+function collectEvaluatedInputsFromRoots(
+	server: ViteDevServer,
+	roots: Iterable<string>,
+	crossRootConflictPrefix: string,
+): ReadonlyMap<string, string> {
+	const graph = getHostModuleRunner(server).evaluatedModules
+	const { normalizedRoots, nodes } = captureEvaluatedGraphNodes(server, roots)
+	return mergeEvaluatedEntries(
+		normalizedRoots,
+		nodes.map(({ rootIndex, node }) => ({
+			rootIndex,
+			entries: extractNodeEvaluatedInputs(graph, node),
+		})),
+		crossRootConflictPrefix,
+	)
+}
+
+/**
+ * Synchronously pin immutable evaluated module metadata for control verification,
+ * deferring inline sourcemap parsing until control generation actually runs.
+ */
+export function captureHostEvaluatedInputsSnapshot(
+	server: ViteDevServer,
+	roots: Iterable<string>,
+): HostEvaluatedInputsSnapshot {
+	const { normalizedRoots, nodes } = captureEvaluatedGraphNodes(server, roots)
+	const pinned: CapturedEvaluatedNode[] = nodes.map(({ rootIndex, node }) => ({
+		rootIndex,
+		file: node.file!,
+		meta: node.meta as InlineEvaluatedMeta,
+	}))
+	let materialized: ReadonlyMap<string, string> | undefined
+	let materializeError: { error: unknown } | undefined
+	return Object.freeze({
+		read(): ReadonlyMap<string, string> {
+			if (materializeError) throw materializeError.error
+			if (materialized) return materialized
+			try {
+				materialized = mergeEvaluatedEntries(
+					normalizedRoots,
+					pinned.map(({ rootIndex, file, meta }) => ({
+						rootIndex,
+						entries: extractMetaEvaluatedInputs(file, meta),
+					})),
+					'source_changed: evaluated roots contain different inputs for ',
+				)
+				return materialized
+			} catch (error) {
+				materializeError = { error }
+				throw error
+			}
+		},
+	})
 }
 
 /** Original inputs attached to the exact evaluated/cached module, never a fresh disk reread. */
