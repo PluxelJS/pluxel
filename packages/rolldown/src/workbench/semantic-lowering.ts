@@ -32,7 +32,7 @@ import {
 	type OxcResolveResult,
 } from '../resolver/oxc.ts'
 import { readModuleImports, type CollectedImportSpecifier } from '../compiler/imports.ts'
-import { parseStandaloneWithLang } from '../compiler/ast.ts'
+import { parseStandaloneWithLang, walkAst } from '../compiler/ast.ts'
 import { findNearestTsconfig, loadEffectiveTsconfig } from '../typescript/tsconfig.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
 
@@ -1451,7 +1451,7 @@ async function attachmentConsumerApi(
 	let module = await getModule(descriptor.moduleId)
 	// A generic helper can shadow a module-level type with the same name.
 	let shadowed = false
-	walk(module.ast, (node) => {
+	walkAst(module.ast, (node) => {
 		if (
 			Number(node.start) <= Number(descriptor.expression.start) &&
 			Number(node.end) >= Number(descriptor.expression.end) &&
@@ -1659,7 +1659,7 @@ function readPublication(
 
 function collectPublishCalls(classNode: Node, module: ModuleFacts): Node[] {
 	const calls: Node[] = []
-	walk(classNode.body, (node) => {
+	walkAst(classNode.body, (node) => {
 		if (node.type === 'CallExpression' && isPublishCallee(node.callee, module)) calls.push(node)
 	})
 	return calls
@@ -2355,7 +2355,7 @@ function collectWorkbenchRendererCalls(ast: Program): Node[] {
 	}
 	const calls: Node[] = []
 	if (factories.size === 0 && namespaces.size === 0) return calls
-	walk(ast, (node) => {
+	walkAst(ast, (node) => {
 		if (node.type !== 'CallExpression') return
 		const callee = unwrapExpression(object(node.callee) ?? {})
 		if (callee.type === 'Identifier' && factories.has(String(callee.name))) {
@@ -2803,18 +2803,7 @@ async function hashRuntimeSourceGraph(
 			}
 		}
 	}
-	const packageRecords = [...packageMetadata.values()]
-		.map((item) => ({
-			item,
-			sortKey: `${item.identity}\0${item.metadata}\0${[...item.resolutions].sort().join('\0')}`,
-		}))
-		.sort((left, right) => left.sortKey.localeCompare(right.sortKey))
-	for (const { item } of packageRecords) {
-		const resolutions = [...item.resolutions].sort()
-		hash.update(
-			`package:${JSON.stringify({ identity: item.identity, metadata: item.metadata, resolutions })}\n`,
-		)
-	}
+	hashPackageRecords(hash, 'package', packageMetadata.values())
 	const projectRecords = [...projects]
 		.map((project) => ({
 			project,
@@ -2858,14 +2847,12 @@ async function hashTypeSurfaceGraph(
 	inputs: WorkbenchGraphInputs,
 ): Promise<readonly string[]> {
 	const conditionSet = new Set(['types', ...inputs.resolveOptions.conditionNames])
-	const queue = [...typeRoots]
-	const visited = new Set<string>()
+	// Type roots and edges are already canonical. Visit them in first-discovery order.
+	const queue = new Set(typeRoots)
+	const sources: string[] = []
 	const packageMetadata = new Map<string, PackageFingerprint>()
-	while (queue.length > 0) {
-		const requestedFile = resolve(queue.shift()!)
-		const file = await inputs.realpath(requestedFile).catch(() => requestedFile)
+	for (const file of queue) {
 		if (
-			visited.has(file) ||
 			alreadyVisited.has(file) ||
 			isParaglideGeneratedFile(file) ||
 			isInstalledDependencyPath(file)
@@ -2873,7 +2860,7 @@ async function hashTypeSurfaceGraph(
 			continue
 		}
 		if (!existsSync(file)) continue
-		visited.add(file)
+		sources.push(file)
 		const bytes = await inputs.bytes(file).catch((): undefined => undefined)
 		if (!bytes) continue
 		const sourcePackageJson = findContainingPackageJson(file, inputs.packageDirectories)
@@ -2907,25 +2894,11 @@ async function hashTypeSurfaceGraph(
 					)
 				}
 			}
-			if (!existsSync(hit.path)) continue
-			if (!isInstalledDependencyPath(resolvedPath)) {
-				queue.push(resolvedPath)
-			}
+			queue.add(resolvedPath)
 		}
 	}
-	const packageRecords = [...packageMetadata.values()]
-		.map((item) => ({
-			item,
-			sortKey: `${item.identity}\0${item.metadata}\0${[...item.resolutions].sort().join('\0')}`,
-		}))
-		.sort((left, right) => left.sortKey.localeCompare(right.sortKey))
-	for (const { item } of packageRecords) {
-		const resolutions = [...item.resolutions].sort()
-		hash.update(
-			`type-package:${JSON.stringify({ identity: item.identity, metadata: item.metadata, resolutions })}\n`,
-		)
-	}
-	return [...new Set([...visited, ...packageMetadata.keys()])].sort()
+	hashPackageRecords(hash, 'type-package', packageMetadata.values())
+	return [...sources, ...packageMetadata.keys()]
 }
 
 type PackageFingerprint = {
@@ -2938,6 +2911,21 @@ type PackageFingerprint = {
 	dependencies: readonly string[]
 	optionalDependencies: ReadonlySet<string>
 	resolutions: Set<string>
+}
+
+function hashPackageRecords(
+	hash: ReturnType<typeof createHash>,
+	prefix: 'package' | 'type-package',
+	packages: Iterable<PackageFingerprint>,
+): void {
+	const records = Array.from(packages, ({ identity, metadata, resolutions }) => {
+		const sorted = [...resolutions].sort()
+		return {
+			sortKey: `${identity}\0${metadata}\0${sorted.join('\0')}`,
+			record: { identity, metadata, resolutions: sorted },
+		}
+	}).sort((left, right) => left.sortKey.localeCompare(right.sortKey))
+	for (const { record } of records) hash.update(`${prefix}:${JSON.stringify(record)}\n`)
 }
 
 async function readPackageFingerprint(
@@ -3182,7 +3170,7 @@ function groupCodeImports(
 	}
 	// TypeScript import types are absent from OXC's runtime module requests.
 	if (/\bimport\s*[(/]/.test(content)) {
-		walk(parsed.program, (node) => {
+		walkAst(parsed.program, (node) => {
 			if (node.type === 'TSImportType') {
 				const specifier = literalString(node.source)
 				if (specifier) typeOnly.push(specifier)
@@ -3267,6 +3255,8 @@ function normalizeGraphPath(
 }
 
 function normalizePackagePath(packageRoot: string, file: string): string {
+	if (file.startsWith(packageRoot + '/') && !file.includes('\\'))
+		return file.slice(packageRoot.length + 1)
 	return relative(packageRoot, file).replaceAll('\\', '/') || '.'
 }
 
@@ -3432,20 +3422,6 @@ function nodes(input: unknown): Node[] {
 
 function object(input: unknown): Node | null {
 	return input && typeof input === 'object' ? (input as Node) : null
-}
-
-function walk(input: unknown, visit: (node: Node) => void): void {
-	if (!input || typeof input !== 'object') return
-	if (Array.isArray(input)) {
-		for (const value of input) walk(value, visit)
-		return
-	}
-	const node = input as Node
-	if (typeof node.type === 'string') visit(node)
-	for (const [key, value] of Object.entries(node)) {
-		if (['type', 'start', 'end', 'loc', 'range', 'comments'].includes(key)) continue
-		if (value && typeof value === 'object') walk(value, visit)
-	}
 }
 
 function stripQuery(id: string): string {

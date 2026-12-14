@@ -1154,6 +1154,7 @@ import type { Props } from './shared.js'
 export default (props: Props) => props.count + value
 `,
 			'src/shared.js': 'export const value = 1',
+			'src/details.ts': `export interface Details { count: number; parent?: import('./shared.js').Props }`,
 		})
 		const lowering = createWorkbenchSemanticLowering(fixture.path)
 		await collectModule(
@@ -1170,10 +1171,11 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: 
 		)
 		const types = resolve(fixture.path, 'src/shared.d.ts')
 		const [initial] = await lowering.compilations()
-		await writeFile(types, 'export interface Props { count: number }')
+		await writeFile(types, "export type Props = import('./details.ts').Details")
 		lowering.invalidate()
 		const [typed] = await lowering.compilations()
 		expect(typed!.sources).toContain(types)
+		expect(typed!.sources).toContain(resolve(fixture.path, 'src/details.ts'))
 		expect(typed!.runtimeRevision).toBe(initial!.runtimeRevision)
 		expect(typed!.plan.buildRevision).not.toBe(initial!.plan.buildRevision)
 		await rm(types)
