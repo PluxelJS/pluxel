@@ -93,21 +93,6 @@ export const newCommandDefinition = {
 	args: newCommandArgs,
 } as const
 
-export const buildCommandArgs = {
-	watch: { type: 'boolean', description: 'Enable watch mode', default: false },
-	debug: {
-		type: 'boolean',
-		description: 'Print resolved tsdown config before running',
-		default: false,
-	},
-} as const
-
-export const buildCommandDefinition = {
-	name: 'build',
-	description: 'Build current project',
-	args: buildCommandArgs,
-} as const
-
 export const i18nCommandDefinition = {
 	name: 'i18n',
 	description: 'Generate Paraglide messages and TypeScript declarations for a package',

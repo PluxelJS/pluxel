@@ -71,7 +71,7 @@ node projects/plugin-host/dev/control.mjs packages/services/dist/control \
 
 控制清单格式 4 使用 Core 地址工厂。从格式 3 升级时，将 Core、构建工具和消费材料的 Host / SDK 对齐，在插件包运行 `vp run build` 重新生成材料。旧清单中仅为生成入口添加的 Host peer 和 optional 标记可在重建后移除。已下载的控制快照再运行 `vp exec pluxel agent sync-control` 更新。
 
-独立插件包经 `pluxel build` 构建后，从它的 `./control` 导出导入描述符：
+独立插件包经 `vp pack`（配合 `pluginPackage()`）构建后，从它的 `./control` 导出导入描述符：
 
 ```ts
 import { Counter } from '@acme/pluxel-plugin-counter/control'

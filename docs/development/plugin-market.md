@@ -131,7 +131,7 @@ cd projects/plugin-market/.local-market/plugin
 . ./.market.env
 
 # 构建并向本地私有市场发布插件
-vp exec pluxel build
+vp pack
 vp exec pluxel publish --webhook --market-url "$PLUXEL_MARKET_URL"
 ```
 

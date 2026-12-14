@@ -215,7 +215,7 @@ async function resolvePlan(options: DatabaseToolOptions): Promise<ResolvedPlan> 
 function assertMigrationWorkflow(plan: ResolvedPlan): void {
 	if (plan.evolution === 'migrations') return
 	throw new Error(
-		'[database] reset-on-schema-change has no checked-in migration history; edit the schema and run `pluxel build` instead',
+		'[database] reset-on-schema-change has no checked-in migration history; edit the schema and run `vp pack` instead',
 	)
 }
 

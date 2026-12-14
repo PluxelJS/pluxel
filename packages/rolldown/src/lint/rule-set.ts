@@ -1,12 +1,20 @@
 import { assertManifestIssues, type ManifestIssue } from '../cli/manifest-issues.ts'
 import { readRawManifest } from '../workspace/manifest.ts'
 import type { WorkspacePackageJson } from '../workspace/package-json.ts'
+import {
+	CONFIGURABLE_LINT_GROUPS,
+	parseLintGroupIssues,
+	type ConfigurableLintGroup,
+	type PluxelLintGroups,
+} from './lint-groups.ts'
 import { configsRules } from './rules/configs.ts'
 import { importsRules } from './rules/imports.ts'
 import { loggingRules } from './rules/logging.ts'
 import { pluginPartsRules } from './rules/plugin-parts.ts'
 import { pluginsRules } from './rules/plugins.ts'
 import type { SourceLintRule } from './shared/rule.ts'
+
+export type { ConfigurableLintGroup, PluxelLintGroups }
 
 const ruleGroups: {
 	correctness: typeof configsRules & typeof pluginsRules & typeof pluginPartsRules
@@ -17,8 +25,6 @@ const ruleGroups: {
 }
 
 export type PluxelRuleCategory = keyof typeof ruleGroups
-export type ConfigurableLintGroup = Exclude<PluxelRuleCategory, 'correctness'>
-export type PluxelLintGroups = Readonly<Partial<Record<ConfigurableLintGroup, boolean>>>
 export type PluxelRuleName = {
 	[Group in PluxelRuleCategory]: keyof (typeof ruleGroups)[Group]
 }[PluxelRuleCategory]
@@ -30,9 +36,7 @@ type RulePolicy = Readonly<{
 }>
 
 const categories = Object.keys(ruleGroups) as PluxelRuleCategory[]
-export const configurableLintGroups: ConfigurableLintGroup[] = categories.filter(
-	(group) => group !== 'correctness',
-)
+export const configurableLintGroups: ConfigurableLintGroup[] = [...CONFIGURABLE_LINT_GROUPS]
 const ruleEntries = categories.flatMap((category) =>
 	Object.entries(ruleGroups[category]).map(([name, rule]) => {
 		const { meta } = rule
@@ -84,38 +88,11 @@ function parseLintGroups(
 	value: unknown,
 	field: string,
 ): { groups: PluxelLintGroups; issues: ManifestIssue[] } {
-	const groups: Partial<Record<ConfigurableLintGroup, boolean>> = {}
-	const issues: ManifestIssue[] = []
-	if (value === undefined) return { groups, issues }
-	if (
-		!value ||
-		typeof value !== 'object' ||
-		(Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
-	) {
-		issues.push({ message: `${field} must be an object of configurable lint groups.` })
-		return { groups, issues }
+	const parsed = parseLintGroupIssues(value, field)
+	return {
+		groups: parsed.groups,
+		issues: parsed.messages.map((message) => ({ message })),
 	}
-	for (const key of Reflect.ownKeys(value)) {
-		const name = String(key)
-		if (key === 'correctness') {
-			issues.push({ message: `${field}.correctness is mandatory and cannot be configured.` })
-			continue
-		}
-		const group = configurableLintGroups.find((candidate) => candidate === key)
-		if (group === undefined) {
-			issues.push({
-				message: `${field} has unknown lint group ${JSON.stringify(name)}. Configurable groups: ${configurableLintGroups.join(', ')}.`,
-			})
-			continue
-		}
-		const enabled = (value as Record<string, unknown>)[group]
-		if (typeof enabled !== 'boolean') {
-			issues.push({ message: `${field}.${group} must be a boolean.` })
-			continue
-		}
-		groups[group] = enabled
-	}
-	return { groups, issues }
 }
 
 function readLintManifest(path: string): WorkspacePackageJson | undefined {

@@ -1,6 +1,6 @@
 {
 	"extends": "../../tsconfig.json",
-	"include": ["src", "tests", "package.json", "scripts", "tsdown.config.ts", "vitest.config.ts"],
+	"include": ["src", "tests", "package.json", "scripts", "vitest.config.ts"],
 	"compilerOptions": {
 		"jsx": "react-jsx",
 		"customConditions": ["development", "@pluxel/source"],

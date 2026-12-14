@@ -1,6 +1,6 @@
 import { defineConfig, type UserConfig } from 'vite-plus'
+import { pluginPackage } from '../../packages/rolldown/src/config/index.ts'
 import { repositoryTasks } from '../../scripts/vite-tasks'
-import pack from './tsdown.config'
 
 type Task = Exclude<NonNullable<NonNullable<UserConfig['run']>['tasks']>[string], string | string[]>
 
@@ -10,11 +10,20 @@ const dependencyBuilds = [
 ] satisfies Task['dependsOn']
 
 export default defineConfig({
-	pack,
+	pack: {
+		entry: {
+			index: 'src/index.ts',
+			cli: 'src/cli.ts',
+			workspace: 'src/workspace.ts',
+			model: 'src/model.ts',
+		},
+		deps: { neverBundle: [/^@tiptap\//, 'valibot'] },
+		plugins: [pluginPackage()],
+	},
 	run: {
 		tasks: repositoryTasks({
 			compile: {
-				command: 'pluxel build',
+				command: 'vp pack',
 				dependsOn: dependencyBuilds,
 				cache: { output: ['dist/**'] },
 			},

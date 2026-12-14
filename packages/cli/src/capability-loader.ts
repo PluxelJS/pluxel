@@ -10,13 +10,11 @@ type PackageManifest = {
 }
 
 type OfficialCapabilityModules = {
-	'rolldown-build': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-lint': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-i18n': typeof import('@pluxel/rolldown/internal/cli')
 	'rolldown-database': typeof import('@pluxel/rolldown/database')
 	'rolldown-distribution': typeof import('@pluxel/rolldown/distribution')
-	'rolldown-workspace-fs': typeof import('@pluxel/rolldown/workspace/fs')
-	'rolldown-workspace-info': typeof import('@pluxel/rolldown/workspace/info')
+	'rolldown-workspace': typeof import('@pluxel/rolldown/internal/workspace')
 }
 
 type OfficialCapabilityId = keyof OfficialCapabilityModules
@@ -33,12 +31,6 @@ const STARTUP_CWD_SYMBOL = Symbol.for('pluxel.cli.startupCwd')
 const OFFICIAL_CAPABILITIES = {
 	'rolldown-lint': {
 		command: 'lint',
-		owner: '@pluxel/rolldown',
-		subpath: './internal/cli',
-		install: 'vp add -D @pluxel/rolldown',
-	},
-	'rolldown-build': {
-		command: 'build',
 		owner: '@pluxel/rolldown',
 		subpath: './internal/cli',
 		install: 'vp add -D @pluxel/rolldown',
@@ -61,16 +53,10 @@ const OFFICIAL_CAPABILITIES = {
 		subpath: './distribution',
 		install: 'vp add -D @pluxel/rolldown',
 	},
-	'rolldown-workspace-fs': {
+	'rolldown-workspace': {
 		command: 'workspace',
 		owner: '@pluxel/rolldown',
-		subpath: './workspace/fs',
-		install: 'vp add -D @pluxel/rolldown',
-	},
-	'rolldown-workspace-info': {
-		command: 'workspace',
-		owner: '@pluxel/rolldown',
-		subpath: './workspace/info',
+		subpath: './internal/workspace',
 		install: 'vp add -D @pluxel/rolldown',
 	},
 } satisfies Record<OfficialCapabilityId, OfficialCapabilityMetadata>

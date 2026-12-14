@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ConcretePluginDefinitionDeclaration } from '@pluxel/core/internal'
 import { createDiskFixture } from '@pluxel/test/fixtures'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
 	build,
 	createServer,
@@ -726,6 +726,29 @@ export function readDeclaration() { return consumePluginDefinitionCandidate(Cons
 				])
 			},
 		)
+	})
+
+	it('resolves PLUXEL_HOST_BIND and PLUXEL_HOST_PORT in hostVite config hook with safe defaults', () => {
+		const [lifecycle] = hostVite({ entry: './src/app.ts' })
+		const configHook = (lifecycle as { config?: (config: InlineConfig) => InlineConfig }).config!
+		try {
+			vi.stubEnv('PLUXEL_HOST_BIND', undefined)
+			vi.stubEnv('HOST', undefined)
+			vi.stubEnv('PLUXEL_HOST_PORT', undefined)
+			vi.stubEnv('PORT', undefined)
+			expect(configHook({})).toEqual({ server: { host: '127.0.0.1' } })
+			expect(configHook({ server: { host: '0.0.0.0', port: 4310 } })).toEqual({
+				server: { host: '0.0.0.0' },
+			})
+
+			vi.stubEnv('PLUXEL_HOST_BIND', '0.0.0.0')
+			vi.stubEnv('PLUXEL_HOST_PORT', '4555')
+			expect(configHook({ server: { host: '127.0.0.1', port: 4310 } })).toEqual({
+				server: { host: '0.0.0.0', port: 4555, strictPort: true },
+			})
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 })
 

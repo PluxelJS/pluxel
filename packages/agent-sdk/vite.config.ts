@@ -1,8 +1,23 @@
 import { defineConfig } from 'vite-plus'
-import pack from './tsdown.config'
 import { repositoryTasks } from '../../scripts/vite-tasks'
+
 export default defineConfig({
-	pack,
+	pack: {
+		entry: {
+			index: './src/index.ts',
+			host: './src/host.ts',
+			'internal/cli': './src/internal-cli.ts',
+			'internal/client': './src/internal-client.ts',
+		},
+		exports: { devExports: '@pluxel/source' },
+		deps: { neverBundle: [/^@pluxel\//] },
+		format: ['esm'],
+		dts: {
+			tsconfig: './tsconfig.build.json',
+		},
+		clean: true,
+		sourcemap: true,
+	},
 	run: {
 		tasks: repositoryTasks({
 			compile: {

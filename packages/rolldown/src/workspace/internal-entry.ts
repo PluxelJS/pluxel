@@ -1,0 +1,5 @@
+export { declaresConcretePlugin } from '../compiler/plugin-ast'
+export { crawlAbsoluteFiles, DEFAULT_IGNORED_DIR_NAMES } from './fswalk'
+export { isWorkspaceMember, loadWorkspaceInfo, type WorkspaceInfo } from './info'
+export { readRawManifest, safeReadManifest } from './manifest'
+export type { WorkspacePackageJson } from './package-json'

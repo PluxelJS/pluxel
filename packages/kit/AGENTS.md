@@ -3,7 +3,7 @@
 Read README.md for orientation and docs/guide.md for the public contract. Public types and JSDoc live beside each implementation. Keep this package usable without Pluxel runtime; the framework docs page summarizes capabilities and links here for detailed contracts and recipes. Ship docs/ and examples/ with the package, and keep examples on public imports.
 
 - Runtime-dependency-free subpaths: `bytes`, `cache`, `graph`, `iter`, `limit`, `resource`, `retry`, `singleflight`, `wait`. No root barrel.
-- Change `tsdown.config.ts` entries, build, then commit generated exports. Source condition is `@pluxel/source`.
+- Change `vite.config.ts#pack` entries, build, then commit generated exports. Source condition is `@pluxel/source`.
 - Tests import public subpaths. Do not add aliases, TS paths, pretest builds, custom test runners, or duplicate type fixtures.
 - Keep names, argument order and defaults stable. Prefer an ordinary async function to a new DSL or overload.
 - `GraphRef<T>` describes a result; it is not a Promise. References stay graph-local. Shared work is per invocation only.

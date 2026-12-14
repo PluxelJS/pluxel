@@ -457,10 +457,13 @@ describe('scaffold template rendering', () => {
 			'tests/hello-world.test.ts',
 			'tsconfig.json',
 			'tsconfig.build.json',
-			'tsdown.config.ts',
 		]) {
 			expect(fixture.fs.existsSync(resolve(targetDir, name))).toBe(true)
 		}
+		expect(fixture.fs.existsSync(resolve(targetDir, 'tsdown.config.ts'))).toBe(false)
+		const viteConfig = String(fixture.fs.readFileSync(resolve(targetDir, 'vite.config.ts'), 'utf8'))
+		expect(viteConfig).toContain("index: 'src/hello-world.ts'")
+		expect(viteConfig).toContain('pluginPackage()')
 		expect(manifest.peerDependencies).toEqual({
 			'@pluxel/core': 'catalog:',
 		})

@@ -7,7 +7,7 @@ import { type PnpmWorkspace, readPnpmWorkspace, writePnpmWorkspace } from './pnp
 
 export type WorkspaceTarget = 'pnpm'
 
-type LoadWorkspaceInfo = (typeof import('@pluxel/rolldown/workspace/info'))['loadWorkspaceInfo']
+type LoadWorkspaceInfo = (typeof import('@pluxel/rolldown/internal/workspace'))['loadWorkspaceInfo']
 
 export interface PnpmSource {
 	path: string
@@ -37,7 +37,7 @@ export interface PatternInput {
 }
 
 export async function loadWorkspaceState(root: string): Promise<WorkspaceState> {
-	const { loadWorkspaceInfo } = await loadOfficialCapability('rolldown-workspace-info')
+	const { loadWorkspaceInfo } = await loadOfficialCapability('rolldown-workspace')
 	const absoluteRoot = normalize(resolve(root))
 	const info = await loadWorkspaceInfo(absoluteRoot)
 	const pnpmSource = readPnpmWorkspace(absoluteRoot)

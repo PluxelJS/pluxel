@@ -55,7 +55,7 @@ try {
 	assert.equal(initial.ticket, unavailable)
 
 	// Build B only after the deployed binary has booted without it.
-	await exec('vp', ['exec', 'pluxel', 'build'])
+	await exec('vp', ['pack'])
 	const release = resolve('dist/index.js')
 	const digest = createHash('sha256')
 		.update(await readFile(release))

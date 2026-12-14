@@ -56,10 +56,14 @@ export type StaticApplicationBuildOptions = {
 	tsconfigDecorators?: PluginBuildPipelineOptions['tsconfigDecorators']
 }
 
-export type StaticApplicationResidualDependencies = {
-	packages?: readonly string[]
-	fullTrace?: readonly string[]
-}
+import {
+	BUNDLED_FRAMEWORK_PACKAGES,
+	readPackageName,
+	resolveResidualDependencies,
+	type StaticApplicationResidualDependencies,
+} from './residual-deps'
+
+export { resolveResidualDependencies, type StaticApplicationResidualDependencies }
 
 type StaticApplicationBuildState = {
 	plugins?: readonly ConfigSourceSymbol[]
@@ -83,7 +87,7 @@ type TracedPackageVersion = TracedPackages[string]['versions'][string]
 
 const RuntimeResidualPackages = ['pg', '@electric-sql/pglite'] as const
 const RuntimeFullTracePackages = ['tslib', '@electric-sql/pglite'] as const
-const BundledFrameworkPackages = ['@pluxel/core', '@pluxel/host'] as const
+const BundledFrameworkPackages = BUNDLED_FRAMEWORK_PACKAGES
 const STATIC_APPLICATION_BOOTSTRAP_ID = 'pluxel:static-application-bootstrap'
 const RESOLVED_STATIC_APPLICATION_BOOTSTRAP_ID = `\0${STATIC_APPLICATION_BOOTSTRAP_ID}`
 
@@ -178,6 +182,11 @@ export function createStaticApplicationConfig(
 		deps: {
 			alwaysBundle: () => true,
 			onlyBundle: false,
+		},
+		hooks: {
+			'build:done': async ({ options: resolved }) => {
+				await createDistributionManifest(resolved.outDir)
+			},
 		},
 		plugins: [
 			targetResolvePlugin('node'),
@@ -457,58 +466,6 @@ async function copyWorkspacePackage(
 	)
 }
 
-/** @internal Validate and capture the residual package selection before asynchronous build hooks. */
-export function resolveResidualDependencies(
-	value: StaticApplicationResidualDependencies | undefined,
-): Required<StaticApplicationResidualDependencies> {
-	if (value !== undefined) {
-		if (!value || typeof value !== 'object' || Array.isArray(value))
-			throw new TypeError('[static-application] residualDependencies must be an object')
-		for (const key of Object.keys(value))
-			if (!['packages', 'fullTrace'].includes(key))
-				throw new TypeError(`[static-application] residualDependencies includes unsupported ${key}`)
-	}
-	const packages = readResidualPackageList(value?.packages, 'packages')
-	const fullTrace = [...new Set(readResidualPackageList(value?.fullTrace, 'fullTrace'))]
-	for (const name of [...packages, ...fullTrace])
-		if (BundledFrameworkPackages.some((framework) => framework === name))
-			throw new TypeError(
-				`[static-application] ${name} must be bundled; it cannot be a residual dependency`,
-			)
-	return {
-		packages: [...new Set([...packages, ...fullTrace])],
-		fullTrace,
-	}
-}
-
-function readResidualPackageList(value: readonly string[] | undefined, field: string): string[] {
-	if (value === undefined) return []
-	if (!Array.isArray(value)) {
-		throw new TypeError(`[static-application] residualDependencies.${field} must be an array`)
-	}
-	return value.map((packageName, index) => {
-		if (
-			typeof packageName !== 'string' ||
-			packageName.length === 0 ||
-			/\s/.test(packageName) ||
-			readPackageName(packageName) !== packageName ||
-			(packageName.startsWith('@') && packageName.split('/').length !== 2)
-		) {
-			throw new TypeError(
-				`[static-application] residualDependencies.${field}[${index}] must be a package name without a subpath`,
-			)
-		}
-		return packageName
-	})
-}
-
-function readPackageName(id: string): string | null {
-	if (!id || id.startsWith('.') || id.startsWith('/') || id.includes(':')) return null
-	const [first, second] = id.split('/')
-	if (!first) return null
-	return first.startsWith('@') && second ? `${first}/${second}` : first
-}
-
 function staticApplicationEntryPlugin(options: {
 	entry: string
 	variant: 'headless' | 'workbench'
@@ -675,7 +632,6 @@ function staticApplicationAssemblyPlugin(options: {
 					)}\n`,
 					'utf-8',
 				)
-				await createDistributionManifest(options.outDir)
 			},
 		},
 	}

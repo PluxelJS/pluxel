@@ -25,6 +25,10 @@
 			"@pluxel/source": "./src/index.ts",
 			"default": "./dist/index.mjs"
 		},
+		"./config": {
+			"@pluxel/source": "./src/config/index.ts",
+			"default": "./dist/config.mjs"
+		},
 		"./control": {
 			"@pluxel/source": "./src/control/index.ts",
 			"default": "./dist/control.mjs"
@@ -61,6 +65,10 @@
 			"@pluxel/source": "./src/artifacts/node-artifact.ts",
 			"default": "./dist/internal/node-artifact.mjs"
 		},
+		"./internal/pack-runtime": {
+			"@pluxel/source": "./src/tsdown/pack-runtime.ts",
+			"default": "./dist/internal/pack-runtime.mjs"
+		},
 		"./internal/vite": {
 			"@pluxel/source": "./src/vite/internal.ts",
 			"default": "./dist/internal/vite.mjs"
@@ -68,6 +76,10 @@
 		"./internal/workbench-ui": {
 			"@pluxel/source": "./src/workbench/ui.ts",
 			"default": "./dist/internal/workbench-ui.mjs"
+		},
+		"./internal/workspace": {
+			"@pluxel/source": "./src/workspace/internal-entry.ts",
+			"default": "./dist/internal/workspace.mjs"
 		},
 		"./resolver/oxc": {
 			"@pluxel/source": "./src/resolver/oxc.ts",
@@ -85,28 +97,13 @@
 			"@pluxel/source": "./src/workbench/artifact.ts",
 			"default": "./dist/workbench/artifact.mjs"
 		},
-		"./workspace/fs": {
-			"@pluxel/source": "./src/workspace/fs-entry.ts",
-			"default": "./dist/workspace/fs.mjs"
-		},
-		"./workspace/info": {
-			"@pluxel/source": "./src/workspace/info-entry.ts",
-			"default": "./dist/workspace/info.mjs"
-		},
-		"./workspace/starter": {
-			"@pluxel/source": "./src/workspace/starter.ts",
-			"default": "./dist/workspace/starter.mjs"
-		},
-		"./workspace/vite": {
-			"@pluxel/source": "./src/workspace/vite.ts",
-			"default": "./dist/workspace/vite.mjs"
-		},
 		"./package.json": "./package.json",
 		"./distribution/schema.json": "./schemas/pluxel-distribution-v1.schema.json"
 	},
 	"publishConfig": {
 		"exports": {
 			".": "./dist/index.mjs",
+			"./config": "./dist/config.mjs",
 			"./control": "./dist/control.mjs",
 			"./database": "./dist/database.mjs",
 			"./distribution": "./dist/distribution.mjs",
@@ -116,16 +113,14 @@
 			"./internal/database-migrations": "./dist/internal/database-migrations.mjs",
 			"./internal/i18n": "./dist/internal/i18n.mjs",
 			"./internal/node-artifact": "./dist/internal/node-artifact.mjs",
+			"./internal/pack-runtime": "./dist/internal/pack-runtime.mjs",
 			"./internal/vite": "./dist/internal/vite.mjs",
 			"./internal/workbench-ui": "./dist/internal/workbench-ui.mjs",
+			"./internal/workspace": "./dist/internal/workspace.mjs",
 			"./resolver/oxc": "./dist/resolver/oxc.mjs",
 			"./scripts": "./dist/scripts.mjs",
 			"./vite": "./dist/vite.mjs",
 			"./workbench/artifact": "./dist/workbench/artifact.mjs",
-			"./workspace/fs": "./dist/workspace/fs.mjs",
-			"./workspace/info": "./dist/workspace/info.mjs",
-			"./workspace/starter": "./dist/workspace/starter.mjs",
-			"./workspace/vite": "./dist/workspace/vite.mjs",
 			"./package.json": "./package.json",
 			"./distribution/schema.json": "./dist/schemas/pluxel-distribution-v1.schema.json"
 		},
@@ -165,7 +160,6 @@
 		"typescript": "catalog:prod",
 		"unplugin-macros": "catalog:build",
 		"unplugin-preprocessor-directives": "catalog:build",
-		"unrun": "catalog:build",
 		"valibot": "catalog:validation",
 		"valibot-form": "workspace:^",
 		"vite-plus": "catalog:build",

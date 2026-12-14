@@ -21,7 +21,7 @@ import { flattenPlugins } from './plugins'
 const DTS_CACHE_VERSION = 6
 const CONTROL_DIR_PREFIX = 'control/'
 const COMMAND_SDK_DTS_FILE = 'commands.d.mts'
-const CLI_CONFIG_RESOLVED_PLUGIN_NAME = 'pluxel:cli-config-resolved'
+const TRUSTED_TOOL_PLUGIN_NAMES = new Set(['vite-plus:external-dts-type-only'])
 const DTS_FILE_RE = /\.d\.[cm]?ts(?:\.map)?$/
 const TS_SOURCE_EXT_RE = /\.(?:[cm]?tsx?|[cm]?jsx?|json)$/i
 const TS_CODE_TARGET_RE = /\.[cm]?tsx?$/i
@@ -1376,7 +1376,10 @@ async function hasCustomUserPlugins(
 		return plugins.some((plugin) => {
 			if (!plugin || typeof plugin !== 'object' || !('name' in plugin)) return true
 			const name = (plugin as { name?: unknown }).name
-			return typeof name !== 'string' || !name.startsWith('pluxel:')
+			return (
+				typeof name !== 'string' ||
+				(!name.startsWith('pluxel:') && !TRUSTED_TOOL_PLUGIN_NAMES.has(name))
+			)
 		})
 	}
 	return plugins.some((plugin) => {
@@ -1385,7 +1388,8 @@ async function hasCustomUserPlugins(
 			plugin &&
 			typeof plugin === 'object' &&
 			'name' in plugin &&
-			(plugin as { name?: unknown }).name === CLI_CONFIG_RESOLVED_PLUGIN_NAME
+			typeof (plugin as { name?: unknown }).name === 'string' &&
+			TRUSTED_TOOL_PLUGIN_NAMES.has((plugin as { name: string }).name)
 		) {
 			return false
 		}

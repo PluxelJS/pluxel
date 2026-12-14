@@ -172,15 +172,22 @@ export type AppCommands = CapnwebCommandApi<typeof appApi>
 export type AppCommandErrors = CapnwebCommandErrors<typeof appApi>
 ```
 
-跨仓库交付时，在应用现有的 `tsdown.config.ts` 中配置 `commandSdk`。插件包也可在 `pluginPackage({ commandSdk: … })` 中配置同一选项。构建只读取指定模块的声明和生成 JSON 所需的静态值。入口及依赖的顶层代码应只声明契约，服务启动与 IO 留在应用启动路径。
+跨仓库交付时，在应用现有的 `vite.config.ts#pack` 中配置 `commandSdk`。插件包也可在 `pluginPackage({ commandSdk: … })` 中配置同一选项。构建只读取指定模块的声明和生成 JSON 所需的静态值。入口及依赖的顶层代码应只声明契约，服务启动与 IO 留在应用启动路径。
 
 ```ts no-twoslash
-import { pluxelApplication } from '@pluxel/rolldown'
-import { defineConfig } from 'vite-plus/pack'
+import { pluxelApplication } from '@pluxel/rolldown/config'
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
-	entry: 'src/app.ts',
-	plugins: [pluxelApplication({ commandSdk: { entry: 'src/app-api.ts', exportName: 'appApi' } })],
+	pack: {
+		entry: 'src/app.ts',
+		plugins: [
+			pluxelApplication({
+				delivery: 'modules',
+				commandSdk: { entry: 'src/app-api.ts', exportName: 'appApi' },
+			}),
+		],
+	},
 })
 ```
 

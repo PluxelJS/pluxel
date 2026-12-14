@@ -1,16 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { build, defineConfig } from 'vite-plus/pack'
+import { build, defineConfig, type UserConfig } from 'vite-plus/pack'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'pathe'
-import { pluginPackage } from '../src/index'
-import { resolveBuildContext } from '../src/tsdown/config'
-import type { BuildRuntimeConfig } from '../src/cli/types'
+import { lazyPackPlugins, pluginPackage } from '../src/index'
 import { createPluginBuildPipeline } from '../src/tsdown/pipeline'
-import { runWithTsdown } from '../src/internal-cli'
 import { runRules } from '../src/cli/rules'
 
 const toolchainRequire = createRequire(import.meta.url)
@@ -23,8 +20,21 @@ afterEach(async () => {
 	await Promise.allSettled(fixtureRuns)
 }, 120_000)
 
-const packagePlugin = (context: BuildRuntimeConfig) =>
-	pluginPackage({ root: context.projectRoot, log: () => {} })
+async function runPluginPack(projectRoot: string, config: UserConfig = {}): Promise<void> {
+	const result = await build({
+		config: false,
+		report: false,
+		logLevel: 'silent',
+		cwd: projectRoot,
+		entry: 'src/index.ts',
+		...config,
+		plugins: [
+			...(Array.isArray(config.plugins) ? config.plugins : config.plugins ? [config.plugins] : []),
+			pluginPackage({ root: projectRoot, log: () => {} }),
+		],
+	})
+	await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+}
 
 function fixturePackage(name: string, version: string, exports: readonly string[]) {
 	return {
@@ -114,20 +124,6 @@ export declare function Plugin(options?:unknown):ClassDecorator
 		null,
 		2,
 	),
-	'tsdown.config.ts': [
-		"import { writeFile } from 'node:fs/promises'",
-		'export default {',
-		"\tentry: 'src/index.ts',",
-		"\tformat: ['esm', 'cjs'],",
-		'\tdts: false,',
-		'\texports: true,',
-		'\tsourcemap: false,',
-		'\tclean: true,',
-		'\tdeps: { neverBundle: true },',
-		"\tonSuccess: () => writeFile('user-success.txt', 'ok'),",
-		'}',
-		'',
-	].join('\n'),
 	'src/index.ts': [
 		"import { BasePlugin, definePluginRef, Plugin, PluginPart } from '@pluxel/core'",
 		"import { AlphaPlugin } from 'pluxel-plugin-alpha'",
@@ -263,16 +259,6 @@ export function createWorkbenchBridge(identity, Renderer) {
 			null,
 			2,
 		),
-		'tsdown.config.ts': [
-			'export default {',
-			"\tentry: 'src/index.ts',",
-			"\tformat: ['esm'],",
-			'\tdts: false,',
-			'\tsourcemap: false,',
-			'\tclean: true,',
-			'}',
-			'',
-		].join('\n'),
 		'src/index.ts': [
 			"import { BasePlugin, Plugin } from '@pluxel/core'",
 			"import { RpcTarget } from 'capnweb'",
@@ -331,19 +317,21 @@ function withBuildFixture<T>(
 describe('plugin package build', () => {
 	it('preserves the authored manifest and emits control materials with user build overrides', async () => {
 		await withBuildFixture('basic', async (fixtureDir) => {
-			const runtime = await resolveBuildContext({})
-			expect(runtime.projectRoot).toBe(fixtureDir)
-			expect(runtime.packageJsonPath).toBe(resolve(fixtureDir, 'package.json'))
-			const original = await readFile(runtime.packageJsonPath, 'utf8')
-			await runWithTsdown({
-				context: runtime,
-				log: () => {},
-				packagePlugin: packagePlugin(runtime),
+			const packageJsonPath = resolve(fixtureDir, 'package.json')
+			const original = await readFile(packageJsonPath, 'utf8')
+			await runPluginPack(fixtureDir, {
+				entry: 'src/index.ts',
+				format: ['esm', 'cjs'],
+				dts: false,
+				sourcemap: false,
+				clean: true,
+				deps: { neverBundle: true },
+				onSuccess: () => writeFile(resolve(fixtureDir, 'user-success.txt'), 'ok'),
 			})
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
+			expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 			expect(await readFile(resolve(fixtureDir, 'user-success.txt'), 'utf8')).toBe('ok')
 			expect(await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf8')).toMatch(
-				/from ["']@pluxel\/core["']/,
+				/from\s*["']@pluxel\/core["']/,
 			)
 			expect(await readFile(resolve(fixtureDir, 'dist/control/manifest.json'), 'utf8')).toContain(
 				'pluxel-cli-build-fixture',
@@ -352,7 +340,7 @@ describe('plugin package build', () => {
 				await stat(resolve(fixtureDir, '.pluxel/workbench-build')).catch((): null => null),
 			).toBeNull()
 			const messages = await runRules({
-				packageJsonPath: runtime.packageJsonPath,
+				packageJsonPath,
 				artifactRoot: 'dist',
 				workbenchArtifacts: true,
 				control: true,
@@ -367,7 +355,7 @@ describe('plugin package build', () => {
 					expect.stringContaining('pluxel.control'),
 				]),
 			)
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
+			expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
 
@@ -429,8 +417,8 @@ export const custom = [extra, peer, __FIXTURE_DEFINE__]
 		})
 		try {
 			const output = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
-			expect(output).toMatch(/from ["']@pluxel\/extra-fixture["']/)
-			expect(output).toMatch(/from ["']extra-dep["']/)
+			expect(output).toMatch(/from\s*["']@pluxel\/extra-fixture["']/)
+			expect(output).toMatch(/from\s*["']extra-dep["']/)
 			expect(output).toContain('retained-define')
 			expect(output).toContain('retained-plugin')
 			expect(prepare).toHaveBeenCalledOnce()
@@ -654,56 +642,34 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 	}, 45_000)
 
 	it('checks Core peer ownership before compiling control materials', async () => {
-		await withBuildFixture('basic', async () => {
-			const runtime = await resolveBuildContext({})
-			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
+		await withBuildFixture('basic', async (fixtureDir) => {
+			const packageJsonPath = resolve(fixtureDir, 'package.json')
+			const pkg = JSON.parse(await readFile(packageJsonPath, 'utf8'))
 			delete pkg.peerDependencies['@pluxel/core']
 			pkg.devDependencies['@pluxel/core'] = '^1.1.0'
 			const original = JSON.stringify(pkg)
-			await writeFile(runtime.packageJsonPath, original)
-			await expect(
-				runWithTsdown({
-					context: runtime,
-					log: () => {},
-					packagePlugin: packagePlugin(runtime),
-				}),
-			).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
+			await writeFile(packageJsonPath, original)
+			await expect(runPluginPack(fixtureDir)).rejects.toThrow(/peerDependencies\.@pluxel\/core/)
+			expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
 
 	it('checks authored control export ownership before compiling', async () => {
-		await withBuildFixture('basic', async () => {
-			const runtime = await resolveBuildContext({})
-			const pkg = JSON.parse(await readFile(runtime.packageJsonPath, 'utf8'))
+		await withBuildFixture('basic', async (fixtureDir) => {
+			const packageJsonPath = resolve(fixtureDir, 'package.json')
+			const pkg = JSON.parse(await readFile(packageJsonPath, 'utf8'))
 			pkg.exports['./control'] = './author-control.mjs'
-			await writeFile(
-				resolve(runtime.projectRoot, 'author-control.mjs'),
-				'export const author = true\n',
-			)
+			await writeFile(resolve(fixtureDir, 'author-control.mjs'), 'export const author = true\n')
 			const original = `${JSON.stringify(pkg, null, '\t')}\n`
-			await writeFile(runtime.packageJsonPath, original)
-			await expect(
-				runWithTsdown({
-					context: runtime,
-					log: () => {},
-					packagePlugin: packagePlugin(runtime),
-				}),
-			).rejects.toThrow(/belongs to the author/)
-			expect(await readFile(runtime.packageJsonPath, 'utf8')).toBe(original)
+			await writeFile(packageJsonPath, original)
+			await expect(runPluginPack(fixtureDir)).rejects.toThrow(/belongs to the author/)
+			expect(await readFile(packageJsonPath, 'utf8')).toBe(original)
 		})
 	}, 30_000)
 
 	it('lowers one direct Workbench definition into one multi-expose MF producer', async () => {
 		await withBuildFixture('runtimeUi', async (fixtureDir) => {
-			const runtime = await resolveBuildContext({})
-
-			await runWithTsdown({
-				context: runtime,
-				onSuccess: async () => {},
-				log: () => {},
-				packagePlugin: packagePlugin(runtime),
-			})
+			await runPluginPack(fixtureDir, { minify: false })
 
 			const output = await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf-8')
 			expect(output).toContain('this.ctx.service(Workbench).publish')
@@ -734,12 +700,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 			expect(uiOutput.join('\n')).toContain('__PLUXEL_UI_ONLY_MARKER__')
 			expect(uiOutput.join('\n')).toContain('__PLUXEL_SECOND_UI_ONLY_MARKER__')
 
-			await runWithTsdown({
-				context: runtime,
-				onSuccess: async () => {},
-				log: () => {},
-				packagePlugin: packagePlugin(runtime),
-			})
+			await runPluginPack(fixtureDir)
 
 			expect(await readFile(resolve(fixtureDir, 'dist/index.mjs'), 'utf-8')).not.toContain(
 				'__PLUXEL_UI_ONLY_MARKER__',
@@ -755,40 +716,118 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 		})
 	}, 120_000)
 
-	it.each([
-		{
-			config: "{ entry: 'src/index.ts', external: ['pluxel-plugin-alpha'] }",
-			message: 'tsdown user override must use deps.* keys only; found deprecated keys: external',
-		},
-		{
-			config: "[{ entry: 'src/index.ts' }, { entry: 'src/index.ts' }]",
-			message: 'tsdown override must export a single config object or async function',
-		},
-	])('rejects an invalid tsdown override: $config', async ({ config, message }) => {
-		await withBuildFixture(
-			{
-				'package.json': JSON.stringify({ name: 'invalid-plugin-build', type: 'module' }),
-				'tsdown.config.ts': `export default ${config}`,
-				'src/index.ts': 'export const answer = 1',
-			},
-			async () => {
-				const context = await resolveBuildContext({})
-				await expect(runWithTsdown({ context, log: () => {} })).rejects.toThrow(message)
-			},
-		)
-	})
+	it('enforces explicit pack.entry, rejects pack.exports, deprecated keys, missing @pluxel/hmr entry, and outDir mismatch', async () => {
+		await withBuildFixture('basicModule', async (fixtureDir) => {
+			await expect(
+				build({
+					config: false,
+					report: false,
+					logLevel: 'silent',
+					cwd: fixtureDir,
+					plugins: [pluginPackage({ root: fixtureDir, log: () => {} })],
+				}),
+			).rejects.toThrow(/pack\.entry must be declared explicitly/)
+
+			await expect(
+				runPluginPack(fixtureDir, {
+					entry: 'src/index.ts',
+					exports: true,
+				}),
+			).rejects.toThrow(/pack\.exports must not be enabled/)
+
+			await expect(
+				runPluginPack(fixtureDir, {
+					entry: 'src/index.ts',
+					external: ['pluxel-plugin-alpha'],
+				} as UserConfig),
+			).rejects.toThrow(/deprecated tsdown option `external`/)
+
+			const packageJsonPath = resolve(fixtureDir, 'package.json')
+			const pkg = JSON.parse(await readFile(packageJsonPath, 'utf8'))
+			pkg.pluxel = { ...pkg.pluxel, artifactRoot: 'dist' }
+			await writeFile(packageJsonPath, JSON.stringify(pkg, null, 2))
+			await expect(
+				runPluginPack(fixtureDir, {
+					entry: 'src/index.ts',
+					outDir: 'custom-out',
+				}),
+			).rejects.toThrow(/does not match package\.json pluxel\.artifactRoot/)
+
+			pkg.exports['./extra'] = { '@pluxel/hmr': './src/extra.ts', default: './dist/extra.mjs' }
+			await writeFile(resolve(fixtureDir, 'src/extra.ts'), 'export const extra = 1\n')
+			await writeFile(packageJsonPath, JSON.stringify(pkg, null, 2))
+			await expect(
+				runPluginPack(fixtureDir, {
+					entry: ['src/index.ts'],
+				}),
+			).rejects.toThrow(/exports "\.\/extra" \(src\/extra\.ts\), which is missing from pack\.entry/)
+		})
+	}, 30_000)
+
+	it('preserves lazyPackPlugins pre/post ordering relative to pluginPackage and rejects nested tsdownConfig', async () => {
+		await withBuildFixture('basicModule', async (fixtureDir) => {
+			const order: string[] = []
+			const result = await build({
+				config: false,
+				report: false,
+				logLevel: 'silent',
+				cwd: fixtureDir,
+				entry: 'src/index.ts',
+				minify: false,
+				plugins: [
+					lazyPackPlugins(async () => ({
+						name: 'test:pre-lazy',
+						transform(code, id) {
+							if (id.endsWith('src/index.ts')) {
+								order.push('pre')
+								expect(code).not.toContain('__setPluginDefinition')
+							}
+							return null
+						},
+					})),
+					pluginPackage({ root: fixtureDir, log: () => {}, workbench: false }),
+					lazyPackPlugins(async () => ({
+						name: 'test:post-lazy',
+						transform(code, id) {
+							if (id.endsWith('src/index.ts')) {
+								order.push('post')
+								expect(code).toContain('__setPluginDefinition')
+							}
+							return null
+						},
+					})),
+				],
+			})
+			await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+			expect(order).toEqual(['pre', 'post'])
+
+			await expect(
+				build({
+					config: false,
+					report: false,
+					logLevel: 'silent',
+					cwd: fixtureDir,
+					entry: 'src/index.ts',
+					plugins: [
+						lazyPackPlugins(() => ({
+							name: 'test:invalid-nested-config',
+							tsdownConfig() {},
+						})),
+					],
+				}),
+			).rejects.toThrow(/defines tsdownConfig, which cannot run inside lazyPackPlugins/)
+		})
+	}, 30_000)
 
 	it('rejects decorator syntax introduced by caller-supplied output plugins', async () => {
 		await withBuildFixture(
 			{
 				'package.json': JSON.stringify({ name: 'output-guard-fixture', type: 'module' }),
-				'tsdown.config.ts': "export default { entry: 'src/index.ts', dts: false }",
 				'src/index.ts': 'export const answer = 42',
 			},
-			async () => {
-				const context = await resolveBuildContext({})
+			async (fixtureDir) => {
 				const { inputOptions, plugins } = createPluginBuildPipeline({
-					root: context.projectRoot,
+					root: fixtureDir,
 					workbench: false,
 					additionalPlugins: [
 						{
@@ -803,7 +842,7 @@ process.stdout.write('recovered\\n', () => process.exit(0))
 				})
 				await expect(
 					build({
-						cwd: context.projectRoot,
+						cwd: fixtureDir,
 						entry: 'src/index.ts',
 						config: false,
 						inputOptions,

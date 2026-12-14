@@ -41,7 +41,7 @@ vp run hooks:install
 
 `vp run check` 检查源码与插件清单，`vp run fix` 应用修复后审阅 diff。单包检查、可修复项与依赖写法见[插件包指南](./plugin-package.md#检查与修复)。
 
-`package.json` 提供 `build`、`test`、`typecheck` 入口，根 `vite.config.ts` 使用 `definePluxelWorkspaceConfig()`，工作区插件和共享库分别使用 `definePluxelPluginConfig()` 与 `definePluxelPackageConfig()`（独立发布插件仓库使用 `definePluxelStandalonePluginConfig()`）。生成的应用按工作区成员的 `test` 脚本收集测试，需要自定义前置校验任务时在 `definePluxelPluginConfig({ pluxel: { testPrerequisites: ['api:check'] }, run: { tasks: { ... } } })` 中声明。目录与测试分工见[应用脚手架](./starter-monorepo.md)。
+`package.json` 提供 `build`、`test`、`typecheck` 入口；各包均使用原生 `vite-plus` 的 `defineConfig(...)`，并从轻量纯 Node 入口 `@pluxel/rolldown/config` 组合任务与构建插件：根 `vite.config.ts` 使用 `pluxelWorkspaceTasks(...)`，Host 使用 `pluxelHostTasks(...)` + `pluxelApplication(...)`，工作区插件与共享库使用 `pluxelMemberTasks(...)`（插件在 `pack.plugins` 挂载 `pluginPackage()`），独立发布插件仓库使用 `pluxelStandalonePluginTasks(...)`。生成的应用按工作区成员的 `test` 脚本收集测试，需要自定义前置校验任务或 i18n 准备任务时，可在 `pluxelMemberTasks({ i18n: true, testPrerequisites: ['api:check'] })` 中显式声明，并与原生 `run.tasks` 对象合并。目录与测试分工见[应用脚手架](./starter-monorepo.md)。
 
 ## 局部验证
 

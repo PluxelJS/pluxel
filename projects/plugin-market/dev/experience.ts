@@ -149,8 +149,19 @@ async function prepare() {
 			null,
 			2,
 		)}\n`,
-		'tsdown.config.ts':
-			"export default { entry: { index: 'src/hello.ts' }, format: ['esm'], dts: { eager: true }, clean: true }\n",
+		'vite.config.ts': [
+			"import { defineConfig } from 'vite-plus'",
+			"import { pluginPackage } from '@pluxel/rolldown/config'",
+			'',
+			'export default defineConfig({',
+			'\tpack: {',
+			"\t\tentry: { index: 'src/hello.ts' },",
+			'\t\tdts: { eager: true },',
+			'\t\tplugins: [pluginPackage()],',
+			'\t},',
+			'})',
+			'',
+		].join('\n'),
 	}
 	for (const [file, contents] of Object.entries(files)) {
 		await mkdir(resolve(pluginRoot, file, '..'), { recursive: true })
@@ -199,7 +210,7 @@ console.info(`Market: ${session.publicUrl}/v1; PNPR: ${session.registryUrl}`)
 if (command === 'prepare') {
 	console.info(`Next: cd ${pluginRoot}`)
 	console.info('. ./.market.env')
-	console.info('vp exec pluxel build')
+	console.info('vp pack')
 	console.info('vp exec pluxel publish --webhook --market-url "$PLUXEL_MARKET_URL"')
 } else {
 	const steps: string[] = []
@@ -207,7 +218,7 @@ if (command === 'prepare') {
 		steps.push(message)
 		console.info(`PASS ${message}`)
 	}
-	await run(process.execPath, [cli, 'build'])
+	await run('vp', ['pack'])
 	await run(process.execPath, [cli, 'publish', '--webhook', '--market-url', session.marketUrl])
 	const notificationBody = JSON.stringify({ ...identity, version: '0.1.0' })
 	const notificationResponse = await marketResponse(
@@ -300,7 +311,7 @@ if (command === 'prepare') {
 		resolve(pluginRoot, 'src/hello.ts'),
 		pluginSource('Hello from the second release'),
 	)
-	await run(process.execPath, [cli, 'build'])
+	await run('vp', ['pack'])
 	await run(process.execPath, [cli, 'publish', '--webhook', '--market-url', session.marketUrl])
 	{
 		using observing = admin()

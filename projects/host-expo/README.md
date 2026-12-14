@@ -21,7 +21,7 @@ vp run build:android
 ## 安装 B 并重载
 
 1. 在测试设备上安装并打开 A。此时 `catalog` 中只有共享插件，`languages` 为 `null`。
-2. 在本目录运行 `vp run build:plugin`，将 `dist/device-language.pluxel.json` 复制到设备的 Downloads。这个文件包含经过 `pluxel build` 处理的插件 JS 和 SHA-256。[插件源码](src/index.ts) · [移动端制品打包](scripts/package-plugin.mjs)
+2. 在本目录运行 `vp run build:plugin`，将 `dist/device-language.pluxel.json` 复制到设备的 Downloads。这个文件包含经过 `vp pack` 处理的插件 JS 和 SHA-256。[插件源码](src/index.ts) · [移动端制品打包](scripts/package-plugin.mjs)
 3. 点击 **Install trusted plugin file**，在 Android 文件选择器中选择这份制品。应用检查摘要，把文件保存到自己的持久目录，再用 Expo 的 `reloadAppAsync()` 重载同一个宿主 bundle。新的 `runtime` 和 `DeviceLanguage` 出现在回执中。插件通过 `ctx.service(DeviceLocales)` 读取 Expo Localization 的原生语言标签。断网、退出并重开仍使用这份本地制品。
 4. 点击 **Remove plugin and reload**。新 runtime 的目录中再次只有共享插件。要测试另一份制品，修改插件、重新运行 `build:plugin` 并选择新文件即可。
 

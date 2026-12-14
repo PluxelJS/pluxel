@@ -4,8 +4,10 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { pluginPackage } from '@pluxel/rolldown'
 import { lintPluginPackage } from '@pluxel/rolldown/internal/cli'
 import { createDiskFixture } from '@pluxel/test/fixtures'
+import { build, type UserConfig } from 'vite-plus/pack'
 import { expect, it } from 'vitest'
 
 const exec = promisify(execFile)
@@ -26,7 +28,6 @@ async function createPluginFixture(files: Record<string, string> = {}) {
 	const fixture = await createDiskFixture({
 		'package.json': JSON.stringify(manifest, null, 2) + '\n',
 		'src/index.ts': plugin,
-		'tsdown.config.ts': 'export default { entry: "src/index.ts", dts: false, minify: false }',
 		...files,
 	})
 	const scope = join(fixture.path, 'node_modules/@pluxel')
@@ -41,6 +42,34 @@ async function createPluginFixture(files: Record<string, string> = {}) {
 	delete env.NODE_PATH
 	return Object.assign(fixture, {
 		cli: (...args: string[]) => exec(process.execPath, [bin, ...args], { cwd: fixture.path, env }),
+		pack: async (config: UserConfig = {}) => {
+			const logs: string[] = []
+			const result = await build({
+				config: false,
+				report: false,
+				logLevel: 'silent',
+				cwd: fixture.path,
+				entry: 'src/index.ts',
+				dts: false,
+				minify: false,
+				...config,
+				plugins: [
+					...(Array.isArray(config.plugins)
+						? config.plugins
+						: config.plugins
+							? [config.plugins]
+							: []),
+					pluginPackage({
+						root: fixture.path,
+						log: (...args) => {
+							logs.push(args.map(String).join(' '))
+						},
+					}),
+				],
+			})
+			await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
+			return { stdout: logs.join('\n') }
+		},
 		lintInProcess: async (fix = false) => {
 			const logs: string[] = []
 			await lintPluginPackage({
@@ -62,48 +91,43 @@ it('lint and build share the cold source graph, only lint --fix writes inferred 
 		'src/index.ts': `${plugin}\nexport {join} from './platform'`,
 		'src/platform.ts': "export {join} from 'node:path'",
 	})
-	const { read, cli, write } = fixture
+	const { read, cli, pack, write } = fixture
 	const original = await read('package.json')
 	const evidence =
 		/Declare pluxel\.targets: \["node"\][\s\S]*src\/index\.ts → src\/platform\.ts → node:path/
 	await expect(cli('lint')).rejects.toThrow(evidence)
 	await expect(read('dist/index.mjs')).rejects.toMatchObject({ code: 'ENOENT' })
-	await expect(cli('build')).rejects.toThrow(evidence)
+	await expect(pack()).rejects.toThrow(evidence)
 	expect(await read('package.json')).toBe(original)
 	const change = await cli('lint', '--fix')
 	expect(change.stdout).toContain('+ package.json["pluxel"]["targets"] = ["node"]')
 	const repaired = await read('package.json')
 	expect(JSON.parse(repaired).pluxel.targets).toEqual(['node'])
-	await cli('build')
+	await pack()
 	expect(await read('package.json')).toBe(repaired)
 
 	await write('src/platform.ts', "export const join = () => import('node:path')")
 	await write('package.json', original)
 	const lintResult = await cli('lint')
 	expect(lintResult.stdout).toContain('Warning: guard the dynamic Node builtin')
-	const buildResult = await cli('build')
+	const buildResult = await pack()
 	expect(buildResult.stdout).toContain('Warning: guard the dynamic Node builtin')
 	expect(await read('package.json')).toBe(original)
 
 	await write('src/index.ts', plugin)
 	for (const injected of ["import 'node:crypto';", "require('node:crypto');"]) {
-		await write(
-			'tsdown.config.ts',
-			`
-export default {
-  entry: 'src/index.ts',
-  dts: false,
-  plugins: [{
-    name: 'fixture-generated-import',
-    renderChunk(code) {
-      return code + ${JSON.stringify(`\n${injected}`)}
-    }
-  }]
-}`,
-		)
-		await expect(cli('build')).rejects.toThrow(
-			/Generated output requires pluxel\.targets[\s\S]+index\.mjs → node:crypto/,
-		)
+		await expect(
+			pack({
+				plugins: [
+					{
+						name: 'fixture-generated-import',
+						renderChunk(code) {
+							return `${code}\n${injected}`
+						},
+					},
+				],
+			}),
+		).rejects.toThrow(/Generated output requires pluxel\.targets[\s\S]+index\.mjs → node:crypto/)
 		expect(await read('package.json')).toBe(original)
 	}
 }, 90_000)

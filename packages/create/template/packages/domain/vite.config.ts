@@ -1,4 +1,15 @@
-import { definePluxelPackageConfig } from '@pluxel/rolldown/workspace/starter'
-import pack from './tsdown.config'
+import { defineConfig } from 'vite-plus'
+import { pluxelMemberTasks } from '@pluxel/rolldown/config'
 
-export default definePluxelPackageConfig({ pack })
+export default defineConfig({
+	pack: {
+		entry: { index: 'src/index.ts' },
+		dts: false,
+		format: ['esm'],
+		sourcemap: false,
+		clean: true,
+	},
+	run: {
+		tasks: pluxelMemberTasks(),
+	},
+})

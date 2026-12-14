@@ -37,7 +37,6 @@ import {
 	type TargetAnalysisSession,
 	type Witness,
 } from '../targets/analysis'
-import { discoverDefaultTsdownConfig } from '../tsdown/config'
 import { loadWorkspaceInfo } from '../workspace/info'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
@@ -202,16 +201,23 @@ async function checkSources(options: SourceCheckOptions) {
 	}
 }
 
-const applicationDependencies = ['@pluxel/core', '@pluxel/host', '@pluxel/host-vite']
+const hostApplicationDependencies = ['@pluxel/host', '@pluxel/host-vite']
 
 function isApplicationPackage(pkg: WorkspacePackageJson): boolean {
-	return (
-		!hasExportCondition(pkg.exports, '@pluxel/source') &&
-		applicationDependencies.some(
+	if (hasExportCondition(pkg.exports, '@pluxel/source')) return false
+	if (
+		hostApplicationDependencies.some(
 			(name) =>
 				Object.hasOwn(pkg.dependencies ?? {}, name) ||
 				Object.hasOwn(pkg.devDependencies ?? {}, name),
 		)
+	) {
+		return true
+	}
+	return (
+		pkg.exports === undefined &&
+		(Object.hasOwn(pkg.dependencies ?? {}, '@pluxel/core') ||
+			Object.hasOwn(pkg.devDependencies ?? {}, '@pluxel/core'))
 	)
 }
 
@@ -319,8 +325,13 @@ export async function lintPluginPackage({
 		throw new Error(`${packageJsonPath}: expected public Plugin source exports`)
 	if (fix) await resolveWritableManifest(packageJsonPath)
 
+	const declaredArtifactRoot = (pkg.pluxel as { artifactRoot?: unknown } | undefined)?.artifactRoot
 	const output =
-		outDir ?? ((await discoverDefaultTsdownConfig(root)) ? undefined : resolve(root, 'dist'))
+		outDir !== undefined
+			? resolve(root, outDir)
+			: typeof declaredArtifactRoot === 'string' && declaredArtifactRoot.trim()
+				? resolve(root, declaredArtifactRoot)
+				: resolve(root, 'dist')
 	const outputDirectories = lintOutputDirectories(root, pkg, output)
 	const artifactPath = output && relative(root, output).replaceAll('\\', '/')
 	assertPluginControlExports(

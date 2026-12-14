@@ -9,7 +9,7 @@ description: 创建、检查并签名验证 standalone 或 modules Node 应用�
 
 ## 快速使用：创建与校验清单
 
-当生产目录（如 `dist/`）构建完成后，执行以下指令生成并核对清单：
+`pluxelApplication()` 会在 `vp pack` 收尾阶段（包含 `pack.copy` 之后）自动生成 `pluxel-distribution.json`。若在打包后又向 `dist/` 写入额外静态资产或发布标记，可重新执行以下指令刷新并核对清单：
 
 ```sh
 # 1. 为产物目录生成确定性文件清单（pluxel-distribution.json）
@@ -27,19 +27,22 @@ vp exec pluxel distribution inspect ./dist
 在生产构建中（`standalone` 模式），若使用了非托管的嵌入式数据库（如 `@libsql/client`）或包含平台原生 C++ Addons 的依赖，需在构建配置中显式声明：
 
 ```ts no-twoslash
-import { defineConfig } from 'vite-plus/pack'
-import { pluxelApplication } from '@pluxel/rolldown'
+import { pluxelApplication } from '@pluxel/rolldown/config'
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
-	entry: './src/app.ts',
-	plugins: [
-		pluxelApplication({
-			variant: 'headless',
-			residualDependencies: {
-				packages: ['@libsql/client'],
-			},
-		}),
-	],
+	pack: {
+		entry: './src/app.ts',
+		plugins: [
+			pluxelApplication({
+				delivery: 'standalone',
+				variant: 'headless',
+				residualDependencies: {
+					packages: ['@libsql/client'],
+				},
+			}),
+		],
+	},
 })
 ```
 

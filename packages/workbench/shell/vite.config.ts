@@ -7,7 +7,7 @@ import {
 	PLUXEL_TABLER_ICONS_ESM_ENTRY_SPECIFIER,
 	PLUXEL_UI_DEDUPE_PACKAGES,
 	PLUXEL_UI_OPTIMIZE_DEPS_INCLUDE,
-} from '@pluxel/rolldown/workspace/vite'
+} from './ui-vite-config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 

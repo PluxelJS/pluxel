@@ -288,7 +288,6 @@ export default application;`
 						{ recursive: true },
 					)
 				}
-				await createDistributionManifest(outDir)
 			},
 		},
 	}
@@ -307,6 +306,11 @@ export default application;`
 		sourcemap: options.sourcemap ?? false,
 		treeshake: true,
 		deps: { onlyBundle: false },
+		hooks: {
+			'build:done': async ({ options: resolved }) => {
+				await createDistributionManifest(resolved.outDir)
+			},
+		},
 		inputOptions: {
 			...pipeline.inputOptions,
 			resolve: { conditionNames: ['node', 'import', 'module', 'production', 'default'] },

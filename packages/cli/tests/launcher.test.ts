@@ -97,7 +97,7 @@ describe('pluxel bin launcher', () => {
 		for (const [cwd, args] of [
 			[dirname(root), ['agent', 'show-dev-status', '--root', root]],
 			[dirname(root), ['pncat', 'clean', `--cwd=${root}`]],
-			[root, ['build', '--', `--root=${resolve(root, 'other')}`]],
+			[root, ['lint', '--', `--root=${resolve(root, 'other')}`]],
 		] as const) {
 			const result = await runNode([pluxelBin, ...args], cwd)
 			expect(result.code).toBe(1)
@@ -125,7 +125,6 @@ describe('pluxel bin launcher', () => {
 			[`${packagePath}/scripts/build.mjs`]: '',
 			[`${packagePath}/templates/plugin/pnpm-workspace.yaml`]: 'catalog: {}\n',
 			[`${packagePath}/tsconfig.json`]: '{}',
-			[`${packagePath}/tsdown.config.ts`]: 'export default {}\n',
 			[`${packagePath}/vite.config.ts`]: 'export default {}\n',
 			[`${packagePath}/bin/pluxel.mjs`]: await readFile(pluxelBin, 'utf8'),
 			[`${packagePath}/bin/build-state.mjs`]: await readFile(
@@ -201,14 +200,14 @@ describe('pluxel bin launcher', () => {
 			].join('\n'),
 		})
 
-		const result = await runNode([await releaseBin(), 'build'], root)
+		const result = await runNode([await releaseBin(), 'lint'], root)
 		const payload = JSON.parse(result.stdout) as { argv: string[]; cwd: string }
 
 		expect(result.stderr).toBe('')
 		expect(result.code).toBe(0)
 		expect(payload.cwd).toBe(root)
 		expect(payload.argv[0]).toContain('node_modules/@pluxel/cli/bin/pluxel.mjs')
-		expect(payload.argv.slice(1)).toEqual(['build'])
+		expect(payload.argv.slice(1)).toEqual(['lint'])
 	})
 
 	it('uses the calling CLI for source bootstrap even when an installed local CLI is incomplete', async () => {

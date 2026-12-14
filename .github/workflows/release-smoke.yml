@@ -63,7 +63,7 @@ jobs:
           run_smoke=false
           for path in "${changed[@]}"; do
             case "$path" in
-              packages/*/package.json|scripts/pack*.mjs|packages/cli/templates/*|packages/create/template/*|.github/workflows/release-smoke.yml)
+              packages/*/package.json|packages/*/vite.config.ts|packages/cli/templates/*|packages/create/template/*|.github/workflows/release-smoke.yml)
                 run_smoke=true
                 break
                 ;;

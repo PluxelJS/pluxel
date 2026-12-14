@@ -69,7 +69,7 @@ export default defineHostApplication(async (startup) => ({
 	{
 		title: '开发与热更新',
 		file: 'vite.config.ts',
-		code: `import { defineConfig } from 'vite'
+		code: `import { defineConfig } from 'vite-plus'
 import { vitePreset } from '@pluxel/services/vite'
 
 export default defineConfig({
@@ -80,13 +80,17 @@ export default defineConfig({
 	},
 	{
 		title: '生产构建',
-		file: 'tsdown.config.ts',
-		code: `import { defineConfig } from 'vite-plus/pack'
-import { pluxelApplication } from '@pluxel/rolldown'
+		file: 'vite.config.ts',
+		code: `import { defineConfig } from 'vite-plus'
+import { pluxelApplication } from '@pluxel/rolldown/config'
 
 export default defineConfig({
-  entry: './src/app.ts',
-  plugins: [pluxelApplication()],
+  pack: {
+    entry: './src/app.ts',
+    plugins: [pluxelApplication({
+      delivery: 'standalone',
+    })],
+  },
 })`,
 	},
 ]
@@ -191,7 +195,7 @@ export default function HomePage() {
 					</div>
 					<div className="pluxel-host-cards">
 						{toolchain.map((item) => (
-							<Link key={item.file} href="/docs/host/configuration" className="pluxel-doc-card">
+							<Link key={item.title} href="/docs/host/configuration" className="pluxel-doc-card">
 								<span className="pluxel-card-meta">{item.file}</span>
 								<h3>{item.title}</h3>
 								<pre className="pluxel-host-code">

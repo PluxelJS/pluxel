@@ -42,7 +42,6 @@ export function cliSourceFingerprint(packageRoot) {
 		'../../tsconfig.json',
 	])
 		add(path)
-	for (const path of ['package.json', 'tsdown.config.ts', 'vite.config.ts', 'tsconfig.json'])
-		add(path)
+	for (const path of ['package.json', 'vite.config.ts', 'tsconfig.json']) add(path)
 	return hash.digest('hex')
 }

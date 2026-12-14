@@ -9,7 +9,7 @@ describe('tsdown application plugin options and lint configuration', () => {
 	it('preserves ordinary plugin order and native output preferences while installing the freezer once', async () => {
 		const before = { name: 'external-before' }
 		const after = { name: 'external-after' }
-		const plugin = pluxelApplication({ variant: 'headless' })
+		const plugin = pluxelApplication({ delivery: 'standalone', variant: 'headless' })
 		const config: UserConfig = {
 			entry: './app.ts',
 			outDir: 'release',
@@ -37,11 +37,14 @@ describe('tsdown application plugin options and lint configuration', () => {
 		).toHaveLength(1)
 	})
 
-	it('rejects ambiguous application entries before running build hooks', async () => {
-		expect(() => Reflect.apply(pluxelApplication, undefined, [{ launcher: 'node' }])).toThrow(
-			'unsupported launcher',
+	it('rejects ambiguous application entries, missing delivery, and deprecated tsdown keys', async () => {
+		expect(() => Reflect.apply(pluxelApplication, undefined, [{}])).toThrow(
+			'delivery is required and must be standalone or modules',
 		)
-		const plugin = pluxelApplication()
+		expect(() =>
+			Reflect.apply(pluxelApplication, undefined, [{ delivery: 'standalone', launcher: 'node' }]),
+		).toThrow('unsupported launcher')
+		const plugin = pluxelApplication({ delivery: 'standalone' })
 		await expect(plugin.tsdownConfig!({ entry: ['one.ts', 'two.ts'] }, {})).rejects.toThrow(
 			'exactly one application module',
 		)
@@ -51,20 +54,25 @@ describe('tsdown application plugin options and lint configuration', () => {
 		await expect(plugin.tsdownConfig!({ entry: './app.ts', format: 'cjs' }, {})).rejects.toThrow(
 			'esm format',
 		)
+		await expect(
+			plugin.tsdownConfig!({ entry: './app.ts', external: ['foo'] } as UserConfig, {}),
+		).rejects.toThrow('deprecated tsdown option `external`')
 	})
 
 	it('rejects a separate database driver selection at build time', () => {
 		expect(() =>
-			Reflect.apply(pluxelApplication, undefined, [{ managedDatabaseDrivers: [] }]),
+			Reflect.apply(pluxelApplication, undefined, [
+				{ delivery: 'standalone', managedDatabaseDrivers: [] },
+			]),
 		).toThrow('unsupported managedDatabaseDrivers')
 	})
 
 	it.each([{ correctness: false }, { unknown: false }])(
 		'rejects invalid lint groups in the tsdown plugin options',
 		(lint) => {
-			expect(() => Reflect.apply(pluxelApplication, undefined, [{ lint }])).toThrow(
-				/correctness|unknown lint group/,
-			)
+			expect(() =>
+				Reflect.apply(pluxelApplication, undefined, [{ delivery: 'standalone', lint }]),
+			).toThrow(/correctness|unknown lint group/)
 		},
 	)
 

@@ -1,22 +1,22 @@
 import type { TsdownPlugin, UserConfig } from 'vite-plus/pack'
 import type { CommandSdkOptions } from '../commands/sdk'
-import { resolveLintGroups, type PluxelLintGroups } from '../lint/rule-set'
+import type { PluxelLintGroups } from '../lint/lint-groups'
 import { resolveTsconfigDecoratorOptions } from '../typescript/tsconfig'
 import { applyCompilerInputOptions } from './input-options'
 import { createModulesApplicationConfig } from './modules'
+import { assertNoDeprecatedTsdownKeys } from './package'
 import { replacePlugin } from './plugins'
-import {
-	createStaticApplicationConfig,
-	resolveResidualDependencies,
-	type StaticApplicationBuildOptions,
-} from './standalone'
+import type { StaticApplicationResidualDependencies } from './residual-deps'
+import { createStaticApplicationConfig } from './standalone'
 
 export type PluxelApplicationOptions =
-	| (Pick<
-			StaticApplicationBuildOptions,
-			'variant' | 'residualDependencies' | 'commandSdk' | 'lint'
-	  > &
-			Readonly<{ delivery?: 'standalone' }>)
+	| Readonly<{
+			delivery: 'standalone'
+			variant?: 'headless' | 'workbench'
+			residualDependencies?: StaticApplicationResidualDependencies
+			commandSdk?: CommandSdkOptions
+			lint?: PluxelLintGroups
+	  }>
 	| Readonly<{
 			delivery: 'modules'
 			variant?: 'headless' | 'workbench'
@@ -25,89 +25,63 @@ export type PluxelApplicationOptions =
 			residualDependencies?: never
 	  }>
 
-/** Build one declarative application with standalone or modules delivery. */
-export function pluxelApplication(options: PluxelApplicationOptions = {}): TsdownPlugin {
+/** Apply the full Pluxel application pipeline in-place inside `tsdownConfig`. */
+export async function applyPluxelApplication(
+	selfPlugin: TsdownPlugin,
+	config: UserConfig,
+	options: PluxelApplicationOptions,
+): Promise<UserConfig> {
+	assertNoDeprecatedTsdownKeys(config, '[pluxel:application]')
+	if (config.platform !== undefined && config.platform !== 'node')
+		throw new TypeError('[pluxel:application] application deployment requires the node platform')
 	if (
-		options.delivery !== undefined &&
-		options.delivery !== 'standalone' &&
-		options.delivery !== 'modules'
+		config.format !== undefined &&
+		config.format !== 'esm' &&
+		!(Array.isArray(config.format) && config.format.length === 1 && config.format[0] === 'esm')
 	)
-		throw new TypeError('[pluxel:application] delivery must be standalone or modules')
-	for (const key of Object.keys(options))
-		if (!['delivery', 'variant', 'residualDependencies', 'commandSdk', 'lint'].includes(key))
-			throw new TypeError(`[pluxel:application] unsupported ${key}`)
-	if (
-		options.variant !== undefined &&
-		options.variant !== 'headless' &&
-		options.variant !== 'workbench'
+		throw new TypeError('[pluxel:application] application deployment requires esm format')
+	const tsconfigDecorators = await resolveTsconfigDecoratorOptions(
+		config.cwd ?? process.cwd(),
+		config.tsconfig,
 	)
-		throw new TypeError('[pluxel:application] variant must be headless or workbench')
-	if (options.delivery === 'modules' && Object.hasOwn(options, 'residualDependencies'))
-		throw new TypeError(
-			'[pluxel:application] modules includes standalone-only residualDependencies',
-		)
-	const lint = resolveLintGroups({ lint: options.lint })
-	options =
-		options.delivery === 'modules' || options.residualDependencies === undefined
-			? Object.freeze({ ...options, lint })
-			: Object.freeze({
+	const preset =
+		options.delivery === 'modules'
+			? await createModulesApplicationConfig({
 					...options,
-					lint,
-					residualDependencies: Object.freeze(
-						resolveResidualDependencies(options.residualDependencies),
-					),
+					entry: applicationEntry(config.entry),
+					cwd: config.cwd,
+					outDir: config.outDir,
+					minify: config.minify === undefined ? true : Boolean(config.minify),
+					sourcemap: Boolean(config.sourcemap),
+					tsconfigDecorators,
 				})
-	const plugin: TsdownPlugin = {
-		name: 'pluxel:application',
-		async tsdownConfig(config) {
-			if (config.platform !== undefined && config.platform !== 'node')
-				throw new TypeError(
-					'[pluxel:application] application deployment requires the node platform',
-				)
-			if (
-				config.format !== undefined &&
-				config.format !== 'esm' &&
-				!(Array.isArray(config.format) && config.format.length === 1 && config.format[0] === 'esm')
-			)
-				throw new TypeError('[pluxel:application] application deployment requires esm format')
-			const tsconfigDecorators = await resolveTsconfigDecoratorOptions(
-				config.cwd ?? process.cwd(),
-				config.tsconfig,
-			)
-			const preset =
-				options.delivery === 'modules'
-					? await createModulesApplicationConfig({
-							...options,
-							entry: applicationEntry(config.entry),
-							cwd: config.cwd,
-							outDir: config.outDir,
-							minify: config.minify === undefined ? true : Boolean(config.minify),
-							sourcemap: Boolean(config.sourcemap),
-							tsconfigDecorators,
-						})
-					: createStaticApplicationConfig({
-							...options,
-							entry: applicationEntry(config.entry),
-							cwd: config.cwd,
-							outDir: config.outDir,
-							minify: config.minify === undefined ? true : Boolean(config.minify),
-							sourcemap: Boolean(config.sourcemap),
-							tsconfigDecorators,
-						})
-			const { inputOptions, plugins, ...build } = preset
-			// tsdown appends the original plugin list when a hook returns plugins.
-			config.plugins = await replacePlugin(config.plugins, plugin, plugins)
-			config.inputOptions = applyCompilerInputOptions(config.inputOptions, inputOptions)
-			return {
-				...build,
-				minify: config.minify ?? build.minify,
-				sourcemap: config.sourcemap ?? build.sourcemap,
-				clean: config.clean ?? build.clean,
-				outputOptions: config.outputOptions ?? build.outputOptions,
-			}
-		},
+			: createStaticApplicationConfig({
+					...options,
+					entry: applicationEntry(config.entry),
+					cwd: config.cwd,
+					outDir: config.outDir,
+					minify: config.minify === undefined ? true : Boolean(config.minify),
+					sourcemap: Boolean(config.sourcemap),
+					tsconfigDecorators,
+				})
+	const { inputOptions, plugins, hooks: presetHooks, ...build } = preset
+	// tsdown appends the original plugin list when a hook returns plugins.
+	config.plugins = await replacePlugin(config.plugins, selfPlugin, plugins)
+	config.inputOptions = applyCompilerInputOptions(config.inputOptions, inputOptions)
+	const userHooks = config.hooks
+	config.hooks = async (hooks) => {
+		if (typeof userHooks === 'function') await userHooks(hooks)
+		else if (userHooks) hooks.addHooks(userHooks)
+		if (typeof presetHooks === 'function') await presetHooks(hooks)
+		else if (presetHooks) hooks.addHooks(presetHooks)
 	}
-	return plugin
+	return {
+		...build,
+		minify: config.minify ?? build.minify,
+		sourcemap: config.sourcemap ?? build.sourcemap,
+		clean: config.clean ?? build.clean,
+		outputOptions: config.outputOptions ?? build.outputOptions,
+	}
 }
 
 function applicationEntry(entry: UserConfig['entry']): string {

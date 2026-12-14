@@ -1,7 +1,12 @@
-import { repositoryTasks } from '../../scripts/vite-tasks'
 import { defineConfig, lazyPlugins } from 'vite-plus'
+import { pluxelApplication } from '../../packages/rolldown/src/config/index.ts'
+import { repositoryTasks } from '../../scripts/vite-tasks'
 
 export default defineConfig({
+	pack: {
+		entry: './src/app.ts',
+		plugins: [pluxelApplication({ delivery: 'modules' })],
+	},
 	run: {
 		tasks: {
 			'prepare-dev': {
@@ -18,7 +23,7 @@ export default defineConfig({
 					cache: { output: ['src/showcase/report-card-css.ts'] },
 				},
 				compile: {
-					command: 'node ../../scripts/pack.mjs',
+					command: 'vp pack',
 					dependsOn: ['prepare-dev'],
 				},
 				'check-tests': {
@@ -36,27 +41,12 @@ export default defineConfig({
 		},
 	},
 	appType: 'spa',
+	server: { port: 3310 },
 	ssr: { noExternal: ['@opentelemetry/resources'] },
 	plugins: lazyPlugins(async () => {
-		const { resolveHostEnv } = (await import(
-			import.meta.resolve('@pluxel/host/environment')
-		)) as typeof import('@pluxel/host/environment')
 		const { vitePreset } = (await import(
 			import.meta.resolve('@pluxel/services/vite')
 		)) as typeof import('@pluxel/services/vite')
-		const environment = resolveHostEnv({ ...process.env })
-		return [
-			{
-				name: 'pluxel-plugin-host-listener',
-				config: () => ({
-					server: {
-						host: environment.hostBind ?? '127.0.0.1',
-						port: environment.hostPort ?? 3310,
-						strictPort: environment.hostPort !== undefined,
-					},
-				}),
-			},
-			vitePreset({ entry: './src/app.ts', scripts: true }),
-		]
+		return [vitePreset({ entry: './src/app.ts', scripts: true })]
 	}),
 })

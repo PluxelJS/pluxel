@@ -11,7 +11,7 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 - **查阅项目离线文档**：`pluxel docs [path]`
 - **生成新插件包**：`pluxel new --name @scope/plugin [dir]`
 - **插件声明与 peer 检查**　`pluxel lint [--workspace] [--root <目录>] [--fix]`。[检查与修复](./plugin-package.md#检查与修复)
-- **构建插件包**：`pluxel build`
+- **构建插件包与应用**：在包目录执行 `vp pack`（配合 `vite.config.ts` 中的 `pack` 配置与 `pluginPackage()` / `pluxelApplication()`）
 - **准备词条与生成类型**　`pluxel i18n [--root <package>]`。 [插件国际化](../plugin-development/i18n.md)
 - **数据库迁移维护**：`pluxel database generate/check/rebase`（见 [数据库开发](../plugin-development/database.md)）
 - **应用发行物打包与校验**：`pluxel distribution create/inspect/verify`
@@ -38,8 +38,8 @@ Pluxel CLI（`@pluxel/cli`）是贯穿工作区初始化、代码生成、构建
 
 ## 构建与打包
 
-- **独立插件构建**：在插件子包目录执行 `pluxel build`。工具链会自动调用 `@pluxel/rolldown` 提取依赖元数据清单（Metadata）、执行 TypeScript 编译并生成符合 ESM 规范的交付产物。
-- **宿主应用构建**：宿主工程在 `tsdown.config.ts` 中配置 `pluxelApplication()` 插件，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物。
+- **独立插件构建**：在插件子包的 `vite.config.ts#pack` 中显式声明 `entry` 并挂载 `@pluxel/rolldown/config` 的 `pluginPackage()`，执行 `vp pack`（或 `vp run build`）。工具链会自动提取依赖元数据清单（Metadata）、校验目标平台并生成符合 ESM 规范的交付产物与控制材料。
+- **宿主应用构建**：宿主工程在 `host/vite.config.ts#pack` 中配置 `pluxelApplication({ delivery })`，将前端静态资产、服务端 Node 模块与依赖打包为生产发行物，并在打包收尾阶段自动生成确定性的 `pluxel-distribution.json`。
 
 <span id="自定义本地-plugin-模板"></span>
 

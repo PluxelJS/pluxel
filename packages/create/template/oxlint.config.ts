@@ -1,3 +1,3 @@
-import { definePluxelOxlintConfig } from '@pluxel/rolldown/workspace/starter'
+import { pluxelOxlintConfig } from '@pluxel/rolldown/config'
 
-export default definePluxelOxlintConfig()
+export default pluxelOxlintConfig()

@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { resolve } from 'pathe'
 import { i18nVitePlugin } from '@pluxel/rolldown/internal/i18n'
-import { PLUXEL_UI_DEDUPE_PACKAGES } from '@pluxel/rolldown/workspace/vite'
+import { PLUXEL_UI_DEDUPE_PACKAGES } from './shell/ui-vite-config'
 import { definePluxelVitestConfig } from '@pluxel/test/vitest'
 import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config'
 

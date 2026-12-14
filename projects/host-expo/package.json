@@ -27,7 +27,7 @@
 		}
 	},
 	"scripts": {
-		"build:plugin": "pluxel build && node scripts/package-plugin.mjs",
+		"build:plugin": "vp pack && node scripts/package-plugin.mjs",
 		"start": "expo start --go",
 		"build:android": "vp run prebuild:android && cd android && ./gradlew :app:assembleRelease",
 		"typecheck": "tsc --noEmit",
@@ -37,7 +37,6 @@
 	"dependencies": {
 		"@pluxel-example/host-targets-plugins": "link:../host-targets/plugins",
 		"@pluxel/agent-sdk": "link:../../packages/agent-sdk",
-		"@pluxel/core": "link:../../packages/core",
 		"expo": "~58.0.26",
 		"expo-crypto": "~58.0.8",
 		"expo-file-system": "~58.0.14",
@@ -48,6 +47,7 @@
 	"devDependencies": {
 		"@babel/plugin-transform-explicit-resource-management": "^7.29.15",
 		"@pluxel/cli": "link:../../packages/cli",
+		"@pluxel/core": "link:../../packages/core",
 		"@pluxel/host": "link:../../packages/host",
 		"@pluxel/rolldown": "link:../../packages/rolldown",
 		"@types/react": "~19.3.0",
@@ -56,6 +56,7 @@
 		"typescript": "~6.0.3"
 	},
 	"peerDependencies": {
+		"@pluxel/core": "^1.1.0",
 		"@pluxel/host": "^1.1.0"
 	},
 	"packageManager": "pnpm@11.28.10",

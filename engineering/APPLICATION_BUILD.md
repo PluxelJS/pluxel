@@ -2,7 +2,7 @@
 
 应用 preset 决定包边界、runtime closure 与最终部署目录。Plugin 声明由 [Toolchain](TOOLCHAIN.md)分析，独立 browser/Node 制品由 [Artifact Build](ARTIFACT_BUILD.md)生成，完整性和签名由 [Distribution](DISTRIBUTION.md)维护。
 
-构建宿主为 `vite-plus/pack` 的 tsdown API，pluxelApplication() 保持 tsdownConfig hook。`tsdown.config.ts` 拥有选项。配置可从 `vite.config.ts.pack` 引用。依赖框架产物的配置由 Vite Task 在前置完成后通过 `scripts/pack.mjs` 使用 tsx 加载，保留相对 TypeScript 导入的解析。
+构建宿主为 Vite+ 内建 `vp pack`（`vite.config.ts#pack`）。`@pluxel/rolldown/config` 提供的 `pluxelApplication()` 是原生懒加载 tsdown 插件：仅在 `vp pack` 执行其 `tsdownConfig` 钩子时才动态加载 `@pluxel/rolldown/internal/pack-runtime`，因此在 `vp run`/`vp lint`/`vp fmt` 加载全仓 `vite.config.ts` 时保持纯 Node 零编译栈开销。
 
 同次编译生成 control/ 声明、闭包和配置源码。modules metadata 与 standalone bootstrap 分别绑定所属材料，运行端不安装源码编译器；规则见 [Plugin Control](PLUGIN_CONTROL.md)。
 
@@ -10,7 +10,7 @@
 
 ## 交付选择与 modules
 
-pluxelApplication({ delivery }) 默认 standalone；modules 保留真实包边界和目录来源。delivery 与 headless/workbench variant 独立，创建插件时校验并复制选项，后续修改原对象不影响异步构建。residualDependencies 只用于 standalone；生产启动由应用 launch 选择。
+pluxelApplication({ delivery }) 要求显式指定 `delivery: 'standalone' | 'modules'`；modules 保留真实包边界和目录来源。delivery 与 headless/workbench variant 独立，创建插件时校验并复制选项，后续修改原对象不影响异步构建。residualDependencies 只用于 standalone；生产启动由应用 launch 选择。
 
 modules 复用共享 pipeline，不执行工厂。相对模块和 `package.json`#imports 指向的本地模块参与编译，外部 #imports/bare import 保持真实 package boundary，public source export 输出对应 ESM entry。app.mjs 默认导出应用工厂并保留 product/named exports，启动显式调用 `runHostApplication`。自定义 entryFileNames 需保持 .mjs；exports/server entry 来自真实 chunk。共享解析器读取应用的节点声明和绑定以生成环境模板，启动时以工厂计算的 `sources` 发现 Node ESM 入口。
 
@@ -60,7 +60,7 @@ Native source resolver 使用 Node registerHooks/createRequire；运行期安装
 
 `pluxel-deployment.json` 记录 server entry、catalog hash、target/variant、Workbench/Content 与 residual。bootstrap 注入 deployment root，运行期据此读制品，目录不由 cwd/workspace 推断。
 
-最终 assembly 调同一 distribution finalizer 生成确定性 `pluxel-distribution.json`；之后若再写 browser assets，显式运行 pluxel distribution create。inventory/DSSE/offline 验证见 [Distribution](DISTRIBUTION.md)。
+最终 assembly 在 tsdown `hooks['build:done']`（`pack.copy` 与用户 `build:done` 钩子之后）调同一 distribution finalizer 生成确定性 `pluxel-distribution.json`；若后续另有外部步骤向 `dist/` 写入资产，再显式运行 `pluxel distribution create`。inventory/DSSE/offline 验证见 [Distribution](DISTRIBUTION.md)。
 
 | 制品           | 发行目录                                                                       |
 | -------------- | ------------------------------------------------------------------------------ |

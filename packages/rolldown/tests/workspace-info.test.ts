@@ -1,20 +1,21 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
-import { definePluxelPluginPack, pluginPackage } from '@pluxel/rolldown'
-import { crawlAbsoluteFiles } from '@pluxel/rolldown/workspace/fs'
-import { loadWorkspaceInfo } from '@pluxel/rolldown/workspace/info'
 import {
-	definePluxelOxlintConfig,
-	definePluxelPackageConfig,
-	definePluxelPluginConfig,
-	definePluxelStandalonePluginConfig,
-	definePluxelWorkspaceConfig,
-	PLUXEL_DEPENDENCY_BUILDS,
+	checkPluxelWorkspace,
 	PLUXEL_TASK_UNTRACKED_ENV,
-} from '@pluxel/rolldown/workspace/starter'
+	pluxelHostTasks,
+	pluxelMemberTasks,
+	pluxelOxlintConfig,
+	pluxelStandalonePluginTasks,
+	pluxelTaskCache,
+	pluxelWorkspaceCompileTasks,
+	pluxelWorkspaceTasks,
+	pluxelWorkspaceTestTasks,
+} from '@pluxel/rolldown/config'
+import { crawlAbsoluteFiles, loadWorkspaceInfo } from '@pluxel/rolldown/internal/workspace'
+import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
 
 const roots: string[] = []
 async function fixture() {
@@ -107,91 +108,71 @@ describe('workspace member discovery', () => {
 	})
 })
 
-describe('shared workspace and plugin presets', () => {
-	it('leaves dts to package.json inference by default, attaches pluginPackage, and preserves native overrides in definePluxelPluginPack', () => {
-		const defaults = definePluxelPluginPack({ entry: { index: 'src/index.ts' } })
-		expect(defaults).toMatchObject({
-			tsconfig: './tsconfig.json',
-			entry: { index: 'src/index.ts' },
-			format: ['esm'],
-			sourcemap: false,
-			clean: true,
-			minify: true,
-			treeshake: true,
+describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', () => {
+	it('builds deterministic cache exclusions including parent directories and { auto: false }', () => {
+		const cache = pluxelTaskCache({
+			output: ['web/dist/**'],
+			input: ['custom/**'],
 		})
-		expect(defaults.dts).toBeUndefined()
-		expect(Array.isArray(defaults.plugins)).toBe(true)
-		expect((defaults.plugins as Array<{ name?: string }>).map((p) => p.name)).toEqual([
-			'pluxel:plugin-package',
-		])
+		expect(cache.input).toEqual(
+			expect.arrayContaining([
+				{ auto: true },
+				'!web/dist/**',
+				'!web',
+				'!web/dist',
+				'custom/**',
+				{ pattern: '!**/.pluxel/plugin-artifacts/**', base: 'workspace' },
+				{ pattern: '!**/.pluxel/plugin-artifacts', base: 'workspace' },
+				{ pattern: '!**/node_modules/.vite/**', base: 'workspace' },
+				{ pattern: '!**/node_modules/.vite', base: 'workspace' },
+			]),
+		)
+		expect(cache.untrackedEnv).toEqual(expect.arrayContaining([...PLUXEL_TASK_UNTRACKED_ENV]))
 
-		const customPlugin = { name: 'custom:test' }
-		const withCustom = definePluxelPluginPack({
-			dts: false,
-			sourcemap: true,
-			plugins: [customPlugin],
-			pluxel: { workbench: false },
+		const explicitOnly = pluxelTaskCache({
+			output: ['dist/**'],
+			input: [{ auto: false }, 'src/**'],
 		})
-		expect(withCustom).toMatchObject({
-			dts: false,
-			sourcemap: true,
-		})
-		expect(withCustom).not.toHaveProperty('pluxel')
-		expect(Array.isArray(withCustom.plugins)).toBe(true)
-		expect((withCustom.plugins as unknown[]).flat()).toHaveLength(2)
-
-		const explicitPkg = pluginPackage({ workbench: false })
-		const withExplicit = definePluxelPluginPack({ plugins: [explicitPkg, customPlugin] })
-		expect(withExplicit.plugins).toEqual([explicitPkg, customPlugin])
-
-		expect(() =>
-			definePluxelPluginPack({ plugins: [explicitPkg], pluxel: { workbench: false } }),
-		).toThrow(/Cannot combine `pluxel` preset options with an explicit `pluginPackage\(\)`/)
+		expect(explicitOnly.input).not.toContainEqual({ auto: true })
+		expect(explicitOnly.input).not.toContain('!dist/**')
+		expect(explicitOnly.input).toContain('src/**')
 	})
 
-	it('provides canonical workspace, plugin, package, standalone, and oxlint presets', async () => {
-		const pluginCfg = definePluxelPluginConfig({
-			pluxel: { testPrerequisites: ['api:check'] },
-			run: {
-				tasks: {
-					'api:check': { command: 'node check.mjs', cache: false },
-				},
-			},
-		})
-		expect(pluginCfg).not.toHaveProperty('pluxel')
-		const pluginTasks = pluginCfg.run?.tasks as Record<
-			string,
-			{
-				command?: string | string[]
-				dependsOn?: unknown[]
-				cache?: { input?: unknown[]; untrackedEnv?: unknown[] }
-			}
-		>
-		expect(pluginTasks['check-tests']?.dependsOn).not.toContain('compile')
-		expect(pluginTasks['check-tests']?.dependsOn).toContain('api:check')
-		expect(pluginTasks['check-tests']?.cache?.untrackedEnv).toEqual(
-			expect.arrayContaining([...PLUXEL_TASK_UNTRACKED_ENV]),
+	it('builds member, host, standalone, workspace tasks and oxlint baseline cleanly', async () => {
+		const memberTasks = pluxelMemberTasks({ testPrerequisites: ['api:check'] })
+		expect(memberTasks.compile?.command).toBe('vp pack')
+		expect(memberTasks.compile?.cache).toMatchObject({ output: ['dist/**'] })
+		expect(memberTasks['check-tests']?.dependsOn).not.toContain('compile')
+		expect(memberTasks['check-tests']?.dependsOn).toContain('api:check')
+		expect((memberTasks['check-tests']?.cache as { input?: unknown[] })?.input).toEqual(
+			expect.arrayContaining(['!dist/**', '!dist']),
 		)
-		expect(pluginTasks.compile?.dependsOn).toEqual(PLUXEL_DEPENDENCY_BUILDS)
-		expect(pluginTasks.compile?.cache?.input).toEqual(
-			expect.arrayContaining(['!dist/**', '!web/dist/**']),
+		expect((memberTasks['check-types']?.cache as { input?: unknown[] })?.input).toEqual(
+			expect.arrayContaining(['!dist/**', '!dist']),
 		)
-		expect(pluginTasks['api:check']?.command).toBe('node check.mjs')
 
-		const pkgCfg = definePluxelPackageConfig({
-			pack: { entry: ['src/index.ts'], format: ['esm'] },
-		})
-		expect(pkgCfg).not.toHaveProperty('pluxel')
-		const pkgTasks = pkgCfg.run?.tasks as Record<
-			string,
-			{ command?: string | string[]; cache?: { output?: unknown[] } }
-		>
-		expect(pkgTasks.compile?.command).toBe('vp pack')
-		expect(pkgTasks.compile?.cache?.output).toEqual(['dist/**'])
+		const hostTasks = pluxelHostTasks({ web: true, i18n: true })
+		expect(hostTasks['prepare-i18n']?.command).toBe('pluxel i18n')
+		expect(hostTasks['compile-web']?.command).toBe('vp build --config vite.config.ts')
+		expect(hostTasks.compile?.command).toBe('vp pack')
+		expect(hostTasks.compile?.dependsOn).toContain('prepare-i18n')
+		expect(hostTasks.compile?.dependsOn).toContain('compile-web')
+		expect(hostTasks['compile-server']).toBeUndefined()
+
+		const standalone = pluxelStandalonePluginTasks()
+		expect(standalone.compile?.command).toBe('vp pack')
+		expect(standalone['check-tests']?.dependsOn).toBeUndefined()
+		expect((standalone['check-tests']?.cache as { input?: unknown[] })?.input).toEqual(
+			expect.arrayContaining(['!dist/**', '!dist']),
+		)
+		expect(standalone['check-workspace']?.dependsOn).toEqual(['governance:check', 'compile'])
+		expect(standalone['fix-workspace']?.command).toBe('pluxel lint --fix && vp check --fix')
+		expect(standalone['verify:checks']?.dependsOn).toEqual(['compile'])
 
 		const workspaceRoot = await fixture()
 		await mkdir(join(workspaceRoot, 'host'), { recursive: true })
 		await mkdir(join(workspaceRoot, 'packages/domain'), { recursive: true })
+		await mkdir(join(workspaceRoot, 'packages/custom-build'), { recursive: true })
 		await mkdir(join(workspaceRoot, 'plugins/alpha/project.inlang'), { recursive: true })
 		await mkdir(join(workspaceRoot, 'scripts'), { recursive: true })
 		await writeFile(
@@ -210,6 +191,13 @@ describe('shared workspace and plugin presets', () => {
 			}),
 		)
 		await writeFile(
+			join(workspaceRoot, 'packages/custom-build/package.json'),
+			JSON.stringify({
+				name: '@demo/custom-build',
+				scripts: { build: 'node build.mjs', test: 'node test.mjs' },
+			}),
+		)
+		await writeFile(
 			join(workspaceRoot, 'plugins/alpha/package.json'),
 			JSON.stringify({
 				name: '@demo/alpha',
@@ -219,21 +207,25 @@ describe('shared workspace and plugin presets', () => {
 		await writeFile(join(workspaceRoot, 'plugins/alpha/project.inlang/settings.json'), '{}')
 		await writeFile(join(workspaceRoot, 'scripts/check-workspace-governance.mjs'), '')
 
-		const workspaceCfg = await definePluxelWorkspaceConfig({
-			pluxel: {
-				root: workspaceRoot,
-				host: '@demo/host',
-				extraBuildTasks: ['@demo/domain#compile'],
-			},
+		expect(await pluxelWorkspaceCompileTasks(workspaceRoot, { exclude: ['@demo/host'] })).toEqual([
+			'@demo/custom-build#build',
+			'@demo/domain#compile',
+			'@demo/alpha#compile',
+		])
+		expect(await pluxelWorkspaceTestTasks(workspaceRoot)).toEqual([
+			'@demo/custom-build#test',
+			'@demo/domain#check-tests',
+			'@demo/alpha#check-tests',
+		])
+
+		const wsTasks = await pluxelWorkspaceTasks({
+			root: workspaceRoot,
+			host: '@demo/host',
+			extraBuildTasks: ['@demo/domain#compile'],
 		})
-		expect(workspaceCfg).not.toHaveProperty('pluxel')
-		expect(workspaceCfg.lint?.options).toMatchObject({ typeAware: true, typeCheck: true })
-		const wsTasks = workspaceCfg.run?.tasks as Record<
-			string,
-			{ command?: string | string[]; dependsOn?: unknown[] }
-		>
 		expect(wsTasks['verify:prep']?.dependsOn).toEqual([
 			'@demo/alpha#prepare-i18n',
+			'@demo/custom-build#build',
 			'@demo/domain#compile',
 			'@demo/alpha#compile',
 		])
@@ -241,70 +233,155 @@ describe('shared workspace and plugin presets', () => {
 			'@demo/host#compile',
 			'@demo/domain#compile',
 		])
-		expect(wsTasks['workspace:test']?.dependsOn).toEqual([
-			'@demo/domain#check-tests',
-			'@demo/alpha#check-tests',
-		])
 		expect(wsTasks['governance:check']?.command).toBe(
 			'pluxel workspace doctor && node scripts/check-workspace-governance.mjs',
 		)
-		expect(wsTasks['verify:checks']?.dependsOn).toEqual(['verify:prep', 'verify:lint-applications'])
-		expect(wsTasks['check-workspace']?.dependsOn).toEqual([
-			'governance:check',
-			'verify:prep',
-			'verify:lint-applications',
-		])
 		expect(wsTasks['fix-workspace']?.dependsOn).toEqual(['@demo/alpha#prepare-i18n'])
 
-		const standalone = definePluxelStandalonePluginConfig()
-		expect(standalone.lint?.options).toMatchObject({ typeAware: true, typeCheck: true })
-		const standaloneTasks = standalone.run?.tasks as Record<
-			string,
-			{ command?: string | string[]; dependsOn?: unknown[] }
-		>
-		expect(standaloneTasks['check-tests']?.dependsOn).toBeUndefined()
-		expect(standaloneTasks['verify:checks']?.dependsOn).toEqual(['compile'])
-		expect(standaloneTasks['verify:checks']?.command).toBe(
-			'vp fmt --check && vp lint --type-aware --type-check',
-		)
-
-		const customizedStandalone = definePluxelStandalonePluginConfig({
-			pluxel: { i18n: true, testDependsOnSelfCompile: true },
-			staged: { '*.ts': 'vp fmt --write' },
-			run: {
-				tasks: {
-					'api:check': { command: 'node check.mjs', cache: false },
-				},
-			},
-		})
-		expect(customizedStandalone).not.toHaveProperty('pluxel')
-		expect(customizedStandalone.staged).toEqual({ '*.ts': 'vp fmt --write' })
-		const customizedTasks = customizedStandalone.run?.tasks as Record<
-			string,
-			{ command?: string | string[]; dependsOn?: unknown[] }
-		>
-		expect(customizedTasks['prepare-i18n']?.command).toBe('pluxel i18n')
-		expect(customizedTasks['check-tests']?.dependsOn).toEqual(['prepare-i18n', 'compile'])
-		expect(customizedTasks['api:check']?.command).toBe('node check.mjs')
-
-		const defaultLint = definePluxelOxlintConfig()
-		expect(defaultLint.options).toEqual({ typeAware: true, typeCheck: true })
-
-		const baseLint = { rules: { 'eslint/no-debugger': 'error' as const } }
-		const lint = definePluxelOxlintConfig({
-			extends: [baseLint],
-			options: { typeCheck: false },
-			globals: { CustomGlobal: 'readonly' },
-			settings: { react: { version: '19' } },
+		const lint = pluxelOxlintConfig({
 			ignorePatterns: ['custom/**'],
 			rules: { 'eslint/no-console': 'error' },
 		})
-		expect(lint.extends).toEqual([baseLint])
-		expect(lint.options).toEqual({ typeAware: true, typeCheck: false })
-		expect(lint.globals).toEqual({ CustomGlobal: 'readonly' })
-		expect(lint.settings).toEqual({ react: { version: '19' } })
-		expect(lint.ignorePatterns).toContain('custom/**')
-		expect(lint.rules?.['eslint/no-console']).toBe('error')
+		expect(lint.options).toEqual({ typeAware: true, typeCheck: true })
+		expect(lint.ignorePatterns).toEqual(expect.arrayContaining(['**/.pluxel/**', 'custom/**']))
+		expect(lint.rules?.['import/namespace']).toEqual(['error', { allowComputed: true }])
+		expect(lint.rules?.['typescript/no-unsafe-declaration-merging']).toBe('off')
+		expect(lint.rules?.['unicorn/throw-new-error']).toBe('off')
+		expect(lint.rules?.['jest/expect-expect']).toBe('off')
 		expect(lint.rules?.['react/rules-of-hooks']).toBe('error')
+		expect(lint.rules?.['react/set-state-in-effect']).toBe('off')
+		expect(lint.rules?.['eslint/no-console']).toBe('error')
+	})
+
+	it('validates cold-checkout vite.config imports, devDependencies, i18n consistency, and pack.plugins array shape in checkPluxelWorkspace', async () => {
+		const root = await fixture()
+		await mkdir(join(root, 'host/web'), { recursive: true })
+		await mkdir(join(root, 'packages/domain/src'), { recursive: true })
+		await mkdir(join(root, 'plugins/alpha/project.inlang'), { recursive: true })
+		await writeFile(join(root, 'pncat.config.ts'), 'export default {}\n')
+		await writeFile(
+			join(root, 'package.json'),
+			JSON.stringify({
+				name: 'demo-root',
+				private: true,
+				devDependencies: {
+					'@pluxel/cli': 'catalog:pluxel',
+					'@pluxel/rolldown': 'catalog:pluxel',
+					'vite-plus': 'catalog:tooling',
+				},
+			}),
+		)
+		await writeFile(
+			join(root, 'pnpm-workspace.yaml'),
+			[
+				'packages:',
+				'  - host',
+				'  - host/web',
+				'  - packages/*',
+				'  - plugins/*',
+				'catalogs:',
+				'  pluxel:',
+				'    "@pluxel/cli": 1.1.0',
+				'    "@pluxel/rolldown": 1.1.0',
+				'  tooling:',
+				'    vite-plus: 1.4.0',
+				'',
+			].join('\n'),
+		)
+		await writeFile(
+			join(root, 'host/package.json'),
+			JSON.stringify({
+				name: '@demo/host',
+				private: true,
+				devDependencies: {
+					'@pluxel/rolldown': 'catalog:pluxel',
+					'vite-plus': 'catalog:tooling',
+				},
+			}),
+		)
+		await writeFile(
+			join(root, 'host/web/package.json'),
+			JSON.stringify({ name: '@demo/web', private: true }),
+		)
+		await writeFile(
+			join(root, 'packages/domain/package.json'),
+			JSON.stringify({
+				name: '@demo/domain',
+				scripts: { build: 'vp run compile' },
+				devDependencies: {
+					'@pluxel/rolldown': 'catalog:pluxel',
+					'vite-plus': 'catalog:tooling',
+				},
+			}),
+		)
+		await writeFile(
+			join(root, 'plugins/alpha/package.json'),
+			JSON.stringify({
+				name: '@demo/alpha',
+				scripts: { build: 'vp run compile' },
+				devDependencies: {
+					'vite-plus': 'catalog:tooling',
+				},
+			}),
+		)
+		await writeFile(join(root, 'plugins/alpha/project.inlang/settings.json'), '{}')
+		await writeFile(
+			join(root, 'plugins/alpha/vite.config.ts'),
+			[
+				"import { defineConfig } from 'vite-plus'",
+				"import { pluginPackage, pluxelMemberTasks } from '@pluxel/rolldown/config'",
+				"import { something } from '@demo/domain'",
+				'void something',
+				'export default defineConfig({',
+				"\tpack: { entry: ['src/index.ts'], plugins: pluginPackage() },",
+				'\trun: { tasks: pluxelMemberTasks() },',
+				'})',
+				'',
+			].join('\n'),
+		)
+
+		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
+			/statically imports built workspace package @demo\/domain/,
+		)
+		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
+			/without declaring @pluxel\/rolldown in plugins\/alpha\/package\.json/,
+		)
+		await expect(checkPluxelWorkspace(root)).rejects.toThrow(/pack\.plugins must be an array/)
+		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
+			/does not declare i18n: true or a 'prepare-i18n' task/,
+		)
+
+		// Fix all four violations and re-verify.
+		await writeFile(
+			join(root, 'plugins/alpha/package.json'),
+			JSON.stringify({
+				name: '@demo/alpha',
+				scripts: { build: 'vp run compile' },
+				devDependencies: {
+					'@pluxel/rolldown': 'catalog:pluxel',
+					'vite-plus': 'catalog:tooling',
+				},
+			}),
+		)
+		await writeFile(
+			join(root, 'plugins/alpha/vite.config.ts'),
+			[
+				"import { defineConfig } from 'vite-plus'",
+				"import { pluginPackage, pluxelMemberTasks } from '@pluxel/rolldown/config'",
+				'export default defineConfig({',
+				"\tpack: { entry: ['src/index.ts'], plugins: [pluginPackage()] },",
+				'\trun: { tasks: pluxelMemberTasks({ i18n: true }) },',
+				'})',
+				'',
+			].join('\n'),
+		)
+		expect(await checkPluxelWorkspace(root)).toBe(5)
+	})
+
+	it('keeps built dist/config.mjs free of static heavy compiler imports', async () => {
+		const built = await readFile(new URL('../dist/config.mjs', import.meta.url), 'utf8')
+		expect(built).not.toMatch(
+			/from\s*["'](?:oxc-parser|oxc-resolver|typescript|nf3|rolldown|vite)["']/,
+		)
 	})
 })

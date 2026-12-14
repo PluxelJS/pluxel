@@ -145,23 +145,13 @@ async function verifyPluginLintPreflightAndFix(plugin: string): Promise<void> {
 	const previousOutput = join(plugin, 'dist/previous.txt')
 	await writeFile(previousOutput, 'previous build')
 
-	const directPreset = `
-import { pluginPackage } from '@pluxel/rolldown'
-import { build } from 'vite-plus/pack'
-import config from './tsdown.config.ts'
-const { bundles } = await build({ ...config, plugins: [config.plugins, pluginPackage()], config: false })
-for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
-`
-	const directBuild = ['exec', 'node', '--input-type=module', '-e', directPreset]
 	const missingMarker = /pluxel\/plugin-base-class-requires-plugin-registration/
-	await assert.rejects(runVpCapture(['exec', 'pluxel', 'build'], plugin), missingMarker)
-	await assert.rejects(runVpCapture(directBuild, plugin), missingMarker)
+	await assert.rejects(runVpCapture(['pack'], plugin), missingMarker)
 	assert.equal(await readFile(previousOutput, 'utf8'), 'previous build')
 	await runVp(['exec', 'pluxel', 'lint', '--fix'], plugin)
 	assert.match(await readFile(entry, 'utf8'), /^@Plugin\(\)/m)
 	await runVp(['run', 'check'], plugin)
-	await runVp(['exec', 'pluxel', 'build'], plugin)
-	await runVp(directBuild, plugin)
+	await runVp(['pack'], plugin)
 	await access(join(plugin, 'dist/index.mjs'))
 }
 

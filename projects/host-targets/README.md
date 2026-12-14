@@ -10,7 +10,7 @@ Node 的 Vite 入口用 `sources` 读取插件源码。浏览器和 workerd 在�
 
 ## 构建与验收
 
-- `vp run build` 先用 `pluxel build` 构建插件包，三个目标从同一发布入口加载编译后的 ESM。
+- `vp run build` 先用 `vp pack` 构建插件包，三个目标从同一发布入口加载编译后的 ESM。
 - `vp run preview` 用本地 workerd 预览 Cloudflare 制品并服务浏览器页面。
 - 构建后运行 `GREETING_NAME=Ada vp run start:node`，第一次调用返回 `Hello, Ada!` 和 `visits: 1`。浏览器构建从 `VITE_GREETING_NAME` 读取同一项配置，Cloudflare 从 `wrangler.jsonc` 的 `vars.GREETING_NAME` 读取。
 - `vp run test:smoke` 用插件 tarball 构建三个目标，从各端的部署输入传入名字，检查发布应用返回的问候和访问次数。Chromium Worker 和本地 workerd 还执行 Auth 的密码派生、TOTP 验证和一次性 Cookie 提交。开发模式另行检查热更新时计数是否保留，以及故障后的恢复。测试使用本机 Playwright Chromium，也可用 `PLAYWRIGHT_WS_ENDPOINT` 连接现有实例。[验收脚本](scripts/smoke.mjs)

@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import type { ProjectScriptsAttachment } from './console/attachment'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { resolveHostEnv } from '@pluxel/host/environment'
 import {
 	resolveHostApplication,
 	prepareHostApplication,
@@ -936,6 +937,13 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			profile = hostViteProfile(config.plugins ?? [])
 			if (profile === 'production' && enableScripts)
 				throw new TypeError('[host-vite] scripts is available only in development')
+			const hostEnv = resolveHostEnv(process.env)
+			return {
+				server: {
+					host: hostEnv.hostBind ?? config.server?.host ?? '127.0.0.1',
+					...(hostEnv.hostPort !== undefined ? { port: hostEnv.hostPort, strictPort: true } : {}),
+				},
+			}
 		},
 		apply: 'serve',
 		applyToEnvironment(environment) {

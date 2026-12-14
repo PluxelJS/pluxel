@@ -40,7 +40,7 @@ cargo run --locked --manifest-path native/Cargo.toml -- \
   "$app_dir/runtime" boot install dist/index.js "$digest" uninstall
 ```
 
-`build/runtime/` 包含引导代码、共享插件与 Core 的 ESM 入口。引导先安装 ZenFS 所需的英文 Intl 实现。外部插件与 Host 通过 `@pluxel/core` 和 `@pluxel/core/toolchain` 使用同一份 Core。Node 上的 `pluxel build` 为 TicketDesk 生成 `dist/index.js`。交付给设备的是 Rust 可执行文件、Host 发布目录和可选的插件制品。[打包入口](scripts/bundle.mjs) · [引导模块](src/bootstrap.ts)
+`build/runtime/` 包含引导代码、共享插件与 Core 的 ESM 入口。引导先安装 ZenFS 所需的英文 Intl 实现。外部插件与 Host 通过 `@pluxel/core` 和 `@pluxel/core/toolchain` 使用同一份 Core。Node 上的 `vp pack` 为 TicketDesk 生成 `dist/index.js`。交付给设备的是 Rust 可执行文件、Host 发布目录和可选的插件制品。[打包入口](scripts/bundle.mjs) · [引导模块](src/bootstrap.ts)
 
 本例只支持一个已知插件。Rust 对照预期 SHA-256 校验本地文件，将原始字节原子替换到应用目录的 `installed/ticket.mjs`。这个文件同时记录安装选择。每个新 VM 启动时按磁盘状态装配插件和 Rust 服务。只执行 `install FILE SHA256` 会保留选择，下次单独启动可继续使用；执行 `uninstall` 会删除文件并启动基础插件集。损坏的模块会让启动失败，仍可单独执行 `uninstall` 恢复。示例直接从本地可信产物计算摘要，采用外部发行源的应用应从受信发布信息取得预期值。
 

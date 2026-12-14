@@ -1,4 +1,3 @@
-import packConfig from './tsdown.config'
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
@@ -15,7 +14,29 @@ const baseTestDependsOn = [
 ]
 
 export default defineConfig({
-	pack: packConfig,
+	pack: {
+		exports: {
+			devExports: '@pluxel/source',
+		},
+		deps: {
+			neverBundle: ['@pluxel/core', '@pluxel/rolldown', '@pluxel/rolldown/*', 'vite', 'vite/*'],
+		},
+		entry: {
+			hmr: 'src/hmr.ts',
+			internal: 'src/internal.ts',
+			index: 'src/index.ts',
+			run: 'src/run.ts',
+		},
+		dts: {
+			// Generate declarations from production source only.
+			tsconfig: './tsconfig.build.json',
+		},
+		format: ['esm'],
+		sourcemap: true,
+		clean: true,
+		minify: true,
+		treeshake: true,
+	},
 	run: {
 		tasks: repositoryTasks({
 			'check-tests-unit': {

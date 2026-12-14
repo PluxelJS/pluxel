@@ -73,7 +73,7 @@ CI 先运行轻量的 `changes` 路径分类作业，再将 `workspace:ci` 按�
 
 各 shard 使用隔离的 `vp-task-v3-<scope>` 缓存键；`finish-ci` 总是上传 `ci-task-report-<scope>`，并在 `vp run --last-details` 显示 `0 cache misses` 时跳过重复保存 `vp-task` 缓存以避免无界膨胀。包内测试分层方面，`packages/host` 拆为 `unit`、`integration`（聚合为 `check-tests-node`）与 `browser`（`check-tests-browser`）；`packages/workbench` 在根 `vitest.config.ts` 统一为 4 个 project（`package`、`shell-node`、`shell-ui-unit`、`shell-ui-integration`）；`rolldown`、`services`、`host-vite` 按 `unit` / `integration`（以及 `rolldown` 的 `integration-workbench`）分 project 并以 `pool: 'forks'` 隔离状态。复现命令与报告位置见[工作区工具链](../docs/development/workspace-toolchain.md#github-actions)，任务边与缓存配置见[工作区任务图](CLI_WORKSPACES.md#工作区任务图)。
 
-独立发行包验收由 [`.github/workflows/release-smoke.yml`](../.github/workflows/release-smoke.yml) 承担：在 `main` 推送、每日定时、`workflow_dispatch`、PR 带有 `release-smoke` 标签或变更触及打包契约文件（`packages/*/package.json`、`scripts/pack*.mjs`、`packages/cli/templates/**`、`packages/create/template/**`）时触发。`pack-tarballs` 先一次性编译并运行 `scripts/pack-release-tarballs.mjs --out .release-tarballs` 上传 tarball 产物，随后 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行下载并通过 `PLUXEL_RELEASE_TARBALL_DIR` 复用同一批包，避免重复打包。
+独立发行包验收由 [`.github/workflows/release-smoke.yml`](../.github/workflows/release-smoke.yml) 承担：在 `main` 推送、每日定时、`workflow_dispatch`、PR 带有 `release-smoke` 标签或变更触及打包契约文件（`packages/*/package.json`、`packages/*/vite.config.ts`、`packages/cli/templates/**`、`packages/create/template/**`）时触发。`pack-tarballs` 先一次性编译并运行 `scripts/pack-release-tarballs.mjs --out .release-tarballs` 上传 tarball 产物，随后 `smoke-packages`、`smoke-delivery`、`smoke-templates` 三个作业并行下载并通过 `PLUXEL_RELEASE_TARBALL_DIR` 复用同一批包，避免重复打包。
 
 ### 缓存输入与输出
 

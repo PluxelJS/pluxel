@@ -1,14 +1,6 @@
 {
 	"extends": "../../tsconfig.json",
-	"include": [
-		"src",
-		"tests",
-		"examples",
-		"bench",
-		"tsdown.config.ts",
-		"vitest.bench.config.ts",
-		"vitest.config.ts"
-	],
+	"include": ["src", "tests", "examples", "bench", "vitest.bench.config.ts", "vitest.config.ts"],
 	"compilerOptions": {
 		"target": "ES2022",
 		"lib": ["ES2022", "DOM"],

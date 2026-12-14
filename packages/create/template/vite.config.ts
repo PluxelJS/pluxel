@@ -1,12 +1,16 @@
-import { definePluxelWorkspaceConfig } from '@pluxel/rolldown/workspace/starter'
+import { defineConfig } from 'vite-plus'
+import { pluxelWorkspaceTasks } from '@pluxel/rolldown/config'
 import fmt from './oxfmt.config'
 import lint from './oxlint.config'
 
-export default await definePluxelWorkspaceConfig({
+export default defineConfig({
 	fmt,
 	lint,
-	pluxel: {
-		root: import.meta.dirname,
-		host: '@example/host',
+	run: {
+		cache: { scripts: false, tasks: true },
+		tasks: await pluxelWorkspaceTasks({
+			root: import.meta.dirname,
+			host: '@example/host',
+		}),
 	},
 })

@@ -2,8 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { safeReadManifest } from '@pluxel/rolldown/workspace/fs'
-import { isWorkspaceMember } from '@pluxel/rolldown/workspace/info'
+import { isWorkspaceMember, safeReadManifest } from '@pluxel/rolldown/internal/workspace'
 
 // The project CLI uses these boundaries for installed executable lookup.
 const projectBoundaries = [

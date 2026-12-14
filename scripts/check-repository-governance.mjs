@@ -428,7 +428,7 @@ for (const { packageRoot, kind, manifest } of packageManifests) {
 }
 
 // Vite+ task discovery evaluates every workspace vite.config.ts before any compile task runs.
-// Reject static runtime imports of built workspace packages (directly or via relative files such as ./tsdown.config).
+// Reject static runtime imports of built workspace packages (directly or via relative config helpers).
 const builtWorkspaceNames = new Set(
 	repositoryPackages
 		.filter(({ kind, manifest }) => kind !== 'root' && typeof manifest.scripts?.build === 'string')

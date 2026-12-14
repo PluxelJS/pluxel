@@ -1,11 +1,71 @@
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
+import { lazyPackPlugins } from '../rolldown/src/config/index'
 
 export default defineConfig({
+	pack: {
+		plugins: [
+			lazyPackPlugins(async () => {
+				const { createServiceBuildPlugin } = await import('../rolldown/src/service-build')
+				return createServiceBuildPlugin({ root: import.meta.dirname })
+			}),
+		],
+		exports: {
+			devExports: '@pluxel/source',
+			customExports(exports) {
+				exports['./control'] = {
+					types: './dist/control/index.d.mts',
+					import: './dist/control/index.mjs',
+					default: './dist/control/index.mjs',
+				}
+				return exports
+			},
+		},
+		copy: ['public'],
+		entry: {
+			test: 'src/test.ts',
+			'internal/test': 'src/internal-test.ts',
+			shell: 'src/shell.ts',
+			index: 'src/index.ts',
+			service: 'src/service.ts',
+			server: 'src/server.ts',
+			internal: 'src/internal.ts',
+			client: 'src/workbench/client.ts',
+			react: 'src/workbench/react.tsx',
+			mantine: 'src/mantine/index.ts',
+			federation: 'src/workbench/federation.ts',
+			'internal/transport': 'src/workbench/shared-transport.ts',
+			'internal/react': 'src/workbench/react-internal.tsx',
+			vite: 'src/vite.ts',
+		},
+		deps: {
+			neverBundle: [
+				'@pluxel/core',
+				'@pluxel/core/*',
+				'@pluxel/host',
+				'@pluxel/services/management',
+				'@pluxel/services/management/*',
+				'@pluxel/services/*',
+				'@pluxel/host-vite',
+				'@pluxel/host-vite/*',
+				'@pluxel/rolldown',
+				'@pluxel/rolldown/*',
+				'vite',
+				'vite/*',
+				'capnweb',
+				'react',
+				'react-dom',
+			],
+		},
+		dts: { tsconfig: './tsconfig.build.json' },
+		format: ['esm'],
+		clean: true,
+		sourcemap: true,
+	},
 	run: {
 		tasks: repositoryTasks({
 			compile: {
-				command: 'node ../../scripts/pack.mjs && node scripts/verify-shell.mjs',
+				command: 'vp pack && node scripts/verify-shell.mjs',
 				dependsOn: ['compile-web', { task: 'compile', from: ['dependencies', 'peerDependencies'] }],
 				cache: {
 					output: ['dist/**'],

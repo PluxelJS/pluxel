@@ -9,5 +9,5 @@
 		"lib": ["ES2024", "ESNext.Disposable", "DOM"],
 		"types": ["node"]
 	},
-	"include": ["src", "*.config.ts", "index.js", "receipt.js"]
+	"include": ["src", "index.js", "receipt.js"]
 }

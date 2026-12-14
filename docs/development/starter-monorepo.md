@@ -16,7 +16,7 @@ description: 定位 Todo 示例的修改入口、管理消费包依赖并验证�
 | Todo 状态、配置与可选审计              | `plugins/todo/src/index.ts`、`plugins/audit/src/index.ts` |
 | 框架无关的领域逻辑                     | `packages/domain/src/index.ts`                            |
 | 插件装配、自启策略、配置初值和动态来源 | `host/src/app.ts`                                         |
-| 开发服务、浏览器构建和生产打包         | `host/vite.config.ts`、`host/tsdown.config.ts`            |
+| 开发服务、浏览器构建和生产打包         | `host/vite.config.ts`                                     |
 
 在项目根运行 `vp exec node dev/inspect.mjs` 可查看 Todo 的配置、Part 和应用绑定。添加独立插件包用 `vp exec pluxel new --name @your-scope/your-plugin plugins`，再把它装配到应用工厂。[编写第一个插件](../getting-started/first-plugin.md)
 
@@ -26,7 +26,7 @@ description: 定位 Todo 示例的修改入口、管理消费包依赖并验证�
 
 在实际使用依赖的成员目录运行 `vp exec pluxel pncat add <包名>`。例如浏览器组件在 `host/web/` 添加，HTTP 路由的校验库在 `plugins/http/` 添加。`pncat.config.ts` 决定 catalog 分组，`pnpm-workspace.yaml` 保存版本范围，消费包的 `package.json` 引用该分组。
 
-`vp run check` 也会校验工作区目录和共享库的边界。项目另有必需的成员模式时，先写入 `pnpm-workspace.yaml`，再在 `scripts/check-workspace-governance.mjs` 中传给 `checkStarterWorkspace(root, ['packages/message/*'])`。
+`vp run check` 也会校验工作区目录和共享库的边界。项目另有必需的成员模式时，先写入 `pnpm-workspace.yaml`，再在 `scripts/check-workspace-governance.mjs` 中传给 `checkPluxelWorkspace(root, { additionalPatterns: ['packages/message/*'] })`。
 
 在工作区根按任务选择维护命令。
 

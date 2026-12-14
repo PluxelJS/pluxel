@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { dirname, resolve } from 'pathe'
 import { nodeWorkspaceFs, readTextFile, type WorkspaceFs } from './fs.ts'
@@ -45,35 +45,8 @@ export async function safeReadManifest(
 	}
 }
 
-export function manifestPathFor(
-	dir: string,
-	fs: WorkspaceFs = nodeWorkspaceFs,
-): string | undefined {
-	const path = resolve(dir, 'package.json')
-	return fs.existsSync(path) ? path : undefined
-}
-
 export function readRawManifest(path: string): { data: WorkspacePackageJson; raw: string } {
 	const raw = readFileSync(path, 'utf8')
 	const data = JSON.parse(raw) as WorkspacePackageJson
 	return { data, raw }
-}
-
-export function writeManifest(
-	path: string,
-	manifest: WorkspacePackageJson,
-	original?: string,
-): void {
-	const indent = detectIndent(original) ?? '\t'
-	const contents = `${JSON.stringify(manifest, null, indent)}\n`
-	writeFileSync(path, contents, 'utf8')
-}
-
-function detectIndent(input?: string) {
-	if (!input) return undefined
-	const match = input.match(/^[ \t]+(?="\w)/m)
-	if (!match) return undefined
-	const sample = match[0] ?? ''
-	if (!sample) return undefined
-	return sample.includes('\t') ? '\t' : ' '.repeat(sample.length)
 }

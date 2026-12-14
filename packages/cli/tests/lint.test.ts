@@ -220,9 +220,9 @@ it('validates the required Core peer and control export ownership without evalua
 		)
 		expect(await read('package.json')).toBe(input)
 	}
-	// The output directory can come from executable build configuration. Lint only reads declarations.
+	// Custom output directories are declared via pluxel.artifactRoot. Lint only reads declarations and never evaluates vite.config.ts.
 	await writeFile(
-		join(root, 'tsdown.config.mjs'),
+		join(root, 'vite.config.ts'),
 		'throw new Error("lint evaluated the build config")',
 	)
 	const customControl = {
@@ -232,6 +232,7 @@ it('validates the required Core peer and control export ownership without evalua
 	}
 	const custom = JSON.stringify({
 		...canonical,
+		pluxel: { artifactRoot: 'release' },
 		exports: { ...canonical.exports, './control': customControl },
 	})
 	await writeFile(join(root, 'package.json'), custom)

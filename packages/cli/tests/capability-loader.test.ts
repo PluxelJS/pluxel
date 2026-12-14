@@ -49,7 +49,7 @@ function projectWithRolldown(params: {
 describe('official capability loader', () => {
 	it('imports a capability from a project owner without a package root export', async () => {
 		const root = await createProject(projectWithRolldown({}))
-		const loaded = await loadOfficialCapability('rolldown-build', {
+		const loaded = await loadOfficialCapability('rolldown-lint', {
 			cwd: root,
 		})
 
@@ -68,14 +68,14 @@ describe('official capability loader', () => {
 			'node_modules/@pluxel/rolldown/not-root.mjs': 'export const notRoot = true\n',
 		})
 
-		const loaded = loadOfficialCapability('rolldown-build', { cwd: root })
+		const loaded = loadOfficialCapability('rolldown-lint', { cwd: root })
 		await expect(loaded).rejects.toMatchObject({ code: 'pluxel_capability_owner_missing' })
 		await expect(loaded).rejects.toBeInstanceOf(OfficialCapabilityError)
 	})
 
 	it('accepts workspace protocol peers while running the CLI from source', async () => {
 		const root = await createProject(projectWithRolldown({ version: '9.0.0' }))
-		const loaded = await loadOfficialCapability('rolldown-build', {
+		const loaded = await loadOfficialCapability('rolldown-lint', {
 			cwd: root,
 		})
 
@@ -100,7 +100,7 @@ describe('official capability loader', () => {
 				},
 			}),
 		)
-		const failedImport = loadOfficialCapability('rolldown-build', { cwd: importFailure })
+		const failedImport = loadOfficialCapability('rolldown-lint', { cwd: importFailure })
 		await expect(failedImport).rejects.toMatchObject({ code: 'pluxel_capability_import_failed' })
 		await expect(failedImport).rejects.toBeInstanceOf(OfficialCapabilityError)
 	})

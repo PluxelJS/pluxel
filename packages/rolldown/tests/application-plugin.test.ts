@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { build } from 'vite-plus/pack'
 import { pluxelApplication } from '@pluxel/rolldown'
+import { inspectDistribution } from '../src/distribution'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { linkPublishedWorkspacePackages } from './_helpers/published-workspace'
 
@@ -138,7 +139,7 @@ export default defineHostApplication(() => ({ services: [pg(${driver}())] }))`,
 			cwd: fixture.path,
 			entry: 'app.ts',
 			minify: false,
-			plugins: [pluxelApplication({ variant: 'headless' })],
+			plugins: [pluxelApplication({ delivery: 'standalone', variant: 'headless' })],
 		})
 		const deployment = JSON.parse(
 			await readFile(join(fixture.path, 'dist/pluxel-deployment.json'), 'utf8'),
@@ -194,7 +195,7 @@ export default defineHostApplication(() => ({
 		cwd: fixture.path,
 		entry: 'app.ts',
 		minify: false,
-		plugins: [pluxelApplication({ variant: 'headless' })],
+		plugins: [pluxelApplication({ delivery: 'standalone', variant: 'headless' })],
 	})
 	await using destination = await createDiskFixture({})
 	await rename(join(fixture.path, 'dist'), join(destination.path, 'release'))
@@ -237,7 +238,7 @@ export default defineHostApplication(async ({env}) => {
 			cwd: root,
 			entry: 'app.ts',
 			minify: false,
-			plugins: [pluxelApplication({ variant: 'headless' })],
+			plugins: [pluxelApplication({ delivery: 'standalone', variant: 'headless' })],
 		})
 		const bundled = await readFile(join(root, 'dist/app.mjs'), 'utf8')
 		expect(bundled).not.toMatch(
@@ -307,7 +308,7 @@ export default defineHostApplication(() => {
 				cwd: root,
 				entry: 'app.ts',
 				minify: false,
-				plugins: [pluxelApplication({ variant: 'headless' })],
+				plugins: [pluxelApplication({ delivery: 'standalone', variant: 'headless' })],
 			})
 		} finally {
 			stdoutSpy.mockRestore()
@@ -408,7 +409,7 @@ export default defineHostApplication(startup => {
 			cwd: root,
 			entry: 'app.ts',
 			minify: false,
-			plugins: [pluxelApplication({ variant: 'headless' })],
+			plugins: [pluxelApplication({ delivery: 'standalone', variant: 'headless' })],
 		})
 		await rename(join(root, 'dist'), deployed)
 		await rm(root, { recursive: true })
@@ -509,3 +510,39 @@ console.log('STANDALONE_EADDRINUSE_OK');`,
 		await rm(temporary, { recursive: true, force: true })
 	}
 }, 60000)
+
+it.each(['modules', 'standalone'] as const)(
+	'finalizes pluxel-distribution.json in build:done after copy and user build:done hooks in %s delivery',
+	async (delivery) => {
+		await using fixture = await createDiskFixture({
+			'package.json': JSON.stringify({ name: 'copy-distribution-app', type: 'module' }),
+			'web/dist/index.html': '<!doctype html><title>App</title>\n',
+			'app.ts': `
+import { defineHostApplication } from '@pluxel/host'
+export default defineHostApplication(() => ({ plugins: [] }))
+`,
+		})
+		await linkPublishedWorkspacePackages(fixture.path, ['core', 'host'])
+		await runPack({
+			cwd: fixture.path,
+			entry: 'app.ts',
+			minify: false,
+			copy: [{ from: './web/dist', to: 'dist', rename: 'public' }],
+			hooks: {
+				async 'build:done'({ options }) {
+					await writeFile(join(options.outDir, 'user-hook.txt'), 'generated-in-build-done\n')
+				},
+			},
+			plugins: [pluxelApplication({ delivery, variant: 'headless' })],
+		})
+		const report = await inspectDistribution(join(fixture.path, 'dist'))
+		expect(report.ok).toBe(true)
+		const manifest = JSON.parse(
+			await readFile(join(fixture.path, 'dist/pluxel-distribution.json'), 'utf8'),
+		) as { entries: Array<{ path: string }> }
+		const paths = manifest.entries.map((item) => item.path)
+		expect(paths).toContain('public/index.html')
+		expect(paths).toContain('user-hook.txt')
+	},
+	60_000,
+)

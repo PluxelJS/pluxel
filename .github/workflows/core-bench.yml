@@ -19,7 +19,7 @@ on:
       - '!packages/host/**/*.md'
       - 'packages/host/bench/**'
       - 'packages/host/package.json'
-      - 'packages/host/tsdown.config.ts'
+      - 'packages/host/vite.config.ts'
       - 'scripts/*bench*'
       - 'mise.toml'
       - '.github/workflows/core-bench.yml'

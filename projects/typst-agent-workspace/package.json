@@ -53,6 +53,7 @@
 		"@pluxel/host": "workspace:*",
 		"@pluxel/plugin-fonts": "workspace:*",
 		"@pluxel/plugin-typst": "link:../../plugins/render/typst",
+		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/services": "workspace:*",
 		"@tiptap/core": "catalog:frontend",
 		"@tiptap/extension-image": "catalog:frontend",

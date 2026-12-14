@@ -15,7 +15,7 @@
 		"../plugins/*/vite*.config.ts",
 		"../plugins/*/*/vite*.config.ts",
 		"../projects/*/vite*.config.ts",
-		"../projects/*/sdk/vite*.config.ts",
+		"../projects/*/*/vite*.config.ts",
 		"../vendor/eventure/vite.config.ts",
 		"../vendor/pncat/vite.config.ts"
 	]

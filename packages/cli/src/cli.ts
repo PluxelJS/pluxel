@@ -5,7 +5,6 @@ import pkg from '../package.json'
 import { renderCliHeader } from './render-header'
 import {
 	agentCommandDefinition,
-	buildCommandDefinition,
 	databaseCommandDefinition,
 	devCommandDefinition,
 	devStatusDefinition,
@@ -49,13 +48,6 @@ const commands = new Map<string, SubCommandable>([
 	[
 		'new',
 		lazy(() => import('./scaffold').then((module) => module.newCommand), newCommandDefinition),
-	],
-	[
-		'build',
-		lazy(
-			() => import('./commands/build').then((module) => module.buildCommand),
-			buildCommandDefinition,
-		),
 	],
 	[
 		'lint',

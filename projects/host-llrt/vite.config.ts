@@ -1,7 +1,15 @@
 import { defineConfig } from 'vite-plus'
+import { pluginPackage } from '../../packages/rolldown/src/config/index.ts'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
 export default defineConfig({
+	pack: {
+		entry: { index: 'src/index.ts' },
+		platform: 'neutral',
+		target: 'es2024',
+		fixedExtension: false,
+		plugins: [pluginPackage()],
+	},
 	run: {
 		tasks: repositoryTasks({
 			compile: {
@@ -20,7 +28,7 @@ export default defineConfig({
 					output: ['build/runtime/**'],
 				},
 			},
-			'compile-plugin': 'pluxel build',
+			'compile-plugin': 'vp pack',
 			'check-types': {
 				command: [
 					'tsc --noEmit --pretty false',

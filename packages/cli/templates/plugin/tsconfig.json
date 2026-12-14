@@ -21,7 +21,6 @@
 		"src/**/*.tsx",
 		"tests/**/*.ts",
 		"tests/**/*.tsx",
-		"tsdown.config.ts",
 		"vitest.config.ts",
 		"oxlint.config.ts",
 		"oxfmt.config.ts",

@@ -4,11 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { resolve } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { build } from 'vite-plus/pack'
-import { definePluxelPluginPack, pluginPackage } from '../src/index'
-import { runWithTsdown } from '../src/internal-cli'
+import { build, type UserConfig } from 'vite-plus/pack'
+import { pluginPackage } from '../src/index'
 import { PLUXEL_PARAGLIDE_SETTINGS } from '../src/i18n/compiler'
-import { resolveBuildContext } from '../src/tsdown/config'
 
 function coreFixtureFiles(): Record<string, string> {
 	return {
@@ -29,23 +27,23 @@ function coreFixtureFiles(): Record<string, string> {
 	}
 }
 
-async function runPluginBuild(projectRoot: string): Promise<void> {
-	const previousCwd = process.cwd()
-	process.chdir(projectRoot)
-	try {
-		const context = await resolveBuildContext({ watch: false, debug: false })
-		await runWithTsdown({
-			context,
-			log: () => {},
-			packagePlugin: pluginPackage({ root: context.projectRoot, log: () => {} }),
-		})
-	} finally {
-		process.chdir(previousCwd)
-	}
+async function runPluginPack(projectRoot: string, config: UserConfig): Promise<void> {
+	const result = await build({
+		config: false,
+		report: false,
+		logLevel: 'silent',
+		cwd: projectRoot,
+		...config,
+		plugins: [
+			...(Array.isArray(config.plugins) ? config.plugins : config.plugins ? [config.plugins] : []),
+			pluginPackage({ root: projectRoot, log: () => {} }),
+		],
+	})
+	await Promise.all(result.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 }
 
 describe('pluxel plugin DTS content-addressed cache', () => {
-	it('caches emitted declarations across clean builds, ignores excluded UI files, and invalidates on source changes', async () => {
+	it('caches emitted declarations across clean builds, tolerates vite-plus:external-dts-type-only, ignores excluded UI files, and invalidates on source changes', async () => {
 		await using fixture = await createDiskFixture({
 			...coreFixtureFiles(),
 			'package.json': JSON.stringify(
@@ -99,13 +97,6 @@ describe('pluxel plugin DTS content-addressed cache', () => {
 				null,
 				2,
 			),
-			'tsdown.config.ts': `export default {
-	tsconfig: './tsconfig.build.json',
-	entry: { index: 'src/index.ts' },
-	dts: true,
-	format: ['esm'],
-	clean: true,
-}\n`,
 			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
 
 export function greet(name: string) {
@@ -122,9 +113,16 @@ export class CacheFixturePlugin extends BasePlugin {
 
 		const dtsCacheDir = resolve(fixture.path, '.pluxel/plugin-artifacts/dts')
 		const dtsOutputPath = resolve(fixture.path, 'dist/index.d.mts')
+		// Simulate Vite+ `vp pack` injecting its built-in `vite-plus:external-dts-type-only` plugin.
+		const packConfig: UserConfig = {
+			tsconfig: './tsconfig.build.json',
+			entry: { index: 'src/index.ts' },
+			dts: true,
+			plugins: [{ name: 'vite-plus:external-dts-type-only' }],
+		}
 
 		// 1. Cold build: runs tsgo and populates .pluxel/plugin-artifacts/dts/
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		const firstDts = await readFile(dtsOutputPath, 'utf8')
 		expect(firstDts).toContain('CacheFixturePlugin')
 		expect(firstDts).toContain('greet')
@@ -158,7 +156,7 @@ export class CacheFixturePlugin extends BasePlugin {
 			'export function Panel() { return "updated-ui" }\n',
 			'utf8',
 		)
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		const cachedDts = await readFile(dtsOutputPath, 'utf8')
 		expect(cachedDts.startsWith(sentinel)).toBe(true)
 
@@ -178,7 +176,7 @@ export class CacheFixturePlugin extends BasePlugin {
 `,
 			'utf8',
 		)
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		const updatedDts = await readFile(dtsOutputPath, 'utf8')
 		expect(updatedDts).toContain('farewell')
 		expect(updatedDts).not.toContain('greet')
@@ -187,7 +185,7 @@ export class CacheFixturePlugin extends BasePlugin {
 		expect(updatedCacheEntries).toHaveLength(2)
 	}, 60_000)
 
-	it('disables implicit DTS when package.json only declares ./control types', async () => {
+	it('defaults dts to false for control-only packages and requires explicit dts when author types are exported', async () => {
 		await using fixture = await createDiskFixture({
 			...coreFixtureFiles(),
 			'package.json': JSON.stringify(
@@ -232,22 +230,25 @@ export class CacheFixturePlugin extends BasePlugin {
 				null,
 				2,
 			),
-			'tsdown.config.ts': `export default {
-	tsconfig: './tsconfig.json',
-	entry: { index: 'src/index.ts' },
-	format: ['esm'],
-	clean: true,
-}\n`,
 			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
 @Plugin({ displayName: 'Private Fixture' })
 export class PrivateFixturePlugin extends BasePlugin {}
 `,
 		})
 
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, { entry: { index: 'src/index.ts' } })
 		expect(existsSync(resolve(fixture.path, 'dist/index.mjs'))).toBe(true)
 		expect(existsSync(resolve(fixture.path, 'dist/index.d.mts'))).toBe(false)
 		expect(existsSync(resolve(fixture.path, 'dist/control/index.d.mts'))).toBe(true)
+
+		// Declaring built types outside ./control without explicit pack.dts must fail fast.
+		const pkgPath = resolve(fixture.path, 'package.json')
+		const pkg = JSON.parse(await readFile(pkgPath, 'utf8'))
+		pkg.exports['.'].types = './dist/index.d.mts'
+		await writeFile(pkgPath, JSON.stringify(pkg, null, 2))
+		await expect(runPluginPack(fixture.path, { entry: { index: 'src/index.ts' } })).rejects.toThrow(
+			/declares built type exports outside \.\/control; set pack\.dts explicitly/,
+		)
 	}, 60_000)
 
 	it('prepares Paraglide i18n before DTS cache fingerprinting so clean rebuilds hit and message edits invalidate', async () => {
@@ -305,13 +306,6 @@ export class PrivateFixturePlugin extends BasePlugin {}
 				null,
 				2,
 			),
-			'tsdown.config.ts': `export default {
-	tsconfig: './tsconfig.json',
-	entry: { index: 'src/index.ts' },
-	dts: true,
-	format: ['esm'],
-	clean: true,
-}\n`,
 			'src/index.ts': `import { BasePlugin, Plugin } from '@pluxel/core'
 import { m } from '#i18n/messages'
 
@@ -324,16 +318,20 @@ export class I18nDtsFixturePlugin extends BasePlugin {}
 
 		const dtsCacheDir = resolve(fixture.path, '.pluxel/plugin-artifacts/dts')
 		const dtsOutputPath = resolve(fixture.path, 'dist/index.d.mts')
+		const packConfig: UserConfig = {
+			entry: { index: 'src/index.ts' },
+			dts: true,
+		}
 
 		// Build 1 on clean tree (no pre-existing .pluxel/i18n/) populates both i18n and DTS cache.
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		expect(await readFile(dtsOutputPath, 'utf8')).toContain('name:')
 		const rawFirstEntries = await readdir(dtsCacheDir)
 		const entriesAfterFirst = rawFirstEntries.filter((name) => name.endsWith('.json'))
 		expect(entriesAfterFirst).toHaveLength(1)
 
 		// Build 2 with unchanged messages must HIT the same DTS cache entry (no second entry created).
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		const rawSecondEntries = await readdir(dtsCacheDir)
 		const entriesAfterSecond = rawSecondEntries.filter((name) => name.endsWith('.json'))
 		expect(entriesAfterSecond).toEqual(entriesAfterFirst)
@@ -344,13 +342,13 @@ export class I18nDtsFixturePlugin extends BasePlugin {}
 			JSON.stringify({ hello: 'Hello {count}' }),
 			'utf8',
 		)
-		await runPluginBuild(fixture.path)
+		await runPluginPack(fixture.path, packConfig)
 		const updatedDts = await readFile(dtsOutputPath, 'utf8')
 		expect(updatedDts).toContain('count:')
 		expect(updatedDts).not.toContain('name:')
 	}, 60_000)
 
-	it('honors tsconfig emitDecoratorMetadata and explicit transform overrides in direct definePluxelPluginPack builds', async () => {
+	it('honors tsconfig emitDecoratorMetadata and explicit transform overrides in direct pluginPackage builds', async () => {
 		await using fixture = await createDiskFixture({
 			...coreFixtureFiles(),
 			'package.json': JSON.stringify(
@@ -410,26 +408,23 @@ export class DecoratorMetadataPlugin extends BasePlugin {}
 `,
 		})
 
-		// Direct tsdown build via definePluxelPluginPack (without pluxel CLI wrapper) runs pluginPackage(),
-		// auto-skips DTS emission for private workspace packages without built type exports,
-		// and inherits emitDecoratorMetadata: true from tsconfig.json without redundant conflict warnings.
 		const inheritedConflicts: string[] = []
 		const inherited = await build({
 			config: false,
+			report: false,
+			logLevel: 'silent',
 			cwd: fixture.path,
-			...definePluxelPluginPack({
-				entry: { index: 'src/index.ts' },
-				minify: false,
-				inputOptions: {
-					onLog(level, log, defaultHandler) {
-						if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
-							inheritedConflicts.push(log.message)
-						}
-						defaultHandler(level, log)
-					},
+			entry: { index: 'src/index.ts' },
+			minify: false,
+			inputOptions: {
+				onLog(level, log, defaultHandler) {
+					if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
+						inheritedConflicts.push(log.message)
+					}
+					defaultHandler(level, log)
 				},
-				pluxel: { root: fixture.path, log: () => {}, workbench: false },
-			}),
+			},
+			plugins: [pluginPackage({ root: fixture.path, log: () => {}, workbench: false })],
 		})
 		await Promise.all(inherited.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 		const inheritedJs = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
@@ -437,29 +432,26 @@ export class DecoratorMetadataPlugin extends BasePlugin {}
 		expect(inheritedJs).toContain('__setPluginDefinition')
 		expect(inheritedConflicts).toEqual([])
 
-		// Explicit inputOptions.transform.decorator.emitDecoratorMetadata: false overrides tsconfig.json
-		// and preserves the real conflict warning for emitDecoratorMetadata while still suppressing experimentalDecorators.
 		const overrideConflicts: string[] = []
 		const overridden = await build({
 			config: false,
+			report: false,
 			cwd: fixture.path,
-			...definePluxelPluginPack({
-				entry: { index: 'src/index.ts' },
-				dts: false,
-				minify: false,
-				inputOptions: {
-					transform: {
-						decorator: { emitDecoratorMetadata: false },
-					},
-					onLog(level, log, defaultHandler) {
-						if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
-							overrideConflicts.push(log.message)
-						}
-						defaultHandler(level, log)
-					},
+			entry: { index: 'src/index.ts' },
+			dts: false,
+			minify: false,
+			inputOptions: {
+				transform: {
+					decorator: { emitDecoratorMetadata: false },
 				},
-				pluxel: { root: fixture.path, log: () => {}, workbench: false },
-			}),
+				onLog(level, log, defaultHandler) {
+					if (log.code === 'CONFIGURATION_FIELD_CONFLICT') {
+						overrideConflicts.push(log.message)
+					}
+					defaultHandler(level, log)
+				},
+			},
+			plugins: [pluginPackage({ root: fixture.path, log: () => {}, workbench: false })],
 		})
 		await Promise.all(overridden.bundles.map((bundle) => bundle[Symbol.asyncDispose]()))
 		const overriddenJs = await readFile(resolve(fixture.path, 'dist/index.mjs'), 'utf8')
