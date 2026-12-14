@@ -44,7 +44,7 @@ source install/build/commit 按 canonical checkout 路径排序锁住整个来�
 
 执行层级来自 package/nested source edges，同层独立 checkout 并行。优先交精确目标给 provider 的 Vite+ graph/cache；force 才 `--no-cache`。上游根可通过 `package.json` 的 `pluxel.sourceBuildTask` 声明 Vite+ 聚合任务。CLI 以 `PLUXEL_SOURCE_BUILD_TARGETS` 传入选中包名的 JSON 数组。本仓的 `source:compile` 对选中包声明显式任务边，共享前置任务执行一次。其他 Vite+ 上游用各自的本地 `vp run package#build`，其他包管理工作区用 pnpm recursive filter。子进程移除继承 `COREPACK_ROOT`，并把 `PNPM_CONFIG_WORKSPACE_DIR` 设为自身根，保留各仓精确 pnpm 和 catalog。
 
-source 不改变 workspace membership/release。单仓 workspace 命令只写 pnpm-workspace patterns；单包无文件时仅 root，添加成员前创建 workspace 文件。发现按正向 glob 固定前缀裁无关树，坏 manifest/读目录失败中止，scan 候选仍需显式加入。runtime 动态来源只发布 file entry，和开发 package overlay 分属两条生命周期。
+source 不改变 workspace membership/release。单仓 workspace 命令只写 pnpm-workspace patterns，单包无文件时仅 root，添加成员前创建 workspace 文件。发现按正向 glob 固定前缀裁无关树，简单路径模式只遍历到可能匹配的深度，递归和复合模式由 picomatch 判定。坏 manifest 或读目录失败中止，scan 候选仍需显式加入。doctor 在同一次检查中复用消费成员列表核对依赖与共享 peer。runtime 动态来源只发布 file entry，和开发 package overlay 分属两条生命周期。
 
 ### 提交与归档安装
 
@@ -76,7 +76,7 @@ docs 从当前 owning checkout（Git）或 dist/resources（npm）读取，拒�
 
 根 pnpm-workspace 拥有安装范围；CLI workspace/dependencies.ts 读取、报告并调内联 pncat/sync plan/apply，不复制 writer。Git 读 owning checkout，npm 读构建的 dependency-policy.json。peer catalog 不作安装版本政策，其他同名冲突拒绝。
 
-workspace sync 显式写，check/doctor 只读；source install 在锁内检查依赖政策，偏差由相应 workspace 的显式 sync 处理。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
+workspace sync 显式写，check/doctor 只读。pncat 从同一份 YAML 读取成员规则与 catalog，计划直接保留参与分析的成员列表与文件原文。apply 在首次异步操作前消费计划，写入前重新核对成员、文件和配置，变化时拒绝写入。source install 在锁内检查依赖政策，偏差由相应 workspace 的显式 sync 处理。只更新已有 catalog 版本，裸声明迁移归 pncat；peer-only catalog 保留，共享 peer 引用变更报冲突，不暗改 manifest。CLI fingerprint/build inputs 包括权威 catalog 和 pncat 源码。
 
 若同一种清单错误反复需要人工修复，先用实际样本确认 inventory 或编译结果能给出正确值，再扩展显式维护工具。预览列出字段、原值、期望值、依据和冲突。写入前复核文件快照，完成后重查并报告部分失败。安装树无法确定作者期望的 peer 角色或范围，这些字段继续由作者决定。
 

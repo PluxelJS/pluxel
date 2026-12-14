@@ -98,7 +98,10 @@ export class YamlCatalog implements CatalogHandler {
     if (!filepath)
       throw new Error(`No ${PACKAGE_MANAGER_CONFIG[this.agent].filename} found from ${getCwd(this.options)}`)
 
-    const rawText = await readFile(filepath, 'utf-8')
+    this.loadWorkspaceFile(filepath, await readFile(filepath, 'utf-8'))
+  }
+
+  loadWorkspaceFile(filepath: string, rawText: string): void {
     this.workspaceYaml = parsePnpmWorkspaceYaml(rawText)
     this.workspaceYamlPath = filepath
   }

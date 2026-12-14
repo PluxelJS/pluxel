@@ -127,6 +127,8 @@ describe('source workspace membership', () => {
 		await writeJson(resolve(root, 'packages/excluded/package.json'), { name: 'excluded' })
 		await writeJson(resolve(root, 'vendor/one/react/package.json'), { name: 'react' })
 		await writeJson(resolve(root, 'artifacts/deep/package.json'), { name: 'artifact' })
+		await writeJson(resolve(root, 'host/web/package.json'), { name: 'web' })
+		await writeJson(resolve(root, 'packages/active/src/deep/package.json'), { name: 'deep' })
 		await writeFile(
 			resolve(root, 'pnpm-workspace.yaml'),
 			"packages:\n  - host\n  - packages/*\n  - '!packages/excluded'\n  - vendor/{one,two}/react\n",
@@ -139,9 +141,28 @@ describe('source workspace membership', () => {
 			'react',
 			'root',
 		])
-		expect(vi.mocked(readdir).mock.calls.map(([directory]) => directory)).not.toContain(
-			resolve(root, 'artifacts'),
+		const visited = vi.mocked(readdir).mock.calls.map(([directory]) => directory)
+		for (const path of ['artifacts', 'host/web', 'packages/active/src'])
+			expect(visited).not.toContain(resolve(root, path))
+	})
+
+	it('keeps overlapping, recursive and compound member globs reachable', async () => {
+		const root = await createTemporaryRoot()
+		await writeJson(resolve(root, 'package.json'), { private: true })
+		for (const dir of ['host', 'host/web', 'plugins/x/y/z', 'tools/nested/lib', 'tools/cli'])
+			await writeJson(resolve(root, dir, 'package.json'), { name: dir })
+		await writeFile(
+			resolve(root, 'pnpm-workspace.yaml'),
+			"packages: ['host', 'host/web', 'plugins/**', 'tools/{nested/lib,cli}']\n",
 		)
+		const workspace = await scanSourceWorkspace(root)
+		expect([...workspace.packagesByName.keys()].sort()).toEqual([
+			'host',
+			'host/web',
+			'plugins/x/y/z',
+			'tools/cli',
+			'tools/nested/lib',
+		])
 	})
 
 	it('keeps catalog-only pnpm workspaces at the root package', async () => {
@@ -904,7 +925,9 @@ describe('source workspace planning', () => {
 			version: '0.45.0',
 		})
 
+		vi.mocked(readdir).mockClear()
 		const duplicate = await diagnoseSourceWorkspacePlan(plan)
+		expect(vi.mocked(readdir).mock.calls.filter(([dir]) => dir === consumer)).toHaveLength(1)
 		expect(duplicate.errors).toEqual([])
 		expect(duplicate.warnings).toEqual([
 			`Duplicate physical installation of elysia between consumer (${await realpath(resolve(consumer, 'node_modules/elysia'))}) and source checkout (${await realpath(resolve(provider, 'node_modules/elysia'))}); add "elysia" to pluxel.sources.jsonc#singletons and re-run pluxel source install to avoid nominal type or runtime mismatches.`,

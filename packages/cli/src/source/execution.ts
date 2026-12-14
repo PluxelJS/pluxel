@@ -89,13 +89,15 @@ export async function diagnoseSourceWorkspacePlan(
 		} catch (error) {
 			errors.push(error instanceof Error ? error.message : String(error))
 		}
-		for (const { consumer, name, expected, actual } of await inspectSourceConsumers(plan)) {
+		for (const { consumer, name, expected, actual } of await inspectSourceConsumers(
+			plan,
+			warnings,
+		)) {
 			if (!actual || actual !== expected)
 				errors.push(
 					`${consumer}: ${name} expected ${expected}, installed ${actual ?? '(not installed)'}`,
 				)
 		}
-		await diagnoseDuplicateSharedPeers(plan, warnings)
 	}
 	return { errors, warnings }
 }
@@ -123,35 +125,15 @@ function resolveInstalledPackagePath(
 	}
 }
 
-async function diagnoseDuplicateSharedPeers(plan: SourceWorkspacePlan, warnings: string[]) {
-	const singletons = new Set(plan.singletons)
-	const candidates = IDENTITY_SENSITIVE_PEERS.filter((name) => !singletons.has(name))
-	if (candidates.length === 0) return
+type SourceMember = { dir: string; manifest: SourcePackageManifest; boundary: string }
 
-	const workspace = await scanSourceWorkspace(plan.root)
-	const consumerMembers = workspace.packages.map(({ dir, manifest }) => ({
-		dir,
-		manifest,
-		boundary: plan.root,
-	}))
-	if (!consumerMembers.some(({ dir }) => dir === plan.root)) {
-		consumerMembers.push({
-			dir: plan.root,
-			manifest: workspace.rootManifest,
-			boundary: plan.root,
-		})
-	}
-	const sourceMembers: { dir: string; manifest: SourcePackageManifest; boundary: string }[] = []
-	for (const checkout of plan.checkouts) {
-		for (const pkg of plan.selectedByRepository.get(checkout.repository) ?? []) {
-			sourceMembers.push({
-				dir: pkg.dir,
-				manifest: pkg.manifest,
-				boundary: checkout.root,
-			})
-		}
-	}
-
+function diagnoseDuplicateSharedPeers(
+	plan: SourceWorkspacePlan,
+	consumerMembers: SourceMember[],
+	sourceMembers: SourceMember[],
+	warnings: string[],
+) {
+	const candidates = IDENTITY_SENSITIVE_PEERS.filter((name) => !plan.singletons.includes(name))
 	for (const name of candidates) {
 		const consumerPaths = new Set<string>()
 		for (const { dir, manifest, boundary } of consumerMembers) {
@@ -187,26 +169,27 @@ async function diagnoseDuplicateSharedPeers(plan: SourceWorkspacePlan, warnings:
 }
 
 /** Resolve each declared edge in its owning workspace; ancestor repositories are not consumers. */
-export async function inspectSourceConsumers(plan: SourceWorkspacePlan) {
+export async function inspectSourceConsumers(plan: SourceWorkspacePlan, warnings?: string[]) {
 	const rows: { consumer: string; name: string; expected: string; actual?: string }[] = []
 	const workspace = await scanSourceWorkspace(plan.root)
-	const members = workspace.packages.map(({ dir, manifest }) => ({
+	const consumerMembers = workspace.packages.map(({ dir, manifest }) => ({
 		dir,
 		manifest,
 		boundary: plan.root,
 		includeDev: true,
 	}))
-	if (!members.some(({ dir }) => dir === plan.root)) {
-		members.push({
+	if (!consumerMembers.some(({ dir }) => dir === plan.root)) {
+		consumerMembers.push({
 			dir: plan.root,
 			manifest: workspace.rootManifest,
 			boundary: plan.root,
 			includeDev: true,
 		})
 	}
+	const sourceMembers = []
 	for (const checkout of plan.checkouts) {
 		for (const pkg of plan.selectedByRepository.get(checkout.repository) ?? []) {
-			members.push({
+			sourceMembers.push({
 				dir: pkg.dir,
 				manifest: pkg.manifest,
 				boundary: checkout.root,
@@ -214,7 +197,9 @@ export async function inspectSourceConsumers(plan: SourceWorkspacePlan) {
 			})
 		}
 	}
-	for (const { dir, manifest, boundary, includeDev } of members) {
+	// Diagnose both dependency edges and peer identity against one membership snapshot.
+	if (warnings) diagnoseDuplicateSharedPeers(plan, consumerMembers, sourceMembers, warnings)
+	for (const { dir, manifest, boundary, includeDev } of [...consumerMembers, ...sourceMembers]) {
 		const deps = {
 			...manifest.dependencies,
 			...manifest.optionalDependencies,

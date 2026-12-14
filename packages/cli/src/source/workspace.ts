@@ -166,14 +166,22 @@ async function findWorkspaceManifestPaths(root: string, patterns: string[]) {
 		.map((pattern) => pattern.slice(1))
 	if (positives.length === 0) return []
 	const include = picomatch(positives, { dot: true })
-	const bases = positives.map((pattern) => normalizeRelative(picomatch.scan(pattern).base))
+	// A path like packages/* can never match a file below packages/name. Globstars
+	// and compound patterns can span segments, so leave their depth to picomatch.
+	const branches = positives.map((pattern) => ({
+		base: normalizeRelative(picomatch.scan(pattern).base),
+		depth:
+			!pattern.includes('**') && /^[\w@./?*-]+$/.test(pattern)
+				? pattern.split('/').length
+				: Infinity,
+	}))
 	const exclude = negatives.length > 0 ? picomatch(negatives, { dot: true }) : undefined
 	const found: string[] = []
-	const pending = [root]
+	const pending = [{ path: root, depth: 0 }]
 	let scanned = 0
 
 	while (pending.length > 0) {
-		const current = pending.pop()!
+		const { path: current, depth } = pending.pop()!
 		scanned++
 		if (scanned > MAX_SCANNED_DIRECTORIES) {
 			throw new Error(
@@ -191,15 +199,16 @@ async function findWorkspaceManifestPaths(root: string, patterns: string[]) {
 				const child = resolve(current, entry.name)
 				const directory = normalizeRelative(relative(root, child))
 				if (
-					bases.some(
-						(base) =>
-							!base ||
-							base === directory ||
-							base.startsWith(`${directory}/`) ||
-							directory.startsWith(`${base}/`),
+					branches.some(
+						({ base, depth: limit }) =>
+							depth < limit &&
+							(!base ||
+								base === directory ||
+								base.startsWith(`${directory}/`) ||
+								directory.startsWith(`${base}/`)),
 					)
 				) {
-					pending.push(child)
+					pending.push({ path: child, depth: depth + 1 })
 				}
 				continue
 			}
