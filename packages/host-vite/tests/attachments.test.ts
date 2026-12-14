@@ -379,3 +379,51 @@ it.each(['commit', 'rollback'] as const)(
 		expect(calls).toHaveLength(2)
 	},
 )
+
+it('runs afterStart once bound to its creating owner and rejects malformed or async afterStart', async () => {
+	const cleanups: Array<() => unknown> = []
+	const calls: string[] = []
+	const attachment = {
+		owner: 'original',
+		afterStart() {
+			calls.push(`${this.owner}:afterStart`)
+		},
+	}
+	const controller = await attach([attachment], cleanups)
+	attachment.afterStart = () => {
+		calls.push('changed:afterStart')
+	}
+	controller.afterStart()
+	controller.afterStart()
+	expect(calls).toEqual(['original:afterStart'])
+
+	await expect(attach([{ afterStart: 'invalid' } as never], cleanups)).rejects.toThrow(
+		'test:0: attachment afterStart must be a function',
+	)
+
+	const asyncFailure = new Error('ASYNC_AFTER_START_FAILED')
+	const asyncCleanups: Array<() => unknown> = []
+	const asyncController = await attach(
+		[
+			{
+				afterStart() {
+					return Promise.reject(asyncFailure) as never
+				},
+			},
+		],
+		asyncCleanups,
+	)
+	expect(() => asyncController.afterStart()).toThrow(
+		expect.objectContaining({
+			errors: [
+				expect.objectContaining({
+					message: expect.stringContaining(
+						'attachment afterStart must return undefined synchronously',
+					),
+				}),
+			],
+		}),
+	)
+	const results = await Promise.allSettled(asyncCleanups.map((cleanup) => cleanup()))
+	expect(results).toEqual([{ status: 'rejected', reason: asyncFailure }])
+})

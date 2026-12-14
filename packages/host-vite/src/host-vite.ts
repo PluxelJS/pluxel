@@ -616,6 +616,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 						nextHost = await create(next, nextProvenance, nextCatalog, nextControls)
 						if (closing) throw new HostViteClosedError()
 						lifecycle = await nextHost.start()
+						if (!closing) attachments.get(nextHost)?.afterStart()
 					} catch (error) {
 						const failure = await closeFailedHost(nextHost, error)
 						throw previousHost ? failure : new HostInitializationError(failure)
@@ -724,6 +725,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					restoredHost = await create(restoredApplication, provenance, acceptedCatalog!, controls)
 					if (closing) throw new HostViteClosedError()
 					lifecycle = await restoredHost.start()
+					if (!closing) attachments.get(restoredHost)?.afterStart()
 					active = restoredHost
 					application = restoredApplication
 					fixedApplication = restoredFixed

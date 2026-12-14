@@ -52,6 +52,9 @@ export function createHostModuleClassifier() {
 				}
 			})
 		},
+		invalidateFile(filePath: string): void {
+			fileCache.delete(filePath)
+		},
 		clear(): void {
 			fileCache.clear()
 			packageCache.clear()

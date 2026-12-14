@@ -1,4 +1,4 @@
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createDiskFixture } from '@pluxel/test/fixtures'
 import { expect, it } from 'vitest'
@@ -78,6 +78,47 @@ export const value = offset
 		expect(await bytes.unchanged(dependency)).toBe(false)
 		await mkdir(dependency)
 		await expect(bytes.unchanged(dependency)).rejects.toMatchObject({ code: 'EISDIR' })
+	} finally {
+		await server.close()
+	}
+})
+
+it('uses stat fast-path for aged files and checks changed() concurrently in deterministic order', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': JSON.stringify({ type: 'module' }),
+		'entry.ts':
+			"export { a } from './a.ts'\nexport { b } from './b.ts'\nexport { c } from './c.ts'\n",
+		'a.ts': 'export const a = 1\n',
+		'b.ts': 'export const b = 2\n',
+		'c.ts': 'export const c = 3\n',
+	})
+	const entry = fixture.getPath('entry.ts')
+	const fileA = fixture.getPath('a.ts')
+	const fileB = fixture.getPath('b.ts')
+	const fileC = fixture.getPath('c.ts')
+	const aged = new Date(Date.now() - 2_000)
+	await Promise.all([entry, fileA, fileB, fileC].map((file) => utimes(file, aged, aged)))
+	const bytes = createHostModuleBytes()
+	const server = await createServer({
+		root: fixture.path,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true, watch: null },
+		plugins: [hostEnvironment(), hostViteSingletons(), bytes.plugin],
+	})
+	try {
+		expect(await importHostModule(server, entry)).toMatchObject({ a: 1, b: 2, c: 3 })
+		const snapshot = bytes.snapshot([fileA, fileB, fileC])
+		expect(await bytes.unchanged(fileA)).toBe(true)
+		expect(await bytes.unchanged(fileA, snapshot)).toBe(true)
+		expect(await bytes.changed([fileA, fileB, fileC])).toEqual([])
+
+		await writeFile(fileA, 'export const a = 10\n')
+		await rm(fileC)
+		expect(await bytes.unchanged(fileA)).toBe(false)
+		expect(await bytes.unchanged(fileA, snapshot)).toBe(false)
+		expect(await bytes.unchanged(fileB)).toBe(true)
+		expect(await bytes.changed([fileA, fileB, fileC])).toEqual([fileA, fileC])
 	} finally {
 		await server.close()
 	}

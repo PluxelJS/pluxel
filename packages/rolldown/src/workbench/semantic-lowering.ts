@@ -343,12 +343,19 @@ function createWorkbenchModuleStore(
 		collecting.delete(id)
 		dirtyModules.add(id)
 	}
+	const markChanged = (id: string) => {
+		revision++
+		finalized = undefined
+		if (changes !== undefined) {
+			changes = new Set([...changes, id])
+		}
+	}
 	const remove = (moduleId: string) => {
 		const id = stripQuery(resolve(moduleId))
 		collecting.delete(id)
 		dirtyModules.delete(id)
 		collected.delete(id)
-		invalidate()
+		markChanged(id)
 	}
 	const reset = () => {
 		memo.syntax = new Map()
@@ -397,7 +404,7 @@ function createWorkbenchModuleStore(
 		collected.set(id, { facts, publications: nextPublications })
 		collecting.delete(id)
 		dirtyModules.delete(id)
-		invalidate()
+		markChanged(id)
 		return true
 	}
 
@@ -480,7 +487,7 @@ function createWorkbenchModuleStore(
 		invalidate,
 		invalidateArtifacts(changedFiles?: readonly string[]) {
 			invalidate()
-			if (changedFiles) changes = new Set(changedFiles)
+			if (changedFiles) changes = new Set(changedFiles.map((file) => stripQuery(resolve(file))))
 			// A retried batch does not necessarily get a second watchChange. Refresh
 			// direct reads without replacing any authoritative transform in this candidate.
 			for (const [id, module] of collected) {
@@ -1505,20 +1512,55 @@ async function moduleFacts(
 	const exportAll: Array<Readonly<{ source: string; resolved?: string }>> = []
 	const constants = new Map<string, Node>()
 	const functions = new Map<string, Node>()
-	for (const statement of ast.body as unknown as Node[]) {
+	const body = ast.body as unknown as Node[]
+	const toResolve = new Set<string>()
+	for (const statement of body) {
+		if (statement.type === 'ImportDeclaration') {
+			const source = literalString(statement.source)
+			if (source && !WORKBENCH_IMPORTS.has(source)) toResolve.add(source)
+			continue
+		}
+		if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
+			const source = literalString(statement.source)
+			if (
+				source &&
+				nodes(statement.specifiers).some((specifier) => specifier.exportKind !== 'type')
+			)
+				toResolve.add(source)
+			continue
+		}
+		if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+			const source = literalString(statement.source)
+			if (source && !propertyName(statement.exported)) toResolve.add(source)
+		}
+	}
+	const resolvedSpecifiers = new Map<string, string | undefined>()
+	if (toResolve.size > 0) {
+		const entries = await Promise.all(
+			[...toResolve].map(async (source) => {
+				const value = await resolveSpecifier(source)
+				return [source, value ? stripQuery(resolve(value)) : undefined] as const
+			}),
+		)
+		for (const [source, target] of entries) resolvedSpecifiers.set(source, target)
+	}
+	for (const statement of body) {
 		if (statement.type === 'ImportDeclaration') {
 			const source = literalString(statement.source)
 			if (!source) continue
-			const resolved = WORKBENCH_IMPORTS.has(source)
-				? undefined
-				: await resolveSpecifier(source).then((value) => value && stripQuery(resolve(value)))
+			const resolved = WORKBENCH_IMPORTS.has(source) ? undefined : resolvedSpecifiers.get(source)
 			for (const specifier of nodes(statement.specifiers)) {
 				const local = identifierName(specifier.local)
 				if (!local) continue
 				if (specifier.type === 'ImportNamespaceSpecifier') {
 					imports.set(local, { source, resolved, imported: '*', namespace: true })
 				} else if (specifier.type === 'ImportDefaultSpecifier') {
-					imports.set(local, { source, resolved, imported: 'default', namespace: false })
+					imports.set(local, {
+						source,
+						resolved,
+						imported: 'default',
+						namespace: false,
+					})
 				} else if (specifier.type === 'ImportSpecifier') {
 					imports.set(local, {
 						source,
@@ -1546,9 +1588,8 @@ async function moduleFacts(
 
 		if (statement.type === 'ExportNamedDeclaration') {
 			const source = literalString(statement.source)
-			const resolved = source
-				? await resolveSpecifier(source).then((value) => value && stripQuery(resolve(value)))
-				: undefined
+			const resolved =
+				source && statement.exportKind !== 'type' ? resolvedSpecifiers.get(source) : undefined
 			for (const specifier of nodes(statement.specifiers)) {
 				if (statement.exportKind === 'type' || specifier.exportKind === 'type') continue
 				const exported = propertyName(specifier.exported)
@@ -1576,10 +1617,7 @@ async function moduleFacts(
 				exports.set(namespace, { kind: 'namespace' })
 				continue
 			}
-			const resolved = await resolveSpecifier(source).then(
-				(value) => value && stripQuery(resolve(value)),
-			)
-			exportAll.push({ source, resolved })
+			exportAll.push({ source, resolved: resolvedSpecifiers.get(source) })
 		}
 	}
 	return Object.freeze({

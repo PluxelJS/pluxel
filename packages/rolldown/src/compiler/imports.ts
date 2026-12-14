@@ -1,5 +1,5 @@
-import type { Program } from 'oxc-parser'
-import { type AstNode, readLiteralString, walkAst } from './ast.ts'
+import { visitorKeys, type Program } from 'oxc-parser'
+import { type AstNode, type EstreeNode, readLiteralString, visitAstNodes } from './ast.ts'
 
 export type CollectedImportKind = 'static' | 'dynamic'
 
@@ -26,7 +26,7 @@ export function collectImportSpecifiers(ast: Program): CollectedImportSpecifier[
 		}
 	}
 
-	walkAst(ast, (node) => {
+	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
 		if (node.type === 'ImportExpression') {
 			const specifier = readImportSource((node as { source?: unknown }).source)
 			if (specifier) out.push(withRange({ specifier, kind: 'dynamic' }, node.source))
@@ -36,7 +36,7 @@ export function collectImportSpecifiers(ast: Program): CollectedImportSpecifier[
 	return out
 }
 
-function readImportSource(node: unknown): string | null {
+export function readImportSource(node: unknown): string | null {
 	const literal = readLiteralString(node)
 	if (literal) return literal
 

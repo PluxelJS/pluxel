@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { HOST_TARGETS, parsePluginTargets, type HostTarget } from '@pluxel/core/plugin-targets'
+import { parseSync, visitorKeys } from 'oxc-parser'
 import { ResolverFactory } from 'oxc-resolver'
 import {
 	builtins,
@@ -9,7 +10,14 @@ import {
 	readPackageName,
 } from '../artifacts/node-module-imports'
 import { findInstalledPackageRoot } from '../resolver/installed-package'
-import { parseStandaloneWithLang, readLiteralString, walkAst } from '../compiler/ast'
+import {
+	getLangFromId,
+	parseStandaloneWithLang,
+	readLiteralString,
+	visitAstNodes,
+	type EstreeNode,
+} from '../compiler/ast'
+import { readImportSource } from '../compiler/imports'
 import { hasExportCondition, readSourceExportEntries } from '../source-exports'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
@@ -71,39 +79,135 @@ function isRequiredDependency(manifest: WorkspacePackageJson, name: string): boo
 	)
 }
 
+type TargetImport = { specifier: string; dynamic: boolean; require?: true }
+
+const EMPTY_REEXPORT_PATTERN =
+	/\bexport(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\{(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\}(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*from\b/
+
+function collectRequireImportsFromAst(
+	ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>,
+	imports: TargetImport[],
+): void {
+	// Published dependencies or generated output may use CommonJS require().
+	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
+		if (node.type !== 'CallExpression' || !Array.isArray(node.arguments)) return
+		const callee = node.callee as { type?: string; name?: string } | undefined
+		if (callee?.type !== 'Identifier' || callee.name !== 'require') return
+		const specifier = readLiteralString(node.arguments[0])
+		if (specifier) imports.push({ specifier, dynamic: false, require: true })
+	})
+}
+
 export function collectTargetImportsFromAst(
 	ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>,
 	includeRequire: boolean,
-): { specifier: string; dynamic: boolean; require?: true }[] {
-	const imports: { specifier: string; dynamic: boolean; require?: true }[] =
-		collectNodeModuleImports(ast).map(({ specifier, kind }) => ({
-			specifier,
-			dynamic: kind === 'dynamic',
-		}))
-	if (includeRequire) {
-		// Published dependencies or generated output may use CommonJS require().
-		walkAst(ast, (node) => {
-			if (node.type !== 'CallExpression' || !Array.isArray(node.arguments)) return
-			const callee = node.callee as { type?: string; name?: string } | undefined
-			if (callee?.type !== 'Identifier' || callee.name !== 'require') return
-			const specifier = readLiteralString(node.arguments[0])
-			if (specifier) imports.push({ specifier, dynamic: false, require: true })
-		})
-	}
+): TargetImport[] {
+	const imports: TargetImport[] = collectNodeModuleImports(ast).map(({ specifier, kind }) => ({
+		specifier,
+		dynamic: kind === 'dynamic',
+	}))
+	if (includeRequire) collectRequireImportsFromAst(ast, imports)
 	return imports
+}
+
+function readDynamicImportSpecifier(raw: string): string | null {
+	if (raw.length >= 2) {
+		const quote = raw[0]
+		if (
+			(quote === "'" || quote === '"' || quote === '`') &&
+			raw[raw.length - 1] === quote &&
+			!raw.includes('\\') &&
+			(quote !== '`' || !raw.includes('${'))
+		) {
+			return raw.slice(1, -1)
+		}
+	}
+	const parsed = parseSync('dynamic-import.js', `import(${raw})`, {
+		lang: 'js',
+		sourceType: 'module',
+	})
+	if (parsed.errors.length > 0) return null
+	const statement = parsed.program.body[0] as
+		| { type?: string; expression?: { type?: string; source?: unknown } }
+		| undefined
+	return statement?.type === 'ExpressionStatement' &&
+		statement.expression?.type === 'ImportExpression'
+		? readImportSource(statement.expression.source)
+		: null
 }
 
 const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
 
-export function readTargetImports(
-	file: string,
-): { specifier: string; dynamic: boolean; require?: true }[] {
-	// Third-party dependency files should not evict author source ASTs from the shared cache.
-	const ast = parseStandaloneWithLang(readFileSync(file, 'utf8'), file, {
-		cache: !file.includes(NODE_MODULES_SEGMENT),
+export function readTargetImports(file: string): TargetImport[] {
+	const code = readFileSync(file, 'utf8')
+	// Keep AST-based filtering for TypeScript files so type-only imports/re-exports are erased.
+	if (!/\.[cm]?jsx?$/.test(file)) {
+		// Third-party dependency files should not evict author source ASTs from the shared cache.
+		const ast = parseStandaloneWithLang(code, file, {
+			cache: !file.includes(NODE_MODULES_SEGMENT),
+		})
+		if (!ast) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
+		return collectTargetImportsFromAst(ast, false)
+	}
+
+	const includeRequire = /\.[cm]?js$/.test(file)
+	const parsed = parseSync(file, code, {
+		lang: getLangFromId(file),
+		sourceType: file.endsWith('.cjs') ? 'commonjs' : 'module',
 	})
-	if (!ast) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
-	return collectTargetImportsFromAst(ast, /\.[cm]?js$/.test(file))
+	if (parsed.errors.length > 0) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
+	// oxc-parser omits `export {} from '...'` from module.staticExports; fall back to AST there.
+	if (EMPTY_REEXPORT_PATTERN.test(code)) {
+		return collectTargetImportsFromAst(parsed.program, includeRequire)
+	}
+
+	const imports: TargetImport[] = []
+	const { staticImports, staticExports, dynamicImports } = parsed.module
+	const seenStaticStarts = new Set<number>()
+	for (const imp of staticImports) seenStaticStarts.add(imp.moduleRequest.start)
+	const reexports: Array<{ start: number; specifier: string }> = []
+	for (const exp of staticExports) {
+		for (const entry of exp.entries) {
+			const req = entry.moduleRequest
+			if (req && !seenStaticStarts.has(req.start)) {
+				seenStaticStarts.add(req.start)
+				reexports.push({ start: exp.start, specifier: req.value })
+				break
+			}
+		}
+	}
+	// Merge staticImports and staticExports in source order without touching parsed.program.
+	let i = 0
+	let j = 0
+	while (i < staticImports.length && j < reexports.length) {
+		const imp = staticImports[i]!
+		const exp = reexports[j]!
+		if (imp.start <= exp.start) {
+			if (imp.moduleRequest.value)
+				imports.push({ specifier: imp.moduleRequest.value, dynamic: false })
+			i++
+		} else {
+			if (exp.specifier) imports.push({ specifier: exp.specifier, dynamic: false })
+			j++
+		}
+	}
+	while (i < staticImports.length) {
+		const specifier = staticImports[i++]!.moduleRequest.value
+		if (specifier) imports.push({ specifier, dynamic: false })
+	}
+	while (j < reexports.length) {
+		const specifier = reexports[j++]!.specifier
+		if (specifier) imports.push({ specifier, dynamic: false })
+	}
+	for (const dyn of dynamicImports) {
+		const raw = code.slice(dyn.moduleRequest.start, dyn.moduleRequest.end)
+		const specifier = readDynamicImportSpecifier(raw)
+		if (specifier) imports.push({ specifier, dynamic: true })
+	}
+	if (includeRequire && (/\brequire\b/.test(code) || code.includes('\\u'))) {
+		collectRequireImportsFromAst(parsed.program, imports)
+	}
+	return imports
 }
 
 type ExternalWitnessVerdict = Readonly<{

@@ -20,7 +20,7 @@ import {
 import type { HostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { getInstalledServiceDefinitions, readServiceDefinition } from '@pluxel/core/internal'
-import { collectHostEvaluatedInputs } from './environment'
+import { collectHostEvaluatedInputsForRoots } from './environment'
 
 export type HostPluginControls = Readonly<{
 	metadata: ReadonlyMap<string, PluginControlMetadata>
@@ -110,19 +110,15 @@ export function captureHostPluginControlInputs(options: {
 		})
 	}
 	const sourceContents = new Map(options.semantics.sourceContents())
-	let evaluated: Map<string, string> | undefined
+	let evaluated: ReadonlyMap<string, string> | undefined
 	let captureError: unknown
 	try {
 		// Directory/file sources are independent ModuleRunner roots. Their constructors need
 		// the same evidence as Plugins imported directly by the application factory.
-		evaluated = new Map<string, string>()
-		for (const root of new Set([options.entry, ...allSources.map((source) => source.moduleId)])) {
-			for (const [path, content] of collectHostEvaluatedInputs(options.server, root)) {
-				if (evaluated.has(path) && evaluated.get(path) !== content)
-					throw new Error(`source_changed: evaluated roots contain different inputs for ${path}`)
-				evaluated.set(path, content)
-			}
-		}
+		evaluated = collectHostEvaluatedInputsForRoots(
+			options.server,
+			new Set([options.entry, ...allSources.map((source) => source.moduleId)]),
+		)
 	} catch (error) {
 		evaluated = undefined
 		captureError = error

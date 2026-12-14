@@ -1,5 +1,5 @@
-import { existsSync, globSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import {
 	PLUXEL_TASK_UNTRACKED_ENV,
 	type ViteTask as Task,
@@ -16,6 +16,74 @@ function rootCache(input: TaskInput): TaskCache {
 		env: ['NODE_ENV'],
 		untrackedEnv: [...PLUXEL_TASK_UNTRACKED_ENV],
 	}
+}
+
+const SUPPLEMENTAL_TYPECHECK_FILE_RE = /\.typecheck\.(?:ts|tsx|mts|cts)$/
+const SUPPLEMENTAL_TYPECHECK_SKIP_DIRS = new Set([
+	'node_modules',
+	'dist',
+	'.git',
+	'.pluxel',
+	'.output',
+	'.wxt',
+	'.source',
+	'.cache',
+	'.vercel',
+	'.tmp',
+	'.turbo',
+	'public',
+	'native',
+	'coverage',
+])
+
+function hasSupplementalTypecheckFiles(packageRoot: string): boolean {
+	let rootEntries
+	try {
+		rootEntries = readdirSync(packageRoot, { withFileTypes: true })
+	} catch {
+		return false
+	}
+	const pendingDirs: string[] = []
+	for (let i = 0; i < rootEntries.length; i++) {
+		const entry = rootEntries[i]!
+		const name = entry.name
+		if (entry.isDirectory()) {
+			if (!SUPPLEMENTAL_TYPECHECK_SKIP_DIRS.has(name)) {
+				pendingDirs.push(join(packageRoot, name))
+			}
+			continue
+		}
+		if (
+			(name.startsWith('tsconfig.') &&
+				name.endsWith('.json') &&
+				name !== 'tsconfig.json' &&
+				name !== 'tsconfig.build.json') ||
+			SUPPLEMENTAL_TYPECHECK_FILE_RE.test(name)
+		) {
+			return true
+		}
+	}
+	while (pendingDirs.length > 0) {
+		const dir = pendingDirs.pop()!
+		let entries
+		try {
+			entries = readdirSync(dir, { withFileTypes: true })
+		} catch {
+			continue
+		}
+		for (let i = 0; i < entries.length; i++) {
+			const entry = entries[i]!
+			const name = entry.name
+			if (entry.isDirectory()) {
+				if (!SUPPLEMENTAL_TYPECHECK_SKIP_DIRS.has(name)) {
+					pendingDirs.push(join(dir, name))
+				}
+			} else if (SUPPLEMENTAL_TYPECHECK_FILE_RE.test(name)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 export function createRootTasks(): Record<string, Task> {
@@ -38,16 +106,15 @@ export function createRootTasks(): Record<string, Task> {
 	// Plan B: `vp lint --type-aware --type-check` is the single authoritative whole-repo typechecker.
 	// Only run supplemental `tsc --noEmit` for packages/files excluded by `oxlint.config.ts`
 	// (`vendor/**`, `**/*.typecheck.*`, non-default tsconfigs like `tsconfig.control.json`, and `scripts/tsconfig.json`).
-	const requiresSupplementalTypecheck = (pkg: (typeof packages)[number]) =>
-		pkg.kind === 'vendor' ||
-		globSync('**/*.typecheck.{ts,tsx,mts,cts}', {
-			cwd: pkg.packageRoot,
-			exclude: ['**/node_modules/**', '**/dist/**'],
-		}).length > 0 ||
-		globSync('tsconfig.*.json', {
-			cwd: pkg.packageRoot,
-			exclude: ['tsconfig.build.json', '**/node_modules/**', '**/dist/**'],
-		}).length > 0
+	const supplementalTypecheckCache = new Map<string, boolean>()
+	const requiresSupplementalTypecheck = (pkg: (typeof packages)[number]) => {
+		if (pkg.kind === 'vendor') return true
+		const cached = supplementalTypecheckCache.get(pkg.packageRoot)
+		if (cached !== undefined) return cached
+		const required = hasSupplementalTypecheckFiles(pkg.packageRoot)
+		supplementalTypecheckCache.set(pkg.packageRoot, required)
+		return required
+	}
 	const i18nPrepDeps = (selected: typeof packages) =>
 		selected
 			.filter(({ packageRoot }) => existsSync(resolve(packageRoot, 'project.inlang/settings.json')))

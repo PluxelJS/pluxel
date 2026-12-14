@@ -30,14 +30,17 @@ export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 // All Pluxel source passes consume read-only ASTs. Key by (lang, sourceType, id) with a
 // tiny 2-revision ring per module so alternating pre/post-transform passes hit in O(1)
 // reference equality without copying full source text into Map keys or hashing every parse.
-const PARSED_PROGRAM_CACHE_LIMIT = 256
+const PARSED_PROGRAM_CACHE_LIMIT = 2048
 const PARSED_REVISIONS_PER_MODULE = 2
+const MAX_CACHED_SOURCE_CHARS = 32 * 1024 * 1024
+const MAX_CACHED_FILE_CHARS = 512 * 1024
 type SourceParse =
 	| { program: Program; error?: undefined }
 	| { program?: undefined; error: { message: string; start: number; end: number } }
 type CachedRevision = { code: string; result: SourceParse }
 
 const parsedSources = new Map<string, CachedRevision[]>()
+let cachedSourceChars = 0
 
 export function getLangFromId(id: string): Lang {
 	if (id.endsWith('.tsx')) return 'tsx'
@@ -66,8 +69,13 @@ export function parseSource(
 	if (key !== undefined) {
 		const revisions = parsedSources.get(key)
 		if (revisions) {
-			const hit = revisions.find((entry) => entry.code === code)
-			if (hit) {
+			const hitIndex = revisions.findIndex((entry) => entry.code === code)
+			if (hitIndex !== -1) {
+				const hit = revisions[hitIndex]!
+				if (hitIndex > 0) {
+					revisions.splice(hitIndex, 1)
+					revisions.unshift(hit)
+				}
 				parsedSources.delete(key)
 				parsedSources.set(key, revisions)
 				return hit.result
@@ -87,14 +95,24 @@ export function parseSource(
 			}
 		: { program: parsed.program }
 
-	if (key !== undefined) {
+	if (key !== undefined && code.length <= MAX_CACHED_FILE_CHARS) {
 		const existing = parsedSources.get(key) ?? []
 		parsedSources.delete(key)
 		existing.unshift({ code, result })
-		if (existing.length > PARSED_REVISIONS_PER_MODULE) existing.length = PARSED_REVISIONS_PER_MODULE
+		cachedSourceChars += code.length
+		while (existing.length > PARSED_REVISIONS_PER_MODULE) {
+			const dropped = existing.pop()!
+			cachedSourceChars -= dropped.code.length
+		}
 		parsedSources.set(key, existing)
-		if (parsedSources.size > PARSED_PROGRAM_CACHE_LIMIT) {
-			parsedSources.delete(parsedSources.keys().next().value!)
+		while (
+			parsedSources.size > PARSED_PROGRAM_CACHE_LIMIT ||
+			(cachedSourceChars > MAX_CACHED_SOURCE_CHARS && parsedSources.size > 1)
+		) {
+			const oldestKey = parsedSources.keys().next().value!
+			const oldestRevisions = parsedSources.get(oldestKey)!
+			parsedSources.delete(oldestKey)
+			for (const entry of oldestRevisions) cachedSourceChars -= entry.code.length
 		}
 	}
 	return result
@@ -201,17 +219,42 @@ export function visitAst(
 	leave?: (node: EstreeNode) => void,
 ): void {
 	enter(node)
-	ancestors.push(node)
-	for (const key of visitorKeys[node.type] ?? []) {
-		const value = node[key]
+	const keys = visitorKeys[node.type]
+	if (keys && keys.length > 0) {
+		ancestors.push(node)
+		for (const key of keys) {
+			const value = node[key]
+			if (Array.isArray(value)) {
+				for (const child of value) {
+					if (isNodeLike(child)) visitAst(child, visitorKeys, ancestors, enter, leave)
+				}
+			} else if (isNodeLike(value)) {
+				visitAst(value, visitorKeys, ancestors, enter, leave)
+			}
+		}
+		ancestors.pop()
+	}
+	leave?.(node)
+}
+
+/** Lightweight visitorKeys traversal when callers do not need ancestor stacks or leave hooks. */
+export function visitAstNodes(
+	node: EstreeNode,
+	visitorKeys: VisitorKeys,
+	enter: (node: EstreeNode) => void,
+): void {
+	enter(node)
+	const keys = visitorKeys[node.type]
+	if (!keys || keys.length === 0) return
+	for (let i = 0; i < keys.length; i++) {
+		const value = node[keys[i]!]
 		if (Array.isArray(value)) {
-			for (const child of value) {
-				if (isNodeLike(child)) visitAst(child, visitorKeys, ancestors, enter, leave)
+			for (let j = 0; j < value.length; j++) {
+				const child = value[j]
+				if (isNodeLike(child)) visitAstNodes(child, visitorKeys, enter)
 			}
 		} else if (isNodeLike(value)) {
-			visitAst(value, visitorKeys, ancestors, enter, leave)
+			visitAstNodes(value, visitorKeys, enter)
 		}
 	}
-	ancestors.pop()
-	leave?.(node)
 }

@@ -4,6 +4,7 @@ import type { HostPluginControls } from './control'
 import type { HostViteChange } from './driver'
 import {
 	getHostModuleRunner,
+	invalidateHostModuleClassifierFiles,
 	invalidateHostModuleClassifiers,
 	HOST_VITE_ENVIRONMENT,
 } from './environment'
@@ -24,7 +25,6 @@ export function invalidateHostChangedModules(options: {
 	changedDependencies?: readonly string[]
 }): void {
 	const { server, changes, applicationFiles, recoverMissingImports } = options
-	invalidateHostModuleClassifiers(server)
 	const queue: EnvironmentModuleNode[] = []
 	const seen = new Set<EnvironmentModuleNode>()
 	const invalidatedGraph = new Set<EnvironmentModuleNode>()
@@ -77,6 +77,20 @@ export function invalidateHostChangedModules(options: {
 		!options.recovering &&
 		!options.changedDependencies?.length &&
 		changes.every((change) => change.type === 'update' && /\.[cm]?[jt]sx?$/.test(change.file))
+	const targetedClassifiers =
+		reuse &&
+		changes.length > 0 &&
+		changes.every((change) => !normalizePath(change.file).includes('/node_modules/'))
+	if (targetedClassifiers) {
+		const classifierFiles = new Set<string>(rootsByFile)
+		for (let index = 0; index < roots; index++) {
+			const file = queue[index]?.file
+			if (file) classifierFiles.add(file)
+		}
+		invalidateHostModuleClassifierFiles(server, classifierFiles)
+	} else {
+		invalidateHostModuleClassifiers(server)
+	}
 	for (let index = 0; index < queue.length; index++) {
 		const mod = queue[index]!
 		if (seen.has(mod)) continue

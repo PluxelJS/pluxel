@@ -193,3 +193,42 @@ it('keeps callback replacement separate from final callback draining', async () 
 		await watcher.close()
 	}
 })
+
+it('incrementally adds, unwatches and re-adds files on a live watcher', async () => {
+	await using fixture = await createDiskFixture({
+		'a.mjs': 'a0',
+		'b.mjs': 'b0',
+	})
+	const fileA = resolve(fixture.path, 'a.mjs')
+	const fileB = resolve(fixture.path, 'b.mjs')
+	const events: string[] = []
+	const errors: unknown[] = []
+	const watcher = createHostDependencyWatch({
+		async onChange(path, type) {
+			events.push(`${type}:${path === fileA ? 'a' : 'b'}:${await readFile(path, 'utf8')}`)
+		},
+		onError: (error) => errors.push(error),
+	})
+	try {
+		await watcher.replace([fileA])
+		await watcher.replace([fileA, fileB])
+		expect(watcher.covers(fileA)).toBe(true)
+		expect(watcher.covers(fileB)).toBe(true)
+		await writeFile(fileB, 'b1')
+		await vi.waitFor(() => expect(events).toEqual(['update:b:b1']))
+
+		await watcher.replace([fileB])
+		expect(watcher.covers(fileA)).toBe(false)
+		expect(watcher.covers(fileB)).toBe(true)
+		await writeFile(fileA, 'a1-ignored')
+		await writeFile(fileB, 'b2')
+		await vi.waitFor(() => expect(events).toEqual(['update:b:b1', 'update:b:b2']))
+
+		await watcher.replace([fileA, fileB])
+		await writeFile(fileA, 'a2')
+		await vi.waitFor(() => expect(events).toEqual(['update:b:b1', 'update:b:b2', 'update:a:a2']))
+		expect(errors).toEqual([])
+	} finally {
+		await watcher.close()
+	}
+})

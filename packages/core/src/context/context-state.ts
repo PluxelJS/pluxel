@@ -5,7 +5,7 @@ import type {
 	OwnerInvocationAdmission,
 } from '../internal/owner-invocations'
 
-type ContextState = {
+export type ContextState = {
 	readonly scope: Context
 	readonly owner: Context
 	logger?: Context['logger']

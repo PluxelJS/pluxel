@@ -1200,9 +1200,14 @@ class OtherPlugin { init() { this.ctx.service(Workbench).publish(Two, {view: () 
 		}
 
 		const previous = await lowering.compilations()
-		lowering.invalidateArtifacts([resolve(fixture.path, 'src/unrelated.ts')])
+		using lookup = vi.spyOn(resolver, 'resolveWithOxc')
+		const unrelated = resolve(fixture.path, 'src/unrelated.ts')
+		lowering.invalidateArtifacts([`${unrelated}?t=1`])
+		await collectModule(lowering, fixture.path, 'src/unrelated.ts', 'export const serverOnly = 1')
 		const untouched = await lowering.compilations()
 		for (const [i, item] of untouched.entries()) expect(item).toBe(previous[i])
+		expect(lookup).not.toHaveBeenCalled()
+		lookup.mockRestore()
 
 		const options = resolve(fixture.path, 'src/options.ts')
 		await writeFile(options, 'export interface Options { count: string }')

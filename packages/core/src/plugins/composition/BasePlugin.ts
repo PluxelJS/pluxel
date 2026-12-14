@@ -61,9 +61,10 @@ export type PluginRequirementResolver = (
 	consumer: Context,
 ) => BasePlugin
 
-const instanceState = new WeakMap<BasePlugin, PluginGenerationState | undefined>()
+const instanceState = new WeakMap<BasePlugin, PluginGenerationState>()
 const callerSurfaceByInstance = new WeakMap<BasePlugin, readonly PropertyKey[]>()
 const constructionStack: ConstructionFrame[] = []
+let resolveFacadeTarget: ((facade: BasePlugin) => BasePlugin | undefined) | undefined
 
 function captureCallerSurface(plugin: BasePlugin): readonly PropertyKey[] {
 	const properties: PropertyKey[] = []
@@ -101,7 +102,11 @@ export type PluginContextOf<P extends BasePlugin> =
 	P extends BasePlugin<infer C> ? C : PluginContext
 
 function stateOf(plugin: BasePlugin): PluginGenerationState {
-	const state = instanceState.get(plugin)
+	let state = instanceState.get(plugin)
+	if (!state && resolveFacadeTarget) {
+		const target = resolveFacadeTarget(plugin)
+		if (target) state = instanceState.get(target)
+	}
 	if (!state) throw new TypeError('[pluxel/core] Invalid Plugin instance')
 	return state
 }
@@ -286,17 +291,11 @@ export function getPluginGenerationCallerSurface(plugin: BasePlugin): readonly P
 	return surface
 }
 
-/** @internal Let BasePlugin's stateful getters operate on a caller facade. */
-export function registerPluginGenerationFacade(facade: BasePlugin, provider: BasePlugin): void {
-	if (instanceState.has(facade))
-		throw new TypeError('[pluxel/core] Plugin facade is already registered')
-	instanceState.set(facade, stateOf(provider))
-}
-
-/** @internal Detach a withdrawn facade from the provider's generation state. */
-export function unregisterPluginGenerationFacade(facade: BasePlugin): void {
-	// One-shot receivers churn this table. Clear the value without repeatedly shrinking it.
-	instanceState.set(facade, undefined)
+/** @internal Resolve a caller facade back to its provider generation without WeakMap churn. */
+export function setPluginGenerationFacadeResolver(
+	resolver: (facade: BasePlugin) => BasePlugin | undefined,
+): void {
+	resolveFacadeTarget = resolver
 }
 
 /** @internal Create the lifecycle adapter for one already-constructed generation. */

@@ -4,13 +4,18 @@ import { dirname, resolve } from 'node:path'
 import { createProjectScriptChecker } from '@pluxel/rolldown/scripts'
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { createServer } from 'vite'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
 	collectHostEvaluatedInputs,
+	collectHostEvaluatedInputsForRoots,
+	getHostModuleRunner,
 	hostEnvironment,
 	HOST_VITE_ENVIRONMENT,
 	importHostModule,
+	invalidateHostModule,
+	invalidateHostModuleGraphFiles,
 } from '../src/environment'
+import { invalidateHostChangedModules } from '../src/invalidation'
 import { hostViteSingletons } from '../src/singletons'
 
 it('checks console scripts with their Host configuration and rejects browser declaration inputs for lowered source', async () => {
@@ -119,6 +124,110 @@ export class AuditPlugin extends BasePlugin {
 		expect(consoleChecked.inputs.get(source)).toBe(original)
 		for (const [path, content] of collectHostEvaluatedInputs(server, consoleEntry))
 			expect(consoleChecked.inputs.get(path)).toBe(content)
+	} finally {
+		await server.close()
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it('caches evaluated sourcemap inputs per immutable node.meta and visits shared roots once', async () => {
+	const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'pluxel-eval-cache-')))
+	const shared = resolve(directory, 'shared.ts')
+	const rootA = resolve(directory, 'root-a.ts')
+	const rootB = resolve(directory, 'root-b.ts')
+	const sharedV1 = 'export const value: number = 1\n'
+	const sharedV2 = 'export const value: number = 2\n'
+	await Promise.all([
+		writeFile(resolve(directory, 'package.json'), JSON.stringify({ type: 'module' })),
+		writeFile(shared, sharedV1),
+		writeFile(rootA, "export { value } from './shared.ts'\n"),
+		writeFile(rootB, "export { value } from './shared.ts'\n"),
+	])
+	const server = await createServer({
+		root: directory,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true, watch: null },
+		plugins: [hostEnvironment(), hostViteSingletons()],
+	})
+	try {
+		await importHostModule(server, rootA)
+		await importHostModule(server, rootB)
+		const runner = getHostModuleRunner(server)
+		const sourceMapSpy = vi.spyOn(runner.evaluatedModules, 'getModuleSourceMapById')
+
+		// First multi-root collection decodes each module (rootA, shared, rootB) once.
+		const first = collectHostEvaluatedInputsForRoots(server, [rootA, rootB])
+		expect(first.get(shared)).toBe(sharedV1)
+		expect(first.get(rootA)).toBe("export { value } from './shared.ts'\n")
+		expect(first.get(rootB)).toBe("export { value } from './shared.ts'\n")
+		expect(sourceMapSpy).toHaveBeenCalledTimes(3)
+
+		// Second collection hits WeakMap cache keyed by immutable node.meta: zero sourcemap decodes.
+		sourceMapSpy.mockClear()
+		const second = collectHostEvaluatedInputsForRoots(server, [rootA, rootB])
+		expect(second.get(shared)).toBe(sharedV1)
+		expect(sourceMapSpy).not.toHaveBeenCalled()
+
+		// Missing root still fails validation.
+		expect(() =>
+			collectHostEvaluatedInputsForRoots(server, [rootA, resolve(directory, 'missing.ts')]),
+		).toThrow('Script entry has no evaluated source input')
+
+		// Re-evaluating shared.ts replaces node.meta and invalidates only the changed module's cache.
+		await writeFile(shared, sharedV2)
+		invalidateHostModuleGraphFiles(server, [shared])
+		invalidateHostModule(server, shared)
+		await importHostModule(server, rootA)
+		await importHostModule(server, rootB)
+		sourceMapSpy.mockClear()
+		const third = collectHostEvaluatedInputsForRoots(server, [rootA, rootB])
+		expect(third.get(shared)).toBe(sharedV2)
+		expect(sourceMapSpy).toHaveBeenCalledTimes(3)
+	} finally {
+		await server.close()
+		await rm(directory, { recursive: true, force: true })
+	}
+})
+
+it('keeps Vite packageCache warm on normal code updates and clears it on manifest/create changes', async () => {
+	const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'pluxel-targeted-inval-')))
+	const entry = resolve(directory, 'entry.ts')
+	await Promise.all([
+		writeFile(resolve(directory, 'package.json'), JSON.stringify({ type: 'module' })),
+		writeFile(entry, 'export const version = 1\n'),
+	])
+	const server = await createServer({
+		root: directory,
+		configFile: false,
+		logLevel: 'silent',
+		server: { middlewareMode: true, watch: null },
+		plugins: [hostEnvironment(), hostViteSingletons()],
+	})
+	try {
+		await importHostModule(server, entry)
+		const packageCache = (server.config as unknown as { packageCache?: Map<string, unknown> })
+			.packageCache
+		expect(packageCache).toBeDefined()
+		const clearSpy = vi.spyOn(packageCache!, 'clear')
+
+		// Normal code update keeps packageCache warm.
+		invalidateHostChangedModules({
+			server,
+			changes: [{ file: entry, type: 'update', allowMissing: false }],
+			applicationFiles: new Set([entry]),
+			recoverMissingImports: false,
+		})
+		expect(clearSpy).not.toHaveBeenCalled()
+
+		// Create / manifest / recovery change clears packageCache completely.
+		invalidateHostChangedModules({
+			server,
+			changes: [{ file: resolve(directory, 'package.json'), type: 'update', allowMissing: true }],
+			applicationFiles: new Set([entry]),
+			recoverMissingImports: false,
+		})
+		expect(clearSpy).toHaveBeenCalledOnce()
 	} finally {
 		await server.close()
 		await rm(directory, { recursive: true, force: true })

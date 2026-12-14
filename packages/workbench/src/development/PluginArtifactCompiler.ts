@@ -30,6 +30,11 @@ export type PluginArtifactCompilerOptions = Readonly<{
 	cacheDir?: string
 	/** Package export graph used by Workbench producers. */
 	packageMode: 'development' | 'distribution'
+	/**
+	 * Defer development background producer builds until `releaseBackgroundBuilds()` is called,
+	 * while still committing topology/cached artifacts and reporting `building` status on `commit()`.
+	 */
+	deferBackgroundBuilds?: boolean
 }>
 
 export type PluginArtifactCompilerViteServer = {
@@ -86,6 +91,14 @@ type WorkbenchDefinitionCandidate = Readonly<{
 	content?: WorkbenchContentArtifactCandidate
 }>
 
+type DeferredProducerCommit = Readonly<{
+	key: string
+	epoch: number
+	definition: WorkbenchFederationProducerPlan['definition']
+	producer: WorkbenchProducerCompilation
+	content?: WorkbenchContentArtifactCandidate
+}>
+
 /** An unpublished, validated semantic snapshot. Commit only when its runtime catalog is accepted. */
 export type PreparedWorkbenchArtifacts = Readonly<{
 	/** Synchronous activation; also admits background producer builds for this accepted generation. */
@@ -111,11 +124,14 @@ export class PluginArtifactCompiler {
 	private readonly packageMode: 'development' | 'distribution'
 	private readonly producerTasks = new Map<string, Promise<WorkbenchArtifactCandidate>>()
 	private readonly producerBackgroundCommits = new Map<string, Promise<void>>()
+	private readonly deferredBackgroundBuilds = new Map<string, DeferredProducerCommit>()
 	private readonly producerCandidates = new Map<string, WorkbenchArtifactCandidate>()
+	private readonly watchedContentSources = new Set<string>()
 	private readonly committedWorkbenchDefinitions = new Map<
 		string,
 		WorkbenchFederationProducerPlan['definition']
 	>()
+	private backgroundBuildsDeferred: boolean
 	private workbenchPublicationEpoch = 0
 	private workbenchPublishRequest = 0
 	private closeTask?: Promise<void>
@@ -131,7 +147,24 @@ export class PluginArtifactCompiler {
 		this.viteServer = deps.viteServer
 		this.cacheDir = resolve(options.cacheDir ?? resolve(process.cwd(), '.pluxel/plugin-artifacts'))
 		this.packageMode = options.packageMode
+		this.backgroundBuildsDeferred = options.deferBackgroundBuilds === true
 		if (this.packageMode === 'development') this.producerStatus?.enablePendingProducerBuilds()
+	}
+
+	/** Release deferred cold-start development producer builds once Host startup settles. */
+	releaseBackgroundBuilds(): void {
+		if (!this.backgroundBuildsDeferred) return
+		this.backgroundBuildsDeferred = false
+		if (this.signal.signal.aborted) {
+			this.deferredBackgroundBuilds.clear()
+			return
+		}
+		const queued = [...this.deferredBackgroundBuilds.values()]
+		this.deferredBackgroundBuilds.clear()
+		for (const entry of queued) {
+			if (entry.epoch !== this.workbenchPublicationEpoch) continue
+			this.scheduleDevelopmentProducerCommit(entry)
+		}
 	}
 
 	/** Publishes artifacts for an already accepted runtime snapshot (startup or Content-only refresh). */
@@ -278,9 +311,12 @@ export class PluginArtifactCompiler {
 		if (this.closeTask) return this.closeTask
 		this.signal.abort(new Error('[workbench] artifact compiler disposed'))
 		this.workbenchPublicationEpoch += 1
+		this.backgroundBuildsDeferred = false
+		this.deferredBackgroundBuilds.clear()
 		this.committedWorkbenchDefinitions.clear()
 		this.producerBackgroundCommits.clear()
 		this.producerCandidates.clear()
+		this.watchedContentSources.clear()
 		this.producerStatus?.disablePendingProducerBuilds()
 		this.closeTask = Promise.allSettled(this.producerTasks.values()).then((): void => undefined)
 		return this.closeTask
@@ -314,6 +350,7 @@ export class PluginArtifactCompiler {
 				if (state !== 'prepared' || this.signal.signal.aborted) return commits
 				state = 'committed'
 				const epoch = ++this.workbenchPublicationEpoch
+				this.deferredBackgroundBuilds.clear()
 				commits = Object.freeze(prepared.map((candidate) => coordinator.commitPrepared(candidate)))
 				this.committedWorkbenchDefinitions.clear()
 				for (const [key, compilation] of definitions)
@@ -358,17 +395,18 @@ export class PluginArtifactCompiler {
 		return this.producerTasks.has(producerTaskKey(plan, root, this.workbenchProducerTypeAssets()))
 	}
 
-	private scheduleDevelopmentProducerCommit(input: {
-		key: string
-		epoch: number
-		definition: WorkbenchFederationProducerPlan['definition']
-		producer: WorkbenchProducerCompilation
-		content?: WorkbenchContentArtifactCandidate
-	}): void {
+	private scheduleDevelopmentProducerCommit(input: DeferredProducerCommit): void {
+		if (this.signal.signal.aborted || input.epoch !== this.workbenchPublicationEpoch) return
 		const coordinator = this.WorkbenchHostCoordinator()
 		const root = resolveProducerRoot(input.producer.root)
 		const policy = this.workbenchProducerTypeAssets()
 		const taskKey = `${input.epoch}\0${input.key}\0${producerTaskKey(input.producer.plan, root, policy)}`
+		if (this.backgroundBuildsDeferred) {
+			if (!this.deferredBackgroundBuilds.has(taskKey)) {
+				this.deferredBackgroundBuilds.set(taskKey, input)
+			}
+			return
+		}
 		if (this.producerBackgroundCommits.has(taskKey)) return
 		let task!: Promise<void>
 		task = (async () => {
@@ -542,7 +580,15 @@ export class PluginArtifactCompiler {
 		input: WorkbenchContentCompilation,
 	): Promise<WorkbenchContentArtifactCandidate> {
 		resolveContentRoot(input.root)
-		if (input.sources.length > 0) this.viteServer?.watcher?.add([...input.sources])
+		if (input.sources.length > 0 && this.viteServer?.watcher) {
+			const added: string[] = []
+			for (const source of input.sources) {
+				if (this.watchedContentSources.has(source)) continue
+				this.watchedContentSources.add(source)
+				added.push(source)
+			}
+			if (added.length > 0) this.viteServer.watcher.add(added)
+		}
 		const digest = parseSha256(input.digest, 'Content set digest')
 		const bytes = Buffer.from(input.bytes)
 		if (sha256(bytes) !== digest) {

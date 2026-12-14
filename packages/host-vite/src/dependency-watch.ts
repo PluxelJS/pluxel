@@ -3,13 +3,18 @@ import { isAbsolute } from 'node:path'
 import { normalizePath } from 'vite'
 import { hostFileWatchOptions } from './internal/watch-policy'
 
+type DrainableFSWatcher = FSWatcher & {
+	lifecycle?: { drain?: () => Promise<void> }
+}
+
 /** Own the evaluated dependency closure, ready before publication, in both Vite profiles. */
 export function createHostDependencyWatch(options: {
 	onChange(file: string, type: 'create' | 'update' | 'delete'): Promise<void>
 	onError(error: unknown): void
 }) {
-	let watcher: FSWatcher | undefined
+	let watcher: DrainableFSWatcher | undefined
 	let opening: FSWatcher | undefined
+	let currentPolicyKey: string | undefined
 	let files = new Set<string>()
 	let closed = false
 	let closing: Promise<void> | undefined
@@ -27,11 +32,39 @@ export function createHostDependencyWatch(options: {
 			)
 			if (next.size === files.size && [...next].every((file) => files.has(file))) return
 			const policy = next.size > 0 ? hostFileWatchOptions() : undefined
+			const policyKey =
+				next.size > 0
+					? `${/^(?:true|1)$/i.test(process.env.CHOKIDAR_USEPOLLING ?? '')}\0${policy!.pollingInterval}`
+					: undefined
 			const previous = watcher
 			if (next.size === 0) {
 				files = next
 				watcher = undefined
+				currentPolicyKey = undefined
 				await previous?.close()
+				return
+			}
+			if (
+				previous &&
+				policyKey === currentPolicyKey &&
+				typeof previous.add === 'function' &&
+				typeof previous.unwatch === 'function' &&
+				typeof previous.lifecycle?.drain === 'function'
+			) {
+				const removed: string[] = []
+				for (const file of files) {
+					if (!next.has(file)) removed.push(file)
+				}
+				const added: string[] = []
+				for (const file of next) {
+					if (!files.has(file)) added.push(file)
+				}
+				files = next
+				if (removed.length > 0) previous.unwatch(removed)
+				if (added.length > 0) {
+					previous.add(added)
+					await previous.lifecycle.drain()
+				}
 				return
 			}
 			const candidate = watch([...next], {
@@ -78,6 +111,7 @@ export function createHostDependencyWatch(options: {
 			// close() owns both observers if shutdown interrupted acquisition.
 			if (closed) return
 			watcher = candidate
+			currentPolicyKey = policyKey
 			files = next
 			candidate.on('error', options.onError)
 			await previous?.close()

@@ -68,3 +68,23 @@ it('rechecks an evicted source version with the same diagnostics', () => {
 	expect(lintSource(revisited, code, file)).toEqual(initial)
 	expect(parseSync).toHaveBeenCalledTimes(258)
 })
+
+it('retains more than 256 distinct modules in the AST cache and skips giant single files', () => {
+	const files = Array.from(
+		{ length: 300 },
+		(_, i) => [`/source-lint-bulk-${i}.ts`, `export const value_${i} = ${i}`] as const,
+	)
+	const firstPrograms = files.map(([file, code]) => parseSource(code, file).program)
+	expect(parseSync).toHaveBeenCalledTimes(300)
+
+	const giant = `export const blob = "${'x'.repeat(520 * 1024)}"`
+	expect(parseSource(giant, '/source-lint-giant.ts').program).toBeDefined()
+	expect(parseSource(giant, '/source-lint-giant.ts').program).toBeDefined()
+	expect(parseSync).toHaveBeenCalledTimes(302)
+
+	for (let i = 0; i < files.length; i++) {
+		const [file, code] = files[i]!
+		expect(parseStandaloneWithLang(code, file)).toBe(firstPrograms[i])
+	}
+	expect(parseSync).toHaveBeenCalledTimes(302)
+})

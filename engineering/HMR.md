@@ -89,7 +89,7 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，所有选中的导入只用于插件位置时，入口保留原始静态导入顺序并绑定当前构造器。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有，单独导入装配依赖。工厂通过参数得到本次选中的实现。两次预处理输入须一致，直接编辑应用文件会使两个模块同时失效。间接变化沿实际模块 ID 及当前导入关系传播。混合导入、动态导入、其他位置引用插件类、计算列表等不确定写法保留完整入口。
+开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，选中的具名导入在工厂体内仅用于插件位置或纯静态 `.address()` / `.nodeAddress(...)` 地址读取时，入口保留原始静态导入顺序并绑定当前构造器；同一 `import` 语句中与非插件符号混排时，`?pluxel-assembly` 仅移除已选中的插件 specifier，保留其余装配导入。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有，单独导入装配依赖。工厂通过参数得到本次选中的实现。两次预处理输入须一致，直接编辑应用文件会使两个模块同时失效。间接变化沿实际模块 ID 及当前导入关系传播。动态导入、把插件类作为普通值逃逸/重导出、非地址属性访问、计算列表等不确定写法保留完整入口。
 
 入口重新求值后，只有装配函数仍为同一对象、定义地址和顺序一致、换代插件没有按 schema 解码的外部配置或凭据时，才沿用启动快照并提交 `updateCatalog`。服务、来源声明或工厂依赖变化时按完整替换处理。每次接纳都保存最近的工厂与实现清单供补偿。生产入口保持原有求值方式。compiled local source-entry 由 modules inventory 证明 owner。
 
@@ -117,7 +117,7 @@ resolution/扫描以 application root 为基准，不 process.chdir；Plugin 明
 
 关闭顺序：停止 watcher/batch/direct 接纳→等待已接纳 startup→丢未开始 debounce→drain batch/direct warmup/Content refresh 共享 lane→Core cleanup→Vite hooks→`ModuleRunner` close。已接纳 Content 可完成原子发布但不再 browser reload；关闭后才取得 lane 的 direct call 抛 `HmrClosedError`，不访问 baseline/semantic/executor。
 
-附件 `prepareCandidate` 可异步，`commit/rollback` 必须同步返回 undefined，`tracks` 必须同步 boolean。坏返回附附件/文件失败；已经产生的异步工作由原 effects 排空并保留 rejection。接纳时捕获方法/receiver，后来改方法别名不改变已接纳操作。
+附件 `prepareCandidate` 可异步，`commit/rollback/afterStart` 必须同步返回 undefined，`tracks` 必须同步 boolean。坏返回附附件/文件失败；已经产生的异步工作由原 effects 排空并保留 rejection。接纳时捕获方法/receiver，后来改方法别名不改变已接纳操作。
 
 生产 /run 先关 Host，再插件 hooks 和 runner/server，持续清理并聚合原错，重复关闭同 Promise，startup/abort 同一路径。自有开发 bootstrap 用 `closeHostViteSession(server)` 关闭同 owner，再关 Vite/借用 bindings；无会话返回 undefined。
 
@@ -135,7 +135,7 @@ Vite 将已解析 `#i18n` 的服务端包的设置和词条交给 Host 依赖 wa
 
 同 producer task 去重，新 plan supersede 旧 build。MF 当前进程两个 slots：同 application root 最多并发两个，不同 root 按到达顺序 cohort，切换前排空，后来的同 root 不能跨越等待中的其他 root。Node 独立两个 slots；同 output transaction 始终排序。
 
-prepare 验 topology/Content，不改 current 或取消已接受后台工作。Core 接纳点同步激活，推进 publication epoch，再启动缺 producer；后台完成复查 epoch，旧结果不可提交。初启/纯 Content 共用 prepare/commit；可用 producer 快速复用。日志只报实际 build 或 disk reused 的 revision/耗时，memory hit 静默，失败保留原错。
+prepare 验 topology/Content，不改 current 或取消已接受后台工作。Core 接纳点同步激活，推进 publication epoch；初次启动时缺失 producer 先在 topology/status 标记为 `building`，待 `host.start()` 完成后再由 `afterStart` 释放后台构建（避免与宿主启动争抢主线程），热更新则直接启动缺 producer；后台完成复查 epoch，旧结果不可提交。初启/纯 Content 共用 prepare/commit；可用 producer 快速复用。日志只报实际 build 或 disk reused 的 revision/耗时，memory hit 静默，失败保留原错。
 
 Manifest/Snapshot/exposes/assets/shared/Bridge 规则见 [Workbench](WORKBENCH.md#mf2-与-react-bridge)，开发 building/failed 保留 placement，production 要求 types。编译缓存、目录和产物由 [Artifact Build](ARTIFACT_BUILD.md#development-compiler)拥有。
 

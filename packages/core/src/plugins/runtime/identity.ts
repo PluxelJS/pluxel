@@ -547,7 +547,13 @@ export function encodePluginNodeAddressBytes(nodeAddress: PluginNodeAddress): Ui
 export function pluginDefinitionIndexKey(definitionAddress: PluginDefinitionAddress): string {
 	const cached = canonicalDefinitionIndexKeys.get(definitionAddress)
 	if (cached !== undefined) return cached
-	const key = bytesToHex(encodePluginDefinitionAddressBytes(definitionAddress))
+	const entry = definitionAddress.entry
+	const key =
+		entry.kind === 'package-root'
+			? encodeFieldsToHex(0x11, [entry.packageName, definitionAddress.exportName])
+			: entry.kind === 'package-subpath'
+				? encodeFieldsToHex(0x13, [entry.packageName, entry.subpath, definitionAddress.exportName])
+				: encodeFieldsToHex(0x12, [entry.sourceSpace, entry.path, definitionAddress.exportName])
 	if (canonicalDefinitionAddresses.has(definitionAddress)) {
 		canonicalDefinitionIndexKeys.set(definitionAddress, key)
 	}
@@ -557,7 +563,50 @@ export function pluginDefinitionIndexKey(definitionAddress: PluginDefinitionAddr
 export function pluginNodeIndexKey(nodeAddress: PluginNodeAddress): string {
 	const cached = canonicalNodeIndexKeys.get(nodeAddress)
 	if (cached !== undefined) return cached
-	const key = bytesToHex(encodePluginNodeAddressBytes(nodeAddress))
+	const entry = nodeAddress.definition.entry
+	let tag: number
+	let key: string
+	if (entry.kind === 'package-root') {
+		if (nodeAddress.variant === 'default') {
+			tag = 0x21
+			key = encodeFieldsToHex(tag, [entry.packageName, nodeAddress.definition.exportName])
+		} else {
+			tag = 0x22
+			key = encodeFieldsToHex(tag, [
+				entry.packageName,
+				nodeAddress.definition.exportName,
+				nodeAddress.forkId,
+			])
+		}
+	} else if (entry.kind === 'package-subpath') {
+		if (nodeAddress.variant === 'default') {
+			tag = 0x25
+			key = encodeFieldsToHex(tag, [
+				entry.packageName,
+				entry.subpath,
+				nodeAddress.definition.exportName,
+			])
+		} else {
+			tag = 0x26
+			key = encodeFieldsToHex(tag, [
+				entry.packageName,
+				entry.subpath,
+				nodeAddress.definition.exportName,
+				nodeAddress.forkId,
+			])
+		}
+	} else if (nodeAddress.variant === 'default') {
+		tag = 0x23
+		key = encodeFieldsToHex(tag, [entry.sourceSpace, entry.path, nodeAddress.definition.exportName])
+	} else {
+		tag = 0x24
+		key = encodeFieldsToHex(tag, [
+			entry.sourceSpace,
+			entry.path,
+			nodeAddress.definition.exportName,
+			nodeAddress.forkId,
+		])
+	}
 	if (canonicalNodeAddresses.has(nodeAddress)) canonicalNodeIndexKeys.set(nodeAddress, key)
 	return key
 }
@@ -807,9 +856,40 @@ function encodeFields(tag: number, fields: readonly string[]): Uint8Array {
 	return output
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-	let output = ''
-	for (const byte of bytes) output += byte.toString(16).padStart(2, '0')
+const HEX_BYTES: readonly string[] = /* @__PURE__ */ Array.from({ length: 256 }, (_, byte) =>
+	byte.toString(16).padStart(2, '0'),
+)
+
+function appendUint32Hex(value: number): string {
+	return (
+		HEX_BYTES[(value >>> 24) & 0xff]! +
+		HEX_BYTES[(value >>> 16) & 0xff]! +
+		HEX_BYTES[(value >>> 8) & 0xff]! +
+		HEX_BYTES[value & 0xff]!
+	)
+}
+
+function encodeStringFieldHex(field: string): string {
+	const len = field.length
+	let hex = ''
+	for (let i = 0; i < len; i++) {
+		const code = field.charCodeAt(i)
+		if (code >= 0x80) {
+			const encoded = textEncoder.encode(field)
+			let nonAsciiHex = appendUint32Hex(encoded.length)
+			for (let j = 0; j < encoded.length; j++) nonAsciiHex += HEX_BYTES[encoded[j]!]!
+			return nonAsciiHex
+		}
+		hex += HEX_BYTES[code]!
+	}
+	return appendUint32Hex(len) + hex
+}
+
+function encodeFieldsToHex(tag: number, fields: readonly string[]): string {
+	let output = HEX_BYTES[ADDRESS_CODEC_VERSION]! + HEX_BYTES[tag]!
+	for (let i = 0; i < fields.length; i++) {
+		output += encodeStringFieldHex(fields[i]!)
+	}
 	return output
 }
 

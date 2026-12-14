@@ -1,5 +1,5 @@
 import type { Context } from '../context/Context'
-import { contextState } from '../context/context-state'
+import { contextState, type ContextState } from '../context/context-state'
 
 export type OwnerInvocationLease = {
 	readonly signal: AbortSignal
@@ -154,15 +154,25 @@ export function ownerInvocationLifetime(owner: Context): OwnerInvocationLifetime
 }
 
 /** @internal Reject stale access without retaining a drain lease. */
-export function assertOwnerInvocationOpen(owner: Context): void {
-	const state = contextState(owner)
+export function assertOwnerStateOpen(state: ContextState): void {
 	assertNotClosed(state.ownerCloseReason)
 	state.ownerGate?.assertOpen()
 }
 
+/** @internal Reject stale access without retaining a drain lease. */
+export function assertOwnerInvocationOpen(owner: Context): void {
+	assertOwnerStateOpen(contextState(owner))
+}
+
+/** @internal Admit one owner call without allocating a per-call lease object. */
+export function admitOwnerState(state: ContextState): OwnerInvocationAdmission {
+	assertNotClosed(state.ownerCloseReason)
+	return (state.ownerGate ??= new OwnerInvocationGate()).admit()
+}
+
 /** @internal Admit one owner call without allocating a per-call lease object. */
 export function admitOwnerInvocation(owner: Context): OwnerInvocationAdmission {
-	return requireOwnerInvocationGate(owner).admit()
+	return admitOwnerState(contextState(owner))
 }
 
 /** @internal Release one admission obtained from `admitOwnerInvocation`. */
@@ -190,17 +200,25 @@ export function closeOwnerInvocations(owner: Context, reason?: unknown): void | 
 }
 
 /** @internal Reject a dependency facade retained past its consumer generation. */
-export function assertConsumerInvocationOpen(consumer: Context): void {
-	const state = contextState(consumer)
+export function assertConsumerStateOpen(state: ContextState): void {
 	assertNotClosed(state.consumerCloseReason)
 	state.consumerGate?.assertOpen()
 }
 
+/** @internal Reject a dependency facade retained past its consumer generation. */
+export function assertConsumerInvocationOpen(consumer: Context): void {
+	assertConsumerStateOpen(contextState(consumer))
+}
+
 /** @internal Track a dependency call initiated by one consumer generation. */
-export function admitConsumerInvocation(consumer: Context): ConsumerInvocationAdmission {
-	const state = contextState(consumer)
+export function admitConsumerState(state: ContextState): ConsumerInvocationAdmission {
 	assertNotClosed(state.consumerCloseReason)
 	return (state.consumerGate ??= new OwnerInvocationGate()).admit()
+}
+
+/** @internal Track a dependency call initiated by one consumer generation. */
+export function admitConsumerInvocation(consumer: Context): ConsumerInvocationAdmission {
+	return admitConsumerState(contextState(consumer))
 }
 
 /** @internal Release one consumer admission. */

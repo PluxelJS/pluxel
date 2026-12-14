@@ -235,6 +235,8 @@ function lintOutputDirectories(
 
 export type WorkspaceLintScope = 'all' | 'plugins' | 'applications'
 
+const WORKSPACE_LINT_CONCURRENCY = 6
+
 export async function lintWorkspace(
 	root: string,
 	fix: boolean,
@@ -244,32 +246,69 @@ export async function lintWorkspace(
 	const scope = options.scope ?? 'all'
 	const workspace = await loadWorkspaceInfo(root)
 	const targetSession = fix ? undefined : createTargetAnalysisSession()
+	const dirs = [...new Set([workspace.root, ...workspace.packageDirs])].sort()
+
+	const checkDir = async (dir: string, dirLog: BuildLogger): Promise<boolean> => {
+		const packageJsonPath = resolve(dir, 'package.json')
+		const pkg = dir === workspace.root ? workspace.manifest : readRawManifest(packageJsonPath).data
+		const applicationHost = Object.hasOwn(pkg.dependencies ?? {}, '@pluxel/host')
+		const plugin = !applicationHost && hasExportCondition(pkg.exports, '@pluxel/hmr')
+		if (plugin) {
+			if (scope === 'applications') return false
+		} else {
+			if (scope === 'plugins' || !isApplicationPackage(pkg)) return false
+		}
+		dirLog(`[lint] Checking ${pkg.name ?? dir}`)
+		if (plugin) {
+			await lintPluginPackage({ root: dir, fix, log: dirLog, targetSession })
+		} else {
+			const lint = resolveLintGroups({ packageJsonPath, manifest: pkg })
+			const sources = listLintSources(dir, lintOutputDirectories(dir, pkg))
+			if (fix) await resolveWritableManifest(packageJsonPath)
+			await checkSources({ root: dir, sources, fix, log: dirLog, lint })
+		}
+		return true
+	}
+
 	const failures: string[] = []
 	let checked = 0
-	for (const dir of [...new Set([workspace.root, ...workspace.packageDirs])].sort()) {
-		try {
-			const packageJsonPath = resolve(dir, 'package.json')
-			const pkg =
-				dir === workspace.root ? workspace.manifest : readRawManifest(packageJsonPath).data
-			const applicationHost = Object.hasOwn(pkg.dependencies ?? {}, '@pluxel/host')
-			const plugin = !applicationHost && hasExportCondition(pkg.exports, '@pluxel/hmr')
-			if (plugin) {
-				if (scope === 'applications') continue
-			} else {
-				if (scope === 'plugins' || !isApplicationPackage(pkg)) continue
+	if (fix) {
+		for (const dir of dirs) {
+			try {
+				if (await checkDir(dir, log)) checked++
+			} catch (cause) {
+				failures.push(`${dir}: ${cause instanceof Error ? cause.message : String(cause)}`)
 			}
-			log(`[lint] Checking ${pkg.name ?? dir}`)
-			if (plugin) {
-				await lintPluginPackage({ root: dir, fix, log, targetSession })
-			} else {
-				const lint = resolveLintGroups({ packageJsonPath, manifest: pkg })
-				const sources = listLintSources(dir, lintOutputDirectories(dir, pkg))
-				if (fix) await resolveWritableManifest(packageJsonPath)
-				await checkSources({ root: dir, sources, fix, log, lint })
+		}
+	} else {
+		type DirResult = { checked: boolean; logs: unknown[][]; failure?: string }
+		const results = Array.from<DirResult>({ length: dirs.length })
+		let cursor = 0
+		const worker = async () => {
+			for (;;) {
+				const index = cursor++
+				if (index >= dirs.length) return
+				const dir = dirs[index]!
+				const logs: unknown[][] = []
+				try {
+					const didCheck = await checkDir(dir, (...args) => logs.push(args))
+					results[index] = { checked: didCheck, logs }
+				} catch (cause) {
+					results[index] = {
+						checked: false,
+						logs,
+						failure: `${dir}: ${cause instanceof Error ? cause.message : String(cause)}`,
+					}
+				}
 			}
-			checked++
-		} catch (cause) {
-			failures.push(`${dir}: ${cause instanceof Error ? cause.message : String(cause)}`)
+		}
+		await Promise.all(
+			Array.from({ length: Math.min(WORKSPACE_LINT_CONCURRENCY, dirs.length) }, worker),
+		)
+		for (const result of results) {
+			for (const args of result.logs) log(...args)
+			if (result.checked) checked++
+			if (result.failure) failures.push(result.failure)
 		}
 	}
 	if (failures.length > 0) throw new Error(failures.join('\n\n'))

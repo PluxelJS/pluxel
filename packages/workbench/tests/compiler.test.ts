@@ -683,6 +683,165 @@ describe('PluginArtifactCompiler', () => {
 		await compiler.dispose()
 		await host.dispose()
 	})
+
+	it('defers cold background producer builds until releaseBackgroundBuilds() and cancels them on dispose or superseded epoch', async () => {
+		await using fixture = await createDiskFixture({
+			'plugin/package.json': JSON.stringify({
+				name: '@example/fonts',
+				type: 'module',
+				pluxel: { artifactRoot: 'dist', workbenchArtifacts: true },
+			}),
+		})
+		const root = fixture.getPath('plugin')
+
+		// 1. Deferred builds stay pending (with building status) until releaseBackgroundBuilds()
+		{
+			const host = createCoreInternalTestHost()
+			const { federation, coordinator, producerStatus } = createWorkbenchStores(host)
+			const compiler = new PluginArtifactCompiler(
+				host.ctx,
+				{ coordinator, producerStatus },
+				{
+					cacheDir: fixture.getPath('.pluxel/artifacts-release'),
+					packageMode: 'development',
+					deferBackgroundBuilds: true,
+				},
+			)
+			const planA = createPlan('deferred-a')
+			const planB = createPlan('deferred-b')
+			await compiler.publishWorkbenchArtifacts({ producers: [{ plan: planA, root }], content: [] })
+			expect(producerStatus.getStatus(definition)).toMatchObject({
+				state: 'building',
+				buildRevision: 'deferred-a',
+			})
+			await new Promise<void>((resolve) => setTimeout(resolve, 20))
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).not.toHaveBeenCalled()
+
+			// Supersede epoch before release: only deferred-b should build once released.
+			await compiler.publishWorkbenchArtifacts({ producers: [{ plan: planB, root }], content: [] })
+			expect(producerStatus.getStatus(definition)).toMatchObject({
+				state: 'building',
+				buildRevision: 'deferred-b',
+			})
+			await new Promise<void>((resolve) => setTimeout(resolve, 20))
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).not.toHaveBeenCalled()
+
+			compiler.releaseBackgroundBuilds()
+			await vi.waitFor(() =>
+				expect(federation.getCurrent(definition)?.buildRevision).toBe('deferred-b'),
+			)
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).toHaveBeenCalledOnce()
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).toHaveBeenCalledWith(
+				expect.objectContaining({ plan: planB }),
+			)
+			await compiler.dispose()
+			await host.dispose()
+		}
+
+		// 2. Disposing before release cancels deferred builds cleanly.
+		producerBuildMocks.buildWorkbenchFederationProducer.mockClear()
+		{
+			const host = createCoreInternalTestHost()
+			const { coordinator, producerStatus } = createWorkbenchStores(host)
+			const compiler = new PluginArtifactCompiler(
+				host.ctx,
+				{ coordinator, producerStatus },
+				{
+					cacheDir: fixture.getPath('.pluxel/artifacts-dispose'),
+					packageMode: 'development',
+					deferBackgroundBuilds: true,
+				},
+			)
+			await compiler.publishWorkbenchArtifacts({
+				producers: [{ plan: createPlan('cancelled-on-dispose'), root }],
+				content: [],
+			})
+			await compiler.dispose()
+			compiler.releaseBackgroundBuilds()
+			await new Promise<void>((resolve) => setTimeout(resolve, 20))
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).not.toHaveBeenCalled()
+			await host.dispose()
+		}
+	})
+
+	it('workbenchArtifacts() deduplicates watcher.add calls and releases deferred cold builds on afterStart()', async () => {
+		await using fixture = await createDiskFixture({
+			'plugin/package.json': JSON.stringify({
+				name: '@example/fonts',
+				type: 'module',
+				pluxel: { artifactRoot: 'dist', workbenchArtifacts: true },
+			}),
+		})
+		const root = fixture.getPath('plugin')
+		const sourceA = fixture.getPath('plugin/view.tsx')
+		const sourceB = fixture.getPath('plugin/extra.tsx')
+		const plan = createPlan('vite-deferred-a')
+		let currentSources = [sourceA]
+		const addWatch = vi.fn()
+		const catalog: HostViteCatalog = {
+			plugins: [],
+			modules: [],
+			definitions: [definition],
+		}
+		const semantics = {
+			invalidateWorkbench() {},
+			async workbenchCompilations() {
+				return [{ plan, root, sources: currentSources }]
+			},
+			async workbenchContentCompilations(): Promise<never[]> {
+				return []
+			},
+			builtDefinitionModules: () => new Map(),
+		}
+		const host = await createHost({ plugins: [], services: [workbenchService()] })
+		try {
+			const attachment = (await workbenchArtifacts({
+				cacheDir: fixture.getPath('.pluxel/artifacts-vite'),
+			}).api!.pluxelHost.attach({
+				profile: 'development',
+				startup: { root: fixture.getPath(), mode: 'development', env: {}, bindings: {} },
+				host,
+				catalog,
+				semantics: semantics as never,
+				server: {
+					printUrls() {},
+					config: { root: fixture.getPath() },
+					watcher: { add: addWatch },
+				} as never,
+			})) as HostViteAttachment
+
+			expect(addWatch).toHaveBeenCalledTimes(1)
+			expect(addWatch).toHaveBeenCalledWith([sourceA])
+			expect(host.ctx.service(WorkbenchHost).producerStatus.getStatus(definition)).toMatchObject({
+				state: 'building',
+				buildRevision: 'vite-deferred-a',
+			})
+			await new Promise<void>((resolve) => setTimeout(resolve, 20))
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).not.toHaveBeenCalled()
+
+			// Re-preparing with the same source should not re-add sourceA; adding sourceB adds only sourceB.
+			const sameCandidate = await attachment.prepareCandidate!(catalog)
+			sameCandidate.rollback()
+			expect(addWatch).toHaveBeenCalledTimes(1)
+
+			currentSources = [sourceA, sourceB]
+			const expandedCandidate = await attachment.prepareCandidate!(catalog)
+			expandedCandidate.rollback()
+			expect(addWatch).toHaveBeenCalledTimes(2)
+			expect(addWatch).toHaveBeenLastCalledWith([sourceB])
+
+			attachment.afterStart!()
+			await vi.waitFor(() =>
+				expect(
+					host.ctx.service(WorkbenchHost).artifacts.getCurrent(definition)?.buildRevision,
+				).toBe('vite-deferred-a'),
+			)
+			expect(producerBuildMocks.buildWorkbenchFederationProducer).toHaveBeenCalledOnce()
+			await attachment.dispose!()
+		} finally {
+			await host.close()
+		}
+	})
 })
 
 async function writeProducer(plan: WorkbenchFederationProducerPlan, outDir: string): Promise<void> {

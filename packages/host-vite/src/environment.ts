@@ -12,7 +12,7 @@ import {
 	type RunnableDevEnvironment,
 	type ViteDevServer,
 } from 'vite'
-import type { ModuleRunner } from 'vite/module-runner'
+import type { EvaluatedModuleNode, ModuleRunner } from 'vite/module-runner'
 import { createHostModuleClassifier } from './host-modules'
 import { hostViteProfile } from './profile'
 
@@ -129,6 +129,14 @@ export function invalidateHostModuleClassifiers(server: ViteDevServer): void {
 	getHostEnvironmentState(server.environments[HOST_VITE_ENVIRONMENT]).classifier.clear()
 }
 
+export function invalidateHostModuleClassifierFiles(
+	server: ViteDevServer,
+	files: Iterable<string>,
+): void {
+	const { classifier } = getHostEnvironmentState(server.environments[HOST_VITE_ENVIRONMENT])
+	for (const file of files) classifier.invalidateFile(normalizePath(file))
+}
+
 /** Vite owns this environment's single runner and closes it after plugin cleanup. */
 export function getHostModuleRunner(server: ViteDevServer): ModuleRunner {
 	const environment = server.environments[HOST_VITE_ENVIRONMENT]
@@ -144,48 +152,108 @@ export async function importHostModule<T = Record<string, unknown>>(
 	return runner.import<T>(id)
 }
 
+type CachedEvaluatedInputs = Readonly<{
+	file: string
+	entries: readonly (readonly [path: string, content: string])[]
+}>
+
+const evaluatedInputCache = new WeakMap<object, CachedEvaluatedInputs>()
+
+function extractNodeEvaluatedInputs(
+	graph: ModuleRunner['evaluatedModules'],
+	node: EvaluatedModuleNode,
+): readonly (readonly [path: string, content: string])[] {
+	const meta = node.meta!
+	const file = node.file!
+	const cached = evaluatedInputCache.get(meta)
+	if (cached && cached.file === file) return cached.entries
+	const map = graph.getModuleSourceMapById(node.id)
+	if (!map?.map.sourcesContent?.length)
+		throw new Error(`Evaluated module has no verifiable original input: ${file}`)
+	const local = new Map<string, string>()
+	for (const [index, source] of map.resolvedSources.entries()) {
+		if (!isAbsolute(source) || source.includes('\0') || source.includes('/node_modules/')) continue
+		const content = map.map.sourcesContent[index]
+		if (typeof content !== 'string')
+			throw new Error(`Evaluated source map omits its input: ${source}`)
+		const path = normalizePath(source)
+		if (local.has(path) && local.get(path) !== content)
+			throw new Error(`Evaluated graph contains different inputs for ${path}`)
+		local.set(path, content)
+	}
+	if (local.size === 0) throw new Error(`Evaluated module has no local source input: ${file}`)
+	const entries = [...local] as const
+	evaluatedInputCache.set(meta, { file, entries })
+	return entries
+}
+
+function collectEvaluatedInputsFromRoots(
+	server: ViteDevServer,
+	roots: Iterable<string>,
+	crossRootConflictPrefix: string,
+): ReadonlyMap<string, string> {
+	const runner = getHostModuleRunner(server)
+	const graph = runner.evaluatedModules
+	const seen = new Set<string>()
+	const inputs = new Map<string, string>()
+	const inputOrigin = new Map<string, number>()
+	let rootIndex = 0
+	for (const root of roots) {
+		const normalizedRoot = normalizePath(root)
+		const rootModules = graph.getModulesByFile(normalizedRoot)
+		if (!rootModules?.size) throw new Error(`Script entry has no evaluated source input: ${root}`)
+		const queue = [...rootModules]
+		for (let index = 0; index < queue.length; index++) {
+			const node = queue[index]!
+			if (seen.has(node.id)) continue
+			seen.add(node.id)
+			if (seen.size > 4096) throw new Error('Evaluated script graph exceeds 4096 modules')
+			if (!node.meta || !('code' in node.meta)) continue
+			for (const id of node.imports) {
+				const dependency = graph.getModuleById(id) ?? graph.getModuleByUrl(id)
+				if (dependency && !seen.has(dependency.id)) queue.push(dependency)
+			}
+			if (!node.file || !isAbsolute(node.file) || node.file.includes('/node_modules/')) continue
+			for (const [path, content] of extractNodeEvaluatedInputs(graph, node)) {
+				const existing = inputs.get(path)
+				if (existing !== undefined && existing !== content) {
+					if (inputOrigin.get(path) !== rootIndex)
+						throw new Error(`${crossRootConflictPrefix}${path}`)
+					throw new Error(`Evaluated graph contains different inputs for ${path}`)
+				}
+				inputs.set(path, content)
+				if (!inputOrigin.has(path)) inputOrigin.set(path, rootIndex)
+			}
+		}
+		if (!inputs.has(normalizedRoot))
+			throw new Error(`Script entry has no evaluated source input: ${root}`)
+		rootIndex += 1
+	}
+	return inputs
+}
+
 /** Original inputs attached to the exact evaluated/cached module, never a fresh disk reread. */
 export function collectHostEvaluatedInputs(
 	server: ViteDevServer,
 	entry: string,
 ): ReadonlyMap<string, string> {
-	const runner = getHostModuleRunner(server)
-	const graph = runner.evaluatedModules
-	const queue = [...(graph.getModulesByFile(normalizePath(entry)) ?? [])]
-	const seen = new Set<string>()
-	const inputs = new Map<string, string>()
-	while (queue.length > 0) {
-		const node = queue.shift()!
-		if (seen.has(node.id)) continue
-		seen.add(node.id)
-		if (seen.size > 4096) throw new Error('Evaluated script graph exceeds 4096 modules')
-		if (!node.meta || !('code' in node.meta)) continue
-		for (const id of node.imports) {
-			const dependency = graph.getModuleById(id) ?? graph.getModuleByUrl(id)
-			if (dependency) queue.push(dependency)
-		}
-		if (!node.file || !isAbsolute(node.file) || node.file.includes('/node_modules/')) continue
-		const map = graph.getModuleSourceMapById(node.id)
-		if (!map?.map.sourcesContent?.length)
-			throw new Error(`Evaluated module has no verifiable original input: ${node.file}`)
-		let original = false
-		for (const [index, source] of map.resolvedSources.entries()) {
-			if (!isAbsolute(source) || source.includes('\0') || source.includes('/node_modules/'))
-				continue
-			const content = map.map.sourcesContent[index]
-			if (typeof content !== 'string')
-				throw new Error(`Evaluated source map omits its input: ${source}`)
-			const path = normalizePath(source)
-			if (inputs.has(path) && inputs.get(path) !== content)
-				throw new Error(`Evaluated graph contains different inputs for ${path}`)
-			inputs.set(path, content)
-			original = true
-		}
-		if (!original) throw new Error(`Evaluated module has no local source input: ${node.file}`)
-	}
-	if (!inputs.has(normalizePath(entry)))
-		throw new Error(`Script entry has no evaluated source input: ${entry}`)
-	return inputs
+	return collectEvaluatedInputsFromRoots(
+		server,
+		[entry],
+		'Evaluated graph contains different inputs for ',
+	)
+}
+
+/** Original inputs across multiple independent runner roots, visiting each evaluated node at most once. */
+export function collectHostEvaluatedInputsForRoots(
+	server: ViteDevServer,
+	roots: Iterable<string>,
+): ReadonlyMap<string, string> {
+	return collectEvaluatedInputsFromRoots(
+		server,
+		roots,
+		'source_changed: evaluated roots contain different inputs for ',
+	)
 }
 
 export function invalidateHostModule(server: ViteDevServer, file: string): number {

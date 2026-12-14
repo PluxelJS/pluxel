@@ -59,15 +59,27 @@ export function workbenchArtifacts(
 						{
 							cacheDir: options.cacheDir,
 							packageMode: profile === 'production' ? 'distribution' : 'development',
+							deferBackgroundBuilds: profile === 'development',
 						},
 					)
 					let sources = new Set<string>()
 					let watchedProjects = new Map<string, WorkbenchTranslationWatch>()
+					const watchedFiles = new Set<string>()
 					const watchSources = () => {
-						server.watcher.add([
-							...sources,
-							...new Set([...watchedProjects.values()].flatMap((project) => project.watchRoots)),
-						])
+						const added: string[] = []
+						for (const file of sources) {
+							if (watchedFiles.has(file)) continue
+							watchedFiles.add(file)
+							added.push(file)
+						}
+						for (const project of watchedProjects.values()) {
+							for (const root of project.watchRoots) {
+								if (watchedFiles.has(root)) continue
+								watchedFiles.add(root)
+								added.push(root)
+							}
+						}
+						if (added.length > 0) server.watcher.add(added)
 					}
 					const tracksTranslation = (file: string) =>
 						[...watchedProjects.values()].some((project) => project.matchesSource(file))
@@ -169,6 +181,9 @@ export function workbenchArtifacts(
 					}
 					return {
 						prepareCandidate,
+						afterStart: () => {
+							compiler.releaseBackgroundBuilds()
+						},
 						tracks: (file: string) => sources.has(file) || tracksTranslation(file),
 						dispose: async () => {
 							removeUrlPrinter()

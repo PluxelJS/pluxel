@@ -115,45 +115,161 @@ export type HostDependencyOverride = {
 	provider: PluginNodeAddress
 }
 
+const trustedFrozen = new WeakSet<object>()
+const trustedSnapshots = new WeakSet<HostGraphPolicySnapshot>()
+
+/** @internal Whether this snapshot was canonicalized and deeply frozen by `policy.ts`. */
+export function isTrustedHostGraphPolicySnapshot(snapshot: HostGraphPolicySnapshot): boolean {
+	return trustedSnapshots.has(snapshot)
+}
+
+export type PrekeyedPolicyColumn<T> =
+	| Readonly<{ kind: 'reuse'; value: readonly T[] }>
+	| Readonly<{ kind: 'keyed'; values: readonly T[]; keys: readonly string[]; sorted?: boolean }>
+	| Readonly<{ kind: 'raw'; values: readonly T[] }>
+
+export type PrekeyedHostGraphPolicyColumns = Readonly<{
+	autoStart: PrekeyedPolicyColumn<PluginNodeAddress>
+	forks: PrekeyedPolicyColumn<PluginForkNodeAddress>
+	providerDefaults: PrekeyedPolicyColumn<HostProviderDefault>
+	dependencyOverrides: PrekeyedPolicyColumn<HostDependencyOverride>
+}>
+
+class FreezeMemo {
+	private readonly definitions = new Map<PluginDefinitionAddress, PluginDefinitionAddress>()
+	private readonly nodes = new Map<PluginNodeAddress, PluginNodeAddress>()
+
+	definition(definition: PluginDefinitionAddress): PluginDefinitionAddress {
+		if (trustedFrozen.has(definition)) return definition
+		let frozen = this.definitions.get(definition)
+		if (!frozen) {
+			const entry = trustedFrozen.has(definition.entry)
+				? definition.entry
+				: Object.freeze({ ...definition.entry })
+			trustedFrozen.add(entry)
+			frozen = Object.freeze({
+				entry,
+				exportName: definition.exportName,
+			}) as PluginDefinitionAddress
+			trustedFrozen.add(frozen)
+			this.definitions.set(definition, frozen)
+		}
+		return frozen
+	}
+
+	node(node: PluginForkNodeAddress): PluginForkNodeAddress
+	node(node: PluginNodeAddress): PluginNodeAddress
+	node(node: PluginNodeAddress): PluginNodeAddress {
+		if (trustedFrozen.has(node)) return node
+		let frozen = this.nodes.get(node)
+		if (!frozen) {
+			frozen = Object.freeze(
+				node.variant === 'default'
+					? { definition: this.definition(node.definition), variant: 'default' as const }
+					: {
+							definition: this.definition(node.definition),
+							variant: 'fork' as const,
+							forkId: node.forkId,
+						},
+			)
+			trustedFrozen.add(frozen)
+			this.nodes.set(node, frozen)
+		}
+		return frozen
+	}
+
+	providerDefault(entry: HostProviderDefault): HostProviderDefault {
+		if (trustedFrozen.has(entry)) return entry
+		const frozen = Object.freeze({
+			token: this.definition(entry.token),
+			provider: this.node(entry.provider),
+		})
+		trustedFrozen.add(frozen)
+		return frozen
+	}
+
+	dependencyOverride(entry: HostDependencyOverride): HostDependencyOverride {
+		if (trustedFrozen.has(entry)) return entry
+		const frozen = Object.freeze({
+			consumer: this.node(entry.consumer),
+			requirement: this.definition(entry.requirement),
+			provider: this.node(entry.provider),
+		})
+		trustedFrozen.add(frozen)
+		return frozen
+	}
+}
+
 /** @internal Deep-freezes already-admitted state and imposes canonical serialization order. */
 export function freezeTrustedHostGraphPolicy(
 	draft: HostGraphPolicyDraft | HostGraphPolicySnapshot,
 ): HostGraphPolicySnapshot {
+	if (trustedSnapshots.has(draft as HostGraphPolicySnapshot)) {
+		return draft as HostGraphPolicySnapshot
+	}
+	return freezePrekeyedHostGraphPolicy({
+		autoStart: { kind: 'raw', values: draft.autoStart },
+		forks: { kind: 'raw', values: draft.forks },
+		providerDefaults: { kind: 'raw', values: draft.providerDefaults },
+		dependencyOverrides: { kind: 'raw', values: draft.dependencyOverrides },
+	})
+}
+
+/** @internal Freeze a policy snapshot using already-computed canonical keys where available. */
+export function freezePrekeyedHostGraphPolicy(
+	columns: PrekeyedHostGraphPolicyColumns,
+): HostGraphPolicySnapshot {
+	const memo = new FreezeMemo()
 	const snapshot: HostGraphPolicySnapshot = Object.freeze({
-		autoStart: Object.freeze(sortByKey(draft.autoStart.map(freezeNodeAddress), pluginNodeIndexKey)),
-		forks: Object.freeze(
-			sortByKey(
-				draft.forks.map((node) => freezeNodeAddress(node)),
-				pluginNodeIndexKey,
-			),
+		autoStart: freezeColumn(
+			columns.autoStart,
+			(node) => memo.node(node),
+			(node) => pluginNodeIndexKey(node),
 		),
-		providerDefaults: Object.freeze(
-			sortByKey(
-				draft.providerDefaults.map((entry) =>
-					Object.freeze({
-						token: freezeDefinitionAddress(entry.token),
-						provider: freezeNodeAddress(entry.provider),
-					}),
-				),
-				(entry) => pluginDefinitionIndexKey(entry.token),
-			),
+		forks: freezeColumn(
+			columns.forks,
+			(node) => memo.node(node),
+			(node) => pluginNodeIndexKey(node),
 		),
-		dependencyOverrides: Object.freeze(
-			sortByKey(
-				draft.dependencyOverrides.map((entry) =>
-					Object.freeze({
-						consumer: freezeNodeAddress(entry.consumer),
-						requirement: freezeDefinitionAddress(entry.requirement),
-						provider: freezeNodeAddress(entry.provider),
-					}),
-				),
-				(entry) => overrideIndexKey(entry.consumer, entry.requirement),
-			),
+		providerDefaults: freezeColumn(
+			columns.providerDefaults,
+			(entry) => memo.providerDefault(entry),
+			(entry) => pluginDefinitionIndexKey(entry.token),
+		),
+		dependencyOverrides: freezeColumn(
+			columns.dependencyOverrides,
+			(entry) => memo.dependencyOverride(entry),
+			(entry) => overrideIndexKey(entry.consumer, entry.requirement),
 		),
 	})
-
+	trustedSnapshots.add(snapshot)
 	return snapshot
 }
+
+function freezeColumn<T>(
+	column: PrekeyedPolicyColumn<T>,
+	freezeItem: (value: T) => T,
+	keyOf: (value: T) => string,
+): readonly T[] {
+	if (column.kind === 'reuse') return column.value
+	const values = column.values
+	const length = values.length
+	if (length === 0) return EMPTY_FROZEN_ARRAY as readonly T[]
+	if (column.kind === 'keyed') {
+		const ordered = column.sorted ? values : sortByPrecomputedKeys(values, column.keys)
+		const frozen = Array<T>(length)
+		for (let i = 0; i < length; i++) frozen[i] = freezeItem(ordered[i]!)
+		return Object.freeze(frozen)
+	}
+	const keys = Array<string>(length)
+	for (let i = 0; i < length; i++) keys[i] = keyOf(values[i]!)
+	const ordered = sortByPrecomputedKeys(values, keys)
+	const frozen = Array<T>(length)
+	for (let i = 0; i < length; i++) frozen[i] = freezeItem(ordered[i]!)
+	return Object.freeze(frozen)
+}
+
+const EMPTY_FROZEN_ARRAY: readonly never[] = Object.freeze([] as never[])
 
 function overrideIndexKey(
 	consumer: PluginNodeAddress,
@@ -162,33 +278,25 @@ function overrideIndexKey(
 	return `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
 }
 
-function sortByKey<T>(values: T[], keyOf: (value: T) => string): T[] {
-	return values
-		.map((value, order) => ({ value, key: keyOf(value), order }))
-		.sort((left, right) =>
-			left.key === right.key ? left.order - right.order : left.key < right.key ? -1 : 1,
-		)
-		.map(({ value }) => value)
-}
-
-function freezeDefinitionAddress(definition: PluginDefinitionAddress): PluginDefinitionAddress {
-	const entry = Object.freeze({ ...definition.entry })
-	return Object.freeze({
-		entry,
-		exportName: definition.exportName,
-	}) as PluginDefinitionAddress
-}
-
-function freezeNodeAddress(node: PluginForkNodeAddress): PluginForkNodeAddress
-function freezeNodeAddress(node: PluginNodeAddress): PluginNodeAddress
-function freezeNodeAddress(node: PluginNodeAddress): PluginNodeAddress {
-	return Object.freeze(
-		node.variant === 'default'
-			? { definition: freezeDefinitionAddress(node.definition), variant: 'default' as const }
-			: {
-					definition: freezeDefinitionAddress(node.definition),
-					variant: 'fork' as const,
-					forkId: node.forkId,
-				},
-	)
+function sortByPrecomputedKeys<T>(values: readonly T[], keys: readonly string[]): readonly T[] {
+	const length = values.length
+	if (length <= 1) return values
+	let sorted = true
+	for (let i = 1; i < length; i++) {
+		if (keys[i - 1]! > keys[i]!) {
+			sorted = false
+			break
+		}
+	}
+	if (sorted) return values
+	const indices = Array<number>(length)
+	for (let i = 0; i < length; i++) indices[i] = i
+	indices.sort((left, right) => {
+		const leftKey = keys[left]!
+		const rightKey = keys[right]!
+		return leftKey === rightKey ? left - right : leftKey < rightKey ? -1 : 1
+	})
+	const out = Array<T>(length)
+	for (let i = 0; i < length; i++) out[i] = values[indices[i]!]!
+	return out
 }

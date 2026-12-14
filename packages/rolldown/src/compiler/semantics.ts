@@ -724,12 +724,14 @@ export function createSemanticsPlugin(
 			)
 		},
 		builtDefinitionModules: (activeModules) => {
-			const active = new Set([...activeModules].map(semanticModuleKey))
-			return new Map(
-				[...currentArtifactFacts().builtDefinitionsByModule]
-					.filter(([moduleId]) => active.has(moduleId))
-					.map(([moduleId, definitions]) => [moduleId, new Set(definitions.keys())]),
-			)
+			const built = currentArtifactFacts().builtDefinitionsByModule
+			if (built.size === 0) return new Map()
+			const isActive = createActiveModuleMatcher(activeModules)
+			const matched = new Map<string, Set<string>>()
+			for (const [moduleId, definitions] of built) {
+				if (isActive(moduleId)) matched.set(moduleId, new Set(definitions.keys()))
+			}
+			return matched
 		},
 		beginArtifactGeneration: () => {
 			if (activeArtifactGeneration) {
@@ -868,6 +870,16 @@ function collectedSemanticDefinitions(
 	return [...byDefinition.values()]
 }
 
+function createActiveModuleMatcher(activeModules: Iterable<string>): (moduleId: string) => boolean {
+	const directSet = activeModules instanceof Set ? activeModules : undefined
+	let normalized: Set<string> | undefined
+	return (moduleId: string): boolean => {
+		if (directSet?.has(moduleId)) return true
+		normalized ??= new Set(Array.from(activeModules, semanticModuleKey))
+		return normalized.has(moduleId)
+	}
+}
+
 function classifyCollectedDefinitionArtifact(
 	definitionsByModule: ReadonlyMap<string, ReadonlyMap<string, PluginSemanticDefinition>>,
 	builtDefinitionsByModule: ReadonlyMap<string, ReadonlyMap<string, BuiltPluginDefinition>>,
@@ -875,17 +887,23 @@ function classifyCollectedDefinitionArtifact(
 	activeModules: Iterable<string> | undefined,
 ): PluginDefinitionArtifactKind {
 	const key = definitionKey(definition)
-	const active =
-		activeModules === undefined ? undefined : new Set([...activeModules].map(semanticModuleKey))
+	const isActive =
+		activeModules === undefined ? undefined : createActiveModuleMatcher(activeModules)
 	let source = false
 	let built = false
 	for (const [moduleId, definitions] of definitionsByModule) {
-		if ((active === undefined || active.has(moduleId)) && definitions.has(key)) source = true
+		if (definitions.has(key) && (isActive === undefined || isActive(moduleId))) {
+			source = true
+			break
+		}
 	}
 	for (const [moduleId, definitions] of builtDefinitionsByModule) {
-		if ((active === undefined || active.has(moduleId)) && definitions.has(key)) built = true
+		if (definitions.has(key) && (isActive === undefined || isActive(moduleId))) {
+			built = true
+			break
+		}
 	}
-	if (active === undefined && built) return 'unreported'
+	if (activeModules === undefined && built) return 'unreported'
 	if (source === built) return 'unreported'
 	return source ? 'source-module' : 'built-module'
 }
@@ -2874,7 +2892,10 @@ function originKey(id: string, className: string): string {
 }
 
 function stripQuery(id: string): string {
-	return id.split(/[?#]/, 1)[0] ?? id
+	const query = id.indexOf('?')
+	const hash = id.indexOf('#')
+	const cut = query === -1 ? hash : hash === -1 ? query : Math.min(query, hash)
+	return cut === -1 ? id : id.slice(0, cut)
 }
 
 function propertyName(value: unknown): string | undefined {

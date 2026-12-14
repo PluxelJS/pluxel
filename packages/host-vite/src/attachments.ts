@@ -35,6 +35,8 @@ export type HostViteAttachment = Readonly<{
 	tracks?(file: string): boolean
 	/** Prepare privately; commit synchronously at graph acceptance, before new Plugin startup. Roll back only before acceptance. */
 	prepareCandidate?(catalog: HostViteCatalog, batch?: HostViteBatch): Promise<HostViteCandidate>
+	/** Optional synchronous hook invoked right after the attached Host finishes `host.start()`. */
+	afterStart?(): void
 }>
 
 export type HostViteTranslationProject = Readonly<{
@@ -106,6 +108,7 @@ export async function attachHostVitePlugins(
 	Readonly<{
 		tracks(file: string): boolean
 		prepareCandidate(catalog: HostViteCatalog, batch?: HostViteBatch): Promise<HostViteCandidate>
+		afterStart(): void
 	}>
 > {
 	const attachments: Array<{ name: string; attachment: HostViteAttachment }> = []
@@ -155,6 +158,7 @@ export async function attachHostVitePlugins(
 		}
 		const tracks = attachment.tracks
 		const prepareCandidate = attachment.prepareCandidate
+		const afterStart = attachment.afterStart
 		if (
 			(tracks !== undefined && typeof tracks !== 'function') ||
 			(prepareCandidate !== undefined && typeof prepareCandidate !== 'function')
@@ -162,11 +166,14 @@ export async function attachHostVitePlugins(
 			throw new TypeError(
 				`[host-vite] ${plugin.name}: attachment tracks and prepareCandidate must be functions`,
 			)
+		if (afterStart !== undefined && typeof afterStart !== 'function')
+			throw new TypeError(`[host-vite] ${plugin.name}: attachment afterStart must be a function`)
 		attachments.push({
 			name: plugin.name,
 			attachment: {
 				tracks: tracks?.bind(attachment),
 				prepareCandidate: prepareCandidate?.bind(attachment),
+				afterStart: afterStart?.bind(attachment),
 			},
 		})
 	}
@@ -180,7 +187,31 @@ export async function attachHostVitePlugins(
 		void settled.catch(() => {})
 		host.ctx.effects.defer(() => settled, { tag, phase: 'shutdown' })
 	}
+	let started = false
 	return Object.freeze({
+		afterStart(): void {
+			if (started) return
+			started = true
+			const errors: unknown[] = []
+			for (const { name, attachment } of attachments) {
+				if (attachment.afterStart === undefined) continue
+				try {
+					const result: unknown = attachment.afterStart()
+					if (result !== undefined) {
+						if (isPromiseLike(result)) observeAsyncSettlement(result, 'InvalidViteAfterStart')
+						throw new TypeError(
+							`[host-vite] ${name}: attachment afterStart must return undefined synchronously`,
+						)
+					}
+				} catch (error) {
+					errors.push(error)
+				}
+			}
+			if (errors.length > 0)
+				throw new AggregateError(errors, '[host-vite] attachment afterStart failed', {
+					cause: errors[0],
+				})
+		},
 		tracks: (file: string) =>
 			attachments.some(({ name, attachment }) => {
 				if (attachment.tracks === undefined) return false

@@ -6,7 +6,11 @@ import { build } from 'vite'
 import { expect, it } from 'vitest'
 import { build as pack } from 'vite-plus/pack'
 import { pluxelApplication } from '../src/index'
-import { analyzePluginTargets, createTargetAnalysisSession } from '../src/targets/analysis'
+import {
+	analyzePluginTargets,
+	createTargetAnalysisSession,
+	readTargetImports,
+} from '../src/targets/analysis'
 import { targetResolvePlugin } from '../src/targets/resolve-plugin'
 import { pluxelVite } from '../src/vite'
 import { linkPublishedWorkspacePackages } from './_helpers/published-workspace'
@@ -332,4 +336,37 @@ it('does not suppress sibling external dependency witnesses when an earlier nest
 			},
 		]),
 	)
+})
+
+it('readTargetImports handles re-exports, empty re-exports, dynamic imports, and CommonJS require accurately', async () => {
+	await using fixture = await createDiskFixture({
+		'esm.js': `
+import { a } from './a.js'
+export { a }
+export { b } from './b.js'
+export * from './c.js'
+const required = true
+void import('node:os')
+void import(\`node:path\`)
+void import(/* comment */ 'node:url')
+void import("node:fs\\u002fpromises")
+`,
+		'empty-reexport.mjs': "export {} from 'node:fs'\n",
+		'cjs.cjs': "const net = require('node:net'); module.exports = net\n",
+	})
+	expect(readTargetImports(join(fixture.path, 'esm.js'))).toEqual([
+		{ specifier: './a.js', dynamic: false },
+		{ specifier: './b.js', dynamic: false },
+		{ specifier: './c.js', dynamic: false },
+		{ specifier: 'node:os', dynamic: true },
+		{ specifier: 'node:path', dynamic: true },
+		{ specifier: 'node:url', dynamic: true },
+		{ specifier: 'node:fs/promises', dynamic: true },
+	])
+	expect(readTargetImports(join(fixture.path, 'empty-reexport.mjs'))).toEqual([
+		{ specifier: 'node:fs', dynamic: false },
+	])
+	expect(readTargetImports(join(fixture.path, 'cjs.cjs'))).toEqual([
+		{ specifier: 'node:net', dynamic: false, require: true },
+	])
 })
