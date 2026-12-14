@@ -10,8 +10,7 @@ import { ScriptInputs, ScriptTypecheckError, type ScriptReadSet } from './script
 import { readScriptControlModule } from './script-control-inputs'
 import { lowerScriptServiceRefs } from './script-service-refs'
 import { isParaglideGeneratedFile } from './i18n/compiler'
-import { collectImportSpecifiers } from './compiler/imports'
-import { parseStandaloneWithLang } from './compiler/ast'
+import { readModuleImports } from './compiler/imports'
 
 export type ScriptCompileOptions = Readonly<{
 	/** Ordinary TS/JS module. Compilation never evaluates it or the application factory. */
@@ -494,9 +493,9 @@ function readProjectScriptParaglideRuntime(inputs: ScriptInputs, checked: Iterab
 		visited.add(file)
 		const content = inputs.read(file)
 		if (content === null) throw new Error(`Generated Paraglide runtime file is missing: ${file}`)
-		const program = parseStandaloneWithLang(content, file)
-		if (!program) throw new Error(`Cannot parse generated Paraglide runtime file: ${file}`)
-		for (const { specifier } of collectImportSpecifiers(program)) {
+		const module = readModuleImports(content, file)
+		if (!module) throw new Error(`Cannot parse generated Paraglide runtime file: ${file}`)
+		for (const { specifier } of module.imports) {
 			if (!specifier.startsWith('.')) continue
 			const dependency = resolve(dirname(file), specifier)
 			if (isParaglideGeneratedFile(dependency)) queue.push(dependency)

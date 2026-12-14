@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from 'vitest'
 import * as compilerAst from '../src/compiler/ast'
 import * as resolver from '../src/resolver/oxc'
 import { parseStandaloneWithLang } from '../src/compiler/ast'
-import { createWorkbenchSemanticLowering } from '../src/workbench/semantic-lowering'
+import {
+	createWorkbenchSemanticLowering,
+	hashWorkbenchRuntimeGraph,
+} from '../src/workbench/semantic-lowering'
 import {
 	publishWorkbenchContentArtifact,
 	writeWorkbenchContentDeploymentInventory,
@@ -1081,7 +1084,7 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: 
 		)
 		const file = resolve(fixture.path, 'src/settings.tsx')
 		const two = resolve(fixture.path, 'src/two.ts')
-		using parse = vi.spyOn(compilerAst, 'parseStandaloneWithLang')
+		using parse = vi.spyOn(compilerAst, 'parseModule')
 		using lookup = vi.spyOn(resolver, 'resolveWithOxc')
 		const parsed = () => parse.mock.calls.map(([, id]) => id)
 		const lookups = () => lookup.mock.calls.filter(([, specifier]) => specifier === './one')
@@ -1115,6 +1118,31 @@ class SemanticPlugin { init() { this.ctx.service(Workbench).publish(One, {view: 
 		parse.mockClear()
 		expect(await lowering.compilations()).toEqual([other])
 		expect(parsed()).toEqual([])
+	})
+
+	it('separates import types from mixed re-exports and runtime dynamic imports', async () => {
+		await using fixture = await createFixture({
+			'entry.ts': `
+export { type Row, count } from './mixed.ts'
+export type { Label } from './labels.ts'
+export type Options = import /* erased */ ('./options.ts').Options
+`,
+			'mixed.ts': `
+export interface Row {}
+export const count = () => import('./lazy.ts')
+`,
+			'lazy.ts': 'export const count = 1',
+			'labels.ts': 'export type Label = string',
+			'options.ts': 'export interface Options {}',
+		})
+		const path = (name: string) => resolve(fixture.path, name)
+		const graph = await hashWorkbenchRuntimeGraph({
+			root: fixture.path,
+			entryPaths: [path('entry.ts')],
+			packageMode: 'development',
+		})
+		expect(graph?.visited).toEqual(new Set(['entry.ts', 'mixed.ts', 'lazy.ts'].map(path)))
+		expect(graph?.typeOnlyTargets).toEqual(new Set(['labels.ts', 'options.ts'].map(path)))
 	})
 
 	it('rechecks type targets without changing the runtime edge for the same specifier', async () => {

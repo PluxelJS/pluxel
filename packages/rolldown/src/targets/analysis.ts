@@ -1,23 +1,15 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { HOST_TARGETS, parsePluginTargets, type HostTarget } from '@pluxel/core/plugin-targets'
-import { parseSync, visitorKeys } from 'oxc-parser'
 import { ResolverFactory } from 'oxc-resolver'
 import {
 	builtins,
-	collectNodeModuleImports,
 	hasNativeMetadata,
 	readPackageName,
+	sourceExtensionAliases,
 } from '../artifacts/node-module-imports'
 import { findInstalledPackageRoot } from '../resolver/installed-package'
-import {
-	getLangFromId,
-	parseStandaloneWithLang,
-	readLiteralString,
-	visitAstNodes,
-	type EstreeNode,
-} from '../compiler/ast'
-import { readImportSource } from '../compiler/imports'
+import { readModuleImports } from '../compiler/imports'
 import { hasExportCondition, readSourceExportEntries } from '../source-exports'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
@@ -41,10 +33,11 @@ export type PluginTargetAnalysis = Readonly<{
 	companionEntries?: ReadonlySet<string>
 }>
 
-export const targetConditions: Record<HostTarget, string[]> = {
-	node: ['node', 'import', 'module', 'default'],
-	embedded: ['browser', 'worker', 'import', 'module', 'default'],
-	cloudflare: ['workerd', 'worker', 'import', 'module', 'default'],
+export function targetConditions(target: HostTarget, require = false): string[] {
+	const kind = require ? 'require' : 'import'
+	if (target === 'node') return ['node', kind, 'module', 'default']
+	if (target === 'embedded') return ['browser', 'worker', kind, 'module', 'default']
+	return ['workerd', 'worker', kind, 'module', 'default']
 }
 
 const NODE_FRAMEWORK_EXPORTS = new Set(['@pluxel/host/sources'])
@@ -81,132 +74,23 @@ function isRequiredDependency(manifest: WorkspacePackageJson, name: string): boo
 
 type TargetImport = { specifier: string; dynamic: boolean; require?: true }
 
-const EMPTY_REEXPORT_PATTERN =
-	/\bexport(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\{(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*\}(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*from\b/
+const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
 
-function collectRequireImportsFromAst(
-	ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>,
-	imports: TargetImport[],
-): void {
-	// Published dependencies or generated output may use CommonJS require().
-	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
-		if (node.type !== 'CallExpression' || !Array.isArray(node.arguments)) return
-		const callee = node.callee as { type?: string; name?: string } | undefined
-		if (callee?.type !== 'Identifier' || callee.name !== 'require') return
-		const specifier = readLiteralString(node.arguments[0])
-		if (specifier) imports.push({ specifier, dynamic: false, require: true })
-	})
-}
-
-export function collectTargetImportsFromAst(
-	ast: NonNullable<ReturnType<typeof parseStandaloneWithLang>>,
-	includeRequire: boolean,
-): TargetImport[] {
-	const imports: TargetImport[] = collectNodeModuleImports(ast).map(({ specifier, kind }) => ({
-		specifier,
-		dynamic: kind === 'dynamic',
-	}))
-	if (includeRequire) collectRequireImportsFromAst(ast, imports)
+export function parseTargetImports(code: string, file: string): TargetImport[] | undefined {
+	const module = readModuleImports(code, file, { commonjs: true })
+	if (!module) return undefined
+	const imports: TargetImport[] = []
+	for (const { specifier, typeOnly, kind, require } of module.imports) {
+		if (typeOnly) continue
+		if (require) imports.push({ specifier, dynamic: false, require })
+		else imports.push({ specifier, dynamic: kind === 'dynamic' })
+	}
 	return imports
 }
 
-function readDynamicImportSpecifier(raw: string): string | null {
-	if (raw.length >= 2) {
-		const quote = raw[0]
-		if (
-			(quote === "'" || quote === '"' || quote === '`') &&
-			raw[raw.length - 1] === quote &&
-			!raw.includes('\\') &&
-			(quote !== '`' || !raw.includes('${'))
-		) {
-			return raw.slice(1, -1)
-		}
-	}
-	const parsed = parseSync('dynamic-import.js', `import(${raw})`, {
-		lang: 'js',
-		sourceType: 'module',
-	})
-	if (parsed.errors.length > 0) return null
-	const statement = parsed.program.body[0] as
-		| { type?: string; expression?: { type?: string; source?: unknown } }
-		| undefined
-	return statement?.type === 'ExpressionStatement' &&
-		statement.expression?.type === 'ImportExpression'
-		? readImportSource(statement.expression.source)
-		: null
-}
-
-const NODE_MODULES_SEGMENT = `${sep}node_modules${sep}`
-
 export function readTargetImports(file: string): TargetImport[] {
-	const code = readFileSync(file, 'utf8')
-	// Keep AST-based filtering for TypeScript files so type-only imports/re-exports are erased.
-	if (!/\.[cm]?jsx?$/.test(file)) {
-		// Third-party dependency files should not evict author source ASTs from the shared cache.
-		const ast = parseStandaloneWithLang(code, file, {
-			cache: !file.includes(NODE_MODULES_SEGMENT),
-		})
-		if (!ast) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
-		return collectTargetImportsFromAst(ast, false)
-	}
-
-	const includeRequire = /\.[cm]?js$/.test(file)
-	const parsed = parseSync(file, code, {
-		lang: getLangFromId(file),
-		sourceType: file.endsWith('.cjs') ? 'commonjs' : 'module',
-	})
-	if (parsed.errors.length > 0) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
-	// oxc-parser omits `export {} from '...'` from module.staticExports; fall back to AST there.
-	if (EMPTY_REEXPORT_PATTERN.test(code)) {
-		return collectTargetImportsFromAst(parsed.program, includeRequire)
-	}
-
-	const imports: TargetImport[] = []
-	const { staticImports, staticExports, dynamicImports } = parsed.module
-	const seenStaticStarts = new Set<number>()
-	for (const imp of staticImports) seenStaticStarts.add(imp.moduleRequest.start)
-	const reexports: Array<{ start: number; specifier: string }> = []
-	for (const exp of staticExports) {
-		for (const entry of exp.entries) {
-			const req = entry.moduleRequest
-			if (req && !seenStaticStarts.has(req.start)) {
-				seenStaticStarts.add(req.start)
-				reexports.push({ start: exp.start, specifier: req.value })
-				break
-			}
-		}
-	}
-	// Merge staticImports and staticExports in source order without touching parsed.program.
-	let i = 0
-	let j = 0
-	while (i < staticImports.length && j < reexports.length) {
-		const imp = staticImports[i]!
-		const exp = reexports[j]!
-		if (imp.start <= exp.start) {
-			if (imp.moduleRequest.value)
-				imports.push({ specifier: imp.moduleRequest.value, dynamic: false })
-			i++
-		} else {
-			if (exp.specifier) imports.push({ specifier: exp.specifier, dynamic: false })
-			j++
-		}
-	}
-	while (i < staticImports.length) {
-		const specifier = staticImports[i++]!.moduleRequest.value
-		if (specifier) imports.push({ specifier, dynamic: false })
-	}
-	while (j < reexports.length) {
-		const specifier = reexports[j++]!.specifier
-		if (specifier) imports.push({ specifier, dynamic: false })
-	}
-	for (const dyn of dynamicImports) {
-		const raw = code.slice(dyn.moduleRequest.start, dyn.moduleRequest.end)
-		const specifier = readDynamicImportSpecifier(raw)
-		if (specifier) imports.push({ specifier, dynamic: true })
-	}
-	if (includeRequire && (/\brequire\b/.test(code) || code.includes('\\u'))) {
-		collectRequireImportsFromAst(parsed.program, imports)
-	}
+	const imports = parseTargetImports(readFileSync(file, 'utf8'), file)
+	if (!imports) throw new Error(`[pluxel:targets] Cannot parse ${file}`)
 	return imports
 }
 
@@ -226,7 +110,7 @@ type ExternalBoundaryResult = Readonly<{
  * across packages while keeping each package's own manifest overrides isolated.
  */
 export type TargetAnalysisSession = Readonly<{
-	resolvers: Map<HostTarget, ResolverFactory>
+	resolvers: Map<string, ResolverFactory>
 	importCache: Map<string, ReturnType<typeof readTargetImports>>
 	manifestCache: Map<string, WorkspacePackageJson>
 	canonicalPaths: Map<string, string>
@@ -245,20 +129,21 @@ export function createTargetAnalysisSession(): TargetAnalysisSession {
 	})
 }
 
-function getTargetResolver(session: TargetAnalysisSession, target: HostTarget): ResolverFactory {
-	let resolver = session.resolvers.get(target)
+function getTargetResolver(
+	session: TargetAnalysisSession,
+	target: HostTarget,
+	require = false,
+): ResolverFactory {
+	const key = require ? `${target}:require` : target
+	let resolver = session.resolvers.get(key)
 	if (!resolver) {
 		resolver = new ResolverFactory({
-			conditionNames: targetConditions[target],
+			conditionNames: targetConditions(target, require),
 			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['module', 'main'],
 			extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.node'],
-			extensionAlias: {
-				'.js': ['.js', '.ts', '.tsx'],
-				'.mjs': ['.mjs', '.mts'],
-				'.cjs': ['.cjs', '.cts'],
-			},
+			extensionAlias: sourceExtensionAliases,
 		})
-		session.resolvers.set(target, resolver)
+		session.resolvers.set(key, resolver)
 	}
 	return resolver
 }
@@ -270,7 +155,6 @@ type PackageState = {
 
 type Evaluation = {
 	target: HostTarget
-	resolver: ResolverFactory
 	packages: Map<string, PackageState>
 }
 
@@ -345,7 +229,6 @@ export function analyzePluginTargets(
 		session
 	const evaluations = HOST_TARGETS.map((target): Evaluation => ({
 		target,
-		resolver: getTargetResolver(session, target),
 		packages: new Map(),
 	}))
 
@@ -402,7 +285,6 @@ export function analyzePluginTargets(
 		file: string,
 		boundaryOwner: string,
 		target: HostTarget,
-		resolver: ResolverFactory,
 		startHops: number,
 		stopOnNodeBuiltin: boolean,
 	): ExternalBoundaryResult {
@@ -453,7 +335,7 @@ export function analyzePluginTargets(
 				imports = readTargetImports(currentFile)
 				importCache.set(currentFile, imports)
 			}
-			for (const { specifier, dynamic } of imports) {
+			for (const { specifier, dynamic, require } of imports) {
 				if (state.stopped) break
 				if (specifier === '#i18n' || specifier === '#i18n/messages') continue
 				const nextChain = [...relativeChain, specifier]
@@ -470,7 +352,7 @@ export function analyzePluginTargets(
 				)
 					continue
 				const directory = dirname(currentFile)
-				const hit = resolver.sync(directory, specifier)
+				const hit = getTargetResolver(session, target, require).sync(directory, specifier)
 				if (!hit.path) {
 					if (external && isInstalled(directory, name))
 						recordLocal('missing-entry', nextChain, state)
@@ -490,7 +372,6 @@ export function analyzePluginTargets(
 						hit.path,
 						nextOwner,
 						target,
-						resolver,
 						nextHops,
 						stopOnNodeBuiltin,
 					)
@@ -544,7 +425,7 @@ export function analyzePluginTargets(
 			imports = readTargetImports(file)
 			importCache.set(file, imports)
 		}
-		for (const { specifier, dynamic } of imports) {
+		for (const { specifier, dynamic, require } of imports) {
 			if (specifier === '#i18n' || specifier === '#i18n/messages') continue
 			const importChain = [...chain, specifier]
 			const name = readPackageName(specifier)
@@ -552,7 +433,7 @@ export function analyzePluginTargets(
 			const children = new Map<string, ImportEntry>()
 			for (const [evaluation, state] of active) {
 				if (state.stopped) continue
-				const { target, resolver } = evaluation
+				const { target } = evaluation
 				const witness = importTargetWitness(target, specifier, dynamic, importChain)
 				if (witness) record(witness, state)
 				if (
@@ -564,7 +445,7 @@ export function analyzePluginTargets(
 				)
 					continue
 				const directory = dirname(file)
-				const hit = resolver.sync(directory, specifier)
+				const hit = getTargetResolver(session, target, require).sync(directory, specifier)
 				if (hit.packageJsonPath) watch(hit.packageJsonPath)
 				if (!hit.path) {
 					if (external && isInstalled(directory, name))
@@ -586,7 +467,6 @@ export function analyzePluginTargets(
 						hit.path,
 						nextOwner,
 						target,
-						resolver,
 						nextHops,
 						stopOnNodeBuiltin,
 					)
@@ -630,7 +510,7 @@ export function analyzePluginTargets(
 				throw new Error(`${packageJsonPath}: ${message}`)
 			},
 			true,
-			targetConditions[evaluation.target],
+			targetConditions(evaluation.target),
 		)
 		for (const [subpath, file] of sources) {
 			if (

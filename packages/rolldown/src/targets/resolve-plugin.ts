@@ -47,9 +47,7 @@ export function targetResolvePlugin(
 	let requireResolver: ResolverFactory
 
 	function makeResolver(require: boolean) {
-		const conditions = targetConditions[target].map((name) =>
-			name === 'import' && require ? 'require' : name,
-		)
+		const conditions = targetConditions(target, require)
 		return new ResolverFactory({
 			conditionNames: target === 'node' ? ['node-addons', 'production', ...conditions] : conditions,
 			mainFields: target === 'embedded' ? ['browser', 'module', 'main'] : ['main'],

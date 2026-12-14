@@ -6,6 +6,7 @@ import { build } from 'vite'
 import { expect, it } from 'vitest'
 import { build as pack } from 'vite-plus/pack'
 import { pluxelApplication } from '../src/index'
+import { collectImportSpecifiers, readModuleImports } from '../src/compiler/imports'
 import {
 	analyzePluginTargets,
 	createTargetAnalysisSession,
@@ -16,6 +17,36 @@ import { pluxelVite } from '../src/vite'
 import { linkPublishedWorkspacePackages } from './_helpers/published-workspace'
 
 const manifest = (value: Record<string, unknown>) => JSON.stringify({ type: 'module', ...value })
+
+it('resolves require conditions through published dependencies and ignores shadowed require calls', async () => {
+	await using fixture = await createDiskFixture({
+		'package.json': manifest({ exports: { '.': './main.ts' }, dependencies: { bridge: '1' } }),
+		'main.ts': "import 'bridge'",
+		'node_modules/bridge/package.json': manifest({
+			exports: './index.cjs',
+			dependencies: { dual: '1' },
+		}),
+		'node_modules/bridge/index.cjs':
+			"function local(require) { require('node:net') } module.exports = require('dual')",
+		'node_modules/dual/package.json': manifest({
+			exports: { import: './plain.js', require: './node.cjs' },
+		}),
+		'node_modules/dual/plain.js': 'export default 1',
+		'node_modules/dual/node.cjs': "module.exports = require('node:fs')",
+		'local.ts': "const require = (name: string) => name; require('node:url')",
+		'local.js': "import require from 'other'; require('node:os')",
+	})
+	const result = analyzePluginTargets(join(fixture.path, 'package.json'))
+	expect(result.compatibleTargets).toEqual(['node'])
+	expect(result.witnesses.map(({ chain }) => chain)).toEqual([
+		['main.ts', 'bridge', 'dual', 'node:fs'],
+		['main.ts', 'bridge', 'dual', 'node:fs'],
+	])
+	expect(readTargetImports(join(fixture.path, 'local.ts'))).toEqual([])
+	expect(readTargetImports(join(fixture.path, 'local.js'))).toEqual([
+		{ specifier: 'other', dynamic: false },
+	])
+})
 
 it('checks only the explicit Plugin companion graph of a framework source library', async () => {
 	await using fixture = await createDiskFixture({
@@ -353,6 +384,7 @@ void import("node:fs\\u002fpromises")
 `,
 		'empty-reexport.mjs': "export {} from 'node:fs'\n",
 		'cjs.cjs': "const net = require('node:net'); module.exports = net\n",
+		'template.cjs': 'require(`node:fs`); require(`node:${name}`)',
 	})
 	expect(readTargetImports(join(fixture.path, 'esm.js'))).toEqual([
 		{ specifier: './a.js', dynamic: false },
@@ -366,7 +398,62 @@ void import("node:fs\\u002fpromises")
 	expect(readTargetImports(join(fixture.path, 'empty-reexport.mjs'))).toEqual([
 		{ specifier: 'node:fs', dynamic: false },
 	])
+	expect(readTargetImports(join(fixture.path, 'template.cjs'))).toEqual([
+		{ specifier: 'node:fs', dynamic: false, require: true },
+	])
 	expect(readTargetImports(join(fixture.path, 'cjs.cjs'))).toEqual([
 		{ specifier: 'node:net', dynamic: false, require: true },
+	])
+})
+
+it('agrees with the AST on source order, re-exports and literal-only dynamic requests', async () => {
+	const cases = {
+		'static.js': `
+export { a, b } from './first.js'
+import { c } from './second.js'
+export { c }
+export * as ns from './first.js'
+import './last.js'
+require('node:fs')
+`,
+		'typed.ts': `
+import type { A } from './a'
+import { type B } from './b'
+import { value, type C } from './c'
+export { value }
+export type { A }
+export { type B as Other } from './b'
+export { type C, value as v } from './c'
+export type * from './types'
+export * from './main'
+import './side-effect'
+`,
+		'empty.ts': "export type /* comment */ {} from './types'; import type {} from './empty'",
+		'empty.mjs': "export /* before */ { /* empty */ } /* after */ from 'node:os'",
+		'comment.mjs': "export { // empty\r} from 'node:path'",
+		'dynamic.js': `
+void import('pkg/' + name + '/main')
+void import("node:" + name + ".js")
+void import(\`node:\${name}\`)
+void import(\`pkg/\` + name + \`/subpath\`)
+void import(/* webpackIgnore: true */ "node:fs\\u002fpromises")
+void import(\`node:os\`)
+void import('./' + (await import('./nested.js')).filename)
+`,
+	}
+	await using fixture = await createDiskFixture(cases)
+	for (const [name, code] of Object.entries(cases)) {
+		const { parsed, imports } = readModuleImports(code, name)!
+		expect(imports).toEqual(collectImportSpecifiers(parsed.program))
+	}
+	expect(readTargetImports(join(fixture.path, 'static.js'))).toContainEqual({
+		specifier: 'node:fs',
+		dynamic: false,
+		require: true,
+	})
+	expect(readTargetImports(join(fixture.path, 'dynamic.js'))).toEqual([
+		{ specifier: 'node:fs/promises', dynamic: true },
+		{ specifier: 'node:os', dynamic: true },
+		{ specifier: './nested.js', dynamic: true },
 	])
 })

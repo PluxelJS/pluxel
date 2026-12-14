@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
-import { basename, dirname, extname, join, relative, resolve } from 'pathe'
+import { mkdir, readFile, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'pathe'
 import type { Plugin } from 'vite'
 import PreprocessorDirectives from 'unplugin-preprocessor-directives/rollup'
 import {
@@ -10,14 +10,13 @@ import {
 	isParaglideGeneratedFile,
 	type CompiledPluxelParaglideProject,
 } from '../i18n/compiler.ts'
-import { collectImportSpecifiers } from '../compiler/imports.ts'
-import { parseStandaloneWithLang } from '../compiler/ast.ts'
-import { resolveWithOxc } from '../resolver/oxc.ts'
+import { readModuleImports } from '../compiler/imports.ts'
+import { createOxcFileResolver } from '../resolver/oxc.ts'
 import {
 	builtins,
-	collectNodeModuleImports,
 	hasNativeMetadata,
 	readPackageName,
+	sourceExtensionAliases,
 } from './node-module-imports.ts'
 
 export type BuildNodeModuleOptions = Readonly<{
@@ -45,8 +44,7 @@ export type NodeModuleNativeResidual = Readonly<{
 }>
 
 type NativeImportBridge = Readonly<{
-	id: string
-	name: string
+	specifier: string
 	packageChain: readonly string[]
 	namedExports: readonly string[]
 }>
@@ -55,6 +53,7 @@ export type NodeModuleSourceAnalysis = Readonly<{
 	entryPath: string
 	sourceFiles: readonly string[]
 	sourceContents: ReadonlyMap<string, string>
+	resolutions: ReadonlyMap<string, string>
 	i18nProjects: readonly CompiledPluxelParaglideProject[]
 	entryPackageName?: string
 	entryPackageRoot: string
@@ -72,20 +71,28 @@ const nodeArtifactConditions = [
 	'development',
 	'@pluxel/source',
 	'node',
-	'import',
 	'module',
 	'default',
 ]
 
+// Match Vite's request kind and keep filesystem lookups local to this source graph.
+function nodeSourceResolver(kind: 'import' | 'require') {
+	return createOxcFileResolver({
+		conditionNames: [...nodeArtifactConditions, kind],
+		extensions: sourceExtensions,
+		extensionAlias: sourceExtensionAliases,
+		mainFields: nodeArtifactMainFields,
+	})
+}
+
 /** Build a self-contained, single-file Node ESM artifact. */
 export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<void> {
 	const root = resolve(options.root)
-	const entryPath = resolve(options.entryPath)
 	const outFile = resolve(options.outFile)
-	const analysis = options.analysis ?? (await analyzeNodeModuleSourceGraph(entryPath, root))
-	if (analysis.entryPath !== entryPath) {
+	const analysis = options.analysis ?? (await analyzeNodeModuleSourceGraph(options.entryPath, root))
+	if (options.analysis && analysis.entryPath !== resolve(await realpath(options.entryPath))) {
 		throw new Error(
-			`[node-module] source analysis belongs to ${analysis.entryPath}, expected ${entryPath}`,
+			`[node-module] source analysis belongs to ${analysis.entryPath}, expected ${options.entryPath}`,
 		)
 	}
 	await mkdir(dirname(outFile), { recursive: true })
@@ -99,7 +106,7 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 			root,
 			logLevel: 'silent',
 			plugins: [
-				nativeImportBridgePlugin(analysis, outFile, options.nativeDependencyRoot),
+				nodeSourcePlugin(analysis, outFile, options.nativeDependencyRoot),
 				PreprocessorDirectives(),
 			],
 			resolve: {
@@ -119,7 +126,7 @@ export async function buildNodeModule(options: BuildNodeModuleOptions): Promise<
 				minify: options.minify ?? false,
 				sourcemap: false,
 				rolldownOptions: {
-					input: entryPath,
+					input: analysis.entryPath,
 					// Portable artifacts must not retain source-machine paths in module debug comments.
 					experimental: { attachDebugInfo: 'none' },
 					external: (id: string) => builtins.has(id),
@@ -199,10 +206,14 @@ export async function analyzeNodeModuleSourceGraph(
 	fallbackRoot: string,
 ): Promise<NodeModuleSourceAnalysis> {
 	type GraphEntry = Readonly<{ file: string; packageChain: readonly string[] }>
-	entryPath = resolve(entryPath)
+	// Match Vite and OXC, which both follow symlinks for dependencies.
+	entryPath = resolve(await realpath(entryPath))
 	const entryPackageRoot = resolveNodeModuleDependencyRoot(entryPath, fallbackRoot)
 	const queue: GraphEntry[] = [{ file: entryPath, packageChain: Object.freeze([]) }]
+	const resolveImport = nodeSourceResolver('import')
+	const resolveRequire = nodeSourceResolver('require')
 	const sourceContents = new Map<string, string>()
+	const resolutions = new Map<string, string>()
 	const nativeResiduals = new Map<string, string>()
 	const nativeImports = new Map<string, NativeImportBridge>()
 	const manifestCache = new Map<string, PackageDependencyContract>()
@@ -220,12 +231,13 @@ export async function analyzeNodeModuleSourceGraph(
 		const source = await readFile(file, 'utf8')
 		sourceContents.set(file, source)
 		if (extname(file) === '.json') continue
-		const ast = parseStandaloneWithLang(source, file)
-		if (!ast) throw new Error(`[node-module] failed to parse ${file}`)
+		const module = readModuleImports(source, file, { commonjs: true })
+		if (!module) throw new Error(`[node-module] failed to parse ${file}`)
 		if (forbiddenDeclaration.test(source)) {
 			throw new Error(`[node-module] nested Pluxel declarations are not allowed: ${file}`)
 		}
-		for (const item of collectNodeModuleImports(ast)) {
+		for (const item of module.imports) {
+			if (item.typeOnly) continue
 			if (forbiddenRuntimeImport.test(item.specifier)) {
 				throw new Error(`[node-module] value import of ${item.specifier} is forbidden in ${file}`)
 			}
@@ -238,13 +250,10 @@ export async function analyzeNodeModuleSourceGraph(
 			const packageName = readPackageName(item.specifier)
 			const project = await ensureParaglideForImport(item.specifier, file, { cache })
 			if (project) i18nProjects.set(project.packageRoot, project)
-			const hit = resolveWithOxc(dirname(file), item.specifier, {
-				conditionNames: nodeArtifactConditions,
-				extensions: sourceExtensions,
-				mainFields: nodeArtifactMainFields,
-				tsconfig: 'auto',
-			})
+			const resolveSource = item.require ? resolveRequire : resolveImport
+			const hit = resolveSource(file, item.specifier)
 			if (hit && isParaglideGeneratedFile(hit.path)) continue
+			const key = nodeImportKey(file, item.specifier, item.require)
 			const manifest = hit?.packageJsonPath
 			let nativePackage = manifest ? nativeMetadata.get(manifest) : undefined
 			if (manifest && !nativePackage) {
@@ -255,6 +264,11 @@ export async function analyzeNodeModuleSourceGraph(
 			}
 			const native = Boolean(hit && (extname(hit.path) === '.node' || (await nativePackage)))
 			if (native) {
+				if (item.require) {
+					throw new Error(
+						`[node-module] native dependency ${item.specifier} requires a static ESM import in ${file}`,
+					)
+				}
 				if (!packageName || !hit?.path) {
 					throw new Error(
 						`[node-module] native file imports must cross a declared package boundary: ${item.specifier}`,
@@ -266,14 +280,14 @@ export async function analyzeNodeModuleSourceGraph(
 						`[node-module] native dependency ${packageName} must be declared directly in ${owner.name ?? ownerRoot} dependencies`,
 					)
 				}
-				// The generated native bridge calls createRequire(owner)(packageName).
+				// The owner declares a package, but the bridge must require the exact subpath.
 				// Trace that exact entry; an import condition may select a different file.
 				let requiredEntry: string
 				try {
-					requiredEntry = createRequire(resolve(ownerRoot, 'package.json')).resolve(packageName)
+					requiredEntry = createRequire(resolve(ownerRoot, 'package.json')).resolve(item.specifier)
 				} catch (cause) {
 					throw new Error(
-						`[node-module] native dependency ${packageName} cannot be required from ${ownerRoot}`,
+						`[node-module] native dependency ${item.specifier} cannot be required from ${ownerRoot}`,
 						{ cause },
 					)
 				}
@@ -289,20 +303,30 @@ export async function analyzeNodeModuleSourceGraph(
 						`[node-module] dynamic imports of native dependency ${packageName} are not supported; use a static import`,
 					)
 				}
-				const importKey = nativeImportKey(file, item.specifier)
-				let bridge = nativeImports.get(importKey)
-				if (!bridge) {
-					bridge = Object.freeze({
-						id: `\0pluxel-native-import:${nativeImports.size}`,
-						name: packageName,
-						packageChain: Object.freeze([...current.packageChain]),
-						namedExports: readNativeNamedExports(ast.body, item.specifier, file),
-					})
-					nativeImports.set(importKey, bridge)
+				// All importers with the same native owner share a single module namespace.
+				if (!resolutions.has(key)) {
+					const bridgeId = `\0pluxel-native-bridge:${JSON.stringify([item.specifier, current.packageChain])}`
+					const namedExports = readNativeNamedExports(
+						module.parsed.program.body,
+						item.specifier,
+						file,
+						nativeImports.get(bridgeId)?.namedExports,
+					)
+					nativeImports.set(
+						bridgeId,
+						Object.freeze({
+							specifier: item.specifier,
+							packageChain: current.packageChain,
+							namedExports,
+						}),
+					)
+					resolutions.set(key, bridgeId)
 				}
 				continue
 			}
-			if (hit?.path && !sourceContents.has(hit.path)) {
+			if (hit?.path) {
+				resolutions.set(key, hit.path)
+				if (sourceContents.has(hit.path)) continue
 				const dependencyRoot = hit.packageJsonPath
 					? dirname(hit.packageJsonPath)
 					: resolveNodeModuleDependencyRoot(hit.path, fallbackRoot)
@@ -329,6 +353,7 @@ export async function analyzeNodeModuleSourceGraph(
 		entryPath,
 		sourceFiles: Object.freeze([...sourceContents.keys()].sort()),
 		sourceContents,
+		resolutions,
 		i18nProjects: Object.freeze(
 			[...i18nProjects.keys()].sort().map((root) => i18nProjects.get(root)!),
 		),
@@ -348,6 +373,8 @@ export function hashNodeModuleSources(
 		const digest = createHash('sha256').update(analysis.sourceContents.get(file)!).digest('hex')
 		hash.update(JSON.stringify([file, digest]))
 	}
+	// The same files can be wired differently by package exports or TS path mappings.
+	for (const resolution of analysis.resolutions) hash.update(JSON.stringify(resolution))
 	for (const { packageRoot, fingerprint } of analysis.i18nProjects) {
 		hash.update(JSON.stringify([packageRoot, fingerprint]))
 	}
@@ -363,51 +390,32 @@ export function hashNodeModuleSources(
 	}
 }
 
-function nativeImportBridgePlugin(
+function nodeSourcePlugin(
 	analysis: NodeModuleSourceAnalysis,
 	outFile: string,
 	nativeDependencyRoot?: string,
 ): Plugin {
-	type BridgeGroup = {
-		readonly id: string
-		readonly name: string
-		readonly packageChain: readonly string[]
-		readonly namedExports: Set<string>
-	}
-	const groupsByKey = new Map<string, BridgeGroup>()
-	const groupIdsByImportId = new Map<string, string>()
-	for (const bridge of analysis.nativeImports.values()) {
-		const key = JSON.stringify([bridge.name, bridge.packageChain])
-		let group = groupsByKey.get(key)
-		if (!group) {
-			group = {
-				id: `\0pluxel-native-bridge:${groupsByKey.size}`,
-				name: bridge.name,
-				packageChain: bridge.packageChain,
-				namedExports: new Set(),
-			}
-			groupsByKey.set(key, group)
-		}
-		for (const name of bridge.namedExports) group.namedExports.add(name)
-		groupIdsByImportId.set(bridge.id, group.id)
-	}
-	const bridgesById = new Map([...groupsByKey.values()].map((bridge) => [bridge.id, bridge]))
 	const entryManifest = resolve(nativeDependencyRoot ?? analysis.entryPackageRoot, 'package.json')
 	const fallbackUrl = relativeModuleUrl(outFile, entryManifest)
 	return {
-		name: 'pluxel:native-import-bridge',
+		name: 'pluxel:node-module-source',
 		enforce: 'pre',
-		resolveId(source, importer) {
+		resolveId(source, importer, { kind }) {
 			if (!importer) return null
-			const bridge = analysis.nativeImports.get(
-				nativeImportKey(normalizeModuleId(importer), source),
-			)
-			return bridge ? groupIdsByImportId.get(bridge.id) : null
+			const key = nodeImportKey(normalizeModuleId(importer), source, kind === 'require-call')
+			return analysis.resolutions.get(key) ?? null
 		},
 		load(id) {
-			const bridge = bridgesById.get(id)
+			const bridge = analysis.nativeImports.get(id)
 			// Compile the authored bytes inspected and hashed for this immutable artifact.
-			if (!bridge) return analysis.sourceContents.get(id) ?? null
+			if (!bridge) {
+				const source = analysis.sourceContents.get(id)
+				if (source !== undefined) return source
+				if (isAbsolute(id) && !isParaglideGeneratedFile(id)) {
+					throw new Error(`[node-module] file outside source analysis: ${id}`)
+				}
+				return null
+			}
 			// findPackageJSON can return a symlink in the consumer. Each dependency must
 			// resolve from its declaring package, including intermediate pnpm store entries.
 			const entryLookup =
@@ -417,7 +425,7 @@ function nativeImportBridgePlugin(
 			const chain = (nativeDependencyRoot ? [] : bridge.packageChain)
 				.map((name) => `__owner = __findPackage(${JSON.stringify(name)}, __owner);`)
 				.join('\n')
-			const names = [...bridge.namedExports].sort()
+			const names = bridge.namedExports
 			const namedExports = names
 				.map((name, index) => `const __nativeExport${index} = __native[${JSON.stringify(name)}];`)
 				.join('\n')
@@ -430,7 +438,7 @@ function nativeImportBridgePlugin(
 					`const __findPackage = (name, base) => { const manifest = __findPackageJSON(name, base); if (!manifest) throw new Error(\`Cannot resolve native owner package \${name}\`); return __realpathSync(manifest); };`,
 					`let __owner = ${entryLookup};`,
 					chain,
-					`const __native = __createRequire(__owner)(${JSON.stringify(bridge.name)});`,
+					`const __native = __createRequire(__owner)(${JSON.stringify(bridge.specifier)});`,
 					namedExports,
 					`export default __native;`,
 					exportList ? `export { ${exportList} };` : '',
@@ -442,16 +450,17 @@ function nativeImportBridgePlugin(
 	}
 }
 
-function nativeImportKey(importer: string, specifier: string): string {
-	return `${resolve(importer)}\0${specifier}`
+function nodeImportKey(importer: string, specifier: string, require = false): string {
+	return `${importer}\0${require ? 'require' : 'import'}\0${specifier}`
 }
 
 function readNativeNamedExports(
 	body: readonly unknown[],
 	specifier: string,
 	file: string,
+	previous?: readonly string[],
 ): readonly string[] {
-	const names = new Set<string>()
+	const names = new Set(previous)
 	for (const value of body) {
 		if (!value || typeof value !== 'object') continue
 		const statement = value as {
@@ -558,9 +567,9 @@ async function readPackageDependencyContract(
 
 async function validateNodeModuleOutput(outFile: string): Promise<void> {
 	const output = await readFile(outFile, 'utf8')
-	const ast = parseStandaloneWithLang(output, outFile)
-	if (!ast) throw new Error(`[node-module] generated artifact is not valid ESM: ${outFile}`)
-	for (const { specifier } of collectImportSpecifiers(ast)) {
+	const module = readModuleImports(output, outFile)
+	if (!module) throw new Error(`[node-module] generated artifact is not valid ESM: ${outFile}`)
+	for (const { specifier } of module.imports) {
 		if (builtins.has(specifier)) continue
 		throw new Error(
 			`[node-module] generated artifact is not self-contained; unresolved import: ${specifier}`,

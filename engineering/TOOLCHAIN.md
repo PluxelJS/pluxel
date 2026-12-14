@@ -77,6 +77,8 @@ accessor 可返回普通数据或有独立 receiver/撤回规则的 handle；无
 
 watch 启动和配置重载时先做完整包检查。每轮构建用当前清单和可达源码重算目标，在读取时登记 watch 路径。tsdown 看到已监听清单变更会重载配置。如果由清单触发的重载只遇到目标检查失败，本轮在重新登记引用图后报告冲突，保留下一次更新的机会。首次启动的预检失败，以及配置或本包清单无法加载，修正输入后须重新启动。本轮加载的作者源码由 transform 检查。修复已监听文件会触发重建，变更安装或新增监听外的解析候选后需要重启。要检查模块图之外的作者文件，可运行完整包检查。[目标平台](../docs/development/plugin-package.md#插件目标平台)
 
+目标分析、Workbench 依赖图、独立 Node 制品和脚本的生成文件共用 [OXC 导入分析](../packages/rolldown/src/compiler/imports.ts)。扫描命中同路径、同源码的解析结果时直接复用。未命中时按需解析，扫描本身不向作者源码缓存写入条目。每个来源子句保留一条边，混合导入只要包含值就保留运行时边。动态导入、空重导出等需要判定原始语法时再读取完整 AST。动态导入识别字符串字面量和无插值模板，允许括号与类型断言。目标分析和独立 Node 制品还识别同样参数的 CommonJS `require` 及 TypeScript `import x = require(...)`，排除同名局部绑定和类型导入。含表达式的模板不推断。Workbench 另行收集 TypeScript 的 `import()` 类型引用。
+
 `analyzePluginTargets` 从公开运行时源码入口按目标分别解析，复用同一物理文件的导入事实；工作区批量检查共用 `TargetAnalysisSession`，跨包复用目标 `ResolverFactory` 与只读 `node_modules` 边界结论，且第三方文件不污染作者源码 AST 缓存。初始上限为 3 个外部包跳数，每包每目标 200 个源码文件。应用构建在解析插件中读取声明，Node 安装预检共用 Core 的轻量 Schema。框架包若仅在 `./plugins` 暴露 `@pluxel/hmr`，且另外声明框架 `@pluxel/source` 入口，源码分析从该伴生入口开始，输出审计沿其 chunk 静态引用继续。生成的 i18n 与独立 Node 制品拥有各自构建流程。
 
 semantic pass 在 TS 擦除前建立 root named export table并提取：

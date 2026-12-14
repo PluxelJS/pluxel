@@ -1,4 +1,4 @@
-import { parseSync, type Program } from 'oxc-parser'
+import { parseSync, type ParseResult, type Program } from 'oxc-parser'
 
 export type AstNode = {
 	type?: unknown
@@ -27,9 +27,8 @@ const AST_METADATA_KEYS = new Set([
 
 export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 
-// All Pluxel source passes consume read-only ASTs. Key by (lang, sourceType, id) with a
-// tiny 2-revision ring per module so alternating pre/post-transform passes hit in O(1)
-// reference equality without copying full source text into Map keys or hashing every parse.
+// Source passes share read-only parses. Keep two revisions per module and
+// check the exact source text without storing it inside the map key.
 const PARSED_PROGRAM_CACHE_LIMIT = 2048
 const PARSED_REVISIONS_PER_MODULE = 2
 const MAX_CACHED_SOURCE_CHARS = 32 * 1024 * 1024
@@ -37,7 +36,7 @@ const MAX_CACHED_FILE_CHARS = 512 * 1024
 type SourceParse =
 	| { program: Program; error?: undefined }
 	| { program?: undefined; error: { message: string; start: number; end: number } }
-type CachedRevision = { code: string; result: SourceParse }
+type CachedRevision = { code: string; result: ParseResult }
 
 const parsedSources = new Map<string, CachedRevision[]>()
 let cachedSourceChars = 0
@@ -58,14 +57,14 @@ export function normalizePatterns(
 	return fallback
 }
 
-export function parseSource(
+/** Import scans may reuse source parses, but never populate the cache with dependencies. */
+export function parseModule(
 	code: string,
 	id: string,
-	options: { cache?: boolean } = {},
-): SourceParse {
-	const lang = getLangFromId(id)
-	const sourceType = /\.c[jt]s$/.test(id) ? 'commonjs' : 'module'
-	const key = options.cache === false ? undefined : `${lang}\0${sourceType}\0${id}`
+	cache: 'read-only' | 'read-write' | 'off' = 'read-only',
+): ParseResult {
+	// The filename determines both language and source type.
+	const key = cache === 'off' || code.length > MAX_CACHED_FILE_CHARS ? undefined : id
 	if (key !== undefined) {
 		const revisions = parsedSources.get(key)
 		if (revisions) {
@@ -83,19 +82,12 @@ export function parseSource(
 		}
 	}
 
-	const parsed = parseSync(id, code, { lang, sourceType })
-	const problem = parsed.errors[0]
-	const result: SourceParse = problem
-		? {
-				error: {
-					message: problem.message,
-					start: problem.labels[0]?.start ?? 0,
-					end: problem.labels[0]?.end ?? 0,
-				},
-			}
-		: { program: parsed.program }
-
-	if (key !== undefined && code.length <= MAX_CACHED_FILE_CHARS) {
+	// OXC only materializes the AST when a consumer requests program.
+	const result = parseSync(id, code, {
+		lang: getLangFromId(id),
+		sourceType: /\.c[jt]s$/.test(id) ? 'commonjs' : 'module',
+	})
+	if (cache === 'read-write' && key !== undefined) {
 		const existing = parsedSources.get(key) ?? []
 		parsedSources.delete(key)
 		existing.unshift({ code, result })
@@ -116,6 +108,23 @@ export function parseSource(
 		}
 	}
 	return result
+}
+
+export function parseSource(
+	code: string,
+	id: string,
+	options: { cache?: boolean } = {},
+): SourceParse {
+	const parsed = parseModule(code, id, options.cache === false ? 'off' : 'read-write')
+	const problem = parsed.errors[0]
+	if (!problem) return { program: parsed.program }
+	return {
+		error: {
+			message: problem.message,
+			start: problem.labels[0]?.start ?? 0,
+			end: problem.labels[0]?.end ?? 0,
+		},
+	}
 }
 
 export function parseStandaloneWithLang(
@@ -190,22 +199,25 @@ export function unwrapExpression(node: unknown): EstreeNode | null {
 	return current
 }
 
-export function getStaticPropertyName(node: unknown, computed = false): string | null {
-	if (!isNodeLike(node)) return null
-	if (!computed && node.type === 'Identifier' && typeof node.name === 'string') return node.name
-	if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+/** Literals and templates with no expression have a statically known string value. */
+export function readStaticString(node: unknown): string | undefined {
+	if (!isNodeLike(node)) return undefined
+	if (node.type !== 'TemplateLiteral') return readLiteralString(node)
 	if (
-		computed &&
-		node.type === 'TemplateLiteral' &&
-		Array.isArray(node.expressions) &&
-		node.expressions.length === 0 &&
-		Array.isArray(node.quasis) &&
-		node.quasis.length === 1
-	) {
-		const quasi = node.quasis[0] as { value?: { cooked?: unknown } }
-		return typeof quasi.value?.cooked === 'string' ? quasi.value.cooked : null
-	}
-	return null
+		!Array.isArray(node.expressions) ||
+		node.expressions.length > 0 ||
+		!Array.isArray(node.quasis) ||
+		node.quasis.length !== 1
+	)
+		return undefined
+	const quasi = node.quasis[0] as { value?: { cooked?: unknown } }
+	const cooked = quasi.value?.cooked
+	return typeof cooked === 'string' ? cooked : undefined
+}
+
+export function getStaticPropertyName(node: unknown, computed = false): string | null {
+	if (computed) return readStaticString(node) ?? null
+	return readIdentifier(node) ?? readLiteralString(node) ?? null
 }
 
 export type VisitorKeys = Readonly<Record<string, readonly string[]>>

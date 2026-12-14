@@ -15,9 +15,8 @@ import {
 	parseWorkbenchSourcePath,
 	type WorkbenchPlacement,
 } from '@pluxel/workbench/internal/transport'
-import type { Program } from 'oxc-parser'
+import type { ParseResult, Program } from 'oxc-parser'
 import { dirname, extname, isAbsolute, relative, resolve } from 'pathe'
-import { typeOnlyImportStarts } from '../artifacts/node-module-imports.ts'
 import {
 	compilePluxelParaglide,
 	ensureParaglideForImport,
@@ -32,7 +31,7 @@ import {
 	type OxcResolveOptions,
 	type OxcResolveResult,
 } from '../resolver/oxc.ts'
-import { collectImportSpecifiers } from '../compiler/imports.ts'
+import { readModuleImports, type CollectedImportSpecifier } from '../compiler/imports.ts'
 import { parseStandaloneWithLang } from '../compiler/ast.ts'
 import { findNearestTsconfig, loadEffectiveTsconfig } from '../typescript/tsconfig.ts'
 import { resolveWorkbenchFederationShared } from './build-contract.ts'
@@ -86,13 +85,7 @@ type BindingRef = Readonly<{
 	localName: string
 }>
 
-type RendererSourceImport = Readonly<{
-	specifier: string
-	kind: 'static' | 'dynamic'
-	typeOnly: boolean
-	start?: number
-	end?: number
-}>
+type RendererSourceImport = Readonly<CollectedImportSpecifier>
 
 type RendererGraphImport = RendererSourceImport & Readonly<{ target?: string }>
 
@@ -2097,14 +2090,16 @@ class WorkbenchGraphInputs {
 		const source = bytes.toString('utf8')
 		let syntax = this.options.previous?.get(path)
 		if (syntax?.source !== source) {
-			const ast = parseStandaloneWithLang(source, path, { cache: false })
-			if (!ast) return undefined
-			const imports = collectRendererImports(ast)
+			const module = readModuleImports(source, path)
+			if (!module) return undefined
+			const { parsed, imports } = module
 			syntax = {
 				source,
 				imports,
-				hasRendererCalls: collectWorkbenchRendererCalls(ast).length > 0,
-				groups: groupCodeImports(ast, source, imports),
+				hasRendererCalls:
+					imports.some(({ specifier }) => WORKBENCH_REACT_IMPORTS.has(specifier)) &&
+					collectWorkbenchRendererCalls(parsed.program).length > 0,
+				groups: groupCodeImports(parsed, source, imports),
 			}
 		}
 		this.syntax.set(path, syntax)
@@ -2373,16 +2368,6 @@ function collectWorkbenchRendererCalls(ast: Program): Node[] {
 		}
 	})
 	return calls
-}
-
-function collectRendererImports(ast: Program): RendererSourceImport[] {
-	const erased = typeOnlyImportStarts(ast)
-	const imports: RendererSourceImport[] = []
-	for (const item of collectImportSpecifiers(ast)) {
-		const typeOnly = item.start !== undefined && erased.has(item.start)
-		imports.push({ ...item, typeOnly })
-	}
-	return imports
 }
 
 function rendererImportStatement(
@@ -3184,15 +3169,20 @@ function assetImports(
 	return { runtime: [], typeOnly: [], parseFailed: false }
 }
 
-function groupCodeImports(ast: Program, content: string, imports: readonly RendererSourceImport[]) {
+function groupCodeImports(
+	parsed: ParseResult,
+	content: string,
+	imports: readonly RendererSourceImport[],
+) {
 	const runtime: string[] = []
 	const typeOnly: string[] = []
 	for (const item of imports) {
 		if (item.typeOnly) typeOnly.push(item.specifier)
 		else runtime.push(item.specifier)
 	}
-	if (content.includes('import(')) {
-		walk(ast, (node) => {
+	// TypeScript import types are absent from OXC's runtime module requests.
+	if (/\bimport\s*[(/]/.test(content)) {
+		walk(parsed.program, (node) => {
 			if (node.type === 'TSImportType') {
 				const specifier = literalString(node.source)
 				if (specifier) typeOnly.push(specifier)

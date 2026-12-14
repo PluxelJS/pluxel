@@ -26,6 +26,10 @@ export default defineHostApplication(() => ({
 
 开发宿主和 `createTestHost` 可以同时使用本地源码与已发布的插件。保留默认的 `nodeModules()`，本地任务按需编译，发行包里的任务按声明所在包的清单读取并校验 SHA-256。发行包缺少产物或校验失败时，任务加载会失败，不会尝试编译同名源码。显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时，整个宿主都使用指定的产物来源。
 
+独立模块与 Worker 任务会打包普通 JS 和 TS 依赖。可静态解析的 `import` 和 `require()` 分别按对应的包导出条件选择入口。使用原生扩展时，请在导入它的包中直接声明 `dependencies` 或 `optionalDependencies`，并使用静态默认导入或具名导入。原生扩展的子路径会保留，同一个制品里同名原生包只能指向一个加载入口。通过 `require()` 或动态导入加载原生扩展会在构建时报错。
+
+构建遇到分析阶段未收录的文件会报 `file outside source analysis`。如果构建期间移动了文件或替换了依赖，待文件稳定后重新构建。如果错误持续出现，检查是否用 `import.meta.glob` 或运行时拼接的路径引入了额外文件。可以把每个路径写成独立的字面量导入，再根据条件选择。
+
 ## 独立 Node 模块（defineNodeModule）
 
 使用 `defineNodeModule()` 将辅助代码编译为自包含的单文件 Node ESM：

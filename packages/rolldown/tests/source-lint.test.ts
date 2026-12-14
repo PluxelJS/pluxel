@@ -1,6 +1,7 @@
 import { parseSync } from 'oxc-parser'
 import { afterEach, expect, it, vi } from 'vitest'
-import { parseSource, parseStandaloneWithLang } from '../src/compiler/ast.ts'
+import { parseModule, parseSource, parseStandaloneWithLang } from '../src/compiler/ast.ts'
+import { readModuleImports } from '../src/compiler/imports.ts'
 import { lintSource } from '../src/lint/checker.ts'
 
 vi.mock(import('oxc-parser'), async (original) => {
@@ -9,6 +10,39 @@ vi.mock(import('oxc-parser'), async (original) => {
 })
 
 afterEach(() => vi.mocked(parseSync).mockClear())
+
+it('scans an uncached static dependency without materializing its AST', () => {
+	const file = '/node_modules/example/index.js'
+	const code = "export { value } from './value.js'"
+	const parsed = parseModule(code, file)
+	using program = vi.spyOn(parsed, 'program', 'get')
+	vi.mocked(parseSync).mockReturnValueOnce(parsed)
+	expect(readModuleImports(code, file)?.imports).toMatchObject([
+		{ specifier: './value.js', kind: 'static', typeOnly: false },
+	])
+	expect(parseSync).toHaveBeenCalledTimes(2)
+	expect(program).not.toHaveBeenCalled()
+})
+
+it('reuses source parses for import scans without adding scan-only revisions to the cache', () => {
+	const file = '/import-scan.ts'
+	const code = "import { value } from './one'"
+	const { program } = parseSource(code, file)
+	const scan = parseModule(code, file)
+	expect(scan.module.staticImports[0]?.moduleRequest.value).toBe('./one')
+	expect(scan.program).toBe(program)
+	expect(parseSync).toHaveBeenCalledTimes(1)
+
+	const edited = code.replace('one', 'two')
+	expect(parseModule(edited, file).module.staticImports[0]?.moduleRequest.value).toBe('./two')
+	expect(parseModule('export const =', file).errors).not.toHaveLength(0)
+	expect(parseModule(code, file).program).toBe(program)
+	expect(parseSync).toHaveBeenCalledTimes(3)
+
+	expect(parseSource(code, file, { cache: false }).program).not.toBe(program)
+	expect(parseSource(code, file).program).toBe(program)
+	expect(parseSync).toHaveBeenCalledTimes(4)
+})
 
 it('shares one parsed version across full source checks, transforms and lowering', () => {
 	const file = '/source-lint-shared.tsx'
@@ -50,6 +84,7 @@ it('reports a syntax error once for an input version and keeps its source positi
 	const result = parseSource(code, file)
 	expect(result.error).toMatchObject({ start: code.indexOf(';'), message: 'Unexpected token' })
 	expect(parseStandaloneWithLang(code, file)).toBeNull()
+	expect(parseModule(code, file).errors[0]?.message).toBe(result.error?.message)
 	expect(parseSync).toHaveBeenCalledTimes(1)
 	expect(parseSource(code.replace(';', '42'), file).program).toBeDefined()
 	expect(parseSync).toHaveBeenCalledTimes(2)

@@ -423,7 +423,17 @@ it('repairs canonical i18n imports together with dependency declarations only on
 	)
 	await expect(runLintPackage(root, true)).rejects.toThrow('settings.json')
 	expect(await readFile(file, 'utf8')).toBe(canonical)
-	await writeFile(join(root, 'plugin.ts'), plugin)
+	for (const declaration of [
+		"export * from '#i18n/messages'",
+		"import messages = require('#i18n/messages')",
+		'void import(`#i18n/messages`)',
+		'void require(`#i18n/messages`)',
+		"void require('\\x23i18n/messages')",
+	]) {
+		await writeFile(join(root, 'plugin.ts'), declaration + '; ' + plugin)
+		await expect(runLintPackage(root, false)).rejects.toThrow('settings.json')
+	}
+	await writeFile(join(root, 'plugin.ts'), 'void import(`#i18n/${name}`); ' + plugin)
 	await runLintPackage(root, true)
 	expect(JSON.parse(await readFile(file, 'utf8')).imports).toEqual({ '#keep': './internal.js' })
 }, 30_000)

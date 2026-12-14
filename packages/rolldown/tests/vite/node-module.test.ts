@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile, symlink, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -7,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	analyzeNodeModuleSourceGraph,
 	buildNodeModule,
+	hashNodeModuleSources,
 	resolveNodeModuleNativeResiduals,
 } from '../../src/artifacts/node-module.ts'
 
@@ -27,7 +29,159 @@ process.stdout.write(JSON.stringify(await resolveNodeModuleNativeResiduals(${JSO
 	return JSON.parse(stdout) as Awaited<ReturnType<typeof resolveNodeModuleNativeResiduals>>
 }
 
+function hash(analysis: Awaited<ReturnType<typeof analyzeNodeModuleSourceGraph>>) {
+	const digest = createHash('sha256')
+	hashNodeModuleSources(digest, analysis)
+	return digest.digest('hex')
+}
+
 describe('buildNodeModule', () => {
+	it('hashes and builds the same wrapped dynamic imports and CommonJS branches', async () => {
+		await using fixture = await createFixture({
+			'package.json': '{"type":"module"}',
+			'tsconfig.json': JSON.stringify({
+				compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'], dual: ['./a.ts'] } },
+			}),
+			'task.ts': `
+import bridge from '@/bridge.cjs'
+import value from 'dual'
+export async function read() {
+	return [value, ...bridge, (await import(('./a.ts'))).default, (await import('./b.ts' as const)).default]
+}
+`,
+			'bridge.cjs': "module.exports = [require('dual'), require('./value.cjs')]",
+			'value.cjs': 'module.exports = 1',
+			'a.ts': 'export default 2',
+			'b.ts': 'export default 3',
+			'node_modules/dual/package.json': JSON.stringify({
+				name: 'dual',
+				type: 'module',
+				exports: { import: './import.js', require: './require.cjs' },
+			}),
+			'node_modules/dual/import.js': 'export default "esm"',
+			'node_modules/dual/require.cjs': 'module.exports = "commonjs"',
+		})
+		const root = fixture.path
+		const entryPath = `${root}/task.ts`
+		const analyze = () => analyzeNodeModuleSourceGraph(entryPath, root)
+		const analysis = await analyze()
+		expect(analysis.sourceFiles.map((file) => file.slice(root.length + 1))).toEqual([
+			'a.ts',
+			'b.ts',
+			'bridge.cjs',
+			'node_modules/dual/import.js',
+			'node_modules/dual/require.cjs',
+			'task.ts',
+			'value.cjs',
+		])
+		await writeFile(`${root}/value.cjs`, 'module.exports = 9')
+		expect(hash(await analyze())).not.toBe(hash(analysis))
+		await writeFile(`${root}/a.ts`, 'export default 10')
+		await writeFile(`${root}/b.ts`, 'export default 11')
+		const outFile = `${root}/dist/task.mjs`
+		await buildNodeModule({ root, entryPath, outFile, analysis })
+		const output = await import(pathToFileURL(outFile).href)
+		await expect(output.read()).resolves.toEqual(['esm', 'commonjs', 1, 2, 3])
+	})
+
+	it('uses the resolved TS sources for JS paths and typed CommonJS requests', async () => {
+		await using fixture = await createFixture({
+			'task.ts': `
+import fromAlias = require('./alias.cjs')
+import type Types = require('./types.cjs')
+declare const require: (id: string) => unknown
+import a from './a.js'
+import b from './b.js'
+export const values = [fromAlias, (require as any)('./value.cjs'), a, b]
+`,
+			'alias.cjs': 'module.exports = 1',
+			'value.cjs': 'module.exports = 2',
+			'a.ts': 'export default 3',
+			'b.js': 'export default 4',
+			'b.ts': 'export default 5',
+			'types.cjs': 'module.exports = 6',
+		})
+		const root = fixture.path
+		const entryPath = `${root}/task.ts`
+		const analysis = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(analysis.sourceFiles.map((file) => file.slice(root.length + 1))).toEqual([
+			'a.ts',
+			'alias.cjs',
+			'b.js',
+			'task.ts',
+			'value.cjs',
+		])
+		for (const file of ['alias.cjs', 'value.cjs', 'a.ts', 'b.js']) {
+			await writeFile(`${root}/${file}`, 'throw new Error("read after analysis")')
+		}
+		const outFile = `${root}/dist/task.mjs`
+		await buildNodeModule({ root, entryPath, outFile, analysis })
+		const output = await import(pathToFileURL(outFile).href)
+		expect(output.values).toEqual([1, 2, 3, 4])
+	})
+
+	it('hashes each resolution even when package conditions swap the same two files', async () => {
+		const manifest = (esm: string, cjs: string) =>
+			JSON.stringify({ name: 'dual', exports: { import: esm, require: cjs } })
+		await using fixture = await createFixture({
+			'task.ts': "import value from 'dual'; export const pair = [value, require('dual')]",
+			'node_modules/dual/package.json': manifest('./one.cjs', './two.cjs'),
+			'node_modules/dual/one.cjs': 'module.exports = 1',
+			'node_modules/dual/two.cjs': 'module.exports = 2',
+		})
+		const root = fixture.path
+		const entryPath = `${root}/task.ts`
+		const previous = await analyzeNodeModuleSourceGraph(entryPath, root)
+		await writeFile(`${root}/node_modules/dual/package.json`, manifest('./two.cjs', './one.cjs'))
+		const current = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(current.sourceFiles).toEqual(previous.sourceFiles)
+		expect(hash(current)).not.toBe(hash(previous))
+		for (const analysis of [previous, current]) {
+			const outFile = `${root}/dist/${hash(analysis)}.mjs`
+			await buildNodeModule({ root, entryPath, outFile, analysis })
+			const output = await import(pathToFileURL(outFile).href)
+			expect(output.pair).toEqual(analysis === previous ? [1, 2] : [2, 1])
+		}
+	})
+
+	it('refreshes resolved paths per analysis and builds the selected revision', async () => {
+		await using fixture = await createFixture({
+			'task.ts': "export { default as value } from './value.js'",
+			'value.ts': 'export default 1',
+		})
+		const root = fixture.path
+		const entryPath = `${root}/task.ts`
+		const outFile = `${root}/dist/task.mjs`
+		const previous = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(previous.sourceFiles).toContain(`${root}/value.ts`)
+		await writeFile(`${root}/value.js`, 'export default 2')
+		const analysis = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(analysis.sourceFiles).toEqual([entryPath, `${root}/value.js`])
+		const previousOutput = `${root}/dist/previous.mjs`
+		await buildNodeModule({ root, entryPath, outFile: previousOutput, analysis: previous })
+		const original = await import(pathToFileURL(previousOutput).href)
+		expect(original.value).toBe(1)
+		await buildNodeModule({ root, entryPath, outFile, analysis })
+		const output = await import(pathToFileURL(outFile).href)
+		expect(output.value).toBe(2)
+	})
+
+	it('uses the physical entry and applies the same JSX fallback as the bundler', async () => {
+		await using fixture = await createFixture({
+			'lib/task.ts': "export { default as value } from './view.jsx'",
+			'lib/view.tsx': 'export default 1',
+		})
+		const root = fixture.path
+		await symlink(`${root}/lib`, `${root}/link`, 'junction')
+		const entryPath = `${root}/link/task.ts`
+		const analysis = await analyzeNodeModuleSourceGraph(entryPath, root)
+		expect(analysis.sourceFiles).toEqual([`${root}/lib/task.ts`, `${root}/lib/view.tsx`])
+		const outFile = `${root}/dist/task.mjs`
+		await buildNodeModule({ root, entryPath, outFile, analysis })
+		const output = await import(pathToFileURL(outFile).href)
+		expect(output.value).toBe(1)
+	})
+
 	it('builds a loadable single-file Node ESM closure', async () => {
 		await using fixture = await createFixture({
 			'src/value.ts': 'export const value = 21\n',
@@ -76,17 +230,20 @@ export const value = [active, values.answer]
 		expect(builtModule.value).toEqual(['initial node', 42])
 	})
 
-	it('rejects runtime value imports, browser styles, and nested declarations', async () => {
+	it('rejects runtime imports, browser styles, nested declarations and untracked build inputs', async () => {
 		await using fixture = await createFixture({
 			'runtime.ts': "import { Context } from '@pluxel/core'\nexport { Context }\n",
 			'style.ts': "import './theme.css'\nexport const ok = true\n",
 			'theme.css': 'body {}',
+			'glob.ts': "export default import.meta.glob('./parts/*.ts', { eager: true })",
+			'parts/a.ts': 'export default 1',
 			'nested.ts': "export const nested = defineNodeModule(import.meta.url, './other.ts')\n",
 			'nested-workbench.ts': 'export const nested = workbench.define(import.meta.url, {})\n',
 		})
 		for (const [entry, message] of [
 			['runtime.ts', 'value import'],
 			['style.ts', 'CSS and browser style assets'],
+			['glob.ts', 'file outside source analysis'],
 			['nested.ts', 'nested Pluxel declarations'],
 			['nested-workbench.ts', 'nested Pluxel declarations'],
 		] as const) {
@@ -277,6 +434,7 @@ export const value = [active, values.answer]
 			'package.json': JSON.stringify({ dependencies: { 'fake-native': '1.0.0' } }),
 			'namespace.ts': "import * as native from 'fake-native'\nexport default native\n",
 			'dynamic.ts': "export default () => import('fake-native')\n",
+			'require.cts': "module.exports = require('fake-native')\n",
 			'star.ts': "export * from 'fake-native'\n",
 			'node_modules/fake-native/package.json': JSON.stringify({
 				name: 'fake-native',
@@ -289,6 +447,7 @@ export const value = [active, values.answer]
 		for (const [entry, message] of [
 			['namespace.ts', 'namespace imports'],
 			['dynamic.ts', 'dynamic imports'],
+			['require.cts', 'requires a static ESM import'],
 			['star.ts', 'export *'],
 		] as const) {
 			await expect(

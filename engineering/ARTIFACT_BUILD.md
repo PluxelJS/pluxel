@@ -20,7 +20,7 @@ module-level `defineNodeModule(import.meta.url, literal)` 和 `defineWorkerTask<
 
 Node artifact 为单文件 ESM：普通 JS/TS 依赖内联，拒绝 Pluxel runtime/Core value import、CSS/browser asset 和嵌套声明。受控 native residual 必须由发出 import 的最近 package 在 direct dependencies/optionalDependencies 声明，并具有 napi/binary/gypfile 或 .node entry 证据。未声明与同名多 entry 解析拒绝。
 
-static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 逐层将包清单解析为物理路径，再从实际 owner manifest 调用 createRequire。这样在 pnpm 隔离安装下，每层都能找到自己声明的依赖。dynamic/namespace/export * native import 拒绝，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
+static default/named native import 转为 owner-aware bridge：定位 entry package，沿源码 package chain 逐层将包清单解析为物理路径，再从实际 owner manifest 调用 createRequire。声明按包名校验，桥接与部署追踪都保留导入的完整子路径。这样在 pnpm 隔离安装下，每层都能找到自己声明的依赖。拒绝通过 `require()`、动态导入、命名空间导入或 `export *` 引用 native 依赖，最终静态 import 只留 Node builtins，`onNativeResidual` 向部署报告 binding。workspace 选 `@pluxel/hmr`、发布包选 publishConfig default，同用 validator。Worker 的 default export 与调度协议由 services/workers 拥有。
 
 [`artifacts/`](../packages/rolldown/src/artifacts/) 构建独立制品，[`workbench/`](../packages/rolldown/src/workbench/) 负责 producer 与 Content 编译。
 
@@ -38,7 +38,7 @@ Workbench 编译仅消费 shared semantic pass 的完整 plan：
 
 同 cache root 的 DTS/Vite transaction 串行，producer 成功提交使 session epoch 失效并整页 reload。building/failed 状态可轻量刷新；Content 不另设 reconnect 或页内 remote replacement。并发 slot/cohort 与接纳时点见 [HMR](HMR.md#构建并发与发布权限)。
 
-Node 的 OXC 源码图同时给出可达源码、i18n 项目和 native owner。源码与 i18n 指纹进入制品缓存键。Vite Host 观察这些源码和 i18n 的权威输入，在 HMR 批次内接纳制品。独立 Host 可启用自己的文件监听。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
+Node 的 OXC 源码图同时给出可达源码、i18n 项目和 native owner。静态可解析的 `import` 与 `require` 分别按对应条件选择依赖入口。显式 JS 路径优先匹配原文件，缺失时按目标分析共用的扩展名映射查找 TS 源码。[createOxcFileResolver](../packages/rolldown/src/resolver/oxc.ts) 的文件解析结果在单次源码分析内复用。普通解析未命中时，按导入方文件查找 TypeScript 路径映射。制品缓存键包含源码、各导入方按请求种类选中的入口和 i18n 指纹。打包使用同次分析得到的入口与源码，原生桥接按所有者路径和完整导入路径合并具名导出。如果打包时解析到了分析之外的物理文件，构建失败，避免将未计入指纹的内容写入缓存。Vite Host 观察这些源码和 i18n 的权威输入，在 HMR 批次内接纳制品。独立 Host 可启用自己的文件监听。并发消费者可共享编译，每个消费构建仍独立写自己的输出并报告 residual。bridge 相对路径按最终 artifact 位置计算，output 到 package root 的布局进入缓存签名。
 
 开发和测试宿主显式配置 `nodeModules({ root })` 或 `nodeModules({ resolve })` 时不接源码编译器。默认装配优先使用 Host 已登记的 loaded owner。直接导入发行包时，声明中已写入的 `artifactKey` 选择该声明模块物理包的 Node inventory。绑定时核对已知的 Plugin 包名，复用[生产制品清单校验](../packages/services/src/node/packaged-artifacts.ts)并验证制品的物理归属。并发绑定共享正在进行的清单读取，后续新绑定重新校验。此路径不导入编译工具、不监听源码，也不在失败时尝试源码。仅未写入 key 的声明进入源码 HMR。
 

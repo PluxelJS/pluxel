@@ -6,12 +6,11 @@ import type { TsdownPlugin } from 'vite-plus/pack'
 import { assertManifestIssues } from '../cli/manifest-issues'
 import { collectPluginTargetIssues } from '../cli/rules/plugin-targets'
 import type { BuildLogger } from '../cli/types'
-import { parseStandaloneWithLang } from '../compiler/ast'
 import { readRawManifest } from '../workspace/manifest'
 import type { WorkspacePackageJson } from '../workspace/package-json'
 import {
 	analyzePluginTargets,
-	collectTargetImportsFromAst,
+	parseTargetImports,
 	importTargetWitness,
 	type Witness,
 } from './analysis'
@@ -95,9 +94,10 @@ export function packageTargetsPlugin({
 					)
 				const pending = new Set(roots)
 				for (const chunk of pending) {
-					const ast = parseStandaloneWithLang(chunk.code, chunk.fileName)
-					if (!ast) this.error(`[pluxel:targets] Cannot inspect generated chunk ${chunk.fileName}`)
-					for (const { specifier, dynamic } of collectTargetImportsFromAst(ast, true)) {
+					const imports = parseTargetImports(chunk.code, chunk.fileName)
+					if (!imports)
+						this.error(`[pluxel:targets] Cannot inspect generated chunk ${chunk.fileName}`)
+					for (const { specifier, dynamic } of imports) {
 						if (dynamic) continue
 						if (companionEntries && specifier.startsWith('.')) {
 							const child = byName.get(posix.join(posix.dirname(chunk.fileName), specifier))

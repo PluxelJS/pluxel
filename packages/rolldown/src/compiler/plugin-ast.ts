@@ -127,6 +127,8 @@ export function indexModule(program: EstreeNode): ModuleBindings {
 			classes.push(declaration)
 			bindingNames(getNodeField(declaration, 'id') ?? undefined, locals)
 		} else if (declaration.type === 'VariableDeclaration') {
+			// Ambient declarations describe an existing global and emit no binding.
+			if (declaration.declare) continue
 			for (const item of getNodeArrayField(declaration, 'declarations')) {
 				const id = getNodeField(item, 'id')
 				bindingNames(id ?? undefined, locals)
@@ -134,7 +136,10 @@ export function indexModule(program: EstreeNode): ModuleBindings {
 				if (declaration.kind === 'const' && name && isNodeLike(item.init))
 					constants.set(name, item.init)
 			}
-		} else if (declaration.type === 'FunctionDeclaration') {
+		} else if (
+			declaration.type === 'FunctionDeclaration' ||
+			(declaration.type === 'TSImportEqualsDeclaration' && declaration.importKind !== 'type')
+		) {
 			bindingNames(getNodeField(declaration, 'id') ?? undefined, locals)
 		}
 	}

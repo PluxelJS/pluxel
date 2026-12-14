@@ -172,7 +172,7 @@ describe('static Node artifact deployment assembly', () => {
 		},
 	)
 
-	it('traces conditional native require closures and runs the worker after relocation', async () => {
+	it('traces conditional native subpaths and runs the worker after relocation', async () => {
 		await using fixture = await createDiskFixture({
 			'package.json': JSON.stringify({
 				name: 'native-worker-application',
@@ -188,14 +188,17 @@ describe('static Node artifact deployment assembly', () => {
 					"export const task = defineNodeModule(import.meta.url, './worker.ts')\n",
 				'worker.ts':
 					"import { parentPort } from 'node:worker_threads'\n" +
-					"import { value } from 'fake-native'\nparentPort?.postMessage(value)\n",
+					"import { value } from 'fake-native/lite'\nparentPort?.postMessage(value)\n",
 				node_modules: {
 					'fake-native': {
 						'package.json': JSON.stringify({
 							name: 'fake-native',
 							version: '2.0.0',
 							type: 'module',
-							exports: { '.': { import: './import.mjs', require: './require.cjs' } },
+							exports: {
+								'.': './import.mjs',
+								'./lite': { import: './import.mjs', require: './require.cjs' },
+							},
 							napi: { binaryName: 'fake' },
 						}),
 						'import.mjs': 'export const value = 13\n',
@@ -209,7 +212,10 @@ describe('static Node artifact deployment assembly', () => {
 						name: 'fake-native',
 						version: '1.0.0',
 						type: 'module',
-						exports: { '.': { import: './import.mjs', require: './require.cjs' } },
+						exports: {
+							'.': './import.mjs',
+							'./lite': { import: './import.mjs', require: './require.cjs' },
+						},
 						napi: { binaryName: 'fake' },
 						dependencies: { 'fake-helper': '1.0.0' },
 					}),
@@ -277,6 +283,7 @@ try {
 } finally {
 	await bundle.close()
 }
+await config.hooks['build:done']({ options: { outDir: root + '/dist' } })
 `,
 		)
 		await promisify(execFile)(

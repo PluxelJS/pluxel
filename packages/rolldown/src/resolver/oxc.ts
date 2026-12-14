@@ -7,6 +7,7 @@ export interface OxcResolveOptions {
 	conditionNames?: readonly string[]
 	mainFields?: readonly string[] | string
 	extensions?: readonly string[]
+	extensionAlias?: Record<string, string[]>
 	tsconfig?: 'auto' | false | { configFile: string; references?: 'auto' }
 	preserveSymlinks?: boolean
 	aliasFields?: readonly (string | string[])[]
@@ -32,6 +33,7 @@ type NativeResolveOptions = {
 	conditionNames?: string[]
 	mainFields?: string | string[]
 	extensions?: string[]
+	extensionAlias?: Record<string, string[]>
 	symlinks?: boolean
 	aliasFields?: (string | string[])[]
 	exportsFields?: (string | string[])[]
@@ -41,6 +43,7 @@ type NativeResolveOptions = {
 
 type OxcResolverFactory = {
 	sync(directory: string, request: string): NativeResolveResult
+	resolveFileSync(file: string, request: string): NativeResolveResult
 }
 
 const DEFAULT_CONDITIONS = ['import', 'module', 'browser', 'default'] as const
@@ -69,10 +72,44 @@ export function resolveWithOxc(
 	options: OxcResolveOptions = {},
 ): OxcResolveResult | null {
 	const importer = resolve(directory)
-	const resolver = getOxcResolver(options, importer, request)
+	const normalized = normalizeOxcOptions(options)
+	const key = JSON.stringify(normalized)
+	let resolver = resolverCache.get(key)
+	if (!resolver) {
+		resolver = createNativeResolver(normalized, importer, request)
+		resolverCache.set(key, resolver)
+	}
+	return resolveRequest(resolver, importer, request, normalized)
+}
+
+/** Resolve from source files within one build. Drop this resolver when inputs change. */
+export function createOxcFileResolver(
+	options: OxcResolveOptions = {},
+): (file: string, request: string) => OxcResolveResult | null {
+	const normalized = normalizeOxcOptions(options)
+	let resolver: OxcResolverFactory | undefined
+	return (file, request) => {
+		file = resolve(file)
+		const importer = dirname(file)
+		resolver ??= createNativeResolver(normalized, importer, request)
+		return resolveRequest(resolver, importer, request, normalized, file)
+	}
+}
+
+function resolveRequest(
+	resolver: OxcResolverFactory,
+	importer: string,
+	request: string,
+	options: NativeResolveOptions,
+	file?: string,
+): OxcResolveResult | null {
 	let result: NativeResolveResult
 	try {
 		result = resolver.sync(importer, request)
+		// The Node build checks installed packages before falling back to TS paths.
+		// OXC needs the actual importing file for automatic tsconfig discovery.
+		if (!result.path && file && options.tsconfig === 'auto')
+			result = resolver.resolveFileSync(file, request)
 	} catch (cause) {
 		throw new Error(
 			`OXC resolution failed for ${JSON.stringify(request)} from ${importer} with conditions ${JSON.stringify(options.conditionNames ?? DEFAULT_CONDITIONS)}`,
@@ -185,20 +222,13 @@ function validatePackageManifest(
 	return value as Record<string, unknown>
 }
 
-function getOxcResolver(
-	options: OxcResolveOptions,
+function createNativeResolver(
+	normalized: NativeResolveOptions,
 	importer: string,
 	request: string,
 ): OxcResolverFactory {
-	const normalized = normalizeOxcOptions(options)
-	const key = JSON.stringify(normalized)
-	const cached = resolverCache.get(key)
-	if (cached) return cached
-
 	try {
-		const resolver = new ResolverFactory(normalized)
-		resolverCache.set(key, resolver)
-		return resolver
+		return new ResolverFactory(normalized)
 	} catch (cause) {
 		throw new Error(
 			`Cannot initialize OXC resolver for ${JSON.stringify(request)} from ${importer} with conditions ${JSON.stringify(normalized.conditionNames)}`,
@@ -220,6 +250,7 @@ function normalizeOxcOptions(options: OxcResolveOptions): NativeResolveOptions {
 	if (options.tsconfig !== false) {
 		out.tsconfig = options.tsconfig ?? 'auto'
 	}
+	if (options.extensionAlias) out.extensionAlias = options.extensionAlias
 	if (options.aliasFields) out.aliasFields = options.aliasFields.map((item) => toFieldPath(item))
 	if (options.exportsFields)
 		out.exportsFields = options.exportsFields.map((item) => toFieldPath(item))

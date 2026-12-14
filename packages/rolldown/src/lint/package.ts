@@ -16,14 +16,19 @@ import {
 import { pluginDependencyIssues, pluginPublicationDependencyIssues } from '../cli/rules/plugin-deps'
 import { collectPluginTargetIssues } from '../cli/rules/plugin-targets'
 import type { BuildLogger } from '../cli/types'
-import { parseSource, readLiteralString, walkAst, type EstreeNode } from '../compiler/ast'
+import {
+	parseSource,
+	readIdentifier,
+	readStaticString,
+	visitAstNodes,
+	type EstreeNode,
+} from '../compiler/ast'
 import { analyzeConfigDeclarations, mayUseConfigs } from '../compiler/config-declarations'
 import {
 	assertConfigDeclarationContracts,
 	createConfigSchemaSourceResolver,
 	extractConfigDeclarationFacts,
 } from '../compiler/config-schema'
-import { collectImportSpecifiers } from '../compiler/imports'
 import { inspectPluginPackage } from '../compiler/semantics'
 import {
 	isPluxelParaglideImport,
@@ -45,25 +50,28 @@ import { pluxelRulePolicy, resolveLintGroups, type PluxelLintGroups } from './ru
 import { listLintSources } from './sources'
 
 function collectI18nImports(ast: NonNullable<ReturnType<typeof parseSource>['program']>) {
-	const specifiers = new Set(
-		collectImportSpecifiers(ast)
-			.map(({ specifier }) => specifier)
-			.filter(isPluxelParaglideImport),
-	)
-	walkAst(ast, (node) => {
+	const specifiers = new Set<string>()
+	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
 		let source: unknown
-		if (node.type === 'TSImportType') source = node.source
-		if (node.type === 'TSExternalModuleReference') source = node.expression
-		if (
-			node.type === 'CallExpression' &&
-			(node.callee as { type?: string; name?: string } | undefined)?.type === 'Identifier' &&
-			(node.callee as { type?: string; name?: string }).name === 'require' &&
-			Array.isArray(node.arguments)
-		) {
-			source = node.arguments[0]
+		switch (node.type) {
+			case 'ImportDeclaration':
+			case 'ExportNamedDeclaration':
+			case 'ExportAllDeclaration':
+			case 'ImportExpression':
+			case 'TSImportType':
+				source = node.source
+				break
+			case 'TSExternalModuleReference':
+				source = node.expression
+				break
+			case 'CallExpression':
+				if (readIdentifier(node.callee) !== 'require' || !Array.isArray(node.arguments)) return
+				source = node.arguments[0]
+				break
+			default:
+				return
 		}
-		if (source === undefined) return
-		const specifier = readLiteralString(source)
+		const specifier = readStaticString(source)
 		if (specifier && isPluxelParaglideImport(specifier)) specifiers.add(specifier)
 	})
 	return specifiers
