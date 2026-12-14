@@ -105,14 +105,11 @@ vp exec pluxel lint --fix
 
 ```ts
 import { definePluxelPluginPack } from '@pluxel/rolldown'
-import { defineConfig } from 'vite-plus/pack'
 
-export default defineConfig(
-	definePluxelPluginPack({
-		tsconfig: './tsconfig.build.json',
-		entry: { index: './src/index.ts' },
-	}),
-)
+export default definePluxelPluginPack({
+	tsconfig: './tsconfig.build.json',
+	entry: { index: './src/index.ts' },
+})
 ```
 
 插件可以自由定制 `tsconfig.json` / `tsconfig.build.json`（包括 `emitDecoratorMetadata: true`、`jsx`、`paths` 等，工具链仅固定 `legacy: true` 装饰器不变量并保留用户的 `inputOptions.transform` 覆盖）以及自定义 Rolldown 插件（附加自定义插件时自动旁路 DTS 缓存以保证正确性）。独立发布插件模板通过 `tsconfig.build.json`（排除测试与独立 `src/ui/` 目录）产出 `dist/index.d.mts`，并在 `package.json` 的 `exports["."]` 与 `publishConfig.exports["."]` 显式声明 `types`。若插件的 `tsconfig.build.json` 开启 `isolatedDeclarations: true`，构建自动切到进程内 Oxc 生成器；未开启时自动缓存 `.pluxel/plugin-artifacts/dts/`，仅修改 UI 或测试文件时直接复用缓存声明。`definePluxelPluginPack` 默认根据 `package.json` 是否声明已构建的类型导出（非 `./control` 且非源码 `.ts`/`.tsx` 路径）自动决定是否生成 `.d.mts`，同工作区私有插件无需再重复写 `dts: false`，必要时仍可显式传 `dts: true | false` 覆盖。
