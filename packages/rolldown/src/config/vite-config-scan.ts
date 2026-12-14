@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
+import type { ImportExpression } from 'oxc-parser'
 
 export type ScanPackageViteConfigOptions = Readonly<{
 	root: string
@@ -27,7 +28,7 @@ export type ScanPackageViteConfigOptions = Readonly<{
 
 /**
  * Scan a package's `vite.config.ts` (and transitive relative config helpers) via AST to detect:
- * - static runtime imports of built workspace packages (which break cold-checkout Vite+ config loading)
+ * - static runtime imports of built workspace packages, including in bundled dynamic helpers
  * - undeclared bare package imports in non-root package manifests (when `checkDirectDeps` is enabled)
  * - missing `prepare-i18n` / `i18n: true` task declarations alongside `project.inlang/settings.json`
  * - non-array `pack.plugins` shapes
@@ -88,7 +89,7 @@ export async function scanPackageViteConfig(
 			)
 		}
 
-		for (const specifier of analysis.staticRuntimeImports) {
+		for (const specifier of analysis.configImports) {
 			if (specifier.startsWith('.')) {
 				const target = resolveRelativeConfigModule(filePath, specifier)
 				if (target) stack.push([target, [...chain, relative(root, target)]])
@@ -99,7 +100,7 @@ export async function scanPackageViteConfig(
 			if (!pkgName) continue
 			if (builtWorkspaceNames.has(pkgName)) {
 				issues.push(
-					`${chain.join(' -> ')} statically imports built workspace package ${specifier}; Vite+ loads all workspace vite.config.ts files before compile tasks run (lazy-load via lazyPlugins / lazyPackPlugins or use natively lazy pluginPackage() / pluxelApplication())`,
+					`${chain.join(' -> ')} statically imports built workspace package ${specifier}; Vite+ bundles relative helpers before compile tasks run. Load the compiled package inside lazyPackPlugins via import(import.meta.resolve(...)) or use pluginPackage() / pluxelApplication().`,
 				)
 			}
 			if (checkDirectDeps && !isRoot && pkgName !== manifest.name && !declaredDeps.has(pkgName)) {
@@ -119,11 +120,11 @@ export async function scanPackageViteConfig(
 }
 
 function analyzeConfigProgram(program: unknown): {
-	staticRuntimeImports: string[]
+	configImports: Set<string>
 	declaresI18nTask: boolean
 	nonArrayPackPlugins: boolean
 } {
-	const staticRuntimeImports = new Set<string>()
+	const configImports = new Set<string>()
 	let declaresI18nTask = false
 	let nonArrayPackPlugins = false
 
@@ -142,8 +143,20 @@ function analyzeConfigProgram(program: unknown): {
 		) {
 			if (record.importKind !== 'type' && record.exportKind !== 'type') {
 				const source = record.source as { value?: unknown } | null | undefined
-				if (typeof source?.value === 'string') staticRuntimeImports.add(source.value)
+				if (typeof source?.value === 'string') configImports.add(source.value)
 			}
+		}
+		// A literal relative import() joins the config bundle even inside a lazy callback.
+		// Bare package imports and runtime-resolved URLs remain deferred.
+		if (type === 'ImportExpression') {
+			const { source } = node as ImportExpression
+			const specifier =
+				source.type === 'Literal'
+					? source.value
+					: source.type === 'TemplateLiteral' && source.expressions.length === 0
+						? source.quasis[0]?.value.cooked
+						: undefined
+			if (typeof specifier === 'string' && specifier.startsWith('.')) configImports.add(specifier)
 		}
 		if (type === 'Property') {
 			const keyName = propertyKeyName(record.key)
@@ -190,7 +203,7 @@ function analyzeConfigProgram(program: unknown): {
 
 	visit(program)
 	return {
-		staticRuntimeImports: [...staticRuntimeImports],
+		configImports,
 		declaresI18nTask,
 		nonArrayPackPlugins,
 	}

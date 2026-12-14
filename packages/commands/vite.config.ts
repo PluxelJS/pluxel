@@ -1,15 +1,10 @@
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
-import { lazyPackPlugins } from '../rolldown/src/config/index'
+import { servicePackage } from '../rolldown/src/config/pack'
 
 export default defineConfig({
 	pack: {
-		plugins: [
-			lazyPackPlugins(async () => {
-				const { createServiceBuildPlugin } = await import('../rolldown/src/service-build')
-				return createServiceBuildPlugin({ root: import.meta.dirname })
-			}),
-		],
+		plugins: [servicePackage(import.meta.dirname)],
 		deps: { neverBundle: ['@pluxel/core', '@pluxel/core/*'] },
 		exports: {
 			devExports: '@pluxel/source',
@@ -59,7 +54,7 @@ export default defineConfig({
 			'check-types': 'tsc --noEmit --pretty false',
 			compile: {
 				command: 'vp pack',
-				dependsOn: ['@pluxel/core#compile'],
+				dependsOn: ['@pluxel/core#compile', '@pluxel/rolldown#compile'],
 				cache: {
 					output: ['dist/**'],
 				},

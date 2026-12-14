@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { loadWorkspaceRuntime } from './runtime'
 import {
 	collectOutputExclusions,
 	pluxelTaskCache,
@@ -325,7 +326,7 @@ export async function pluxelWorkspaceTasks(
 }
 
 async function workspaceMembers(root: string) {
-	const { loadWorkspaceInfo, readRawManifest } = await import('@pluxel/rolldown/internal/workspace')
+	const { loadWorkspaceInfo, readRawManifest } = await loadWorkspaceRuntime()
 	const workspace = await loadWorkspaceInfo(root)
 	return workspace.packageDirs
 		.filter((dir) => dir !== workspace.root)

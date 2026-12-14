@@ -59,7 +59,7 @@ export default defineConfig({
 					output: ['dist/**'],
 				},
 			},
-			'check-tests': 'vp test run --config vitest.config.ts',
+			'check-tests': { command: 'vp test run --config vitest.config.ts', dependsOn: ['compile'] },
 			'check-types': 'tsc -p tsconfig.json --noEmit',
 		}),
 	},

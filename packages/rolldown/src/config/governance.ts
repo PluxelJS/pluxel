@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { glob, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
+import { loadWorkspaceRuntime } from './runtime'
 import { scanPackageViteConfig } from './vite-config-scan.ts'
 
 export type CheckPluxelWorkspaceOptions = Readonly<{
@@ -18,11 +19,7 @@ export async function checkPluxelWorkspace(
 	options: CheckPluxelWorkspaceOptions = {},
 ): Promise<number> {
 	const [{ loadWorkspaceInfo, readRawManifest, declaresConcretePlugin }, { parse }, { parseSync }] =
-		await Promise.all([
-			import('@pluxel/rolldown/internal/workspace'),
-			import('yaml'),
-			import('oxc-parser'),
-		])
+		await Promise.all([loadWorkspaceRuntime(), import('yaml'), import('oxc-parser')])
 	const workspace = await loadWorkspaceInfo(root)
 	root = workspace.root
 	const errors: string[] = []

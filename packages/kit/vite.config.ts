@@ -29,7 +29,7 @@ export default defineConfig({
 			'check-types': 'tsc --noEmit --pretty false',
 			'check-tests': {
 				command: 'vp test run && node tests/installed-package.smoke.mjs',
-				dependsOn: ['@pluxel/kit#compile', '@pluxel/test#compile'],
+				dependsOn: ['compile'],
 				cache: {
 					output: [],
 					input: [

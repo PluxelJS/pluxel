@@ -79,7 +79,9 @@ CI 先运行轻量的 `changes` 路径分类作业，再将 `workspace:ci` 按�
 
 cache 在当前 checkout 的 `node_modules/.vite/task-cache`，worktree 独立，CI 按键复用。`repositoryTasks` 默认使用 `{ auto: true }` 并为每条以 `/**` 结尾的正向 `output` 自动排除 `!pattern`、`!dir` 及其中间父目录前缀，同时排除 `.pluxel/plugin-artifacts`、`.pluxel/workbench-generated`、`node_modules/.vite`、`node_modules/.vitest-cache` 的目录与其内容。对调用 `readdir('.')` 扫描包根或在 `node_modules` 下写入临时文件的工具（如 Workbench `compile-web` / `check-native`、Docs `compile` / `generate:playground-types`、Plugin Market / WXT / LLRT 构建以及启用 Vitest `typecheck` 的 `@pluxel/kit#check-tests`），在 `cache.input` 中声明 `{ auto: false }` 并列出完整显式输入，由 `repositoryTasks` 剥离 `{ auto: false }` 且省略 `{ auto: true }`，避免目录列表变化引发假 miss。否定 glob 优先，不能靠后续肯定重新纳入；分阶段展开后再应用默认。根 `vite.config.ts` 的确定性检查与域级 typed lint（`worksplit:native:check`、`catalog:check`、`governance:check`、`lint:applications`、`ci:typecheck-extra`、`verify:typecheck`、`source-declarations:check`、`emitted-declarations:check`、`ci:emitted-declarations`、`ci:lint:*`、`ci:smoke`）同样采用显式输入缓存。
 
-Core、Host 和 Services 的库构建缓存排除包内 `tests/`。这些文件由各包的测试和类型检查任务读取。
+`check-tests` 默认构建包清单声明的工作区依赖。使用 `@pluxel/test/vitest` 的包通过开发依赖引入 preset，自定义 `dependsOn` 时需覆盖实际使用的构建入口。`@pluxel/test` 自测和 Kit 的安装测试显式依赖各自的 `compile`。
+
+Core 和 Host 的库构建缓存排除包内 `tests/`。Services 的 `compile` 通过 `pluginPackage()` 执行[包源码检查](TOOLCHAIN.md)，符合检查范围的测试文件与 `.gitignore` 仍是构建输入。
 
 不同产物各有 task/output，用依赖相连。Vite Task 将 && 拆为缓存步骤，CSS 生成不能与后续 pack 共用 dist/**，避免恢复覆盖/叠旧文件。消费本包发布制品的 test 显式依赖本包 build，失败/超时子进程也须回收。governance 用真实 vp run 验证冷恢复、source/dependency 变化、阶段输入、输出内保留输入以及 `{ auto: false }` 下的 `readdirSync('.')` 缓存命中。
 

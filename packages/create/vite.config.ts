@@ -76,7 +76,7 @@ export default defineConfig({
 						from: ['dependencies', 'devDependencies', 'peerDependencies'],
 					},
 					'compile',
-					'@pluxel/test#compile',
+					'@pluxel/rolldown#compile',
 				],
 			},
 			'check-types': 'tsc --noEmit --pretty false',

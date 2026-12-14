@@ -112,6 +112,7 @@
 	},
 	"devDependencies": {
 		"@pluxel/core": "workspace:*",
+		"@pluxel/rolldown": "workspace:*",
 		"@pluxel/test": "workspace:*",
 		"@sinclair/parsebox": "catalog:dev",
 		"@types/node": "catalog:types",

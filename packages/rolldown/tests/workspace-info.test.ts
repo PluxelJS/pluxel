@@ -255,6 +255,31 @@ describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', 
 		expect(lint.rules?.['eslint/no-console']).toBe('error')
 	})
 
+	it('follows bundled relative import() helpers without treating deferred packages as static imports', async () => {
+		const root = await fixture()
+		await writeFile(
+			join(root, 'vite.config.ts'),
+			`export const lazy = () => import('./lazy')
+export const installed = () => import('@demo/domain')
+export const resolved = () => import(import.meta.resolve('./heavy.ts'))`,
+		)
+		await writeFile(join(root, 'lazy.ts'), 'export const plugin = () => import(`./heavy`)')
+		await writeFile(join(root, 'heavy.ts'), "export { plugin } from '@demo/domain'")
+		const issues = await scanPackageViteConfig({
+			root,
+			dir: root,
+			isRoot: true,
+			manifest: {},
+			builtWorkspaceNames: new Set(['@demo/domain']),
+			parseSync,
+		})
+		expect(issues).toEqual([
+			expect.stringContaining(
+				'vite.config.ts -> lazy.ts -> heavy.ts statically imports built workspace package @demo/domain',
+			),
+		])
+	})
+
 	it('validates cold-checkout vite.config imports, devDependencies, i18n consistency, and pack.plugins array shape in checkPluxelWorkspace', async () => {
 		const root = await fixture()
 		await mkdir(join(root, 'host/web'), { recursive: true })
@@ -343,7 +368,7 @@ describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', 
 		)
 
 		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
-			/statically imports built workspace package @demo\/domain; Vite\+ loads all workspace vite\.config\.ts files before compile tasks run \(lazy-load via lazyPlugins \/ lazyPackPlugins or use natively lazy pluginPackage\(\) \/ pluxelApplication\(\)\)/,
+			/statically imports built workspace package @demo\/domain; Vite\+ bundles relative helpers before compile tasks run/,
 		)
 		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
 			/without declaring @pluxel\/rolldown in plugins\/alpha\/package\.json/,

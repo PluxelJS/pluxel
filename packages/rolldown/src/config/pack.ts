@@ -4,6 +4,7 @@ import type { PluxelApplicationOptions } from '../tsdown/application'
 import type { PluginPackageOptions } from '../tsdown/package'
 import { flattenPlugins, replacePlugin } from '../tsdown/plugins'
 import { resolveResidualDependencies } from '../tsdown/residual-deps'
+import { loadPackRuntime } from './runtime'
 
 export type { PluxelApplicationOptions, PluginPackageOptions, PluxelLintGroups }
 
@@ -25,7 +26,7 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 	const plugin: TsdownPlugin = {
 		name: PACKAGE_PLUGIN_NAME,
 		async tsdownConfig(config, inline) {
-			const { applyPluginPackage } = await import('@pluxel/rolldown/internal/pack-runtime')
+			const { applyPluginPackage } = await loadPackRuntime()
 			await applyPluginPackage(plugin, config, inline, options)
 		},
 	}
@@ -91,11 +92,19 @@ export function pluxelApplication(options: PluxelApplicationOptions): TsdownPlug
 	const plugin: TsdownPlugin = {
 		name: APPLICATION_PLUGIN_NAME,
 		async tsdownConfig(config) {
-			const { applyPluxelApplication } = await import('@pluxel/rolldown/internal/pack-runtime')
+			const { applyPluxelApplication } = await loadPackRuntime()
 			return await applyPluxelApplication(plugin, config, validated)
 		},
 	}
 	return plugin
+}
+
+/** @internal Build the framework's service-only packages after the toolchain has compiled. */
+export function servicePackage(root: string): TsdownPlugin {
+	return lazyPackPlugins(async () => {
+		const { createServiceBuildPlugin } = await loadPackRuntime()
+		return createServiceBuildPlugin({ root })
+	})
 }
 
 /**

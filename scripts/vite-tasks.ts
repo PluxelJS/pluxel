@@ -17,10 +17,7 @@ const defaults: Record<string, Partial<Task>> = {
 	'compile-lib': { dependsOn: dependencyBuilds, cache: { output: ['dist/**'] } },
 	'compile-web': { cache: { output: ['public/**'] } },
 	'compile-plugin': { dependsOn: dependencyBuilds, cache: { output: ['dist/**', 'public/**'] } },
-	'check-tests': {
-		dependsOn: [...dependencyBuilds, '@pluxel/test#compile'],
-		cache: { output: [] },
-	},
+	'check-tests': { dependsOn: dependencyBuilds, cache: { output: [] } },
 	'check-types': { dependsOn: dependencyBuilds, cache: { output: [] } },
 }
 
