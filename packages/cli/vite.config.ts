@@ -66,6 +66,7 @@ export default defineConfig({
 	pack: {
 		entry: {
 			cli: './src/cli.ts',
+			doctor: './src/doctor.ts',
 			'pncat-config': './src/workspace/pncat-config.ts',
 		},
 		// This CLI intentionally ships as a mostly bundled artifact, but consumes
@@ -88,7 +89,7 @@ export default defineConfig({
 			onlyBundle: false,
 		},
 		dts: {
-			entry: ['src/workspace/pncat-config.ts'],
+			entry: ['src/doctor.ts', 'src/workspace/pncat-config.ts'],
 			// The native generator overrides rootDir with the config directory; bundled pncat is a sibling.
 			tsconfig: '../../tsconfig.cli-build.json',
 		},

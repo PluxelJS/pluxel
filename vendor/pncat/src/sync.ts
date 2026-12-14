@@ -51,7 +51,7 @@ export async function planCatalogSync(input: CatalogSyncOptions): Promise<Catalo
   snapshots.set(workspaceFile, yaml)
   const configFile = resolve(root, 'pncat.config.ts')
   snapshots.set(configFile, existsSync(configFile) ? await readFile(configFile, 'utf8') : undefined)
-  const options = await resolveConfig({ cwd: root, recursive: true }, true, input.configModule)
+  const options = await resolveConfig({ cwd: root, recursive: true, agent: 'pnpm' }, true, input.configModule)
   const configFingerprint = fingerprintConfig(options)
   // Use the same inputs for discovery, dependency checks and the pre-write comparison.
   options.agent = 'pnpm'

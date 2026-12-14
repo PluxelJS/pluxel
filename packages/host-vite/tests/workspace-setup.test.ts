@@ -67,11 +67,7 @@ it('uses the workspace doctor inputs when a member declares the installed CLI', 
 	await expect(checkDevelopmentWorkspace(resolve(fixture.path, 'host/web'))).rejects.toMatchObject({
 		message: expect.stringContaining(`check failed at ${fixture.path}:`),
 		cause: expect.objectContaining({
-			code: 1,
-			killed: false,
-			signal: null,
-			cmd: expect.stringContaining(`doctor --root ${fixture.path}`),
-			stderr: expect.stringContaining('Development setup incomplete'),
+			message: expect.stringContaining('Development setup incomplete'),
 		}),
 	})
 	expect(await readFile(statePath, 'utf8')).toBe(incomplete)
@@ -88,8 +84,7 @@ it('checks an explicitly configured child with the parent workspace CLI', async 
 	await expect(checkDevelopmentWorkspace(resolve(child, 'web'))).rejects.toMatchObject({
 		message: expect.stringContaining(`check failed at ${child}:`),
 		cause: expect.objectContaining({
-			cmd: expect.stringContaining(`doctor --root ${child}`),
-			stderr: expect.stringContaining('Pluxel workspaces must declare members and catalogs'),
+			message: expect.stringContaining('Pluxel workspaces must declare members and catalogs'),
 		}),
 	})
 	expect(await readFile(statePath, 'utf8')).toBe(before)

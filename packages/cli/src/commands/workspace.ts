@@ -34,7 +34,7 @@ import {
 	removeWorkspacePattern,
 	resolveRelative,
 } from '../workspace/state'
-import { diagnoseWorkspaceGovernance } from '../workspace/governance'
+import { diagnoseWorkspaceDoctor } from '../doctor-core'
 
 type WorkspaceRootArgs = typeof workspaceRootArgs
 type WorkspaceRootValues = ArgValues<WorkspaceRootArgs>
@@ -163,8 +163,7 @@ export const workspaceDoctorCommand = define({
 	...workspaceDoctorDefinition,
 	async run(ctx) {
 		const root = resolveWorkspaceRoot(ctx.values as WorkspaceRootValues)
-		const diagnostics = diagnoseWorkspaceGovernance(root)
-		diagnostics.errors.push(...(await diagnoseWorkspaceDependencies(root)))
+		const diagnostics = await diagnoseWorkspaceDoctor(root)
 		for (const warning of diagnostics.warnings) ctx.log(`warning: ${warning}`)
 		if (diagnostics.errors.length > 0) throw new Error(diagnostics.errors.join('\n'))
 		ctx.log(`Workspace governance is valid: ${root}`)

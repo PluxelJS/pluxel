@@ -1,4 +1,4 @@
-import { diagnoseWorkspaceDependencies } from '../workspace/dependencies'
+import { diagnoseSourceDoctor, isArchiveSourceMode } from '../doctor-core'
 import {
 	diagnoseDevelopmentWorkspace,
 	readDevelopmentCheckouts,
@@ -103,16 +103,16 @@ export const sourceDoctorCommand = define({
 	...sourceDoctorDefinition,
 	async run(ctx) {
 		const values = ctx.values as SourceWorkspaceValues
-		if (archiveMode()) return archiveDoctor(resolve(values.root), ctx.log)
-		const plan = await loadPlan(values)
-		const diagnostics = await diagnoseSourceWorkspacePlan(plan)
-		diagnostics.errors.push(...diagnoseDevelopmentWorkspace(plan.root))
-		for (const root of new Set([plan.root, ...plan.checkouts.map((checkout) => checkout.root)]))
-			diagnostics.errors.push(...(await diagnoseWorkspaceDependencies(root)))
+		if (isArchiveSourceMode()) return archiveDoctor(resolve(values.root), ctx.log)
+		const { plan, errors, warnings } = await diagnoseSourceDoctor({
+			root: resolve(process.cwd(), values.root || '.'),
+			configPath: values.config,
+			registryPath: values.registry,
+		})
 		printPlan(ctx.log, plan)
-		for (const warning of diagnostics.warnings) ctx.log(`warning: ${warning}`)
-		if (diagnostics.errors.length > 0) {
-			throw new Error(diagnostics.errors.join('\n'))
+		for (const warning of warnings) ctx.log(`warning: ${warning}`)
+		if (errors.length > 0) {
+			throw new Error(errors.join('\n'))
 		}
 		ctx.log('Source workspace is valid.')
 	},
@@ -136,7 +136,7 @@ export const sourceCommitCommand = define({
 	...sourceCommitDefinition,
 	async run(ctx) {
 		const root = realpathSync(resolve(ctx.values.root))
-		if (archiveMode()) throw new Error('source commit requires a Git-bound application.')
+		if (isArchiveSourceMode()) throw new Error('source commit requires a Git-bound application.')
 		assertGitCli(root)
 		const errors = diagnoseDevelopmentWorkspace(root)
 		if (errors.length > 0) throw new Error(errors.join('\n'))
@@ -183,7 +183,7 @@ export const sourceCommand = define({
 	...sourceCommandDefinition,
 	async run(ctx) {
 		const values = ctx.values as SourceWorkspaceValues
-		if (archiveMode()) return archiveDoctor(resolve(values.root), ctx.log)
+		if (isArchiveSourceMode()) return archiveDoctor(resolve(values.root), ctx.log)
 		const plan = await loadPlan(values)
 		printPlan(ctx.log, plan)
 		for (const pkg of await inspectSourceConsumers(plan)) {
@@ -216,13 +216,6 @@ async function loadCheckedPlan(values: SourceWorkspaceValues & { checkout?: stri
 	const diagnostics = await diagnoseSourceWorkspacePlan(plan, { checkOverlay: false })
 	if (diagnostics.errors.length > 0) throw new Error(diagnostics.errors.join('\n'))
 	return plan
-}
-
-function archiveMode() {
-	const mode = process.env.PLUXEL_SOURCE_MODE
-	if (mode !== undefined && mode !== 'git' && mode !== 'archive')
-		throw new Error(`Unknown PLUXEL_SOURCE_MODE: ${mode}`)
-	return mode === 'archive'
 }
 
 function assertGitCli(root: string, checkout?: string) {

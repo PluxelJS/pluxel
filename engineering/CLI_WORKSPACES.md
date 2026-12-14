@@ -68,7 +68,7 @@ CLI workspace/setup.ts 拥有资源来源、`.pluxel/development.json` 状态、
 
 source doctor 检查 overlay+资源，workspace doctor 检查资源+治理。发行包以 setup 状态记录的目录核对资源链接，并验证调用 CLI 的版本；pnpm 的同版本 peer 安装副本可以共用这份绑定。Host-vite 在 configureServer 开始为已声明 CLI 或有 source/setup 状态的 workspace 调项目 CLI doctor；临时独立 fixture 不自动接入，生产不加载。开发脚本顺序为 doctor→cache build→Vite。
 
-Host-vite 沿 root 父链到项目边界，取最近显式 source/setup 根；无显式根则用声明触发的项目边界。成员声明只决定最近安装 owner，不能改变 workspace root。安装查找不跨 Git/workspace/lockfile，显式子根错误交 CLI 原样诊断。Host-vite 只定位输入/executable，资源、YAML、成员规则由唯一 doctor 验证。
+Host-vite 沿 root 父链到项目边界，取最近显式 source/setup 根；无显式根则用声明触发的项目边界。成员声明只决定最近安装 owner，不能改变 workspace root。安装查找不跨 Git/workspace/lockfile，定位到目标项目安装的 `@pluxel/cli` 后通过其 `./internal/doctor` 入口在进程内执行相同的 launcher 预检（Git 指纹、archive CLI 归属）与 doctor 校验，显式子根错误交 CLI 原样诊断。Host-vite 只定位输入与入口，资源、YAML、成员规则由唯一 doctor 验证。
 
 docs 从当前 owning checkout（Git）或 dist/resources（npm）读取，拒绝路径逃逸；离线 setup 不联网，升级后重新 setup。用法见[源码工作区](../docs/development/source-workspaces.md)。
 

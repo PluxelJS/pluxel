@@ -18,6 +18,10 @@
 	],
 	"type": "module",
 	"exports": {
+		"./internal/doctor": {
+			"types": "./dist/doctor.d.mts",
+			"default": "./dist/doctor.mjs"
+		},
 		"./pncat": {
 			"types": "./dist/pncat-config.d.mts",
 			"default": "./dist/pncat-config.mjs"
@@ -26,6 +30,10 @@
 	},
 	"publishConfig": {
 		"exports": {
+			"./internal/doctor": {
+				"types": "./dist/doctor.d.mts",
+				"default": "./dist/doctor.mjs"
+			},
 			"./pncat": {
 				"types": "./dist/pncat-config.d.mts",
 				"default": "./dist/pncat-config.mjs"

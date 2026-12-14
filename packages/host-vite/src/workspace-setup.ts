@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { pathToFileURL } from 'node:url'
 import { isWorkspaceMember, safeReadManifest } from '@pluxel/rolldown/internal/workspace'
 
 // The project CLI uses these boundaries for installed executable lookup.
@@ -83,17 +82,39 @@ export async function checkDevelopmentWorkspace(start: string): Promise<void> {
 		source?.kind === 'git' || existsSync(resolve(root, 'pluxel.sources.jsonc'))
 			? 'source'
 			: 'workspace'
-	try {
-		await promisify(execFile)(
-			process.execPath,
-			[resolve(dirname(cli), 'bin/pluxel.mjs'), command, 'doctor', '--root', root],
-			{ cwd: installationRoot, timeout: 30000, maxBuffer: 1024 * 1024 },
-		)
-	} catch (error) {
-		const failure = error as Error & { stdout?: string; stderr?: string }
+	const cliDir = dirname(cli)
+	const cliManifest = JSON.parse(readFileSync(cli, 'utf8')) as {
+		exports?: Record<string, string | { default?: string; import?: string }>
+	}
+	const doctorExport = cliManifest.exports?.['./internal/doctor']
+	const doctorRelative =
+		typeof doctorExport === 'string'
+			? doctorExport
+			: (doctorExport?.import ?? doctorExport?.default)
+	if (!doctorRelative) {
 		throw new Error(
-			`Pluxel development setup check failed at ${root}:\n${failure.stdout ?? ''}${failure.stderr ?? failure.message}`,
-			{ cause: error },
+			`Installed @pluxel/cli at ${cliDir} does not export ./internal/doctor. Rebuild or upgrade @pluxel/cli before starting.`,
 		)
+	}
+	const doctorEntry = resolve(cliDir, doctorRelative)
+	if (!existsSync(doctorEntry)) {
+		throw new Error(
+			`Pluxel CLI build is missing at ${doctorEntry}. Run \`vp run @pluxel/cli#compile\` or reinstall dependencies.`,
+		)
+	}
+	try {
+		const { runDevelopmentDoctor } = (await import(pathToFileURL(doctorEntry).href)) as {
+			runDevelopmentDoctor: (options: {
+				root: string
+				mode: 'workspace' | 'source'
+				consumerRoot: string
+			}) => Promise<unknown>
+		}
+		await runDevelopmentDoctor({ root, mode: command, consumerRoot: installationRoot })
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		throw new Error(`Pluxel development setup check failed at ${root}:\n${message}`, {
+			cause: error,
+		})
 	}
 }
