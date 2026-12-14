@@ -33,6 +33,16 @@ the production dependency build:
 
 Use the full `dev` command when dependency build outputs need preparation.
 
+With workspace dependencies and the report card CSS built, measure the development preset locally with
+`(cd projects/plugin-host && vp exec node scripts/bench-dev-start.mjs)`.
+It starts four fresh Vite servers on loopback in one Node process, sharing a temporary data directory
+that is removed on exit. The first run includes initial data setup. The next three reuse that data.
+`inputs` counts catalog module paths, `files` counts files in the Host Vite graph, and `thirdParty` counts
+the subset under `node_modules`. The script checks plugin issues and desired states before reporting
+the running count and timings. `settledMs` and `listenMs`
+are cumulative from server creation. These timings exclude the CLI, the project config file, native
+build preparation and completion of background Workbench builds.
+
 For production, run `vp run @pluxel/plugins-host#compile`, then
 `vp run @pluxel/plugins-host#start` for native startup in a fresh Node process.
 The launcher binds before evaluating business imports; do not preload the application or its dependency graph.
