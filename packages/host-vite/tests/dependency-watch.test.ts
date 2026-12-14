@@ -28,16 +28,18 @@ it.each([
 ] as const)(
 	'observes immediate same-size repairs with CHOKIDAR_USEPOLLING=%s and CHOKIDAR_INTERVAL=%s',
 	async (polling, interval) => {
-		await using fixture = await createDiskFixture({ 'app.mjs': 'initial' })
+		await using fixture = await createDiskFixture({ 'app.mjs': 'before' })
 		const file = resolve(fixture.path, 'app.mjs')
+		// Keep every save at six bytes. Truncating first can expose an empty file to polling.
+		const overwrite = (value: string) => writeFile(file, value, { flag: 'r+' })
 		const bytes: string[] = []
 		const errors: unknown[] = []
 		const watcher = createHostDependencyWatch({
 			async onChange(path) {
 				const input = await readFile(path, 'utf8')
 				bytes.push(input)
-				if (input === 'broken') await writeFile(path, 'repair')
-				if (input === 'repair') await writeFile(path, 'stable')
+				if (input === 'broken') await overwrite('repair')
+				if (input === 'repair') await overwrite('stable')
 			},
 			onError: (error) => errors.push(error),
 		})
@@ -46,7 +48,7 @@ it.each([
 		try {
 			await watcher.replace([file])
 			expect(watcher.covers(file)).toBe(true)
-			await writeFile(file, 'broken')
+			await overwrite('broken')
 			await vi.waitFor(() => expect(bytes).toEqual(['broken', 'repair', 'stable']))
 			expect(errors).toEqual([])
 		} finally {
@@ -194,7 +196,7 @@ it('keeps callback replacement separate from final callback draining', async () 
 	}
 })
 
-it('incrementally adds, unwatches and re-adds files on a live watcher', async () => {
+it('observes added and re-added files and stops forwarding removed files', async () => {
 	await using fixture = await createDiskFixture({
 		'a.mjs': 'a0',
 		'b.mjs': 'b0',

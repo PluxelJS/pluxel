@@ -32,7 +32,7 @@ function runSplit(code: string) {
 }
 
 describe('applicationModules (splitApplication)', () => {
-	it('splits mixed named, aliased, and default+named imports while removing only selected plugin specifiers from assembly', () => {
+	it('keeps mixed imports intact and detaches independent declarations in catalog order', () => {
 		const code = `
 import { plugin, defineHostApplication } from '@pluxel/host'
 import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'
@@ -57,31 +57,99 @@ export default defineHostApplication(async (startup) => ({
 			{ token: CacheBackend.address(), provider: MemoryCacheBackendPlugin.nodeAddress('primary') },
 		],
 	},
-	prepare() {
-		return [P.address(), PurePlugin.nodeAddress()]
-	},
 }))
 `
 		const result = runSplit(code)
 		expect(result.split).toBe(true)
 		if (!result.split) return
 		expect(result.assemblyCode).toContain(
-			"import { Cache, CacheBackend } from '@pluxel/plugin-cache'",
+			"import { Cache, CacheBackend, CachePlugin, MemoryCacheBackendPlugin } from '@pluxel/plugin-cache'",
 		)
 		expect(result.assemblyCode).toContain(
-			"import defaultExport, { Helper as H } from './local-plugin.js'",
+			"import defaultExport, { Helper as H, MyPlugin as P } from './local-plugin.js'",
 		)
-		expect(result.assemblyCode).toContain("import onlyDefault from './solo-plugin.js'")
+		expect(result.assemblyCode).toContain(
+			"import onlyDefault, { SoloPlugin } from './solo-plugin.js'",
+		)
 		expect(result.assemblyCode).not.toContain("'./pure-plugin.js'")
-		expect(result.assemblyCode).toContain(
-			'async ([CachePlugin,MemoryCacheBackendPlugin,P,SoloPlugin,PurePlugin],startup) =>',
-		)
+		expect(result.assemblyCode).toContain('async ([,,,,PurePlugin],startup) =>')
 		expect(result.entryCode).toContain(
 			'export default __pluxelBind(__pluxelAssembly, [CachePlugin,MemoryCacheBackendPlugin,P,SoloPlugin,PurePlugin])',
 		)
 	})
 
+	it('retains an imported constructor used outside its selector alongside detached catalog slots', () => {
+		const result = runSplit(`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Left } from './left.js'
+import { Captured as C } from './captured.js'
+import { Right } from './right.js'
+export default defineHostApplication(() => {
+	const address = C.nodeAddress()
+	return {
+		plugins: [plugin(Left), plugin(C), plugin(Right)],
+		prepare() { use(address) },
+	}
+})
+`)
+		expect(result.split).toBe(true)
+		if (!result.split) return
+		expect(result.assemblyCode).toContain("import { Captured as C } from './captured.js'")
+		expect(result.assemblyCode).toContain('([Left,,Right]) =>')
+		expect(result.entryCode).toContain('__pluxelBind(__pluxelAssembly, [Left,C,Right])')
+	})
+
+	it('keeps same-module import and local re-export edges when a separate plugin can detach', () => {
+		const result = runSplit(`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Shared, Other } from './shared.js'
+import { Pure } from './pure.js'
+import './pure.js'
+export { Shared as Exported }
+export default defineHostApplication(() => ({
+	plugins: [plugin(Shared), plugin(Other), plugin(Pure)],
+}))
+`)
+		expect(result.split).toBe(true)
+		if (!result.split) return
+		expect(result.assemblyCode).toContain("import { Shared, Other } from './shared.js'")
+		expect(result.assemblyCode).toContain('export { Shared as Exported }')
+		expect(result.assemblyCode).toContain("import './pure.js'")
+		expect(result.assemblyCode).toContain('([,,Pure]) =>')
+	})
+
 	it.each([
+		[
+			're-exporting directly from the selected module',
+			`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { MyPlugin } from './my-plugin.js'
+export { MyPlugin as Local } from './my-plugin.js'
+export default defineHostApplication(() => ({ plugins: [plugin(MyPlugin)] }))
+`,
+		],
+		[
+			'reading a node address inside a retained callback',
+			`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { MyPlugin } from './my-plugin.js'
+export default defineHostApplication(() => ({
+	plugins: [plugin(MyPlugin)],
+	prepare() { observe(MyPlugin.nodeAddress()) },
+}))
+`,
+		],
+		[
+			'precomputing a node address before returning a callback',
+			`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { MyPlugin } from './my-plugin.js'
+export default defineHostApplication(() => {
+	const address = MyPlugin.nodeAddress('blue')
+	return { plugins: [plugin(MyPlugin)], prepare() { observe(address) } }
+})
+`,
+		],
 		[
 			'passing plugin constructor as a value',
 			`

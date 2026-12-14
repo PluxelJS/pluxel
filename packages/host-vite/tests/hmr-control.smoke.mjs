@@ -616,6 +616,56 @@ export default defineHostApplication((startup) => ({
 	const afterSchema = await status()
 	assert.notEqual(afterSchema.hostEpoch, beforeSchema.hostEpoch)
 	assert.equal(metrics.limit, 3)
+
+	// A node address can retain its constructor, whether read before return or
+	// by a callback. Neither should force an independent selector to reassemble.
+	const savedFile = join(root, 'entries/saved.ts')
+	const pureFile = join(root, 'entries/pure.ts')
+	await writeFile(savedFile, plugin('saved', 0))
+	await writeFile(pureFile, plugin('pure', 0))
+	await observed(() =>
+		writeFile(
+			appFile,
+			`
+import { plugin, defineHostApplication } from '@pluxel/host'
+import { Probe as Saved } from './entries/saved.ts'
+import { Probe as Pure } from './entries/pure.ts'
+import { Probe as Fixed } from './entries/fixed.ts'
+import { metrics } from './metrics.ts'
+export default defineHostApplication(() => {
+  const address = Saved.nodeAddress()
+  return {
+    plugins: [plugin(Saved), plugin(Pure, { autoStart: true }), plugin(Fixed)],
+    prepare() {
+      metrics.saved = address
+      metrics.readAddress = () => Fixed.nodeAddress()
+    }
+  }
+})
+`,
+		),
+	)
+	await control('apply')
+	const mixed = await status()
+	const firstAddress = metrics.saved
+	const firstRead = metrics.readAddress()
+	await observed(() => writeFile(pureFile, plugin('pure', 1)))
+	await control('apply')
+	const afterPure = await status()
+	assert.equal(afterPure.hostEpoch, mixed.hostEpoch)
+	assert.equal(metrics.started.at(-1), 'pure:1')
+
+	await observed(() => writeFile(savedFile, plugin('saved', 1)))
+	await control('apply')
+	const afterSaved = await status()
+	assert.notEqual(afterSaved.hostEpoch, mixed.hostEpoch)
+	assert.notEqual(metrics.saved, firstAddress)
+	assert.equal(metrics.readAddress(), firstRead)
+	await observed(() => writeFile(fixed, fixedSource(7)))
+	await control('apply')
+	const afterCallback = await status()
+	assert.notEqual(afterCallback.hostEpoch, afterSaved.hostEpoch)
+	assert.notEqual(metrics.readAddress(), firstRead)
 	await control('resume')
 
 	closeControl()

@@ -58,6 +58,115 @@ function hostSourcePlugins(packageMode: 'development' | 'distribution' = 'develo
 }
 
 describe('host-vite Vite plugin stack', () => {
+	it('does not acknowledge a dependency edit just because another Vite request loaded its bytes', async () => {
+		const app = `import { version } from './dependency.ts'
+export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(version) } })`
+		await using fixture = await createDiskFixture({
+			'app.ts': app,
+			'dependency.ts': 'export const version = 1',
+		})
+		const dependency = fixture.getPath('dependency.ts')
+		const versions: number[] = []
+		const loaded: string[] = []
+		const releaseNotification = Promise.withResolvers<void>()
+		const server = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: [
+				...hostVite({
+					entry: 'app.ts',
+					bindings: {
+						capture(version: number) {
+							versions.push(version)
+						},
+					},
+				}),
+				{
+					name: 'test:observe-source',
+					async watchChange(file) {
+						if (file !== dependency) return
+						const result =
+							await server.environments[HOST_VITE_ENVIRONMENT].transformRequest(
+								'/dependency.ts?raw',
+							)
+						loaded.push(result?.code ?? '')
+						await releaseNotification.promise
+					},
+				},
+			],
+		})
+		try {
+			expect(versions).toEqual([1])
+			await writeFile(dependency, 'export const version = 2')
+			await expect.poll(() => loaded.at(-1)).toContain('version = 2')
+			// The application still imports the original namespace while the dependency
+			// notification waits. This update must keep its original digest as well.
+			await writeFile(fixture.getPath('app.ts'), app + '\n// unrelated update')
+			await expect.poll(() => versions).toEqual([1, 1])
+			releaseNotification.resolve()
+			await expect.poll(() => versions).toEqual([1, 1, 2])
+		} finally {
+			releaseNotification.resolve()
+			await server.close()
+		}
+	})
+
+	it('rechecks dependencies released by application replacement or candidate rejection', async () => {
+		const imported = `import { version } from './dependency.ts'
+import { shared } from './shared.ts'
+export default startup => ({ plugins: [], prepare(){ startup.bindings.capture(shared, version) } })`
+		await using fixture = await createDiskFixture({
+			'app.ts': imported,
+			'dependency.ts': 'export const version = 1',
+			'shared.ts': 'export const shared = {}',
+		})
+		const app = fixture.getPath('app.ts')
+		const versions: number[] = []
+		const identities = new Set<object>()
+		const updates: { outcome: string; error: unknown }[] = []
+		const server = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: hostVite({
+				entry: 'app.ts',
+				bindings: {
+					capture(shared: object, version: number) {
+						identities.add(shared)
+						versions.push(version)
+					},
+				},
+				onUpdateSettled(update) {
+					updates.push(update)
+				},
+			}),
+		})
+		try {
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied' })
+			await writeFile(app, "import './shared.ts'; export default () => ({ plugins: [] })")
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(2)
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied', error: null })
+			await writeFile(fixture.getPath('dependency.ts'), 'export const version = 2')
+			await writeFile(app, imported + '\nthrow Error("rejected " + version)')
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(3)
+			expect(updates.at(-1)).toMatchObject({
+				outcome: 'retained-previous',
+				error: { message: 'rejected 2' },
+			})
+			await writeFile(fixture.getPath('dependency.ts'), 'export const version = 3')
+			await writeFile(app, imported)
+			await expect.poll(() => updates.length).toBeGreaterThanOrEqual(4)
+			expect(updates.at(-1)).toMatchObject({ outcome: 'applied', error: null })
+			expect(versions).toEqual([1, 3])
+			expect(identities.size).toBe(1)
+		} finally {
+			await server.close()
+		}
+	})
+
 	it('reevaluates static importers without discarding their transforms and always transforms direct roots', async () => {
 		await using fixture = await createDiskFixture({
 			'entry.ts': "import { message } from './middle'; export const value = { message }",

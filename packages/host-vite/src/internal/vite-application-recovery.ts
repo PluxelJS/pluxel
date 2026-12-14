@@ -101,11 +101,13 @@ export class ViteApplicationRecovery {
 		return new Set([...committed, ...this.files])
 	}
 
-	async failed(): Promise<{ imports: readonly Resolution[] } | undefined> {
+	async failed(): Promise<
+		{ modules: ReadonlySet<string>; imports: readonly Resolution[] } | undefined
+	> {
 		const candidate = this.candidate
 		const server = this.server
 		if (!candidate || !server || this.closed) return undefined
-		const files = new Set(
+		const modules = new Set(
 			Array.from(candidate.entries, (entry) => collectHostImportFiles(server, entry))
 				.flatMap((entryFiles) => Array.from(entryFiles))
 				.flatMap((file) => {
@@ -113,6 +115,9 @@ export class ViteApplicationRecovery {
 					return path ? [path] : []
 				}),
 		)
+		// Resolution hints can include missing files, package manifests and native modules.
+		// Only the evaluated closure belongs to the rejected candidate's module cache.
+		const files = new Set(modules)
 		const packageRoots = new Set<string>()
 		const unresolvedFiles = new Set<string>()
 		const supplementalFiles = new Set<string>()
@@ -176,6 +181,7 @@ export class ViteApplicationRecovery {
 		this.candidate = undefined
 		await this.replacePackageWatcher(supplementalFiles)
 		return {
+			modules,
 			imports: imports.map(({ importer, source, resolved, failed }) => ({
 				importer,
 				source,

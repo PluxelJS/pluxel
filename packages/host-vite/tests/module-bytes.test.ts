@@ -16,6 +16,34 @@ import { createHostModuleBytes } from '../src/module-bytes'
 import { createHostVitePipeline } from '@pluxel/rolldown/internal/vite'
 import { hostViteSingletons } from '../src/singletons'
 
+it.each(['/dependency.ts?raw', '/dependency.ts'])(
+	'keeps the first evaluation digest when %s loads before its snapshot',
+	async (url) => {
+		await using fixture = await createDiskFixture({ 'dependency.ts': 'export const version = 1' })
+		const file = fixture.getPath('dependency.ts')
+		const bytes = createHostModuleBytes()
+		const server = await createServer({
+			root: fixture.path,
+			configFile: false,
+			logLevel: 'silent',
+			server: { middlewareMode: true, watch: null },
+			plugins: [hostEnvironment(), bytes.plugin],
+		})
+		try {
+			expect(await importHostModule(server, file)).toMatchObject({ version: 1 })
+			await writeFile(file, 'export const version = 2')
+			invalidateHostModuleGraphFiles(server, [file])
+			const transformed = await server.environments[HOST_VITE_ENVIRONMENT].transformRequest(url)
+			expect(transformed?.code).toContain('version = 2')
+			const snapshot = bytes.snapshot(server, [file])
+			expect(snapshot.has(file)).toBe(true)
+			expect(await bytes.unchanged(file, snapshot)).toBe(false)
+		} finally {
+			await server.close()
+		}
+	},
+)
+
 it('tracks the original Plugin bytes and dependency bytes across Vite cache replacement', async () => {
 	const pluginSource = `
 import { BasePlugin, Plugin } from '@pluxel/core'
@@ -57,7 +85,7 @@ export const value = offset
 		expect(await importHostModule(server, entry)).toMatchObject({ value: 1 })
 		const files = collectHostImportFiles(server, entry)
 		expect(files).toEqual(new Set([entry, dependency]))
-		const accepted = bytes.snapshot([...files, unloaded])
+		const accepted = bytes.snapshot(server, [...files, unloaded])
 		expect(new Set(accepted.keys())).toEqual(files)
 		for (const file of files) expect(await bytes.unchanged(file, accepted)).toBe(true)
 		expect(await bytes.unchanged(unloaded)).toBe(false)
@@ -68,11 +96,15 @@ export const value = offset
 		const evaluated = collectHostEvaluatedInputs(server, entry)
 		expect(evaluated.get(entry)).toBe(pluginSource)
 		expect(evaluated.get(dependency)).toBe(dependencySource)
+		const raw = await importHostModule<{ default: string }>(server, dependency + '?raw')
+		expect(raw.default).toContain('= 2')
+		expect(bytes.snapshot(server, files).has(dependency)).toBe(false)
 
 		invalidateHostModuleGraphFiles(server, files)
 		for (const file of files) invalidateHostModule(server, file)
 		expect(await importHostModule(server, entry)).toMatchObject({ value: 2 })
 		expect(await bytes.unchanged(dependency)).toBe(true)
+		expect(await bytes.unchanged(dependency, bytes.snapshot(server, files))).toBe(true)
 		expect(await bytes.unchanged(dependency, accepted)).toBe(false)
 		await rm(dependency)
 		expect(await bytes.unchanged(dependency)).toBe(false)
@@ -83,7 +115,7 @@ export const value = offset
 	}
 })
 
-it('uses stat fast-path for aged files and checks changed() concurrently in deterministic order', async () => {
+it('detects same-size edits with restored timestamps and reports changes in input order', async () => {
 	await using fixture = await createDiskFixture({
 		'package.json': JSON.stringify({ type: 'module' }),
 		'entry.ts':
@@ -108,17 +140,20 @@ it('uses stat fast-path for aged files and checks changed() concurrently in dete
 	})
 	try {
 		expect(await importHostModule(server, entry)).toMatchObject({ a: 1, b: 2, c: 3 })
-		const snapshot = bytes.snapshot([fileA, fileB, fileC])
+		const snapshot = bytes.snapshot(server, [fileA, fileB, fileC])
 		expect(await bytes.unchanged(fileA)).toBe(true)
 		expect(await bytes.unchanged(fileA, snapshot)).toBe(true)
 		expect(await bytes.changed([fileA, fileB, fileC])).toEqual([])
 
-		await writeFile(fileA, 'export const a = 10\n')
+		await writeFile(fileA, 'export const a = 9\n')
+		await utimes(fileA, aged, aged)
 		await rm(fileC)
 		expect(await bytes.unchanged(fileA)).toBe(false)
 		expect(await bytes.unchanged(fileA, snapshot)).toBe(false)
 		expect(await bytes.unchanged(fileB)).toBe(true)
-		expect(await bytes.changed([fileA, fileB, fileC])).toEqual([fileA, fileC])
+		expect(await bytes.changed([fileC, fileB, fileA])).toEqual([fileC, fileA])
+		expect(await bytes.changed([fileB, fileA, entry], snapshot)).toEqual([fileA, entry])
+		expect(await bytes.changed([entry, fileB])).toEqual([])
 	} finally {
 		await server.close()
 	}

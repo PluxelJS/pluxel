@@ -61,6 +61,8 @@ Host internal `PluginRecentUpdateTracker` 保存 route 的进程内历史，Host
 
 动态 entry 在 import 前加入恢复集合。已有 active Host 时，语法修复只失效受影响模块。首次求值失败后的重试重新求值已观察的模块，确保此前已求值的其他入口也重新生成随失败候选回滚的语义事实。关闭停止接纳并排空错误回调。Pg replacement 的 active instance/lineage 规则由 [Pg](DATABASE.md#schema-evolution)拥有。
 
+接纳后，旧应用独有的依赖退出观察范围。拒绝后，候选独有的依赖只保留恢复所需的路径。两种情况下都要让这些文件的 Vite 转换、ModuleRunner 模块和字节摘要失效，以便再次导入时读取新版本。仍在已接纳应用中的共享依赖保留原有模块身份。回归见 [Vite 模块更新](../packages/host-vite/tests/vite.test.ts)。
+
 ## Workbench candidate inputs
 
 附件读取本批 `HostViteCatalog` 的确切 module closure 和所选 definitions；source lowering/compiled ABI 都是正向证据。只为选中定义准备制品，预编译按确切 owner 读 dist/workbench 并校验；未选 export 不要求制品目录，第三方 raw source 不因此获得 lowering。
@@ -89,7 +91,9 @@ transform/evaluate/classification 在候选 artifact generation 的异步 scope 
 
 ## 固定 catalog 与可选动态来源
 
-开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，选中的具名导入在工厂体内仅用于插件位置或纯静态 `.address()` / `.nodeAddress(...)` 地址读取时，入口保留原始静态导入顺序并绑定当前构造器；同一 `import` 语句中与非插件符号混排时，`?pluxel-assembly` 仅移除已选中的插件 specifier，保留其余装配导入。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有，单独导入装配依赖。工厂通过参数得到本次选中的实现。两次预处理输入须一致，直接编辑应用文件会使两个模块同时失效。间接变化沿实际模块 ID 及当前导入关系传播。动态导入、把插件类作为普通值逃逸/重导出、非地址属性访问、计算列表等不确定写法保留完整入口。
+开发时，`hostVite({ entry })` 用同一 ModuleRunner 加载应用。编译器在 TypeScript 擦除后复用已有的应用声明分析。对于内联箭头工厂中直接列出的 `plugin(具名导入, options)`，入口保留原始静态导入顺序并按列表顺序绑定当前构造器。原模块体和工厂由同文件的 `?pluxel-assembly` 模块持有。只有专用于 `plugin()` 第一参数的导入会从装配模块移除，由工厂参数提供。其他导入留在装配模块，包括预先读取地址或在回调中使用的插件类。`nodeAddress()` 能携带构造器证据，复用旧快照会保留上一代实现。
+
+直接编辑应用文件会使两个模块同时失效，两次预处理输入须一致。间接变化沿实际模块 ID 及当前导入关系传播。一条 `import` 同时引入装配所需的其他符号时，装配模块完整保留这条导入。同一文件的其他导入和重导出也会使该文件的变更触发装配重建。独立文件中仅用于注册的插件仍可单独换代。动态导入、计算列表或没有可分离导入时保留完整入口。
 
 入口重新求值后，只有装配函数仍为同一对象、定义地址和顺序一致、换代插件没有按 schema 解码的外部配置或凭据时，才沿用启动快照并提交 `updateCatalog`。服务、来源声明或工厂依赖变化时按完整替换处理。每次接纳都保存最近的工厂与实现清单供补偿。生产入口保持原有求值方式。compiled local source-entry 由 modules inventory 证明 owner。
 
@@ -173,7 +177,9 @@ watcher/recovery/watchChange 错误在同队列结算并记 application attempt�
 
 host 内部拥有候选/失效/恢复，`HostVitePluginApi` 附件参与原生命周期。renderer semantic reject 报 retained-previous/artifacts；已接受 plan 的后台失败才报 producer failed，两者都保留原错。
 
-wrapper 重发按实际文件摘要只失效变化模块/importers，共享未变依赖保留 namespace。整批 resolver/classifier 清一次，Vite graph/runner 闭包各共用 visited，防重复失效。仅已加载、dependency watcher 覆盖且非恢复输入的字节相同迟到通知可在事务前忽略；未知/缺失/读错仍正常处理，来源校验不跳过。
+wrapper 重发按实际文件摘要只失效变化模块/importers，共享未变依赖保留 namespace。摘要按批次限并发读取，同尺寸、同时间戳的写入仍核对字节。每次失效按整组文件处理 resolver/classifier，Vite graph/runner 闭包各共用 visited，防重复失效。
+
+dependency watcher 覆盖且不属于恢复输入的普通更新，只有字节与已接纳应用快照相同才可忽略。[模块摘要](../packages/host-vite/src/module-bytes.ts)按完整模块 ID 记录，随已求值的模块身份复用。其他 Vite 请求在首次快照前读取新字节，也不能覆盖已求值版本的摘要。同一路径的多个查询版本冲突时保留更新。未知/缺失/读错仍正常处理，来源校验不跳过。
 
 ## 观察与生产配置的接纳边界
 

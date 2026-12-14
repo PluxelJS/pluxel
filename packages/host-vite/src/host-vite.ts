@@ -362,15 +362,20 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 			for (const change of batch.changes) {
 				if (change.kind !== 'source') continue
 				if (change.type === 'update' && !recovery.matches(change.file)) {
-					if (dependencies?.covers(change.file) && (await moduleBytes.unchanged(change.file)))
+					// A separate transform request can load new bytes before this batch.
+					// Only an accepted application snapshot can acknowledge an edit.
+					if (
+						sourceSnapshot &&
+						dependencies?.covers(change.file) &&
+						(await moduleBytes.unchanged(change.file, sourceSnapshot.bytes))
+					)
 						continue
 					if (validatedSources && sourceSnapshot?.entries.has(change.file)) {
-						const unchanged = await Promise.all(
-							Array.from(collectHostImportFiles(server, change.file), (file) =>
-								moduleBytes.unchanged(file, sourceSnapshot.bytes),
-							),
+						const changed = await moduleBytes.changed(
+							collectHostImportFiles(server, change.file),
+							sourceSnapshot.bytes,
 						)
-						if (unchanged.every(Boolean)) continue
+						if (changed.length === 0) continue
 					}
 				}
 				changes.push(change)
@@ -405,7 +410,10 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					})),
 					controls,
 					applicationFiles: recovery.invalidationFiles(files),
-					changedDependencies: await moduleBytes.changed(dependenciesToCheck),
+					changedDependencies: await moduleBytes.changed(
+						dependenciesToCheck,
+						sourceSnapshot?.bytes,
+					),
 					recovering: sourceChanges.some(({ file }) => recovery.matches(file)),
 					recoverMissingImports:
 						// An unavailable Host can retain evaluated modules from an attempt whose
@@ -438,6 +446,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		let updateError: RuntimeUpdateError | null = null
 		const started = performance.now()
 		const previousCatalog = active?.catalog()
+		const previousFiles = files
 		recentUpdates.beginUpdate(
 			batch?.changes.length === 1
 				? portableUpdatePath(batch.changes[0]!.file, server.config.root)
@@ -445,6 +454,30 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 		)
 		let artifactCandidate: HostViteCandidate | undefined
 		let artifactSettlement: Promise<void> | undefined
+		const settleModules = async (accept: boolean): Promise<void> => {
+			let observed: ReadonlySet<string> = previousFiles
+			if (accept) await candidate.accept()
+			else {
+				const rejected = await candidate.reject()
+				if (!rejected) return
+				observed = rejected.modules
+			}
+			// Once a dependency leaves the application, edits to it need not reach our
+			// watchers. A future import must acquire its transform and namespace again.
+			const changes = []
+			for (const file of observed) {
+				if (files.has(file)) continue
+				moduleBytes.forget(server, file)
+				changes.push({ file, allowMissing: true })
+			}
+			if (changes.length > 0)
+				invalidateHostChangedModules({
+					server,
+					changes,
+					applicationFiles: files,
+					recoverMissingImports: false,
+				})
+		}
 		const settle = async (accept: boolean): Promise<void> => {
 			if (accept && sourceCandidate && nextSourceBytes)
 				acceptedSources = { entries: sourceCandidate.sourceFiles, bytes: nextSourceBytes }
@@ -453,7 +486,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					accept ? artifactCandidate?.commit() : artifactCandidate?.rollback(),
 				),
 				accept ? sourceCandidate?.accept() : sourceCandidate?.reject(),
-				accept ? candidate.accept() : candidate.reject(),
+				settleModules(accept),
 			])
 			const errors = results.flatMap((result) =>
 				result.status === 'rejected' ? [result.reason] : [],
@@ -498,7 +531,7 @@ export function hostVite(options: HostViteOptions): PluginOption[] {
 					application: declared,
 					entryFiles: collectHostImportFiles(server, entry),
 				})
-				nextSourceBytes = moduleBytes.snapshot(sourceCandidate.sourceModules)
+				nextSourceBytes = moduleBytes.snapshot(server, sourceCandidate.files)
 				if (closing) throw new HostViteClosedError()
 				const next = sourceCandidate.application
 				nextCatalog = Object.freeze({

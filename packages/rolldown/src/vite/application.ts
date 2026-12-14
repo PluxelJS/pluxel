@@ -5,7 +5,7 @@ import type { Plugin } from 'vite'
 import {
 	parseStandaloneWithLang,
 	readIdentifier,
-	visitAst,
+	visitAstNodes,
 	type AstNode,
 	type EstreeNode,
 } from '../compiler/ast'
@@ -77,47 +77,18 @@ function splitApplication(code: string, id: string) {
 	if (names.size === 0) return undefined
 	const assembly = new MagicString(code)
 	const entry = new MagicString(code)
-	const factoryBody = factory.body as AstNode
+	// Keep any additional use in the assembly's static import graph. Even a
+	// nodeAddress() can carry constructor evidence into the startup snapshot.
+	const detached = new Set(names.keys())
 	for (const statement of ast.body) {
-		if (statement.type === 'ImportDeclaration') {
-			const selected = statement.specifiers.filter((spec) => names.has(spec.local.name))
-			if (selected.length > 0) {
-				if (
-					statement.importKind === 'type' ||
-					selected.some((spec) => spec.type !== 'ImportSpecifier')
-				)
-					return undefined
-				if (selected.length === statement.specifiers.length) {
-					assembly.remove(statement.start, statement.end)
-				} else {
-					const remaining = statement.specifiers.filter((spec) => !names.has(spec.local.name))
-					const defaultSpec = remaining.find((spec) => spec.type === 'ImportDefaultSpecifier')
-					const namedSpecs = remaining.filter((spec) => spec.type === 'ImportSpecifier')
-					if (remaining.length !== (defaultSpec ? 1 : 0) + namedSpecs.length) return undefined
-					const namedPart =
-						namedSpecs.length > 0
-							? `{ ${namedSpecs.map((spec) => code.slice(spec.start, spec.end)).join(', ')} }`
-							: ''
-					const specPart =
-						defaultSpec && namedPart
-							? `${code.slice(defaultSpec.start, defaultSpec.end)}, ${namedPart}`
-							: defaultSpec
-								? code.slice(defaultSpec.start, defaultSpec.end)
-								: namedPart
-					assembly.overwrite(statement.start, statement.source.start, `import ${specPart} from `)
-				}
-			}
-			continue
-		}
+		if (statement.type === 'ImportDeclaration') continue
 		if (
 			statement.type === 'ExportAllDeclaration' ||
 			(statement.type === 'ExportNamedDeclaration' && statement.source)
 		)
 			return undefined
-		// Any other use (including a closure, shadow or re-export) belongs to assembly.
 		let unsafe = false
-		const ancestors: EstreeNode[] = []
-		visitAst(statement as unknown as EstreeNode, visitorKeys, ancestors, (node) => {
+		visitAstNodes(statement as unknown as EstreeNode, visitorKeys, (node) => {
 			if (unsafe) return
 			if (
 				node.type === 'ImportExpression' ||
@@ -133,22 +104,40 @@ function splitApplication(code: string, id: string) {
 				unsafe = true
 				return
 			}
-			if (names.has(name) && names.get(name) !== node) {
-				if (!isSafeStaticAddressCall(node, ancestors, factoryBody)) unsafe = true
-			}
+			if (names.has(name) && names.get(name) !== node) detached.delete(name)
 		})
-		if (unsafe) return undefined
+		if (unsafe || detached.size === 0) return undefined
 		entry.remove(statement.start, statement.end)
 	}
+	// A mixed import still depends on this module. Keep it intact, including
+	// aliases and import attributes, instead of rewriting individual specifiers.
+	for (const statement of ast.body) {
+		if (statement.type !== 'ImportDeclaration' || statement.specifiers.length === 0) continue
+		if (
+			statement.importKind !== 'type' &&
+			statement.specifiers.every(
+				(spec) => spec.type === 'ImportSpecifier' && detached.has(spec.local.name),
+			)
+		) {
+			assembly.remove(statement.start, statement.end)
+		} else {
+			for (const spec of statement.specifiers) detached.delete(spec.local.name)
+		}
+	}
+	if (detached.size === 0) return undefined
 	const params = factory.params as AstNode[]
 	const body = factory.body as AstNode
 	// A strict directive forbids a destructuring parameter, even inside an ES module.
 	if (body.type === 'BlockStatement' && (body.body as AstNode[])[0]?.directive === 'use strict')
 		return undefined
-	const args = [...names.keys()].join(',')
+	const args = [...names.keys()]
+	// Host compares the entire ordered catalog. Leave holes for bindings owned
+	// by the assembly so only declaration-only imports become parameters.
+	const slots = args.map((name) => (detached.has(name) ? name : '')).join(',')
 	const original = params.map((param) => code.slice(Number(param.start), Number(param.end)))
 	// Bind as a parameter, not an enclosing closure that would pin the initial constructors.
-	const prefix = (factory.async ? 'async ' : '') + '([' + args + '],' + original.join(',') + ') => '
+	const signature = [`[${slots}]`, ...original].join(',')
+	const prefix = `${factory.async ? 'async ' : ''}(${signature}) => `
 	const expression = body.type === 'ObjectExpression'
 	assembly.overwrite(Number(factory.start), Number(body.start), prefix + (expression ? '(' : ''))
 	if (expression) assembly.appendLeft(Number(body.end), ')')
@@ -157,48 +146,11 @@ function splitApplication(code: string, id: string) {
 import __pluxelAssembly from ${source}
 export * from ${source}
 import { bindViteApplication as __pluxelBind } from '@pluxel/host/internal'
-export default __pluxelBind(__pluxelAssembly, [${args}])
+export default __pluxelBind(__pluxelAssembly, [${args.join(',')}])
 `)
 	const output = (result: MagicString) => ({
 		code: result.toString(),
 		map: result.generateMap({ hires: true }),
 	})
 	return { entry: output(entry), assembly: output(assembly) }
-}
-
-function isSafeStaticAddressCall(
-	node: EstreeNode,
-	ancestors: readonly EstreeNode[],
-	factoryBody: AstNode,
-): boolean {
-	if (ancestors.length < 2 || !ancestors.includes(factoryBody as unknown as EstreeNode)) {
-		return false
-	}
-	const member = ancestors[ancestors.length - 1]
-	const call = ancestors[ancestors.length - 2]
-	if (
-		!member ||
-		member.type !== 'MemberExpression' ||
-		member.object !== node ||
-		member.computed === true ||
-		member.optional === true
-	) {
-		return false
-	}
-	const method = readIdentifier(member.property)
-	if (method !== 'address' && method !== 'nodeAddress') return false
-	if (
-		!call ||
-		call.type !== 'CallExpression' ||
-		call.callee !== member ||
-		call.optional === true ||
-		!Array.isArray(call.arguments)
-	) {
-		return false
-	}
-	if (method === 'address') return call.arguments.length === 0
-	return (
-		call.arguments.length <= 1 &&
-		call.arguments.every((arg) => (arg as AstNode | null)?.type !== 'SpreadElement')
-	)
 }
