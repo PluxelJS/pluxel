@@ -6,6 +6,7 @@ export * from './mutation'
 export * from './reconcile'
 export * from './state'
 export * from './policy'
+export { hostGraphPolicyEqual } from './policy-equality'
 export {
 	installHostControlPreparation,
 	prepareHostControls,

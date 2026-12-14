@@ -1,8 +1,17 @@
-import type { PluginDefinitionAddress, PluginNodeAddress } from '@pluxel/core'
+import type {
+	PluginDefinitionAddress,
+	PluginForkNodeAddress,
+	PluginNodeAddress,
+} from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import { test } from 'vitest'
 import { createPluginCatalogSnapshot, reconcilePluginGraph } from '../src/internal'
-import { applyHostGraphPolicyPatch, hostGraphPolicyPatch } from '../src/state'
+import { validateHostPolicyChange } from '../src/mutation'
+import {
+	applyHostGraphPolicyPatch,
+	freezeTrustedHostGraphPolicy,
+	hostGraphPolicyPatch,
+} from '../src/state'
 import type { HostGraphPolicySnapshot } from '../src/policy'
 
 const definition = (name: string): PluginDefinitionAddress => ({
@@ -35,7 +44,7 @@ const forkProjectionCatalog = createPluginCatalogSnapshot(1, [
 const forkProjectionSizes = [1, 10, 100, 1_000] as const
 const consumerCount = 5_000
 const removalCount = 1_000
-const consumers: PluginNodeAddress[] = Array.from({ length: consumerCount }, (_, index) => ({
+const consumers: PluginForkNodeAddress[] = Array.from({ length: consumerCount }, (_, index) => ({
 	definition: Consumer,
 	variant: 'fork',
 	forkId: `consumer-${index}`,
@@ -63,11 +72,23 @@ const removal = hostGraphPolicyPatch(
 
 // oxlint-disable-next-line vitest/expect-expect -- A Vitest 5 benchmark test measures the registered work rather than asserting a result.
 test('Host graph policy indexed mutation', async ({ bench }) => {
-	await bench('remove 1,000 consumers from 5,000 overrides', () => {
-		const next = applyHostGraphPolicyPatch(state, removal)
+	const snapshot = freezeTrustedHostGraphPolicy({ ...state, forks: consumers })
+	const reread = freezeTrustedHostGraphPolicy(structuredClone(snapshot))
+	const catalog = createPluginCatalogSnapshot(1, [])
+	const removeConsumers = (input: HostGraphPolicySnapshot) => {
+		const next = applyHostGraphPolicyPatch(input, removal)
 		if (next.dependencyOverrides.length !== consumerCount - removalCount) {
 			throw new Error('Host graph policy benchmark produced an invalid result')
 		}
+	}
+	await bench('remove 1,000 consumers from 5,000 overrides', () => removeConsumers(state)).run({
+		iterations: 5,
+		warmupIterations: 1,
+	})
+	await bench('remove 1,000 consumers from a published snapshot', () =>
+		removeConsumers(snapshot)).run({ iterations: 5, warmupIterations: 1 })
+	await bench('validate a reread of 5,000 unchanged overrides', () => {
+		validateHostPolicyChange(catalog, snapshot, reread)
 	}).run({ iterations: 5, warmupIterations: 1 })
 })
 

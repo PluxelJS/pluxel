@@ -94,9 +94,13 @@ Management 拥有认证、状态投影和 RPC session；Workbench 拥有 publica
 
 `status.ts` 分开枚举节点和投影单节点。列表包括已接纳 default、配置 forks，以及仍被 policy/运行状态引用的节点；精确查询和控制回执共用存在性/control 投影。运行状态、诊断和 recent update 每次读取当前 committed view。
 
-实例和 Context 借用、脚本修订号通过 `readCommittedState()` 读取 catalog 与运行策略状态。该读取与 `readCommitted()` 共用协调器队列和同步回调约束。状态和依赖诊断通过 `readCommitted()` 投影 Core 邻接表和运行节点。
+实例和 Context 借用、脚本修订号与控制材料、配置可用性、策略读取与预检、依赖候选查询通过 `readCommittedState()` 读取 catalog、策略和已提交的图绑定。它与 `readCommitted()` 共用协调器队列和同步回调约束。启动校验、配置和管理操作通过 `availablePluginCatalogEntry()` 判断节点可用性，fork 必须已登记且定义允许 fork。
 
-构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。每次读取重新判定运行节点，生命周期诊断通过相关地址确认运行状态。
+消费者详情的 `inheritedProvider` 与依赖图按同一顺序读取直接依赖、显式全局默认和已提交的推定绑定。提供方策略编辑器只显示显式选择，推定结果不会写入策略。
+
+策略补丁按字段复用已校验的冻结选择，外部输入仍逐项校验。文件观察、预览和提交按规范顺序比较保存值，区分缺省、显式 `false`、清除覆盖的 `null` 与清空默认提供方的 `[]`。协调器用同一份字段差异决定是否持久化并填充回执的 `writtenFields`。[策略比较](../packages/host/src/policy-equality.ts) · [管理回归](../packages/host/tests/policy/management.test.ts)
+
+构造 Host 时接纳初始 catalog 声明，启动时在同一份声明上捕获准备阶段提交的 provenance。Core 按已提交图的身份复用节点地址，依赖边在首次读取时投影。`readCommitted()` 在每次读取时采集运行节点键。Host、脚本和 Management 的状态与依赖图共用 `committedHostPluginStatusView()`，保留同一组生命周期诊断。
 
 生命周期操作的存在性检查、`session.update(pluginLifecycleUpdate(...))` 与回执投影位于同一次 `runExclusive`，避免后排操作污染回执。批量逐项排队，取消阻止下一项，已接纳项继续结算；auto-start 批量保留整批 CAS 边界。
 

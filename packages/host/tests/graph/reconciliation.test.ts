@@ -8,11 +8,15 @@ import {
 	type PluginNodeAddress,
 } from '@pluxel/core'
 import {
+	applyHostGraphPolicyPatch,
+	applyHostPolicyMutation,
 	catalogTransitionRejections,
 	createPluginCatalogSnapshot,
+	hostGraphPolicyEqual,
 	reconcilePluginGraph,
 	PluginHostCoordinator,
 	hostGraphPolicyPatch,
+	validateHostPolicyChange,
 	type CorePluginGraphDriver,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
@@ -31,6 +35,93 @@ function node(address: PluginDefinitionAddress, forkId?: string): PluginNodeAddr
 }
 
 describe('Host Plugin reconciliation', () => {
+	it('projects mixed patches exactly as sequential admission, including clear and reassign', () => {
+		const token = definition('Token')
+		const backend = definition('Backend')
+		const client = definition('Consumer')
+		const cache = definition('Cache')
+		const catalog = createPluginCatalogSnapshot(1, [
+			{ candidate: candidate(backend, { provides: token, forkable: true }) },
+			{ candidate: candidate(cache) },
+			{ candidate: candidate(client, { requires: [token, cache] }) },
+		])
+		const consumer = node(client)
+		const east = node(backend, 'east')
+		const west = node(backend, 'west')
+		const initial = state({
+			autoStart: [consumer],
+			forks: [east],
+			dependencyOverrides: [
+				{ consumer, requirement: token, provider: east },
+				{ consumer, requirement: cache, provider: node(cache) },
+			],
+		})
+		const patch = hostGraphPolicyPatch(
+			{ type: 'set-auto-start', node: consumer, autoStart: false },
+			{ type: 'ensure-fork', node: west },
+			{ type: 'set-provider-default', token, provider: node(backend) },
+			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
+			{ type: 'set-auto-start', node: consumer, autoStart: true },
+			{ type: 'remove-node-policy', node: node(client) },
+			{ type: 'remove-fork', node: east },
+			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
+			{ type: 'set-dependency-override', consumer, requirement: token, provider: null },
+			{ type: 'set-dependency-override', consumer, requirement: token, provider: west },
+			{ type: 'set-provider-default', token, provider: null },
+			{ type: 'set-auto-start', node: consumer, autoStart: true },
+		)
+		const admitted = applyHostPolicyMutation(catalog, initial, patch)
+		expect(admitted).toEqual({
+			autoStart: [consumer],
+			forks: [west],
+			providerDefaults: [],
+			dependencyOverrides: [{ consumer, requirement: token, provider: west }],
+		})
+		for (let split = 0; split <= patch.operations.length; split++) {
+			const prefix = { operations: patch.operations.slice(0, split) }
+			const suffix = { operations: patch.operations.slice(split) }
+			const partial = applyHostGraphPolicyPatch(initial, prefix)
+			expect(partial).toEqual(applyHostPolicyMutation(catalog, initial, prefix))
+			const completed = applyHostGraphPolicyPatch(partial, suffix)
+			expect(completed).toEqual(admitted)
+			expect(hostGraphPolicyEqual(completed, admitted)).toBe(true)
+		}
+		expect(hostGraphPolicyEqual(initial, admitted)).toBe(false)
+		expect(() => validateHostPolicyChange(catalog, initial, admitted)).not.toThrow()
+		expect(() => validateHostPolicyChange(catalog, initial, { ...admitted, forks: [] })).toThrow(
+			/provider is unavailable/i,
+		)
+	})
+
+	it('captures mutable inputs even inside frozen arrays and preserves prior snapshots', () => {
+		const entry = { kind: 'package-root' as const, packageName: '@test/from-disk' }
+		const provider = node({ entry, exportName: 'Provider' })
+		const consumer = node(definition('Consumer'))
+		const before = state({ autoStart: [provider] })
+		const after = applyHostGraphPolicyPatch(
+			before,
+			hostGraphPolicyPatch({
+				type: 'set-dependency-override',
+				consumer,
+				requirement: provider.definition,
+				provider,
+			}),
+		)
+		entry.packageName = '@test/changed'
+		const removed = applyHostGraphPolicyPatch(
+			after,
+			hostGraphPolicyPatch({
+				type: 'remove-node-policy',
+				node: consumer,
+			}),
+		)
+		expect(removed.autoStart[0]!.definition.entry).toMatchObject({ packageName: '@test/from-disk' })
+		expect(removed.dependencyOverrides).toEqual([])
+		expect(after.dependencyOverrides[0]!.provider).toEqual(removed.autoStart[0])
+		expect(Object.isFrozen(after.dependencyOverrides[0])).toBe(true)
+		expect(Object.isFrozen(removed.autoStart[0]!.definition.entry)).toBe(true)
+	})
+
 	it('blocks an incompatible selected provider without making it desired or materializing it', () => {
 		const Requirement = definition('SelectedRequirement')
 		const IncompatibleProvider = definition('SelectedIncompatibleProvider')

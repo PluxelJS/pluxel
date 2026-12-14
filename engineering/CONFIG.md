@@ -103,6 +103,8 @@ fork 省略 `config` 时沿用默认节点的声明层，显式空对象从空�
 
 Host 按节点选择自动启动与 fork 可用性，按 consumer 和 requirement 选择 provider override。保存输入分别用 `false` 或 `null` 表达禁用或清除。原始 `patch` 按键写入，`reset` 删除目标，批量撤销可同时写入先前记录并删除原先缺失的键。有效策略再投影为协调器所需的启动根、可用 fork 和依赖覆盖，并核验 fork 引用。应用的 provider defaults 整项选择，execution 独立选择各字段。节点级 `policyMode` 优先于 `policy.modes[field]` 和 `policy.mode`。原始策略编辑可以保存被遮盖值。要求实际生效的命令在副作用前报告 `policy_shadowed`。已保存但待切换的执行参数以 `requires-host-recreation` 报告。
 
+协调器按顺序[接纳图操作](../packages/host/src/mutation.ts)，整份策略替换则按地址索引计算差异，先满足新绑定所需的 fork，再撤回旧 fork。[图快照](../packages/host/src/state.ts)只复用 Host 已按字段冻结和排序的数组。批量清除节点策略会撤销该节点此前的自动启动与依赖覆盖选择，清除后的赋值继续生效。[策略存储](../packages/host/src/state-store.ts)据此准备稀疏保存输入并核对实际生效的图。用 `vp run @pluxel/host#bench:state` 复测批量清除与整份策略重读。
+
 ## 配置凭据
 
 `secret()` 在类型输入打品牌，校验输出沿用原类型。`secret()` 和 `configs.use()` 通过 Standard Schema 的输入类型及 schema 结构检查凭据位置、嵌套和显式默认值。递归检查有十层上限，Core 注册与插件 lint 继续校验动态 schema 和能够绕过类型的组合。Host 以完整 Part occurrence 路径标识原子节点，并用 RFC 6901 JSON Pointer 作为 `$config` KV 键。外部绑定和 saved 凭据按普通配置的模式选择，管理查询只发送 `HostConfigSecret` 和遮盖路径。解锁状态由 `VaultAdminState` 提供。

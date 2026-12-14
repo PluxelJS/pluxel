@@ -1,5 +1,10 @@
 import { formatPluginNodeReference, BasePlugin, Plugin, parsePluginNodeAddress } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
+import {
+	hostGraphPolicyPatch,
+	lookupPluginConfig,
+	requireHostPolicyStore,
+} from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { plugin, createHost, defineHostService, HostPolicyPersistenceError } from '../../src/index'
 import { createDocumentStorage } from '../support/document-storage'
@@ -15,6 +20,28 @@ class Delayed extends BasePlugin {
 }
 
 describe('Host public policy management', () => {
+	it('reads policy and config availability without projecting unrelated runtime nodes', async () => {
+		await using host = await createHost({
+			plugins: [plugin(Managed, { autoStart: true, forks: { east: { autoStart: true } } })],
+			document: false,
+		})
+		await host.start()
+		using graph = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+		expect(await host.policy.get()).toMatchObject({ ok: true })
+		expect(await host.policy.validate({ startConcurrency: 3 })).toMatchObject({ ok: true })
+		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('east'))).toMatchObject({
+			ok: false,
+			code: 'config_not_found',
+		})
+		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('missing'))).toMatchObject({
+			ok: false,
+			code: 'node_unavailable',
+		})
+		expect(graph).not.toHaveBeenCalled()
+		expect(await host.status()).toMatchObject({ summary: { running: 2 } })
+		expect(graph).toHaveBeenCalled()
+	})
+
 	it('preserves cancellation identity when the reason is a recoverable policy error', async () => {
 		await using host = await createHost({
 			plugins: [],
@@ -372,6 +399,83 @@ class ManagedConsumer extends BasePlugin {
 		super()
 	}
 }
+
+it('keeps untouched policy choices and distinguishes explicit clears from inherited values', async () => {
+	await using host = await createHost({
+		plugins: [plugin(Managed), plugin(ManagedConsumer)],
+		document: false,
+	})
+	const consumer = ManagedConsumer.nodeAddress()
+	const requirement = Managed.address()
+	const saved = await host.policy.patch({
+		autoStart: [
+			{ node: consumer, autoStart: false },
+			{ node: Managed.nodeAddress(), autoStart: false },
+		],
+		forks: [{ node: Managed.nodeAddress('east'), deploy: false }],
+		providerDefaults: [],
+		dependencyOverrides: [{ consumer, requirement, provider: null }],
+	})
+	if (saved.ok === false) throw new Error(saved.message)
+	const edited = await host.policy.patch({ startConcurrency: 3 })
+	if (edited.ok === false) throw new Error(edited.message)
+	expect(edited.report?.writtenFields).toEqual(['startConcurrency'])
+	for (const field of ['autoStart', 'forks', 'providerDefaults', 'dependencyOverrides'] as const)
+		expect(edited.managedInput[field]).toBe(saved.managedInput[field])
+
+	const reread = structuredClone(edited.managedInput)
+	await expect(
+		host.policy.patch({ ...reread, autoStart: reread.autoStart!.toReversed() }),
+	).resolves.toMatchObject({
+		ok: true,
+		managedRevision: edited.managedRevision,
+		persistence: { status: 'unchanged' },
+	})
+	await expect(
+		host.policy.reset([
+			'providerDefaults',
+			{ field: 'dependencyOverrides', consumer, requirement },
+		]),
+	).resolves.toMatchObject({
+		ok: true,
+		effective: edited.effective,
+		persistence: { status: 'confirmed' },
+		report: { writtenFields: ['providerDefaults', 'dependencyOverrides'] },
+	})
+})
+
+it('applies only the choices after the last consumer reset when preparing a batch', async () => {
+	const consumer = parsePluginNodeAddress(ManagedConsumer.nodeAddress())
+	const requirement = Managed.address()
+	const provider = parsePluginNodeAddress(Managed.nodeAddress())
+	const fork = parsePluginNodeAddress(Managed.nodeAddress('east'))
+	await using host = await createHost({
+		plugins: [
+			plugin(Managed, { forks: { east: {} } }),
+			plugin(ManagedConsumer, {
+				autoStart: true,
+				policyMode: 'saved-first',
+				dependencyOverrides: [{ requirement, provider: fork }],
+			}),
+		],
+		document: false,
+	})
+	const store = requireHostPolicyStore(host.ctx)
+	const reset = { type: 'remove-node-policy', node: consumer } as const
+	const replace = { type: 'set-dependency-override', consumer, requirement, provider } as const
+	const enable = { type: 'set-auto-start', node: consumer, autoStart: true } as const
+	expect(store.prepareAction(hostGraphPolicyPatch(replace, reset, enable))).toEqual({
+		autoStart: [{ node: consumer, autoStart: true }],
+		dependencyOverrides: [{ consumer, requirement, provider: null }],
+	})
+	expect(store.prepareAction(hostGraphPolicyPatch(reset, replace, reset, enable, replace))).toEqual(
+		{
+			autoStart: [{ node: consumer, autoStart: true }],
+			dependencyOverrides: [{ consumer, requirement, provider }],
+		},
+	)
+	expect(store.managedSnapshot()).toEqual({})
+})
 
 it('persists a cleared consumer override and restores the declared provider on reset', async () => {
 	const storage = createDocumentStorage()

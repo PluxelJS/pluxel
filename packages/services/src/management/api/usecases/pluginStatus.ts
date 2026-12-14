@@ -1,6 +1,5 @@
 import {
 	parsePluginNodeAddress,
-	pluginNodeIndexKey,
 	type CommitSummary,
 	type Context,
 	type PluginNodeAddress,
@@ -67,7 +66,7 @@ function readPluginControl(
 				sessionIntents: view.sessionIntents,
 				desiredControl: view.desiredControl,
 				coreNodes: view.coreAdjacency.nodes,
-				runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
+				runningNodeKeys: view.runningNodeKeys,
 			},
 			address,
 		),

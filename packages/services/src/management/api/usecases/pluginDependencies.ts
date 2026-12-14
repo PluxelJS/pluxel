@@ -1,5 +1,6 @@
 import {
 	pluginDefinitionAddressEqual,
+	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
 	type Context,
 	type PluginDefinitionAddress,
@@ -14,7 +15,7 @@ import {
 	requirePluginHostCoordinator,
 	hostGraphPolicyPatch,
 	listForkIds,
-	type HostPluginGraphCommittedView,
+	type HostPluginGraphCommittedState,
 	type HostOperationOptions,
 	projectPluginApplyReport,
 } from '@pluxel/host/internal'
@@ -27,7 +28,7 @@ import type {
 import { PluginNodeUnavailableError, requireAvailablePluginNode } from './pluginNode'
 
 function consumerOverride(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	consumer: PluginNodeAddress,
 	requirement: PluginDefinitionAddress,
 ): PluginNodeAddress | undefined {
@@ -39,7 +40,7 @@ function consumerOverride(
 }
 
 function configuredProviderDefault(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	token: PluginDefinitionAddress,
 ): PluginNodeAddress | undefined {
 	return view.graphPolicy.snapshot.providerDefaults.find((entry) =>
@@ -48,8 +49,9 @@ function configuredProviderDefault(
 }
 
 function providerOptions(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	token: PluginDefinitionAddress,
+	scope: 'consumer' | 'default',
 ): PluginProviderOption[] {
 	const state = view.graphPolicy.snapshot
 	const output: PluginProviderOption[] = []
@@ -62,7 +64,7 @@ function providerOptions(
 			continue
 		}
 		const addresses: PluginNodeAddress[] = [{ definition: declaration.address, variant: 'default' }]
-		if (declaration.forkable) {
+		if (scope === 'consumer' && declaration.forkable) {
 			for (const forkId of listForkIds(state, declaration.address)) {
 				addresses.push({ definition: declaration.address, variant: 'fork', forkId })
 			}
@@ -79,20 +81,21 @@ function providerOptions(
 }
 
 function projectConsumerRequirements(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	consumer: PluginNodeAddress,
 ): PluginConsumerRequirementState[] {
 	const declaration = requireAvailablePluginNode(view, consumer).declaration
 	return declaration.requires.map((requirement) => {
 		const override = consumerOverride(view, consumer, requirement) ?? null
-		const options = providerOptions(view, requirement)
+		const options = providerOptions(view, requirement, 'consumer')
 		const inheritedProvider =
-			configuredProviderDefault(view, requirement) ??
 			options.find(
 				(option) =>
 					option.address.variant === 'default' &&
 					pluginDefinitionAddressEqual(option.address.definition, requirement),
 			)?.address ??
+			configuredProviderDefault(view, requirement) ??
+			view.applied.providerDefaults.get(pluginDefinitionIndexKey(requirement))?.provider ??
 			null
 		return {
 			requirement,
@@ -140,7 +143,7 @@ export async function setPluginProviderPolicyDefault(
 ): Promise<PluginDependencyMutationResult> {
 	let token: PluginDefinitionAddress | undefined
 	try {
-		const declaration = await requirePluginHostCoordinator(ctx).readCommitted(
+		const declaration = await requirePluginHostCoordinator(ctx).readCommittedState(
 			(view) => requireAvailablePluginNode(view, policyOwner).declaration,
 			options,
 		)
@@ -233,7 +236,7 @@ function dependencyMutationFailure(error: unknown): PluginDependencyMutationResu
 }
 
 function projectProviderPolicy(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	policyOwner: PluginNodeAddress,
 ): PluginProviderPolicyInfo | null {
 	const declaration = requireAvailablePluginNode(view, policyOwner).declaration
@@ -244,7 +247,7 @@ function projectProviderPolicy(
 		token,
 		defaultProvider,
 		policyOwnerIsDefault: !!defaultProvider && pluginNodeAddressEqual(defaultProvider, policyOwner),
-		options: providerOptions(view, token).filter((option) => option.address.variant === 'default'),
+		options: providerOptions(view, token, 'default'),
 	}
 }
 
@@ -253,7 +256,7 @@ export function inspectPluginConsumerRequirements(
 	consumer: PluginNodeAddress,
 	options?: HostOperationOptions,
 ): Promise<PluginConsumerRequirementState[]> {
-	return requirePluginHostCoordinator(ctx).readCommitted(
+	return requirePluginHostCoordinator(ctx).readCommittedState(
 		(view) => projectConsumerRequirements(view, consumer),
 		options,
 	)
@@ -263,7 +266,7 @@ export function inspectPluginProviderPolicy(
 	policyOwner: PluginNodeAddress,
 	options?: HostOperationOptions,
 ): Promise<PluginProviderPolicyInfo | null> {
-	return requirePluginHostCoordinator(ctx).readCommitted(
+	return requirePluginHostCoordinator(ctx).readCommittedState(
 		(view) => projectProviderPolicy(view, policyOwner),
 		options,
 	)

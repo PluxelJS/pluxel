@@ -3,14 +3,18 @@ import { pluginNodeIndexKey, type Context, type PluginNodeAddress } from '@pluxe
 import { DEFAULT_PLUGIN_EXECUTION } from '@pluxel/core/internal'
 import { DeploymentFile } from './deployment-document'
 import { HostPolicyMutationRejectedError } from './mutation'
-import { applyHostGraphPolicyPatch, type HostGraphPolicyPatch } from './state'
+import {
+	applyHostGraphPolicyPatch,
+	freezeTrustedHostGraphPolicy,
+	type HostGraphPolicyPatch,
+} from './state'
+import { hostGraphPolicyEqual, hostPolicyInputEqual } from './policy-equality'
 import {
 	HostGraphPolicyRevisionConflictError,
-	freezeTrustedHostGraphPolicy,
-	HOST_POLICY_FIELDS,
 	HOST_GRAPH_POLICY_FIELDS,
 	HOST_GLOBAL_POLICY_FIELDS,
 	HOST_EXECUTION_POLICY_FIELDS,
+	type HostDependencyOverrideChoice,
 	type HostGraphPolicySnapshot,
 	type HostGraphPolicyVersion,
 	type HostPolicyInput,
@@ -211,7 +215,7 @@ export class HostPolicyStore {
 		)
 		const effective = this.policyValues(input)
 		const shadowed = HOST_GRAPH_POLICY_FIELDS.find(
-			(field) => !equalValue(effective[field], target[field]),
+			(field) => !hostGraphPolicyEqual(effective, target, field),
 		)
 		if (shadowed !== undefined)
 			throw new HostPolicyMutationRejectedError(
@@ -452,19 +456,6 @@ export function assertPolicyGraphReferences(state: HostGraphPolicySnapshot): voi
 	}
 }
 
-export function hostPolicyInputEqual(left: HostPolicyInput, right: HostPolicyInput): boolean {
-	return equalValue(left, right)
-}
-export function changedPolicyFields(
-	left: HostPolicyInput,
-	right: HostPolicyInput,
-): readonly HostPolicyField[] {
-	return Object.freeze(HOST_POLICY_FIELDS.filter((field) => !equalValue(left[field], right[field])))
-}
-function equalValue(left: unknown, right: unknown): boolean {
-	return JSON.stringify(left) === JSON.stringify(right)
-}
-
 function applyManagedPolicyAction(
 	current: HostPolicyInput,
 	declared: HostPolicyInput,
@@ -477,7 +468,8 @@ function applyManagedPolicyAction(
 	const dependencyOverrides = indexChoices(current.dependencyOverrides)
 	const declaredAutoStart = indexChoices(declared.autoStart)
 	const declaredForks = indexChoices(declared.forks)
-	const declaredOverrides = indexChoices(declared.dependencyOverrides)
+	const clearedConsumers = new Set<string>()
+	const assignments = new Map<string, HostDependencyOverrideChoice[]>()
 	const deployed = new Set(previous.forks.map(pluginNodeIndexKey))
 	const started = new Set(previous.autoStart.map(pluginNodeIndexKey))
 	for (const operation of patch.operations) {
@@ -510,35 +502,42 @@ function applyManagedPolicyAction(
 				break
 			}
 			case 'set-dependency-override': {
-				const choice = {
-					consumer: operation.consumer,
-					requirement: operation.requirement,
-					provider: operation.provider,
-				}
-				dependencyOverrides.set(nodePolicyKey(choice), choice)
+				const { consumer, requirement, provider } = operation
+				const key = pluginNodeIndexKey(consumer)
+				const choices = assignments.get(key) ?? []
+				choices.push({ consumer, requirement, provider })
+				assignments.set(key, choices)
 				break
 			}
 			case 'remove-node-policy': {
 				const key = pluginNodeIndexKey(operation.node)
 				if (operation.node.variant === 'fork' && !deployed.has(key)) break
+				started.delete(key)
 				autoStart.delete(key)
 				if (declaredAutoStart.get(key)?.autoStart === true)
 					autoStart.set(key, { node: operation.node, autoStart: false })
-				for (const [id, choice] of dependencyOverrides)
-					if (pluginNodeIndexKey(choice.consumer) === key) dependencyOverrides.delete(id)
-				for (const [id, choice] of declaredOverrides)
-					if (choice.provider !== null && pluginNodeIndexKey(choice.consumer) === key)
-						dependencyOverrides.set(id, { ...choice, provider: null })
+				clearedConsumers.add(key)
+				assignments.delete(key)
 				break
 			}
 		}
 	}
+	// Sweep each layer once. A consumer reset needs explicit nulls for declared bindings.
+	if (clearedConsumers.size > 0) {
+		for (const [id, choice] of dependencyOverrides)
+			if (clearedConsumers.has(pluginNodeIndexKey(choice.consumer))) dependencyOverrides.delete(id)
+		for (const choice of declared.dependencyOverrides ?? [])
+			if (choice.provider !== null && clearedConsumers.has(pluginNodeIndexKey(choice.consumer)))
+				dependencyOverrides.set(nodePolicyKey(choice), { ...choice, provider: null })
+	}
+	for (const choices of assignments.values())
+		for (const choice of choices) dependencyOverrides.set(nodePolicyKey(choice), choice)
 	return canonicalHostPolicyInput({
 		...current,
 		autoStart: [...autoStart.values()],
 		forks: [...forks.values()],
 		dependencyOverrides: [...dependencyOverrides.values()],
-		...(!equalValue(previous.providerDefaults, target.providerDefaults)
+		...(!hostGraphPolicyEqual(previous, target, 'providerDefaults')
 			? { providerDefaults: target.providerDefaults }
 			: {}),
 	})

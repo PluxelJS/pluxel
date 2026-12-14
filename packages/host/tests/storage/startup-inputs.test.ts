@@ -86,6 +86,17 @@ it('stores identity-only policy addresses and rejects copied implementation evid
 	)
 })
 
+it('reuses only the frozen choices admitted for the same policy field', () => {
+	const choice = { node: Tenant.nodeAddress('east'), deploy: true }
+	const input = Object.freeze([choice])
+	const { forks } = canonicalHostPolicyInput({ forks: input })
+	choice.deploy = false
+	expect(forks?.[0]?.deploy).toBe(true)
+	expect(canonicalHostPolicyInput({ forks: input }).forks?.[0]?.deploy).toBe(false)
+	expect(canonicalHostPolicyInput({ forks }).forks).toBe(forks)
+	expect(() => canonicalHostPolicyInput({ autoStart: forks } as never)).toThrow(/deploy/)
+})
+
 it('preserves configuration mode entries and merges saved values without merging array items', () => {
 	const owner = Tenant.nodeAddress()
 	const mode = { owner, mode: 'saved-first' as const }

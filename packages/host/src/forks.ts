@@ -10,6 +10,7 @@ import { hostGraphPolicyPatch } from './state'
 import { requirePluginHostCoordinator, requireHostPolicyStore } from './install'
 import {
 	parsePluginNodeAddress,
+	pluginNodeIndexKey,
 	type Context,
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
@@ -28,7 +29,7 @@ import {
 	type HostOperationOptions,
 	type PluginApplyReport,
 } from './coordinator'
-import { listForkIds } from './state-helpers'
+import { indexHostGraphPolicy } from './state-helpers'
 import { configRevisionConflict, type HostConfigStore } from './config-store'
 import { DeploymentEditError } from './document-storage'
 
@@ -207,8 +208,8 @@ export async function ensureFork(
 							message: error instanceof Error ? error.message : String(error),
 						}
 					}
-					const existing = listForkIds(session.graphPolicySnapshot(), node.definition).includes(
-						node.forkId,
+					const existing = indexHostGraphPolicy(session.graphPolicySnapshot()).forkNodeKeys.has(
+						pluginNodeIndexKey(node),
 					)
 					const candidate = await store.prepareConfigEdit(node, authority, { managed })
 					if (existing) {
@@ -303,7 +304,7 @@ export async function removeFork(
 				)
 				if (conflict) return conflict
 				const state = session.graphPolicySnapshot()
-				if (!listForkIds(state, node.definition).includes(node.forkId)) {
+				if (!indexHostGraphPolicy(state).forkNodeKeys.has(pluginNodeIndexKey(node))) {
 					await store.removeForkSecrets(node, async (): Promise<void> => undefined)
 					return { ok: true, status: 'already-absent', node }
 				}

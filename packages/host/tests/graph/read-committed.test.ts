@@ -77,7 +77,7 @@ describe('PluginHostCoordinator committed reads', () => {
 			stateRevision: view.graphPolicy.revision,
 			applied: [...view.applied.nodes.keys()],
 			core: view.coreAdjacency.nodes.map(pluginNodeIndexKey),
-			running: view.runningNodes.map(pluginNodeIndexKey),
+			running: [...view.runningNodeKeys],
 		}))
 		const read = coordinator.readCommitted(callback)
 		const stateCallback = vi.fn()

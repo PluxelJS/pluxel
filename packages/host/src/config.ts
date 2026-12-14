@@ -9,8 +9,6 @@ import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
 	parsePluginNodeAddress,
-	pluginNodeAddressEqual,
-	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CommitSummary,
 	type Context,
@@ -55,7 +53,8 @@ import {
 	type HostPolicyInput,
 	type HostGraphPolicySnapshot,
 } from './policy'
-import { changedPolicyFields } from './state-store'
+import { availablePluginCatalogEntry, listForkIds } from './state-helpers'
+import { changedPolicyFields, hostPolicyInputEqual } from './policy-equality'
 import { requireHostPolicyStore, requirePluginHostCoordinator } from './install'
 import {
 	configRevisionConflict,
@@ -356,17 +355,9 @@ function configLookup(
 	state: HostGraphPolicySnapshot,
 	owner: PluginNodeAddress,
 	expectedControl?: string | null | PluginConstructor,
-	persistedForks?: ReadonlySet<string>,
 ): ConfigLookup {
-	const entry = pluginCatalogEntry(catalog, owner.definition)
-	if (
-		!entry ||
-		(owner.variant === 'fork' &&
-			(!entry.candidate.declaration.forkable ||
-				!(persistedForks
-					? persistedForks.has(pluginNodeIndexKey(owner))
-					: state.forks.some((fork) => pluginNodeAddressEqual(fork, owner)))))
-	) {
+	const entry = availablePluginCatalogEntry(catalog, state, owner)
+	if (!entry) {
 		return {
 			ok: false,
 			code: 'node_unavailable',
@@ -399,7 +390,7 @@ export function lookupPluginConfig(
 	owner: PluginNodeAddress,
 	options?: HostOperationOptions,
 ): Promise<ConfigLookup> {
-	return requirePluginHostCoordinator(ctx).readCommitted(
+	return requirePluginHostCoordinator(ctx).readCommittedState(
 		(view) => configLookup(view.catalog, view.graphPolicy.snapshot, owner),
 		options,
 	)
@@ -882,7 +873,7 @@ async function reloadSavedConfigExclusive(
 		if (!document) return summary()
 		await prepareConfigValue(document.records)
 		const policy = requireHostPolicyStore(ctx)
-		const changedPolicy = !configValueEqual(policy.managedSnapshot(), document.policy)
+		const changedPolicy = !hostPolicyInputEqual(policy.managedSnapshot(), document.policy)
 		if (mode !== 'initial' && !changedPolicy && store.matchesManaged(document.records)) {
 			await store.assertExternalCurrent(document)
 			store.acceptExternal(document, [])
@@ -892,7 +883,6 @@ async function reloadSavedConfigExclusive(
 			changedPolicy || mode === 'initial'
 				? policy.effectiveSnapshot(document.policy)
 				: session.graphPolicySnapshot()
-		const forks = new Set(state.forks.map(pluginNodeIndexKey))
 		const recordIndex = new Map(
 			document.records.map((record) => [pluginNodeIndexKey(record.owner), record.config]),
 		)
@@ -908,15 +898,15 @@ async function reloadSavedConfigExclusive(
 			if (!config || !hasConfigSecrets(config.schema)) continue
 			const owner = parsePluginNodeAddress({ definition: address, variant: 'default' })
 			owners.set(pluginNodeIndexKey(owner), owner)
-			for (const fork of state.forks) {
-				if (pluginDefinitionIndexKey(fork.definition) === pluginDefinitionIndexKey(address))
-					owners.set(pluginNodeIndexKey(fork), fork)
+			for (const forkId of listForkIds(state, address)) {
+				const fork = parsePluginNodeAddress({ definition: address, variant: 'fork', forkId })
+				owners.set(pluginNodeIndexKey(fork), fork)
 			}
 		}
 		const validated: Parameters<HostConfigStore['acceptExternal']>[1][number][] = []
 		const collect: Array<() => Promise<void>> = []
 		for (const owner of owners.values()) {
-			const lookup = configLookup(catalog, state, owner, undefined, forks)
+			const lookup = configLookup(catalog, state, owner)
 			const managed = recordIndex.get(pluginNodeIndexKey(owner)) ?? null
 			if (lookup.ok === false) {
 				const schema = pluginCatalogEntry(catalog, owner.definition)?.candidate.declaration.config

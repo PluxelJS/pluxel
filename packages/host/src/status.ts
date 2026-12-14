@@ -251,7 +251,7 @@ export async function readHostPluginStatusOverview(
 	recentUpdate?: PluginRecentUpdateRead,
 ): Promise<HostPluginStatusOverview> {
 	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		projectCommittedOverview(ctx, view, recentUpdate),
+		hostPluginStatusOverviewFromView(committedHostPluginStatusView(ctx, view, recentUpdate)),
 	)
 }
 
@@ -261,33 +261,33 @@ export function readUnreadyHostStatus(
 	recoverable: ReadonlySet<string>,
 ): Promise<HostPluginStatusOverview | undefined> {
 	return requirePluginHostCoordinator(ctx).readCommitted((view) => {
-		const running = new Set(view.runningNodes.map(pluginNodeIndexKey))
 		for (const [key, node] of view.desiredControl) {
-			if (node.activationReason != null && !running.has(key) && !recoverable.has(key))
-				return projectCommittedOverview(ctx, view, undefined, running)
+			if (node.activationReason != null && !view.runningNodeKeys.has(key) && !recoverable.has(key))
+				return hostPluginStatusOverviewFromView(committedHostPluginStatusView(ctx, view))
 		}
 		return undefined
 	})
 }
 
-function projectCommittedOverview(
+/** Capture lifecycle diagnostics and control facts together for all status readers. */
+export function committedHostPluginStatusView(
 	ctx: Context,
 	view: HostPluginGraphCommittedView,
 	recentUpdate?: PluginRecentUpdateRead,
-	runningNodeKeys = new Set(view.runningNodes.map(pluginNodeIndexKey)),
-) {
-	return hostPluginStatusOverviewFromView({
+): HostPluginStatusProjectionView & Pick<HostPluginGraphCommittedView, 'applied'> {
+	return {
 		catalog: view.catalog,
 		declaredNodes: view.declaredNodes,
+		applied: view.applied,
 		state: view.graphPolicy.snapshot,
 		reconciliation: view.reconciliation,
 		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
 		sessionIntents: view.sessionIntents,
 		desiredControl: view.desiredControl,
 		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys,
+		runningNodeKeys: view.runningNodeKeys,
 		recentUpdate: recentUpdate ?? readHostRecentUpdates(ctx),
-	})
+	}
 }
 
 /** Read one known node from one committed view without projecting or sorting the catalog. */
@@ -297,21 +297,7 @@ export async function readHostPluginStatus(
 	recentUpdate?: PluginRecentUpdateRead,
 ): Promise<HostPluginStatusSnapshot | null> {
 	return await requirePluginHostCoordinator(ctx).readCommitted((view) =>
-		hostPluginStatusFromView(
-			{
-				catalog: view.catalog,
-				declaredNodes: view.declaredNodes,
-				state: view.graphPolicy.snapshot,
-				reconciliation: view.reconciliation,
-				lifecycleIssues: readHostPluginLifecycleIssues(ctx),
-				sessionIntents: view.sessionIntents,
-				desiredControl: view.desiredControl,
-				coreNodes: view.coreAdjacency.nodes,
-				runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
-				recentUpdate: recentUpdate ?? readHostRecentUpdates(ctx),
-			},
-			address,
-		),
+		hostPluginStatusFromView(committedHostPluginStatusView(ctx, view, recentUpdate), address),
 	)
 }
 

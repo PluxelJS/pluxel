@@ -810,7 +810,7 @@ export class RuntimeManagementTargetImpl extends RpcTarget implements RuntimeMan
 		this.signal?.throwIfAborted()
 		const owner = outboundHttpOwner(input)
 		if (owner !== null) {
-			await requirePluginHostCoordinator(this.ctx).readCommitted(
+			await requirePluginHostCoordinator(this.ctx).readCommittedState(
 				(view) => requireAvailablePluginNode(view, owner),
 				this.#admission,
 			)

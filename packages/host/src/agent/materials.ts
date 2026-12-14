@@ -49,7 +49,7 @@ export async function readPluginControlMaterials(
 ): Promise<PluginControlMaterialsSnapshot> {
 	// Preparation can publish a catalog. Never wait for it inside the coordinator's read.
 	await prepareHostControls(ctx, options?.signal)
-	const catalog = await requirePluginHostCoordinator(ctx).readCommitted(
+	const catalog = await requirePluginHostCoordinator(ctx).readCommittedState(
 		(view) => view.catalog,
 		options,
 	)

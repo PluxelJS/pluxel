@@ -325,7 +325,7 @@ it.each(['validate', 'reset'] as const)(
 			blocker = coordinator.runExclusive('cancel-policy-blocker', () => gate.promise)
 			const enqueued =
 				operation === 'validate'
-					? vi.spyOn(coordinator, 'readCommitted')
+					? vi.spyOn(coordinator, 'readCommittedState')
 					: vi.spyOn(coordinator, 'runExclusive')
 			restore = () => enqueued.mockRestore()
 			const accepted =

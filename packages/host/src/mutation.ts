@@ -8,13 +8,17 @@ import {
 	type PluginForkNodeAddress,
 } from '@pluxel/core'
 import {
-	freezeTrustedHostGraphPolicy,
 	type HostDependencyOverride,
 	type HostProviderDefault,
 	type HostGraphPolicySnapshot,
 } from './policy'
+import { nodePolicyKey } from './policy-input'
 import { pluginCatalogEntry, type PluginCatalogEntry, type PluginCatalogSnapshot } from './catalog'
-import type { HostGraphPolicyPatch, HostGraphPolicyPatchOperation } from './state'
+import {
+	freezeTrustedHostGraphPolicy,
+	type HostGraphPolicyPatch,
+	type HostGraphPolicyPatchOperation,
+} from './state'
 
 export type HostPolicyMutationRejection =
 	| Readonly<{ code: 'policy_shadowed'; field: keyof HostGraphPolicySnapshot; message: string }>
@@ -255,7 +259,7 @@ function validateOperation(
 			return
 		}
 		case 'set-dependency-override': {
-			const key = overrideKey(operation.consumer, operation.requirement)
+			const key = nodePolicyKey(operation)
 			if (operation.provider === null && state.dependencyOverrides.has(key)) {
 				removeOverride(state, key)
 				return
@@ -335,12 +339,8 @@ function isDurableFork(state: AdmissionState, node: PluginNodeAddress): boolean 
 	return node.variant === 'fork' && state.forks.has(pluginNodeIndexKey(node))
 }
 
-function overrideKey(consumer: PluginNodeAddress, requirement: PluginDefinitionAddress): string {
-	return `${pluginNodeIndexKey(consumer)}:${pluginDefinitionIndexKey(requirement)}`
-}
-
 function setOverride(state: AdmissionState, override: HostDependencyOverride): void {
-	const key = overrideKey(override.consumer, override.requirement)
+	const key = nodePolicyKey(override)
 	removeOverride(state, key)
 	state.dependencyOverrides.set(key, override)
 	addIndex(state.overridesByProvider, pluginNodeIndexKey(override.provider), key)
@@ -396,74 +396,68 @@ function reject(issue: HostPolicyMutationRejection): never {
 	throw new HostPolicyMutationRejectedError(Object.freeze(issue))
 }
 
+// Index once, retaining the previous order for removals and the next order for additions.
+function diffChoices<T extends object>(
+	previous: readonly T[],
+	next: readonly T[],
+	keyOf: (choice: T) => string,
+	equal?: (left: T, right: T) => boolean,
+) {
+	const removed = new Map<string, T>()
+	for (const choice of previous) removed.set(keyOf(choice), choice)
+	const changed: T[] = []
+	for (const choice of next) {
+		const key = keyOf(choice)
+		const prior = removed.get(key)
+		if (!prior || (equal && !equal(prior, choice))) changed.push(choice)
+		removed.delete(key)
+	}
+	return { removed: removed.values(), changed }
+}
+
+function sameProvider(
+	left: { provider: PluginNodeAddress },
+	right: { provider: PluginNodeAddress },
+) {
+	return pluginNodeAddressEqual(left.provider, right.provider)
+}
+
 /** Validate the full effective target through the same graph-action admission rules. */
 export function validateHostPolicyChange(
 	catalog: PluginCatalogSnapshot,
 	previous: HostGraphPolicySnapshot,
 	next: HostGraphPolicySnapshot,
 ): void {
+	const autoStart = diffChoices(previous.autoStart, next.autoStart, pluginNodeIndexKey)
+	const forks = diffChoices(previous.forks, next.forks, pluginNodeIndexKey)
+	const overrides = diffChoices(
+		previous.dependencyOverrides,
+		next.dependencyOverrides,
+		nodePolicyKey,
+		sameProvider,
+	)
+	const defaults = diffChoices(
+		previous.providerDefaults,
+		next.providerDefaults,
+		({ token }) => pluginDefinitionIndexKey(token),
+		sameProvider,
+	)
+
+	// Remove old bindings, materialize prerequisites, then retire any unused forks.
 	const operations: HostGraphPolicyPatchOperation[] = []
-	const nextNodes = new Set(next.autoStart.map(pluginNodeIndexKey))
-	for (const node of previous.autoStart)
-		if (!nextNodes.has(pluginNodeIndexKey(node)))
-			operations.push({ type: 'set-auto-start', node, autoStart: false })
-	for (const entry of previous.dependencyOverrides)
-		if (
-			!next.dependencyOverrides.some(
-				(value) =>
-					overrideKey(value.consumer, value.requirement) ===
-					overrideKey(entry.consumer, entry.requirement),
-			)
-		)
-			operations.push({
-				type: 'set-dependency-override',
-				consumer: entry.consumer,
-				requirement: entry.requirement,
-				provider: null,
-			})
-	for (const entry of previous.providerDefaults)
-		if (
-			!next.providerDefaults.some(
-				(value) => pluginDefinitionIndexKey(value.token) === pluginDefinitionIndexKey(entry.token),
-			)
-		)
-			operations.push({ type: 'set-provider-default', token: entry.token, provider: null })
-	for (const node of next.forks)
-		if (!previous.forks.some((value) => pluginNodeAddressEqual(value, node)))
-			operations.push({ type: 'ensure-fork', node })
-	for (const entry of next.dependencyOverrides)
-		if (
-			!previous.dependencyOverrides.some(
-				(value) =>
-					overrideKey(value.consumer, value.requirement) ===
-						overrideKey(entry.consumer, entry.requirement) &&
-					pluginNodeAddressEqual(value.provider, entry.provider),
-			)
-		)
-			operations.push({
-				type: 'set-dependency-override',
-				consumer: entry.consumer,
-				requirement: entry.requirement,
-				provider: entry.provider,
-			})
-	for (const entry of next.providerDefaults)
-		if (
-			!previous.providerDefaults.some(
-				(value) =>
-					pluginDefinitionIndexKey(value.token) === pluginDefinitionIndexKey(entry.token) &&
-					pluginNodeAddressEqual(value.provider, entry.provider),
-			)
-		)
-			operations.push({
-				type: 'set-provider-default',
-				token: entry.token,
-				provider: entry.provider,
-			})
-	for (const node of previous.forks)
-		if (!next.forks.some((value) => pluginNodeAddressEqual(value, node)))
-			operations.push({ type: 'remove-fork', node })
-	for (const node of next.autoStart)
-		if (!previous.autoStart.some((value) => pluginNodeAddressEqual(value, node)))
-			operations.push({ type: 'set-auto-start', node, autoStart: true })
+	for (const node of autoStart.removed)
+		operations.push({ type: 'set-auto-start', node, autoStart: false })
+	for (const { consumer, requirement } of overrides.removed)
+		operations.push({ type: 'set-dependency-override', consumer, requirement, provider: null })
+	for (const { token } of defaults.removed)
+		operations.push({ type: 'set-provider-default', token, provider: null })
+	for (const node of forks.changed) operations.push({ type: 'ensure-fork', node })
+	for (const { consumer, requirement, provider } of overrides.changed)
+		operations.push({ type: 'set-dependency-override', consumer, requirement, provider })
+	for (const { token, provider } of defaults.changed)
+		operations.push({ type: 'set-provider-default', token, provider })
+	for (const node of forks.removed) operations.push({ type: 'remove-fork', node })
+	for (const node of autoStart.changed)
+		operations.push({ type: 'set-auto-start', node, autoStart: true })
 	validateHostPolicyMutation(catalog, previous, { operations })
 }

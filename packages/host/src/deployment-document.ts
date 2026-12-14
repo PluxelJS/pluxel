@@ -30,6 +30,7 @@ import {
 } from './deployment-yaml'
 import { HOST_GLOBAL_POLICY_FIELDS, type HostPolicyInput } from './policy'
 import { canonicalHostPolicyInput } from './policy-input'
+import { hostPolicyInputEqual } from './policy-equality'
 
 type Fields = Record<string, unknown>
 type NodeFields = Record<string, Fields>
@@ -389,7 +390,7 @@ export class DeploymentFile {
 		const revision = hash(text)
 		this.observation = { state: 'unknown', revision }
 		const doc = { ...parseDeploymentDocument(text ?? emptyDeploymentText), text }
-		const policyChanged = !configValueEqual(doc.policy, this.accepted!.policy)
+		const policyChanged = !hostPolicyInputEqual(doc.policy, this.accepted!.policy)
 		if (policyChanged) this.observation = { state: 'pending-policy', revision }
 		if (expectedRevision !== undefined && expectedRevision !== revision)
 			throw new DeploymentRevisionConflict(revision)
@@ -401,7 +402,7 @@ export class DeploymentFile {
 		const text = await this.storage.getText(DEPLOYMENT_FILENAME)
 		if (text === this.accepted?.text) return undefined
 		const document = parseDeploymentDocument(text ?? emptyDeploymentText)
-		return configValueEqual(document.policy, this.accepted!.policy)
+		return hostPolicyInputEqual(document.policy, this.accepted!.policy)
 			? undefined
 			: { document, revision: hash(text) }
 	}

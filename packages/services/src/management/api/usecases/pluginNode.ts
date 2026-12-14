@@ -1,9 +1,8 @@
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { ConcretePluginDefinitionCandidate } from '@pluxel/core/internal'
 import {
-	listForkIds,
-	pluginCatalogEntry,
-	type HostPluginGraphCommittedView,
+	availablePluginCatalogEntry,
+	type HostPluginGraphCommittedState,
 } from '@pluxel/host/internal'
 
 export class PluginNodeUnavailableError extends Error {
@@ -16,17 +15,10 @@ export class PluginNodeUnavailableError extends Error {
 }
 
 export function requireAvailablePluginNode(
-	view: HostPluginGraphCommittedView,
+	view: HostPluginGraphCommittedState,
 	address: PluginNodeAddress,
 ): ConcretePluginDefinitionCandidate {
-	const entry = pluginCatalogEntry(view.catalog, address.definition)
+	const entry = availablePluginCatalogEntry(view.catalog, view.graphPolicy.snapshot, address)
 	if (!entry) throw new PluginNodeUnavailableError()
-	if (
-		address.variant === 'fork' &&
-		(!entry.candidate.declaration.forkable ||
-			!listForkIds(view.graphPolicy.snapshot, address.definition).includes(address.forkId))
-	) {
-		throw new PluginNodeUnavailableError()
-	}
 	return entry.candidate
 }

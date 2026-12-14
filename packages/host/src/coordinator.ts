@@ -1,6 +1,5 @@
 import {
 	formatPluginNodeReference,
-	pluginDefinitionIndexKey,
 	pluginNodeIndexKey,
 	type CommitSummary,
 	type PluginDefinitionAddress,
@@ -23,12 +22,10 @@ import {
 	type PluginDefinitionRoleHistory,
 	type PluginCatalogSnapshot,
 } from './catalog'
+import { availablePluginCatalogEntry, indexHostGraphPolicy } from './state-helpers'
 import { type HostGraphPolicyPatch } from './state'
-import {
-	HostPolicyRevisionConflictError,
-	changedPolicyFields,
-	hostPolicyInputEqual,
-} from './state-store'
+import { HostPolicyRevisionConflictError } from './state-store'
+import { changedPolicyFields } from './policy-equality'
 import type { HostPersistenceResult } from './persistence'
 import { DeploymentEditError } from './document-storage'
 import { validateHostPolicyMutation, validateHostPolicyChange } from './mutation'
@@ -197,6 +194,11 @@ export interface HostPluginGraphExclusiveSession<TSummary = unknown> {
 	update(update: HostPluginGraphUpdate): Promise<PluginApplyReport<TSummary>>
 }
 
+export type HostPluginGraphCommittedState = Pick<
+	HostPluginGraphCommittedView,
+	'catalog' | 'graphPolicy' | 'applied'
+>
+
 /** Fixed process-local facts captured after all earlier graph transactions have settled. */
 export type HostPluginGraphCommittedView = Readonly<{
 	catalog: PluginCatalogSnapshot
@@ -208,7 +210,7 @@ export type HostPluginGraphCommittedView = Readonly<{
 	desiredControl: ReadonlyMap<string, HostPluginDesiredControl>
 	applied: AppliedPluginGraphSnapshot
 	coreAdjacency: CorePluginDependencyAdjacency
-	runningNodes: readonly PluginNodeAddress[]
+	runningNodeKeys: ReadonlySet<string>
 }>
 
 type QueuedRuntimePluginGraphUpdate = HostPluginGraphUpdate & Readonly<{ reason: string }>
@@ -390,7 +392,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 
 	/** Read the committed catalog and runtime state on the same coordinator queue. */
 	readCommittedState<T>(
-		read: (view: Pick<HostPluginGraphCommittedView, 'catalog' | 'graphPolicy'>) => T,
+		read: (view: HostPluginGraphCommittedState) => T,
 		options?: HostOperationOptions,
 	): Promise<T> {
 		return this.enqueueRead(
@@ -399,6 +401,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 					Object.freeze({
 						catalog: this.catalog,
 						graphPolicy: this.policyStore.versionedSnapshot(),
+						applied: this.applied,
 					}),
 				),
 			options,
@@ -435,9 +438,10 @@ export class PluginHostCoordinator<TSummary = unknown> {
 
 	private currentView(): HostPluginGraphCommittedView {
 		const coreAdjacency = this.core.readCommittedDependencyAdjacency()
-		const runningNodes = Object.freeze(
-			coreAdjacency.nodes.filter((address) => this.core.isRunning(address)),
-		)
+		const runningNodeKeys = new Set<string>()
+		for (const address of coreAdjacency.nodes) {
+			if (this.core.isRunning(address)) runningNodeKeys.add(pluginNodeIndexKey(address))
+		}
 		return Object.freeze({
 			catalog: this.catalog,
 			definitionRoles: this.definitionRoles,
@@ -448,7 +452,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			desiredControl: this.desiredControl,
 			applied: this.applied,
 			coreAdjacency,
-			runningNodes,
+			runningNodeKeys,
 		})
 	}
 
@@ -655,6 +659,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 				}
 				operations.push({ type: 'restart-node', address })
 			}
+			const writtenFields = changedPolicyFields(pinnedSavedState, nextSavedState)
 			const prepared = await this.prepareCore(update.reason, operations)
 			if (!this.revisionsMatch(committedCatalog, pinnedState)) {
 				prepared?.rollback()
@@ -663,7 +668,7 @@ export class PluginHostCoordinator<TSummary = unknown> {
 
 			let committedState = pinnedState
 			let publishExternalPolicy: (() => HostGraphPolicyVersion) | undefined
-			if (!hostPolicyInputEqual(pinnedSavedState, nextSavedState)) {
+			if (writtenFields.length > 0) {
 				try {
 					if (update.assertExternalDocumentCurrent) {
 						if (!this.policyStore.stageExternalPolicy)
@@ -734,10 +739,8 @@ export class PluginHostCoordinator<TSummary = unknown> {
 			return Object.freeze({
 				catalogRevision: proposedCatalog.revision,
 				policyRevision: committedState.revision,
-				persistence: this.policyStore.persistence(
-					!hostPolicyInputEqual(pinnedSavedState, nextSavedState),
-				),
-				writtenFields: changedPolicyFields(pinnedSavedState, nextSavedState),
+				persistence: this.policyStore.persistence(writtenFields.length > 0),
+				writtenFields,
 				reconciliation: plan.blocked,
 				core,
 			})
@@ -839,24 +842,11 @@ function assertLifecycleCommandAdmission(
 		| undefined,
 ): void {
 	if (!commands || commands.length === 0) return
-	const forkNodeKeys = new Set(state.forks.map(pluginNodeIndexKey))
 	for (const command of commands) {
 		if (command.desiredState === 'stopped') continue
-		if (isPluginNodeAvailable(catalog, forkNodeKeys, command.address)) continue
+		if (availablePluginCatalogEntry(catalog, state, command.address)) continue
 		throw new PluginStartUnavailableError(command.address)
 	}
-}
-
-function isPluginNodeAvailable(
-	catalog: PluginCatalogSnapshot,
-	forkNodeKeys: ReadonlySet<string>,
-	address: PluginNodeAddress,
-): boolean {
-	const definition = catalog.byDefinition.get(pluginDefinitionIndexKey(address.definition))
-	if (!definition) return false
-	if (address.variant === 'default') return true
-	if (!definition.candidate.declaration.forkable) return false
-	return forkNodeKeys.has(pluginNodeIndexKey(address))
 }
 
 function applySessionPatch(
@@ -957,8 +947,13 @@ function cleanupRemovedSessionIntents(
 	before: HostGraphPolicySnapshot,
 	after: HostGraphPolicySnapshot,
 ): ReadonlyMap<string, HostPluginSessionEntry> {
-	const retained = new Set(after.forks.map(pluginNodeIndexKey))
-	const removed = before.forks.filter((node) => !retained.has(pluginNodeIndexKey(node)))
+	if (current.size === 0) return current
+	const removed =
+		before.forks === after.forks
+			? []
+			: before.forks.filter(
+					(node) => !indexHostGraphPolicy(after).forkNodeKeys.has(pluginNodeIndexKey(node)),
+				)
 	if (
 		removed.length === 0 &&
 		!patch?.operations.some(
@@ -970,9 +965,7 @@ function cleanupRemovedSessionIntents(
 	const next = new Map(current)
 	for (const node of removed) next.delete(pluginNodeIndexKey(node))
 	for (const operation of patch?.operations ?? []) {
-		if (operation.type === 'remove-node-policy') {
-			next.delete(pluginNodeIndexKey(operation.node))
-		} else if (operation.type === 'remove-fork') {
+		if (operation.type === 'remove-node-policy' || operation.type === 'remove-fork') {
 			next.delete(pluginNodeIndexKey(operation.node))
 		}
 	}

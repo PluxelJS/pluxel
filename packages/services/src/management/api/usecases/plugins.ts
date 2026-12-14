@@ -1,7 +1,7 @@
-import { pluginNodeIndexKey, type Context, type PluginNodeAddress } from '@pluxel/core'
+import type { Context, PluginNodeAddress } from '@pluxel/core'
 import {
 	requirePluginHostCoordinator,
-	readHostPluginLifecycleIssues,
+	committedHostPluginStatusView,
 	type HostOperationOptions,
 	type HostPluginGraphCommittedView,
 } from '@pluxel/host/internal'
@@ -71,17 +71,5 @@ export function projectCommittedPluginCatalog(
 }
 
 function committedStatusView(ctx: Context, view: HostPluginGraphCommittedView) {
-	return {
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		applied: view.applied,
-		state: view.graphPolicy.snapshot,
-		reconciliation: view.reconciliation,
-		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
-		recentUpdate: readManagementHostOptions(ctx)?.recentUpdate,
-	}
+	return committedHostPluginStatusView(ctx, view, readManagementHostOptions(ctx)?.recentUpdate)
 }

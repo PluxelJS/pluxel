@@ -1,6 +1,5 @@
 import {
 	parsePluginNodeAddress,
-	pluginNodeIndexKey,
 	type PluginConfigChange,
 	type PluginNodeAddress,
 	type Context,
@@ -49,8 +48,7 @@ import {
 	reloadSavedConfig,
 } from '../config'
 import { createHostPolicy } from '../policy-management'
-import { hostPluginStatusFromView } from '../status'
-import { readHostPluginLifecycleIssues } from '../diagnostics'
+import { committedHostPluginStatusView, hostPluginStatusFromView } from '../status'
 import { readHostRecentUpdates } from '../recent-update'
 import {
 	pluginLifecycleUpdate,
@@ -59,7 +57,6 @@ import {
 	PluginStartUnavailableError,
 	PluginRestartUnavailableError,
 	type HostOperationOptions,
-	type HostPluginGraphCommittedView,
 } from '../coordinator'
 import type { HostConfigStore } from '../config-store'
 import type { HostPolicyPatch, HostPolicyResetTarget } from '../policy'
@@ -270,18 +267,6 @@ export function createScriptScope(
 			failure,
 			operationSignal,
 		)
-	const statusView = (view: HostPluginGraphCommittedView) => ({
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		state: view.graphPolicy.snapshot,
-		reconciliation: view.reconciliation,
-		lifecycleIssues: readHostPluginLifecycleIssues(ctx),
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys: new Set(view.runningNodes.map(pluginNodeIndexKey)),
-		recentUpdate: readHostRecentUpdates(ctx),
-	})
 	const ownedEffects: EffectsScope[] = []
 	const contextValues = new WeakMap<Context, WeakMap<object, object>>()
 	const contexts = new WeakMap<Context, Context>()
@@ -637,7 +622,7 @@ export function createScriptScope(
 					() =>
 						coordinator.readCommitted((view) => {
 							if (implementation) requireEntry(view.catalog)
-							return hostPluginStatusFromView(statusView(view), node)
+							return hostPluginStatusFromView(committedHostPluginStatusView(ctx, view), node)
 						}, admission),
 					targetError,
 				),
@@ -729,7 +714,7 @@ export function createScriptScope(
 								scriptPluginList(
 									coordinator,
 									{
-										...statusView(view),
+										...committedHostPluginStatusView(ctx, view),
 										policyRevision: view.graphPolicy.revision,
 										appliedNodes: view.applied.nodes,
 									},

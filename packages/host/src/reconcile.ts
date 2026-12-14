@@ -1,6 +1,7 @@
 import {
 	formatPluginDefinitionReference,
 	formatPluginNodeReference,
+	parsePluginNodeAddress,
 	pluginDefinitionAddressEqual,
 	pluginDefinitionIndexKey,
 	pluginNodeAddressEqual,
@@ -604,7 +605,7 @@ function resolveProviderDefaults(input: {
 	for (const declaration of input.catalog.values()) {
 		const token = declaration.provides
 		if (!token) continue
-		const provider: PluginNodeAddress = { definition: declaration.address, variant: 'default' }
+		const provider = parsePluginNodeAddress({ definition: declaration.address, variant: 'default' })
 		const key = pluginDefinitionIndexKey(token)
 		const list = candidates.get(key) ?? []
 		list.push({ token, provider })

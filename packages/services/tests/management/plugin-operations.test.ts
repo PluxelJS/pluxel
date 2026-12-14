@@ -1,8 +1,9 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
+import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { managementAccess } from '../../src/management/access'
 import { createRuntimeManagementClient } from '../../src/management/client'
 import { management } from '@pluxel/services/management'
@@ -93,6 +94,9 @@ it('reports a failed fork start, keeps its diagnostic across unrelated work, and
 			status: expect.objectContaining({
 				address: parsePluginNodeAddress(fork),
 				lifecycleState: 'stopped',
+				issues: [
+					expect.objectContaining({ code: 'start_failed', message: 'queue connection failed' }),
+				],
 			}),
 		}),
 	)
@@ -113,6 +117,16 @@ it('reports a failed fork start, keeps its diagnostic across unrelated work, and
 	expect(await client.plugins.status(fork)).toMatchObject({
 		value: { lifecycleState: 'running', issues: [] },
 	})
+	const recovered = await client.dependencies.graph()
+	expect(recovered.nodes).toContainEqual(
+		expect.objectContaining({
+			status: expect.objectContaining({
+				address: parsePluginNodeAddress(fork),
+				lifecycleState: 'running',
+				issues: [],
+			}),
+		}),
+	)
 })
 
 it('previews and saves input through Management, while an older editor keeps its stale revision', async () => {
@@ -240,23 +254,34 @@ it('switches a running consumer to one named fork and requires clearing its refe
 	expect(await client.plugins.status(canary)).toEqual({ ok: true, value: null })
 	const ensured = await client.forks.ensure({ fork: canary, selectFor })
 	expect(ensured).toMatchObject({ ok: true, fork: canary, status: 'applied' })
+	using projectGraph = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
 	expect(await client.dependencies.inspectProviderPolicy(canary)).toEqual({ ok: true, value: null })
-	expect(await client.dependencies.inspectProviderPolicy(primary)).toMatchObject({
-		ok: true,
-		value: {
-			token: requirement,
-			options: expect.arrayContaining([
-				expect.objectContaining({ address: backup }),
-				expect.objectContaining({ address: primary }),
-			]),
-		},
-	})
+	const defaults = await client.dependencies.inspectProviderPolicy(primary)
+	if (defaults.ok === false) throw new Error(defaults.error)
+	expect(defaults.value?.token).toEqual(requirement)
+	expect(defaults.value?.options).toHaveLength(2)
+	expect(defaults.value?.options).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ address: backup }),
+			expect.objectContaining({ address: primary }),
+		]),
+	)
+	expect(projectGraph).not.toHaveBeenCalled()
 	expect(
 		await client.dependencies.setProviderPolicyDefault({ policyOwner: primary, provider: backup }),
 	).toMatchObject({ ok: true })
 	expect(await client.dependencies.inspectConsumerRequirements(dispatcher)).toMatchObject({
 		ok: true,
-		items: [{ requirement, consumerOverride: canary, inheritedProvider: backup }],
+		items: [
+			{
+				requirement,
+				consumerOverride: canary,
+				inheritedProvider: backup,
+				options: expect.arrayContaining([
+					expect.objectContaining({ address: parsePluginNodeAddress(canary) }),
+				]),
+			},
+		],
 	})
 	const graph = await client.dependencies.graph()
 	expect(graph.edges).toContainEqual(

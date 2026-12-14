@@ -5,6 +5,7 @@ import {
 	type PluginDefinitionAddress,
 	type PluginNodeAddress,
 } from '@pluxel/core'
+import { pluginCatalogEntry, type PluginCatalogEntry, type PluginCatalogSnapshot } from './catalog'
 import type { HostGraphPolicyDraft, HostGraphPolicySnapshot } from './policy'
 
 export type HostGraphPolicyIndex = Readonly<{
@@ -34,6 +35,19 @@ export function indexHostGraphPolicy(state: HostGraphPolicySnapshot): HostGraphP
 	})
 	readIndexes.set(state, index)
 	return index
+}
+
+export function availablePluginCatalogEntry(
+	catalog: PluginCatalogSnapshot,
+	state: HostGraphPolicySnapshot,
+	node: PluginNodeAddress,
+): PluginCatalogEntry | undefined {
+	const entry = pluginCatalogEntry(catalog, node.definition)
+	if (!entry || node.variant === 'default') return entry
+	return entry.candidate.declaration.forkable &&
+		indexHostGraphPolicy(state).forkNodeKeys.has(pluginNodeIndexKey(node))
+		? entry
+		: undefined
 }
 
 export function isPluginAutoStartEnabled(

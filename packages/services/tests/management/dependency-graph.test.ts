@@ -53,7 +53,8 @@ it('shows declared edges before startup and effective edges only for the active 
 		services: [managementAccess(), management()],
 	})
 	await host.start()
-	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const target = createHostManagementTarget(host.ctx)
+	using remote = new RpcStub(target)
 	const client = createRuntimeManagementClient(remote)
 	const dormant = Checkout.nodeAddress('preview')
 	await client.forks.ensure({ fork: dormant })
@@ -65,9 +66,27 @@ it('shows declared edges before startup and effective edges only for the active 
 		resolution: { state: 'unresolved' },
 		effective: false,
 	})
+	const journalChoice = async () => {
+		const result = await client.dependencies.inspectConsumerRequirements(consumer)
+		if (result.ok === false) throw new Error(result.error)
+		return result.items.find((item) => item.kind === 'abstract')
+	}
+	expect(await journalChoice()).toMatchObject({ requirement, inheritedProvider: null })
 
 	expect(await client.plugins.applyLifecycleCommands([start])).toMatchObject({ ok: true })
 	const active = await client.dependencies.graph()
+	expect(await journalChoice()).toMatchObject({ requirement, inheritedProvider: provider })
+	// A local caller bypasses RPC serialization and must not be able to mutate the applied graph.
+	const local = await target.inspectPluginConsumerRequirementsDto(consumer)
+	if (local.ok === false) throw new Error(local.error)
+	const inherited = local.items.find((item) => item.kind === 'abstract')?.inheritedProvider
+	expect(inherited).toEqual(provider)
+	expect(Object.isFrozen(inherited)).toBe(true)
+	expect(Object.isFrozen(inherited?.definition)).toBe(true)
+	expect(await client.dependencies.inspectProviderPolicy(provider)).toMatchObject({
+		ok: true,
+		value: { defaultProvider: null, policyOwnerIsDefault: false },
+	})
 	const effectiveEdges = active.edges.filter(({ effective }) => effective)
 	expect(effectiveEdges).toEqual(
 		expect.arrayContaining([

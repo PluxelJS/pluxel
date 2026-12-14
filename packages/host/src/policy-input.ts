@@ -18,6 +18,8 @@ import {
 	type HostDependencyOverrideChoice,
 	type HostForkChoice,
 	type HostGlobalPolicyField,
+	type HostGraphPolicySnapshot,
+	type HostNodePolicyField,
 	type HostNodePolicyMode,
 	type HostPolicyField,
 	type HostPolicyInput,
@@ -74,7 +76,6 @@ export function canonicalHostPolicyInput(
 	for (const field of HOST_POLICY_FIELDS) {
 		const value = input[field]
 		if (value === undefined && (optionalUndefined || !Object.hasOwn(input, field))) continue
-		assertPortablePolicy(value)
 		switch (field) {
 			case 'autoStart': {
 				const choices = parseChoices(value, field, parseAutoStart, nodePolicyKey)
@@ -97,6 +98,7 @@ export function canonicalHostPolicyInput(
 				)
 				break
 			default:
+				assertPortablePolicy(value)
 				try {
 					if (field.endsWith('TimeoutMs')) assertStartTimeoutMs(value, `[host] policy.${field}`)
 					else if (!Number.isSafeInteger(value) || (value as number) < 1)
@@ -165,25 +167,39 @@ export function applyHostPolicyPatch(
 	patch: HostPolicyPatch,
 ): HostPolicyInput {
 	const { reset = [], ...values } = patch
-	const autoStart = indexChoices(current.autoStart)
-	const forks = indexChoices(current.forks)
-	const dependencyOverrides = indexChoices(current.dependencyOverrides)
-	const byField = { autoStart, forks, dependencyOverrides }
+	const removed: Record<HostNodePolicyField, string[]> = {
+		autoStart: [],
+		forks: [],
+		dependencyOverrides: [],
+	}
 	const changed = { ...current, ...values }
 	for (const target of reset) {
 		if (typeof target === 'string') delete changed[target]
-		else byField[target.field].delete(nodePolicyKey(target))
+		else removed[target.field].push(nodePolicyKey(target))
 	}
-	for (const choice of values.autoStart ?? []) autoStart.set(nodePolicyKey(choice), choice)
-	for (const choice of values.forks ?? []) forks.set(nodePolicyKey(choice), choice)
-	for (const choice of values.dependencyOverrides ?? [])
-		dependencyOverrides.set(nodePolicyKey(choice), choice)
 	return canonicalHostPolicyInput({
 		...changed,
-		autoStart: [...autoStart.values()],
-		forks: [...forks.values()],
-		dependencyOverrides: [...dependencyOverrides.values()],
+		autoStart: mergeChoices(current.autoStart, values.autoStart, removed.autoStart),
+		forks: mergeChoices(current.forks, values.forks, removed.forks),
+		dependencyOverrides: mergeChoices(
+			current.dependencyOverrides,
+			values.dependencyOverrides,
+			removed.dependencyOverrides,
+		),
 	})
+}
+
+function mergeChoices<T extends Parameters<typeof nodePolicyKey>[0]>(
+	current: readonly T[] | undefined,
+	edits: readonly T[] | undefined,
+	removed: readonly string[],
+): readonly T[] | undefined {
+	if (!current) return edits
+	if (!edits && removed.length === 0) return current
+	const choices = indexChoices(current)
+	for (const key of removed) choices.delete(key)
+	for (const choice of edits ?? []) choices.set(nodePolicyKey(choice), choice)
+	return [...choices.values()]
 }
 
 function parseResetTarget(value: unknown): HostPolicyResetTarget {
@@ -213,15 +229,20 @@ function parseResetTarget(value: unknown): HostPolicyResetTarget {
 		: Object.freeze({ field, node: parseForkNode(raw.node, 'policy reset node') })
 }
 
+// Trust only arrays built here, and only for their own field. Their entries and addresses are frozen.
+const canonicalChoices = new WeakMap<readonly unknown[], keyof HostGraphPolicySnapshot>()
+
 function parseChoices<T>(
 	input: unknown,
-	label: string,
+	label: keyof HostGraphPolicySnapshot,
 	parse: (value: unknown, path: string) => T,
 	key: (choice: T) => string,
 ): readonly T[] {
+	if (Array.isArray(input) && canonicalChoices.get(input) === label) return input
+	assertPortablePolicy(input)
 	const entries = snapshotPolicyArray(input as readonly unknown[], `policy.${label}`)
 	const seen = new Set<string>()
-	return sortChoices(
+	const choices = sortChoices(
 		entries.map((entry, index) => {
 			const path = `${label}[${index}]`
 			const parsed = parse(entry, path)
@@ -232,6 +253,8 @@ function parseChoices<T>(
 		}),
 		key,
 	)
+	canonicalChoices.set(choices, label)
+	return choices
 }
 
 function parseAutoStart(value: unknown, path: string): HostAutoStartChoice {

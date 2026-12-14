@@ -9,11 +9,12 @@ import {
 } from '@pluxel/core'
 import {
 	requirePluginHostCoordinator,
+	listForkIds,
 	type CorePluginDependencyAdjacencyEdge,
 	type HostPluginGraphCommittedView,
 	type HostOperationOptions,
 } from '@pluxel/host/internal'
-import { readManagementHostOptions } from '../../host-options'
+import { projectCommittedPluginCatalog } from './plugins'
 import {
 	clonePluginExecutionSnapshot,
 	clonePluginRecentUpdateSnapshot,
@@ -24,10 +25,7 @@ import type {
 	PluginDependencyGraphSnapshot,
 	PluginStatusSnapshot,
 } from '../../web/protocol'
-import {
-	projectPluginCatalogFromView,
-	type PluginCatalogProjectionEntry,
-} from '../features/plugins/catalog-projection'
+import type { PluginCatalogProjectionEntry } from '../features/plugins/catalog-projection'
 
 export function pluginDependencyGraph(
 	ctx: Context,
@@ -42,19 +40,7 @@ export function projectPluginDependencyGraph(
 	ctx: Context,
 	view: HostPluginGraphCommittedView,
 ): PluginDependencyGraphSnapshot {
-	const runningNodeKeys = new Set(view.runningNodes.map(pluginNodeIndexKey))
-	const catalog = projectPluginCatalogFromView(ctx.root, {
-		catalog: view.catalog,
-		declaredNodes: view.declaredNodes,
-		applied: view.applied,
-		state: view.graphPolicy.snapshot,
-		reconciliation: view.reconciliation,
-		sessionIntents: view.sessionIntents,
-		desiredControl: view.desiredControl,
-		coreNodes: view.coreAdjacency.nodes,
-		runningNodeKeys,
-		recentUpdate: readManagementHostOptions(ctx)?.recentUpdate,
-	})
+	const catalog = projectCommittedPluginCatalog(ctx, view)
 	const appliedNodeKeys = new Set(view.applied.nodes.keys())
 	const coreNodeKeys = new Set(view.coreAdjacency.nodes.map(pluginNodeIndexKey))
 	assertSameNodeMembership(appliedNodeKeys, coreNodeKeys)
@@ -89,14 +75,6 @@ export function projectPluginDependencyGraph(
 			binding.provider,
 		]),
 	)
-	const forkIdsByDefinition = new Map<string, string[]>()
-	for (const family of view.graphPolicy.snapshot.forks) {
-		if (family.variant !== 'fork') continue
-		const key = pluginDefinitionIndexKey(family.definition)
-		const ids = forkIdsByDefinition.get(key) ?? []
-		ids.push(family.forkId)
-		forkIdsByDefinition.set(key, ids)
-	}
 
 	const edges: PluginDependencyGraphEdge[] = []
 	for (const entry of view.catalog.entries) {
@@ -105,8 +83,7 @@ export function projectPluginDependencyGraph(
 			Object.freeze({ definition: declaration.address, variant: 'default' as const }),
 		]
 		if (declaration.forkable) {
-			for (const forkId of forkIdsByDefinition.get(pluginDefinitionIndexKey(declaration.address)) ??
-				[]) {
+			for (const forkId of listForkIds(view.graphPolicy.snapshot, declaration.address)) {
 				consumers.push(
 					Object.freeze({
 						definition: declaration.address,
@@ -116,8 +93,8 @@ export function projectPluginDependencyGraph(
 				)
 			}
 		}
+		const required = new Set(declaration.requires.map(pluginDefinitionIndexKey))
 		for (const consumer of consumers) {
-			const required = new Set(declaration.requires.map(pluginDefinitionIndexKey))
 			for (const requirement of declaration.requires) {
 				const requirementKey = pluginDefinitionIndexKey(requirement)
 				edges.push(
