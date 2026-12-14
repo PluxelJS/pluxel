@@ -141,7 +141,10 @@ export function exportSourcePackage(
 	log: (...args: unknown[]) => void,
 ): ArchivePackage {
 	const version = pkg.manifest.version
-	if (!version) throw new Error(`Cannot archive ${pkg.name}: ${pkg.manifestPath} has no version`)
+	if (!version)
+		throw new Error(
+			`Cannot archive ${pkg.name}: ${pkg.manifestPath} has no version${pkg.manifest.private ? ' (private workspace package)' : ''}. CI source archives require publishable versioned packages; keep unversioned packages on local Git source linking instead of fabricating a version.`,
+		)
 	const fingerprint = buildPackFingerprint(pkg, owner)
 	let content: { file: string; sha256: string }
 	if (

@@ -53,7 +53,7 @@ export function pluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}): Oxlin
 			perf: 'error',
 			...overrides.categories,
 		},
-		ignorePatterns: [...baseIgnorePatterns, ...(overrides.ignorePatterns ?? [])],
+		ignorePatterns: [...new Set([...baseIgnorePatterns, ...(overrides.ignorePatterns ?? [])])],
 		rules: {
 			...baseRules,
 			...overrides.rules,

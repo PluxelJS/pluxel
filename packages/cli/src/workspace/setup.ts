@@ -126,10 +126,12 @@ export function assertDevelopmentBinding(
 	previous = state(root),
 	switchCheckout = false,
 ) {
+	const switchingToGit = switchCheckout && source.kind === 'git'
 	if (
 		previous &&
+		!switchingToGit &&
 		(previous.source.kind !== source.kind ||
-			(source.kind === 'git' && previous.source.root !== source.root && !switchCheckout))
+			(source.kind === 'git' && previous.source.root !== source.root))
 	) {
 		throw new Error(
 			`Development source mismatch at ${root}: expected ${previous.source.root}, got ${source.root}. Use the bound CLI; setup does not switch sources.`,

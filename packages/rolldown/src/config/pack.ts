@@ -2,6 +2,7 @@ import type { TsdownPlugin, TsdownPluginOption } from 'vite-plus/pack'
 import { validateExplicitLintGroups, type PluxelLintGroups } from '../lint/lint-groups'
 import type { PluxelApplicationOptions } from '../tsdown/application'
 import type { PluginPackageOptions } from '../tsdown/package'
+import { flattenPlugins, replacePlugin } from '../tsdown/plugins'
 import { resolveResidualDependencies } from '../tsdown/residual-deps'
 
 export type { PluxelApplicationOptions, PluginPackageOptions, PluxelLintGroups }
@@ -114,7 +115,7 @@ export function lazyPackPlugins(
 	const plugin: TsdownPlugin = {
 		name: LAZY_PACK_PLUGINS_NAME,
 		async tsdownConfig(config) {
-			const loaded = await flattenLazyPlugins(await load())
+			const loaded = await flattenPlugins(await load())
 			for (const item of loaded) {
 				if (
 					item &&
@@ -131,32 +132,8 @@ export function lazyPackPlugins(
 					)
 				}
 			}
-			config.plugins = await replaceLazyPlugin(config.plugins, plugin, loaded)
+			config.plugins = await replacePlugin(config.plugins, plugin, loaded)
 		},
 	}
 	return plugin
-}
-
-type ResolvedPackPlugin = Exclude<
-	Awaited<TsdownPluginOption>,
-	false | null | void | TsdownPluginOption[]
->
-
-async function flattenLazyPlugins(plugins: TsdownPluginOption): Promise<ResolvedPackPlugin[]> {
-	const resolved = await plugins
-	if (!resolved) return []
-	if (Array.isArray(resolved)) {
-		const children = await Promise.all(resolved.map(flattenLazyPlugins))
-		return children.flat()
-	}
-	return [resolved]
-}
-
-async function replaceLazyPlugin(
-	plugins: TsdownPluginOption,
-	target: TsdownPlugin,
-	replacement: TsdownPluginOption,
-): Promise<TsdownPluginOption[]> {
-	const resolved = await flattenLazyPlugins(plugins)
-	return resolved.map((entry) => (entry === target ? replacement : entry))
 }

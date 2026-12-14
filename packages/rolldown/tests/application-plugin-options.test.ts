@@ -59,6 +59,100 @@ describe('tsdown application plugin options and lint configuration', () => {
 		).rejects.toThrow('deprecated tsdown option `external`')
 	})
 
+	it.each(['standalone', 'modules'] as const)(
+		'rejects pack.exports and pack.dts for %s application bundles',
+		async (delivery) => {
+			const plugin = pluxelApplication({ delivery })
+			await expect(plugin.tsdownConfig!({ entry: './app.ts', exports: true }, {})).rejects.toThrow(
+				'[pluxel:application] pack.exports must not be enabled; application bundles do not rewrite package.json exports',
+			)
+			await expect(
+				plugin.tsdownConfig!({ entry: './app.ts', exports: { devExports: true } }, {}),
+			).rejects.toThrow('pack.exports must not be enabled')
+			await expect(plugin.tsdownConfig!({ entry: './app.ts', dts: true }, {})).rejects.toThrow(
+				'[pluxel:application] pack.dts is not supported for application bundles; control declarations are emitted automatically under dist/control',
+			)
+			await expect(
+				plugin.tsdownConfig!({ entry: './app.ts', dts: { tsconfig: './tsconfig.json' } }, {}),
+			).rejects.toThrow('pack.dts is not supported')
+		},
+	)
+
+	it('merges plain-object and function outputOptions without dropping standalone defaults', async () => {
+		const plugin = pluxelApplication({ delivery: 'standalone', variant: 'headless' })
+
+		const plainResult = (await plugin.tsdownConfig!(
+			{
+				entry: './app.ts',
+				exports: false,
+				dts: false,
+				outputOptions: { banner: '// custom' },
+			},
+			{},
+		)) as UserConfig
+		expect(plainResult.outputOptions).toEqual({
+			sourcemapExcludeSources: false,
+			banner: '// custom',
+		})
+
+		const fnReturnResult = (await plugin.tsdownConfig!(
+			{
+				entry: './app.ts',
+				outputOptions: (options) => ({ ...options, banner: '// from-fn' }),
+			},
+			{},
+		)) as UserConfig
+		expect(typeof fnReturnResult.outputOptions).toBe('function')
+		const resolvedFromReturn = await (
+			fnReturnResult.outputOptions as Extract<
+				NonNullable<UserConfig['outputOptions']>,
+				(...args: never[]) => unknown
+			>
+		)({ dir: 'dist' }, 'es', { cjsDts: false })
+		expect(resolvedFromReturn).toEqual({
+			dir: 'dist',
+			sourcemapExcludeSources: false,
+			banner: '// from-fn',
+		})
+
+		const fnMutateResult = (await plugin.tsdownConfig!(
+			{
+				entry: './app.ts',
+				outputOptions: (options) => {
+					options.footer = '// mutated'
+				},
+			},
+			{},
+		)) as UserConfig
+		expect(typeof fnMutateResult.outputOptions).toBe('function')
+		const resolvedFromMutate = await (
+			fnMutateResult.outputOptions as Extract<
+				NonNullable<UserConfig['outputOptions']>,
+				(...args: never[]) => unknown
+			>
+		)({ dir: 'dist' }, 'es', { cjsDts: false })
+		expect(resolvedFromMutate).toEqual({
+			dir: 'dist',
+			sourcemapExcludeSources: false,
+			footer: '// mutated',
+		})
+
+		const fnOverrideResult = (await plugin.tsdownConfig!(
+			{
+				entry: './app.ts',
+				outputOptions: (options) => ({ ...options, sourcemapExcludeSources: true }),
+			},
+			{},
+		)) as UserConfig
+		const resolvedOverride = await (
+			fnOverrideResult.outputOptions as Extract<
+				NonNullable<UserConfig['outputOptions']>,
+				(...args: never[]) => unknown
+			>
+		)({}, 'es', { cjsDts: false })
+		expect(resolvedOverride).toEqual({ sourcemapExcludeSources: true })
+	})
+
 	it('rejects a separate database driver selection at build time', () => {
 		expect(() =>
 			Reflect.apply(pluxelApplication, undefined, [

@@ -41,8 +41,13 @@ import {
 import {
 	scanSourceWorkspace,
 	sourcePackageNeedsBuild,
+	type SourcePackageManifest,
 	type SourceWorkspacePackage,
 } from './workspace'
+
+// Node/TypeScript nominal-identity peer packages whose duplicate physical installations across a
+// consumer and a linked source checkout cause `#private` brand or `instanceof` mismatches.
+const IDENTITY_SENSITIVE_PEERS = ['elysia', 'capnweb', 'drizzle-orm'] as const
 
 export interface SourcePlanDiagnostics {
 	errors: string[]
@@ -90,8 +95,95 @@ export async function diagnoseSourceWorkspacePlan(
 					`${consumer}: ${name} expected ${expected}, installed ${actual ?? '(not installed)'}`,
 				)
 		}
+		await diagnoseDuplicateSharedPeers(plan, warnings)
 	}
 	return { errors, warnings }
+}
+
+function declaresPackage(manifest: SourcePackageManifest, name: string, includeDev: boolean) {
+	return (
+		Object.hasOwn(manifest.dependencies ?? {}, name) ||
+		Object.hasOwn(manifest.optionalDependencies ?? {}, name) ||
+		Object.hasOwn(manifest.peerDependencies ?? {}, name) ||
+		(includeDev && Object.hasOwn(manifest.devDependencies ?? {}, name))
+	)
+}
+
+function resolveInstalledPackagePath(
+	dir: string,
+	boundary: string,
+	name: string,
+): string | undefined {
+	for (let owner = dir; ; owner = dirname(owner)) {
+		const path = resolve(owner, 'node_modules', name)
+		if (existsSync(resolve(path, 'package.json'))) {
+			return realpathSync(path)
+		}
+		if (owner === boundary || dirname(owner) === owner) return undefined
+	}
+}
+
+async function diagnoseDuplicateSharedPeers(plan: SourceWorkspacePlan, warnings: string[]) {
+	const singletons = new Set(plan.singletons)
+	const candidates = IDENTITY_SENSITIVE_PEERS.filter((name) => !singletons.has(name))
+	if (candidates.length === 0) return
+
+	const workspace = await scanSourceWorkspace(plan.root)
+	const consumerMembers = workspace.packages.map(({ dir, manifest }) => ({
+		dir,
+		manifest,
+		boundary: plan.root,
+	}))
+	if (!consumerMembers.some(({ dir }) => dir === plan.root)) {
+		consumerMembers.push({
+			dir: plan.root,
+			manifest: workspace.rootManifest,
+			boundary: plan.root,
+		})
+	}
+	const sourceMembers: { dir: string; manifest: SourcePackageManifest; boundary: string }[] = []
+	for (const checkout of plan.checkouts) {
+		for (const pkg of plan.selectedByRepository.get(checkout.repository) ?? []) {
+			sourceMembers.push({
+				dir: pkg.dir,
+				manifest: pkg.manifest,
+				boundary: checkout.root,
+			})
+		}
+	}
+
+	for (const name of candidates) {
+		const consumerPaths = new Set<string>()
+		for (const { dir, manifest, boundary } of consumerMembers) {
+			if (!declaresPackage(manifest, name, true)) continue
+			const resolved = resolveInstalledPackagePath(dir, boundary, name)
+			if (resolved) consumerPaths.add(resolved)
+		}
+		if (consumerPaths.size === 0) continue
+
+		const sourcePaths = new Set<string>()
+		for (const { dir, manifest, boundary } of sourceMembers) {
+			if (!declaresPackage(manifest, name, false)) continue
+			const resolved = resolveInstalledPackagePath(dir, boundary, name)
+			if (resolved) sourcePaths.add(resolved)
+		}
+		if (sourcePaths.size === 0) continue
+
+		const uniquePaths = new Set([...consumerPaths, ...sourcePaths])
+		if (uniquePaths.size <= 1) continue
+
+		const sortedConsumer = [...consumerPaths].sort()
+		const sortedSource = [...sourcePaths].sort()
+		let consumerPath = sortedConsumer[0]!
+		let sourcePath = sortedSource.find((candidate) => candidate !== consumerPath)
+		if (!sourcePath) {
+			sourcePath = sortedSource[0]!
+			consumerPath = sortedConsumer.find((candidate) => candidate !== sourcePath)!
+		}
+		warnings.push(
+			`Duplicate physical installation of ${name} between consumer (${consumerPath}) and source checkout (${sourcePath}); add "${name}" to pluxel.sources.jsonc#singletons and re-run pluxel source install to avoid nominal type or runtime mismatches.`,
+		)
+	}
 }
 
 /** Resolve each declared edge in its owning workspace; ancestor repositories are not consumers. */
@@ -134,15 +226,7 @@ export async function inspectSourceConsumers(plan: SourceWorkspacePlan) {
 			if (!specifier) continue
 			const target = specifier.slice('link:'.length)
 			const expected = existsSync(target) ? realpathSync(target) : target
-			let actual: string | undefined
-			for (let owner = dir; ; owner = dirname(owner)) {
-				const path = resolve(owner, 'node_modules', name)
-				if (existsSync(resolve(path, 'package.json'))) {
-					actual = realpathSync(path)
-					break
-				}
-				if (owner === boundary || dirname(owner) === owner) break
-			}
+			const actual = resolveInstalledPackagePath(dir, boundary, name)
 			rows.push({ consumer: dir, name, expected, actual })
 		}
 	}
@@ -205,6 +289,7 @@ export async function installSourceWorkspace(options: {
 			}
 			verifySourceSingletons(plan)
 			options.log('\n→ Installing consumer workspace with source overlay')
+			removeStaleArchiveNodeModules(plan.root)
 			await runPnpmInstall(plan.root, plan.overrides, plan.checkouts, options.frozenLockfile, true)
 			const diagnostics = await diagnoseSourceWorkspacePlan(plan)
 			if (diagnostics.errors.length > 0) throw new Error(diagnostics.errors.join('\n'))
@@ -381,6 +466,13 @@ export function selectSourceBuildTargets(
 		targets.push(pkg)
 	}
 	return targets
+}
+
+export function removeStaleArchiveNodeModules(root: string): boolean {
+	const archiveNodeModules = resolve(root, '.ci/pluxel/node_modules')
+	if (!lstatSync(archiveNodeModules, { throwIfNoEntry: false })) return false
+	rmSync(archiveNodeModules, { recursive: true, force: true })
+	return true
 }
 
 export function createSourceInstallArgs(overrides: Record<string, string>, frozenLockfile = false) {

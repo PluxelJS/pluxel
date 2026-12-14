@@ -2,6 +2,7 @@ import {
 	mkdtempSync,
 	existsSync,
 	cpSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -116,4 +117,62 @@ it('uses packaged resources without a Git checkout', () => {
 	rmSync(resolve(root, 'docs/pluxel'))
 	symlinkSync(resolve(peerCopy, 'dist/resources/docs'), resolve(root, 'docs/pluxel'), 'dir')
 	expect(diagnoseDevelopmentWorkspace(root, caller).join()).toMatch(/resource mismatch/)
+})
+it('switches release bindings to a Git checkout only when switchCheckout is enabled', () => {
+	const gitSource = developmentSource()
+	const createReleaseFixture = (root: string) => {
+		const releaseRoot = resolve(root, '.ci/pluxel/node_modules/@pluxel/cli')
+		mkdirSync(resolve(releaseRoot, 'dist/resources/docs/development'), { recursive: true })
+		writeFileSync(resolve(releaseRoot, 'dist/resources/docs/development/index.md'), 'docs')
+		mkdirSync(resolve(releaseRoot, 'dist/resources/skill'), { recursive: true })
+		writeFileSync(resolve(releaseRoot, 'dist/resources/skill/SKILL.md'), 'skill')
+		return { kind: 'release' as const, root: releaseRoot, version: '1.0.0' }
+	}
+
+	const intactRoot = fixture()
+	const intactRelease = createReleaseFixture(intactRoot)
+	setupDevelopmentWorkspace(intactRoot, intactRelease)
+	expect(() => setupDevelopmentWorkspace(intactRoot, gitSource)).toThrow(/source mismatch/)
+	expect(diagnoseDevelopmentWorkspace(intactRoot, gitSource).join()).toContain('source mismatch')
+
+	setupDevelopmentWorkspace(intactRoot, gitSource, undefined, true)
+	expect(realpathSync(resolve(intactRoot, 'docs/pluxel'))).toBe(resolve(gitSource.root, 'docs'))
+	expect(realpathSync(resolve(intactRoot, '.agents/skills/pluxel-development'))).toBe(
+		resolve(gitSource.root, '.agents/skills/pluxel-development'),
+	)
+	expect(JSON.parse(readFileSync(resolve(intactRoot, '.pluxel/development.json'), 'utf8'))).toEqual(
+		{
+			version: 1,
+			source: gitSource,
+			complete: true,
+		},
+	)
+	expect(diagnoseDevelopmentWorkspace(intactRoot, gitSource)).toEqual([])
+	expect(() => setupDevelopmentWorkspace(intactRoot, intactRelease, undefined, true)).toThrow(
+		/source mismatch/,
+	)
+
+	const brokenRoot = fixture()
+	const brokenRelease = createReleaseFixture(brokenRoot)
+	setupDevelopmentWorkspace(brokenRoot, brokenRelease)
+	rmSync(resolve(brokenRoot, '.ci/pluxel/node_modules'), { recursive: true, force: true })
+	expect(lstatSync(resolve(brokenRoot, 'docs/pluxel')).isSymbolicLink()).toBe(true)
+	expect(existsSync(resolve(brokenRoot, 'docs/pluxel'))).toBe(false)
+	expect(() => setupDevelopmentWorkspace(brokenRoot, gitSource)).toThrow(/source mismatch/)
+
+	const bindings = { 'https://github.com/PluxelJS/pluxel': gitSource.root }
+	setupDevelopmentWorkspace(brokenRoot, gitSource, bindings, true)
+	expect(realpathSync(resolve(brokenRoot, 'docs/pluxel'))).toBe(resolve(gitSource.root, 'docs'))
+	expect(realpathSync(resolve(brokenRoot, '.agents/skills/pluxel-development'))).toBe(
+		resolve(gitSource.root, '.agents/skills/pluxel-development'),
+	)
+	expect(JSON.parse(readFileSync(resolve(brokenRoot, '.pluxel/development.json'), 'utf8'))).toEqual(
+		{
+			version: 1,
+			source: gitSource,
+			complete: true,
+			checkouts: bindings,
+		},
+	)
+	expect(diagnoseDevelopmentWorkspace(brokenRoot, gitSource)).toEqual([])
 })

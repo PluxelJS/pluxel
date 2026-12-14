@@ -1,11 +1,11 @@
 import { defineConfig } from 'vite-plus'
 import { repositoryTasks } from '../../scripts/vite-tasks'
 
+const inlineThirdPartyDeps = ['fdir', 'pathe']
 // The transport admission rules are a pure metadata leaf; compiling them keeps package
 // builds independent of the Workbench runtime and its downstream Services build.
 const inlineRuntimeDeps = [
-	'fdir',
-	'pathe',
+	...inlineThirdPartyDeps,
 	'@pluxel/workbench/internal/transport',
 	'@pluxel/host/internal/shared-runtime',
 ]
@@ -26,7 +26,7 @@ export default defineConfig({
 		},
 		deps: {
 			alwaysBundle: inlineRuntimeDeps,
-			onlyBundle: inlineRuntimeDeps,
+			onlyBundle: inlineThirdPartyDeps,
 			neverBundle: [
 				'@pluxel/core',
 				'@pluxel/core/*',

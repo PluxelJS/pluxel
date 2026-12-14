@@ -19,6 +19,7 @@ import {
 	readCandidateManifest,
 	readCommitIndex,
 } from '../src/source/commit-index'
+import { exportSourcePackage } from '../src/source/commit-packages'
 
 vi.mock('../src/source/registry', async (original) => ({
 	...(await original<typeof import('../src/source/registry')>()),
@@ -285,4 +286,41 @@ it('materializes and index-checks workspace packages and patches inside a staged
 			stdio: 'pipe',
 		}),
 	).toThrow(/Pluxel archive mismatch/)
+})
+
+it('explains why unversioned private packages cannot be archived for CI', () => {
+	expect(() =>
+		exportSourcePackage(
+			{
+				name: '@acme/internal',
+				dir: '/repo/packages/internal',
+				manifestPath: '/repo/packages/internal/package.json',
+				manifest: { name: '@acme/internal', private: true },
+			},
+			{} as never,
+			new Map(),
+			'/tmp/archive',
+			undefined,
+			() => {},
+		),
+	).toThrow(
+		'Cannot archive @acme/internal: /repo/packages/internal/package.json has no version (private workspace package). CI source archives require publishable versioned packages; keep unversioned packages on local Git source linking instead of fabricating a version.',
+	)
+	expect(() =>
+		exportSourcePackage(
+			{
+				name: '@acme/unversioned',
+				dir: '/repo/packages/unversioned',
+				manifestPath: '/repo/packages/unversioned/package.json',
+				manifest: { name: '@acme/unversioned' },
+			},
+			{} as never,
+			new Map(),
+			'/tmp/archive',
+			undefined,
+			() => {},
+		),
+	).toThrow(
+		'Cannot archive @acme/unversioned: /repo/packages/unversioned/package.json has no version. CI source archives require publishable versioned packages; keep unversioned packages on local Git source linking instead of fabricating a version.',
+	)
 })

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import {
 	lstat,
 	mkdtemp,
@@ -7,6 +8,7 @@ import {
 	readFile,
 	readdir,
 	readlink,
+	realpath,
 	rm,
 	symlink,
 	writeFile,
@@ -30,6 +32,7 @@ import {
 	diagnoseSourceWorkspacePlan,
 	ensureSourcePnpmfileBootstrap,
 	materializeSourceOverrides,
+	removeStaleArchiveNodeModules,
 	selectSourceBuildTargets,
 	writeSourcePnpmfile,
 } from '../src/source/execution'
@@ -839,6 +842,124 @@ describe('source workspace planning', () => {
 				},
 			]),
 		).toThrow(/contains the consumer workspace/i)
+	})
+
+	it('warns when consumer and source checkout resolve different physical copies of identity-sensitive peers', async () => {
+		const root = await createTemporaryRoot()
+		const provider = resolve(root, 'provider')
+		const consumer = resolve(root, 'consumer')
+		const repository = 'https://github.com/acme/provider'
+		await createWorkspace(provider, {
+			'http/package.json': {
+				name: '@acme/http',
+				version: '1.0.0',
+				peerDependencies: { elysia: '^1.0.0' },
+				devDependencies: { 'drizzle-orm': '^0.45.0' },
+			},
+		})
+		execFileSync('git', ['init', '-q', provider])
+		execFileSync('git', ['-C', provider, 'remote', 'add', 'origin', repository])
+		await createWorkspace(
+			consumer,
+			{
+				'app/package.json': {
+					name: '@acme/app',
+					version: '1.0.0',
+					dependencies: { '@acme/http': '^1.0.0', elysia: '^1.0.0', 'drizzle-orm': '^0.45.0' },
+				},
+			},
+			[repository],
+		)
+		const registryPath = resolve(root, 'source-checkouts.json')
+		await writeJson(registryPath, {
+			version: 1,
+			checkouts: { [repository]: provider },
+		})
+
+		const plan = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		const stable = materializeSourceOverrides(consumer, plan.overrides, plan.checkouts)
+		ensureSourcePnpmfileBootstrap(consumer, true)
+		writeSourcePnpmfile(consumer, stable)
+		await mkdir(resolve(consumer, 'app/node_modules/@acme'), { recursive: true })
+		await symlink(
+			resolve(provider, 'http'),
+			resolve(consumer, 'app/node_modules/@acme/http'),
+			'dir',
+		)
+
+		await writeJson(resolve(provider, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(consumer, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(provider, 'node_modules/drizzle-orm/package.json'), {
+			name: 'drizzle-orm',
+			version: '0.45.0',
+		})
+		await writeJson(resolve(consumer, 'node_modules/drizzle-orm/package.json'), {
+			name: 'drizzle-orm',
+			version: '0.45.0',
+		})
+
+		const duplicate = await diagnoseSourceWorkspacePlan(plan)
+		expect(duplicate.errors).toEqual([])
+		expect(duplicate.warnings).toEqual([
+			`Duplicate physical installation of elysia between consumer (${await realpath(resolve(consumer, 'node_modules/elysia'))}) and source checkout (${await realpath(resolve(provider, 'node_modules/elysia'))}); add "elysia" to pluxel.sources.jsonc#singletons and re-run pluxel source install to avoid nominal type or runtime mismatches.`,
+		])
+
+		await rm(resolve(consumer, 'node_modules/elysia'), { recursive: true, force: true })
+		await symlink(
+			resolve(provider, 'node_modules/elysia'),
+			resolve(consumer, 'node_modules/elysia'),
+			'dir',
+		)
+		const shared = await diagnoseSourceWorkspacePlan(plan)
+		expect(shared.errors).toEqual([])
+		expect(shared.warnings).toEqual([])
+
+		await rm(resolve(consumer, 'node_modules/elysia'), { recursive: true, force: true })
+		await writeJson(resolve(consumer, 'node_modules/elysia/package.json'), {
+			name: 'elysia',
+			version: '1.0.0',
+		})
+		await writeJson(resolve(consumer, 'pluxel.sources.jsonc'), {
+			version: 1,
+			sources: [repository],
+			singletons: ['elysia'],
+		})
+		const withSingleton = await createSourceWorkspacePlan({ root: consumer, registryPath })
+		const singletonDiagnostics = await diagnoseSourceWorkspacePlan(withSingleton)
+		expect(singletonDiagnostics.warnings).toEqual([])
+	})
+
+	it('removes stale .ci/pluxel/node_modules while preserving committed archive files', async () => {
+		const root = await createTemporaryRoot()
+		expect(removeStaleArchiveNodeModules(root)).toBe(false)
+
+		await writeJson(resolve(root, '.ci/pluxel/manifest.json'), { version: 1, packages: [] })
+		await writeFile(resolve(root, '.ci/pluxel/pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+		await writeFile(resolve(root, '.ci/pluxel/pkg-deadbeef.tgz'), 'tarball-bytes')
+		await writeJson(resolve(root, '.ci/pluxel/node_modules/@pluxel/core/package.json'), {
+			name: '@pluxel/core',
+			version: '1.0.0',
+		})
+
+		expect(removeStaleArchiveNodeModules(root)).toBe(true)
+		expect(existsSync(resolve(root, '.ci/pluxel/node_modules'))).toBe(false)
+		expect(JSON.parse(await readFile(resolve(root, '.ci/pluxel/manifest.json'), 'utf8'))).toEqual({
+			version: 1,
+			packages: [],
+		})
+		expect(await readFile(resolve(root, '.ci/pluxel/pnpm-lock.yaml'), 'utf8')).toBe(
+			"lockfileVersion: '9.0'\n",
+		)
+		expect(await readFile(resolve(root, '.ci/pluxel/pkg-deadbeef.tgz'), 'utf8')).toBe(
+			'tarball-bytes',
+		)
+		expect(removeStaleArchiveNodeModules(root)).toBe(false)
 	})
 })
 

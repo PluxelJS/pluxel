@@ -40,6 +40,14 @@ export async function applyPluxelApplication(
 		!(Array.isArray(config.format) && config.format.length === 1 && config.format[0] === 'esm')
 	)
 		throw new TypeError('[pluxel:application] application deployment requires esm format')
+	if (config.exports !== undefined && config.exports !== false)
+		throw new TypeError(
+			'[pluxel:application] pack.exports must not be enabled; application bundles do not rewrite package.json exports',
+		)
+	if (config.dts !== undefined && config.dts !== false)
+		throw new TypeError(
+			'[pluxel:application] pack.dts is not supported for application bundles; control declarations are emitted automatically under dist/control',
+		)
 	const tsconfigDecorators = await resolveTsconfigDecoratorOptions(
 		config.cwd ?? process.cwd(),
 		config.tsconfig,
@@ -80,7 +88,27 @@ export async function applyPluxelApplication(
 		minify: config.minify ?? build.minify,
 		sourcemap: config.sourcemap ?? build.sourcemap,
 		clean: config.clean ?? build.clean,
-		outputOptions: config.outputOptions ?? build.outputOptions,
+		outputOptions: mergeOutputOptions(build.outputOptions, config.outputOptions),
+	}
+}
+
+function mergeOutputOptions(
+	base: UserConfig['outputOptions'],
+	user: UserConfig['outputOptions'],
+): UserConfig['outputOptions'] {
+	if (user === undefined) return base
+	if (base === undefined) return user
+	if (typeof base !== 'function' && typeof user !== 'function') {
+		return { ...base, ...user }
+	}
+	return async (options, format, context) => {
+		const afterBase =
+			typeof base === 'function'
+				? (await base(options, format, context)) || options
+				: { ...options, ...base }
+		return typeof user === 'function'
+			? (await user(afterBase, format, context)) || afterBase
+			: { ...afterBase, ...user }
 	}
 }
 

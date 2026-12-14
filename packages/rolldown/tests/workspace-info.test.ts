@@ -15,6 +15,8 @@ import {
 	pluxelWorkspaceTestTasks,
 } from '@pluxel/rolldown/config'
 import { crawlAbsoluteFiles, loadWorkspaceInfo } from '@pluxel/rolldown/internal/workspace'
+import { parseSync } from 'oxc-parser'
+import { scanPackageViteConfig } from '../src/config/vite-config-scan.ts'
 import { nodeWorkspaceFs } from '../src/workspace/fs.ts'
 
 const roots: string[] = []
@@ -341,7 +343,7 @@ describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', 
 		)
 
 		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
-			/statically imports built workspace package @demo\/domain/,
+			/statically imports built workspace package @demo\/domain; Vite\+ loads all workspace vite\.config\.ts files before compile tasks run \(lazy-load via lazyPlugins \/ lazyPackPlugins or use natively lazy pluginPackage\(\) \/ pluxelApplication\(\)\)/,
 		)
 		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
 			/without declaring @pluxel\/rolldown in plugins\/alpha\/package\.json/,
@@ -350,6 +352,24 @@ describe('@pluxel/rolldown/config task, cache, oxlint, and governance helpers', 
 		await expect(checkPluxelWorkspace(root)).rejects.toThrow(
 			/does not declare i18n: true or a 'prepare-i18n' task/,
 		)
+
+		// Verify opt-out flags on the shared pure-Node scanner.
+		const filteredIssues = await scanPackageViteConfig({
+			root,
+			dir: join(root, 'plugins/alpha'),
+			isRoot: false,
+			manifest: {
+				name: '@demo/alpha',
+				devDependencies: { 'vite-plus': 'catalog:tooling' },
+			},
+			builtWorkspaceNames: new Set(['@demo/domain']),
+			parseSync,
+			checkDirectDeps: false,
+			checkI18nTask: false,
+			checkPackPluginsArray: false,
+		})
+		expect(filteredIssues).toHaveLength(1)
+		expect(filteredIssues[0]).toMatch(/statically imports built workspace package @demo\/domain/)
 
 		// Fix all four violations and re-verify.
 		await writeFile(
