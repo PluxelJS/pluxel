@@ -7,7 +7,7 @@ import {
 	readStaticString,
 	unwrapExpression,
 	visitAst,
-	visitAstNodes,
+	walkAst,
 } from './ast.ts'
 import { indexModule, isModuleBindingVisible } from './plugin-ast.ts'
 
@@ -116,7 +116,7 @@ export function collectImportSpecifiers(ast: Program): CollectedImportSpecifier[
 		out.push({ kind: 'static', specifier, start, end, typeOnly })
 	}
 
-	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
+	walkAst(ast, (node) => {
 		if (node.type === 'ImportExpression') {
 			const source = unwrapExpression(node.source)
 			const specifier = readStaticString(source)

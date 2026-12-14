@@ -20,7 +20,7 @@ import {
 	parseSource,
 	readIdentifier,
 	readStaticString,
-	visitAstNodes,
+	walkAst,
 	type EstreeNode,
 } from '../compiler/ast'
 import { analyzeConfigDeclarations, mayUseConfigs } from '../compiler/config-declarations'
@@ -51,7 +51,7 @@ import { listLintSources } from './sources'
 
 function collectI18nImports(ast: NonNullable<ReturnType<typeof parseSource>['program']>) {
 	const specifiers = new Set<string>()
-	visitAstNodes(ast as unknown as EstreeNode, visitorKeys, (node) => {
+	walkAst(ast, (node) => {
 		let source: unknown
 		switch (node.type) {
 			case 'ImportDeclaration':

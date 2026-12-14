@@ -1,14 +1,7 @@
 import { basename } from 'node:path'
 import MagicString from 'magic-string'
-import { visitorKeys } from 'oxc-parser'
 import type { Plugin } from 'vite'
-import {
-	parseStandaloneWithLang,
-	readIdentifier,
-	visitAstNodes,
-	type AstNode,
-	type EstreeNode,
-} from '../compiler/ast'
+import { parseStandaloneWithLang, readIdentifier, walkAst, type AstNode } from '../compiler/ast'
 import { readApplicationDeclaration, unwrapExpression } from '../compiler/deploy-env/analyze'
 
 const query = '?pluxel-assembly'
@@ -88,7 +81,7 @@ function splitApplication(code: string, id: string) {
 		)
 			return undefined
 		let unsafe = false
-		visitAstNodes(statement as unknown as EstreeNode, visitorKeys, (node) => {
+		walkAst(statement, (node) => {
 			if (unsafe) return
 			if (
 				node.type === 'ImportExpression' ||

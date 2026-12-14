@@ -1,4 +1,4 @@
-import { parseSync, type ParseResult, type Program } from 'oxc-parser'
+import { parseSync, visitorKeys, type ParseResult, type Program } from 'oxc-parser'
 
 export type AstNode = {
 	type?: unknown
@@ -12,18 +12,6 @@ export type EstreeNode = {
 	readonly range?: readonly [number, number]
 	readonly [key: string]: unknown
 }
-
-const AST_METADATA_KEYS = new Set([
-	'type',
-	'start',
-	'end',
-	'loc',
-	'range',
-	'comments',
-	'leadingComments',
-	'trailingComments',
-	'innerComments',
-])
 
 export type Lang = 'ts' | 'tsx' | 'js' | 'jsx'
 
@@ -135,19 +123,6 @@ export function parseStandaloneWithLang(
 	return parseSource(code, id, options).program ?? null
 }
 
-export function walkAst(value: unknown, visit: (node: AstNode) => void): void {
-	if (!value || typeof value !== 'object') return
-	if (Array.isArray(value)) {
-		for (const item of value) walkAst(item, visit)
-		return
-	}
-	const node = value as AstNode
-	if (typeof node.type === 'string') visit(node)
-	for (const [key, child] of Object.entries(node)) {
-		if (!AST_METADATA_KEYS.has(key) && child && typeof child === 'object') walkAst(child, visit)
-	}
-}
-
 export function readLiteralString(value: unknown): string | undefined {
 	if (!value || typeof value !== 'object') return undefined
 	const node = value as { type?: unknown; value?: unknown }
@@ -225,23 +200,23 @@ export type VisitorKeys = Readonly<Record<string, readonly string[]>>
 /** Walk one parsed tree. Ancestors belong to the traversal and are valid during callbacks. */
 export function visitAst(
 	node: EstreeNode,
-	visitorKeys: VisitorKeys,
+	keysByType: VisitorKeys,
 	ancestors: EstreeNode[],
 	enter: (node: EstreeNode) => void,
 	leave?: (node: EstreeNode) => void,
 ): void {
 	enter(node)
-	const keys = visitorKeys[node.type]
+	const keys = keysByType[node.type]
 	if (keys && keys.length > 0) {
 		ancestors.push(node)
 		for (const key of keys) {
 			const value = node[key]
 			if (Array.isArray(value)) {
 				for (const child of value) {
-					if (isNodeLike(child)) visitAst(child, visitorKeys, ancestors, enter, leave)
+					if (isNodeLike(child)) visitAst(child, keysByType, ancestors, enter, leave)
 				}
 			} else if (isNodeLike(value)) {
-				visitAst(value, visitorKeys, ancestors, enter, leave)
+				visitAst(value, keysByType, ancestors, enter, leave)
 			}
 		}
 		ancestors.pop()
@@ -249,24 +224,16 @@ export function visitAst(
 	leave?.(node)
 }
 
-/** Lightweight visitorKeys traversal when callers do not need ancestor stacks or leave hooks. */
-export function visitAstNodes(
-	node: EstreeNode,
-	visitorKeys: VisitorKeys,
-	enter: (node: EstreeNode) => void,
-): void {
+/** Follow OXC child fields only, without allocating ancestor stacks or visiting metadata. */
+export function walkAst(node: unknown, enter: (node: EstreeNode) => void): void {
+	if (!isNodeLike(node)) return
 	enter(node)
 	const keys = visitorKeys[node.type]
-	if (!keys || keys.length === 0) return
-	for (let i = 0; i < keys.length; i++) {
-		const value = node[keys[i]!]
+	if (!keys) return
+	for (const key of keys) {
+		const value = node[key]
 		if (Array.isArray(value)) {
-			for (let j = 0; j < value.length; j++) {
-				const child = value[j]
-				if (isNodeLike(child)) visitAstNodes(child, visitorKeys, enter)
-			}
-		} else if (isNodeLike(value)) {
-			visitAstNodes(value, visitorKeys, enter)
-		}
+			for (const child of value) walkAst(child, enter)
+		} else if (value) walkAst(value, enter)
 	}
 }
