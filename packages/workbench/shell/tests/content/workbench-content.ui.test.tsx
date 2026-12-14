@@ -386,9 +386,11 @@ describe('interactive Workbench Content', () => {
 
 		await click(button(fixture.container, 'Edit'))
 		const input = document.body.querySelector<HTMLInputElement>('input[name="title"]')!
+		expect(input).toBeInstanceOf(HTMLInputElement)
 		await change(input, 'temporary title')
 		expect(input.value).toBe('temporary title')
 		await click(button(document.body, '取消'))
+		expect(input.isConnected).toBe(false)
 
 		await click(button(fixture.container, 'Edit'))
 		expect(document.body.querySelector<HTMLInputElement>('input[name="title"]')?.value).toBe('')
@@ -877,7 +879,7 @@ async function renderInteractive(
 	const content = strict ? <StrictMode>{renderer}</StrictMode> : renderer
 	await act(async () => {
 		root.render(
-			<MantineProvider>
+			<MantineProvider env="test">
 				{withLocaleProvider ? <AppLocaleProvider>{content}</AppLocaleProvider> : content}
 			</MantineProvider>,
 		)
