@@ -1,3 +1,3 @@
-import { pluginConfig } from '../../scripts/vite-tasks'
+import { definePluxelPluginConfig } from '@pluxel/rolldown/workspace/starter'
 
-export default pluginConfig()
+export default definePluxelPluginConfig()

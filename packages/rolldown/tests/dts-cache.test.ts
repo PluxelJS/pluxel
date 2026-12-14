@@ -410,7 +410,8 @@ export class DecoratorMetadataPlugin extends BasePlugin {}
 `,
 		})
 
-		// Direct tsdown build via definePluxelPluginPack (without pluxel CLI wrapper) runs pluginPackage()
+		// Direct tsdown build via definePluxelPluginPack (without pluxel CLI wrapper) runs pluginPackage(),
+		// auto-skips DTS emission for private workspace packages without built type exports,
 		// and inherits emitDecoratorMetadata: true from tsconfig.json without redundant conflict warnings.
 		const inheritedConflicts: string[] = []
 		const inherited = await build({
@@ -418,7 +419,6 @@ export class DecoratorMetadataPlugin extends BasePlugin {}
 			cwd: fixture.path,
 			...definePluxelPluginPack({
 				entry: { index: 'src/index.ts' },
-				dts: false,
 				minify: false,
 				inputOptions: {
 					onLog(level, log, defaultHandler) {

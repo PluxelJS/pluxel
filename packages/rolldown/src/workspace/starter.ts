@@ -19,9 +19,9 @@ export const PLUXEL_TASK_UNTRACKED_ENV = [
 	'PNPM_CONFIG_WORKSPACE_DIR',
 ] as const
 
-const DEPENDENCY_BUILDS = [
+export const PLUXEL_DEPENDENCY_BUILDS: NonNullable<ViteTask['dependsOn']> = [
 	{ task: 'compile', from: ['dependencies', 'devDependencies', 'peerDependencies'] },
-] satisfies ViteTask['dependsOn']
+]
 
 /** Shared Oxlint baseline for Pluxel workspaces and standalone plugin packages. */
 export function definePluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}): OxlintConfig {
@@ -42,6 +42,7 @@ export function definePluxelOxlintConfig(overrides: Partial<OxlintConfig> = {}):
 	return {
 		...overrides,
 		env: { builtin: true, ...overrides.env },
+		options: { typeAware: true, typeCheck: true, ...overrides.options },
 		plugins: overrides.plugins ?? ['typescript', 'unicorn', 'import', 'promise', 'react', 'vitest'],
 		categories: {
 			correctness: 'error',
@@ -147,13 +148,12 @@ export type PluxelPluginTaskOptions = Readonly<{
 	buildOutput?: NonNullable<ViteTaskCache['output']>
 }>
 
-/** Standard Vite+ tasks (`compile`, `check-tests`, `check-types`) for a workspace package or plugin. */
-export function definePluxelPluginTasks(
+function buildWorkspaceMemberTasks(
 	options: PluxelPluginTaskOptions = {},
 ): Record<string, ViteTask> {
 	const buildOutput = options.buildOutput ?? ['dist/**', 'web/dist/**']
 	const i18nDeps: NonNullable<ViteTask['dependsOn']> = options.i18n ? ['prepare-i18n'] : []
-	const baseDeps: NonNullable<ViteTask['dependsOn']> = [...i18nDeps, ...DEPENDENCY_BUILDS]
+	const baseDeps: NonNullable<ViteTask['dependsOn']> = [...i18nDeps, ...PLUXEL_DEPENDENCY_BUILDS]
 	const testDeps: NonNullable<ViteTask['dependsOn']> = [
 		...baseDeps,
 		...(options.testDependsOnSelfCompile ? ['compile'] : []),
@@ -180,6 +180,193 @@ export function definePluxelPluginTasks(
 			command: 'tsc --noEmit --pretty false',
 			dependsOn: baseDeps,
 			cache: pluxelTaskCache(),
+		},
+	}
+}
+
+/**
+ * Native Vite+ config with an explicit Pluxel-owned namespace for workspace plugin members.
+ *
+ * Every top-level field (`pack`, `run`, `test`, `plugins`, …) retains native Vite+ semantics.
+ * Custom `run.tasks` entries merge on top of the standard Pluxel plugin tasks.
+ */
+export type PluxelPluginConfig = VitePlusConfig & {
+	pluxel?: PluxelPluginTaskOptions
+}
+
+/** Standard Vite+ configuration for a workspace plugin member (`plugins/*`). */
+export function definePluxelPluginConfig(config: PluxelPluginConfig = {}): VitePlusConfig {
+	const { pluxel = {}, run, ...overrides } = config
+	return {
+		...overrides,
+		run: {
+			...run,
+			tasks: {
+				...buildWorkspaceMemberTasks(pluxel),
+				...run?.tasks,
+			},
+		},
+	}
+}
+
+export type PluxelPackageTaskOptions = Omit<PluxelPluginTaskOptions, 'buildCommand'>
+
+/**
+ * Native Vite+ config with an explicit Pluxel-owned namespace for workspace library packages (`packages/*`).
+ *
+ * Uses `vp pack` for `compile` and caches `dist/**` by default while preserving native `pack`,
+ * `test`, and custom `run.tasks` overrides.
+ */
+export type PluxelPackageConfig = VitePlusConfig & {
+	pluxel?: PluxelPackageTaskOptions
+}
+
+/** Standard Vite+ configuration for a workspace library package (`packages/*`). */
+export function definePluxelPackageConfig(config: PluxelPackageConfig = {}): VitePlusConfig {
+	const { pluxel = {}, run, ...overrides } = config
+	return {
+		...overrides,
+		run: {
+			...run,
+			tasks: {
+				...buildWorkspaceMemberTasks({
+					buildOutput: ['dist/**'],
+					...pluxel,
+					buildCommand: 'vp pack',
+				}),
+				...run?.tasks,
+			},
+		},
+	}
+}
+
+/**
+ * Pluxel-owned task-graph options for application monorepo root `vite.config.ts`.
+ *
+ * Supplied under `definePluxelWorkspaceConfig({ pluxel: … })` and removed before Vite+
+ * receives the resolved config.
+ */
+export type PluxelWorkspaceToolchainOptions = Readonly<{
+	/** Workspace root directory (typically `import.meta.dirname`). */
+	root: string
+	/**
+	 * Primary host package name (for example `'@example/host'`).
+	 * Built by `workspace:build` and excluded from `verify:prep` so type-aware lint runs
+	 * in parallel with the full host bundle.
+	 */
+	host: string
+	/**
+	 * Additional `<pkg>#compile` tasks required by `workspace:build` beyond `<host>#compile`.
+	 */
+	extraBuildTasks?: readonly string[]
+	/**
+	 * Additional package names excluded from `verify:prep` beyond `host`.
+	 */
+	excludeFromPrep?: readonly string[]
+}>
+
+/**
+ * Native Vite+ root config with an explicit Pluxel-owned namespace for application monorepos.
+ *
+ * Every top-level field (`fmt`, `lint`, `run`, `staged`, …) retains native Vite+ semantics.
+ * Custom `run.tasks` entries merge on top of the standard single-pass workspace task graph.
+ */
+export type PluxelWorkspaceConfig = VitePlusConfig & {
+	pluxel: PluxelWorkspaceToolchainOptions
+}
+
+/**
+ * Standard root Vite+ configuration for a Pluxel application monorepo.
+ *
+ * Uses Plan B single-pass parallel verification:
+ * - `verify:prep` compiles non-host workspace packages/plugins (each plugin `compile` runs
+ *   `lintPluginPackage` under cache) and generates i18n artifacts;
+ * - `verify:checks` lints application packages and runs `vp fmt --check && vp lint --type-aware --type-check`
+ *   in parallel with `<host>#compile`;
+ * - `workspace:test` runs every member's `check-tests` directly against source without waiting on self `compile`.
+ */
+export async function definePluxelWorkspaceConfig(
+	config: PluxelWorkspaceConfig,
+): Promise<VitePlusConfig> {
+	const { pluxel, lint, run, ...overrides } = config
+	const root = pluxel?.root?.trim()
+	const host = pluxel?.host?.trim()
+	if (!root) throw new TypeError('[pluxel:workspace] `pluxel.root` must be a non-empty path')
+	if (!host)
+		throw new TypeError('[pluxel:workspace] `pluxel.host` must be a non-empty package name')
+
+	const prepExcluded = [host, ...(pluxel.excludeFromPrep ?? [])]
+	const [i18nTasks, prepCompileTasks, testTasks] = await Promise.all([
+		workspaceI18nTasks(root),
+		workspaceCompileTasks(root, { exclude: prepExcluded }),
+		workspaceTestTasks(root),
+	])
+	const hasGovernanceScript = existsSync(join(root, 'scripts', 'check-workspace-governance.mjs'))
+	const governanceCommand = hasGovernanceScript
+		? 'pluxel workspace doctor && node scripts/check-workspace-governance.mjs'
+		: 'pluxel workspace doctor'
+	const fixCommand = hasGovernanceScript
+		? 'pluxel lint --workspace --fix && vp check --fix && node scripts/check-workspace-governance.mjs'
+		: 'pluxel lint --workspace --fix && vp check --fix'
+
+	const lintConfig = lint ?? definePluxelOxlintConfig()
+	const defaultTasks: NonNullable<NonNullable<VitePlusConfig['run']>['tasks']> = {
+		'governance:check': {
+			command: governanceCommand,
+			cache: false,
+		},
+		'verify:lint-applications': {
+			command: 'pluxel lint --workspace --scope applications',
+			cache: false,
+		},
+		'verify:prep': {
+			command: [],
+			dependsOn: [...i18nTasks, ...prepCompileTasks],
+		},
+		'verify:checks': {
+			// Plugin packages already ran `lintPluginPackage` inside cached `compile`; only lint applications here.
+			command: 'vp fmt --check && vp lint --type-aware --type-check',
+			dependsOn: ['verify:prep', 'verify:lint-applications'],
+			cache: false,
+		},
+		'check-workspace': {
+			command: 'vp fmt --check && vp lint --type-aware --type-check',
+			dependsOn: ['governance:check', 'verify:prep', 'verify:lint-applications'],
+			cache: false,
+		},
+		'fix-workspace': {
+			command: fixCommand,
+			...(i18nTasks.length > 0 ? { dependsOn: i18nTasks } : {}),
+			cache: false,
+		},
+		'workspace:build': {
+			command: [],
+			dependsOn: [`${host}#compile`, ...(pluxel.extraBuildTasks ?? [])],
+		},
+		'workspace:test': {
+			command: [],
+			dependsOn: testTasks,
+		},
+		'workspace:verify': {
+			command: [],
+			cache: false,
+			dependsOn: ['governance:check', 'verify:checks', 'workspace:build', 'workspace:test'],
+		},
+	}
+
+	return {
+		...overrides,
+		lint: {
+			...lintConfig,
+			options: { typeAware: true, typeCheck: true, ...lintConfig.options },
+		},
+		run: {
+			...run,
+			cache: run?.cache ?? { scripts: false, tasks: true },
+			tasks: {
+				...defaultTasks,
+				...run?.tasks,
+			},
 		},
 	}
 }

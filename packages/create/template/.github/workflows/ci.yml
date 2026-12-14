@@ -56,6 +56,7 @@ jobs:
           path: |
             node_modules/.vite/task-cache
             plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
             host/.pluxel/plugin-artifacts
           key: ${{ runner.os }}-vp-task-v2-${{ hashFiles('pnpm-lock.yaml', '.ci/pluxel/pnpm-lock.yaml') }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
@@ -74,6 +75,7 @@ jobs:
           path: |
             node_modules/.vite/task-cache
             plugins/*/.pluxel/plugin-artifacts
+            plugins/*/*/.pluxel/plugin-artifacts
             host/.pluxel/plugin-artifacts
           key: ${{ steps.task-cache.outputs.cache-primary-key }}
 

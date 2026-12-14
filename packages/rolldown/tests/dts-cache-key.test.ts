@@ -25,7 +25,7 @@ function coreFixtureFiles(): Record<string, string> {
 }
 
 describe('pluxel plugin DTS cache key & bypass rules', () => {
-	it('distinguishes author type exports from control-only exports', () => {
+	it('distinguishes author built declaration exports from control-only and source-only exports', () => {
 		expect(
 			hasAuthorTypeExports({
 				exports: {
@@ -37,7 +37,34 @@ describe('pluxel plugin DTS cache key & bypass rules', () => {
 		expect(
 			hasAuthorTypeExports({
 				exports: {
+					'.': {
+						types: './src/index.ts',
+						'@pluxel/hmr': './src/index.ts',
+						default: './dist/index.mjs',
+					},
+				},
+			}),
+		).toBe(false)
+		expect(
+			hasAuthorTypeExports({
+				exports: {
 					'.': { types: './dist/index.d.mts', default: './dist/index.mjs' },
+				},
+			}),
+		).toBe(true)
+		expect(
+			hasAuthorTypeExports({
+				exports: {
+					'.': {
+						types: './src/index.ts',
+						'@pluxel/hmr': './src/index.ts',
+						default: './dist/index.mjs',
+					},
+				},
+				publishConfig: {
+					exports: {
+						'.': { types: './dist/index.d.mts', default: './dist/index.mjs' },
+					},
 				},
 			}),
 		).toBe(true)

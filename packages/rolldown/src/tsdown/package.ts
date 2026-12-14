@@ -132,13 +132,8 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 				if (pkgRaw !== undefined) {
 					try {
 						const pkg = JSON.parse(pkgRaw) as unknown
-						if (
-							pkg &&
-							typeof pkg === 'object' &&
-							!Array.isArray(pkg) &&
-							!hasAuthorTypeExports(pkg as Record<string, unknown>)
-						) {
-							config.dts = false
+						if (pkg && typeof pkg === 'object' && !Array.isArray(pkg)) {
+							config.dts = hasAuthorTypeExports(pkg as Record<string, unknown>)
 						}
 					} catch {
 						// Let preflight report malformed package.json.
@@ -199,11 +194,17 @@ export function pluginPackage(options: PluginPackageOptions = {}): TsdownPlugin 
 	return plugin
 }
 
+const SOURCE_TYPESCRIPT_PATH = /(?<!\.d)\.[cm]?tsx?$/
+
+function hasBuiltTypePath(value: unknown): boolean {
+	return typeof value === 'string' && value.length > 0 && !SOURCE_TYPESCRIPT_PATH.test(value)
+}
+
 function hasTypesCondition(value: unknown): boolean {
 	if (!value || typeof value !== 'object') return false
 	if (Array.isArray(value)) return value.some(hasTypesCondition)
 	for (const [key, entry] of Object.entries(value)) {
-		if (key === 'types' && entry) return true
+		if (key === 'types' && (hasBuiltTypePath(entry) || hasTypesCondition(entry))) return true
 		if (hasTypesCondition(entry)) return true
 	}
 	return false
@@ -219,10 +220,10 @@ function hasAuthorExportsTypes(exportsField: unknown): boolean {
 	return hasTypesCondition(exportsField)
 }
 
-/** Whether `package.json` declares non-`./control` type exports that warrant implicit DTS emission. */
+/** Whether `package.json` declares non-`./control` built declaration exports that warrant implicit DTS emission. */
 export function hasAuthorTypeExports(pkg: Record<string, unknown>): boolean {
-	if (typeof pkg.types === 'string' && pkg.types.length > 0) return true
-	if (typeof pkg.typings === 'string' && pkg.typings.length > 0) return true
+	if (hasBuiltTypePath(pkg.types)) return true
+	if (hasBuiltTypePath(pkg.typings)) return true
 	if (hasAuthorExportsTypes(pkg.exports)) return true
 	const publishConfig = pkg.publishConfig
 	if (publishConfig && typeof publishConfig === 'object' && !Array.isArray(publishConfig)) {

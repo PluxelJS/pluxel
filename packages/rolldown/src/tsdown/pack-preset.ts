@@ -30,10 +30,9 @@ function hasExplicitPackagePlugin(plugins: TsdownPluginOption | undefined): bool
  *
  * Preserves all native `vite-plus/pack` fields, attaches `pluginPackage()` automatically
  * (so both `pluxel build` and direct `vp pack` run full Pluxel lowering, target checks,
- * control generation, and DTS caching), emits external `.d.mts` declarations by default,
- * and disables `.map` emission because published plugin tarballs exclude source maps.
- *
- * Private workspace-only plugins that expose source types directly should pass `dts: false`.
+ * control generation, and DTS caching), derives `dts` from `package.json` built type
+ * exports unless explicitly overridden, and disables `.map` emission because published
+ * plugin tarballs exclude source maps.
  */
 export function definePluxelPluginPack(config: PluxelPluginPackConfig = {}): UserConfig {
 	const { pluxel, plugins, ...overrides } = config
@@ -50,7 +49,6 @@ export function definePluxelPluginPack(config: PluxelPluginPackConfig = {}): Use
 			: [plugins, pluginPackage(pluxel)]
 	return {
 		tsconfig: './tsconfig.json',
-		dts: true,
 		format: ['esm'],
 		sourcemap: false,
 		clean: true,

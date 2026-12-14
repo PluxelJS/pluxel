@@ -9,7 +9,7 @@ const webRoot = fileURLToPath(new URL('./web', import.meta.url))
 const webEntry = fileURLToPath(new URL('./web/index.html', import.meta.url))
 const entry = fileURLToPath(new URL('./src/app.ts', import.meta.url))
 
-import { buildTask, checkCache } from '../scripts/vite-tasks'
+import { PLUXEL_DEPENDENCY_BUILDS, pluxelTaskCache } from '@pluxel/rolldown/workspace/starter'
 
 export default defineConfig(() => {
 	const environment = resolveHostEnv({ ...process.env })
@@ -17,20 +17,25 @@ export default defineConfig(() => {
 		pack: packConfig,
 		run: {
 			tasks: {
-				'check-types': { command: 'tsc --noEmit --pretty false', cache: checkCache },
+				'check-types': {
+					command: 'tsc --noEmit --pretty false',
+					dependsOn: PLUXEL_DEPENDENCY_BUILDS,
+					cache: pluxelTaskCache(),
+				},
 				'compile-web': {
-					...buildTask('vp build --config vite.config.ts'),
-					cache: { ...checkCache, output: ['web/dist/**'] },
+					command: 'vp build --config vite.config.ts',
+					dependsOn: PLUXEL_DEPENDENCY_BUILDS,
+					cache: pluxelTaskCache({ output: ['web/dist/**'] }),
 				},
 				'compile-server': {
 					command: 'vp pack',
 					dependsOn: ['compile-web'],
-					cache: { ...checkCache, output: ['dist/**', '!dist/pluxel-distribution.json'] },
+					cache: pluxelTaskCache({ output: ['dist/**', '!dist/pluxel-distribution.json'] }),
 				},
 				compile: {
 					command: 'pluxel distribution create ./dist',
 					dependsOn: ['compile-server'],
-					cache: { ...checkCache, output: ['dist/pluxel-distribution.json'] },
+					cache: pluxelTaskCache({ output: ['dist/pluxel-distribution.json'] }),
 				},
 			},
 		},
