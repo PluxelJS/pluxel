@@ -1017,7 +1017,7 @@
 		"modeAll": "全部",
 		"modeRequired": "必须依赖",
 		"modeOptional": "可选集成",
-		"onlyProblems": "仅高亮异常",
+		"onlyProblems": "异常及相邻节点",
 		"loading": "加载依赖图…",
 		"unavailableTitle": "依赖图不可用",
 		"unavailableFallback": "Runtime 没有返回可用的依赖图 snapshot。",

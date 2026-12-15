@@ -5,11 +5,12 @@ import { MantineProvider } from '@mantine/core'
 import type { PluginNodeAddress } from '@pluxel/core'
 import type { VaultAdminState } from '@pluxel/core/vault'
 import type {
+	ConfigPresentationResult,
 	ConfigResultOk,
 	RuntimeManagementClient,
 	RuntimeSecurityClient,
 } from '@pluxel/services/management/client'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import * as v from 'valibot'
@@ -47,6 +48,26 @@ afterEach(async () => {
 	vi.restoreAllMocks()
 	vi.unstubAllGlobals()
 })
+
+function mountConfig(config: Partial<RuntimeManagementClient['config']> = {}) {
+	const client = { config } as RuntimeManagementClient
+	const container = document.body.appendChild(document.createElement('div'))
+	const root = createRoot(container)
+	mounted.push(root)
+	return {
+		container,
+		render: (content: ReactNode) =>
+			act(async () => {
+				root.render(
+					<RuntimeManagementClientProvider client={client}>
+						<ManagementQueryProvider>
+							<MantineProvider env="test">{content}</MantineProvider>
+						</ManagementQueryProvider>
+					</RuntimeManagementClientProvider>,
+				)
+			}),
+	}
+}
 
 describe('plugin config queries', () => {
 	const follow = vi.fn(async () => ({ [Symbol.dispose]: vi.fn() }))
@@ -93,6 +114,112 @@ describe('plugin config queries', () => {
 		},
 	)
 
+	it.each(['newer read', 'confirmed write', 'read failure'])(
+		'reconciles a read completed before a delayed acknowledgement exactly once (%s)',
+		async (outcome) => {
+			const client = createManagementQueryClient()
+			const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
+			const ack = Promise.withResolvers<ConfigResultOk>()
+			const check = Promise.withResolvers<ConfigResultOk>()
+			const receipt = savedConfig({ value: 'mine' })
+			const observed = configSnapshot({ value: 'external' }, { managedRevision: 'another' })
+			const get = vi
+				.fn<() => Promise<ConfigResultOk>>()
+				.mockResolvedValueOnce(configSnapshot({ value: 'initial' }))
+				.mockResolvedValueOnce(observed)
+				.mockReturnValueOnce(check.promise)
+			const read = () => client.fetchQuery({ queryKey, queryFn: get, staleTime: 0 })
+			await read()
+			const request = vi.fn(() => ack.promise)
+			const write = writePluginConfig(client, firstOwner, request)
+			await read()
+			ack.resolve(receipt)
+			await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(3), { interval: 5 })
+			expect(client.getQueryData(queryKey)).toEqual(observed)
+			if (outcome === 'read failure') check.reject(new Error('Cannot confirm current revision'))
+			else check.resolve(outcome === 'confirmed write' ? receipt : observed)
+			expect(await write).toBe(receipt)
+			expect(client.getQueryState(queryKey)).toMatchObject({
+				data: outcome === 'confirmed write' ? receipt : observed,
+				status: outcome === 'read failure' ? 'error' : 'success',
+			})
+			expect(request).toHaveBeenCalledOnce()
+			expect(get).toHaveBeenCalledTimes(3)
+			client.clear()
+		},
+	)
+
+	it('does not repeat matching reads or interrupt a different owner', async () => {
+		const client = createManagementQueryClient()
+		const first = managementQueryKeys.pluginSavedConfig(firstOwner)
+		const second = managementQueryKeys.pluginSavedConfig(secondOwner)
+		const ack = Promise.withResolvers<ConfigResultOk>()
+		const other = Promise.withResolvers<ConfigResultOk>()
+		const receipt = savedConfig({ value: 'mine' })
+		const matching = vi.fn(async () =>
+			configSnapshot(receipt.managedInput, {
+				managedRevision: receipt.managedRevision,
+			}),
+		)
+		const write = writePluginConfig(client, firstOwner, () => ack.promise)
+		const pending = client.fetchQuery({ queryKey: second, queryFn: () => other.promise })
+		await client.fetchQuery({ queryKey: first, queryFn: matching })
+		ack.resolve(receipt)
+		expect(await write).toBe(receipt)
+		expect(client.getQueryData(first)).toEqual(receipt)
+		expect(matching).toHaveBeenCalledOnce()
+		other.resolve(configSnapshot({ value: 'other' }))
+		expect(await pending).toEqual(client.getQueryData(second))
+		client.clear()
+	})
+
+	it('rechecks an in-flight read started during the write and fences its late result', async () => {
+		const client = createManagementQueryClient()
+		const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
+		const ack = Promise.withResolvers<ConfigResultOk>()
+		const late = Promise.withResolvers<ConfigResultOk>()
+		const external = configSnapshot({ value: 'external' }, { managedRevision: 'external' })
+		const get = vi
+			.fn<() => Promise<ConfigResultOk>>()
+			.mockReturnValueOnce(late.promise)
+			.mockResolvedValueOnce(external)
+		const write = writePluginConfig(client, firstOwner, () => ack.promise)
+		const read = client.fetchQuery({ queryKey, queryFn: get }).catch(() => undefined)
+		const receipt = savedConfig({ value: 'mine' })
+		ack.resolve(receipt)
+		expect(await write).toBe(receipt)
+		late.resolve(configSnapshot({ value: 'outdated' }))
+		await read
+		expect(get).toHaveBeenCalledTimes(2)
+		expect(client.getQueryData(queryKey)).toEqual(external)
+		client.clear()
+	})
+
+	it('preserves a newer adoption failure even when the revisions did not change', async () => {
+		const client = createManagementQueryClient()
+		const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
+		const failure = (message: string) =>
+			configSnapshot(
+				{},
+				{
+					application: 'saved-not-applied',
+					appliedRevision: null,
+					applyFailure: { code: 'listener_failed', message },
+				},
+			)
+		client.setQueryData(queryKey, failure('initial'))
+		const ack = Promise.withResolvers<ConfigResultOk>()
+		const write = writePluginConfig(client, firstOwner, () => ack.promise)
+		const get = vi.fn(async () => failure('external'))
+		await client.fetchQuery({ queryKey, queryFn: get, staleTime: 0 })
+		const receipt = failure('my attempt')
+		ack.resolve(receipt)
+		expect(await write).toBe(receipt)
+		expect(get).toHaveBeenCalledTimes(2)
+		expect(client.getQueryData(queryKey)).toEqual(failure('external'))
+		client.clear()
+	})
+
 	it('rereads uncertain writes without replacing the original transport failure', async () => {
 		const client = createManagementQueryClient()
 		const queryKey = managementQueryKeys.pluginSavedConfig(firstOwner)
@@ -109,6 +236,25 @@ describe('plugin config queries', () => {
 		client.clear()
 	})
 
+	function configReaders(config: Pick<RuntimeManagementClient['config'], 'presentation' | 'get'>) {
+		const { render } = mountConfig({ ...config, follow })
+		const states: PluginConfigState[] = []
+		let cache: QueryClient
+		function Reader({ owner, slot }: { owner: PluginNodeAddress; slot: number }) {
+			cache = useQueryClient()
+			states[slot] = usePluginConfig(owner)
+			return null
+		}
+		return {
+			get cache() {
+				return cache
+			},
+			states,
+			show: (...owners: PluginNodeAddress[]) =>
+				render(owners.map((owner, slot) => <Reader key={slot} owner={owner} slot={slot} />)),
+		}
+	}
+
 	it('treats a Plugin without a config schema as an empty config state', async () => {
 		const presentation = vi.fn().mockResolvedValue({
 			ok: false,
@@ -121,39 +267,10 @@ describe('plugin config queries', () => {
 			state: 'unchanged',
 			message: 'No config schema is registered for this Plugin node.',
 		})
-		const client = { config: { presentation, get, follow } } as unknown as RuntimeManagementClient
-		const queryClient = createManagementQueryClient()
-		let latest: PluginConfigState | undefined
-
-		function Probe() {
-			latest = usePluginConfig(firstOwner)
-			return null
-		}
-
-		const root = createRoot(document.body.appendChild(document.createElement('div')))
-		mounted.push(root)
-		await act(async () => {
-			root.render(
-				<RuntimeManagementClientProvider client={client}>
-					<QueryClientProvider client={queryClient}>
-						<Probe />
-					</QueryClientProvider>
-				</RuntimeManagementClientProvider>,
-			)
-			await Promise.resolve()
-		})
-		await act(async () => {
-			await vi.waitFor(
-				() =>
-					expect(latest?.data).toMatchObject({
-						sections: [],
-						snapshot: null,
-					}),
-				{ interval: 5 },
-			)
-		})
-
-		expect(latest?.error).toBeUndefined()
+		const view = configReaders({ presentation, get })
+		await view.show(firstOwner)
+		await vi.waitFor(() => expect(view.states[0]?.data).toEqual({ sections: [], snapshot: null }))
+		expect(view.states[0]?.error).toBeUndefined()
 		expect(presentation).toHaveBeenCalledOnce()
 		expect(get).toHaveBeenCalledOnce()
 	})
@@ -166,109 +283,60 @@ describe('plugin config queries', () => {
 				plan: { version: 3, sections: [] },
 			})
 		const get = vi.fn().mockResolvedValue(configSnapshot({ enabled: true }))
-		const client = { config: { presentation, get, follow } } as unknown as RuntimeManagementClient
-		const queryClient = createManagementQueryClient()
-		const states: PluginConfigState[] = []
-
-		function Probe() {
-			states.push(usePluginConfig(firstOwner))
-			return null
-		}
-
-		const root = createRoot(document.body.appendChild(document.createElement('div')))
-		mounted.push(root)
-		await act(async () => {
-			root.render(
-				<RuntimeManagementClientProvider client={client}>
-					<QueryClientProvider client={queryClient}>
-						<Probe />
-						<Probe />
-					</QueryClientProvider>
-				</RuntimeManagementClientProvider>,
-			)
-			await Promise.resolve()
-		})
-		await act(async () => {
-			await vi.waitFor(() => expect(states.at(-1)?.data).toBeDefined(), { interval: 5 })
-		})
-
+		const view = configReaders({ presentation, get })
+		await view.show(firstOwner, firstOwner)
+		const values = () => view.states.map((state) => state.data?.snapshot?.managedInput)
+		await vi.waitFor(() => expect(values()).toEqual([{ enabled: true }, { enabled: true }]))
 		expect(presentation).toHaveBeenCalledOnce()
 		expect(get).toHaveBeenCalledOnce()
 		await act(async () => {
-			await writePluginConfig(queryClient, firstOwner, async () => savedConfig({ enabled: false }))
-			await vi.waitFor(
-				() => expect(states.at(-1)?.data?.snapshot?.managedInput).toEqual({ enabled: false }),
-				{ interval: 5 },
-			)
+			await writePluginConfig(view.cache, firstOwner, async () => savedConfig({ enabled: false }))
 		})
+		await vi.waitFor(() => expect(values()).toEqual([{ enabled: false }, { enabled: false }]))
 	})
 
-	it('does not display the previous owner while a new owner is loading', async () => {
-		let releaseSecond!: (value: ConfigResultOk) => void
-		const secondConfig = new Promise<ConfigResultOk>((resolve) => {
-			releaseSecond = resolve
-		})
-		const client = {
-			config: {
-				follow,
-				presentation: vi.fn<RuntimeManagementClient['config']['presentation']>().mockResolvedValue({
-					ok: true,
-					plan: { version: 3, sections: [] },
-				}),
+	it.each(['owner', 'session'])(
+		'waits for both configuration and presentation in a new %s',
+		async (boundary) => {
+			const secondConfig = Promise.withResolvers<ConfigResultOk>()
+			const secondPlan = Promise.withResolvers<ConfigPresentationResult>()
+			const config = {
+				presentation: vi
+					.fn<RuntimeManagementClient['config']['presentation']>()
+					.mockResolvedValueOnce({ ok: true, plan: { version: 3, sections: [] } })
+					.mockReturnValueOnce(secondPlan.promise),
 				get: vi
-					.fn()
+					.fn<RuntimeManagementClient['config']['get']>()
 					.mockResolvedValueOnce(configSnapshot({ owner: 'first' }))
-					.mockReturnValueOnce(secondConfig),
-			},
-		} as unknown as RuntimeManagementClient
-		const queryClient = createManagementQueryClient()
-		let latest: PluginConfigState | undefined
-
-		function Probe({ current }: { current: PluginNodeAddress }) {
-			latest = usePluginConfig(current)
-			return null
-		}
-
-		const root = createRoot(document.body.appendChild(document.createElement('div')))
-		mounted.push(root)
-		await act(async () => {
-			root.render(
-				<RuntimeManagementClientProvider client={client}>
-					<QueryClientProvider client={queryClient}>
-						<Probe current={firstOwner} />
-					</QueryClientProvider>
-				</RuntimeManagementClientProvider>,
+					.mockReturnValueOnce(secondConfig.promise),
+			}
+			const first = configReaders(config)
+			await first.show(firstOwner)
+			await vi.waitFor(() =>
+				expect(first.states[0]?.data?.snapshot?.managedInput).toEqual({ owner: 'first' }),
 			)
-			await Promise.resolve()
-		})
-		await act(async () => {
-			await vi.waitFor(
-				() => expect(latest?.data?.snapshot?.managedInput).toEqual({ owner: 'first' }),
-				{ interval: 5 },
-			)
-		})
 
-		await act(async () => {
-			root.render(
-				<RuntimeManagementClientProvider client={client}>
-					<QueryClientProvider client={queryClient}>
-						<Probe current={secondOwner} />
-					</QueryClientProvider>
-				</RuntimeManagementClientProvider>,
+			const next = boundary === 'session' ? configReaders(config) : first
+			const owner = boundary === 'session' ? firstOwner : secondOwner
+			await next.show(owner)
+			expect(next.states[0]?.loading).toBe(true)
+			expect(next.states[0]?.data).toBeUndefined()
+			await act(async () => {
+				secondConfig.resolve(configSnapshot({ owner: 'second' }))
+				await vi.waitFor(() =>
+					expect(
+						next.cache.getQueryData(managementQueryKeys.pluginSavedConfig(owner)),
+					).toBeDefined(),
+				)
+			})
+			expect(next.states[0]?.loading).toBe(true)
+			expect(next.states[0]?.data).toBeUndefined()
+			await act(async () => secondPlan.resolve({ ok: true, plan: { version: 3, sections: [] } }))
+			await vi.waitFor(() =>
+				expect(next.states[0]?.data?.snapshot?.managedInput).toEqual({ owner: 'second' }),
 			)
-			await Promise.resolve()
-		})
-		expect(latest?.loading).toBe(true)
-		expect(latest?.data).toBeUndefined()
-
-		await act(async () => {
-			releaseSecond(configSnapshot({ owner: 'second' }))
-			await vi.waitFor(
-				() => expect(latest?.data?.snapshot?.managedInput).toEqual({ owner: 'second' }),
-				{ interval: 5 },
-			)
-		})
-	})
+		},
+	)
 })
 
 describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX', () => {
@@ -281,26 +349,6 @@ describe('Plugin config multi-section, horizontal TOC, and YAML diagnostics UX',
 	}
 
 	beforeEach(prepareNativeWorkbenchDom)
-
-	function mountConfig(config: Partial<RuntimeManagementClient['config']> = {}) {
-		const client = { config } as RuntimeManagementClient
-		const container = document.body.appendChild(document.createElement('div'))
-		const root = createRoot(container)
-		mounted.push(root)
-		return {
-			container,
-			render: (content: ReactNode) =>
-				act(async () => {
-					root.render(
-						<RuntimeManagementClientProvider client={client}>
-							<ManagementQueryProvider>
-								<MantineProvider env="test">{content}</MantineProvider>
-							</ManagementQueryProvider>
-						</RuntimeManagementClientProvider>,
-					)
-				}),
-		}
-	}
 
 	it('renders nested Part sections in both rail tree and strip, and switches sections via cross-section TOC search', async () => {
 		const sections = [

@@ -51,7 +51,7 @@ type ConfigFormProps = {
 	owner: PluginNodeAddress
 	displayName: string
 	snapshot: PluginConfigSnapshot
-	readFailed?: boolean
+	readBlocked?: boolean
 	active?: boolean
 	onDirtyChange?: (dirty: boolean) => void
 	sections: readonly PluginConfigSection[]
@@ -78,7 +78,7 @@ function ConfigFormInstance({
 	owner,
 	displayName,
 	snapshot,
-	readFailed = false,
+	readBlocked = false,
 	active = true,
 	onDirtyChange,
 	sections,
@@ -88,7 +88,7 @@ function ConfigFormInstance({
 	const opts = { locale }
 	const management = useRuntimeManagementClient()
 	const readOnly = snapshot.readonly
-	const canWrite = !readOnly && !readFailed
+	const canWrite = !readOnly && !readBlocked
 	const hasSecrets = sections.some(({ fields }) =>
 		fields.some((field) => fieldContains(field, (node) => node.kind === 'secret')),
 	)
@@ -566,7 +566,7 @@ function ConfigFormInstance({
 						<Button
 							size="xs"
 							variant="default"
-							disabled={readFailed || !newerRevision || saving}
+							disabled={readBlocked || !newerRevision || saving}
 							onClick={() => {
 								clearValidation()
 								for (const bridge of Object.values(forms.get())) bridge.reset()

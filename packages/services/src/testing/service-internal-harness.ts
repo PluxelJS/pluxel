@@ -97,18 +97,6 @@ export interface ServiceInternalTestHarness extends AsyncDisposable {
 	dispose(): Promise<void>
 }
 
-function assertCoreCommit(
-	result: Awaited<ReturnType<ReturnType<PluginService['beginUpdate']>['commit']>>,
-	pluginService: PluginService,
-): CommitSummary {
-	if (result.ok === false) {
-		throw result.err instanceof Error ? result.err : new Error(String(result.err))
-	}
-	const summary = pluginService.lastCommit
-	if (!summary) throw new Error('Service internal test Core commit omitted CommitSummary')
-	return summary
-}
-
 function assertCommitStarted(summary: CommitSummary): void {
 	const failed = collectPluginLifecycleNotStarted(summary.lifecycleReport).map(
 		(plugin) => plugin.definition.exportName,
@@ -280,15 +268,18 @@ export async function createServiceInternalTestHarness(
 				throw new PluginGraphRejectedError(report.reconciliation)
 			}
 
-			const summary =
-				report.core.status === 'committed'
-					? report.core.summary
-					: assertCoreCommit(
-							await pluginService
-								.beginUpdate({ reason: 'service_internal_test_lifecycle_retry' })
-								.commit(),
-							pluginService,
-						)
+			let summary: CommitSummary
+			if (report.core.status === 'committed') summary = report.core.summary
+			else {
+				const result = await pluginService
+					.beginUpdate({ reason: 'service_internal_test_lifecycle_retry' })
+					.commit()
+				if (result.ok === false)
+					throw result.err instanceof Error
+						? result.err
+						: new Error(String(result.err), { cause: result.err })
+				summary = result.val
+			}
 			if (!allowFailure) assertCommitStarted(summary)
 			return summary
 		})

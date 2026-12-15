@@ -364,8 +364,10 @@ async function createPreparedHost(
 					for (const node of nodes) update.dematerializeNode(node, { cascadeDependents: false })
 					const result = await update.commit()
 					if (result.ok === false) failures.push(result.err)
-					for (const issue of registry.lastCommit?.lifecycleReport.issues ?? [])
-						failures.push(issue.error ?? new Error(issue.message))
+					else {
+						for (const issue of result.val.lifecycleReport.issues)
+							failures.push(issue.error ?? new Error(issue.message))
+					}
 				}
 			} catch (error) {
 				failures.push(error)

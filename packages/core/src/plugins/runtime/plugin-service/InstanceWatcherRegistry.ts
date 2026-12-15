@@ -14,7 +14,7 @@ export class InstanceWatcherRegistry {
 
 	public constructor(
 		private readonly resolveGraphKey: (
-			graph: PluginGraph | undefined,
+			graph: PluginGraph,
 			id: PluginNodeAddress | PluginNodeSlot | PluginToken,
 		) => PluginNodeSlot | undefined,
 		private readonly getRunningRuntimeInstance: (
@@ -24,30 +24,15 @@ export class InstanceWatcherRegistry {
 	) {}
 
 	public watch(
-		graph: PluginGraph | undefined,
-		id: PluginNodeAddress,
-		cb: (instance: BasePlugin | undefined) => void,
-	): () => void
-	public watch<T extends PluginToken>(
-		graph: PluginGraph | undefined,
-		id: T,
-		cb: (instance: InstanceType<T> | undefined) => void,
-	): () => void
-	public watch(
-		graph: PluginGraph | undefined,
-		id: PluginNodeSlot,
-		cb: (instance: BasePlugin | undefined) => void,
-	): () => void
-	public watch(
-		graph: PluginGraph | undefined,
-		id: PluginNodeAddress | PluginNodeSlot | PluginToken,
-		cb: (instance: BasePlugin | undefined) => void,
+		graph: PluginGraph,
+		id: InstanceWatcher['id'],
+		cb: InstanceWatcher['callback'],
 	): () => void {
 		const resolved = this.resolveGraphKey(graph, id)
 		const entry: InstanceWatcher = {
 			id,
 			lastInstance: this.getRunningRuntimeInstance(resolved),
-			callback: cb as unknown as (instance: BasePlugin | undefined) => void,
+			callback: cb,
 		}
 		this.watchers.add(entry)
 

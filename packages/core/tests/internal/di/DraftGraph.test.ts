@@ -96,7 +96,12 @@ it('rejects an incremental token collision and keeps the committed resolution', 
 	build(draft).commit()
 
 	draft.put({ key: 'service', create })
-	expect(draft.build()).toMatchObject({ ok: false, err: { issues: [{ kind: 'token_conflict' }] } })
+	const conflict = draft.build()
+	if (conflict.ok) throw new Error('Expected a token conflict')
+	expect(conflict.err.issues).toMatchObject([{ kind: 'token_conflict' }])
+	expect(conflict.err.format((key) => `@${String(key)}`)).toBe(
+		'[token_conflict] @service | owners: @provider, @service',
+	)
 	expect(draft.graph.resolve('service')).toBe('provider')
 })
 
@@ -156,4 +161,78 @@ it('validates deep graphs and reports a cycle without exhausting the JavaScript 
 	if (cycle.ok === true) throw new Error('Expected a cycle through the entire graph')
 	const issue = cycle.err.issues.find((candidate) => candidate.kind === 'circular_dependency')
 	expect(issue?.chain).toHaveLength(keys.length + 1)
+})
+
+it('moves a shared token without duplicating reverse edges or rewriting retained snapshots', () => {
+	const draft = new DraftGraph()
+	const consumers = Array.from({ length: 130 }, () => Symbol())
+	draft.put({ key: 'left', tokens: ['a', 'b'], create })
+	draft.put({ key: 'right', create })
+	for (const key of consumers)
+		draft.put({ key, deps: ['a', 'b'], optionalDeps: ['a', 'b'], create })
+	const before = build(draft).commit()
+	const left = before.slotOf('left')!
+	const right = before.slotOf('right')!
+	const slots = consumers.map((key) => before.slotOf(key)!)
+
+	draft.put({ key: 'right', tokens: ['b'], create })
+	expect(draft.build().ok).toBe(false)
+	draft.put({ key: 'left', tokens: ['a'], create })
+	const after = build(draft).commit()
+	expect(before.depSlotsOf(slots[0]!)).toEqual([left, left])
+	expect(before.optionalDepSlotsOf(slots[0]!)).toEqual([left])
+	expect(after.depSlotsOf(slots[0]!)).toEqual([left, right])
+	expect(after.optionalDepSlotsOf(slots[0]!)).toEqual([left, right])
+	expect(before.dependentSlotsOf(left)).toEqual(slots)
+	expect(before.dependentSlotsOf(right)).toEqual([])
+	expect(before.optionalDependentSlotsOf(right)).toEqual([])
+	expect(after.dependentSlotsOf(left)).toEqual(slots)
+	expect(after.dependentSlotsOf(right)).toEqual(slots)
+	expect(after.optionalDependentSlotsOf(right)).toEqual(slots)
+})
+
+it('preserves a reverted binding when an older prepared edit is published', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'a', create })
+	draft.put({ key: 'b', create })
+	const original = { key: 'consumer', deps: ['a'], create }
+	draft.put(original)
+	build(draft).commit()
+	draft.put({ ...original, deps: ['b'] })
+	const prepared = build(draft)
+	draft.put(original)
+	expect(prepared.commit().hasRequiredDependency('consumer', 'b')).toBe(true)
+	const next = build(draft)
+	expect(next.delta.replaced).toEqual(['consumer'])
+	expect(next.commit().hasRequiredDependency('consumer', 'a')).toBe(true)
+	expect(draft.hasPendingChanges()).toBe(false)
+})
+
+it('keeps both constructor positions but visits one provider when checking cycles', () => {
+	const draft = new DraftGraph()
+	draft.put({ key: 'consumer', deps: ['api', 'provider'], create })
+	draft.put({ key: 'provider', tokens: ['api'], create })
+	const graph = build(draft).commit()
+	const provider = graph.slotOf('provider')!
+	const consumer = graph.slotOf('consumer')!
+	expect(graph.depSlotsOf(consumer)).toEqual([provider, provider])
+	expect(graph.orderDepSlotsOf(consumer)).toEqual([provider])
+
+	draft.put({ key: 'provider', tokens: ['api'], deps: ['consumer'], create })
+	const result = draft.build()
+	if (result.ok) throw new Error('Expected a dependency cycle')
+	expect(result.err.issues.map((issue) => issue.kind)).toEqual(['circular_dependency'])
+})
+
+it('drops cancelled edits without publishing a different graph', () => {
+	const draft = new DraftGraph()
+	const provider = { key: 'provider', create }
+	draft.put(provider)
+	const committed = build(draft).commit()
+	draft.remove(provider.key)
+	draft.put(provider)
+	draft.put({ key: 'temporary', create })
+	draft.remove('temporary')
+	expect(draft.hasPendingChanges()).toBe(false)
+	expect(build(draft).commit()).toBe(committed)
 })

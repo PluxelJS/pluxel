@@ -1,7 +1,6 @@
 import type { PluginNodeSlot } from '../identity'
 import type { PluginGraph, PluginGraphDelta } from '../PluginDefinitions'
 import type { PluginLifecycleReport } from './LifecycleReport'
-import type { RuntimeUpdateCommitMeta, RuntimeUpdateReason } from './RuntimeUpdateTransaction'
 
 export type PluginReplacement = { readonly from: PluginNodeSlot; readonly to: PluginNodeSlot }
 
@@ -20,7 +19,7 @@ export type PluginCommitChanges = {
 }
 
 export type RuntimeUpdateCommitSummary = {
-	readonly reason?: RuntimeUpdateReason
+	readonly reason?: string
 }
 
 export interface CommitSummary {
@@ -35,8 +34,6 @@ export type CommitExecutionPlan = {
 	readonly removed: readonly PluginNodeSlot[]
 	readonly toStop: Set<PluginNodeSlot>
 	readonly toStart: Set<PluginNodeSlot>
-	readonly toStopSlots: Set<number>
-	readonly toStartSlots: Set<number>
 }
 
 export const EMPTY_PLUGIN_COMMIT_CHANGES: PluginCommitChanges = Object.freeze({
@@ -51,7 +48,7 @@ export function createCommitExecutionPlan(args: {
 	oldGraph: PluginGraph
 	graph: PluginGraph
 	delta: PluginGraphDelta
-	restartRequested: Set<PluginNodeSlot>
+	restartRequested: ReadonlySet<PluginNodeSlot>
 	pendingStart: Iterable<PluginNodeSlot>
 }): CommitExecutionPlan {
 	const { oldGraph, graph, delta, restartRequested, pendingStart } = args
@@ -63,6 +60,10 @@ export function createCommitExecutionPlan(args: {
 		toStart.add(node)
 	}
 	for (const node of added) toStart.add(node)
+	for (const node of restartRequested) {
+		if (oldGraph.has(node)) toStop.add(node)
+		if (graph.has(node)) toStart.add(node)
+	}
 	// Compare actual constructor inputs once, after all override and token edits. Graph slots
 	// are stable across these snapshots, including distinct forks of one definition.
 	for (const node of delta.affected) {
@@ -72,12 +73,9 @@ export function createCommitExecutionPlan(args: {
 		const previous = oldGraph.depSlotsOf(before)
 		const next = graph.depSlotsOf(after)
 		if (previous.length !== next.length || previous.some((slot, index) => slot !== next[index])) {
-			restartRequested.add(node)
+			toStop.add(node)
+			toStart.add(node)
 		}
-	}
-	for (const node of restartRequested) {
-		if (oldGraph.has(node)) toStop.add(node)
-		if (graph.has(node)) toStart.add(node)
 	}
 
 	// Retry previously failed plugins opportunistically on any later commit.
@@ -85,15 +83,7 @@ export function createCommitExecutionPlan(args: {
 		if (!toStop.has(node) && graph.has(node)) toStart.add(node)
 	}
 
-	return {
-		added,
-		replaced,
-		removed,
-		toStop,
-		toStart,
-		toStopSlots: collectExistingSlots(oldGraph, toStop),
-		toStartSlots: collectExistingSlots(graph, toStart),
-	}
+	return { added, replaced, removed, toStop, toStart }
 }
 
 export function createPluginCommitChanges(
@@ -109,21 +99,6 @@ export function createPluginCommitChanges(
 		restarted: Object.freeze(collectRestartedSummary(plan, failed)),
 		availabilityChanged: Object.freeze([...availabilityChanged]),
 	})
-}
-
-export function createRuntimeUpdateSummary(
-	meta: RuntimeUpdateCommitMeta | null,
-): RuntimeUpdateCommitSummary {
-	return Object.freeze(meta ? { reason: meta.reason } : {})
-}
-
-function collectExistingSlots(graph: PluginGraph, ids: Iterable<PluginNodeSlot>): Set<number> {
-	const slots = new Set<number>()
-	for (const id of ids) {
-		const slot = graph.slotOf(id)
-		if (slot !== undefined) slots.add(slot)
-	}
-	return slots
 }
 
 function collectRestartedSummary(

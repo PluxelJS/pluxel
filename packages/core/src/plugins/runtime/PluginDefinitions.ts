@@ -19,6 +19,8 @@ import { pinContextValue } from '../composition/context-projection'
 import type { PluginConstructor } from '../types'
 import type { ConcretePluginDefinitionCandidate, PluginConfigDefinition } from './definition'
 import {
+	formatPluginDefinitionReference,
+	formatPluginNodeReference,
 	isPluginNodeSlot,
 	parsePluginDefinitionAddress,
 	parsePluginNodeAddress,
@@ -107,7 +109,6 @@ type DefinitionFamilyDelta = {
 export type PluginGraphDelta = GraphDelta<PluginNodeSlot>
 
 export type PreparedDefinitionBuild = {
-	graph: PluginGraph
 	runtime: PluginRuntime
 	delta: PluginGraphDelta
 	confirm: () => void
@@ -166,7 +167,7 @@ class DefinitionMembers<T> {
 
 export class PluginDefinitions {
 	private readonly draft = new DraftGraph<PluginNodeRecord>()
-	private committedRuntime?: PluginRuntime
+	private committedRuntime = new Runtime(this.draft.graph)
 	readonly slots: PluginSlotRegistry = new PluginSlotRegistry()
 
 	private readonly definitions = new Map<PluginDefinitionSlot, ConcretePluginDefinitionRecord>()
@@ -211,9 +212,7 @@ export class PluginDefinitions {
 	}
 
 	get runtime(): PluginRuntime {
-		const graph = this.lastGraph
-		if (this.committedRuntime?.graph === graph) return this.committedRuntime
-		return (this.committedRuntime = new Runtime(graph, this.draft.instances))
+		return this.committedRuntime
 	}
 
 	internDefinition(address: PluginDefinitionAddress): PluginDefinitionSlot {
@@ -255,6 +254,9 @@ export class PluginDefinitions {
 	): PluginNodeSlot {
 		const parsedAddress = parsePluginNodeAddress(inputAddress)
 		this.assertCandidateAddress(candidate, parsedAddress.definition)
+		if (parsedAddress.variant === 'fork' && !candidate.declaration.forkable) {
+			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
+		}
 		const node = this.slots.internNode(parsedAddress)
 		const definition = node.definition
 		const address = this.slots.nodeAddress(node)
@@ -268,9 +270,6 @@ export class PluginDefinitions {
 		} else {
 			record = this.createDefinitionRecord(definition, candidate)
 			this.setDefinitionRecord(definition, record)
-		}
-		if (address.variant === 'fork' && !record.forkable) {
-			throw new TypeError('[pluxel/core] Plugin definition does not allow fork nodes')
 		}
 		const current = this.nodeRecord(node)
 		if (current) {
@@ -424,17 +423,17 @@ export class PluginDefinitions {
 		const replaced = built.val.delta.replaced.filter(
 			(node) => this.lastGraph.declaration(node)?.meta !== graph.declaration(node)?.meta,
 		)
-		const runtime =
-			this.committedRuntime?.graph === graph ? this.committedRuntime : built.val.runtime
+		const runtime = this.committedRuntime.forGraph(graph)
 		let confirmed = false
 		const ret: PreparedDefinitionBuild = {
-			graph,
 			runtime,
 			delta: { ...built.val.delta, replaced },
 			confirm: () => {
 				if (confirmed) return
 				confirmed = true
-				built.val.commit(replaced)
+				runtime.deleteMany(built.val.delta.removed)
+				runtime.deleteMany(replaced)
+				built.val.commit()
 				this.confirmPendingState()
 				this.committedRuntime = runtime
 			},
@@ -641,12 +640,15 @@ export class PluginDefinitions {
 						this.requestTargetsProvider(consumer, request.definition, provider)
 							? 'required'
 							: 'optional'
-					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`})`
+					const requirement = formatPluginDefinitionReference(
+						this.slots.definitionAddress(request.definition),
+					)
+					return `${source} (${request.mode}${request.mode === effective ? '' : `; effective ${effective}`}) via ${requirement}`
 				})
 				diagnostics.push({
 					kind: 'invalid_declaration',
 					nodeKey: consumer,
-					message: `Plugin dependency cycle edge to ${providerRecord.definition.address.exportName} was requested by ${sources.join(', ')}`,
+					message: `Plugin dependency cycle edge to ${formatPluginNodeReference(providerRecord.address)} was requested by ${sources.join(', ')}`,
 				})
 			}
 		}
