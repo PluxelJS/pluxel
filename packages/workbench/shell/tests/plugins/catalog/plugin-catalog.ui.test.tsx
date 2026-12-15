@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { MantineProvider } from '@mantine/core'
-import { act, createRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { act, createRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { describePluginStatus } from '../../../src/app/plugins/pluginOverviewModel'
@@ -315,23 +315,33 @@ async function renderOrganizer(props: {
 		</a>
 	)
 
+	function ControlledOrganizer() {
+		const [groups, setGroups] = useState(props.initialGroups ?? [])
+		return (
+			<PluginOrganizer
+				statuses={props.statuses}
+				groups={groups}
+				onGroupsChange={(next) => {
+					setGroups(next)
+					props.onGroupsChange?.(next)
+				}}
+				onResetGroups={props.onResetGroups}
+				filterQuery={props.filterQuery}
+				activeId={props.activeId}
+				selectedIds={props.selectedIds}
+				onSelectedIdsChange={props.onSelectedIdsChange}
+				onQuickAction={props.onQuickAction}
+				busyIds={props.busyIds}
+				LinkComponent={LinkComponent}
+			/>
+		)
+	}
+
 	await act(async () => {
 		root.render(
 			<MantineProvider env="test">
 				<div style={{ height: '480px' }}>
-					<PluginOrganizer
-						statuses={props.statuses}
-						initialGroups={props.initialGroups ?? []}
-						onGroupsChange={props.onGroupsChange ?? (() => {})}
-						onResetGroups={props.onResetGroups}
-						filterQuery={props.filterQuery}
-						activeId={props.activeId}
-						selectedIds={props.selectedIds}
-						onSelectedIdsChange={props.onSelectedIdsChange}
-						onQuickAction={props.onQuickAction}
-						busyIds={props.busyIds}
-						LinkComponent={LinkComponent}
-					/>
+					<ControlledOrganizer />
 				</div>
 			</MantineProvider>,
 		)
@@ -389,6 +399,33 @@ describe('PluginOrganizer virtualization and group editing', () => {
 		expect(container.textContent).not.toContain('新建分组')
 		expect(container.querySelector('[role="group"][aria-label="分组 Alpha"]')).not.toBeNull()
 		expect(container.querySelectorAll('[data-plugin-row="true"]')).toHaveLength(6)
+	})
+
+	it('restores selection and skips persistence when a keyboard drag is cancelled', async () => {
+		const onGroupsChange = vi.fn()
+		const container = await renderOrganizer({ statuses: buildStatuses(3), onGroupsChange })
+		const handle = container.querySelector<HTMLButtonElement>('[data-drag-handle]')!
+		const previous = document.body.style.userSelect
+		try {
+			document.body.style.userSelect = 'text'
+			await act(async () => {
+				handle.focus()
+				handle.dispatchEvent(
+					new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }),
+				)
+				await new Promise((resolve) => setTimeout(resolve, 0))
+			})
+			expect(document.body.style.userSelect).toBe('none')
+			await act(async () => {
+				document.dispatchEvent(
+					new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }),
+				)
+			})
+			expect(document.body.style.userSelect).toBe('text')
+			expect(onGroupsChange).not.toHaveBeenCalled()
+		} finally {
+			document.body.style.userSelect = previous
+		}
 	})
 
 	it('keeps an unconfigured catalog flat and allows creating the first group', async () => {

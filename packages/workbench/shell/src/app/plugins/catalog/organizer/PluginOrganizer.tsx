@@ -12,7 +12,6 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
-	useRef,
 	useState,
 	type ComponentPropsWithoutRef,
 	type ComponentType,
@@ -39,7 +38,7 @@ import { cid, iid } from './controllerModel'
 import { DENSITY, type Density } from './constants'
 import type { GroupConfig, PluginStatuses } from './types'
 import { areGroupsEqual } from '../catalogOverview'
-import { COLLAPSE_STORAGE_KEY, readCollapsedState, sanitize } from './organizerModel'
+import { COLLAPSE_STORAGE_KEY, readCollapsedState } from './organizerModel'
 import { movePluginIdsToTarget, sortPluginIdsByOrder } from './groupOperations'
 import { usePluginOrganizerDnd } from './usePluginOrganizerDnd'
 import { usePluginSelectionController } from './usePluginSelectionController'
@@ -48,7 +47,7 @@ export type { GroupConfig, PluginStatus, PluginStatuses } from './types'
 
 type Props = {
 	statuses: PluginStatuses
-	initialGroups: GroupConfig[]
+	groups: GroupConfig[]
 	onGroupsChange: (groups: GroupConfig[]) => void
 	onResetGroups?: () => void
 	filterQuery?: string
@@ -81,7 +80,7 @@ const MIN_SECTION_HEIGHT = 72
 
 export function PluginOrganizer({
 	statuses,
-	initialGroups,
+	groups,
 	onGroupsChange,
 	onResetGroups,
 	filterQuery = '',
@@ -119,56 +118,17 @@ export function PluginOrganizer({
 		},
 		[allIds, statuses],
 	)
-	const { groups: saneGroups, ungrouped: saneUngrouped } = useMemo(
-		() => sanitize(allIds, initialGroups),
-		[allIds, initialGroups],
-	)
-
-	// —— 本地优先：只在首次挂载吃初始值 —— //
-	const [groups, setGroups] = useState<GroupConfig[]>(() => saneGroups)
-	const [ungroupedOrder, setUngroupedOrder] = useState<string[]>(() => saneUngrouped)
+	// Only the order of ungrouped rows is local. Group membership and order come
+	// from the latest submitted layout, or the confirmed catalog when the queue drains.
+	const [localOrder, setLocalOrder] = useState<string[]>([])
+	const ungroupedOrder = useMemo(() => {
+		const available = new Set(allIds)
+		for (const group of groups) for (const id of group.pluginIds) available.delete(id)
+		return [...localOrder.filter((id) => available.delete(id)), ...available]
+	}, [allIds, groups, localOrder])
 	const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => readCollapsedState())
 	const [editorOpen, setEditorOpen] = useState(false)
 	const [placementModalOpen, setPlacementModalOpen] = useState(false)
-
-	// Refs for stable, local-first updates
-	const onGroupsChangeRef = useRef(onGroupsChange)
-	useEffect(() => {
-		onGroupsChangeRef.current = onGroupsChange
-	}, [onGroupsChange])
-	const groupsRef = useRef(groups)
-	useEffect(() => {
-		groupsRef.current = groups
-	}, [groups])
-	const ungroupedRef = useRef(ungroupedOrder)
-	useEffect(() => {
-		ungroupedRef.current = ungroupedOrder
-	}, [ungroupedOrder])
-
-	const lastInitialGroupsRef = useRef<GroupConfig[]>(saneGroups)
-	useEffect(() => {
-		const lastInitial = lastInitialGroupsRef.current
-		if (areGroupsEqual(lastInitial, saneGroups)) return
-
-		const localGroups = groupsRef.current
-		const localMatchesLast = areGroupsEqual(localGroups, lastInitial)
-		const localMatchesNext = areGroupsEqual(localGroups, saneGroups)
-
-		if (localMatchesLast && !localMatchesNext) {
-			setGroups(saneGroups)
-			setUngroupedOrder((prevUngrouped) => {
-				const allow = new Set(allIds)
-				const assigned = new Set<string>()
-				for (const group of saneGroups) for (const id of group.pluginIds) assigned.add(id)
-				const cleaned = prevUngrouped.filter((id) => allow.has(id) && !assigned.has(id))
-				const existing = new Set(cleaned)
-				const missing = allIds.filter((id) => !assigned.has(id) && !existing.has(id))
-				return [...cleaned, ...missing]
-			})
-		}
-
-		lastInitialGroupsRef.current = saneGroups
-	}, [allIds, saneGroups])
 
 	// 过滤（混合：组名 or 插件 name/ID + 语法）
 	const isFiltering = hasActiveSearchTokens(searchTokens) || hasStatusFilter
@@ -177,16 +137,9 @@ export function PluginOrganizer({
 		[effectiveStatusFilter, searchTokens, statuses],
 	)
 
-	// 可见数据
-	const assignedSet = useMemo(() => {
-		const s = new Set<string>()
-		for (const g of groups) for (const id of g.pluginIds) s.add(id)
-		return s
-	}, [groups])
-
 	// Without filters this list is the ungrouped area. Filtering combines matches in display order.
 	const listIds = useMemo(() => {
-		const ids = ungroupedOrder.filter((id) => !assignedSet.has(id) && pluginMatch(id))
+		const ids = ungroupedOrder.filter(pluginMatch)
 		if (isFiltering) {
 			for (const group of groups) {
 				const matchedGroup = matchesGroupSearch(group.name, searchTokens)
@@ -194,52 +147,11 @@ export function PluginOrganizer({
 			}
 		}
 		return ids
-	}, [ungroupedOrder, assignedSet, groups, isFiltering, pluginMatch, searchTokens])
+	}, [ungroupedOrder, groups, isFiltering, pluginMatch, searchTokens])
 	const running = useMemo(
 		() => listIds.filter((id) => statuses[id]?.lifecycleState === 'running').length,
 		[listIds, statuses],
 	)
-
-	// —— 外界状态变化（新增/删除插件 id）下的本地对齐 —— //
-	useEffect(() => {
-		const allow = new Set(allIds)
-		setGroups((prev) => {
-			let changed = false
-			const normalized = prev.map((group) => {
-				const filtered = group.pluginIds.filter((id) => allow.has(id))
-				const sameLength = filtered.length === group.pluginIds.length
-				const sameContent = sameLength
-					? filtered.every((id, idx) => id === group.pluginIds[idx])
-					: false
-				if (!sameLength || !sameContent) {
-					changed = true
-					return { ...group, pluginIds: filtered }
-				}
-				return group
-			})
-			const base = changed ? normalized : prev
-			setUngroupedOrder((prevUngrouped) => {
-				const cleaned = prevUngrouped.filter((id) => allow.has(id))
-				const assigned = new Set<string>()
-				for (const group of base) for (const id of group.pluginIds) assigned.add(id)
-				const existing = new Set([...cleaned, ...assigned])
-				const missing = allIds.filter((id) => !existing.has(id))
-				const nextUngrouped = [...cleaned, ...missing]
-				if (nextUngrouped.length === prevUngrouped.length) {
-					let same = true
-					for (let i = 0; i < nextUngrouped.length; i += 1) {
-						if (nextUngrouped[i] !== prevUngrouped[i]) {
-							same = false
-							break
-						}
-					}
-					if (same) return prevUngrouped
-				}
-				return nextUngrouped
-			})
-			return changed ? normalized : prev
-		})
-	}, [allIds])
 
 	// 折叠状态清洗 + 持久化
 	useEffect(() => {
@@ -268,9 +180,13 @@ export function PluginOrganizer({
 		}
 	}, [collapsed])
 
-	const emitGroupsChange = useCallback((nextGroups: GroupConfig[]) => {
-		queueMicrotask(() => onGroupsChangeRef.current(nextGroups))
-	}, [])
+	const moveRows = useCallback(
+		(next: GroupConfig[], ungrouped: string[]) => {
+			setLocalOrder(ungrouped)
+			if (!areGroupsEqual(groups, next)) onGroupsChange(next)
+		},
+		[groups, onGroupsChange],
+	)
 
 	const toggleGroupCollapse = useCallback((groupId: string) => {
 		setCollapsed((prev) => {
@@ -324,36 +240,37 @@ export function PluginOrganizer({
 			if (selectedIds.length === 0) return
 			const orderedPluginIds = sortPluginIdsByOrder(
 				expandFamilies(selectedIds),
-				groupsRef.current,
-				ungroupedRef.current,
+				groups,
+				ungroupedOrder,
 			)
 			const nextState = movePluginIdsToTarget({
-				groups: groupsRef.current,
-				ungroupedOrder: ungroupedRef.current,
+				groups,
+				ungroupedOrder,
 				pluginIds: orderedPluginIds,
 				targetGroupId,
 			})
-			setGroups(nextState.groups)
-			setUngroupedOrder(nextState.ungroupedOrder)
-			emitGroupsChange(nextState.groups)
+			moveRows(nextState.groups, nextState.ungroupedOrder)
 			setPlacementModalOpen(false)
 		},
-		[emitGroupsChange, expandFamilies, selectedIds],
+		[expandFamilies, groups, moveRows, selectedIds, ungroupedOrder],
 	)
 
-	const { dragActiveId, groupIdsSortable, handleDragEnd, handleDragStart, sensors } =
-		usePluginOrganizerDnd({
-			groups,
-			expandFamilies,
-			groupsRef,
-			ungroupedRef,
-			selectedIds,
-			selectedSet,
-			selectOnly,
-			setGroups,
-			setUngroupedOrder,
-			onGroupsChangeRef,
-		})
+	const {
+		dragActiveId,
+		groupIdsSortable,
+		handleDragCancel,
+		handleDragEnd,
+		handleDragStart,
+		sensors,
+	} = usePluginOrganizerDnd({
+		groups,
+		expandFamilies,
+		ungroupedOrder,
+		selectedIds,
+		selectedSet,
+		selectOnly,
+		moveRows,
+	})
 
 	const renderRow = (id: string) => (
 		<SortableRow
@@ -394,6 +311,7 @@ export function PluginOrganizer({
 			measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
 			onDragStart={handleDragStart}
 			onDragEnd={handleDragEnd}
+			onDragCancel={handleDragCancel}
 		>
 			{/* 根：有分组时分配双区高度，否则让唯一列表占满。 */}
 			<Box
@@ -612,26 +530,24 @@ export function PluginOrganizer({
 					</div>
 				) : null}
 			</DragOverlay>
-			<GroupEditorModal
-				opened={editorOpen}
-				groups={groups}
-				onReset={
-					onResetGroups
-						? () => {
-								setEditorOpen(false)
-								onResetGroups()
-							}
-						: undefined
-				}
-				onClose={() => setEditorOpen(false)}
-				onSubmit={(next) => {
-					const assigned = new Set(next.flatMap((group) => group.pluginIds))
-					setGroups(next)
-					setUngroupedOrder(allIds.filter((id) => !assigned.has(id)))
-					emitGroupsChange(next)
-					setEditorOpen(false)
-				}}
-			/>
+			{editorOpen && (
+				<GroupEditorModal
+					groups={groups}
+					onReset={
+						onResetGroups
+							? () => {
+									setEditorOpen(false)
+									onResetGroups()
+								}
+							: undefined
+					}
+					onClose={() => setEditorOpen(false)}
+					onSubmit={(next) => {
+						onGroupsChange(next)
+						setEditorOpen(false)
+					}}
+				/>
+			)}
 			<GroupPlacementModal
 				opened={placementModalOpen}
 				count={selectedCount}

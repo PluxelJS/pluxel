@@ -1,19 +1,5 @@
 import type { GroupConfig } from './types'
 
-export function sanitize(allIds: string[], groups: GroupConfig[]) {
-	const seen = new Set<string>()
-	const allow = new Set(allIds)
-	const nextGroups = groups.map((g) => ({
-		groupId: g.groupId,
-		name: g.name,
-		pluginIds: g.pluginIds
-			.filter((id) => allow.has(id))
-			.filter((id) => !seen.has(id) && (seen.add(id), true)),
-	}))
-	const ungrouped = allIds.filter((id) => !seen.has(id))
-	return { groups: nextGroups, ungrouped }
-}
-
 export const arraysEqual = (a: string[], b: string[]) => {
 	if (a === b) return true
 	if (a.length !== b.length) return false

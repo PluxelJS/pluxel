@@ -1,6 +1,6 @@
 import type {
 	PluginStatusSnapshot,
-	PluginCatalogSection,
+	PluginCatalogLayoutInput,
 	PluginCatalogSnapshot,
 } from '@pluxel/services/management/client'
 import { baseLocale, type Locale } from '#i18n'
@@ -88,7 +88,9 @@ const toStatuses = (entries: readonly PluginStatusSnapshot[], locale: Locale = b
 	return snapshot
 }
 
-export const catalogGroups = (sections: readonly PluginCatalogSection[]): GroupConfig[] =>
+export const catalogGroups = (
+	sections: NonNullable<PluginCatalogLayoutInput['sections']>,
+): GroupConfig[] =>
 	sections.map((section) => ({
 		groupId: section.sectionId,
 		name: section.name,
@@ -123,13 +125,6 @@ export const buildOverview = (
 		attentionCount,
 	}
 }
-
-export const cloneGroups = (input: GroupConfig[]): GroupConfig[] =>
-	input.map((group) => ({
-		groupId: group.groupId,
-		name: group.name,
-		pluginIds: [...group.pluginIds],
-	}))
 
 export const areGroupsEqual = (a: GroupConfig[], b: GroupConfig[]) => {
 	if (a === b) return true
