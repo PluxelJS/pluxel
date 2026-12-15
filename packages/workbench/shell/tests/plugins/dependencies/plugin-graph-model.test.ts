@@ -78,6 +78,18 @@ describe('plugin graph visual model', () => {
 			]),
 		)
 		expect(model.edges).toHaveLength(5)
+		expect(
+			model.components.map(({ nodes, edges }) => ({
+				nodes: nodes.map((member) => member.label),
+				edges: edges.map((edge) => model.edges.indexOf(edge)),
+			})),
+		).toEqual([
+			{
+				nodes: ['ConsumerPlugin', 'ProviderPlugin', 'AbsentOptional', 'UnresolvedRequirement'],
+				edges: [0, 1, 2],
+			},
+			{ nodes: ['InactiveA', 'InactiveB'], edges: [3, 4] },
+		])
 	})
 
 	it('filters edge modes without dropping status nodes', () => {
@@ -321,27 +333,19 @@ function snapshot(
 	})
 }
 
-function resolvedEdge(
+function resolvedEdge<M extends PluginDependencyGraphEdge['mode']>(
 	consumerAddress: PluginNodeAddress,
 	providerAddress: PluginNodeAddress,
-	mode: 'required' | 'optional',
+	mode: M,
 	effective: boolean,
-): PluginDependencyGraphEdge {
-	return mode === 'optional'
-		? {
-				consumer: consumerAddress,
-				requirement: providerAddress.definition,
-				mode,
-				resolution: { state: 'resolved', provider: providerAddress, via: 'direct' },
-				effective,
-			}
-		: {
-				consumer: consumerAddress,
-				requirement: providerAddress.definition,
-				mode,
-				resolution: { state: 'resolved', provider: providerAddress, via: 'direct' },
-				effective,
-			}
+) {
+	return {
+		consumer: consumerAddress,
+		requirement: providerAddress.definition,
+		mode,
+		resolution: { state: 'resolved', provider: providerAddress, via: 'direct' } as const,
+		effective,
+	}
 }
 
 function definition(exportName: string): PluginDefinitionAddress {

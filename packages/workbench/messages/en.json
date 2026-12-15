@@ -1026,7 +1026,7 @@
 		"modeAll": "All",
 		"modeRequired": "Required",
 		"modeOptional": "Optional",
-		"onlyProblems": "Issues only",
+		"onlyProblems": "Issues and neighbors",
 		"loading": "Loading dependency graph…",
 		"unavailableTitle": "Dependency graph unavailable",
 		"unavailableFallback": "Runtime did not return an available dependency graph snapshot.",

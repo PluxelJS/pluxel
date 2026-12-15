@@ -24,7 +24,7 @@ import {
 	IconTerminal2,
 	IconX,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { formatPluginDefinitionReference } from '@pluxel/core'
 import { EmptyState, ErrorState } from '../../components'
 import { buildPluginLogsHref } from '../../workbench/paths'
@@ -108,12 +108,11 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	}, [baseModel, locale])
 	const model = useMemo<PluginGraphVisualModel | null>(() => {
 		if (!baseModel || !onlyProblems) return baseModel
-		const keepIds = new Set(problemNodes.map((n) => n.id))
-		for (const edge of baseModel.edges) {
-			if (keepIds.has(edge.source) || keepIds.has(edge.target)) {
-				keepIds.add(edge.source)
-				keepIds.add(edge.target)
-			}
+		const keepIds = new Set<string>()
+		for (const { id } of problemNodes) {
+			keepIds.add(id)
+			for (const edge of baseModel.incomingById.get(id) ?? []) keepIds.add(edge.source)
+			for (const edge of baseModel.outgoingById.get(id) ?? []) keepIds.add(edge.target)
 		}
 		return filterPluginGraphVisualModel(baseModel, keepIds)
 	}, [baseModel, onlyProblems, problemNodes])
@@ -138,22 +137,27 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 	}, [search])
 
 	useEffect(() => {
-		setManualSelectionKey(undefined)
-	}, [pathname])
-
-	useEffect(() => {
 		if (rebasedSelection && rebasedSelection.manualSelectionKey !== manualSelectionKey) {
 			setManualSelectionKey(rebasedSelection.manualSelectionKey)
 		}
 	}, [manualSelectionKey, rebasedSelection])
 
-	useEffect(() => {
+	const revealRouteFocus = useEffectEvent(() => {
 		if (!graphState.graph || !routeFocus || routeSelection) return
 		const declarationModel = buildPluginGraphVisualModel(graphState.graph, 'declaration', 'all')
-		if (!resolvePluginGraphFocus(declarationModel, routeFocus)) return
-		if (view !== 'declaration') setView('declaration')
-		if (mode !== 'all') setMode('all')
-	}, [graphState.graph, mode, routeFocus, routeSelection, view])
+		const target = resolvePluginGraphFocus(declarationModel, routeFocus)
+		if (!target) return
+		const effective = target.kind === 'edge' ? target.edge.effective : target.node.effective
+		if (!effective) setView('declaration')
+		if (target.kind === 'edge' && mode !== target.edge.mode) setMode('all')
+		setOnlyProblems(false)
+	})
+
+	// Reveal a deep link on navigation or first load. Later filters belong to the user.
+	useEffect(() => {
+		setManualSelectionKey(undefined)
+		if (graphState.hasSnapshot) revealRouteFocus()
+	}, [graphState.hasSnapshot, pathname])
 
 	const viewOptions = [
 		{ value: 'effective', label: m['graph.viewEffective']({}, opts) },
@@ -208,7 +212,7 @@ export function PluginGraphScreen({ pathname }: { pathname: string }) {
 									{ locale },
 								)}
 							</Badge>
-							{problemNodes.length > 0 && (
+							{(onlyProblems || problemNodes.length > 0) && (
 								<Button
 									size="compact-xs"
 									radius="xl"
