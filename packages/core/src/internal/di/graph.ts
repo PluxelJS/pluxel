@@ -40,11 +40,9 @@ export type GraphDelta<K extends NodeKey = NodeKey> = {
 type GraphBuild<M> = {
 	graph: GraphSnapshot<M>
 	delta: GraphDelta
-	runtime: Runtime<M>
-	commit(replacements?: readonly NodeKey[]): GraphSnapshot<M>
+	commit(): GraphSnapshot<M>
 }
 
-type Activator = (runtime: Runtime<any>) => unknown
 type Slot = number
 type TokenOwnerLookup = Pick<TokenIndex<Slot>, 'get'>
 class SlotColors {
@@ -402,14 +400,6 @@ const computeDirtySlots = <M>(base: DraftState<M>, draft: DraftState<M>): Set<Sl
 	return dirty
 }
 
-const createGraphDeclaration = <M>({
-	key,
-	meta,
-}: NormalizedProviderDecl<M>): GraphDeclaration<M> => ({
-	key,
-	meta,
-})
-
 const resolveTokenSlotFromTable = (
 	tokenOwnerSlots: TokenOwnerLookup,
 	slotOfKey: (key: NodeKey) => Slot | undefined,
@@ -531,30 +521,6 @@ const recordCycleIssue = (
 	if (chain.length > 0) issues.push({ kind: 'circular_dependency', chain })
 }
 
-const compileActivator = (create: ProviderFactory, deps: readonly Slot[]): Activator => {
-	switch (deps.length) {
-		case 0:
-			return () => create()
-		case 1:
-			return (runtime) => create(runtime.ensureBySlot(deps[0]!))
-		case 2:
-			return (runtime) => create(runtime.ensureBySlot(deps[0]!), runtime.ensureBySlot(deps[1]!))
-		case 3:
-			return (runtime) =>
-				create(
-					runtime.ensureBySlot(deps[0]!),
-					runtime.ensureBySlot(deps[1]!),
-					runtime.ensureBySlot(deps[2]!),
-				)
-		default:
-			return (runtime) => {
-				const args = Array<unknown>(deps.length)
-				for (let i = 0; i < deps.length; i++) args[i] = runtime.ensureBySlot(deps[i]!)
-				return create(...args)
-			}
-	}
-}
-
 let readSnapshotTables: <M>(snapshot: GraphSnapshot<M>) => GraphSnapshotTables<M>
 let readSnapshotIndexes: (snapshot: GraphSnapshot<any>) => GraphSnapshotIndexes
 
@@ -569,8 +535,7 @@ function getGraphSnapshotInternals<M>(snapshot: GraphSnapshot<M>): {
 }
 
 type GraphSnapshotTables<M> = Readonly<{
-	declarations: SlotTable<GraphDeclaration<M>>
-	creates: SlotTable<ProviderFactory>
+	declarations: SlotTable<NormalizedProviderDecl<M>>
 	deps: SlotTable<readonly Slot[]>
 	dependents: SlotTable<readonly Slot[]>
 	optionalDeps: SlotTable<readonly Slot[]>
@@ -591,15 +556,13 @@ export class GraphSnapshot<M = unknown> {
 	private readonly tokenOwnerSlotMap: TokenIndex<Slot>
 	private readonly tokenConsumerSlotsMap: TokenIndex<readonly Slot[]>
 	private readonly optionalTokenConsumerSlotsMap: TokenIndex<readonly Slot[]>
-	private readonly activatorsBySlot: Array<Activator | undefined> = []
 
 	public constructor(args: {
 		revision: number
 		activeCount: number
 		keySlots: NodeKeySlotRegistry
 		slotCount: number
-		declarationsBySlot: SlotTable<GraphDeclaration<M>>
-		createsBySlot: SlotTable<ProviderFactory>
+		declarationsBySlot: SlotTable<NormalizedProviderDecl<M>>
 		depsBySlot: SlotTable<readonly Slot[]>
 		dependentsBySlot: SlotTable<readonly Slot[]>
 		optionalDepsBySlot: SlotTable<readonly Slot[]>
@@ -614,7 +577,6 @@ export class GraphSnapshot<M = unknown> {
 		this.slotLimit = args.slotCount
 		this.tables = Object.freeze({
 			declarations: args.declarationsBySlot,
-			creates: args.createsBySlot,
 			deps: args.depsBySlot,
 			dependents: args.dependentsBySlot,
 			optionalDeps: args.optionalDepsBySlot,
@@ -642,7 +604,6 @@ export class GraphSnapshot<M = unknown> {
 			keySlots,
 			slotCount: 0,
 			declarationsBySlot: SlotTable.empty(),
-			createsBySlot: SlotTable.empty(),
 			depsBySlot: SlotTable.empty(),
 			dependentsBySlot: SlotTable.empty(),
 			optionalDepsBySlot: SlotTable.empty(),
@@ -668,7 +629,7 @@ export class GraphSnapshot<M = unknown> {
 
 	public declaration(nodeKey: NodeKey): GraphDeclaration<M> | undefined {
 		const slot = this.slotOf(nodeKey)
-		return slot === undefined ? undefined : this.tables.declarations.get(slot)
+		return slot === undefined ? undefined : this.declarationAtSlot(slot)
 	}
 
 	public hasRequiredDependency(consumer: NodeKey, provider: NodeKey): boolean {
@@ -704,7 +665,13 @@ export class GraphSnapshot<M = unknown> {
 	}
 
 	public declarationAtSlot(slot: Slot): GraphDeclaration<M> | undefined {
-		return this.tables.declarations.get(slot)
+		const declaration = this.tables.declarations.get(slot)
+		return declaration && { key: declaration.key, meta: declaration.meta }
+	}
+
+	public createAtSlot(slot: Slot, inputs: readonly unknown[]): unknown {
+		const { create } = this.tables.declarations.get(slot)!
+		return create(...inputs)
 	}
 
 	public depSlotsOf(slot: Slot): readonly Slot[] {
@@ -742,60 +709,6 @@ export class GraphSnapshot<M = unknown> {
 	public tokenOwnerSlots(): TokenIndex<Slot> {
 		return this.tokenOwnerSlotMap
 	}
-
-	public activatorAtSlot(slot: Slot): Activator {
-		const cached = this.activatorsBySlot[slot]
-		if (cached) return cached
-		const create = this.tables.creates.get(slot)
-		if (!create) throw new Error('Unknown node key')
-		const activator = compileActivator(create, this.tables.deps.get(slot) ?? emptyArray)
-		this.activatorsBySlot[slot] = activator
-		return activator
-	}
-}
-
-export class Runtime<M = unknown> {
-	private readonly resolving = new Set<Slot>()
-
-	public constructor(
-		public readonly graph: GraphSnapshot<M>,
-		private readonly instances: Map<NodeKey, unknown>,
-	) {}
-
-	public peekByKey<T>(nodeKey: NodeKey): T | undefined {
-		return this.instances.get(nodeKey) as T | undefined
-	}
-
-	public ensureBySlot<T>(slot: Slot): T {
-		const declaration = this.graph.declarationAtSlot(slot)
-		if (!declaration) throw new Error('Unknown node key')
-		const nodeKey = declaration.key
-		const cached = this.instances.get(nodeKey)
-		if (cached !== undefined || this.instances.has(nodeKey)) return cached as T
-		if (this.resolving.has(slot)) throw new Error('Unexpected runtime cycle')
-		this.resolving.add(slot)
-		try {
-			const value = this.graph.activatorAtSlot(slot)(this) as T
-			this.instances.set(nodeKey, value)
-			return value
-		} finally {
-			this.resolving.delete(slot)
-		}
-	}
-
-	public ensureByKey<T>(nodeKey: NodeKey): T {
-		const slot = this.graph.slotOf(nodeKey)
-		if (slot === undefined) throw new Error('Unknown node key')
-		return this.ensureBySlot(slot)
-	}
-
-	delete(node: NodeKey): void {
-		this.instances.delete(node)
-	}
-
-	deleteMany(nodes: Iterable<NodeKey>): void {
-		for (const node of nodes) this.instances.delete(node)
-	}
 }
 
 const buildFullSnapshot = <M>(
@@ -804,8 +717,7 @@ const buildFullSnapshot = <M>(
 	revision: number,
 ): Result<GraphSnapshot<M>, GraphBuildError> => {
 	const issues: GraphBuildIssue[] = []
-	const declarationsBySlot: Array<GraphDeclaration<M> | undefined> = []
-	const createsBySlot: Array<ProviderFactory | undefined> = []
+	const declarationsBySlot: Array<NormalizedProviderDecl<M> | undefined> = []
 	const slotOfKey = (key: NodeKey): Slot | undefined => {
 		const slot = keySlots.lookup(key)
 		return slot !== undefined && draftDeclarationAt(state, slot)?.key === key ? slot : undefined
@@ -813,8 +725,7 @@ const buildFullSnapshot = <M>(
 	for (let slot = 0; slot < state.slotLimit; slot++) {
 		const decl = draftDeclarationAt(state, slot)
 		if (!decl) continue
-		declarationsBySlot[slot] = createGraphDeclaration(decl)
-		createsBySlot[slot] = decl.create
+		declarationsBySlot[slot] = decl
 	}
 
 	const tokenOwnerSlots = new Map<Token, Slot>()
@@ -910,7 +821,6 @@ const buildFullSnapshot = <M>(
 			keySlots,
 			slotCount: state.slotLimit,
 			declarationsBySlot: SlotTable.fromArray(declarationsBySlot),
-			createsBySlot: SlotTable.fromArray(createsBySlot),
 			depsBySlot: SlotTable.fromArray(depsBySlot),
 			dependentsBySlot: SlotTable.fromArray(dependentsBySlot),
 			optionalDepsBySlot: SlotTable.fromArray(optionalDepsBySlot),
@@ -1080,7 +990,6 @@ const buildIncrementalSnapshot = <M>(
 
 	const { tables: previousTables, indexes: previousIndexes } = getGraphSnapshotInternals(prev)
 	const declarationsBySlot = previousTables.declarations.mutate()
-	const createsBySlot = previousTables.creates.mutate()
 	const depsBySlot = previousTables.deps.mutate()
 	const dependentsBySlot = previousTables.dependents.mutate()
 	const optionalDepsBySlot = previousTables.optionalDeps.mutate()
@@ -1123,8 +1032,7 @@ const buildIncrementalSnapshot = <M>(
 		}
 
 		if (dirty.has(slot)) {
-			declarationsBySlot.set(slot, after && createGraphDeclaration(after))
-			createsBySlot.set(slot, after?.create)
+			declarationsBySlot.set(slot, after)
 		}
 
 		const resolved: Slot[] = []
@@ -1199,7 +1107,6 @@ const buildIncrementalSnapshot = <M>(
 			keySlots,
 			slotCount: nextState.slotLimit,
 			declarationsBySlot: declarationsBySlot.finish(nextState.slotLimit),
-			createsBySlot: createsBySlot.finish(nextState.slotLimit),
 			depsBySlot: depsBySlot.finish(nextState.slotLimit),
 			dependentsBySlot: dependentsBySlot.finish(nextState.slotLimit),
 			optionalDepsBySlot: optionalDepsBySlot.finish(),
@@ -1222,7 +1129,6 @@ export class DraftGraph<M = unknown> {
 	private mutationVersion = 0
 	private previewCache?: PreviewCache<M>
 	private committedGraph = GraphSnapshot.empty<M>(this.keySlots)
-	public readonly instances: Map<NodeKey, unknown> = new Map()
 
 	public get graph(): GraphSnapshot<M> {
 		return this.committedGraph
@@ -1304,24 +1210,6 @@ export class DraftGraph<M = unknown> {
 		this.mutationVersion += 1
 	}
 
-	private createBuildArtifact(
-		graph: GraphSnapshot<M>,
-		delta: GraphDelta,
-		commit: GraphBuild<M>['commit'],
-	): GraphBuild<M> {
-		const instances = this.instances
-		let runtime: Runtime<M> | undefined
-		return {
-			graph,
-			delta,
-			get runtime() {
-				runtime ??= new Runtime(graph, instances)
-				return runtime
-			},
-			commit,
-		}
-	}
-
 	private emptyDelta(): GraphDelta {
 		return {
 			added: cloneArray([]),
@@ -1371,13 +1259,9 @@ export class DraftGraph<M = unknown> {
 	private commitBuiltState(
 		builtState: DraftState<M>,
 		nextGraph: GraphSnapshot<M>,
-		delta: GraphDelta,
 		builtAtVersion: number,
-		replacements: readonly NodeKey[] = delta.replaced,
 	): GraphSnapshot<M> {
 		this.previewCache = undefined
-		for (const key of delta.removed) this.instances.delete(key)
-		for (const key of replacements) this.instances.delete(key)
 		this.committedGraph = nextGraph
 		this.committedState = finishDraftState(builtState)
 		if (builtAtVersion === this.mutationVersion) {
@@ -1411,30 +1295,18 @@ export class DraftGraph<M = unknown> {
 	}
 
 	public build(): Result<GraphBuild<M>, GraphBuildError> {
-		const builtAtVersion = this.mutationVersion
-		if (this.dirty.size === 0) {
-			const graph = this.committedGraph
-			return createOk(
-				this.createBuildArtifact(graph, this.emptyDelta(), () => {
-					if (builtAtVersion === this.mutationVersion) this.dirty.clear()
-					return this.committedGraph
-				}),
-			)
-		}
-
 		const builtState = this.draftState
+		const builtAtVersion = this.mutationVersion
 		const built = this.preview()
 		if (built.ok === false) return createErr(built.err)
-		return createOk(
-			this.createBuildArtifact(built.val.graph, built.val.delta, (replacements) =>
-				this.commitBuiltState(
-					builtState,
-					built.val.graph,
-					built.val.delta,
-					builtAtVersion,
-					replacements,
-				),
-			),
-		)
+		const { graph, delta } = built.val
+		return createOk({
+			graph,
+			delta,
+			commit:
+				graph === this.committedGraph
+					? () => this.committedGraph
+					: () => this.commitBuiltState(builtState, graph, builtAtVersion),
+		})
 	}
 }

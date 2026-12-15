@@ -12,7 +12,9 @@
 
 ## 实例与生命周期
 
-`Runtime` 绑定单个快照，多个版本按节点 key 共享实例表。PluginDefinitions 用节点记录身份区分实现换代和依赖配置编辑，提交时清除撤回或换代的实例。[CommitPlan](../../plugins/runtime/plugin-service/CommitPlan.ts) 对比新旧图中必需构造参数的最终 slot，避免中途改绑再恢复导致无效重启。
+[`Runtime`](./runtime.ts) 绑定单个快照，跨快照按节点 key 共享实例表。首次解析沿必需边用显式栈构造实例，保留参数顺序与重复输入。构造失败时清除本次解析标记，已成功的提供者仍可复用。
+
+`PluginDefinitions` 用节点记录身份区分实现换代和依赖配置编辑，提交时清除撤回或换代的实例。[CommitPlan](../../plugins/runtime/plugin-service/CommitPlan.ts) 对比新旧图中必需构造参数的最终 slot，避免中途改绑再恢复导致无效重启。
 
 [PluginService](../../plugins/runtime/PluginService.ts) 在旧图上追踪运行中的下游，按依赖顺序停启和释放资源。可选提供者首次就绪时，先确认启动成功，再刷新已有观察者。对外的 `CommitSummary.pluginChanges.replaced` 保留同一节点的 `from` 和 `to`。生命周期细节见 [Core 生命周期](../../../../../engineering/CORE_LIFECYCLE_SEMANTICS.md)。
 

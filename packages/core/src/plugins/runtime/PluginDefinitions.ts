@@ -166,7 +166,7 @@ class DefinitionMembers<T> {
 
 export class PluginDefinitions {
 	private readonly draft = new DraftGraph<PluginNodeRecord>()
-	private committedRuntime?: PluginRuntime
+	private committedRuntime = new Runtime(this.draft.graph)
 	readonly slots: PluginSlotRegistry = new PluginSlotRegistry()
 
 	private readonly definitions = new Map<PluginDefinitionSlot, ConcretePluginDefinitionRecord>()
@@ -211,9 +211,7 @@ export class PluginDefinitions {
 	}
 
 	get runtime(): PluginRuntime {
-		const graph = this.lastGraph
-		if (this.committedRuntime?.graph === graph) return this.committedRuntime
-		return (this.committedRuntime = new Runtime(graph, this.draft.instances))
+		return this.committedRuntime
 	}
 
 	internDefinition(address: PluginDefinitionAddress): PluginDefinitionSlot {
@@ -424,8 +422,7 @@ export class PluginDefinitions {
 		const replaced = built.val.delta.replaced.filter(
 			(node) => this.lastGraph.declaration(node)?.meta !== graph.declaration(node)?.meta,
 		)
-		const runtime =
-			this.committedRuntime?.graph === graph ? this.committedRuntime : built.val.runtime
+		const runtime = this.committedRuntime.forGraph(graph)
 		let confirmed = false
 		const ret: PreparedDefinitionBuild = {
 			graph,
@@ -434,7 +431,9 @@ export class PluginDefinitions {
 			confirm: () => {
 				if (confirmed) return
 				confirmed = true
-				built.val.commit(replaced)
+				runtime.deleteMany(built.val.delta.removed)
+				runtime.deleteMany(replaced)
+				built.val.commit()
 				this.confirmPendingState()
 				this.committedRuntime = runtime
 			},

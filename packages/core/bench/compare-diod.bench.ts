@@ -142,7 +142,7 @@ const createCases = (): BenchCase[] => {
 
 	const resolveCore = createCoreStar(STAR_SIZE)
 	mustCoreBuild(resolveCore.draft).commit()
-	const resolveCoreRuntime = new Runtime(resolveCore.draft.graph, resolveCore.draft.instances)
+	const resolveCoreRuntime = new Runtime(resolveCore.draft.graph)
 	resolveCoreRuntime.ensureByKey(resolveCore.draft.graph.resolve(resolveCore.Base)!)
 
 	const resolveDiod = createDiodStar(STAR_SIZE)
@@ -169,7 +169,7 @@ const createCases = (): BenchCase[] => {
 				const { draft, root } = createCoreChain(CHAIN_SIZE)
 				const built = mustCoreBuild(draft)
 				built.commit()
-				new Runtime(draft.graph, draft.instances).ensureByKey(root)
+				new Runtime(draft.graph).ensureByKey(root)
 			},
 			runDiod: () => {
 				const { builder, root } = createDiodChain(CHAIN_SIZE)
