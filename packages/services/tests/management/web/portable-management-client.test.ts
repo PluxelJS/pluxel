@@ -2,7 +2,10 @@ import { RpcTarget, RpcStub } from 'capnweb'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createRuntimeManagementClient } from '../../../src/management/web/client.ts'
-import { RUNTIME_MANAGEMENT_CAPABILITIES } from '../../../src/management/web/protocol.ts'
+import {
+	RUNTIME_MANAGEMENT_CAPABILITIES,
+	RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
+} from '../../../src/management/web/protocol.ts'
 import type {
 	RuntimeLogObserver,
 	RuntimeManagementTarget,
@@ -26,7 +29,7 @@ const metadata = Object.freeze({
 	ready: true as const,
 	protocol: Object.freeze({
 		name: 'pluxel.management' as const,
-		major: 21 as const,
+		major: RUNTIME_MANAGEMENT_PROTOCOL_MAJOR,
 		capabilities: RUNTIME_MANAGEMENT_CAPABILITIES,
 	}),
 	application: Object.freeze({ product: null }),

@@ -2,15 +2,18 @@ import type {
 	DeploymentReloadFailure,
 	DeploymentReloadSnapshot,
 	HostPolicySnapshot,
+	HostPluginControlSnapshot,
+	HostPluginStatusIssue,
+	HostPluginStatusOverview,
+	HostPluginStatusSnapshot,
 	PluginApplyReportSnapshot as PluginApplyReport,
-	PluginExecutionSnapshot,
-	PluginRecentUpdateSnapshot,
 } from '@pluxel/host'
 /** Versioned, framework-neutral management protocol types shared by clients and servers. */
 import {
 	type PluginDefinitionAddress,
 	type PluginForkNodeAddress,
 	type PluginNodeAddress,
+	type PluginNodeLabel,
 } from '@pluxel/core'
 import type {
 	ManagedOutboundHttpSnapshot,
@@ -31,7 +34,7 @@ export type {
 	OutboundHttpSnapshot,
 }
 
-export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 21 as const
+export const RUNTIME_MANAGEMENT_PROTOCOL_MAJOR = 22 as const
 export const RUNTIME_MANAGEMENT_CAPABILITIES: readonly [
 	'plugin-catalog',
 	'plugins.status',
@@ -80,52 +83,15 @@ export type RuntimeMeta = Readonly<{
 	workbench: Readonly<{ enabled: boolean }>
 }>
 
-export type PluginStatusIssue = Readonly<{
-	id: string
-	code:
-		| 'consumer_unavailable'
-		| 'requirement_removed'
-		| 'provider_unavailable'
-		| 'provider_incompatible'
-		| 'fork_not_allowed'
-		| 'fork_default_forbidden'
-		| 'provider_default_requires_abstract'
-		| 'explicit_binding_invalid'
-		| 'missing_required_provider'
-		| 'definition_unavailable'
-		| 'resolve_failed'
-		| 'config_failed'
-		| 'start_failed'
-		| 'dependency_blocked'
-		| 'drain_failed'
-		| 'attachment_setup_failed'
-		| 'attachment_cleanup_failed'
-		| 'control_analysis_failed'
-		| 'control_source_changed'
-	message: string
-}>
-
-export type PluginControlSnapshot = Readonly<{
-	autoStart: boolean
-	sessionIntent: 'inherit' | 'run' | 'stop'
-	desiredState: 'running' | 'stopped'
-	activationReason: 'auto-start' | 'session' | 'dependency' | null
-	lifecycleState: 'running' | 'stopped'
-}>
-
-export type PluginStatusSnapshot = PluginControlSnapshot &
-	Readonly<{
-		address: PluginNodeAddress
+export type PluginStatusIssue = HostPluginStatusIssue
+export type PluginControlSnapshot = Readonly<HostPluginControlSnapshot>
+export type PluginStatusSnapshot = Readonly<
+	HostPluginStatusSnapshot & {
 		reference: string
 		route: string
-		displayName: string
-		label: Readonly<{ title: string; qualifier?: string; text: string }>
-		rootExportName: string
-		availability: 'available' | 'unavailable'
-		issues: readonly PluginStatusIssue[]
-		execution: PluginExecutionSnapshot
-		recentUpdate: PluginRecentUpdateSnapshot | null
-	}>
+		label: PluginNodeLabel
+	}
+>
 
 export type PluginCatalogSectionBasis =
 	| Readonly<{ kind: 'dependency'; definition: PluginDefinitionAddress }>
@@ -157,7 +123,7 @@ export type PluginCatalogSnapshot = Readonly<{
 	policy: PluginDeploymentPolicy
 	plugins: readonly PluginStatusSnapshot[]
 	sections: readonly PluginCatalogSection[]
-	summary: Readonly<{ total: number; running: number; stopped: number; autoStart: number }>
+	summary: Readonly<HostPluginStatusOverview['summary']>
 }>
 
 export type PluginStatusQueryResult =
@@ -172,10 +138,6 @@ export type PluginStatusQueryResult =
 export type ManagedInputMutationOptions = Readonly<{ expectedManagedRevision?: string }>
 export type ForkMutationOptions = ManagedInputMutationOptions &
 	Readonly<{ expectedConfigManagedRevision?: string }>
-export type ConfigFieldMutation = Readonly<{
-	fieldPath: readonly string[]
-	value: unknown
-}>
 export type ConfigValidationErrors = Extract<
 	ConfigResultErr,
 	{ code: 'validation_failed' }
@@ -185,53 +147,7 @@ export type DeploymentReloadResult =
 	| Readonly<{ ok: true; value: DeploymentReloadSnapshot }>
 	| (Readonly<{ ok: false }> & DeploymentReloadFailure)
 
-export type PluginReconciliationIssue =
-	| Readonly<{
-			kind: 'consumer_unavailable'
-			consumer: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'requirement_removed'
-			binding: 'dependency-override'
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'provider_unavailable' | 'provider_incompatible'
-			binding: 'provider-default' | 'dependency-override'
-			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'fork_not_allowed'
-			node: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'fork_default_forbidden' | 'provider_default_requires_abstract'
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'explicit_binding_invalid'
-			binding: 'provider-default' | 'dependency-override'
-			consumer?: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			provider: PluginNodeAddress
-			message: string
-	  }>
-	| Readonly<{
-			kind: 'missing_required_provider'
-			consumer: PluginNodeAddress
-			requirement: PluginDefinitionAddress
-			message: string
-	  }>
+export type PluginReconciliationIssue = PluginApplyReport['reconciliation'][number]
 
 export type {
 	PluginApplyLifecycleErrorInfo,

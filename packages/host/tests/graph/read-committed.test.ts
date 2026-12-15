@@ -10,6 +10,7 @@ import {
 	PluginHostCoordinator,
 	type CorePluginDependencyAdjacency,
 	type CorePluginGraphDriver,
+	type HostPluginGraphCommittedView,
 } from '@pluxel/host/internal'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -72,33 +73,26 @@ describe('PluginHostCoordinator committed reads', () => {
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBeUndefined()
 		await persistenceEntered.promise
 
-		const callback = vi.fn((view) => ({
+		const callback = vi.fn((view: HostPluginGraphCommittedView) => ({
 			catalogRevision: view.catalog.revision,
 			stateRevision: view.graphPolicy.revision,
 			applied: [...view.applied.nodes.keys()],
-			core: view.coreAdjacency.nodes.map(pluginNodeIndexKey),
-			running: [...view.runningNodeKeys],
+			core: view.readCommittedDependencyAdjacency().nodes.map(pluginNodeIndexKey),
+			running: view.isRunning(provider),
 		}))
 		const read = coordinator.readCommitted(callback)
-		const stateCallback = vi.fn()
-		const readState = coordinator.readCommittedState(({ catalog, graphPolicy }) => {
-			stateCallback()
-			return { catalogRevision: catalog.revision, stateRevision: graphPolicy.revision }
-		})
 		const controller = new AbortController()
 		const reason = new Error('cancelled state read')
 		const cancelledCallback = vi.fn()
 		const cancelled = coordinator
-			.readCommittedState(cancelledCallback, { signal: controller.signal })
+			.readCommitted(cancelledCallback, { signal: controller.signal })
 			.catch((error: unknown) => error)
 		controller.abort(reason)
 		expect(callback).not.toHaveBeenCalled()
-		expect(stateCallback).not.toHaveBeenCalled()
 
 		releasePersistence.resolve()
 		await graphPublished.promise
 		expect(callback).not.toHaveBeenCalled()
-		expect(stateCallback).not.toHaveBeenCalled()
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBeUndefined()
 
 		releaseLifecycle.resolve()
@@ -111,11 +105,9 @@ describe('PluginHostCoordinator committed reads', () => {
 			stateRevision: 1,
 			applied: [pluginNodeIndexKey(provider)],
 			core: [pluginNodeIndexKey(provider)],
-			running: [pluginNodeIndexKey(provider)],
+			running: true,
 		})
 		expect(callback).toHaveBeenCalledTimes(1)
-		await expect(readState).resolves.toEqual({ catalogRevision: 1, stateRevision: 1 })
-		expect(stateCallback).toHaveBeenCalledTimes(1)
 		expect(await cancelled).toBe(reason)
 		expect(cancelledCallback).not.toHaveBeenCalled()
 		expect(coordinator.readCommittedIfIdle(() => 'available')).toBe('available')
@@ -123,9 +115,11 @@ describe('PluginHostCoordinator committed reads', () => {
 		await expect(
 			coordinator.readCommitted(async () => Promise.resolve('not synchronous')),
 		).rejects.toThrow(/must return synchronously/)
-		await expect(
-			coordinator.readCommittedState(() => Promise.reject(new Error('not synchronous'))),
-		).rejects.toThrow(/must return synchronously/)
+		const expired = callback.mock.calls[0]![0]
+		expect(() => expired.isRunning(provider)).toThrow('committed read has ended')
+		expect(() => expired.readCommittedDependencyAdjacency()).toThrow('committed read has ended')
+		const idle = coordinator.readCommittedIfIdle((view) => view.isRunning)
+		expect(() => idle!(provider)).toThrow('committed read has ended')
 		await coordinator.dispose()
 	})
 })

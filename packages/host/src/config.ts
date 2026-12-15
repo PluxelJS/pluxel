@@ -390,7 +390,7 @@ export function lookupPluginConfig(
 	owner: PluginNodeAddress,
 	options?: HostOperationOptions,
 ): Promise<ConfigLookup> {
-	return requirePluginHostCoordinator(ctx).readCommittedState(
+	return requirePluginHostCoordinator(ctx).readCommitted(
 		(view) => configLookup(view.catalog, view.graphPolicy.snapshot, owner),
 		options,
 	)
@@ -497,12 +497,8 @@ export async function pluginConfigGet(
 		'plugin-config-read',
 		async (session) => {
 			const store = requireConfigService(ctx) as HostConfigStore
-			const lookup = configLookup(
-				coordinator.catalogSnapshot(),
-				session.graphPolicySnapshot(),
-				owner,
-				expectedControl,
-			)
+			const { catalog, graphPolicy } = session.state()
+			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let output: Readonly<Record<string, unknown>>
 			try {
@@ -573,12 +569,8 @@ export async function pluginConfigValidate(
 				options?.expectedManagedRevision,
 			)
 			if (conflict) return conflict
-			const lookup = configLookup(
-				coordinator.catalogSnapshot(),
-				session.graphPolicySnapshot(),
-				owner,
-				expectedControl,
-			)
+			const { catalog, graphPolicy } = session.state()
+			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let candidate: ConfigInputCandidate
 			try {
@@ -702,12 +694,8 @@ async function mutatePluginConfig(
 				options?.expectedManagedRevision,
 			)
 			if (conflict) return conflict
-			const lookup = configLookup(
-				coordinator.catalogSnapshot(),
-				session.graphPolicySnapshot(),
-				owner,
-				expectedControl,
-			)
+			const { catalog, graphPolicy } = session.state()
+			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let candidate: ConfigInputCandidate
 			try {
@@ -762,7 +750,7 @@ async function mutatePluginConfig(
 				store.discardManagedConfig(staged)
 				if (error instanceof DeploymentRevisionConflict) {
 					try {
-						await reloadSavedConfigExclusive(ctx, session, coordinator.catalogSnapshot(), 'observe')
+						await reloadSavedConfigExclusive(ctx, session, catalog, 'observe')
 					} catch (observationError) {
 						ctx.logger.error('Deployment changed before the config edit could be saved', {
 							error: observationError,
@@ -882,7 +870,7 @@ async function reloadSavedConfigExclusive(
 		const state =
 			changedPolicy || mode === 'initial'
 				? policy.effectiveSnapshot(document.policy)
-				: session.graphPolicySnapshot()
+				: session.state().graphPolicy.snapshot
 		const recordIndex = new Map(
 			document.records.map((record) => [pluginNodeIndexKey(record.owner), record.config]),
 		)
@@ -1045,12 +1033,8 @@ export async function pluginConfigApply(
 		'plugin-config-apply',
 		async (session) => {
 			const store = requireConfigService(ctx) as HostConfigStore
-			const lookup = configLookup(
-				coordinator.catalogSnapshot(),
-				session.graphPolicySnapshot(),
-				owner,
-				expectedControl,
-			)
+			const { catalog, graphPolicy } = session.state()
+			const lookup = configLookup(catalog, graphPolicy.snapshot, owner, expectedControl)
 			if (lookup.ok === false) return lookup
 			let revision = store.getConfigRevision(owner)
 			if (!Number.isSafeInteger(expectedDesiredRevision) || expectedDesiredRevision < 0)
@@ -1119,7 +1103,7 @@ export async function accessOwnPluginConfig(
 	let result: HostPluginConfigResult
 	try {
 		// A borrowed Plugin cannot wait behind the coordinator that may be draining it.
-		if (!coordinator.readCommittedIfIdle(() => true))
+		if (!coordinator.canReadImmediately())
 			return {
 				ok: false,
 				code: 'host_busy',
@@ -1298,12 +1282,9 @@ export function refreshUnlockedConfig(ctx: Context, store: HostConfigStore): voi
 		const coordinator = requirePluginHostCoordinator(ctx)
 		void coordinator
 			.runExclusive('config-vault-unlock', async (session) => {
+				const { catalog, graphPolicy } = session.state()
 				for (const { owner } of nodes) {
-					const lookup = configLookup(
-						coordinator.catalogSnapshot(),
-						session.graphPolicySnapshot(),
-						owner,
-					)
+					const lookup = configLookup(catalog, graphPolicy.snapshot, owner)
 					if (!lookup.ok) continue
 					const previous = store.getConfigRevision(owner)
 					try {

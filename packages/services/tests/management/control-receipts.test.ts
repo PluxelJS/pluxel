@@ -187,7 +187,7 @@ it('returns a stopped receipt as the last reference to a removed plugin disappea
 	expect(await client.plugins.status(address)).toEqual({ ok: true, value: null })
 })
 
-it('can start a plugin while its presentation extension fails', async () => {
+it('keeps lifecycle and layout writes independent of a failing presentation extension', async () => {
 	await using host = await createHost({
 		plugins: [plugin(Publisher)],
 		services: [
@@ -206,6 +206,8 @@ it('can start a plugin while its presentation extension fails', async () => {
 	using remote = new RpcStub(createHostManagementTarget(host.ctx))
 	const client = createRuntimeManagementClient(remote)
 	await expect(client.plugins.status(address)).rejects.toThrow('update presentation unavailable')
+	await expect(client.catalog.snapshot()).rejects.toThrow('update presentation unavailable')
+	expect(await client.catalog.updateLayout({ sections: null })).toMatchObject({ ok: true })
 	expect(await client.plugins.applyLifecycleCommands([start])).toMatchObject({
 		ok: true,
 		results: [{ control: { lifecycleState: 'running' } }],

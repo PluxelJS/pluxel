@@ -1,6 +1,7 @@
 import { BasePlugin, parsePluginNodeAddress, Plugin } from '@pluxel/core'
 import { requirePluginService } from '@pluxel/core/internal'
 import { plugin, createHost } from '@pluxel/host'
+import { requirePluginHostCoordinator } from '@pluxel/host/internal'
 import { RpcStub } from 'capnweb'
 import * as v from 'valibot'
 import { expect, it, vi } from 'vitest'
@@ -140,10 +141,7 @@ it('previews and saves input through Management, while an older editor keeps its
 	const patch = { set: { endpoint: '   offline   ' } }
 	const revision = { expectedManagedRevision: before.managedRevision }
 	expect(
-		await client.config.patchField(dispatcher, {
-			fieldPath: ['__proto__', 'endpoint'],
-			value: true,
-		}),
+		await client.config.patch(dispatcher, { remove: [['__proto__', 'endpoint']] }),
 	).toMatchObject({ ok: false, code: 'invalid_input', state: 'unchanged' })
 	expect(await client.config.validate(dispatcher, patch, revision)).toMatchObject({
 		ok: true,
@@ -229,6 +227,58 @@ it('uses a batch receipt to undo saved auto-start choices and detects another op
 		ok: true,
 		managedInput: { autoStart: [{ node: primary, autoStart: false }] },
 	})
+})
+
+it('selects the provider and persists its default before the next queued read', async () => {
+	await using host = await application()
+	await host.start()
+	using target = createHostManagementTarget(host.ctx)
+	const coordinator = requirePluginHostCoordinator(host.ctx)
+	const backup = parsePluginNodeAddress(BackupQueue.nodeAddress())
+	const before = await host.policy.get()
+	if (before.ok === false) throw new Error(before.message)
+	using adjacency = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+	const change = target.setPluginProviderPolicyDefaultDto(
+		{ policyOwner: primary, provider: backup },
+		{ expectedManagedRevision: before.managedRevision },
+	)
+	const nextRead = coordinator.readCommitted(
+		({ graphPolicy }) => graphPolicy.snapshot.providerDefaults,
+	)
+	expect(await change).toMatchObject({ ok: true })
+	expect(await nextRead).toContainEqual({ token: Queue.address(), provider: backup })
+	expect(
+		await target.setPluginProviderPolicyDefaultDto(
+			{ policyOwner: primary, provider: null },
+			{ expectedManagedRevision: before.managedRevision },
+		),
+	).toMatchObject(conflict)
+	expect(adjacency).not.toHaveBeenCalled()
+})
+
+it('reads command receipts and exact plugin status without enumerating the runtime graph', async () => {
+	await using host = await application()
+	await host.start()
+	using remote = new RpcStub(createHostManagementTarget(host.ctx))
+	const client = createRuntimeManagementClient(remote)
+	using adjacency = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+	expect(await client.plugins.applyLifecycleCommands([startDispatcher])).toMatchObject({
+		ok: true,
+		results: [{ control: { lifecycleState: 'running', sessionIntent: 'run' } }],
+	})
+	expect(
+		await client.plugins.setAutoStart([{ address: dispatcher, autoStart: true }]),
+	).toMatchObject({
+		ok: true,
+		results: [{ control: { lifecycleState: 'running', autoStart: true } }],
+	})
+	using running = vi.spyOn(requirePluginService(host.ctx), 'isRunning')
+	expect(await client.plugins.status(dispatcher)).toMatchObject({
+		ok: true,
+		value: { address: dispatcher, lifecycleState: 'running' },
+	})
+	expect(running).toHaveBeenCalledOnce()
+	expect(adjacency).not.toHaveBeenCalled()
 })
 
 it('switches a running consumer to one named fork and requires clearing its reference before removal', async () => {

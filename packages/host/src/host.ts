@@ -346,7 +346,7 @@ async function createPreparedHost(
 			try {
 				// Pin the final applied policy after queued updates, then close admission immediately.
 				const [defaults] = await Promise.all([
-					coordinator.readCommittedState(({ applied }) =>
+					coordinator.readCommitted(({ applied }) =>
 						[...applied.providerDefaults.values()].map(({ token }) => token),
 					),
 					coordinator.dispose(),

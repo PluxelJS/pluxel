@@ -140,11 +140,6 @@ export interface RuntimeManagementTarget extends RpcTarget, Disposable {
 		paths?: readonly (readonly string[])[],
 		options?: ManagedInputMutationOptions,
 	) => Promise<ConfigWireResult>
-	patchPluginConfigFieldDto: (
-		owner: PluginNodeAddress,
-		input: ConfigWireInput,
-		options?: ManagedInputMutationOptions,
-	) => Promise<ConfigWireResult>
 	pluginDependencyGraphDto: () => Promise<PluginDependencyGraphSnapshot>
 	inspectPluginConsumerRequirementsDto: (
 		consumer: PluginNodeAddress,

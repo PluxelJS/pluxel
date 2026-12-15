@@ -406,6 +406,7 @@ it('borrows management operations only for the opened View lifetime', async () =
 		management,
 	})
 	const cached = host.facade.management!.security.vault
+	expect(host.facade.management!.config).not.toHaveProperty('follow')
 	const configValidate = host.facade.management!.config.validate
 	const policyPatch = host.facade.management!.policy.patch
 	const detached = cached.ensureHostKey

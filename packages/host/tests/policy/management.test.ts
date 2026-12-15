@@ -27,7 +27,9 @@ describe('Host public policy management', () => {
 			document: false,
 		})
 		await host.start()
-		using graph = vi.spyOn(requirePluginService(host.ctx), 'readCommittedDependencyAdjacency')
+		const registry = requirePluginService(host.ctx)
+		using graph = vi.spyOn(registry, 'readCommittedDependencyAdjacency')
+		using running = vi.spyOn(registry, 'isRunning')
 		expect(await host.policy.get()).toMatchObject({ ok: true })
 		expect(await host.policy.validate({ startConcurrency: 3 })).toMatchObject({ ok: true })
 		expect(await lookupPluginConfig(host.ctx, Managed.nodeAddress('east'))).toMatchObject({
@@ -38,9 +40,10 @@ describe('Host public policy management', () => {
 			ok: false,
 			code: 'node_unavailable',
 		})
-		expect(graph).not.toHaveBeenCalled()
+		expect(running).not.toHaveBeenCalled()
 		expect(await host.status()).toMatchObject({ summary: { running: 2 } })
-		expect(graph).toHaveBeenCalled()
+		expect(running).toHaveBeenCalledTimes(2)
+		expect(graph).not.toHaveBeenCalled()
 	})
 
 	it('preserves cancellation identity when the reason is a recoverable policy error', async () => {

@@ -476,7 +476,9 @@ describe('Host Plugin graph publication', () => {
 			}),
 		])
 		expect(coordinator.catalogSnapshot()).toBe(catalog)
-		expect(coordinator.reconciliationIssues()).toEqual(report.reconciliation)
+		expect(await coordinator.readCommitted(({ reconciliation }) => reconciliation)).toEqual(
+			report.reconciliation,
+		)
 	})
 
 	it('rejects a live invalid consumer addition without publishing its catalog', async () => {
@@ -526,7 +528,7 @@ describe('Host Plugin graph publication', () => {
 		})
 		expect(activateArtifacts).not.toHaveBeenCalled()
 		expect(coordinator.catalogSnapshot()).toBe(previous)
-		expect(coordinator.reconciliationIssues()).toEqual([])
+		expect(await coordinator.readCommitted(({ reconciliation }) => reconciliation)).toEqual([])
 		expect(store.versionedSnapshot().snapshot.autoStart).toEqual([provider])
 	})
 

@@ -1,75 +1,110 @@
-import type { Context, PluginNodeAddress } from '@pluxel/core'
 import {
-	requirePluginHostCoordinator,
+	buildPluginNodeLabels,
+	formatPluginNodeReference,
+	formatPluginNodeRoute,
+	pluginNodeIndexKey,
+	type Context,
+	type PluginNodeAddress,
+} from '@pluxel/core'
+import {
+	captureHostPluginCatalogIdentity,
 	committedHostPluginStatusView,
+	hostPluginCatalogEntriesFromView,
+	hostPluginStatusFromView,
+	hostPluginStatusOverviewFromView,
+	requirePluginHostCoordinator,
 	type HostOperationOptions,
+	type HostPluginCatalogEntry,
 	type HostPluginGraphCommittedView,
+	type HostPluginStatusSnapshot,
 } from '@pluxel/host/internal'
 import { readManagementHostOptions } from '../../host-options'
-import type { PluginStatusSnapshot } from '../../web/protocol'
-import {
-	projectPluginCatalogFromView,
-	projectPluginStatusFromView,
-	type PluginCatalogProjection,
-} from '../features/plugins/catalog-projection'
+import type { PluginCatalogSnapshot, PluginStatusSnapshot } from '../../web/protocol'
 
-export async function pluginStatus(
+type StatusView = ReturnType<typeof committedHostPluginStatusView>
+type CatalogPresentation = {
+	readonly matches: ReturnType<typeof captureHostPluginCatalogIdentity>
+	readonly byAddress: ReadonlyMap<
+		string,
+		Pick<PluginStatusSnapshot, 'reference' | 'route' | 'label'>
+	>
+}
+
+const presentationByRoot = new WeakMap<Context, CatalogPresentation>()
+
+/** One node needs the label inventory, but no status projection for its neighbours. */
+export function pluginStatus(
 	ctx: Context,
 	address: PluginNodeAddress,
 	options?: HostOperationOptions,
 ): Promise<PluginStatusSnapshot | null> {
-	const projected = await requirePluginHostCoordinator(ctx).readCommitted(
-		(view) => pluginStatusFromView(ctx, view, address),
-		options,
-	)
-	return projected
-}
-
-export function pluginStatusFromView(
-	ctx: Context,
-	view: HostPluginGraphCommittedView,
-	address: PluginNodeAddress,
-): PluginStatusSnapshot | null {
-	const projected = projectPluginStatusFromView(ctx.root, committedStatusView(ctx, view), address)
-	return projected ? portablePluginStatus(projected) : null
-}
-
-export type PluginStatusOverview = Readonly<{
-	plugins: readonly PluginStatusSnapshot[]
-	summary: Readonly<{ total: number; running: number; stopped: number; autoStart: number }>
-}>
-
-export async function pluginStatusOverview(
-	ctx: Context,
-	options?: HostOperationOptions,
-): Promise<PluginStatusOverview> {
-	const overview = await requirePluginHostCoordinator(ctx).readCommitted(
-		(view) => projectCommittedPluginCatalog(ctx, view),
-		options,
-	)
-	return {
-		plugins: overview.entries.map(portablePluginStatus),
-		summary: overview.summary,
-	}
-}
-
-export function portablePluginStatus(
-	entry: import('../features/plugins/catalog-projection').PluginCatalogProjectionEntry,
-): PluginStatusSnapshot {
-	const { nodeKey: _nodeKey, issues, ...snapshot } = entry
-	return {
-		...snapshot,
-		issues: [...issues],
-	}
+	return requirePluginHostCoordinator(ctx).readCommitted((committed) => {
+		const view = committedHostPluginStatusView(
+			ctx,
+			committed,
+			readManagementHostOptions(ctx)?.recentUpdate,
+		)
+		const status = hostPluginStatusFromView(view, address)
+		return status ? presentStatus(status, catalogPresentation(ctx.root, view)) : null
+	}, options)
 }
 
 export function projectCommittedPluginCatalog(
 	ctx: Context,
-	view: HostPluginGraphCommittedView,
-): PluginCatalogProjection {
-	return projectPluginCatalogFromView(ctx.root, committedStatusView(ctx, view))
+	committed: HostPluginGraphCommittedView,
+): Pick<PluginCatalogSnapshot, 'plugins' | 'summary'> {
+	const view = committedHostPluginStatusView(
+		ctx,
+		committed,
+		readManagementHostOptions(ctx)?.recentUpdate,
+	)
+	const { statuses, summary } = hostPluginStatusOverviewFromView(view)
+	const presentation = catalogPresentation(ctx.root, view, statuses)
+	return {
+		plugins: Object.freeze(statuses.map((status) => presentStatus(status, presentation))),
+		summary: Object.freeze(summary),
+	}
 }
 
-function committedStatusView(ctx: Context, view: HostPluginGraphCommittedView) {
-	return committedHostPluginStatusView(ctx, view, readManagementHostOptions(ctx)?.recentUpdate)
+function presentStatus(
+	status: HostPluginStatusSnapshot,
+	presentation: CatalogPresentation,
+): PluginStatusSnapshot {
+	const fields = presentation.byAddress.get(pluginNodeIndexKey(status.address))
+	if (!fields) throw new Error('[management] Plugin status is missing its catalog entry')
+	return Object.freeze({ ...status, ...fields })
+}
+
+/** Only identity and labels survive a read. Core membership is pinned by the applied map. */
+function catalogPresentation(
+	root: Context,
+	view: StatusView,
+	statuses?: readonly HostPluginCatalogEntry[],
+): CatalogPresentation {
+	const cached = presentationByRoot.get(root)
+	if (cached?.matches(view)) return cached
+
+	const inventory = statuses ?? hostPluginCatalogEntriesFromView(view)
+	const labels = buildPluginNodeLabels(
+		inventory.map(({ address, displayName }) => ({ nodeAddress: address, displayName })),
+	)
+	const byAddress = new Map(
+		inventory.map(({ address }) => {
+			const nodeKey = pluginNodeIndexKey(address)
+			return [
+				nodeKey,
+				Object.freeze({
+					reference: formatPluginNodeReference(address),
+					route: formatPluginNodeRoute(address),
+					label: labels.get(nodeKey)!,
+				}),
+			] as const
+		}),
+	)
+	const projection = Object.freeze({
+		matches: captureHostPluginCatalogIdentity(view),
+		byAddress,
+	})
+	presentationByRoot.set(root, projection)
+	return projection
 }

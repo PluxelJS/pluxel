@@ -1,16 +1,14 @@
-import type { Context } from '@pluxel/core'
-import { installRootService, installOwnerViewService } from '@pluxel/core/host'
+import { installRootService } from '@pluxel/core/host'
 import { defineHostService, type HostService } from '@pluxel/host'
 import { markControlConsumerService } from '@pluxel/host/internal'
 import { ManagementAccessAuthority } from './access'
-import { Management, CatalogLayout, ApiValidation } from './token'
+import { Management, CatalogLayout } from './token'
 import { RuntimeManagementService } from './services/RuntimeManagementService'
 import { PluginCatalogLayoutService } from './services/management/PluginCatalogLayoutService'
-import { InternalApiValidationService } from './services/http/InternalApiValidationService'
 import { bindManagementHostOptions, type ManagementHostOptions } from './host-options'
 import { readProductDescriptor, type HostApplicationMeta } from './product-contract'
 
-export { Management, CatalogLayout, ApiValidation } from './token'
+export { Management, CatalogLayout } from './token'
 export type ManagementOptions = ManagementHostOptions &
 	Readonly<{
 		application?: HostApplicationMeta
@@ -36,10 +34,6 @@ export function management(options: ManagementOptions = {}): HostService {
 				}),
 				installRootService(CatalogLayout, {
 					create: (ctx) => new PluginCatalogLayoutService(ctx),
-				}),
-				installOwnerViewService(ApiValidation, {
-					createRoot: (ctx) => new InternalApiValidationService(ctx as Context),
-					createView: (root, owner) => root.forOwner(owner),
 				}),
 			],
 			prepare: ({ ctx, effects }) => {

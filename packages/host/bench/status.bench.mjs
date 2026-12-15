@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks'
 import { pluginNodeAddressEqual } from '../../core/dist/index.mjs'
 import {
 	createPluginCatalogSnapshot,
+	emptyAppliedPluginGraphSnapshot,
 	hostPluginStatusFromView,
 	hostPluginStatusOverviewFromView,
 } from '../dist/internal.mjs'
@@ -52,7 +53,10 @@ function measure(run, repeats) {
 function measureColdExact(view, target) {
 	// A new published state identity has no WeakMap index. Its immutable arrays and
 	// the fixture view are prepared before timing; state publication itself is excluded.
-	const prepare = () => ({ ...view, state: Object.freeze({ ...view.state }) })
+	const prepare = () => ({
+		...view,
+		graphPolicy: { revision: 1, snapshot: Object.freeze({ ...view.graphPolicy.snapshot }) },
+	})
 	for (let index = 0; index < warmupCalls; index++) hostPluginStatusFromView(prepare(), target)
 	const times = []
 	for (let sample = 0; sample < samples; sample++) {
@@ -124,17 +128,20 @@ for (const [size, repeats] of [
 	const target = forks.at(-1)
 	const view = {
 		catalog: createPluginCatalogSnapshot(1, [{ candidate }]),
-		state: Object.freeze({
-			autoStart: Object.freeze([]),
-			forks,
-			providerDefaults: Object.freeze([]),
-			dependencyOverrides: Object.freeze([]),
-		}),
+		graphPolicy: {
+			revision: 1,
+			snapshot: Object.freeze({
+				autoStart: Object.freeze([]),
+				forks,
+				providerDefaults: Object.freeze([]),
+				dependencyOverrides: Object.freeze([]),
+			}),
+		},
 		reconciliation: [],
 		sessionIntents: new Map(),
 		desiredControl: new Map(),
-		coreNodes: [],
-		runningNodeKeys: new Set(),
+		applied: emptyAppliedPluginGraphSnapshot(),
+		isRunning: () => false,
 		recentUpdate: undefined,
 	}
 	const findStatus = () =>

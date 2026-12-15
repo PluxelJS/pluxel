@@ -504,7 +504,7 @@ export function createScriptScope(
 					? await coordinator.runExclusive(
 							reason,
 							async (session) => {
-								session.readCommitted(({ catalog }) => requireEntry(catalog))
+								requireEntry(session.state().catalog)
 								return session.update(pluginLifecycleUpdate(action, node, reason))
 							},
 							admission,
@@ -516,7 +516,7 @@ export function createScriptScope(
 			descriptor || implementation
 				? () =>
 						queued(() => {
-							return coordinator.readCommittedState(({ catalog }) => {
+							return coordinator.readCommitted(({ catalog }) => {
 								const { owner, instance } = running(catalog, 'instance')
 								const view = borrow(owner, instance)
 								// Wrap before returning through any promise: a Plugin's own
@@ -629,7 +629,7 @@ export function createScriptScope(
 			context: () =>
 				queued(
 					() =>
-						coordinator.readCommittedState(({ catalog }) => {
+						coordinator.readCommitted(({ catalog }) => {
 							const { owner } = running(catalog, 'context')
 							return contextView(owner as unknown as PluginContext)
 						}, admission),
@@ -711,15 +711,7 @@ export function createScriptScope(
 						const captured = query
 						return coordinator.readCommitted(
 							(view) =>
-								scriptPluginList(
-									coordinator,
-									{
-										...committedHostPluginStatusView(ctx, view),
-										policyRevision: view.graphPolicy.revision,
-										appliedNodes: view.applied.nodes,
-									},
-									captured,
-								),
+								scriptPluginList(coordinator, committedHostPluginStatusView(ctx, view), captured),
 							admission,
 						)
 					}, runError)
@@ -909,7 +901,7 @@ export function createScriptScope(
 		assertOpen,
 		abort,
 		snapshot: () =>
-			coordinator.readCommittedState((view): ScriptRevisions => ({
+			coordinator.readCommitted((view): ScriptRevisions => ({
 				catalogRevision: view.catalog.revision,
 				policyRevision: view.graphPolicy.revision,
 				configManagedRevision: (requireConfigService(ctx) as HostConfigStore).managedRevision,
